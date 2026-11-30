@@ -285,6 +285,7 @@ describe('fixed native Comfy image transport', () => {
       '11': 'IMAGE',
     };
     let missingModel = false;
+    let modernSaveImage = false;
     const mock = vi.fn(async (url: string | URL | Request) => {
       if (String(url).endsWith('/system_stats'))
         return json({ system: { comfyui_version: '0.42.1' } });
@@ -311,14 +312,21 @@ describe('fixed native Comfy image transport', () => {
           input: { required: fields },
           output:
             node.class_type === 'SaveImage'
-              ? []
+              ? modernSaveImage
+                ? ['IMAGE']
+                : []
               : node.class_type === 'SamplerCustomAdvanced'
                 ? ['LATENT', 'LATENT']
                 : [outputs[Object.entries(workflow).find(([, n]) => n === node)![0]]],
+          ...(node.class_type === 'SaveImage' && modernSaveImage
+            ? { output_node: true, output_is_list: [false] }
+            : {}),
         },
       });
     });
     const transport = new ComfyImageTransport({ fetchImpl: mock });
+    expect(await transport.readiness()).toEqual({ ready: true, reason: null });
+    modernSaveImage = true;
     expect(await transport.readiness()).toEqual({ ready: true, reason: null });
     missingModel = true;
     expect(await transport.readiness()).toMatchObject({ ready: false });
@@ -422,6 +430,9 @@ it.each(['0.19.3', '0.42.0', '0.99.1', '1.2.0', undefined, '', null, { invalid: 
       SaveImage: [],
     };
     let failure = '';
+    let saveImageOutput: string[] = [];
+    let saveImageOutputNode = true;
+    let saveImageOutputIsList = [false];
     const fetchImpl = vi.fn(async (url: string | URL | Request) => {
       if (String(url).endsWith('/system_stats'))
         return json(version === undefined ? {} : { system: { comfyui_version: version } });
@@ -446,11 +457,33 @@ it.each(['0.19.3', '0.42.0', '0.99.1', '1.2.0', undefined, '', null, { invalid: 
       );
       if (failure === 'required') required['foreign_required'] = ['STRING'];
       return json({
-        [type]: { input: { required }, output: failure === 'output' ? ['FOREIGN'] : outputs[type] },
+        [type]: {
+          input: { required },
+          output:
+            failure === 'output'
+              ? ['FOREIGN']
+              : type === 'SaveImage'
+                ? saveImageOutput
+                : outputs[type],
+          ...(type === 'SaveImage'
+            ? { output_node: saveImageOutputNode, output_is_list: saveImageOutputIsList }
+            : {}),
+        },
       });
     });
     const transport = new ComfyImageTransport({ fetchImpl });
     expect(await transport.readiness(recipe)).toEqual({ ready: true, reason: null });
+    saveImageOutput = ['IMAGE'];
+    expect(await transport.readiness(recipe)).toEqual({ ready: true, reason: null });
+    saveImageOutputNode = false;
+    expect((await transport.readiness(recipe)).ready).toBe(false);
+    saveImageOutputNode = true;
+    saveImageOutputIsList = [true];
+    expect((await transport.readiness(recipe)).ready).toBe(false);
+    saveImageOutputIsList = [false];
+    for (saveImageOutput of [['LATENT'], ['IMAGE', 'IMAGE']])
+      expect((await transport.readiness(recipe)).ready).toBe(false);
+    saveImageOutput = ['IMAGE'];
     for (failure of ['model', 'required', 'output'])
       expect((await transport.readiness(recipe)).ready).toBe(false);
     expect(fetchImpl.mock.calls.every(([url]) => !String(url).includes('/prompt'))).toBe(true);
