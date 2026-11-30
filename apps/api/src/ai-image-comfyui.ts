@@ -247,7 +247,19 @@ export class ComfyImageTransport {
         const info = definitions.get(type)!;
         reason = 'Несовместимые выходы native-узла: ' + type;
         const expectedOutputs = outputs[type];
-        if (!expectedOutputs || canonical(info['output']) !== canonical(expectedOutputs)) invalid();
+        // ComfyUI's native SaveImage is a terminal sink in both contracts.
+        // Newer versions also return the original IMAGE tensor; the fixed ASA graph
+        // never consumes that output. Keep every other native output contract exact.
+        const modernSaveImage =
+          type === 'SaveImage' &&
+          canonical(info['output']) === canonical(['IMAGE']) &&
+          info['output_node'] === true &&
+          canonical(info['output_is_list']) === canonical([false]);
+        if (
+          !expectedOutputs ||
+          (canonical(info['output']) !== canonical(expectedOutputs) && !modernSaveImage)
+        )
+          invalid();
         const input = object(info['input']);
         const required = object(input['required']);
         const declared = { ...required, ...(input['optional'] ? object(input['optional']) : {}) };
