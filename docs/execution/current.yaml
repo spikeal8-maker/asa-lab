@@ -1780,6 +1780,77 @@ parallel_lanes:
         - docs/product/ai/FIRST_TASK_ASAI-01.md
         - docs/agent/contracts/identity.yaml
       selected_slices:
+        - id: ASAI-COMFY-1386
+          issue: 1386
+          scope: capability-based ComfyUI profiles, safe workflow import and real test-installation generation
+          status: in_progress
+          selected_at: '2026-12-01'
+          owner_acceptance: pending
+          change_class: L3_CRITICAL
+          owner_authorization: >-
+            Owner explicitly commissions the complete programme in issue1386: first review,
+            integrate and release existing SaveImage PR1385 without reimplementing it, then
+            deliver versioned image profiles, capability discovery, safe workflow import,
+            architecture-specific administration and authenticated image generation.
+            Ordinary source integration, required independent audits and the guarded update
+            of the existing asa-test installation are authorized. Production requires its
+            established separate deployment authorization. Do not reconfigure ComfyUI, AI
+            servers, GPUs, weights, Tailscale, 1Panel or school servers; no manual live SQL.
+          coordination: >-
+            One programme controller selects dependent bounded authors; independent reviewers
+            do not author product code. Preserve concurrent AI and other lanes. Existing
+            PR1385 is the only SaveImage implementation. Each next slice requires a fresh
+            canonical snapshot, exact planned paths, preflight and independent final-SHA review.
+          current_slice: ASAI-COMFY-SAVEIMAGE-1385
+          delivery_sequence:
+            - ASAI-COMFY-SAVEIMAGE-1385
+            - ASAI-COMFY-PROFILES-1386
+            - ASAI-COMFY-ADMIN-1386
+            - ASAI-COMFY-ACCEPTANCE-1386
+          acceptance: >-
+            Completion requires actual FLUX FP8 and SDXL generation, display, private storage
+            and download through the updated ASA UI; shared queue/isolation, durable settings,
+            immutable historical recipes, no uncertain POST replay, safe profile admission,
+            compatible API additions and measured generation time/VRAM. CI or PR alone is
+            not installed acceptance. Preserve pending owner acceptance as a separate decision.
+          deployment: not_performed
+        - id: ASAI-COMFY-SAVEIMAGE-1385
+          issue: 1386
+          source_pr: 1385
+          candidate_sha: 6dd3f3a0e97191dc806216e16abc5c99db48e54f
+          scope: review and release the existing two-file SaveImage compatibility repair
+          status: in_progress
+          selected_at: '2026-12-01'
+          implementation_started: true
+          implementation_complete: true
+          owner_acceptance: pending
+          deployment: not_performed
+          selection: >-
+            Preserve the exact existing source and regression tests. Require independent
+            source/challenge review, exact-source gates and the ordinary guarded release.
+            No profile registry scope is added to this urgent repair.
+        - id: ASAI-COMFY-LEARNING-BASELINE-1386
+          issue: 1386
+          scope: deterministic durable-save evidence in the existing Learning 3D browser helper
+          status: in_progress
+          selected_at: '2026-12-01'
+          implementation_started: false
+          owner_acceptance: pending
+          classification: C
+          evidence_run: 46518832519
+          evidence_job: 142201977443
+          planned_paths:
+            - e2e/learning-course-01.spec.ts
+          selection: >-
+            Separate bounded test-only dependency repair selected by the programme controller
+            under AGENTS section2.1. The exact SaveImage candidate fails because the Learning
+            helper observes save-saved after the new object was already saved instead of
+            observing the transient save-dirty/save-saving class. Prove completion of the
+            particular new 3D edit by its real save request and persisted document; preserve
+            all original scenario assertions. Do not change product runtime, timeouts,
+            retries, authorization, fixtures, workflow applicability or other modules.
+            Require independent review and exact-source Learning/general evidence before
+            composing this separately accepted baseline with SaveImage.
         - id: AI-LOCAL-LLAMACPP-001
           issue: 1333
           scope: independent llama.cpp provider, atomic administration and canonical chat integration
