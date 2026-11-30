@@ -1801,7 +1801,11 @@ parallel_lanes:
             do not author product code. Preserve concurrent AI and other lanes. Existing
             PR1385 is the only SaveImage implementation. Each next slice requires a fresh
             canonical snapshot, exact planned paths, preflight and independent final-SHA review.
-          current_slice: ASAI-COMFY-SAVEIMAGE-1385
+          current_slice: ASAI-COMFY-PROFILES-1386
+          urgent_release: >-
+            SaveImage source is integrated at c95a1afb86c0eabc470caf241e1930ed2b28cb4e.
+            Its normal exact-source publication and guarded asa-test update continue
+            independently; do not wait for the profiles implementation.
           delivery_sequence:
             - ASAI-COMFY-SAVEIMAGE-1385
             - ASAI-COMFY-PROFILES-1386
@@ -1825,32 +1829,189 @@ parallel_lanes:
           implementation_complete: true
           owner_acceptance: pending
           deployment: not_performed
+          source_delivery:
+            integrated_main_sha: c95a1afb86c0eabc470caf241e1930ed2b28cb4e
+            reviewed_tree: f9c3ddab7d1d342af58187e604f6673ec224ae5a
+            independent_source_review: passed
+            independent_challenge_review: passed
+            candidate_general_run: 46518832442
+            candidate_image_queue_run: 46518832286
+            post_merge_general_run: 46526762571
+            installed_acceptance: not_run
           selection: >-
             Preserve the exact existing source and regression tests. Require independent
             source/challenge review, exact-source gates and the ordinary guarded release.
             No profile registry scope is added to this urgent repair.
-        - id: ASAI-COMFY-LEARNING-BASELINE-1386
+        - id: ASAI-COMFY-PROFILES-1386
           issue: 1386
-          scope: deterministic durable-save evidence in the existing Learning 3D browser helper
+          scope: immutable validated image profiles, capability discovery and durable profile admission
           status: in_progress
           selected_at: '2026-12-01'
+          change_class: L3_CRITICAL
           implementation_started: false
           owner_acceptance: pending
-          classification: C
-          evidence_run: 46518832519
-          evidence_job: 142201977443
-          planned_paths:
-            - e2e/learning-course-01.spec.ts
+          deployment: not_performed
+          activation_condition: >-
+            Effective only after this controller proposal is accepted on main. Inherit
+            canonical state, refresh Git/CI and obtain exact-path SAFE_TO_START before
+            authoring. Existing SaveImage PR1385 is the only hotfix implementation; its
+            guarded test release proceeds independently and must not wait for profiles.
+          author_coordination: >-
+            One controller-owned checkout and index with two disjoint bounded author
+            packages. The persistence author owns shared contracts and first supplies
+            the agreed additive interface; thereafter both packages may run in parallel.
+            Authors do not change execution state, Git index, branches or each other's
+            files. Controller consolidates one coherent candidate; each author provides
+            POST_STEP_REVIEW and stops. A separate reviewer challenges the final combined
+            SHA before ordinary integration. These are internal packages of one slice,
+            not authority to start the dependent administration slice early.
+          implementation_contract: >-
+            Retain both legacy FLUX recipe identifiers, rendered graphs, digests,
+            historical receipts and erase-on-delete prompt behavior. Add immutable
+            versioned validated templates, explicit typed input slots and output
+            ownership bindings, a native operation allowlist and bounded safe API
+            workflow import. object_info class names are not an execution allowlist.
+            Discover system_stats, required object_info ports and available models
+            routes including checkpoints; additive unused outputs and optional inputs
+            do not reject compatible workflows. Ship FLUX FP4, FLUX FP8 IZO four-step
+            and SDXL Base profiles. Model bindings and generation-default changes create
+            new immutable versions. Store templates, slots and resolved defaults without
+            duplicating private user prompts in job snapshots. SQL admission binds exact
+            profile digest, configuration revision and endpoint revision; explicit profile
+            intent participates in replay identity while historical request compatibility
+            is retained. Administrator tests use the existing owner-bound durable queue,
+            single GPU slot, stable UUID, quotas, private storage and uncertain-outcome
+            recovery. Test completion never automatically publishes a profile. Publication
+            uses revision CAS and durable proof for exact profile, defaults, endpoint
+            revision and each actually passed size. Migration never invents smoke success;
+            preserve legacy enablement separately from new probe evidence. Unavailable or
+            incompatible profiles cannot disable other ready profiles. Preserve endpoint
+            change barriers while admitted or uncertain jobs exist, owner cancellation,
+            erasure, usage, file binding, fair waiting and no dispatch replay.
+          author_packages:
+            - id: ASAI-COMFY-PROFILES-KERNEL-1386
+              scope: validated template compiler, used-port compatibility and bounded discovery
+              planned_paths:
+                - apps/api/src/ai-image-profiles.ts
+                - apps/api/src/ai-image-profiles.spec.ts
+                - apps/api/src/ai-image-comfyui.ts
+                - apps/api/src/ai-image-comfyui.spec.ts
+                - apps/api/src/ai-comfyui.ts
+                - apps/api/src/ai-comfyui.spec.ts
+                - apps/api/src/ai-comfyui-settings.ts
+                - apps/api/src/ai-comfyui-settings.spec.ts
+                - docs/deployment/COMFYUI_LOCAL_IMAGES.md
+                - docs/agent/contracts/ai-assistant.yaml
+                - docs/product/ASA_AI_ASSISTANT_SPEC.md
+                - docs/product/ai/spec/07-history-compute-and-preservation.md
+                - docs/agent/surfaces/ai-assistant.yaml
+                - docs/testing/test-catalog.yaml
+            - id: ASAI-COMFY-PROFILES-PERSISTENCE-1386
+              scope: immutable registry, admission, same-queue administrator tests and publication API
+              planned_paths:
+                - packages/contracts/src/ai-image-generation.ts
+                - packages/contracts/src/index.ts
+                - apps/api/src/ai-image.service.ts
+                - apps/api/src/ai-image.controller.ts
+                - apps/api/src/ai-image.controller.spec.ts
+                - apps/api/src/ai-native-tools.ts
+                - apps/api/src/ai-native-tools.spec.ts
+                - apps/api/src/ai-chat.service.ts
+                - apps/api/src/ai-chat.service.spec.ts
+                - migrations/0341_ai_image_profiles.sql
+                - tests/admin/ai-image-generation.embedded.spec.ts
+                - tests/admin/ai-image-file-binding.embedded.spec.ts
+                - tests/admin/ai-image-queue.pg.spec.ts
+                - tools/ai-image-queue-gate.mjs
+          validation: >-
+            Uncached API build and Web types, expanded image queue focused tests, real
+            disposable PostgreSQL upgrade/admission/replay/RLS/queue tests, legacy digest
+            golden checks and hostile workflow tests. Exact-source General, AI Chat and
+            AI Image Durable Queue plus other applicable required gates must pass.
+            Independent L3 challenge covers old/new client rollout, snapshot erasure,
+            import safety, probe/publication races and uncertain submission. API
+            completeness alone is not programme acceptance.
+          unrelated_ci_observation: >-
+            Learning run46518832519 job142201977443 exposes an independent transient
+            save-state assertion race (category C). It is not a required merge/release
+            gate for the SaveImage surface. No Learning implementation is selected by
+            this programme; preserve the observation without expanding this slice.
+        - id: ASAI-COMFY-ADMIN-1386
+          issue: 1386
+          scope: architecture-specific image administration and approved-profile generation
+          status: ready
+          selected_at: '2026-12-01'
+          change_class: L3_CRITICAL
+          implementation_started: false
+          owner_acceptance: pending
+          deployment: not_performed
+          depends_on: [ASAI-COMFY-PROFILES-1386]
+          activation_condition: >-
+            Canonically selected dependent slice; no product authoring before profiles
+            contracts and backend are independently accepted and integrated. Controller
+            refreshes main/CI, records predecessor evidence and hands this bounded slice
+            to a fresh author with exact-path SAFE_TO_START.
           selection: >-
-            Separate bounded test-only dependency repair selected by the programme controller
-            under AGENTS section2.1. The exact SaveImage candidate fails because the Learning
-            helper observes save-saved after the new object was already saved instead of
-            observing the transient save-dirty/save-saving class. Prove completion of the
-            particular new 3D edit by its real save request and persisted document; preserve
-            all original scenario assertions. Do not change product runtime, timeouts,
-            retries, authorization, fixtures, workflow applicability or other modules.
-            Require independent review and exact-source Learning/general evidence before
-            composing this separately accepted baseline with SaveImage.
+            Preserve ASA design. Add catalog refresh, concrete compatibility reasons,
+            immutable safe API workflow import with explicit bindings, architecture
+            parameters and sizes, administrator test and separate checked publication.
+            Only actually approved sizes are enabled for users. Saving, refreshing and
+            checking never hide GPU dispatch. Public UI selects published profiles and
+            retains request identity across lost responses. Historical labels come from
+            immutable receipts; unsupported profiles stay isolated.
+          planned_paths:
+            - apps/web/src/admin/AdminAiImages.tsx
+            - apps/web/src/admin/AdminComfyUiPage.tsx
+            - apps/web/src/admin/AdminComfyImageTest.tsx
+            - apps/web/src/admin/ai-image-workbench.css
+            - apps/web/src/admin/testing/ai-images.spec.ts
+            - apps/web/src/admin/testing/ai-comfyui-connection.spec.ts
+            - apps/web/src/admin/testing/ai-image-workbench.spec.ts
+            - apps/web/src/admin/testing/ai-comfy-image-thread.spec.ts
+            - apps/web/src/ai/AiImageGeneration.tsx
+            - apps/web/src/ai/AiChatPage.tsx
+            - apps/web/src/ai/AiGeneratedImage.tsx
+            - apps/web/src/ai/image-model-label.ts
+            - apps/web/src/ai/image-generation-intent.ts
+            - apps/web/src/ai/ai-image-generation.spec.ts
+            - apps/web/src/ai/ai-generated-image.spec.ts
+            - apps/web/src/ai/ai-image-generation.css
+            - e2e/ai-image-generation.spec.ts
+          validation: >-
+            Focused admin/user tests, lost-response and owner isolation regressions,
+            uncached Web typecheck/build and browser scenarios for import, architecture
+            controls, probe/publication, historical display/download and shared queue.
+            Apply UI layout acceptance at 1440/1024/390/320 with populated, empty, loading,
+            error, disabled and long-content states. Independent final-SHA review,
+            exact applicable required CI and programme acceptance follow.
+        - id: ASAI-COMFY-ACCEPTANCE-1386
+          issue: 1386
+          scope: guarded asa-test update and real authenticated FLUX and SDXL acceptance
+          status: ready
+          selected_at: '2026-12-01'
+          change_class: L3_CRITICAL
+          implementation_started: false
+          owner_acceptance: pending
+          deployment: not_performed
+          depends_on: [ASAI-COMFY-PROFILES-1386, ASAI-COMFY-ADMIN-1386]
+          activation_condition: >-
+            Begin from final accepted combined source, independent security review,
+            repository gates and immutable release evidence. Use the canonical test
+            installation guarded updater and backup procedure. Do not change school or
+            AI server configuration or manually mutate the working database. Production
+            remains governed separately.
+          planned_paths:
+            - docs/deployment/COMFYUI_LOCAL_IMAGES.md
+            - docs/product/ai/evidence/ASAI_COMFY_1386.md
+          acceptance: >-
+            Record deployed source/image identities and real ASA UI FLUX FP8 and SDXL
+            generation with private display, save and download. Verify two-owner fair
+            queue/isolation, restart-persistent settings, data-only profile import and
+            catalog refresh, incompatible profile isolation, additive API compatibility
+            and immutable old-job recovery without uncertain resubmission. Record actual
+            generation elapsed time separately from queue time and observed VRAM samples;
+            unavailable peak metrics remain unknown. Store redacted evidence and audits
+            in GitHub. A PR, mocks or unit tests do not complete this slice.
         - id: AI-LOCAL-LLAMACPP-001
           issue: 1333
           scope: independent llama.cpp provider, atomic administration and canonical chat integration
