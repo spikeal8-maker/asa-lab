@@ -1801,7 +1801,7 @@ parallel_lanes:
             do not author product code. Preserve concurrent AI and other lanes. Existing
             PR1385 is the only SaveImage implementation. Each next slice requires a fresh
             canonical snapshot, exact planned paths, preflight and independent final-SHA review.
-          current_slice: ASAI-COMFY-PROFILES-1386
+          current_slice: ASAI-COMFY-ADMIN-1386
           urgent_release: >-
             SaveImage source is integrated at c95a1afb86c0eabc470caf241e1930ed2b28cb4e.
             Exact-source release46531558886 and the guarded asa-test update completed
@@ -1864,12 +1864,37 @@ parallel_lanes:
         - id: ASAI-COMFY-PROFILES-1386
           issue: 1386
           scope: immutable validated image profiles, capability discovery and durable profile admission
-          status: in_progress
+          status: completed
           selected_at: '2026-12-01'
           change_class: L3_CRITICAL
           implementation_started: true
+          implementation_complete: true
           owner_acceptance: pending
           deployment: not_performed
+          source_delivery:
+            source_pr: 1389
+            candidate_sha: bbf1d834b30dd27e029a941d62ac9528e79280f0
+            integrated_main_sha: f7c626fb846141740806346ca721c6cf5475500f
+            reviewed_tree: 7715be81e71b57b3c54d7c76028159aa652c6787
+            independent_critical_review: passed
+            independent_challenge_review: passed
+            candidate_general_run: 46544679651
+            candidate_required_job: 142307608139
+            candidate_ai_chat_run: 46544679615
+            candidate_image_queue_run: 46544679619
+            candidate_applicable_workflows: all_nine_passed
+            focused_unit_tests_passed: 288
+            real_postgresql_queue_tests_passed: 15
+            installed_ui_acceptance: not_run
+            integration_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1389#issuecomment-7296927366
+            critical_review_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1389#issuecomment-7296299026
+            challenge_review_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1389#issuecomment-7296311711
+            live_metadata_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1389#issuecomment-7296552738
+            necessary_shared_regression_companions:
+              - tests/admin/ai-comfyui-endpoint.embedded.spec.ts
+              - tests/migration/course-structure-forward-upgrade.pg.spec.ts
+              - tests/migration/ai-main-prefix-upgrade.pg.spec.ts
+              - tests/migration/learning-main-prefix-history-upgrade.pg.spec.ts
           activation_condition: >-
             Effective only after this controller proposal is accepted on main. Inherit
             canonical state, refresh Git/CI and obtain exact-path SAFE_TO_START before
@@ -1958,25 +1983,37 @@ parallel_lanes:
         - id: ASAI-COMFY-ADMIN-1386
           issue: 1386
           scope: architecture-specific image administration and approved-profile generation
-          status: ready
+          status: in_progress
           selected_at: '2026-12-01'
           change_class: L3_CRITICAL
-          implementation_started: false
+          implementation_started: true
           owner_acceptance: pending
           deployment: not_performed
           depends_on: [ASAI-COMFY-PROFILES-1386]
+          activation_evidence: https://github.com/spikeal8-maker/asa-lab/issues/1386#issuecomment-7296947225
           activation_condition: >-
             Canonically selected dependent slice; no product authoring before profiles
             contracts and backend are independently accepted and integrated. Controller
             refreshes main/CI, records predecessor evidence and hands this bounded slice
             to a fresh author with exact-path SAFE_TO_START.
           preparation: >-
-            Read-only UI impact review is complete; no UI authoring has started. Include
-            existing workspace navigation guards and the compact settings second consumer
-            in this same slice. Preserve old administrator-preview uncertain receipts
-            through recovery before allowing a new profile-probe POST. Profile readiness
-            and sizes must be selected independently of the default profile. Catalogue
+            Backend PR1389 is independently accepted and integrated at f7c626fb. The
+            controller and both fresh UI author entry checks returned SAFE_TO_START on
+            that clean main with the exact accepted 21 paths and no execution blocker or
+            overlap. Preserve workspace navigation guards, compact settings consumers and
+            old administrator-preview uncertain receipts before any new probe POST.
+            Profile readiness and sizes remain independent of default readiness. Catalogue
             refresh must not overwrite unsaved settings or imported workflow drafts.
+          author_coordination: >-
+            One controller-owned checkout and index; two disjoint packages of this one
+            selected slice. Author A owns the eleven administrative paths below and sends
+            stable semantic labels and API payloads to author B. Author B owns the ten
+            user/history paths including the entire image-generation e2e file for both
+            administration and user scenarios. Preserve existing shared image props and
+            headless controller callbacks. Authors do not change execution state, backend,
+            contracts, branches, index or each other's files. Each finishes focused checks
+            and self-review, then stops. Controller performs one final convergence,
+            combined gates and independent final-SHA review before ordinary integration.
           selection: >-
             Preserve ASA design. Add catalog refresh, concrete compatibility reasons,
             immutable safe API workflow import with explicit bindings, architecture
