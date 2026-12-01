@@ -2,11 +2,109 @@ import {
   AI_IMAGE_PRESETS,
   type AiImageGenerationJob,
   type AiImageJobState,
+  type AiImageGenerationAdminConfig,
+  type AiImageProfileAdminEntry,
+  type AiImageProfileCatalog,
+  type AiImageProfileManifest,
+  type AiImageProfileParameter,
+  type AiImageProfileProbe,
+  type AiImageRecipe,
+  type AiImageSize,
 } from '../packages/contracts/src/ai-image-generation';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { AI_IMAGE_UNAVAILABLE } from '../packages/contracts/src/ai-chat-feedback';
+import { AI_TOOL_IDS, AI_TOOL_LABELS } from '../packages/contracts/src/ai-tools';
 import { expect, test, type Page } from '@playwright/test';
 import { aiAdminFixture } from '../apps/web/src/admin/testing/ai-admin-config.fixture';
 import { generationPolicyFixture } from '../apps/web/src/admin/testing/ai-generation-policy.fixture';
+
+function profileFixture(
+  manifest: AiImageProfileManifest,
+  recipe: AiImageRecipe,
+  digest: string,
+  legacyEnabled = false,
+): AiImageProfileAdminEntry {
+  const parameters: AiImageProfileParameter[] = [];
+  if (manifest.slots.steps)
+    parameters.push({
+      key: 'steps',
+      kind: 'integer',
+      min: 1,
+      max: 100,
+      step: 1,
+      value: manifest.defaults.steps ?? 4,
+    });
+  if (manifest.slots.cfg)
+    parameters.push({
+      key: 'cfg',
+      kind: 'number',
+      min: 0,
+      max: 20,
+      step: 0.1,
+      value: manifest.defaults.cfg ?? 1,
+    });
+  if (manifest.slots.sampler)
+    parameters.push({
+      key: 'sampler',
+      kind: 'enum',
+      values: ['euler', 'er_sde'],
+      value: manifest.defaults.sampler ?? 'euler',
+    });
+  if (manifest.slots.scheduler)
+    parameters.push({
+      key: 'scheduler',
+      kind: 'enum',
+      values: ['normal', 'simple'],
+      value: manifest.defaults.scheduler ?? 'normal',
+    });
+  if (manifest.slots.negativePrompt)
+    parameters.push({
+      key: 'negativePrompt',
+      kind: 'text',
+      maxLength: 3000,
+      value: manifest.defaults.negativePrompt ?? '',
+    });
+  return {
+    recipe,
+    digest,
+    manifest,
+    name: manifest.name,
+    architecture: manifest.architecture,
+    sizes: manifest.sizes,
+    ready: true,
+    reason: null,
+    issues: [],
+    parameters,
+    availableToUsers: legacyEnabled,
+    publishedSizes: legacyEnabled ? manifest.sizes : [],
+    approvedSizes: [],
+    legacyEnabled,
+  };
+}
+
+/** Real immutable seed data; discovery/probes below are browser fixtures, never a GPU test. */
+function seededProfileFixtures(): AiImageProfileAdminEntry[] {
+  const migration = readFileSync('migrations/0341_ai_image_profiles.sql', 'utf8');
+  const definitions = [...migration.matchAll(/\$asa_profile\$(.*?)\$asa_profile\$/gs)];
+  if (definitions.length !== 3) throw new Error('Expected the three immutable profile seeds');
+  return definitions.map((definition, index) => {
+    const canonical = definition[1]!;
+    const manifest = JSON.parse(canonical) as AiImageProfileManifest;
+    const recipe: AiImageRecipe =
+      index === 0
+        ? 'flux2-klein-4b-v1'
+        : index === 1
+          ? 'flux2-klein-4b-fp8-izo-v1'
+          : `${manifest.id}@${manifest.version}`;
+    return profileFixture(
+      manifest,
+      recipe,
+      createHash('sha256').update(canonical).digest('hex'),
+      index < 2,
+    );
+  });
+}
 
 async function imageFixture(page: Page) {
   let policy = generationPolicyFixture();
@@ -29,10 +127,23 @@ async function imageFixture(page: Page) {
   const imagePosts: Record<string, unknown>[] = [];
   const imageReads: string[] = [];
   const imageCancels: { method: string; path: string }[] = [];
+  const imports: Record<string, unknown>[] = [];
+  const checks: Record<string, unknown>[] = [];
+  const publications: Record<string, unknown>[] = [];
+  const probePosts: Record<string, unknown>[] = [];
+  const probeReads: string[] = [];
+  const probeCancels: string[] = [];
+  let catalogReads = 0;
+  let catalogUnavailable = false;
+  let uncertainProbe = false;
+  let probeMissing = false;
+  let deniedProbe: { status: number; code: string } | null = null;
   const threadId = '70000000-0000-4000-8000-000000000001';
   let requestId = '';
   let state: AiImageJobState = 'admitted';
   let acceptedPrompt = 'Птица на дереве';
+  let acceptedRecipe: AiImageRecipe | undefined;
+  let acceptedProfileName: string | undefined;
   let queuePaused = false;
   let uncertain = false;
   const png = Buffer.from(
@@ -46,8 +157,10 @@ async function imageFixture(page: Page) {
     mimeType: 'image/png' as const,
     sizeBytes: png.length,
     downloadUrl: '/ignore/untrusted-url',
+    ...(acceptedRecipe ? { recipe: acceptedRecipe } : {}),
+    ...(acceptedProfileName ? { profileName: acceptedProfileName } : {}),
   });
-  let imageConfig = {
+  let imageConfig: AiImageGenerationAdminConfig = {
     configurationVersion: 1,
     enabled: true,
     dailyLimit: 10,
@@ -56,6 +169,52 @@ async function imageFixture(page: Page) {
     ready: true,
     reason: null,
     recipe: 'flux2-klein-4b-v1',
+  };
+  let catalog: AiImageProfileCatalog = {
+    registryVersion: 3,
+    endpointRevision: 2,
+    endpointFingerprint: 'a'.repeat(64),
+    activeRecipe: imageConfig.recipe,
+    probeDailyLimit: 10,
+    probeRemainingToday: 10,
+    profiles: seededProfileFixtures(),
+    discovery: {
+      connected: true,
+      version: '0.46.0',
+      reason: null,
+      diffusionModels: ['flux-2-klein-4b-fp8.safetensors'],
+      textEncoders: ['qwen_3_4b.safetensors', 'qwen_3_4b_fp4_flux2.safetensors'],
+      vaeModels: ['flux2-vae.safetensors'],
+      checkpoints: ['sd_xl_base_1.0.safetensors'],
+      nodes: [
+        'SaveImage',
+        'KSampler',
+        'CheckpointLoaderSimple',
+        'CLIPTextEncode',
+        'EmptyLatentImage',
+        'VAEDecode',
+      ],
+    },
+  };
+  const probes = new Map<string, AiImageProfileProbe>();
+  const publicStatus = () => {
+    const active = catalog.profiles.find((entry) => entry.recipe === imageConfig.recipe);
+    return {
+      ...imageConfig,
+      ready: active?.ready ?? false,
+      sizes: active?.ready ? active.publishedSizes : [],
+      remainingToday: 10,
+      profiles: catalog.profiles
+        .filter((entry) => entry.availableToUsers)
+        .map((entry) => ({
+          recipe: entry.recipe,
+          name: entry.name,
+          architecture: entry.architecture,
+          ready: entry.ready && entry.publishedSizes.length > 0,
+          reason: entry.reason,
+          sizes: entry.ready ? entry.publishedSizes : [],
+        })),
+    };
   };
   const receipt = (): AiImageGenerationJob => ({
     threadId,
@@ -67,6 +226,8 @@ async function imageFixture(page: Page) {
     queuePaused: state === 'admitted' && queuePaused,
     errorCode: null,
     image: state === 'complete' ? image() : null,
+    ...(acceptedRecipe ? { recipe: acceptedRecipe } : {}),
+    ...(acceptedProfileName ? { profileName: acceptedProfileName } : {}),
   });
 
   page.on('pageerror', (error) => errors.push(error.message));
@@ -132,6 +293,22 @@ async function imageFixture(page: Page) {
       });
     if (path === '/api/auth/max/config') return json({ enabled: false, launchUrl: null });
     if (path === '/api/admin/v1/ai') return json(aiAdminFixture());
+    if (path === '/api/admin/v1/ai/tool-policy')
+      return json({
+        schemaVersion: 1,
+        configurationVersion: 1,
+        tools: AI_TOOL_IDS.map((id) => ({
+          id,
+          label: AI_TOOL_LABELS[id],
+          enabled: true,
+          instructions: '',
+          available: true,
+          reason: null,
+          parameters: [],
+          resultDescription: 'Результат инструмента',
+          hardLimits: ['Сохраняется только собственный результат'],
+        })),
+      });
     if (path === '/api/admin/v1/ai/ollama')
       return json({
         enabled: false,
@@ -186,6 +363,183 @@ async function imageFixture(page: Page) {
       return json(search);
     }
 
+    if (path === '/api/admin/v1/ai/images/catalog') {
+      catalogReads += 1;
+      return catalogUnavailable
+        ? json(
+            {
+              error: {
+                code: 'unavailable',
+                message: 'Каталог временно недоступен. Повторите обновление.',
+              },
+            },
+            503,
+          )
+        : json(catalog);
+    }
+    if (path === '/api/admin/v1/ai/images/profiles/import') {
+      const body = request.postDataJSON() as Record<string, unknown>;
+      imports.push(body);
+      const definition = { ...body };
+      delete definition['requestId'];
+      delete definition['registryVersion'];
+      const manifest = definition as unknown as AiImageProfileManifest;
+      if (Object.values(manifest.workflow).some((node) => node.class_type === 'ExecutePython'))
+        return json(
+          {
+            error: {
+              code: 'ai_image_profile_invalid',
+              message: 'Workflow содержит неподдерживаемый узел.',
+              issues: [
+                {
+                  code: 'profile_node_unsupported',
+                  nodeId: 'unsafe',
+                  message: 'ExecutePython не разрешён.',
+                  remedy: 'Удалите исполняемый код и используйте проверенные native-узлы.',
+                },
+              ],
+            },
+          },
+          400,
+        );
+      if (body['registryVersion'] !== catalog.registryVersion)
+        return json(
+          {
+            error: {
+              code: 'ai_image_registry_changed',
+              message: 'Каталог изменился. Обновите каталог.',
+            },
+          },
+          409,
+        );
+      const entry = profileFixture(
+        manifest,
+        `${manifest.id}@${manifest.version}`,
+        createHash('sha256').update(JSON.stringify(manifest)).digest('hex'),
+      );
+      catalog = {
+        ...catalog,
+        registryVersion: catalog.registryVersion + 1,
+        profiles: [...catalog.profiles, entry],
+      };
+      return json(catalog, 201);
+    }
+    const profileAction = path.match(
+      /^\/api\/admin\/v1\/ai\/images\/profiles\/([^/]+)\/(check|probes|publication)$/u,
+    );
+    if (profileAction) {
+      const recipe = decodeURIComponent(profileAction[1]!) as AiImageRecipe;
+      const entry = catalog.profiles.find((profile) => profile.recipe === recipe);
+      if (!entry) return json({ error: { code: 'not_found', message: 'Профиль не найден.' } }, 404);
+      const body = request.postDataJSON() as Record<string, unknown>;
+      const identity = {
+        recipe,
+        profileDigest: entry.digest,
+        endpointRevision: catalog.endpointRevision,
+        endpointFingerprint: catalog.endpointFingerprint,
+      };
+      if (profileAction[2] === 'check') {
+        checks.push({ ...body, recipe });
+        return json({
+          ...identity,
+          ready: entry.ready,
+          reason: entry.reason,
+          issues: entry.issues,
+          parameters: entry.parameters,
+          checkedSizes: entry.sizes,
+        });
+      }
+      if (profileAction[2] === 'publication') {
+        publications.push({ ...body, recipe });
+        const sizes = body['sizes'] as AiImageSize[];
+        if (body['availableToUsers'] && sizes.some((size) => !entry.approvedSizes.includes(size)))
+          return json(
+            {
+              error: {
+                code: 'ai_image_profile_test_required',
+                message: 'Сначала завершите пробную генерацию выбранного размера.',
+              },
+            },
+            409,
+          );
+        if (
+          body['registryVersion'] !== catalog.registryVersion ||
+          body['profileDigest'] !== entry.digest
+        )
+          return json(
+            { error: { code: 'ai_image_registry_changed', message: 'Каталог изменился.' } },
+            409,
+          );
+        catalog = {
+          ...catalog,
+          registryVersion: catalog.registryVersion + 1,
+          profiles: catalog.profiles.map((profile) =>
+            profile.recipe === recipe
+              ? {
+                  ...profile,
+                  availableToUsers: body['availableToUsers'] === true,
+                  publishedSizes: sizes,
+                  legacyEnabled: false,
+                }
+              : profile,
+          ),
+        };
+        return json(catalog);
+      }
+      probePosts.push({ ...body, recipe });
+      if (deniedProbe)
+        return json(
+          { error: { code: deniedProbe.code, message: 'Проба не принята.' } },
+          deniedProbe.status,
+        );
+      const id = String(body['requestId']);
+      const probe: AiImageProfileProbe = {
+        ...identity,
+        size: body['size'] as AiImageSize,
+        elapsedMs: null,
+        imageSha256: null,
+        job: {
+          requestId: id,
+          threadId: '70000000-0000-4000-8000-000000000099',
+          recipe,
+          profileName: entry.name,
+          purpose: 'profile_test',
+          size: body['size'] as AiImageSize,
+          prompt: String(body['prompt']),
+          state: 'admitted',
+          createdAt: '2026-12-01T00:00:00Z',
+          cancelRequested: false,
+          errorCode: null,
+          image: null,
+        },
+      };
+      probes.set(id, probe);
+      return uncertainProbe ? route.abort() : json(probe, 201);
+    }
+    const probeAction = path.match(
+      /^\/api\/admin\/v1\/ai\/images\/profile-probes\/([^/]+)(\/cancel)?$/u,
+    );
+    if (probeAction) {
+      const id = probeAction[1]!;
+      if (request.method() === 'GET') probeReads.push(id);
+      const probe = probes.get(id);
+      if (!probe || probeMissing)
+        return json(
+          { error: { code: 'ai_image_not_found', message: 'Результат ещё неизвестен.' } },
+          404,
+        );
+      if (probeAction[2]) {
+        probeCancels.push(id);
+        const cancelled = {
+          ...probe,
+          job: { ...probe.job, state: 'cancelled' as const, cancelRequested: true },
+        };
+        probes.set(id, cancelled);
+        return json(cancelled);
+      }
+      return json(probe);
+    }
+
     if (path === '/api/admin/v1/ai/images') {
       if (request.method() === 'PUT') {
         writes.push(request.postDataJSON());
@@ -194,6 +548,7 @@ async function imageFixture(page: Page) {
           ...request.postDataJSON(),
           configurationVersion: imageConfig.configurationVersion + 1,
         };
+        catalog = { ...catalog, activeRecipe: imageConfig.recipe };
       }
       return json(imageConfig);
     }
@@ -205,8 +560,7 @@ async function imageFixture(page: Page) {
         availableModels: [],
         reason: 'ai_provider_unconfigured',
       });
-    if (path === '/api/ai/image-generation/status')
-      return json({ ...imageConfig, remainingToday: 10 });
+    if (path === '/api/ai/image-generation/status') return json(publicStatus());
     if (path === '/api/ai/threads')
       return request.method() === 'POST'
         ? json({ id: threadId })
@@ -245,12 +599,18 @@ async function imageFixture(page: Page) {
       imagePosts.push(body);
       requestId = body.requestId;
       acceptedPrompt = body.prompt;
+      acceptedRecipe = body.recipe ?? imageConfig.recipe;
+      acceptedProfileName = catalog.profiles.find((entry) => entry.recipe === acceptedRecipe)?.name;
       if (uncertain) return route.abort();
       return json(receipt());
     }
     if (path.includes('/image-generations/')) {
       if (request.method() === 'GET') imageReads.push(path);
       if (path.endsWith('/image')) return route.fulfill({ contentType: 'image/png', body: png });
+      const profileProbe = [...probes.values()].find((probe) =>
+        path.includes('/image-generations/' + probe.job.requestId),
+      );
+      if (profileProbe) return json(profileProbe.job);
       if (path.endsWith('/cancel')) {
         imageCancels.push({ method: request.method(), path });
         state = 'cancelled';
@@ -265,6 +625,80 @@ async function imageFixture(page: Page) {
     imagePosts,
     imageReads,
     imageCancels,
+    imports,
+    checks,
+    publications,
+    probePosts,
+    probeReads,
+    probeCancels,
+    catalog: () => catalog,
+    catalogReads: () => catalogReads,
+    catalogUnavailable: (value = true) => {
+      catalogUnavailable = value;
+    },
+    updateProfiles: (
+      update: (
+        profiles: readonly AiImageProfileAdminEntry[],
+      ) => readonly AiImageProfileAdminEntry[],
+    ) => {
+      catalog = { ...catalog, profiles: update(catalog.profiles) };
+    },
+    discoverCheckpoint: (filename: string) => {
+      catalog = {
+        ...catalog,
+        discovery: {
+          ...catalog.discovery,
+          checkpoints: [...catalog.discovery.checkpoints, filename],
+        },
+      };
+    },
+    disableGeneration: () => {
+      imageConfig = { ...imageConfig, enabled: false };
+    },
+    uncertainProbe: (missing = false) => {
+      uncertainProbe = true;
+      probeMissing = missing;
+    },
+    denyProbe: (status: number, code: string) => {
+      deniedProbe = { status, code };
+    },
+    seedLegacyJob: (id: string) => {
+      requestId = id;
+      acceptedRecipe = imageConfig.recipe;
+      acceptedProfileName = catalog.profiles.find((entry) => entry.recipe === acceptedRecipe)?.name;
+    },
+    completeProbe: () => {
+      for (const [id, probe] of probes) {
+        const preset = AI_IMAGE_PRESETS.find((entry) => entry.id === probe.size)!;
+        probes.set(id, {
+          ...probe,
+          elapsedMs: 12600,
+          imageSha256: 'b'.repeat(64),
+          job: {
+            ...probe.job,
+            state: 'complete',
+            image: {
+              requestId: id,
+              recipe: probe.recipe,
+              profileName: probe.job.profileName!,
+              width: preset.width,
+              height: preset.height,
+              mimeType: 'image/png',
+              sizeBytes: png.length,
+              downloadUrl: '/ignored-untrusted-probe-url',
+            },
+          },
+        });
+        catalog = {
+          ...catalog,
+          profiles: catalog.profiles.map((entry) =>
+            entry.recipe === probe.recipe
+              ? { ...entry, approvedSizes: [...new Set([...entry.approvedSizes, probe.size])] }
+              : entry,
+          ),
+        };
+      }
+    },
     complete: () => {
       state = 'complete';
     },
@@ -374,12 +808,13 @@ test('image workbench: responsive settings and an explicit preview', async ({ pa
     .getByRole('textbox', { name: 'Описание тестового изображения' })
     .fill('Школьный робот на светлом фоне');
   await page.getByRole('button', { name: 'Сгенерировать' }).click();
-  await expect.poll(() => fixture.imagePosts.length).toBe(1);
-  expect(fixture.imagePosts[0]).toMatchObject({
+  await expect.poll(() => fixture.probePosts.length).toBe(1);
+  expect(fixture.probePosts[0]).toMatchObject({
     prompt: 'Школьный робот на светлом фоне',
-    size: 1024,
+    size: 768,
   });
-  fixture.complete();
+  expect(fixture.imagePosts).toHaveLength(0);
+  fixture.completeProbe();
   await expect(page.getByRole('img', { name: 'Созданное изображение' })).toBeVisible({
     timeout: 18000,
   });
@@ -446,6 +881,579 @@ test('explicit image mode routes one GPU job without a text-model request', asyn
   expect(textPosts).toEqual([]);
 });
 
+test('a published SDXL profile works while the default profile has no compatible sizes', async ({
+  page,
+}) => {
+  const fixture = await imageFixture(page);
+  fixture.updateProfiles((profiles) =>
+    profiles.map((entry) =>
+      entry.recipe === 'sdxl-base-1.0@1'
+        ? { ...entry, availableToUsers: true, publishedSizes: [768], approvedSizes: [768] }
+        : {
+            ...entry,
+            ready: false,
+            reason: 'Энкодер этого профиля не установлен.',
+            issues: [
+              {
+                code: 'model_missing',
+                message: 'Энкодер не установлен.',
+                remedy: 'Выберите другой проверенный профиль.',
+              },
+            ],
+          },
+    ),
+  );
+  await page.goto('/#/ai');
+  await page.getByLabel('Инструменты чата').click();
+  await expect(page.getByRole('button', { name: 'Изображение', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Изображение', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Модель изображения', exact: true })).toContainText(
+    'SDXL Base 1.0',
+  );
+  await expect(page.getByRole('combobox', { name: 'Размер изображения', exact: true })).toHaveValue(
+    '768',
+  );
+  await page.getByRole('textbox', { name: 'Сообщение ИИ' }).fill('Учебный робот SDXL');
+  await page.getByRole('button', { name: 'Создать изображение', exact: true }).click();
+  await expect.poll(() => fixture.imagePosts.length).toBe(1);
+  expect(fixture.imagePosts[0]).toMatchObject({ recipe: 'sdxl-base-1.0@1', size: 768 });
+  fixture.complete();
+  await expect(page.getByRole('img', { name: 'Созданное изображение' })).toBeVisible();
+  fixture.updateProfiles((profiles) =>
+    profiles.map((entry) => ({ ...entry, name: 'Новое имя в каталоге' })),
+  );
+  await page.reload();
+  await page.getByRole('button', { name: 'Локальные изображения', exact: true }).click();
+  await expect(page.locator('.ai-image-prompt-heading strong')).toContainText('SDXL Base 1.0');
+  await expect(page.locator('.ai-image-prompt-heading strong')).not.toContainText(
+    'Новое имя в каталоге',
+  );
+  expect(fixture.imagePosts).toHaveLength(1);
+  expect(fixture.probePosts).toHaveLength(0);
+});
+
+test('refreshing profile choices keeps a removed selected version and disables its submission', async ({
+  page,
+}) => {
+  const fixture = await imageFixture(page);
+  fixture.updateProfiles((profiles) =>
+    profiles.map((entry) =>
+      entry.recipe === 'sdxl-base-1.0@1'
+        ? { ...entry, availableToUsers: true, publishedSizes: [768], approvedSizes: [768] }
+        : entry,
+    ),
+  );
+  await page.goto('/#/ai');
+  await page.getByLabel('Инструменты чата').click();
+  await page.getByRole('button', { name: 'Генерация изображений', exact: true }).click();
+  await page.getByRole('option', { name: 'SDXL Base 1.0', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Сообщение ИИ' }).fill('Не заменять выбранный профиль');
+  fixture.updateProfiles((profiles) =>
+    profiles.map((entry) =>
+      entry.recipe === 'sdxl-base-1.0@1'
+        ? { ...entry, availableToUsers: false, publishedSizes: [] }
+        : entry,
+    ),
+  );
+  await page.getByRole('button', { name: 'Модель изображения', exact: true }).click();
+  await expect(
+    page.getByRole('option', { name: 'Выбранный профиль недоступен', exact: true }),
+  ).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Модель изображения', exact: true })).toContainText(
+    'Выбранный профиль недоступен',
+  );
+  await expect(
+    page.getByRole('button', { name: 'Создать изображение', exact: true }),
+  ).toBeDisabled();
+  await page.getByRole('textbox', { name: 'Сообщение ИИ' }).press('Enter');
+  await expect(page.getByRole('textbox', { name: 'Сообщение ИИ' })).toHaveValue(
+    'Не заменять выбранный профиль',
+  );
+  expect(fixture.imagePosts).toHaveLength(0);
+});
+
+async function fillProfileEditor(page: Page, manifest: AiImageProfileManifest) {
+  const editor = page.getByRole('region', { name: 'Редактор профиля', exact: true });
+  await editor.getByLabel('Название профиля', { exact: true }).fill(manifest.name);
+  await editor.getByLabel('Идентификатор профиля', { exact: true }).fill(manifest.id);
+  await editor.getByLabel('Версия профиля', { exact: true }).fill(String(manifest.version));
+  await editor.getByLabel('Архитектура', { exact: true }).fill(manifest.architecture);
+  await editor.getByLabel('Выходной узел SaveImage', { exact: true }).fill(manifest.outputNode);
+  const workflow = editor.getByLabel('Workflow JSON', { exact: true });
+  if (!(await workflow.isVisible()))
+    await editor.getByText('Workflow и явные привязки JSON', { exact: true }).click();
+  await workflow.fill(JSON.stringify(manifest.workflow, null, 2));
+  await editor
+    .getByLabel('Привязки входов JSON', { exact: true })
+    .fill(JSON.stringify(manifest.slots, null, 2));
+  await editor
+    .getByLabel('Привязки моделей JSON', { exact: true })
+    .fill(JSON.stringify(manifest.models, null, 2));
+  await editor
+    .getByLabel('Параметры по умолчанию JSON', { exact: true })
+    .fill(JSON.stringify(manifest.defaults, null, 2));
+  return editor;
+}
+
+test('data-only profile import requires an explicit check, owned probe and separate publication', async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60000);
+  const fixture = await imageFixture(page);
+  const source = fixture.catalog().profiles.find((entry) => entry.recipe === 'sdxl-base-1.0@1')!;
+  const manifest: AiImageProfileManifest = {
+    ...source.manifest,
+    id: 'sdxl-classroom-import',
+    version: 1,
+    name: 'SDXL — импортированный профиль урока',
+    sizes: [768],
+  };
+  await page.goto('/#/admin/ai?section=comfyui');
+  await page.getByRole('button', { name: 'Добавить профиль', exact: true }).click();
+  const editor = await fillProfileEditor(page, manifest);
+  await editor.getByRole('button', { name: 'Сохранить профиль', exact: true }).click();
+  await expect.poll(() => fixture.imports.length).toBe(1);
+  expect(fixture.imports[0]).toMatchObject({
+    ...manifest,
+    registryVersion: 3,
+    requestId: expect.any(String),
+  });
+  await expect(page.getByLabel('Профиль для настройки', { exact: true })).toHaveValue(
+    'sdxl-classroom-import@1',
+  );
+  expect(fixture.probePosts).toHaveLength(0);
+  expect(fixture.imagePosts).toHaveLength(0);
+  await page.getByRole('button', { name: 'Проверить совместимость', exact: true }).click();
+  await expect.poll(() => fixture.checks.length).toBe(1);
+  expect(fixture.checks[0]).toMatchObject({
+    recipe: 'sdxl-classroom-import@1',
+    profileDigest: fixture.catalog().profiles.at(-1)!.digest,
+    endpointRevision: 2,
+    endpointFingerprint: 'a'.repeat(64),
+  });
+  const publication = page.getByRole('region', { name: 'Доступность профиля', exact: true });
+  await expect(
+    publication.getByLabel('Предоставить размер 768 × 768', { exact: true }),
+  ).toBeDisabled();
+  expect(fixture.publications).toHaveLength(0);
+  await page
+    .getByLabel('Описание тестового изображения', { exact: true })
+    .fill('Проба собственного профиля');
+  await page.getByRole('button', { name: 'Сгенерировать', exact: true }).click();
+  await expect.poll(() => fixture.probePosts.length).toBe(1);
+  expect(fixture.probePosts[0]).toMatchObject({
+    recipe: 'sdxl-classroom-import@1',
+    size: 768,
+    profileDigest: fixture.catalog().profiles.at(-1)!.digest,
+    endpointRevision: 2,
+  });
+  fixture.completeProbe();
+  await expect(page.getByRole('img', { name: 'Созданное изображение' })).toBeVisible({
+    timeout: 18000,
+  });
+  await expect(
+    publication.getByLabel('Предоставить размер 768 × 768', { exact: true }),
+  ).toBeEnabled();
+  expect(fixture.publications).toHaveLength(0);
+  await publication.getByLabel('Доступен пользователям', { exact: true }).check();
+  await publication.getByLabel('Предоставить размер 768 × 768', { exact: true }).check();
+  await publication.getByRole('button', { name: 'Сохранить доступность', exact: true }).click();
+  await expect.poll(() => fixture.publications.length).toBe(1);
+  expect(fixture.publications[0]).toMatchObject({
+    recipe: 'sdxl-classroom-import@1',
+    availableToUsers: true,
+    sizes: [768],
+    registryVersion: 4,
+  });
+  await expect(
+    publication.getByText('Доступность профиля сохранена. Генерация не запускалась.', {
+      exact: true,
+    }),
+  ).toBeVisible();
+  const download = page.waitForEvent('download');
+  await page.getByRole('link', { name: /^Скачать изображение ·/u }).click();
+  expect((await download).suggestedFilename()).toContain(
+    String(fixture.probePosts[0]!['requestId']),
+  );
+  for (const width of [1440, 1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 950 });
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await noOverflow(page);
+      await page.screenshot({
+        path: testInfo.outputPath(`profile-import-probe-publication-${width}-${scheme}.png`),
+        fullPage: true,
+      });
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 950 });
+  await page.goto('/#/ai');
+  await page.getByLabel('Инструменты чата').click();
+  await page.getByRole('button', { name: 'Генерация изображений', exact: true }).click();
+  await page.getByRole('option', { name: manifest.name, exact: true }).click();
+  await page
+    .getByRole('textbox', { name: 'Сообщение ИИ' })
+    .fill('Пользовательский рисунок новым профилем');
+  await page.getByRole('button', { name: 'Создать изображение', exact: true }).click();
+  await expect.poll(() => fixture.imagePosts.length).toBe(1);
+  expect(fixture.imagePosts[0]).toMatchObject({ recipe: 'sdxl-classroom-import@1', size: 768 });
+  expect(fixture.probePosts).toHaveLength(1);
+  expect(fixture.errors).toEqual([]);
+});
+
+test('an unsafe imported workflow shows the server remedy without a probe or publication', async ({
+  page,
+}) => {
+  const fixture = await imageFixture(page);
+  const source = fixture.catalog().profiles.find((entry) => entry.recipe === 'sdxl-base-1.0@1')!;
+  const manifest: AiImageProfileManifest = {
+    ...source.manifest,
+    id: 'unsafe-import',
+    name: 'Неподдерживаемый workflow',
+    sizes: [768],
+    workflow: {
+      ...source.manifest.workflow,
+      unsafe: { class_type: 'ExecutePython', inputs: { code: 'return 7' } },
+    },
+  };
+  await page.goto('/#/admin/ai?section=comfyui');
+  await page.getByRole('button', { name: 'Добавить профиль', exact: true }).click();
+  const editor = await fillProfileEditor(page, manifest);
+  await editor.getByRole('button', { name: 'Сохранить профиль', exact: true }).click();
+  await expect(editor.getByRole('alert')).toContainText('ExecutePython не разрешён');
+  await expect(editor.getByRole('alert')).toContainText('Удалите исполняемый код');
+  expect(fixture.imports).toHaveLength(1);
+  expect(fixture.catalog().profiles).toHaveLength(3);
+  expect(fixture.probePosts).toHaveLength(0);
+  expect(fixture.imagePosts).toHaveLength(0);
+  expect(fixture.publications).toHaveLength(0);
+});
+
+test('architecture controls create a new version and catalog refresh preserves its unsaved draft', async ({
+  page,
+}) => {
+  const fixture = await imageFixture(page);
+  await page.goto('/#/admin/ai?section=comfyui');
+  await page.getByRole('button', { name: 'Создать новую версию', exact: true }).click();
+  const editor = page.getByRole('region', { name: 'Редактор профиля', exact: true });
+  await expect(editor.getByLabel('Количество шагов', { exact: true })).toHaveValue('4');
+  await expect(editor.getByLabel('CFG', { exact: true })).toHaveCount(0);
+  await expect(editor.getByLabel('Scheduler', { exact: true })).toHaveCount(0);
+  await editor
+    .getByLabel('Название профиля', { exact: true })
+    .fill('FLUX — неизменяемый профиль следующего урока');
+  await editor.getByLabel('Количество шагов', { exact: true }).fill('8');
+  const reads = fixture.catalogReads();
+  await page.getByRole('button', { name: 'Обновить каталог', exact: true }).click();
+  await expect.poll(() => fixture.catalogReads()).toBeGreaterThan(reads);
+  await expect(editor.getByLabel('Название профиля', { exact: true })).toHaveValue(
+    'FLUX — неизменяемый профиль следующего урока',
+  );
+  await expect(editor.getByLabel('Количество шагов', { exact: true })).toHaveValue('8');
+  let confirmations = 0;
+  page.once('dialog', async (dialog) => {
+    confirmations += 1;
+    await dialog.dismiss();
+  });
+  await page.getByRole('tab', { name: 'Инструменты', exact: true }).click();
+  await expect(editor).toBeVisible();
+  expect(confirmations).toBe(1);
+  await editor.getByRole('button', { name: 'Сохранить профиль', exact: true }).click();
+  await expect.poll(() => fixture.imports.length).toBe(1);
+  expect(fixture.imports[0]).toMatchObject({
+    version: 2,
+    defaults: { steps: 8 },
+    workflow: { '8': { inputs: { steps: 8 } } },
+  });
+  expect(fixture.catalog().profiles[0]!.manifest.defaults.steps).toBe(4);
+  expect(fixture.probePosts).toHaveLength(0);
+  expect(fixture.publications).toHaveLength(0);
+});
+
+test('a lost admin probe POST and GET404 retain the same receipt across reload and profile changes', async ({
+  page,
+}) => {
+  const fixture = await imageFixture(page);
+  fixture.uncertainProbe(true);
+  await page.goto('/#/admin/ai?section=comfyui');
+  await page
+    .getByLabel('Описание тестового изображения', { exact: true })
+    .fill('Не повторять неизвестную пробу');
+  await page.getByRole('button', { name: 'Сгенерировать', exact: true }).click();
+  await expect.poll(() => fixture.probePosts.length).toBe(1);
+  const id = String(fixture.probePosts[0]!['requestId']);
+  await expect.poll(() => fixture.probeReads.includes(id)).toBe(true);
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.reload();
+  await page.getByLabel('Профиль для настройки', { exact: true }).selectOption('sdxl-base-1.0@1');
+  await page.getByRole('button', { name: 'Обновить каталог', exact: true }).click();
+  await page.getByRole('button', { name: 'Проверить статус пробы', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Сгенерировать', exact: true })).toBeDisabled();
+  await expect
+    .poll(() => fixture.probeReads.filter((value) => value === id).length)
+    .toBeGreaterThan(1);
+  expect(fixture.probePosts).toHaveLength(1);
+  expect(fixture.imagePosts).toHaveLength(0);
+  expect(fixture.probeCancels).toHaveLength(0);
+  expect(
+    await page.evaluate(
+      (request) => Object.values(sessionStorage).some((value) => value.includes(request)),
+      id,
+    ),
+  ).toBe(true);
+});
+
+test('a legacy admin preview UUID is recovered before allowing any new profile probe', async ({
+  page,
+}) => {
+  const fixture = await imageFixture(page);
+  const requestId = '20000000-0000-4000-8000-000000000088';
+  fixture.seedLegacyJob(requestId);
+  await page.addInitScript(
+    ({ thread, request }) => {
+      sessionStorage.setItem(
+        'asa-ai-image-admin-preview:30000000-0000-4000-8000-000000000001',
+        thread,
+      );
+      sessionStorage.setItem('asa-ai-image:personal:' + thread, request);
+    },
+    { thread: fixture.threadId, request: requestId },
+  );
+  await page.route('**/api/ai/threads/*/image-generations/' + requestId, (route) =>
+    route.fulfill({
+      status: 404,
+      json: { error: { code: 'ai_image_not_found', message: 'Исход не подтверждён.' } },
+    }),
+  );
+  await page.goto('/#/admin/ai?section=comfyui');
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Восстанавливаем прежнее задание' }),
+  ).toBeVisible();
+  await page.getByLabel('Профиль для настройки', { exact: true }).selectOption('sdxl-base-1.0@1');
+  await expect(page.getByRole('button', { name: 'Сгенерировать', exact: true })).toBeDisabled();
+  expect(
+    await page.evaluate(
+      (thread) => sessionStorage.getItem('asa-ai-image:personal:' + thread),
+      fixture.threadId,
+    ),
+  ).toBe(requestId);
+  expect(fixture.imagePosts).toHaveLength(0);
+  expect(fixture.probePosts).toHaveLength(0);
+});
+
+test('catalog errors and empty discovery leave drafts reviewable and never dispatch generation', async ({
+  page,
+}, testInfo) => {
+  const fixture = await imageFixture(page);
+  await page.goto('/#/admin/ai?section=comfyui');
+  await page.getByRole('button', { name: 'Создать новую версию', exact: true }).click();
+  const editor = page.getByRole('region', { name: 'Редактор профиля', exact: true });
+  await editor
+    .getByLabel('Название профиля', { exact: true })
+    .fill('Черновик сохраняется при ошибке каталога');
+  fixture.catalogUnavailable();
+  await page.getByRole('button', { name: 'Обновить каталог', exact: true }).click();
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'Каталог временно недоступен' }),
+  ).toBeVisible();
+  await expect(editor.getByLabel('Название профиля', { exact: true })).toHaveValue(
+    'Черновик сохраняется при ошибке каталога',
+  );
+  for (const width of [1440, 1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 950 });
+    await noOverflow(page);
+    await page.screenshot({
+      path: testInfo.outputPath(`profile-catalog-error-${width}.png`),
+      fullPage: true,
+    });
+  }
+  fixture.catalogUnavailable(false);
+  fixture.updateProfiles(() => []);
+  await page.getByRole('button', { name: 'Обновить каталог', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Профилей пока нет' })).toBeVisible();
+  await expect(editor.getByLabel('Название профиля', { exact: true })).toHaveValue(
+    'Черновик сохраняется при ошибке каталога',
+  );
+  expect(fixture.probePosts).toHaveLength(0);
+  expect(fixture.imports).toHaveLength(0);
+  expect(fixture.imagePosts).toHaveLength(0);
+});
+
+test('profile editor supports long names, discovered model paths, keyboard actions and four viewport widths', async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60000);
+  const fixture = await imageFixture(page);
+  const filename =
+    'classroom/' + 'длинное-название-проверенной-модели-'.repeat(4) + 'sdxl.safetensors';
+  fixture.discoverCheckpoint(filename);
+  await page.goto('/#/admin/ai?section=comfyui');
+  await page.getByLabel('Профиль для настройки', { exact: true }).selectOption('sdxl-base-1.0@1');
+  await page.getByRole('button', { name: 'Создать новую версию', exact: true }).click();
+  const editor = page.getByRole('region', { name: 'Редактор профиля', exact: true });
+  const name =
+    'SDXL — профиль для учебной иллюстрации с длинным русским названием и подробным обозначением неизменяемой версии';
+  await editor.getByLabel('Название профиля', { exact: true }).fill(name);
+  const modelFile = editor.getByLabel('Файл модели checkpoint.ckpt_name', { exact: true });
+  await modelFile.selectOption(filename);
+  await expect(modelFile).toHaveValue(filename);
+  await expect(editor.getByLabel('Количество шагов', { exact: true })).toHaveValue('20');
+  await expect(editor.getByLabel('CFG', { exact: true })).toHaveValue('7');
+  await expect(editor.getByLabel('Scheduler', { exact: true })).toHaveValue('normal');
+  await editor.getByText('Workflow и явные привязки JSON', { exact: true }).click();
+  expect(
+    JSON.parse(await editor.getByLabel('Workflow JSON', { exact: true }).inputValue()),
+  ).toMatchObject({ checkpoint: { inputs: { ckpt_name: filename } } });
+  expect(
+    JSON.parse(await editor.getByLabel('Привязки моделей JSON', { exact: true }).inputValue()),
+  ).toContainEqual(expect.objectContaining({ filename, role: 'checkpoint' }));
+  for (const width of [1440, 1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 950 });
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      const save = editor.getByRole('button', { name: 'Сохранить профиль', exact: true });
+      await save.scrollIntoViewIfNeeded();
+      await save.focus();
+      await expect(save).toBeFocused();
+      await expect(save).toBeInViewport();
+      await expect(save).toHaveText('Сохранить профиль');
+      await noOverflow(page);
+      await page.screenshot({
+        path: testInfo.outputPath(`profile-editor-${width}-${scheme}.png`),
+        fullPage: true,
+      });
+    }
+  }
+  expect(fixture.imports).toHaveLength(0);
+  expect(fixture.probePosts).toHaveLength(0);
+  expect(fixture.imagePosts).toHaveLength(0);
+  expect(fixture.errors).toEqual([]);
+});
+
+test('catalog loading keeps generation disabled and exposes one loading state', async ({
+  page,
+}, testInfo) => {
+  const fixture = await imageFixture(page);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/admin/v1/ai/images/catalog', async (route) => {
+    await held;
+    await route.fallback();
+  });
+  try {
+    await page.goto('/#/admin/ai?section=comfyui');
+    await expect(
+      page.getByRole('status').filter({ hasText: 'Обновляем каталог и совместимость профилей' }),
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Сгенерировать', exact: true })).toBeDisabled();
+    for (const width of [1440, 1024, 390, 320]) {
+      await page.setViewportSize({ width, height: 950 });
+      await noOverflow(page);
+      await page.screenshot({
+        path: testInfo.outputPath(`profile-catalog-loading-${width}.png`),
+        fullPage: true,
+      });
+    }
+  } finally {
+    release();
+  }
+  await expect(page.getByLabel('Профиль для настройки', { exact: true })).toBeVisible();
+  expect(fixture.probePosts).toHaveLength(0);
+});
+
+test('an administrator may probe an unpublished profile with public generation disabled and cancel only that probe', async ({
+  page,
+}) => {
+  const fixture = await imageFixture(page);
+  fixture.disableGeneration();
+  await page.goto('/#/admin/ai?section=comfyui');
+  await page.getByLabel('Профиль для настройки', { exact: true }).selectOption('sdxl-base-1.0@1');
+  await page
+    .getByLabel('Описание тестового изображения', { exact: true })
+    .fill('Только собственная административная проба');
+  await expect(page.getByRole('button', { name: 'Сгенерировать', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Сгенерировать', exact: true }).click();
+  await expect.poll(() => fixture.probePosts.length).toBe(1);
+  await page.getByRole('button', { name: 'Отменить пробу', exact: true }).click();
+  await expect.poll(() => fixture.probeCancels.length).toBe(1);
+  expect(fixture.probeCancels).toEqual([fixture.probePosts[0]!['requestId']]);
+  expect(fixture.imagePosts).toHaveLength(0);
+  expect(fixture.imageCancels).toHaveLength(0);
+  expect(fixture.publications).toHaveLength(0);
+});
+
+test('compact tool settings and a recovered native tool image retain their shared layout and immutable label', async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(60000);
+  const fixture = await imageFixture(page);
+  const requestId = '20000000-0000-4000-8000-000000000066';
+  const profileName = 'SDXL — сохранённая проверка инструмента с длинным русским названием профиля';
+  fixture.seedLegacyJob(requestId);
+  fixture.complete();
+  await page.addInitScript(
+    ({ thread, request }) => {
+      sessionStorage.setItem(
+        'asa-ai-tool-probe:v1:30000000-0000-4000-8000-000000000001',
+        JSON.stringify({ thread, request, tool: 'generate_image' }),
+      );
+    },
+    { thread: fixture.threadId, request: requestId },
+  );
+  const job: AiImageGenerationJob = {
+    threadId: fixture.threadId,
+    requestId,
+    recipe: 'sdxl-base-1.0@1',
+    profileName,
+    prompt: 'Сохранённая проба инструмента',
+    state: 'complete',
+    createdAt: '2026-12-01T00:00:00Z',
+    cancelRequested: false,
+    errorCode: null,
+    image: {
+      requestId,
+      recipe: 'sdxl-base-1.0@1',
+      profileName,
+      width: 512,
+      height: 512,
+      mimeType: 'image/png',
+      sizeBytes: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aMfoAAAAASUVORK5CYII=',
+        'base64',
+      ).length,
+      downloadUrl: '/ignored-tool-preview',
+    },
+  };
+  await page.route('**/api/ai/threads/*/requests/*/image-generation', (route) =>
+    route.fulfill({ json: job }),
+  );
+  await page.route('**/api/ai/threads/*/image-generations/' + requestId, (route) =>
+    route.fulfill({ json: job }),
+  );
+  await page.goto('/#/admin/ai?section=tools&tool=generate_image');
+  await page.getByRole('button', { name: 'Проверить результат', exact: true }).click();
+  await expect(page.getByRole('img', { name: 'Созданное изображение' })).toBeVisible();
+  await expect(page.locator('.ai-image-prompt-heading strong')).toContainText(profileName);
+  await expect(page.getByLabel('Профиль по умолчанию', { exact: true })).toBeVisible();
+  for (const width of [1440, 1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 950 });
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await noOverflow(page);
+      await page.screenshot({
+        path: testInfo.outputPath(`profile-tools-consumer-${width}-${scheme}.png`),
+        fullPage: true,
+      });
+    }
+  }
+  expect(fixture.imagePosts).toHaveLength(0);
+  expect(fixture.probePosts).toHaveLength(0);
+  expect(fixture.errors).toEqual([]);
+});
+
 test('image Auto sends a native image-tool allowance from plain chat without opening tools', async ({
   page,
 }) => {
@@ -487,10 +1495,26 @@ for (const width of [1440, 1024, 390, 320]) {
       await page.setViewportSize({ width, height: 1000 });
       await page.addInitScript((value) => localStorage.setItem('asa-ai-chat-theme', value), theme);
       const fixture = await imageFixture(page);
+      const longName =
+        'FLUX.2 Klein 4B — сохранённый учебный профиль с длинным русским названием и дополнительным описанием версии';
+      fixture.updateProfiles((profiles) =>
+        profiles.map((profile, index) =>
+          index === 0
+            ? { ...profile, name: longName, manifest: { ...profile.manifest, name: longName } }
+            : profile,
+        ),
+      );
       await page.goto('/#/ai');
       await page.getByLabel('Инструменты чата').click();
       await page.getByRole('button', { name: 'Изображение', exact: true }).click();
       const mode = page.getByRole('region', { name: 'Создать изображение' });
+      await page.getByRole('button', { name: 'Модель изображения', exact: true }).click();
+      await expect(page.getByRole('option', { name: longName, exact: true })).toBeVisible();
+      await noOverflow(page);
+      await page.screenshot({
+        path: testInfo.outputPath(`image-profile-picker-${width}-${theme}.png`),
+      });
+      await page.keyboard.press('Escape');
       await page
         .getByRole('textbox', { name: 'Сообщение ИИ' })
         .fill(
@@ -505,6 +1529,7 @@ for (const width of [1440, 1024, 390, 320]) {
       await expect(page.getByRole('img', { name: 'Созданное изображение' })).toBeVisible({
         timeout: 18000,
       });
+      await expect(page.locator('.ai-image-prompt-heading strong')).toContainText(longName);
       await expect(page.getByRole('button', { name: 'Новый вариант ответа' })).toHaveCount(0);
       const download = page.waitForEvent('download');
       await page.getByRole('link', { name: /^Скачать изображение ·/u }).click();

@@ -1,11 +1,15 @@
-import { AI_IMAGE_PRESETS, AI_IMAGE_UNAVAILABLE } from '@asa-lab/contracts';
+import {
+  AI_IMAGE_PRESETS,
+  AI_IMAGE_UNAVAILABLE,
+  type AiImageGenerationStatus,
+} from '@asa-lab/contracts';
 // @vitest-environment jsdom
-import { act, createElement } from 'react';
+import { act, createElement, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { call } from '../api-call';
 import { fetchWithSessionRefresh } from '../session-fetch';
-import { AiImageGeneration } from './AiImageGeneration';
+import { AiImageGeneration, imageGenerationStatusShape } from './AiImageGeneration';
 import { AiGeneratedImage, generatedImagePath } from './AiGeneratedImage';
 
 vi.mock('../api-call', () => ({ call: vi.fn() }));
@@ -53,7 +57,11 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
-async function render(threadId = THREAD, seatId?: string) {
+async function render(
+  threadId = THREAD,
+  seatId?: string,
+  options: Partial<ComponentProps<typeof AiImageGeneration>> = {},
+) {
   await act(async () =>
     root.render(
       createElement(AiImageGeneration, {
@@ -63,6 +71,7 @@ async function render(threadId = THREAD, seatId?: string) {
         createThread: async () => THREAD,
         onComplete: complete,
         onClose: vi.fn(),
+        ...options,
       }),
     ),
   );
@@ -113,6 +122,7 @@ it.each([
   [400, 'Неверный идентификатор запроса.'],
   [400, 'Размер больше не разрешён.'],
   [403, 'Генерация изображений выключена.'],
+  [409, 'Версия профиля больше не доступна.'],
   [429, 'Видеокарта занята.'],
   [503, 'Локальная генерация больше не готова.'],
 ] as const)(
@@ -179,6 +189,8 @@ it.each([
   [500, 'ai_image_not_admitted'],
   [400, 'proxy_error'],
   [403, 'ai_image_denied'],
+  [409, 'ai_image_conflict'],
+  [401, 'ai_image_not_admitted'],
   [429, 'proxy_throttle'],
 ] as const)(
   'preserves an uncertain %s/%s POST even when every recovery GET is 404',
@@ -389,4 +401,177 @@ it('shows the same six exact dimensions in the image composer', async () => {
     AI_IMAGE_PRESETS.map((p) => p.label),
   );
   expect(sizes.textContent).not.toContain('512');
+});
+
+const profileStatus: AiImageGenerationStatus = {
+  ...status,
+  recipe: 'flux2-klein-4b-v1',
+  ready: false,
+  sizes: [],
+  profiles: [
+    {
+      recipe: 'flux2-klein-4b-v1',
+      name: 'FLUX FP4',
+      architecture: 'flux',
+      ready: false,
+      reason: 'Missing encoder',
+      sizes: [],
+    },
+    {
+      recipe: 'sdxl-study@1',
+      name: 'SDXL для урока',
+      architecture: 'sdxl',
+      ready: true,
+      reason: null,
+      sizes: [768, 1280],
+    },
+  ],
+};
+
+it('accepts an empty default size list only with a valid published profile projection', () => {
+  expect(imageGenerationStatusShape(profileStatus)).toBe(true);
+  expect(imageGenerationStatusShape({ ...status, sizes: [] })).toBe(false);
+  expect(
+    imageGenerationStatusShape({ ...profileStatus, profiles: [{ recipe: 'sdxl-study@1' }] }),
+  ).toBe(false);
+  expect(
+    imageGenerationStatusShape({
+      ...profileStatus,
+      profiles: [profileStatus.profiles![1], profileStatus.profiles![1]],
+    }),
+  ).toBe(false);
+});
+
+it('admits an explicit ready SDXL profile even when the default is incompatible', async () => {
+  vi.mocked(call).mockImplementation(async (path, init) => {
+    if (path.endsWith('/status')) return { ok: true, status: 200, data: profileStatus };
+    if (init?.method === 'POST') {
+      const input = JSON.parse(String(init.body));
+      expect(input).toMatchObject({ recipe: 'sdxl-study@1', size: 768, prompt: 'A bird' });
+      expect(sessionStorage.getItem('asa-ai-image:personal:' + THREAD)).toBe(input.requestId);
+      return {
+        ok: true,
+        status: 201,
+        data: { ...job, requestId: input.requestId, recipe: input.recipe },
+      };
+    }
+    return { ok: false, status: 404, error: { code: 'not_found', message: 'unknown' } };
+  });
+  await render(THREAD, undefined, { selectedRecipe: 'sdxl-study@1' });
+  const sizes = host.querySelector<HTMLSelectElement>('select[aria-label="Размер изображения"]')!;
+  expect(Array.from(sizes.options).map((option) => option.value)).toEqual(['768', '1280']);
+  await prompt('A bird');
+  const create = host.querySelector<HTMLButtonElement>('button[aria-label="Создать изображение"]')!;
+  expect(create.disabled).toBe(false);
+  await act(async () => create.click());
+  expect(vi.mocked(call).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+});
+
+it('keeps a removed explicit profile unavailable instead of substituting a ready new default', async () => {
+  const onStateChange = vi.fn();
+  await render(THREAD, undefined, {
+    headless: true,
+    providedStatus: profileStatus,
+    selectedRecipe: 'sdxl-study@1',
+    onStateChange,
+  });
+  expect(onStateChange.mock.lastCall?.[0]).toMatchObject({ canSubmit: true, sizes: [768, 1280] });
+  await render(THREAD, undefined, {
+    headless: true,
+    providedStatus: {
+      ...profileStatus,
+      ready: true,
+      recipe: 'flux2-klein-4b-v1',
+      sizes: [1024],
+      profiles: [{ ...profileStatus.profiles![0]!, ready: true, sizes: [1024], reason: null }],
+    },
+    selectedRecipe: 'sdxl-study@1',
+    onStateChange,
+  });
+  expect(onStateChange.mock.lastCall?.[0]).toMatchObject({ canSubmit: false, sizes: [] });
+  expect(onStateChange.mock.lastCall?.[0].notice).toContain('Выбранный профиль больше недоступен');
+  expect(vi.mocked(call).mock.calls.every(([, init]) => !init?.method)).toBe(true);
+});
+
+it('waits for the profile size before the existing automatic submission and sends only once', async () => {
+  vi.useFakeTimers();
+  vi.mocked(call).mockImplementation(async (path, init) => {
+    if (path.endsWith('/status')) return { ok: true, status: 200, data: profileStatus };
+    if (init?.method === 'POST') {
+      const input = JSON.parse(String(init.body));
+      return { ok: true, status: 201, data: { ...job, requestId: input.requestId } };
+    }
+    return { ok: false, status: 404, error: { code: 'not_found', message: 'unknown' } };
+  });
+  await render(THREAD, undefined, {
+    selectedRecipe: 'sdxl-study@1',
+    initialPrompt: 'A bird',
+    autoSubmit: true,
+  });
+  await act(async () => vi.advanceTimersByTime(16000));
+  const writes = vi.mocked(call).mock.calls.filter(([, init]) => init?.method === 'POST');
+  expect(writes).toHaveLength(1);
+  expect(JSON.parse(String(writes[0]![1]!.body))).toMatchObject({
+    recipe: 'sdxl-study@1',
+    size: 768,
+    prompt: 'A bird',
+  });
+});
+
+it('recovers the original UUID after a lost profile POST even if the selected profile changes', async () => {
+  vi.useFakeTimers();
+  const available: AiImageGenerationStatus = {
+    ...profileStatus,
+    profiles: profileStatus.profiles!.map((profile) => ({
+      ...profile,
+      ready: true,
+      sizes: [768],
+      reason: null,
+    })),
+  };
+  vi.mocked(call).mockImplementation(async (path, init) => {
+    if (path.endsWith('/status')) return { ok: true, status: 200, data: available };
+    if (init?.method === 'POST')
+      return { ok: false, status: 0, error: { code: 'network', message: 'unknown' } };
+    return { ok: false, status: 404, error: { code: 'not_found', message: 'unknown' } };
+  });
+  await render(THREAD, undefined, { selectedRecipe: 'sdxl-study@1' });
+  await prompt('A bird');
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('button[aria-label="Создать изображение"]')!.click(),
+  );
+  const writes = () => vi.mocked(call).mock.calls.filter(([, init]) => init?.method === 'POST');
+  const first = JSON.parse(String(writes()[0]![1]!.body));
+  await render(THREAD, undefined, { selectedRecipe: 'flux2-klein-4b-v1' });
+  await act(async () => vi.advanceTimersByTime(16000));
+  expect(sessionStorage.getItem('asa-ai-image:personal:' + THREAD)).toBe(first.requestId);
+  expect(
+    host.querySelector<HTMLButtonElement>('button[aria-label="Создать изображение"]')!.disabled,
+  ).toBe(true);
+  expect(writes()).toHaveLength(1);
+  expect(first.recipe).toBe('sdxl-study@1');
+  expect(
+    vi
+      .mocked(call)
+      .mock.calls.filter(([path]) => path.endsWith('/image-generations/' + first.requestId)).length,
+  ).toBeGreaterThan(1);
+});
+
+it('refuses a new profile POST when its UUID cannot be persisted', async () => {
+  vi.mocked(call).mockResolvedValue({ ok: true, status: 200, data: profileStatus });
+  await render(THREAD, undefined, { selectedRecipe: 'sdxl-study@1' });
+  await prompt('A bird');
+  const save = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new Error('blocked');
+  });
+  try {
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="Создать изображение"]')!.click(),
+    );
+    expect(vi.mocked(call).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(
+      0,
+    );
+  } finally {
+    save.mockRestore();
+  }
 });

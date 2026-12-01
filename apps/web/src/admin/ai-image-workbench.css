@@ -111,6 +111,163 @@
   display: grid;
   gap: 14px;
 }
+.asa-image-workbench [hidden] {
+  display: none !important;
+}
+.asa-image-catalog,
+.asa-image-profile-editor,
+.asa-image-publication {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: clamp(12px, 1.4vw, 18px);
+  border: 1px solid var(--image-border);
+  border-radius: 11px;
+  background: var(--image-surface);
+}
+.asa-image-settings-stack,
+.asa-image-profile-editor form,
+.asa-image-profile-detail {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.asa-image-catalog h3,
+.asa-image-profile-editor h3,
+.asa-image-publication h3,
+.asa-image-catalog p,
+.asa-image-publication p {
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.asa-image-profile-picker,
+.asa-image-editor-fields label,
+.asa-image-model-bindings label,
+.asa-image-parameter-fields label,
+.asa-image-json-fields label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--image-copy-size);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.asa-image-workbench input[type='text'],
+.asa-image-workbench input:not([type]) {
+  width: 100%;
+  min-width: 0;
+  min-height: 39px;
+  padding: 8px 10px;
+  border: 1px solid var(--image-border);
+  border-radius: 8px;
+  color: var(--image-fg);
+  background: var(--image-surface);
+}
+.asa-image-editor-fields,
+.asa-image-model-bindings,
+.asa-image-parameter-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.asa-image-model-bindings legend,
+.asa-image-parameter-fields legend {
+  margin-bottom: 10px;
+  font-weight: 650;
+}
+.asa-image-json-fields {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px;
+}
+.asa-image-json-fields textarea {
+  min-height: 130px;
+  max-width: 100%;
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.asa-image-json-fields input[type='file'] {
+  max-width: 100%;
+  min-width: 0;
+}
+.asa-image-profile-list,
+.asa-image-issues {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.asa-image-profile-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 5px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--image-border);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.asa-image-profile-list li > span,
+.asa-image-issues li > span {
+  font-size: var(--image-caption-size);
+  line-height: 1.5;
+}
+.asa-image-issues li {
+  display: grid;
+  gap: 4px;
+  padding: 8px 12px;
+  border-left: 2px solid #a37632;
+  overflow-wrap: anywhere;
+}
+.asa-image-model-requirements {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.asa-image-model-requirements > div {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr);
+  gap: 8px;
+}
+.asa-image-model-requirements dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.asa-image-publication > .asa-image-enabled-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.asa-image-publication .asa-image-preset-grid small {
+  display: block;
+  margin-top: 3px;
+  font-size: var(--image-caption-size);
+  color: var(--image-muted);
+}
+.asa-image-file-grid ul {
+  margin: 0;
+  padding-left: 16px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 650px) {
+  .asa-image-editor-fields,
+  .asa-image-model-bindings,
+  .asa-image-parameter-fields,
+  .asa-image-profile-list li,
+  .asa-image-model-requirements > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .asa-image-publication .asa-image-preset-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .asa-image-overview {
   display: grid;
   gap: 10px;
