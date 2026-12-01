@@ -1801,7 +1801,7 @@ parallel_lanes:
             do not author product code. Preserve concurrent AI and other lanes. Existing
             PR1385 is the only SaveImage implementation. Each next slice requires a fresh
             canonical snapshot, exact planned paths, preflight and independent final-SHA review.
-          current_slice: ASAI-COMFY-ADMIN-1386
+          current_slice: ASAI-COMFY-ACCEPTANCE-1386
           urgent_release: >-
             SaveImage source is integrated at c95a1afb86c0eabc470caf241e1930ed2b28cb4e.
             Exact-source release46531558886 and the guarded asa-test update completed
@@ -1983,12 +1983,50 @@ parallel_lanes:
         - id: ASAI-COMFY-ADMIN-1386
           issue: 1386
           scope: architecture-specific image administration and approved-profile generation
-          status: in_progress
+          status: completed
           selected_at: '2026-12-01'
           change_class: L3_CRITICAL
           implementation_started: true
+          implementation_complete: true
           owner_acceptance: pending
           deployment: not_performed
+          source_delivery:
+            source_pr: 1391
+            candidate_sha: 28826bce992994265abb521149c3536d4ea1fbb8
+            integrated_main_sha: d5bf36ea36cbabc13f42806c8bf4e065b3a6ec8a
+            reviewed_tree: 9214e02888d649eaf2ead19547037813044753a3
+            integrated_tree_matches_reviewed: true
+            independent_critical_review: passed
+            independent_challenge_review: passed
+            independent_administrative_visual_review: passed
+            independent_public_compact_visual_review: passed
+            candidate_general_run: 46562244127
+            candidate_required_job: 142366872367
+            candidate_ai_chat_run: 46562244078
+            candidate_image_queue_run: 46562244049
+            candidate_applicable_workflows: all_six_and_four_cla_runs_passed
+            focused_unit_tests_passed: 148
+            queue_focused_tests_passed: 302
+            real_postgresql_queue_tests_passed: 15
+            actual_browser_tests_passed: 219
+            actual_image_browser_tests_passed: 33
+            actual_catalog_browser_tests_passed: 21
+            browser_retries: 0
+            browser_artifact: 15445509815
+            browser_artifact_sha256: 2e549e7218b8cfb8a4fb4e38ba64f500126846076514164d79fd392200207d5e
+            installed_ui_acceptance: not_run
+            integration_evidence: https://github.com/spikeal8-maker/asa-lab/issues/1386#issuecomment-7299491352
+            final_gate_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1391#issuecomment-7299448749
+            source_review_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1391#issuecomment-7298806508
+            administrative_visual_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1391#issuecomment-7299151753
+            public_compact_visual_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1391#issuecomment-7299121233
+            evidence_boundary: >-
+              Source and tested browser UI are accepted; post-main release and installed
+              GPU/UI acceptance remain separate. Fixture PNG 1x1 and elapsed 12600ms are
+              synthetic. Admin light/dark captures are mostly identical; terminal empty
+              catalog and public history after reload have functional evidence but no
+              separate PNG in the inspected groups. Historical failed candidates remain
+              recorded in PR1391 and are not relabelled as passes.
           depends_on: [ASAI-COMFY-PROFILES-1386]
           activation_evidence: https://github.com/spikeal8-maker/asa-lab/issues/1386#issuecomment-7296947225
           activation_condition: >-
@@ -2044,6 +2082,8 @@ parallel_lanes:
             - apps/web/src/ai/ai-generated-image.spec.ts
             - apps/web/src/ai/ai-image-generation.css
             - e2e/ai-image-generation.spec.ts
+            - e2e/ai-model-catalog.spec.ts
+            - playwright.ai-chat.config.ts
           validation: >-
             Focused admin/user tests, lost-response and owner isolation regressions,
             uncached Web typecheck/build and browser scenarios for import, architecture
@@ -2061,6 +2101,18 @@ parallel_lanes:
           owner_acceptance: pending
           deployment: not_performed
           depends_on: [ASAI-COMFY-PROFILES-1386, ASAI-COMFY-ADMIN-1386]
+          preparation: >-
+            Both source predecessors are independently reviewed and integrated. UI merge
+            d5bf36ea has the identical reviewed tree 9214e028; all exact candidate 288 gates
+            and actual 219 browser tests passed. Exact post-main CI and immutable release are
+            still pending at this controller receipt. Keep this slice ready and not
+            started until its activation condition is met; source acceptance alone does
+            not authorize bypassing release checks. The existing asa-test runs the urgent
+            c95a1afb SaveImage release. Authenticated installed UI, multi-owner queue,
+            actual restart persistence and generation time/VRAM remain NOT_RUN. Use
+            ordinary application UI/API and bounded read-only provider observations;
+            no manual live SQL or AI/school configuration changes are selected.
+          preparation_evidence: https://github.com/spikeal8-maker/asa-lab/issues/1386#issuecomment-7299252979
           activation_condition: >-
             Begin from final accepted combined source, independent security review,
             repository gates and immutable release evidence. Use the canonical test
