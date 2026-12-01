@@ -1350,10 +1350,53 @@ for (const consumer of ['main', 'compact'] as const) {
     expect(fixture.writes).toHaveLength(1);
     expect(fixture.writes[0]).toMatchObject({
       configurationVersion: 1,
+      enabled: true,
       recipe: 'flux2-klein-4b-v1',
       sizes: [768],
       dailyLimit: 17,
     });
+    fixture.updateProfiles((profiles) =>
+      profiles.map((profile) => ({
+        ...profile,
+        availableToUsers: false,
+        publishedSizes: [],
+        legacyEnabled: false,
+      })),
+    );
+    if (consumer === 'main')
+      await page.getByRole('button', { name: 'Обновить каталог', exact: true }).click();
+    else await settings.getByRole('button', { name: 'Обновить настройки', exact: true }).click();
+    const enabled = settings.getByLabel('Разрешить создание изображений', { exact: true });
+    const defaultProfile = settings.getByLabel('Профиль по умолчанию', { exact: true });
+    await expect(defaultProfile).toHaveValue('flux2-klein-4b-v1');
+    await expect(defaultProfile.locator('option')).toHaveCount(1);
+    await expect(sizes.getByRole('checkbox')).toHaveCount(1);
+    await expect(sizes.getByRole('checkbox')).toBeChecked();
+    await expect(sizes.getByText('768 × 768 · недоступен', { exact: true })).toBeVisible();
+    await expect(warning).toBeVisible();
+    await expect(enabled).toBeChecked();
+    await expect(save).toBeDisabled();
+    await enabled.uncheck();
+    await expect(warning).toContainText('Можно сохранить выключение генерации и квоту');
+    await expect(quota).toHaveValue('17');
+    await expect(save).toBeEnabled();
+    await noOverflow(page);
+    await save.click();
+    await expect.poll(() => fixture.writes.length).toBe(2);
+    await expect(
+      settings.getByText('Настройки сохранены. Генерация не запускалась.'),
+    ).toBeVisible();
+    expect(fixture.writes[1]).toMatchObject({
+      configurationVersion: 2,
+      enabled: false,
+      recipe: 'flux2-klein-4b-v1',
+      sizes: [768],
+      dailyLimit: 17,
+      globalConcurrency: 1,
+    });
+    await enabled.check();
+    await expect(save).toBeDisabled();
+    expect(fixture.writes).toHaveLength(2);
     expect(fixture.imagePosts).toHaveLength(0);
     expect(fixture.probePosts).toHaveLength(0);
     expect(fixture.publications).toHaveLength(0);

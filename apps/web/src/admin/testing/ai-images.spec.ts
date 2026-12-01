@@ -224,7 +224,7 @@ it.each(['embedded', 'standalone'])(
   'keeps a withdrawn selected size visible and correctable without losing the %s settings draft',
   async (consumer) => {
     let currentCatalog = catalog();
-    const savedConfig = { ...config, sizes: [768, 1024] };
+    const savedConfig = { ...config, enabled: true, sizes: [768, 1024] };
     vi.mocked(call).mockImplementation(async (path, init) => ({
       ok: true,
       status: 200,
@@ -272,6 +272,94 @@ it.each(['embedded', 'standalone'])(
       recipe: config.recipe,
       sizes: [768],
     });
+    expect(denied).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  ['embedded', true],
+  ['standalone', true],
+  ['embedded', false],
+  ['standalone', false],
+] as const)(
+  'saves global OFF and quota after every profile is withdrawn (%s, initially enabled: %s)',
+  async (consumer, initiallyEnabled) => {
+    let currentCatalog = catalog();
+    const savedConfig = { ...config, enabled: initiallyEnabled };
+    vi.mocked(call).mockImplementation(async (path, init) => ({
+      ok: true,
+      status: 200,
+      data: path.endsWith('/catalog')
+        ? currentCatalog
+        : init?.method === 'PUT'
+          ? { ...savedConfig, ...JSON.parse(String(init.body)), configurationVersion: 5 }
+          : savedConfig,
+    }));
+    await render(0, consumer === 'embedded' ? currentCatalog : undefined);
+    if (consumer === 'embedded') await limit('17');
+    currentCatalog = {
+      ...currentCatalog,
+      registryVersion: 4,
+      profiles: currentCatalog.profiles.map((profile) => ({
+        ...profile,
+        availableToUsers: false,
+        publishedSizes: [],
+        legacyEnabled: false,
+      })),
+    };
+    if (consumer === 'embedded') await render(1, currentCatalog);
+    else
+      await act(async () =>
+        [...host.querySelectorAll('button')]
+          .find((button) => button.textContent === 'Обновить настройки')!
+          .click(),
+      );
+    const enabled = host.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+    const size = host.querySelector<HTMLInputElement>('input[aria-label$="768 × 768"]')!;
+    const submit = host.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    const writes = () => vi.mocked(call).mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(host.querySelectorAll('select option')).toHaveLength(1);
+    expect(host.querySelector('select')!.value).toBe(config.recipe);
+    expect(size.checked).toBe(true);
+    expect(size.disabled).toBe(false);
+    expect(size.closest('label')!.textContent).toContain('недоступен');
+    if (consumer === 'standalone') await limit('17');
+    expect(host.querySelector<HTMLInputElement>('input[type=number]')!.value).toBe('17');
+    if (initiallyEnabled) {
+      expect(submit.disabled).toBe(true);
+      await save();
+      expect(writes()).toHaveLength(0);
+      await act(async () => enabled.click());
+    }
+    expect(enabled.checked).toBe(false);
+    expect(submit.disabled).toBe(false);
+    expect(host.textContent).toContain('Можно сохранить выключение генерации и квоту');
+    await limit('101');
+    await save();
+    expect(submit.disabled).toBe(true);
+    expect(writes()).toHaveLength(0);
+    await limit('17');
+    await save();
+    expect(writes()).toHaveLength(1);
+    expect(JSON.parse(String(writes()[0]![1]!.body))).toMatchObject({
+      configurationVersion: 4,
+      enabled: false,
+      dailyLimit: 17,
+      globalConcurrency: 1,
+      recipe: config.recipe,
+      sizes: [768],
+    });
+    expect(dirty).toHaveBeenLastCalledWith(false);
+    await act(async () => enabled.click());
+    expect(submit.disabled).toBe(true);
+    await save();
+    expect(writes()).toHaveLength(1);
+    await act(async () => enabled.click());
+    await act(async () => size.click());
+    expect(submit.disabled).toBe(true);
+    await save();
+    expect(writes()).toHaveLength(1);
+    expect(vi.mocked(call).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
     expect(denied).not.toHaveBeenCalled();
   },
 );

@@ -269,7 +269,7 @@ export function AdminAiImages({
   const unavailableSizes = sizes.filter((size) => !offeredSizes.includes(size));
   const valid =
     !!sizes.length &&
-    !unavailableSizes.length &&
+    (!enabled || !unavailableSizes.length) &&
     Number.isInteger(limit) &&
     limit >= 1 &&
     limit <= 100;
@@ -452,9 +452,10 @@ export function AdminAiImages({
             </fieldset>
             {unavailableSizes.length ? (
               <p className="asa-image-profile-status" role="status">
-                Часть выбранных размеров больше не доступна для этого профиля. Снимите отметки
-                «недоступен» или выберите другой опубликованный профиль. Остальные настройки
-                сохранены в форме.
+                Часть выбранных размеров больше не доступна для этого профиля.{' '}
+                {enabled
+                  ? 'Чтобы сохранить включённую генерацию, снимите отметки «недоступен» или выберите другой опубликованный профиль. Остальные настройки сохранены в форме.'
+                  : 'Можно сохранить выключение генерации и квоту с выбранными размерами. Перед включением выберите опубликованный профиль и доступные размеры.'}
               </p>
             ) : null}
           </div>
