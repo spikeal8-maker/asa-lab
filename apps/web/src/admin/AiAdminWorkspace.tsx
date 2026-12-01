@@ -393,6 +393,7 @@ function AiAdminWorkspaceSession({
           <AdminComfyUiPage
             key={provider === 'polza' ? 'polza' : 'local'}
             onAccessDenied={onAccessDenied}
+            onDirtyChange={setPolicyDirty}
             principalId={principalId}
             polzaConnected={!!polza?.apiKeyConfigured}
             initialTab={provider === 'polza' ? 'api' : 'local'}
