@@ -1,13 +1,21 @@
 import {
-  AI_IMAGE_PRESETS,
   aiImageDimensions,
   isAiImageSize,
   type AiImageRecipe,
+  type AiImageProfileSnapshot,
+  type AiImageProfileCompatibility,
   type AiImageStoredSize,
 } from '@asa-lab/contracts';
 import { createHash } from 'node:crypto';
 import { ollamaBaseUrl } from './ai-ollama.js';
 import { validateAiAttachment } from './ai-attachments/validation.js';
+import {
+  AiImageProfileError,
+  builtinImageProfile,
+  checkProfileCompatibility,
+  compileProfile,
+  validateProfileSnapshot,
+} from './ai-image-profiles.js';
 
 type Size = AiImageStoredSize;
 type JsonObject = Record<string, unknown>;
@@ -16,11 +24,6 @@ export type ComfyImageRecovery = {
   png?: Buffer;
 };
 const RECIPE: AiImageRecipe = 'flux2-klein-4b-v1';
-const MODELS = {
-  unet: 'flux-2-klein-4b-fp8.safetensors',
-  clip: 'qwen_3_4b_fp4_flux2.safetensors',
-  vae: 'flux2-vae.safetensors',
-};
 export class ComfyTransportError extends Error {
   constructor(
     readonly code: string,
@@ -45,82 +48,20 @@ function identity(id: string, marker: string, size: Size): void {
   )
     invalid();
 }
+function profile(recipe: AiImageRecipe, snapshot?: AiImageProfileSnapshot): AiImageProfileSnapshot {
+  const selected = snapshot ?? builtinImageProfile(recipe);
+  if (!selected || selected.recipeKey !== recipe) invalid();
+  return validateProfileSnapshot(selected);
+}
 function graph(
   prompt: string,
   size: Size,
   seed: number,
   marker: string,
   recipe: AiImageRecipe = RECIPE,
+  snapshot?: AiImageProfileSnapshot,
 ): JsonObject {
-  if (recipe !== RECIPE && recipe !== 'flux2-klein-4b-fp8-izo-v1') invalid();
-  const dimensions = aiImageDimensions(size);
-  // Versioned adaptation of docs/deployment/comfyui/izo-fp8-diagnostic-workflow.json.
-  // Weight provenance is the adjacent RTX3060 manifest, not an HTTP catalogue assertion.
-  if (recipe === 'flux2-klein-4b-fp8-izo-v1')
-    return {
-      '1': {
-        class_type: 'UNETLoader',
-        inputs: { unet_name: MODELS.unet, weight_dtype: 'default' },
-      },
-      '2': {
-        class_type: 'CLIPLoader',
-        inputs: { clip_name: 'qwen_3_4b.safetensors', type: 'flux2', device: 'default' },
-      },
-      '3': { class_type: 'VAELoader', inputs: { vae_name: MODELS.vae } },
-      '4': { class_type: 'CLIPTextEncode', inputs: { text: prompt, clip: ['2', 0] } },
-      '5': { class_type: 'CLIPTextEncode', inputs: { text: '', clip: ['2', 0] } },
-      '6': { class_type: 'EmptyFlux2LatentImage', inputs: { ...dimensions, batch_size: 1 } },
-      '7': {
-        class_type: 'KSampler',
-        inputs: {
-          seed,
-          steps: 4,
-          cfg: 1.0,
-          sampler_name: 'er_sde',
-          scheduler: 'simple',
-          denoise: 1.0,
-          model: ['8', 0],
-          positive: ['4', 0],
-          negative: ['5', 0],
-          latent_image: ['6', 0],
-        },
-      },
-      '8': { class_type: 'ModelSamplingAuraFlow', inputs: { shift: 3.0, model: ['1', 0] } },
-      '11': { class_type: 'VAEDecode', inputs: { samples: ['7', 0], vae: ['3', 0] } },
-      '12': { class_type: 'SaveImage', inputs: { images: ['11', 0], filename_prefix: marker } },
-    };
-  return {
-    '1': { class_type: 'UNETLoader', inputs: { unet_name: MODELS.unet, weight_dtype: 'default' } },
-    '2': {
-      class_type: 'CLIPLoader',
-      inputs: { clip_name: MODELS.clip, type: 'flux2', device: 'default' },
-    },
-    '3': { class_type: 'VAELoader', inputs: { vae_name: MODELS.vae } },
-    '4': { class_type: 'CLIPTextEncode', inputs: { text: prompt, clip: ['2', 0] } },
-    '5': { class_type: 'BasicGuider', inputs: { model: ['1', 0], conditioning: ['4', 0] } },
-    '6': {
-      class_type: 'EmptyFlux2LatentImage',
-      inputs: { width: dimensions.width, height: dimensions.height, batch_size: 1 },
-    },
-    '7': { class_type: 'RandomNoise', inputs: { noise_seed: seed } },
-    '8': {
-      class_type: 'Flux2Scheduler',
-      inputs: { steps: 4, width: dimensions.width, height: dimensions.height },
-    },
-    '9': { class_type: 'KSamplerSelect', inputs: { sampler_name: 'euler' } },
-    '10': {
-      class_type: 'SamplerCustomAdvanced',
-      inputs: {
-        noise: ['7', 0],
-        guider: ['5', 0],
-        sampler: ['9', 0],
-        sigmas: ['8', 0],
-        latent_image: ['6', 0],
-      },
-    },
-    '11': { class_type: 'VAEDecode', inputs: { samples: ['10', 0], vae: ['3', 0] } },
-    '12': { class_type: 'SaveImage', inputs: { images: ['11', 0], filename_prefix: marker } },
-  };
+  return compileProfile(profile(recipe, snapshot), { prompt, size, seed, marker });
 }
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
@@ -138,6 +79,37 @@ function canonical(value: unknown): string {
 function digest(value: unknown): string {
   return createHash('sha256').update(canonical(value)).digest('hex');
 }
+/** Compare a hostile history graph at the fixed API depth, without traversing arbitrary objects. */
+function exactWorkflow(actual: JsonObject, expected: JsonObject): boolean {
+  if (Object.keys(actual).length !== Object.keys(expected).length) return false;
+  for (const [id, raw] of Object.entries(expected)) {
+    if (!Object.hasOwn(actual, id)) return false;
+    const wanted = object(raw),
+      received = object(actual[id]);
+    if (
+      Object.keys(received).sort().join(',') !== 'class_type,inputs' ||
+      received['class_type'] !== wanted['class_type']
+    )
+      return false;
+    const values = object(received['inputs']),
+      inputs = object(wanted['inputs']);
+    if (Object.keys(values).length !== Object.keys(inputs).length) return false;
+    for (const [key, value] of Object.entries(inputs)) {
+      if (!Object.hasOwn(values, key)) return false;
+      const found = values[key];
+      if (Array.isArray(value)) {
+        if (
+          !Array.isArray(found) ||
+          found.length !== 2 ||
+          found[0] !== value[0] ||
+          found[1] !== value[1]
+        )
+          return false;
+      } else if (found !== value) return false;
+    }
+  }
+  return true;
+}
 /** Immutable server receipt digest, computed before dispatch and retained after prompt deletion. */
 export function imageWorkflowDigest(
   prompt: string,
@@ -145,14 +117,20 @@ export function imageWorkflowDigest(
   seed: number,
   marker: string,
   recipe: AiImageRecipe = RECIPE,
+  snapshot?: AiImageProfileSnapshot,
 ): string {
-  return digest(graph(prompt, size, seed, marker, recipe));
+  return digest(graph(prompt, size, seed, marker, recipe, snapshot));
 }
 function validDigest(value: string): void {
   if (typeof value !== 'string' || !/^[0-9a-f]{64}$/.test(value)) invalid();
 }
-async function bounded(response: Response, max: number): Promise<Buffer> {
-  if (!response.ok || response.redirected || !response.body) invalid();
+async function bounded(response: Response, max: number, validationError = false): Promise<Buffer> {
+  if (
+    (!response.ok && !(validationError && response.status === 400)) ||
+    response.redirected ||
+    !response.body
+  )
+    invalid();
   const reader = response.body.getReader();
   const parts: Buffer[] = [];
   let length = 0;
@@ -168,6 +146,61 @@ async function bounded(response: Response, max: number): Promise<Buffer> {
   } finally {
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
+  }
+}
+/** Official validate_prompt rejection, returned before prompt_queue.put; other 400s are unknown. */
+function rejectedBeforeEnqueue(value: unknown, submitted: unknown): boolean {
+  try {
+    const body = object(value),
+      error = object(body['error']),
+      nodes = object(body['node_errors']);
+    const graph = object(object(submitted)['prompt']);
+    if (
+      Object.keys(body).sort().join(',') !== 'error,node_errors' ||
+      Object.keys(error).sort().join(',') !== 'details,extra_info,message,type' ||
+      error['type'] !== 'prompt_outputs_failed_validation' ||
+      error['message'] !== 'Prompt outputs failed validation' ||
+      typeof error['details'] !== 'string' ||
+      Object.keys(object(error['extra_info'])).length !== 0 ||
+      Object.keys(nodes).length < 1 ||
+      Object.keys(nodes).length > 64
+    )
+      return false;
+    for (const [nodeId, raw] of Object.entries(nodes)) {
+      const node = object(raw);
+      if (
+        !Object.hasOwn(graph, nodeId) ||
+        Object.keys(node).sort().join(',') !== 'class_type,dependent_outputs,errors' ||
+        node['class_type'] !== object(graph[nodeId])['class_type'] ||
+        !Array.isArray(node['errors']) ||
+        !node['errors'].length ||
+        node['errors'].length > 64 ||
+        !Array.isArray(node['dependent_outputs']) ||
+        !node['dependent_outputs'].length ||
+        node['dependent_outputs'].some(
+          (id) =>
+            typeof id !== 'string' ||
+            !Object.hasOwn(graph, id) ||
+            object(graph[id])['class_type'] !== 'SaveImage',
+        )
+      )
+        return false;
+      for (const rawError of node['errors']) {
+        const detail = object(rawError);
+        if (
+          Object.keys(detail).sort().join(',') !== 'details,extra_info,message,type' ||
+          typeof detail['type'] !== 'string' ||
+          !/^[a-z][a-z0-9_]{1,80}$/.test(detail['type']) ||
+          typeof detail['message'] !== 'string' ||
+          typeof detail['details'] !== 'string'
+        )
+          return false;
+        object(detail['extra_info']);
+      }
+    }
+    return true;
+  } catch {
+    return false;
   }
 }
 /** Only server configuration supplies the private origin. No retries or global controls. */
@@ -186,129 +219,112 @@ export class ComfyImageTransport {
     }
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
-  private async json(path: string, body?: unknown): Promise<unknown> {
+  private async json(path: string, body?: unknown, signal?: AbortSignal): Promise<unknown> {
     try {
       const response = await this.fetchImpl(this.origin + path, {
         method: body === undefined ? 'GET' : 'POST',
         redirect: 'error',
-        signal: AbortSignal.timeout(7000),
+        signal: signal ?? AbortSignal.timeout(7000),
         headers: {
           accept: 'application/json',
           ...(body === undefined ? {} : { 'content-type': 'application/json' }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
-      return JSON.parse(
-        new TextDecoder('utf-8', { fatal: true }).decode(await bounded(response, 256 * 1024)),
+      const validationError = path === '/prompt' && body !== undefined && response.status === 400;
+      const value = JSON.parse(
+        new TextDecoder('utf-8', { fatal: true }).decode(
+          await bounded(response, 256 * 1024, validationError),
+        ),
       ) as unknown;
-    } catch {
+      if (validationError) {
+        if (
+          response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ===
+            'application/json' &&
+          rejectedBeforeEnqueue(value, body)
+        )
+          throw new ComfyTransportError('ai_image_dispatch_rejected');
+        invalid();
+      }
+      return value;
+    } catch (error) {
+      if (error instanceof ComfyTransportError && error.code === 'ai_image_dispatch_rejected')
+        throw error;
       throw new ComfyTransportError('ai_image_provider_unavailable', body !== undefined);
     }
   }
+  async compatibilities(
+    snapshots: readonly AiImageProfileSnapshot[],
+  ): Promise<readonly AiImageProfileCompatibility[]> {
+    if (snapshots.length > 100) invalid();
+    if (!snapshots.length) return [];
+    const selected = snapshots.map((snapshot) => {
+      try {
+        return validateProfileSnapshot(snapshot);
+      } catch {
+        return null;
+      }
+    });
+    try {
+      const signal = AbortSignal.timeout(7000);
+      object(await this.json('/system_stats', undefined, signal));
+      const types = [
+        ...new Set(
+          selected.flatMap((snapshot) =>
+            snapshot
+              ? Object.values(snapshot.manifest.workflow).map((node) => node.class_type)
+              : [],
+          ),
+        ),
+      ];
+      const definitions: Record<string, unknown> = {};
+      // One bounded catalog operation shares one deadline and at most four metadata reads.
+      for (let offset = 0; offset < types.length; offset += 4) {
+        await Promise.all(
+          types.slice(offset, offset + 4).map(async (type) => {
+            try {
+              const response = object(
+                await this.json('/object_info/' + encodeURIComponent(type), undefined, signal),
+              );
+              definitions[type] = object(response[type]);
+            } catch {
+              // Absence stays local to affected profiles; another model remains usable.
+            }
+          }),
+        );
+      }
+      return snapshots.map((snapshot) => checkProfileCompatibility(snapshot, definitions));
+    } catch (error) {
+      const issue =
+        error instanceof AiImageProfileError
+          ? error.issue
+          : {
+              code: 'provider_unavailable',
+              message:
+                'Адрес не подтвердил ComfyUI. Проверьте сервер и порт (11434 обычно Ollama, 8188 — ComfyUI).',
+              remedy: 'Проверьте доступность /system_stats из API ASA и обновите каталог.',
+            };
+      return snapshots.map(() => ({
+        ready: false,
+        reason: issue.message,
+        issues: [issue],
+        parameters: [],
+        checkedSizes: [],
+      }));
+    }
+  }
+  async compatibility(snapshot: AiImageProfileSnapshot): Promise<AiImageProfileCompatibility> {
+    return (await this.compatibilities([snapshot]))[0]!;
+  }
   async readiness(
     recipe: AiImageRecipe = RECIPE,
+    snapshot?: AiImageProfileSnapshot,
   ): Promise<{ ready: boolean; reason: string | null }> {
-    let reason =
-      'Адрес не подтвердил ComfyUI. Проверьте сервер и порт (11434 обычно Ollama, 8188 — ComfyUI).';
     try {
-      object(await this.json('/system_stats'));
-      // Missing or malformed optional version metadata cannot veto valid capabilities.
-      // Version strings are diagnostics, not a substitute for the actual native contracts.
-      // The former 0.42.1 floor had no documented upstream defect behind it.
-      const template = graph('readiness', 768, 0, 'ASA_readiness', recipe);
-      const definitions = new Map<string, JsonObject>();
-      for (const node of Object.values(template)) {
-        const type = object(node)['class_type'] as string;
-        reason = 'Нет совместимого native-узла: ' + type;
-        if (!definitions.has(type))
-          definitions.set(type, object(object(await this.json('/object_info/' + type))[type]));
-      }
-      const outputs: Record<string, readonly string[]> = {
-        UNETLoader: ['MODEL'],
-        CLIPLoader: ['CLIP'],
-        VAELoader: ['VAE'],
-        CLIPTextEncode: ['CONDITIONING'],
-        BasicGuider: ['GUIDER'],
-        EmptyFlux2LatentImage: ['LATENT'],
-        RandomNoise: ['NOISE'],
-        Flux2Scheduler: ['SIGMAS'],
-        KSamplerSelect: ['SAMPLER'],
-        SamplerCustomAdvanced: ['LATENT', 'LATENT'],
-        KSampler: ['LATENT'],
-        ModelSamplingAuraFlow: ['MODEL'],
-        VAEDecode: ['IMAGE'],
-        SaveImage: [],
-      };
-      for (const raw of AI_IMAGE_PRESETS.flatMap((preset) =>
-        Object.values(graph('readiness', preset.id, 0, 'ASA_readiness', recipe)),
-      )) {
-        const node = object(raw),
-          type = node['class_type'] as string;
-        const info = definitions.get(type)!;
-        reason = 'Несовместимые выходы native-узла: ' + type;
-        const expectedOutputs = outputs[type];
-        // ComfyUI's native SaveImage is a terminal sink in both contracts.
-        // Newer versions also return the original IMAGE tensor; the fixed ASA graph
-        // never consumes that output. Keep every other native output contract exact.
-        const modernSaveImage =
-          type === 'SaveImage' &&
-          canonical(info['output']) === canonical(['IMAGE']) &&
-          info['output_node'] === true &&
-          canonical(info['output_is_list']) === canonical([false]);
-        if (
-          !expectedOutputs ||
-          (canonical(info['output']) !== canonical(expectedOutputs) && !modernSaveImage)
-        )
-          invalid();
-        const input = object(info['input']);
-        const required = object(input['required']);
-        const declared = { ...required, ...(input['optional'] ? object(input['optional']) : {}) };
-        const values = object(node['inputs']);
-        reason = 'Неподдерживаемый обязательный вход native-узла: ' + type;
-        for (const key of Object.keys(required)) if (!Object.hasOwn(values, key)) invalid();
-        for (const [key, value] of Object.entries(values)) {
-          reason = ['unet_name', 'clip_name', 'vae_name'].includes(key)
-            ? 'Для профиля ' + recipe + ' не подтверждён точный файл модели: ' + String(value)
-            : 'Несовместимый вход native-узла: ' + type + '.' + key;
-          const field = declared[key];
-          if (!Array.isArray(field) || !field.length) invalid();
-          if (Array.isArray(field[0]) || field[0] === 'COMBO') {
-            const choices = Array.isArray(field[0]) ? field[0] : object(field[1])['options'];
-            if (!Array.isArray(choices) || Array.isArray(value) || !choices.includes(value))
-              invalid();
-          } else if (Array.isArray(value)) {
-            const source = object(template[String(value[0])]);
-            const sourceOutputs = outputs[source['class_type'] as string];
-            if (
-              value.length !== 2 ||
-              !Number.isInteger(value[1]) ||
-              field[0] !== sourceOutputs?.[value[1] as number]
-            )
-              invalid();
-          } else if (typeof value === 'number') {
-            if (
-              !Number.isFinite(value) ||
-              field[0] !== (['cfg', 'denoise', 'shift'].includes(key) ? 'FLOAT' : 'INT') ||
-              (field[0] === 'INT' && !Number.isInteger(value))
-            )
-              invalid();
-            const bounds = field[1] ? object(field[1]) : {};
-            if (
-              (typeof bounds['min'] === 'number' && value < bounds['min']) ||
-              (typeof bounds['max'] === 'number' && value > bounds['max'])
-            )
-              invalid();
-          } else if (
-            field[0] !== 'STRING' ||
-            typeof value !== 'string' ||
-            ['unet_name', 'clip_name', 'vae_name'].includes(key)
-          )
-            invalid();
-        }
-      }
-      return { ready: true, reason: null };
+      const result = await this.compatibility(profile(recipe, snapshot));
+      return { ready: result.ready, reason: result.reason };
     } catch {
-      return { ready: false, reason };
+      return { ready: false, reason: 'Не найден проверенный неизменяемый профиль генерации.' };
     }
   }
   async dispatch(
@@ -318,6 +334,7 @@ export class ComfyImageTransport {
     seed: number,
     marker: string,
     recipe: AiImageRecipe = RECIPE,
+    snapshot?: AiImageProfileSnapshot,
   ): Promise<void> {
     identity(providerUUID, marker, size);
     if (
@@ -329,14 +346,21 @@ export class ComfyImageTransport {
       seed > 0xffffffff
     )
       invalid();
-    const workflow = graph(prompt, size, seed, marker, recipe);
+    const workflow = graph(prompt, size, seed, marker, recipe, snapshot);
     // The durable caller CAS must precede this sole POST. ComfyUI does not deduplicate IDs.
     try {
       const response = object(
         await this.json('/prompt', {
           prompt_id: providerUUID,
           prompt: workflow,
-          extra_data: { asa_image: { marker, recipe, digest: digest(workflow) } },
+          extra_data: {
+            asa_image: {
+              marker,
+              recipe,
+              digest: digest(workflow),
+              ...(snapshot ? { profile_digest: snapshot.digest } : {}),
+            },
+          },
         }),
       );
       if (
@@ -344,7 +368,13 @@ export class ComfyImageTransport {
         (response['node_errors'] && Object.keys(object(response['node_errors'])).length)
       )
         invalid();
-    } catch {
+    } catch (error) {
+      if (
+        error instanceof ComfyTransportError &&
+        error.code === 'ai_image_dispatch_rejected' &&
+        !error.uncertain
+      )
+        throw error;
       throw new ComfyTransportError('ai_image_dispatch_unknown', true);
     }
   }
@@ -355,12 +385,16 @@ export class ComfyImageTransport {
     size: Size,
     expectedDigest: string,
     recipe: AiImageRecipe = RECIPE,
+    snapshot?: AiImageProfileSnapshot,
   ): boolean {
     if (!Array.isArray(tuple) || tuple[1] !== id) return false;
     const workflow = object(tuple[2]);
     const meta = object(object(tuple[3])['asa_image']);
-    const prompt = object(object(workflow['4'])['inputs'])['text'];
-    const seed = object(object(workflow['7'])['inputs'])[recipe === RECIPE ? 'noise_seed' : 'seed'];
+    const selected = profile(recipe, snapshot);
+    const promptSlot = selected.manifest.slots.prompt[0]!;
+    const seedSlot = selected.manifest.slots.seed[0]!;
+    const prompt = object(object(workflow[promptSlot.nodeId])['inputs'])[promptSlot.input];
+    const seed = object(object(workflow[seedSlot.nodeId])['inputs'])[seedSlot.input];
     if (
       typeof prompt !== 'string' ||
       prompt.length < 1 ||
@@ -371,13 +405,14 @@ export class ComfyImageTransport {
       seed > 0xffffffff
     )
       return false;
-    const expected = graph(prompt, size, seed, marker, recipe);
+    const expected = graph(prompt, size, seed, marker, recipe, snapshot);
     return (
       meta['marker'] === marker &&
       meta['recipe'] === recipe &&
       meta['digest'] === expectedDigest &&
+      (!snapshot || meta['profile_digest'] === snapshot.digest) &&
       digest(expected) === expectedDigest &&
-      canonical(workflow) === canonical(expected)
+      exactWorkflow(workflow, expected)
     );
   }
   private async queue(
@@ -386,6 +421,7 @@ export class ComfyImageTransport {
     size: Size,
     expectedDigest: string,
     recipe: AiImageRecipe = RECIPE,
+    snapshot?: AiImageProfileSnapshot,
   ): Promise<'pending' | 'running' | 'missing'> {
     const queue = object(await this.json('/queue'));
     for (const [key, state] of [
@@ -396,7 +432,7 @@ export class ComfyImageTransport {
       if (!Array.isArray(entries) || entries.length > 2000) invalid();
       for (const entry of entries) {
         if (Array.isArray(entry) && entry[1] === id) {
-          if (!this.owned(entry, id, marker, size, expectedDigest, recipe)) invalid();
+          if (!this.owned(entry, id, marker, size, expectedDigest, recipe, snapshot)) invalid();
           return state;
         }
       }
@@ -409,19 +445,21 @@ export class ComfyImageTransport {
     size: Size,
     expectedDigest: string,
     recipe: AiImageRecipe = RECIPE,
+    snapshot?: AiImageProfileSnapshot,
   ): Promise<ComfyImageRecovery> {
     identity(id, marker, size);
     validDigest(expectedDigest);
     const history = object(await this.json('/history/' + id));
     if (!Object.hasOwn(history, id))
-      return { state: await this.queue(id, marker, size, expectedDigest, recipe) };
+      return { state: await this.queue(id, marker, size, expectedDigest, recipe, snapshot) };
     const entry = object(history[id]);
-    if (!this.owned(entry['prompt'], id, marker, size, expectedDigest, recipe)) invalid();
+    if (!this.owned(entry['prompt'], id, marker, size, expectedDigest, recipe, snapshot)) invalid();
     const status = object(entry['status']);
     if (status['status_str'] === 'error') return { state: 'failed' };
     if (status['completed'] !== true || status['status_str'] !== 'success')
       return { state: 'running' };
-    const images = object(object(entry['outputs'])['12'])['images'];
+    const outputNode = profile(recipe, snapshot).manifest.outputNode;
+    const images = object(object(entry['outputs'])[outputNode])['images'];
     if (!Array.isArray(images) || images.length !== 1) invalid();
     const image = object(images[0]);
     const filename = image['filename'];
@@ -464,12 +502,14 @@ export class ComfyImageTransport {
     size: Size,
     expectedDigest: string,
     recipe: AiImageRecipe = RECIPE,
+    snapshot?: AiImageProfileSnapshot,
   ): Promise<boolean> {
     identity(id, marker, size);
     validDigest(expectedDigest);
-    if ((await this.queue(id, marker, size, expectedDigest, recipe)) !== 'pending') return false;
+    if ((await this.queue(id, marker, size, expectedDigest, recipe, snapshot)) !== 'pending')
+      return false;
     // /queue delete targets only this caller-owned ID; never interrupt running work.
     await this.json('/queue', { delete: [id] });
-    return (await this.queue(id, marker, size, expectedDigest, recipe)) === 'missing';
+    return (await this.queue(id, marker, size, expectedDigest, recipe, snapshot)) === 'missing';
   }
 }

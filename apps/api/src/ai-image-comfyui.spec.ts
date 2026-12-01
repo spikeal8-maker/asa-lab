@@ -1,7 +1,18 @@
-import { AI_IMAGE_PRESETS, type AiImageRecipe, type AiImageStoredSize } from '@asa-lab/contracts';
+import {
+  AI_IMAGE_PRESETS,
+  type AiImageRecipe,
+  type AiImageStoredSize,
+  type AiImageProfileSnapshot,
+} from '@asa-lab/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import { deflateSync } from 'node:zlib';
 import { ComfyImageTransport, imageWorkflowDigest } from './ai-image-comfyui.js';
+import {
+  builtinImageProfile,
+  builtinImageProfiles,
+  profileDefinitionDigest,
+  validateImportedManifest,
+} from './ai-image-profiles.js';
 
 const id = '12345678-1234-4234-8234-123456789012';
 const marker = 'ASA_' + id.replaceAll('-', '');
@@ -39,6 +50,7 @@ async function fixture(
   options: {
     size?: AiImageStoredSize;
     recipe?: AiImageRecipe;
+    snapshot?: AiImageProfileSnapshot;
     filename?: string;
     image?: Buffer;
     mutate?: (entry: Record<string, unknown>) => void;
@@ -49,7 +61,13 @@ async function fixture(
     const path = String(url);
     if (path.endsWith('/prompt')) {
       const body = JSON.parse(String(init?.body));
-      tuple = [0, id, body.prompt, body.extra_data, ['12']];
+      tuple = [
+        0,
+        id,
+        body.prompt,
+        body.extra_data,
+        [options.snapshot?.manifest.outputNode ?? '12'],
+      ];
       return json({ prompt_id: id, node_errors: {} });
     }
     if (path.includes('/history/')) {
@@ -57,7 +75,7 @@ async function fixture(
         prompt: tuple,
         status: { completed: true, status_str: 'success' },
         outputs: {
-          '12': {
+          [options.snapshot?.manifest.outputNode ?? '12']: {
             images: [
               {
                 filename: options.filename ?? marker + '_00001_.png',
@@ -75,7 +93,15 @@ async function fixture(
     return json({ queue_running: [], queue_pending: [] });
   });
   const transport = new ComfyImageTransport({ fetchImpl: mock as typeof fetch });
-  await transport.dispatch(id, 'A blue tree', options.size ?? 512, 42, marker, options.recipe);
+  await transport.dispatch(
+    id,
+    'A blue tree',
+    options.size ?? 512,
+    42,
+    marker,
+    options.recipe,
+    options.snapshot,
+  );
   return { transport, mock, tuple };
 }
 describe('fixed native Comfy image transport', () => {
@@ -479,13 +505,244 @@ it.each(['0.19.3', '0.42.0', '0.99.1', '1.2.0', undefined, '', null, { invalid: 
     expect((await transport.readiness(recipe)).ready).toBe(false);
     saveImageOutputNode = true;
     saveImageOutputIsList = [true];
-    expect((await transport.readiness(recipe)).ready).toBe(false);
+    // An unconsumed terminal return value does not change our owned PNG output.
+    expect((await transport.readiness(recipe)).ready).toBe(true);
     saveImageOutputIsList = [false];
     for (saveImageOutput of [['LATENT'], ['IMAGE', 'IMAGE']])
-      expect((await transport.readiness(recipe)).ready).toBe(false);
+      expect((await transport.readiness(recipe)).ready).toBe(true);
     saveImageOutput = ['IMAGE'];
     for (failure of ['model', 'required', 'output'])
       expect((await transport.readiness(recipe)).ready).toBe(false);
     expect(fetchImpl.mock.calls.every(([url]) => !String(url).includes('/prompt'))).toBe(true);
   },
 );
+
+// Captured from the accepted c8c3de3 transport before the profile compiler refactor.
+it.each([
+  ['flux2-klein-4b-v1', 512, '362252dc2ff7f99d7d341d1b72b0cdb92d7c546638fd34b3a8cb7e15ee98a0f8'],
+  ['flux2-klein-4b-v1', 768, '1b6c249fa107d0852bbe4f67a3a60068f6716e8b6ddad57deee48aebfe3ff83c'],
+  ['flux2-klein-4b-v1', 1024, '1dbc80bf14665e2254acd607028f2012edc84230accd24b9f8bea33e68d423f5'],
+  ['flux2-klein-4b-v1', 1280, 'e34c7111a7aeb8e05ee9a40c2330eb158b31e8310918dfba141d60e355a8a98b'],
+  ['flux2-klein-4b-v1', 1536, 'b8d465175635b945cbbf907c421ed7015cadecc34c9c655a5f5244536a3d0b19'],
+  ['flux2-klein-4b-v1', 720, '0b6adc8f710fc92b3d0ab6138948ef22f41fc9275846b50a376bfa461ccdb5cd'],
+  ['flux2-klein-4b-v1', 864, '850b4e0a3c15246f31d52c177488da27a131753f3fbfccf0c63dba3787c44836'],
+  [
+    'flux2-klein-4b-fp8-izo-v1',
+    512,
+    '84ed20a9c014f3d417edc181f0bdff8252d70ef90c9f40627895dd593e3789bb',
+  ],
+  [
+    'flux2-klein-4b-fp8-izo-v1',
+    768,
+    'd26a2fb992fef737552b1408018d4665ca21c79399cd510fbca866089862bcff',
+  ],
+  [
+    'flux2-klein-4b-fp8-izo-v1',
+    1024,
+    '0c7e82118b1fe5ccf8b73b586d1d3af60c71db19d1c3be1bb9c41fcd84abe0cc',
+  ],
+  [
+    'flux2-klein-4b-fp8-izo-v1',
+    1280,
+    'eab7714c33a70e5e35fde6e71f7eba28893dc608595dd6e6dfcc57a30bc84d74',
+  ],
+  [
+    'flux2-klein-4b-fp8-izo-v1',
+    1536,
+    '9ad512537f00163f0b0b620b725611a0ffe1537258c64f73ae9fa359145548c6',
+  ],
+  [
+    'flux2-klein-4b-fp8-izo-v1',
+    720,
+    '1f226c953e5eace7c3ad0da0394429c031a3f27058ca010a6aba1c5fb253cc65',
+  ],
+  [
+    'flux2-klein-4b-fp8-izo-v1',
+    864,
+    '62be8a60cf3cc2e1ccad05676004fda1107876f97ebbd0b938a39978d610a0f1',
+  ],
+] as const)('retains %s size %i immutable golden digest', (recipe, size, expected) => {
+  expect(imageWorkflowDigest('A blue tree', size, 42, marker, recipe)).toBe(expected);
+  expect(
+    imageWorkflowDigest('A blue tree', size, 42, marker, recipe, builtinImageProfile(recipe)!),
+  ).toBe(expected);
+});
+
+it('dispatches and recovers SDXL using its own immutable slots and output node', async () => {
+  const snapshot = builtinImageProfile('sdxl-base-1.0@1')!;
+  const { transport, mock, tuple } = await fixture({
+    recipe: snapshot.recipeKey,
+    snapshot,
+    size: 768,
+    image: png(768),
+  });
+  const workflow = tuple[2] as Record<string, { inputs: Record<string, unknown> }>;
+  expect(workflow['checkpoint']!.inputs['ckpt_name']).toBe('sd_xl_base_1.0.safetensors');
+  expect(workflow['positive']!.inputs['text']).toBe('A blue tree');
+  expect(workflow['sampler']!.inputs).toMatchObject({
+    steps: 20,
+    cfg: 7,
+    sampler_name: 'euler',
+    scheduler: 'normal',
+    seed: 42,
+  });
+  expect(tuple[3]).toMatchObject({ asa_image: { profile_digest: snapshot.digest } });
+  const digest = imageWorkflowDigest('A blue tree', 768, 42, marker, snapshot.recipeKey, snapshot);
+  const manifest = validateImportedManifest({
+    ...snapshot.manifest,
+    version: 2,
+    defaults: { ...snapshot.manifest.defaults, steps: 24 },
+  });
+  const changed: AiImageProfileSnapshot = {
+    recipeKey: 'sdxl-base-1.0@2',
+    digest: profileDefinitionDigest(manifest),
+    manifest,
+  };
+  const result = await transport.recover(id, marker, 768, digest, snapshot.recipeKey, snapshot);
+  expect(result.state).toBe('complete');
+  expect(result.png?.includes(Buffer.from('private'))).toBe(false);
+  await expect(
+    transport.recover(id, marker, 768, digest, changed.recipeKey, changed),
+  ).rejects.toThrow();
+  expect(mock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+});
+
+it('rejects a copied profile digest and an unregistered recipe before reading an image', async () => {
+  const snapshot = builtinImageProfile('sdxl-base-1.0@1')!;
+  const { transport, mock } = await fixture({
+    recipe: snapshot.recipeKey,
+    snapshot,
+    size: 768,
+    mutate: (entry) => {
+      const tuple = entry['prompt'] as unknown[];
+      (tuple[3] as { asa_image: Record<string, unknown> }).asa_image['profile_digest'] = '0'.repeat(
+        64,
+      );
+    },
+  });
+  const digest = imageWorkflowDigest('A blue tree', 768, 42, marker, snapshot.recipeKey, snapshot);
+  await expect(
+    transport.recover(id, marker, 768, digest, snapshot.recipeKey, snapshot),
+  ).rejects.toThrow();
+  expect(mock.mock.calls.some(([url]) => String(url).includes('/view'))).toBe(false);
+  await expect(transport.dispatch(id, 'Tree', 768, 1, marker, 'unregistered@1')).rejects.toThrow();
+  expect(mock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+});
+
+function knownValidationRejection() {
+  return {
+    error: {
+      type: 'prompt_outputs_failed_validation',
+      message: 'Prompt outputs failed validation',
+      details: '',
+      extra_info: {},
+    },
+    node_errors: {
+      '1': {
+        class_type: 'UNETLoader',
+        dependent_outputs: ['12'],
+        errors: [
+          {
+            type: 'value_not_in_list',
+            message: 'Value not in list',
+            details: 'unet_name unavailable',
+            extra_info: { input_name: 'unet_name' },
+          },
+        ],
+      },
+    },
+  };
+}
+it('recognizes only a confirmed native validation rejection before enqueue and never retries it', async () => {
+  const fetchImpl = vi.fn(
+    async () =>
+      new Response(JSON.stringify(knownValidationRejection()), {
+        status: 400,
+        headers: { 'content-type': 'application/json' },
+      }),
+  );
+  await expect(
+    new ComfyImageTransport({ fetchImpl }).dispatch(id, 'Tree', 768, 1, marker),
+  ).rejects.toMatchObject({ code: 'ai_image_dispatch_rejected', uncertain: false });
+  expect(fetchImpl).toHaveBeenCalledOnce();
+});
+it.each([
+  'success-status',
+  'server-error',
+  'proxy-shape',
+  'prompt-id',
+  'foreign-node',
+  'foreign-class',
+  'no-errors',
+  'not-json-content-type',
+  'oversize',
+  'redirected',
+])(
+  'retains an uncertain outcome for %s instead of releasing a possibly occupied GPU slot',
+  async (kind) => {
+    let value: unknown = knownValidationRejection();
+    let status = 400;
+    if (kind === 'success-status') status = 200;
+    if (kind === 'server-error') status = 503;
+    if (kind === 'proxy-shape') value = { error: 'bad request' };
+    if (kind === 'prompt-id') value = { ...knownValidationRejection(), prompt_id: id };
+    if (kind === 'foreign-node')
+      value = {
+        ...knownValidationRejection(),
+        node_errors: { absent: knownValidationRejection().node_errors['1'] },
+      };
+    if (kind === 'foreign-class')
+      value = {
+        ...knownValidationRejection(),
+        node_errors: {
+          '1': { ...knownValidationRejection().node_errors['1'], class_type: 'OtherLoader' },
+        },
+      };
+    if (kind === 'no-errors') value = { ...knownValidationRejection(), node_errors: {} };
+    if (kind === 'oversize')
+      value = {
+        ...knownValidationRejection(),
+        error: { ...knownValidationRejection().error, details: 'x'.repeat(256 * 1024) },
+      };
+    const fetchImpl = vi.fn(async () => {
+      const response = new Response(JSON.stringify(value), {
+        status,
+        headers: {
+          'content-type': kind === 'not-json-content-type' ? 'text/plain' : 'application/json',
+        },
+      });
+      if (kind === 'redirected') Object.defineProperty(response, 'redirected', { value: true });
+      return response;
+    });
+    await expect(
+      new ComfyImageTransport({ fetchImpl }).dispatch(id, 'Tree', 768, 1, marker),
+    ).rejects.toMatchObject({ code: 'ai_image_dispatch_unknown', uncertain: true });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  },
+);
+
+it('bounds catalog metadata fanout and fetches each shared native class only once', async () => {
+  let active = 0,
+    maximum = 0;
+  const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    expect(init?.method).toBe('GET');
+    if (String(url).endsWith('/system_stats'))
+      return json({ system: { comfyui_version: '0.46.0' } });
+    active++;
+    maximum = Math.max(maximum, active);
+    await Promise.resolve();
+    active--;
+    return json({});
+  });
+  const results = await new ComfyImageTransport({ fetchImpl }).compatibilities(
+    builtinImageProfiles(),
+  );
+  expect(results).toHaveLength(3);
+  expect(
+    results.every((result) => !result.ready && result.issues[0]?.code === 'node_missing'),
+  ).toBe(true);
+  expect(maximum).toBeLessThanOrEqual(4);
+  const urls = fetchImpl.mock.calls.map(([url]) => String(url));
+  expect(new Set(urls).size).toBe(urls.length);
+  expect(new Set(fetchImpl.mock.calls.map(([, init]) => init?.signal)).size).toBe(1);
+});
