@@ -1804,8 +1804,11 @@ parallel_lanes:
           current_slice: ASAI-COMFY-PROFILES-1386
           urgent_release: >-
             SaveImage source is integrated at c95a1afb86c0eabc470caf241e1930ed2b28cb4e.
-            Its normal exact-source publication and guarded asa-test update continue
-            independently; do not wait for the profiles implementation.
+            Exact-source release46531558886 and the guarded asa-test update completed
+            successfully with verified backup and unchanged schema340. Installed UI
+            generation is still unverified because the originating authenticated browser
+            context is unavailable; a separate browser reaches the sign-in page. Do not
+            replace this acceptance with earlier direct-adapter generation evidence.
           delivery_sequence:
             - ASAI-COMFY-SAVEIMAGE-1385
             - ASAI-COMFY-PROFILES-1386
@@ -1828,7 +1831,23 @@ parallel_lanes:
           implementation_started: true
           implementation_complete: true
           owner_acceptance: pending
-          deployment: not_performed
+          deployment:
+            target: asa-test
+            status: updated_ui_acceptance_pending
+            source_sha: c95a1afb86c0eabc470caf241e1930ed2b28cb4e
+            release_run: 46531558886
+            deployment_digest: sha256:e7b3b77aa3e0d1335ae5c5d2cb5f61595ebea2523e6e1f35fd8895fe5ab55ce8
+            schema: 340
+            update_operation: 82c42db685a840d4a899b1878e1734e4
+            completed_at: '2026-11-30T23:18:48Z'
+            duration_seconds: 75.684
+            full_backup: verified
+            pending_migrations: 0
+            readiness: passed
+            collector: running_with_fresh_successful_cycle
+            installed_ui_generation: not_run
+            evidence: https://github.com/spikeal8-maker/asa-lab/issues/1386#issuecomment-7295106456
+            collector_evidence: https://github.com/spikeal8-maker/asa-lab/issues/1386#issuecomment-7295122473
           source_delivery:
             integrated_main_sha: c95a1afb86c0eabc470caf241e1930ed2b28cb4e
             reviewed_tree: f9c3ddab7d1d342af58187e604f6673ec224ae5a
@@ -1848,7 +1867,7 @@ parallel_lanes:
           status: in_progress
           selected_at: '2026-12-01'
           change_class: L3_CRITICAL
-          implementation_started: false
+          implementation_started: true
           owner_acceptance: pending
           deployment: not_performed
           activation_condition: >-
@@ -1951,6 +1970,13 @@ parallel_lanes:
             contracts and backend are independently accepted and integrated. Controller
             refreshes main/CI, records predecessor evidence and hands this bounded slice
             to a fresh author with exact-path SAFE_TO_START.
+          preparation: >-
+            Read-only UI impact review is complete; no UI authoring has started. Include
+            existing workspace navigation guards and the compact settings second consumer
+            in this same slice. Preserve old administrator-preview uncertain receipts
+            through recovery before allowing a new profile-probe POST. Profile readiness
+            and sizes must be selected independently of the default profile. Catalogue
+            refresh must not overwrite unsaved settings or imported workflow drafts.
           selection: >-
             Preserve ASA design. Add catalog refresh, concrete compatibility reasons,
             immutable safe API workflow import with explicit bindings, architecture
@@ -1963,16 +1989,20 @@ parallel_lanes:
             - apps/web/src/admin/AdminAiImages.tsx
             - apps/web/src/admin/AdminComfyUiPage.tsx
             - apps/web/src/admin/AdminComfyImageTest.tsx
+            - apps/web/src/admin/AiAdminWorkspace.tsx
             - apps/web/src/admin/ai-image-workbench.css
             - apps/web/src/admin/testing/ai-images.spec.ts
             - apps/web/src/admin/testing/ai-comfyui-connection.spec.ts
             - apps/web/src/admin/testing/ai-image-workbench.spec.ts
             - apps/web/src/admin/testing/ai-comfy-image-thread.spec.ts
+            - apps/web/src/admin/testing/ai-admin-connections.spec.ts
+            - apps/web/src/admin/testing/ai-tools-workspace.spec.ts
             - apps/web/src/ai/AiImageGeneration.tsx
             - apps/web/src/ai/AiChatPage.tsx
             - apps/web/src/ai/AiGeneratedImage.tsx
             - apps/web/src/ai/image-model-label.ts
             - apps/web/src/ai/image-generation-intent.ts
+            - apps/web/src/ai/image-generation-intent.spec.ts
             - apps/web/src/ai/ai-image-generation.spec.ts
             - apps/web/src/ai/ai-generated-image.spec.ts
             - apps/web/src/ai/ai-image-generation.css

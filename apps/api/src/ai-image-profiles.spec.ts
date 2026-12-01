@@ -7,6 +7,7 @@ import {
   builtinImageProfiles,
   canonicalProfileDefinition,
   checkProfileCompatibility,
+  comfyModelEnum,
   compileProfile,
   profileDefinitionDigest,
   validateImportedManifest,
@@ -218,6 +219,43 @@ describe('immutable safe image profile templates', () => {
     };
     expect(() => snapshot(disconnected)).toThrow(AiImageProfileError);
   });
+  it.each(['toString', 'constructor', '__proto__', 'hasOwnProperty', 'valueOf'])(
+    'rejects an inherited workflow source %s with a typed link issue',
+    (sourceId) => {
+      const raw = imported();
+      raw.workflow['sampler']!.inputs['model'] = [sourceId, 0];
+      try {
+        snapshot(raw);
+        expect.fail('Expected an absent own source node to be rejected');
+      } catch (error) {
+        expect(error).toBeInstanceOf(AiImageProfileError);
+        expect(error).toMatchObject({
+          issue: {
+            code: 'profile_link_type',
+            nodeId: 'sampler',
+            input: 'model',
+            remedy: expect.stringContaining('все узлы должны существовать'),
+          },
+        });
+      }
+    },
+  );
+  it('preserves a real own workflow node named toString through validation and compilation', () => {
+    const raw = imported();
+    raw.workflow['toString'] = raw.workflow['positive']!;
+    delete raw.workflow['positive'];
+    raw.workflow['sampler']!.inputs['positive'] = ['toString', 0];
+    raw.slots = { ...raw.slots, prompt: [{ nodeId: 'toString', input: 'text' }] };
+    const profile = snapshot(raw);
+    const workflow = compileProfile(profile, { prompt: 'A blue tree', size: 768, seed: 1, marker });
+    expect(Object.hasOwn(workflow, 'toString')).toBe(true);
+    expect(workflow['toString']).toMatchObject({
+      class_type: 'CLIPTextEncode',
+      inputs: { text: 'A blue tree' },
+    });
+    expect(workflow['sampler']!.inputs['positive']).toEqual(['toString', 0]);
+    expect(checkProfileCompatibility(profile, capabilities(profile)).ready).toBe(true);
+  });
   it('rejects batch amplification, multiple saves, undeclared or ambiguous runtime slots', () => {
     const batch = imported();
     batch.workflow['latent']!.inputs['batch_size'] = 2;
@@ -376,6 +414,77 @@ describe('used-port capability compatibility', () => {
     info['SaveImage'].output = ['IMAGE', 'NEW_OUTPUT'];
     info['SaveImage'].output_is_list = [true, true];
     expect(checkProfileCompatibility(profile, info).ready).toBe(true);
+  });
+  it.each([
+    { required: 'MODEL', optional: 'CLIP', ready: true },
+    { required: 'CLIP', optional: 'MODEL', ready: false },
+  ])(
+    'uses required $required rather than duplicate optional $optional for a consumed port',
+    ({ required, optional, ready }) => {
+      const profile = snapshot();
+      const info = capabilities(profile);
+      info['KSampler'].input.required.model = [required];
+      info['KSampler'].input.optional = { model: [optional] };
+      const checked = checkProfileCompatibility(profile, info);
+      expect(checked.ready).toBe(ready);
+      if (!ready)
+        expect(checked.issues).toContainEqual(
+          expect.objectContaining({ code: 'output_port', nodeId: 'sampler', input: 'model' }),
+        );
+    },
+  );
+  it.each([
+    { requiredMax: 80, optionalMax: 5, ready: true },
+    { requiredMax: 5, optionalMax: 80, ready: false },
+  ])(
+    'uses required steps maximum $requiredMax rather than duplicate optional $optionalMax',
+    ({ requiredMax, optionalMax, ready }) => {
+      const profile = snapshot();
+      const info = capabilities(profile);
+      info['KSampler'].input.required.steps = ['INT', { min: 1, max: requiredMax }];
+      info['KSampler'].input.optional = { steps: ['INT', { min: 1, max: optionalMax }] };
+      const checked = checkProfileCompatibility(profile, info);
+      expect(checked.ready).toBe(ready);
+      expect(checked.parameters).toContainEqual(
+        expect.objectContaining({ key: 'steps', min: 1, max: requiredMax, value: 20 }),
+      );
+      if (!ready)
+        expect(checked.issues).toContainEqual(
+          expect.objectContaining({ code: 'input_range', nodeId: 'sampler', input: 'steps' }),
+        );
+    },
+  );
+  it.each([true, false])(
+    'uses required model enum consistently for discovery and compatibility (available=%s)',
+    (available) => {
+      const profile = snapshot();
+      const info = capabilities(profile);
+      const filename = profile.manifest.models[0]!.filename;
+      const required = available ? filename : 'other.safetensors';
+      const optional = available ? 'other.safetensors' : filename;
+      info['CheckpointLoaderSimple'].input.required.ckpt_name = [[required]];
+      info['CheckpointLoaderSimple'].input.optional = { ckpt_name: [[optional]] };
+      expect(comfyModelEnum(info['CheckpointLoaderSimple'], 'ckpt_name')).toEqual([required]);
+      const checked = checkProfileCompatibility(profile, info);
+      expect(checked.ready).toBe(available);
+      if (!available)
+        expect(checked.issues).toContainEqual(
+          expect.objectContaining({
+            code: 'model_missing',
+            nodeId: 'checkpoint',
+            input: 'ckpt_name',
+          }),
+        );
+    },
+  );
+  it('uses an optional model enum only when the required key is absent', () => {
+    const optional = { ckpt_name: [['sd_xl_base_1.0.safetensors']] };
+    expect(
+      comfyModelEnum({ input: { required: { ckpt_name: null }, optional } }, 'ckpt_name'),
+    ).toBeNull();
+    expect(comfyModelEnum({ input: { required: {}, optional } }, 'ckpt_name')).toEqual([
+      'sd_xl_base_1.0.safetensors',
+    ]);
   });
   it('rejects a changed consumed output, list semantics and newly required inputs with remedies', () => {
     const profile = snapshot();

@@ -530,7 +530,7 @@ export function validateImportedManifest(raw: unknown): AiImageProfileManifest {
     const node = workflow[nodeId]!;
     for (const [input, value] of Object.entries(node.inputs)) {
       if (!Array.isArray(value)) continue;
-      const upstream = workflow[value[0]];
+      const upstream = Object.hasOwn(workflow, value[0]) ? workflow[value[0]] : undefined;
       if (
         !upstream ||
         NATIVE_OPERATIONS[upstream.class_type]!.outputs[value[1]] !==
@@ -1032,7 +1032,9 @@ export function comfyModelEnum(definition: unknown, inputName: string): readonly
       input = object(info['input'], 'input');
     const required = object(input['required'] ?? {}, 'required'),
       optional = object(input['optional'] ?? {}, 'optional');
-    const values = enumValues(required[inputName] ?? optional[inputName]);
+    const values = enumValues(
+      Object.hasOwn(required, inputName) ? required[inputName] : optional[inputName],
+    );
     if (!values || values.length > 200) return null;
     return values.filter(isSafeModelFilename);
   } catch {
@@ -1101,7 +1103,7 @@ export function checkProfileCompatibility(
       const input = object(info['input'], `${node.class_type}.input`);
       const required = object(input['required'] ?? {}, 'required');
       const optional = object(input['optional'] ?? {}, 'optional');
-      const declared = { ...required, ...optional };
+      const declared = { ...optional, ...required };
       for (const key of Object.keys(required))
         if (!Object.hasOwn(node.inputs, key))
           fail(
