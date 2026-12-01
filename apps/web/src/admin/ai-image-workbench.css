@@ -502,9 +502,9 @@
 }
 .asa-image-form-actions button[type='submit'],
 .asa-image-preview-controls button:first-of-type:not(:disabled) {
-  background: var(--image-accent);
+  background: var(--image-accent, var(--ai-accent, #0879b5));
   color: #fff;
-  border-color: var(--image-accent);
+  border-color: var(--image-accent, var(--ai-accent, #0879b5));
 }
 .asa-image-unsaved {
   font-size: var(--image-caption-size);

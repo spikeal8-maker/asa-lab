@@ -162,6 +162,10 @@ function ProfileEditor({
   } catch {
     /* Raw fields retain invalid drafts until the administrator corrects them. */
   }
+  function editWorkflow(value: string) {
+    fileEpoch.current++;
+    setWorkflow(value);
+  }
   function setParameter(key: string, value: string | number) {
     try {
       setDefaults(json({ ...recordJson(defaults, 'Параметры'), [key]: value }));
@@ -183,7 +187,7 @@ function ProfileEditor({
         throw new Error('В workflow нет входа выбранной модели.');
       graph[binding.nodeId] = { ...node, inputs: { ...node.inputs, [binding.input]: filename } };
       next[index] = { ...binding, filename };
-      setWorkflow(json(graph));
+      editWorkflow(json(graph));
       setModels(json(next));
       setError('');
     } catch (problem) {
@@ -469,7 +473,7 @@ function ProfileEditor({
                       if (!mounted.current || request !== fileEpoch.current) return;
                       try {
                         recordJson(text, 'Workflow');
-                        setWorkflow(text);
+                        editWorkflow(text);
                         setError('');
                       } catch (problem) {
                         setError((problem as Error).message);
@@ -490,10 +494,7 @@ function ProfileEditor({
                 spellCheck={false}
                 value={workflow}
                 disabled={busy}
-                onChange={(event) => {
-                  fileEpoch.current++;
-                  setWorkflow(event.target.value);
-                }}
+                onChange={(event) => editWorkflow(event.target.value)}
               />
             </label>
             <label>
@@ -617,7 +618,14 @@ function Publication({
     setBase(capture());
     setAvailable(profile.availableToUsers);
     setSizes(profile.publishedSizes);
-  }, [profile, catalog.registryVersion, catalog.endpointRevision, catalog.endpointFingerprint]);
+  }, [
+    profile,
+    catalog.registryVersion,
+    catalog.endpointRevision,
+    catalog.endpointFingerprint,
+    dirty,
+    busy,
+  ]);
   const stale =
     base.registryVersion !== catalog.registryVersion ||
     base.endpointRevision !== catalog.endpointRevision ||

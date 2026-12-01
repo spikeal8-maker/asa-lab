@@ -355,6 +355,57 @@ it('preserves editor and quota drafts across refresh and both source tabs, then 
   expect(field('Название профиля').value).toBe('Сохранить мой черновик');
 });
 
+it.each(['model selection', 'raw workflow', 'newer upload'])(
+  'preserves a newer workflow edit from %s when an older file read finishes',
+  async (edit) => {
+    await render();
+    await select(FP8);
+    await click('Создать новую версию');
+    const oldWorkflow = field('Workflow JSON').value;
+    let finishOldRead!: (text: string) => void;
+    const oldRead = new Promise<string>((resolve) => {
+      finishOldRead = resolve;
+    });
+    const oldFile = new File([oldWorkflow], 'older-workflow.json', { type: 'application/json' });
+    Object.defineProperty(oldFile, 'text', { value: () => oldRead });
+    const upload = field('Загрузить API workflow') as HTMLInputElement;
+    await act(async () => {
+      Object.defineProperty(upload, 'files', { configurable: true, value: [oldFile] });
+      upload.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const filename = 'new-flux.safetensors';
+    if (edit === 'model selection') {
+      await enter('Файл модели 1.unet_name', filename);
+    } else {
+      const graph = JSON.parse(oldWorkflow);
+      graph['1'].inputs.unet_name = filename;
+      const bindings = JSON.parse(field('Привязки моделей JSON').value);
+      bindings[0].filename = filename;
+      await enter('Привязки моделей JSON', JSON.stringify(bindings));
+      if (edit === 'raw workflow') {
+        await enter('Workflow JSON', JSON.stringify(graph));
+      } else {
+        const latestFile = new File([JSON.stringify(graph)], 'latest-workflow.json', {
+          type: 'application/json',
+        });
+        Object.defineProperty(latestFile, 'text', { value: async () => JSON.stringify(graph) });
+        await act(async () => {
+          Object.defineProperty(upload, 'files', { configurable: true, value: [latestFile] });
+          upload.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+      }
+    }
+    await act(async () => finishOldRead(oldWorkflow));
+    expect(JSON.parse(field('Workflow JSON').value)['1'].inputs.unet_name).toBe(filename);
+    expect(JSON.parse(field('Привязки моделей JSON').value)[0].filename).toBe(filename);
+    await saveEditor();
+    const body = JSON.parse(String(writes('/profiles/import')[0]![1]!.body));
+    expect(body.workflow['1'].inputs.unet_name).toBe(filename);
+    expect(body.models[0].filename).toBe(filename);
+    expect(writes('/probes')).toHaveLength(0);
+  },
+);
+
 it.each([
   ['{"nodes":[],"links":[]}', 'API workflow'],
   ['{"__proto__":{"polluted":true}}', 'недопустимое имя поля'],
@@ -531,6 +582,55 @@ it('preserves dirty publication choices across endpoint change but refuses stale
   expect(button('Сохранить доступность').disabled).toBe(true);
   expect(writes('/publication')).toHaveLength(0);
 });
+
+it.each([false, true])(
+  'adopts current publication after reverting a dirty draft to its old baseline (server available %s)',
+  async (serverAvailable) => {
+    catalog = {
+      ...catalog,
+      profiles: catalog.profiles.map((profile) =>
+        profile.recipe === SDXL ? { ...profile, approvedSizes: [768, 1024] } : profile,
+      ),
+    };
+    await render();
+    await select(SDXL);
+    await act(async () => (field('Доступен пользователям') as HTMLInputElement).click());
+    await act(async () => (field('Предоставить размер 768 × 768') as HTMLInputElement).click());
+    catalog = {
+      ...catalog,
+      registryVersion: 4,
+      profiles: catalog.profiles.map((profile) =>
+        profile.recipe === SDXL
+          ? {
+              ...profile,
+              availableToUsers: serverAvailable,
+              publishedSizes: serverAvailable ? [1024] : [],
+            }
+          : profile,
+      ),
+    };
+    await click('Обновить каталог');
+    expect((field('Доступен пользователям') as HTMLInputElement).checked).toBe(true);
+    expect((field('Предоставить размер 768 × 768') as HTMLInputElement).checked).toBe(true);
+    expect(button('Сохранить доступность').disabled).toBe(true);
+    await act(async () => (field('Предоставить размер 768 × 768') as HTMLInputElement).click());
+    await act(async () => (field('Доступен пользователям') as HTMLInputElement).click());
+    expect((field('Доступен пользователям') as HTMLInputElement).checked).toBe(serverAvailable);
+    expect((field('Предоставить размер 1024 × 1024') as HTMLInputElement).checked).toBe(
+      serverAvailable,
+    );
+    expect((field('Предоставить размер 768 × 768') as HTMLInputElement).checked).toBe(false);
+    expect(button('Сохранить доступность').disabled).toBe(false);
+    expect(host.querySelector('[aria-label="Доступность профиля"] .asa-image-unsaved')).toBeNull();
+    await click('Сохранить доступность');
+    expect(JSON.parse(String(writes('/publication')[0]![1]!.body))).toMatchObject({
+      registryVersion: 4,
+      availableToUsers: serverAvailable,
+      sizes: serverAvailable ? [1024] : [],
+    });
+    expect(writes('/probes')).toHaveLength(0);
+  },
+);
 
 it('invalidates a previous compatible result when its explicit recheck fails', async () => {
   await render();

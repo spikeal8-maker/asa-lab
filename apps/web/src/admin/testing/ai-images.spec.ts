@@ -87,10 +87,15 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-async function render(refreshToken = 0) {
+async function render(refreshToken = 0, providedCatalog?: AiImageProfileCatalog) {
   await act(async () =>
     root.render(
-      createElement(AdminAiImages, { onAccessDenied: denied, onDirtyChange: dirty, refreshToken }),
+      createElement(AdminAiImages, {
+        onAccessDenied: denied,
+        onDirtyChange: dirty,
+        refreshToken,
+        ...(providedCatalog === undefined ? {} : { catalog: providedCatalog }),
+      }),
     ),
   );
 }
@@ -214,3 +219,83 @@ it('does not invent settings controls for an older API', async () => {
   expect(host.querySelector('form')).toBeNull();
   expect(host.textContent).toContain('Проверьте обновление API');
 });
+
+it.each(['embedded', 'standalone'])(
+  'keeps a withdrawn selected size visible and correctable without losing the %s settings draft',
+  async (consumer) => {
+    let currentCatalog = catalog();
+    const savedConfig = { ...config, sizes: [768, 1024] };
+    vi.mocked(call).mockImplementation(async (path, init) => ({
+      ok: true,
+      status: 200,
+      data: path.endsWith('/catalog')
+        ? currentCatalog
+        : init?.method === 'PUT'
+          ? { ...savedConfig, ...JSON.parse(String(init.body)), configurationVersion: 5 }
+          : savedConfig,
+    }));
+    await render(0, consumer === 'embedded' ? currentCatalog : undefined);
+    const size = (value: number) =>
+      host.querySelector<HTMLInputElement>('input[aria-label$="' + value + ' × ' + value + '"]')!;
+    expect(size(768).checked).toBe(true);
+    expect(size(1024).checked).toBe(true);
+    await limit('19');
+    currentCatalog = {
+      ...currentCatalog,
+      registryVersion: 4,
+      profiles: currentCatalog.profiles.map((profile) =>
+        profile.recipe === config.recipe ? { ...profile, publishedSizes: [768] } : profile,
+      ),
+    };
+    await render(1, consumer === 'embedded' ? currentCatalog : undefined);
+    expect(host.querySelector<HTMLInputElement>('input[type=number]')!.value).toBe('19');
+    await limit('17');
+    expect(size(1024)).not.toBeNull();
+    expect(size(1024).checked).toBe(true);
+    expect(size(1024).disabled).toBe(false);
+    expect(size(1024).closest('label')!.textContent).toContain('недоступен');
+    expect(host.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(true);
+    await save();
+    expect(vi.mocked(call).mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false);
+    await act(async () => size(768).click());
+    expect(host.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(true);
+    await act(async () => size(768).click());
+    await act(async () => size(1024).click());
+    expect(host.querySelector<HTMLInputElement>('input[type=number]')!.value).toBe('17');
+    expect(host.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(false);
+    await save();
+    const writes = vi.mocked(call).mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(writes).toHaveLength(1);
+    expect(JSON.parse(String(writes[0]![1]!.body))).toMatchObject({
+      configurationVersion: 4,
+      dailyLimit: 17,
+      recipe: config.recipe,
+      sizes: [768],
+    });
+    expect(denied).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  [403, 'ai_image_profile_unavailable', false],
+  [403, 'ai_image_disabled', false],
+  [403, 'ai_admin_denied', true],
+  [403, 'ai_image_denied', true],
+  [401, 'unauthorized', true],
+] as const)(
+  'distinguishes settings refusal %s/%s from lost administrator access',
+  async (status, code, accessDenied) => {
+    await render();
+    await limit('17');
+    vi.mocked(call).mockResolvedValueOnce({
+      ok: false,
+      status,
+      error: { code, message: 'Профиль или размер больше не доступен.' },
+    });
+    await save();
+    expect(denied).toHaveBeenCalledTimes(accessDenied ? 1 : 0);
+    expect(host.querySelector<HTMLInputElement>('input[type=number]')!.value).toBe('17');
+    expect(dirty).toHaveBeenLastCalledWith(true);
+    expect(host.textContent).toContain('Профиль или размер больше не доступен.');
+  },
+);

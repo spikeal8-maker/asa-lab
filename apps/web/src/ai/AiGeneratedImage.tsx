@@ -9,6 +9,7 @@ import { useCopyFeedback } from './use-copy-feedback';
 import { AiChatIcon } from './AiChatIcon';
 import { createAiScopeCall } from './ai-scope-api';
 import type { AiImageGenerationJob } from '@asa-lab/contracts';
+import './ai-image-generation.css';
 export { generatedImagePath } from './read-generated-image';
 
 export function AiGeneratedImage({

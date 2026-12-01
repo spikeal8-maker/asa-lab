@@ -15,7 +15,11 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { AI_IMAGE_UNAVAILABLE } from '../packages/contracts/src/ai-chat-feedback';
 import { AI_TOOL_IDS, AI_TOOL_LABELS } from '../packages/contracts/src/ai-tools';
-import { expect, test, type Page } from '@playwright/test';
+import {
+  profileDefinitionDigest,
+  validateImportedManifest,
+} from '../apps/api/src/ai-image-profiles';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { aiAdminFixture } from '../apps/web/src/admin/testing/ai-admin-config.fixture';
 import { generationPolicyFixture } from '../apps/web/src/admin/testing/ai-generation-policy.fixture';
 
@@ -383,8 +387,8 @@ async function imageFixture(page: Page) {
       const definition = { ...body };
       delete definition['requestId'];
       delete definition['registryVersion'];
-      const manifest = definition as unknown as AiImageProfileManifest;
-      if (Object.values(manifest.workflow).some((node) => node.class_type === 'ExecutePython'))
+      const submitted = definition as unknown as AiImageProfileManifest;
+      if (Object.values(submitted.workflow).some((node) => node.class_type === 'ExecutePython'))
         return json(
           {
             error: {
@@ -412,10 +416,13 @@ async function imageFixture(page: Page) {
           },
           409,
         );
+      // The API binds defaults to slots before persisting the immutable definition.
+      // Raw template values are not the saved workflow or its digest.
+      const manifest = validateImportedManifest(submitted);
       const entry = profileFixture(
         manifest,
         `${manifest.id}@${manifest.version}`,
-        createHash('sha256').update(JSON.stringify(manifest)).digest('hex'),
+        profileDefinitionDigest(manifest),
       );
       catalog = {
         ...catalog,
@@ -655,6 +662,9 @@ async function imageFixture(page: Page) {
     disableGeneration: () => {
       imageConfig = { ...imageConfig, enabled: false };
     },
+    setAllowedSizes: (sizes: readonly AiImageSize[]) => {
+      imageConfig = { ...imageConfig, sizes };
+    },
     uncertainProbe: (missing = false) => {
       uncertainProbe = true;
       probeMissing = missing;
@@ -733,6 +743,73 @@ async function noOverflow(page: Page) {
       () => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
     ),
   ).toBe(true);
+}
+
+async function imageCardLayout(card: Locator) {
+  await expect(card.getByRole('img', { name: 'Созданное изображение' })).toBeVisible();
+  const layout = await card.evaluate((figure) => {
+    const image = figure.querySelector('img')!;
+    const footer = figure.querySelector('figcaption')!;
+    const actions = footer.querySelector('.ai-generated-image-actions')!;
+    const copy = actions.querySelector('button')!.getBoundingClientRect();
+    const download = actions.querySelector('a')!.getBoundingClientRect();
+    return {
+      padding: Number.parseFloat(getComputedStyle(figure).paddingInlineStart),
+      wrap: getComputedStyle(figure).overflowWrap,
+      imageDisplay: getComputedStyle(image).display,
+      imageFooterGap: Number.parseFloat(getComputedStyle(image).marginBottom),
+      imageWidth: image.getBoundingClientRect().width,
+      cardWidth: figure.clientWidth,
+      footerDisplay: getComputedStyle(footer).display,
+      actionsDisplay: getComputedStyle(actions).display,
+      actionCenters: [copy.top + copy.height / 2, download.top + download.height / 2],
+    };
+  });
+  // A freshly opened admin card needs its own spacing, long-label wrapping and aligned actions.
+  expect(layout.padding).toBeGreaterThan(0);
+  expect(layout.wrap).toBe('anywhere');
+  expect(layout.imageDisplay).toBe('block');
+  expect(layout.imageFooterGap).toBeGreaterThan(0);
+  expect(layout.imageWidth).toBeGreaterThan(0);
+  expect(layout.imageWidth).toBeLessThanOrEqual(layout.cardWidth);
+  expect(['flex', 'inline-flex', 'grid', 'inline-grid']).toContain(layout.footerDisplay);
+  expect(['flex', 'inline-flex', 'grid', 'inline-grid']).toContain(layout.actionsDisplay);
+  expect(Math.abs(layout.actionCenters[0]! - layout.actionCenters[1]!)).toBeLessThanOrEqual(2);
+}
+
+async function readablePrimaryAction(button: Locator) {
+  await expect(button).toBeVisible();
+  await expect(button).toBeEnabled();
+  const colors = await button.evaluate((element) => {
+    const backgrounds: string[] = [];
+    for (let parent: Element | null = element; parent; parent = parent.parentElement)
+      backgrounds.push(getComputedStyle(parent).backgroundColor);
+    return { foreground: getComputedStyle(element).color, backgrounds: backgrounds.reverse() };
+  });
+  const rgba = (value: string): [number, number, number, number] => {
+    const channels = value.match(/[\d.]+/g)?.map(Number) ?? [];
+    if (!/^rgba?\(/.test(value) || (channels.length !== 3 && channels.length !== 4))
+      throw new Error('Unsupported computed color: ' + value);
+    return [channels[0]!, channels[1]!, channels[2]!, channels[3] ?? 1];
+  };
+  const over = (front: readonly number[], back: readonly number[]) =>
+    front.slice(0, 3).map((value, index) => value * front[3]! + back[index]! * (1 - front[3]!));
+  let background: number[] = [255, 255, 255];
+  for (const color of colors.backgrounds) background = over(rgba(color), background);
+  const foreground = over(rgba(colors.foreground), background);
+  const luminance = (rgb: readonly number[]) =>
+    rgb.reduce((sum, channel, index) => {
+      const value = channel / 255;
+      return (
+        sum +
+        [0.2126, 0.7152, 0.0722][index]! *
+          (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+      );
+    }, 0);
+  const levels = [luminance(foreground), luminance(background)].sort((a, b) => a - b);
+  const contrast = (levels[1]! + 0.05) / (levels[0]! + 0.05);
+  // Composite transparent ancestors; treating a transparent button as black would hide this regression.
+  expect(contrast, JSON.stringify({ ...colors, background, contrast })).toBeGreaterThanOrEqual(4.5);
 }
 test('image tab never widens the mobile viewport during keyboard navigation', async ({ page }) => {
   await imageFixture(page);
@@ -818,6 +895,7 @@ test('image workbench: responsive settings and an explicit preview', async ({ pa
   await expect(page.getByRole('img', { name: 'Созданное изображение' })).toBeVisible({
     timeout: 18000,
   });
+  await imageCardLayout(page.locator('.asa-image-preview-result .ai-generated-image'));
   await noOverflow(page);
   await page.screenshot({
     path: test.info().outputPath('image-workbench-result.png'),
@@ -1164,12 +1242,124 @@ test('architecture controls create a new version and catalog refresh preserves i
   expect(fixture.imports[0]).toMatchObject({
     version: 2,
     defaults: { steps: 8 },
+  });
+  const original = fixture.catalog().profiles[0]!;
+  const savedRecipe = `${original.manifest.id}@2`;
+  const saved = fixture.catalog().profiles.find((profile) => profile.recipe === savedRecipe)!;
+  expect(saved.manifest).toMatchObject({
+    version: 2,
+    defaults: { steps: 8 },
     workflow: { '8': { inputs: { steps: 8 } } },
   });
-  expect(fixture.catalog().profiles[0]!.manifest.defaults.steps).toBe(4);
+  expect(saved.digest).not.toBe(original.digest);
+  expect(original.manifest).toMatchObject({
+    version: 1,
+    defaults: { steps: 4 },
+    workflow: { '8': { inputs: { steps: 4 } } },
+  });
+  await page.reload();
+  await page.getByLabel('Профиль для настройки', { exact: true }).selectOption(savedRecipe);
+  await page.getByRole('button', { name: 'Создать новую версию', exact: true }).click();
+  await expect(editor.getByLabel('Количество шагов', { exact: true })).toHaveValue('8');
+  await editor.getByText('Workflow и явные привязки JSON', { exact: true }).click();
+  expect(
+    JSON.parse(await editor.getByLabel('Workflow JSON', { exact: true }).inputValue()),
+  ).toMatchObject({ '8': { inputs: { steps: 8 } } });
+  expect(fixture.imports).toHaveLength(1);
   expect(fixture.probePosts).toHaveLength(0);
   expect(fixture.publications).toHaveLength(0);
 });
+
+for (const consumer of ['main', 'compact'] as const) {
+  test(`a withdrawn selected size stays visible and correctable in ${consumer} settings at 320px`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width: 320, height: 900 });
+    const fixture = await imageFixture(page);
+    fixture.setAllowedSizes([768, 1024]);
+    const publishSizes = (sizes: readonly AiImageSize[]) =>
+      fixture.updateProfiles((profiles) =>
+        profiles.map((profile) =>
+          profile.recipe === 'flux2-klein-4b-v1' ? { ...profile, publishedSizes: sizes } : profile,
+        ),
+      );
+    publishSizes([768, 1024]);
+    await page.goto(
+      consumer === 'main'
+        ? '/#/admin/ai?section=comfyui'
+        : '/#/admin/ai?section=tools&tool=generate_image',
+    );
+    const settings = page.getByRole('region', { name: 'Настройки изображений', exact: true });
+    const sizes = settings.getByRole('group', { name: 'Разрешённые размеры', exact: true });
+    const withdrawn = sizes.getByLabel(
+      AI_IMAGE_PRESETS.find((preset) => preset.id === 1024)!.label,
+      {
+        exact: true,
+      },
+    );
+    const quota = settings.getByLabel('Изображений в день на пользователя', { exact: true });
+    const save = settings.getByRole('button', { name: 'Сохранить настройки', exact: true });
+    await expect(withdrawn).toBeChecked();
+    if (consumer === 'main') await quota.fill('17');
+    publishSizes([768]);
+    if (consumer === 'main') {
+      await page.getByRole('button', { name: 'Обновить каталог', exact: true }).click();
+      await expect(quota).toHaveValue('17');
+    } else {
+      // This consumer explicitly reloads saved settings; it has no catalog-only refresh.
+      await settings.getByRole('button', { name: 'Обновить настройки', exact: true }).click();
+    }
+    const warning = settings
+      .getByRole('status')
+      .filter({ hasText: 'Часть выбранных размеров больше не доступна' });
+    await expect(warning).toBeVisible();
+    await expect(withdrawn).toBeChecked();
+    await expect(withdrawn).toBeEnabled();
+    await expect(sizes.getByText('1024 × 1024 · недоступен', { exact: true })).toBeVisible();
+    if (consumer === 'compact') await quota.fill('17');
+    await expect(save).toBeDisabled();
+    expect(fixture.writes).toHaveLength(0);
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await withdrawn.focus();
+      await expect(withdrawn).toBeFocused();
+      await expect(withdrawn).toBeInViewport();
+      await noOverflow(page);
+      await page.screenshot({
+        path: testInfo.outputPath(`image-unavailable-size-${consumer}-320-${scheme}.png`),
+        fullPage: true,
+      });
+    }
+    await page.keyboard.press('Space');
+    await expect(withdrawn).toHaveCount(0);
+    await expect(quota).toHaveValue('17');
+    await expect(warning).toHaveCount(0);
+    await expect(save).toBeEnabled();
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await readablePrimaryAction(save);
+    }
+    await save.focus();
+    await expect(save).toBeFocused();
+    await expect(save).toBeInViewport();
+    await noOverflow(page);
+    await save.click();
+    await expect(
+      settings.getByText('Настройки сохранены. Генерация не запускалась.'),
+    ).toBeVisible();
+    expect(fixture.writes).toHaveLength(1);
+    expect(fixture.writes[0]).toMatchObject({
+      configurationVersion: 1,
+      recipe: 'flux2-klein-4b-v1',
+      sizes: [768],
+      dailyLimit: 17,
+    });
+    expect(fixture.imagePosts).toHaveLength(0);
+    expect(fixture.probePosts).toHaveLength(0);
+    expect(fixture.publications).toHaveLength(0);
+    expect(fixture.errors).toEqual([]);
+  });
+}
 
 test('a lost admin probe POST and GET404 retain the same receipt across reload and profile changes', async ({
   page,
@@ -1438,10 +1628,15 @@ test('compact tool settings and a recovered native tool image retain their share
   await expect(page.getByRole('img', { name: 'Созданное изображение' })).toBeVisible();
   await expect(page.locator('.ai-image-prompt-heading strong')).toContainText(profileName);
   await expect(page.getByLabel('Профиль по умолчанию', { exact: true })).toBeVisible();
+  const settingsSave = page
+    .getByRole('region', { name: 'Настройки изображений', exact: true })
+    .getByRole('button', { name: 'Сохранить настройки', exact: true });
   for (const width of [1440, 1024, 390, 320]) {
     await page.setViewportSize({ width, height: 950 });
     for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme });
+      await imageCardLayout(page.locator('.asa-ai-probe-result .ai-generated-image'));
+      await readablePrimaryAction(settingsSave);
       await noOverflow(page);
       await page.screenshot({
         path: testInfo.outputPath(`profile-tools-consumer-${width}-${scheme}.png`),

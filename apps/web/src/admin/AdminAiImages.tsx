@@ -148,6 +148,12 @@ function validConfig(value: unknown): value is AiImageGenerationAdminConfig {
   );
 }
 
+function lostAdminAccess(status: number, code: string): boolean {
+  return (
+    status === 401 || (status === 403 && (code === 'ai_admin_denied' || code === 'ai_image_denied'))
+  );
+}
+
 export function AdminAiImages({
   onAccessDenied,
   onConfigChange,
@@ -207,7 +213,7 @@ export function AdminAiImages({
           setNotice('');
           attempt.current = null;
         } else {
-          if (!result.ok && [401, 403].includes(result.status)) onAccessDenied();
+          if (!result.ok && lostAdminAccess(result.status, result.error.code)) onAccessDenied();
           setNotice('Настройки изображений недоступны. Проверьте обновление API.');
         }
       })
@@ -229,7 +235,7 @@ export function AdminAiImages({
         if (reply.ok && isImageProfileCatalog(reply.data)) setOwnCatalog(reply.data);
         else {
           setOwnCatalog(null);
-          if (!reply.ok && [401, 403].includes(reply.status)) onAccessDenied();
+          if (!reply.ok && lostAdminAccess(reply.status, reply.error.code)) onAccessDenied();
         }
       })
       .catch(() => {
@@ -255,10 +261,18 @@ export function AdminAiImages({
     (profile) => profile.availableToUsers && profile.publishedSizes.length > 0,
   );
   const selected = catalog?.profiles.find((profile) => profile.recipe === recipe);
-  const offeredSizes = selected?.publishedSizes.length
-    ? selected.publishedSizes
+  const offeredSizes = catalog
+    ? selected?.availableToUsers
+      ? selected.publishedSizes.filter((size) => selected.sizes.includes(size))
+      : []
     : AI_IMAGE_PRESETS.map((preset) => preset.id);
-  const valid = !!sizes.length && Number.isInteger(limit) && limit >= 1 && limit <= 100;
+  const unavailableSizes = sizes.filter((size) => !offeredSizes.includes(size));
+  const valid =
+    !!sizes.length &&
+    !unavailableSizes.length &&
+    Number.isInteger(limit) &&
+    limit >= 1 &&
+    limit <= 100;
 
   async function save() {
     if (!config || lock.current || !valid) return;
@@ -287,7 +301,7 @@ export function AdminAiImages({
         attempt.current = null;
         setNotice('Настройки сохранены. Генерация не запускалась.');
       } else if (!result.ok) {
-        if ([401, 403].includes(result.status)) onAccessDenied();
+        if (lostAdminAccess(result.status, result.error.code)) onAccessDenied();
         setNotice(
           result.status === 409
             ? 'Настройки изменились. Загрузите актуальную версию перед сохранением.'
@@ -410,31 +424,39 @@ export function AdminAiImages({
             <fieldset disabled={busy} className="asa-image-presets">
               <legend>Разрешённые размеры</legend>
               <div className="asa-image-preset-grid">
-                {AI_IMAGE_PRESETS.filter((preset) => offeredSizes.includes(preset.id)).map(
-                  ({ id: value, label, width, height }) => (
-                    <label key={value} title={label}>
-                      <input
-                        type="checkbox"
-                        aria-label={label}
-                        checked={sizes.includes(value)}
-                        onChange={(event) =>
-                          setSizes((previous) =>
-                            event.target.checked
-                              ? AI_IMAGE_PRESETS.filter(
-                                  (preset) => preset.id === value || previous.includes(preset.id),
-                                ).map((preset) => preset.id)
-                              : previous.filter((size) => size !== value),
-                          )
-                        }
-                      />
-                      <span>
-                        {width} × {height}
-                      </span>
-                    </label>
-                  ),
-                )}
+                {AI_IMAGE_PRESETS.filter(
+                  (preset) => offeredSizes.includes(preset.id) || sizes.includes(preset.id),
+                ).map(({ id: value, label, width, height }) => (
+                  <label key={value} title={label}>
+                    <input
+                      type="checkbox"
+                      aria-label={label}
+                      checked={sizes.includes(value)}
+                      onChange={(event) =>
+                        setSizes((previous) =>
+                          event.target.checked
+                            ? AI_IMAGE_PRESETS.filter(
+                                (preset) => preset.id === value || previous.includes(preset.id),
+                              ).map((preset) => preset.id)
+                            : previous.filter((size) => size !== value),
+                        )
+                      }
+                    />
+                    <span>
+                      {width} × {height}
+                      {!offeredSizes.includes(value) ? ' · недоступен' : ''}
+                    </span>
+                  </label>
+                ))}
               </div>
             </fieldset>
+            {unavailableSizes.length ? (
+              <p className="asa-image-profile-status" role="status">
+                Часть выбранных размеров больше не доступна для этого профиля. Снимите отметки
+                «недоступен» или выберите другой опубликованный профиль. Остальные настройки
+                сохранены в форме.
+              </p>
+            ) : null}
           </div>
           <footer className="asa-image-form-actions">
             <button type="submit" disabled={busy || !valid}>
