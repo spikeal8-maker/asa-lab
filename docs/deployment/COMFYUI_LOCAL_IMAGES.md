@@ -3,16 +3,18 @@
 Поисковые названия: **ComfyUI**, «Config UI», Flux 2 / FLUX.2 Klein 4B,
 12 GB VRAM, видеокарта 3060, энкодер Qwen3 4B, изображения по IP.
 
-Это единая эксплуатационная инструкция для оператора и бота. Профиль ниже
-зафиксирован 28 октября 2026 года. Он не устанавливает модели, не обновляет
-рабочий сервер и не означает приёмку ASA Lab на другом компьютере.
+Это единая эксплуатационная инструкция для оператора и бота. Исторические замеры
+ИЗО ниже зафиксированы 28 октября 2026 года. Реестр ASA поддерживает отдельные
+неизменяемые версии workflow; установленную готовность подтверждают только
+актуальные тесты на нужной установке. Эта инструкция не устанавливает модели,
+не обновляет рабочий сервер и не означает приёмку ASA Lab на другом компьютере.
 
 ## Быстрый маршрут для бота
 
 1. Прочитать эту страницу, затем [профиль](comfyui/rtx3060-12gb-profile.json)
    и [измерения](comfyui/rtx3060-12gb-measurements.json).
-2. Определить, какой workflow нужен: проверенный ИЗО FP8 или закрытый recipe ASA.
-   Они различаются; не подменять один другим по совпадению имени модели.
+2. Выбрать точную версию профиля: ИЗО FP8, исходный FLUX FP4, SDXL или проверенный
+   импорт. Сопоставить workflow и файлы; не подменять профиль по имени модели.
 3. Прочитать текущие `/system_stats`, `/queue`, каталоги `/models/*`, параметры
    службы и UUID GPU. Проверка каталога не запускает генерацию.
 4. В админке ASA → ИИ → Изображения указать адрес ComfyUI, проверить и сохранить.
@@ -27,11 +29,11 @@
 очереди. Не выполнять глобальные `/interrupt` или `/free`: ComfyUI может быть
 общим для ИЗО и ASA Lab. Не повторять неизвестно отправленное задание.
 
-## Два разных профиля
+## Исторические профили FLUX
 
 | | Измеренный профиль ИЗО | Исходный recipe ASA Lab |
 | --- | --- | --- |
-| Workflow | [Нейтральный API graph](comfyui/izo-fp8-diagnostic-workflow.json) | `apps/api/src/ai-image-comfyui.ts`, `flux2-klein-4b-v1` |
+| Workflow | [Нейтральный API graph](comfyui/izo-fp8-diagnostic-workflow.json) | `apps/api/src/ai-image-profiles.ts`, `flux2-klein-4b-v1` |
 | Диффузия | `flux-2-klein-4b-fp8.safetensors` | То же имя |
 | Энкодер | **локальный FP8** под именем `qwen_3_4b.safetensors` | `qwen_3_4b_fp4_flux2.safetensors` |
 | VAE | `flux2-vae.safetensors` | То же имя |
@@ -46,10 +48,13 @@ recipe и digest, даже после смены настройки. Во вре
 активного native image intent смена профиля запрещена. Старый клиент без поля
 recipe сохраняет текущий выбор.
 
-Номер ComfyUI больше не заменяет проверку возможностей. ASA проверяет точные
-модели в списках native loaders, входы, выходы, enum и числовые пределы для шести
-разрешённых размеров. Отсутствующий plugin/model или изменённый контракт означает
-несовместимость; это не обещание поддержки каждой установки.
+Номер ComfyUI не заменяет проверку возможностей. ASA проверяет точные модели
+в списках native loaders, переданные и обязательные входы, используемые выходы,
+enum и числовые пределы для объявленных размеров. Дополнительные неиспользуемые
+выходы и новые optional поля не блокируют workflow. Например, optional `sampling`
+в ModelSamplingAuraFlow не нужен историческому ИЗО graph, а возвращаемый SaveImage
+`IMAGE` не потребляется. Отсутствующий используемый узел/порт/файл или новый
+обязательный вход даёт причину и способ исправления только затронутого профиля.
 
 На проверенном узле нет FP4-файла исходного recipe. Отдельный FP8-профиль не
 переименовывает FP8 в FP4 и не меняет граф старых receipts. Имена каталогов по HTTP
@@ -58,6 +63,126 @@ recipe сохраняет текущий выбор.
 GPU-генерацию, сохранение результата или приёмку production. Исторические замеры
 ИЗО не являются новым evidence ASA; после обновления исходников runtime acceptance
 остаётся NOT_RUN до разрешённого теста на нужной установке.
+
+## Версионированный реестр ASA
+
+| Встроенный ключ | Основная модель и дополнительные веса | Параметры по умолчанию |
+| --- | --- | --- |
+| `flux2-klein-4b-v1` | FLUX.2 Klein 4B FP8, отдельный Qwen3 FP4 и FLUX2 VAE | 4 шага, BasicGuider, Flux2Scheduler, `euler` |
+| `flux2-klein-4b-fp8-izo-v1` | FLUX.2 Klein 4B FP8, отдельный Qwen3 FP8 и FLUX2 VAE | 4 шага, CFG 1, `er_sde`, `simple`, AuraFlow shift 3 |
+| `sdxl-base-1.0@1` | `sd_xl_base_1.0.safetensors`; CLIP и VAE из checkpoint | 20 шагов, CFG 7, `euler`, `normal`, пустой negative prompt |
+
+Профиль содержит схему версии 1, `id`, целую `version` от 1 до 999999, название,
+архитектуру, API workflow, явные `slots`, `models`, `defaults`, список `sizes`
+и единственный `outputNode`. Название архитектуры — подпись для человека;
+совместимость определяется самим графом. Список пользовательских размеров
+остаётся стандартным: 768², 1024², 1280×720, 1536×864, 720×1280, 864×1536.
+Исторический 512² восстанавливается для старых FLUX receipts и не предлагается
+для новой работы.
+
+Новая модель, новый workflow или изменение steps/CFG/sampler/scheduler/negative
+prompt требуют **новой версии**. Реестр хранит точный канонический JSON как UTF-8
+текст и SHA-256 этих байтов; `jsonb::text` не используется для пересчёта digest.
+SQL атомарно фиксирует шаблон и digest при допуске задания. В шаблоне нет личного
+runtime-промпта, seed и output prefix: они подставляются только при dispatch.
+Старые задания не читают текущий профиль вместо своего snapshot. Первые два
+ключа FLUX и все их прежние graph digest сохранены, включая 512².
+
+Каталог использует `/system_stats`, `/object_info` и `/models/checkpoints`,
+`/models/diffusion_models`, `/models/text_encoders`, `/models/vae`. Для отсутствующего
+необязательного model-route (404/405) используется enum соответствующего native
+loader. Ошибки других категорий остаются отдельными диагностическими причинами.
+Каталог не загружает веса и не вызывает `/prompt`. Проверка нескольких профилей
+читает общие native-классы один раз, не более четырёх metadata-запросов одновременно.
+
+### Безопасный импорт API workflow
+
+Импортировать JSON редактора ComfyUI с массивами `nodes`/`links` нельзя: нужен
+экспорт **API workflow**. Допускается не более 256 КиБ исходного JSON и 64 КиБ
+нормализованного определения, 64 узлов и 128 связей. Слоты перечисляют каждое
+место для prompt, seed, width, height, filenamePrefix и используемых параметров.
+Все связи типизированы, все узлы должны вести к одному SaveImage; граф не содержит
+циклов, а единственный EmptyLatentImage/EmptySD3LatentImage/EmptyFlux2LatentImage
+имеет `batch_size=1`.
+
+Разрешены проверенные native loader, conditioning, sampling и decode операции.
+Custom Python, HTTP, скрипты, LoadImage/LoadLatent, произвольные файловые операции
+и скрытые входы не разрешены. `object_info` не расширяет этот список. Файлы весов
+должны быть относительными safetensors-путями без traversal и точно присутствовать
+в enum loader. Новый native-класс требует отдельного аудита; новая модель,
+собираемая из уже поддерживаемых операций, добавляется данными без изменения кода.
+
+Пример полного определения для отдельного учебного профиля на установленном
+SDXL checkpoint. Интерфейс добавляет текущую ревизию реестра и устойчивый UUID
+операции импорта; эти поля не входят в неизменяемое определение:
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "sdxl-base-study",
+  "version": 1,
+  "name": "SDXL Base — учебный профиль",
+  "architecture": "sdxl",
+  "workflow": {
+    "checkpoint": { "class_type": "CheckpointLoaderSimple", "inputs": { "ckpt_name": "sd_xl_base_1.0.safetensors" } },
+    "positive": { "class_type": "CLIPTextEncode", "inputs": { "text": "", "clip": ["checkpoint", 1] } },
+    "negative": { "class_type": "CLIPTextEncode", "inputs": { "text": "", "clip": ["checkpoint", 1] } },
+    "latent": { "class_type": "EmptyLatentImage", "inputs": { "width": 768, "height": 768, "batch_size": 1 } },
+    "sampler": { "class_type": "KSampler", "inputs": { "model": ["checkpoint", 0], "positive": ["positive", 0], "negative": ["negative", 0], "latent_image": ["latent", 0], "seed": 0, "steps": 20, "cfg": 7, "sampler_name": "euler", "scheduler": "normal", "denoise": 1 } },
+    "decode": { "class_type": "VAEDecode", "inputs": { "samples": ["sampler", 0], "vae": ["checkpoint", 2] } },
+    "output": { "class_type": "SaveImage", "inputs": { "images": ["decode", 0], "filename_prefix": "" } }
+  },
+  "slots": {
+    "prompt": [{ "nodeId": "positive", "input": "text" }],
+    "negativePrompt": [{ "nodeId": "negative", "input": "text" }],
+    "seed": [{ "nodeId": "sampler", "input": "seed" }],
+    "width": [{ "nodeId": "latent", "input": "width" }],
+    "height": [{ "nodeId": "latent", "input": "height" }],
+    "filenamePrefix": [{ "nodeId": "output", "input": "filename_prefix" }],
+    "steps": [{ "nodeId": "sampler", "input": "steps" }],
+    "cfg": [{ "nodeId": "sampler", "input": "cfg" }],
+    "sampler": [{ "nodeId": "sampler", "input": "sampler_name" }],
+    "scheduler": [{ "nodeId": "sampler", "input": "scheduler" }]
+  },
+  "models": [{ "nodeId": "checkpoint", "input": "ckpt_name", "role": "checkpoint", "filename": "sd_xl_base_1.0.safetensors" }],
+  "defaults": { "steps": 20, "cfg": 7, "sampler": "euler", "scheduler": "normal", "negativePrompt": "" },
+  "sizes": [768],
+  "outputNode": "output"
+}
+```
+
+### Проверка, проба и доступ пользователям
+
+1. Обновить каталог и проверить точную версию профиля. Устранить показанные
+   несовместимости; отсутствующий FP4 не должен блокировать FP8 или SDXL.
+2. Явно запустить пробную генерацию для каждого размера, который требуется
+   открыть пользователям. Администратор использует ту же очередь, квоту,
+   GPU-слот и приватное хранилище; отдельной GPU-очереди для тестов нет.
+3. После подтверждённого завершения отдельно разрешить профиль пользователям.
+   CAS публикации проверяет digest, параметры, ревизию/fingerprint подключения
+   и принадлежащие администратору завершённые probe receipts для выбранных размеров.
+4. Изменение параметров требует новой версии и новых проб. Переключение endpoint
+   аннулирует применимость прежних подтверждений для новых заданий. При active
+   или unknown заданиях остаётся прежний запрет смены endpoint.
+
+Успех на одном размере не доказывает работу других. Сохранённое legacy-включение
+не выдаётся за новую пробу; миграция не создаёт фиктивный GPU PASS. Неизвестный
+результат POST проверяется по существующему UUID и никогда не отправляется снова.
+Только строгий ответ HTTP 400 `prompt_outputs_failed_validation` с native
+`error`/`node_errors`, без `prompt_id`, означает подтверждённый отказ до enqueue;
+worker завершает его через штатный SQL CAS. Остальные 400/5xx, timeout, malformed
+ответы и отсутствие history остаются неопределёнными.
+Протокол native-узлов и порядок validation/enqueue описаны в исходниках
+[ComfyUI nodes.py](https://github.com/Comfy-Org/ComfyUI/blob/master/nodes.py)
+и [server.py](https://github.com/Comfy-Org/ComfyUI/blob/master/server.py).
+
+Backend API реестра сам по себе не подтверждает готовность административного UI
+или установленной генерации. Приёмка требует обновлённого ASA, реального входа,
+FLUX и SDXL через пользовательский интерфейс, просмотра, сохранения и скачивания,
+проверки общей очереди нескольких владельцев и повторного открытия после restart.
+Время ожидания очереди отделяется от dispatch-to-completion. `vram_total` и
+`vram_free` — моментальные наблюдения устройства; пик требует выборки во время
+работы и указания частоты измерений. Неизмеренный пик остаётся неизвестным.
 
 ## Модели и перенос файлов
 

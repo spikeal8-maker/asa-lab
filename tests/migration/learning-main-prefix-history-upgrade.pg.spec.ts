@@ -579,6 +579,11 @@ const upgradeArtifacts = [
     '0340_project_card_metadata.sql',
     'db27803c26e85ada65be3af1aadad4b2ec3d84d72a75852171f68f2ef45cdc02',
   ],
+  [
+    '0341',
+    '0341_ai_image_profiles.sql',
+    '8ae9b86338662bfff2a87648442b683a0c641f323a29bfb6f24581e4617b314a',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;

@@ -26,6 +26,13 @@ function fixture(invalid = false) {
     cancel: vi.fn(),
     admin: vi.fn(),
     saveAdmin: vi.fn(),
+    catalog: vi.fn(),
+    importProfile: vi.fn(),
+    checkProfile: vi.fn(),
+    probeProfile: vi.fn(),
+    getProfileProbe: vi.fn(),
+    cancelProfileProbe: vi.fn(),
+    publishProfile: vi.fn(),
   };
   const controller = new AiImageController(
     active as unknown as ActiveContextUseCase,
@@ -90,4 +97,72 @@ it('hides generator connection diagnostics in the public chat', async () => {
       message: 'Извините, генератор изображений сейчас недоступен.',
     },
   });
+});
+
+it('keeps every profile operation behind platform administration and same-origin writes', async () => {
+  const f = fixture();
+  let platform = false;
+  const control = {
+    resolveAccess: vi.fn(async () => ({
+      scopes: platform
+        ? [{ kind: 'platform', role: 'platform_admin' }]
+        : [{ kind: 'classroom', role: 'teacher' }],
+    })),
+  };
+  const admin = new AiImageAdminController(
+    f.active as unknown as ActiveContextUseCase,
+    control as unknown as AdminControlPlaneService,
+    f.images as unknown as AiImageService,
+  );
+  const actions = [
+    () => admin.catalog(f.request),
+    () => admin.importProfile(f.request, {}),
+    () => admin.checkProfile(f.request, 'sdxl-base-1.0@1', {}),
+    () => admin.probeProfile(f.request, 'sdxl-base-1.0@1', {}),
+    () => admin.getProbe(f.request, S),
+    () => admin.cancelProbe(f.request, S),
+    () => admin.publishProfile(f.request, 'sdxl-base-1.0@1', {}),
+  ];
+  for (const run of actions) await expect(run()).rejects.toMatchObject({ status: 403 });
+  expect(f.images.probeProfile).not.toHaveBeenCalled();
+  platform = true;
+  for (const run of actions) await run();
+  expect(f.images.probeProfile).toHaveBeenCalledWith(A, 'sdxl-base-1.0@1', {});
+  expect(f.images.getProfileProbe).toHaveBeenCalledWith(A, S);
+  expect(f.images.cancelProfileProbe).toHaveBeenCalledWith(A, S);
+  f.request.headers.origin = 'https://foreign.test';
+  for (const index of [1, 2, 3, 5, 6])
+    await expect(actions[index]()).rejects.toMatchObject({ status: 403 });
+  expect(f.images.probeProfile).toHaveBeenCalledTimes(1);
+  expect(f.images.publishProfile).toHaveBeenCalledTimes(1);
+});
+
+it('returns actionable imported-workflow diagnostics only to the administrator', async () => {
+  const f = fixture();
+  const issue = {
+    code: 'unsafe_node',
+    message: 'Узел не разрешён.',
+    remedy: 'Используйте проверенный native workflow.',
+    nodeId: 'unsafe',
+  };
+  const control = {
+    resolveAccess: vi.fn(async () => ({ scopes: [{ kind: 'platform', role: 'platform_admin' }] })),
+  };
+  const admin = new AiImageAdminController(
+    f.active as unknown as ActiveContextUseCase,
+    control as unknown as AdminControlPlaneService,
+    f.images as unknown as AiImageService,
+  );
+  f.images.importProfile.mockRejectedValue(
+    new AiImageError('ai_image_profile_invalid', 400, issue.message, [issue]),
+  );
+  const rejected = await admin.importProfile(f.request, {}).catch((error) => error);
+  expect(rejected.getResponse()).toMatchObject({
+    error: { code: 'ai_image_profile_invalid', issues: [issue] },
+  });
+  f.images.create.mockRejectedValue(
+    new AiImageError('ai_image_unavailable', 503, issue.message, [issue]),
+  );
+  const publicError = await f.controller.create(f.request, A, {}).catch((error) => error);
+  expect(publicError.getResponse().error).not.toHaveProperty('issues');
 });

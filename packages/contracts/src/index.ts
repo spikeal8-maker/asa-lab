@@ -19,6 +19,28 @@ export type {
   AiImageGenerationJob,
   AiImageGenerationAdminConfig,
   AiImageGenerationAdminUpdate,
+  AiLegacyImageRecipe,
+  AiComfyWorkflowInput,
+  AiComfyWorkflowNode,
+  AiComfyWorkflow,
+  AiImageProfileSlot,
+  AiImageProfileSlots,
+  AiImageProfileDefaults,
+  AiImageProfileModelBinding,
+  AiImageProfileManifest,
+  AiImageProfileSnapshot,
+  AiImageProfileIssue,
+  AiImageProfileParameter,
+  AiImageProfileCompatibility,
+  AiImagePublishedProfile,
+  AiImageProfileAdminEntry,
+  AiImageProfileCatalog,
+  AiImageProfileImportRequest,
+  AiImageProfileCheckRequest,
+  AiImageProfileCheckResult,
+  AiImageProfileProbeRequest,
+  AiImageProfilePublicationRequest,
+  AiImageProfileProbe,
 } from './ai-image-generation.js';
 export type {
   AiPromptVariable,
@@ -137,7 +159,7 @@ export {
 } from './ai-image-generation.js';
 export type { AiImageStoredSize } from './ai-image-generation.js';
 
-export { AI_IMAGE_RECIPES } from './ai-image-generation.js';
+export { AI_IMAGE_RECIPES, AI_IMAGE_LEGACY_RECIPES } from './ai-image-generation.js';
 export type { AiImageRecipe } from './ai-image-generation.js';
 export {
   AI_TEXT_UNAVAILABLE,
