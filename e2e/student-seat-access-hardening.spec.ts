@@ -165,6 +165,7 @@ test('retains the Student Code and revokes the old session when the teacher tran
   try {
     const pupil = await context.newPage();
     const signIn = async (classCode: string) => {
+      await pupil.goto('about:blank');
       await pupil.goto(`/#/join-class?code=${encodeURIComponent(classCode)}`);
       await pupil.getByLabel('Код ученика', { exact: true }).fill(seat.studentCode);
       const response = pupil.waitForResponse(
