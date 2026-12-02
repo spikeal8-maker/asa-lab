@@ -19343,6 +19343,97 @@ parallel_lanes:
       - docs/product/electronics/tasks/TASK-ELECTRONICS-ROBOTICS-PORTAL-001.md
       - docs/product/electronics/tasks/TASK-ELECTRONICS-ROBOTICS-FIELD-002.md
     task:
+      id: TASK-ELECTRONICS-ROBOTICS-STUDIO-A01-SOURCE-MAP-001
+      issue: 1395
+      branch: main
+      base_branch: main
+      pr: null
+      pr_draft: false
+      status: ready
+      kind: analysis/inventory
+      program: ASA-ROB-INTEGRATION-003
+      slice: A01-SOURCE-PRESERVATION
+      profile: DOC_ONLY
+      checkpoint: studio_a01_source_preservation_selected
+      owner_acceptance: pending
+      owner_authorization: On 2026-12-02 the owner requested completion of standalone Studio Issues 3 and 5
+        and a separate reconciliation of ASA Lab integration preparation, including A01 from the available
+        v3 package. Only bounded documentation and source preservation are selected here. The owner did
+        not authorize full integration, native qualification, server deployment or database actions.
+      activation_condition: This registry-only proposal has no execution authority on its feature branch.
+        A01 document authoring begins only after protected canonical integration, independent final-SHA
+        review, required applicable CI and a fresh scoped preflight inherited from that accepted main.
+      registration_baseline:
+        main: 50ba580652d08ef442408571dee607d2ad886aa5
+        tree: 809846aa7c92ab31d465b5b43ff82e32a2d15a2e
+        preserved_task: parallel_lanes.robotics.historical_editable_ramp_native_static_task
+        accepted_static_result: parallel_lanes.robotics.editable_ramp_native_static_result
+      source_package:
+        name: ASA_Robotics_Integration_v3.0_tasks.zip
+        sha256: 70c1bd98b9b2c45737a72c7ae19e5f64c03716814e1e86461c7becf63cef131b
+        source_baseline: a78241b344da053aeee7b893f5c2ac236753a653
+        target_observed_baseline: 50ba580652d08ef442408571dee607d2ad886aa5
+        validation: All 65 extracted files match the retained ZIP bytes; 64 of 64 SHA256SUMS entries and
+          tools/validate_plan.py passed. This proves static package integrity only, not product acceptance.
+        inventory_counts: {fields: 37, programs: 61, field_object_variants: 41, source_units: 24}
+        obligation_counts: {field_core_requirements: 171, acceptance_obligations: 67, product_families: 16, product_requirements: 68}
+      scope: Preserve the v3 source inventory and requirement IDs, and map actual pinned Studio modules,
+        resources and behavior to existing ASA Lab consumers and verification scenarios for the first
+        wall-board and TT-user boundary. Document remaining gaps without implementation or new qualification.
+      planned_paths:
+      - docs/product/electronics/tasks/TASK-ELECTRONICS-ROBOTICS-STUDIO-A01-SOURCE-MAP-001.md
+      - docs/product/robotics/integration-v3/README.md
+      - docs/product/robotics/integration-v3/PROVENANCE.json
+      - docs/product/robotics/integration-v3/STUDIO_CONTENT.json
+      - docs/product/robotics/integration-v3/SOURCE_MIGRATION_MAP.json
+      - docs/product/robotics/integration-v3/FIELD_CORE_INDEX.json
+      - docs/product/robotics/integration-v3/PRODUCT_REQUIREMENTS.json
+      provenance_boundary:
+        task_card: Author the concrete Electronics child task card within this selected documentation
+          scope before marking A01 in_progress. Its analysis/inventory metadata, exact paths, inherited
+          obligations and review/gates must match this canonical record; no product authoring is admitted.
+        field_core: Preserve the accepted FIELD_CORE_SPEC and TRACEABILITY IDs, source hashes and
+          obligations from the pinned Lab baseline. An indexed obligation does not assert an implemented test.
+        product_requirements: The package indexes the unmerged specification from Draft PR1394 at
+          bcec4de8c6090585d4432a4581c58a07308c15c1. Keep that draft provenance distinct from accepted main.
+        studio_delta: Keep a78241b344da053aeee7b893f5c2ac236753a653 as the original source baseline.
+          Later Studio commits require explicit source-delta mapping; never update the baseline silently.
+        links: Preserve original file hashes before adapting package-relative links to the selected
+          documentation layout. Resolve every retained link or record a precise missing source; do not
+          create placeholder content or copy task statuses into the static source map.
+      related_work:
+        research_pr: https://github.com/spikeal8-maker/asa-lab/pull/1396
+        research_head: dec2cb45def8a129e4583d9c76e3a83b6adf9b9e
+        research_status: Draft research evidence; General46731334068 failed security dependencies.
+          This selection does not accept that research or repair dependencies inside A01.
+        pending_dynamic_registration_pr: https://github.com/spikeal8-maker/asa-lab/pull/1384
+        coordination: PR1384 also changes the robotics task and remains unmerged. This proposal records
+          only its already accepted static predecessor; it neither activates nor executes the proposed
+          dynamic task. A later composition must explicitly reconcile the task selection without losing
+          either registration's evidence or granting a new native admission.
+      verification:
+        documentary: Verify all original source IDs and requirement hashes, 24 source units, actual pinned
+          source symbols and existing target consumers. For the nearest boundary, state reuse/extract/adapt,
+          behavior differences, native checks and exact missing evidence. Preserve ROB-01's unclosed scope.
+        gates: 'Registry: sole-path preflight/PLAN, YAML formatting, full byte and semantic inverse,
+          pnpm validate:electronics-agent-docs and pnpm gate:governance. A01: exact seven-path preflight/PLAN,
+          JSON/links/source-ID and hash parity, formatting, governance, applicable exact-SHA CI and
+          independent document/source review. No browser, native or hardware result is inferred.'
+      constraints:
+      - Preserve ROBOTICS-FIELD-CORE-D01-D02 with its original task binding, blocks and unblock criteria.
+        No product source, renderer, solver, engine, Worker, schema, persistence, workflow, dependency or
+        lockfile edits, native initialization or steps, listeners, servers, owner devices, database or deployment.
+      - The static experiment is already consumed and accepted within its narrow scope. Do not rerun it,
+        reuse an old native permit, select PR1384's motion experiment, close D01/D02 or claim physics readiness.
+      - A01 is documentary preparation only. It does not import the Studio monolith, start a new host,
+        close Issue1395, accept owner-visible behavior or authorize the next implementation milestone.
+      context_hints:
+      - docs/product/robotics/FIELD_CORE_SPEC.md
+      - docs/product/robotics/FIELD_CORE_TRACEABILITY.json
+      - docs/product/robotics/README.md
+      deployment: not_authorized
+      database_actions: not_authorized
+    historical_editable_ramp_native_static_task:
       id: TASK-ELECTRONICS-ROBOTICS-EDITABLE-RAMP-NATIVE-STATIC-001
       issue: 1071
       branch: main
@@ -19456,6 +19547,29 @@ parallel_lanes:
       - docs/product/electronics/tasks/TASK-ELECTRONICS-ROBOTICS-FIELD-CORE-E1-001.md
       deployment: not_authorized
       database_actions: not_authorized
+    editable_ramp_native_static_result:
+      scope: TEST_ONLY
+      source: d0f4abc2479c593cb8482c775940f01fbb81a679
+      source_tree: 6d0f4463aa3d0ba4bfe21f4bbe266efb4a9369fc
+      source_pr: https://github.com/spikeal8-maker/asa-lab/pull/1383
+      protected_merge: c63d19de69e63bcc9cb51e64ea35f3cabe600679
+      required_job: https://github.com/spikeal8-maker/asa-lab/actions/runs/46149611567/job/141002090407
+      required_conclusion: SUCCESS
+      retained_evidence:
+        focused_pure_passed: 4
+        isolated_native_passed: 1
+        receipt: {file: receipt.json, bytes: 19223, sha256: 0b5f123b913a40a7dd399c0eebecdbc4ad661ac71fe125db3409a514cb747b3e}
+        observed_max_vertex_error_m: 1.862e-8
+        baseline5: {native_contact_distance_m: -0.0005000001829891312, separated_control_gap_m: 0.020000000000000004}
+        edited6: {native_contact_distance_m: -0.0004999985150319214, separated_control_gap_m: 0.01999999999999999}
+        native_counts: {module: 1, models: 2, data: 2, forward: 2, steps: 0, created: 22, released: 22}
+        result: PASS
+      reconciliation_boundary: Existing source, merge and CI were verified through GitHub. Numeric evidence
+        and receipt identity are retained from the accepted PR1383 record and pending PR1384 registration;
+        this documentation change neither reacquires nor independently replays the original native receipt.
+      scope_limit: Compiled static ramp geometry and diagnostic support/clearance in two unchanged-time
+        worlds only. No drive, wheel transition, can outcome, product integration, D01/D02 closure or owner
+        acceptance. The proposed motion pair remains unselected by this registration.
     historical_editable_ramp_portable_passive_task:
       id: TASK-ELECTRONICS-ROBOTICS-EDITABLE-RAMP-PORTABLE-PASSIVE-001
       issue: 1071
