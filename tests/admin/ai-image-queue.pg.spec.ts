@@ -76,6 +76,7 @@ const schoolPendingFiles = [
   '0342_classroom_seat_departures.sql',
   '0343_classroom_transfer_requests.sql',
   '0344_classroom_transfer_history.sql',
+  '0345_school_transfer_consents.sql',
 ];
 // Published canonical SQL and the unchanged, renumbered unreleased queue SQL.
 // Normalize checkout line endings only; never permit an alternate DB checksum.

@@ -123,6 +123,7 @@ const expectedPending = [
   '0342', // Retain prior classroom membership.
   '0343', // Request and accept student transfers.
   '0344', // Read transferred student history.
+  '0345', // Consented cross-school transfer.
 ];
 
 interface Identity {
