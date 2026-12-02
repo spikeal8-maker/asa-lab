@@ -26,7 +26,7 @@ import {
   photoresistorResistanceOhm,
 } from './photoresistor-model.js';
 import { switchSelectedTerminal, switchContactClosed } from './switch-topology.js';
-import { buildNetlist, terminalKey } from './netlist.js';
+import { buildNetlist, terminalKey, type Netlist } from './netlist.js';
 import {
   isL298n,
   L298N_DC_MODEL,
@@ -933,7 +933,7 @@ function branchesByComponent<T extends { readonly component: SchematicComponent 
 }
 
 /** Document-only routing; numeric observations and active branches are never retained. */
-function prepareObservationRouting(document: ElectronicsDocument) {
+function prepareObservationRouting(document: ElectronicsDocument, netlist: Netlist) {
   const nonlinearComponents: SchematicComponent[] = [];
   const nonlinearBranches = document.components.flatMap((component) => {
     const branches = nonlinearDcBranchesForComponent(component);
@@ -944,12 +944,16 @@ function prepareObservationRouting(document: ElectronicsDocument) {
     components: Object.freeze(
       document.components
         .filter((component) => component.kind !== 'wire')
-        .map((component) =>
-          Object.freeze({
+        .map((component) => {
+          const terminals = Object.freeze([...terminalsForComponent(component)]);
+          return Object.freeze({
             component,
-            terminals: Object.freeze([...terminalsForComponent(component)]),
-          }),
-        ),
+            terminals,
+            nodes: Object.freeze(
+              terminals.map((terminal) => netlist.nodeOf.get(terminalKey(component.id, terminal))),
+            ),
+          });
+        }),
     ),
     nonlinearComponents: Object.freeze(nonlinearComponents),
     nonlinearBranches: Object.freeze(nonlinearBranches),
@@ -967,7 +971,7 @@ export function prepareCircuitSolve(document: ElectronicsDocument) {
   const preparation = Object.freeze({
     netlist,
     l298nExternalSquareWaves: prepareL298nExternalSquareWaves(document, netlist.nodeOf),
-    observationRouting: prepareObservationRouting(document),
+    observationRouting: prepareObservationRouting(document, netlist),
     terminalNodes: new Map(
       document.components.map(
         (component) =>
@@ -3584,7 +3588,8 @@ function solveCircuitStep(
     ...heldCapacitors.filter((component) => capacitorConstraints.independentIds.has(component.id)),
   ];
   const size = nodeVariableCount + stampedVoltageSourceComponents.length;
-  const observationRouting = preparation?.observationRouting ?? prepareObservationRouting(document);
+  const observationRouting =
+    preparation?.observationRouting ?? prepareObservationRouting(document, netlist);
   const diodeBranches = observationRouting.nonlinearBranches.filter(
     (branch) => !failedComponentIds.has(branch.component.id),
   );
@@ -4420,13 +4425,20 @@ function solveCircuitStep(
   const linearDcObservationById = new Map<string, LinearDcObservation>();
   const templateInputs: ArduinoElectricalInput[] | undefined =
     pointSlot && !reusedPoint && failedComponentIds.size === 0 ? [] : undefined;
+  const nodes = emitNumericalNodes(
+    netlist,
+    (node) => voltageFrom(solution as number[], node),
+    referenceNodes,
+    round,
+  );
   const components: ComponentResult[] = observationRouting.components.map(
-    ({ component, terminals }) => {
+    ({ component, terminals, nodes: terminalNodes }) => {
       const l298n = l298nObservations.get(component.id);
       const linkedLight = photoresistorLight?.get(component.id);
       const terminalVoltages: Partial<Record<Terminal, number>> = {};
-      for (const terminal of terminals) {
-        terminalVoltages[terminal] = round(physicalVoltageAt(component, terminal));
+      for (let index = 0; index < terminals.length; index++) {
+        const node = terminalNodes[index];
+        terminalVoltages[terminals[index]!] = node === undefined ? 0 : nodes[node]!.voltage;
       }
       if (failedComponentIds.has(component.id)) {
         const voltages = Object.values(terminalVoltages);
@@ -5628,12 +5640,6 @@ function solveCircuitStep(
     diagnostics.push(circuitOkDiagnostic(totalSourceCurrent));
   }
 
-  const nodes = emitNumericalNodes(
-    netlist,
-    (node) => voltageFrom(solution as number[], node),
-    referenceNodes,
-    round,
-  );
   if (
     pointSlot &&
     !reusedPoint &&
