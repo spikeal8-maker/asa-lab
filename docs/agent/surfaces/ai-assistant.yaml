@@ -122,6 +122,40 @@ surfaces:
         invariants: [AI-USAGE-001, AI-OWNER-001, AI-REPLAY-001]
         tests: [TST-AI-USAGE-OVERVIEW-CORE-001, TST-AI-USAGE-OVERVIEW-PG-001, TST-AI-USAGE-OVERVIEW-E2E-001]
 
+  - id: SURF-AI-IMAGE-PROFILES
+    routes: [/api/admin/v1/ai/images/catalog, /api/admin/v1/ai/images/profiles/import, '/api/admin/v1/ai/images/profiles/:recipe/check', '/api/admin/v1/ai/images/profiles/:recipe/probes', '/api/admin/v1/ai/images/profile-probes/:requestId', '/api/admin/v1/ai/images/profile-probes/:requestId/cancel', '/api/admin/v1/ai/images/profiles/:recipe/publication', /api/admin/v1/ai/comfyui/status, /api/ai/image-generation/status]
+    implementation:
+      files: &image_profile_files
+        - apps/api/src/ai-image-profiles.ts
+        - apps/api/src/ai-image-profiles.spec.ts
+        - apps/api/src/ai-image-comfyui.ts
+        - apps/api/src/ai-image-comfyui.spec.ts
+        - apps/api/src/ai-comfyui.ts
+        - apps/api/src/ai-comfyui.spec.ts
+        - apps/api/src/ai-comfyui-settings.ts
+        - apps/api/src/ai-comfyui-settings.spec.ts
+        - apps/api/src/ai-image.service.ts
+        - apps/api/src/ai-image.controller.ts
+        - apps/api/src/ai-image.controller.spec.ts
+        - apps/api/src/ai-native-tools.ts
+        - apps/api/src/ai-chat.service.ts
+        - packages/contracts/src/ai-image-generation.ts
+        - migrations/0341_ai_image_profiles.sql
+        - tests/admin/ai-image-generation.embedded.spec.ts
+        - tests/admin/ai-image-file-binding.embedded.spec.ts
+        - tests/admin/ai-image-queue.pg.spec.ts
+        - tools/ai-image-queue-gate.mjs
+        - docs/deployment/COMFYUI_LOCAL_IMAGES.md
+    invariants: &image_profile_invariants [AI-IMAGE-PROFILE-001, AI-IMAGE-JOB-001, AI-OWNER-001, AI-REPLAY-001, AI-USAGE-001, AI-ADMISSION-001]
+    tests: &image_profile_tests [TST-AI-IMAGE-PROFILES-001, TST-AI-IMAGE-PROFILES-PG-001, TST-AI-IMAGE-CORE-001]
+    controls:
+      - id: CTRL-AI-IMAGE-PROFILES
+        label: Import bounded native templates, validate used capabilities and explicitly publish only immutable versions proven through the shared private GPU queue
+        change_class: L3_CRITICAL
+        files: *image_profile_files
+        invariants: *image_profile_invariants
+        tests: *image_profile_tests
+
   - id: SURF-AI-LOCAL-IMAGES
     routes: [/api/ai/image-generation/status, /api/admin/v1/ai/images, '/api/ai/threads/:threadId/image-generations', '/api/ai/threads/:threadId/image-generations/:requestId', '/api/ai/threads/:threadId/image-generations/:requestId/cancel', '/api/ai/threads/:threadId/image-generations/:requestId/image']
     implementation:

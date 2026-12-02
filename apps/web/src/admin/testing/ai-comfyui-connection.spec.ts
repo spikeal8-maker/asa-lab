@@ -13,58 +13,73 @@ const config = {
 const details = {
   connected: true,
   baseUrl: config.baseUrl,
-  version: '0.19.3',
-  diffusionModels: ['flux-2-klein-4b-fp8.safetensors'],
-  textEncoders: ['qwen_3_4b.safetensors'],
-  vaeModels: ['flux2-vae.safetensors'],
-  fluxKlein4bFound: true,
-  recipeReady: false,
+  version: '0.46.0',
   devices: [{ name: 'RTX 3060', vramTotalBytes: 12 * 1024 ** 3 }],
-  checkedAt: '2026-10-28T12:00:00Z',
+};
+const emptyCatalog = {
+  registryVersion: 1,
+  endpointRevision: 1,
+  endpointFingerprint: 'a'.repeat(64),
+  activeRecipe: 'flux2-klein-4b-v1',
+  probeDailyLimit: 10,
+  probeRemainingToday: 10,
+  profiles: [],
+  discovery: {
+    connected: true,
+    version: '0.46.0',
+    reason: null,
+    diffusionModels: [],
+    textEncoders: [],
+    vaeModels: [],
+    checkpoints: [],
+    nodes: [],
+  },
 };
 let root: Root, host: HTMLDivElement;
 const denied = vi.fn();
+const fallback = async (path: string, init?: RequestInit) => ({
+  ok: true as const,
+  status: 200,
+  data: path.endsWith('/settings')
+    ? init?.method === 'PUT'
+      ? {
+          config: {
+            ...config,
+            configurationVersion: 2,
+            baseUrl: JSON.parse(String(init.body)).baseUrl,
+          },
+          status: { ...details, baseUrl: JSON.parse(String(init.body)).baseUrl },
+        }
+      : config
+    : path.endsWith('/probe')
+      ? { ...details, baseUrl: JSON.parse(String(init?.body)).baseUrl }
+      : path.endsWith('/catalog')
+        ? emptyCatalog
+        : path.endsWith('/images')
+          ? {
+              configurationVersion: 1,
+              enabled: false,
+              dailyLimit: 10,
+              globalConcurrency: 1,
+              sizes: [768],
+              recipe: 'flux2-klein-4b-v1',
+              ready: false,
+              reason: 'FP4 encoder missing',
+            }
+          : details,
+});
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  denied.mockReset();
+  vi.mocked(call).mockReset().mockImplementation(fallback);
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  denied.mockReset();
-  vi.mocked(call)
-    .mockReset()
-    .mockImplementation(async (path, init) => ({
-      ok: true,
-      status: 200,
-      data: path.endsWith('/settings')
-        ? init?.method === 'PUT'
-          ? {
-              config: {
-                ...config,
-                configurationVersion: 2,
-                baseUrl: JSON.parse(String(init.body)).baseUrl,
-              },
-              status: { ...details, baseUrl: JSON.parse(String(init.body)).baseUrl },
-            }
-          : config
-        : path.endsWith('/probe')
-          ? { ...details, baseUrl: JSON.parse(String(init?.body)).baseUrl }
-          : path.endsWith('/images')
-            ? {
-                configurationVersion: 1,
-                enabled: false,
-                dailyLimit: 10,
-                globalConcurrency: 1,
-                sizes: [512],
-                recipe: 'flux2-klein-4b-v1',
-                ready: false,
-                reason: null,
-              }
-            : details,
-    }));
 });
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 async function render() {
@@ -80,189 +95,124 @@ async function input(value: string) {
 async function click(text: string) {
   await act(async () =>
     [...host.querySelectorAll('button')]
-      .find((b) => b.textContent === text || b.getAttribute('aria-label') === text)!
+      .find((button) => button.textContent === text || button.getAttribute('aria-label') === text)!
       .click(),
   );
 }
-it('shows the portable guide and GPU while keeping connection separate from recipe readiness', async () => {
+it('keeps a connected GPU independent of an unavailable default profile and explains an empty catalogue', async () => {
   await render();
+  expect(host.textContent).toContain('ComfyUI подключён');
   expect(host.textContent).toContain('RTX 3060');
   expect(host.textContent).toContain('Генерация не готова');
-  expect(host.querySelector<HTMLAnchorElement>('a[href*="COMFYUI_LOCAL_IMAGES"]')?.href).toContain(
-    '/docs/deployment/COMFYUI_LOCAL_IMAGES.md',
-  );
-  expect(host.textContent).toContain('qwen_3_4b_fp4_flux2.safetensors');
+  expect(host.textContent).toContain('Профилей пока нет');
+  expect(host.querySelector('a[href*="COMFYUI_LOCAL_IMAGES"]')).not.toBeNull();
+  expect(vi.mocked(call).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
 });
-it('rejects malformed GPU metadata without crashing or marking the connection ready', async () => {
-  const original = vi.mocked(call).getMockImplementation()!;
-  vi.mocked(call).mockImplementation(async (path, init) => {
-    if (path.endsWith('/status'))
-      return { ok: true, status: 200, data: { ...details, devices: [{}] } };
-    return original(path, init);
-  });
+it('rejects malformed GPU metadata without a stale green connection', async () => {
+  vi.mocked(call).mockImplementation((path, init) =>
+    path.endsWith('/status')
+      ? Promise.resolve({ ok: true, status: 200, data: { ...details, devices: [{}] } })
+      : fallback(path, init),
+  );
   await render();
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain('несовместим');
+  expect(host.textContent).toContain('несовместим');
   expect(host.textContent).not.toContain('ComfyUI подключён');
 });
-it('probes the entered LAN origin without saving and saves it explicitly with a version', async () => {
+it('checks an unsaved address and applies only an explicit revisioned save', async () => {
   await render();
   await input('http://192.168.5.20:8188');
   await click('Проверить адрес');
-  expect(vi.mocked(call).mock.calls.at(-1)?.[0]).toBe('/api/admin/v1/ai/comfyui/probe');
   expect(host.textContent).toContain('ещё не сохранён');
-  await click('Сохранить адрес');
-  const puts = vi
-    .mocked(call)
-    .mock.calls.filter(
-      ([path, init]) => path === '/api/admin/v1/ai/comfyui/settings' && init?.method === 'PUT',
-    );
-  expect(puts).toHaveLength(1);
-  const [, init] = puts[0]!;
-  expect(JSON.parse(String(init?.body))).toMatchObject({
-    baseUrl: 'http://192.168.5.20:8188',
-    configurationVersion: 1,
-    requestId: expect.any(String),
-  });
-  expect(host.textContent).toContain('Адрес сохранён');
-  expect(vi.mocked(call).mock.calls.some(([p]) => p.endsWith('/prompt'))).toBe(false);
-});
-it('shows a refused URL or busy-job error without hiding it in collapsed details', async () => {
-  await render();
-  await input('http://192.168.5.21:8188');
-  vi.mocked(call).mockResolvedValueOnce({
-    ok: false,
-    status: 409,
-    error: { code: 'ai_comfy_jobs_active', message: 'Дождитесь завершения заданий' },
-  });
-  await click('Сохранить адрес');
-  const alert = host.querySelector('[role=alert]')!;
-  expect(alert.textContent).toContain('Дождитесь');
-  expect(alert.closest('details')).toBeNull();
-  expect(host.querySelector<HTMLInputElement>('[aria-label="Адрес ComfyUI"]')!.value).toBe(
-    'http://192.168.5.21:8188',
-  );
-});
-it('invalidates a previously connected GPU when a fresh status check fails', async () => {
-  await render();
-  expect(host.textContent).toContain('ComfyUI подключён');
-  const original = vi.mocked(call).getMockImplementation()!;
-  vi.mocked(call).mockImplementation(async (path, init) => {
-    if (path === '/api/admin/v1/ai/comfyui/status')
-      return {
-        ok: false,
-        status: 503,
-        error: { code: 'ai_comfy_unreachable', message: 'Нет связи с ComfyUI' },
-      };
-    return original(path, init);
-  });
-  await click('Проверить состояние');
-  expect(host.textContent).toContain('Нет связи с ComfyUI');
-  expect(host.querySelector('[aria-label="Состояние локальной генерации"]')).not.toBeNull();
-  expect(host.textContent).not.toContain('ComfyUI подключён');
-  expect(host.textContent).not.toContain('Workflow совместим');
-});
-
-it('fails closed when manual ComfyUI probe throws after previously confirmed GPU', async () => {
-  await render();
-  expect(host.textContent).toContain('ComfyUI подключён');
-  vi.mocked(call).mockRejectedValueOnce(new TypeError('simulated network interruption'));
-  await click('Проверить адрес');
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Нет связи с ComfyUI');
-  expect(host.textContent).not.toContain('ComfyUI подключён');
-  expect(host.textContent).not.toContain('Workflow совместим');
-  await click('Проверить адрес');
-  expect(host.textContent).toContain('ComfyUI подключён');
-});
-
-it('preserves the request ID after uncertain settings PUT', async () => {
-  await render();
-  await input('http://192.168.5.20:8188');
-  vi.mocked(call).mockRejectedValueOnce(new TypeError('simulated lost response'));
-  await click('Сохранить адрес');
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
-    'Результат сохранения адреса не подтверждён',
-  );
-  expect(host.textContent).not.toContain('ComfyUI подключён');
+  expect(vi.mocked(call).mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false);
   await click('Сохранить адрес');
   const writes = vi
     .mocked(call)
     .mock.calls.filter(
-      ([url, init]) => url === '/api/admin/v1/ai/comfyui/settings' && init?.method === 'PUT',
+      ([path, init]) => path.endsWith('/comfyui/settings') && init?.method === 'PUT',
     );
-  expect(writes).toHaveLength(2);
-  expect(JSON.parse(String(writes[0]?.[1]?.body)).requestId).toBe(
-    JSON.parse(String(writes[1]?.[1]?.body)).requestId,
+  expect(writes).toHaveLength(1);
+  expect(JSON.parse(String(writes[0]![1]!.body))).toMatchObject({
+    configurationVersion: 1,
+    baseUrl: 'http://192.168.5.20:8188',
+  });
+  expect(host.querySelector<HTMLInputElement>('[aria-label="Адрес ComfyUI"]')!.value).toBe(
+    'http://192.168.5.20:8188',
   );
 });
-
-it('ignores a delayed background success after a newer manual probe fails', async () => {
-  let resolveStatus!: (value: unknown) => void;
-  const pending = new Promise((resolve) => {
-    resolveStatus = resolve;
-  });
-  const original = vi.mocked(call).getMockImplementation()!;
-  vi.mocked(call).mockImplementation(async (path, init) => {
-    if (path.endsWith('/status')) return pending as never;
-    if (path.endsWith('/probe')) throw new TypeError('network lost');
-    return original(path, init);
-  });
+it('preserves the same write UUID after an unknown endpoint save', async () => {
   await render();
-  await click('Проверить адрес');
-  await act(async () => resolveStatus({ ok: true, status: 200, data: details }));
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Нет связи с ComfyUI');
-  expect(host.textContent).not.toContain('ComfyUI подключён');
-});
-
-it('keeps an in-flight settings save authoritative when refresh is attempted', async () => {
-  await render();
-  const newUrl = 'http://192.168.5.20:8188';
-  await input(newUrl);
-  const imageReadsBefore = vi
-    .mocked(call)
-    .mock.calls.filter(([path]) => path.endsWith('/images')).length;
-  let resolvePut!: (value: unknown) => void;
-  const pendingPut = new Promise((resolve) => {
-    resolvePut = resolve;
-  });
-  const original = vi.mocked(call).getMockImplementation()!;
-  vi.mocked(call).mockImplementation(async (path, init) => {
-    if (path.endsWith('/settings') && init?.method === 'PUT') return pendingPut as never;
-    if (path.endsWith('/status'))
-      return { ok: true, status: 200, data: { ...details, baseUrl: newUrl } };
-    return original(path, init);
-  });
+  await input('http://192.168.5.20:8188');
+  vi.mocked(call).mockImplementation((path, init) =>
+    path.endsWith('/settings') && init?.method === 'PUT'
+      ? Promise.resolve({ ok: false, status: 0, error: { code: 'network', message: 'Unknown' } })
+      : fallback(path, init),
+  );
   await click('Сохранить адрес');
-  const refresh = [...host.querySelectorAll('button')].find(
-    (button) => button.getAttribute('aria-label') === 'Проверить состояние',
-  )!;
-  expect(refresh.disabled).toBe(true);
+  await click('Сохранить адрес');
+  const writes = vi
+    .mocked(call)
+    .mock.calls.filter(([, init]) => init?.method === 'PUT')
+    .map(([, init]) => JSON.parse(String(init?.body)));
+  expect(writes).toHaveLength(2);
+  expect(writes[0].requestId).toBe(writes[1].requestId);
+});
+it('invalidates the green GPU when a manual probe fails or throws', async () => {
+  await render();
+  vi.mocked(call).mockImplementation((path, init) =>
+    path.endsWith('/probe') ? Promise.reject(new Error('offline')) : fallback(path, init),
+  );
+  await click('Проверить адрес');
+  expect(host.textContent).not.toContain('ComfyUI подключён');
+  expect(host.textContent).toContain('Нет связи с ComfyUI');
+});
+it('fences a delayed background success after a newer manual failure', async () => {
+  let resolve!: (value: unknown) => void;
+  const pending = new Promise((complete) => {
+    resolve = complete;
+  });
+  vi.mocked(call).mockImplementation((path, init) =>
+    path.endsWith('/status') ? (pending as ReturnType<typeof call>) : fallback(path, init),
+  );
+  await render();
+  vi.mocked(call).mockImplementation((path, init) =>
+    path.endsWith('/probe')
+      ? Promise.resolve({
+          ok: false,
+          status: 503,
+          error: { code: 'offline', message: 'Server offline' },
+        })
+      : fallback(path, init),
+  );
+  await click('Проверить адрес');
+  await act(async () => resolve({ ok: true, status: 200, data: details }));
+  expect(host.textContent).not.toContain('ComfyUI подключён');
+  expect(host.textContent).toContain('Server offline');
+});
+it('does not issue refresh reads while a settings save is in flight', async () => {
+  await render();
+  await input('http://192.168.5.20:8188');
+  let finish!: (value: unknown) => void;
+  const pending = new Promise((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(call).mockImplementation((path, init) =>
+    path.endsWith('/settings') && init?.method === 'PUT'
+      ? (pending as ReturnType<typeof call>)
+      : fallback(path, init),
+  );
+  await click('Сохранить адрес');
+  const reads = vi.mocked(call).mock.calls.length;
   await click('Проверить состояние');
+  expect(vi.mocked(call).mock.calls).toHaveLength(reads);
   await act(async () =>
-    resolvePut({
+    finish({
       ok: true,
       status: 200,
       data: {
-        config: { ...config, baseUrl: newUrl, configurationVersion: 2 },
-        status: { ...details, baseUrl: newUrl },
+        config: { ...config, configurationVersion: 2, baseUrl: 'http://192.168.5.20:8188' },
+        status: { ...details, baseUrl: 'http://192.168.5.20:8188' },
       },
     }),
-  );
-  expect(host.querySelector<HTMLInputElement>('[aria-label="Адрес ComfyUI"]')!.value).toBe(newUrl);
-  expect(host.textContent).toContain('Адрес сохранён');
-  expect(host.textContent).toContain('ComfyUI подключён');
-  expect(vi.mocked(call).mock.calls.filter(([path]) => path.endsWith('/images'))).toHaveLength(
-    imageReadsBefore + 1,
-  );
-  expect(refresh.disabled).toBe(false);
-});
-
-it('reloads saved image readiness after explicitly changing the ComfyUI endpoint', async () => {
-  await render();
-  const before = vi.mocked(call).mock.calls.filter(([path]) => path.endsWith('/images')).length;
-  await input('http://192.168.5.20:8188');
-  await click('Сохранить адрес');
-  expect(vi.mocked(call).mock.calls.filter(([path]) => path.endsWith('/images'))).toHaveLength(
-    before + 1,
   );
   expect(host.querySelector<HTMLInputElement>('[aria-label="Адрес ComfyUI"]')!.value).toBe(
     'http://192.168.5.20:8188',

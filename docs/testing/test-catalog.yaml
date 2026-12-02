@@ -1522,6 +1522,28 @@ tests:
     owner: ai-assistant
     artifacts: [test-report]
 
+  - id: TST-AI-IMAGE-PROFILES-001
+    title: Bounded native profile import, immutable definitions, consumed-port compatibility, discovery fallbacks and legacy graph digests
+    suite: security
+    level: system
+    phase_available: PHASE-12
+    required_for: []
+    command: pnpm exec vitest run apps/api/src/ai-image-profiles.spec.ts apps/api/src/ai-image-comfyui.spec.ts apps/api/src/ai-comfyui.spec.ts apps/api/src/ai-comfyui-settings.spec.ts apps/api/src/ai-image.controller.spec.ts tests/admin/ai-image-generation.embedded.spec.ts tests/admin/ai-image-file-binding.embedded.spec.ts --maxWorkers=1
+    timeout_seconds: 300
+    owner: ai-assistant
+    artifacts: [test-report, embedded-postgresql-report]
+
+  - id: TST-AI-IMAGE-PROFILES-PG-001
+    title: Real PostgreSQL profile snapshots, admin probe queue, per-size publication proof, tenant isolation and no uncertain replay
+    suite: authorization
+    level: system
+    phase_available: PHASE-12
+    required_for: []
+    command: pnpm exec vitest run tests/admin/ai-image-queue.pg.spec.ts --maxWorkers=1
+    timeout_seconds: 300
+    owner: ai-assistant
+    artifacts: [test-report, postgres-report]
+
   - id: TST-AI-IMAGE-CORE-001
     title: Local image job ownership, at-most-once dispatch, bounded PNG and recoverable private storage
     suite: authorization

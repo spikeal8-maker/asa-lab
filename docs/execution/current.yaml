@@ -1780,6 +1780,357 @@ parallel_lanes:
         - docs/product/ai/FIRST_TASK_ASAI-01.md
         - docs/agent/contracts/identity.yaml
       selected_slices:
+        - id: ASAI-COMFY-1386
+          issue: 1386
+          scope: capability-based ComfyUI profiles, safe workflow import and real test-installation generation
+          status: in_progress
+          selected_at: '2026-12-01'
+          owner_acceptance: pending
+          change_class: L3_CRITICAL
+          owner_authorization: >-
+            Owner explicitly commissions the complete programme in issue1386: first review,
+            integrate and release existing SaveImage PR1385 without reimplementing it, then
+            deliver versioned image profiles, capability discovery, safe workflow import,
+            architecture-specific administration and authenticated image generation.
+            Ordinary source integration, required independent audits and the guarded update
+            of the existing asa-test installation are authorized. Production requires its
+            established separate deployment authorization. Do not reconfigure ComfyUI, AI
+            servers, GPUs, weights, Tailscale, 1Panel or school servers; no manual live SQL.
+          coordination: >-
+            One programme controller selects dependent bounded authors; independent reviewers
+            do not author product code. Preserve concurrent AI and other lanes. Existing
+            PR1385 is the only SaveImage implementation. Each next slice requires a fresh
+            canonical snapshot, exact planned paths, preflight and independent final-SHA review.
+          current_slice: ASAI-COMFY-ACCEPTANCE-1386
+          urgent_release: >-
+            SaveImage source is integrated at c95a1afb86c0eabc470caf241e1930ed2b28cb4e.
+            Exact-source release46531558886 and the guarded asa-test update completed
+            successfully with verified backup and unchanged schema340. Installed UI
+            generation is still unverified because the originating authenticated browser
+            context is unavailable; a separate browser reaches the sign-in page. Do not
+            replace this acceptance with earlier direct-adapter generation evidence.
+          delivery_sequence:
+            - ASAI-COMFY-SAVEIMAGE-1385
+            - ASAI-COMFY-PROFILES-1386
+            - ASAI-COMFY-ADMIN-1386
+            - ASAI-COMFY-ACCEPTANCE-1386
+          acceptance: >-
+            Completion requires actual FLUX FP8 and SDXL generation, display, private storage
+            and download through the updated ASA UI; shared queue/isolation, durable settings,
+            immutable historical recipes, no uncertain POST replay, safe profile admission,
+            compatible API additions and measured generation time/VRAM. CI or PR alone is
+            not installed acceptance. Preserve pending owner acceptance as a separate decision.
+          deployment: not_performed
+        - id: ASAI-COMFY-SAVEIMAGE-1385
+          issue: 1386
+          source_pr: 1385
+          candidate_sha: 6dd3f3a0e97191dc806216e16abc5c99db48e54f
+          scope: review and release the existing two-file SaveImage compatibility repair
+          status: in_progress
+          selected_at: '2026-12-01'
+          implementation_started: true
+          implementation_complete: true
+          owner_acceptance: pending
+          deployment:
+            target: asa-test
+            status: updated_ui_acceptance_pending
+            source_sha: c95a1afb86c0eabc470caf241e1930ed2b28cb4e
+            release_run: 46531558886
+            deployment_digest: sha256:e7b3b77aa3e0d1335ae5c5d2cb5f61595ebea2523e6e1f35fd8895fe5ab55ce8
+            schema: 340
+            update_operation: 82c42db685a840d4a899b1878e1734e4
+            completed_at: '2026-11-30T23:18:48Z'
+            duration_seconds: 75.684
+            full_backup: verified
+            pending_migrations: 0
+            readiness: passed
+            collector: running_with_fresh_successful_cycle
+            installed_ui_generation: not_run
+            evidence: https://github.com/spikeal8-maker/asa-lab/issues/1386#issuecomment-7295106456
+            collector_evidence: https://github.com/spikeal8-maker/asa-lab/issues/1386#issuecomment-7295122473
+          source_delivery:
+            integrated_main_sha: c95a1afb86c0eabc470caf241e1930ed2b28cb4e
+            reviewed_tree: f9c3ddab7d1d342af58187e604f6673ec224ae5a
+            independent_source_review: passed
+            independent_challenge_review: passed
+            candidate_general_run: 46518832442
+            candidate_image_queue_run: 46518832286
+            post_merge_general_run: 46526762571
+            installed_acceptance: not_run
+          selection: >-
+            Preserve the exact existing source and regression tests. Require independent
+            source/challenge review, exact-source gates and the ordinary guarded release.
+            No profile registry scope is added to this urgent repair.
+        - id: ASAI-COMFY-PROFILES-1386
+          issue: 1386
+          scope: immutable validated image profiles, capability discovery and durable profile admission
+          status: completed
+          selected_at: '2026-12-01'
+          change_class: L3_CRITICAL
+          implementation_started: true
+          implementation_complete: true
+          owner_acceptance: pending
+          deployment: not_performed
+          source_delivery:
+            source_pr: 1389
+            candidate_sha: bbf1d834b30dd27e029a941d62ac9528e79280f0
+            integrated_main_sha: f7c626fb846141740806346ca721c6cf5475500f
+            reviewed_tree: 7715be81e71b57b3c54d7c76028159aa652c6787
+            independent_critical_review: passed
+            independent_challenge_review: passed
+            candidate_general_run: 46544679651
+            candidate_required_job: 142307608139
+            candidate_ai_chat_run: 46544679615
+            candidate_image_queue_run: 46544679619
+            candidate_applicable_workflows: all_nine_passed
+            focused_unit_tests_passed: 288
+            real_postgresql_queue_tests_passed: 15
+            installed_ui_acceptance: not_run
+            integration_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1389#issuecomment-7296927366
+            critical_review_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1389#issuecomment-7296299026
+            challenge_review_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1389#issuecomment-7296311711
+            live_metadata_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1389#issuecomment-7296552738
+            necessary_shared_regression_companions:
+              - tests/admin/ai-comfyui-endpoint.embedded.spec.ts
+              - tests/migration/course-structure-forward-upgrade.pg.spec.ts
+              - tests/migration/ai-main-prefix-upgrade.pg.spec.ts
+              - tests/migration/learning-main-prefix-history-upgrade.pg.spec.ts
+          activation_condition: >-
+            Effective only after this controller proposal is accepted on main. Inherit
+            canonical state, refresh Git/CI and obtain exact-path SAFE_TO_START before
+            authoring. Existing SaveImage PR1385 is the only hotfix implementation; its
+            guarded test release proceeds independently and must not wait for profiles.
+          author_coordination: >-
+            One controller-owned checkout and index with two disjoint bounded author
+            packages. The persistence author owns shared contracts and first supplies
+            the agreed additive interface; thereafter both packages may run in parallel.
+            Authors do not change execution state, Git index, branches or each other's
+            files. Controller consolidates one coherent candidate; each author provides
+            POST_STEP_REVIEW and stops. A separate reviewer challenges the final combined
+            SHA before ordinary integration. These are internal packages of one slice,
+            not authority to start the dependent administration slice early.
+          implementation_contract: >-
+            Retain both legacy FLUX recipe identifiers, rendered graphs, digests,
+            historical receipts and erase-on-delete prompt behavior. Add immutable
+            versioned validated templates, explicit typed input slots and output
+            ownership bindings, a native operation allowlist and bounded safe API
+            workflow import. object_info class names are not an execution allowlist.
+            Discover system_stats, required object_info ports and available models
+            routes including checkpoints; additive unused outputs and optional inputs
+            do not reject compatible workflows. Ship FLUX FP4, FLUX FP8 IZO four-step
+            and SDXL Base profiles. Model bindings and generation-default changes create
+            new immutable versions. Store templates, slots and resolved defaults without
+            duplicating private user prompts in job snapshots. SQL admission binds exact
+            profile digest, configuration revision and endpoint revision; explicit profile
+            intent participates in replay identity while historical request compatibility
+            is retained. Administrator tests use the existing owner-bound durable queue,
+            single GPU slot, stable UUID, quotas, private storage and uncertain-outcome
+            recovery. Test completion never automatically publishes a profile. Publication
+            uses revision CAS and durable proof for exact profile, defaults, endpoint
+            revision and each actually passed size. Migration never invents smoke success;
+            preserve legacy enablement separately from new probe evidence. Unavailable or
+            incompatible profiles cannot disable other ready profiles. Preserve endpoint
+            change barriers while admitted or uncertain jobs exist, owner cancellation,
+            erasure, usage, file binding, fair waiting and no dispatch replay.
+          author_packages:
+            - id: ASAI-COMFY-PROFILES-KERNEL-1386
+              scope: validated template compiler, used-port compatibility and bounded discovery
+              planned_paths:
+                - apps/api/src/ai-image-profiles.ts
+                - apps/api/src/ai-image-profiles.spec.ts
+                - apps/api/src/ai-image-comfyui.ts
+                - apps/api/src/ai-image-comfyui.spec.ts
+                - apps/api/src/ai-comfyui.ts
+                - apps/api/src/ai-comfyui.spec.ts
+                - apps/api/src/ai-comfyui-settings.ts
+                - apps/api/src/ai-comfyui-settings.spec.ts
+                - docs/deployment/COMFYUI_LOCAL_IMAGES.md
+                - docs/agent/contracts/ai-assistant.yaml
+                - docs/product/ASA_AI_ASSISTANT_SPEC.md
+                - docs/product/ai/spec/07-history-compute-and-preservation.md
+                - docs/agent/surfaces/ai-assistant.yaml
+                - docs/testing/test-catalog.yaml
+            - id: ASAI-COMFY-PROFILES-PERSISTENCE-1386
+              scope: immutable registry, admission, same-queue administrator tests and publication API
+              planned_paths:
+                - packages/contracts/src/ai-image-generation.ts
+                - packages/contracts/src/index.ts
+                - apps/api/src/ai-image.service.ts
+                - apps/api/src/ai-image.controller.ts
+                - apps/api/src/ai-image.controller.spec.ts
+                - apps/api/src/ai-native-tools.ts
+                - apps/api/src/ai-native-tools.spec.ts
+                - apps/api/src/ai-chat.service.ts
+                - apps/api/src/ai-chat.service.spec.ts
+                - migrations/0341_ai_image_profiles.sql
+                - tests/admin/ai-image-generation.embedded.spec.ts
+                - tests/admin/ai-image-file-binding.embedded.spec.ts
+                - tests/admin/ai-image-queue.pg.spec.ts
+                - tools/ai-image-queue-gate.mjs
+          validation: >-
+            Uncached API build and Web types, expanded image queue focused tests, real
+            disposable PostgreSQL upgrade/admission/replay/RLS/queue tests, legacy digest
+            golden checks and hostile workflow tests. Exact-source General, AI Chat and
+            AI Image Durable Queue plus other applicable required gates must pass.
+            Independent L3 challenge covers old/new client rollout, snapshot erasure,
+            import safety, probe/publication races and uncertain submission. API
+            completeness alone is not programme acceptance.
+          unrelated_ci_observation: >-
+            Learning run46518832519 job142201977443 exposes an independent transient
+            save-state assertion race (category C). It is not a required merge/release
+            gate for the SaveImage surface. No Learning implementation is selected by
+            this programme; preserve the observation without expanding this slice.
+        - id: ASAI-COMFY-ADMIN-1386
+          issue: 1386
+          scope: architecture-specific image administration and approved-profile generation
+          status: completed
+          selected_at: '2026-12-01'
+          change_class: L3_CRITICAL
+          implementation_started: true
+          implementation_complete: true
+          owner_acceptance: pending
+          deployment: not_performed
+          source_delivery:
+            source_pr: 1391
+            candidate_sha: 28826bce992994265abb521149c3536d4ea1fbb8
+            integrated_main_sha: d5bf36ea36cbabc13f42806c8bf4e065b3a6ec8a
+            reviewed_tree: 9214e02888d649eaf2ead19547037813044753a3
+            integrated_tree_matches_reviewed: true
+            independent_critical_review: passed
+            independent_challenge_review: passed
+            independent_administrative_visual_review: passed
+            independent_public_compact_visual_review: passed
+            candidate_general_run: 46562244127
+            candidate_required_job: 142366872367
+            candidate_ai_chat_run: 46562244078
+            candidate_image_queue_run: 46562244049
+            candidate_applicable_workflows: all_six_and_four_cla_runs_passed
+            focused_unit_tests_passed: 148
+            queue_focused_tests_passed: 302
+            real_postgresql_queue_tests_passed: 15
+            actual_browser_tests_passed: 219
+            actual_image_browser_tests_passed: 33
+            actual_catalog_browser_tests_passed: 21
+            browser_retries: 0
+            browser_artifact: 15445509815
+            browser_artifact_sha256: 2e549e7218b8cfb8a4fb4e38ba64f500126846076514164d79fd392200207d5e
+            installed_ui_acceptance: not_run
+            integration_evidence: https://github.com/spikeal8-maker/asa-lab/issues/1386#issuecomment-7299491352
+            final_gate_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1391#issuecomment-7299448749
+            source_review_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1391#issuecomment-7298806508
+            administrative_visual_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1391#issuecomment-7299151753
+            public_compact_visual_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1391#issuecomment-7299121233
+            evidence_boundary: >-
+              Source and tested browser UI are accepted; post-main release and installed
+              GPU/UI acceptance remain separate. Fixture PNG 1x1 and elapsed 12600ms are
+              synthetic. Admin light/dark captures are mostly identical; terminal empty
+              catalog and public history after reload have functional evidence but no
+              separate PNG in the inspected groups. Historical failed candidates remain
+              recorded in PR1391 and are not relabelled as passes.
+          depends_on: [ASAI-COMFY-PROFILES-1386]
+          activation_evidence: https://github.com/spikeal8-maker/asa-lab/issues/1386#issuecomment-7296947225
+          activation_condition: >-
+            Canonically selected dependent slice; no product authoring before profiles
+            contracts and backend are independently accepted and integrated. Controller
+            refreshes main/CI, records predecessor evidence and hands this bounded slice
+            to a fresh author with exact-path SAFE_TO_START.
+          preparation: >-
+            Backend PR1389 is independently accepted and integrated at f7c626fb. The
+            controller and both fresh UI author entry checks returned SAFE_TO_START on
+            that clean main with the exact accepted 21 paths and no execution blocker or
+            overlap. Preserve workspace navigation guards, compact settings consumers and
+            old administrator-preview uncertain receipts before any new probe POST.
+            Profile readiness and sizes remain independent of default readiness. Catalogue
+            refresh must not overwrite unsaved settings or imported workflow drafts.
+          author_coordination: >-
+            One controller-owned checkout and index; two disjoint packages of this one
+            selected slice. Author A owns the eleven administrative paths below and sends
+            stable semantic labels and API payloads to author B. Author B owns the ten
+            user/history paths including the entire image-generation e2e file for both
+            administration and user scenarios. Preserve existing shared image props and
+            headless controller callbacks. Authors do not change execution state, backend,
+            contracts, branches, index or each other's files. Each finishes focused checks
+            and self-review, then stops. Controller performs one final convergence,
+            combined gates and independent final-SHA review before ordinary integration.
+          selection: >-
+            Preserve ASA design. Add catalog refresh, concrete compatibility reasons,
+            immutable safe API workflow import with explicit bindings, architecture
+            parameters and sizes, administrator test and separate checked publication.
+            Only actually approved sizes are enabled for users. Saving, refreshing and
+            checking never hide GPU dispatch. Public UI selects published profiles and
+            retains request identity across lost responses. Historical labels come from
+            immutable receipts; unsupported profiles stay isolated.
+          planned_paths:
+            - apps/web/src/admin/AdminAiImages.tsx
+            - apps/web/src/admin/AdminComfyUiPage.tsx
+            - apps/web/src/admin/AdminComfyImageTest.tsx
+            - apps/web/src/admin/AiAdminWorkspace.tsx
+            - apps/web/src/admin/ai-image-workbench.css
+            - apps/web/src/admin/testing/ai-images.spec.ts
+            - apps/web/src/admin/testing/ai-comfyui-connection.spec.ts
+            - apps/web/src/admin/testing/ai-image-workbench.spec.ts
+            - apps/web/src/admin/testing/ai-comfy-image-thread.spec.ts
+            - apps/web/src/admin/testing/ai-admin-connections.spec.ts
+            - apps/web/src/admin/testing/ai-tools-workspace.spec.ts
+            - apps/web/src/ai/AiImageGeneration.tsx
+            - apps/web/src/ai/AiChatPage.tsx
+            - apps/web/src/ai/AiGeneratedImage.tsx
+            - apps/web/src/ai/image-model-label.ts
+            - apps/web/src/ai/image-generation-intent.ts
+            - apps/web/src/ai/image-generation-intent.spec.ts
+            - apps/web/src/ai/ai-image-generation.spec.ts
+            - apps/web/src/ai/ai-generated-image.spec.ts
+            - apps/web/src/ai/ai-image-generation.css
+            - e2e/ai-image-generation.spec.ts
+            - e2e/ai-model-catalog.spec.ts
+            - playwright.ai-chat.config.ts
+          validation: >-
+            Focused admin/user tests, lost-response and owner isolation regressions,
+            uncached Web typecheck/build and browser scenarios for import, architecture
+            controls, probe/publication, historical display/download and shared queue.
+            Apply UI layout acceptance at 1440/1024/390/320 with populated, empty, loading,
+            error, disabled and long-content states. Independent final-SHA review,
+            exact applicable required CI and programme acceptance follow.
+        - id: ASAI-COMFY-ACCEPTANCE-1386
+          issue: 1386
+          scope: guarded asa-test update and real authenticated FLUX and SDXL acceptance
+          status: ready
+          selected_at: '2026-12-01'
+          change_class: L3_CRITICAL
+          implementation_started: false
+          owner_acceptance: pending
+          deployment: not_performed
+          depends_on: [ASAI-COMFY-PROFILES-1386, ASAI-COMFY-ADMIN-1386]
+          preparation: >-
+            Both source predecessors are independently reviewed and integrated. UI merge
+            d5bf36ea has the identical reviewed tree 9214e028; all exact candidate 288 gates
+            and actual 219 browser tests passed. Exact post-main CI and immutable release are
+            still pending at this controller receipt. Keep this slice ready and not
+            started until its activation condition is met; source acceptance alone does
+            not authorize bypassing release checks. The existing asa-test runs the urgent
+            c95a1afb SaveImage release. Authenticated installed UI, multi-owner queue,
+            actual restart persistence and generation time/VRAM remain NOT_RUN. Use
+            ordinary application UI/API and bounded read-only provider observations;
+            no manual live SQL or AI/school configuration changes are selected.
+          preparation_evidence: https://github.com/spikeal8-maker/asa-lab/issues/1386#issuecomment-7299252979
+          activation_condition: >-
+            Begin from final accepted combined source, independent security review,
+            repository gates and immutable release evidence. Use the canonical test
+            installation guarded updater and backup procedure. Do not change school or
+            AI server configuration or manually mutate the working database. Production
+            remains governed separately.
+          planned_paths:
+            - docs/deployment/COMFYUI_LOCAL_IMAGES.md
+            - docs/product/ai/evidence/ASAI_COMFY_1386.md
+          acceptance: >-
+            Record deployed source/image identities and real ASA UI FLUX FP8 and SDXL
+            generation with private display, save and download. Verify two-owner fair
+            queue/isolation, restart-persistent settings, data-only profile import and
+            catalog refresh, incompatible profile isolation, additive API compatibility
+            and immutable old-job recovery without uncertain resubmission. Record actual
+            generation elapsed time separately from queue time and observed VRAM samples;
+            unavailable peak metrics remain unknown. Store redacted evidence and audits
+            in GitHub. A PR, mocks or unit tests do not complete this slice.
         - id: AI-LOCAL-LLAMACPP-001
           issue: 1333
           scope: independent llama.cpp provider, atomic administration and canonical chat integration

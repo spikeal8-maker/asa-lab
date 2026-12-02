@@ -2393,7 +2393,8 @@ export class AiChatService {
           (useOllama
             ? await this.nativeImageReady(local!)
             : this.images && (await this.images.nativeSchemaReady()))
-            ? await this.images!.status(principalId)
+            ? await (this.images!.nativeStatus?.(principalId, threadId, requestId) ??
+                this.images!.status(principalId))
             : null;
         const internetStatus = nativeInternet ? await this.web.status() : null;
         const nativeImageEnabled = !!(
