@@ -9417,6 +9417,13 @@ test('ELECTRONICS-E01 SAV10 isolates real projects and accounts while old save r
   test.setTimeout(120_000);
   const evidenceDir = 'reports/playwright/electronics-e01';
   mkdirSync(evidenceDir, { recursive: true });
+  // The optional MAX SDK shares the page load event with the editor. Keep
+  // both account tabs independent of its CDN during this persistence scenario.
+  await page
+    .context()
+    .route('https://st.max.ru/js/max-web-app.js', (route) =>
+      route.fulfill({ contentType: 'application/javascript', body: '' }),
+    );
   await loginWithOrganization(page, teacher);
   const actor = async () => {
     const response = await page.context().request.get('/api/auth/me');
