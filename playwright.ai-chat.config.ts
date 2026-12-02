@@ -5,6 +5,8 @@ import { defineConfig } from '@playwright/test';
  * so no credentials, real provider or working PostgreSQL are required.
  */
 export default defineConfig({
+  // API validator fixtures resolve shared contracts from source in a clean checkout.
+  tsconfig: './tsconfig.base.json',
   testDir: './e2e',
   testMatch: 'ai-*.spec.ts',
   // This suite uses mocked API responses. The real PostgreSQL + built API/Web

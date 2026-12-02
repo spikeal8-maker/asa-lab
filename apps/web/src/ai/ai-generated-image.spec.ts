@@ -5,9 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fetchWithSessionRefresh } from '../session-fetch';
 import { AiGeneratedImage, generatedImagePath } from './AiGeneratedImage';
 
+const jobRead = vi.hoisted(() => vi.fn());
 vi.mock('./ai-scope-api', async (original) => ({
   ...(await original<typeof import('./ai-scope-api')>()),
-  createAiScopeCall: () => async () => ({ ok: false }),
+  createAiScopeCall: () => jobRead,
 }));
 vi.mock('../session-fetch', () => ({ fetchWithSessionRefresh: vi.fn() }));
 const THREAD = '10000000-0000-4000-8000-000000000001';
@@ -44,6 +45,7 @@ beforeEach(() => {
   createUrl.mockReset().mockImplementation(() => 'blob:image-' + createUrl.mock.calls.length);
   revokeUrl.mockReset();
   vi.mocked(fetchWithSessionRefresh).mockReset();
+  jobRead.mockReset().mockResolvedValue({ ok: false });
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -281,3 +283,70 @@ it('reports unavailable image clipboard without claiming a copy', async () => {
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('недоступно');
   expect(host.textContent).not.toContain('Скопировано');
 });
+
+it('keeps the immutable receipt name while loading private bytes and the prompt', async () => {
+  vi.mocked(fetchWithSessionRefresh).mockResolvedValue(response());
+  jobRead.mockResolvedValue({
+    ok: true,
+    data: { prompt: 'Сохранённый рисунок', recipe: 'sdxl-study@1', profileName: 'Другая подпись' },
+  });
+  await act(async () =>
+    root.render(
+      createElement(AiGeneratedImage, {
+        image: { ...image(1), recipe: 'sdxl-study@1', profileName: 'SDXL — версия первого урока' },
+        threadId: THREAD,
+      }),
+    ),
+  );
+  expect(host.querySelector('.ai-image-prompt-heading strong')?.textContent).toContain(
+    'SDXL — версия первого урока',
+  );
+  expect(host.textContent).not.toContain('Другая подпись');
+  expect(jobRead).toHaveBeenCalledWith(
+    '/api/ai/threads/' + THREAD + '/image-generations/' + image(1).requestId,
+  );
+  expect(
+    vi
+      .mocked(fetchWithSessionRefresh)
+      .mock.calls.every(([url]) => !String(url).includes('untrusted')),
+  ).toBe(true);
+});
+
+it('shows a saved profile name even when its auxiliary prompt read is unavailable', async () => {
+  vi.mocked(fetchWithSessionRefresh).mockResolvedValue(response());
+  await act(async () =>
+    root.render(
+      createElement(AiGeneratedImage, {
+        image: {
+          ...image(1),
+          recipe: 'sdxl-study@1',
+          profileName: 'Сохранённый профиль до смены настроек',
+        },
+        threadId: THREAD,
+      }),
+    ),
+  );
+  expect(host.querySelector('.ai-generated-image-profile')?.textContent).toBe(
+    'Сохранённый профиль до смены настроек',
+  );
+  expect(host.querySelector('a[download]')?.getAttribute('href')).toBe(
+    host.querySelector('img')?.getAttribute('src'),
+  );
+});
+
+it.each([
+  ['flux2-klein-4b-fp8-izo-v1', undefined, 'FLUX.2 Klein 4B · FP8'],
+  ['sdxl-study@2', 'SDXL — сохранённая версия', 'SDXL — сохранённая версия'],
+  ['unknown@1', undefined, 'Модель не указана'],
+])(
+  'labels a legacy receipt using its own job metadata (%s)',
+  async (recipe, profileName, expected) => {
+    vi.mocked(fetchWithSessionRefresh).mockResolvedValue(response());
+    jobRead.mockResolvedValue({
+      ok: true,
+      data: { prompt: 'Сохранённый промпт', recipe, profileName },
+    });
+    await render([1]);
+    expect(host.querySelector('.ai-image-prompt-heading strong')?.textContent).toContain(expected);
+  },
+);
