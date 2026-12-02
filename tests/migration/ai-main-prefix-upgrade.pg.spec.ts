@@ -445,7 +445,9 @@ describe('AI joint atomic upgrade from the supported installed prefix through 02
               account.principal_id,
               course.id,
               sectionId,
-              JSON.stringify([{ id: 'prefix-text', type: 'paragraph', text: 'РЎС‚Р°СЂРѕРµ СЃРѕРґРµСЂР¶Р°РЅРёРµ' }]),
+              JSON.stringify([
+                { id: 'prefix-text', type: 'paragraph', text: 'РЎС‚Р°СЂРѕРµ СЃРѕРґРµСЂР¶Р°РЅРёРµ' },
+              ]),
               activityVersion.activity_version_id,
             ],
           )
@@ -660,7 +662,9 @@ describe('AI joint atomic upgrade from the supported installed prefix through 02
         expect.objectContaining({
           id: legacy.lessonId,
           learning_activity_version_id: legacy.activityVersionId,
-          blocks: [{ id: 'prefix-text', type: 'paragraph', text: 'РЎС‚Р°СЂРѕРµ СЃРѕРґРµСЂР¶Р°РЅРёРµ' }],
+          blocks: [
+            { id: 'prefix-text', type: 'paragraph', text: 'РЎС‚Р°СЂРѕРµ СЃРѕРґРµСЂР¶Р°РЅРёРµ' },
+          ],
         }),
       ]);
       expect(before.classroom_course_runs).toEqual([
