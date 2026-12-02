@@ -13,18 +13,14 @@ import { resolve } from 'node:path';
 import { chromium } from '@playwright/test';
 const require = createRequire(import.meta.url);
 const { build } = createRequire(require.resolve('vite'))('esbuild');
-const alias = {
-  '@asa-lab/electronics/simulation': resolve('contexts/electronics/simulation.ts'),
-  '@asa-lab/electronics/engine': resolve('contexts/electronics/engine.ts'),
-  '@asa-lab/electronics': resolve('contexts/electronics/index.ts'),
-};
+const tsconfig = resolve('tsconfig.base.json');
 const worker = await build({
   entryPoints: ['apps/web/src/electronics/simulation.worker.ts'],
   bundle: true,
   write: false,
   format: 'esm',
   platform: 'browser',
-  alias,
+  tsconfig,
 });
 if (process.argv.includes('--sustained-only')) {
   await sustainedOnly();
@@ -83,7 +79,7 @@ window.dispose=()=>{client.dispose();controller.dispose()};render();
     write: false,
     format: 'iife',
     platform: 'browser',
-    alias,
+    tsconfig,
   });
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -229,6 +225,26 @@ import {unoDigitalDocument as doc,unoDigitalSource as source,unoDigitalTerminals
 A.registerArduinoBlocks();
 const w=S.inject(document.querySelector('#host'),{sounds:false,scrollbars:true,trashcan:false,plugins:ARDUINO_WORKSPACE_PLUGINS,scratchTheme:S.ScratchBlocksTheme.CLASSIC,zoom:{startScale:0.7}});
 const factory=()=>new Worker('/worker.js',{type:'module'});
+window.runAnalogPanel=async (generatedSource,horizons)=>{
+ const fixture=doc(generatedSource);
+ const selected=new Set(['uno',...terminals.slice(14).flatMap((_,i)=>['r'+(14+i),'led'+(14+i)])]);
+ const panel={...fixture,components:fixture.components.filter(c=>selected.has(c.id)),
+  connections:fixture.connections.filter(c=>selected.has(c.from.componentId)&&selected.has(c.to.componentId))};
+ const client=new ElectronicsSimulationWorkerClient(factory);
+ try {
+  const generation=client.beginGeneration('six-analog-leds');
+  let state=resetElectronicsTimedState();
+  const observations=[];
+  for(const horizon of horizons){
+   const advance=await client.advance(generation,panel,state,horizon);
+   if(advance.executionStatus!=='ready'||!advance.result?.solved||advance.committedHorizonMicroseconds!==horizon
+      ||!advance.result.quality.passed||advance.diagnostics.length)throw Error('Analog panel failed at '+horizon);
+   state=advance.state;
+   observations.push(advance.result.components.filter(c=>c.componentId.startsWith('led')));
+  }
+  return observations;
+ } finally {client.dispose()}
+};
 window.proof=async()=>{
  const client=new ElectronicsSimulationWorkerClient(factory), receipts=[];
  const directPayload=(document)=>evaluateSimulationWorkerRequest({protocolVersion,engineRevision,requestId:'direct',generationId:1,projectSessionId:'direct',kind:'advance',document,state:resetElectronicsTimedState(),requestedHorizonMicroseconds:20000}).advance;
@@ -265,7 +281,7 @@ window.fixture={S,A,w,source,dispose:()=>{controller.dispose();w.dispose()}};ren
   write: false,
   format: 'iife',
   platform: 'browser',
-  alias,
+  tsconfig,
   define: { 'process.env.NODE_ENV': '"test"' },
 });
 const output = resolve('test-results/uno-digital-pins');
@@ -293,6 +309,52 @@ try {
     });
     await page.goto('https://asa-uno-pins.invalid/');
     await page.addScriptTag({ content: entry.outputFiles[0].text });
+    const masks = [0b000001, 0b010110, 0b101001, 0b111110];
+    const panelSource = await page.evaluate((patterns) => {
+      const { S, A, w } = window.fixture;
+      const loop = w.newBlock('asa_loop');
+      let tail = loop.getInput('DO').connection;
+      for (const mask of patterns) {
+        for (let pin = 0; pin < 6; pin++) {
+          const write = w.newBlock('asa_digital_write');
+          tail.connect(write.previousConnection);
+          tail = write.nextConnection;
+          A.applyArduinoBlockDefaults(w);
+          write.getInputTargetBlock('PIN').setFieldValue('A' + pin, 'VALUE');
+          write
+            .getInputTargetBlock('LEVEL')
+            .setFieldValue(mask & (1 << pin) ? 'HIGH' : 'LOW', 'LEVEL');
+        }
+        const wait = w.newBlock('asa_wait');
+        tail.connect(wait.previousConnection);
+        tail = wait.nextConnection;
+        A.applyArduinoBlockDefaults(w);
+        wait.getInputTargetBlock('TIME').setFieldValue('20', 'VALUE');
+        wait.setFieldValue('MILLISECONDS', 'UNIT');
+      }
+      const code = A.generateArduinoCode(w);
+      const saved = S.serialization.workspaces.save(w);
+      w.clear();
+      S.serialization.workspaces.load(saved, w);
+      if (A.generateArduinoCode(w) !== code) throw Error('Panel code changed on reopen');
+      w.clear();
+      return code;
+    }, masks);
+    const expectedMasks = [...masks, masks[0]];
+    const horizons = expectedMasks.map((_, phase) => (10 + 20 * phase) * 1000);
+    const panel = await page.evaluate(({ source, times }) => window.runAnalogPanel(source, times), {
+      source: panelSource,
+      times: horizons,
+    });
+    panel.forEach((leds, phase) => {
+      assert.equal(leds.length, 6);
+      for (let pin = 0; pin < 6; pin++) {
+        const led = leds.find((c) => c.componentId === 'led' + (14 + pin));
+        const lit = Boolean(expectedMasks[phase] & (1 << pin));
+        assert.equal(led.brightness > 0, lit, 'LED A' + pin + ' phase ' + phase);
+        assert.ok(lit ? led.current > 0.001 && led.current < 0.005 : Math.abs(led.current) < 1e-8);
+      }
+    });
     const { receipts: proof, sliced, whole } = await page.evaluate(() => window.proof());
     assert.deepEqual(sliced.state, whole.state);
     assert.deepEqual(sliced.result, whole.result);
@@ -467,6 +529,7 @@ try {
       width,
       workers,
       selected,
+      analogPanel: { source: panelSource, horizons, expectedMasks, panel },
       roundtrip,
       stopped,
       invalid,
