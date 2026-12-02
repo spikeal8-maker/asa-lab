@@ -28199,6 +28199,107 @@ parallel_lanes:
         Fresh fetch main and scoped preflight required before any product writes.
 
 
+  - id: dependency-security-1400
+    worktree_id: dependency-security-1400-20261202
+    owned_paths:
+      - docs/execution/TASK_SECURITY_DEPENDENCY_BASELINE_001.md
+    task:
+      id: TASK-SECURITY-DEPENDENCY-BASELINE-001
+      issue: 1400
+      kind: maintenance
+      risk: high
+      branch: main
+      base_branch: main
+      pr: null
+      pr_draft: false
+      status: ready
+      checkpoint: cross_spawn_ws_security_baseline_repair_proposed
+      owner_acceptance: pending
+      owner_authorization: >-
+        The owner requested completion of the Studio programme and separately bounded
+        ASA Lab documentation or dependency changes under its existing checks. On
+        2026-12-02 the programme controller selected the already filed Issue #1400 as
+        the independent Class C prerequisite blocking protected A01 registration.
+        This entry is a registration proposal only until accepted on canonical main.
+        It does not self-authorize its feature branch or waive any required gate.
+      scope: >-
+        Remove only the two confirmed HIGH/CRITICAL dependency findings reproduced
+        on unchanged Main 50ba and documentation candidates #1396, #1398 and #1401. Use pnpm
+        9.15.9 to update the affected current-major cross-spawn 7.0.6 and ws 8.21.3
+        resolutions to officially patched 7.1.0 and 8.23.0, with narrowly scoped root
+        overrides only if required for a minimal reproducible lockfile. Existing
+        consumers are ESLint and jsdom; preserve every unrelated dependency.
+      planned_paths:
+        - package.json
+        - pnpm-lock.yaml
+        - docs/execution/TASK_SECURITY_DEPENDENCY_BASELINE_001.md
+      shared_path_policy: >-
+        package.json and pnpm-lock.yaml remain explicitly shared under existing
+        integration.shared_paths and integration.owner_lane (visual-programming).
+        This lane owns only its substantive task card. The programme controller
+        must check competing writers and coordinate the exact shared diff before
+        any source edits or integration; the owned documentation path grants no
+        exclusive ownership of either dependency manifest.
+      context_hints:
+        - docs/execution/TASK_SECURITY_DEPENDENCY_BASELINE_001.md
+      provenance:
+        baseline_sha: 50ba580652d08ef442408571dee607d2ad886aa5
+        issue: https://github.com/spikeal8-maker/asa-lab/issues/1400
+        failed_general_runs: [46731334068, 46836024667, 46846748357]
+        advisories:
+          - https://github.com/advisories/GHSA-ghv9-86vm-4v8m
+          - https://github.com/advisories/GHSA-37g9-w4hg-h9qr
+      admission: >-
+        After protected canonical acceptance, a separate source author must obtain
+        fresh SAFE_TO_START for these exact three paths. Compare official package
+        repository, release, npm version and integrity; verify actual installed
+        versions and unchanged unrelated lock graph. An outside-repository patch
+        prepared for review is not an admitted execution state or accepted result.
+      verification: >-
+        Retain the unchanged dependency audit and license policy. Run a frozen
+        pnpm 9.15.9 install, security:dependencies and focused ESLint/jsdom consumer
+        checks; state platform limits honestly. Require final exact-source General
+        and independent HIGH/CRITICAL source review before protected integration.
+        Full required CI remains mandatory; no unchanged-source reruns without a
+        new hypothesis, audit suppression or baseline exemptions. Classify any
+        additional unrelated failure separately instead of broadening this slice.
+      constraints:
+        - Only the two dependency manifests and the genuine scoped task card may change in the source repair.
+        - No product source, new runtime package, workflow, gate, audit severity, license waiver or branch protection change.
+        - No server, personal device, database, deployment, engine or native physics action.
+        - Preserve all canonical tasks, blockers, original D01/D02 binding and both unaccepted A01 registration proposals.
+        - This task does not select or close A01, dynamic ramp qualification, any other dependency programme or owner acceptance.
+      next_after_acceptance: >-
+        Controller rechecks the affected documentation candidates on the accepted
+        repaired baseline and reconciles #1398/#1401 before choosing exactly one A01
+        admission. No automatic task transition, release claim or deployment.
+      deployment: not_authorized
+      database_actions: not_authorized
+    revisions:
+      kind: observed_snapshot
+      convergence_baseline_sha: 50ba580652d08ef442408571dee607d2ad886aa5
+      head_sha: null
+      observed_at: '2026-12-02T09:25:54Z'
+      main:
+        branch: main
+        sha: 50ba580652d08ef442408571dee607d2ad886aa5
+      observation_note: >-
+        Dated read-only GitHub observation for Issue #1400 registration. Main is not
+        replaced by the two unaccepted A01 proposals. No source repair is admitted
+        by this branch. Fetch main before writes; check competing package writers and exact
+        CI before authoring; shared paths remain shared, and task.planned_paths
+        supplies the exact bounded manifest-and-card repair scope after canonical selection.
+    gates:
+      focused:
+        workflow: ASA Lab Governance and Code Gates
+        commands:
+          - pnpm security:dependencies
+      general:
+        workflow: ASA Lab Governance and Code Gates
+        commands:
+          - pnpm gate:repository
+
+
 integration:
   owner_lane: visual-programming
   shared_paths:
