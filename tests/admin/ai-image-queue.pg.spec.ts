@@ -391,7 +391,7 @@ describe.skipIf(process.env.ASA_IMAGE_QUEUE_TEST !== '1')(
             client,
             migrations.filter((m: { version: string }) => m.version <= '0340'),
           ),
-        ).toBe(schoolPendingFiles.length - 1);
+        ).toBe(schoolPendingFiles.filter((file) => file.slice(0, 4) <= '0340').length);
         const waitingActor = await owner();
         await begin(waitingActor);
         const native = await aiTextFixture(admin, runtime);
@@ -428,7 +428,9 @@ describe.skipIf(process.env.ASA_IMAGE_QUEUE_TEST !== '1')(
             'SELECT to_jsonb(m) AS value FROM schema_migrations m ORDER BY version',
           )
         ).rows.map((row) => row.value);
-        expect(await applyPlan(client, migrations)).toBe(1);
+        expect(await applyPlan(client, migrations)).toBe(
+          schoolPendingFiles.filter((file) => file.slice(0, 4) > '0340').length,
+        );
         profileUpgradeAfter = await upgradeProfileSnapshot(client, true);
         profileLedgerAfter = (
           await client.query(
