@@ -95,6 +95,10 @@ export function createSchoolTransferManifest(
       sha256: hash(item.payload),
     });
   }
+  return sealSchoolTransferManifest(scope, records);
+}
+
+export function sealSchoolTransferManifest(scope: TransferArchiveScope, records: ArchivedRecord[]) {
   const json = manifest(scope, records);
   return { json, sha256: hash(json) };
 }

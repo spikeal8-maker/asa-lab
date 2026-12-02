@@ -215,6 +215,7 @@ describe('Course Builder structure forward upgrade', () => {
         '0343', // Request and accept student transfers.
         '0344', // Read transferred student history.
         '0345', // Consented cross-school transfer.
+        '0346', // Source archive records.
       ];
       const pre153 = plan.filter((item) => Number(item.version) <= 152);
       const upgradePlan = plan.filter((item) => Number(item.version) > 152);
@@ -589,6 +590,7 @@ describe('Course Builder structure forward upgrade', () => {
           '0343', // Request and accept student transfers.
           '0344', // Read transferred student history.
           '0345', // Consented cross-school transfer.
+          '0346', // Source archive records.
         ]);
         expect(
           await applyIsolatedTestPlan(

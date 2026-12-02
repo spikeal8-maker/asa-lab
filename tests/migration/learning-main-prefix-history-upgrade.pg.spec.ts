@@ -604,6 +604,11 @@ const upgradeArtifacts = [
     '0345_school_transfer_consents.sql',
     'c5ee97de48b69047db3399ecc675052cc0167be7548d388607a9c50cc9bec354',
   ],
+  [
+    '0346',
+    '0346_school_transfer_source_rows.sql',
+    '5d4155faa25c5d3a124c988bcdb44e2f5166a58556ecef736eda894bf47ae241',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;

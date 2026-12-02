@@ -124,6 +124,7 @@ const expectedPending = [
   '0343', // Request and accept student transfers.
   '0344', // Read transferred student history.
   '0345', // Consented cross-school transfer.
+  '0346', // Source archive records.
 ];
 
 interface Identity {
