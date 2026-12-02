@@ -2272,3 +2272,38 @@
     grid-area: 4 / 1 / 5 / -1;
   }
 }
+
+.classroom-transfer-dialog {
+  box-sizing: border-box;
+  width: min(25rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 1rem;
+  border: 1px solid var(--border, #b5bdc8);
+  border-radius: 0.75rem;
+  color: inherit;
+  background: var(--surface, Canvas);
+  overflow: auto;
+}
+.classroom-transfer-dialog::backdrop {
+  background: rgb(0 0 0 / 40%);
+}
+.classroom-transfer-dialog form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+.classroom-transfer-dialog :is(h2, p, label) {
+  width: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.classroom-transfer-dialog label {
+  display: grid;
+  gap: 0.25rem;
+}
+.classroom-transfer-dialog input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}

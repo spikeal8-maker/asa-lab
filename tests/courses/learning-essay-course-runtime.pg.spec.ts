@@ -181,6 +181,35 @@ async function fixture(withMedia = false, kind: 'essay' | 'file' = 'essay', dire
   }
 }
 
+async function checkArchivedAnswer(
+  data: Awaited<ReturnType<typeof fixture>>,
+  submissionId: string,
+  expected: Record<string, unknown>,
+) {
+  const destination = await fixture(false, 'essay', true);
+  const sql = 'SELECT * FROM classroom_transfer_answer($1,$2,$3,$4)';
+  expect(
+    (await app.query(sql, [teacherAccount, data.classroomId, data.seat.id, submissionId])).rows,
+  ).toEqual([]);
+  await admin.query('UPDATE classroom_student_seats SET classroom_id=$1 WHERE id=$2', [
+    destination.classroomId,
+    data.seat.id,
+  ]);
+  for (const classId of [destination.classroomId, data.classroomId]) {
+    expect(
+      (await app.query(sql, [teacherAccount, classId, data.seat.id, submissionId])).rows[0],
+    ).toMatchObject(expected);
+  }
+  for (const [account, seat] of [
+    [randomUUID(), data.seat.id],
+    [teacherAccount, data.other.id],
+  ]) {
+    expect(
+      (await app.query(sql, [account, destination.classroomId, seat, submissionId])).rows,
+    ).toEqual([]);
+  }
+}
+
 type Essay = {
   resultCode: string;
   participationId: string;
@@ -385,6 +414,10 @@ describe('written-response exact Course academic chain', () => {
       [enrollment.rows[0].id],
     );
     expect(completion.rows[0].result.completed).toBe(false); // The other required essay has no result.
+    await checkArchivedAnswer(data, previous.rows[0].submission_id, {
+      response_text: 'Первый ответ',
+      file_descriptor: null,
+    });
   });
 
   it('enforces Seat/Account stable links, current access and teacher scope before every answer or receipt', async () => {
@@ -719,6 +752,10 @@ describe('immutable file answers in classes and Courses', () => {
         file.id,
       ]),
     ).rejects.toThrow();
+    await checkArchivedAnswer(data, (await teacherRead()).rows[0].submission_id, {
+      file_descriptor: file,
+      response_text: null,
+    });
   });
 
   it('retains exact direct File history after closing with an unsubmitted rework draft', async () => {

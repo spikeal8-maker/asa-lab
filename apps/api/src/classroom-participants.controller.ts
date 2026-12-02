@@ -189,6 +189,34 @@ export class ClassroomParticipantsController {
     ])) as { submittedCount: number; awaitingReview: number };
     return this.withHelperClasses(data, actor, classId, seatId);
   }
+  @Get('classrooms/:classId/departed-students')
+  async departedStudents(
+    @Req() request: FastifyRequest,
+    @Param('classId') classId: string,
+    @Query('offset') offset?: string,
+  ) {
+    return this.read('classroom_departed_students', [
+      await this.account(request),
+      this.uuid(classId),
+      this.pageOffset(offset),
+    ]);
+  }
+  @Get('classrooms/:classId/participants/:seatId/transfer-history')
+  async transferHistory(
+    @Req() request: FastifyRequest,
+    @Param('classId') classId: string,
+    @Param('seatId') seatId: string,
+    @Query('offset') offset?: string,
+  ) {
+    if (offset !== undefined && (!/^\d{1,6}$/.test(offset) || Number(offset) > 100000))
+      fail('validation_error', 'Некорректная страница истории.', 400);
+    return this.read('classroom_transfer_history', [
+      await this.account(request),
+      this.uuid(classId),
+      this.uuid(seatId),
+      Number(offset ?? 0),
+    ]);
+  }
   @Get('classrooms/:classId/participants/:seatId/merit-history')
   async meritHistory(
     @Req() request: FastifyRequest,

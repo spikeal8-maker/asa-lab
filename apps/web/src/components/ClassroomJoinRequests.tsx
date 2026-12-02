@@ -20,6 +20,10 @@ function JoinRequests({ classroomId, onChanged, expanded = false }: Props) {
   const destination = useLearningDestination();
   const formId = useId();
   const [items, setItems] = useState<JoinRequest[]>([]);
+  const [transfers, setTransfers] = useState<
+    Array<{ id: string; displayLabel: string; sourceClassroomTitle: string }>
+  >([]);
+  const [transferError, setTransferError] = useState('');
   const [replies, setReplies] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -33,8 +37,15 @@ function JoinRequests({ classroomId, onChanged, expanded = false }: Props) {
   const load = useCallback(async () => {
     const token = ++generation.current;
     try {
-      const result = await api.classroomJoinRequests(classroomId);
+      const [result, incoming] = await Promise.all([
+        api.classroomJoinRequests(classroomId),
+        classroomId ? api.classroomTransfers(classroomId).catch(() => null) : null,
+      ]);
       if (!alive.current || token !== generation.current) return;
+      if (classroomId) {
+        setTransfers(incoming?.ok ? incoming.data.items : []);
+        setTransferError(incoming?.ok ? '' : 'Не удалось загрузить заявки на перевод.');
+      }
       if (result.ok) {
         setItems(result.data.items);
         setError(null);
@@ -96,10 +107,29 @@ function JoinRequests({ classroomId, onChanged, expanded = false }: Props) {
       if (alive.current) setBusy(null);
     }
   }
+  async function decideTransfer(requestId: string, decision: 'approved' | 'rejected') {
+    if (!classroomId || busy) return;
+    setBusy(requestId);
+    setTransferError('');
+    try {
+      const result = await api.decideClassroomTransfer(classroomId, requestId, decision);
+      if (!alive.current) return;
+      if (!result.ok) {
+        setTransferError(result.error.message);
+        return;
+      }
+      await load();
+      if (alive.current) onChanged?.();
+    } catch {
+      if (alive.current) setTransferError('Не удалось подтвердить решение. Обновите заявки.');
+    } finally {
+      if (alive.current) setBusy(null);
+    }
+  }
   const heading = (
     <>
       {classroomId ? 'Заявки в класс' : 'Мои заявки в классы'} ·{' '}
-      {items.filter((item) => item.status === 'pending').length}
+      {items.filter((item) => item.status === 'pending').length + transfers.length}
     </>
   );
   const content = (
@@ -116,8 +146,39 @@ function JoinRequests({ classroomId, onChanged, expanded = false }: Props) {
       ) : null}
       {error ? <p role="alert">{error}</p> : null}
       {loading ? <p role="status">Загружаем заявки…</p> : null}
-      {!loading && items.length === 0 && !error ? <p>Заявок пока нет.</p> : null}
+      {transferError && <p role="alert">{transferError}</p>}
+      {!loading && items.length === 0 && transfers.length === 0 && !transferError && !error ? (
+        <p>Заявок пока нет.</p>
+      ) : null}
       <ul>
+        {transfers.map((transfer) => (
+          <li key={transfer.id}>
+            <div className="classroom-request-summary">
+              <strong>{transfer.displayLabel}</strong>
+              <span>Перевод из класса «{transfer.sourceClassroomTitle}»</span>
+            </div>
+            <div className="classroom-request-actions">
+              <span>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={busy !== null}
+                  onClick={() => void decideTransfer(transfer.id, 'approved')}
+                >
+                  Принять ученика
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={busy !== null}
+                  onClick={() => void decideTransfer(transfer.id, 'rejected')}
+                >
+                  Отклонить перевод
+                </button>
+              </span>
+            </div>
+          </li>
+        ))}
         {items.map((item) => (
           <li
             key={item.id}
@@ -128,6 +189,7 @@ function JoinRequests({ classroomId, onChanged, expanded = false }: Props) {
           >
             <div className="classroom-request-summary">
               <strong>{classroomId ? item.display_label : item.classroom_title}</strong>
+              {classroomId && <span>Вступление</span>}
               <span>
                 {item.status === 'pending'
                   ? 'Ждёт подтверждения'

@@ -110,3 +110,98 @@ test.describe('E1-FIX-01 StudentSeat admission behind one NAT', () => {
     }
   });
 });
+
+test('retains the Student Code and revokes the old session when the teacher transfers a pupil', async ({
+  page: teacher,
+  browser,
+  baseURL,
+}) => {
+  const id = crypto.randomUUID().replaceAll('-', '');
+  const headers = { origin: ORIGIN };
+  const register = await registerAccountSetup(
+    teacher.request,
+    {
+      headers,
+      data: {
+        email: `${id}@transfer.test`,
+        username: `move_${id.slice(0, 20)}`,
+        displayName: 'Учитель',
+        password: `Safe-${id}-Password`,
+        birthDate: '1990-04-12',
+        country: 'RU',
+      },
+    },
+    test.info(),
+  );
+  expect(register.status()).toBe(201);
+  expect(
+    (
+      await teacher.request.post('/api/capabilities/educator/self-attest', { headers, data: {} })
+    ).status(),
+  ).toBe(201);
+  async function classroom(title: string) {
+    const created = await teacher.request.post('/api/classrooms', {
+      headers: { ...headers, 'idempotency-key': crypto.randomUUID() },
+      data: { title, ageBand: 'mixed', topicKeys: [], safeModeDefault: true },
+    });
+    expect(created.status()).toBe(201);
+    const classId = (await created.json()).classroom.id as string;
+    const view = await teacher.request.get(`/api/classrooms/${classId}`);
+    expect(view.status()).toBe(200);
+    return { id: classId, code: (await view.json()).classroom.joinCode as string };
+  }
+  const source = await classroom('Исходный класс');
+  const target = await classroom('Новый класс');
+  const added = await teacher.request.post(`/api/classrooms/${source.id}/seats`, {
+    headers,
+    data: { displayLabel: 'Ученик', safeMode: true },
+  });
+  expect(added.status()).toBe(201);
+  const seat = (await added.json()).student as { id: string; studentCode: string };
+  const context = await browser.newContext({
+    baseURL: baseURL ?? ORIGIN,
+    viewport: { width: 390, height: 844 },
+  });
+  try {
+    const pupil = await context.newPage();
+    const signIn = async (classCode: string) => {
+      await pupil.goto('about:blank');
+      await pupil.goto(`/#/join-class?code=${encodeURIComponent(classCode)}`);
+      await pupil.getByLabel('Код ученика', { exact: true }).fill(seat.studentCode);
+      const response = pupil.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname === '/api/class-join/studentseat' &&
+          r.request().method() === 'POST',
+      );
+      await pupil.getByRole('button', { name: 'Войти', exact: true }).click();
+      return (await response).status();
+    };
+    const me = async () => await (await pupil.request.get('/api/class-join/me')).json();
+    expect(await signIn(source.code)).toBe(200);
+    expect(await me()).toMatchObject({
+      authenticated: true,
+      student: { seatId: seat.id },
+      classroom: { id: source.id },
+    });
+    const moved = await teacher.request.post(
+      `/api/classrooms/${source.id}/seats/${seat.id}/transfer`,
+      {
+        headers,
+        data: { classCode: target.code, requestId: crypto.randomUUID() },
+      },
+    );
+    expect(moved.status()).toBe(201);
+    expect(await moved.json()).toMatchObject({ status: 'approved' });
+    expect(await me()).toEqual({ authenticated: false });
+    expect((await pupil.request.get('/api/class-join/me/assignments')).status()).toBe(401);
+    expect(await signIn(source.code)).toBe(401);
+    expect(await signIn(target.code)).toBe(200);
+    expect(await me()).toMatchObject({
+      authenticated: true,
+      student: { seatId: seat.id },
+      classroom: { id: target.id },
+    });
+  } finally {
+    await context.close();
+  }
+});

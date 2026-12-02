@@ -1,3 +1,4 @@
+import { StudentTransferHistory } from '../components/StudentTransferHistory';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { api, type ClassroomStudentSeat, type ModuleSummary, type ProjectFeedback } from '../api';
 import {
@@ -1320,6 +1321,11 @@ export function ClassroomStudentPage({
               })}
         />
       ) : null}
+      <StudentTransferHistory
+        key={classroomId + seatId}
+        classroomId={classroomId}
+        seatId={seatId}
+      />
     </main>
   );
 }

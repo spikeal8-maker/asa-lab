@@ -491,6 +491,101 @@ describe('LRN-VS-002 canonical direct project attempt', () => {
     ).rejects.toMatchObject({ code: 'P5L03' });
     expect((await exactSubmission()).rows).toEqual(frozen);
     expect(await readAssessmentState()).toEqual(beforeRemoval);
+
+    const destination = await createClass();
+    for (const nextClass of [destination, classroom]) {
+      await admin.query(
+        "UPDATE classroom_student_seats SET classroom_id=$2, status='active' WHERE id=$1",
+        [seat, nextClass],
+      );
+      const historySql = 'SELECT classroom_transfer_history($1,$2,$3,0) AS history';
+      const history = await app.query(historySql, [teacherPrincipal, nextClass, seat]);
+      expect(history.rows[0].history.items).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: reviewed.assessment_result_id,
+            classroom_id: classroom,
+            kind: 'result',
+          }),
+        ]),
+      );
+      const projectSql = 'SELECT * FROM classroom_transfer_project($1,$2,$3,$4)';
+      for (const contextClass of [classroom, nextClass]) {
+        const saved = await app.query(projectSql, [
+          teacherAccount,
+          contextClass,
+          seat,
+          frozen[0].submission_id,
+        ]);
+        expect(saved.rows[0]).toMatchObject({
+          project_version_id: frozen[0].project_version_id,
+          document_json: frozen[0].document_json,
+        });
+      }
+      expect(
+        (
+          await app.query(projectSql, [
+            crypto.randomUUID(),
+            nextClass,
+            seat,
+            frozen[0].submission_id,
+          ])
+        ).rows,
+      ).toEqual([]);
+      expect(
+        (
+          await app.query(projectSql, [
+            teacherAccount,
+            nextClass,
+            crypto.randomUUID(),
+            frozen[0].submission_id,
+          ])
+        ).rows,
+      ).toEqual([]);
+      if (nextClass === destination) {
+        const beforeRename = await app.query(
+          'SELECT classroom_departed_students($1,$2,0) AS result',
+          [teacherPrincipal, classroom],
+        );
+        const label = beforeRename.rows[0].result.items.find(
+          (p: { seatId: string }) => p.seatId === seat,
+        ).label;
+        await admin.query('UPDATE classroom_student_seats SET display_label=$2 WHERE id=$1', [
+          seat,
+          'Имя в новом классе',
+        ]);
+        const afterRename = await app.query(
+          'SELECT classroom_departed_students($1,$2,0) AS result',
+          [teacherPrincipal, classroom],
+        );
+        expect(
+          afterRename.rows[0].result.items.find((p: { seatId: string }) => p.seatId === seat).label,
+        ).toBe(label);
+      }
+      const archived = await app.query('SELECT classroom_departed_students($1,$2,0) AS result', [
+        teacherPrincipal,
+        classroom,
+      ]);
+      expect(archived.rows[0].result.items.some((p: { seatId: string }) => p.seatId === seat)).toBe(
+        nextClass !== classroom,
+      );
+      const denied = await app.query(historySql, [crypto.randomUUID(), nextClass, seat]);
+      expect(denied.rows[0].history).toBeNull();
+      await expect(
+        app.query(selectionSql, [
+          ...selectionScope,
+          attempt.attempt_id,
+          'Past membership',
+          'transfer:reselect:' + ++sequence,
+        ]),
+      ).rejects.toMatchObject({ code: 'P5L03' });
+    }
+    const departures = await admin.query(
+      'SELECT classroom_id FROM classroom_seat_departures WHERE seat_id=$1 ORDER BY id',
+      [seat],
+    );
+    expect(departures.rows.map((row) => row.classroom_id)).toEqual([classroom, destination]);
+    expect(await readAssessmentState()).toEqual(beforeRemoval);
   }, 60_000);
 
   it('counts only current named Direct Seats and their exact origin attempts', async () => {

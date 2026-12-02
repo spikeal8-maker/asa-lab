@@ -11,6 +11,90 @@ const evidence = 'reports/playwright/classroom-owner-evidence';
 
 test.beforeAll(() => mkdirSync(evidence, { recursive: true }));
 test.describe('Classroom owner fixes', () => {
+  for (const width of [390, 1440]) {
+    test(`transfer from roster and decision in class requests at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 820 });
+      const state = await fixture(page, 1);
+      const student = state.students()[0]!;
+      const sent: unknown[] = [];
+      const decisions: unknown[] = [];
+      let pending = true;
+      await page.route(`**/api/classrooms/${classId}/seats/${student.id}/transfer`, (route) => {
+        sent.push(route.request().postDataJSON());
+        return route.fulfill({ json: { status: 'pending' } });
+      });
+      const base = `**/api/classrooms/${classId}/transfers`;
+      await page.route(base, (route) =>
+        route.fulfill({
+          json: {
+            items: pending
+              ? [{ id: 'incoming', displayLabel: 'Анна', sourceClassroomTitle: 'Класс Б' }]
+              : [],
+          },
+        }),
+      );
+      await page.route(base + '/incoming/decision', (route) => {
+        decisions.push(route.request().postDataJSON());
+        pending = false;
+        return route.fulfill({ json: { ok: true } });
+      });
+      await page.goto(`/#/classrooms/${classId}`);
+      await page.getByRole('button', { name: `Действия: ${student.displayLabel}` }).click();
+      await page.getByRole('button', { name: 'Перевести в другой класс' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Перевод ученика' });
+      await dialog.getByLabel('Код нового класса').fill('other-class');
+      await dialog.getByRole('button', { name: 'Перевести', exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(sent).toEqual([{ classCode: 'other-class', requestId: expect.any(String) }]);
+      const mobileNav = page.getByLabel('Раздел класса', { exact: true });
+      if (await mobileNav.isVisible()) await mobileNav.selectOption('requests');
+      else await page.getByRole('button', { name: 'Заявки', exact: true }).click();
+      const row = page.getByRole('listitem').filter({ hasText: 'Перевод из класса «Класс Б»' });
+      await expect(row.getByText('Анна')).toBeVisible();
+      const approve = width === 1440;
+      await row
+        .getByRole('button', { name: approve ? 'Принять ученика' : 'Отклонить перевод' })
+        .click();
+      await expect(row).toHaveCount(0);
+      expect(decisions).toEqual([{ decision: approve ? 'approved' : 'rejected' }]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+    });
+  }
+  test('own destination class offers its code and confirms an immediate transfer', async ({
+    page,
+  }) => {
+    const state = await fixture(page, 1);
+    const student = state.students()[0]!;
+    await page.route('**/api/classrooms', (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            {
+              id: 'own-destination',
+              title: 'Кружок',
+              status: 'active',
+              joinCode: 'ABC 234 567',
+              joinCodeStatus: 'active',
+            },
+          ],
+          meta: { total: 1 },
+        },
+      }),
+    );
+    await page.route(`**/api/classrooms/${classId}/seats/${student.id}/transfer`, (route) =>
+      route.fulfill({ json: { status: 'approved' } }),
+    );
+    await page.goto(`/#/classrooms/${classId}`);
+    await page.getByRole('button', { name: `Действия: ${student.displayLabel}` }).click();
+    await page.getByRole('button', { name: 'Перевести в другой класс' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Перевод ученика' });
+    await expect(dialog.locator('datalist option')).toHaveText('Кружок');
+    await dialog.getByLabel('Код нового класса').fill('ABC 234 567');
+    await dialog.getByRole('button', { name: 'Перевести', exact: true }).click();
+    await expect(page.getByText('Ученик переведён.', { exact: true })).toBeVisible();
+  });
   test('one Add opens only the new access cards, with twenty per sheet', async ({ page }) => {
     const state = await fixture(page, 1);
     await page.goto(`/#/classrooms/${classId}`);

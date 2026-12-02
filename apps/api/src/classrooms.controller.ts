@@ -37,6 +37,7 @@ import { classroomSeatAccess } from './classroom-seat-access.js';
 import { teacherHomeAttention } from './teacher-home-attention.js';
 import {
   decryptStudentCode,
+  transferStudentCode,
   loadStudentCodeProtectionConfig,
   protectStudentCode,
   StudentCodeProtectionConfigError,
@@ -860,6 +861,178 @@ export class ClassroomsController {
     };
   }
 
+  private async decideTransfer(
+    client: pg.PoolClient,
+    account: string,
+    classroom: string,
+    id: string,
+    decision: 'approved' | 'rejected',
+  ) {
+    const target = (
+      await client.query('SELECT * FROM classroom_transfer_context($1,$2,$3)', [
+        account,
+        classroom,
+        id,
+      ])
+    ).rows[0];
+    if (!target) throw new HttpException(error('not_found', 'Заявка не найдена.'), 404);
+    let envelope: ReturnType<typeof transferStudentCode> | undefined;
+    let version: number | null = null;
+    if (decision === 'approved' && target.status === 'pending') {
+      const row = (
+        await client.query(
+          'SELECT * FROM classroom_student_code_protected_read($1,$2) WHERE seat_id=$3',
+          [target.requested_by, target.source_id, target.seat_id],
+        )
+      ).rows[0] as ProtectedStudentCodeRow | undefined;
+      if (row) {
+        const config = this.studentCodeProtection();
+        if (!config) throw this.credentialStorageUnavailable();
+        version = Number(row.credential_version);
+        envelope = transferStudentCode(
+          config,
+          {
+            tenantId: row.tenant_id,
+            classroomId: row.classroom_id,
+            seatId: row.seat_id,
+            credentialVersion: version,
+            encryptionKeyId: row.encryption_key_id,
+            encryptionNonce: row.encryption_nonce,
+            encryptionCiphertext: row.encryption_ciphertext,
+            encryptionTag: row.encryption_tag,
+          },
+          classroom,
+        );
+        await this.rehashRetiredStudentCodeHistory(client, account, classroom, config);
+      }
+    }
+    const result = await client.query(
+      'SELECT classroom_transfer_decide($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb) AS status',
+      [
+        account,
+        classroom,
+        id,
+        decision,
+        version,
+        envelope?.encryptionKeyId,
+        envelope?.encryptionNonce,
+        envelope?.encryptionCiphertext,
+        envelope?.encryptionTag,
+        envelope?.lookupKeyId,
+        envelope?.lookupDigest,
+        JSON.stringify(envelope?.lookupCandidates ?? []),
+      ],
+    );
+    if (result.rows[0]?.status !== decision)
+      throw new HttpException(
+        error('transfer_conflict', 'Перевод недоступен. Проверьте статус заявки и код ученика.'),
+        409,
+      );
+    return { status: decision };
+  }
+
+  @Post(':classroomId/transfers/:requestId/decision')
+  async transferDecision(
+    @Req() request: FastifyRequest,
+    @Param('classroomId') classroom: string,
+    @Param('requestId') id: string,
+    @Body() body: unknown,
+  ) {
+    const ctx = await this.requireEducator(request);
+    this.requireUuid(classroom, 'classroom');
+    this.requireUuid(id, 'request');
+    const shape = checkBodyShape(body, ['decision']);
+    const decision = shape.ok && shape.body['decision'];
+    if (decision !== 'approved' && decision !== 'rejected')
+      throw new HttpException(error('validation_error', 'Некорректное решение.'), 400);
+    const client = await this.requirePool().connect();
+    try {
+      await client.query('BEGIN');
+      const result = await this.decideTransfer(client, ctx.accountId, classroom, id, decision);
+      await client.query('COMMIT');
+      return result;
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  @Post(':classroomId/seats/:seatId/transfer')
+  async transferSeat(
+    @Req() request: FastifyRequest,
+    @Param('classroomId') classroom: string,
+    @Param('seatId') seat: string,
+    @Body() body: unknown,
+  ) {
+    const ctx = await this.requireEducator(request);
+    this.requireUuid(classroom, 'classroom');
+    this.requireUuid(seat, 'seat');
+    const shape = checkBodyShape(body, ['classCode', 'requestId']);
+    const code = shape.ok && shape.body['classCode'];
+    const id = shape.ok && shape.body['requestId'];
+    if (
+      typeof code !== 'string' ||
+      code.length > 32 ||
+      typeof id !== 'string' ||
+      !UUID_PATTERN.test(id)
+    )
+      throw new HttpException(error('validation_error', 'Проверьте код класса.'), 400);
+    const client = await this.requirePool().connect();
+    try {
+      await client.query('BEGIN');
+      const row = (
+        await client.query('SELECT * FROM classroom_transfer_request($1,$2,$3,$4,$5)', [
+          ctx.accountId,
+          classroom,
+          seat,
+          classroomCodeHash(code),
+          id,
+        ])
+      ).rows[0];
+      if (!row)
+        throw new HttpException(
+          error('transfer_conflict', 'Перевод в этот класс недоступен.'),
+          409,
+        );
+      let status = row.request_status;
+      if (
+        status === 'pending' &&
+        (
+          await client.query('SELECT 1 FROM classroom_teacher_access($1,$2)', [
+            ctx.accountId,
+            row.destination_id,
+          ])
+        ).rows.length
+      ) {
+        status = (
+          await this.decideTransfer(client, ctx.accountId, row.destination_id, id, 'approved')
+        ).status;
+      }
+      await client.query('COMMIT');
+      return { status };
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+  @Get(':classroomId/transfers')
+  async incomingTransfers(
+    @Req() request: FastifyRequest,
+    @Param('classroomId') classroomId: string,
+  ) {
+    const context = await this.requireEducator(request);
+    await this.summary(context, classroomId);
+    const result = await this.requirePool().query(
+      `SELECT id, display_label AS "displayLabel", source_classroom_title AS "sourceClassroomTitle"
+         FROM classroom_transfer_incoming($1, $2)`,
+      [context.accountId, classroomId],
+    );
+    return { items: result.rows };
+  }
   @Get(':classroomId/roster')
   async roster(@Req() request: FastifyRequest, @Param('classroomId') classroomId: string) {
     const context = await this.requireEducator(request);

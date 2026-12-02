@@ -255,3 +255,14 @@ describe('participant credential routes', () => {
     expect(f.query).not.toHaveBeenCalled();
   });
 });
+
+it('uses only the authenticated teacher principal for transfer history', async () => {
+  const f = fixture();
+  await f.controller.transferHistory(f.request, classId, seatId, '30');
+  expect(f.query.mock.calls.at(-1)?.[1]).toEqual(['account-principal', classId, seatId, 30]);
+  expect(f.seat.resolve).not.toHaveBeenCalled();
+  f.query.mockResolvedValue({ rows: [{ data: null }] });
+  await expect(f.controller.transferHistory(f.request, classId, seatId)).rejects.toMatchObject({
+    status: 404,
+  });
+});

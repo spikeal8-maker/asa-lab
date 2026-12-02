@@ -346,6 +346,37 @@ export class LearningFileAnswersController implements OnModuleDestroy {
     return this.sendDownload(row, reply);
   }
 
+  @Get('classes/:classroomId/departures/:seatId/essays/:submissionId')
+  async archivedEssay(
+    @Req() request: FastifyRequest,
+    @Param('classroomId') classroom: string,
+    @Param('seatId') seat: string,
+    @Param('submissionId') submission: string,
+  ) {
+    validateIds(classroom, seat, submission);
+    const result = await this.db().query<{ response_text: string }>(
+      'SELECT response_text FROM classroom_transfer_answer($1,$2,$3,$4) WHERE response_text IS NOT NULL',
+      [await this.educator(request), classroom, seat, submission],
+    );
+    if (!result.rows[0]) reject('learning_work_unavailable', 404);
+    return { text: result.rows[0].response_text };
+  }
+  @Get('classes/:classroomId/departures/:seatId/files/:submissionId')
+  async archivedFile(
+    @Req() request: FastifyRequest,
+    @Param('classroomId') classroom: string,
+    @Param('seatId') seat: string,
+    @Param('submissionId') submission: string,
+    @Res() reply: FastifyReply,
+  ) {
+    validateIds(classroom, seat, submission);
+    const result = await this.db().query<DownloadRow>(
+      'SELECT tenant_id,attempt_id,file_descriptor FROM classroom_transfer_answer($1,$2,$3,$4) WHERE file_descriptor IS NOT NULL',
+      [await this.educator(request), classroom, seat, submission],
+    );
+    return this.sendDownload(result.rows[0], reply);
+  }
+
   @Get('classes/:classroomId/attempts/:attemptId/files/:fileId')
   async teacherDownload(
     @Req() request: FastifyRequest,

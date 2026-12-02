@@ -882,6 +882,30 @@ export class LearningAssessmentsController {
         sourceRevision: Number(response['draft_revision']),
       };
     }
+    return this.frozenProject(row);
+  }
+
+  @Get(':classroomId/participants/:seatId/transfer-history/projects/:workId')
+  async archivedProject(
+    @Req() request: FastifyRequest,
+    @Param('classroomId') classroomId: string,
+    @Param('seatId') seatId: string,
+    @Param('workId') workId: string,
+  ) {
+    const context = await this.requireEducator(request);
+    this.requireUuid(classroomId, 'classroom');
+    this.requireUuid(seatId, 'seat');
+    this.requireUuid(workId, 'work');
+    const result = await this.requirePool().query(
+      'SELECT * FROM classroom_transfer_project($1,$2,$3,$4)',
+      [context.accountId, classroomId, seatId, workId],
+    );
+    if (!result.rows[0])
+      throw new HttpException(error('not_found', 'Сданная версия отсутствует.'), 404);
+    return this.frozenProject(result.rows[0]);
+  }
+
+  private frozenProject(row: pg.QueryResultRow) {
     const provider = this.modules.get(String(row['module_key']))?.provider;
     const validated = provider?.validate(row['document_json']);
     const electronicsSimulation =

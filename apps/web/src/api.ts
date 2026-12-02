@@ -2785,6 +2785,29 @@ export const api = {
       requestId: string | null;
     }>('/api/class-join/account', { method: 'POST', body: JSON.stringify({ code }) }),
   attendedClasses: () => call<{ items: AttendedClass[] }>('/api/class-join/account/classes'),
+  transferClassroomStudent: (
+    classroomId: string,
+    seatId: string,
+    classCode: string,
+    requestId: string,
+  ) =>
+    call<{ status: 'pending' | 'approved' }>(
+      `/api/classrooms/${encodeURIComponent(classroomId)}/seats/${encodeURIComponent(seatId)}/transfer`,
+      { method: 'POST', body: JSON.stringify({ classCode, requestId }) },
+    ),
+  classroomTransfers: (classroomId: string) =>
+    call<{ items: Array<{ id: string; displayLabel: string; sourceClassroomTitle: string }> }>(
+      `/api/classrooms/${encodeURIComponent(classroomId)}/transfers`,
+    ),
+  decideClassroomTransfer: (
+    classroomId: string,
+    requestId: string,
+    decision: 'approved' | 'rejected',
+  ) =>
+    call<unknown>(
+      `/api/classrooms/${encodeURIComponent(classroomId)}/transfers/${encodeURIComponent(requestId)}/decision`,
+      { method: 'POST', body: JSON.stringify({ decision }) },
+    ),
   classroomJoinRequests: (classroomId?: string) =>
     call<{
       items: Array<{
