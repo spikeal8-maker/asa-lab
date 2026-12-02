@@ -491,6 +491,41 @@ describe('LRN-VS-002 canonical direct project attempt', () => {
     ).rejects.toMatchObject({ code: 'P5L03' });
     expect((await exactSubmission()).rows).toEqual(frozen);
     expect(await readAssessmentState()).toEqual(beforeRemoval);
+
+    const destination = await createClass();
+    for (const nextClass of [destination, classroom]) {
+      await admin.query(
+        "UPDATE classroom_student_seats SET classroom_id=$2, status='active' WHERE id=$1",
+        [seat, nextClass],
+      );
+      const historySql = 'SELECT classroom_transfer_history($1,$2,$3,0) AS history';
+      const history = await app.query(historySql, [teacherPrincipal, nextClass, seat]);
+      expect(history.rows[0].history.items).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: reviewed.assessment_result_id,
+            classroom_id: classroom,
+            kind: 'result',
+          }),
+        ]),
+      );
+      const denied = await app.query(historySql, [crypto.randomUUID(), nextClass, seat]);
+      expect(denied.rows[0].history).toBeNull();
+      await expect(
+        app.query(selectionSql, [
+          ...selectionScope,
+          attempt.attempt_id,
+          'Past membership',
+          'transfer:reselect:' + ++sequence,
+        ]),
+      ).rejects.toMatchObject({ code: 'P5L03' });
+    }
+    const departures = await admin.query(
+      'SELECT classroom_id FROM classroom_seat_departures WHERE seat_id=$1 ORDER BY id',
+      [seat],
+    );
+    expect(departures.rows.map((row) => row.classroom_id)).toEqual([classroom, destination]);
+    expect(await readAssessmentState()).toEqual(beforeRemoval);
   }, 60_000);
 
   it('counts only current named Direct Seats and their exact origin attempts', async () => {

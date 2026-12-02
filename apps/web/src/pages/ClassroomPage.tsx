@@ -40,6 +40,7 @@ import { ClassroomProjectSettings } from '../components/ClassroomProjectSettings
 import { ClassroomGamesSettings } from '../components/ClassroomGamesSettings';
 import { ClassShareScreen } from '../components/ClassShareScreen';
 import { Dropdown } from '../components/Dropdown';
+import { ClassroomTransferDialog } from '../components/ClassroomTransferDialog';
 import { ClassroomPropertiesModal } from '../components/ClassroomPropertiesModal';
 import { ClassroomGradingScheme } from '../components/ClassroomGradingScheme';
 import { sortClassroomRoster, type ClassroomRosterSort } from '../components/classroom-roster-sort';
@@ -463,6 +464,7 @@ function ClassroomPageContent({
   const [busy, setBusy] = useState<string | null>(null);
   // null = closed; [] = all active learners; non-empty = selected learner cards.
   const [accessCardIds, setAccessCardIds] = useState<string[] | null>(null);
+  const [transferStudent, setTransferStudent] = useState<ClassroomStudentSeat | null>(null);
   const [codeEditor, setCodeEditor] = useState<ClassroomStudentSeat | null>(null);
   const [teacherTeam, setTeacherTeam] = useState<TeacherTeamState>({ kind: 'idle' });
   const [teacherInviteLink, setTeacherInviteLink] = useState<string | null>(null);
@@ -478,6 +480,7 @@ function ClassroomPageContent({
   const maskCodes = useCallback(() => {
     setShowAllCodes(false);
     setCodeEpoch((value) => value + 1);
+    setTransferStudent(null);
     setCodeEditor(null);
     setAccessCardIds(null);
     closeSharing();
@@ -1500,6 +1503,16 @@ function ClassroomPageContent({
                             </button>
                             <button
                               type="button"
+                              disabled={archived || Boolean(busy)}
+                              onClick={() => {
+                                close();
+                                setTransferStudent(student);
+                              }}
+                            >
+                              Перевести в другой класс
+                            </button>
+                            <button
+                              type="button"
                               className="danger"
                               disabled={archived}
                               onClick={async () => {
@@ -1823,6 +1836,21 @@ function ClassroomPageContent({
           />
         ) : null}
 
+        {transferStudent && (
+          <ClassroomTransferDialog
+            key={classroomId + transferStudent.id}
+            classroomId={classroomId}
+            student={transferStudent}
+            onClose={() => setTransferStudent(null)}
+            onSaved={(status) => {
+              setTransferStudent(null);
+              setNotice(
+                status === 'approved' ? 'Ученик переведён.' : 'Заявка на перевод отправлена.',
+              );
+              void reload();
+            }}
+          />
+        )}
         {dialog === 'single' ? (
           <StudentDialog
             student={null}

@@ -158,3 +158,18 @@ export function decryptStudentCode(
     throw new StudentCodeProtectionUnavailableError('Student Code envelope authentication failed');
   }
 }
+
+/** Authenticate the source context before binding the same code to its destination. */
+export function transferStudentCode(
+  config: StudentCodeProtectionConfig,
+  source: StoredProtectedStudentCode,
+  destinationClassroomId: string,
+): ProtectedStudentCodeEnvelope {
+  return protectStudentCode(config, {
+    tenantId: source.tenantId,
+    classroomId: destinationClassroomId,
+    seatId: source.seatId,
+    credentialVersion: source.credentialVersion,
+    studentCode: decryptStudentCode(config, source),
+  });
+}

@@ -6,6 +6,7 @@ import {
   StudentCodeProtectionConfigError,
   StudentCodeProtectionUnavailableError,
   studentCodeLookupCandidates,
+  transferStudentCode,
 } from './student-code-protection.js';
 
 const encryptionKey = Buffer.alloc(32, 0x11).toString('base64');
@@ -66,6 +67,29 @@ describe('Student Code protection keyring', () => {
         encryptionTag: protectedCode.encryptionTag,
       }),
     ).toThrow(StudentCodeProtectionUnavailableError);
+  });
+
+  it('preserves the code across transfer and binds both lookup and decryption to the new class', () => {
+    const config = loadStudentCodeProtectionConfig(env())!;
+    const context = {
+      tenantId: 'tenant',
+      classroomId: 'old',
+      seatId: 'seat',
+      credentialVersion: 4,
+    };
+    const source = {
+      ...context,
+      ...protectStudentCode(config, { ...context, studentCode: 'Ab4k' }),
+    };
+    const moved = transferStudentCode(config, source, 'new');
+    expect(moved.lookupDigest).not.toBe(source.lookupDigest);
+    expect(decryptStudentCode(config, { ...context, classroomId: 'new', ...moved })).toBe('Ab4k');
+    expect(() => decryptStudentCode(config, { ...context, ...moved })).toThrow(
+      StudentCodeProtectionUnavailableError,
+    );
+    expect(() => transferStudentCode(config, { ...source, classroomId: 'other' }, 'new')).toThrow(
+      StudentCodeProtectionUnavailableError,
+    );
   });
 
   it('uses case-sensitive HMAC-SHA-256 lookup candidates for active and retiring keys', () => {
