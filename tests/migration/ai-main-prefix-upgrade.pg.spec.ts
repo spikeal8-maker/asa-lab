@@ -120,6 +120,9 @@ const expectedPending = [
   '0339', // Private, exact StudentSeat publication review.
   '0340', // Project card dates, activity and scoped CRM previews.
   '0341', // Immutable ComfyUI profiles, frozen image jobs and guarded publication.
+  '0342', // Retain prior classroom membership.
+  '0343', // Request and accept student transfers.
+  '0344', // Read transferred student history.
 ];
 
 interface Identity {
@@ -224,7 +227,7 @@ async function registerAccount(db: pg.Pool): Promise<Identity> {
   return (
     await db.query<Identity>(
       `SELECT account_id, principal_id FROM auth_register_account(
-         $1, 'migration-fixture-only', 'Участник', $2,
+         $1, 'migration-fixture-only', 'РЈС‡Р°СЃС‚РЅРёРє', $2,
          DATE '1990-01-01', 'RU', 'migration-fixture', $3, 1)`,
       [
         `ai-prefix-${unique}@example.test`,
@@ -366,7 +369,7 @@ describe('AI joint atomic upgrade from the supported installed prefix through 02
       const classroomId = (
         await db.query<{ id: string }>(
           `INSERT INTO classrooms(tenant_id,school_id,academic_period_id,title,created_by)
-           VALUES ($1,$2,$3,'Класс до обновления',$4) RETURNING id`,
+           VALUES ($1,$2,$3,'РљР»Р°СЃСЃ РґРѕ РѕР±РЅРѕРІР»РµРЅРёСЏ',$4) RETURNING id`,
           [context.tenant_id, context.school_id, context.academic_period_id, context.user_id],
         )
       ).rows[0]!.id;
@@ -377,7 +380,7 @@ describe('AI joint atomic upgrade from the supported installed prefix through 02
       );
       const seatId = (
         await app.query<{ id: string }>(
-          "SELECT id FROM classroom_management_add_seat($1,$2,'Ученик без Account',$3,true)",
+          "SELECT id FROM classroom_management_add_seat($1,$2,'РЈС‡РµРЅРёРє Р±РµР· Account',$3,true)",
           [account.account_id, classroomId, randomUUID().slice(0, 8)],
         )
       ).rows[0]!.id;
@@ -404,8 +407,8 @@ describe('AI joint atomic upgrade from the supported installed prefix through 02
         const activity = (
           await client.query(
             `SELECT * FROM learning_activity_create(
-               $1,$2,'personal','private','project','Материал до обновления',
-               'Сохранить точный материал','completion',NULL,$3::jsonb,
+               $1,$2,'personal','private','project','РњР°С‚РµСЂРёР°Р» РґРѕ РѕР±РЅРѕРІР»РµРЅРёСЏ',
+               'РЎРѕС…СЂР°РЅРёС‚СЊ С‚РѕС‡РЅС‹Р№ РјР°С‚РµСЂРёР°Р»','completion',NULL,$3::jsonb,
                'electronics',NULL,NULL,NULL,'prefix:activity:create')`,
             [account.principal_id, context.tenant_id, JSON.stringify(policies)],
           )
@@ -421,7 +424,7 @@ describe('AI joint atomic upgrade from the supported installed prefix through 02
         const course = (
           await client.query(
             `SELECT * FROM course_save_v2(
-               $1,$2,NULL,'Курс до обновления','Сохранить версию и выдачу',NULL,
+               $1,$2,NULL,'РљСѓСЂСЃ РґРѕ РѕР±РЅРѕРІР»РµРЅРёСЏ','РЎРѕС…СЂР°РЅРёС‚СЊ РІРµСЂСЃРёСЋ Рё РІС‹РґР°С‡Сѓ',NULL,
                'private',NULL,'prefix:course:create')`,
             [account.principal_id, context.tenant_id],
           )
@@ -436,13 +439,13 @@ describe('AI joint atomic upgrade from the supported installed prefix through 02
         const lessonId = (
           await client.query<{ id: string }>(
             `SELECT course_lesson_save_v3(
-               $1,$2,$3,NULL,'Урок до обновления',NULL,$4::jsonb,
+               $1,$2,$3,NULL,'РЈСЂРѕРє РґРѕ РѕР±РЅРѕРІР»РµРЅРёСЏ',NULL,$4::jsonb,
                'assignment',NULL,15,$5) AS id`,
             [
               account.principal_id,
               course.id,
               sectionId,
-              JSON.stringify([{ id: 'prefix-text', type: 'paragraph', text: 'Старое содержание' }]),
+              JSON.stringify([{ id: 'prefix-text', type: 'paragraph', text: 'РЎС‚Р°СЂРѕРµ СЃРѕРґРµСЂР¶Р°РЅРёРµ' }]),
               activityVersion.activity_version_id,
             ],
           )
@@ -494,7 +497,7 @@ describe('AI joint atomic upgrade from the supported installed prefix through 02
           await client.query<{ id: string }>(
             `INSERT INTO projects
                (tenant_id,project_scope,module_key,title,created_by,owner_principal_id)
-             VALUES ($1,'personal','electronics','Проект до обновления',$2,$3) RETURNING id`,
+             VALUES ($1,'personal','electronics','РџСЂРѕРµРєС‚ РґРѕ РѕР±РЅРѕРІР»РµРЅРёСЏ',$2,$3) RETURNING id`,
             [context.tenant_id, context.user_id, account.principal_id],
           )
         ).rows[0]!.id;
@@ -570,14 +573,14 @@ describe('AI joint atomic upgrade from the supported installed prefix through 02
       const turns = [
         {
           request: randomUUID(),
-          prompt: 'Первый старый вопрос',
-          answer: 'Первый ответ',
+          prompt: 'РџРµСЂРІС‹Р№ СЃС‚Р°СЂС‹Р№ РІРѕРїСЂРѕСЃ',
+          answer: 'РџРµСЂРІС‹Р№ РѕС‚РІРµС‚',
           state: 'complete',
         },
         {
           request: randomUUID(),
-          prompt: 'Второй старый вопрос',
-          answer: 'Неполный ответ',
+          prompt: 'Р’С‚РѕСЂРѕР№ СЃС‚Р°СЂС‹Р№ РІРѕРїСЂРѕСЃ',
+          answer: 'РќРµРїРѕР»РЅС‹Р№ РѕС‚РІРµС‚',
           state: 'stopped',
         },
       ];
@@ -607,7 +610,7 @@ describe('AI joint atomic upgrade from the supported installed prefix through 02
       expect(
         (
           await app.query<{ admitted: boolean }>(
-            "SELECT ai_chat_begin_paid($1,$2,$3,'Удалённый вопрос',$4) AS admitted",
+            "SELECT ai_chat_begin_paid($1,$2,$3,'РЈРґР°Р»С‘РЅРЅС‹Р№ РІРѕРїСЂРѕСЃ',$4) AS admitted",
             [account.principal_id, deletedThread, deletedRequest, configurationVersion],
           )
         ).rows[0]!.admitted,
@@ -646,7 +649,7 @@ describe('AI joint atomic upgrade from the supported installed prefix through 02
         expect.objectContaining({
           id: legacy.courseId,
           owner_principal_id: account.principal_id,
-          title: 'Курс до обновления',
+          title: 'РљСѓСЂСЃ РґРѕ РѕР±РЅРѕРІР»РµРЅРёСЏ',
           archived_at: expect.any(String),
         }),
       ]);
@@ -657,7 +660,7 @@ describe('AI joint atomic upgrade from the supported installed prefix through 02
         expect.objectContaining({
           id: legacy.lessonId,
           learning_activity_version_id: legacy.activityVersionId,
-          blocks: [{ id: 'prefix-text', type: 'paragraph', text: 'Старое содержание' }],
+          blocks: [{ id: 'prefix-text', type: 'paragraph', text: 'РЎС‚Р°СЂРѕРµ СЃРѕРґРµСЂР¶Р°РЅРёРµ' }],
         }),
       ]);
       expect(before.classroom_course_runs).toEqual([
@@ -732,8 +735,8 @@ describe('AI joint atomic upgrade from the supported installed prefix through 02
         expect.objectContaining({
           activity_id: legacy.activityId,
           version_id: legacy.activityVersionId,
-          title: 'Материал до обновления',
-          instructions: 'Сохранить точный материал',
+          title: 'РњР°С‚РµСЂРёР°Р» РґРѕ РѕР±РЅРѕРІР»РµРЅРёСЏ',
+          instructions: 'РЎРѕС…СЂР°РЅРёС‚СЊ С‚РѕС‡РЅС‹Р№ РјР°С‚РµСЂРёР°Р»',
           content_digest: expect.any(String),
         }),
       ]);
@@ -1048,7 +1051,7 @@ describe('AI joint atomic upgrade from the supported installed prefix through 02
         ).rows[0]!.admitted,
       ).toBe(false);
       await expect(
-        app.query("SELECT ai_chat_begin_paid($1,$2,$3,'Удалённый вопрос',$4)", [
+        app.query("SELECT ai_chat_begin_paid($1,$2,$3,'РЈРґР°Р»С‘РЅРЅС‹Р№ РІРѕРїСЂРѕСЃ',$4)", [
           account.principal_id,
           deletedThread,
           deletedRequest,

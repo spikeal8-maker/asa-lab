@@ -1100,6 +1100,7 @@ function ClassroomPageContent({
               onChanged={() => void reload()}
               expanded
             />
+            <DepartedStudents key={classroom.id} classroomId={classroom.id} />
           </section>
         ) : null}
         {tab === 'settings' ? (
@@ -2017,4 +2018,5 @@ function ClassroomPageContent({
     </ClassroomActionFeedbackProvider>
   );
 }
+import { DepartedStudents } from '../components/StudentTransferHistory';
 import { ClassroomJoinRequests } from '../components/ClassroomJoinRequests';

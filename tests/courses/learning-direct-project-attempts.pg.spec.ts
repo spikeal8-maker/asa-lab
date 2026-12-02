@@ -509,6 +509,46 @@ describe('LRN-VS-002 canonical direct project attempt', () => {
           }),
         ]),
       );
+      const projectSql = 'SELECT * FROM classroom_transfer_project($1,$2,$3,$4)';
+      for (const contextClass of [classroom, nextClass]) {
+        const saved = await app.query(projectSql, [
+          teacherAccount,
+          contextClass,
+          seat,
+          frozen[0].submission_id,
+        ]);
+        expect(saved.rows[0]).toMatchObject({
+          project_version_id: frozen[0].project_version_id,
+          document_json: frozen[0].document_json,
+        });
+      }
+      expect(
+        (
+          await app.query(projectSql, [
+            crypto.randomUUID(),
+            nextClass,
+            seat,
+            frozen[0].submission_id,
+          ])
+        ).rows,
+      ).toEqual([]);
+      expect(
+        (
+          await app.query(projectSql, [
+            teacherAccount,
+            nextClass,
+            crypto.randomUUID(),
+            frozen[0].submission_id,
+          ])
+        ).rows,
+      ).toEqual([]);
+      const archived = await app.query('SELECT classroom_departed_students($1,$2,0) AS result', [
+        teacherPrincipal,
+        classroom,
+      ]);
+      expect(archived.rows[0].result.items.some((p: { seatId: string }) => p.seatId === seat)).toBe(
+        nextClass !== classroom,
+      );
       const denied = await app.query(historySql, [crypto.randomUUID(), nextClass, seat]);
       expect(denied.rows[0].history).toBeNull();
       await expect(

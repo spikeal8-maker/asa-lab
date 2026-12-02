@@ -1321,7 +1321,11 @@ export function ClassroomStudentPage({
               })}
         />
       ) : null}
-      <StudentTransferHistory key={classroomId + seatId} classroomId={classroomId} seatId={seatId} />
+      <StudentTransferHistory
+        key={classroomId + seatId}
+        classroomId={classroomId}
+        seatId={seatId}
+      />
     </main>
   );
 }

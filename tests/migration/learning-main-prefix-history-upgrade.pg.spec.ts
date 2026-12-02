@@ -592,12 +592,12 @@ const upgradeArtifacts = [
   [
     '0343',
     '0343_classroom_transfer_requests.sql',
-    '632669f81e921fd2b28e9f83833c0153dda455b48ff446391d2b371d6c538924',
+    '60d5556583bb82671d99b763527ba6e965f72c305d98cab3d4f649c65540828d',
   ],
   [
     '0344',
     '0344_classroom_transfer_history.sql',
-    '85c2228ea3ca918976f401886614fe202af3fb2f16d0e60603132a7b37ab944a',
+    '9d4b11294fbcf7fd20a4a42287949662dfcf22becb9ffdee8f956eb48aaced5e',
   ],
 ] as const;
 

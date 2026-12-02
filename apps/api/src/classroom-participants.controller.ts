@@ -189,6 +189,18 @@ export class ClassroomParticipantsController {
     ])) as { submittedCount: number; awaitingReview: number };
     return this.withHelperClasses(data, actor, classId, seatId);
   }
+  @Get('classrooms/:classId/departed-students')
+  async departedStudents(
+    @Req() request: FastifyRequest,
+    @Param('classId') classId: string,
+    @Query('offset') offset?: string,
+  ) {
+    return this.read('classroom_departed_students', [
+      await this.account(request),
+      this.uuid(classId),
+      this.pageOffset(offset),
+    ]);
+  }
   @Get('classrooms/:classId/participants/:seatId/transfer-history')
   async transferHistory(
     @Req() request: FastifyRequest,

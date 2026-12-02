@@ -67,6 +67,14 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM public.classroom_student_seats s WHERE s.id=p_seat
         AND s.classroom_id=p_source AND s.status IN ('issued','active')) THEN RETURN; END IF;
+    -- A destination that was archived cannot decide its outstanding requests.
+    UPDATE public.classroom_transfer_requests r
+       SET status='rejected', decided_at=now(), decided_by=p_account
+      FROM public.classrooms previous
+     WHERE r.seat_id=p_seat AND r.source_classroom_id=p_source AND r.tenant_id=v_tenant
+       AND r.status='pending' AND previous.tenant_id=r.tenant_id
+       AND previous.id=r.destination_classroom_id AND previous.id<>v_destination
+       AND previous.archived_at IS NOT NULL;
     INSERT INTO public.classroom_transfer_requests(id,tenant_id,seat_id,source_classroom_id,destination_classroom_id,requested_by)
       VALUES(p_request,v_tenant,p_seat,p_source,v_destination,p_account) ON CONFLICT DO NOTHING;
     IF FOUND THEN RETURN QUERY SELECT 'pending'::varchar,v_destination; END IF;

@@ -1,9 +1,11 @@
 import { useState } from 'react';
+import { FrozenProjectPreview, type FrozenProject } from './ClassroomSubmittedProjectPreview';
 import { call } from '../api-call';
 
 type RecordItem = {
   id: string;
   occurred: string;
+  viewable: boolean;
   kind: 'work' | 'grade' | 'result';
   title: string;
   value: number | null;
@@ -21,6 +23,23 @@ export function StudentTransferHistory({
   const [next, setNext] = useState<number | null>(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [project, setProject] = useState<{ id: string; submission: FrozenProject } | null>(null);
+  async function openWork(id: string) {
+    setError('');
+    setProject(null);
+    setBusy(true);
+    try {
+      const result = await call<FrozenProject>(
+        `/api/classrooms/${encodeURIComponent(classroomId)}/participants/${encodeURIComponent(seatId)}/transfer-history/projects/${encodeURIComponent(id)}`,
+      );
+      if (result.ok) setProject({ id, submission: result.data });
+      else setError(result.error.message);
+    } catch {
+      setError('Не удалось открыть сданную работу.');
+    } finally {
+      setBusy(false);
+    }
+  }
   async function load() {
     if (busy || next === null) return;
     setBusy(true);
@@ -49,13 +68,25 @@ export function StudentTransferHistory({
     >
       <summary>История переводов и работ</summary>
       {items.map((item) => (
-        <p key={item.kind + item.id}>
+        <div key={item.kind + item.id}>
           {new Date(item.occurred).toLocaleDateString('ru-RU')} · {item.title}
           {item.kind === 'result' &&
             item.value !== null &&
             ' · ' + (item.value / 100).toLocaleString('ru-RU') + '%'}
           {item.kind === 'grade' && ' · ' + (item.value ?? 'Оценка снята')}
-        </p>
+          {item.kind === 'work' && item.viewable && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => (project?.id === item.id ? setProject(null) : void openWork(item.id))}
+            >
+              {project?.id === item.id ? 'Закрыть просмотр' : 'Посмотреть сдачу'}
+            </button>
+          )}
+          {project?.id === item.id && (
+            <FrozenProjectPreview submission={project.submission} initiallyOpen />
+          )}
+        </div>
       ))}
       {busy && <p role="status">Загрузка…</p>}
       {error && <p role="alert">{error}</p>}
@@ -65,6 +96,58 @@ export function StudentTransferHistory({
           Загрузить ещё
         </button>
       )}
+    </details>
+  );
+}
+
+type DepartedStudent = { seatId: string; label: string };
+export function DepartedStudents({ classroomId }: { classroomId: string }) {
+  const [students, setStudents] = useState<DepartedStudent[]>([]);
+  const [next, setNext] = useState<number | null>(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function load() {
+    if (busy || next === null) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await call<{ items: DepartedStudent[]; nextOffset: number | null }>(
+        `/api/classrooms/${encodeURIComponent(classroomId)}/departed-students?offset=${next}`,
+      );
+      if (!result.ok) {
+        setError(result.error.message);
+        return;
+      }
+      setStudents((current) => [...current, ...result.data.items]);
+      setNext(result.data.nextOffset);
+    } catch {
+      setError('Не удалось загрузить архив.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <details
+      onToggle={(event) => {
+        if (event.target === event.currentTarget && event.currentTarget.open && next === 0)
+          void load();
+      }}
+    >
+      <summary>Архив переведённых учеников</summary>
+      {students.map((student) => (
+        <section key={student.seatId}>
+          <strong>{student.label}</strong>
+          <StudentTransferHistory classroomId={classroomId} seatId={student.seatId} />
+        </section>
+      ))}
+      {error && <p role="alert">{error}</p>}
+      {busy && <p role="status">Загрузка…</p>}
+      {!busy && next !== null && (
+        <button type="button" onClick={() => void load()}>
+          Загрузить ещё
+        </button>
+      )}
+      {next === null && !students.length && <p>Переведённых учеников нет.</p>}
     </details>
   );
 }
