@@ -14,11 +14,7 @@ const worker = await build({
   write: false,
   format: 'esm',
   platform: 'browser',
-  alias: {
-    '@asa-lab/electronics': resolve('contexts/electronics/index.ts'),
-    '@asa-lab/electronics/engine': resolve('contexts/electronics/engine.ts'),
-    '@asa-lab/electronics/simulation': resolve('contexts/electronics/simulation.ts'),
-  },
+  tsconfig: resolve('tsconfig.base.json'),
 });
 const result = await build({
   stdin: {
@@ -77,12 +73,12 @@ const result = await build({
       let stored=JSON.stringify(legacy), root;
       window.fixture={S,A,activeArduinoGraph,legacy,mount:()=>{
         root=createRoot(document.getElementById('app'));
-        function Demo(){const [mode,setMode]=React.useState('blocks');return <>
+        function Demo(){const programWorkspaceRef=React.useRef(null);const [mode,setMode]=React.useState('blocks');return <>
           <button id="mode" onClick={()=>setMode(mode==='blocks'?'text':'blocks')}>mode</button>
           <button id="undo" onClick={()=>S.common.getMainWorkspace().undo(false)}>Undo</button>
           <button id="redo" onClick={()=>S.common.getMainWorkspace().undo(true)}>Redo</button>
           {mode==='blocks'?<div className="arduino-block-editor" style={{height:650,'--arduino-flyout-width':'100px'}}>
-            <ScratchWorkspace initialWorkspace={stored} category="control" flyoutWidth={100} paletteScale={0.45}
+            <ScratchWorkspace initialWorkspace={stored} inputPins={[]} programWorkspaceRef={programWorkspaceRef} category="control" flyoutWidth={100} paletteScale={0.45}
               onChange={(state,source)=>{stored=state;window.latest={state,source};window.publishes=(window.publishes||0)+1}}/>
           </div>:<textarea aria-label="source" readOnly value={window.latest?.source}/>}
         </>};root.render(<Demo/>);
@@ -93,10 +89,7 @@ const result = await build({
   format: 'iife',
   platform: 'browser',
   jsx: 'automatic',
-  alias: {
-    '@asa-lab/electronics': resolve('contexts/electronics/index.ts'),
-    '@asa-lab/electronics/engine': resolve('contexts/electronics/engine.ts'),
-  },
+  tsconfig: resolve('tsconfig.base.json'),
   define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
   plugins: [
     {
@@ -147,7 +140,17 @@ try {
     });
     await page.addScriptTag({ content: result.outputFiles[0].text });
     await page.evaluate(() => window.fixture.mount());
-    await page.waitForFunction(() => window.latest);
+    await page.waitForFunction(() =>
+      window.fixture.S.common.getMainWorkspace()?.getBlockById('loop'),
+    );
+    await page.evaluate(() => {
+      const { S, A } = window.fixture;
+      const workspace = S.common.getMainWorkspace();
+      window.latest = {
+        source: A.generateArduinoCode(workspace),
+        state: JSON.stringify(S.serialization.workspaces.save(workspace)),
+      };
+    });
     await page.waitForTimeout(250);
     await page.evaluate((width) => {
       const w = window.fixture.S.common.getMainWorkspace();
