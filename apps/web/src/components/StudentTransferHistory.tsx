@@ -6,7 +6,7 @@ type RecordItem = {
   id: string;
   occurred: string;
   viewable: boolean;
-  kind: 'work' | 'grade' | 'result';
+  kind: 'work' | 'grade' | 'result' | 'essay' | 'file';
   title: string;
   value: number | null;
 };
@@ -24,6 +24,26 @@ export function StudentTransferHistory({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [project, setProject] = useState<{ id: string; submission: FrozenProject } | null>(null);
+  const [essay, setEssay] = useState<{ id: string; text: string } | null>(null);
+  const answerBase = `/api/learning/file/classes/${encodeURIComponent(classroomId)}/departures/${encodeURIComponent(seatId)}`;
+  async function openEssay(id: string) {
+    if (essay?.id === id) {
+      setEssay(null);
+      return;
+    }
+    setEssay(null);
+    setBusy(true);
+    setError('');
+    try {
+      const result = await call<{ text: string }>(`${answerBase}/essays/${encodeURIComponent(id)}`);
+      if (result.ok) setEssay({ id, text: result.data.text });
+      else setError(result.error.message);
+    } catch {
+      setError('Не удалось открыть письменный ответ.');
+    } finally {
+      setBusy(false);
+    }
+  }
   async function openWork(id: string) {
     setError('');
     setProject(null);
@@ -74,6 +94,17 @@ export function StudentTransferHistory({
             item.value !== null &&
             ' · ' + (item.value / 100).toLocaleString('ru-RU') + '%'}
           {item.kind === 'grade' && ' · ' + (item.value ?? 'Оценка снята')}
+          {item.kind === 'file' && (
+            <a href={`${answerBase}/files/${encodeURIComponent(item.id)}`}>Скачать сданный файл</a>
+          )}
+          {item.kind === 'essay' && (
+            <button type="button" disabled={busy} onClick={() => void openEssay(item.id)}>
+              {essay?.id === item.id ? 'Закрыть ответ' : 'Прочитать ответ'}
+            </button>
+          )}
+          {essay?.id === item.id && (
+            <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{essay.text}</p>
+          )}
           {item.kind === 'work' && item.viewable && (
             <button
               type="button"

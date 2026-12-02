@@ -542,6 +542,26 @@ describe('LRN-VS-002 canonical direct project attempt', () => {
           ])
         ).rows,
       ).toEqual([]);
+      if (nextClass === destination) {
+        const beforeRename = await app.query(
+          'SELECT classroom_departed_students($1,$2,0) AS result',
+          [teacherPrincipal, classroom],
+        );
+        const label = beforeRename.rows[0].result.items.find(
+          (p: { seatId: string }) => p.seatId === seat,
+        ).label;
+        await admin.query('UPDATE classroom_student_seats SET display_label=$2 WHERE id=$1', [
+          seat,
+          'Имя в новом классе',
+        ]);
+        const afterRename = await app.query(
+          'SELECT classroom_departed_students($1,$2,0) AS result',
+          [teacherPrincipal, classroom],
+        );
+        expect(
+          afterRename.rows[0].result.items.find((p: { seatId: string }) => p.seatId === seat).label,
+        ).toBe(label);
+      }
       const archived = await app.query('SELECT classroom_departed_students($1,$2,0) AS result', [
         teacherPrincipal,
         classroom,

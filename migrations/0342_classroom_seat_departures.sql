@@ -5,6 +5,7 @@ CREATE TABLE public.classroom_seat_departures (
     seat_id uuid NOT NULL REFERENCES public.classroom_student_seats(id),
     classroom_id uuid NOT NULL,
     destination_classroom_id uuid NOT NULL,
+    display_label varchar(120) NOT NULL,
     departed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     FOREIGN KEY (tenant_id, classroom_id) REFERENCES public.classrooms(tenant_id, id),
     FOREIGN KEY (tenant_id, destination_classroom_id) REFERENCES public.classrooms(tenant_id, id),
@@ -22,8 +23,8 @@ BEGIN
     IF OLD.tenant_id <> NEW.tenant_id THEN
         RAISE EXCEPTION 'cross-tenant seat transfer is unavailable';
     END IF;
-    INSERT INTO public.classroom_seat_departures (tenant_id, seat_id, classroom_id, destination_classroom_id)
-    VALUES (OLD.tenant_id, OLD.id, OLD.classroom_id, NEW.classroom_id);
+    INSERT INTO public.classroom_seat_departures (tenant_id, seat_id, classroom_id, destination_classroom_id, display_label)
+    VALUES (OLD.tenant_id, OLD.id, OLD.classroom_id, NEW.classroom_id, OLD.display_label);
     RETURN NEW;
 END;
 $$;
