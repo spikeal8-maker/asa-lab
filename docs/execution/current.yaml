@@ -28215,14 +28215,22 @@ integration:
         On 2026-12-02 the owner authorized registration and repair together in one
         independently reviewed PR with normal protected integration after the required
         checks. A01 registration and authoring are separate.
+        On 2026-12-03 the owner also approved the exact Apache-2.0 AND LGPL-3.0-or-later
+        license expression and its regression test after the Windows inventory rejected
+        that expression for @img/sharp-win32-x64. All advisory thresholds still apply.
+        The owner approved cross-spawn 7.1.2 after 7.1.0 failed to launch npm and
+        pnpm by name on Windows. The 7.1.2 release restores PATH-based batch launches
+        and includes the fix for GHSA-w3gc-668g-rf8f introduced in 7.1.1.
       selected_scope:
         - docs/execution/current.yaml
         - package.json
         - pnpm-lock.yaml
+        - tools/dependency-inventory.mjs
+        - tools/blocks/dependency-license-choice.test.mjs
       resolutions:
         - package: cross-spawn
           from: 7.0.6
-          to: 7.1.0
+          to: 7.1.2
           advisory: GHSA-ghv9-86vm-4v8m
         - package: ws
           from: 8.21.3
