@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
-import { expect, test, type Request } from '@playwright/test';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { expect, test, type Page, type Request } from '@playwright/test';
 import type pg from 'pg';
 import { e2eAdminPool, seedTeacher, type SeededTeacher } from './seed';
 import { loginWithOrganization } from './organization-login';
@@ -21,11 +21,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await admin?.end();
 });
-test('teacher finds and opens genuine unassigned pupil work, reads real history and consistent counts', async ({
-  page,
-  browser,
-}) => {
-  test.setTimeout(210_000);
+async function createObservationClass(page: Page) {
   await loginWithOrganization(page, teacher);
   await page.getByRole('link', { name: 'Классы', exact: true }).click();
   await page.getByRole('button', { name: 'Создать класс' }).first().click();
@@ -62,22 +58,35 @@ test('teacher finds and opens genuine unassigned pupil work, reads real history 
     classroom: { joinCode: string };
   };
   const roster = (await (await page.request.get(`/api/classrooms/${classId}/roster`)).json()) as {
-    items: Array<{ displayLabel: string; loginHandle: string }>;
+    items: Array<{ id: string; displayLabel: string; loginHandle: string }>;
   };
-  const studentCode = roster.items.find((s) => s.displayLabel === 'Анна Наблюдаемая')!.loginHandle;
+  const seat = roster.items.find((s) => s.displayLabel === 'Анна Наблюдаемая')!;
   const classCode = detail.classroom.joinCode;
+  return { classUrl, classId, classCode, studentCode: seat.loginHandle, seatId: seat.id };
+}
+
+async function joinSeat(student: Page, classCode: string, studentCode: string) {
+  await student.goto(`/#/join-class?code=${encodeURIComponent(classCode)}`);
+  await student.getByLabel('Код ученика', { exact: true }).fill(studentCode);
+  const joined = student.waitForResponse(
+    (r) =>
+      r.request().method() === 'POST' &&
+      new URL(r.url()).pathname === '/api/class-join/studentseat',
+  );
+  await student.getByRole('button', { name: 'Войти', exact: true }).click();
+  expect((await joined).ok()).toBe(true);
+}
+
+test('teacher finds and opens genuine unassigned pupil work, reads real history and consistent counts', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(210_000);
+  const { classUrl, classId, classCode, studentCode } = await createObservationClass(page);
   const studentContext = await browser.newContext();
   try {
     const student = await studentContext.newPage();
-    await student.goto(`/#/join-class?code=${encodeURIComponent(classCode)}`);
-    await student.getByLabel('Код ученика', { exact: true }).fill(studentCode);
-    const joined = student.waitForResponse(
-      (r) =>
-        r.request().method() === 'POST' &&
-        new URL(r.url()).pathname === '/api/class-join/studentseat',
-    );
-    await student.getByRole('button', { name: 'Войти', exact: true }).click();
-    expect((await joined).ok()).toBe(true);
+    await joinSeat(student, classCode, studentCode);
     const create = student.locator('.portal-header .portal-quick-create');
     await create.locator('> summary').click();
     const created = student.waitForResponse(
@@ -471,5 +480,128 @@ test('teacher finds and opens genuine unassigned pupil work, reads real history 
     expect(rejectedLogin.status()).toBe(401);
   } finally {
     await studentContext.close();
+  }
+});
+
+test('reconnected pupil saves offline Arduino source and teacher reads that exact revision', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const { classId, classCode, studentCode, seatId } = await createObservationClass(page);
+  const context = await browser.newContext();
+  try {
+    const student = await context.newPage();
+    await joinSeat(student, classCode, studentCode);
+    const headers = { origin: new URL(student.url()).origin };
+    const title = `Проверка сохранения Arduino ${randomUUID().slice(0, 8)}`;
+    const created = await student.request.post('/api/projects', {
+      headers: { ...headers, 'idempotency-key': randomUUID() },
+      data: { scope: 'personal', module: 'electronics', title },
+    });
+    expect(created.status(), await created.text()).toBe(201);
+    const id: string = (await created.json()).project.id;
+    const projectPath = `/api/projects/${id}`;
+    const draftPath = `${projectPath}/draft`;
+    const initial = await student.request.get(projectPath);
+    expect(initial.ok()).toBe(true);
+    const { draft } = await initial.json();
+    const baseline = 'void setup() {}\nvoid loop() {}';
+    const changed = `// ${randomUUID()}\nvoid setup() { pinMode(13, OUTPUT); }\nvoid loop() { digitalWrite(13, HIGH); }`;
+    const catalog = JSON.parse(
+      readFileSync('apps/web/public/assets/electronics/owner-catalog/manifest.json', 'utf8'),
+    ) as {
+      components: Array<{ componentId: string; pins: Array<{ id: string }> }>;
+    };
+    const board = {
+      id: 'uno',
+      kind: 'visual',
+      componentTypeId: 'arduino-uno',
+      variantId: 'arduino-uno',
+      name: 'Arduino Uno',
+      position: { x: 120, y: 120 },
+      value: 5,
+      pinIds: catalog.components
+        .find((c) => c.componentId === 'arduino-uno')!
+        .pins.map((pin) => pin.id),
+      stateProperties: { arduinoCodeMode: 'text', arduinoSource: baseline },
+    };
+    const seeded = await student.request.put(draftPath, {
+      headers,
+      data: {
+        baseRevision: draft.revision,
+        mutationId: randomUUID(),
+        document: { ...draft.document, components: [board] },
+      },
+    });
+    expect(seeded.ok(), await seeded.text()).toBe(true);
+    const seedRevision: number = (await seeded.json()).draft.revision;
+    await student.goto(`/#/home/${id}`);
+    await student.getByRole('button', { name: 'Открыть редактор кода', exact: true }).click();
+    const editor = student.getByRole('textbox', { name: 'Код Arduino C++', exact: true });
+    await expect(editor).toHaveValue(baseline);
+    await context.setOffline(true);
+    const save = student.getByRole('button', { name: 'Сохранить проект', exact: true });
+    const disconnected = student.waitForEvent('requestfailed', {
+      predicate: (request) => new URL(request.url()).pathname === '/api/class-join/me',
+    });
+    await editor.fill(changed);
+    await save.click();
+    await disconnected;
+    await expect(save).toBeEnabled();
+    await expect
+      .poll(() =>
+        student.evaluate(
+          (source) =>
+            Object.keys(localStorage)
+              .filter((key) => key.startsWith('asa-project-local-draft:'))
+              .some((key) => localStorage.getItem(key)?.includes(source)),
+          changed.split('\n')[0]!,
+        ),
+      )
+      .toBe(true);
+    const previewPath = `/api/classrooms/${classId}/observation/learners/${seatId}/projects/${id}/free-preview`;
+    const previous = await page.request.get(previewPath);
+    expect(previous.ok(), await previous.text()).toBe(true);
+    const snapshot = (revision: number, arduinoSource: string) => ({
+      projectId: id,
+      revision,
+      document: { components: [{ id: board.id, stateProperties: { arduinoSource } }] },
+    });
+    expect(await previous.json()).toMatchObject(snapshot(seedRevision, baseline));
+    const saved = student.waitForResponse(
+      (response) =>
+        response.request().method() === 'PUT' &&
+        new URL(response.url()).pathname === draftPath &&
+        response.ok(),
+    );
+    await context.setOffline(false);
+    await save.click();
+    const { draft: acknowledged } = await (await saved).json();
+    expect(acknowledged.revision).toBeGreaterThan(seedRevision);
+    expect(acknowledged.document.components).toMatchObject([
+      { id: board.id, stateProperties: { arduinoSource: changed } },
+    ]);
+    await page.reload();
+    await page.getByRole('button', { name: 'Проекты', exact: true }).first().click();
+    const row = page
+      .getByRole('region', { name: 'Работы учеников' })
+      .locator('li')
+      .filter({ hasText: title });
+    const read = page.waitForResponse((r) => new URL(r.url()).pathname === previewPath);
+    await row.getByRole('button', { name: /^Предпросмотр работы / }).click();
+    const response = await read;
+    expect(response.ok()).toBe(true);
+    expect(await response.json()).toMatchObject(snapshot(acknowledged.revision, changed));
+    const preview = page.getByRole('dialog', { name: `Работа: ${title}` });
+    await preview.getByRole('button', { name: 'Код', exact: true }).click();
+    expect(
+      await preview
+        .getByRole('region', { name: board.name, exact: true })
+        .locator('code')
+        .textContent(),
+    ).toBe(changed);
+  } finally {
+    await context.close();
   }
 });

@@ -8,7 +8,6 @@ import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { URL } from 'node:url';
 import { chromium } from '@playwright/test';
-import ts from 'typescript';
 const require = createRequire(import.meta.url);
 const { build } = createRequire(require.resolve('vite'))('esbuild');
 const before = process.argv.includes('--before');
@@ -27,12 +26,6 @@ const manifest = await readFile(
 const css = before
   ? historical('apps/web/src/electronics/workbench.css')
   : await readFile('apps/web/src/electronics/workbench.css', 'utf8');
-const hook = await readFile('apps/web/src/electronics/use-electronics-workbench.ts', 'utf8');
-const ast = ts.createSourceFile('hook.ts', hook, ts.ScriptTarget.Latest, true);
-const stateFunction = ast.statements.find(
-  (node) => ts.isFunctionDeclaration(node) && node.name?.text === 'ordinaryLedVisualState',
-);
-assert.ok(stateFunction, 'use the actual production state classifier');
 const built = await build({
   stdin: {
     resolveDir: resolve('.'),
@@ -45,7 +38,7 @@ import {catalogEntry,visualAsset} from './apps/web/src/electronics/component-cat
 import {ordinaryLedAsset,ordinaryLedState} from './apps/web/src/electronics/production-asset-contracts';
 import {solveCircuit} from './contexts/electronics/domain/solver';
 import {parseElectronicsDocument} from './contexts/electronics/domain/document';
-${stateFunction.getText(ast)}
+import {ordinaryLedVisualState} from './apps/web/src/electronics/component-result-presentation';
 configureProductionLibrary(${manifest});const entry=catalogEntry('led-5mm');if(!entry)throw Error('missing actual LED');
 const root=createRoot(document.getElementById('app'));
 window.fixture={set:(colour,mode)=>{
@@ -64,14 +57,25 @@ window.fixture={set:(colour,mode)=>{
   format: 'iife',
   platform: 'browser',
   jsx: 'automatic',
-  alias: { '@asa-lab/electronics': resolve('contexts/electronics/index.ts') },
+  tsconfig: resolve('tsconfig.base.json'),
   plugins: before
     ? [
         {
           name: 'original-asset-contract',
           setup(builder) {
+            builder.onResolve({ filter: /production-asset-contracts-current$/ }, () => ({
+              path: resolve('apps/web/src/electronics/production-asset-contracts.ts'),
+              namespace: 'current-contracts',
+            }));
+            builder.onLoad({ filter: /.*/, namespace: 'current-contracts' }, async (args) => ({
+              contents: await readFile(args.path, 'utf8'),
+              loader: 'ts',
+              resolveDir: resolve('apps/web/src/electronics'),
+            }));
             builder.onLoad({ filter: /production-asset-contracts\.ts$/ }, () => ({
-              contents: historical('apps/web/src/electronics/production-asset-contracts.ts'),
+              contents:
+                historical('apps/web/src/electronics/production-asset-contracts.ts') +
+                "\nexport {instrumentReadoutStyle} from './production-asset-contracts-current';",
               loader: 'ts',
             }));
           },

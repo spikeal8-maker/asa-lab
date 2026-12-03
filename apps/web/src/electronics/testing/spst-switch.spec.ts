@@ -22,6 +22,7 @@ import {
   updateSelectionState,
 } from '../workbench-document';
 import { normalizeLoadedDocument } from '../use-workbench-project-state';
+import { calculateLiveSimulation, advanceLiveSimulation } from '../live-simulation';
 import { applyRuntimeComponentOverrides } from '../workbench-runtime-controls';
 
 const manifest = () =>
@@ -127,6 +128,102 @@ describe('two external terminal SPST', () => {
               solved.components.find((component) => component.componentId === 'led')?.lit,
             ).toBe(true);
         }
+      }
+    },
+  );
+
+  it.each([
+    { open: true, loadOhm: 100, ballastOhm: 220, expected: 'on' },
+    { open: false, loadOhm: 100, ballastOhm: 220, expected: 'off' },
+    { open: true, loadOhm: 1, ballastOhm: 1, expected: 'overcurrent' },
+    { open: true, loadOhm: 0.1, ballastOhm: 0.1, expected: 'overload' },
+  ] as const)(
+    'models an off-indicator across the contact ($expected)',
+    ({ open, loadOhm, ballastOhm, expected }) => {
+      let document = circuit(open);
+      document = addComponentToDocument(
+        document,
+        'resistor-axial',
+        { x: 20, y: 80 },
+        'ballast',
+      ).document;
+      document = addComponentToDocument(document, 'led-5mm', { x: 80, y: 80 }, 'led').document;
+      document = {
+        ...document,
+        components: document.components.map((component) => {
+          if (component.id === 'resistor') return { ...component, value: loadOhm };
+          if (component.id === 'ballast') return { ...component, value: ballastOhm };
+          return component;
+        }),
+      };
+      for (const [from, terminal, to, pin] of [
+        ['switch', 'common', 'ballast', 'lead-1'],
+        ['ballast', 'lead-2', 'led', 'anode'],
+        ['led', 'cathode', 'switch', 'throw-left'],
+      ] as const) {
+        const connected = connectTerminals(
+          document,
+          { componentId: from, terminal },
+          { componentId: to, terminal: pin },
+          from + '-' + to,
+          '#e3212b',
+        );
+        expect(connected.kind).toBe('created');
+        if (connected.kind === 'created') document = connected.document;
+      }
+      const result = solveCircuit(document);
+      const part = (id: string) => result.components.find((entry) => entry.componentId === id)!;
+      const led = part('led');
+      expect(result.solved).toBe(true);
+      expect(result.numericalResidual).toBeLessThanOrEqual(result.numericalTolerance);
+      const volts = part('source').terminalVoltages;
+      const supply = volts['BAT+']! - volts['BAT-']!;
+      expect(supply).toBeGreaterThan(0);
+      expect(supply).toBeLessThanOrEqual(3);
+      const loadCurrent = Math.abs(part('resistor').current);
+      expect(loadCurrent).toBeCloseTo(result.current, 7);
+      if (expected === 'overcurrent') {
+        expect(led.current).toBeGreaterThan(led.continuousCurrentLimitAmp!);
+        expect(led.current).toBeLessThan(led.destructiveCurrentLimitAmp!);
+        expect(led.stressState).toBe('overcurrent');
+        expect(result.diagnostics.map(({ code }) => code)).toContain('led_overcurrent');
+        expect(result.diagnostics.map(({ code }) => code)).not.toContain('led_burnout');
+        return;
+      }
+      if (expected === 'overload') {
+        expect(led.current).toBeGreaterThan(led.destructiveCurrentLimitAmp!);
+        expect(led.stressState).toBe('burned');
+        const started = calculateLiveSimulation(document, null, true)!;
+        const heated = advanceLiveSimulation(document, started, 30_000);
+        expect(heated.components.find((entry) => entry.componentId === 'led')).toMatchObject({
+          damageState: 'failed',
+          current: 0,
+          lit: false,
+        });
+        expect(result.diagnostics.map(({ code }) => code)).toContain('led_burnout');
+        return;
+      }
+      const started = calculateLiveSimulation(document, null, true)!;
+      const settled = advanceLiveSimulation(document, started, 30_000);
+      expect(settled.components.find((entry) => entry.componentId === 'led')).toMatchObject({
+        damageState: 'none',
+        lit: open,
+      });
+      expect(led.damageState).toBe('none');
+      expect(result.diagnostics.map(({ code }) => code)).toEqual(['circuit_ok']);
+      if (open) {
+        expect(led.lit).toBe(true);
+        expect(led.brightness).toBeGreaterThan(0);
+        expect(led.current).toBeGreaterThan(0.001);
+        expect(led.current).toBeLessThan(0.01);
+        expect(led.current).toBeCloseTo((supply - led.voltageDrop) / (loadOhm + ballastOhm), 7);
+        expect(loadCurrent).toBeCloseTo(led.current, 7);
+        expect(part('switch').current).toBe(0);
+      } else {
+        expect(led.lit).toBe(false);
+        expect(led.brightness).toBe(0);
+        expect(Math.abs(led.current)).toBeLessThan(1e-8);
+        expect(loadCurrent).toBeCloseTo(supply / loadOhm, 4);
       }
     },
   );
