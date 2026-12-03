@@ -1,5 +1,5 @@
 import type { ModuleRegistry } from '@asa-lab/module-sdk';
-import type { RoboticsProject } from '@asa-lab/robotics/document';
+import { prepareStudioDriveProject, type RoboticsProject } from '@asa-lab/robotics/document';
 import {
   classroomArduinoBlocks,
   PUBLIC_ELECTRONICS_EDITOR_PROPERTIES,
@@ -47,7 +47,9 @@ export function createRoboticsPublicationReviewArtifact(
 ): RoboticsPublicationReviewArtifact | null {
   const source = validatePortableProjectCopyDocument(registry, 'robotics', document);
   if (!source) return null;
-  const project = source.document as RoboticsProject;
+  const prepared = prepareStudioDriveProject(source.document as RoboticsProject);
+  if (!prepared.ok) return null;
+  const project = prepared.project;
   const { world, circuit } = project;
   const circuitIds = new Set(circuit.components.map(({ id }) => id));
   if (

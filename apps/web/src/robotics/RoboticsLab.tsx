@@ -34,12 +34,14 @@ import {
   ROBOTICS_SENSOR_INTERVAL_MICROSECONDS,
 } from './world';
 import { createRoboticsRuntime, type RoboticsRuntime } from '@asa-lab/robotics/runtime';
+import { STUDIO_DRIVE_EXAMPLE } from '@asa-lab/robotics/document';
 import { useLocalRoboticsProject } from './use-local-robotics-project';
 import type { RoboticsProjectController } from './use-robotics-project';
 import { RobotField } from './RobotField';
 import { RobotFieldEditor } from './RobotFieldEditor';
 import { RoboticsElectronicsToolbar } from './RoboticsElectronicsToolbar';
 import { RobotAssemblyPanel } from './RobotAssemblyPanel';
+import { StudioDrivePanel } from './StudioDrivePanel';
 import {
   createRoboticsProgramPreset,
   DEFAULT_ROBOTICS_PROGRAM_PRESET_ID,
@@ -396,7 +398,9 @@ export function RoboticsWorkspace({
   paneLayout.current = { section, pane, compactSplit, observationSubject };
   const [shortcutOwner, setShortcutOwner] = useState<'editor' | 'field' | 'none'>('none');
   const [codeDrawerOpen, setCodeDrawerOpen] = useState(false);
-  const codeDrawerVisible = section === 'electronics' && codeDrawerOpen;
+  const studioDrive = local.robotProject.studioDrive;
+  const simple = studioDrive?.active === true;
+  const codeDrawerVisible = section === 'electronics' && codeDrawerOpen && !simple;
   const editorVisible = split && (!compactSplit || pane === 'editor');
   const observationVisible = split && (!compactSplit || pane === 'field');
   const fieldVisible =
@@ -556,6 +560,7 @@ export function RoboticsWorkspace({
   const controller = useElectronicsWorkbenchHost(projectId, local.host, {
     ...WORKBENCH_OPTIONS,
     keyboardShortcutsEnabled:
+      !simple &&
       section === 'electronics' &&
       editorVisible &&
       !codeDrawerVisible &&
@@ -607,7 +612,7 @@ export function RoboticsWorkspace({
   const stageHostRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Partial<Record<Section, HTMLButtonElement | null>>>({});
   const codeHostRef = useRef<HTMLDivElement | null>(null);
-  const fittedCircuitRevision = useRef<number | null>(null);
+  const fittedCircuitRevision = useRef<string | null>(null);
   const revealedProgramRevision = useRef<number | null>(null);
   const previousPaletteOpen = useRef(paletteOpen);
   const previousRun = useRef(false);
@@ -654,20 +659,20 @@ export function RoboticsWorkspace({
   }, [compactLayout]);
 
   useEffect(() => {
-    // Preserve source geometry; begin Electronics at 50% of the usual fitted zoom.
+    const circuitKey = `${local.openRevision}:${simple}`;
     if (
       section !== 'electronics' ||
       !editorVisible ||
       codeDrawerVisible ||
-      fittedCircuitRevision.current === local.openRevision
+      fittedCircuitRevision.current === circuitKey
     )
       return;
     const frame = window.requestAnimationFrame(() => {
-      controllerRef.current.fitSceneScaled(0.5);
-      fittedCircuitRevision.current = local.openRevision;
+      controllerRef.current.fitSceneScaled(simple ? 1 : 0.5);
+      fittedCircuitRevision.current = circuitKey;
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [local.openRevision, section, editorVisible, codeDrawerVisible]);
+  }, [local.openRevision, simple, section, editorVisible, codeDrawerVisible]);
 
   const halt = useCallback((message: string) => {
     if (haltedRef.current) return;
@@ -779,7 +784,14 @@ export function RoboticsWorkspace({
       measureRoboticsDistance(sourceWorld, worldState.pose, worldState.balls, worldState.bodies),
     [sourceWorld, worldState.pose, worldState.balls, worldState.bodies],
   );
-  const bindingError = validateRoboticsBindings(local.robotProject);
+  const displayedProject = useMemo(
+    () =>
+      simple && local.host.document
+        ? { ...local.robotProject, circuit: local.host.document }
+        : local.robotProject,
+    [simple, local.robotProject, local.host.document],
+  );
+  const bindingError = local.studioDriveError ?? validateRoboticsBindings(displayedProject);
   const running = controller.simulationRunning;
   const starting = running && controller.simulationStatus === 'starting';
   const paused = running && pace.phase === 'paused';
@@ -796,7 +808,10 @@ export function RoboticsWorkspace({
     if (!running) {
       flushProgram();
       controller.cancelFamilyPlacement();
-      const error = validateRoboticsBindings(local.getCurrentProject());
+      const project = local.getCurrentProject();
+      const error = project.studioDrive?.active
+        ? local.studioDriveError
+        : validateRoboticsBindings(project);
       if (error) {
         controller.setNotice(error);
         return;
@@ -826,7 +841,11 @@ export function RoboticsWorkspace({
     setLastCommand(label);
   }
   function flushProgram() {
-    if (local.getProgramRevision() !== local.programRevision) return;
+    if (
+      local.getCurrentProject().studioDrive?.active ||
+      local.getProgramRevision() !== local.programRevision
+    )
+      return;
     programHandle.current?.flushPendingPublication();
   }
   function saveProject() {
@@ -849,12 +868,21 @@ export function RoboticsWorkspace({
     cancelSideDrag();
     setShortcutOwner('none');
     setPane('editor');
-    if (next === 'electronics' && section !== 'electronics')
+    if (next === 'electronics' && section !== 'electronics' && !simple)
       controller.setLibraryOpen(!compactLayout);
     if (next === 'program') setCodeMounted(true);
     if (next !== 'electronics') setCodeDrawerOpen(false);
     setSection(next);
     tabRefs.current[next]?.focus();
+  }
+  function setProgramMode(active: boolean) {
+    if (running || simple === active) return;
+    flushProgram();
+    cancelCircuitGesture();
+    controller.cancelFamilyPlacement();
+    setCodeDrawerOpen(false);
+    setPaletteOpen(false);
+    local.setStudioDrive({ active, source: studioDrive?.source ?? STUDIO_DRIVE_EXAMPLE });
   }
   function chooseProgram(id: RoboticsProgramPresetId) {
     if (running) return;
@@ -894,20 +922,25 @@ export function RoboticsWorkspace({
   const programController = {
     ...controller,
     updateArduinoProgram: (...args: Parameters<typeof controller.updateArduinoProgram>) => {
-      if (local.getProgramRevision() !== local.programRevision) return;
+      if (
+        local.getCurrentProject().studioDrive?.active ||
+        local.getProgramRevision() !== local.programRevision
+      )
+        return;
       controller.updateArduinoProgram(...args);
     },
   };
   useLayoutEffect(() => {
     if (stageHostRef.current)
-      stageHostRef.current.inert = section !== 'electronics' || !editorVisible || codeDrawerVisible;
+      stageHostRef.current.inert =
+        simple || section !== 'electronics' || !editorVisible || codeDrawerVisible;
     // The catalog starts structural placement; runtime controls in the shared
     // inspector remain available. Keep the real Stage and native leaves visible.
     const library = stageHostRef.current?.querySelector<HTMLElement>('.workbench-library');
     if (library) library.inert = running;
-  }, [section, editorVisible, codeDrawerVisible, running, controller.libraryOpen]);
+  }, [section, editorVisible, codeDrawerVisible, running, controller.libraryOpen, simple]);
   useLayoutEffect(() => {
-    if (!codeOpen || !codeHostRef.current) return;
+    if (simple || !codeOpen || !codeHostRef.current) return;
     const host = codeHostRef.current;
     let frame: number | null = null;
     const measure = () => {
@@ -931,7 +964,7 @@ export function RoboticsWorkspace({
       window.removeEventListener('resize', measure);
       if (frame !== null) window.cancelAnimationFrame(frame);
     };
-  }, [codeOpen, local.programRevision]);
+  }, [codeOpen, local.programRevision, simple]);
   useLayoutEffect(() => {
     const wasOpen = previousPaletteOpen.current;
     previousPaletteOpen.current = paletteOpen;
@@ -1314,8 +1347,8 @@ export function RoboticsWorkspace({
         >
           <RobotAssemblyPanel
             active={robotVisible}
-            observation={electronicsObserver}
-            project={local.robotProject}
+            observation={electronicsObserver || simple}
+            project={displayedProject}
             running={running}
             onCommit={local.setWorld}
             onOpenElectronics={() => {
@@ -1336,18 +1369,31 @@ export function RoboticsWorkspace({
           hidden={section !== 'electronics' || !editorVisible}
         >
           <div className="robotics-panel-toolbar robotics-electronics-toolbar">
-            <RoboticsElectronicsToolbar
-              controller={controller}
-              running={running}
-              codeOpen={codeDrawerVisible}
-              onToggleCode={() => {
-                setCodeMounted(true);
-                cancelCircuitGesture();
-                controller.cancelFamilyPlacement();
-                setShortcutOwner('none');
-                setCodeDrawerOpen((current) => !current);
-              }}
-            />
+            {simple ? (
+              <div className="robotics-studio-wiring">
+                <span>Готовая схема · только просмотр</span>
+                <button
+                  type="button"
+                  className="robotics-button"
+                  onClick={() => navigate('program')}
+                >
+                  Открыть простой код
+                </button>
+              </div>
+            ) : (
+              <RoboticsElectronicsToolbar
+                controller={controller}
+                running={running}
+                codeOpen={codeDrawerVisible}
+                onToggleCode={() => {
+                  setCodeMounted(true);
+                  cancelCircuitGesture();
+                  controller.cancelFamilyPlacement();
+                  setShortcutOwner('none');
+                  setCodeDrawerOpen((current) => !current);
+                }}
+              />
+            )}
           </div>
         </section>
         <section
@@ -1363,13 +1409,40 @@ export function RoboticsWorkspace({
           aria-labelledby={codeDrawerVisible ? undefined : 'robotics-tab-program'}
           hidden={!codeOpen}
         >
+          {section === 'program' ? (
+            <div className="robotics-code-modes" role="group" aria-label="Режим программирования">
+              <button
+                type="button"
+                aria-pressed={simple}
+                disabled={running}
+                onClick={() => setProgramMode(true)}
+              >
+                Простой код
+              </button>
+              <button
+                type="button"
+                aria-pressed={!simple}
+                disabled={running}
+                onClick={() => setProgramMode(false)}
+              >
+                Arduino
+              </button>
+            </div>
+          ) : null}
           <div
             ref={codeHostRef}
             tabIndex={-1}
             className="workbench-shell robotics-program-shell"
             style={{ '--arduino-code-panel-width': `${codeWidth}px` } as CSSProperties}
           >
-            {codeMounted ? (
+            {simple && studioDrive ? (
+              <StudioDrivePanel
+                source={studioDrive.source}
+                running={running}
+                error={local.studioDriveError}
+                onChange={(source) => local.setStudioDrive({ active: true, source })}
+              />
+            ) : codeMounted ? (
               <ArduinoCodePanel
                 key={`${local.openRevision}:${local.programRevision}`}
                 controller={programController}
@@ -1411,7 +1484,7 @@ export function RoboticsWorkspace({
             </div>
           ) : null}
           <details className="robotics-status-popover" open={split ? undefined : true}>
-            <summary hidden={!split}>Состояние и Serial</summary>
+            <summary hidden={!split}>{simple ? 'Состояние робота' : 'Состояние и Serial'}</summary>
             <dl className="robotics-metrics">
               <div>
                 <dt>До препятствия</dt>
@@ -1437,39 +1510,41 @@ export function RoboticsWorkspace({
                 </dd>
               </div>
             </dl>
-            <details className="robotics-drive" open={section === 'field'}>
-              <summary>Команды Serial</summary>
-              <div className="robotics-drive-pad">
-                {(
-                  [
-                    ['F', 'Вперёд', '↑'],
-                    ['L', 'Влево', '↶'],
-                    ['S', 'Выбег', '■'],
-                    ['R', 'Вправо', '↷'],
-                  ] as const
-                ).map(([command, label, symbol]) => (
-                  <button
-                    type="button"
-                    key={command}
-                    disabled={!canCommand}
-                    onClick={() => sendCommand(command, label)}
-                  >
-                    <span aria-hidden="true">{symbol}</span>
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <p className="robotics-help">
-                Команды F/L/R/S работают, если программа их обрабатывает.{' '}
-                {paused || pausing
-                  ? 'Продолжите программу, чтобы отправить команду.'
-                  : lastCommand
-                    ? `Отправлено: ${lastCommand}.`
-                    : !running
-                      ? 'Сначала запустите программу.'
-                      : ''}
-              </p>
-            </details>
+            {!simple && (
+              <details className="robotics-drive" open={section === 'field'}>
+                <summary>Команды Serial</summary>
+                <div className="robotics-drive-pad">
+                  {(
+                    [
+                      ['F', 'Вперёд', '↑'],
+                      ['L', 'Влево', '↶'],
+                      ['S', 'Выбег', '■'],
+                      ['R', 'Вправо', '↷'],
+                    ] as const
+                  ).map(([command, label, symbol]) => (
+                    <button
+                      type="button"
+                      key={command}
+                      disabled={!canCommand}
+                      onClick={() => sendCommand(command, label)}
+                    >
+                      <span aria-hidden="true">{symbol}</span>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <p className="robotics-help">
+                  Команды F/L/R/S работают, если программа их обрабатывает.{' '}
+                  {paused || pausing
+                    ? 'Продолжите программу, чтобы отправить команду.'
+                    : lastCommand
+                      ? `Отправлено: ${lastCommand}.`
+                      : !running
+                        ? 'Сначала запустите программу.'
+                        : ''}
+                </p>
+              </details>
+            )}
           </details>
         </aside>
         <section
@@ -1483,7 +1558,11 @@ export function RoboticsWorkspace({
           className={`robotics-schematic ${section === 'electronics' ? 'editing' : 'preview'}`}
           id="robotics-scheme"
           aria-label={
-            section === 'electronics' ? 'Редактор электрической схемы' : 'Схема: наблюдение'
+            section === 'electronics'
+              ? simple
+                ? 'Готовая электрическая схема'
+                : 'Редактор электрической схемы'
+              : 'Схема: наблюдение'
           }
         >
           <div className="robotics-preview-heading">
@@ -1495,12 +1574,14 @@ export function RoboticsWorkspace({
           <div
             ref={stageHostRef}
             tabIndex={-1}
-            className={`workbench-shell robotics-workbench${controller.libraryOpen && section === 'electronics' ? '' : ' library-collapsed'}`}
+            className={`workbench-shell robotics-workbench${!simple && controller.libraryOpen && section === 'electronics' ? '' : ' library-collapsed'}`}
           >
             <NativeOpticalProvider port={controller.nativeOpticalPresentation}>
               <div className="workbench-main">
                 <WorkbenchStage controller={controller} showGrid={showGrid} />
-                {section === 'electronics' ? <WorkbenchSidebars controller={controller} /> : null}
+                {!simple && section === 'electronics' ? (
+                  <WorkbenchSidebars controller={controller} />
+                ) : null}
               </div>
             </NativeOpticalProvider>
           </div>

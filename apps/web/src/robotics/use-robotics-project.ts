@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
 import { analyseArduinoSourceSupport } from '@asa-lab/electronics';
 import {
+  prepareStudioDriveProject,
+  STUDIO_DRIVE_MAX_SOURCE_LENGTH,
+  type StudioDriveProgram,
+} from '@asa-lab/robotics/document';
+import {
   api,
   type Project,
   type ProjectDraft,
@@ -23,6 +28,7 @@ import {
 import { onSessionLoggedOut } from '../session-fetch';
 import {
   parseRoboticsProject,
+  toRoboticsWebProject,
   validateRoboticsBindings,
   withRoboticsWorld,
   upgradeRoboticsProjectToV3,
@@ -47,14 +53,15 @@ const messageOf = (reason: unknown): string =>
   reason instanceof Error ? reason.message : 'Не удалось выполнить действие.';
 
 function programIdentity(project: RoboticsProject): string {
-  return JSON.stringify(
+  return JSON.stringify([
+    project.studioDrive?.active === true,
     project.circuit.components
       .filter(
         (component) =>
           component.componentTypeId === 'arduino-uno' || component.variantId === 'arduino-uno',
       )
       .map((component) => [component.id, readArduinoProgramState(component.stateProperties)]),
-  );
+  ]);
 }
 
 /** One authoring document and history for the field, assembly, circuit and code.
@@ -112,9 +119,39 @@ export function useRoboticsSource(
     setRobotProject(next);
   }, []);
   const getCurrentProject = useCallback(() => sourceRef.current, []);
-  const getCurrentDocument = useCallback(() => sourceRef.current.circuit, []);
+  // The worker and workbench must see the same circuit object for a given authored
+  // revision. Persistence and history always read the original project instead.
+  const preparedProjects = useRef(
+    new WeakMap<RoboticsProject, { circuit: SchematicDocument; error: string | null }>(),
+  );
+  const prepare = useCallback((project: RoboticsProject) => {
+    if (!project.studioDrive?.active) return { circuit: project.circuit, error: null };
+    let cached = preparedProjects.current.get(project);
+    if (!cached) {
+      const result = prepareStudioDriveProject(project);
+      cached = {
+        circuit: toRoboticsWebProject(result.project).circuit,
+        error: result.ok ? null : result.message,
+      };
+      preparedProjects.current.set(project, cached);
+    }
+    return cached;
+  }, []);
+  const prepared = prepare(robotProject);
+  const getCurrentDocument = useCallback(() => prepare(sourceRef.current).circuit, [prepare]);
+  const setStudioDrive = useCallback(
+    (program: StudioDriveProgram): boolean => {
+      if (runningRef.current || program.source.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH)
+        return false;
+      if (Boolean(sourceRef.current.studioDrive?.active) !== program.active) flushProgram();
+      replaceProgram(() => publish({ ...sourceRef.current, studioDrive: { ...program } }));
+      return true;
+    },
+    [flushProgram, publish, replaceProgram],
+  );
   const commitDocument = useCallback(
     (next: SchematicDocument, message?: string): void => {
+      if (sourceRef.current.studioDrive?.active) return;
       const circuit = next.simulation.running
         ? { ...next, simulation: { ...next.simulation, running: false } }
         : next;
@@ -172,7 +209,9 @@ export function useRoboticsSource(
       if (!target || (allow && !allow(current.circuit, target.circuit))) return false;
       if (
         runningRef.current &&
-        (!allow || JSON.stringify(current.world) !== JSON.stringify(target.world))
+        (!allow ||
+          JSON.stringify(current.world) !== JSON.stringify(target.world) ||
+          JSON.stringify(current.studioDrive) !== JSON.stringify(target.studioDrive))
       )
         return false;
       history.cursor += direction;
@@ -223,12 +262,15 @@ export function useRoboticsSource(
       return;
     }
     flushProgram();
-    const error = validateRoboticsBindings(sourceRef.current);
+    const effective = prepare(sourceRef.current);
+    const error =
+      effective.error ??
+      validateRoboticsBindings({ ...sourceRef.current, circuit: effective.circuit });
     if (error) {
       setNotice(error);
       return;
     }
-    for (const board of sourceRef.current.circuit.components) {
+    for (const board of effective.circuit.components) {
       if (board.componentTypeId !== 'arduino-uno' && board.variantId !== 'arduino-uno') continue;
       const program = readArduinoProgramState(board.stateProperties);
       const unsupported = analyseArduinoSourceSupport(program.source).find(
@@ -243,7 +285,7 @@ export function useRoboticsSource(
     setSimulationStatus('starting');
     setSimulationRunning(true);
     setNotice(null);
-  }, [flushProgram]);
+  }, [flushProgram, prepare]);
   const resetSimulation = useCallback((): void => {
     runningRef.current = false;
     setSimulationRunning(false);
@@ -255,6 +297,8 @@ export function useRoboticsSource(
     getCurrentProject,
     getCurrentDocument,
     setWorld,
+    setStudioDrive,
+    studioDriveError: prepared.error,
     enableExtendedField,
     publish,
     replaceDocument,
@@ -265,7 +309,7 @@ export function useRoboticsSource(
     getProgramRevision,
     replaceProgram,
     workbench: {
-      document: robotProject.circuit,
+      document: prepared.circuit,
       getCurrentDocument,
       notice,
       setNotice,
@@ -289,6 +333,8 @@ export interface RoboticsProjectController {
   readonly getCurrentProject: () => RoboticsProject;
   readonly hasUnsavedChanges: () => boolean;
   readonly setWorld: (world: RoboticsWorldDocument) => boolean;
+  readonly setStudioDrive: (program: StudioDriveProgram) => boolean;
+  readonly studioDriveError: string | null;
   readonly enableExtendedField: () => boolean;
   readonly hasSavedProject: boolean;
   readonly openSavedProject: () => boolean;

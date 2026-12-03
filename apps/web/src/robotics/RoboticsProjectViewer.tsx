@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { prepareStudioDriveProject } from '@asa-lab/robotics/document';
 import {
   classroomArduinoPrograms,
   useArduinoProgramPreview,
@@ -10,6 +11,7 @@ import {
 import { RoboticsFieldViewer } from '../projects-public/PublicRoboticsViewer';
 import {
   parseRoboticsProject,
+  toRoboticsWebProject,
   validateRoboticsBindings,
   type RoboticsProject,
 } from './robotics-project';
@@ -29,7 +31,14 @@ export default function RoboticsProjectViewer({
   readonly onReady?: () => void;
   readonly onUnavailable?: () => void;
 }) {
-  const parsed = useMemo(() => parseRoboticsProject(document), [document]);
+  const parsed = useMemo(() => {
+    const source = parseRoboticsProject(document);
+    if (!source.ok || !source.project.studioDrive?.active) return source;
+    const result = prepareStudioDriveProject(source.project);
+    return result.ok
+      ? { ok: true as const, project: toRoboticsWebProject(result.project) }
+      : result;
+  }, [document]);
   const events = useRef({ onReady, onUnavailable });
   events.current = { onReady, onUnavailable };
   useEffect(() => {
@@ -161,7 +170,7 @@ function SavedRobot({
         }
         program={program.panel}
       />
-      {running && frame && (
+      {running && frame && !project.studioDrive?.active && (
         <div
           className="robotics-preview-commands"
           role="group"

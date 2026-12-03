@@ -19196,6 +19196,62 @@ parallel_lanes:
         workflow: ASA Lab Governance and Code Gates
         commands:
           - pnpm gate:repository
+  - id: robotics-studio-simple-drive
+    parent_lane: robotics
+    worktree_id: robotics-studio-simple-drive
+    owned_paths:
+      - tests/robotics/studio-drive.spec.ts
+    task:
+      id: TASK-ROBOTICS-STUDIO-SIMPLE-DRIVE-001
+      issue: 1405
+      branch: main
+      base_branch: main
+      pr: null
+      status: in_progress
+      checkpoint: simplified_code_on_existing_rover
+      owner_acceptance: pending
+      owner_authorization: >-
+        On 2026-12-03 the owner selected the learner-facing simplified code from
+        Studio as the next Robotics implementation and requested verification on GitHub.
+      source: spikeal8-maker/asa-robotics-studio@a78241b344da053aeee7b893f5c2ac236753a653
+      scope: >-
+        Edit, persist and execute supported Studio motor and wait commands on the
+        existing planar rover through the prepared Lab circuit. Preserve the original
+        Arduino source and make unsupported syntax or drive directions visible.
+        The ramp selection and D01/D02 spatial-physics qualification remain separate.
+      planned_paths:
+        - docs/execution/current.yaml
+        - contexts/robotics/domain/studio-drive.ts
+        - contexts/robotics/domain/document.ts
+        - tests/robotics/studio-drive.spec.ts
+        - tools/projects-publication-gate.mjs
+        - apps/web/src/robotics/RoboticsLab.tsx
+        - apps/web/src/robotics/StudioDrivePanel.tsx
+        - apps/web/src/robotics/robotics.css
+        - apps/web/src/robotics/use-robotics-project.ts
+        - apps/web/src/robotics/RoboticsProjectViewer.tsx
+        - apps/api/src/student-robotics-review.ts
+        - e2e/robotics-projects.spec.ts
+    revisions:
+      kind: observed_snapshot
+      convergence_baseline_sha: 50ba580652d08ef442408571dee607d2ad886aa5
+      head_sha: null
+      observed_at: '2026-12-03T11:19:07Z'
+      main:
+        branch: main
+        sha: 50ba580652d08ef442408571dee607d2ad886aa5
+      observation_note: Fetch main before integration and verify the exact candidate on GitHub.
+    gates:
+      focused:
+        workflow: Public Projects Publication
+        commands:
+          - pnpm gate:projects-publication
+          - pnpm gate:projects-publication:browser
+      general:
+        workflow: ASA Lab Governance and Code Gates
+        commands:
+          - pnpm gate:repository
+
   - id: robotics-camera
     parent_lane: robotics
     worktree_id: field-camera-001

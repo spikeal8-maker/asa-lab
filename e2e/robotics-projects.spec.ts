@@ -630,6 +630,119 @@ async function cardPreview(page: Page, title: string): Promise<Locator> {
   return card;
 }
 
+test('Studio simple code saves, drives both motors and stops the account robot on the field', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  mkdirSync(EVIDENCE, { recursive: true });
+  const failures = collectBrowserFailures(page, {
+    allowAnonymousSessionProbe: true,
+    allowAdminAccessProbe: true,
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await register(page, 'Автор программы моторов');
+  await page.locator('.portal-header .portal-quick-create > summary').click();
+  const creation = page.waitForResponse(
+    (r) => new URL(r.url()).pathname === '/api/projects' && r.request().method() === 'POST',
+  );
+  await page
+    .locator('.portal-header .portal-create-options')
+    .getByRole('button', { name: /^Робототехника/ })
+    .click();
+  const created = await creation;
+  expect(created.status()).toBe(201);
+  const projectId = responseString(record(record(await created.json()).project).id);
+  await expect(page.getByTestId('robotics-account-editor')).toBeVisible();
+  const original = (await readProject(page, projectId)).draft.document;
+  const code = page.getByRole('tab', { name: 'Код', exact: true });
+  const simple = page.getByRole('button', { name: 'Простой код', exact: true });
+  const editor = page.getByRole('textbox', { name: 'Простой код робота', exact: true });
+  const run = page.getByRole('button', { name: 'Запустить', exact: true });
+  const source = 'motors.set("all", "forward", 100)\nwait(0.55)\nmotors.stop()';
+  await code.click();
+  await simple.click();
+  await editor.fill('motors.stop()\nwait(');
+  await expect(page.locator('#robotics-panel-program').getByRole('alert')).toBeVisible();
+  await expect(run).toBeDisabled();
+  await editor.fill(source);
+  await expect(run).toBeEnabled();
+  const persisted = (await saved(page, projectId)).draft.document;
+  expect(persisted.studioDrive).toEqual({ active: true, source });
+  expect(persisted.circuit).toEqual(original.circuit);
+  await page.reload();
+  await code.click();
+  await expect(simple).toHaveAttribute('aria-pressed', 'true');
+  await expect(editor).toHaveValue(source);
+  await page.getByRole('tab', { name: 'Электроника', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Готовая электрическая схема' })).toBeVisible();
+  await page.getByRole('button', { name: 'Открыть простой код', exact: true }).click();
+  await expect(editor).toBeVisible();
+  await page.screenshot({ path: `${EVIDENCE}/studio-simple-code.png`, fullPage: true });
+
+  await page.getByRole('tab', { name: 'Поле', exact: true }).click();
+  const readMotion = () =>
+    page.evaluate(() => {
+      const metric = (id: string, attribute: string): number => {
+        const raw = document.querySelector(`[data-testid="${id}"]`)?.getAttribute(attribute);
+        if (!raw || !Number.isFinite(Number(raw))) throw new Error(`Missing ${id} ${attribute}`);
+        return Number(raw);
+      };
+      return {
+        time: metric('robotics-time', 'data-microseconds'),
+        x: metric('robotics-robot', 'data-x-meters'),
+        y: metric('robotics-robot', 'data-y-meters'),
+        leftRpm: metric('robotics-left-rpm', 'data-rpm'),
+        rightRpm: metric('robotics-right-rpm', 'data-rpm'),
+      };
+    });
+  const before = await readMotion();
+  let driving = before;
+  let stopped = before;
+  await run.click();
+  await expect
+    .poll(
+      async () => {
+        driving = await readMotion();
+        return (
+          driving.leftRpm > 1 &&
+          driving.rightRpm > 1 &&
+          Math.hypot(driving.x - before.x, driving.y - before.y) > 0.01
+        );
+      },
+      { timeout: 60_000, intervals: [25, 50, 100] },
+    )
+    .toBe(true);
+  await expect
+    .poll(
+      async () => {
+        stopped = await readMotion();
+        return (
+          stopped.time > 550_000 &&
+          Math.max(Math.abs(stopped.leftRpm), Math.abs(stopped.rightRpm)) < 1
+        );
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(true);
+  await expect
+    .poll(async () => (await readMotion()).time, { timeout: 60_000 })
+    .toBeGreaterThan(stopped.time + 200_000);
+  const settled = await readMotion();
+  expect(Math.hypot(settled.x - stopped.x, settled.y - stopped.y)).toBeLessThan(0.003);
+  await page.screenshot({ path: `${EVIDENCE}/studio-simple-stopped.png`, fullPage: true });
+  writeFileSync(
+    `${EVIDENCE}/studio-simple-motion.json`,
+    JSON.stringify({ source, before, driving, stopped, settled }, null, 2),
+  );
+  await page.getByRole('button', { name: 'Остановить', exact: true }).click();
+  await code.click();
+  await page.getByRole('button', { name: 'Arduino', exact: true }).click();
+  await expect(page.getByTestId('arduino-block-workspace')).toBeVisible();
+  const restored = (await saved(page, projectId)).draft.document;
+  expect(restored.circuit).toEqual(original.circuit);
+  failures.assertEmpty();
+});
+
 test('FIELD-EDIT-GESTURES UI_ONLY drags one Top candidate and moves the same saved object in Perspective', async ({
   page,
 }) => {

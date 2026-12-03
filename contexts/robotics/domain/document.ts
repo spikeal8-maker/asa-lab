@@ -4,8 +4,15 @@ import {
 } from '@asa-lab/electronics/engine';
 import { parseRoboticsWorldDocument, type RoboticsWorldDocument } from './world.js';
 import { extendRoboticsWorld, isRoboticsWorldV3 } from './world-document.js';
+import { STUDIO_DRIVE_MAX_SOURCE_LENGTH, type StudioDriveProgram } from './studio-drive.js';
 
 export { createInitialRoboticsProject } from './default-project.js';
+export {
+  prepareStudioDriveProject,
+  STUDIO_DRIVE_EXAMPLE,
+  STUDIO_DRIVE_MAX_SOURCE_LENGTH,
+  type StudioDriveProgram,
+} from './studio-drive.js';
 export type { RoboticsWorldDocument } from './world.js';
 
 /** Authored source only. Project Core owns identity, title, rights and revision. */
@@ -15,6 +22,7 @@ export interface RoboticsProject {
   readonly title: string;
   readonly circuit: ElectronicsEngineDocument;
   readonly world: RoboticsWorldDocument;
+  readonly studioDrive?: StudioDriveProgram;
 }
 
 export type RoboticsProjectParseResult =
@@ -50,6 +58,20 @@ export function parseRoboticsProject(value: unknown): RoboticsProjectParseResult
     const electrical = parseElectronicsEngineDocument(source.circuit);
     if (!electrical.ok) return { ok: false, message: `Схема: ${electrical.message}` };
     const circuit = structuredClone(electrical.document);
+    let studioDrive: StudioDriveProgram | undefined;
+    if (source.studioDrive !== undefined) {
+      const drive = source.studioDrive as Partial<StudioDriveProgram> | null;
+      if (
+        !drive ||
+        typeof drive !== 'object' ||
+        Array.isArray(drive) ||
+        typeof drive.active !== 'boolean' ||
+        typeof drive.source !== 'string' ||
+        drive.source.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH
+      )
+        throw new Error('Некорректный документ простой программы.');
+      studioDrive = { active: drive.active, source: drive.source };
+    }
     return {
       ok: true,
       project: {
@@ -57,6 +79,7 @@ export function parseRoboticsProject(value: unknown): RoboticsProjectParseResult
         title: source.title,
         circuit: { ...circuit, simulation: { ...circuit.simulation, running: false } },
         world: world.world,
+        ...(studioDrive ? { studioDrive } : {}),
       },
     };
   } catch (error) {
