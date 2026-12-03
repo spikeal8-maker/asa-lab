@@ -28201,6 +28201,46 @@ parallel_lanes:
 
 integration:
   owner_lane: visual-programming
+  integration_dependencies:
+    - id: SHARED-DEPENDENCY-BASELINE-1400
+      issue: 1400
+      status: selected
+      classification: C
+      owner_area: shared-dependency-security
+      blocked_pr: 1398
+      evidence_run: 46836024667
+      evidence_job: 143305988957
+      base_sha: 50ba580652d08ef442408571dee607d2ad886aa5
+      owner_authorization: >-
+        On 2026-12-02 the owner authorized registration and repair together in one
+        independently reviewed PR with normal protected integration after the required
+        checks. A01 registration and authoring are separate.
+        On 2026-12-03 the owner also approved the exact Apache-2.0 AND LGPL-3.0-or-later
+        license expression and its regression test after the Windows inventory rejected
+        that expression for @img/sharp-win32-x64. All advisory thresholds still apply.
+        The owner approved cross-spawn 7.1.2 after 7.1.0 failed to launch npm and
+        pnpm by name on Windows. The 7.1.2 release restores PATH-based batch launches
+        and includes the fix for GHSA-w3gc-668g-rf8f introduced in 7.1.1.
+      selected_scope:
+        - docs/execution/current.yaml
+        - package.json
+        - pnpm-lock.yaml
+        - tools/dependency-inventory.mjs
+        - tools/blocks/dependency-license-choice.test.mjs
+      resolutions:
+        - package: cross-spawn
+          from: 7.0.6
+          to: 7.1.2
+          advisory: GHSA-ghv9-86vm-4v8m
+        - package: ws
+          from: 8.21.3
+          to: 8.23.0
+          advisory: GHSA-37g9-w4hg-h9qr
+      acceptance: >-
+        Generate the targeted lockfile using pnpm 9.15.9. Verify the frozen install,
+        dependency audit and license checks, governance, Windows command invocation
+        and consuming packages. Require independent final-SHA review and green
+        required CI before merging. Track A01 and its dependent tasks separately.
   shared_paths:
     - docs/execution/current.yaml
     - apps/web/src/electronics/workbench.css
