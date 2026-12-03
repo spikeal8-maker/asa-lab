@@ -2,10 +2,12 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   STUDIO_DRIVE_EXAMPLES,
+  generateStudioBlockCpp,
   generateStudioBlockPython,
   studioExampleWorkspace,
   type StudioBlockWorkspace,
   type StudioDriveExample,
+  type StudioDriveProgram,
 } from '@asa-lab/robotics/document';
 import { StudioProgramMonitor } from './StudioDriveBlocks';
 import './studio-examples.css';
@@ -15,7 +17,7 @@ const categories = Array.from(new Set(STUDIO_DRIVE_EXAMPLES.map((example) => exa
 interface Props {
   readonly toolsHost?: HTMLElement | null;
   readonly running: boolean;
-  readonly mode: 'blocks' | 'python';
+  readonly mode: NonNullable<StudioDriveProgram['mode']>;
   readonly onApply: (workspace: StudioBlockWorkspace, source: string) => boolean;
 }
 
@@ -23,7 +25,7 @@ interface Props {
 export function StudioExampleLibrary({ toolsHost, running, mode, onApply }: Props) {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<StudioDriveExample | null>(null);
-  const [view, setView] = useState<'blocks' | 'python'>(mode);
+  const [view, setView] = useState<Props['mode']>(mode);
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const library = useRef<HTMLDivElement>(null);
@@ -31,6 +33,7 @@ export function StudioExampleLibrary({ toolsHost, running, mode, onApply }: Prop
   const title = useId();
   const graph = useMemo(() => selected && studioExampleWorkspace(selected), [selected]);
   const source = useMemo(() => (graph ? generateStudioBlockPython(graph) : ''), [graph]);
+  const cpp = useMemo(() => (graph ? generateStudioBlockCpp(graph) : ''), [graph]);
   function close() {
     dialog.current?.close();
     setOpen(false);
@@ -149,6 +152,13 @@ export function StudioExampleLibrary({ toolsHost, running, mode, onApply }: Prop
                   </button>
                   <button
                     type="button"
+                    aria-pressed={view === 'cpp'}
+                    onClick={() => setView('cpp')}
+                  >
+                    C++
+                  </button>
+                  <button
+                    type="button"
                     aria-pressed={view === 'python'}
                     onClick={() => setView('python')}
                   >
@@ -160,8 +170,11 @@ export function StudioExampleLibrary({ toolsHost, running, mode, onApply }: Prop
                     <StudioProgramMonitor workspace={graph} arduinoWorkspace="" source={source} />
                   </div>
                 ) : (
-                  <pre className="studio-example-source" aria-label="Python примера">
-                    {source}
+                  <pre
+                    className="studio-example-source"
+                    aria-label={view === 'cpp' ? 'C++ примера' : 'Python примера'}
+                  >
+                    {view === 'cpp' ? cpp : source}
                   </pre>
                 )}
               </div>
@@ -174,7 +187,7 @@ export function StudioExampleLibrary({ toolsHost, running, mode, onApply }: Prop
                   className="studio-example-apply"
                   disabled={running}
                   onClick={() => {
-                    if (onApply(graph, source)) close();
+                    if (onApply(graph, mode === 'cpp' ? cpp : source)) close();
                   }}
                 >
                   Открыть программу

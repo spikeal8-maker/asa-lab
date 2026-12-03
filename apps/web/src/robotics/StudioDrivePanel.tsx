@@ -1,6 +1,7 @@
-import { forwardRef, useId, useImperativeHandle, useMemo, useRef } from 'react';
+import { forwardRef, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
   createStudioBlockWorkspace,
+  generateStudioBlockCpp,
   generateStudioBlockPython,
   STUDIO_DRIVE_MAX_SOURCE_LENGTH,
   type StudioDriveProgram,
@@ -25,6 +26,23 @@ const commands = [
   ['wait(0.8)', 'Подождать 0,8 секунды модельного времени.'],
   ['motors.stop()', 'Отключить оба мотора.'],
 ] as const;
+const cppCommands = [
+  [
+    'motors.set(Motor::Left, Direction::Forward, 100);',
+    'Выберите мотор Left, Right или All, направление Forward или Backward и мощность от 0 до 100%.',
+  ],
+  ['motors.wheels(100, -50);', commands[1][1]],
+  [
+    'motors.turn(Turn::Right, 40);',
+    'Развернуться на месте. Направление — Turn::Left или Turn::Right.',
+  ],
+  ['wait(0.8);', commands[3][1]],
+  ['motors.stop(Motor::All);', commands[4][1]],
+  [
+    'Serial.println("Готово");',
+    'Вывести строку в последовательный монитор. Вызовите Serial.begin(9600) в setup().',
+  ],
+] as const;
 
 export const StudioDrivePanel = forwardRef<
   { flush: () => void },
@@ -41,19 +59,22 @@ export const StudioDrivePanel = forwardRef<
   const errorId = useId();
   const gutter = useRef<HTMLPreElement>(null);
   const blocks = useRef<StudioBlocksHandle>(null);
-  const { source } = program;
   const mode = program.mode ?? 'python';
+  const source = mode === 'cpp' ? (program.cppSource ?? '') : program.source;
+  const [preview, setPreview] = useState<'python' | 'cpp'>('python');
+  const previewLabel = preview === 'cpp' ? 'C++' : 'Python';
+  const generate = preview === 'cpp' ? generateStudioBlockCpp : generateStudioBlockPython;
   const initial = useMemo(createStudioBlockWorkspace, []);
   const graph = program.workspace ?? initial;
   const generated = useMemo(() => {
     if (mode !== 'blocks') return '';
     try {
-      return generateStudioBlockPython(graph);
+      return generate(graph);
     } catch {
       // The run controller presents the same compiler diagnostic below the editor.
       return '';
     }
-  }, [mode, graph]);
+  }, [mode, graph, generate]);
   useImperativeHandle(
     ref,
     () => ({
@@ -68,17 +89,27 @@ export const StudioDrivePanel = forwardRef<
     const workspace = blocks.current?.flush() ?? graph;
     let copy: string;
     try {
-      copy = generateStudioBlockPython(workspace);
+      copy = generate(workspace);
     } catch {
       return;
     }
     if (
-      source !== copy &&
-      program.pythonEdited !== false &&
-      !window.confirm('Заменить ваш черновик Python кодом из блоков?')
+      (preview === 'cpp'
+        ? program.cppSource !== undefined &&
+          program.cppSource !== copy &&
+          program.cppEdited !== false
+        : program.source !== copy && program.pythonEdited !== false) &&
+      !window.confirm('Заменить ваш черновик ' + previewLabel + ' кодом из блоков?')
     )
       return;
-    onChange({ ...program, mode: 'python', pythonEdited: false, source: copy, workspace });
+    onChange({
+      ...program,
+      mode: preview,
+      ...(preview === 'cpp'
+        ? { cppSource: copy, cppEdited: false }
+        : { source: copy, pythonEdited: false }),
+      workspace,
+    });
   }
   const lines = source
     .split('\n')
@@ -105,13 +136,23 @@ export const StudioDrivePanel = forwardRef<
             onChange({ ...program, workspace: example });
           } else {
             if (
-              program.pythonEdited !== false &&
+              (mode === 'cpp' ? program.cppEdited : program.pythonEdited) !== false &&
               source.trim() &&
               source !== text &&
-              !window.confirm('Заменить ваш черновик Python программой примера?')
+              !window.confirm(
+                'Заменить ваш черновик ' +
+                  (mode === 'cpp' ? 'C++' : 'Python') +
+                  ' программой примера?',
+              )
             )
               return false;
-            onChange({ ...program, source: text, pythonEdited: true, workspace: latest });
+            onChange({
+              ...program,
+              ...(mode === 'cpp'
+                ? { cppSource: text, cppEdited: true }
+                : { source: text, pythonEdited: true }),
+              workspace: latest,
+            });
           }
           return true;
         }}
@@ -125,9 +166,17 @@ export const StudioDrivePanel = forwardRef<
             onChange={(workspace) => onChange({ ...program, workspace })}
           />
           <details className="robotics-studio-python-preview">
-            <summary>Python из блоков</summary>
+            <summary>{previewLabel} из блоков</summary>
             <header>
-              <label htmlFor={inputId}>Python из блоков</label>
+              <label htmlFor={inputId}>{previewLabel} из блоков</label>
+              <select
+                aria-label="Язык кода рядом с блоками"
+                value={preview}
+                onChange={(event) => setPreview(event.target.value === 'cpp' ? 'cpp' : 'python')}
+              >
+                <option value="python">Python</option>
+                <option value="cpp">C++</option>
+              </select>
               <button type="button" disabled={running || !generated} onClick={editCopy}>
                 Редактировать копию
               </button>
@@ -138,7 +187,7 @@ export const StudioDrivePanel = forwardRef<
       ) : (
         <>
           <label className="robotics-studio-caption" htmlFor={inputId}>
-            Простой код робота
+            {mode === 'cpp' ? 'Простой код робота C++' : 'Простой код робота'}
           </label>
           <div className="robotics-studio-source">
             <pre ref={gutter} aria-hidden="true">
@@ -148,7 +197,12 @@ export const StudioDrivePanel = forwardRef<
               id={inputId}
               value={source}
               onChange={(event) =>
-                onChange({ ...program, pythonEdited: true, source: event.target.value })
+                onChange({
+                  ...program,
+                  ...(mode === 'cpp'
+                    ? { cppEdited: true, cppSource: event.target.value }
+                    : { pythonEdited: true, source: event.target.value }),
+                })
               }
               onScroll={(event) => {
                 if (gutter.current) gutter.current.scrollTop = event.currentTarget.scrollTop;
@@ -173,7 +227,7 @@ export const StudioDrivePanel = forwardRef<
       <details className="robotics-studio-commands">
         <summary>Справочник команд</summary>
         <dl>
-          {commands.map(([code, description]) => (
+          {(mode === 'cpp' ? cppCommands : commands).map(([code, description]) => (
             <div key={code}>
               <dt>
                 <code>{code}</code>

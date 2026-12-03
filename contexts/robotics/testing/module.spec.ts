@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ModuleRegistry, MODULE_PREVIEW_SHAPE_LIMIT, previewDigest } from '@asa-lab/module-sdk';
+import { createStudioEmptyField } from '../domain/world-document.js';
 import { ROBOTICS_MODULE } from '../module.js';
 import {
   createInitialRoboticsProject,
@@ -51,7 +52,23 @@ describe('Robotics Project Core provider', () => {
       'robot_forever',
     ]);
     expect(prepareStudioDriveProject(project).ok).toBe(true);
-    expect(project.circuit).toEqual(createInitialRoboticsProject().circuit);
+    expect(project.circuit).toEqual(createInitialRoboticsProject(createStudioEmptyField()).circuit);
+    expect(project.world.field).toMatchObject({
+      widthMeters: 1.2,
+      heightMeters: 2.4,
+      gridMeters: 0.3,
+      obstacles: [],
+      balls: [],
+      bodies: [],
+      floorMarks: [],
+      floorColor: '#ffffff',
+    });
+    expect(project.world.initialPose).toEqual({
+      xMeters: 0.6,
+      yMeters: 0.2,
+      headingRadians: Math.PI / 2,
+    });
+    expect(createInitialRoboticsProject().world.field.widthMeters).toBe(5);
     if (!drive) throw new Error('Missing simple program');
     const arduino = { ...project, studioDrive: { ...drive, active: false } };
     expect(provider.validateReplacement!(project, arduino)).toEqual({ ok: true });

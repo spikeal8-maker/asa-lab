@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FieldView, FieldViewportControls } from './RobotFieldSpatialView';
 import type { SchematicDocument } from '../api';
+import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import { RobotField } from './RobotField';
 import { RoboticsNumberField } from './RobotFieldEditor';
 import studioCadCredits from './assets/studio-tt-attribution.txt?url';
@@ -48,6 +49,7 @@ interface RobotAssemblyPanelProps {
   liveDistance?: ReturnType<typeof measureRoboticsDistance> | undefined;
   running: boolean;
   onCommit: (world: RoboticsWorldDocument) => boolean;
+  onStudioAssemblyChange: (value: StudioAssemblyDocument) => boolean;
   onOpenElectronics: () => void;
 }
 
@@ -61,7 +63,11 @@ export function RobotAssemblyPanel({ studioInspector = false, ...props }: RobotA
     <>
       {(showInspector || visited) && (
         <Suspense fallback={null}>
-          <StudioAssemblyInspector active={Boolean(showInspector && props.active)} />
+          <StudioAssemblyInspector
+            active={Boolean(showInspector && props.active)}
+            value={props.project.studioAssembly}
+            onCommit={props.onStudioAssemblyChange}
+          />
         </Suspense>
       )}
       {!showInspector && <LabRobotAssemblyPanel {...props} />}

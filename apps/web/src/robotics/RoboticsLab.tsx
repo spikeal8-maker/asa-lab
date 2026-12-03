@@ -34,7 +34,12 @@ import {
   ROBOTICS_SENSOR_INTERVAL_MICROSECONDS,
 } from './world';
 import { createRoboticsRuntime, type RoboticsRuntime } from '@asa-lab/robotics/runtime';
-import { createStudioBlockWorkspace, generateStudioBlockPython } from '@asa-lab/robotics/document';
+import {
+  createStudioBlockWorkspace,
+  generateStudioBlockCpp,
+  generateStudioBlockPython,
+  type StudioDriveProgram,
+} from '@asa-lab/robotics/document';
 import { useLocalRoboticsProject } from './use-local-robotics-project';
 import type { RoboticsProjectController } from './use-robotics-project';
 import { RobotField } from './RobotField';
@@ -929,7 +934,7 @@ export function RoboticsWorkspace({
     setSection(next);
     tabRefs.current[next]?.focus();
   }
-  function selectProgramLanguage(mode: 'blocks' | 'python' | 'arduino') {
+  function selectProgramLanguage(mode: NonNullable<StudioDriveProgram['mode']> | 'arduino') {
     if (running) return;
     flushProgram();
     cancelCircuitGesture();
@@ -943,10 +948,19 @@ export function RoboticsWorkspace({
     }
     const workspace = saved?.workspace ?? createStudioBlockWorkspace();
     let source = saved?.source ?? '';
+    let cppSource = saved?.cppSource;
     if (!saved || (mode === 'python' && saved.pythonEdited === false)) {
       try {
         source = generateStudioBlockPython(workspace);
       } catch {
+        return;
+      }
+    }
+    if (mode === 'cpp' && (cppSource === undefined || saved?.cppEdited === false)) {
+      try {
+        cppSource = generateStudioBlockCpp(workspace);
+      } catch (error) {
+        controller.setNotice(error instanceof Error ? error.message : 'Проверьте блоки программы.');
         return;
       }
     }
@@ -955,6 +969,9 @@ export function RoboticsWorkspace({
       active: true,
       mode,
       source,
+      ...(cppSource === undefined
+        ? {}
+        : { cppSource, cppEdited: saved?.cppEdited ?? saved?.cppSource !== undefined }),
       workspace,
     });
   }
@@ -1183,15 +1200,16 @@ export function RoboticsWorkspace({
           className="studio-language-select"
           aria-label="Режим программирования"
           disabled={running}
-          value={simple ? (studioDrive?.mode === 'blocks' ? 'blocks' : 'python') : 'arduino'}
+          value={simple ? (studioDrive?.mode ?? 'python') : 'arduino'}
           onChange={(event) => {
             const mode = event.target.value;
-            if (mode === 'blocks' || mode === 'python' || mode === 'arduino')
+            if (mode === 'blocks' || mode === 'python' || mode === 'cpp' || mode === 'arduino')
               selectProgramLanguage(mode);
           }}
         >
           <option value="blocks">Блоки · простое</option>
           <option value="python">Python · простое</option>
+          <option value="cpp">C++ · простое</option>
           <option value="arduino">Arduino</option>
         </select>
       ) : null}
@@ -1548,6 +1566,7 @@ export function RoboticsWorkspace({
         >
           <RobotAssemblyPanel
             studioInspector={section === 'robot' && simple}
+            onStudioAssemblyChange={local.setStudioAssembly}
             active={robotVisible}
             observation={section !== 'robot' || simple}
             liveState={worldState}
@@ -1812,7 +1831,13 @@ export function RoboticsWorkspace({
                 arduinoWorkspace={
                   !simple && programState.mode !== 'text' ? programState.workspaceJson : ''
                 }
-                source={simple && studioDrive ? studioDrive.source : programState.source}
+                source={
+                  simple && studioDrive
+                    ? studioDrive.mode === 'cpp'
+                      ? (studioDrive.cppSource ?? '')
+                      : studioDrive.source
+                    : programState.source
+                }
               />
             ) : null}
           </section>

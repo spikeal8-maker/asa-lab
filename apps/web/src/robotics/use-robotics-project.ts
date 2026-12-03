@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction 
 import { analyseArduinoSourceSupport } from '@asa-lab/electronics';
 import {
   prepareStudioDriveProject,
+  parseStudioAssembly,
   STUDIO_DRIVE_MAX_SOURCE_LENGTH,
+  type StudioAssemblyDocument,
   type StudioDriveProgram,
 } from '@asa-lab/robotics/document';
 import {
@@ -13,6 +15,7 @@ import {
   type SchematicDocument,
 } from '../api';
 import type { EditorPersistenceIssue } from '../components/editor-chrome/EditorPersistenceIndicator';
+import { reportClientDiagnostic } from '../client-diagnostics';
 import { WorkbenchAutosaveScheduler } from '../electronics/workbench-autosave';
 import { readArduinoProgramState } from '../electronics/arduino-program-state';
 import { cloneJson } from '../electronics/workbench-geometry';
@@ -139,9 +142,27 @@ export function useRoboticsSource(
   }, []);
   const prepared = prepare(robotProject);
   const getCurrentDocument = useCallback(() => prepare(sourceRef.current).circuit, [prepare]);
+  const setStudioAssembly = useCallback(
+    (value: StudioAssemblyDocument): boolean => {
+      if (runningRef.current) return false;
+      try {
+        const studioAssembly = parseStudioAssembly(value);
+        publish({ ...sourceRef.current, studioAssembly });
+        return true;
+      } catch (reason) {
+        setNotice(messageOf(reason));
+        return false;
+      }
+    },
+    [publish],
+  );
   const setStudioDrive = useCallback(
     (program: StudioDriveProgram): boolean => {
-      if (runningRef.current || program.source.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH)
+      if (
+        runningRef.current ||
+        program.source.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH ||
+        (program.cppSource?.length ?? 0) > STUDIO_DRIVE_MAX_SOURCE_LENGTH
+      )
         return false;
       if (Boolean(sourceRef.current.studioDrive?.active) !== program.active) flushProgram();
       replaceProgram(() => publish({ ...sourceRef.current, studioDrive: { ...program } }));
@@ -220,6 +241,7 @@ export function useRoboticsSource(
         runningRef.current &&
         (!allow ||
           JSON.stringify(current.world) !== JSON.stringify(target.world) ||
+          bytes(current.studioAssembly) !== bytes(target.studioAssembly) ||
           JSON.stringify(current.studioDrive) !== JSON.stringify(target.studioDrive))
       )
         return false;
@@ -306,6 +328,7 @@ export function useRoboticsSource(
     getCurrentProject,
     getCurrentDocument,
     setWorld,
+    setStudioAssembly,
     setStudioDrive,
     studioDriveError: prepared.error,
     getCurrentStudioDriveError: () => prepare(sourceRef.current).error,
@@ -343,6 +366,7 @@ export interface RoboticsProjectController {
   readonly getCurrentProject: () => RoboticsProject;
   readonly hasUnsavedChanges: () => boolean;
   readonly setWorld: (world: RoboticsWorldDocument) => boolean;
+  readonly setStudioAssembly: (value: StudioAssemblyDocument) => boolean;
   readonly setStudioDrive: (program: StudioDriveProgram) => boolean;
   readonly studioDriveError: string | null;
   readonly getCurrentStudioDriveError: () => string | null;
@@ -588,16 +612,22 @@ export function useRoboticsProject(
               unloading,
             });
           } catch (reason) {
-            if (scope.active)
+            if (scope.active) {
+              reportClientDiagnostic('autosave_failed', 'robotics', { phase: 'save' });
               reportError(
                 `Сохранение не подтверждено. ${messageOf(reason)} Повторите отправку.`,
                 'offline',
               );
+            }
             return false;
           }
           if (!scope.active) return false;
           if (!response.ok) {
             const status = response.status;
+            reportClientDiagnostic('autosave_failed', 'robotics', {
+              phase: 'save',
+              httpStatus: status,
+            });
             // These responses confirm that this payload was rejected. A learner
             // can correct it and send the current source. Ambiguous delivery and
             // conflicts retain their original attempt and base revision.
@@ -631,6 +661,10 @@ export function useRoboticsProject(
             !Number.isSafeInteger(response.data.draft.revision) ||
             response.data.draft.revision <= attempt.baseRevision
           ) {
+            reportClientDiagnostic('autosave_failed', 'robotics', {
+              phase: 'save',
+              httpStatus: response.status,
+            });
             reportError(
               'Сервер не подтвердил корректную версию проекта. Повторите сохранение.',
               'server',
@@ -718,6 +752,10 @@ export function useRoboticsProject(
         const response = await api.renameProject(projectId, title);
         if (!scope.active) return false;
         if (!response.ok) {
+          reportClientDiagnostic('autosave_failed', 'robotics', {
+            phase: 'save',
+            httpStatus: response.status,
+          });
           reportError(
             response.error.message || 'Не удалось сохранить название проекта.',
             response.status === 401 ? 'auth' : 'server',
@@ -736,7 +774,10 @@ export function useRoboticsProject(
     setRenaming(true);
     const pending = run()
       .catch((reason: unknown) => {
-        reportError(messageOf(reason), 'offline');
+        if (scope.active) {
+          reportClientDiagnostic('autosave_failed', 'robotics', { phase: 'save' });
+          reportError(messageOf(reason), 'offline');
+        }
         return false;
       })
       .finally(() => {

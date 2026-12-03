@@ -15,7 +15,7 @@ export type { RoboticsObjectKey } from '@asa-lab/robotics/world-document';
 
 type RoboticsBodyGeometry = Pick<
   RoboticsBody,
-  'id' | 'label' | 'xMeters' | 'yMeters' | 'headingRadians' | 'heightMeters'
+  'id' | 'label' | 'appearance' | 'xMeters' | 'yMeters' | 'headingRadians' | 'heightMeters'
 > &
   (
     | { readonly kind: 'can'; readonly radiusMeters: number; readonly massKg?: number }
@@ -27,7 +27,7 @@ export type RoboticsFieldGeometry = Pick<RoboticsWorldDocument, 'robot' | 'initi
   readonly field: Omit<RoboticsWorldDocument['field'], 'balls' | 'bodies'> & {
     readonly balls: readonly Pick<
       RoboticsWorldDocument['field']['balls'][number],
-      'id' | 'label' | 'xMeters' | 'yMeters' | 'radiusMeters'
+      'id' | 'label' | 'appearance' | 'xMeters' | 'yMeters' | 'radiusMeters'
     >[];
     readonly bodies?: readonly RoboticsBodyGeometry[];
   };
@@ -195,8 +195,8 @@ export function RobotField({
           <rect width={width} height={height} />
         </clipPath>
         <linearGradient id={`robotics-floor-${id}`} x2="1" y2="1">
-          <stop offset="0" stopColor={floor[0]} />
-          <stop offset="1" stopColor={floor[1]} />
+          <stop offset="0" stopColor={world.field.floorColor ?? floor[0]} />
+          <stop offset="1" stopColor={world.field.floorColor ?? floor[1]} />
         </linearGradient>
         <linearGradient id={`robotics-metal-${id}`} x2=".85" y2="1">
           <stop offset="0" stopColor="#f6fafb" />
@@ -618,7 +618,7 @@ export function RobotField({
               width={obstacle.widthMeters * 1000}
               height={obstacle.heightMeters * 1000}
               rx="3"
-              fill={`url(#robotics-obstacle-${id})`}
+              fill={obstacle.appearance?.color ?? `url(#robotics-obstacle-${id})`}
               stroke={selection === `wall:${obstacle.id}` ? '#087d9b' : '#576f7d'}
               strokeWidth={selection === `wall:${obstacle.id}` ? viewStroke * 1.8 : 4}
             />
@@ -662,7 +662,7 @@ export function RobotField({
                 />
                 <circle
                   r={radius}
-                  fill={`url(#robotics-ball-${id})`}
+                  fill={ball.appearance?.color ?? `url(#robotics-ball-${id})`}
                   stroke={selection === `ball:${ball.id}` ? '#087d9b' : '#ad5f23'}
                   strokeWidth={selection === `ball:${ball.id}` ? viewStroke * 1.8 : radius * 0.06}
                 />
@@ -670,7 +670,7 @@ export function RobotField({
                   d={`M${-radius * 0.66} ${radius * 0.59}Q${-radius * 0.08} ${-radius * 0.12} ${radius * 0.76} ${-radius * 0.56}`}
                   fill="none"
                   stroke="#863d20"
-                  strokeOpacity=".55"
+                  strokeOpacity={ball.appearance?.material === 'plastic' ? 0 : 0.55}
                   strokeWidth={radius * 0.055}
                   strokeLinecap="round"
                   pointerEvents="none"
@@ -679,7 +679,7 @@ export function RobotField({
                   d={`M${-radius * 0.83} ${-radius * 0.35}Q${-radius * 0.15} ${radius * 0.03} ${radius * 0.58} ${radius * 0.77}`}
                   fill="none"
                   stroke="#873b1b"
-                  strokeOpacity=".47"
+                  strokeOpacity={ball.appearance?.material === 'plastic' ? 0 : 0.47}
                   strokeWidth={radius * 0.055}
                   pointerEvents="none"
                 />
@@ -732,7 +732,7 @@ export function RobotField({
                     />
                     <circle
                       r={canRadius}
-                      fill={`url(#robotics-metal-${id})`}
+                      fill={body.appearance?.color ?? `url(#robotics-metal-${id})`}
                       stroke={selected ? '#087d9b' : '#526876'}
                       strokeWidth={selected ? viewStroke * 1.8 : canRadius * 0.08}
                     />
@@ -780,21 +780,22 @@ export function RobotField({
                       width={body.widthMeters * 1000}
                       height={body.depthMeters * 1000}
                       rx="4"
-                      fill={`url(#robotics-wood-${id})`}
+                      fill={body.appearance?.color ?? `url(#robotics-wood-${id})`}
                       stroke={selected ? '#087d9b' : '#9c703e'}
                       strokeWidth={selected ? viewStroke * 1.8 : 3}
                     />
-                    {[-0.22, 0.08, 0.3].map((stripe) => (
-                      <path
-                        key={stripe}
-                        d={`M${-body.widthMeters * 430} ${body.depthMeters * stripe * 1000}q${body.widthMeters * 220} -6 ${body.widthMeters * 430} 0t${body.widthMeters * 430} 0`}
-                        fill="none"
-                        stroke="#94623d"
-                        strokeOpacity=".64"
-                        strokeWidth="2"
-                        pointerEvents="none"
-                      />
-                    ))}
+                    {(!body.appearance || body.appearance.material === 'wood') &&
+                      [-0.22, 0.08, 0.3].map((stripe) => (
+                        <path
+                          key={stripe}
+                          d={`M${-body.widthMeters * 430} ${body.depthMeters * stripe * 1000}q${body.widthMeters * 220} -6 ${body.widthMeters * 430} 0t${body.widthMeters * 430} 0`}
+                          fill="none"
+                          stroke="#94623d"
+                          strokeOpacity=".64"
+                          strokeWidth="2"
+                          pointerEvents="none"
+                        />
+                      ))}
                   </>
                 )}
               </g>

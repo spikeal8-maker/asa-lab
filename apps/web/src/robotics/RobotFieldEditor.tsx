@@ -3,9 +3,11 @@ import './studio-field.css';
 import {
   FIELD_CATALOG,
   buildCatalogBall,
+  buildCatalogWall,
   buildCatalogBody,
   type FieldCatalogItem,
-  type FieldObjectKind,
+  fieldItemCategory,
+  type FieldItemCategory,
 } from './field-object-presets';
 import {
   lazy,
@@ -22,7 +24,6 @@ import {
 import {
   createRoboticsCurve,
   createRoboticsFloorMark,
-  createRoboticsWall,
   getRoboticsPhysicsMode,
   isRoboticsWorldV3,
   nextRoboticsObjectId,
@@ -196,7 +197,10 @@ function sceneAt(
       key: `wall:${id}`,
       world: {
         ...world,
-        field: { ...field, obstacles: [...field.obstacles, createRoboticsWall(id, position)] },
+        field: {
+          ...field,
+          obstacles: [...field.obstacles, buildCatalogWall(id, position, variant)],
+        },
       },
     };
   if (tool === 'ball') {
@@ -504,7 +508,7 @@ export function RobotFieldEditor({
   const [objectEditorOpen, setObjectEditorOpen] = useState(false);
   const [dockTab, setDockTab] = useState<'objects' | 'tracks' | 'properties' | 'field'>('objects');
   const [catalogVariant, setCatalogVariant] = useState<FieldCatalogItem>();
-  const [catalogCategory, setCatalogCategory] = useState<FieldObjectKind | ''>('');
+  const [catalogCategory, setCatalogCategory] = useState<FieldItemCategory | ''>('');
   const [catalogSearch, setCatalogSearch] = useState('');
   const [catalogImages, setCatalogImages] = useState<Record<string, string>>({});
   useEffect(() => {
@@ -526,7 +530,7 @@ export function RobotFieldEditor({
       ? TRACK_CARDS
       : FIELD_CATALOG.filter(
           (item) =>
-            (!catalogCategory || item.kind === catalogCategory) &&
+            (!catalogCategory || fieldItemCategory(item) === catalogCategory) &&
             (!catalogSearch.trim() ||
               (item.label + ' ' + item.detail)
                 .toLowerCase()
@@ -2005,7 +2009,9 @@ export function RobotFieldEditor({
             id="robotics-field-dock-content"
             className="studio-field-dock-content"
             hidden={mobileDock?.collapsed}
-            inert={mobileDock?.collapsed}
+            ref={(node) => {
+              if (node) node.inert = Boolean(mobileDock?.collapsed);
+            }}
           >
             <div
               className="robotics-field-dock-tabs"
@@ -2162,14 +2168,15 @@ export function RobotFieldEditor({
                     aria-label="Категория предметов"
                     value={catalogCategory}
                     onChange={(event) =>
-                      setCatalogCategory(event.target.value as FieldObjectKind | '')
+                      setCatalogCategory(event.target.value as FieldItemCategory | '')
                     }
                   >
-                    <option value="">Все категории</option>
+                    <option value="">Все предметы</option>
                     <option value="ball">Мячи</option>
-                    <option value="can">Банки</option>
-                    <option value="box">Кубики</option>
-                    <option value="wall">Стены</option>
+                    <option value="props">Предметы</option>
+                    <option value="structures">Рельеф и стены</option>
+                    <option value="books">Книги</option>
+                    <option value="lab">Образцы ASA Lab</option>
                   </select>
                 </div>
               )}

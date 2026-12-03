@@ -8,6 +8,7 @@ import {
   MeshStandardMaterial,
   OrthographicCamera,
   PerspectiveCamera,
+  Raycaster,
   ShaderMaterial,
   Vector2,
   Vector3,
@@ -918,7 +919,17 @@ it('isolates the exact shared robot construction in metres without field content
         expect(robot.quaternion.toArray()).toEqual([0, 0, 0, 1]);
         expect(readRobotVisualGeometry(robot as import('three').Group)).toEqual(world.robot);
         expect(assembly.scene.getObjectByName('metric-grid')).toBeUndefined();
-        expect(assembly.scene.children.filter((object) => !('isLight' in object))).toEqual([robot]);
+        const contact = assembly.scene.getObjectByName('robot-contact-shadow')!;
+        expect(contact).toBeInstanceOf(Mesh);
+        expect(contact.visible).toBe(true);
+        const solids = assembly.scene.children.filter(
+          (object) => !('isLight' in object) && object !== contact,
+        );
+        expect(solids).toEqual([robot]);
+        assembly.scene.updateMatrixWorld(true);
+        const ray = new Raycaster(new Vector3(0, 0, 1), new Vector3(0, 0, -1));
+        expect(ray.intersectObject(contact)).toHaveLength(0);
+        expect(ray.intersectObject(robot).length).toBeGreaterThan(0);
         expect(robot.getObjectByName('visual-caster-bracket')).toBeDefined();
         const centre = new Vector3(),
           diameter = assembly.readFocus('robot', centre);

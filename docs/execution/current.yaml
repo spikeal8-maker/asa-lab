@@ -19304,7 +19304,9 @@ parallel_lanes:
         Restore the compact field preview alongside the simple editor. Browse
         and apply original compatible programs to the account project. Match
         field presets to native dimensions and test edits through Lab validation.
-        Exercise the normal account save and reopen flow in hosted Chromium.
+        Save independent Python and C++ drafts, authored mechanical poses and
+        calibrated field objects through normal account revisions. Exercise
+        undo, program execution and project reopening in hosted Chromium.
         Physical acceptance, deployment, and the ramp selection retain their
         existing independent gates.
       planned_paths:
@@ -19343,6 +19345,14 @@ parallel_lanes:
         - apps/web/src/robotics/testing/robotics-world-document.spec.ts
         - contexts/robotics/domain/studio-drive.ts
         - apps/web/src/robotics/use-robotics-project.ts
+        - apps/web/src/robotics/RobotObjectInspector.tsx
+        - contexts/robotics/domain/default-project.ts
+        - apps/web/src/robotics/testing/robotics-world.spec.ts
+        - contexts/robotics/domain/studio-cpp.ts
+        - contexts/robotics/domain/studio-assembly.ts
+        - apps/web/src/robotics/testing/robotics-project-host.spec.ts
+        - apps/web/src/robotics/testing/robotics-project.spec.ts
+        - apps/web/src/robotics/testing/robotics-field-spatial.spec.ts
     revisions:
       kind: observed_snapshot
       convergence_baseline_sha: 50ba580652d08ef442408571dee607d2ad886aa5

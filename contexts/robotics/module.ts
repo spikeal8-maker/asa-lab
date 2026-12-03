@@ -1,3 +1,4 @@
+import { createStudioEmptyField } from './domain/world-document.js';
 import { ELECTRONICS_MODULE } from '@asa-lab/electronics';
 import {
   defineModule,
@@ -28,7 +29,7 @@ function roboticsPreviewFigure(payload: RoboticsProject): ModulePreviewFigure {
       y: 0,
       width: x(field.widthMeters),
       height: x(field.heightMeters),
-      fill: '#f8fbfd',
+      fill: field.floorColor ?? '#f8fbfd',
       stroke: '#94a3b8',
     },
   ];
@@ -149,7 +150,7 @@ function roboticsPreviewFigure(payload: RoboticsProject): ModulePreviewFigure {
         wall.widthMeters,
         wall.heightMeters,
         wall.headingRadians ?? 0,
-        '#64748b',
+        wall.appearance?.color ?? '#64748b',
         1.2,
       ),
     );
@@ -159,7 +160,7 @@ function roboticsPreviewFigure(payload: RoboticsProject): ModulePreviewFigure {
       cx: x(ball.xMeters),
       cy: y(ball.yMeters),
       r: x(ball.radiusMeters),
-      fill: '#f59e0b',
+      fill: ball.appearance?.color ?? '#f59e0b',
       stroke: '#b45309',
     });
   for (const body of field.bodies ?? []) {
@@ -169,7 +170,7 @@ function roboticsPreviewFigure(payload: RoboticsProject): ModulePreviewFigure {
         cx: x(body.xMeters),
         cy: y(body.yMeters),
         r: x(body.radiusMeters),
-        fill: '#cbd5e1',
+        fill: body.appearance?.color ?? '#cbd5e1',
         stroke: '#475569',
       });
     else
@@ -180,7 +181,7 @@ function roboticsPreviewFigure(payload: RoboticsProject): ModulePreviewFigure {
           body.widthMeters,
           body.depthMeters,
           body.headingRadians,
-          '#a16207',
+          body.appearance?.color ?? '#a16207',
           1.4,
         ),
       );
@@ -279,7 +280,7 @@ export const ROBOTICS_MODULE = defineModule<RoboticsProject>(
     createEmptyProject: () => {
       const workspace = createStudioBlockWorkspace();
       return {
-        ...createInitialRoboticsProject(),
+        ...createInitialRoboticsProject(createStudioEmptyField()),
         studioDrive: {
           active: true,
           mode: 'blocks',

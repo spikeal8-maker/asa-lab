@@ -868,6 +868,14 @@ test('Studio workspace visual captures the native robot catalogue and mobile fie
     await reference.locator('button[data-action="toggle-program-preview"]:visible').first().click();
     await expect(reference.locator('#workspace')).toHaveClass(/mobile-program-preview-open/);
     await reference.screenshot({ path: directory + '/studio-phone-observe.png' });
+    await reference.setViewportSize({ width: 1440, height: 900 });
+    await reference.locator('.nav-tab[data-tab="robot"]').click();
+    await reference.locator('[data-cu-action="kit-arm-articulated"]:visible').first().click();
+    const confirm = reference.locator('[data-project-choice="discard"]');
+    if (await confirm.isVisible()) await confirm.click();
+    await expect(reference.locator('[data-arm-tool="suction"]:visible').first()).toBeVisible();
+    await reference.locator('[data-arm-tool="suction"]:visible').first().click();
+    await reference.screenshot({ path: directory + '/studio-robot-arm.png' });
   } finally {
     await context.close();
   }
@@ -888,6 +896,7 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
   for (const preset of ['user', 'round', 'arm-parallel', 'arm-articulated']) {
     await model.selectOption(preset);
     await expect(canvas).toHaveAttribute('data-assembly-preset', preset, { timeout: 20_000 });
+    if (preset === 'user') await page.screenshot({ path: directory + '/lab-robot.png' });
     if (preset === 'round') await page.screenshot({ path: directory + '/lab-robot-round.png' });
   }
   const joint = inspector.getByRole('slider', { name: 'Основание', exact: true });
@@ -896,12 +905,31 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
   await joint.focus();
   await joint.press('ArrowRight');
   await expect(canvas).not.toHaveAttribute('data-tool-position', toolPosition!);
+  const moved = await canvas.getAttribute('data-tool-position');
+  await page.getByRole('button', { name: 'Отменить последнее изменение' }).click();
+  await expect(canvas).toHaveAttribute('data-tool-position', toolPosition!);
+  await page.getByRole('button', { name: 'Повторить последнее изменение' }).click();
+  await expect(canvas).toHaveAttribute('data-tool-position', moved!);
   await inspector.getByRole('button', { name: 'Присоска', exact: true }).click();
   await expect(inspector.getByRole('button', { name: 'Присоска', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true',
   );
   await page.screenshot({ path: directory + '/lab-robot-arm.png' });
+  const pose = await canvas.getAttribute('data-tool-position');
+  const stored = (await saved(page, projectId)).draft.document;
+  expect(stored.studioAssembly).toMatchObject({
+    selected: 'arm-articulated',
+    arms: { 'arm-articulated': { tool: 'suction' } },
+  });
+  await page.reload();
+  await page.getByRole('tab', { name: 'Робот', exact: true }).click();
+  await expect(model).toHaveValue('arm-articulated');
+  await expect(canvas).toHaveAttribute('data-tool-position', pose!);
+  await expect(inspector.getByRole('button', { name: 'Присоска', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(model).toBeVisible();
   await expect(canvas).toBeVisible();
@@ -942,6 +970,26 @@ test('Studio workspace visual applies a real program and opens the field below i
   await mode.selectOption('python');
   await expect(source).toHaveValue(draft);
 
+  await mode.selectOption('cpp');
+  const cpp = page.getByRole('textbox', { name: 'Простой код робота C++', exact: true });
+  await expect(cpp).toHaveValue(/void setup\(\)/);
+  const cppDraft =
+    'void setup() {\n  motors.wheels(30, 30);\n  wait(0.25);\n  motors.stop(Motor::All);\n}\nvoid loop() {}';
+  await cpp.fill(cppDraft);
+  await expect(page.getByRole('button', { name: 'Запустить', exact: true })).toBeEnabled();
+  expect((await saved(page, projectId)).draft.document.studioDrive).toMatchObject({
+    mode: 'cpp',
+    cppSource: cppDraft,
+    source: draft,
+  });
+  await page.reload();
+  await code.click();
+  await expect(mode).toHaveValue('cpp');
+  await expect(cpp).toHaveValue(cppDraft);
+  await page.screenshot({ path: directory + '/lab-code-cpp.png' });
+  await mode.selectOption('python');
+  await expect(source).toHaveValue(draft);
+
   for (const width of [390, 900]) {
     await page.setViewportSize({ width, height: 844 });
     await page.getByRole('button', { name: 'Показать поле', exact: true }).click();
@@ -968,6 +1016,48 @@ test('Studio workspace visual applies a real program and opens the field below i
   await page.screenshot({ path: directory + '/lab-phone-field.png' });
   await dock.getByRole('button', { name: 'Развернуть компоненты поля', exact: true }).click();
   await expect(dock.getByRole('tab', { name: 'Предметы', exact: true })).toBeVisible();
+  failures.assertEmpty();
+});
+
+test('Studio workspace visual places a table tennis ball in a new account field and restores its mass', async ({
+  page,
+}) => {
+  const { projectId, failures } = await createStudioAccountProject(page, 'Автор настольного поля');
+  const world = (await readProject(page, projectId)).draft.document.world;
+  expect(world.field).toMatchObject({
+    widthMeters: 1.2,
+    heightMeters: 2.4,
+    gridMeters: 0.3,
+    obstacles: [],
+  });
+  expect(world.initialPose.xMeters).toBeCloseTo(0.6);
+  expect(world.initialPose.headingRadians).toBeCloseTo(Math.PI / 2);
+  await page.getByRole('tab', { name: 'Поле', exact: true }).click();
+  await fieldPrimaryButton(page, 'Сверху').click();
+  await page.getByRole('button', { name: 'Показать поле целиком', exact: true }).click();
+  await showObjectCatalog(page);
+  await page.locator('[data-robotics-palette-tool="ball-table-tennis"]').click();
+  const field = page.getByTestId('robotics-field');
+  const target = await field.evaluate((element) => {
+    if (!(element instanceof SVGSVGElement)) throw new Error('Нет проекции поля');
+    const matrix = element.getScreenCTM();
+    if (!matrix) throw new Error('Нет преобразования координат поля');
+    const point = new DOMPoint(600, 1200).matrixTransform(matrix);
+    return { x: point.x, y: point.y };
+  });
+  await page.mouse.click(target.x, target.y);
+  const placed = (await saved(page, projectId)).draft.document.world.field.balls;
+  expect(placed).toHaveLength(1);
+  expect(placed![0]).toMatchObject({
+    radiusMeters: 0.02,
+    massKg: 0.0027,
+    appearance: { variantId: 'ball-table-tennis' },
+  });
+  const directory = 'e2e/artifacts/robotics-studio-workspace';
+  mkdirSync(directory, { recursive: true });
+  await page.screenshot({ path: directory + '/lab-field-objects.png' });
+  await page.reload();
+  expect((await readProject(page, projectId)).draft.document.world.field.balls).toEqual(placed);
   failures.assertEmpty();
 });
 
@@ -1029,7 +1119,16 @@ test('Studio original TT example drives and stops the saved account robot', asyn
   await page.getByRole('dialog').last().getByRole('button', { name: 'Открыть программу' }).click();
   await saved(page, projectId);
   await page.reload();
-  const motion = await runStudioDriveOnField(page, 2_400_000);
+  const motion = await runStudioDriveOnField(page, 2_400_000, (before, driving) => {
+    writeFileSync(
+      directory + '/lab-native-example-start.json',
+      JSON.stringify(
+        { revision: process.env['ASA_BUILD_REVISION'], example: 'drive-ramp', before, driving },
+        null,
+        2,
+      ),
+    );
+  });
   writeFileSync(
     directory + '/lab-native-example-motion.json',
     JSON.stringify(
@@ -1042,7 +1141,19 @@ test('Studio original TT example drives and stops the saved account robot', asyn
   failures.assertEmpty();
 });
 
-async function runStudioDriveOnField(page: Page, stopAfterMicroseconds: number) {
+interface DriveSample {
+  time: number;
+  x: number;
+  y: number;
+  leftRpm: number;
+  rightRpm: number;
+}
+
+async function runStudioDriveOnField(
+  page: Page,
+  stopAfterMicroseconds: number,
+  onDriving?: (before: DriveSample, driving: DriveSample) => void,
+) {
   await page.getByRole('tab', { name: 'Поле', exact: true }).click();
   const readMotion = () =>
     page.evaluate(() => {
@@ -1076,6 +1187,7 @@ async function runStudioDriveOnField(page: Page, stopAfterMicroseconds: number) 
       { timeout: 60_000, intervals: [25, 50, 100] },
     )
     .toBe(true);
+  onDriving?.(before, driving);
   await expect
     .poll(
       async () => {

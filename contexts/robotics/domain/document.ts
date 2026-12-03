@@ -6,6 +6,9 @@ import { parseRoboticsWorldDocument, type RoboticsWorldDocument } from './world.
 import { extendRoboticsWorld, isRoboticsWorldV3 } from './world-document.js';
 import { STUDIO_DRIVE_MAX_SOURCE_LENGTH, type StudioDriveProgram } from './studio-drive.js';
 import { parseStudioBlockWorkspace } from './studio-blocks.js';
+import { parseStudioAssembly, type StudioAssemblyDocument } from './studio-assembly.js';
+
+export { parseStudioAssembly, type StudioAssemblyDocument } from './studio-assembly.js';
 
 export { createInitialRoboticsProject } from './default-project.js';
 export {
@@ -15,6 +18,7 @@ export {
 } from './studio-examples.js';
 export {
   createStudioBlockWorkspace,
+  generateStudioBlockCpp,
   generateStudioBlockPython,
   parseStudioBlockWorkspace,
   type StudioBlockWorkspace,
@@ -29,6 +33,7 @@ export type { RoboticsWorldDocument } from './world.js';
 
 /** Authored source only. Project Core owns identity, title, rights and revision. */
 export interface RoboticsProject {
+  readonly studioAssembly?: StudioAssemblyDocument;
   readonly schemaVersion: 2 | 3;
   /** Legacy local-document label, independent of the account Project.title. */
   readonly title: string;
@@ -81,13 +86,23 @@ export function parseRoboticsProject(value: unknown): RoboticsProjectParseResult
         typeof drive.source !== 'string' ||
         drive.source.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH ||
         (drive.pythonEdited !== undefined && typeof drive.pythonEdited !== 'boolean') ||
-        (drive.mode !== undefined && drive.mode !== 'blocks' && drive.mode !== 'python') ||
+        (drive.cppSource !== undefined &&
+          (typeof drive.cppSource !== 'string' ||
+            drive.cppSource.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH)) ||
+        (drive.cppEdited !== undefined && typeof drive.cppEdited !== 'boolean') ||
+        (drive.mode === 'cpp' && typeof drive.cppSource !== 'string') ||
+        (drive.mode !== undefined &&
+          drive.mode !== 'blocks' &&
+          drive.mode !== 'python' &&
+          drive.mode !== 'cpp') ||
         (drive.mode === 'blocks' && !drive.workspace)
       )
         throw new Error('Некорректный документ простой программы.');
       studioDrive = {
         active: drive.active,
         source: drive.source,
+        ...(drive.cppSource === undefined ? {} : { cppSource: drive.cppSource }),
+        ...(drive.cppEdited === undefined ? {} : { cppEdited: drive.cppEdited }),
         ...(drive.pythonEdited === undefined ? {} : { pythonEdited: drive.pythonEdited }),
         ...(drive.mode === undefined ? {} : { mode: drive.mode }),
         ...(drive.workspace === undefined
@@ -102,6 +117,9 @@ export function parseRoboticsProject(value: unknown): RoboticsProjectParseResult
         title: source.title,
         circuit: { ...circuit, simulation: { ...circuit.simulation, running: false } },
         world: world.world,
+        ...(source.studioAssembly === undefined
+          ? {}
+          : { studioAssembly: parseStudioAssembly(source.studioAssembly) }),
         ...(studioDrive ? { studioDrive } : {}),
       },
     };

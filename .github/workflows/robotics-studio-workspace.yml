@@ -62,8 +62,6 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
-      - name: Compile native TT examples through the Lab program core
-        run: pnpm exec vitest run tests/robotics/studio-drive.spec.ts -t "Studio TT example library"
       - name: Build the exact candidate
         env:
           NODE_ENV: production
@@ -71,6 +69,17 @@ jobs:
           test "$(git rev-parse HEAD)" = "$ASA_BUILD_REVISION"
           pnpm exec nx run-many -t build --projects=api,web --parallel=2
           node -e 'if (require("./apps/web/dist/build-metadata.json").revision !== process.env.ASA_BUILD_REVISION) process.exit(1)'
+      - name: Compile native TT examples through the Lab program core
+        run: pnpm exec vitest run tests/robotics/studio-drive.spec.ts -t "Studio TT example library|Studio simple C\+\+"
+      - name: Verify field geometry and physics, robot configurations and account revisions
+        run: >-
+          pnpm exec vitest run contexts/robotics/testing/module.spec.ts
+          apps/web/src/robotics/testing/robotics-world.spec.ts
+          apps/web/src/robotics/testing/robotics-world-document.spec.ts
+          apps/web/src/robotics/testing/robotics-field-dock.spec.ts
+          apps/web/src/robotics/testing/robotics-field-spatial.spec.ts
+          apps/web/src/robotics/testing/robotics-project-host.spec.ts
+          apps/web/src/robotics/testing/robotics-project.spec.ts
       - name: Set up the isolated account database
         run: |
           pnpm db:migrate

@@ -2,13 +2,16 @@ import type { RoboticsProject } from './document.js';
 import { createInitialRoboticsProject } from './default-project.js';
 import { measureRoboticsDistance } from './world.js';
 import { generateStudioBlockPython, type StudioBlockWorkspace } from './studio-blocks.js';
+import { lowerStudioCpp } from './studio-cpp.js';
 
 export interface StudioDriveProgram {
   readonly active: boolean;
   readonly source: string;
   /** Only an explicitly unedited draft may follow the blocks when switching to Python. */
   readonly pythonEdited?: boolean;
-  readonly mode?: 'blocks' | 'python';
+  readonly cppSource?: string;
+  readonly cppEdited?: boolean;
+  readonly mode?: 'blocks' | 'python' | 'cpp';
   readonly workspace?: StudioBlockWorkspace;
 }
 
@@ -146,6 +149,11 @@ function lowerCommand(text: string): string[] {
   }
 }
 
+function renderDriveSketch(setup: string[], loop: string[]): string {
+  const body = (lines: string[]) => lines.map((line) => '  ' + line).join('\n');
+  return `void setup()\n{\n${body([...configure, ...setup])}\n}\n\nvoid loop()\n{\n${body(loop.length ? loop : ['delay(20);'])}\n}\n`;
+}
+
 // Studio v17 executes top-level statements once, and setup/loop on the model clock.
 // Lower only the supported motor vocabulary; user input never becomes arbitrary C++.
 export function compileStudioDrive(
@@ -251,9 +259,7 @@ export function compileStudioDrive(
     if (section && !bodyIndent) throw new Error('В теле функции нужна команда или pass.');
     if (!functions.has('loop')) setup.push(...stoppedOutputs);
     if (serial) setup.unshift('Serial.begin(9600);');
-    const body = (lines: string[]) => lines.map((line) => '  ' + line).join('\n');
-    const sketch = `void setup()\n{\n${body([...configure, ...setup])}\n}\n\nvoid loop()\n{\n${body(loop.length ? loop : ['delay(20);'])}\n}\n`;
-    return { ok: true, sketch };
+    return { ok: true, sketch: renderDriveSketch(setup, loop) };
   } catch (error) {
     return {
       ok: false,
@@ -265,6 +271,22 @@ export function compileStudioDrive(
 function compileSelectedProgram(
   program: StudioDriveProgram,
 ): ReturnType<typeof compileStudioDrive> {
+  if (program.mode === 'cpp') {
+    if (
+      typeof program.cppSource !== 'string' ||
+      program.cppSource.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH
+    )
+      return { ok: false, message: 'Некорректный текст простой программы C++.' };
+    try {
+      const { setup, loop } = lowerStudioCpp(program.cppSource, lowerCommand);
+      return { ok: true, sketch: renderDriveSketch(setup, loop) };
+    } catch (error) {
+      return {
+        ok: false,
+        message: error instanceof Error ? error.message : 'Ошибка простой программы C++.',
+      };
+    }
+  }
   if (program.mode !== 'blocks') return compileStudioDrive(program.source);
   if (!program.workspace) return { ok: false, message: 'Не найдена схема блоков.' };
   try {

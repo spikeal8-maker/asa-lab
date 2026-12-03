@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import {
   MANIPULATOR_LIMITS,
   MANIPULATOR_PRESETS,
@@ -6,7 +7,6 @@ import {
   createManipulatorConfig,
   manipulatorJointLabels,
   type ArmConfig,
-  type ArmPresetId,
 } from './studio-arm-model.js';
 import {
   isArm,
@@ -27,6 +27,11 @@ const ready = [
   ...MANIPULATOR_PRESETS.filter((item) => item.profile === 'standard'),
 ];
 const all = [...mobilePresets, ...MANIPULATOR_PRESETS];
+const empty: StudioAssemblyDocument = { version: 1, selected: 'user', arms: {} };
+type Gesture = { base: StudioAssemblyDocument; pose?: ArmConfig };
+function armSettings({ angles, gripper, tool, toolActive }: ArmConfig) {
+  return { angles, gripper, tool, toolActive };
+}
 const cameraModes = [
   ['perspective', '3D', 'Перспектива'],
   ['top', 'Сверху', 'Вид сверху'],
@@ -35,17 +40,16 @@ const cameraModes = [
 
 export function StudioAssemblyInspector({
   active,
-  initialPreset = 'user',
+  value = empty,
+  onCommit,
 }: {
   active: boolean;
-  initialPreset?: StudioAssemblyId;
+  value: StudioAssemblyDocument | undefined;
+  onCommit: (value: StudioAssemblyDocument) => boolean;
 }) {
-  const [id, setId] = useState<StudioAssemblyId>(initialPreset);
-  const [arms, setArms] = useState<Partial<Record<ArmPresetId, ArmConfig>>>(() =>
-    Object.fromEntries(
-      MANIPULATOR_PRESETS.map((preset) => [preset.id, createManipulatorConfig(preset.id)]),
-    ),
-  );
+  const id = value.selected;
+  const gesture = useRef<Gesture | null>(null);
+  const [preview, setPreview] = useState<Gesture | null>(null);
   const [view, setView] = useState<StudioAssemblyView>('perspective');
   const [dock, setDock] = useState(true);
   const [status, setStatus] = useState('');
@@ -54,8 +58,20 @@ export function StudioAssemblyInspector({
   const previews = useRef(new Map<StudioAssemblyId, HTMLCanvasElement>());
   const viewport = useRef<StudioAssemblyViewport | null>(null);
   const selected = all.find((p) => p.id === id)!;
-  const arm = isArm(id) ? arms[id] : undefined;
-  const choices = initialPreset === 'arm-articulated-long' ? all : ready;
+  const savedPose = isArm(id) ? value.arms[id] : undefined;
+  const persisted = useMemo(() => {
+    if (!isArm(id)) return undefined;
+    const initial = createManipulatorConfig(id);
+    return savedPose
+      ? { ...initial, ...savedPose, targets: savedPose.angles, targetGripper: savedPose.gripper }
+      : initial;
+  }, [id, savedPose]);
+  const arm = preview?.base === value && preview.pose ? preview.pose : persisted;
+  const choices = id === 'arm-articulated-long' || value.arms['arm-articulated-long'] ? all : ready;
+  useEffect(() => {
+    gesture.current = null;
+    setPreview(null);
+  }, [value, active]);
 
   useEffect(() => {
     const element = canvas.current;
@@ -138,13 +154,64 @@ export function StudioAssemblyInspector({
   }, [focusCard, dock, active]);
 
   function choose(next: StudioAssemblyId) {
-    setId(next);
+    if (next !== id) {
+      // Keep an imported legacy profile in the library after browsing another model.
+      const arms =
+        id === 'arm-articulated-long' && !savedPose && persisted
+          ? { ...value.arms, [id]: armSettings(persisted) }
+          : value.arms;
+      onCommit({ ...value, selected: next, arms });
+    }
     setView('perspective');
     viewport.current?.fit('perspective');
   }
-  function changeArm(patch: Partial<ArmConfig>) {
-    if (isArm(id) && arm) setArms((previous) => ({ ...previous, [id]: { ...arm, ...patch } }));
+  function saveArm(next: ArmConfig) {
+    if (!isArm(id)) return;
+    onCommit({ ...value, arms: { ...value.arms, [id]: armSettings(next) } });
   }
+  function changeArm(patch: Partial<ArmConfig>) {
+    if (!arm) return;
+    const pose = { ...arm, ...patch };
+    if (gesture.current?.base === value) {
+      gesture.current = { base: value, pose };
+      setPreview(gesture.current);
+    } else saveArm(pose);
+  }
+  function finishGesture() {
+    const pending = gesture.current;
+    gesture.current = null;
+    setPreview(null);
+    if (pending?.base === value && pending.pose) saveArm(pending.pose);
+  }
+  const rangeGesture = {
+    onPointerDown(event: React.PointerEvent<HTMLInputElement>) {
+      gesture.current = { base: value };
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    },
+    onKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+      if (
+        [
+          'ArrowLeft',
+          'ArrowRight',
+          'ArrowUp',
+          'ArrowDown',
+          'PageUp',
+          'PageDown',
+          'Home',
+          'End',
+        ].includes(event.key)
+      )
+        gesture.current ??= { base: value };
+    },
+    onKeyUp: finishGesture,
+    onPointerUp: finishGesture,
+    onBlur: finishGesture,
+    onLostPointerCapture: finishGesture,
+    onPointerCancel() {
+      gesture.current = null;
+      setPreview(null);
+    },
+  };
   const selectView = (mode: StudioAssemblyView) => {
     setView(mode);
     viewport.current?.fit(mode);
@@ -288,6 +355,7 @@ export function StudioAssemblyInspector({
                   <input
                     type="range"
                     aria-label="Раскрытие захвата"
+                    {...rangeGesture}
                     min={0}
                     max={100}
                     value={Math.round(arm.gripper * 100)}
@@ -315,6 +383,7 @@ export function StudioAssemblyInspector({
                   <input
                     type="range"
                     aria-label={name}
+                    {...rangeGesture}
                     min={MANIPULATOR_LIMITS[index]![0]}
                     max={MANIPULATOR_LIMITS[index]![1]}
                     value={arm.angles[index]}
