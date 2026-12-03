@@ -13,9 +13,30 @@ wait(0.8)
 motors.stop()
 `;
 
-const stoppedSketch =
-  'void setup() { pinMode(5, OUTPUT); pinMode(6, OUTPUT); }\nvoid loop() { delay(20); }';
-const outputPins = { left: [5], right: [6], all: [5, 6] } as const;
+// D2/D13 remain the echo/trigger pins of the starter HC-SR04.
+const channels = {
+  left: { enable: 5, first: 4, second: 7, en: 'ENA', in1: 'IN1', in2: 'IN2' },
+  right: { enable: 6, first: 8, second: 12, en: 'ENB', in1: 'IN3', in2: 'IN4' },
+} as const;
+type Side = keyof typeof channels;
+const sides = ['left', 'right'] as const;
+const configure = sides.flatMap((side) => {
+  const { enable, first, second } = channels[side];
+  return [enable, first, second].map((pin) => `pinMode(${pin}, OUTPUT);`);
+});
+const stop = (side: Side) => `digitalWrite(${channels[side].enable}, LOW);`;
+const stoppedSketch = `void setup() { ${[...configure, ...sides.map(stop)].join(' ')} }\nvoid loop() { delay(20); }`;
+
+function drive(side: Side, percent: number): string[] {
+  if (percent === 0) return [stop(side)];
+  const { enable, first, second } = channels[side];
+  const pwm = Math.round((255 * Math.abs(percent)) / 100);
+  return [
+    `digitalWrite(${first}, ${percent > 0 ? 'HIGH' : 'LOW'});`,
+    `digitalWrite(${second}, ${percent > 0 ? 'LOW' : 'HIGH'});`,
+    `analogWrite(${enable}, ${pwm});`,
+  ];
+}
 // Exact preamble emitted by Studio's simple Python generator for a wheeled robot.
 // These declarations have no side effects in the supported motor vocabulary.
 const studioPreamble = [
@@ -29,22 +50,20 @@ const studioPreamble = [
 function lowerCommand(text: string): string[] {
   if (text === 'pass') return [];
   const call = /^(wait|motors\.(?:set|wheels|stop|turn))\s*\(([^()]*)\)$/.exec(text);
-  if (!call) throw new Error('Используйте motors.set, motors.wheels, motors.stop или wait.');
+  if (!call)
+    throw new Error('Используйте motors.set, motors.wheels, motors.turn, motors.stop или wait.');
   const args = call[2]!.trim() ? call[2]!.split(',').map((arg) => arg.trim()) : [];
   function numeric(value: string | undefined): number {
     if (!value || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value) || !Number.isFinite(Number(value)))
       throw new Error('Ожидается конечное число.');
     return Number(value);
   }
-  function power(value: string | undefined): number {
+  function power(value: string | undefined, signed = false): number {
     const number = numeric(value);
-    if (number < 0) throw new Error('Для заднего хода нужен реверсивный драйвер моторов.');
-    if (number > 100) throw new Error('Мощность мотора должна быть от 0 до 100%.');
-    return Math.round((255 * number) / 100);
-  }
-  function write(pin: number, pwm: number): string {
-    if (pwm === 0 || pwm === 255) return `digitalWrite(${pin}, ${pwm === 0 ? 'LOW' : 'HIGH'});`;
-    return `analogWrite(${pin}, ${pwm});`;
+    const minimum = signed ? -100 : 0;
+    if (number < minimum || number > 100)
+      throw new Error(`Мощность мотора должна быть от ${minimum} до 100%.`);
+    return number;
   }
   switch (call[1]) {
     case 'wait': {
@@ -61,11 +80,14 @@ function lowerCommand(text: string): string[] {
     case 'motors.wheels':
       if (args.length !== 2)
         throw new Error('motors.wheels принимает две мощности: левую и правую.');
-      return [write(5, power(args[0])), write(6, power(args[1]))];
-    case 'motors.turn':
-      throw new Error(
-        'Для разворота на месте нужен реверсивный драйвер. Используйте разные мощности колёс.',
-      );
+      return [...drive('left', power(args[0], true)), ...drive('right', power(args[1], true))];
+    case 'motors.turn': {
+      const direction = /^(['"])(left|right)\1$/.exec(args[0] ?? '')?.[2];
+      if (args.length !== 2 || !direction)
+        throw new Error('motors.turn принимает направление "left" или "right" и мощность.');
+      const percent = power(args[1]);
+      return sides.flatMap((side) => drive(side, side === direction ? -percent : percent));
+    }
     default: {
       const stopping = call[1] === 'motors.stop';
       if (stopping ? args.length > 1 : args.length !== 3)
@@ -77,12 +99,12 @@ function lowerCommand(text: string): string[] {
       const side = /^(['"])(left|right|all)\1$/.exec(args[0] ?? '"all"')?.[2];
       if (side !== 'all' && side !== 'left' && side !== 'right')
         throw new Error('Выберите мотор "left", "right" или "all".');
-      if (!stopping && !/^(['"])forward\1$/.test(args[1]!))
-        throw new Error(
-          'Для штатной схемы доступно направление "forward". Для заднего хода нужен реверсивный драйвер.',
-        );
-      const pwm = stopping ? 0 : power(args[2]);
-      return outputPins[side].map((pin) => write(pin, pwm));
+      const selected = side === 'all' ? sides : ([side] as const);
+      if (stopping) return selected.map(stop);
+      const direction = /^(['"])(forward|backward)\1$/.exec(args[1]!)?.[2];
+      if (!direction) throw new Error('Выберите направление "forward" или "backward".');
+      const percent = power(args[2]) * (direction === 'forward' ? 1 : -1);
+      return selected.flatMap((motor) => drive(motor, percent));
     }
   }
 }
@@ -151,9 +173,9 @@ export function compileStudioDrive(
       (section === 'loop' ? loop : setup).push(...lowerCommand(line.text));
     }
     if (section && !bodyIndent) throw new Error('В теле функции нужна команда или pass.');
-    if (!loop.length) setup.push('digitalWrite(5, LOW);', 'digitalWrite(6, LOW);');
+    if (!functions.has('loop')) setup.push(...sides.map(stop));
     const body = (lines: string[]) => lines.map((line) => '  ' + line).join('\n');
-    const sketch = `void setup()\n{\n  pinMode(5, OUTPUT);\n  pinMode(6, OUTPUT);\n${body(setup)}\n}\n\nvoid loop()\n{\n${body(loop.length ? loop : ['delay(20);'])}\n}\n`;
+    const sketch = `void setup()\n{\n${body([...configure, ...setup])}\n}\n\nvoid loop()\n{\n${body(loop.length ? loop : ['delay(20);'])}\n}\n`;
     return { ok: true, sketch };
   } catch (error) {
     return {
@@ -176,31 +198,108 @@ export function prepareStudioDriveProject(
   );
   const compiled = compileStudioDrive(project.studioDrive.source);
   const measurement = measureRoboticsDistance(project.world, project.world.initialPose);
-  const circuit = {
+  type Circuit = RoboticsProject['circuit'];
+  const driverId = 'studio-l298n';
+  const retained = new Set([...Object.values(bindings), 'battery']);
+  const motorIds = new Set([bindings.leftMotorId, bindings.rightMotorId]);
+  const connect = (
+    componentId: string,
+    terminal: string,
+    driverTerminal: string,
+  ): Circuit['connections'][number] => ({
+    id: `studio-wire-${driverTerminal}`,
+    from: { componentId, terminal },
+    to: { componentId: driverId, terminal: driverTerminal },
+  });
+  // Replace only the preset's two low-side switches. The battery, HC-SR04,
+  // Uno, TT profiles and field bindings keep their canonical component IDs.
+  const driver: Circuit['components'][number] = {
+    id: driverId,
+    kind: 'visual',
+    componentTypeId: 'l298n-motor-driver',
+    variantId: 'l298n-motor-driver',
+    electricalModelId: 'l298n-dual-hbridge',
+    electricalModelVersion: 1,
+    modelProfileId: 'l298n-red-43mm-v1',
+    modelProfileVersion: 1,
+    name: 'L298N',
+    position: { x: 760, y: 320 },
+    value: 0,
+    pinIds: [
+      '+12V',
+      'GND',
+      '+5V',
+      'OUT1',
+      'OUT2',
+      'OUT3',
+      'OUT4',
+      'IN1',
+      'IN2',
+      'IN3',
+      'IN4',
+      'ENA',
+      'ENB',
+    ],
+    stateProperties: {
+      enaJumperInstalled: false,
+      enbJumperInstalled: false,
+      regulatorJumperInstalled: false,
+    },
+  };
+  const circuit: Circuit = {
     ...preset.circuit,
-    components: preset.circuit.components.map((component): typeof component => {
-      if (component.id === bindings.boardId)
-        return {
-          ...component,
-          stateProperties: {
-            arduinoCodeMode: 'text',
-            arduinoSource: compiled.ok && compatible ? compiled.sketch : stoppedSketch,
-            arduinoInputPins: [],
-            arduinoSerialOpen: false,
-            arduinoBaudRate: 9600,
-          },
-        };
-      if (component.id === bindings.distanceSensorId)
-        return {
-          ...component,
-          stateProperties: {
-            ...component.stateProperties,
-            echoAvailable: measurement.status === 'ok',
-            ...(measurement.status === 'ok' ? { distanceMeters: measurement.distanceMeters } : {}),
-          },
-        };
-      return component;
-    }),
+    connections: [
+      ...preset.circuit.connections.filter(({ from, to }) =>
+        [from, to].every(
+          ({ componentId }) => retained.has(componentId) && !motorIds.has(componentId),
+        ),
+      ),
+      connect('battery', 'BAT+', '+12V'),
+      connect('battery', 'BAT-', 'GND'),
+      connect(bindings.boardId, 'power-5v', '+5V'),
+      connect(bindings.leftMotorId, 'positive', 'OUT1'),
+      connect(bindings.leftMotorId, 'negative', 'OUT2'),
+      connect(bindings.rightMotorId, 'positive', 'OUT3'),
+      connect(bindings.rightMotorId, 'negative', 'OUT4'),
+      ...sides.flatMap((side) => {
+        const { enable, first, second, en, in1, in2 } = channels[side];
+        return [
+          connect(bindings.boardId, `d${enable}`, en),
+          connect(bindings.boardId, `d${first}`, in1),
+          connect(bindings.boardId, `d${second}`, in2),
+        ];
+      }),
+    ],
+    components: [
+      ...preset.circuit.components
+        .filter(({ id }) => retained.has(id))
+        .map((component): typeof component => {
+          if (component.id === bindings.boardId)
+            return {
+              ...component,
+              stateProperties: {
+                arduinoCodeMode: 'text',
+                arduinoSource: compiled.ok && compatible ? compiled.sketch : stoppedSketch,
+                arduinoInputPins: [],
+                arduinoSerialOpen: false,
+                arduinoBaudRate: 9600,
+              },
+            };
+          if (component.id === bindings.distanceSensorId)
+            return {
+              ...component,
+              stateProperties: {
+                ...component.stateProperties,
+                echoAvailable: measurement.status === 'ok',
+                ...(measurement.status === 'ok'
+                  ? { distanceMeters: measurement.distanceMeters }
+                  : {}),
+              },
+            };
+          return component;
+        }),
+      driver,
+    ],
   };
   const prepared = { ...project, circuit };
   if (!compatible)

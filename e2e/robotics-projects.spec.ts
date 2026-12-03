@@ -658,7 +658,7 @@ test('Studio simple code saves, drives both motors and stops the account robot o
   const simple = page.getByRole('button', { name: 'Простой код', exact: true });
   const editor = page.getByRole('textbox', { name: 'Простой код робота', exact: true });
   const run = page.getByRole('button', { name: 'Запустить', exact: true });
-  const source = 'motors.set("all", "forward", 100)\nwait(0.55)\nmotors.stop()';
+  const source = 'motors.set("all", "forward", 40)\nwait(0.55)\nmotors.stop()';
   await code.click();
   await simple.click();
   await editor.fill('motors.stop()\nwait(');

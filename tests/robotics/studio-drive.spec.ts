@@ -48,7 +48,8 @@ while True:
   loop()
 `;
     const sketch = generatedSketch(straight);
-    expect(sketch).toContain('analogWrite(5, 115);\n  analogWrite(6, 115);\n  delay(20);');
+    expect(sketch).toContain('analogWrite(5, 115);');
+    expect(sketch).toContain('analogWrite(6, 115);\n  delay(20);');
     expect(
       prepareStudioDriveProject(projectWith(straight.replace('wait(0.02)', 'sensors.distance()')))
         .ok,
@@ -119,6 +120,47 @@ while True:
     expect(sketch.split('void loop()')[1]).not.toContain('digitalWrite(5');
   });
 
+  function observeDrive(source: string, horizon = 15_000) {
+    const prepared = prepareStudioDriveProject(projectWith(source));
+    if (!prepared.ok) throw new Error(prepared.message);
+    const request = { requestedHorizonMicroseconds: horizon, inputEvents: [], maxEvents: 1024 };
+    let step = advanceElectronicsToHorizon(prepared.project.circuit, {
+      ...request,
+      state: resetElectronicsTimedState(),
+    });
+    while (step.executionStatus === 'yielded')
+      step = advanceElectronicsToHorizon(prepared.project.circuit, {
+        ...request,
+        state: step.state,
+      });
+    if (step.executionStatus !== 'ready' || !step.observation.solved)
+      throw new Error(JSON.stringify(step.diagnostics));
+    return step.observation.components;
+  }
+
+  it('preserves setup power through a declared idle loop and resolves both actual TT shafts at 30% and 75% PWM', () => {
+    const observation = observeDrive('def setup():\n  motors.wheels(30,75)\ndef loop():\n  pass');
+    const left = observation.find(({ componentId }) => componentId === 'left-motor')!;
+    const right = observation.find(({ componentId }) => componentId === 'right-motor')!;
+    expect(left.outputRpm).toBeGreaterThan(0);
+    expect(right.outputRpm).toBeGreaterThan(left.outputRpm!);
+  });
+
+  it.each([
+    ['motors.wheels(-60,60)', -1, 1],
+    ['motors.turn("right",60)', 1, -1],
+    ['motors.set("all","backward",100)', -1, -1],
+  ] as const)('resolves signed shaft motion for %s', (command, leftSign, rightSign) => {
+    const observation = observeDrive(command + '\nwait(0.1)');
+    for (const [side, sign] of [
+      ['left', leftSign],
+      ['right', rightSign],
+    ] as const) {
+      const motor = observation.find(({ componentId }) => componentId === side + '-motor')!;
+      expect(sign * motor.outputRpm!).toBeGreaterThan(0);
+    }
+  });
+
   it('honours the implicit stop at the end of a one-shot script', () => {
     const sketch = generatedSketch('motors.wheels(100,100)\nwait(0.00005)');
     expect(sketch).toContain(
@@ -127,9 +169,9 @@ while True:
   });
 
   it.each([
-    'motors.turn("left", 50)',
-    'motors.set("all","backward",30)',
-    'motors.wheels(-1, 70)',
+    'motors.turn("around", 50)',
+    'motors.set("all","backward",-30)',
+    'motors.wheels(-101, 70)',
     'motors.set("left","forward",101)',
     'digitalWrite(5, HIGH);',
     'wait(1); arbitrary()',

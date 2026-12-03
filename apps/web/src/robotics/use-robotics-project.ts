@@ -167,14 +167,23 @@ export function useRoboticsSource(
         return false;
       }
       try {
-        publish(withRoboticsWorld(sourceRef.current, world));
+        const authored = sourceRef.current;
+        if (authored.studioDrive?.active) {
+          const updated = withRoboticsWorld(
+            { ...authored, circuit: prepare(authored).circuit },
+            world,
+          );
+          publish({ ...authored, world: updated.world });
+        } else {
+          publish(withRoboticsWorld(authored, world));
+        }
         return true;
       } catch (reason) {
         setNotice(messageOf(reason));
         return false;
       }
     },
-    [publish],
+    [prepare, publish],
   );
   const enableExtendedField = useCallback((): boolean => {
     if (runningRef.current) {
