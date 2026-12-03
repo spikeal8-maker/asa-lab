@@ -4,6 +4,7 @@ import { parseStudioBlockWorkspace, type StudioBlockWorkspace } from '@asa-lab/r
 import scratchZoomInUrl from '../../node_modules/scratch-blocks/media/zoom-in.svg?url';
 import { ARDUINO_SCRATCH_THEME } from '../electronics/arduino-block-appearance';
 import { registerArduinoBlockDefinitions } from '../electronics/arduino-block-definitions';
+import { migrateLegacyArduinoWorkspaceState } from '../electronics/arduino-block-schema';
 
 // The robot_* types, field names and DO inputs are Studio's simple drive vocabulary.
 const choices = [
@@ -117,7 +118,7 @@ export const StudioDriveBlocks = forwardRef<
   const nativeStamp = useRef('');
   const [target, setTarget] = useState('robot_start');
   const [command, setCommand] = useState<Command>('robot_motors');
-  const [palette, setPalette] = useState(false);
+  const [palette, setPalette] = useState<'drive' | 'control' | null>(null);
   const [notice, setNotice] = useState('');
 
   function snapshot(board: Scratch.WorkspaceSvg) {
@@ -179,7 +180,7 @@ export const StudioDriveBlocks = forwardRef<
     });
     workspace.current = board;
     board.getFlyout()?.hide();
-    setPalette(false);
+    setPalette(null);
     restore(board, latest.current.value);
     const publish = (event: Scratch.Events.Abstract) => {
       if (!readOnly && !event.isUiEvent && workspace.current === board && !board.isDragging())
@@ -233,43 +234,69 @@ export const StudioDriveBlocks = forwardRef<
     }
     flush();
   }
-  function togglePalette() {
+  function togglePalette(category: 'drive' | 'control') {
     const flyout = workspace.current?.getFlyout();
     if (!flyout || readOnly) return;
-    if (palette) flyout.hide();
-    else flyout.show(flyoutItems);
-    setPalette(!palette);
+    if (palette === category) {
+      flyout.hide();
+      setPalette(null);
+    } else {
+      flyout.show(
+        flyoutItems.filter((item) => (item.type === 'asa_wait') === (category === 'control')),
+      );
+      setPalette(category);
+    }
   }
 
   return (
     <section className="robotics-studio-blocks" aria-label="Блоки робота">
-      <div className="robotics-studio-block-tools">
-        <button type="button" aria-pressed={palette} disabled={readOnly} onClick={togglePalette}>
-          Палитра
+      <div className="studio-block-categories" role="group" aria-label="Категории блоков">
+        <details className="studio-block-insert">
+          <summary aria-label="Вставить блок в стек" title="Вставить блок в стек">
+            ☰
+          </summary>
+          <div className="robotics-studio-block-tools">
+            <select
+              aria-label="Стек программы"
+              value={target}
+              disabled={readOnly}
+              onChange={(event) => setTarget(event.target.value)}
+            >
+              <option value="robot_start">При запуске</option>
+              <option value="robot_forever">Повторять всегда</option>
+            </select>
+            <select
+              aria-label="Команда"
+              value={command}
+              disabled={readOnly}
+              onChange={(event) => setCommand(event.target.value as Command)}
+            >
+              {choices.map(([type, label]) => (
+                <option key={type} value={type}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <button type="button" disabled={readOnly} onClick={append}>
+              Добавить блок
+            </button>
+          </div>
+        </details>
+        <button
+          type="button"
+          aria-pressed={palette === 'drive'}
+          disabled={readOnly}
+          onClick={() => togglePalette('drive')}
+        >
+          Движение
         </button>
-        <select
-          aria-label="Стек программы"
-          value={target}
+        <button
+          type="button"
+          aria-pressed={palette === 'control'}
           disabled={readOnly}
-          onChange={(event) => setTarget(event.target.value)}
+          onClick={() => togglePalette('control')}
         >
-          <option value="robot_start">При запуске</option>
-          <option value="robot_forever">Повторять всегда</option>
-        </select>
-        <select
-          aria-label="Команда"
-          value={command}
-          disabled={readOnly}
-          onChange={(event) => setCommand(event.target.value as Command)}
-        >
-          {choices.map(([type, label]) => (
-            <option key={type} value={type}>
-              {label}
-            </option>
-          ))}
-        </select>
-        <button type="button" disabled={readOnly} onClick={append}>
-          Добавить блок
+          Управление
         </button>
       </div>
       <div ref={host} className="robotics-studio-workspace" />
@@ -281,3 +308,82 @@ export const StudioDriveBlocks = forwardRef<
     </section>
   );
 });
+
+/** Read-only observer for the authored graph. It never writes back into the editor. */
+export function StudioProgramMonitor({
+  workspace,
+  arduinoWorkspace,
+  source,
+}: {
+  readonly workspace: StudioBlockWorkspace | undefined;
+  readonly arduinoWorkspace: string;
+  readonly source: string;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const [ready, setReady] = useState(false);
+  useLayoutEffect(() => {
+    const el = host.current;
+    if (!el || !el.clientWidth || (!workspace && !arduinoWorkspace)) {
+      setReady(false);
+      return;
+    }
+    registerDriveBlocks();
+    let board: Scratch.WorkspaceSvg | undefined;
+    let observer: ResizeObserver | undefined;
+    try {
+      const state = workspace
+        ? { blocks: workspace.blocks }
+        : migrateLegacyArduinoWorkspaceState(JSON.parse(arduinoWorkspace));
+      board = Scratch.inject(el, {
+        media: new URL('.', new URL(scratchZoomInUrl, document.baseURI)).href,
+        readOnly: true,
+        sounds: false,
+        trashcan: false,
+        scrollbars: false,
+        scratchTheme: Scratch.ScratchBlocksTheme.CLASSIC,
+        theme: ARDUINO_SCRATCH_THEME,
+        zoom: { controls: false, wheel: false, startScale: 0.6, minScale: 0.12, maxScale: 0.82 },
+      });
+      const group = Scratch.Events.getGroup();
+      const recordUndo = Scratch.Events.getRecordUndo();
+      try {
+        Scratch.serialization.workspaces.load(state, board);
+      } catch (error) {
+        Scratch.Events.setGroup(group);
+        Scratch.Events.setRecordUndo(recordUndo);
+        Scratch.utils.dom.stopTextWidthCache();
+        board.setResizesEnabled(true);
+        throw error;
+      }
+      const fit = () => {
+        if (board && el.clientWidth && el.clientHeight) {
+          Scratch.svgResize(board);
+          board.zoomToFit();
+        }
+      };
+      void Scratch.renderManagement.finishQueuedRenders().then(fit);
+      observer = new ResizeObserver(fit);
+      observer.observe(el);
+      setReady(true);
+    } catch {
+      board?.dispose();
+      board = undefined;
+      setReady(false);
+    }
+    return () => {
+      observer?.disconnect();
+      board?.dispose();
+      board = undefined;
+    };
+  }, [workspace, arduinoWorkspace]);
+  return (
+    <div className="studio-code-monitor-body">
+      <div className="studio-monitor-scratch" ref={host} aria-label="Блоки наблюдаемой программы" />
+      {!ready && (
+        <pre className="studio-monitor-source" tabIndex={0} aria-label="Код наблюдаемой программы">
+          {source}
+        </pre>
+      )}
+    </div>
+  );
+}

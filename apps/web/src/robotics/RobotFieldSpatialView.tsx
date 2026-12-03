@@ -547,6 +547,8 @@ function createViewport(
       try {
         renderer.render(drawing.scene, camera());
         canvas.dataset.rendered = 'true';
+        canvas.dataset.studioCad =
+          drawing.scene.getObjectByName('robot')?.userData.studioCad ?? 'loading';
         canvas.dataset.gridRendered = String(getProps().showGrid);
         canvas.dataset.robotGeometry = JSON.stringify(drawing.robotGeometry);
         canvas.dataset.renderCount = String(Number(canvas.dataset.renderCount ?? 0) + 1);
@@ -564,8 +566,7 @@ function createViewport(
             selectedView === 'side'
               ? side.zoom / FIELD_CAMERA_NORMAL_MAGNIFICATION
               : orbitFitDistance /
-                  Math.max(0.001, perspective.position.distanceTo(controls!.target)) /
-                  FIELD_CAMERA_NORMAL_MAGNIFICATION,
+                  Math.max(0.001, perspective.position.distanceTo(controls!.target)),
           );
         // Read-only browser evidence from the actual rendered camera, never an alternate transform.
         canvas.dataset.camera = JSON.stringify([
@@ -620,7 +621,7 @@ function createViewport(
         (extent * 0.54) /
         (Math.tan(THREE.MathUtils.degToRad(19)) * Math.min(1, Math.max(0.1, aspect)));
       orbitFitDistance = distance;
-      viewOffset.set(0.72, -1, 0.98).normalize().multiplyScalar(distance);
+      viewOffset.set(0.78, -1.15, 0.97).normalize().multiplyScalar(distance);
       perspective.position.copy(controls.target).add(viewOffset);
     }
     fittedViews.add(selectedView);
@@ -665,7 +666,8 @@ function createViewport(
       fit();
     } else if (view !== 'top') {
       fit();
-      // Normal 100% is twice the former whole-field fit, centred on the real subject.
+      if (view === 'orbit') return;
+      // The side inspector starts at the robot.
       const pose = getProps().state?.pose ?? getProps().world.initialPose;
       const delta = new THREE.Vector3(pose.xMeters, pose.yMeters, controls.target.z).sub(
         controls.target,
@@ -729,7 +731,7 @@ function createViewport(
       drawing?.dispose();
       drawing =
         getProps().subject === 'robot'
-          ? createRobotSpatialScene(world)
+          ? createRobotSpatialScene(world, invalidate)
           : createFieldSpatialScene(world, invalidate);
       source = world;
       if (resize || getProps().subject === 'robot') {

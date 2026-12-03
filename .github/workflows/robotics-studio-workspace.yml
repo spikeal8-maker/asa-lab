@@ -1,0 +1,91 @@
+name: Robotics Studio workspace
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/web/src/robotics/**'
+      - 'contexts/robotics/**'
+      - 'e2e/robotics-projects.spec.ts'
+      - '.github/workflows/robotics-studio-workspace.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: robotics-studio-workspace-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  workspace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: docker.io/library/postgres@sha256:e9243ab06e47223dedeb3c129fa9ece8d37f506bdc6ee943afb9335f98bb4854
+        env:
+          POSTGRES_DB: robotics_workspace_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: workspace-ci-test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d robotics_workspace_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      ASA_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      VITE_ASA_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      NX_DAEMON: 'false'
+      NX_SKIP_NX_CACHE: 'true'
+      TEST_DATABASE_URL: postgresql://postgres:workspace-ci-test@127.0.0.1:5432/robotics_workspace_test
+      APP_TEST_DATABASE_URL: postgresql://asalab_app:workspace-ci-test@127.0.0.1:5432/robotics_workspace_test
+      MIGRATION_DATABASE_URL: postgresql://postgres:workspace-ci-test@127.0.0.1:5432/robotics_workspace_test
+      MIGRATION_EXPECT_DATABASE: robotics_workspace_test
+      MIGRATION_CONFIRM: APPLY:robotics_workspace_test
+      ASA_SEED_DEMO: 'false'
+      NODE_ENV: test
+      ASA_WEB_PORT: '4612'
+      ASA_WEB_ORIGIN: http://127.0.0.1:4612
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Build the exact candidate
+        env:
+          NODE_ENV: production
+        run: |
+          test "$(git rev-parse HEAD)" = "$ASA_BUILD_REVISION"
+          pnpm exec nx run-many -t build --projects=api,web --parallel=2
+          node -e 'if (require("./apps/web/dist/build-metadata.json").revision !== process.env.ASA_BUILD_REVISION) process.exit(1)'
+      - name: Set up the isolated account database
+        run: |
+          pnpm db:migrate
+          psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -c "ALTER ROLE asalab_app WITH LOGIN PASSWORD 'workspace-ci-test'"
+      - name: Fetch the pinned Studio reference for browser comparison
+        run: |
+          reference="$RUNNER_TEMP/studio-v29.html"
+          curl --fail --location --retry 2 --output "$reference" https://raw.githubusercontent.com/spikeal8-maker/asa-robotics-studio/7dfb84163d2822e83e573729babe1a11630e0802/main.html
+          test "$(git hash-object --no-filters "$reference")" = "6d2f26e47e01a6f42c31990512cc038bec7bb409"
+          echo "ASA_STUDIO_REFERENCE_FILE=$reference" >> "$GITHUB_ENV"
+      - name: Verify the workspace and capture both interfaces
+        run: pnpm exec playwright test e2e/robotics-projects.spec.ts --grep 'Studio workspace visual' --workers=1 --retries=0 --reporter=list
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: robotics-studio-workspace-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            e2e/artifacts/robotics-studio-workspace
+            reports/playwright
+            apps/web/dist/build-metadata.json
+          retention-days: 14

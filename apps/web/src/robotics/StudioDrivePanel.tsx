@@ -59,20 +59,6 @@ export const StudioDrivePanel = forwardRef<
     }),
     [],
   );
-  function selectMode(next: 'blocks' | 'python') {
-    if (running || mode === next) return;
-    const workspace = blocks.current?.flush() ?? graph;
-    let nextSource = source;
-    if (next === 'python' && program.pythonEdited === false) {
-      try {
-        nextSource = generateStudioBlockPython(workspace);
-      } catch {
-        // Show the block diagnostic until this program can be opened as Python.
-        return;
-      }
-    }
-    onChange({ ...program, mode: next, source: nextSource, workspace });
-  }
   function editCopy() {
     if (running) return;
     const workspace = blocks.current?.flush() ?? graph;
@@ -97,24 +83,6 @@ export const StudioDrivePanel = forwardRef<
 
   return (
     <div className="robotics-studio-drive">
-      <div className="robotics-studio-mode-bar" role="group" aria-label="Вид простой программы">
-        <button
-          type="button"
-          aria-pressed={mode === 'blocks'}
-          disabled={running}
-          onClick={() => selectMode('blocks')}
-        >
-          Блоки
-        </button>
-        <button
-          type="button"
-          aria-pressed={mode === 'python'}
-          disabled={running}
-          onClick={() => selectMode('python')}
-        >
-          Python
-        </button>
-      </div>
       {mode === 'blocks' ? (
         <>
           <StudioDriveBlocks
@@ -123,7 +91,8 @@ export const StudioDrivePanel = forwardRef<
             readOnly={running}
             onChange={(workspace) => onChange({ ...program, workspace })}
           />
-          <div className="robotics-studio-python-preview">
+          <details className="robotics-studio-python-preview">
+            <summary>Python из блоков</summary>
             <header>
               <label htmlFor={inputId}>Python из блоков</label>
               <button type="button" disabled={running || !generated} onClick={editCopy}>
@@ -131,7 +100,7 @@ export const StudioDrivePanel = forwardRef<
               </button>
             </header>
             <textarea id={inputId} readOnly wrap="off" spellCheck={false} value={generated} />
-          </div>
+          </details>
         </>
       ) : (
         <>

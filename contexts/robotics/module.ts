@@ -8,6 +8,8 @@ import {
 } from '@asa-lab/module-sdk';
 import {
   createInitialRoboticsProject,
+  createStudioBlockWorkspace,
+  generateStudioBlockPython,
   parseRoboticsProject,
   type RoboticsProject,
 } from './domain/document.js';
@@ -274,7 +276,19 @@ export const ROBOTICS_MODULE = defineModule<RoboticsProject>(
     },
   },
   {
-    createEmptyProject: createInitialRoboticsProject,
+    createEmptyProject: () => {
+      const workspace = createStudioBlockWorkspace();
+      return {
+        ...createInitialRoboticsProject(),
+        studioDrive: {
+          active: true,
+          mode: 'blocks',
+          pythonEdited: false,
+          source: generateStudioBlockPython(workspace),
+          workspace,
+        },
+      };
+    },
     validate: (payload) => {
       const parsed = parseRoboticsProject(payload);
       return parsed.ok

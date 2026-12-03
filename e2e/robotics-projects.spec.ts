@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import type { PublicRoboticsArtifactV6 } from '../packages/contracts/src/public-robotics-artifact-v6';
 import type { Project, ProjectDraft } from '../contexts/projects/domain/project';
@@ -28,9 +29,7 @@ async function sideRuler(page: Page) {
     ruler.evaluate((element) => {
       const bar = element.querySelector<HTMLElement>('.robotics-side-scale-bar');
       const canvas = element.parentElement?.querySelector('canvas');
-      const toolbar = document.querySelector<HTMLElement>(
-        '#robotics-panel-field .robotics-field-toolbar',
-      );
+      const toolbar = document.querySelector<HTMLElement>('.robotics-field-toolbar');
       if (!bar || !canvas || !toolbar)
         throw new Error('Side ruler lost its real canvas/bar/toolbar');
       if (
@@ -76,8 +75,7 @@ async function sideRuler(page: Page) {
         viewport: viewport.toJSON(),
         bounds: element.getBoundingClientRect().toJSON(),
         toolbar: toolbar.getBoundingClientRect().toJSON(),
-        toolbarCount: document.querySelectorAll('#robotics-panel-field .robotics-field-toolbar')
-          .length,
+        toolbarCount: document.querySelectorAll('.robotics-field-toolbar').length,
       };
     });
   await expect.poll(async () => (await read()).error).toBeLessThanOrEqual(1);
@@ -248,14 +246,17 @@ async function openFieldSettings(page: Page): Promise<void> {
  * The old test assumed palette and selected properties were visible together;
  * do not weaken any test, timer, world assertion or publication gate.
  */
-async function showObjectCatalog(page: Page): Promise<void> {
+async function showObjectCatalog(
+  page: Page,
+  section: 'Предметы' | 'Трасса' = 'Предметы',
+): Promise<void> {
   const toggle = page.getByRole('button', { name: 'Элементы поля', exact: true });
   if ((await toggle.isVisible()) && (await toggle.getAttribute('aria-expanded')) !== 'true')
     await toggle.click();
   await ensureFieldDockVisible(page);
   const tab = page
     .locator('#robotics-field-catalog')
-    .getByRole('tab', { name: 'Объекты', exact: true });
+    .getByRole('tab', { name: section, exact: true });
   await tab.click();
   await expect(page.getByTestId('robotics-field-palette')).toBeVisible();
 }
@@ -263,6 +264,7 @@ async function showObjectCatalog(page: Page): Promise<void> {
 /** Select the real scene object, not the removed right-hand object list.
  * This exercises the new floating editor and keeps all object invariants. */
 async function selectFieldObject(page: Page, key: string): Promise<void> {
+  await fieldPrimaryButton(page, 'Сверху').click();
   const dismissInspector = page.getByRole('button', { name: 'Закрыть параметры объекта' });
   if (await dismissInspector.isVisible()) await dismissInspector.click();
   const closeCatalog = page.getByRole('button', { name: 'Закрыть каталог элементов' });
@@ -630,6 +632,15 @@ async function cardPreview(page: Page, title: string): Promise<Locator> {
   return card;
 }
 
+async function selectArduinoProjectMode(page: Page) {
+  await page.getByRole('tab', { name: 'Код', exact: true }).click();
+  await page
+    .getByRole('combobox', { name: 'Режим программирования', exact: true })
+    .selectOption('arduino');
+  await expect(page.getByTestId('arduino-block-workspace')).toBeVisible();
+  await page.getByRole('tab', { name: 'Поле', exact: true }).click();
+}
+
 async function createStudioAccountProject(page: Page, author: string) {
   mkdirSync(EVIDENCE, { recursive: true });
   const failures = collectBrowserFailures(page, {
@@ -653,6 +664,123 @@ async function createStudioAccountProject(page: Page, author: string) {
   return { projectId, failures };
 }
 
+test('Studio workspace visual matches the field and code layout on desktop and remains usable on a phone', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(150_000);
+  const directory = 'e2e/artifacts/robotics-studio-workspace';
+  mkdirSync(directory, { recursive: true });
+  const viewport = { width: 1440, height: 900 };
+  const referenceFile = process.env['ASA_STUDIO_REFERENCE_FILE'];
+  if (referenceFile) {
+    const referenceContext = await browser.newContext({ viewport });
+    try {
+      const reference = await referenceContext.newPage();
+      await reference.goto(pathToFileURL(referenceFile).href);
+      for (const section of ['field', 'program'] as const) {
+        const tab = reference.locator(`.nav-tab[data-tab="${section}"]`);
+        await tab.click();
+        await expect(tab).toHaveAttribute('aria-selected', 'true');
+        if (section === 'field') {
+          await expect(reference.locator('#main-host canvas').first()).toBeVisible({
+            timeout: 20_000,
+          });
+          await expect(reference.locator('.fu-card-grid button').first()).toBeVisible();
+        } else {
+          await expect(reference.locator('select[data-representation]')).toHaveValue(
+            'simple:blocks',
+          );
+          await expect(
+            reference.locator('#main-host .blocklyBlockCanvas > g[data-id]').first(),
+          ).toBeVisible({ timeout: 20_000 });
+        }
+        await reference.evaluate(async () => {
+          await document.fonts.ready;
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          );
+        });
+        await reference.screenshot({ path: `${directory}/studio-${section}.png` });
+      }
+    } finally {
+      await referenceContext.close();
+    }
+  }
+  const { failures } = await createStudioAccountProject(page, 'Автор визуальной проверки');
+  const shell = page.getByTestId('robotics-lab');
+  const field = shell.locator('#robotics-panel-field .robotics-field-stage');
+  const robot = shell.locator('#robotics-panel-robot');
+  const form = shell.getByRole('combobox', { name: 'Режим программирования', exact: true });
+  const requireBox = async (locator: Locator) => {
+    await expect(locator).toBeVisible();
+    const box = await locator.boundingBox();
+    if (!box || box.width < 1 || box.height < 1)
+      throw new Error('Панель не получила видимую область.');
+    return box;
+  };
+  const geometry: Record<string, { x: number; y: number; width: number; height: number }> = {};
+  await shell.getByRole('tab', { name: 'Поле', exact: true }).click();
+  const navigation = await requireBox(
+    shell.getByRole('tablist', { name: 'Разделы робототехники' }),
+  );
+  const toolbar = await requireBox(shell.locator('.studio-context-toolbar'));
+  expect(Math.abs(navigation.x + navigation.width / 2 - viewport.width / 2)).toBeLessThan(145);
+  expect(toolbar.y).toBeGreaterThanOrEqual(navigation.y + navigation.height - 5);
+  geometry.field = await requireBox(field);
+  geometry.observedRobot = await requireBox(robot);
+  geometry.catalog = await requireBox(shell.locator('.robotics-scene-inspector'));
+  expect(geometry.observedRobot.x + geometry.observedRobot.width).toBeLessThanOrEqual(
+    geometry.field.x + 3,
+  );
+  expect(geometry.catalog.x).toBeGreaterThanOrEqual(geometry.field.x + geometry.field.width - 3);
+  await expect(robot.locator('canvas[data-studio-cad="ready"]')).toBeVisible();
+  await expect(field.locator('canvas[data-studio-cad="ready"]')).toBeVisible();
+  await page.screenshot({ path: `${directory}/lab-field.png` });
+
+  await shell.getByRole('tab', { name: 'Код', exact: true }).click();
+  await expect(form).toHaveValue('blocks');
+  const blocks = shell.getByRole('region', { name: 'Блоки робота', exact: true });
+  await expect(
+    blocks.locator('.blocklyBlockCanvas [data-id="studio-start"]').first(),
+  ).toBeVisible();
+  await expect(field.getByTestId('robotics-field-spatial')).toHaveAttribute(
+    'data-field-view',
+    'top',
+  );
+  geometry.previewField = await requireBox(field);
+  geometry.previewRobot = await requireBox(robot);
+  geometry.program = await requireBox(blocks);
+  expect(geometry.previewRobot.y).toBeGreaterThanOrEqual(
+    geometry.previewField.y + geometry.previewField.height - 3,
+  );
+  expect(geometry.program.x).toBeGreaterThanOrEqual(
+    geometry.previewField.x + geometry.previewField.width - 3,
+  );
+  expect(geometry.program.width).toBeGreaterThan(viewport.width * 0.5);
+  await expect(robot.locator('canvas[data-studio-cad="ready"]')).toBeVisible();
+  await page.screenshot({ path: `${directory}/lab-program.png` });
+
+  await shell.getByRole('tab', { name: 'Электроника', exact: true }).click();
+  geometry.electronics = await requireBox(shell.locator('#robotics-panel-electronics'));
+  expect(geometry.electronics.x).toBeGreaterThanOrEqual(
+    (await requireBox(field)).x + (await requireBox(field)).width - 3,
+  );
+  await page.screenshot({ path: `${directory}/lab-electronics.png` });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shell.getByRole('tab', { name: 'Код', exact: true }).click();
+  await form.selectOption('python');
+  await expect(shell.getByRole('textbox', { name: 'Простой код робота' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+  await page.screenshot({ path: `${directory}/lab-phone.png` });
+  writeFileSync(
+    `${directory}/layout.json`,
+    JSON.stringify({ revision: process.env['ASA_BUILD_REVISION'], viewport, geometry }, null, 2),
+  );
+  failures.assertEmpty();
+});
+
 test('Studio simple code saves, drives both motors and stops the account robot on the field', async ({
   page,
 }) => {
@@ -660,13 +788,12 @@ test('Studio simple code saves, drives both motors and stops the account robot o
   const { projectId, failures } = await createStudioAccountProject(page, 'Автор программы моторов');
   const original = (await readProject(page, projectId)).draft.document;
   const code = page.getByRole('tab', { name: 'Код', exact: true });
-  const simple = page.getByRole('button', { name: 'Простой код', exact: true });
+  const mode = page.getByRole('combobox', { name: 'Режим программирования', exact: true });
   const editor = page.getByRole('textbox', { name: 'Простой код робота', exact: true });
   const run = page.getByRole('button', { name: 'Запустить', exact: true });
   const source = 'motors.set("all", "forward", 40)\nwait(0.55)\nmotors.stop()';
   await code.click();
-  await simple.click();
-  await page.getByRole('button', { name: 'Python', exact: true }).click();
+  await mode.selectOption('python');
   await editor.fill('motors.stop()\nwait(');
   await expect(page.locator('#robotics-panel-program').getByRole('alert')).toBeVisible();
   await expect(run).toBeDisabled();
@@ -677,7 +804,7 @@ test('Studio simple code saves, drives both motors and stops the account robot o
   expect(persisted.circuit).toEqual(original.circuit);
   await page.reload();
   await code.click();
-  await expect(simple).toHaveAttribute('aria-pressed', 'true');
+  await expect(mode).toHaveValue('python');
   await expect(editor).toHaveValue(source);
   await page.getByRole('tab', { name: 'Электроника', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Готовая электрическая схема' })).toBeVisible();
@@ -693,7 +820,7 @@ test('Studio simple code saves, drives both motors and stops the account robot o
   );
   await page.getByRole('button', { name: 'Остановить', exact: true }).click();
   await code.click();
-  await page.getByRole('button', { name: 'Arduino', exact: true }).click();
+  await mode.selectOption('arduino');
   await expect(page.getByTestId('arduino-block-workspace')).toBeVisible();
   const restored = (await saved(page, projectId)).draft.document;
   expect(restored.circuit).toEqual(original.circuit);
@@ -763,22 +890,27 @@ test('Studio simple blocks save their connected program and drive the account ro
     'Автор программы из блоков',
   );
   const code = page.getByRole('tab', { name: 'Код', exact: true });
-  const blocks = page.getByRole('button', { name: 'Блоки', exact: true });
-  const python = page.getByRole('button', { name: 'Python', exact: true });
+  const mode = page.getByRole('combobox', { name: 'Режим программирования', exact: true });
   const workspace = page.getByRole('region', { name: 'Блоки робота', exact: true });
   const canvas = workspace.locator('svg.blocklySvg > .blocklyWorkspace > .blocklyBlockCanvas');
   const preview = page.getByRole('textbox', { name: 'Python из блоков', exact: true });
+  async function showGenerated() {
+    if (!(await preview.isVisible())) {
+      await page.locator('summary').filter({ hasText: 'Python из блоков' }).click();
+    }
+  }
   const empty = 'def setup():\n    pass\n\ndef loop():\n    pass';
   const program =
     'def setup():\n    motors.set("all", "forward", 42)\n    wait(0.55)\n    motors.stop()\n\ndef loop():\n    pass';
   const personal = 'motors.stop()';
 
   await code.click();
-  await page.getByRole('button', { name: 'Простой код', exact: true }).click();
-  await expect(blocks).toHaveAttribute('aria-pressed', 'true');
+  await mode.selectOption('blocks');
+  await expect(mode).toHaveValue('blocks');
   await expect(canvas.locator('[data-id="studio-start"]')).toBeVisible();
   const forever = canvas.locator('[data-id="studio-forever"]');
   await expect(forever).toBeVisible();
+  await showGenerated();
   await expect(preview).not.toBeEditable();
   await expect.poll(async () => (await preview.inputValue()).trim()).toBe(empty);
   const hatPosition = () =>
@@ -800,6 +932,7 @@ test('Studio simple blocks save their connected program and drive the account ro
   const afterDrag = await hatPosition();
   expect(afterDrag.y - beforeDrag.y).toBeGreaterThan(20);
   await expect.poll(async () => (await preview.inputValue()).trim()).toBe(empty);
+  await workspace.locator('summary[aria-label="Вставить блок в стек"]').click();
   await workspace
     .getByRole('combobox', { name: 'Стек программы', exact: true })
     .selectOption('robot_start');
@@ -822,21 +955,23 @@ test('Studio simple blocks save their connected program and drive the account ro
   await expect(error).toBeVisible();
   await expect(error).toContainText('от 0 до 100');
   await expect(run).toBeDisabled();
-  await python.click();
-  await expect(blocks).toHaveAttribute('aria-pressed', 'true');
+  await mode.selectOption('python');
+  await expect(mode).toHaveValue('blocks');
   await expect(error).toBeVisible();
   await expect(run).toBeDisabled();
   await changePower('101', '42');
   await expect(error).not.toBeVisible();
   await expect(run).toBeEnabled();
   await expect(canvas.getByText('42', { exact: true })).toBeVisible();
+  await showGenerated();
   await expect.poll(async () => (await preview.inputValue()).trim()).toBe(program);
 
-  await python.click();
+  await mode.selectOption('python');
   const draft = page.getByRole('textbox', { name: 'Простой код робота', exact: true });
   await expect.poll(async () => (await draft.inputValue()).trim()).toBe(program);
   await draft.fill(personal);
-  await blocks.click();
+  await mode.selectOption('blocks');
+  await showGenerated();
   await expect.poll(async () => (await preview.inputValue()).trim()).toBe(program);
   const persisted = (await saved(page, projectId)).draft.document.studioDrive;
   expect(persisted).toMatchObject({
@@ -876,15 +1011,16 @@ test('Studio simple blocks save their connected program and drive the account ro
   expect(Math.abs(savedHat.y - afterDrag.y)).toBeLessThanOrEqual(1);
   await page.reload();
   await code.click();
-  await expect(blocks).toHaveAttribute('aria-pressed', 'true');
+  await expect(mode).toHaveValue('blocks');
   await expect(canvas.getByText('42', { exact: true })).toBeVisible();
   const reopened = await hatPosition();
   expect(Math.abs(reopened.x - savedHat.x)).toBeLessThanOrEqual(1);
   expect(Math.abs(reopened.y - savedHat.y)).toBeLessThanOrEqual(1);
+  await showGenerated();
   await expect.poll(async () => (await preview.inputValue()).trim()).toBe(program);
-  await python.click();
+  await mode.selectOption('python');
   await expect(draft).toHaveValue(personal);
-  await blocks.click();
+  await mode.selectOption('blocks');
   await expect(canvas.getByText('42', { exact: true })).toBeVisible();
   await page.screenshot({ path: `${EVIDENCE}/studio-blocks-editor.png`, fullPage: true });
 
@@ -927,6 +1063,7 @@ test('FIELD-EDIT-GESTURES UI_ONLY drags one Top candidate and moves the same sav
   const projectId = (await created.json()).project.id as string;
   await expect(page.getByTestId('robotics-account-editor')).toBeVisible();
   await page.getByRole('tab', { name: 'Поле', exact: true }).click();
+  await fieldPrimaryButton(page, 'Сверху').click();
   const initial = await saved(page, projectId);
   await showObjectCatalog(page);
   const paletteBall = page
@@ -1105,14 +1242,14 @@ test('FIELD-EDIT-GESTURES UI_ONLY drags one Top candidate and moves the same sav
   for (const width of [1440, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await closeFieldOverlay();
-    await page.getByRole('button', { name: 'Сверху', exact: true }).click();
+    await fieldPrimaryButton(page, 'Сверху').click();
     await page.getByRole('checkbox', { name: 'Привязка', exact: true }).check();
     await expect(page.getByRole('checkbox', { name: 'Привязка', exact: true })).toBeChecked();
     await selectFieldObject(page, 'ball:' + id);
     const close = page.getByRole('button', { name: 'Закрыть параметры объекта' });
     if (await close.isVisible()) await close.click();
     await closeFieldOverlay();
-    await page.getByRole('button', { name: 'Перспектива', exact: true }).click();
+    await fieldPrimaryButton(page, 'Перспектива').click();
     const canvas = page.getByTestId('robotics-field-spatial').locator('canvas');
     await expect(canvas).toBeVisible();
     await expect(page.locator('.robotics-spatial-notice')).toHaveCount(0);
@@ -1224,7 +1361,7 @@ test('FIELD-EDIT-GESTURES UI_ONLY drags one Top candidate and moves the same sav
   expect((await readProject(page, projectId)).draft.document).toEqual(committed.draft.document);
   await page.getByRole('tab', { name: 'Поле', exact: true }).click();
   await closeFieldOverlay();
-  await page.getByRole('button', { name: 'Сверху', exact: true }).click();
+  await fieldPrimaryButton(page, 'Сверху').click();
   await selectFieldObject(page, 'ball:' + id);
   const inspector = page.getByRole('button', { name: 'Закрыть параметры объекта' });
   if (await inspector.isVisible()) await inspector.click();
@@ -1237,7 +1374,7 @@ test('FIELD-EDIT-GESTURES UI_ONLY drags one Top candidate and moves the same sav
     .toBeGreaterThan(0);
   await page.getByRole('button', { name: 'Пауза', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Продолжить', exact: true })).toBeEnabled();
-  await page.getByRole('button', { name: 'Перспектива', exact: true }).click();
+  await fieldPrimaryButton(page, 'Перспектива').click();
   const paused = await page.getByTestId('robotics-time').getAttribute('data-microseconds');
   const canvas = page.getByTestId('robotics-field-spatial').locator('canvas');
   await page.getByRole('button', { name: 'К выделенному', exact: true }).click();
@@ -1252,7 +1389,7 @@ test('FIELD-EDIT-GESTURES UI_ONLY drags one Top candidate and moves the same sav
   );
   await page.mouse.up();
   await expect(canvas).toHaveAttribute('data-edit-preview', 'null');
-  await page.getByRole('button', { name: 'Сбоку', exact: true }).click();
+  await fieldPrimaryButton(page, 'Сбоку').click();
   await sideRuler(page);
   await canvas.focus();
   await canvas.press('ArrowRight');
@@ -1290,6 +1427,7 @@ test('SIDE-SCALE UI_ONLY calibrates the real side camera without changing the sa
   expect(created.status()).toBe(201);
   const projectId = (await created.json()).project.id as string;
   await expect(page.getByTestId('robotics-account-editor')).toBeVisible();
+  await selectArduinoProjectMode(page);
   const before = await saved(page, projectId);
   const sourceDigest = digest(before.draft.document);
   const url = page.url();
@@ -1315,6 +1453,7 @@ test('SIDE-SCALE UI_ONLY calibrates the real side camera without changing the sa
       await target.goto(url, { waitUntil: 'domcontentloaded' });
       await expect(target.getByTestId('robotics-account-editor')).toBeVisible();
       await target.getByRole('tab', { name: 'Поле', exact: true }).click();
+      await fieldPrimaryButton(target, 'Сверху').click();
       await expect(target.getByLabel('Масштаб поля', { exact: true })).toHaveText('100%');
       await expect(target.getByTestId('robotics-field-spatial').locator('canvas')).toHaveAttribute(
         'data-rendered',
@@ -1629,9 +1768,16 @@ async function inspectRobotConstruction(page: Page, projectId: string) {
     await panel.getByRole('button', { name: 'Показать конструкцию целиком', exact: true }).click();
     await page.getByRole('tab', { name: 'Поле', exact: true }).click();
     await frame();
-    const stopped = await canvas.getAttribute('data-render-count');
-    await frame();
-    expect(await canvas.getAttribute('data-render-count')).toBe(stopped);
+    if (width >= 1024) {
+      await expect(canvas).toBeVisible();
+      await expect(panel.getByRole('combobox', { name: 'Ракурс модели робота' })).toBeVisible();
+      expect(await canvas.evaluate((element, first) => element === first, identity)).toBe(true);
+    } else {
+      await expect(panel).toBeHidden();
+      const stopped = await canvas.getAttribute('data-render-count');
+      await frame();
+      expect(await canvas.getAttribute('data-render-count')).toBe(stopped);
+    }
     const fieldCanvas = page.getByTestId('robotics-field-spatial').locator('canvas');
     await expect(fieldCanvas).toHaveAttribute('data-rendered', 'true');
     await fieldCanvas.evaluate(
@@ -1781,12 +1927,12 @@ async function inspectHeaderControls(page: Page, projectId: string) {
             'false',
           );
         }
-        await page.getByRole('button', { name: 'Сбоку', exact: true }).click();
+        await fieldPrimaryButton(page, 'Сбоку').click();
         await expect(page.getByTestId('robotics-field-spatial')).toHaveAttribute(
           'data-field-view',
           'side',
         );
-        await page.getByRole('button', { name: 'Сверху', exact: true }).click();
+        await fieldPrimaryButton(page, 'Сверху').click();
         await expect(page.getByTestId('robotics-field-spatial')).toHaveAttribute(
           'data-field-view',
           'top',
@@ -1898,6 +2044,7 @@ test('Robotics uses account projects, the main portal and an immutable publicati
   const projectId = (await created.json()).project.id as string;
   await expect(page).toHaveURL(new RegExp(`${projectId}.*module=robotics`));
   await expect(page.getByTestId('robotics-account-editor')).toBeVisible();
+  await selectArduinoProjectMode(page);
   await expect(page.getByRole('tab', { name: 'Поле', exact: true })).toHaveAttribute(
     'aria-selected',
     'true',
@@ -1919,7 +2066,7 @@ test('Robotics uses account projects, the main portal and an immutable publicati
   await numberField(page, 'Ширина поля', 0.8);
   await numberField(page, 'Шаг сетки', 0.2);
   for (const tool of ['Стена', 'Мяч', 'Зона']) {
-    await showObjectCatalog(page);
+    await showObjectCatalog(page, tool === 'Зона' ? 'Трасса' : 'Предметы');
     await page
       .getByTestId('robotics-field-palette')
       .getByRole('button', { name: tool, exact: true })
@@ -2333,6 +2480,7 @@ test('FIELD v3 authors tiled tracks and real objects, runs Arduino contacts, and
   expect(created.status()).toBe(201);
   const projectId = (await created.json()).project.id as string;
   await expect(page.getByTestId('robotics-account-editor')).toBeVisible();
+  await selectArduinoProjectMode(page);
   await page.getByRole('textbox', { name: 'Название проекта', exact: true }).fill(title);
   await page.getByRole('textbox', { name: 'Название проекта', exact: true }).press('Tab');
   const initial = await readProject(page, projectId);
@@ -2378,7 +2526,7 @@ test('FIELD v3 authors tiled tracks and real objects, runs Arduino contacts, and
   await page.getByRole('combobox', { name: 'Покрытие поля', exact: true }).selectOption('wood');
 
   const add = async (label: string) => {
-    await showObjectCatalog(page);
+    await showObjectCatalog(page, label === 'Линия' || label === 'Кривая' ? 'Трасса' : 'Предметы');
     await page
       .getByTestId('robotics-field-palette')
       .getByRole('button', { name: label, exact: true })
@@ -2472,28 +2620,32 @@ test('FIELD v3 authors tiled tracks and real objects, runs Arduino contacts, and
   await numberField(page, 'Конец линии Y', 1.5);
   await numberField(page, 'Изгиб Y', 1.2);
 
-  for (const [kind, x, y] of [
-    ['straight', 0.15, 0.15],
-    ['turn', 0.45, 0.15],
-    ['t-junction', 0.75, 0.15],
+  for (const [kind, label, x, y] of [
+    ['straight', 'Прямая', 0.15, 0.15],
+    ['turn', 'Поворот', 0.45, 0.15],
+    ['t-junction', 'Т-развилка', 0.75, 0.15],
   ] as const) {
-    await showObjectCatalog(page);
+    await showObjectCatalog(page, 'Трасса');
     await page
       .getByTestId('robotics-field-palette')
-      .getByRole('button', { name: 'Трасса', exact: true })
+      .getByRole('button', { name: label, exact: true })
       .click();
-    await page.getByRole('combobox', { name: 'Штамп трассы', exact: true }).selectOption(kind);
+    await expect(page.getByRole('combobox', { name: 'Штамп трассы', exact: true })).toHaveValue(
+      kind,
+    );
     await page.getByRole('button', { name: 'Добавить', exact: true }).click();
     await numberField(page, 'Центр штампа X', x);
     await numberField(page, 'Центр штампа Y', y);
   }
   const beforeCross = await saved(page, projectId);
-  await showObjectCatalog(page);
+  await showObjectCatalog(page, 'Трасса');
   await page
     .getByTestId('robotics-field-palette')
-    .getByRole('button', { name: 'Трасса', exact: true })
+    .getByRole('button', { name: 'Перекрёсток', exact: true })
     .click();
-  await page.getByRole('combobox', { name: 'Штамп трассы', exact: true }).selectOption('cross');
+  await expect(page.getByRole('combobox', { name: 'Штамп трассы', exact: true })).toHaveValue(
+    'cross',
+  );
   await page.getByRole('button', { name: 'Добавить', exact: true }).click();
   const withCross = await saved(page, projectId);
   expect(withCross.draft.document.world.field.floorMarks).toHaveLength(
@@ -2675,7 +2827,15 @@ test('FIELD v3 authors tiled tracks and real objects, runs Arduino contacts, and
     }
     await showObjectCatalog(page);
     await noOverflow(page);
-    for (const label of ['Мяч', 'Банка', 'Брусок', 'Кривая', 'Трасса'])
+    for (const label of ['Мяч', 'Банка', 'Брусок', 'Стена'])
+      await visibleControl(
+        page,
+        page
+          .getByTestId('robotics-field-palette')
+          .getByRole('button', { name: label, exact: true }),
+      );
+    await showObjectCatalog(page, 'Трасса');
+    for (const label of ['Кривая', 'Прямая', 'Поворот', 'Т-развилка', 'Перекрёсток'])
       await visibleControl(
         page,
         page
@@ -2934,6 +3094,7 @@ test('SPLIT-WORKSPACE UI_ONLY retains real editors and Field through resize, foc
   expect(created.status()).toBe(201);
   const projectId = (await created.json()).project.id as string;
   await expect(page.getByTestId('robotics-account-editor')).toBeVisible();
+  await selectArduinoProjectMode(page);
   const workspace = page.locator('.robotics-workspace');
   const field = page.locator('#robotics-panel-field');
   const spatial = page.getByTestId('robotics-field-spatial');
@@ -3173,33 +3334,38 @@ test('SPLIT-WORKSPACE UI_ONLY retains real editors and Field through resize, foc
       expect(bounds.left).toBeGreaterThanOrEqual(left.x - 2);
       expect(bounds.right).toBeLessThanOrEqual(left.x + left.width + 2);
     };
-    const buttons = [];
-    for (const name of [
-      'Перспектива',
-      'Спереди',
-      'Сверху',
-      'Сбоку',
-      'Отдалить конструкцию',
-      'Приблизить конструкцию',
-      'Показать конструкцию целиком',
-    ]) {
-      const button = controls.getByRole('button', { name, exact: true });
-      await expect(button).toBeEnabled();
-      const measured = await measurePrimaryControl(button, true, 44);
-      withinLeft(measured.bounds);
-      buttons.push({ name, ...measured });
+    const camera = controls.getByRole('combobox', { name: 'Ракурс модели робота', exact: true });
+    await expect(camera.locator('option')).toHaveText(['Модель', 'Спереди', 'Сверху', 'Сбоку']);
+    const original = await camera.inputValue();
+    const cameraControl = await measurePrimaryControl(camera, true, 1);
+    withinLeft(cameraControl.bounds);
+    for (const view of ['front', 'top', 'side', 'orbit', original]) {
+      await camera.selectOption(view);
+      await expect(assembly).toHaveAttribute('data-view', view);
     }
-    const output = controls.getByLabel('Масштаб конструкции', { exact: true });
-    await expect(output).toHaveText(/^\d+%$/);
-    const scale = await measurePrimaryControl(output, false, 1);
-    withinLeft(scale.bounds);
+    const fit = controls.getByRole('button', { name: 'Показать конструкцию целиком', exact: true });
+    await expect(fit).toBeEnabled();
+    const fitControl = await measurePrimaryControl(fit, true, 1);
+    withinLeft(fitControl.bounds);
+    const telemetry = [];
+    for (const name of [
+      'Обороты левого колеса',
+      'Обороты правого колеса',
+      'Дистанция по дальномеру',
+    ]) {
+      const output = controls.getByLabel(name, { exact: true });
+      await expect(output).toContainText(/\d|—/);
+      const measured = await measurePrimaryControl(output, false, 1);
+      withinLeft(measured.bounds);
+      telemetry.push({ name, ...measured });
+    }
     expect(Math.abs(canvas.x - left.x)).toBeLessThanOrEqual(2);
     expect(Math.abs(canvas.x + canvas.width - left.x - left.width)).toBeLessThanOrEqual(2);
     expect(Math.abs(canvas.y - toolbar.y - toolbar.height)).toBeLessThanOrEqual(2);
     expect(Math.abs(canvas.y + canvas.height - left.y - left.height)).toBeLessThanOrEqual(2);
     expect(Math.abs(left.y + left.height - area.y - area.height)).toBeLessThanOrEqual(2);
     await noOverflow(page);
-    return { left, toolbar, canvas, area, buttons, scale };
+    return { left, toolbar, canvas, area, cameraControl, fitControl, telemetry };
   };
   const dragCamera = async (canvas: Locator, button: 'left' | 'right') => {
     const before = await canvas.getAttribute('data-camera');
@@ -3221,7 +3387,10 @@ test('SPLIT-WORKSPACE UI_ONLY retains real editors and Field through resize, foc
   const priorCodeWidth = await storedWidth(editorWidthKey);
   await electronicsTab.click();
   await expect(workspace).toHaveAttribute('data-electronics-observer', 'true');
-  await expect(workspace).toHaveAttribute('data-observation-subject', 'field');
+  await expect(workspace).toHaveAttribute('data-observation-subject', 'both');
+  await expect(field).toBeVisible();
+  await expect(robot).toBeVisible();
+  await observeField.click();
   await expect(observeField).toHaveAttribute('aria-pressed', 'true');
   await expect(field.locator('.robotics-field-editor-body')).toHaveAttribute(
     'data-observation',
@@ -3318,20 +3487,20 @@ test('SPLIT-WORKSPACE UI_ONLY retains real editors and Field through resize, foc
 
   const bounds = async (editor: Locator) => {
     const [left, right, divider, area] = await Promise.all([
-      rect(editor),
       rect(field),
+      rect(editor),
       rect(separator),
       rect(workspace),
     ]);
     expect(left.width).toBeGreaterThan(100);
-    expect(right.width).toBeGreaterThanOrEqual(640);
+    expect(right.width).toBeGreaterThanOrEqual(320);
     expect(left.x + left.width).toBeLessThanOrEqual(right.x + 1);
     expect(divider.x + divider.width / 2).toBeGreaterThan(left.x);
     expect(Math.abs(divider.x + divider.width / 2 - right.x)).toBeLessThanOrEqual(
       divider.width + 1,
     );
     expect(right.x + right.width).toBeLessThanOrEqual(area.x + area.width + 1);
-    expect(Math.abs(left.width - (await width()))).toBeLessThanOrEqual(1);
+    expect(Math.abs(right.width - (await width()))).toBeLessThanOrEqual(1);
     await noOverflow(page);
     return { left, right, divider, area, width: await width() };
   };
@@ -3457,7 +3626,7 @@ test('SPLIT-WORKSPACE UI_ONLY retains real editors and Field through resize, foc
     await expect(blocks.locator(`.blocklyDraggable[data-id=${JSON.stringify(id)}]`)).toBeAttached();
   }
   const codeBounds = await bounds(programPanel);
-  expect(codeBounds.width).toBe(480);
+  expect(codeBounds.width).toBe(Math.round(codeBounds.area.width * 0.615));
   const codeZoomBeforeResize = await page.getByLabel('Масштаб поля', { exact: true }).textContent();
   await separator.focus();
   await separator.press('Home');
@@ -3477,7 +3646,7 @@ test('SPLIT-WORKSPACE UI_ONLY retains real editors and Field through resize, foc
     startY = Math.round(divider.y + divider.height / 2);
   await page.mouse.move(startX, startY);
   await page.mouse.down();
-  await page.mouse.move(startX + 160, startY, { steps: 10 });
+  await page.mouse.move(startX - 160, startY, { steps: 10 });
   await page.mouse.up();
   expect(await width()).toBe(minimum + 160);
   await separator.focus();
@@ -3492,15 +3661,19 @@ test('SPLIT-WORKSPACE UI_ONLY retains real editors and Field through resize, foc
   expect((await readProject(page, projectId)).draft.document).toEqual(withBall.draft.document);
 
   expect(await storedWidth(observationWidthKey)).toBe(observationPreference);
+  await page.getByRole('tab', { name: 'Поле', exact: true }).click();
+  await fieldPrimaryButton(page, 'Сверху').click();
   const grid = page.getByRole('checkbox', { name: 'Сетка', exact: true });
   await grid.uncheck();
   await expect(fieldCanvas).toHaveAttribute('data-grid-rendered', 'false');
   await grid.check();
   await expect(fieldCanvas).toHaveAttribute('data-grid-rendered', 'true');
   const viewport = field.locator('.robotics-field-viewport');
-  const closedFieldWidth = (await rect(viewport)).width;
   await showObjectCatalog(page);
-  expect((await rect(viewport)).width).toBeCloseTo(closedFieldWidth, 6);
+  await expect(viewport).toBeVisible();
+  const catalog = await rect(page.locator('#robotics-field-catalog'));
+  const stageBounds = await rect(viewport);
+  expect(catalog.x).toBeGreaterThanOrEqual(stageBounds.x + stageBounds.width - 2);
   await closeFieldDrawer();
   await selectFieldObject(page, 'ball:' + ball.id);
   await closeFieldDrawer();
@@ -3516,6 +3689,7 @@ test('SPLIT-WORKSPACE UI_ONLY retains real editors and Field through resize, foc
   await fieldInput.focus();
   await fieldInput.press('Control+z');
   expect((await saved(page, projectId)).draft.document).toEqual(withBall.draft.document);
+  await codeTab.click();
   await page.locator('.robotics-code-extras > summary').click();
   const presetBoard = (await readProject(page, projectId)).draft.document.circuit.components.find(
     (item) => item.id === withBall.draft.document.world.bindings.boardId,
@@ -3575,6 +3749,7 @@ test('SPLIT-WORKSPACE UI_ONLY retains real editors and Field through resize, foc
       await expect(workspace).toHaveAttribute('data-split', 'false');
       await expect(fieldCanvas).toBeVisible();
       await expect(separator).toBeHidden();
+      await expect(observationSeparator).toBeVisible();
     }
   }
   expect(
@@ -3878,8 +4053,8 @@ test('PERSPECTIVE-PLACE UI_ONLY places four real palette objects by native drag 
   await page.getByRole('tab', { name: 'Поле', exact: true }).click();
   const spatial = page.getByTestId('robotics-field-spatial');
   const canvas = spatial.locator('canvas');
-  const orbit = page.getByRole('button', { name: 'Перспектива', exact: true });
-  const top = page.getByRole('button', { name: 'Сверху', exact: true });
+  const orbit = fieldPrimaryButton(page, 'Перспектива');
+  const top = fieldPrimaryButton(page, 'Сверху');
   const snap = page.getByRole('checkbox', { name: 'Привязка', exact: true });
   await expect(snap).not.toBeChecked();
   await orbit.click();

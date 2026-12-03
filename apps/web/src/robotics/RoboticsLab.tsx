@@ -42,12 +42,17 @@ import { RobotFieldEditor } from './RobotFieldEditor';
 import { RoboticsElectronicsToolbar } from './RoboticsElectronicsToolbar';
 import { RobotAssemblyPanel } from './RobotAssemblyPanel';
 import { StudioDrivePanel } from './StudioDrivePanel';
+import { StudioProgramMonitor } from './StudioDriveBlocks';
+import { CubeIcon } from '../three-d/three-d-icons';
 import {
   createRoboticsProgramPreset,
   DEFAULT_ROBOTICS_PROGRAM_PRESET_ID,
   ROBOTICS_PROGRAM_PRESETS,
   type RoboticsProgramPresetId,
 } from './robotics-program-presets';
+
+import './robotics.css';
+import './studio-shell.css';
 
 const WORKBENCH_OPTIONS = {
   runtimeInputEventLimit: 1000,
@@ -61,7 +66,7 @@ const ROBOTICS_OBSERVATION_STORAGE_KEY = 'asa-lab:robotics:electronics-observati
 const ROBOTICS_OBSERVATION_MIN = 200;
 const ROBOTICS_OBSERVATION_MAX = 360;
 const ROBOTICS_EDITOR_MIN = 320;
-const ROBOTICS_FIELD_MIN = 640;
+const ROBOTICS_FIELD_MIN = 260;
 const ROBOTICS_SIDE_MIN = 180;
 const ROBOTICS_SIDE_MAX = 960;
 function roboticsSideWidth(value: number, available: number): number {
@@ -156,8 +161,10 @@ export function RoboticsHeader({
   const skipNextTitleBlur = useRef(false);
   const brand = (
     <>
-      <img className="workbench-brand-mark" src="/asa-lab-mark.svg" alt="" aria-hidden="true" />
-      <span className="workbench-brand-name">ASA Lab</span>
+      <CubeIcon className="workbench-brand-mark" />
+      <span className="workbench-brand-name">
+        <b>ASA</b> LAB
+      </span>
     </>
   );
   const navItems = navigation
@@ -364,17 +371,20 @@ export function RoboticsWorkspace({
   const [sideWidth, setSideWidth] = useState(() => {
     try {
       const saved = Number(window.localStorage.getItem(ROBOTICS_SIDE_STORAGE_KEY));
-      return roboticsSideWidth(saved > 0 ? saved : 240, window.innerWidth);
+      return roboticsSideWidth(
+        saved > 0 ? saved : Math.min(300, window.innerWidth * 0.185),
+        window.innerWidth,
+      );
     } catch {
-      return roboticsSideWidth(240, window.innerWidth);
+      return roboticsSideWidth(Math.min(300, window.innerWidth * 0.185), window.innerWidth);
     }
   });
   const [editorPreference, setEditorPreference] = useState(() => {
     try {
       const saved = Number(window.localStorage.getItem(ROBOTICS_EDITOR_STORAGE_KEY));
-      return Number.isFinite(saved) && saved >= ROBOTICS_EDITOR_MIN ? Math.min(960, saved) : 480;
+      return Number.isFinite(saved) && saved >= ROBOTICS_EDITOR_MIN ? Math.min(1440, saved) : 0;
     } catch {
-      return 480;
+      return 0;
     }
   });
   const [observationPreference, setObservationPreference] = useState(() => {
@@ -387,7 +397,13 @@ export function RoboticsWorkspace({
     }
     return 240;
   });
-  const [observationSubject, setObservationSubject] = useState<'field' | 'robot'>('field');
+  const [observationSubject, setObservationSubject] = useState<'both' | 'field' | 'robot'>('both');
+  const [observerOpen, setObserverOpen] = useState(true);
+  const [mobileMonitor, setMobileMonitor] = useState(false);
+  const [fieldMonitor, setFieldMonitor] = useState<'program' | 'circuit'>('program');
+  const [toolsHost, setToolsHost] = useState<HTMLDivElement | null>(null);
+  const [observerRatio, setObserverRatio] = useState(60);
+  const rowDrag = useRef<{ pointerId: number; top: number; height: number } | null>(null);
   const [workspaceWidth, setWorkspaceWidth] = useState(window.innerWidth);
   const [compactLayout, setCompactLayout] = useState(() => window.innerWidth <= 760);
   const electronicsObserver = section === 'electronics';
@@ -402,18 +418,18 @@ export function RoboticsWorkspace({
   const simple = studioDrive?.active === true;
   const codeDrawerVisible = section === 'electronics' && codeDrawerOpen && !simple;
   const editorVisible = split && (!compactSplit || pane === 'editor');
-  const observationVisible = split && (!compactSplit || pane === 'field');
+  const observationVisible = split && (compactSplit ? pane === 'field' : observerOpen);
+  const narrowObserver = workspaceWidth < 1024;
+  const sideVisible = split ? observationVisible : narrowObserver ? mobileMonitor : observerOpen;
   const fieldVisible =
-    section === 'field' ||
-    (observationVisible && (!electronicsObserver || observationSubject === 'field'));
+    section === 'field' || (observationVisible && observationSubject !== 'robot');
   const robotVisible =
-    section === 'robot' ||
-    (electronicsObserver && observationVisible && observationSubject === 'robot');
-  const editorMaximum = Math.max(
+    section === 'robot' || (sideVisible && (!split || observationSubject !== 'field'));
+  const editorMaximum = Math.max(ROBOTICS_EDITOR_MIN, workspaceWidth - ROBOTICS_FIELD_MIN);
+  const editorWidth = Math.max(
     ROBOTICS_EDITOR_MIN,
-    Math.min(960, workspaceWidth - ROBOTICS_FIELD_MIN),
+    Math.min(editorMaximum, editorPreference || Math.round(workspaceWidth * 0.615)),
   );
-  const editorWidth = Math.max(ROBOTICS_EDITOR_MIN, Math.min(editorMaximum, editorPreference));
   const observationMaximum = Math.max(
     ROBOTICS_OBSERVATION_MIN,
     Math.min(ROBOTICS_OBSERVATION_MAX, workspaceWidth - ROBOTICS_FIELD_MIN),
@@ -492,7 +508,7 @@ export function RoboticsWorkspace({
   function sidePointerMove(event: ReactPointerEvent<HTMLDivElement>): void {
     const drag = sideDragRef.current;
     if (drag?.pointerId !== event.pointerId) return;
-    updateSideWidth(drag.width + event.clientX - drag.clientX);
+    updateSideWidth(drag.width + (section === 'program' ? -1 : 1) * (event.clientX - drag.clientX));
   }
   function sidePointerEnd(event: ReactPointerEvent<HTMLDivElement>): void {
     if (sideDragRef.current?.pointerId === event.pointerId) cancelSideDrag();
@@ -523,7 +539,8 @@ export function RoboticsWorkspace({
   }, [sideWidth]);
   useEffect(() => {
     try {
-      window.localStorage.setItem(ROBOTICS_EDITOR_STORAGE_KEY, String(editorPreference));
+      if (editorPreference > 0)
+        window.localStorage.setItem(ROBOTICS_EDITOR_STORAGE_KEY, String(editorPreference));
     } catch {
       /* A narrow viewport never replaces the desktop preference. */
     }
@@ -866,6 +883,7 @@ export function RoboticsWorkspace({
     cancelSideDrag();
     setShortcutOwner('none');
     setPane('editor');
+    setMobileMonitor(false);
     if (next === 'electronics' && section !== 'electronics' && !simple)
       controller.setLibraryOpen(!compactLayout);
     if (next === 'program') setCodeMounted(true);
@@ -873,25 +891,34 @@ export function RoboticsWorkspace({
     setSection(next);
     tabRefs.current[next]?.focus();
   }
-  function setProgramMode(active: boolean) {
-    if (running || simple === active) return;
+  function selectProgramLanguage(mode: 'blocks' | 'python' | 'arduino') {
+    if (running) return;
     flushProgram();
     cancelCircuitGesture();
     controller.cancelFamilyPlacement();
     setCodeDrawerOpen(false);
     setPaletteOpen(false);
-    const savedProgram = local.getCurrentProject().studioDrive;
-    if (savedProgram) local.setStudioDrive({ ...savedProgram, active });
-    else {
-      const workspace = createStudioBlockWorkspace();
-      local.setStudioDrive({
-        active,
-        mode: 'blocks',
-        pythonEdited: false,
-        source: generateStudioBlockPython(workspace),
-        workspace,
-      });
+    const saved = local.getCurrentProject().studioDrive;
+    if (mode === 'arduino') {
+      if (saved) local.setStudioDrive({ ...saved, active: false });
+      return;
     }
+    const workspace = saved?.workspace ?? createStudioBlockWorkspace();
+    let source = saved?.source ?? '';
+    if (!saved || (mode === 'python' && saved.pythonEdited === false)) {
+      try {
+        source = generateStudioBlockPython(workspace);
+      } catch {
+        return;
+      }
+    }
+    local.setStudioDrive({
+      ...(saved ?? { pythonEdited: false }),
+      active: true,
+      mode,
+      source,
+      workspace,
+    });
   }
   function chooseProgram(id: RoboticsProgramPresetId) {
     if (running) return;
@@ -1099,8 +1126,76 @@ export function RoboticsWorkspace({
     </details>
   );
 
+  const observerToggle = compactSplit
+    ? pane === 'field'
+    : narrowObserver
+      ? mobileMonitor
+      : observerOpen;
+  const toggleObserver = () => {
+    if (compactSplit) focusPane(pane === 'field' ? 'editor' : 'field');
+    else if (narrowObserver) setMobileMonitor((open) => !open);
+    else setObserverOpen((open) => !open);
+  };
   const simulationControls = (
     <section className="robotics-run-bar" aria-label="Управление моделированием">
+      <div className="studio-context-toolbar">
+        <button
+          type="button"
+          className="studio-observer-toggle"
+          aria-label="Панель наблюдения"
+          title="Панель наблюдения"
+          aria-pressed={observerToggle}
+          onClick={toggleObserver}
+        >
+          <span aria-hidden="true" className="studio-sidebar-icon" />
+        </button>
+        <div className="studio-toolbar-slot" ref={setToolsHost} />
+        {section === 'program' ? (
+          <select
+            className="studio-language-select"
+            aria-label="Режим программирования"
+            disabled={running}
+            value={simple ? (studioDrive?.mode === 'blocks' ? 'blocks' : 'python') : 'arduino'}
+            onChange={(event) => {
+              const mode = event.target.value;
+              if (mode === 'blocks' || mode === 'python' || mode === 'arduino')
+                selectProgramLanguage(mode);
+            }}
+          >
+            <option value="blocks">Блоки · простое</option>
+            <option value="python">Python · простое</option>
+            <option value="arduino">Arduino</option>
+          </select>
+        ) : null}
+        {section !== 'field' ? (
+          <div className="studio-history">
+            <button
+              type="button"
+              title="Отменить"
+              aria-label="Отменить последнее изменение"
+              disabled={running || !controller.canUndo}
+              onClick={() => {
+                flushProgram();
+                controller.undo();
+              }}
+            >
+              ↶
+            </button>
+            <button
+              type="button"
+              title="Повторить"
+              aria-label="Повторить последнее изменение"
+              disabled={running || !controller.canRedo}
+              onClick={() => {
+                flushProgram();
+                controller.redo();
+              }}
+            >
+              ↷
+            </button>
+          </div>
+        ) : null}
+      </div>
       <div className="robotics-run-readout">
         <SimulationSpeedControl pacing={controller.simulationPacing} onChange={changeRate}>
           <output
@@ -1141,6 +1236,7 @@ export function RoboticsWorkspace({
           onClick={reset}
         >
           <SmallIcon name="reset" />
+          <span>Сброс</span>
         </button>
       </div>
     </section>
@@ -1193,7 +1289,7 @@ export function RoboticsWorkspace({
 
   return (
     <main
-      className="robotics-lab"
+      className="robotics-lab studio-v29"
       data-testid="robotics-lab"
       data-section={section}
       onFocusCapture={(event) => {
@@ -1246,6 +1342,9 @@ export function RoboticsWorkspace({
         data-split={split}
         data-compact-split={compactSplit}
         data-electronics-observer={electronicsObserver}
+        data-observer-open={sideVisible}
+        data-mobile-monitor={mobileMonitor}
+        data-monitor={fieldMonitor}
         data-observation-subject={observationSubject}
         data-observation-width={observationWidth}
         data-pane={pane}
@@ -1256,6 +1355,13 @@ export function RoboticsWorkspace({
             '--robotics-side-width': `${sideWidth}px`,
             '--robotics-editor-width': `${editorWidth}px`,
             '--robotics-observation-width': `${observationWidth}px`,
+            '--studio-left':
+              section === 'program'
+                ? `${workspaceWidth - editorWidth}px`
+                : electronicsObserver
+                  ? `${observationWidth}px`
+                  : `${sideWidth}px`,
+            '--studio-monitor-ratio': `${observerRatio}%`,
           } as CSSProperties
         }
       >
@@ -1282,7 +1388,7 @@ export function RoboticsWorkspace({
           data-editing-pane="field"
           role="group"
           aria-label="Режим наблюдения"
-          hidden={!electronicsObserver || !observationVisible}
+          hidden={!split || !observationVisible}
           onFocusCapture={() => ownPane('field')}
           onPointerDownCapture={() => ownPane('field')}
         >
@@ -1299,6 +1405,13 @@ export function RoboticsWorkspace({
             onClick={() => setObservationSubject('robot')}
           >
             Робот
+          </button>
+          <button
+            type="button"
+            aria-pressed={observationSubject === 'both'}
+            onClick={() => setObservationSubject('both')}
+          >
+            Оба вида
           </button>
         </div>
         <section
@@ -1319,7 +1432,8 @@ export function RoboticsWorkspace({
             allowExport={allowDistribution}
             active={fieldVisible}
             compactDock={split}
-            observation={electronicsObserver}
+            observation={split}
+            toolbarHost={section === 'field' ? toolsHost : null}
             interactionKey={`${section}:${pane}:${observationSubject}:${paneWidth}`}
             interactive={shortcutOwner === 'field' || (!split && fieldVisible)}
             sourceSchemaVersion={local.robotProject.schemaVersion}
@@ -1340,10 +1454,10 @@ export function RoboticsWorkspace({
         <section
           ref={robotPanelRef}
           className="robotics-panel robotics-robot-panel"
-          role={electronicsObserver ? 'region' : 'tabpanel'}
+          role={section !== 'robot' ? 'region' : 'tabpanel'}
           id="robotics-panel-robot"
-          aria-label={electronicsObserver ? 'Робот' : undefined}
-          aria-labelledby={electronicsObserver ? undefined : 'robotics-tab-robot'}
+          aria-label={section !== 'robot' ? 'Робот' : undefined}
+          aria-labelledby={section !== 'robot' ? undefined : 'robotics-tab-robot'}
           data-editing-pane={electronicsObserver ? 'field' : undefined}
           tabIndex={electronicsObserver ? -1 : undefined}
           onFocusCapture={
@@ -1356,7 +1470,9 @@ export function RoboticsWorkspace({
         >
           <RobotAssemblyPanel
             active={robotVisible}
-            observation={electronicsObserver || simple}
+            observation={section !== 'robot' || simple}
+            liveState={worldState}
+            liveDistance={distance}
             project={displayedProject}
             running={running}
             onCommit={local.setWorld}
@@ -1418,26 +1534,6 @@ export function RoboticsWorkspace({
           aria-labelledby={codeDrawerVisible ? undefined : 'robotics-tab-program'}
           hidden={!codeOpen}
         >
-          {section === 'program' ? (
-            <div className="robotics-code-modes" role="group" aria-label="Режим программирования">
-              <button
-                type="button"
-                aria-pressed={simple}
-                disabled={running}
-                onClick={() => setProgramMode(true)}
-              >
-                Простой код
-              </button>
-              <button
-                type="button"
-                aria-pressed={!simple}
-                disabled={running}
-                onClick={() => setProgramMode(false)}
-              >
-                Arduino
-              </button>
-            </div>
-          ) : null}
           <div
             ref={codeHostRef}
             tabIndex={-1}
@@ -1474,7 +1570,7 @@ export function RoboticsWorkspace({
         <aside
           className="robotics-observation"
           aria-label="Наблюдение за роботом"
-          hidden={split && !observationVisible}
+          hidden={section === 'robot' && !sideVisible}
         >
           {section === 'robot' ? (
             <div className="robotics-mini-field">
@@ -1493,8 +1589,8 @@ export function RoboticsWorkspace({
               />
             </div>
           ) : null}
-          <details className="robotics-status-popover" open={split ? undefined : true}>
-            <summary hidden={!split}>{simple ? 'Состояние робота' : 'Состояние и Serial'}</summary>
+          <details className="robotics-status-popover">
+            <summary>{simple ? 'Состояние робота' : 'Состояние и Serial'}</summary>
             <dl className="robotics-metrics">
               <div>
                 <dt>До препятствия</dt>
@@ -1561,7 +1657,14 @@ export function RoboticsWorkspace({
           data-editing-pane="editor"
           onFocusCapture={(event) => ownPane('editor', event.target as HTMLElement)}
           onPointerDownCapture={beginCircuitPointer}
-          hidden={split && (section !== 'electronics' || !editorVisible)}
+          hidden={
+            section === 'electronics'
+              ? !editorVisible
+              : !(
+                  sideVisible &&
+                  (section === 'robot' || (section === 'field' && fieldMonitor === 'circuit'))
+                )
+          }
           onPointerUpCapture={finishCircuitPointer}
           onPointerCancelCapture={finishCircuitPointer}
           onLostPointerCapture={loseCircuitPointer}
@@ -1596,11 +1699,88 @@ export function RoboticsWorkspace({
             </NativeOpticalProvider>
           </div>
         </section>
+        {section === 'field' && sideVisible ? (
+          <section className="studio-code-monitor" aria-label="Наблюдение за программой">
+            <div className="studio-monitor-header">
+              <select
+                aria-label="Верхний вид наблюдения"
+                value={fieldMonitor}
+                onChange={(e) =>
+                  setFieldMonitor(e.target.value === 'circuit' ? 'circuit' : 'program')
+                }
+              >
+                <option value="program">Код</option>
+                <option value="circuit">Схема</option>
+              </select>
+              <span>{running ? 'Выполняется' : 'Готово'}</span>
+              <button
+                type="button"
+                title="Открыть редактор"
+                aria-label="Открыть наблюдаемый редактор"
+                onClick={() => navigate(fieldMonitor === 'circuit' ? 'electronics' : 'program')}
+              >
+                ↗
+              </button>
+            </div>
+            {fieldMonitor === 'program' ? (
+              <StudioProgramMonitor
+                workspace={
+                  simple && studioDrive?.mode === 'blocks' ? studioDrive.workspace : undefined
+                }
+                arduinoWorkspace={
+                  !simple && programState.mode !== 'text' ? programState.workspaceJson : ''
+                }
+                source={simple && studioDrive ? studioDrive.source : programState.source}
+              />
+            ) : null}
+          </section>
+        ) : null}
+        {sideVisible &&
+        (!split || observationSubject === 'both') &&
+        (!compactSplit || pane === 'field') ? (
+          <div
+            className="studio-row-grip"
+            role="separator"
+            aria-label="Высота верхнего наблюдения"
+            aria-orientation="horizontal"
+            aria-valuemin={25}
+            aria-valuemax={75}
+            aria-valuenow={observerRatio}
+            tabIndex={0}
+            onPointerDown={(event) => {
+              const box = workspaceRef.current?.getBoundingClientRect();
+              if (event.button || !box || !box.height) return;
+              rowDrag.current = { pointerId: event.pointerId, top: box.top, height: box.height };
+              event.currentTarget.setPointerCapture(event.pointerId);
+              event.preventDefault();
+            }}
+            onPointerMove={(event) => {
+              const drag = rowDrag.current;
+              if (drag?.pointerId === event.pointerId)
+                setObserverRatio(
+                  Math.min(
+                    75,
+                    Math.max(25, Math.round((100 * (event.clientY - drag.top)) / drag.height)),
+                  ),
+                );
+            }}
+            onLostPointerCapture={() => {
+              rowDrag.current = null;
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+              event.preventDefault();
+              setObserverRatio((r) =>
+                Math.max(25, Math.min(75, r + (event.key === 'ArrowUp' ? -2 : 2))),
+              );
+            }}
+          />
+        ) : null}
         <div
           ref={separatorRef}
           className="robotics-side-resizer"
           role="separator"
-          hidden={compactSplit}
+          hidden={compactSplit || !sideVisible}
           aria-label={section === 'program' ? 'Ширина редактора' : 'Ширина панели наблюдения'}
           aria-orientation="vertical"
           aria-valuemin={paneMinimum}
