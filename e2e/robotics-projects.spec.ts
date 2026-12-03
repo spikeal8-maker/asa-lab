@@ -630,17 +630,14 @@ async function cardPreview(page: Page, title: string): Promise<Locator> {
   return card;
 }
 
-test('Studio simple code saves, drives both motors and stops the account robot on the field', async ({
-  page,
-}) => {
-  test.setTimeout(180_000);
+async function createStudioAccountProject(page: Page, author: string) {
   mkdirSync(EVIDENCE, { recursive: true });
   const failures = collectBrowserFailures(page, {
     allowAnonymousSessionProbe: true,
     allowAdminAccessProbe: true,
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await register(page, 'Автор программы моторов');
+  await register(page, author);
   await page.locator('.portal-header .portal-quick-create > summary').click();
   const creation = page.waitForResponse(
     (r) => new URL(r.url()).pathname === '/api/projects' && r.request().method() === 'POST',
@@ -653,6 +650,14 @@ test('Studio simple code saves, drives both motors and stops the account robot o
   expect(created.status()).toBe(201);
   const projectId = responseString(record(record(await created.json()).project).id);
   await expect(page.getByTestId('robotics-account-editor')).toBeVisible();
+  return { projectId, failures };
+}
+
+test('Studio simple code saves, drives both motors and stops the account robot on the field', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const { projectId, failures } = await createStudioAccountProject(page, 'Автор программы моторов');
   const original = (await readProject(page, projectId)).draft.document;
   const code = page.getByRole('tab', { name: 'Код', exact: true });
   const simple = page.getByRole('button', { name: 'Простой код', exact: true });
@@ -661,13 +666,14 @@ test('Studio simple code saves, drives both motors and stops the account robot o
   const source = 'motors.set("all", "forward", 40)\nwait(0.55)\nmotors.stop()';
   await code.click();
   await simple.click();
+  await page.getByRole('button', { name: 'Python', exact: true }).click();
   await editor.fill('motors.stop()\nwait(');
   await expect(page.locator('#robotics-panel-program').getByRole('alert')).toBeVisible();
   await expect(run).toBeDisabled();
   await editor.fill(source);
   await expect(run).toBeEnabled();
   const persisted = (await saved(page, projectId)).draft.document;
-  expect(persisted.studioDrive).toEqual({ active: true, source });
+  expect(persisted.studioDrive).toMatchObject({ active: true, source, mode: 'python' });
   expect(persisted.circuit).toEqual(original.circuit);
   await page.reload();
   await code.click();
@@ -679,6 +685,22 @@ test('Studio simple code saves, drives both motors and stops the account robot o
   await expect(editor).toBeVisible();
   await page.screenshot({ path: `${EVIDENCE}/studio-simple-code.png`, fullPage: true });
 
+  const motion = await runStudioDriveOnField(page, 550_000);
+  await page.screenshot({ path: `${EVIDENCE}/studio-simple-stopped.png`, fullPage: true });
+  writeFileSync(
+    `${EVIDENCE}/studio-simple-motion.json`,
+    JSON.stringify({ source, ...motion }, null, 2),
+  );
+  await page.getByRole('button', { name: 'Остановить', exact: true }).click();
+  await code.click();
+  await page.getByRole('button', { name: 'Arduino', exact: true }).click();
+  await expect(page.getByTestId('arduino-block-workspace')).toBeVisible();
+  const restored = (await saved(page, projectId)).draft.document;
+  expect(restored.circuit).toEqual(original.circuit);
+  failures.assertEmpty();
+});
+
+async function runStudioDriveOnField(page: Page, stopAfterMicroseconds: number) {
   await page.getByRole('tab', { name: 'Поле', exact: true }).click();
   const readMotion = () =>
     page.evaluate(() => {
@@ -698,7 +720,7 @@ test('Studio simple code saves, drives both motors and stops the account robot o
   const before = await readMotion();
   let driving = before;
   let stopped = before;
-  await run.click();
+  await page.getByRole('button', { name: 'Запустить', exact: true }).click();
   await expect
     .poll(
       async () => {
@@ -717,7 +739,7 @@ test('Studio simple code saves, drives both motors and stops the account robot o
       async () => {
         stopped = await readMotion();
         return (
-          stopped.time > 550_000 &&
+          stopped.time > stopAfterMicroseconds &&
           Math.max(Math.abs(stopped.leftRpm), Math.abs(stopped.rightRpm)) < 1
         );
       },
@@ -729,17 +751,140 @@ test('Studio simple code saves, drives both motors and stops the account robot o
     .toBeGreaterThan(stopped.time + 200_000);
   const settled = await readMotion();
   expect(Math.hypot(settled.x - stopped.x, settled.y - stopped.y)).toBeLessThan(0.003);
-  await page.screenshot({ path: `${EVIDENCE}/studio-simple-stopped.png`, fullPage: true });
+  return { before, driving, stopped, settled };
+}
+
+test('Studio simple blocks save their connected program and drive the account robot', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const { projectId, failures } = await createStudioAccountProject(
+    page,
+    'Автор программы из блоков',
+  );
+  const code = page.getByRole('tab', { name: 'Код', exact: true });
+  const blocks = page.getByRole('button', { name: 'Блоки', exact: true });
+  const python = page.getByRole('button', { name: 'Python', exact: true });
+  const workspace = page.getByRole('region', { name: 'Блоки робота', exact: true });
+  const canvas = workspace.locator('svg.blocklySvg > .blocklyWorkspace > .blocklyBlockCanvas');
+  const preview = page.getByRole('textbox', { name: 'Python из блоков', exact: true });
+  const empty = 'def setup():\n    pass\n\ndef loop():\n    pass';
+  const program =
+    'def setup():\n    motors.set("all", "forward", 42)\n    wait(0.55)\n    motors.stop()\n\ndef loop():\n    pass';
+  const personal = 'motors.stop()';
+
+  await code.click();
+  await page.getByRole('button', { name: 'Простой код', exact: true }).click();
+  await expect(blocks).toHaveAttribute('aria-pressed', 'true');
+  await expect(canvas.locator('[data-id="studio-start"]')).toBeVisible();
+  const forever = canvas.locator('[data-id="studio-forever"]');
+  await expect(forever).toBeVisible();
+  await expect(preview).not.toBeEditable();
+  await expect.poll(async () => (await preview.inputValue()).trim()).toBe(empty);
+  const hatPosition = () =>
+    forever.evaluate((element) => {
+      const block = element as SVGGraphicsElement;
+      const position = block.transform.baseVal.getItem(0).matrix;
+      return { x: position.e, y: position.f };
+    });
+  const beforeDrag = await hatPosition();
+  const grip = await forever.getByText('Повторять всегда', { exact: true }).boundingBox();
+  if (!grip) throw new Error('The repeat hat has no visible drag handle');
+  const x = grip.x + grip.width / 2;
+  const y = grip.y + grip.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 60, y + 44, { steps: 12 });
+  await page.mouse.up();
+  await expect.poll(async () => (await hatPosition()).x - beforeDrag.x).toBeGreaterThan(30);
+  const afterDrag = await hatPosition();
+  expect(afterDrag.y - beforeDrag.y).toBeGreaterThan(20);
+  await expect.poll(async () => (await preview.inputValue()).trim()).toBe(empty);
+  await workspace
+    .getByRole('combobox', { name: 'Стек программы', exact: true })
+    .selectOption('robot_start');
+  const command = workspace.getByRole('combobox', { name: 'Команда', exact: true });
+  const add = workspace.getByRole('button', { name: 'Добавить блок', exact: true });
+  for (const type of ['robot_motors', 'asa_wait', 'robot_motor_stop']) {
+    await command.selectOption(type);
+    await add.click();
+  }
+  await canvas.getByText('40', { exact: true }).dblclick();
+  const number = page.locator('input.blocklyHtmlInput:focus');
+  await expect(number).toHaveValue('40');
+  await number.fill('42');
+  await number.press('Enter');
+  await expect(canvas.getByText('42', { exact: true })).toBeVisible();
+  await expect.poll(async () => (await preview.inputValue()).trim()).toBe(program);
+
+  await python.click();
+  const draft = page.getByRole('textbox', { name: 'Простой код робота', exact: true });
+  await expect.poll(async () => (await draft.inputValue()).trim()).toBe(program);
+  await draft.fill(personal);
+  await blocks.click();
+  await expect.poll(async () => (await preview.inputValue()).trim()).toBe(program);
+  const persisted = (await saved(page, projectId)).draft.document.studioDrive;
+  expect(persisted).toMatchObject({
+    active: true,
+    mode: 'blocks',
+    source: personal,
+    workspace: {
+      blocks: {
+        blocks: expect.arrayContaining([
+          expect.objectContaining({
+            type: 'robot_start',
+            inputs: {
+              DO: {
+                block: expect.objectContaining({
+                  type: 'robot_motors',
+                  next: {
+                    block: expect.objectContaining({
+                      type: 'asa_wait',
+                      next: { block: expect.objectContaining({ type: 'robot_motor_stop' }) },
+                    }),
+                  },
+                }),
+              },
+            },
+          }),
+          expect.objectContaining({ type: 'robot_forever' }),
+        ]),
+      },
+    },
+  });
+  const savedHat = persisted?.workspace?.blocks.blocks.find(
+    (block) => block.id === 'studio-forever',
+  );
+  if (typeof savedHat?.x !== 'number' || typeof savedHat.y !== 'number')
+    throw new Error('The saved repeat hat has no coordinates');
+  expect(Math.abs(savedHat.x - afterDrag.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(savedHat.y - afterDrag.y)).toBeLessThanOrEqual(1);
+  await page.reload();
+  await code.click();
+  await expect(blocks).toHaveAttribute('aria-pressed', 'true');
+  await expect(canvas.getByText('42', { exact: true })).toBeVisible();
+  const reopened = await hatPosition();
+  expect(Math.abs(reopened.x - savedHat.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(reopened.y - savedHat.y)).toBeLessThanOrEqual(1);
+  await expect.poll(async () => (await preview.inputValue()).trim()).toBe(program);
+  await python.click();
+  await expect(draft).toHaveValue(personal);
+  await blocks.click();
+  await expect(canvas.getByText('42', { exact: true })).toBeVisible();
+  await page.screenshot({ path: `${EVIDENCE}/studio-blocks-editor.png`, fullPage: true });
+
+  // Only the connected block stack moves the robot. The saved Python draft stops it.
+  const motion = await runStudioDriveOnField(page, 550_000);
+  await page.screenshot({ path: `${EVIDENCE}/studio-blocks-field.png`, fullPage: true });
   writeFileSync(
-    `${EVIDENCE}/studio-simple-motion.json`,
-    JSON.stringify({ source, before, driving, stopped, settled }, null, 2),
+    `${EVIDENCE}/studio-blocks-motion.json`,
+    JSON.stringify(
+      { program, personal, drag: { beforeDrag, afterDrag, reopened }, ...motion },
+      null,
+      2,
+    ),
   );
   await page.getByRole('button', { name: 'Остановить', exact: true }).click();
-  await code.click();
-  await page.getByRole('button', { name: 'Arduino', exact: true }).click();
-  await expect(page.getByTestId('arduino-block-workspace')).toBeVisible();
-  const restored = (await saved(page, projectId)).draft.document;
-  expect(restored.circuit).toEqual(original.circuit);
   failures.assertEmpty();
 });
 

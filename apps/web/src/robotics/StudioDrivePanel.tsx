@@ -1,5 +1,11 @@
-import { useId, useRef } from 'react';
-import { STUDIO_DRIVE_MAX_SOURCE_LENGTH } from '@asa-lab/robotics/document';
+import { forwardRef, useId, useImperativeHandle, useMemo, useRef } from 'react';
+import {
+  createStudioBlockWorkspace,
+  generateStudioBlockPython,
+  STUDIO_DRIVE_MAX_SOURCE_LENGTH,
+  type StudioDriveProgram,
+} from '@asa-lab/robotics/document';
+import { StudioDriveBlocks, type StudioBlocksHandle } from './StudioDriveBlocks';
 
 const commands = [
   [
@@ -18,20 +24,71 @@ const commands = [
   ['motors.stop()', 'Отключить оба мотора.'],
 ] as const;
 
-export function StudioDrivePanel({
-  source,
-  running,
-  error,
-  onChange,
-}: {
-  readonly source: string;
-  readonly running: boolean;
-  readonly error: string | null;
-  readonly onChange: (value: string) => void;
-}) {
+export const StudioDrivePanel = forwardRef<
+  { flush: () => void },
+  {
+    readonly program: StudioDriveProgram;
+    readonly running: boolean;
+    readonly error: string | null;
+    readonly onChange: (value: StudioDriveProgram) => void;
+  }
+>(function StudioDrivePanel({ program, running, error, onChange }, ref) {
   const inputId = useId();
   const errorId = useId();
   const gutter = useRef<HTMLPreElement>(null);
+  const blocks = useRef<StudioBlocksHandle>(null);
+  const { source } = program;
+  const mode = program.mode ?? 'python';
+  const initial = useMemo(createStudioBlockWorkspace, []);
+  const graph = program.workspace ?? initial;
+  const generated = useMemo(() => {
+    if (mode !== 'blocks') return '';
+    try {
+      return generateStudioBlockPython(graph);
+    } catch {
+      // The run controller presents the same compiler diagnostic below the editor.
+      return '';
+    }
+  }, [mode, graph]);
+  useImperativeHandle(
+    ref,
+    () => ({
+      flush: () => {
+        blocks.current?.flush();
+      },
+    }),
+    [],
+  );
+  function selectMode(next: 'blocks' | 'python') {
+    if (running || mode === next) return;
+    const workspace = blocks.current?.flush() ?? graph;
+    let nextSource = source;
+    if (next === 'python' && program.pythonEdited === false) {
+      try {
+        nextSource = generateStudioBlockPython(workspace);
+      } catch {
+        // An incomplete block has no program to copy. Keep the previous text.
+      }
+    }
+    onChange({ ...program, mode: next, source: nextSource, workspace });
+  }
+  function editCopy() {
+    if (running) return;
+    const workspace = blocks.current?.flush() ?? graph;
+    let copy: string;
+    try {
+      copy = generateStudioBlockPython(workspace);
+    } catch {
+      return;
+    }
+    if (
+      source !== copy &&
+      program.pythonEdited !== false &&
+      !window.confirm('Заменить ваш черновик Python кодом из блоков?')
+    )
+      return;
+    onChange({ ...program, mode: 'python', pythonEdited: false, source: copy, workspace });
+  }
   const lines = source
     .split('\n')
     .map((_, i) => i + 1)
@@ -39,30 +96,72 @@ export function StudioDrivePanel({
 
   return (
     <div className="robotics-studio-drive">
-      <label className="robotics-studio-caption" htmlFor={inputId}>
-        Простой код робота
-      </label>
-      <div className="robotics-studio-source">
-        <pre ref={gutter} aria-hidden="true">
-          {lines}
-        </pre>
-        <textarea
-          id={inputId}
-          value={source}
-          onChange={(event) => onChange(event.target.value)}
-          onScroll={(event) => {
-            if (gutter.current) gutter.current.scrollTop = event.currentTarget.scrollTop;
-          }}
-          readOnly={running}
-          maxLength={STUDIO_DRIVE_MAX_SOURCE_LENGTH}
-          wrap="off"
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? errorId : undefined}
-        />
+      <div className="robotics-studio-mode-bar" role="group" aria-label="Вид простой программы">
+        <button
+          type="button"
+          aria-pressed={mode === 'blocks'}
+          disabled={running}
+          onClick={() => selectMode('blocks')}
+        >
+          Блоки
+        </button>
+        <button
+          type="button"
+          aria-pressed={mode === 'python'}
+          disabled={running}
+          onClick={() => selectMode('python')}
+        >
+          Python
+        </button>
       </div>
+      {mode === 'blocks' ? (
+        <>
+          <StudioDriveBlocks
+            ref={blocks}
+            value={graph}
+            readOnly={running}
+            onChange={(workspace) => onChange({ ...program, workspace })}
+          />
+          <div className="robotics-studio-python-preview">
+            <header>
+              <label htmlFor={inputId}>Python из блоков</label>
+              <button type="button" disabled={running || !generated} onClick={editCopy}>
+                Редактировать копию
+              </button>
+            </header>
+            <textarea id={inputId} readOnly wrap="off" spellCheck={false} value={generated} />
+          </div>
+        </>
+      ) : (
+        <>
+          <label className="robotics-studio-caption" htmlFor={inputId}>
+            Простой код робота
+          </label>
+          <div className="robotics-studio-source">
+            <pre ref={gutter} aria-hidden="true">
+              {lines}
+            </pre>
+            <textarea
+              id={inputId}
+              value={source}
+              onChange={(event) =>
+                onChange({ ...program, pythonEdited: true, source: event.target.value })
+              }
+              onScroll={(event) => {
+                if (gutter.current) gutter.current.scrollTop = event.currentTarget.scrollTop;
+              }}
+              readOnly={running}
+              maxLength={STUDIO_DRIVE_MAX_SOURCE_LENGTH}
+              wrap="off"
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? errorId : undefined}
+            />
+          </div>
+        </>
+      )}
       {error ? (
         <p className="robotics-studio-error" id={errorId} role="alert">
           {error}
@@ -83,4 +182,4 @@ export function StudioDrivePanel({
       </details>
     </div>
   );
-}
+});

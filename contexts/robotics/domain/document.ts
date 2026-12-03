@@ -5,8 +5,15 @@ import {
 import { parseRoboticsWorldDocument, type RoboticsWorldDocument } from './world.js';
 import { extendRoboticsWorld, isRoboticsWorldV3 } from './world-document.js';
 import { STUDIO_DRIVE_MAX_SOURCE_LENGTH, type StudioDriveProgram } from './studio-drive.js';
+import { parseStudioBlockWorkspace } from './studio-blocks.js';
 
 export { createInitialRoboticsProject } from './default-project.js';
+export {
+  createStudioBlockWorkspace,
+  generateStudioBlockPython,
+  parseStudioBlockWorkspace,
+  type StudioBlockWorkspace,
+} from './studio-blocks.js';
 export {
   prepareStudioDriveProject,
   STUDIO_DRIVE_EXAMPLE,
@@ -67,10 +74,21 @@ export function parseRoboticsProject(value: unknown): RoboticsProjectParseResult
         Array.isArray(drive) ||
         typeof drive.active !== 'boolean' ||
         typeof drive.source !== 'string' ||
-        drive.source.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH
+        drive.source.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH ||
+        (drive.pythonEdited !== undefined && typeof drive.pythonEdited !== 'boolean') ||
+        (drive.mode !== undefined && drive.mode !== 'blocks' && drive.mode !== 'python') ||
+        (drive.mode === 'blocks' && !drive.workspace)
       )
         throw new Error('Некорректный документ простой программы.');
-      studioDrive = { active: drive.active, source: drive.source };
+      studioDrive = {
+        active: drive.active,
+        source: drive.source,
+        ...(drive.pythonEdited === undefined ? {} : { pythonEdited: drive.pythonEdited }),
+        ...(drive.mode === undefined ? {} : { mode: drive.mode }),
+        ...(drive.workspace === undefined
+          ? {}
+          : { workspace: parseStudioBlockWorkspace(drive.workspace) }),
+      };
     }
     return {
       ok: true,

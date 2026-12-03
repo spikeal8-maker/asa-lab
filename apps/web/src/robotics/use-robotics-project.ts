@@ -308,6 +308,7 @@ export function useRoboticsSource(
     setWorld,
     setStudioDrive,
     studioDriveError: prepared.error,
+    getCurrentStudioDriveError: () => prepare(sourceRef.current).error,
     enableExtendedField,
     publish,
     replaceDocument,
@@ -344,6 +345,7 @@ export interface RoboticsProjectController {
   readonly setWorld: (world: RoboticsWorldDocument) => boolean;
   readonly setStudioDrive: (program: StudioDriveProgram) => boolean;
   readonly studioDriveError: string | null;
+  readonly getCurrentStudioDriveError: () => string | null;
   readonly enableExtendedField: () => boolean;
   readonly hasSavedProject: boolean;
   readonly openSavedProject: () => boolean;

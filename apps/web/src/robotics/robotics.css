@@ -5222,3 +5222,94 @@
 .robotics-studio-commands dd {
   margin: 2px 0 0;
 }
+.robotics-studio-mode-bar,
+.robotics-studio-block-tools {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+}
+.robotics-studio-mode-bar {
+  border-bottom: 1px solid #d9e4ea;
+}
+.robotics-studio-mode-bar button,
+.robotics-studio-block-tools button,
+.robotics-studio-block-tools select,
+.robotics-studio-python-preview button {
+  min-height: 30px;
+  max-width: 100%;
+  border: 1px solid #c8d9e2;
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: white;
+  color: #23485c;
+  font: inherit;
+  font-size: 12px;
+}
+.robotics-studio-mode-bar button[aria-pressed='true'],
+.robotics-studio-block-tools button[aria-pressed='true'] {
+  border-color: #276b73;
+  background: #205c63;
+  color: white;
+}
+.robotics-studio-block-tools button:last-child {
+  border-color: #a5ccd0;
+  background: #e6f5f3;
+  color: #15565b;
+}
+.robotics-studio-blocks {
+  display: flex;
+  flex: 1 1 17rem;
+  flex-direction: column;
+  min-height: 13rem;
+  min-width: 0;
+}
+.robotics-studio-block-tools {
+  border-bottom: 1px solid #d9e4ea;
+  background: #f5f9fa;
+}
+.robotics-studio-workspace {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.robotics-studio-workspace > .injectionDiv {
+  position: absolute;
+  inset: 0;
+}
+.robotics-studio-python-preview {
+  display: flex;
+  flex: 0 0 clamp(8rem, 22vh, 13rem);
+  flex-direction: column;
+  min-height: 0;
+  border-top: 1px solid #cadbe2;
+  background: #f5f9fa;
+}
+.robotics-studio-python-preview header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 12px;
+  color: #244b5c;
+  font-size: 12px;
+  font-weight: 650;
+}
+.robotics-studio-python-preview textarea {
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  resize: none;
+  border: 0;
+  border-top: 1px solid #dde6ea;
+  padding: 8px 12px;
+  background: #fbfdfe;
+  color: #164152;
+  font:
+    13px/1.5 ui-monospace,
+    Consolas,
+    monospace;
+}

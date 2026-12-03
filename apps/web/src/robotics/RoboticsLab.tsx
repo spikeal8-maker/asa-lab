@@ -34,7 +34,7 @@ import {
   ROBOTICS_SENSOR_INTERVAL_MICROSECONDS,
 } from './world';
 import { createRoboticsRuntime, type RoboticsRuntime } from '@asa-lab/robotics/runtime';
-import { STUDIO_DRIVE_EXAMPLE } from '@asa-lab/robotics/document';
+import { createStudioBlockWorkspace, generateStudioBlockPython } from '@asa-lab/robotics/document';
 import { useLocalRoboticsProject } from './use-local-robotics-project';
 import type { RoboticsProjectController } from './use-robotics-project';
 import { RobotField } from './RobotField';
@@ -593,6 +593,7 @@ export function RoboticsWorkspace({
   );
   const [codeHeight, setCodeHeight] = useState(70);
   const programHandle = useRef<ArduinoCodePanelHandle | null>(null);
+  const simpleHandle = useRef<{ flush: () => void } | null>(null);
   const flushRef = useRef(flushProgram);
   flushRef.current = flushProgram;
   useLayoutEffect(() => {
@@ -810,7 +811,7 @@ export function RoboticsWorkspace({
       controller.cancelFamilyPlacement();
       const project = local.getCurrentProject();
       const error = project.studioDrive?.active
-        ? local.studioDriveError
+        ? local.getCurrentStudioDriveError()
         : validateRoboticsBindings(project);
       if (error) {
         controller.setNotice(error);
@@ -841,12 +842,9 @@ export function RoboticsWorkspace({
     setLastCommand(label);
   }
   function flushProgram() {
-    if (
-      local.getCurrentProject().studioDrive?.active ||
-      local.getProgramRevision() !== local.programRevision
-    )
-      return;
-    programHandle.current?.flushPendingPublication();
+    if (local.getProgramRevision() !== local.programRevision) return;
+    if (local.getCurrentProject().studioDrive?.active) simpleHandle.current?.flush();
+    else programHandle.current?.flushPendingPublication();
   }
   function saveProject() {
     flushProgram();
@@ -882,7 +880,18 @@ export function RoboticsWorkspace({
     controller.cancelFamilyPlacement();
     setCodeDrawerOpen(false);
     setPaletteOpen(false);
-    local.setStudioDrive({ active, source: studioDrive?.source ?? STUDIO_DRIVE_EXAMPLE });
+    const savedProgram = local.getCurrentProject().studioDrive;
+    if (savedProgram) local.setStudioDrive({ ...savedProgram, active });
+    else {
+      const workspace = createStudioBlockWorkspace();
+      local.setStudioDrive({
+        active,
+        mode: 'blocks',
+        pythonEdited: false,
+        source: generateStudioBlockPython(workspace),
+        workspace,
+      });
+    }
   }
   function chooseProgram(id: RoboticsProgramPresetId) {
     if (running) return;
@@ -1437,10 +1446,11 @@ export function RoboticsWorkspace({
           >
             {simple && studioDrive ? (
               <StudioDrivePanel
-                source={studioDrive.source}
+                ref={simpleHandle}
+                program={studioDrive}
                 running={running}
                 error={local.studioDriveError}
-                onChange={(source) => local.setStudioDrive({ active: true, source })}
+                onChange={local.setStudioDrive}
               />
             ) : codeMounted ? (
               <ArduinoCodePanel

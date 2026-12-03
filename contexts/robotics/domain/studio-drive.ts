@@ -1,10 +1,15 @@
 import type { RoboticsProject } from './document.js';
 import { createInitialRoboticsProject } from './default-project.js';
 import { measureRoboticsDistance } from './world.js';
+import { generateStudioBlockPython, type StudioBlockWorkspace } from './studio-blocks.js';
 
 export interface StudioDriveProgram {
   readonly active: boolean;
   readonly source: string;
+  /** Only an explicitly unedited draft may follow the blocks when switching to Python. */
+  readonly pythonEdited?: boolean;
+  readonly mode?: 'blocks' | 'python';
+  readonly workspace?: StudioBlockWorkspace;
 }
 
 export const STUDIO_DRIVE_MAX_SOURCE_LENGTH = 8192;
@@ -54,7 +59,11 @@ function lowerCommand(text: string): string[] {
     throw new Error('Используйте motors.set, motors.wheels, motors.turn, motors.stop или wait.');
   const args = call[2]!.trim() ? call[2]!.split(',').map((arg) => arg.trim()) : [];
   function numeric(value: string | undefined): number {
-    if (!value || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value) || !Number.isFinite(Number(value)))
+    if (
+      !value ||
+      !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value) ||
+      !Number.isFinite(Number(value))
+    )
       throw new Error('Ожидается конечное число.');
     return Number(value);
   }
@@ -185,6 +194,21 @@ export function compileStudioDrive(
   }
 }
 
+function compileSelectedProgram(
+  program: StudioDriveProgram,
+): ReturnType<typeof compileStudioDrive> {
+  if (program.mode !== 'blocks') return compileStudioDrive(program.source);
+  if (!program.workspace) return { ok: false, message: 'Не найдена схема блоков.' };
+  try {
+    return compileStudioDrive(generateStudioBlockPython(program.workspace));
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof Error ? error.message : 'Некорректная схема блоков.',
+    };
+  }
+}
+
 export function prepareStudioDriveProject(
   project: RoboticsProject,
 ):
@@ -196,7 +220,7 @@ export function prepareStudioDriveProject(
   const compatible = Object.entries(bindings).every(
     ([key, id]) => project.world.bindings[key as keyof typeof bindings] === id,
   );
-  const compiled = compileStudioDrive(project.studioDrive.source);
+  const compiled = compileSelectedProgram(project.studioDrive);
   const measurement = measureRoboticsDistance(project.world, project.world.initialPose);
   type Circuit = RoboticsProject['circuit'];
   const driverId = 'studio-l298n';

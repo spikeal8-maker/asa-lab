@@ -19208,25 +19208,29 @@ parallel_lanes:
       base_branch: main
       pr: null
       status: in_progress
-      checkpoint: simplified_code_on_existing_rover
+      checkpoint: simple_blocks_and_python_on_existing_rover
       owner_acceptance: pending
       owner_authorization: >-
         On 2026-12-03 the owner selected the learner-facing simplified code from
         Studio as the next Robotics implementation and requested verification on GitHub.
       source: spikeal8-maker/asa-robotics-studio@a78241b344da053aeee7b893f5c2ac236753a653
       scope: >-
-        Edit, persist and execute supported Studio motor and wait commands on the
-        existing planar rover through the prepared Lab circuit. Preserve the original
-        Arduino source and make unsupported syntax or drive directions visible.
+        Assemble supported Studio motor and wait commands beneath the two lifecycle
+        hats in the native Scratch editor. Show their generated Python and retain
+        the student's independent text draft, saved block graph and Arduino source.
+        Execute the selected program on the existing planar rover through the
+        prepared Lab circuit. Verify save, reopen, motion and stop in hosted Chromium.
         The ramp selection and D01/D02 spatial-physics qualification remain separate.
       planned_paths:
         - docs/execution/current.yaml
         - contexts/robotics/domain/studio-drive.ts
+        - contexts/robotics/domain/studio-blocks.ts
         - contexts/robotics/domain/document.ts
         - tests/robotics/studio-drive.spec.ts
         - tools/projects-publication-gate.mjs
         - apps/web/src/robotics/RoboticsLab.tsx
         - apps/web/src/robotics/StudioDrivePanel.tsx
+        - apps/web/src/robotics/StudioDriveBlocks.tsx
         - apps/web/src/robotics/robotics.css
         - apps/web/src/robotics/use-robotics-project.ts
         - apps/web/src/robotics/RoboticsProjectViewer.tsx

@@ -5,8 +5,12 @@ import {
 } from '@asa-lab/electronics/engine';
 import {
   createInitialRoboticsProject,
+  createStudioBlockWorkspace,
+  generateStudioBlockPython,
+  parseStudioBlockWorkspace,
   parseRoboticsProject,
   prepareStudioDriveProject,
+  type StudioBlockWorkspace,
   STUDIO_DRIVE_EXAMPLE,
   STUDIO_DRIVE_MAX_SOURCE_LENGTH,
 } from '@asa-lab/robotics/document';
@@ -24,6 +28,181 @@ function generatedSketch(source: string): string {
   if (typeof sketch !== 'string') throw new Error('Missing compiled sketch');
   return sketch;
 }
+
+describe('Studio native Scratch workspace', () => {
+  const literal = (value: number) => ({ type: 'asa_number', fields: { VALUE: value } });
+  type Block = StudioBlockWorkspace['blocks']['blocks'][number];
+  function stack(...commands: [Block, ...Block[]]) {
+    for (let i = 1; i < commands.length; i++) commands[i - 1]!.next = { block: commands[i]! };
+    return { DO: { block: commands[0] } };
+  }
+  function driveWorkspace() {
+    const workspace = createStudioBlockWorkspace();
+    const start = workspace.blocks.blocks[0]!;
+    start.inputs = stack(
+      {
+        type: 'robot_motors',
+        fields: { DIRECTION: 'FORWARD' },
+        inputs: { SPEED: { shadow: literal(80), block: literal(40) } },
+      },
+      {
+        type: 'asa_wait',
+        fields: { UNIT: 'MILLISECONDS' },
+        inputs: { TIME: { shadow: literal(550) } },
+      },
+      { type: 'robot_motor_stop', fields: { MOTOR: 'ALL' } },
+    );
+    workspace.blocks.blocks.push({
+      type: 'robot_turn',
+      id: 'detached',
+      x: 115,
+      y: 360,
+      fields: { DIRECTION: 'LEFT' },
+      inputs: { SPEED: { shadow: literal(53) } },
+    });
+    return workspace;
+  }
+  it('creates two empty hat stacks and keeps the rover idle', () => {
+    const source = generateStudioBlockPython(createStudioBlockWorkspace());
+    expect(source).toBe('def setup():\n    pass\n\ndef loop():\n    pass\n');
+    expect(generatedSketch(source)).not.toContain('analogWrite');
+  });
+
+  it('runs only connected commands, prefers attached numeric blocks to their shadows and preserves the detached graph', () => {
+    const workspace = driveWorkspace();
+    const source = generateStudioBlockPython(workspace);
+    expect(source).toBe(
+      'def setup():\n    motors.set("all", "forward", 40)\n    wait(0.55)\n    motors.stop()\n\ndef loop():\n    pass\n',
+    );
+    const studioDrive = {
+      active: true,
+      mode: 'blocks' as const,
+      source: 'a private unfinished Python draft',
+      workspace,
+    };
+    const result = parseRoboticsProject({ ...createInitialRoboticsProject(), studioDrive });
+    if (!result.ok) throw new Error(result.message);
+    expect(result.project.studioDrive).toEqual(studioDrive);
+    expect(result.project.studioDrive!.workspace).not.toBe(workspace);
+    const prepared = prepareStudioDriveProject(result.project);
+    expect(prepared.ok).toBe(true);
+    expect(
+      prepared.project.circuit.components.find((part) => part.id === 'uno')?.stateProperties
+        ?.arduinoSource,
+    ).toBe(generatedSketch(source));
+    expect(
+      prepareStudioDriveProject({
+        ...result.project,
+        studioDrive: { ...studioDrive, mode: 'python' },
+      }).ok,
+    ).toBe(false);
+  });
+
+  it('supports reverse, signed wheel speeds, turns, side stop and wait in the repeat stack', () => {
+    const workspace = createStudioBlockWorkspace();
+    workspace.blocks.blocks[1]!.inputs = stack(
+      {
+        type: 'robot_motor',
+        fields: { MOTOR: 'RIGHT', DIRECTION: 'BACKWARD' },
+        inputs: { SPEED: { block: literal(42) } },
+      },
+      {
+        type: 'robot_wheels',
+        inputs: { LEFT: { block: literal(-46) }, RIGHT: { block: literal(80) } },
+      },
+      {
+        type: 'robot_turn',
+        fields: { DIRECTION: 'LEFT' },
+        inputs: { SPEED: { shadow: literal(35) } },
+      },
+      { type: 'robot_motor_stop', fields: { MOTOR: 'RIGHT' } },
+      {
+        type: 'asa_wait',
+        fields: { UNIT: 'MICROSECONDS' },
+        inputs: { TIME: { shadow: literal(1) } },
+      },
+    );
+    expect(generateStudioBlockPython(workspace)).toBe(
+      'def setup():\n    pass\n\ndef loop():\n    motors.set("right", "backward", 42)\n    motors.wheels(-46, 80)\n    motors.turn("left", 35)\n    motors.stop("right")\n    wait(0.000001)\n',
+    );
+  });
+
+  it('distinguishes untouched, edited and legacy Python drafts across a save', () => {
+    const project = projectWith('');
+    for (const metadata of [{}, { pythonEdited: false }, { pythonEdited: true }]) {
+      const studioDrive = { ...project.studioDrive, ...metadata };
+      const result = parseRoboticsProject({ ...project, studioDrive });
+      if (!result.ok) throw new Error(result.message);
+      expect(result.project.studioDrive).toEqual(studioDrive);
+    }
+    for (const pythonEdited of [null, 'false', 0]) {
+      expect(
+        parseRoboticsProject({
+          ...project,
+          studioDrive: { ...project.studioDrive, pythonEdited },
+        }).ok,
+      ).toBe(false);
+    }
+  });
+
+  it('preserves disabled statements while excluding them from execution', () => {
+    const workspace = driveWorkspace();
+    workspace.blocks.blocks[0]!.inputs!.DO!.block!.enabled = false;
+    expect(generateStudioBlockPython(workspace)).not.toContain('motors.set');
+    expect(generateStudioBlockPython(workspace)).toContain('wait(0.55)');
+  });
+
+  it('converts fractional microseconds through the same rounding as a handwritten program', () => {
+    const workspace = createStudioBlockWorkspace();
+    workspace.blocks.blocks[0]!.inputs = stack({
+      type: 'asa_wait',
+      fields: { UNIT: 'MICROSECONDS' },
+      inputs: { TIME: { shadow: literal(0.1) } },
+    });
+    const code = generateStudioBlockPython(workspace);
+    expect(code).toContain('wait(0)');
+    expect(generatedSketch(code)).toContain('delay(0);');
+    expect(generatedSketch('wait(1e-7)')).toContain('delay(0);');
+  });
+
+  it('allows saving unfinished inputs while refusing to execute them', () => {
+    const workspace = driveWorkspace();
+    workspace.blocks.blocks[0]!.inputs!.DO!.block!.inputs = {};
+    const result = parseRoboticsProject({
+      ...createInitialRoboticsProject(),
+      studioDrive: { active: true, mode: 'blocks', source: '', workspace },
+    });
+    if (!result.ok) throw new Error(result.message);
+    expect(prepareStudioDriveProject(result.project)).toMatchObject({ ok: false });
+  });
+
+  it('rejects duplicate ids, bad enums, unsafe values, circular graphs and mismatched connector types', () => {
+    for (const badRoot of [
+      { type: 'asa_number', fields: { VALUE: '1 + motors.stop()' } },
+      { type: 'robot_wheels', id: 'studio-start' },
+      { type: 'robot_turn', fields: { DIRECTION: 'AROUND' } },
+      { type: 'robot_motor_stop', next: { block: literal(4) } },
+      { type: 'robot_motors', inputs: { SPEED: { block: { type: 'robot_stop' } } } },
+      { type: 'robot_start' },
+      { type: 'unknown' },
+    ]) {
+      const workspace = createStudioBlockWorkspace();
+      expect(() =>
+        parseStudioBlockWorkspace({
+          blocks: { ...workspace.blocks, blocks: [...workspace.blocks.blocks, badRoot] },
+        }),
+      ).toThrow();
+    }
+    const loop = { type: 'robot_stop', next: {} as { block?: unknown } };
+    loop.next.block = loop;
+    const workspace = createStudioBlockWorkspace();
+    expect(() =>
+      parseStudioBlockWorkspace({
+        blocks: { ...workspace.blocks, blocks: [...workspace.blocks.blocks, loop] },
+      }),
+    ).toThrow();
+  });
+});
 
 describe('Studio simple drive on the standard Lab circuit', () => {
   it('accepts the generated Studio v17 straight example without rewriting its source', () => {
