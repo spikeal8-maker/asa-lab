@@ -3,9 +3,11 @@ import './studio-field.css';
 import {
   FIELD_CATALOG,
   buildCatalogBall,
+  buildCatalogWall,
   buildCatalogBody,
   type FieldCatalogItem,
-  type FieldObjectKind,
+  fieldItemCategory,
+  type FieldItemCategory,
 } from './field-object-presets';
 import {
   lazy,
@@ -22,7 +24,6 @@ import {
 import {
   createRoboticsCurve,
   createRoboticsFloorMark,
-  createRoboticsWall,
   getRoboticsPhysicsMode,
   isRoboticsWorldV3,
   nextRoboticsObjectId,
@@ -196,7 +197,10 @@ function sceneAt(
       key: `wall:${id}`,
       world: {
         ...world,
-        field: { ...field, obstacles: [...field.obstacles, createRoboticsWall(id, position)] },
+        field: {
+          ...field,
+          obstacles: [...field.obstacles, buildCatalogWall(id, position, variant)],
+        },
       },
     };
   if (tool === 'ball') {
@@ -469,6 +473,7 @@ export function RobotFieldEditor({
   onRedo,
   active = true,
   compactDock = false,
+  mobileDock,
   observation = false,
   toolbarHost,
   interactive = true,
@@ -490,6 +495,7 @@ export function RobotFieldEditor({
   onRedo: () => void;
   active?: boolean;
   compactDock?: boolean;
+  mobileDock?: { collapsed: boolean; setCollapsed: (collapsed: boolean) => void } | undefined;
   observation?: boolean;
   toolbarHost?: HTMLElement | null;
   interactive?: boolean;
@@ -502,7 +508,7 @@ export function RobotFieldEditor({
   const [objectEditorOpen, setObjectEditorOpen] = useState(false);
   const [dockTab, setDockTab] = useState<'objects' | 'tracks' | 'properties' | 'field'>('objects');
   const [catalogVariant, setCatalogVariant] = useState<FieldCatalogItem>();
-  const [catalogCategory, setCatalogCategory] = useState<FieldObjectKind | ''>('');
+  const [catalogCategory, setCatalogCategory] = useState<FieldItemCategory | ''>('');
   const [catalogSearch, setCatalogSearch] = useState('');
   const [catalogImages, setCatalogImages] = useState<Record<string, string>>({});
   useEffect(() => {
@@ -524,7 +530,7 @@ export function RobotFieldEditor({
       ? TRACK_CARDS
       : FIELD_CATALOG.filter(
           (item) =>
-            (!catalogCategory || item.kind === catalogCategory) &&
+            (!catalogCategory || fieldItemCategory(item) === catalogCategory) &&
             (!catalogSearch.trim() ||
               (item.label + ' ' + item.detail)
                 .toLowerCase()
@@ -594,6 +600,7 @@ export function RobotFieldEditor({
   const imageInputRef = useRef<HTMLInputElement>(null);
   const jsonInputRef = useRef<HTMLInputElement>(null);
   const propertiesButton = useRef<HTMLButtonElement>(null);
+  const mobileDockToggle = useRef<HTMLButtonElement>(null);
   const resizeDrag = useRef<{
     pointerId: number;
     svg: SVGSVGElement;
@@ -775,11 +782,13 @@ export function RobotFieldEditor({
     return true;
   }
   function openDockProperties() {
+    if (mobileDock?.collapsed) mobileDock.setCollapsed(false);
     setObjectEditorOpen(true);
     setDockTab('properties');
     setPropertiesOpen(true);
   }
   function selectAdded(key: RoboticsObjectKey) {
+    if (mobileDock?.collapsed) mobileDock.setCollapsed(false);
     setSelection(key);
     setObjectEditorOpen(true);
     // A newly placed item opens its properties; the catalogue stays one tab away.
@@ -1420,7 +1429,9 @@ export function RobotFieldEditor({
 
   function closeProperties() {
     setPropertiesOpen(false);
-    requestAnimationFrame(() => propertiesButton.current?.focus());
+    if (mobileDock) mobileDock.setCollapsed(true);
+    const toggle = mobileDock ? mobileDockToggle : propertiesButton;
+    requestAnimationFrame(() => toggle.current?.focus({ preventScroll: true }));
   }
   const ghost = useMemo(() => {
     if (
@@ -1576,7 +1587,7 @@ export function RobotFieldEditor({
         <button
           ref={propertiesButton}
           type="button"
-          hidden={observation}
+          hidden={observation || Boolean(mobileDock)}
           className="robotics-button robotics-properties-toggle robotics-field-catalog-toggle"
           aria-controls="robotics-field-catalog"
           aria-expanded={propertiesOpen}
@@ -1706,6 +1717,7 @@ export function RobotFieldEditor({
       <div
         className="robotics-field-editor-body"
         data-properties-open={!observation && propertiesOpen}
+        data-mobile-dock={mobileDock ? (mobileDock.collapsed ? 'folded' : 'open') : undefined}
         data-observation={observation}
         data-compact-dock={compactDock}
         onPointerDownCapture={(event) =>
@@ -1959,7 +1971,12 @@ export function RobotFieldEditor({
           hidden={observation}
           aria-label="Свойства поля и предмета"
           onKeyDown={(event) => {
-            if (event.key === 'Escape' && propertiesButton.current?.getClientRects().length) {
+            if (
+              event.key === 'Escape' &&
+              (mobileDock
+                ? !mobileDock.collapsed
+                : propertiesButton.current?.getClientRects().length)
+            ) {
               event.stopPropagation();
               closeProperties();
             }
@@ -1971,406 +1988,437 @@ export function RobotFieldEditor({
               {fieldLengthFormat.format(world.field.widthMeters)} ×{' '}
               {fieldLengthFormat.format(world.field.heightMeters)} м
             </span>
-          </div>
-          <div className="robotics-field-dock-tabs" role="tablist" aria-label="Разделы панели поля">
-            <button
-              type="button"
-              role="tab"
-              data-dock-tab="objects"
-              aria-label="Предметы"
-              aria-selected={dockTab === 'objects'}
-              aria-controls="robotics-field-dock-catalog"
-              onClick={() => {
-                setFieldSettingsOpen(false);
-                setDockTab('objects');
-              }}
-            >
-              Предметы
-            </button>
-            <button
-              type="button"
-              role="tab"
-              data-dock-tab="tracks"
-              aria-selected={dockTab === 'tracks'}
-              aria-controls="robotics-field-dock-catalog"
-              onClick={() => {
-                setFieldSettingsOpen(false);
-                setDockTab('tracks');
-              }}
-            >
-              Трасса
-            </button>
-            <button
-              type="button"
-              role="tab"
-              hidden={!selection && dockTab !== 'properties'}
-              data-dock-tab="properties"
-              aria-selected={dockTab === 'properties'}
-              aria-controls="robotics-field-dock-properties"
-              onClick={() => {
-                setFieldSettingsOpen(false);
-                setDockTab('properties');
-              }}
-            >
-              Свойства
-            </button>
-            <button
-              type="button"
-              role="tab"
-              data-dock-tab="field"
-              aria-label="Настройки поля"
-              aria-selected={dockTab === 'field'}
-              aria-controls="robotics-field-dock-settings"
-              onClick={() => setDockTab('field')}
-            >
-              Поле
-            </button>
-            <button
-              type="button"
-              className="robotics-field-dock-close"
-              aria-label="Закрыть панель поля"
-              onClick={closeProperties}
-            >
-              ×
-            </button>
-          </div>
-          <div
-            id="robotics-field-dock-properties"
-            className="robotics-field-dock-properties"
-            role="region"
-            aria-label="Свойства предмета"
-            hidden={dockTab !== 'properties'}
-          >
-            {selection && objectEditorOpen && objects.some((item) => item.key === selection) ? (
-              <div
-                className="robotics-field-object-dock"
-                role="dialog"
-                aria-label="Параметры выбранного объекта"
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') {
-                    event.stopPropagation();
-                    setObjectEditorOpen(false);
-                    setDockTab('objects');
-                    if (compactDock) closeProperties();
-                    else if (window.matchMedia('(max-width: 1279px)').matches) closeProperties();
-                  }
-                }}
+            {mobileDock && (
+              <button
+                ref={mobileDockToggle}
+                type="button"
+                className="studio-field-dock-toggle"
+                aria-expanded={!mobileDock.collapsed}
+                aria-label={
+                  mobileDock.collapsed ? 'Развернуть компоненты поля' : 'Свернуть компоненты поля'
+                }
+                aria-controls="robotics-field-dock-content"
+                onClick={() => mobileDock.setCollapsed(!mobileDock.collapsed)}
               >
-                <div className="robotics-object-flyout-header">
-                  <strong>
-                    {objects.find((item) => item.key === selection)?.label?.split(' · ')[0] ??
-                      'Объект'}
-                  </strong>
-                  <button
-                    type="button"
-                    aria-label="Закрыть параметры объекта"
-                    onClick={() => {
-                      setObjectEditorOpen(false);
-                      setDockTab('objects');
-                      if (compactDock) closeProperties();
-                      else if (window.matchMedia('(max-width: 1279px)').matches) closeProperties();
-                    }}
-                  >
-                    ×
-                  </button>
-                </div>
-                <RobotObjectInspector
-                  world={world}
-                  selection={selection}
-                  running={running}
-                  onCommit={commit}
-                  onError={setError}
-                  onRotate={rotate}
-                  onDuplicate={duplicate}
-                  onRemove={remove}
-                />
-              </div>
-            ) : dockTab === 'properties' ? (
-              <p className="robotics-selection-hint">
-                Выберите предмет на поле, чтобы изменить его свойства.
-              </p>
-            ) : null}
+                <span aria-hidden="true">{mobileDock.collapsed ? '⌃' : '⌄'}</span>
+                {mobileDock.collapsed ? 'Компоненты' : 'Свернуть'}
+              </button>
+            )}
           </div>
           <div
-            id="robotics-field-dock-catalog"
-            className="robotics-field-dock-catalog"
-            role="region"
-            aria-label="Объекты поля"
-            hidden={dockTab !== 'objects' && dockTab !== 'tracks'}
+            id="robotics-field-dock-content"
+            className="studio-field-dock-content"
+            hidden={mobileDock?.collapsed}
+            ref={(node) => {
+              if (node) node.inert = Boolean(mobileDock?.collapsed);
+            }}
           >
-            <div className="robotics-field-palette-heading">
-              <strong>{dockTab === 'tracks' ? 'Элементы трассы' : 'Каталог предметов'}</strong>
+            <div
+              className="robotics-field-dock-tabs"
+              role="tablist"
+              aria-label="Разделы панели поля"
+            >
               <button
                 type="button"
-                className="robotics-field-palette-close"
-                aria-label="Закрыть каталог элементов"
+                role="tab"
+                data-dock-tab="objects"
+                aria-label="Предметы"
+                aria-selected={dockTab === 'objects'}
+                aria-controls="robotics-field-dock-catalog"
+                onClick={() => {
+                  setFieldSettingsOpen(false);
+                  setDockTab('objects');
+                }}
+              >
+                Предметы
+              </button>
+              <button
+                type="button"
+                role="tab"
+                data-dock-tab="tracks"
+                aria-selected={dockTab === 'tracks'}
+                aria-controls="robotics-field-dock-catalog"
+                onClick={() => {
+                  setFieldSettingsOpen(false);
+                  setDockTab('tracks');
+                }}
+              >
+                Трасса
+              </button>
+              <button
+                type="button"
+                role="tab"
+                hidden={!selection && dockTab !== 'properties'}
+                data-dock-tab="properties"
+                aria-selected={dockTab === 'properties'}
+                aria-controls="robotics-field-dock-properties"
+                onClick={() => {
+                  setFieldSettingsOpen(false);
+                  setDockTab('properties');
+                }}
+              >
+                Свойства
+              </button>
+              <button
+                type="button"
+                role="tab"
+                data-dock-tab="field"
+                aria-label="Настройки поля"
+                aria-selected={dockTab === 'field'}
+                aria-controls="robotics-field-dock-settings"
+                onClick={() => setDockTab('field')}
+              >
+                Поле
+              </button>
+              <button
+                type="button"
+                className="robotics-field-dock-close"
+                aria-label="Закрыть панель поля"
                 onClick={closeProperties}
               >
                 ×
               </button>
             </div>
-            {dockTab === 'objects' && (
-              <div className="studio-field-filters">
-                <input
-                  type="search"
-                  aria-label="Поиск предметов"
-                  placeholder="Найти предмет"
-                  value={catalogSearch}
-                  onChange={(event) => setCatalogSearch(event.target.value)}
-                />
-                <select
-                  aria-label="Категория предметов"
-                  value={catalogCategory}
-                  onChange={(event) =>
-                    setCatalogCategory(event.target.value as FieldObjectKind | '')
-                  }
-                >
-                  <option value="">Все категории</option>
-                  <option value="ball">Мячи</option>
-                  <option value="can">Банки</option>
-                  <option value="box">Кубики</option>
-                  <option value="wall">Стены</option>
-                </select>
-              </div>
-            )}
-            <div className="robotics-field-palette" data-testid="robotics-field-palette">
-              <section
-                className="robotics-field-palette-section"
-                aria-label={dockTab === 'tracks' ? 'Трасса' : 'Предметы'}
-              >
-                <div className="robotics-field-palette-grid" data-catalog={dockTab}>
-                  {catalogCards.map((card) => {
-                    const kind = card.kind;
-                    const detail = card.stamp
-                      ? fieldLengthFormat.format((world.field.tiles?.sizeMeters ?? 0.3) * 1000) +
-                        ' × ' +
-                        fieldLengthFormat.format((world.field.tiles?.sizeMeters ?? 0.3) * 1000) +
-                        ' мм'
-                      : card.detail;
-                    const variant = FIELD_CATALOG.find((entry) => entry.id === card.id);
-                    const item = TOOLS.find((entry) => entry.id === kind)!;
-                    const disabled = running || isMaxed(kind) || (item.extended && !extended);
-                    const draggable =
-                      !disabled &&
-                      (topView ||
-                        (fieldView === 'orbit' && spatialReady && isSpatialPlacementTool(kind)));
-                    return (
-                      <button
-                        key={card.id}
-                        type="button"
-                        className="robotics-field-palette-card"
-                        data-robotics-palette-tool={card.id}
-                        data-palette-kind={kind}
-                        aria-label={card.label}
-                        aria-pressed={
-                          tool === kind &&
-                          catalogVariant?.id === variant?.id &&
-                          (!card.stamp || card.stamp === stamp) &&
-                          !pan
-                        }
-                        title={
-                          item.extended && !extended
-                            ? 'Включите расширенное поле в настройках'
-                            : draggable
-                              ? 'Перетащите на поле или разместите нажатием в виде сверху'
-                              : 'Выберите предмет, чтобы разместить в виде сверху'
-                        }
-                        disabled={disabled}
-                        draggable={draggable}
-                        onDragStart={(event) => {
-                          if (!draggable || !active || !interactive) {
-                            event.preventDefault();
-                            return;
-                          }
-                          setCatalogVariant(variant);
-                          if (card.stamp) setStamp(card.stamp);
-                          dragFeedback.current?.remove();
-                          // A blank ordinary canvas suppresses the browser's card screenshot.
-                          // Actual field geometry remains the sole placement preview.
-                          const feedback = document.createElement('canvas');
-                          feedback.width = feedback.height = 1;
-                          feedback.style.cssText =
-                            'position:fixed;left:-10px;top:-10px;pointer-events:none';
-                          document.body.append(feedback);
-                          dragFeedback.current = feedback;
-                          event.dataTransfer.setDragImage(feedback, 0, 0);
-                          paletteDrag.current = {
-                            kind,
-                            view: fieldView,
-                            world,
-                            enteredOrbit: false,
-                          };
-                          event.dataTransfer.setData(FIELD_TOOL_TRANSFER, kind);
-                          event.dataTransfer.setData('text/plain', kind);
-                          event.dataTransfer.effectAllowed = 'copy';
-                        }}
-                        onDragEnd={clearPaletteDrag}
-                        onClick={() => {
-                          setCatalogVariant(variant);
-                          if (card.stamp) setStamp(card.stamp);
-                          releaseDrag();
-                          clearTrace();
-                          setPlacement(null);
-                          setFieldView('top');
-                          setTool(kind);
-                          setSelection(null);
-                          // A selected object's floating inspector must not cover
-                          // pointer gestures when the user starts drawing a new item.
-                          setObjectEditorOpen(false);
-                          setPan(false);
-                          setError(null);
-                          if (window.matchMedia('(max-width: 760px)').matches)
-                            setPropertiesOpen(false);
-                        }}
-                      >
-                        <span className="robotics-field-palette-art">
-                          {catalogImages[card.id] ? (
-                            <img src={catalogImages[card.id]} alt="" draggable={false} />
-                          ) : (
-                            <FieldToolArtwork kind={kind} />
-                          )}
-                        </span>
-                        <span className="robotics-field-palette-name">{card.label}</span>
-                        {detail && <small>{detail}</small>}
-                      </button>
-                    );
-                  })}
-                </div>
-                {catalogCards.length === 0 && <p role="status">Предметы не найдены</p>}
-              </section>
-            </div>
-            <section
-              className="robotics-field-palette-section robotics-field-import-section"
-              aria-label="Файлы поля"
+            <div
+              id="robotics-field-dock-properties"
+              className="robotics-field-dock-properties"
+              role="region"
+              aria-label="Свойства предмета"
+              hidden={dockTab !== 'properties'}
             >
-              <h3>Файлы поля</h3>
-              <div className="robotics-field-file-actions">
-                <button
-                  type="button"
-                  title="Загрузить изображение PNG, JPEG или WebP"
-                  disabled={running}
-                  aria-label="Добавить изображение"
-                  onClick={() => imageInputRef.current?.click()}
-                >
-                  <span aria-hidden="true">▧</span>
-                  <span>Картинка</span>
-                </button>
-                <button
-                  type="button"
-                  title="Заменить поле из локального JSON, сохранив робота, электронику и код"
-                  disabled={running}
-                  aria-label="Импортировать поле JSON"
-                  onClick={() => jsonInputRef.current?.click()}
-                >
-                  <span aria-hidden="true">{'{ }'}</span>
-                  <span>Импорт JSON</span>
-                </button>
-                {allowExport ? (
-                  <button
-                    type="button"
-                    title="Скачать поле и предметы в JSON"
-                    aria-label="Экспортировать поле JSON"
-                    onClick={exportFieldFile}
-                  >
-                    <span aria-hidden="true">⇩</span>
-                    <span>Сохранить JSON</span>
-                  </button>
-                ) : null}
-              </div>
-              <input
-                ref={imageInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="robotics-visually-hidden"
-                tabIndex={-1}
-                aria-label="Файл изображения поля"
-                onChange={(event) => {
-                  const file = event.currentTarget.files?.[0];
-                  event.currentTarget.value = '';
-                  if (file) void addImageFile(file);
-                }}
-              />
-              <input
-                ref={jsonInputRef}
-                type="file"
-                accept=".json,application/json"
-                className="robotics-visually-hidden"
-                tabIndex={-1}
-                aria-label="Файл JSON поля"
-                onChange={(event) => {
-                  const file = event.currentTarget.files?.[0];
-                  event.currentTarget.value = '';
-                  if (file) void readFieldFile(file);
-                }}
-              />
-            </section>
-            {!running && tool !== 'select' ? (
-              <div className="robotics-field-palette-action">
-                <span role="status">
-                  {maxed
-                    ? 'Лимит элементов достигнут'
-                    : tool === 'line'
-                      ? 'Щелкните точки линии, правой кнопкой мыши или Enter завершите. Esc отменит.'
-                      : tool === 'curve'
-                        ? 'Кривая: начало → точка изгиба → конец (три щелчка).'
-                        : 'Выбран: ' + selectedTool.label + '. Нажмите на поле.'}
-                </span>
-                {tool !== 'line' && tool !== 'curve' ? (
-                  <button type="button" disabled={maxed} onClick={() => add()}>
-                    Добавить
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-            {!running && tool === 'stamp' ? (
-              <div className="robotics-field-stamp-controls">
-                <select
-                  aria-label="Штамп трассы"
-                  value={stamp}
-                  onChange={(event) => {
-                    const next = STAMPS.find((item) => item.id === event.target.value);
-                    if (next) setStamp(next.id);
+              {selection && objectEditorOpen && objects.some((item) => item.key === selection) ? (
+                <div
+                  className="robotics-field-object-dock"
+                  role="dialog"
+                  aria-label="Параметры выбранного объекта"
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                      event.stopPropagation();
+                      setObjectEditorOpen(false);
+                      setDockTab('objects');
+                      if (compactDock) closeProperties();
+                      else if (window.matchMedia('(max-width: 1279px)').matches) closeProperties();
+                    }
                   }}
                 >
-                  {STAMPS.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
+                  <div className="robotics-object-flyout-header">
+                    <strong>
+                      {objects.find((item) => item.key === selection)?.label?.split(' · ')[0] ??
+                        'Объект'}
+                    </strong>
+                    <button
+                      type="button"
+                      aria-label="Закрыть параметры объекта"
+                      onClick={() => {
+                        setObjectEditorOpen(false);
+                        setDockTab('objects');
+                        if (compactDock) closeProperties();
+                        else if (window.matchMedia('(max-width: 1279px)').matches)
+                          closeProperties();
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <RobotObjectInspector
+                    world={world}
+                    selection={selection}
+                    running={running}
+                    onCommit={commit}
+                    onError={setError}
+                    onRotate={rotate}
+                    onDuplicate={duplicate}
+                    onRemove={remove}
+                  />
+                </div>
+              ) : dockTab === 'properties' ? (
+                <p className="robotics-selection-hint">
+                  Выберите предмет на поле, чтобы изменить его свойства.
+                </p>
+              ) : null}
+            </div>
+            <div
+              id="robotics-field-dock-catalog"
+              className="robotics-field-dock-catalog"
+              role="region"
+              aria-label="Объекты поля"
+              hidden={dockTab !== 'objects' && dockTab !== 'tracks'}
+            >
+              <div className="robotics-field-palette-heading">
+                <strong>{dockTab === 'tracks' ? 'Элементы трассы' : 'Каталог предметов'}</strong>
                 <button
                   type="button"
-                  aria-label="Повернуть шаблон на 90 градусов"
-                  onClick={() => setTurns((value) => (value + 1) % 4)}
+                  className="robotics-field-palette-close"
+                  aria-label="Закрыть каталог элементов"
+                  onClick={closeProperties}
                 >
-                  ↻ {turns * 90}°
+                  ×
                 </button>
               </div>
-            ) : null}
+              {dockTab === 'objects' && (
+                <div className="studio-field-filters">
+                  <input
+                    type="search"
+                    aria-label="Поиск предметов"
+                    placeholder="Найти предмет"
+                    value={catalogSearch}
+                    onChange={(event) => setCatalogSearch(event.target.value)}
+                  />
+                  <select
+                    aria-label="Категория предметов"
+                    value={catalogCategory}
+                    onChange={(event) =>
+                      setCatalogCategory(event.target.value as FieldItemCategory | '')
+                    }
+                  >
+                    <option value="">Все предметы</option>
+                    <option value="ball">Мячи</option>
+                    <option value="props">Предметы</option>
+                    <option value="structures">Рельеф и стены</option>
+                    <option value="books">Книги</option>
+                    <option value="lab">Образцы ASA Lab</option>
+                  </select>
+                </div>
+              )}
+              <div className="robotics-field-palette" data-testid="robotics-field-palette">
+                <section
+                  className="robotics-field-palette-section"
+                  aria-label={dockTab === 'tracks' ? 'Трасса' : 'Предметы'}
+                >
+                  <div className="robotics-field-palette-grid" data-catalog={dockTab}>
+                    {catalogCards.map((card) => {
+                      const kind = card.kind;
+                      const detail = card.stamp
+                        ? fieldLengthFormat.format((world.field.tiles?.sizeMeters ?? 0.3) * 1000) +
+                          ' × ' +
+                          fieldLengthFormat.format((world.field.tiles?.sizeMeters ?? 0.3) * 1000) +
+                          ' мм'
+                        : card.detail;
+                      const variant = FIELD_CATALOG.find((entry) => entry.id === card.id);
+                      const item = TOOLS.find((entry) => entry.id === kind)!;
+                      const disabled = running || isMaxed(kind) || (item.extended && !extended);
+                      const draggable =
+                        !disabled &&
+                        (topView ||
+                          (fieldView === 'orbit' && spatialReady && isSpatialPlacementTool(kind)));
+                      return (
+                        <button
+                          key={card.id}
+                          type="button"
+                          className="robotics-field-palette-card"
+                          data-robotics-palette-tool={card.id}
+                          data-palette-kind={kind}
+                          aria-label={card.label}
+                          aria-pressed={
+                            tool === kind &&
+                            catalogVariant?.id === variant?.id &&
+                            (!card.stamp || card.stamp === stamp) &&
+                            !pan
+                          }
+                          title={
+                            item.extended && !extended
+                              ? 'Включите расширенное поле в настройках'
+                              : draggable
+                                ? 'Перетащите на поле или разместите нажатием в виде сверху'
+                                : 'Выберите предмет, чтобы разместить в виде сверху'
+                          }
+                          disabled={disabled}
+                          draggable={draggable}
+                          onDragStart={(event) => {
+                            if (!draggable || !active || !interactive) {
+                              event.preventDefault();
+                              return;
+                            }
+                            setCatalogVariant(variant);
+                            if (card.stamp) setStamp(card.stamp);
+                            dragFeedback.current?.remove();
+                            // A blank ordinary canvas suppresses the browser's card screenshot.
+                            // Actual field geometry remains the sole placement preview.
+                            const feedback = document.createElement('canvas');
+                            feedback.width = feedback.height = 1;
+                            feedback.style.cssText =
+                              'position:fixed;left:-10px;top:-10px;pointer-events:none';
+                            document.body.append(feedback);
+                            dragFeedback.current = feedback;
+                            event.dataTransfer.setDragImage(feedback, 0, 0);
+                            paletteDrag.current = {
+                              kind,
+                              view: fieldView,
+                              world,
+                              enteredOrbit: false,
+                            };
+                            event.dataTransfer.setData(FIELD_TOOL_TRANSFER, kind);
+                            event.dataTransfer.setData('text/plain', kind);
+                            event.dataTransfer.effectAllowed = 'copy';
+                          }}
+                          onDragEnd={clearPaletteDrag}
+                          onClick={() => {
+                            setCatalogVariant(variant);
+                            if (card.stamp) setStamp(card.stamp);
+                            releaseDrag();
+                            clearTrace();
+                            setPlacement(null);
+                            setFieldView('top');
+                            setTool(kind);
+                            setSelection(null);
+                            // A selected object's floating inspector must not cover
+                            // pointer gestures when the user starts drawing a new item.
+                            setObjectEditorOpen(false);
+                            setPan(false);
+                            setError(null);
+                            if (window.matchMedia('(max-width: 760px)').matches)
+                              setPropertiesOpen(false);
+                          }}
+                        >
+                          <span className="robotics-field-palette-art">
+                            {catalogImages[card.id] ? (
+                              <img src={catalogImages[card.id]} alt="" draggable={false} />
+                            ) : (
+                              <FieldToolArtwork kind={kind} />
+                            )}
+                          </span>
+                          <span className="robotics-field-palette-name">{card.label}</span>
+                          {detail && <small>{detail}</small>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {catalogCards.length === 0 && <p role="status">Предметы не найдены</p>}
+                </section>
+              </div>
+              <section
+                className="robotics-field-palette-section robotics-field-import-section"
+                aria-label="Файлы поля"
+              >
+                <h3>Файлы поля</h3>
+                <div className="robotics-field-file-actions">
+                  <button
+                    type="button"
+                    title="Загрузить изображение PNG, JPEG или WebP"
+                    disabled={running}
+                    aria-label="Добавить изображение"
+                    onClick={() => imageInputRef.current?.click()}
+                  >
+                    <span aria-hidden="true">▧</span>
+                    <span>Картинка</span>
+                  </button>
+                  <button
+                    type="button"
+                    title="Заменить поле из локального JSON, сохранив робота, электронику и код"
+                    disabled={running}
+                    aria-label="Импортировать поле JSON"
+                    onClick={() => jsonInputRef.current?.click()}
+                  >
+                    <span aria-hidden="true">{'{ }'}</span>
+                    <span>Импорт JSON</span>
+                  </button>
+                  {allowExport ? (
+                    <button
+                      type="button"
+                      title="Скачать поле и предметы в JSON"
+                      aria-label="Экспортировать поле JSON"
+                      onClick={exportFieldFile}
+                    >
+                      <span aria-hidden="true">⇩</span>
+                      <span>Сохранить JSON</span>
+                    </button>
+                  ) : null}
+                </div>
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="robotics-visually-hidden"
+                  tabIndex={-1}
+                  aria-label="Файл изображения поля"
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0];
+                    event.currentTarget.value = '';
+                    if (file) void addImageFile(file);
+                  }}
+                />
+                <input
+                  ref={jsonInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="robotics-visually-hidden"
+                  tabIndex={-1}
+                  aria-label="Файл JSON поля"
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0];
+                    event.currentTarget.value = '';
+                    if (file) void readFieldFile(file);
+                  }}
+                />
+              </section>
+              {!running && tool !== 'select' ? (
+                <div className="robotics-field-palette-action">
+                  <span role="status">
+                    {maxed
+                      ? 'Лимит элементов достигнут'
+                      : tool === 'line'
+                        ? 'Щелкните точки линии, правой кнопкой мыши или Enter завершите. Esc отменит.'
+                        : tool === 'curve'
+                          ? 'Кривая: начало → точка изгиба → конец (три щелчка).'
+                          : 'Выбран: ' + selectedTool.label + '. Нажмите на поле.'}
+                  </span>
+                  {tool !== 'line' && tool !== 'curve' ? (
+                    <button type="button" disabled={maxed} onClick={() => add()}>
+                      Добавить
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+              {!running && tool === 'stamp' ? (
+                <div className="robotics-field-stamp-controls">
+                  <select
+                    aria-label="Штамп трассы"
+                    value={stamp}
+                    onChange={(event) => {
+                      const next = STAMPS.find((item) => item.id === event.target.value);
+                      if (next) setStamp(next.id);
+                    }}
+                  >
+                    {STAMPS.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    aria-label="Повернуть шаблон на 90 градусов"
+                    onClick={() => setTurns((value) => (value + 1) % 4)}
+                  >
+                    ↻ {turns * 90}°
+                  </button>
+                </div>
+              ) : null}
+            </div>
+            <details
+              id="robotics-field-dock-settings"
+              className="robotics-field-settings-sheet"
+              role="region"
+              aria-label="Настройки сцены"
+              open={dockTab === 'field' || fieldSettingsOpen}
+              onToggle={(event) => {
+                // Opening this section from the Field tab is temporary. Do not
+                // leave it expanded over the object catalogue on tab changes.
+                if (dockTab !== 'field') setFieldSettingsOpen(event.currentTarget.open);
+              }}
+            >
+              <summary>Настройки поля</summary>
+              <RobotFieldSettings
+                world={world}
+                running={running}
+                sourceSchemaVersion={sourceSchemaVersion}
+                onUpgradeField={() => latestAuthoringRef.current && onUpgradeField()}
+                onCommit={commit}
+                onError={setError}
+                onPresetApplied={() => setSelection(null)}
+              />
+            </details>
           </div>
-          <details
-            id="robotics-field-dock-settings"
-            className="robotics-field-settings-sheet"
-            role="region"
-            aria-label="Настройки сцены"
-            open={dockTab === 'field' || fieldSettingsOpen}
-            onToggle={(event) => {
-              // Opening this section from the Field tab is temporary. Do not
-              // leave it expanded over the object catalogue on tab changes.
-              if (dockTab !== 'field') setFieldSettingsOpen(event.currentTarget.open);
-            }}
-          >
-            <summary>Настройки поля</summary>
-            <RobotFieldSettings
-              world={world}
-              running={running}
-              sourceSchemaVersion={sourceSchemaVersion}
-              onUpgradeField={() => latestAuthoringRef.current && onUpgradeField()}
-              onCommit={commit}
-              onError={setError}
-              onPresetApplied={() => setSelection(null)}
-            />
-          </details>
         </aside>
       </div>
     </>

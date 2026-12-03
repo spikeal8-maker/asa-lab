@@ -12,6 +12,10 @@ const slots: Record<string, readonly string[]> = {
   robot_stop: [],
   asa_wait: ['TIME'],
   asa_number: [],
+  asa_text: [],
+  asa_comment: [],
+  asa_serial_print: ['TEXT'],
+  asa_repeat: ['COUNT', 'DO'],
 };
 
 const choices: Record<string, Record<string, readonly string[]>> = {
@@ -20,6 +24,7 @@ const choices: Record<string, Record<string, readonly string[]>> = {
   robot_turn: { DIRECTION: ['LEFT', 'RIGHT'] },
   robot_motor_stop: { MOTOR: ['ALL', 'LEFT', 'RIGHT'] },
   asa_wait: { UNIT: ['SECONDS', 'MILLISECONDS', 'MICROSECONDS'] },
+  asa_serial_print: { ENDING: ['LINE', 'NONE'] },
 };
 
 interface Connection {
@@ -98,7 +103,11 @@ export function parseStudioBlockWorkspace(value: unknown): StudioBlockWorkspace 
   const visited = new Set<object>();
   const ids = new Set<string>();
   const hats = new Set<string>();
-  function visit(value: unknown, placement: 'root' | 'number' | 'statement', depth: number) {
+  function visit(
+    value: unknown,
+    placement: 'root' | 'number' | 'text' | 'statement',
+    depth: number,
+  ) {
     const block = object(value, blockKeys);
     if (depth > 128 || visited.size >= 256 || visited.has(block)) throw invalid();
     visited.add(block);
@@ -110,7 +119,8 @@ export function parseStudioBlockWorkspace(value: unknown): StudioBlockWorkspace 
     }
     if (
       (placement === 'number' && type !== 'asa_number') ||
-      (placement === 'statement' && type === 'asa_number')
+      (placement === 'text' && type !== 'asa_text') ||
+      (placement === 'statement' && (type === 'asa_number' || type === 'asa_text'))
     )
       throw invalid();
     if (block.id !== undefined) {
@@ -142,23 +152,36 @@ export function parseStudioBlockWorkspace(value: unknown): StudioBlockWorkspace 
       throw invalid();
     if (block.fields !== undefined) {
       const allowed = choices[type] ?? {};
-      const fields = object(block.fields, type === 'asa_number' ? ['VALUE'] : Object.keys(allowed));
+      const textField = type === 'asa_comment' ? 'TEXT' : type === 'asa_text' ? 'VALUE' : null;
+      const fields = object(
+        block.fields,
+        textField ? [textField] : type === 'asa_number' ? ['VALUE'] : Object.keys(allowed),
+      );
       for (const [name, field] of Object.entries(fields)) {
         if (type === 'asa_number') numeric(field);
-        else if (typeof field !== 'string' || !allowed[name]!.includes(field)) throw invalid();
+        else if (textField) {
+          if (
+            typeof field !== 'string' ||
+            field.length > 512 ||
+            [...field].some(
+              (character) => character.charCodeAt(0) < 32 && !'\t\n\r'.includes(character),
+            )
+          )
+            throw invalid();
+        } else if (typeof field !== 'string' || !allowed[name]!.includes(field)) throw invalid();
       }
     }
     for (const [name, input] of Object.entries(
       object(block.inputs === undefined ? {} : block.inputs, slots[type]!),
     )) {
       const statement = name === 'DO';
+      const inputType = statement ? 'statement' : type === 'asa_serial_print' ? 'text' : 'number';
       const conn = object(input, statement ? ['block'] : ['block', 'shadow']);
-      if (conn.shadow !== undefined) visit(conn.shadow, 'number', depth + 1);
-      if (conn.block !== undefined)
-        visit(conn.block, statement ? 'statement' : 'number', depth + 1);
+      if (conn.shadow !== undefined) visit(conn.shadow, inputType, depth + 1);
+      if (conn.block !== undefined) visit(conn.block, inputType, depth + 1);
     }
     if (block.next !== undefined) {
-      if (isHat(type) || type === 'asa_number') throw invalid();
+      if (isHat(type) || type === 'asa_number' || type === 'asa_text') throw invalid();
       visit(object(block.next, ['block']).block, 'statement', depth + 1);
     }
   }
@@ -170,7 +193,12 @@ export function parseStudioBlockWorkspace(value: unknown): StudioBlockWorkspace 
 function enabled(node: StudioBlock) {
   return node.enabled !== false && !node.disabledReasons?.length;
 }
-function command(node: StudioBlock): string {
+type TextLanguage = 'python' | 'cpp';
+function command(node: StudioBlock, language: TextLanguage, depth: number): string {
+  const cpp = language === 'cpp';
+  const argument = (kind: string, value: string) =>
+    cpp ? kind + '::' + value[0]!.toUpperCase() + value.slice(1) : JSON.stringify(value);
+  const end = cpp ? ';' : '';
   function number(name: string, min: number, max: number): number {
     const connection = node.inputs?.[name];
     const literal = connection?.block ?? connection?.shadow;
@@ -186,25 +214,53 @@ function command(node: StudioBlock): string {
     return raw.toLowerCase();
   }
   switch (node.type) {
+    case 'asa_comment':
+      return String(node.fields?.TEXT ?? '')
+        .split(/\r\n|\r|\n/)
+        .map((line) => (cpp ? '// ' : '# ') + line)
+        .join('\n');
+    case 'asa_serial_print': {
+      const text = node.inputs?.TEXT?.block ?? node.inputs?.TEXT?.shadow;
+      if (!text || !enabled(text) || typeof text.fields?.VALUE !== 'string')
+        throw new Error('Добавьте текст для вывода в монитор.');
+      if (cpp)
+        return (
+          (node.fields?.ENDING === 'NONE' ? 'Serial.print(' : 'Serial.println(') +
+          JSON.stringify(text.fields.VALUE) +
+          ');'
+        );
+      const ending = node.fields?.ENDING === 'NONE' ? ', end=""' : '';
+      return 'print(' + JSON.stringify(text.fields.VALUE) + ending + ')';
+    }
+    case 'asa_repeat': {
+      const count = number('COUNT', 0, 1000);
+      const index = 'repeat_' + depth;
+      return cpp
+        ? `for (int ${index} = 0; ${index} < constrain((int)(${count}), 0, 1000); ++${index}) {`
+        : 'for _ in range(' + Math.floor(count) + '):';
+    }
     case 'robot_motor':
     case 'robot_motors': {
       const motor = node.type === 'robot_motor' ? field('MOTOR') : 'all';
-      return `motors.set("${motor}", "${field('DIRECTION')}", ${number('SPEED', 0, 100)})`;
+      return `motors.set(${argument('Motor', motor)}, ${argument('Direction', field('DIRECTION'))}, ${number('SPEED', 0, 100)})${end}`;
     }
     case 'robot_wheels':
-      return `motors.wheels(${number('LEFT', -100, 100)}, ${number('RIGHT', -100, 100)})`;
+      return `motors.wheels(${number('LEFT', -100, 100)}, ${number('RIGHT', -100, 100)})${end}`;
     case 'robot_turn':
-      return `motors.turn("${field('DIRECTION')}", ${number('SPEED', 0, 100)})`;
+      return `motors.turn(${argument('Turn', field('DIRECTION'))}, ${number('SPEED', 0, 100)})${end}`;
     case 'robot_motor_stop': {
       const motor = field('MOTOR');
+      if (cpp) return 'motors.stop(' + argument('Motor', motor) + ');';
       return motor === 'all' ? 'motors.stop()' : `motors.stop("${motor}")`;
     }
     case 'robot_stop':
-      return 'motors.stop()';
+      return 'motors.stop()' + end;
     case 'asa_wait': {
       const unit = field('UNIT');
       const divisor = unit === 'microseconds' ? 1_000_000 : unit === 'milliseconds' ? 1_000 : 1;
-      const seconds = number('TIME', 0, 600 * divisor) / divisor;
+      const time = number('TIME', 0, 600 * divisor);
+      if (cpp) return divisor === 1 ? `wait(${time});` : `wait((${time}) / ${divisor}.0);`;
+      const seconds = time / divisor;
       const microseconds = Math.round(seconds * 1_000_000);
       return `wait(${microseconds / 1_000_000})`;
     }
@@ -213,17 +269,58 @@ function command(node: StudioBlock): string {
   }
 }
 
-export function generateStudioBlockPython(workspace: StudioBlockWorkspace): string {
+function generateText(workspace: StudioBlockWorkspace, language: TextLanguage): string {
+  const cpp = language === 'cpp';
   const roots = parseStudioBlockWorkspace(workspace).blocks.blocks;
-  function body(hat: string) {
-    const root = roots.find((node) => node.type === hat)!;
+  function body(first: StudioBlock | undefined, depth: number): string {
+    const indent = (cpp ? '  ' : '    ').repeat(depth);
     const commands: string[] = [];
-    let node = enabled(root) ? root.inputs?.DO?.block : undefined;
+    let node = first;
+    let executable = false;
     while (node) {
-      if (enabled(node)) commands.push('    ' + command(node));
+      if (enabled(node)) {
+        commands.push(
+          ...command(node, language, depth)
+            .split('\n')
+            .map((line) => indent + line),
+        );
+        if (node.type === 'asa_repeat') {
+          const nested = body(node.inputs?.DO?.block, depth + 1);
+          if (nested) commands.push(nested);
+          if (cpp) commands.push(indent + '}');
+        }
+        if (node.type !== 'asa_comment') executable = true;
+      }
       node = node.next?.block;
     }
-    return commands.join('\n') || '    pass';
+    if (!cpp && !executable) commands.push(indent + 'pass');
+    return commands.join('\n');
   }
-  return `def setup():\n${body('robot_start')}\n\ndef loop():\n${body('robot_forever')}\n`;
+  function hat(type: string) {
+    const root = roots.find((node) => node.type === type)!;
+    return body(enabled(root) ? root.inputs?.DO?.block : undefined, 1);
+  }
+  if (cpp) {
+    // Studio v29 program-runtime-v14.js, generateProgramCodeV14({runtimeOnly:true}).
+    const section = (type: string) => {
+      const lines = hat(type);
+      return lines ? lines + '\n' : '';
+    };
+    return (
+      '// ASA Robotics Studio · C++ / API симулятора\n// Учебный код выполняется в Studio.\n\n' +
+      'void setup() {\n  Serial.begin(9600);\n' +
+      section('robot_start') +
+      '}\nvoid loop() {\n' +
+      section('robot_forever') +
+      '}\n'
+    );
+  }
+  return `def setup():\n${hat('robot_start')}\n\ndef loop():\n${hat('robot_forever')}\n`;
+}
+
+export function generateStudioBlockPython(workspace: StudioBlockWorkspace): string {
+  return generateText(workspace, 'python');
+}
+export function generateStudioBlockCpp(workspace: StudioBlockWorkspace): string {
+  return generateText(workspace, 'cpp');
 }

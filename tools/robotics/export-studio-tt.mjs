@@ -1,4 +1,4 @@
-// Usage: node tools/robotics/export-studio-tt.mjs <Studio checkout> <output.glb>
+// Usage: node tools/robotics/export-studio-tt.mjs <Studio checkout> <output.glb> [user|round]
 // Reuses the same pinned Three release as Studio and the Lab browser.
 import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
@@ -7,7 +7,7 @@ import { dirname, resolve } from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 
-const [checkout, output] = process.argv.slice(2);
+const [checkout, output, preset = 'user'] = process.argv.slice(2);
 if (!checkout || !output) throw new Error('Expected a Studio checkout and an output GLB path');
 const revision = execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], {
   encoding: 'utf8',
@@ -33,13 +33,14 @@ const { buildRobotPresetModel, robotPresetComponent } = await import(
   pathToFileURL(resolve(checkout, 'src/robot-presets-v14.js')).href
 );
 await MeshoptSimplifier.ready;
-const source = buildRobotPresetModel(robotPresetComponent('user'));
+if (!['user', 'round'].includes(preset)) throw new Error('Unknown Studio rover preset');
+const source = buildRobotPresetModel(robotPresetComponent(preset));
 source.updateMatrixWorld(true);
 // Studio uses -Z for forward and +Y for up. Lab uses +X and +Z respectively.
 const axes = new THREE.Matrix4().set(0, 0, -1, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1);
 const outputScene = new THREE.Group();
-outputScene.name = 'StudioTT';
-outputScene.userData = { sourceRevision: revision, sourcePreset: 'user', unit: 'metre' };
+outputScene.name = preset === 'user' ? 'StudioTT' : 'StudioRound';
+outputScene.userData = { sourceRevision: revision, sourcePreset: preset, unit: 'metre' };
 const painted = new THREE.MeshStandardMaterial({
   vertexColors: true,
   roughness: 0.68,

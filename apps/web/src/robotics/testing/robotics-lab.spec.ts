@@ -1053,6 +1053,68 @@ describe('robotics UI integration with the common workbench port', () => {
     expect(port.programMounts).toBe(1);
   });
 
+  it('opens the compact Studio field beneath the same simple editor and restores its disclosure across widths', async () => {
+    await click('Код');
+    const mode = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Режим программирования"]',
+    )!;
+    await act(async () => {
+      mode.value = 'python';
+      mode.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const field = container.querySelector<HTMLElement>('#robotics-panel-field')!;
+    const text = container.querySelector<HTMLTextAreaElement>('.robotics-studio-source textarea')!;
+    const value = text.value;
+    text.setSelectionRange(2, 5);
+    async function resize(width: number) {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+      await act(async () => window.dispatchEvent(new Event('resize')));
+    }
+    await resize(900);
+    expect(field.hidden).toBe(true);
+    expect(container.querySelector<HTMLElement>('.robotics-pane-choice')!.hidden).toBe(true);
+    await click('Показать поле');
+    expect(field.hidden).toBe(false);
+    expect(text.closest('[hidden]')).toBeNull();
+    expect(container.querySelector('.robotics-studio-source textarea')).toBe(text);
+    expect(container.querySelector<HTMLElement>('#robotics-panel-robot')!.hidden).toBe(true);
+    expect([text.selectionStart, text.selectionEnd]).toEqual([2, 5]);
+    await resize(901);
+    expect(container.querySelector('.studio-program-preview-toggle')).toBeNull();
+    await resize(390);
+    expect(field.hidden).toBe(false);
+    const close = field.querySelector<HTMLButtonElement>('[aria-label="Свернуть поле"]')!;
+    await act(async () => {
+      close.focus();
+      close.click();
+    });
+    expect(field.hidden).toBe(true);
+    expect(document.activeElement).toBe(control('Показать поле'));
+    expect(text.value).toBe(value);
+    expect(container.querySelector('.robotics-studio-source textarea')).toBe(text);
+  });
+
+  it('folds only the mobile field catalogue and preserves the selected tab while switching sections', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    await act(async () => window.dispatchEvent(new Event('resize')));
+    const tracks = container.querySelector<HTMLButtonElement>('[data-dock-tab="tracks"]')!;
+    const content = container.querySelector<HTMLElement>('#robotics-field-dock-content')!;
+    await act(async () => tracks.click());
+    await click('Свернуть компоненты поля');
+    expect(content.hidden).toBe(true);
+    expect(content.hasAttribute('inert')).toBe(true);
+    expect(control('Развернуть компоненты поля').closest('[hidden]')).toBeNull();
+    await click('Код');
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('#robotics-tab-field')!.click(),
+    );
+    expect(content.hidden).toBe(true);
+    await click('Развернуть компоненты поля');
+    expect(content.hidden).toBe(false);
+    expect(content.hasAttribute('inert')).toBe(false);
+    expect(tracks.getAttribute('aria-selected')).toBe('true');
+  });
+
   it('resynchronizes direct host history and rejects stale editor flush/publication in the same event', async () => {
     await click('Код');
     const original = port.host!.getCurrentDocument()!;

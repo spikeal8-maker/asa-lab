@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
 import {
   advanceElectronicsToHorizon,
   resetElectronicsTimedState,
@@ -12,12 +13,15 @@ import { createRoboticsRuntime } from '@asa-lab/robotics/runtime';
 import {
   createInitialRoboticsProject,
   createStudioBlockWorkspace,
+  generateStudioBlockCpp,
   generateStudioBlockPython,
   parseStudioBlockWorkspace,
   parseRoboticsProject,
   prepareStudioDriveProject,
   type StudioBlockWorkspace,
   STUDIO_DRIVE_EXAMPLE,
+  STUDIO_DRIVE_EXAMPLES,
+  studioExampleWorkspace,
   STUDIO_DRIVE_MAX_SOURCE_LENGTH,
 } from '@asa-lab/robotics/document';
 
@@ -34,6 +38,183 @@ function generatedSketch(source: string): string {
   if (typeof sketch !== 'string') throw new Error('Missing compiled sketch');
   return sketch;
 }
+
+describe('Studio TT example library', () => {
+  it.each(STUDIO_DRIVE_EXAMPLES)(
+    'round-trips and compiles $id from the editable graph and the independent Python source',
+    (example) => {
+      const workspace = studioExampleWorkspace(example);
+      const authored = {
+        ...projectWith('# Мой черновик'),
+        studioDrive: {
+          active: true,
+          mode: 'blocks' as const,
+          source: '# Мой черновик',
+          pythonEdited: true,
+          workspace,
+        },
+      };
+      const reopened = parseRoboticsProject(JSON.parse(JSON.stringify(authored)));
+      if (!reopened.ok) throw new Error(reopened.message);
+      expect(reopened.project.studioDrive).toEqual(authored.studioDrive);
+      const python = generateStudioBlockPython(workspace);
+      const blocks = prepareStudioDriveProject(reopened.project);
+      if (!blocks.ok) throw new Error(blocks.message);
+      expect(
+        blocks.project.circuit.components.find((c) => c.id === 'uno')?.stateProperties
+          ?.arduinoSource,
+      ).toBe(generatedSketch(python));
+      expect(python).toContain('motors.stop()');
+      if (example.id.startsWith('v24-'))
+        expect(generatedSketch(python)).toContain(
+          'Serial.println("Программа завершена: ' + example.id + '");',
+        );
+      expect(studioExampleWorkspace(example)).not.toBe(workspace);
+    },
+  );
+
+  it('translates editable repeat bodies and preserves serial strings including comment characters', () => {
+    const square = STUDIO_DRIVE_EXAMPLES.find((example) => example.id === 'square')!;
+    const python = generateStudioBlockPython(studioExampleWorkspace(square));
+    expect(python).toContain('for _ in range(4):\n        motors.set(');
+    expect(generatedSketch(python)).toContain('studioRepeat0 < 4;');
+    const source = 'for _ in range(2):\n    print("PWM #1", end="")\nprint(" готово")';
+    const sketch = generatedSketch(source);
+    expect(sketch).toContain('Serial.print("PWM #1");');
+    expect(sketch).toContain('Serial.println(" готово");');
+    expect(sketch.match(/Serial.begin/g)).toHaveLength(1);
+    for (const invalid of [
+      'for _ in range(1001):\n  pass',
+      'for _ in range(3):\npass',
+      'print("ok"); digitalWrite(9,1)',
+    ]) {
+      expect(prepareStudioDriveProject(projectWith(invalid)).ok).toBe(false);
+    }
+  });
+});
+
+describe('Studio simple C++', () => {
+  // generateStudioEditorSourceV29 at Studio 7dfb8416 for robotPresetConfig('user').
+  const originalHashes: Record<string, string> = {
+    square: '5cdc00cd292121fcedead2807455272899badf39766bb7c99d757f1070191e75',
+    'drive-ramp': '1b09e2fa955cf9ba9d72b892846f809e69068a8dca058da6dc91d4b6cec43ecd',
+    'v24-forward-time': 'd8cb61239511550fe2212354f020ea1dbdceb851743e15689ef8617912fb1ae3',
+    'v24-reverse-time': '5c408f9447ced038252e3b4dfbcb6c86c5157089757bb462663df6ccc0cc4d6d',
+    'v24-pivot-time': '8478d4d851adefdb71f0a94d1441d4d69a6b2454a1f5387e5139e85b43d29619',
+    'v24-square-sequence': 'dab897def4cff3e2733609558cfd09255480d407dc0c86e4f90d90928b69565e',
+  };
+  function cppProject(cppSource: string) {
+    return {
+      ...createInitialRoboticsProject(),
+      studioDrive: {
+        active: true,
+        source: '# независимый черновик Python',
+        pythonEdited: true,
+        mode: 'cpp' as const,
+        cppEdited: true,
+        cppSource,
+        workspace: createStudioBlockWorkspace(),
+      },
+    };
+  }
+  it.each(STUDIO_DRIVE_EXAMPLES)(
+    'reopens $id byte-identically and emits the same native motor program as its blocks',
+    (example) => {
+      const workspace = studioExampleWorkspace(example);
+      const cpp = generateStudioBlockCpp(workspace);
+      expect(createHash('sha256').update(cpp).digest('hex')).toBe(originalHashes[example.id]);
+      const authored = cppProject(cpp);
+      const reopened = parseRoboticsProject(JSON.parse(JSON.stringify(authored)));
+      if (!reopened.ok) throw new Error(reopened.message);
+      expect(reopened.project.studioDrive).toEqual(authored.studioDrive);
+      const prepared = prepareStudioDriveProject(reopened.project);
+      if (!prepared.ok) throw new Error(prepared.message);
+      const sketch = prepared.project.circuit.components.find((c) => c.id === 'uno')
+        ?.stateProperties?.arduinoSource;
+      const pythonSketch = generatedSketch(generateStudioBlockPython(workspace));
+      // Studio's C++ generator opens Serial even when the program never writes to it.
+      expect(String(sketch).replace('  Serial.begin(9600);\n', '')).toBe(
+        pythonSketch.replace('  Serial.begin(9600);\n', ''),
+      );
+    },
+  );
+
+  it('runs edited motor power, converted waits and independent stops on the native clock', () => {
+    const prepared = prepareStudioDriveProject(
+      cppProject(
+        'void setup() {\n  motors.set(Motor::Right, Direction::Forward, 100); wait((40) / 1000.0);\n  motors.stop(Motor::Right);\n}\nvoid loop() {}',
+      ),
+    );
+    if (!prepared.ok) throw new Error(prepared.message);
+    let state = resetElectronicsTimedState();
+    for (const [time, running] of [
+      [10000, true],
+      [90000, false],
+    ] as const) {
+      const step = advanceElectronicsToHorizon(prepared.project.circuit, {
+        state,
+        requestedHorizonMicroseconds: time,
+        inputEvents: [],
+        maxEvents: 256,
+      });
+      if (step.executionStatus !== 'ready') throw new Error(JSON.stringify(step.diagnostics));
+      state = step.state;
+      const volts = step.observation.components.find(
+        (c) => c.componentId === 'uno',
+      )!.terminalVoltages;
+      expect(Math.abs(volts.d5!)).toBeLessThan(1e-5);
+      if (running) expect(volts.d6!).toBeGreaterThan(4.5);
+      else expect(Math.abs(volts.d6!)).toBeLessThan(1e-5);
+    }
+  });
+  it('handles comments, strings, explicit serial init, multiline calls and bounded nested loops', () => {
+    const text =
+      'void setup(){Serial.begin(19200); /* ignore } */ for (int i=0;i<2;i++) {\n for (int j=0;j<3;++j) { Serial.print("PWM // # {;}"); }\n} Serial.println("OK"); }\nvoid loop(){wait((1) / 1000000.0);}';
+    const prepared = prepareStudioDriveProject(cppProject(text));
+    if (!prepared.ok) throw new Error(prepared.message);
+    const sketch = prepared.project.circuit.components.find((c) => c.id === 'uno')?.stateProperties
+      ?.arduinoSource;
+    for (const command of [
+      'Serial.begin(19200);',
+      'Serial.print("PWM // # {;}");',
+      'Serial.println("OK");',
+      'studioRepeat1 < 3',
+      'delayMicroseconds(1);',
+    ])
+      expect(sketch).toContain(command);
+  });
+  it.each([
+    'digitalWrite(5,HIGH);',
+    'motors.set(Motor::Bow,Direction::Forward,50);',
+    'motors.wheels(-101,30);',
+    'for(int i=0;i<1001;++i){}',
+    'motors.stop()',
+    'Serial.print("unterminated);',
+    'motors.',
+  ])('saves an unfinished draft and reports its C++ source position for %s', (command) => {
+    const source = 'void setup(){\n  ' + command + '\n}';
+    const parsed = parseRoboticsProject(cppProject(source));
+    if (!parsed.ok) throw new Error(parsed.message);
+    expect(parsed.project.studioDrive?.cppSource).toBe(source);
+    expect(prepareStudioDriveProject(parsed.project)).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/Строка [23], столбец \d+/),
+    });
+  });
+  it('validates C++ metadata independently of legacy Python', () => {
+    const project = cppProject('');
+    for (const invalid of [
+      { cppSource: undefined },
+      { cppEdited: 'yes' },
+      { cppSource: 'x'.repeat(STUDIO_DRIVE_MAX_SOURCE_LENGTH + 1) },
+    ])
+      expect(
+        parseRoboticsProject({ ...project, studioDrive: { ...project.studioDrive, ...invalid } })
+          .ok,
+      ).toBe(false);
+    expect(parseRoboticsProject(projectWith('')).ok).toBe(true);
+  });
+});
 
 describe('Studio native Scratch workspace', () => {
   const literal = (value: number) => ({ type: 'asa_number', fields: { VALUE: value } });

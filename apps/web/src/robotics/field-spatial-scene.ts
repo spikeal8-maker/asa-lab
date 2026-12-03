@@ -6,7 +6,7 @@ import {
 } from './studio-robot-model';
 import * as THREE from 'three';
 import {
-  createRoboticsWall,
+  type RoboticsObjectAppearance,
   createRoboticsWorldDocument,
   extendRoboticsWorld,
   type RoboticsFloorMark,
@@ -15,7 +15,12 @@ import {
   createRoboticsTileStamp,
   type RoboticsTileStampKind,
 } from '@asa-lab/robotics/world-authoring';
-import { FIELD_CATALOG, buildCatalogBall, buildCatalogBody } from './field-object-presets';
+import {
+  FIELD_CATALOG,
+  buildCatalogBall,
+  buildCatalogBody,
+  buildCatalogWall,
+} from './field-object-presets';
 import type {
   RoboticsBall,
   RoboticsBody,
@@ -34,7 +39,11 @@ const DECORATION_ORDER = 100;
 const START_ORDER = 200;
 export const SPATIAL_FIELD_BACKGROUND = 0xeceff4;
 
-function metal(color: number, roughness: number, metalness = 0): THREE.MeshStandardMaterial {
+function metal(
+  color: THREE.ColorRepresentation,
+  roughness: number,
+  metalness = 0,
+): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness });
 }
 
@@ -349,11 +358,15 @@ export function createRobotVisual(
   return group;
 }
 
-function createCan(radius: number, height: number, massKg: number): THREE.Group {
+function createCan(radius: number, height: number, massKg: number, color?: string): THREE.Group {
   const group = new THREE.Group();
   const tube = Math.min(radius * 0.08, height / 18, 0.003);
   const lipRadius = radius - tube;
-  const shell = metal(massKg > 0.2 ? 0xe5b56c : height > 0.15 ? 0x9dbacf : 0x8ec6d0, 0.38, 0.22);
+  const shell = metal(
+    color ?? (massKg > 0.2 ? 0xe5b56c : height > 0.15 ? 0x9dbacf : 0x8ec6d0),
+    0.38,
+    0.22,
+  );
   const lid = metal(0xc0ccd5, 0.28, 0.5);
   const recess = metal(0x8294a1, 0.35, 0.35);
   addMesh(group, uprightCylinder(radius - tube / 2, height - tube * 2), shell, 0, 0, height / 2);
@@ -406,7 +419,7 @@ function footballPatches(radius: number): THREE.BufferGeometry {
           .addScaledVector(a, i / 5)
           .addScaledVector(b, j / 5)
           .normalize();
-        positions.push(...point.multiplyScalar(radius * 1.003).toArray());
+        positions.push(...point.multiplyScalar(radius).toArray());
       };
       for (let i = 0; i < 5; i++)
         for (let j = 0; j < 5 - i; j++) {
@@ -429,48 +442,85 @@ function footballPatches(radius: number): THREE.BufferGeometry {
   return geometry;
 }
 
-function createBall(radius: number): THREE.Group {
+function createBall({
+  radiusMeters: radius,
+  appearance,
+}: {
+  radiusMeters: number;
+  appearance?: RoboticsObjectAppearance;
+}): THREE.Group {
   const group = new THREE.Group();
-  const tennis = Math.abs(radius - 0.0335) < 0.0001;
-  const pool = Math.abs(radius - 0.035) < 0.0001;
-  const football = Math.abs(radius - 0.11) < 0.0001;
+  const tennis = appearance
+    ? appearance.variantId === 'ball-tennis'
+    : Math.abs(radius - 0.0335) < 0.0001;
+  const pool = appearance ? appearance.material === 'plastic' : Math.abs(radius - 0.035) < 0.0001;
+  const football = appearance
+    ? appearance.variantId === 'ball-football-5'
+    : Math.abs(radius - 0.11) < 0.0001;
+  const basketball = appearance?.variantId === 'ball-basketball-7';
   const color = tennis ? 0xc2d638 : pool ? 0x4eb5cc : football ? 0xf1f1e9 : 0xe89344;
+  const plain = appearance?.material === 'plastic';
+  // The coloured panels and their seams share the physical outer diameter.
+  const shellRadius = plain ? radius : radius * 0.996;
   addMesh(
     group,
-    new THREE.SphereGeometry(radius, 48, 32),
-    metal(color, pool ? 0.4 : 0.82),
+    new THREE.SphereGeometry(shellRadius, 48, 32),
+    metal(appearance?.color ?? color, pool ? 0.4 : 0.82),
     0,
     0,
     radius,
   );
+  if (plain) return group;
   if (football) {
     addMesh(group, footballPatches(radius), metal(0x303841, 0.81), 0, 0, radius);
-  } else if (tennis) {
-    const points: THREE.Vector3[] = [];
-    for (let index = 0; index < 64; index++) {
-      const angle = (2 * Math.PI * index) / 64;
-      const latitude = 0.64 * Math.cos(2 * angle);
-      points.push(
-        new THREE.Vector3(
-          Math.cos(latitude) * Math.cos(angle),
-          Math.cos(latitude) * Math.sin(angle),
-          Math.sin(latitude),
-        ).multiplyScalar(radius),
-      );
-    }
-    const seam = new THREE.TubeGeometry(
-      new THREE.CatmullRomCurve3(points, true),
-      96,
-      radius * 0.03,
-      5,
-      true,
-    );
-    addMesh(group, seam, metal(0xf2f0d2, 0.95), 0, 0, radius);
-  } else {
-    const seam = metal(pool ? 0x449eaf : 0x96502a, 0.8);
-    const band = rim(radius * 0.996, radius * (pool ? 0.006 : 0.015));
+    return group;
+  }
+  const seam = metal(tennis ? 0xf2f0d2 : basketball ? 0x292723 : pool ? 0x449eaf : 0x96502a, 0.8);
+  const thickness = radius * (tennis ? 0.03 : pool ? 0.006 : 0.015);
+  const innerRadius = radius - thickness;
+  if (!tennis) {
+    const band = rim(innerRadius, thickness);
     addMesh(group, band, seam, 0, 0, radius);
     if (!pool) addMesh(group, band, seam, 0, 0, radius).rotateY(Math.PI / 2);
+  }
+  if (tennis || basketball) {
+    // Studio's four tangent bows (field-appearance-v11) divide the sphere
+    // into congruent panels when combined with the two basketball equators.
+    const bend = 0.38;
+    const norm = Math.hypot(1, bend);
+    const cx = Math.SQRT1_2 / norm ** 2;
+    const cz = bend * cx;
+    const arcRadius = Math.sqrt(1 - 0.5 / norm ** 2);
+    const end = Math.acos((-cz * norm) / arcRadius);
+    const centres = [
+      [cx, 0, cz],
+      [0, cx, -cz],
+      [-cx, 0, cz],
+      [0, -cx, -cz],
+    ];
+    const inward = [
+      [-bend / norm, 0, 1 / norm],
+      [0, -bend / norm, -1 / norm],
+      [bend / norm, 0, 1 / norm],
+      [0, bend / norm, -1 / norm],
+    ];
+    const across = [
+      [0, 1, 0],
+      [-1, 0, 0],
+      [0, -1, 0],
+      [1, 0, 0],
+    ];
+    const points = Array.from({ length: 128 }, (_, index) => {
+      const arc = Math.floor(index / 32);
+      const a = ((index % 32) / 32) * 2 * end - end;
+      return new THREE.Vector3()
+        .fromArray(centres[arc]!)
+        .addScaledVector(new THREE.Vector3().fromArray(inward[arc]!), arcRadius * Math.cos(a))
+        .addScaledVector(new THREE.Vector3().fromArray(across[arc]!), arcRadius * Math.sin(a))
+        .multiplyScalar(innerRadius);
+    });
+    const path = new THREE.CatmullRomCurve3(points, true);
+    addMesh(group, new THREE.TubeGeometry(path, 128, thickness, 6, true), seam, 0, 0, radius);
   }
   return group;
 }
@@ -487,13 +537,13 @@ export type SpatialPlacement = {
 
 function createWall(
   wall: RoboticsRectObstacle,
-  material = metal(0xad7749, 0.67),
-  cap = metal(0xc79664, 0.52),
+  material = metal(wall.appearance?.color ?? 0xad7749, 0.67),
+  cap = material,
 ): THREE.Group {
   const group = new THREE.Group();
   // Legacy walls have plan dimensions only. These sides are visualization geometry.
   const capHeight = 0.004;
-  const bodyHeight = 0.083;
+  const bodyHeight = (wall.verticalHeightMeters ?? 0.087) - capHeight;
   addMesh(
     group,
     new THREE.BoxGeometry(wall.widthMeters, wall.heightMeters, bodyHeight),
@@ -516,8 +566,38 @@ function createWall(
 function createBody(
   body: NonNullable<RoboticsFieldGeometry['field']['bodies']>[number],
 ): THREE.Group {
-  if (body.kind === 'can') return createCan(body.radiusMeters, body.heightMeters, body.massKg ?? 0);
+  if (body.kind === 'can')
+    return createCan(
+      body.radiusMeters,
+      body.heightMeters,
+      body.massKg ?? 0,
+      body.appearance?.color,
+    );
   const item = new THREE.Group();
+  if (body.appearance) {
+    const surface = metal(body.appearance.color, body.appearance.material === 'wood' ? 0.82 : 0.96);
+    const { widthMeters: w, depthMeters: d, heightMeters: h } = body;
+    if (body.appearance.variantId.startsWith('book-')) {
+      // Studio catalog-visual-v20, Z-up coordinates.
+      const cover = Math.min(0.003, h * 0.12, w * 0.1, d * 0.08);
+      const inset = Math.min(0.002, w * 0.04, d * 0.04);
+      addMesh(
+        item,
+        new THREE.BoxGeometry(w - cover - inset, d - inset * 2, h - cover * 2),
+        metal(0xffffff, 0.96),
+        (cover - inset) / 2,
+        0,
+        h / 2,
+      );
+      const board = new THREE.BoxGeometry(w, d, cover);
+      addMesh(item, board, surface, 0, 0, cover / 2);
+      addMesh(item, board, surface, 0, 0, h - cover / 2);
+      addMesh(item, new THREE.BoxGeometry(cover, d, h), surface, -w / 2 + cover / 2, 0, h / 2);
+    } else {
+      addMesh(item, new THREE.BoxGeometry(w, d, h), surface, 0, 0, h / 2);
+    }
+    return item;
+  }
   const endGrain = metal(0xad7446, 0.92);
   const grain = metal(0xb98252, 0.94);
   const top = metal(0xd0a374, 0.9);
@@ -574,9 +654,10 @@ export function renderCatalogPreviews(): Record<string, string> {
     };
     const origin = { xMeters: 0, yMeters: 0 };
     for (const item of FIELD_CATALOG) {
-      if (item.kind === 'wall') capture(item.id, createWall(createRoboticsWall(item.id, origin)));
+      if (item.kind === 'wall')
+        capture(item.id, createWall(buildCatalogWall(item.id, origin, item)));
       else if (item.kind === 'ball')
-        capture(item.id, createBall(buildCatalogBall(item.id, origin, item).radiusMeters));
+        capture(item.id, createBall(buildCatalogBall(item.id, origin, item)));
       else capture(item.id, createBody(buildCatalogBody(item.kind, item.id, origin, item)));
     }
     const world = extendRoboticsWorld(createRoboticsWorldDocument());
@@ -613,7 +694,12 @@ export function renderCatalogPreviews(): Record<string, string> {
 function placementGeometryKey(placement: SpatialPlacement): string {
   switch (placement.kind) {
     case 'wall':
-      return ['wall', placement.object.widthMeters, placement.object.heightMeters].join(':');
+      return [
+        'wall',
+        placement.object.widthMeters,
+        placement.object.heightMeters,
+        placement.object.verticalHeightMeters,
+      ].join(':');
     case 'ball':
       return ['ball', placement.object.radiusMeters].join(':');
     case 'can':
@@ -662,7 +748,7 @@ export function createFieldSpatialScene(world: RoboticsFieldGeometry, invalidate
   sun.position.set(width * 0.15, -height, Math.max(width, height) * 1.5);
   scene.add(new THREE.HemisphereLight(0xffffff, 0xb8bec5, 1.65), sun);
   const surfaceColors = { smooth: 0xdbdde1, wood: 0xe1dfdb, carpet: 0xd4d8d8 };
-  const floor = metal(surfaceColors[field.surface ?? 'smooth'], 0.93);
+  const floor = metal(field.floorColor ?? surfaceColors[field.surface ?? 'smooth'], 0.93);
   addMesh(scene, new THREE.BoxGeometry(width, height, 0.012), floor, width / 2, height / 2, -0.006);
   // Low visual perimeter only: outside canonical XY and absent from picking/physics.
   const rimMaterial = metal(0x47505b, 0.78);
@@ -813,7 +899,7 @@ export function createFieldSpatialScene(world: RoboticsFieldGeometry, invalidate
   const wallMaterial = metal(0xad7749, 0.67);
   const wallCap = metal(0xc79664, 0.52);
   for (const wall of field.obstacles) {
-    const group = createWall(wall, wallMaterial, wallCap);
+    const group = wall.appearance ? createWall(wall) : createWall(wall, wallMaterial, wallCap);
     group.position.set(
       wall.xMeters + wall.widthMeters / 2,
       wall.yMeters + wall.heightMeters / 2,
@@ -826,7 +912,7 @@ export function createFieldSpatialScene(world: RoboticsFieldGeometry, invalidate
 
   const ballMeshes = new Map<string, THREE.Group>();
   for (const ball of field.balls) {
-    const item = createBall(ball.radiusMeters);
+    const item = createBall(ball);
     addShadow(item, ball.radiusMeters, ball.radiusMeters);
     scene.add(item);
     addPickable(`ball:${ball.id}`, item);
@@ -969,14 +1055,18 @@ export function createFieldSpatialScene(world: RoboticsFieldGeometry, invalidate
       clearPlacementPreview();
       return;
     }
-    const identity = placementGeometryKey(placement);
+    const identity = [
+      placementGeometryKey(placement),
+      placement.object.appearance?.variantId,
+      placement.object.appearance?.color,
+    ].join(':');
     if (placementShape?.identity !== identity) {
       clearPlacementPreview();
       const root =
         placement.kind === 'wall'
           ? createWall(placement.object)
           : placement.kind === 'ball'
-            ? createBall(placement.object.radiusMeters)
+            ? createBall(placement.object)
             : createBody(placement.object);
       root.name = 'field-placement-preview';
       let meshCount = 0;
@@ -1156,6 +1246,8 @@ export function createRobotSpatialScene(
     (world.robot.wheelTrackMeters + world.robot.wheelWidthMeters) * 0.62,
     1,
   );
+  contact.name = 'robot-contact-shadow';
+  contact.raycast = () => {};
 
   const sun = new THREE.DirectionalLight(0xffffff, 2);
   sun.position.set(1, -2, 3);

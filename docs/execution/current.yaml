@@ -19279,6 +19279,99 @@ parallel_lanes:
         commands:
           - pnpm gate:repository
 
+  - id: robotics-studio-simple-parity
+    parent_lane: robotics
+    worktree_id: studio-simple-parity
+    owned_paths:
+      - tools/robotics/export-studio-tt.mjs
+    task:
+      id: TASK-ROBOTICS-STUDIO-SIMPLE-PARITY-001
+      issue: 1408
+      branch: main
+      base_branch: main
+      pr: null
+      status: in_progress
+      checkpoint: ready_assemblies_field_examples_mobile
+      owner_acceptance: pending
+      owner_authorization: >-
+        On 2026-12-03 the owner selected the complete Studio simple-mode interface,
+        working robot configurations, authoring controls, simple code and mobile
+        interaction on the Lab core. Electronics and creating a custom robot
+        from scratch remain outside the selection.
+      source: spikeal8-maker/asa-robotics-studio@7dfb84163d2822e83e573729babe1a11630e0802
+      scope: >-
+        Inspect real Studio assemblies and operate their construction views.
+        Restore the compact field preview alongside the simple editor. Browse
+        and apply original compatible programs to the account project. Match
+        field presets to native dimensions and test edits through Lab validation.
+        Save independent Python and C++ drafts, authored mechanical poses and
+        calibrated field objects through normal account revisions. Exercise
+        undo, program execution and project reopening in hosted Chromium.
+        Physical acceptance, deployment, and the ramp selection retain their
+        existing independent gates.
+      planned_paths:
+        - docs/execution/current.yaml
+        - .github/workflows/robotics-studio-workspace.yml
+        - e2e/robotics-projects.spec.ts
+        - apps/web/src/robotics/RobotAssemblyPanel.tsx
+        - apps/web/src/robotics/StudioAssemblyInspector.tsx
+        - apps/web/src/robotics/studio-assembly.css
+        - apps/web/src/robotics/studio-assembly-model.ts
+        - apps/web/src/robotics/studio-arm-model.js
+        - apps/web/src/robotics/studio-arm-model.d.ts
+        - apps/web/src/robotics/assets/studio-round.glb
+        - apps/web/src/robotics/assets/studio-assemblies-attribution.txt
+        - tools/robotics/export-studio-tt.mjs
+        - apps/web/src/robotics/RoboticsLab.tsx
+        - apps/web/src/robotics/studio-shell.css
+        - apps/web/src/robotics/studio-field.css
+        - apps/web/src/robotics/RobotFieldEditor.tsx
+        - apps/web/src/robotics/testing/robotics-lab.spec.ts
+        - apps/web/src/robotics/testing/robotics-field-dock.spec.ts
+        - apps/web/src/robotics/StudioDrivePanel.tsx
+        - apps/web/src/robotics/StudioDriveBlocks.tsx
+        - apps/web/src/robotics/StudioExampleLibrary.tsx
+        - apps/web/src/robotics/studio-examples.css
+        - contexts/robotics/domain/studio-examples.ts
+        - contexts/robotics/domain/studio-blocks.ts
+        - contexts/robotics/domain/document.ts
+        - tests/robotics/studio-drive.spec.ts
+        - contexts/robotics/module.ts
+        - contexts/robotics/domain/world-document.ts
+        - contexts/robotics/testing/module.spec.ts
+        - apps/web/src/robotics/field-object-presets.ts
+        - apps/web/src/robotics/field-spatial-scene.ts
+        - apps/web/src/robotics/RobotField.tsx
+        - apps/web/src/robotics/testing/robotics-world-document.spec.ts
+        - contexts/robotics/domain/studio-drive.ts
+        - apps/web/src/robotics/use-robotics-project.ts
+        - apps/web/src/robotics/RobotObjectInspector.tsx
+        - contexts/robotics/domain/default-project.ts
+        - apps/web/src/robotics/testing/robotics-world.spec.ts
+        - contexts/robotics/domain/studio-cpp.ts
+        - contexts/robotics/domain/studio-assembly.ts
+        - apps/web/src/robotics/testing/robotics-project-host.spec.ts
+        - apps/web/src/robotics/testing/robotics-project.spec.ts
+        - apps/web/src/robotics/testing/robotics-field-spatial.spec.ts
+    revisions:
+      kind: observed_snapshot
+      convergence_baseline_sha: 50ba580652d08ef442408571dee607d2ad886aa5
+      head_sha: null
+      observed_at: '2026-12-03T13:54:42Z'
+      main:
+        branch: main
+        sha: 50ba580652d08ef442408571dee607d2ad886aa5
+      observation_note: Fetch main before integration. Work continues from PR 1406 at d2d3c0f23ec535ec3307fbd55608838e3edebc34.
+    gates:
+      focused:
+        workflow: Public Projects Publication
+        commands:
+          - pnpm gate:projects-publication
+          - pnpm gate:projects-publication:browser
+      general:
+        workflow: ASA Lab Governance and Code Gates
+        commands:
+          - pnpm gate:repository
   - id: robotics-camera
     parent_lane: robotics
     worktree_id: field-camera-001

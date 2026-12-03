@@ -1,0 +1,274 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import {
+  createManipulatorConfig,
+  createManipulatorModel,
+  getManipulatorPose,
+  type ArmConfig,
+  type ArmPresetId,
+} from './studio-arm-model.js';
+import userUrl from './assets/studio-tt.glb?url';
+import roundUrl from './assets/studio-round.glb?url';
+
+export type StudioAssemblyId = 'user' | 'round' | ArmPresetId;
+export type StudioAssemblyView = 'perspective' | 'top' | 'front';
+export const isArm = (id: StudioAssemblyId): id is ArmPresetId => id !== 'user' && id !== 'round';
+
+function litScene() {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xeceff4);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xb6c4d6, 2));
+  const lamp = new THREE.DirectionalLight(0xffffff, 2.2);
+  lamp.position.set(2, 4, 3);
+  scene.add(lamp);
+  return scene;
+}
+
+function disposeObject(root: THREE.Object3D) {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  root.traverse((child) => {
+    if (!(child instanceof THREE.Mesh || child instanceof THREE.Line)) return;
+    geometries.add(child.geometry);
+    for (const item of Array.isArray(child.material) ? child.material : [child.material])
+      materials.add(item);
+  });
+  for (const item of geometries) item.dispose();
+  for (const item of materials) item.dispose();
+}
+
+function placeCamera(
+  camera: THREE.PerspectiveCamera,
+  bounds: THREE.Box3,
+  view: StudioAssemblyView,
+  zoom: number,
+  yaw = 0,
+) {
+  const sphere = bounds.getBoundingSphere(new THREE.Sphere());
+  const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
+  const distance =
+    (sphere.radius * 1.12) /
+    Math.sin(Math.min(halfFov, Math.atan(Math.tan(halfFov) * camera.aspect))) /
+    zoom;
+  const direction =
+    view === 'top'
+      ? new THREE.Vector3(0, 1, 0.00001)
+      : view === 'front'
+        ? new THREE.Vector3(0, 0.03, -1)
+        : new THREE.Vector3(-1, 0.68, -1.15);
+  direction.applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw).normalize();
+  camera.position.copy(sphere.center).addScaledVector(direction, distance);
+  camera.lookAt(sphere.center);
+  camera.updateProjectionMatrix();
+  return sphere.center;
+}
+
+// The WebGL materials are shared by the two Lab-coordinate GLB instances. Use
+// Studio's Y-up frame for the inspector so arms and rovers share one orbit camera.
+function uprightRover(source: THREE.Group) {
+  const group = new THREE.Group();
+  group.rotation.setFromRotationMatrix(
+    new THREE.Matrix4().set(0, -1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 0, 0, 0, 0, 1),
+  );
+  group.add(source.clone(true));
+  return group;
+}
+
+export class StudioAssemblyViewport {
+  private readonly scene = litScene();
+  private readonly camera = new THREE.PerspectiveCamera(34, 1, 0.001, 12);
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly controls: OrbitControls;
+  private readonly resizeObserver: ResizeObserver;
+  private readonly loaders = new Map<string, Promise<THREE.Group>>();
+  private readonly assets = new Set<THREE.Group>();
+  private readonly thumbnails = new Map<StudioAssemblyId, THREE.Group>();
+  private readonly thumbnailScene = litScene();
+  private thumbnailRenderer: THREE.WebGLRenderer | undefined;
+  private current: THREE.Group | undefined;
+  private arm: ReturnType<typeof createManipulatorModel> | undefined;
+  private armKey = '';
+  private preset: StudioAssemblyId | undefined;
+  private sequence = 0;
+  private disposed = false;
+  private bounds = new THREE.Box3();
+  private fitted = true;
+  private changingCamera = false;
+  private view: StudioAssemblyView = 'perspective';
+
+  constructor(private readonly canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.enablePan = true;
+    this.controls.minDistance = 0.025;
+    this.controls.maxDistance = 3;
+    this.controls.addEventListener('change', this.cameraChanged);
+    this.resizeObserver = new ResizeObserver(this.resize);
+    this.resizeObserver.observe(canvas);
+    this.resize();
+  }
+
+  private render = () => {
+    if (this.disposed) return;
+    this.renderer.render(this.scene, this.camera);
+    this.canvas.dataset.orbit = this.camera.position
+      .toArray()
+      .map((v) => v.toFixed(5))
+      .join(',');
+  };
+
+  private cameraChanged = () => {
+    if (!this.changingCamera) this.fitted = false;
+    this.render();
+  };
+
+  private resize = () => {
+    const { width, height } = this.canvas.getBoundingClientRect();
+    if (width < 1 || height < 1) return;
+    this.renderer.setSize(width, height, false);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    if (this.current && this.fitted) this.fit(this.view);
+    else this.render();
+  };
+
+  private rover(id: 'round' | 'user') {
+    let pending = this.loaders.get(id);
+    if (!pending) {
+      pending = new GLTFLoader().loadAsync(id === 'user' ? userUrl : roundUrl).then(({ scene }) => {
+        if (this.disposed) disposeObject(scene);
+        else this.assets.add(scene);
+        return scene;
+      });
+      this.loaders.set(id, pending);
+    }
+    return pending;
+  }
+
+  private dropCurrent() {
+    if (this.current) this.scene.remove(this.current);
+    if (this.arm) disposeObject(this.arm.group);
+    this.current = undefined;
+    this.arm = undefined;
+    this.armKey = '';
+  }
+
+  async display(id: StudioAssemblyId, config: ArmConfig | undefined) {
+    const serial = ++this.sequence;
+    const switching = this.preset !== id;
+    this.preset = id;
+    if (switching) {
+      this.canvas.dataset.assemblyReady = 'false';
+      this.dropCurrent();
+    }
+    if (isArm(id) && config) {
+      const key = [id, config.tool, config.sensors.distance, config.sensors.color].join(':');
+      if (this.armKey !== key) {
+        this.dropCurrent();
+        this.arm = createManipulatorModel({ manipulator: config });
+        this.armKey = key;
+        this.current = this.arm.group;
+        this.scene.add(this.current);
+      } else {
+        this.arm?.update({ robot: { manipulator: config } });
+      }
+      this.canvas.dataset.toolPosition = getManipulatorPose({ manipulator: config })
+        .tcp.toArray()
+        .map((v) => v.toFixed(6))
+        .join(',');
+      this.canvas.dataset.armTool = config.tool;
+    } else if (!isArm(id) && !this.current) {
+      const template = await this.rover(id);
+      if (this.disposed || serial !== this.sequence) return;
+      this.current = uprightRover(template);
+      this.scene.add(this.current);
+      delete this.canvas.dataset.toolPosition;
+      delete this.canvas.dataset.armTool;
+    }
+    if (!this.current || this.disposed) return;
+    this.canvas.dataset.assemblyPreset = id;
+    this.canvas.dataset.assemblyReady = 'true';
+    this.bounds.setFromObject(this.current);
+    if (switching) this.fit('perspective');
+    else this.render();
+  }
+
+  fit(view = this.view) {
+    if (!this.current) return;
+    this.view = view;
+    this.fitted = true;
+    this.changingCamera = true;
+    this.controls.target.copy(placeCamera(this.camera, this.bounds, view, 1));
+    this.controls.update();
+    this.changingCamera = false;
+    this.render();
+  }
+
+  zoom(factor: number) {
+    if (!this.current) return;
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    offset.setLength(
+      THREE.MathUtils.clamp(
+        offset.length() / factor,
+        this.controls.minDistance,
+        this.controls.maxDistance,
+      ),
+    );
+    this.camera.position.copy(this.controls.target).add(offset);
+    this.controls.update();
+  }
+
+  async thumbnail(id: StudioAssemblyId, canvas: HTMLCanvasElement, yaw = 0) {
+    let model = this.thumbnails.get(id);
+    if (!model) {
+      if (isArm(id))
+        model = createManipulatorModel(
+          { manipulator: createManipulatorConfig(id) },
+          {
+            decorative: false,
+          },
+        ).group;
+      else {
+        const template = await this.rover(id);
+        if (this.disposed) return;
+        model = uprightRover(template);
+      }
+      this.thumbnails.set(id, model);
+    }
+    if (this.disposed || !canvas.isConnected) return;
+    this.thumbnailRenderer ??= new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: false,
+      powerPreference: 'low-power',
+    });
+    const renderer = this.thumbnailRenderer;
+    const width = Math.round(canvas.clientWidth * 1.5),
+      height = Math.round(canvas.clientHeight * 1.5);
+    if (width < 1 || height < 1) return;
+    canvas.width = width;
+    canvas.height = height;
+    renderer.setSize(width, height, false);
+    this.thumbnailScene.add(model);
+    const camera = new THREE.PerspectiveCamera(32, width / height, 0.001, 12);
+    placeCamera(camera, new THREE.Box3().setFromObject(model), 'perspective', 1.04, yaw);
+    renderer.render(this.thumbnailScene, camera);
+    canvas.getContext('2d')?.drawImage(renderer.domElement, 0, 0);
+    this.thumbnailScene.remove(model);
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.resizeObserver.disconnect();
+    this.controls.removeEventListener('change', this.cameraChanged);
+    this.controls.dispose();
+    this.dropCurrent();
+    for (const [id, model] of this.thumbnails) if (isArm(id)) disposeObject(model);
+    for (const model of this.assets) disposeObject(model);
+    for (const renderer of [this.renderer, this.thumbnailRenderer]) {
+      renderer?.dispose();
+      renderer?.forceContextLoss();
+    }
+  }
+}

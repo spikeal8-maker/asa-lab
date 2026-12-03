@@ -3,10 +3,11 @@ name: Robotics Studio workspace
 on:
   workflow_dispatch:
   pull_request:
-    branches: [main]
     paths:
       - 'apps/web/src/robotics/**'
       - 'contexts/robotics/**'
+      - 'tests/robotics/studio-drive.spec.ts'
+      - 'tools/robotics/**'
       - 'e2e/robotics-projects.spec.ts'
       - '.github/workflows/robotics-studio-workspace.yml'
 
@@ -68,6 +69,17 @@ jobs:
           test "$(git rev-parse HEAD)" = "$ASA_BUILD_REVISION"
           pnpm exec nx run-many -t build --projects=api,web --parallel=2
           node -e 'if (require("./apps/web/dist/build-metadata.json").revision !== process.env.ASA_BUILD_REVISION) process.exit(1)'
+      - name: Compile native TT examples through the Lab program core
+        run: pnpm exec vitest run tests/robotics/studio-drive.spec.ts -t "Studio TT example library|Studio simple C\+\+"
+      - name: Verify field geometry and physics, robot configurations and account revisions
+        run: >-
+          pnpm exec vitest run contexts/robotics/testing/module.spec.ts
+          apps/web/src/robotics/testing/robotics-world.spec.ts
+          apps/web/src/robotics/testing/robotics-world-document.spec.ts
+          apps/web/src/robotics/testing/robotics-field-dock.spec.ts
+          apps/web/src/robotics/testing/robotics-field-spatial.spec.ts
+          apps/web/src/robotics/testing/robotics-project-host.spec.ts
+          apps/web/src/robotics/testing/robotics-project.spec.ts
       - name: Set up the isolated account database
         run: |
           pnpm db:migrate
@@ -80,6 +92,8 @@ jobs:
           echo "ASA_STUDIO_REFERENCE_FILE=$reference" >> "$GITHUB_ENV"
       - name: Verify the workspace and capture both interfaces
         run: pnpm exec playwright test e2e/robotics-projects.spec.ts --grep 'Studio workspace visual' --workers=1 --retries=0 --reporter=list
+      - name: Run an original TT lesson on the saved Lab project
+        run: pnpm exec playwright test e2e/robotics-projects.spec.ts --grep 'Studio original TT example' --workers=1 --retries=0 --reporter=list
       - uses: actions/upload-artifact@v4
         if: always()
         with:
