@@ -1,0 +1,124 @@
+name: One-off Windows dependency check for PR 1404
+on:
+  push:
+    branches: [codex/ci-windows-1404-c0bdd379]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-dependencies:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c0bdd3795a7fa0695621b77a0fce3f82eb5836e7
+          persist-credentials: false
+
+      - name: Verify the PR revision
+        run: |
+          $actual = git rev-parse HEAD
+          if ($actual -ne 'c0bdd3795a7fa0695621b77a0fce3f82eb5836e7') { throw "Unexpected revision $actual" }
+          Write-Output "Testing PR #1404 at $actual"
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install the exact lockfile on Windows
+        run: |
+          if ((pnpm --version) -ne '9.15.9') { throw 'Unexpected pnpm version' }
+          pnpm install --frozen-lockfile
+      - name: Audit dependencies and installed license expressions
+        run: pnpm security:dependencies
+      - name: Exercise rejection and acceptance in the license gate
+        run: node --test tools/blocks/dependency-license-choice.test.mjs
+      - name: Test actual ESLint and jsdom dependencies on Windows
+        run: |
+          @'
+          const assert = require('node:assert/strict');
+          const { once } = require('node:events');
+          const { createRequire } = require('node:module');
+          const path = require('node:path');
+
+          const inventory = require('./reports/dependency-inventory.json');
+          assert.ok(inventory.byLicense['Apache-2.0 AND LGPL-3.0-or-later'].includes('@img/sharp-win32-x64@0.35.5'));
+          assert.equal(process.platform, 'win32');
+          const eslintManifest = require.resolve('eslint/package.json');
+          const fromEslint = createRequire(eslintManifest);
+          const spawn = fromEslint('cross-spawn');
+          assert.equal(fromEslint('cross-spawn/package.json').version, '7.1.2');
+
+          function run(command, args, input) {
+            const result = spawn.sync(command, args, { encoding: 'utf8', timeout: 30000, input });
+            if (result.error) throw result.error;
+            return result;
+          }
+
+          for (const name of ['npm', 'npm.cmd', 'pnpm']) {
+            const result = run(name, ['--version']);
+            assert.equal(result.status, 0, result.stderr);
+            assert.match(result.stdout.trim(), /^\d+\.\d+\.\d+$/);
+            console.log(name, result.stdout.trim());
+          }
+          const args = ['робот на рампе', 'left wheel', ''];
+          const child = run(process.execPath, ['-e', 'console.log(JSON.stringify(process.argv.slice(1)))', ...args]);
+          assert.equal(child.status, 0, child.stderr);
+          assert.deepEqual(JSON.parse(child.stdout), args);
+
+          const eslint = path.resolve(path.dirname(eslintManifest), fromEslint('./package.json').bin.eslint);
+          const lintArgs = [eslint, '--no-config-lookup', '--stdin', '--rule', 'no-debugger: error'];
+          const valid = run(process.execPath, lintArgs, 'console.log("robot");');
+          const invalid = run(process.execPath, lintArgs, 'debugger;');
+          assert.equal(valid.status, 0, valid.stderr);
+          assert.equal(invalid.status, 1, invalid.stderr);
+          assert.match(invalid.stdout, /no-debugger/);
+          console.log('ESLint diagnostics and cross-spawn Windows process checks passed');
+
+          const fromVitest = createRequire(require.resolve('vitest/package.json'));
+          const fromJsdom = createRequire(fromVitest.resolve('jsdom/package.json'));
+          assert.equal(fromJsdom('ws/package.json').version, '8.23.0');
+          const { JSDOM } = fromVitest('jsdom');
+          const { WebSocketServer } = fromJsdom('ws');
+
+          async function testSocket() {
+            const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+            let dom;
+            let timeout;
+            try {
+              const exchange = async () => {
+                await once(server, 'listening');
+                server.on('connection', client => client.on('message', data => client.send(data.toString())));
+                dom = new JSDOM('<main>robot</main>', { url: 'http://127.0.0.1/' });
+                assert.equal(dom.window.document.querySelector('main').textContent, 'robot');
+                const socket = new dom.window.WebSocket('ws://127.0.0.1:' + server.address().port);
+                const message = new Promise((resolve, reject) => {
+                  socket.onerror = () => reject(new Error('jsdom WebSocket failed'));
+                  socket.onopen = () => socket.send('robot-ramp');
+                  socket.onmessage = event => resolve(event.data);
+                });
+                assert.equal(await message, 'robot-ramp');
+                const closed = new Promise(resolve => { socket.onclose = resolve; });
+                socket.close(1000);
+                assert.equal((await closed).code, 1000);
+              };
+              await Promise.race([exchange(), new Promise((_, reject) => {
+                timeout = setTimeout(() => reject(new Error('Timed out waiting for local WebSocket')), 12000);
+              })]);
+            } finally {
+              clearTimeout(timeout);
+              for (const client of server.clients) client.terminate();
+              dom?.window.close();
+              await new Promise(resolve => server.close(resolve));
+            }
+          }
+          testSocket().then(() => console.log('jsdom/ws loopback echo and close passed')).catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          '@ | node
+          exit $LASTEXITCODE
