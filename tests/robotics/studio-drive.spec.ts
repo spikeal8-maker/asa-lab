@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   advanceElectronicsToHorizon,
   resetElectronicsTimedState,
+  type ElectronicsTimedInputEvent,
 } from '@asa-lab/electronics/engine';
+import {
+  measureRoboticsDistance,
+  ROBOTICS_SENSOR_INTERVAL_MICROSECONDS,
+} from '@asa-lab/robotics/world';
+import { createRoboticsRuntime } from '@asa-lab/robotics/runtime';
 import {
   createInitialRoboticsProject,
   createStudioBlockWorkspace,
@@ -63,13 +69,19 @@ describe('Studio native Scratch workspace', () => {
     return workspace;
   }
   it('creates two empty hat stacks and keeps the rover idle', () => {
-    const source = generateStudioBlockPython(createStudioBlockWorkspace());
+    const workspace = createStudioBlockWorkspace();
+    const [start, loop] = workspace.blocks.blocks;
+    expect(start!.y).toBe(loop!.y);
+    expect(loop!.x! - start!.x!).toBeGreaterThan(300);
+    const source = generateStudioBlockPython(workspace);
     expect(source).toBe('def setup():\n    pass\n\ndef loop():\n    pass\n');
     expect(generatedSketch(source)).not.toContain('analogWrite');
   });
 
   it('runs only connected commands, prefers attached numeric blocks to their shadows and preserves the detached graph', () => {
     const workspace = driveWorkspace();
+    workspace.blocks.blocks[1]!.x = 89;
+    workspace.blocks.blocks[1]!.y = 405;
     const source = generateStudioBlockPython(workspace);
     expect(source).toBe(
       'def setup():\n    motors.set("all", "forward", 40)\n    wait(0.55)\n    motors.stop()\n\ndef loop():\n    pass\n',
@@ -295,8 +307,10 @@ while True:
 `);
     expect(sketch).toContain('analogWrite(5, 26);');
     expect(sketch).toContain('analogWrite(6, 153);');
-    expect(sketch.split('void loop()')[1]).toContain('digitalWrite(6, LOW);\n  delay(20);');
-    expect(sketch.split('void loop()')[1]).not.toContain('digitalWrite(5');
+    expect(sketch.split('void loop()')[1]).toContain(
+      'digitalWrite(8, LOW);\n  digitalWrite(12, LOW);\n  analogWrite(6, 0);\n  delay(20);',
+    );
+    expect(sketch.split('void loop()')[1]).not.toContain('analogWrite(5');
   });
 
   function observeDrive(source: string, horizon = 15_000) {
@@ -343,9 +357,87 @@ while True:
   it('honours the implicit stop at the end of a one-shot script', () => {
     const sketch = generatedSketch('motors.wheels(100,100)\nwait(0.00005)');
     expect(sketch).toContain(
-      'delayMicroseconds(50);\n  digitalWrite(5, LOW);\n  digitalWrite(6, LOW);',
+      'delayMicroseconds(50);\n  digitalWrite(4, LOW);\n  digitalWrite(7, LOW);\n  digitalWrite(8, LOW);\n  digitalWrite(12, LOW);\n  analogWrite(5, 0);\n  analogWrite(6, 0);',
     );
   });
+
+  it.each([
+    [40, 300],
+    [40, 400],
+    [42, 300],
+    [42, 400],
+  ])(
+    'drives and coasts both TT shafts at %i%% through 3.5 s on observation phase +%i μs',
+    (power, phase) => {
+      const command = power === 40 ? 'motors.stop()' : 'motors.wheels(0, 0)';
+      const commands = [`motors.set("all", "forward", ${power})`, 'wait(0.55)', command];
+      const program =
+        power === 40
+          ? commands.join('\n')
+          : `def setup():\n    ${commands.join('\n    ')}\n\ndef loop():\n    pass\n`;
+      const prepared = prepareStudioDriveProject(projectWith(program));
+      if (!prepared.ok) throw new Error(prepared.message);
+      const { world, circuit } = prepared.project;
+      const runtime = createRoboticsRuntime(world);
+      let state = resetElectronicsTimedState();
+      let inputs: ElectronicsTimedInputEvent[] = [];
+      let lastSensor = 0;
+      const nominalTimes = [0, 25_000];
+      for (let time = 50_000; time <= 3_500_000; time += 50_000) nominalTimes.push(time);
+      for (const nominal of nominalTimes) {
+        const time = nominal + phase;
+        const request = { requestedHorizonMicroseconds: time, maxEvents: 1024 };
+        let step = advanceElectronicsToHorizon(circuit, { ...request, state, inputEvents: inputs });
+        while (step.executionStatus === 'yielded')
+          step = advanceElectronicsToHorizon(circuit, {
+            ...request,
+            state: step.state,
+            inputEvents: [],
+          });
+        if (
+          step.executionStatus !== 'ready' ||
+          !step.observation.solved ||
+          !step.observation.quality?.passed
+        ) {
+          throw new Error(
+            `Drive ${power}% at ${time} μs: ${JSON.stringify(step.diagnostics)} ${JSON.stringify(step.observation?.diagnostics)}`,
+          );
+        }
+        state = step.state;
+        const component = (id: string) =>
+          step.observation.components.find((part) => part.componentId === id)!;
+        const leftRpm = component(world.bindings.leftMotorId).outputRpm!;
+        const rightRpm = component(world.bindings.rightMotorId).outputRpm!;
+        expect(Number.isFinite(leftRpm) && Number.isFinite(rightRpm)).toBe(true);
+        const frame = runtime.advance({ atMicroseconds: time, leftRpm, rightRpm });
+        expect(frame.haltReason).toBeNull();
+        if (nominal === 500_000) expect(Math.min(leftRpm, rightRpm)).toBeGreaterThan(1);
+        if (nominal >= 600_000) {
+          const pins = component(world.bindings.boardId).terminalVoltages;
+          for (const pin of ['d4', 'd7', 'd8', 'd12', 'd5', 'd6'])
+            expect(Math.abs(pins[pin]!)).toBeLessThan(1e-5);
+        }
+        if (nominal === 3_500_000) {
+          expect(Math.max(Math.abs(leftRpm), Math.abs(rightRpm))).toBeLessThan(1);
+          expect(frame.pose.xMeters - world.initialPose.xMeters).toBeGreaterThan(0.01);
+        }
+        inputs = [];
+        if (time - lastSensor >= ROBOTICS_SENSOR_INTERVAL_MICROSECONDS) {
+          const observation = measureRoboticsDistance(world, frame.pose, frame.balls, frame.bodies);
+          if (observation.status !== 'ok')
+            throw new Error('Expected a measured echo in front of the rover');
+          inputs.push({
+            targetId: world.bindings.distanceSensorId,
+            atMicroseconds: time + 1,
+            operation: 'distanceMeters',
+            payload: observation.distanceMeters,
+          });
+          lastSensor = time;
+        }
+      }
+    },
+    30_000,
+  );
 
   it.each([
     'motors.turn("around", 50)',

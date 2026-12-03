@@ -5270,6 +5270,11 @@
   border-bottom: 1px solid #d9e4ea;
   background: #f5f9fa;
 }
+.robotics-studio-block-tools > select {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 0;
+}
 .robotics-studio-workspace {
   position: relative;
   flex: 1 1 auto;

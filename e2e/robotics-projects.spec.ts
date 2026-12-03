@@ -809,11 +809,26 @@ test('Studio simple blocks save their connected program and drive the account ro
     await command.selectOption(type);
     await add.click();
   }
-  await canvas.getByText('40', { exact: true }).dblclick();
-  const number = page.locator('input.blocklyHtmlInput:focus');
-  await expect(number).toHaveValue('40');
-  await number.fill('42');
-  await number.press('Enter');
+  async function changePower(from: string, to: string) {
+    await canvas.getByText(from, { exact: true }).dblclick();
+    const number = page.locator('input.blocklyHtmlInput:focus');
+    await expect(number).toHaveValue(from);
+    await number.fill(to);
+    await number.press('Enter');
+  }
+  await changePower('40', '101');
+  const error = page.locator('#robotics-panel-program').getByRole('alert');
+  const run = page.getByRole('button', { name: 'Запустить', exact: true });
+  await expect(error).toBeVisible();
+  await expect(error).toContainText('от 0 до 100');
+  await expect(run).toBeDisabled();
+  await python.click();
+  await expect(blocks).toHaveAttribute('aria-pressed', 'true');
+  await expect(error).toBeVisible();
+  await expect(run).toBeDisabled();
+  await changePower('101', '42');
+  await expect(error).not.toBeVisible();
+  await expect(run).toBeEnabled();
   await expect(canvas.getByText('42', { exact: true })).toBeVisible();
   await expect.poll(async () => (await preview.inputValue()).trim()).toBe(program);
 

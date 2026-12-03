@@ -67,7 +67,8 @@ export const StudioDrivePanel = forwardRef<
       try {
         nextSource = generateStudioBlockPython(workspace);
       } catch {
-        // An incomplete block has no program to copy. Keep the previous text.
+        // Show the block diagnostic until this program can be opened as Python.
+        return;
       }
     }
     onChange({ ...program, mode: next, source: nextSource, workspace });

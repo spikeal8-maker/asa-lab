@@ -48,7 +48,7 @@ export function createStudioBlockWorkspace(): StudioBlockWorkspace {
       languageVersion: 0,
       blocks: [
         { type: 'robot_start', id: 'studio-start', x: 22, y: 22 },
-        { type: 'robot_forever', id: 'studio-forever', x: 22, y: 185 },
+        { type: 'robot_forever', id: 'studio-forever', x: 360, y: 22 },
       ],
     },
   };

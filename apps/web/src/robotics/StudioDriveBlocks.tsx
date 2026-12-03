@@ -37,13 +37,17 @@ const motion = (type: string, message0: string, args0: object[]) => ({
 function registerDriveBlocks() {
   registerArduinoBlockDefinitions();
   if (Scratch.Blocks['robot_start']) return;
+  // Scratch's shape_hat creates a bottom connector. Studio executes only DO.
+  Scratch.Extensions.register('studio_drive_hat_body', function () {
+    this.setNextStatement(false);
+  });
   const lifecycle = (type: string, message0: string) => ({
     type,
     message0,
     message1: '%1',
     args1: [{ type: 'input_statement', name: 'DO' }],
     colour: '#ed9824',
-    extensions: ['shape_hat'],
+    extensions: ['shape_hat', 'studio_drive_hat_body'],
   });
   Scratch.defineBlocksWithJsonArray([
     lifecycle('robot_start', 'При запуске'),
@@ -163,7 +167,13 @@ export const StudioDriveBlocks = forwardRef<
       ...(readOnly ? {} : { toolbox: { kind: 'flyoutToolbox', contents: flyoutItems } }),
       trashcan: !readOnly,
       sounds: false,
-      zoom: { controls: true, wheel: true, startScale: 0.8, minScale: 0.45, maxScale: 1.5 },
+      zoom: {
+        controls: true,
+        wheel: true,
+        startScale: element.clientWidth < 390 ? 0.63 : 0.8,
+        minScale: 0.45,
+        maxScale: 1.5,
+      },
       move: { scrollbars: true, drag: true, wheel: true },
       grid: { spacing: 20, length: 1, colour: '#c4d5de', snap: false },
     });
@@ -207,7 +217,17 @@ export const StudioDriveBlocks = forwardRef<
         recordUndo: true,
       });
       if (block.previousConnection) connection.connect(block.previousConnection);
-      board.centerOnBlock(block.id, true);
+      if (block instanceof Scratch.BlockSvg) {
+        const bounds = block.getSvgRoot().getBoundingClientRect();
+        const viewport = board.getParentSvg().getBoundingClientRect();
+        if (
+          bounds.right > viewport.right ||
+          bounds.bottom > viewport.bottom ||
+          bounds.left < viewport.left ||
+          bounds.top < viewport.top
+        )
+          board.centerOnBlock(block.id, true);
+      }
     } finally {
       Scratch.Events.setGroup(false);
     }

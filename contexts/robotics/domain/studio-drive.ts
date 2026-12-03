@@ -29,18 +29,22 @@ const configure = sides.flatMap((side) => {
   const { enable, first, second } = channels[side];
   return [enable, first, second].map((pin) => `pinMode(${pin}, OUTPUT);`);
 });
-const stop = (side: Side) => `digitalWrite(${channels[side].enable}, LOW);`;
-const stoppedSketch = `void setup() { ${[...configure, ...sides.map(stop)].join(' ')} }\nvoid loop() { delay(20); }`;
+const stoppedOutputs = drive({ left: 0, right: 0 });
+const stoppedSketch = `void setup() { ${[...configure, ...stoppedOutputs].join(' ')} }\nvoid loop() { delay(20); }`;
 
-function drive(side: Side, percent: number): string[] {
-  if (percent === 0) return [stop(side)];
-  const { enable, first, second } = channels[side];
-  const pwm = Math.round((255 * Math.abs(percent)) / 100);
-  return [
-    `digitalWrite(${first}, ${percent > 0 ? 'HIGH' : 'LOW'});`,
-    `digitalWrite(${second}, ${percent > 0 ? 'LOW' : 'HIGH'});`,
-    `analogWrite(${enable}, ${pwm});`,
-  ];
+function drive(powers: Partial<Record<Side, number>>): string[] {
+  const directions: string[] = [];
+  const enables: string[] = [];
+  // Studio sets the direction pins of both bridges before writing either PWM.
+  for (const side of sides) {
+    const percent = powers[side];
+    if (percent === undefined) continue;
+    const { enable, first, second } = channels[side];
+    directions.push(`digitalWrite(${first}, ${percent > 0 ? 'HIGH' : 'LOW'});`);
+    directions.push(`digitalWrite(${second}, ${percent < 0 ? 'HIGH' : 'LOW'});`);
+    enables.push(`analogWrite(${enable}, ${Math.round((255 * Math.abs(percent)) / 100)});`);
+  }
+  return [...directions, ...enables];
 }
 // Exact preamble emitted by Studio's simple Python generator for a wheeled robot.
 // These declarations have no side effects in the supported motor vocabulary.
@@ -89,13 +93,16 @@ function lowerCommand(text: string): string[] {
     case 'motors.wheels':
       if (args.length !== 2)
         throw new Error('motors.wheels принимает две мощности: левую и правую.');
-      return [...drive('left', power(args[0], true)), ...drive('right', power(args[1], true))];
+      return drive({ left: power(args[0], true), right: power(args[1], true) });
     case 'motors.turn': {
       const direction = /^(['"])(left|right)\1$/.exec(args[0] ?? '')?.[2];
       if (args.length !== 2 || !direction)
         throw new Error('motors.turn принимает направление "left" или "right" и мощность.');
       const percent = power(args[1]);
-      return sides.flatMap((side) => drive(side, side === direction ? -percent : percent));
+      return drive({
+        left: direction === 'left' ? -percent : percent,
+        right: direction === 'right' ? -percent : percent,
+      });
     }
     default: {
       const stopping = call[1] === 'motors.stop';
@@ -108,12 +115,11 @@ function lowerCommand(text: string): string[] {
       const side = /^(['"])(left|right|all)\1$/.exec(args[0] ?? '"all"')?.[2];
       if (side !== 'all' && side !== 'left' && side !== 'right')
         throw new Error('Выберите мотор "left", "right" или "all".');
-      const selected = side === 'all' ? sides : ([side] as const);
-      if (stopping) return selected.map(stop);
+      if (stopping) return side === 'all' ? stoppedOutputs : drive({ [side]: 0 });
       const direction = /^(['"])(forward|backward)\1$/.exec(args[1]!)?.[2];
       if (!direction) throw new Error('Выберите направление "forward" или "backward".');
       const percent = power(args[2]) * (direction === 'forward' ? 1 : -1);
-      return selected.flatMap((motor) => drive(motor, percent));
+      return drive(side === 'all' ? { left: percent, right: percent } : { [side]: percent });
     }
   }
 }
@@ -182,7 +188,7 @@ export function compileStudioDrive(
       (section === 'loop' ? loop : setup).push(...lowerCommand(line.text));
     }
     if (section && !bodyIndent) throw new Error('В теле функции нужна команда или pass.');
-    if (!functions.has('loop')) setup.push(...sides.map(stop));
+    if (!functions.has('loop')) setup.push(...stoppedOutputs);
     const body = (lines: string[]) => lines.map((line) => '  ' + line).join('\n');
     const sketch = `void setup()\n{\n${body([...configure, ...setup])}\n}\n\nvoid loop()\n{\n${body(loop.length ? loop : ['delay(20);'])}\n}\n`;
     return { ok: true, sketch };
