@@ -401,7 +401,7 @@ afterEach(() => {
 });
 
 describe('robotics UI integration with the common workbench port', () => {
-  it('keeps one workbench header, equal-section tab semantics, Save near title and avatar at the right', async () => {
+  it('keeps one workbench header, centred section navigation, project actions and contextual field controls', async () => {
     await mountAccountEditor();
     const header = container.querySelector<HTMLElement>('.robotics-lab > .robotics-unified-header');
     expect(header).not.toBeNull();
@@ -424,6 +424,7 @@ describe('robotics UI integration with the common workbench port', () => {
     const save = header!.querySelector<HTMLButtonElement>('.robotics-header-save');
     expect(save?.getAttribute('aria-label')).toBe('Сохранить');
     expect(save?.getAttribute('role')).not.toBe('tab');
+    expect(header!.querySelector('.studio-toolbar-slot .robotics-field-toolbar')).not.toBeNull();
     expect(save?.parentElement).toBe(header);
     expect(save?.nextElementSibling).toBe(header!.querySelector('.robotics-header-notice'));
     expect(header!.querySelector('.robotics-header-notice')?.nextElementSibling).toBe(
@@ -508,13 +509,13 @@ describe('robotics UI integration with the common workbench port', () => {
     },
   );
 
-  it('opens the construction preview only for the Robot tab and preserves source/editor ownership on camera changes', async () => {
+  it('shows the shared construction preview on the field and in the Robot editor and preserves source/editor ownership on camera changes', async () => {
     const stage = metric('canonical-stage');
     const snapshot = JSON.stringify(port.host!.getCurrentDocument());
     const viewport = () =>
       container.querySelector<HTMLElement>('[data-testid="robotics-assembly-viewport"]')!;
-    expect(viewport().dataset.active).toBe('false');
-    expect(viewport().querySelector('canvas')).toBeNull();
+    expect(viewport().dataset.active).toBe('true');
+    expect(viewport().closest('[hidden]')).toBeNull();
     await click('Робот');
     expect(viewport().dataset.active).toBe('true');
     const panel = container.querySelector('#robotics-panel-robot')!;
@@ -538,7 +539,8 @@ describe('robotics UI integration with the common workbench port', () => {
     expect(length).not.toBeNull();
     expect(length?.value).toBe('200');
     await click('Электроника');
-    expect(viewport().dataset.active).toBe('false');
+    expect(viewport().dataset.active).toBe('true');
+    expect(container.querySelector('#robotics-panel-robot')?.getAttribute('role')).toBe('region');
     expect(metric('canonical-stage')).toBe(stage);
     expect(port.stageMounts).toBe(1);
     expect(port.stageUnmounts).toBe(0);
@@ -738,7 +740,7 @@ describe('robotics UI integration with the common workbench port', () => {
         expect(port.options?.keyboardShortcutsEnabled).toBe(true);
       }
       expect(metric('canonical-stage')).toBe(stage);
-      expect(Boolean(stage.closest('[hidden]'))).toBe(id === 'program');
+      expect(Boolean(stage.closest('[hidden]'))).toBe(id === 'program' || id === 'field');
     }
     expect(port.stageMounts).toBe(1);
     expect(port.stageUnmounts).toBe(0);
@@ -764,6 +766,8 @@ describe('robotics UI integration with the common workbench port', () => {
       await act(async () => button.click());
       expect(button.getAttribute('aria-pressed')).toBe('true');
     };
+    expect(robot.hasAttribute('hidden')).toBe(false);
+    expect(switcher.querySelector('[aria-pressed="true"]')?.textContent).toBe('Оба вида');
     const fieldDock = container.querySelector('#robotics-field-catalog')!;
     expect(fieldDock.hasAttribute('hidden')).toBe(true);
     await selectObservation('Робот');
@@ -802,7 +806,9 @@ describe('robotics UI integration with the common workbench port', () => {
   it('keeps desktop editor preference through compact clamping, bounds keyboard and captured pointer resize, and ignores late canceled movement', async () => {
     await click('Код');
     const workspace = container.querySelector<HTMLElement>('.robotics-workspace')!;
-    const separator = container.querySelector<HTMLElement>('[role="separator"]')!;
+    const separator = container.querySelector<HTMLElement>(
+      '[role="separator"][aria-orientation="vertical"]',
+    )!;
     const source = JSON.stringify(port.host!.getCurrentDocument());
     const width = () => Number(separator.getAttribute('aria-valuenow'));
     const key = async (value: string, shiftKey = false) => {
@@ -813,17 +819,18 @@ describe('robotics UI integration with the common workbench port', () => {
       );
     };
     expect(separator.getAttribute('aria-label')).toBe('Ширина редактора');
-    expect(width()).toBe(480);
+    const initialWidth = Math.round(1440 * 0.615);
+    expect(width()).toBe(initialWidth);
     await key('ArrowRight');
-    expect(width()).toBe(496);
+    expect(width()).toBe(initialWidth + 16);
     await key('ArrowRight', true);
-    expect(width()).toBe(536);
+    expect(width()).toBe(initialWidth + 56);
     await key('Home');
     expect(width()).toBe(320);
     await key('End');
-    expect(width()).toBe(800);
+    expect(width()).toBe(1440 - 260);
     await key('ArrowRight');
-    expect(width()).toBe(800);
+    expect(width()).toBe(1440 - 260);
     const captures = new Set<number>();
     separator.setPointerCapture = (id) => {
       captures.add(id);
@@ -837,13 +844,14 @@ describe('robotics UI integration with the common workbench port', () => {
       Object.defineProperty(event, 'pointerId', { value: 77 });
       await act(async () => separator.dispatchEvent(event));
     };
-    await pointer('pointerdown', 800);
+    await key('Home');
+    await pointer('pointerdown', 1120);
     // Same-width/height-only layout notifications cannot abort captured resize.
     await act(async () => window.dispatchEvent(new Event('resize')));
     expect(captures.has(77)).toBe(true);
-    await pointer('pointermove', 600);
+    await pointer('pointermove', 840);
     expect(width()).toBe(600);
-    await pointer('lostpointercapture', 600);
+    await pointer('lostpointercapture', 840);
     await pointer('pointermove', 400);
     expect(width()).toBe(600);
     expect(captures.size).toBe(0);
@@ -867,7 +875,9 @@ describe('robotics UI integration with the common workbench port', () => {
   it('persists Electronics observer width independently and restores its chosen subject across compact panes', async () => {
     const observationKey = 'asa-lab:robotics:electronics-observation-width:v1';
     const codeKey = 'asa-lab:robotics:editor-width:v1';
-    const separator = container.querySelector<HTMLElement>('[role="separator"]')!;
+    const separator = container.querySelector<HTMLElement>(
+      '[role="separator"][aria-orientation="vertical"]',
+    )!;
     const field = container.querySelector<HTMLElement>('#robotics-panel-field')!;
     const robot = container.querySelector<HTMLElement>('#robotics-panel-robot')!;
     const stage = metric('canonical-stage');
@@ -892,7 +902,7 @@ describe('robotics UI integration with the common workbench port', () => {
     await key('End');
     expect(width()).toBe(360);
     expect(localStorage.getItem(observationKey)).toBe('360');
-    expect(localStorage.getItem(codeKey)).toBe('480');
+    expect(localStorage.getItem(codeKey)).toBeNull();
     const robotButton = metric('robotics-observation-switch').querySelectorAll('button')[1]!;
     await act(async () => robotButton.click());
     expect(field.hidden).toBe(true);
@@ -914,7 +924,7 @@ describe('robotics UI integration with the common workbench port', () => {
     expect(width()).toBe(360);
     expect(localStorage.getItem(observationKey)).toBe('360');
     await click('Код');
-    expect(width()).toBe(480);
+    expect(width()).toBe(Math.round(1440 * 0.615));
     expect(JSON.stringify(port.host!.getCurrentDocument())).toBe(source);
   });
 
@@ -922,7 +932,9 @@ describe('robotics UI integration with the common workbench port', () => {
     await click('Электроника');
     const stageHost = container.querySelector<HTMLElement>('.robotics-workbench')!;
     const field = container.querySelector<HTMLElement>('#robotics-panel-field')!;
-    const separator = container.querySelector<HTMLElement>('[role="separator"]')!;
+    const separator = container.querySelector<HTMLElement>(
+      '[role="separator"][aria-orientation="vertical"]',
+    )!;
     expect(port.options?.keyboardShortcutsEnabled).toBe(false);
     act(() => stageHost.focus());
     expect(port.options?.keyboardShortcutsEnabled).toBe(true);

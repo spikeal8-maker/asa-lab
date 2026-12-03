@@ -12,12 +12,14 @@ describe('ROBOTICS-FIELD-DOCK-001 source invariants', () => {
     expect(editor).not.toContain('objectFlyout');
   });
 
-  it('exposes three controlled dock tabs with a distinct field accessible name', () => {
+  it('keeps objects and track tools reachable through their own tabs and exposes selected properties', () => {
     expect(editor).toContain('data-dock-tab="objects"');
+    expect(editor).toContain('aria-label="Предметы"');
+    expect(editor).toContain('data-dock-tab="tracks"');
     expect(editor).toContain('data-dock-tab="properties"');
     expect(editor).toContain('data-dock-tab="field"');
     expect(editor).toContain('aria-label="Настройки поля"');
-    expect(editor).toContain("hidden={dockTab !== 'objects'}");
+    expect(editor).toContain("hidden={dockTab !== 'objects' && dockTab !== 'tracks'}");
     expect(editor).toContain("hidden={dockTab !== 'properties'}");
     expect(editor).toContain('aria-label="Закрыть панель поля"');
     expect(editor).toContain("open={dockTab === 'field' || fieldSettingsOpen}");

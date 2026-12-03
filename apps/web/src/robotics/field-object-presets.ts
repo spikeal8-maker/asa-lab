@@ -1,4 +1,10 @@
-import type { RoboticsBall, RoboticsBody } from '@asa-lab/robotics/world-document';
+import {
+  createRoboticsBall,
+  createRoboticsBody,
+  type RoboticsBall,
+  type RoboticsBody,
+  type RoboticsPoint,
+} from '@asa-lab/robotics/world-document';
 
 /** Example educational object sizes; not certified product or competition standards. */
 export const BALL_PRESETS = [
@@ -81,4 +87,85 @@ export function applyCubePreset(body: RoboticsBody, presetId: CubePresetId): Rob
     heightMeters: preset.sideMeters,
     massKg: preset.massKg,
   };
+}
+
+export type FieldObjectKind = 'wall' | 'ball' | 'can' | 'box';
+
+export type FieldCatalogItem = {
+  kind: FieldObjectKind;
+  id: string;
+  label: string;
+  detail: string;
+  ball?: BallPresetId;
+  can?: CanPresetId;
+  fill?: CanFillId;
+  box?: CubePresetId;
+};
+
+// All sizes and masses go through the same presets as the object inspector.
+export const FIELD_CATALOG: readonly FieldCatalogItem[] = [
+  { kind: 'ball', id: 'ball', label: 'Мяч', detail: 'Ø 120 мм' },
+  { kind: 'ball', id: 'pool', label: 'Сухой бассейн', detail: 'Ø 70 мм', ball: 'pool' },
+  { kind: 'ball', id: 'tennis', label: 'Теннисный', detail: 'Ø 67 мм', ball: 'tennis' },
+  { kind: 'ball', id: 'football', label: 'Футбольный', detail: 'Ø 220 мм', ball: 'football' },
+  { kind: 'can', id: 'can', label: 'Банка', detail: '330 мл · 40 г' },
+  {
+    kind: 'can',
+    id: 'can-250',
+    label: 'Узкая банка',
+    detail: '250 мл · пустая',
+    can: '250',
+    fill: 'empty',
+  },
+  {
+    kind: 'can',
+    id: 'can-full',
+    label: 'Полная банка',
+    detail: '330 мл · полная',
+    can: '330',
+    fill: 'full',
+  },
+  {
+    kind: 'can',
+    id: 'can-500',
+    label: 'Высокая банка',
+    detail: '500 мл · пустая',
+    can: '500',
+    fill: 'empty',
+  },
+  { kind: 'wall', id: 'wall', label: 'Стена', detail: '300 × 50 мм' },
+  { kind: 'box', id: 'box', label: 'Брусок', detail: '30 × 30 × 30 мм' },
+  {
+    kind: 'box',
+    id: 'box-medium',
+    label: 'Средний кубик',
+    detail: '50 × 50 × 50 мм',
+    box: 'medium',
+  },
+  {
+    kind: 'box',
+    id: 'box-large',
+    label: 'Большой кубик',
+    detail: '100 × 100 × 100 мм',
+    box: 'large',
+  },
+];
+
+export function buildCatalogBall(id: string, position: RoboticsPoint, variant?: FieldCatalogItem) {
+  const ball = createRoboticsBall(id, position);
+  return variant?.ball ? { ...applyBallPreset(ball, variant.ball), label: variant.label } : ball;
+}
+
+export function buildCatalogBody(
+  kind: 'can' | 'box',
+  id: string,
+  position: RoboticsPoint,
+  variant?: FieldCatalogItem,
+) {
+  const body = createRoboticsBody(kind, id, position);
+  if (kind === 'box' && variant?.box)
+    return { ...applyCubePreset(body, variant.box), label: variant.label };
+  if (kind === 'can' && variant?.can && variant.fill)
+    return { ...applyCanPreset(body, variant.can, variant.fill), label: variant.label };
+  return body;
 }

@@ -18,7 +18,7 @@ type RoboticsBodyGeometry = Pick<
   'id' | 'label' | 'xMeters' | 'yMeters' | 'headingRadians' | 'heightMeters'
 > &
   (
-    | { readonly kind: 'can'; readonly radiusMeters: number }
+    | { readonly kind: 'can'; readonly radiusMeters: number; readonly massKg?: number }
     | { readonly kind: 'box'; readonly widthMeters: number; readonly depthMeters: number }
   );
 
@@ -88,10 +88,10 @@ export function RobotField({
   const viewStroke = pixelsPerMetre ? 1000 / pixelsPerMetre : 3;
   const floor =
     world.field.surface === 'carpet'
-      ? ['#dadfd9', '#c7d1c7']
+      ? ['#e2e4e4', '#dbdede']
       : world.field.surface === 'wood'
-        ? ['#eeeadf', '#e4dbca']
-        : ['#e6eced', '#d2dce0'];
+        ? ['#eeeDEA', '#e8e7e4']
+        : ['#ededef', '#e8e9eb'];
   const robot = world.robot;
   const length = robot.bodyLengthMeters * 1000;
   const bodyWidth = robot.bodyWidthMeters * 1000;
@@ -236,7 +236,7 @@ export function RobotField({
             d={`M ${tilePitch} 0 H 0 V ${tilePitch}`}
             fill="none"
             stroke="#8399a4"
-            strokeOpacity=".54"
+            strokeOpacity=".21"
             strokeWidth={viewStroke * 1.4}
           />
         </pattern>
@@ -251,7 +251,7 @@ export function RobotField({
             d={`M ${gridPitch} 0 H 0 V ${gridPitch}`}
             fill="none"
             stroke="#8197a0"
-            strokeOpacity=".29"
+            strokeOpacity=".16"
             strokeWidth={viewStroke}
           />
         </pattern>
@@ -296,8 +296,8 @@ export function RobotField({
             width={width}
             height={height}
             fill="none"
-            stroke="#69838f"
-            strokeWidth={viewStroke * 1.6}
+            stroke="#505a68"
+            strokeWidth={Math.max(viewStroke * 2, Math.min(45, Math.max(width, height) * 0.008))}
             pointerEvents="none"
           />
           {!projection ? (

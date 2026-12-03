@@ -1,0 +1,229 @@
+// Workspace shape and block/field names follow Studio's program-simple-v16 and
+// program-scratch-adapter-v15. The domain can read native Scratch JSON on the
+// server without loading a browser renderer.
+const slots: Record<string, readonly string[]> = {
+  robot_start: ['DO'],
+  robot_forever: ['DO'],
+  robot_motor: ['SPEED'],
+  robot_motors: ['SPEED'],
+  robot_turn: ['SPEED'],
+  robot_motor_stop: [],
+  robot_wheels: ['LEFT', 'RIGHT'],
+  robot_stop: [],
+  asa_wait: ['TIME'],
+  asa_number: [],
+};
+
+const choices: Record<string, Record<string, readonly string[]>> = {
+  robot_motor: { MOTOR: ['LEFT', 'RIGHT'], DIRECTION: ['FORWARD', 'BACKWARD'] },
+  robot_motors: { DIRECTION: ['FORWARD', 'BACKWARD'] },
+  robot_turn: { DIRECTION: ['LEFT', 'RIGHT'] },
+  robot_motor_stop: { MOTOR: ['ALL', 'LEFT', 'RIGHT'] },
+  asa_wait: { UNIT: ['SECONDS', 'MILLISECONDS', 'MICROSECONDS'] },
+};
+
+interface Connection {
+  block?: StudioBlock;
+  shadow?: StudioBlock;
+}
+interface StudioBlock {
+  type: string;
+  id?: string;
+  x?: number;
+  y?: number;
+  fields?: Record<string, string | number>;
+  inputs?: Record<string, Connection>;
+  next?: Connection;
+  enabled?: boolean;
+  disabledReasons?: string[];
+}
+
+export interface StudioBlockWorkspace {
+  blocks: { languageVersion: number; blocks: StudioBlock[] };
+}
+
+export function createStudioBlockWorkspace(): StudioBlockWorkspace {
+  return {
+    blocks: {
+      languageVersion: 0,
+      blocks: [
+        { type: 'robot_start', id: 'studio-start', x: 22, y: 22 },
+        { type: 'robot_forever', id: 'studio-forever', x: 360, y: 22 },
+      ],
+    },
+  };
+}
+
+const invalid = () => new Error('Некорректная схема блоков простого робота.');
+
+function object(value: unknown, keys: readonly string[]): Record<string, unknown> {
+  if (!value || typeof value !== 'object') throw invalid();
+  const prototype = Object.getPrototypeOf(value);
+  if (
+    Array.isArray(value) ||
+    (prototype !== null && Object.getPrototypeOf(prototype) !== null) ||
+    !Object.keys(value).every((key) => keys.includes(key))
+  )
+    throw invalid();
+  return value as Record<string, unknown>;
+}
+function isHat(type: string) {
+  return type === 'robot_start' || type === 'robot_forever';
+}
+function numeric(value: unknown): number {
+  if (
+    typeof value !== 'number' &&
+    (typeof value !== 'string' ||
+      value.length > 24 ||
+      !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value))
+  )
+    throw invalid();
+  const number = Number(value);
+  if (!Number.isFinite(number)) throw invalid();
+  return number;
+}
+
+const flags = ['enabled', 'collapsed', 'movable', 'deletable', 'editable', 'inline'];
+const blockKeys = ['type', 'id', 'x', 'y', 'fields', 'inputs', 'next', 'disabledReasons', ...flags];
+
+export function parseStudioBlockWorkspace(value: unknown): StudioBlockWorkspace {
+  const workspace = object(value, ['blocks']);
+  const container = object(workspace.blocks, ['languageVersion', 'blocks']);
+  if (
+    container.languageVersion !== 0 ||
+    !Array.isArray(container.blocks) ||
+    container.blocks.length > 256
+  )
+    throw invalid();
+  const visited = new Set<object>();
+  const ids = new Set<string>();
+  const hats = new Set<string>();
+  function visit(value: unknown, placement: 'root' | 'number' | 'statement', depth: number) {
+    const block = object(value, blockKeys);
+    if (depth > 128 || visited.size >= 256 || visited.has(block)) throw invalid();
+    visited.add(block);
+    const type = block.type;
+    if (typeof type !== 'string' || !Object.hasOwn(slots, type)) throw invalid();
+    if (isHat(type)) {
+      if (placement !== 'root' || hats.has(type)) throw invalid();
+      hats.add(type);
+    }
+    if (
+      (placement === 'number' && type !== 'asa_number') ||
+      (placement === 'statement' && type === 'asa_number')
+    )
+      throw invalid();
+    if (block.id !== undefined) {
+      if (typeof block.id !== 'string' || !block.id || block.id.length > 128 || ids.has(block.id))
+        throw invalid();
+      ids.add(block.id);
+    }
+    for (const name of ['x', 'y']) {
+      const n = block[name];
+      if (
+        n !== undefined &&
+        (placement !== 'root' ||
+          typeof n !== 'number' ||
+          !Number.isFinite(n) ||
+          Math.abs(n) > 1_000_000)
+      )
+        throw invalid();
+    }
+    for (const name of flags)
+      if (block[name] !== undefined && typeof block[name] !== 'boolean') throw invalid();
+    if (
+      block.disabledReasons !== undefined &&
+      (!Array.isArray(block.disabledReasons) ||
+        block.disabledReasons.length > 8 ||
+        !block.disabledReasons.every(
+          (reason) => typeof reason === 'string' && reason.length <= 100,
+        ))
+    )
+      throw invalid();
+    if (block.fields !== undefined) {
+      const allowed = choices[type] ?? {};
+      const fields = object(block.fields, type === 'asa_number' ? ['VALUE'] : Object.keys(allowed));
+      for (const [name, field] of Object.entries(fields)) {
+        if (type === 'asa_number') numeric(field);
+        else if (typeof field !== 'string' || !allowed[name]!.includes(field)) throw invalid();
+      }
+    }
+    for (const [name, input] of Object.entries(
+      object(block.inputs === undefined ? {} : block.inputs, slots[type]!),
+    )) {
+      const statement = name === 'DO';
+      const conn = object(input, statement ? ['block'] : ['block', 'shadow']);
+      if (conn.shadow !== undefined) visit(conn.shadow, 'number', depth + 1);
+      if (conn.block !== undefined)
+        visit(conn.block, statement ? 'statement' : 'number', depth + 1);
+    }
+    if (block.next !== undefined) {
+      if (isHat(type) || type === 'asa_number') throw invalid();
+      visit(object(block.next, ['block']).block, 'statement', depth + 1);
+    }
+  }
+  for (const root of container.blocks) visit(root, 'root', 0);
+  if (hats.size !== 2) throw invalid();
+  return structuredClone(value) as StudioBlockWorkspace;
+}
+
+function enabled(node: StudioBlock) {
+  return node.enabled !== false && !node.disabledReasons?.length;
+}
+function command(node: StudioBlock): string {
+  function number(name: string, min: number, max: number): number {
+    const connection = node.inputs?.[name];
+    const literal = connection?.block ?? connection?.shadow;
+    if (!literal || !enabled(literal) || literal.fields?.VALUE === undefined)
+      throw new Error(`Добавьте число в блок «${node.type}» (${name}).`);
+    const n = numeric(literal.fields.VALUE);
+    if (n < min || n > max) throw new Error(`Значение ${name} должно быть от ${min} до ${max}.`);
+    return n;
+  }
+  function field(name: string) {
+    const raw = node.fields?.[name];
+    if (typeof raw !== 'string' || !choices[node.type]?.[name]?.includes(raw)) throw invalid();
+    return raw.toLowerCase();
+  }
+  switch (node.type) {
+    case 'robot_motor':
+    case 'robot_motors': {
+      const motor = node.type === 'robot_motor' ? field('MOTOR') : 'all';
+      return `motors.set("${motor}", "${field('DIRECTION')}", ${number('SPEED', 0, 100)})`;
+    }
+    case 'robot_wheels':
+      return `motors.wheels(${number('LEFT', -100, 100)}, ${number('RIGHT', -100, 100)})`;
+    case 'robot_turn':
+      return `motors.turn("${field('DIRECTION')}", ${number('SPEED', 0, 100)})`;
+    case 'robot_motor_stop': {
+      const motor = field('MOTOR');
+      return motor === 'all' ? 'motors.stop()' : `motors.stop("${motor}")`;
+    }
+    case 'robot_stop':
+      return 'motors.stop()';
+    case 'asa_wait': {
+      const unit = field('UNIT');
+      const divisor = unit === 'microseconds' ? 1_000_000 : unit === 'milliseconds' ? 1_000 : 1;
+      const seconds = number('TIME', 0, 600 * divisor) / divisor;
+      const microseconds = Math.round(seconds * 1_000_000);
+      return `wait(${microseconds / 1_000_000})`;
+    }
+    default:
+      throw invalid();
+  }
+}
+
+export function generateStudioBlockPython(workspace: StudioBlockWorkspace): string {
+  const roots = parseStudioBlockWorkspace(workspace).blocks.blocks;
+  function body(hat: string) {
+    const root = roots.find((node) => node.type === hat)!;
+    const commands: string[] = [];
+    let node = enabled(root) ? root.inputs?.DO?.block : undefined;
+    while (node) {
+      if (enabled(node)) commands.push('    ' + command(node));
+      node = node.next?.block;
+    }
+    return commands.join('\n') || '    pass';
+  }
+  return `def setup():\n${body('robot_start')}\n\ndef loop():\n${body('robot_forever')}\n`;
+}

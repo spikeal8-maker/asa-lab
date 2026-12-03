@@ -1,4 +1,21 @@
+import {
+  attachStudioRobotModel,
+  disposeStudioRobotModel,
+  readStudioRobotFit,
+  updateStudioRobotWheels,
+} from './studio-robot-model';
 import * as THREE from 'three';
+import {
+  createRoboticsWall,
+  createRoboticsWorldDocument,
+  extendRoboticsWorld,
+  type RoboticsFloorMark,
+} from '@asa-lab/robotics/world-document';
+import {
+  createRoboticsTileStamp,
+  type RoboticsTileStampKind,
+} from '@asa-lab/robotics/world-authoring';
+import { FIELD_CATALOG, buildCatalogBall, buildCatalogBody } from './field-object-presets';
 import type {
   RoboticsBall,
   RoboticsBody,
@@ -15,7 +32,7 @@ const BODY_Z = new THREE.Vector3(0, 0, 1);
 const MARK_ORDER = 10;
 const DECORATION_ORDER = 100;
 const START_ORDER = 200;
-export const SPATIAL_FIELD_BACKGROUND = 0x253945;
+export const SPATIAL_FIELD_BACKGROUND = 0xeceff4;
 
 function metal(color: number, roughness: number, metalness = 0): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness });
@@ -91,6 +108,22 @@ function markMesh(points: THREE.Vector2[], width: number): THREE.BufferGeometry 
   return new THREE.BufferGeometry()
     .setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
     .setIndex(triangles);
+}
+
+function strokeGeometry(mark: Exclude<RoboticsFloorMark, { kind: 'area' }>): THREE.BufferGeometry {
+  return markMesh(
+    mark.kind === 'line'
+      ? [
+          new THREE.Vector2(mark.start.xMeters, mark.start.yMeters),
+          new THREE.Vector2(mark.end.xMeters, mark.end.yMeters),
+        ]
+      : new THREE.QuadraticBezierCurve(
+          new THREE.Vector2(mark.start.xMeters, mark.start.yMeters),
+          new THREE.Vector2(mark.control.xMeters, mark.control.yMeters),
+          new THREE.Vector2(mark.end.xMeters, mark.end.yMeters),
+        ).getPoints(32),
+    mark.widthMeters,
+  );
 }
 
 function textTexture(text: string, color: string): THREE.CanvasTexture {
@@ -184,8 +217,12 @@ function createDecorations(
   };
 }
 
-export function createRobotVisual(robot: RoboticsFieldGeometry['robot']): THREE.Group {
+export function createRobotVisual(
+  robot: RoboticsFieldGeometry['robot'],
+  invalidate: () => void = () => {},
+): THREE.Group {
   const group = new THREE.Group();
+  group.name = 'robot';
   const length = robot.bodyLengthMeters;
   const width = robot.bodyWidthMeters;
   const wheelRadius = robot.wheelRadiusMeters;
@@ -308,14 +345,15 @@ export function createRobotVisual(robot: RoboticsFieldGeometry['robot']): THREE.
     addMesh(sensor, receiver, aluminium, 0.008, side * 0.012);
     addMesh(sensor, emitter, plastic, 0.014, side * 0.012);
   }
+  attachStudioRobotModel(group, robot, invalidate);
   return group;
 }
 
-function createCan(radius: number, height: number): THREE.Group {
+function createCan(radius: number, height: number, massKg: number): THREE.Group {
   const group = new THREE.Group();
   const tube = Math.min(radius * 0.08, height / 18, 0.003);
   const lipRadius = radius - tube;
-  const shell = metal(0xc5533b, 0.35, 0.12);
+  const shell = metal(massKg > 0.2 ? 0xe5b56c : height > 0.15 ? 0x9dbacf : 0x8ec6d0, 0.38, 0.22);
   const lid = metal(0xc0ccd5, 0.28, 0.5);
   const recess = metal(0x8294a1, 0.35, 0.35);
   addMesh(group, uprightCylinder(radius - tube / 2, height - tube * 2), shell, 0, 0, height / 2);
@@ -329,13 +367,111 @@ function createCan(radius: number, height: number): THREE.Group {
   return group;
 }
 
+// Studio's football has the twelve pentagons of a truncated icosahedron.
+// Tessellate their surface onto the same spherical envelope as the Lab ball.
+function footballPatches(radius: number): THREE.BufferGeometry {
+  const ico = new THREE.IcosahedronGeometry(1, 0);
+  const coords = ico.getAttribute('position');
+  const nodes: THREE.Vector3[] = [];
+  const neighbours = new Map<THREE.Vector3, Set<THREE.Vector3>>();
+  for (let face = 0; face < coords.count; face += 3) {
+    const corners = [0, 1, 2].map((index) => {
+      const point = new THREE.Vector3().fromBufferAttribute(coords, face + index).normalize();
+      const found = nodes.find((node) => node.distanceToSquared(point) < 1e-6);
+      if (found) return found;
+      nodes.push(point);
+      neighbours.set(point, new Set());
+      return point;
+    });
+    corners.forEach((center) =>
+      corners.forEach((other) => {
+        if (other !== center) neighbours.get(center)!.add(other);
+      }),
+    );
+  }
+  ico.dispose();
+  const positions: number[] = [];
+  for (const center of nodes) {
+    const u = new THREE.Vector3(0, 0, 1).cross(center).normalize();
+    const v = center.clone().cross(u);
+    const corners = [...neighbours.get(center)!]
+      .map((point) => center.clone().multiplyScalar(2).add(point).normalize())
+      .sort((a, b) => Math.atan2(a.dot(v), a.dot(u)) - Math.atan2(b.dot(v), b.dot(u)));
+    corners.forEach((a, index) => {
+      const b = corners[(index + 1) % corners.length]!;
+      const vertex = (i: number, j: number) => {
+        const point = center
+          .clone()
+          .multiplyScalar(1 - (i + j) / 5)
+          .addScaledVector(a, i / 5)
+          .addScaledVector(b, j / 5)
+          .normalize();
+        positions.push(...point.multiplyScalar(radius * 1.003).toArray());
+      };
+      for (let i = 0; i < 5; i++)
+        for (let j = 0; j < 5 - i; j++) {
+          vertex(i, j);
+          vertex(i + 1, j);
+          vertex(i, j + 1);
+          if (i + j < 4) {
+            vertex(i + 1, j);
+            vertex(i + 1, j + 1);
+            vertex(i, j + 1);
+          }
+        }
+    });
+  }
+  const geometry = new THREE.BufferGeometry().setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute(positions, 3),
+  );
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
 function createBall(radius: number): THREE.Group {
   const group = new THREE.Group();
-  addMesh(group, new THREE.SphereGeometry(radius, 28, 18), metal(0xec9942, 0.64), 0, 0, radius);
-  const seam = metal(0x9e4a1b, 0.84);
-  const seamGeometry = rim(radius * 0.988, Math.min(radius * 0.012, 0.0012));
-  addMesh(group, seamGeometry, seam, 0, 0, radius);
-  addMesh(group, seamGeometry, seam, 0, 0, radius).rotateY(Math.PI / 2);
+  const tennis = Math.abs(radius - 0.0335) < 0.0001;
+  const pool = Math.abs(radius - 0.035) < 0.0001;
+  const football = Math.abs(radius - 0.11) < 0.0001;
+  const color = tennis ? 0xc2d638 : pool ? 0x4eb5cc : football ? 0xf1f1e9 : 0xe89344;
+  addMesh(
+    group,
+    new THREE.SphereGeometry(radius, 48, 32),
+    metal(color, pool ? 0.4 : 0.82),
+    0,
+    0,
+    radius,
+  );
+  if (football) {
+    addMesh(group, footballPatches(radius), metal(0x303841, 0.81), 0, 0, radius);
+  } else if (tennis) {
+    const points: THREE.Vector3[] = [];
+    for (let index = 0; index < 64; index++) {
+      const angle = (2 * Math.PI * index) / 64;
+      const latitude = 0.64 * Math.cos(2 * angle);
+      points.push(
+        new THREE.Vector3(
+          Math.cos(latitude) * Math.cos(angle),
+          Math.cos(latitude) * Math.sin(angle),
+          Math.sin(latitude),
+        ).multiplyScalar(radius),
+      );
+    }
+    const seam = new THREE.TubeGeometry(
+      new THREE.CatmullRomCurve3(points, true),
+      96,
+      radius * 0.03,
+      5,
+      true,
+    );
+    addMesh(group, seam, metal(0xf2f0d2, 0.95), 0, 0, radius);
+  } else {
+    const seam = metal(pool ? 0x449eaf : 0x96502a, 0.8);
+    const band = rim(radius * 0.996, radius * (pool ? 0.006 : 0.015));
+    addMesh(group, band, seam, 0, 0, radius);
+    if (!pool) addMesh(group, band, seam, 0, 0, radius).rotateY(Math.PI / 2);
+  }
   return group;
 }
 
@@ -351,8 +487,8 @@ export type SpatialPlacement = {
 
 function createWall(
   wall: RoboticsRectObstacle,
-  material = metal(0x4c6478, 0.67),
-  cap = metal(0x8199ac, 0.52),
+  material = metal(0xad7749, 0.67),
+  cap = metal(0xc79664, 0.52),
 ): THREE.Group {
   const group = new THREE.Group();
   // Legacy walls have plan dimensions only. These sides are visualization geometry.
@@ -380,7 +516,7 @@ function createWall(
 function createBody(
   body: NonNullable<RoboticsFieldGeometry['field']['bodies']>[number],
 ): THREE.Group {
-  if (body.kind === 'can') return createCan(body.radiusMeters, body.heightMeters);
+  if (body.kind === 'can') return createCan(body.radiusMeters, body.heightMeters, body.massKg ?? 0);
   const item = new THREE.Group();
   const endGrain = metal(0xad7446, 0.92);
   const grain = metal(0xb98252, 0.94);
@@ -396,6 +532,84 @@ function createBody(
   return item;
 }
 
+let catalogPreviews: Record<string, string> | undefined;
+
+// Studio uses the placed object's actual geometry in its cards. One short-lived
+// renderer serves the whole palette, including every editor instance in the shell.
+export function renderCatalogPreviews(): Record<string, string> {
+  if (catalogPreviews) return catalogPreviews;
+  const images: Record<string, string> = {};
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  try {
+    renderer.setSize(200, 140, false);
+    renderer.setClearColor(0xffffff, 0);
+    const stage = new THREE.Scene();
+    const sun = new THREE.DirectionalLight(0xfffcf6, 2);
+    sun.position.set(-1, -1, 2.3);
+    stage.add(new THREE.HemisphereLight(0xffffff, 0xc1c8d2, 1.7), sun);
+    const capture = (id: string, group: THREE.Group) => {
+      stage.add(group);
+      try {
+        const bounds = new THREE.Box3().setFromObject(group);
+        const center = bounds.getCenter(new THREE.Vector3());
+        const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.001, 10);
+        camera.up.set(0, 0, 1);
+        camera.position.copy(center).add(new THREE.Vector3(0.7, -1, 0.63));
+        camera.lookAt(center);
+        camera.updateMatrixWorld();
+        const viewBounds = bounds.applyMatrix4(camera.matrixWorldInverse);
+        const span = viewBounds.getSize(new THREE.Vector3());
+        const halfHeight = Math.max(span.y, (span.x * 140) / 200) * 0.64;
+        camera.top = halfHeight;
+        camera.bottom = -halfHeight;
+        camera.right = (halfHeight * 200) / 140;
+        camera.left = -camera.right;
+        camera.updateProjectionMatrix();
+        renderer.render(stage, camera);
+        images[id] = renderer.domElement.toDataURL();
+      } finally {
+        stage.remove(group);
+        disposeSpatialResources(group);
+      }
+    };
+    const origin = { xMeters: 0, yMeters: 0 };
+    for (const item of FIELD_CATALOG) {
+      if (item.kind === 'wall') capture(item.id, createWall(createRoboticsWall(item.id, origin)));
+      else if (item.kind === 'ball')
+        capture(item.id, createBall(buildCatalogBall(item.id, origin, item).radiusMeters));
+      else capture(item.id, createBody(buildCatalogBody(item.kind, item.id, origin, item)));
+    }
+    const world = extendRoboticsWorld(createRoboticsWorldDocument());
+    const size = world.field.tiles.sizeMeters;
+    for (const stamp of [
+      'straight',
+      'turn',
+      't-junction',
+      'cross',
+    ] as const satisfies readonly RoboticsTileStampKind[]) {
+      const group = new THREE.Group();
+      addMesh(
+        group,
+        new THREE.BoxGeometry(size, size, 0.006),
+        metal(0xe4e4df, 0.9),
+        size / 2,
+        size / 2,
+        -0.003,
+      );
+      for (const mark of createRoboticsTileStamp(stamp, world, origin).world.field.floorMarks) {
+        if (mark.kind !== 'area')
+          addMesh(group, strokeGeometry(mark), new THREE.MeshBasicMaterial({ color: mark.color }));
+      }
+      capture('stamp-' + stamp, group);
+    }
+    catalogPreviews = images;
+    return images;
+  } finally {
+    renderer.dispose();
+    renderer.forceContextLoss();
+  }
+}
+
 function placementGeometryKey(placement: SpatialPlacement): string {
   switch (placement.kind) {
     case 'wall':
@@ -403,7 +617,12 @@ function placementGeometryKey(placement: SpatialPlacement): string {
     case 'ball':
       return ['ball', placement.object.radiusMeters].join(':');
     case 'can':
-      return ['can', placement.object.radiusMeters, placement.object.heightMeters].join(':');
+      return [
+        'can',
+        placement.object.radiusMeters,
+        placement.object.heightMeters,
+        placement.object.massKg,
+      ].join(':');
     case 'box':
       return [
         'box',
@@ -439,16 +658,16 @@ export function createFieldSpatialScene(world: RoboticsFieldGeometry, invalidate
     objectKeys.set(item, key);
   }
 
-  const sun = new THREE.DirectionalLight(0xffebd7, 2.0);
+  const sun = new THREE.DirectionalLight(0xffffff, 2.0);
   sun.position.set(width * 0.15, -height, Math.max(width, height) * 1.5);
-  scene.add(new THREE.HemisphereLight(0xeaf4ff, 0x87969f, 2.25), sun);
-  const surfaceColors = { smooth: 0x9eacb5, wood: 0xb49872, carpet: 0x8f99a9 };
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xb8bec5, 1.65), sun);
+  const surfaceColors = { smooth: 0xdbdde1, wood: 0xe1dfdb, carpet: 0xd4d8d8 };
   const floor = metal(surfaceColors[field.surface ?? 'smooth'], 0.93);
   addMesh(scene, new THREE.BoxGeometry(width, height, 0.012), floor, width / 2, height / 2, -0.006);
   // Low visual perimeter only: outside canonical XY and absent from picking/physics.
-  const rimMaterial = metal(0x526773, 0.66, 0.18);
-  const rimWidth = 0.012;
-  const rimHeight = 0.009;
+  const rimMaterial = metal(0x47505b, 0.78);
+  const rimWidth = Math.min(0.045, Math.max(0.018, Math.max(width, height) * 0.008));
+  const rimHeight = rimWidth * 1.25;
   for (const y of [-rimWidth / 2, height + rimWidth / 2])
     addMesh(
       scene,
@@ -475,7 +694,7 @@ export function createFieldSpatialScene(world: RoboticsFieldGeometry, invalidate
     width,
     height,
     field.gridMeters,
-    new THREE.LineBasicMaterial({ color: 0x68798a, transparent: true, opacity: 0.32 }),
+    new THREE.LineBasicMaterial({ color: 0x8d929b, transparent: true, opacity: 0.16 }),
     GROUND / 4,
   );
   if (field.tiles?.enabled) {
@@ -484,7 +703,7 @@ export function createFieldSpatialScene(world: RoboticsFieldGeometry, invalidate
       width,
       height,
       field.tiles.sizeMeters,
-      new THREE.LineBasicMaterial({ color: 0x556678, transparent: true, opacity: 0.45 }),
+      new THREE.LineBasicMaterial({ color: 0x8b9098, transparent: true, opacity: 0.24 }),
       GROUND / 3,
     );
   }
@@ -547,23 +766,7 @@ export function createFieldSpatialScene(world: RoboticsFieldGeometry, invalidate
             mark.yMeters + mark.heightMeters / 2,
             GROUND,
           )
-        : addMesh(
-            scene,
-            markMesh(
-              mark.kind === 'line'
-                ? [
-                    new THREE.Vector2(mark.start.xMeters, mark.start.yMeters),
-                    new THREE.Vector2(mark.end.xMeters, mark.end.yMeters),
-                  ]
-                : new THREE.QuadraticBezierCurve(
-                    new THREE.Vector2(mark.start.xMeters, mark.start.yMeters),
-                    new THREE.Vector2(mark.control.xMeters, mark.control.yMeters),
-                    new THREE.Vector2(mark.end.xMeters, mark.end.yMeters),
-                  ).getPoints(32),
-              mark.widthMeters,
-            ),
-            material,
-          );
+        : addMesh(scene, strokeGeometry(mark), material);
     item.renderOrder = MARK_ORDER + index;
     // A stamp can consist of several marks. All select its same authored group.
     const key: RoboticsObjectKey = mark.groupId ? `mark-group:${mark.groupId}` : `mark:${mark.id}`;
@@ -607,8 +810,8 @@ export function createFieldSpatialScene(world: RoboticsFieldGeometry, invalidate
     shadow.renderOrder = START_ORDER + 3;
   }
 
-  const wallMaterial = metal(0x4c6478, 0.67);
-  const wallCap = metal(0x8199ac, 0.52);
+  const wallMaterial = metal(0xad7749, 0.67);
+  const wallCap = metal(0xc79664, 0.52);
   for (const wall of field.obstacles) {
     const group = createWall(wall, wallMaterial, wallCap);
     group.position.set(
@@ -640,7 +843,7 @@ export function createFieldSpatialScene(world: RoboticsFieldGeometry, invalidate
     bodyMeshes.set(body.id, item);
   }
 
-  const robot = createRobotVisual(world.robot);
+  const robot = createRobotVisual(world.robot, invalidate);
   addShadow(
     robot,
     world.robot.bodyLengthMeters / 2,
@@ -678,6 +881,7 @@ export function createFieldSpatialScene(world: RoboticsFieldGeometry, invalidate
     // Restore exact base transforms: drafts never accumulate deltas or rebuild resources.
     for (const [item, position] of previewPositions) item.position.copy(position);
     previewPositions.clear();
+    updateStudioRobotWheels(robot, state);
     const pose = state?.pose ?? world.initialPose;
     robot.position.set(pose.xMeters, pose.yMeters, 0);
     robot.setRotationFromAxisAngle(BODY_Z, pose.headingRadians);
@@ -864,6 +1068,7 @@ export function createFieldSpatialScene(world: RoboticsFieldGeometry, invalidate
   function dispose(): void {
     clearPlacementPreview();
     disposeDecorations();
+    disposeStudioRobotModel(robot);
     disposeSpatialResources(scene);
   }
 
@@ -876,7 +1081,12 @@ export function createFieldSpatialScene(world: RoboticsFieldGeometry, invalidate
     pick,
     pickHit,
     dispose,
-    robotGeometry: readRobotVisualGeometry(robot),
+    get robotGeometry() {
+      return readRobotVisualGeometry(robot);
+    },
+    get studioAxles() {
+      return readStudioRobotFit(robot)?.axles;
+    },
   };
 }
 
@@ -900,6 +1110,8 @@ function disposeSpatialResources(root: THREE.Object3D): void {
 
 /** Actual shared mesh parameters, for read-only view parity evidence in metres. */
 export function readRobotVisualGeometry(robot: THREE.Group) {
+  const studio = readStudioRobotFit(robot);
+  if (studio) return studio.geometry;
   const deck = robot.getObjectByName('visual-chassis-deck') as THREE.Mesh<THREE.BoxGeometry>;
   const left = robot.getObjectByName('visual-wheel-left') as THREE.Mesh<THREE.CylinderGeometry>;
   const right = robot.getObjectByName('visual-wheel-right') as THREE.Mesh<THREE.CylinderGeometry>;
@@ -919,20 +1131,45 @@ export function readRobotVisualGeometry(robot: THREE.Group) {
 /** Construction-local coordinates, not runtime state: only the same robot mesh. */
 export function createRobotSpatialScene(
   world: RoboticsFieldGeometry,
+  invalidate: () => void = () => {},
 ): ReturnType<typeof createFieldSpatialScene> {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(SPATIAL_FIELD_BACKGROUND);
-  const robot = createRobotVisual(world.robot);
+  const robot = createRobotVisual(world.robot, invalidate);
   robot.name = 'robot';
   scene.add(robot);
-  const sun = new THREE.DirectionalLight(0xffebd7, 2);
+  const contact = addMesh(
+    scene,
+    new THREE.CircleGeometry(1, 48),
+    new THREE.MeshBasicMaterial({
+      color: 0x718297,
+      transparent: true,
+      opacity: 0.06,
+      depthWrite: false,
+    }),
+    0,
+    0,
+    0.0001,
+  );
+  contact.scale.set(
+    world.robot.bodyLengthMeters * 0.63,
+    (world.robot.wheelTrackMeters + world.robot.wheelWidthMeters) * 0.62,
+    1,
+  );
+
+  const sun = new THREE.DirectionalLight(0xffffff, 2);
   sun.position.set(1, -2, 3);
-  scene.add(new THREE.HemisphereLight(0xeaf4ff, 0x87969f, 2.25), sun);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xb8bec5, 1.65), sun);
   const bounds = new THREE.Box3().setFromObject(robot);
   return {
     scene,
-    robotGeometry: readRobotVisualGeometry(robot),
-    applySnapshot: () => {},
+    get robotGeometry() {
+      return readRobotVisualGeometry(robot);
+    },
+    get studioAxles() {
+      return readStudioRobotFit(robot)?.axles;
+    },
+    applySnapshot: (state) => updateStudioRobotWheels(robot, state),
     setPlacementPreview: () => {},
     readPlacementPreview: () => null,
     readFocus: (_key: RoboticsObjectKey, target: THREE.Vector3) => {
@@ -941,6 +1178,9 @@ export function createRobotSpatialScene(
     },
     pick: () => undefined,
     pickHit: () => undefined,
-    dispose: () => disposeSpatialResources(scene),
+    dispose: () => {
+      disposeStudioRobotModel(robot);
+      disposeSpatialResources(scene);
+    },
   };
 }

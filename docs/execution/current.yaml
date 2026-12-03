@@ -19196,6 +19196,89 @@ parallel_lanes:
         workflow: ASA Lab Governance and Code Gates
         commands:
           - pnpm gate:repository
+  - id: robotics-studio-simple-drive
+    parent_lane: robotics
+    worktree_id: robotics-studio-simple-drive
+    owned_paths:
+      - tests/robotics/studio-drive.spec.ts
+    task:
+      id: TASK-ROBOTICS-STUDIO-SIMPLE-DRIVE-001
+      issue: 1405
+      branch: main
+      base_branch: main
+      pr: null
+      status: in_progress
+      checkpoint: studio_workspace_visual_parity
+      owner_acceptance: pending
+      owner_authorization: >-
+        On 2026-12-03 the owner selected the learner-facing simplified code from
+        Studio as the next Robotics implementation and requested verification on GitHub.
+      source: spikeal8-maker/asa-robotics-studio@7dfb84163d2822e83e573729babe1a11630e0802
+      published_visual_baseline: spikeal8-maker/asa-robotics-studio@bc944c4827e3ddc0b57444752cc4628d5f1a9dc2
+      motor_command_reference: spikeal8-maker/asa-robotics-studio@a78241b344da053aeee7b893f5c2ac236753a653
+      scope: >-
+        Assemble supported Studio motor and wait commands beneath the two lifecycle
+        hats in the native Scratch editor. Show their generated Python and retain
+        the student's independent text draft, saved block graph and Arduino source.
+        Execute the selected program on the existing planar rover through the
+        prepared Lab circuit. Verify save, reopen, motion and stop in hosted Chromium.
+        Port the current Studio workspace from its latest source. Use a centered
+        workspace navigator, contextual toolbar, left live observation panes,
+        the field and object inspector, and the right-hand program editor. Verify
+        the desktop and phone layout against versioned Studio evidence.
+        The ramp selection and D01/D02 spatial-physics qualification remain separate.
+      planned_paths:
+        - docs/execution/current.yaml
+        - contexts/robotics/domain/studio-drive.ts
+        - contexts/robotics/domain/studio-blocks.ts
+        - contexts/robotics/domain/document.ts
+        - tests/robotics/studio-drive.spec.ts
+        - tools/projects-publication-gate.mjs
+        - apps/web/src/robotics/RoboticsLab.tsx
+        - apps/web/src/robotics/StudioDrivePanel.tsx
+        - apps/web/src/robotics/StudioDriveBlocks.tsx
+        - apps/web/src/robotics/studio-shell.css
+        - apps/web/src/robotics/studio-field.css
+        - apps/web/src/robotics/field-object-presets.ts
+        - apps/web/src/robotics/field-spatial-scene.ts
+        - apps/web/src/robotics/RobotField.tsx
+        - apps/web/src/robotics/RobotFieldEditor.tsx
+        - apps/web/src/robotics/RobotFieldSpatialView.tsx
+        - apps/web/src/robotics/RobotAssemblyPanel.tsx
+        - apps/web/src/robotics/studio-robot-model.ts
+        - apps/web/src/robotics/assets/studio-tt.glb
+        - apps/web/src/robotics/assets/studio-tt-attribution.txt
+        - tools/robotics/export-studio-tt.mjs
+        - apps/web/src/robotics/testing/robotics-lab.spec.ts
+        - contexts/robotics/module.ts
+        - contexts/robotics/testing/module.spec.ts
+        - apps/web/src/robotics/testing/robotics-field-dock.spec.ts
+        - .github/workflows/robotics-studio-workspace.yml
+        - apps/web/src/robotics/robotics.css
+        - apps/web/src/robotics/use-robotics-project.ts
+        - apps/web/src/robotics/RoboticsProjectViewer.tsx
+        - apps/api/src/student-robotics-review.ts
+        - e2e/robotics-projects.spec.ts
+    revisions:
+      kind: observed_snapshot
+      convergence_baseline_sha: 50ba580652d08ef442408571dee607d2ad886aa5
+      head_sha: null
+      observed_at: '2026-12-03T11:19:07Z'
+      main:
+        branch: main
+        sha: 50ba580652d08ef442408571dee607d2ad886aa5
+      observation_note: Fetch main before integration and verify the exact candidate on GitHub.
+    gates:
+      focused:
+        workflow: Public Projects Publication
+        commands:
+          - pnpm gate:projects-publication
+          - pnpm gate:projects-publication:browser
+      general:
+        workflow: ASA Lab Governance and Code Gates
+        commands:
+          - pnpm gate:repository
+
   - id: robotics-camera
     parent_lane: robotics
     worktree_id: field-camera-001
