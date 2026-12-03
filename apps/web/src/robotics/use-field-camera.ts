@@ -9,6 +9,8 @@ import {
 } from 'react';
 import {
   FieldCameraGesture,
+  FIELD_CAMERA_MIN_SCALE,
+  FIELD_CAMERA_MAX_SCALE,
   fitFieldCamera,
   fieldScreenToWorld,
   zoomFieldCameraAt,
@@ -17,6 +19,10 @@ import {
   type FieldScreenPoint,
   type FieldViewport,
 } from './field-camera';
+
+type CameraMode = 'workspace' | 'observation';
+type CameraFit = FieldBounds | 'field' | null;
+type CameraView = { camera: FieldCamera | null; viewport: FieldViewport };
 
 function isTextEditor(target: EventTarget | null): boolean {
   return (
@@ -36,11 +42,13 @@ export function useFieldCamera(
     onStart: (keepPointerCapture: boolean) => void;
     onCancel: () => void;
     isEditing: () => boolean;
+    mode?: CameraMode;
     initialFocus?: { xMeters: number; yMeters: number };
     initialMagnification?: number;
   },
 ) {
-  const [view, setView] = useState<{ camera: FieldCamera | null; viewport: FieldViewport }>({
+  const mode = options.mode ?? 'workspace';
+  const [view, setView] = useState<CameraView>({
     camera: null,
     viewport: { width: 1, height: 1 },
   });
@@ -49,7 +57,9 @@ export function useFieldCamera(
   const viewRef = useRef(view);
   const optionsRef = useRef(options);
   const boundsRef = useRef(bounds);
-  const fitTarget = useRef<FieldBounds | 'field' | null>('field');
+  const fitTarget = useRef<CameraFit>('field');
+  const activeMode = useRef(mode);
+  const savedViews = useRef<Partial<Record<CameraMode, { view: CameraView; fit: CameraFit }>>>({});
   const spaceRef = useRef(false);
   const insideRef = useRef(false);
   const gesture = useRef(new FieldCameraGesture());
@@ -84,6 +94,14 @@ export function useFieldCamera(
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    if (activeMode.current !== mode) {
+      savedViews.current[activeMode.current] = { view: viewRef.current, fit: fitTarget.current };
+      activeMode.current = mode;
+      const saved = savedViews.current[mode];
+      viewRef.current = saved?.view ?? { camera: null, viewport: { width: 1, height: 1 } };
+      fitTarget.current = saved ? saved.fit : 'field';
+    }
+    let firstMeasurement = true;
     const measure = () => {
       const rect = canvas.getBoundingClientRect();
       // Hidden workspace tabs retain both camera and their last useful viewport.
@@ -91,32 +109,42 @@ export function useFieldCamera(
       const current = viewRef.current;
       const viewport = { width: rect.width, height: rect.height };
       if (
+        !firstMeasurement &&
         current.camera &&
         Math.abs(viewport.width - current.viewport.width) < 0.01 &&
         Math.abs(viewport.height - current.viewport.height) < 0.01
       )
         return;
+      firstMeasurement = false;
       const target = fitTarget.current;
-      const next = {
-        viewport,
-        // A requested fit follows the viewport. Manual pan/zoom retains its
-        // physical scale and centre instead of being reset on a layout change.
-        camera:
-          current.camera && target === null
-            ? current.camera
-            : fitFieldCamera(
-                target === 'field' || target === null ? boundsRef.current : target,
-                viewport,
-              ),
-      };
-      if (!current.camera) {
+      const field = boundsRef.current;
+      const fit = fitFieldCamera(target === 'field' || target === null ? field : target, viewport);
+      const next: CameraView = { camera: fit, viewport };
+      if (current.camera && target === null) {
+        // An observer's chosen framing is relative to the pane, which changes
+        // width on tab switches and both width and height at the dividers.
+        if (mode === 'observation') {
+          const previousFit = fitFieldCamera(field, current.viewport);
+          const scale =
+            (fit.pixelsPerMeter * current.camera.pixelsPerMeter) / previousFit.pixelsPerMeter;
+          next.camera = {
+            ...current.camera,
+            pixelsPerMeter: Math.max(
+              FIELD_CAMERA_MIN_SCALE,
+              Math.min(FIELD_CAMERA_MAX_SCALE, scale),
+            ),
+          };
+        } else {
+          next.camera = current.camera;
+        }
+      } else if (!current.camera && mode === 'workspace') {
         next.camera = {
-          ...next.camera,
-          xMeters: optionsRef.current.initialFocus?.xMeters ?? next.camera.xMeters,
-          yMeters: optionsRef.current.initialFocus?.yMeters ?? next.camera.yMeters,
+          ...fit,
+          xMeters: optionsRef.current.initialFocus?.xMeters ?? fit.xMeters,
+          yMeters: optionsRef.current.initialFocus?.yMeters ?? fit.yMeters,
           pixelsPerMeter: Math.min(
             10_000,
-            next.camera.pixelsPerMeter * (optionsRef.current.initialMagnification ?? 1),
+            fit.pixelsPerMeter * (optionsRef.current.initialMagnification ?? 1),
           ),
         };
         fitTarget.current = null;
@@ -132,7 +160,7 @@ export function useFieldCamera(
       observer?.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [canvasRef]);
+  }, [canvasRef, mode, bounds.minX, bounds.minY, bounds.maxX, bounds.maxY]);
 
   useEffect(() => {
     const canvas = canvasRef.current;

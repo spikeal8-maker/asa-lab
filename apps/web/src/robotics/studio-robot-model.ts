@@ -1,4 +1,4 @@
-import { MathUtils, Mesh, type Group, type Object3D } from 'three';
+import { MathUtils, Mesh, Vector3, type Group, type Object3D } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { RoboticsFieldGeometry } from './RobotField';
 import type { RoboticsWorldState } from './world';
@@ -7,7 +7,7 @@ import modelUrl from './assets/studio-tt.glb?url';
 type Robot = RoboticsFieldGeometry['robot'];
 interface Instance {
   model?: Object3D;
-  wheels?: readonly [Object3D, Object3D];
+  fit?: ReturnType<typeof fitAssembly>;
   stamp: number | undefined;
   rpm: [number, number];
   angle: [number, number];
@@ -17,37 +17,92 @@ const loader = new GLTFLoader();
 let template: Promise<Object3D> | undefined;
 let users = 0;
 
-// Measurements from the source preset in metres, in the Lab coordinate system.
-const source = { length: 0.2, width: 0.14811076, radius: 0.0325, wheelWidth: 0.026 };
+// The wheel GLB includes the inboard encoder disk. Its full bounds are wider
+// than the tyre; these are the tyre dimensions of the Studio TT preset.
+const tyre = { radius: 0.0325, width: 0.026 };
+
+function requiredPart(parts: Object3D, name: string): Mesh {
+  const part = parts.getObjectByName(name);
+  if (!(part instanceof Mesh)) throw new Error('Missing Studio TT part: ' + name);
+  return part;
+}
+
+// Keep the document's exact decimal for a scale/measure round trip that differs
+// only by floating-point rounding. A genuine discrepancy stays measurable.
+function measuredLength(length: number, requested: number) {
+  return Math.abs(length - requested) <= Number.EPSILON * requested ? requested : length;
+}
 
 function fitAssembly(model: Object3D, robot: Robot) {
   const parts = model.getObjectByName('StudioTT');
   if (!parts) throw new Error('Missing Studio TT assembly');
-  const sx = robot.bodyLengthMeters / source.length;
-  const sy = robot.bodyWidthMeters / source.width;
-  const sz = robot.wheelRadiusMeters / source.radius;
-  const wheelWidth = robot.wheelWidthMeters / source.wheelWidth;
-  for (const part of parts.children) {
-    if (part.name.startsWith('wheelLeft') || part.name.startsWith('wheelRight')) {
-      // The Lab drive axle is the origin of the planar body. The encoder reader
-      // shares the axle mount but stays still while the wheel and disk turn.
-      const side = part.name.startsWith('wheelLeft') ? 1 : -1;
-      part.position.set(0, (side * robot.wheelTrackMeters) / 2, robot.wheelRadiusMeters);
-      part.scale.set(sz, wheelWidth, sz);
-    } else {
-      part.position.set(part.position.x * sx, part.position.y * sy, part.position.z * sz);
-      part.scale.set(sx, sy, sz);
-      if (part.name === 'sensor') {
-        part.position.x = robot.sensorForwardMeters;
-        part.position.y = robot.sensorLateralMeters;
-        part.rotation.z = robot.sensorHeadingRadians;
-      }
-    }
+  const deck = requiredPart(parts, 'chassis');
+  if (!deck.geometry.boundingBox) deck.geometry.computeBoundingBox();
+  const size = deck.geometry.boundingBox!.getSize(new Vector3());
+  const sx = robot.bodyLengthMeters / size.x;
+  const sy = robot.bodyWidthMeters / size.y;
+  const sz = robot.wheelRadiusMeters / tyre.radius;
+  const tyreScale = robot.wheelWidthMeters / tyre.width;
+  const sensor = requiredPart(parts, 'sensor');
+  function driveParts(side: 'Left' | 'Right') {
+    const wheel = requiredPart(model, 'wheel' + side);
+    const motor = requiredPart(model, 'motor' + side);
+    const encoder = requiredPart(model, 'wheel' + side + 'EncoderMount');
+    return {
+      wheel,
+      motor,
+      encoder,
+      side: side === 'Left' ? 1 : -1,
+      // Distance from the inner tyre face to the pivot of the source gearmotor.
+      inset: Math.abs(wheel.position.y - motor.position.y) - tyre.width / 2,
+    };
   }
-  const left = parts.getObjectByName('wheelLeft');
-  const right = parts.getObjectByName('wheelRight');
-  if (!left || !right) throw new Error('Missing Studio TT wheel');
-  return [left, right] as const;
+  const drives = [driveParts('Left'), driveParts('Right')] as const;
+  // In Studio the origin is the centre of the chassis. Lab places the origin
+  // on the drive axle. Translate every CAD part in that same coordinate frame.
+  const axleX = drives[0].wheel.position.x;
+  for (const part of parts.children) {
+    part.position.set((part.position.x - axleX) * sx, part.position.y * sy, part.position.z * sz);
+    part.scale.set(sx, sy, sz);
+  }
+  for (const { wheel, motor, encoder, side, inset } of drives) {
+    const wheelY = (side * robot.wheelTrackMeters) / 2;
+    wheel.position.y = wheelY;
+    wheel.scale.set(sz, tyreScale, sz);
+    encoder.position.y = wheelY;
+    encoder.scale.copy(wheel.scale);
+    motor.position.y = wheelY - side * (robot.wheelWidthMeters / 2 + inset * sy);
+  }
+  sensor.position.x = robot.sensorForwardMeters;
+  sensor.position.y = robot.sensorLateralMeters;
+  sensor.rotation.z = robot.sensorHeadingRadians;
+
+  const left = drives[0].wheel;
+  const right = drives[1].wheel;
+  return {
+    wheels: [left, right] as const,
+    // Sample the fitted visible meshes in robot-local metres, before wheel
+    // animation. Rotation around the local Y axis never moves these pivots.
+    axles: drives.map(({ motor, wheel, encoder }) => ({
+      motor: motor.position.toArray(),
+      wheel: wheel.position.toArray(),
+      encoder: encoder.position.toArray(),
+    })),
+    geometry: {
+      bodyLengthMeters: measuredLength(size.x * deck.scale.x, robot.bodyLengthMeters),
+      bodyWidthMeters: measuredLength(size.y * deck.scale.y, robot.bodyWidthMeters),
+      wheelRadiusMeters: measuredLength(left.position.z, robot.wheelRadiusMeters),
+      wheelWidthMeters: measuredLength(tyre.width * left.scale.y, robot.wheelWidthMeters),
+      wheelTrackMeters: left.position.y - right.position.y,
+      sensorForwardMeters: sensor.position.x,
+      sensorLateralMeters: sensor.position.y,
+      sensorHeadingRadians: sensor.rotation.z,
+    },
+  };
+}
+
+export function readStudioRobotFit(group: Group) {
+  return instances.get(group)?.fit;
 }
 
 function release(sourceModel: Object3D) {
@@ -82,9 +137,9 @@ export function attachStudioRobotModel(group: Group, robot: Robot, invalidate: (
     .then((sourceModel) => {
       if (instances.get(group) !== local) return;
       const model = sourceModel.clone(true);
-      local.wheels = fitAssembly(model, robot);
+      local.fit = fitAssembly(model, robot);
       local.model = model;
-      local.wheels.forEach((wheel, i) => {
+      local.fit.wheels.forEach((wheel, i) => {
         wheel.rotation.y = local.angle[i]!;
       });
       for (const child of fallback) child.visible = false;
@@ -114,7 +169,7 @@ export function updateStudioRobotWheels(group: Group, state?: RoboticsWorldState
   }
   local.stamp = time;
   local.rpm = [...next];
-  local.wheels?.forEach((wheel, i) => {
+  local.fit?.wheels.forEach((wheel, i) => {
     wheel.rotation.y = local.angle[i]!;
   });
 }

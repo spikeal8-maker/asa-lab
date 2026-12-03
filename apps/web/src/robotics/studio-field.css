@@ -154,3 +154,109 @@
   visibility: hidden;
   pointer-events: none;
 }
+
+.studio-v29.robotics-lab .robotics-workspace > .robotics-observation-switch {
+  align-items: center;
+  height: 24px;
+}
+.studio-v29.robotics-lab .robotics-workspace > .robotics-observation-switch button {
+  width: auto;
+  min-width: 0;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 7px;
+  white-space: nowrap;
+}
+.studio-v29.robotics-lab .robotics-field-panel .robotics-field-toolbar[data-observation='true'] {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 31px;
+  min-height: 31px;
+  max-height: 31px;
+  padding: 1px 5px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  background: #fff;
+  border-bottom: 1px solid #e1e5ef;
+}
+.studio-v29
+  .robotics-field-toolbar[data-observation='true']
+  :is(
+    .robotics-field-toolbar-primary,
+    .robotics-field-toolbar-scroll,
+    .robotics-field-view-tools,
+    .robotics-field-view-switch,
+    .robotics-field-zoom
+  ) {
+  display: inline-flex;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  align-items: center;
+  width: auto;
+  height: 26px;
+  min-height: 0;
+  gap: 2px;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: 0;
+}
+.studio-v29.robotics-lab
+  .robotics-field-panel
+  .robotics-field-toolbar[data-observation='true']
+  button {
+  box-sizing: border-box;
+  width: auto;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #455267;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.studio-v29.robotics-lab
+  .robotics-field-panel
+  .robotics-field-toolbar[data-observation='true']
+  button:hover:not(:disabled),
+.studio-v29.robotics-lab
+  .robotics-field-panel
+  .robotics-field-toolbar[data-observation='true']
+  button[aria-pressed='true'] {
+  background: #e9edff;
+  border-color: #dde3f9;
+  color: #3e51ba;
+}
+.studio-v29 .robotics-field-toolbar[data-observation='true'] .robotics-field-zoom output {
+  min-width: 30px;
+  color: #59657b;
+  font-size: 10px;
+}
+.studio-v29 .robotics-field-toolbar[data-observation='true'] [hidden] {
+  display: none;
+}
+.robotics-lab .robotics-scene-inspector .robotics-field-palette-art {
+  min-height: 64px;
+}
+.robotics-lab .robotics-scene-inspector .robotics-field-palette-art img {
+  transform: scale(1.17);
+}
+.robotics-lab .robotics-scene-inspector [data-palette-kind='ball'] .robotics-field-palette-art img {
+  transform: scale(1.6);
+}
+.robotics-lab .robotics-scene-inspector [data-palette-kind='can'] .robotics-field-palette-art img {
+  transform: scale(1.43);
+}

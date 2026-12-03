@@ -1,6 +1,7 @@
 import {
   attachStudioRobotModel,
   disposeStudioRobotModel,
+  readStudioRobotFit,
   updateStudioRobotWheels,
 } from './studio-robot-model';
 import * as THREE from 'three';
@@ -1080,7 +1081,12 @@ export function createFieldSpatialScene(world: RoboticsFieldGeometry, invalidate
     pick,
     pickHit,
     dispose,
-    robotGeometry: readRobotVisualGeometry(robot),
+    get robotGeometry() {
+      return readRobotVisualGeometry(robot);
+    },
+    get studioAxles() {
+      return readStudioRobotFit(robot)?.axles;
+    },
   };
 }
 
@@ -1104,6 +1110,8 @@ function disposeSpatialResources(root: THREE.Object3D): void {
 
 /** Actual shared mesh parameters, for read-only view parity evidence in metres. */
 export function readRobotVisualGeometry(robot: THREE.Group) {
+  const studio = readStudioRobotFit(robot);
+  if (studio) return studio.geometry;
   const deck = robot.getObjectByName('visual-chassis-deck') as THREE.Mesh<THREE.BoxGeometry>;
   const left = robot.getObjectByName('visual-wheel-left') as THREE.Mesh<THREE.CylinderGeometry>;
   const right = robot.getObjectByName('visual-wheel-right') as THREE.Mesh<THREE.CylinderGeometry>;
@@ -1155,7 +1163,12 @@ export function createRobotSpatialScene(
   const bounds = new THREE.Box3().setFromObject(robot);
   return {
     scene,
-    robotGeometry: readRobotVisualGeometry(robot),
+    get robotGeometry() {
+      return readRobotVisualGeometry(robot);
+    },
+    get studioAxles() {
+      return readStudioRobotFit(robot)?.axles;
+    },
     applySnapshot: (state) => updateStudioRobotWheels(robot, state),
     setPlacementPreview: () => {},
     readPlacementPreview: () => null,

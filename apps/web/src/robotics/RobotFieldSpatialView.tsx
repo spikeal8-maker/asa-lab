@@ -551,6 +551,8 @@ function createViewport(
           drawing.scene.getObjectByName('robot')?.userData.studioCad ?? 'loading';
         canvas.dataset.gridRendered = String(getProps().showGrid);
         canvas.dataset.robotGeometry = JSON.stringify(drawing.robotGeometry);
+        if (drawing.studioAxles) canvas.dataset.studioAxles = JSON.stringify(drawing.studioAxles);
+        else delete canvas.dataset.studioAxles;
         canvas.dataset.renderCount = String(Number(canvas.dataset.renderCount ?? 0) + 1);
         canvas.dataset.projection = JSON.stringify(camera().projectionMatrix.toArray());
         getProps().onReady?.(true);

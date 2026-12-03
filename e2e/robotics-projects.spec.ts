@@ -720,6 +720,23 @@ test('Studio workspace visual matches the field and code layout on desktop and r
     return box;
   };
   const geometry: Record<string, { x: number; y: number; width: number; height: number }> = {};
+  async function expectReadableMode() {
+    const selected = await form.evaluate((select: HTMLSelectElement) => {
+      const style = getComputedStyle(select);
+      const ctx = document.createElement('canvas').getContext('2d')!;
+      ctx.font = style.font;
+      const label = select.selectedOptions[0]!.textContent!;
+      return {
+        height:
+          select.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom),
+        line: parseFloat(style.fontSize),
+        width: select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+        label: ctx.measureText(label).width,
+      };
+    });
+    expect(selected.height).toBeGreaterThanOrEqual(selected.line - 1);
+    expect(selected.width).toBeGreaterThanOrEqual(selected.label);
+  }
   await shell.getByRole('tab', { name: 'Поле', exact: true }).click();
   const navigation = await requireBox(
     shell.getByRole('tablist', { name: 'Разделы робототехники' }),
@@ -736,10 +753,50 @@ test('Studio workspace visual matches the field and code layout on desktop and r
   expect(geometry.catalog.x).toBeGreaterThanOrEqual(geometry.field.x + geometry.field.width - 3);
   await expect(robot.locator('canvas[data-studio-cad="ready"]')).toBeVisible();
   await expect(field.locator('canvas[data-studio-cad="ready"]')).toBeVisible();
+  type Axle = {
+    wheel: [number, number, number];
+    motor: [number, number, number];
+    encoder: [number, number, number];
+  };
+  async function cadDriveOffsets(canvas: Locator, track: number) {
+    await expect
+      .poll(async () => {
+        const geometry = JSON.parse((await canvas.getAttribute('data-robot-geometry')) ?? '{}') as {
+          wheelTrackMeters?: number;
+        };
+        return geometry.wheelTrackMeters ?? 0;
+      })
+      .toBeCloseTo(track, 10);
+    const joints = JSON.parse((await canvas.getAttribute('data-studio-axles'))!) as Axle[];
+    expect(joints).toHaveLength(2);
+    return joints.map(({ wheel, encoder, motor }, i) => {
+      expect(wheel[0]).toBeCloseTo(0, 10);
+      expect(wheel[1]).toBeCloseTo((i === 0 ? track : -track) / 2, 10);
+      expect(wheel[2]).toBeGreaterThan(0);
+      expect(encoder).toEqual(wheel);
+      expect(motor[0]).toBeCloseTo(wheel[0], 10);
+      expect(motor[2]).toBeCloseTo(wheel[2], 10);
+      const inset = Math.abs(wheel[1]) - Math.abs(motor[1]);
+      expect(inset).toBeGreaterThan(0);
+      return inset;
+    });
+  }
+  const robotCanvas = robot.locator('canvas[data-studio-cad="ready"]');
+  const defaultOffsets = await cadDriveOffsets(robotCanvas, 0.15);
+  expect(await cadDriveOffsets(field.locator('canvas[data-studio-cad="ready"]'), 0.15)).toEqual(
+    defaultOffsets,
+  );
+
   await page.screenshot({ path: `${directory}/lab-field.png` });
 
   await shell.getByRole('tab', { name: 'Код', exact: true }).click();
   await expect(form).toHaveValue('blocks');
+  await expectReadableMode();
+  const modeBox = await requireBox(form);
+  const startBox = await requireBox(shell.getByRole('button', { name: 'Запустить', exact: true }));
+  const clockBox = await requireBox(shell.locator('.robotics-run-readout'));
+  expect(modeBox.x + modeBox.width).toBeLessThan(startBox.x);
+  expect(viewport.width - clockBox.x - clockBox.width).toBeLessThan(18);
   const blocks = shell.getByRole('region', { name: 'Блоки робота', exact: true });
   await expect(
     blocks.locator('.blocklyBlockCanvas [data-id="studio-start"]').first(),
@@ -771,6 +828,7 @@ test('Studio workspace visual matches the field and code layout on desktop and r
   await page.setViewportSize({ width: 390, height: 844 });
   await shell.getByRole('tab', { name: 'Код', exact: true }).click();
   await form.selectOption('python');
+  await expectReadableMode();
   await expect(shell.getByRole('textbox', { name: 'Простой код робота' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
   await page.screenshot({ path: `${directory}/lab-phone.png` });
@@ -778,6 +836,13 @@ test('Studio workspace visual matches the field and code layout on desktop and r
     `${directory}/layout.json`,
     JSON.stringify({ revision: process.env['ASA_BUILD_REVISION'], viewport, geometry }, null, 2),
   );
+  await page.setViewportSize(viewport);
+  await form.selectOption('arduino');
+  await shell.getByRole('tab', { name: 'Робот', exact: true }).click();
+  await numberField(page, 'Колея', 190);
+  const widerOffsets = await cadDriveOffsets(robotCanvas, 0.19);
+  widerOffsets.forEach((offset, i) => expect(offset).toBeCloseTo(defaultOffsets[i]!, 10));
+
   failures.assertEmpty();
 });
 
@@ -1768,13 +1833,14 @@ async function inspectRobotConstruction(page: Page, projectId: string) {
     await panel.getByRole('button', { name: 'Показать конструкцию целиком', exact: true }).click();
     await page.getByRole('tab', { name: 'Поле', exact: true }).click();
     await frame();
+    let stopped: string | null = null;
     if (width >= 1024) {
       await expect(canvas).toBeVisible();
       await expect(panel.getByRole('combobox', { name: 'Ракурс модели робота' })).toBeVisible();
       expect(await canvas.evaluate((element, first) => element === first, identity)).toBe(true);
     } else {
       await expect(panel).toBeHidden();
-      const stopped = await canvas.getAttribute('data-render-count');
+      stopped = await canvas.getAttribute('data-render-count');
       await frame();
       expect(await canvas.getAttribute('data-render-count')).toBe(stopped);
     }

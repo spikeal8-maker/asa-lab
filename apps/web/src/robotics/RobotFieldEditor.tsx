@@ -621,6 +621,7 @@ export function RobotFieldEditor({
   };
   const topMagnification = observation ? 1 : FIELD_CAMERA_NORMAL_MAGNIFICATION;
   const cameraControl = useFieldCamera(canvasRef, fieldBounds, {
+    mode: observation ? 'observation' : 'workspace',
     onStart: (keepPointerCapture) => {
       releaseDrag(!keepPointerCapture);
       pendingTouch.current = null;
@@ -1534,10 +1535,12 @@ export function RobotFieldEditor({
             <button
               key={id}
               type="button"
+              title={label}
+              aria-label={label}
               aria-pressed={fieldView === id}
               onClick={() => changeFieldView(id)}
             >
-              {label}
+              {observation && id === 'orbit' ? '3D' : label}
             </button>
           ))}
         </div>
@@ -2157,6 +2160,7 @@ export function RobotFieldEditor({
                         type="button"
                         className="robotics-field-palette-card"
                         data-robotics-palette-tool={card.id}
+                        data-palette-kind={kind}
                         aria-label={card.label}
                         aria-pressed={
                           tool === kind &&
