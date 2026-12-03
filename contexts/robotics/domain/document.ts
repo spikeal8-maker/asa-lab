@@ -9,6 +9,11 @@ import { parseStudioBlockWorkspace } from './studio-blocks.js';
 
 export { createInitialRoboticsProject } from './default-project.js';
 export {
+  STUDIO_DRIVE_EXAMPLES,
+  studioExampleWorkspace,
+  type StudioDriveExample,
+} from './studio-examples.js';
+export {
   createStudioBlockWorkspace,
   generateStudioBlockPython,
   parseStudioBlockWorkspace,

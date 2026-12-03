@@ -8,14 +8,19 @@ import { migrateLegacyArduinoWorkspaceState } from '../electronics/arduino-block
 
 // The robot_* types, field names and DO inputs are Studio's simple drive vocabulary.
 const choices = [
-  ['robot_motors', 'Оба мотора'],
-  ['robot_motor', 'Один мотор'],
-  ['robot_wheels', 'Скорость колёс'],
-  ['robot_turn', 'Разворот'],
-  ['asa_wait', 'Ожидание'],
-  ['robot_motor_stop', 'Остановка'],
+  ['robot_motors', 'Оба мотора', 'Движение'],
+  ['robot_motor', 'Один мотор', 'Движение'],
+  ['robot_wheels', 'Скорость колёс', 'Движение'],
+  ['robot_turn', 'Разворот', 'Движение'],
+  ['asa_wait', 'Ожидание', 'Управление'],
+  ['robot_motor_stop', 'Остановка', 'Движение'],
+  ['asa_repeat', 'Повторить', 'Управление'],
+  ['asa_serial_print', 'Вывести на монитор', 'Датчики'],
+  ['asa_comment', 'Замечание', 'Комментарии'],
 ] as const;
 type Command = (typeof choices)[number][0];
+type Category = (typeof choices)[number][2];
+const categories: readonly Category[] = ['Движение', 'Датчики', 'Управление', 'Комментарии'];
 const bothDirections = [
   ['вперёд', 'FORWARD'],
   ['назад', 'BACKWARD'],
@@ -88,6 +93,16 @@ function blockTemplate(type: Command): Scratch.serialization.blocks.State {
   switch (type) {
     case 'asa_wait':
       return { type, fields: { UNIT: 'SECONDS' }, inputs: { TIME: shadow(0.55) } };
+    case 'asa_repeat':
+      return { type, inputs: { COUNT: shadow(4) } };
+    case 'asa_serial_print':
+      return {
+        type,
+        fields: { ENDING: 'LINE' },
+        inputs: { TEXT: { shadow: { type: 'asa_text', fields: { VALUE: '' } } } },
+      };
+    case 'asa_comment':
+      return { type };
     case 'robot_wheels':
       return { type, inputs: { LEFT: shadow(40), RIGHT: shadow(40) } };
     case 'robot_motor_stop':
@@ -118,7 +133,7 @@ export const StudioDriveBlocks = forwardRef<
   const nativeStamp = useRef('');
   const [target, setTarget] = useState('robot_start');
   const [command, setCommand] = useState<Command>('robot_motors');
-  const [palette, setPalette] = useState<'drive' | 'control' | null>(null);
+  const [palette, setPalette] = useState<Category | null>(null);
   const [notice, setNotice] = useState('');
 
   function snapshot(board: Scratch.WorkspaceSvg) {
@@ -234,7 +249,7 @@ export const StudioDriveBlocks = forwardRef<
     }
     flush();
   }
-  function togglePalette(category: 'drive' | 'control') {
+  function togglePalette(category: Category) {
     const flyout = workspace.current?.getFlyout();
     if (!flyout || readOnly) return;
     if (palette === category) {
@@ -242,7 +257,9 @@ export const StudioDriveBlocks = forwardRef<
       setPalette(null);
     } else {
       flyout.show(
-        flyoutItems.filter((item) => (item.type === 'asa_wait') === (category === 'control')),
+        choices
+          .filter(([, , group]) => group === category)
+          .map(([type]) => ({ kind: 'block', ...blockTemplate(type) })),
       );
       setPalette(category);
     }
@@ -282,22 +299,18 @@ export const StudioDriveBlocks = forwardRef<
             </button>
           </div>
         </details>
-        <button
-          type="button"
-          aria-pressed={palette === 'drive'}
-          disabled={readOnly}
-          onClick={() => togglePalette('drive')}
-        >
-          Движение
-        </button>
-        <button
-          type="button"
-          aria-pressed={palette === 'control'}
-          disabled={readOnly}
-          onClick={() => togglePalette('control')}
-        >
-          Управление
-        </button>
+        {categories.map((category) => (
+          <button
+            type="button"
+            key={category}
+            data-category={category}
+            aria-pressed={palette === category}
+            disabled={readOnly}
+            onClick={() => togglePalette(category)}
+          >
+            {category}
+          </button>
+        ))}
       </div>
       <div ref={host} className="robotics-studio-workspace" />
       {notice ? (

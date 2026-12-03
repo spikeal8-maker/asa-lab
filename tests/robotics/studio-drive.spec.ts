@@ -18,6 +18,8 @@ import {
   prepareStudioDriveProject,
   type StudioBlockWorkspace,
   STUDIO_DRIVE_EXAMPLE,
+  STUDIO_DRIVE_EXAMPLES,
+  studioExampleWorkspace,
   STUDIO_DRIVE_MAX_SOURCE_LENGTH,
 } from '@asa-lab/robotics/document';
 
@@ -34,6 +36,60 @@ function generatedSketch(source: string): string {
   if (typeof sketch !== 'string') throw new Error('Missing compiled sketch');
   return sketch;
 }
+
+describe('Studio TT example library', () => {
+  it.each(STUDIO_DRIVE_EXAMPLES)(
+    'round-trips and compiles $id from the editable graph and the independent Python source',
+    (example) => {
+      const workspace = studioExampleWorkspace(example);
+      const authored = {
+        ...projectWith('# Мой черновик'),
+        studioDrive: {
+          active: true,
+          mode: 'blocks' as const,
+          source: '# Мой черновик',
+          pythonEdited: true,
+          workspace,
+        },
+      };
+      const reopened = parseRoboticsProject(JSON.parse(JSON.stringify(authored)));
+      if (!reopened.ok) throw new Error(reopened.message);
+      expect(reopened.project.studioDrive).toEqual(authored.studioDrive);
+      const python = generateStudioBlockPython(workspace);
+      const blocks = prepareStudioDriveProject(reopened.project);
+      if (!blocks.ok) throw new Error(blocks.message);
+      expect(
+        blocks.project.circuit.components.find((c) => c.id === 'uno')?.stateProperties
+          ?.arduinoSource,
+      ).toBe(generatedSketch(python));
+      expect(python).toContain('motors.stop()');
+      if (example.id.startsWith('v24-'))
+        expect(generatedSketch(python)).toContain(
+          'Serial.println("Программа завершена: ' + example.id + '");',
+        );
+      expect(studioExampleWorkspace(example)).not.toBe(workspace);
+    },
+  );
+
+  it('translates editable repeat bodies and preserves serial strings including comment characters', () => {
+    const square = STUDIO_DRIVE_EXAMPLES.find((example) => example.id === 'square')!;
+    const python = generateStudioBlockPython(studioExampleWorkspace(square));
+    expect(python).toContain('for _ in range(4):\n        motors.set(');
+    expect(generatedSketch(python)).toContain('studioRepeat0 < 4;');
+    const source = 'for _ in range(2):\n    print("PWM #1", end="")\nprint(" готово")';
+    const sketch = generatedSketch(source);
+    expect(sketch).toContain('Serial.print("PWM #1");');
+    expect(sketch).toContain('Serial.println(" готово");');
+    expect(sketch.match(/Serial.begin/g)).toHaveLength(1);
+    for (const invalid of [
+      'for _ in range(1001):\n  pass',
+      'for _ in range(3):\npass',
+      'print("ok"); digitalWrite(9,1)',
+    ]) {
+      expect(prepareStudioDriveProject(projectWith(invalid)).ok).toBe(false);
+    }
+  });
+});
 
 describe('Studio native Scratch workspace', () => {
   const literal = (value: number) => ({ type: 'asa_number', fields: { VALUE: value } });

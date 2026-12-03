@@ -260,3 +260,111 @@
 .robotics-lab .robotics-scene-inspector [data-palette-kind='can'] .robotics-field-palette-art img {
   transform: scale(1.43);
 }
+
+.studio-field-dock-content:not([hidden]) {
+  display: contents;
+}
+
+/* Studio Field keeps its catalogue below the live scene on a phone. */
+.robotics-lab .robotics-field-editor-body[data-mobile-dock] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) calc(
+      clamp(220px, 31dvh, 264px) + env(safe-area-inset-bottom, 0px)
+    );
+}
+.robotics-lab
+  .robotics-field-editor-body[data-mobile-dock='open']:has(
+    [data-dock-tab='tracks'][aria-selected='true']
+  ) {
+  grid-template-rows: minmax(0, 1fr) calc(
+      clamp(264px, 37dvh, 306px) + env(safe-area-inset-bottom, 0px)
+    );
+}
+.robotics-lab .robotics-field-editor-body[data-mobile-dock='folded'] {
+  grid-template-rows: minmax(0, 1fr) calc(46px + env(safe-area-inset-bottom, 0px));
+}
+.robotics-lab .robotics-field-editor-body[data-mobile-dock] > .robotics-scene-inspector {
+  display: flex;
+  position: relative;
+  inset: auto;
+  grid-row: 2;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  padding: 0 0 env(safe-area-inset-bottom, 0px);
+  overflow: hidden;
+  border: 1px solid #dce1eb;
+  border-radius: 7px;
+  background: white;
+  box-shadow: none;
+  z-index: auto;
+}
+.robotics-lab [data-mobile-dock] .studio-field-summary {
+  flex: 0 0 46px;
+  min-height: 46px;
+  margin: 0;
+  padding: 1px 5px;
+  gap: 5px;
+  justify-content: flex-start;
+  border: 0;
+  border-bottom: 1px solid #e1e6f0;
+}
+.robotics-lab [data-mobile-dock] .studio-field-dock-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  margin-left: auto;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  color: #48628b;
+  background: transparent;
+}
+.robotics-lab [data-mobile-dock] .studio-field-dock-content:not([hidden]) {
+  display: block;
+  flex: 1;
+  min-height: 0;
+  padding: 0 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.robotics-lab [data-mobile-dock] .robotics-field-dock-tabs {
+  position: static;
+  margin: 0;
+}
+.robotics-lab [data-mobile-dock] :is(.robotics-field-dock-close, .robotics-field-palette-heading) {
+  display: none;
+}
+.robotics-lab [data-mobile-dock] .studio-field-filters {
+  margin: 4px 0;
+}
+.robotics-lab .robotics-field-editor-body[data-mobile-dock] .robotics-field-palette-grid {
+  grid-template-columns: none;
+  grid-template-rows: auto;
+  grid-auto-flow: column;
+  grid-auto-columns: 100px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y;
+}
+@media (max-height: 520px) {
+  .robotics-lab .robotics-field-editor-body[data-mobile-dock='open'] {
+    grid-template-rows: minmax(0, 1fr) min(132px, 45dvh);
+  }
+  .robotics-lab
+    .robotics-field-editor-body[data-mobile-dock='open']:has(
+      [data-dock-tab='tracks'][aria-selected='true']
+    ) {
+    grid-template-rows: minmax(0, 1fr) min(174px, 45dvh);
+  }
+}
+
+@media (max-width: 900px) {
+  .studio-v29[data-section='field'] .studio-context-toolbar > .studio-observer-toggle {
+    display: none;
+  }
+}

@@ -58,6 +58,28 @@ const studioPreamble = [
 
 function lowerCommand(text: string): string[] {
   if (text === 'pass') return [];
+  const print =
+    /^print\(\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\s*(,\s*end\s*=\s*(?:""|''))?\s*\)$/.exec(
+      text,
+    );
+  if (print) {
+    const token = print[1]!;
+    let value: string;
+    try {
+      const json = token.startsWith("'")
+        ? '"' +
+          token
+            .slice(1, -1)
+            .replace(/\\'|\\.|"/g, (part) => (part === "\\'" ? "'" : part === '"' ? '\\"' : part)) +
+          '"'
+        : token;
+      value = JSON.parse(json) as string;
+    } catch {
+      throw new Error('Проверьте строку для вывода в монитор.');
+    }
+    if (value.length > 512) throw new Error('Строка для монитора слишком длинная.');
+    return ['Serial.' + (print[2] ? 'print' : 'println') + '(' + JSON.stringify(value) + ');'];
+  }
   const call = /^(wait|motors\.(?:set|wheels|stop|turn))\s*\(([^()]*)\)$/.exec(text);
   if (!call)
     throw new Error('Используйте motors.set, motors.wheels, motors.turn, motors.stop или wait.');
@@ -134,7 +156,12 @@ export function compileStudioDrive(
   const lines = source
     .split(/\r\n|\r|\n/)
     .map((line, i) => {
-      const code = line.replace(/#.*/, '').trimEnd();
+      const code = line
+        .replace(
+          /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|#.*/g,
+          (_match, quoted: string | undefined) => quoted ?? '',
+        )
+        .trimEnd();
       return { text: code.trimStart(), indent: code.length - code.trimStart().length, line: i + 1 };
     })
     .filter(({ text }) => text);
@@ -145,6 +172,36 @@ export function compileStudioDrive(
   let bodyIndent = 0;
   let topLevel = false;
   let lineNumber = 1;
+  let serial = false;
+  let loopIndex = 0;
+  let cursor = 0;
+  function statement(destination: string[], depth: number) {
+    const line = lines[cursor++]!;
+    lineNumber = line.line;
+    const repeat =
+      /^for (?:_|repeat_\d+) in range\(\s*(\d{1,4})\s*\):$/.exec(line.text) ??
+      /^for repeat_\d+ in range\(max\(0, min\(1000, int\((\d{1,4})\)\)\)\):$/.exec(line.text);
+    if (!repeat) {
+      const commands = lowerCommand(line.text);
+      if (commands.some((command) => command.startsWith('Serial.'))) serial = true;
+      destination.push(...commands);
+      return;
+    }
+    const count = Number(repeat[1]);
+    if (count > 1000 || depth >= 8) throw new Error('Превышен предел повторений или вложенности.');
+    const next = lines[cursor];
+    if (!next || next.indent <= line.indent) throw new Error('Добавьте тело цикла.');
+    const variable = 'studioRepeat' + loopIndex++;
+    destination.push(`for (int ${variable} = 0; ${variable} < ${count}; ${variable}++) {`);
+    while (cursor < lines.length && lines[cursor]!.indent > line.indent) {
+      if (lines[cursor]!.indent !== next.indent) {
+        lineNumber = lines[cursor]!.line;
+        throw new Error('Проверьте отступ команды.');
+      }
+      statement(destination, depth + 1);
+    }
+    destination.push('}');
+  }
   try {
     if (studioPreamble.every((text, index) => lines[index]?.text === text && !lines[index]!.indent))
       lines.splice(0, studioPreamble.length);
@@ -161,7 +218,8 @@ export function compileStudioDrive(
       ['setup', 'loop'].every((name) => lines.some((l) => !l.indent && l.text === `def ${name}():`))
     )
       lines.splice(-3);
-    for (const line of lines) {
+    while (cursor < lines.length) {
+      const line = lines[cursor]!;
       lineNumber = line.line;
       if (!line.indent) {
         if (section && !bodyIndent) throw new Error('В теле функции нужна команда или pass.');
@@ -174,10 +232,13 @@ export function compileStudioDrive(
           if (section === 'setup' && topLevel)
             throw new Error('Перенесите начальные команды в setup().');
           functions.add(section);
+          cursor++;
           continue;
         }
-        if (/^from asa_robot import (?:motors|wait)(?:\s*,\s*(?:motors|wait))*$/.test(line.text))
+        if (/^from asa_robot import (?:motors|wait)(?:\s*,\s*(?:motors|wait))*$/.test(line.text)) {
+          cursor++;
           continue;
+        }
         if (functions.has('setup')) throw new Error('Перенесите начальные команды в setup().');
         topLevel = true;
       } else {
@@ -185,10 +246,11 @@ export function compileStudioDrive(
           throw new Error('Проверьте отступ команды.');
         bodyIndent = line.indent;
       }
-      (section === 'loop' ? loop : setup).push(...lowerCommand(line.text));
+      statement(section === 'loop' ? loop : setup, 0);
     }
     if (section && !bodyIndent) throw new Error('В теле функции нужна команда или pass.');
     if (!functions.has('loop')) setup.push(...stoppedOutputs);
+    if (serial) setup.unshift('Serial.begin(9600);');
     const body = (lines: string[]) => lines.map((line) => '  ' + line).join('\n');
     const sketch = `void setup()\n{\n${body([...configure, ...setup])}\n}\n\nvoid loop()\n{\n${body(loop.length ? loop : ['delay(20);'])}\n}\n`;
     return { ok: true, sketch };

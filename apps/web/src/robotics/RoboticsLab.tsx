@@ -350,6 +350,30 @@ export function RoboticsLab({ initialProject }: { initialProject?: RoboticsProje
   return <RoboticsWorkspace project={local} />;
 }
 
+function readStudioDisclosure(key: string) {
+  try {
+    return window.localStorage.getItem(key) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+/** Studio disclosure preferences belong to this project in the current browser. */
+function useStudioDisclosure(projectId: string, name: string) {
+  const key = `asa-lab:robotics:layout:${projectId}:${name}`;
+  const [value, setValue] = useState(() => readStudioDisclosure(key));
+  useLayoutEffect(() => setValue(readStudioDisclosure(key)), [key]);
+  function change(next: boolean) {
+    setValue(next);
+    try {
+      window.localStorage.setItem(key, String(next));
+    } catch {
+      /* The disclosure still works for the current session. */
+    }
+  }
+  return [value, change] as const;
+}
+
 /** The same M1 workspace is hosted by either a local or an account project. */
 export function RoboticsWorkspace({
   project: local,
@@ -408,23 +432,34 @@ export function RoboticsWorkspace({
   const [compactLayout, setCompactLayout] = useState(() => window.innerWidth <= 760);
   const electronicsObserver = section === 'electronics';
   const split = electronicsObserver || section === 'program';
-  const compactSplit = split && workspaceWidth < 1024;
+  const studioDrive = local.robotProject.studioDrive;
+  const simple = studioDrive?.active === true;
+  const [studioCompact, setStudioCompact] = useState(() => window.innerWidth <= 900);
+  const simpleProgram = simple && section === 'program';
+  const mobileProgram = simpleProgram && studioCompact;
+  const mobileField = section === 'field' && studioCompact;
+  const [previewOpen, setPreviewOpen] = useStudioDisclosure(projectId, 'mobile-program-field');
+  const [dockCollapsed, setDockCollapsed] = useStudioDisclosure(projectId, 'mobile-field-folded');
+  const previewToggle = useRef<HTMLButtonElement>(null);
+  const compactSplit = simpleProgram ? studioCompact : split && workspaceWidth < 1024;
   const [pane, setPane] = useState<'editor' | 'field'>('editor');
   const paneLayout = useRef({ section, pane, compactSplit, observationSubject });
   paneLayout.current = { section, pane, compactSplit, observationSubject };
   const [shortcutOwner, setShortcutOwner] = useState<'editor' | 'field' | 'none'>('none');
   const [codeDrawerOpen, setCodeDrawerOpen] = useState(false);
-  const studioDrive = local.robotProject.studioDrive;
-  const simple = studioDrive?.active === true;
   const codeDrawerVisible = section === 'electronics' && codeDrawerOpen && !simple;
-  const editorVisible = split && (!compactSplit || pane === 'editor');
-  const observationVisible = split && (compactSplit ? pane === 'field' : observerOpen);
-  const narrowObserver = workspaceWidth < 1024;
+  const editorVisible = split && (mobileProgram || !compactSplit || pane === 'editor');
+  const observationVisible = mobileProgram
+    ? previewOpen
+    : split && (compactSplit ? pane === 'field' : observerOpen);
+  const narrowObserver = simpleProgram ? studioCompact : workspaceWidth < 1024;
   const sideVisible = split ? observationVisible : narrowObserver ? mobileMonitor : observerOpen;
   const fieldVisible =
-    section === 'field' || (observationVisible && observationSubject !== 'robot');
+    section === 'field' ||
+    (observationVisible && (mobileProgram || observationSubject !== 'robot'));
   const robotVisible =
-    section === 'robot' || (sideVisible && (!split || observationSubject !== 'field'));
+    section === 'robot' ||
+    (!mobileProgram && sideVisible && (!split || observationSubject !== 'field'));
   const editorMaximum = Math.max(ROBOTICS_EDITOR_MIN, workspaceWidth - ROBOTICS_FIELD_MIN);
   const editorWidth = Math.max(
     ROBOTICS_EDITOR_MIN,
@@ -668,7 +703,10 @@ export function RoboticsWorkspace({
   }, [controller.simulationRunning]);
 
   useEffect(() => {
-    const resized = () => setCompactLayout(window.innerWidth <= 760);
+    const resized = () => {
+      setCompactLayout(window.innerWidth <= 760);
+      setStudioCompact(window.innerWidth <= 900);
+    };
     window.addEventListener('resize', resized);
     return () => window.removeEventListener('resize', resized);
   }, []);
@@ -1132,69 +1170,84 @@ export function RoboticsWorkspace({
       ? mobileMonitor
       : observerOpen;
   const toggleObserver = () => {
-    if (compactSplit) focusPane(pane === 'field' ? 'editor' : 'field');
+    if (mobileProgram) setPreviewOpen(!previewOpen);
+    else if (compactSplit) focusPane(pane === 'field' ? 'editor' : 'field');
     else if (narrowObserver) setMobileMonitor((open) => !open);
     else setObserverOpen((open) => !open);
   };
+  const previewLabel = previewOpen ? 'Свернуть поле' : 'Показать поле';
+  const editorActions = (
+    <>
+      {section === 'program' ? (
+        <select
+          className="studio-language-select"
+          aria-label="Режим программирования"
+          disabled={running}
+          value={simple ? (studioDrive?.mode === 'blocks' ? 'blocks' : 'python') : 'arduino'}
+          onChange={(event) => {
+            const mode = event.target.value;
+            if (mode === 'blocks' || mode === 'python' || mode === 'arduino')
+              selectProgramLanguage(mode);
+          }}
+        >
+          <option value="blocks">Блоки · простое</option>
+          <option value="python">Python · простое</option>
+          <option value="arduino">Arduino</option>
+        </select>
+      ) : null}
+      {section !== 'field' ? (
+        <div className="studio-history">
+          <button
+            type="button"
+            title="Отменить"
+            aria-label="Отменить последнее изменение"
+            disabled={running || !controller.canUndo}
+            onClick={() => {
+              flushProgram();
+              controller.undo();
+            }}
+          >
+            ↶
+          </button>
+          <button
+            type="button"
+            title="Повторить"
+            aria-label="Повторить последнее изменение"
+            disabled={running || !controller.canRedo}
+            onClick={() => {
+              flushProgram();
+              controller.redo();
+            }}
+          >
+            ↷
+          </button>
+        </div>
+      ) : null}
+    </>
+  );
   const simulationControls = (
     <section className="robotics-run-bar" aria-label="Управление моделированием">
       <div className="studio-context-toolbar">
         <button
           type="button"
-          className="studio-observer-toggle"
-          aria-label="Панель наблюдения"
-          title="Панель наблюдения"
-          aria-pressed={observerToggle}
+          ref={previewToggle}
+          className={
+            mobileProgram
+              ? 'studio-observer-toggle studio-program-preview-toggle'
+              : 'studio-observer-toggle'
+          }
+          aria-label={mobileProgram ? previewLabel : 'Панель наблюдения'}
+          title={mobileProgram ? previewLabel : 'Панель наблюдения'}
+          aria-expanded={mobileProgram ? previewOpen : undefined}
+          aria-controls={mobileProgram ? 'robotics-panel-field' : undefined}
+          aria-pressed={mobileProgram ? undefined : observerToggle}
           onClick={toggleObserver}
         >
           <span aria-hidden="true" className="studio-sidebar-icon" />
+          {mobileProgram && <span>Поле</span>}
         </button>
         <div className="studio-toolbar-slot" ref={setToolsHost} />
-        {section === 'program' ? (
-          <select
-            className="studio-language-select"
-            aria-label="Режим программирования"
-            disabled={running}
-            value={simple ? (studioDrive?.mode === 'blocks' ? 'blocks' : 'python') : 'arduino'}
-            onChange={(event) => {
-              const mode = event.target.value;
-              if (mode === 'blocks' || mode === 'python' || mode === 'arduino')
-                selectProgramLanguage(mode);
-            }}
-          >
-            <option value="blocks">Блоки · простое</option>
-            <option value="python">Python · простое</option>
-            <option value="arduino">Arduino</option>
-          </select>
-        ) : null}
-        {section !== 'field' ? (
-          <div className="studio-history">
-            <button
-              type="button"
-              title="Отменить"
-              aria-label="Отменить последнее изменение"
-              disabled={running || !controller.canUndo}
-              onClick={() => {
-                flushProgram();
-                controller.undo();
-              }}
-            >
-              ↶
-            </button>
-            <button
-              type="button"
-              title="Повторить"
-              aria-label="Повторить последнее изменение"
-              disabled={running || !controller.canRedo}
-              onClick={() => {
-                flushProgram();
-                controller.redo();
-              }}
-            >
-              ↷
-            </button>
-          </div>
-        ) : null}
+        {!mobileProgram && editorActions}
       </div>
       <div className="robotics-run-readout">
         <SimulationSpeedControl pacing={controller.simulationPacing} onChange={changeRate}>
@@ -1292,6 +1345,8 @@ export function RoboticsWorkspace({
       className="robotics-lab studio-v29"
       data-testid="robotics-lab"
       data-section={section}
+      data-wide-workspace={workspaceWidth >= 1024 || (simpleProgram && !studioCompact)}
+      data-mobile-program={mobileProgram}
       onFocusCapture={(event) => {
         if (!(event.target as Element).closest('[data-editing-pane]')) {
           cancelCircuitGesture();
@@ -1341,6 +1396,9 @@ export function RoboticsWorkspace({
         ref={workspaceRef}
         data-split={split}
         data-compact-split={compactSplit}
+        data-simple-program={simpleProgram}
+        data-mobile-program={mobileProgram}
+        data-mobile-program-preview={mobileProgram && previewOpen}
         data-electronics-observer={electronicsObserver}
         data-observer-open={sideVisible}
         data-mobile-monitor={mobileMonitor}
@@ -1369,7 +1427,7 @@ export function RoboticsWorkspace({
           className="robotics-pane-choice"
           role="group"
           aria-label="Рабочая область"
-          hidden={!compactSplit}
+          hidden={!compactSplit || mobileProgram}
         >
           <button
             type="button"
@@ -1388,7 +1446,7 @@ export function RoboticsWorkspace({
           data-editing-pane="field"
           role="group"
           aria-label="Режим наблюдения"
-          hidden={!split || !observationVisible}
+          hidden={!split || !observationVisible || mobileProgram}
           onFocusCapture={() => ownPane('field')}
           onPointerDownCapture={() => ownPane('field')}
         >
@@ -1428,7 +1486,27 @@ export function RoboticsWorkspace({
           aria-labelledby={section === 'field' ? 'robotics-tab-field' : undefined}
           hidden={!fieldVisible}
         >
+          {mobileProgram && (
+            <div className="studio-program-preview-heading">
+              <span>Поле</span>
+              <button
+                type="button"
+                aria-label="Свернуть поле"
+                aria-expanded={previewOpen}
+                aria-controls="robotics-panel-field"
+                onClick={() => {
+                  setPreviewOpen(false);
+                  previewToggle.current?.focus({ preventScroll: true });
+                }}
+              >
+                <span aria-hidden="true">⌄</span>
+              </button>
+            </div>
+          )}
           <RobotFieldEditor
+            mobileDock={
+              mobileField ? { collapsed: dockCollapsed, setCollapsed: setDockCollapsed } : undefined
+            }
             allowExport={allowDistribution}
             active={fieldVisible}
             compactDock={split}
@@ -1469,6 +1547,7 @@ export function RoboticsWorkspace({
           hidden={!robotVisible}
         >
           <RobotAssemblyPanel
+            studioInspector={section === 'robot' && simple}
             active={robotVisible}
             observation={section !== 'robot' || simple}
             liveState={worldState}
@@ -1534,6 +1613,7 @@ export function RoboticsWorkspace({
           aria-labelledby={codeDrawerVisible ? undefined : 'robotics-tab-program'}
           hidden={!codeOpen}
         >
+          {mobileProgram && <div className="studio-mobile-program-actions">{editorActions}</div>}
           <div
             ref={codeHostRef}
             tabIndex={-1}
@@ -1543,6 +1623,8 @@ export function RoboticsWorkspace({
             {simple && studioDrive ? (
               <StudioDrivePanel
                 ref={simpleHandle}
+                toolsHost={section === 'program' && !mobileProgram ? toolsHost : null}
+                serial={controller.arduinoSerialByBoard[displayedProject.world.bindings.boardId]}
                 program={studioDrive}
                 running={running}
                 error={local.studioDriveError}
@@ -1736,6 +1818,7 @@ export function RoboticsWorkspace({
           </section>
         ) : null}
         {sideVisible &&
+        !mobileProgram &&
         (!split || observationSubject === 'both') &&
         (!compactSplit || pane === 'field') ? (
           <div

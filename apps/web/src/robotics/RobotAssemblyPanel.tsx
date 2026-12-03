@@ -13,6 +13,11 @@ import {
 } from './world';
 
 const RobotFieldSpatialView = lazy(() => import('./RobotFieldSpatialView'));
+const StudioAssemblyInspector = lazy(() =>
+  import('./StudioAssemblyInspector').then((module) => ({
+    default: module.StudioAssemblyInspector,
+  })),
+);
 const VIEWS = [
   { id: 'orbit', label: 'Перспектива' },
   { id: 'front', label: 'Спереди' },
@@ -34,7 +39,37 @@ const DIMENSIONS = [
   { key: 'wheelTrackMeters', label: 'Колея', min: 0.05, max: 0.5 },
 ] as const;
 
-export function RobotAssemblyPanel({
+interface RobotAssemblyPanelProps {
+  project: RoboticsProject;
+  active?: boolean;
+  observation?: boolean;
+  studioInspector?: boolean;
+  liveState?: ReturnType<typeof createRoboticsWorldState> | undefined;
+  liveDistance?: ReturnType<typeof measureRoboticsDistance> | undefined;
+  running: boolean;
+  onCommit: (world: RoboticsWorldDocument) => boolean;
+  onOpenElectronics: () => void;
+}
+
+export function RobotAssemblyPanel({ studioInspector = false, ...props }: RobotAssemblyPanelProps) {
+  const showInspector = studioInspector && !props.running;
+  const [visited, setVisited] = useState(showInspector);
+  useEffect(() => {
+    if (showInspector) setVisited(true);
+  }, [showInspector]);
+  return (
+    <>
+      {(showInspector || visited) && (
+        <Suspense fallback={null}>
+          <StudioAssemblyInspector active={Boolean(showInspector && props.active)} />
+        </Suspense>
+      )}
+      {!showInspector && <LabRobotAssemblyPanel {...props} />}
+    </>
+  );
+}
+
+function LabRobotAssemblyPanel({
   project,
   active = false,
   observation = false,
@@ -43,16 +78,7 @@ export function RobotAssemblyPanel({
   running,
   onCommit,
   onOpenElectronics,
-}: {
-  project: RoboticsProject;
-  active?: boolean;
-  observation?: boolean;
-  liveState?: ReturnType<typeof createRoboticsWorldState> | undefined;
-  liveDistance?: ReturnType<typeof measureRoboticsDistance> | undefined;
-  running: boolean;
-  onCommit: (world: RoboticsWorldDocument) => boolean;
-  onOpenElectronics: () => void;
-}) {
+}: RobotAssemblyPanelProps) {
   const world = project.world;
   const [visited, setVisited] = useState(active);
   const [view, setView] = useState<FieldView>('orbit');

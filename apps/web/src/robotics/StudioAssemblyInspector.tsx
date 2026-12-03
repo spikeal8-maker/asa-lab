@@ -1,0 +1,362 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  MANIPULATOR_LIMITS,
+  MANIPULATOR_PRESETS,
+  MANIPULATOR_TOOLS,
+  createManipulatorConfig,
+  manipulatorJointLabels,
+  type ArmConfig,
+  type ArmPresetId,
+} from './studio-arm-model.js';
+import {
+  isArm,
+  StudioAssemblyViewport,
+  type StudioAssemblyId,
+  type StudioAssemblyView,
+} from './studio-assembly-model';
+import creditsUrl from './assets/studio-assemblies-attribution.txt?url';
+import ttCredits from './assets/studio-tt-attribution.txt?url';
+import './studio-assembly.css';
+
+const mobilePresets = [
+  { id: 'user', label: 'Авторский', description: 'TT · колёса 65 мм' },
+  { id: 'round', label: 'Компактный', description: 'N20 · колёса 42 мм' },
+] as const;
+const ready = [
+  ...mobilePresets,
+  ...MANIPULATOR_PRESETS.filter((item) => item.profile === 'standard'),
+];
+const all = [...mobilePresets, ...MANIPULATOR_PRESETS];
+const cameraModes = [
+  ['perspective', '3D', 'Перспектива'],
+  ['top', 'Сверху', 'Вид сверху'],
+  ['front', 'Спереди', 'Вид спереди'],
+] as const;
+
+export function StudioAssemblyInspector({
+  active,
+  initialPreset = 'user',
+}: {
+  active: boolean;
+  initialPreset?: StudioAssemblyId;
+}) {
+  const [id, setId] = useState<StudioAssemblyId>(initialPreset);
+  const [arms, setArms] = useState<Partial<Record<ArmPresetId, ArmConfig>>>(() =>
+    Object.fromEntries(
+      MANIPULATOR_PRESETS.map((preset) => [preset.id, createManipulatorConfig(preset.id)]),
+    ),
+  );
+  const [view, setView] = useState<StudioAssemblyView>('perspective');
+  const [dock, setDock] = useState(true);
+  const [status, setStatus] = useState('');
+  const [focusCard, setFocusCard] = useState<StudioAssemblyId | null>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const previews = useRef(new Map<StudioAssemblyId, HTMLCanvasElement>());
+  const viewport = useRef<StudioAssemblyViewport | null>(null);
+  const selected = all.find((p) => p.id === id)!;
+  const arm = isArm(id) ? arms[id] : undefined;
+  const choices = initialPreset === 'arm-articulated-long' ? all : ready;
+
+  useEffect(() => {
+    const element = canvas.current;
+    if (!active || !element) return;
+    let viewer: StudioAssemblyViewport;
+    try {
+      viewer = new StudioAssemblyViewport(element);
+      viewport.current = viewer;
+      setStatus('');
+    } catch {
+      setStatus('Для просмотра этой 3D-сборки требуется WebGL 2.');
+      return;
+    }
+    return () => {
+      viewport.current = null;
+      viewer.dispose();
+    };
+  }, [active]);
+
+  useEffect(() => {
+    const viewer = viewport.current;
+    if (!active || !viewer) return;
+    let current = true;
+    void viewer
+      .display(id, arm)
+      .then(() => {
+        if (current) setStatus('');
+      })
+      .catch(() => {
+        if (current) setStatus('Не удалось загрузить модель сборки.');
+      });
+    return () => {
+      current = false;
+    };
+  }, [id, arm, active]);
+
+  useEffect(() => {
+    const viewer = viewport.current;
+    if (!active || !dock || !viewer) return;
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const card = entry.target as HTMLCanvasElement;
+        const preset = card.dataset.preset as StudioAssemblyId;
+        void viewer.thumbnail(preset, card).catch(() => {});
+      }
+    });
+    for (const item of previews.current.values()) observer.observe(item);
+    return () => observer.disconnect();
+  }, [dock, active]);
+
+  useEffect(() => {
+    const viewer = viewport.current;
+    const element = focusCard && previews.current.get(focusCard);
+    if (!active || !dock || !viewer || !element || !focusCard) return;
+    const media = matchMedia('(prefers-reduced-motion: reduce)');
+    let angle = 0;
+    let timer: number | undefined;
+    const stop = () => {
+      if (timer !== undefined) window.clearInterval(timer);
+      timer = undefined;
+    };
+    const start = () => {
+      stop();
+      if (document.hidden || media.matches) return;
+      timer = window.setInterval(() => {
+        const rect = element.getBoundingClientRect();
+        if (!rect.width || rect.bottom < 0 || rect.top > innerHeight) return;
+        angle += 0.09;
+        void viewer.thumbnail(focusCard, element, angle).catch(() => {});
+      }, 110);
+    };
+    start();
+    document.addEventListener('visibilitychange', start);
+    media.addEventListener('change', start);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', start);
+      media.removeEventListener('change', start);
+    };
+  }, [focusCard, dock, active]);
+
+  function choose(next: StudioAssemblyId) {
+    setId(next);
+    setView('perspective');
+    viewport.current?.fit('perspective');
+  }
+  function changeArm(patch: Partial<ArmConfig>) {
+    if (isArm(id) && arm) setArms((previous) => ({ ...previous, [id]: { ...arm, ...patch } }));
+  }
+  const selectView = (mode: StudioAssemblyView) => {
+    setView(mode);
+    viewport.current?.fit(mode);
+  };
+
+  return (
+    <section
+      className="studio-assembly-inspector"
+      aria-label="Готовые конструкции роботов"
+      hidden={!active}
+    >
+      <div className="studio-assembly-tools" role="group" aria-label="Просмотр конструкции">
+        <select
+          aria-label="Модель робота"
+          value={id}
+          onChange={(event) => choose(event.target.value as StudioAssemblyId)}
+        >
+          {choices.map((preset) => (
+            <option key={preset.id} value={preset.id}>
+              {preset.id === 'user'
+                ? 'Авторская · TT'
+                : preset.id === 'round'
+                  ? 'Круглая · N20'
+                  : 'Манипулятор · ' + preset.label.toLowerCase()}
+            </option>
+          ))}
+        </select>
+        <div className="studio-assembly-views">
+          {cameraModes.map(([mode, label, title]) => (
+            <button
+              key={mode}
+              type="button"
+              title={title}
+              aria-label={title}
+              aria-pressed={view === mode}
+              onClick={() => selectView(mode)}
+            >
+              {label}
+            </button>
+          ))}
+          <button
+            type="button"
+            aria-label="Отдалить модель"
+            title="Отдалить"
+            onClick={() => viewport.current?.zoom(1 / 1.25)}
+          >
+            −
+          </button>
+          <button
+            type="button"
+            aria-label="Приблизить модель"
+            title="Приблизить"
+            onClick={() => viewport.current?.zoom(1.25)}
+          >
+            +
+          </button>
+          <button
+            type="button"
+            aria-label="Показать модель целиком"
+            title="Показать сборку целиком"
+            onClick={() => viewport.current?.fit(view)}
+          >
+            ⛶
+          </button>
+        </div>
+        <button
+          type="button"
+          className="studio-assembly-dock-toggle"
+          aria-expanded={dock}
+          aria-controls="studio-assembly-library"
+          onClick={() => setDock((value) => !value)}
+        >
+          Сборки
+        </button>
+      </div>
+      <div className="studio-assembly-content" data-dock={dock}>
+        <div className="studio-assembly-stage">
+          <canvas ref={canvas} aria-label={'Модель конструкции: ' + selected.label} />
+          {status && (
+            <p role="status" className="studio-assembly-status">
+              {status}
+            </p>
+          )}
+          <span className="studio-assembly-field-model">На поле · Авторская TT</span>
+        </div>
+        <aside
+          id="studio-assembly-library"
+          className="studio-assembly-library"
+          aria-label="Каталог конструкций"
+          hidden={!dock}
+        >
+          <h3>Готовые роботы</h3>
+          <div className="studio-assembly-cards">
+            {choices.map((preset) => (
+              <button
+                type="button"
+                key={preset.id}
+                aria-label={'Рассмотреть: ' + preset.label}
+                aria-pressed={id === preset.id}
+                onClick={() => choose(preset.id)}
+                onPointerEnter={() => setFocusCard(preset.id)}
+                onPointerLeave={() => setFocusCard(null)}
+                onFocus={() => setFocusCard(preset.id)}
+                onBlur={() => setFocusCard(null)}
+              >
+                <canvas
+                  aria-hidden="true"
+                  data-preset={preset.id}
+                  ref={(node) => {
+                    if (node) previews.current.set(preset.id, node);
+                    else previews.current.delete(preset.id);
+                  }}
+                />
+                <strong>{preset.label}</strong>
+                <small>{preset.description}</small>
+              </button>
+            ))}
+          </div>
+          {arm && (
+            <section className="studio-arm-controls" aria-label="Управление манипулятором">
+              <h3>
+                {selected.label}
+                <small>{arm.angles.length} осей</small>
+              </h3>
+              <div className="studio-arm-tools" role="group" aria-label="Рабочий инструмент">
+                {MANIPULATOR_TOOLS.map((tool) => (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    aria-pressed={arm.tool === tool.id}
+                    onClick={() => changeArm({ tool: tool.id, toolActive: false })}
+                  >
+                    {tool.label}
+                  </button>
+                ))}
+              </div>
+              {arm.tool === 'gripper' ? (
+                <label className="studio-arm-angle">
+                  <span>Раскрытие</span>
+                  <output>{Math.round(arm.gripper * 100)}%</output>
+                  <input
+                    type="range"
+                    aria-label="Раскрытие захвата"
+                    min={0}
+                    max={100}
+                    value={Math.round(arm.gripper * 100)}
+                    onChange={(e) => {
+                      const n = Number(e.target.value) / 100;
+                      changeArm({ gripper: n, targetGripper: n });
+                    }}
+                  />
+                </label>
+              ) : (
+                <button
+                  type="button"
+                  aria-pressed={arm.toolActive}
+                  onClick={() => changeArm({ toolActive: !arm.toolActive })}
+                >
+                  {arm.tool === 'suction' ? 'Вакуум' : 'Пишущий инструмент'}
+                </button>
+              )}
+              {manipulatorJointLabels(arm.kind).map((name, index) => (
+                <label key={name} className="studio-arm-angle">
+                  <span>
+                    J{index + 1} · {name}
+                  </span>
+                  <output>{arm.angles[index]}°</output>
+                  <input
+                    type="range"
+                    aria-label={name}
+                    min={MANIPULATOR_LIMITS[index]![0]}
+                    max={MANIPULATOR_LIMITS[index]![1]}
+                    value={arm.angles[index]}
+                    onChange={(event) => {
+                      const angles = arm.angles.map((n, i) =>
+                        i === index ? Number(event.target.value) : n,
+                      );
+                      changeArm({ angles, targets: angles });
+                    }}
+                  />
+                </label>
+              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  if (isArm(id)) {
+                    const home = createManipulatorConfig(id);
+                    changeArm({
+                      angles: home.angles,
+                      targets: home.targets,
+                      gripper: home.gripper,
+                      targetGripper: home.targetGripper,
+                      toolActive: false,
+                    });
+                  }
+                }}
+              >
+                Начальное положение
+              </button>
+            </section>
+          )}
+          <details className="studio-assembly-credit">
+            <summary>Источники моделей</summary>
+            <a href={creditsUrl} target="_blank" rel="noreferrer">
+              Сборки и манипуляторы
+            </a>
+            <a href={ttCredits} target="_blank" rel="noreferrer">
+              Комплектующие TT
+            </a>
+          </details>
+        </aside>
+      </div>
+    </section>
+  );
+}

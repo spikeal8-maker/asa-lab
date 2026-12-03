@@ -846,6 +846,131 @@ test('Studio workspace visual matches the field and code layout on desktop and r
   failures.assertEmpty();
 });
 
+test('Studio workspace visual captures the native robot catalogue and mobile field preview', async ({
+  browser,
+}) => {
+  const referenceFile = process.env['ASA_STUDIO_REFERENCE_FILE'];
+  test.skip(!referenceFile, 'The reference is supplied by the Studio comparison workflow.');
+  const directory = 'e2e/artifacts/robotics-studio-workspace';
+  mkdirSync(directory, { recursive: true });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const reference = await context.newPage();
+    await reference.goto(pathToFileURL(referenceFile!).href);
+    await reference.locator('.nav-tab[data-tab="robot"]').click();
+    await expect(reference.locator('[data-cu-action="kit-round"]')).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(reference.locator('#main-host canvas').first()).toBeVisible();
+    await reference.screenshot({ path: directory + '/studio-robot.png' });
+    await reference.setViewportSize({ width: 390, height: 844 });
+    await reference.locator('.nav-tab[data-tab="program"]').click();
+    await reference.locator('button[data-action="toggle-program-preview"]:visible').first().click();
+    await expect(reference.locator('#workspace')).toHaveClass(/mobile-program-preview-open/);
+    await reference.screenshot({ path: directory + '/studio-phone-observe.png' });
+  } finally {
+    await context.close();
+  }
+});
+
+test('Studio workspace visual inspects real robot assemblies and articulates a stationary arm', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const directory = 'e2e/artifacts/robotics-studio-workspace';
+  mkdirSync(directory, { recursive: true });
+  const { projectId, failures } = await createStudioAccountProject(page, 'Автор сборки робота');
+  const original = (await readProject(page, projectId)).draft.document;
+  await page.getByRole('tab', { name: 'Робот', exact: true }).click();
+  const inspector = page.getByRole('region', { name: 'Готовые конструкции роботов' });
+  const model = inspector.getByRole('combobox', { name: 'Модель робота' });
+  const canvas = inspector.locator('canvas[data-assembly-ready="true"]');
+  for (const preset of ['user', 'round', 'arm-parallel', 'arm-articulated']) {
+    await model.selectOption(preset);
+    await expect(canvas).toHaveAttribute('data-assembly-preset', preset, { timeout: 20_000 });
+    if (preset === 'round') await page.screenshot({ path: directory + '/lab-robot-round.png' });
+  }
+  const joint = inspector.getByRole('slider', { name: 'Основание', exact: true });
+  const toolPosition = await canvas.getAttribute('data-tool-position');
+  expect(toolPosition).toBeTruthy();
+  await joint.focus();
+  await joint.press('ArrowRight');
+  await expect(canvas).not.toHaveAttribute('data-tool-position', toolPosition!);
+  await inspector.getByRole('button', { name: 'Присоска', exact: true }).click();
+  await expect(inspector.getByRole('button', { name: 'Присоска', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.screenshot({ path: directory + '/lab-robot-arm.png' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(model).toBeVisible();
+  await expect(canvas).toBeVisible();
+  await noOverflow(page);
+  await page.screenshot({ path: directory + '/lab-robot-phone.png' });
+  expect((await readProject(page, projectId)).draft.document.circuit).toEqual(original.circuit);
+  failures.assertEmpty();
+});
+
+test('Studio workspace visual applies a real program and opens the field below its mobile editor', async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const directory = 'e2e/artifacts/robotics-studio-workspace';
+  mkdirSync(directory, { recursive: true });
+  const { projectId, failures } = await createStudioAccountProject(page, 'Автор примеров робота');
+  const code = page.getByRole('tab', { name: 'Код', exact: true });
+  const mode = page.getByRole('combobox', { name: 'Режим программирования', exact: true });
+  const source = page.getByRole('textbox', { name: 'Простой код робота', exact: true });
+  const field = page.locator('#robotics-panel-field');
+  await code.click();
+  await mode.selectOption('python');
+  const draft = 'motors.stop()\nwait(0.321)';
+  await source.fill(draft);
+  await saved(page, projectId);
+  await mode.selectOption('blocks');
+  await page.getByRole('button', { name: 'Примеры программ', exact: true }).click();
+  await page.getByRole('button', { name: /Плавный разгон и остановка/ }).click();
+  const details = page.getByRole('dialog').last();
+  await expect(details.getByRole('button', { name: 'Открыть программу' })).toBeVisible();
+  await page.screenshot({ path: directory + '/lab-code-example.png' });
+  await details.getByRole('button', { name: 'Открыть программу' }).click();
+  const program = (await saved(page, projectId)).draft.document.studioDrive!;
+  expect(JSON.stringify(program.workspace)).toContain('robot_motors');
+  expect(program.source).toBe(draft);
+  await page.reload();
+  await code.click();
+  await mode.selectOption('python');
+  await expect(source).toHaveValue(draft);
+
+  for (const width of [390, 900]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.getByRole('button', { name: 'Показать поле', exact: true }).click();
+    await expect(source).toBeVisible();
+    await expect(field).toBeVisible();
+    const editor = (await source.boundingBox())!;
+    const preview = (await field.boundingBox())!;
+    expect(preview.y).toBeGreaterThanOrEqual(editor.y + editor.height - 2);
+    expect(preview.height).toBeGreaterThanOrEqual(135);
+    await expect(source).toHaveValue(draft);
+    await noOverflow(page);
+    if (width === 390) await page.screenshot({ path: directory + '/lab-phone-observe.png' });
+    await field.getByRole('button', { name: 'Свернуть поле', exact: true }).click();
+    await expect(field).toBeHidden();
+  }
+  await page.setViewportSize({ width: 901, height: 844 });
+  await expect(source).toBeVisible();
+  await expect(field).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('tab', { name: 'Поле', exact: true }).click();
+  const dock = page.locator('#robotics-field-catalog');
+  await dock.getByRole('button', { name: 'Свернуть компоненты поля', exact: true }).click();
+  await expect(dock.getByRole('tab', { name: 'Предметы', exact: true })).toBeHidden();
+  await page.screenshot({ path: directory + '/lab-phone-field.png' });
+  await dock.getByRole('button', { name: 'Развернуть компоненты поля', exact: true }).click();
+  await expect(dock.getByRole('tab', { name: 'Предметы', exact: true })).toBeVisible();
+  failures.assertEmpty();
+});
+
 test('Studio simple code saves, drives both motors and stops the account robot on the field', async ({
   page,
 }) => {
@@ -889,6 +1014,31 @@ test('Studio simple code saves, drives both motors and stops the account robot o
   await expect(page.getByTestId('arduino-block-workspace')).toBeVisible();
   const restored = (await saved(page, projectId)).draft.document;
   expect(restored.circuit).toEqual(original.circuit);
+  failures.assertEmpty();
+});
+
+test('Studio original TT example drives and stops the saved account robot', async ({ page }) => {
+  test.setTimeout(210_000);
+  const directory = 'e2e/artifacts/robotics-studio-workspace';
+  mkdirSync(directory, { recursive: true });
+  const { projectId, failures } = await createStudioAccountProject(page, 'Автор заезда Studio');
+  const code = page.getByRole('tab', { name: 'Код', exact: true });
+  await code.click();
+  await page.getByRole('button', { name: 'Примеры программ', exact: true }).click();
+  await page.getByRole('button', { name: /Плавный разгон и остановка/ }).click();
+  await page.getByRole('dialog').last().getByRole('button', { name: 'Открыть программу' }).click();
+  await saved(page, projectId);
+  await page.reload();
+  const motion = await runStudioDriveOnField(page, 2_400_000);
+  writeFileSync(
+    directory + '/lab-native-example-motion.json',
+    JSON.stringify(
+      { revision: process.env['ASA_BUILD_REVISION'], example: 'drive-ramp', ...motion },
+      null,
+      2,
+    ),
+  );
+  await page.screenshot({ path: directory + '/lab-native-example-motion.png' });
   failures.assertEmpty();
 });
 

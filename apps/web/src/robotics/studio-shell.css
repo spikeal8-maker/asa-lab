@@ -544,36 +544,57 @@
   background: white;
   box-shadow: 0 8px 22px #2634511f;
 }
-@media (min-width: 1024px) {
-  .studio-v29.robotics-lab .robotics-workspace,
-  .studio-v29.robotics-lab .robotics-workspace[data-split='true'] {
+@media (min-width: 901px) {
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab .robotics-workspace,
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab
+    .robotics-workspace[data-split='true'] {
     grid-template-columns: minmax(0, var(--studio-left)) 7px minmax(0, 1fr);
     grid-template-rows: minmax(0, var(--studio-monitor-ratio)) 7px minmax(0, 1fr);
     grid-template-areas: none;
     gap: 0;
   }
-  .studio-v29.robotics-lab .robotics-workspace > .robotics-panel,
-  .studio-v29.robotics-lab .robotics-workspace > .robotics-schematic {
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab
+    .robotics-workspace
+    > .robotics-panel,
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab
+    .robotics-workspace
+    > .robotics-schematic {
     grid-area: auto;
   }
-  .studio-v29.robotics-lab .robotics-workspace > .studio-code-monitor,
-  .studio-v29.robotics-lab .robotics-workspace > .robotics-field-panel {
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab
+    .robotics-workspace
+    > .studio-code-monitor,
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab
+    .robotics-workspace
+    > .robotics-field-panel {
     grid-area: 1/1/2/2;
   }
-  .studio-v29.robotics-lab[data-section='field'] .robotics-workspace > .robotics-field-panel,
-  .studio-v29.robotics-lab[data-section='robot'] .robotics-workspace > .robotics-robot-panel,
-  .studio-v29.robotics-lab .robotics-workspace > .robotics-program-panel {
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab[data-section='field']
+    .robotics-workspace
+    > .robotics-field-panel,
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab[data-section='robot']
+    .robotics-workspace
+    > .robotics-robot-panel,
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab
+    .robotics-workspace
+    > .robotics-program-panel {
     grid-area: 1/3/-1/4;
     border: 1px solid var(--studio-line);
   }
-  .studio-v29.robotics-lab .robotics-workspace > .robotics-robot-panel,
-  .studio-v29.robotics-lab[data-section='robot'] .robotics-workspace > .robotics-schematic.preview {
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab
+    .robotics-workspace
+    > .robotics-robot-panel,
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab[data-section='robot']
+    .robotics-workspace
+    > .robotics-schematic.preview {
     grid-area: 3/1/4/2;
   }
-  .studio-v29 .studio-row-grip {
+  .studio-v29:where([data-wide-workspace='true']) .studio-row-grip {
     grid-area: 2/1/3/2;
   }
-  .studio-v29.robotics-lab .robotics-workspace > .robotics-side-resizer {
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab
+    .robotics-workspace
+    > .robotics-side-resizer {
     display: block;
     position: relative;
     grid-area: 1/2/-1/3;
@@ -587,33 +608,37 @@
     z-index: 10;
     background: transparent;
   }
-  .studio-v29.robotics-lab[data-section='electronics']
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab[data-section='electronics']
     .robotics-workspace
     > .robotics-schematic.editing,
-  .studio-v29.robotics-lab[data-section='electronics']
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab[data-section='electronics']
     .robotics-workspace
     > .robotics-electronics-panel {
     grid-area: 1/3/-1/4;
   }
-  .studio-v29.robotics-lab[data-section='electronics']
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab[data-section='electronics']
     .robotics-workspace
     > .robotics-electronics-panel {
     height: 38px;
     z-index: 3;
     border-radius: 8px 8px 0 0;
   }
-  .studio-v29.robotics-lab[data-section='electronics']
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab[data-section='electronics']
     .robotics-workspace
     > .robotics-schematic.editing {
     margin-top: 38px;
   }
-  .studio-v29.robotics-lab .robotics-workspace > .robotics-program-panel[data-drawer-open='true'] {
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab
+    .robotics-workspace
+    > .robotics-program-panel[data-drawer-open='true'] {
     position: absolute;
     inset: 44px 8px 5px calc(var(--studio-left) + 15px);
     width: auto;
     max-width: none;
   }
-  .studio-v29.robotics-lab .robotics-workspace > .robotics-observation-switch {
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab
+    .robotics-workspace
+    > .robotics-observation-switch {
     position: absolute;
     grid-area: auto;
     left: 15px;
@@ -623,31 +648,38 @@
     border-radius: 4px;
     max-width: calc(var(--studio-left) - 10px);
   }
-  .studio-v29.robotics-lab .robotics-workspace[data-split='true'] > .robotics-field-panel {
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab
+    .robotics-workspace[data-split='true']
+    > .robotics-field-panel {
     padding-top: 26px;
   }
-  .studio-v29.robotics-lab
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab
     .robotics-workspace[data-observation-subject='field'][data-split='true']
     > .robotics-field-panel,
-  .studio-v29.robotics-lab
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab
     .robotics-workspace[data-observation-subject='robot'][data-split='true']
     > .robotics-robot-panel {
     grid-area: 1/1/-1/2;
   }
-  .studio-v29.robotics-lab[data-section='field'] .robotics-workspace > .robotics-schematic.preview {
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab[data-section='field']
+    .robotics-workspace
+    > .robotics-schematic.preview {
     grid-area: 1/1/2/2;
     margin-top: 31px;
     z-index: 1;
   }
-  .studio-v29.robotics-lab .robotics-workspace[data-observer-open='false'] {
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab
+    .robotics-workspace[data-observer-open='false'] {
     grid-template-columns: 0 0 minmax(0, 1fr);
   }
-  .studio-v29.robotics-lab
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab
     .robotics-workspace[data-observer-open='false']
     .robotics-program-panel[data-drawer-open='true'] {
     left: 8px;
   }
-  .studio-v29.robotics-lab[data-section='robot'] .robotics-workspace > .robotics-observation {
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab[data-section='robot']
+    .robotics-workspace
+    > .robotics-observation {
     position: static;
     grid-area: 1/1/2/2;
     max-width: none;
@@ -656,7 +688,8 @@
     display: flex;
     flex-direction: column;
   }
-  .studio-v29.robotics-lab[data-section='robot'] .robotics-mini-field {
+  .studio-v29:where([data-wide-workspace='true']).robotics-lab[data-section='robot']
+    .robotics-mini-field {
     flex: 1;
     min-height: 0;
   }
@@ -935,5 +968,97 @@
     > .robotics-schematic.preview {
     bottom: calc(34% + 5px);
     height: calc(34% - 31px);
+  }
+}
+
+/* Studio v29 compact Program keeps one editor mounted above its optional field. */
+.studio-v29 .robotics-workspace[data-mobile-program='true'] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) 0;
+  grid-template-areas: 'program' 'preview';
+  gap: 0;
+}
+.studio-v29 .robotics-workspace[data-mobile-program-preview='true'] {
+  grid-template-rows: minmax(0, 1fr) clamp(140px, 36dvh, 300px);
+}
+.studio-v29 .robotics-workspace[data-mobile-program='true'] > #robotics-panel-program {
+  grid-area: program;
+}
+.studio-v29 .robotics-workspace[data-mobile-program='true'] > #robotics-panel-field {
+  grid-area: preview;
+  min-height: 0;
+  padding: 0 0 env(safe-area-inset-bottom, 0px);
+  background: white;
+  border-top: 1px solid #ced9e9;
+  box-shadow: 0 -5px 20px #263d5c14;
+}
+.studio-v29 .studio-program-preview-heading {
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 6px;
+  color: #48628b;
+  background: #fafbfe;
+  font-size: 14px;
+  font-weight: 550;
+}
+.studio-v29 .studio-program-preview-heading button,
+.studio-v29 .studio-program-preview-toggle {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  min-width: 44px;
+  min-height: 40px;
+  width: auto;
+  padding: 0 9px;
+  border: 1px solid #dde3f0;
+  border-radius: 7px;
+  background: #f7f9ff;
+  color: #48628b;
+}
+.studio-v29 .studio-program-preview-toggle[aria-expanded='true'] {
+  color: #3155bc;
+  background: #e6edff;
+}
+.studio-mobile-program-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 48px;
+  padding: 2px 5px;
+  overflow-x: auto;
+  border-bottom: 1px solid #e1e6f0;
+}
+.studio-v29 .studio-mobile-program-actions .studio-language-select {
+  height: 44px;
+  width: 136px;
+  font-size: 14px;
+}
+.studio-v29 .studio-mobile-program-actions .studio-history button {
+  min-height: 44px;
+  min-width: 44px;
+}
+.studio-v29[data-mobile-program='true'] .robotics-unified-header > .robotics-run-bar {
+  flex-wrap: nowrap;
+  min-height: 46px;
+}
+.studio-v29[data-mobile-program='true'] .studio-context-toolbar {
+  flex: 1 1 auto;
+  height: auto;
+}
+@media (min-width: 901px) and (max-width: 1023px) {
+  .studio-v29[data-wide-workspace='true']
+    .robotics-workspace
+    > :is(.studio-row-grip, .robotics-side-resizer):not([hidden]) {
+    display: block;
+  }
+}
+@media (max-height: 520px) {
+  .studio-v29 .robotics-workspace[data-mobile-program-preview='true'] {
+    grid-template-rows: minmax(0, 1fr) clamp(110px, 38dvh, 190px);
   }
 }

@@ -25,10 +25,12 @@ describe('ROBOTICS-FIELD-DOCK-001 source invariants', () => {
     expect(editor).toContain("open={dockTab === 'field' || fieldSettingsOpen}");
   });
 
-  it('uses a 300px desktop dock and a controlled smaller-screen drawer', () => {
+  it('uses the desktop inspector, tablet drawer and collapsible Studio phone catalogue', () => {
     expect(stylesheet).toContain('ROBOTICS-FIELD-DOCK-001');
     expect(stylesheet).toContain('grid-template-columns: minmax(0, 1fr) 300px');
     expect(stylesheet).toContain('@media (max-width: 1279px)');
+    expect(editor).toContain('aria-controls="robotics-field-dock-content"');
+    expect(editor).toContain('inert={mobileDock?.collapsed}');
     expect(editor).toContain(
       "if (window.matchMedia('(max-width: 1279px)').matches) closeProperties()",
     );

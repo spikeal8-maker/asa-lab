@@ -6,6 +6,8 @@ import {
   type StudioDriveProgram,
 } from '@asa-lab/robotics/document';
 import { StudioDriveBlocks, type StudioBlocksHandle } from './StudioDriveBlocks';
+import type { ElectronicsArduinoSerialProjection } from '@asa-lab/electronics/engine';
+import { StudioExampleLibrary } from './StudioExampleLibrary';
 
 const commands = [
   [
@@ -29,10 +31,12 @@ export const StudioDrivePanel = forwardRef<
   {
     readonly program: StudioDriveProgram;
     readonly running: boolean;
+    readonly toolsHost?: HTMLElement | null;
+    readonly serial?: ElectronicsArduinoSerialProjection | undefined;
     readonly error: string | null;
     readonly onChange: (value: StudioDriveProgram) => void;
   }
->(function StudioDrivePanel({ program, running, error, onChange }, ref) {
+>(function StudioDrivePanel({ program, running, error, toolsHost, serial, onChange }, ref) {
   const inputId = useId();
   const errorId = useId();
   const gutter = useRef<HTMLPreElement>(null);
@@ -83,6 +87,35 @@ export const StudioDrivePanel = forwardRef<
 
   return (
     <div className="robotics-studio-drive">
+      <StudioExampleLibrary
+        mode={mode}
+        running={running}
+        toolsHost={toolsHost ?? null}
+        onApply={(example, text) => {
+          if (running) return false;
+          const latest = blocks.current?.flush() ?? graph;
+          if (mode === 'blocks') {
+            const populated = latest.blocks.blocks.some(
+              (block) =>
+                (block.type !== 'robot_start' && block.type !== 'robot_forever') ||
+                Boolean(block.inputs?.DO?.block),
+            );
+            if (populated && !window.confirm('Заменить текущие блоки программой примера?'))
+              return false;
+            onChange({ ...program, workspace: example });
+          } else {
+            if (
+              program.pythonEdited !== false &&
+              source.trim() &&
+              source !== text &&
+              !window.confirm('Заменить ваш черновик Python программой примера?')
+            )
+              return false;
+            onChange({ ...program, source: text, pythonEdited: true, workspace: latest });
+          }
+          return true;
+        }}
+      />
       {mode === 'blocks' ? (
         <>
           <StudioDriveBlocks
@@ -150,6 +183,14 @@ export const StudioDrivePanel = forwardRef<
           ))}
         </dl>
       </details>
+      {Boolean(serial?.tx?.length) && (
+        <details className="robotics-studio-commands studio-example-serial">
+          <summary>Последовательный монитор</summary>
+          <pre role="log" aria-label="Вывод программы">
+            {serial?.tx.map((entry) => entry.text).join('')}
+          </pre>
+        </details>
+      )}
     </div>
   );
 });

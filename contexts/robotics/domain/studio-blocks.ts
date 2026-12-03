@@ -12,6 +12,10 @@ const slots: Record<string, readonly string[]> = {
   robot_stop: [],
   asa_wait: ['TIME'],
   asa_number: [],
+  asa_text: [],
+  asa_comment: [],
+  asa_serial_print: ['TEXT'],
+  asa_repeat: ['COUNT', 'DO'],
 };
 
 const choices: Record<string, Record<string, readonly string[]>> = {
@@ -20,6 +24,7 @@ const choices: Record<string, Record<string, readonly string[]>> = {
   robot_turn: { DIRECTION: ['LEFT', 'RIGHT'] },
   robot_motor_stop: { MOTOR: ['ALL', 'LEFT', 'RIGHT'] },
   asa_wait: { UNIT: ['SECONDS', 'MILLISECONDS', 'MICROSECONDS'] },
+  asa_serial_print: { ENDING: ['LINE', 'NONE'] },
 };
 
 interface Connection {
@@ -98,7 +103,11 @@ export function parseStudioBlockWorkspace(value: unknown): StudioBlockWorkspace 
   const visited = new Set<object>();
   const ids = new Set<string>();
   const hats = new Set<string>();
-  function visit(value: unknown, placement: 'root' | 'number' | 'statement', depth: number) {
+  function visit(
+    value: unknown,
+    placement: 'root' | 'number' | 'text' | 'statement',
+    depth: number,
+  ) {
     const block = object(value, blockKeys);
     if (depth > 128 || visited.size >= 256 || visited.has(block)) throw invalid();
     visited.add(block);
@@ -110,7 +119,8 @@ export function parseStudioBlockWorkspace(value: unknown): StudioBlockWorkspace 
     }
     if (
       (placement === 'number' && type !== 'asa_number') ||
-      (placement === 'statement' && type === 'asa_number')
+      (placement === 'text' && type !== 'asa_text') ||
+      (placement === 'statement' && (type === 'asa_number' || type === 'asa_text'))
     )
       throw invalid();
     if (block.id !== undefined) {
@@ -142,23 +152,36 @@ export function parseStudioBlockWorkspace(value: unknown): StudioBlockWorkspace 
       throw invalid();
     if (block.fields !== undefined) {
       const allowed = choices[type] ?? {};
-      const fields = object(block.fields, type === 'asa_number' ? ['VALUE'] : Object.keys(allowed));
+      const textField = type === 'asa_comment' ? 'TEXT' : type === 'asa_text' ? 'VALUE' : null;
+      const fields = object(
+        block.fields,
+        textField ? [textField] : type === 'asa_number' ? ['VALUE'] : Object.keys(allowed),
+      );
       for (const [name, field] of Object.entries(fields)) {
         if (type === 'asa_number') numeric(field);
-        else if (typeof field !== 'string' || !allowed[name]!.includes(field)) throw invalid();
+        else if (textField) {
+          if (
+            typeof field !== 'string' ||
+            field.length > 512 ||
+            [...field].some(
+              (character) => character.charCodeAt(0) < 32 && !'\t\n\r'.includes(character),
+            )
+          )
+            throw invalid();
+        } else if (typeof field !== 'string' || !allowed[name]!.includes(field)) throw invalid();
       }
     }
     for (const [name, input] of Object.entries(
       object(block.inputs === undefined ? {} : block.inputs, slots[type]!),
     )) {
       const statement = name === 'DO';
+      const inputType = statement ? 'statement' : type === 'asa_serial_print' ? 'text' : 'number';
       const conn = object(input, statement ? ['block'] : ['block', 'shadow']);
-      if (conn.shadow !== undefined) visit(conn.shadow, 'number', depth + 1);
-      if (conn.block !== undefined)
-        visit(conn.block, statement ? 'statement' : 'number', depth + 1);
+      if (conn.shadow !== undefined) visit(conn.shadow, inputType, depth + 1);
+      if (conn.block !== undefined) visit(conn.block, inputType, depth + 1);
     }
     if (block.next !== undefined) {
-      if (isHat(type) || type === 'asa_number') throw invalid();
+      if (isHat(type) || type === 'asa_number' || type === 'asa_text') throw invalid();
       visit(object(block.next, ['block']).block, 'statement', depth + 1);
     }
   }
@@ -186,6 +209,20 @@ function command(node: StudioBlock): string {
     return raw.toLowerCase();
   }
   switch (node.type) {
+    case 'asa_comment':
+      return String(node.fields?.TEXT ?? '')
+        .split(/\r\n|\r|\n/)
+        .map((line) => '# ' + line)
+        .join('\n');
+    case 'asa_serial_print': {
+      const text = node.inputs?.TEXT?.block ?? node.inputs?.TEXT?.shadow;
+      if (!text || !enabled(text) || typeof text.fields?.VALUE !== 'string')
+        throw new Error('Добавьте текст для вывода в монитор.');
+      const ending = node.fields?.ENDING === 'NONE' ? ', end=""' : '';
+      return 'print(' + JSON.stringify(text.fields.VALUE) + ending + ')';
+    }
+    case 'asa_repeat':
+      return 'for _ in range(' + Math.floor(number('COUNT', 0, 1000)) + '):';
     case 'robot_motor':
     case 'robot_motors': {
       const motor = node.type === 'robot_motor' ? field('MOTOR') : 'all';
@@ -215,15 +252,29 @@ function command(node: StudioBlock): string {
 
 export function generateStudioBlockPython(workspace: StudioBlockWorkspace): string {
   const roots = parseStudioBlockWorkspace(workspace).blocks.blocks;
-  function body(hat: string) {
-    const root = roots.find((node) => node.type === hat)!;
+  function body(first: StudioBlock | undefined, indent: string): string {
     const commands: string[] = [];
-    let node = enabled(root) ? root.inputs?.DO?.block : undefined;
+    let node = first;
+    let executable = false;
     while (node) {
-      if (enabled(node)) commands.push('    ' + command(node));
+      if (enabled(node)) {
+        commands.push(
+          ...command(node)
+            .split('\n')
+            .map((line) => indent + line),
+        );
+        if (node.type === 'asa_repeat')
+          commands.push(body(node.inputs?.DO?.block, indent + '    '));
+        if (node.type !== 'asa_comment') executable = true;
+      }
       node = node.next?.block;
     }
-    return commands.join('\n') || '    pass';
+    if (!executable) commands.push(indent + 'pass');
+    return commands.join('\n');
   }
-  return `def setup():\n${body('robot_start')}\n\ndef loop():\n${body('robot_forever')}\n`;
+  function hat(type: string) {
+    const root = roots.find((node) => node.type === type)!;
+    return body(enabled(root) ? root.inputs?.DO?.block : undefined, '    ');
+  }
+  return `def setup():\n${hat('robot_start')}\n\ndef loop():\n${hat('robot_forever')}\n`;
 }
