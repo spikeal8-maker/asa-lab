@@ -18,7 +18,7 @@ import shlex
 import subprocess
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get("ASA_CI_SOURCE_ROOT", Path(__file__).resolve().parents[1])).resolve()
 RECEIPT = ROOT / "docs/product/electronics/evidence/ci-image-transport-545-receipt.json"
 OVERLAY = ".github/compose.registry-ci.yaml"
 GENERAL = ".github/workflows/spec-validation.yml"

@@ -32,16 +32,25 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     steps:
+      - name: Checkout diagnostic workflow and trusted transport allowlist
+        uses: actions/checkout@v4
+        with:
+          ref: diagnostics/short20-ab-20261206
+          persist-credentials: false
+          fetch-depth: 0
+
       - name: Checkout baseline-1 (50ba580)
         uses: actions/checkout@v4
         with:
           ref: ${{ env.ASA_BASE_SHA }}
           persist-credentials: false
           fetch-depth: 0
+          path: source-baseline-1
 
       - name: Select target baseline-1
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-1"
           out="${RUNNER_TEMP}/short20-ab/baseline-1"
           mkdir -p "$out"
           out="${RUNNER_TEMP}/short20-ab/baseline-1"
@@ -49,6 +58,7 @@ jobs:
           printf '%s\n' '50ba580652d08ef442408571dee607d2ad886aa5' > "$out/sha.txt"
           {
             echo 'RUN_LABEL=baseline-1'
+            echo "ASA_CI_SOURCE_ROOT=$GITHUB_WORKSPACE/source-baseline-1"
             echo "RUN_SHA=$(cat "$out/sha.txt")"
             echo "ASA_BUILD_REVISION=50ba580652d08ef442408571dee607d2ad886aa5"
             echo "ASA_ELECTRONICS_EXPECTED_SHA=50ba580652d08ef442408571dee607d2ad886aa5"
@@ -59,11 +69,12 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-1"
           out="${RUNNER_TEMP}/short20-ab/baseline-1"
           mkdir -p "$out"
           fails=0
-          python3 tools/test_ci_image_transport.py --prepare-electronics-postgres || fails=$((fails+1))
-          python3 tools/test_ci_image_transport.py --electronics-compose-model-check || fails=$((fails+1))
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --prepare-electronics-postgres || fails=$((fails+1))
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --electronics-compose-model-check || fails=$((fails+1))
           printf '%s\n' "$fails" > "$out/prepare.exit"
           printf 'prepare failures: %s\n' "$fails"
           exit "$fails"
@@ -72,6 +83,7 @@ jobs:
         timeout-minutes: 30
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-1"
           out="${RUNNER_TEMP}/short20-ab/baseline-1"
           mkdir -p "$out"
           code=0
@@ -83,10 +95,11 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-1"
           out="${RUNNER_TEMP}/short20-ab/baseline-1"
           mkdir -p "$out"
           code=0
-          python3 tools/test_ci_image_transport.py --electronics-built-images || code=$?
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --electronics-built-images || code=$?
           printf '%s\n' "$code" > "$out/built-images.exit"
           printf 'built-images exit: %s\n' "$code"
           exit "$code"
@@ -94,6 +107,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-1"
           out="${RUNNER_TEMP}/short20-ab/baseline-1"
           mkdir -p "$out"
           code=0
@@ -105,10 +119,11 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-1"
           out="${RUNNER_TEMP}/short20-ab/baseline-1"
           mkdir -p "$out"
           code=0
-          python3 tools/test_ci_image_transport.py --electronics-pulled-postgres || code=$?
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --electronics-pulled-postgres || code=$?
           printf '%s\n' "$code" > "$out/pulled-postgres.exit"
           printf 'pulled-postgres exit: %s\n' "$code"
           exit "$code"
@@ -116,6 +131,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-1"
           out="${RUNNER_TEMP}/short20-ab/baseline-1"
           mkdir -p "$out"
           code=0
@@ -127,6 +143,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-1"
           out="${RUNNER_TEMP}/short20-ab/baseline-1"
           mkdir -p "$out"
           code=0
@@ -138,6 +155,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-1"
           out="${RUNNER_TEMP}/short20-ab/baseline-1"
           mkdir -p "$out"
           fails=0
@@ -153,6 +171,7 @@ jobs:
         timeout-minutes: 30
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-1"
           out="${RUNNER_TEMP}/short20-ab/baseline-1"
           mkdir -p "$out"
           code=0
@@ -167,6 +186,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-1"
           out="${RUNNER_TEMP}/short20-ab/baseline-1"
           mkdir -p "$out"
           code=0
@@ -181,10 +201,12 @@ jobs:
           ref: ${{ env.ASA_CANDIDATE_SHA }}
           persist-credentials: false
           fetch-depth: 0
+          path: source-candidate-1
 
       - name: Select target candidate-1
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-1"
           out="${RUNNER_TEMP}/short20-ab/candidate-1"
           mkdir -p "$out"
           out="${RUNNER_TEMP}/short20-ab/candidate-1"
@@ -192,6 +214,7 @@ jobs:
           printf '%s\n' 'c0bdd3795a7fa0695621b77a0fce3f82eb5836e7' > "$out/sha.txt"
           {
             echo 'RUN_LABEL=candidate-1'
+            echo "ASA_CI_SOURCE_ROOT=$GITHUB_WORKSPACE/source-candidate-1"
             echo "RUN_SHA=$(cat "$out/sha.txt")"
             echo "ASA_BUILD_REVISION=c0bdd3795a7fa0695621b77a0fce3f82eb5836e7"
             echo "ASA_ELECTRONICS_EXPECTED_SHA=c0bdd3795a7fa0695621b77a0fce3f82eb5836e7"
@@ -202,11 +225,12 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-1"
           out="${RUNNER_TEMP}/short20-ab/candidate-1"
           mkdir -p "$out"
           fails=0
-          python3 tools/test_ci_image_transport.py --prepare-electronics-postgres || fails=$((fails+1))
-          python3 tools/test_ci_image_transport.py --electronics-compose-model-check || fails=$((fails+1))
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --prepare-electronics-postgres || fails=$((fails+1))
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --electronics-compose-model-check || fails=$((fails+1))
           printf '%s\n' "$fails" > "$out/prepare.exit"
           printf 'prepare failures: %s\n' "$fails"
           exit "$fails"
@@ -215,6 +239,7 @@ jobs:
         timeout-minutes: 30
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-1"
           out="${RUNNER_TEMP}/short20-ab/candidate-1"
           mkdir -p "$out"
           code=0
@@ -226,10 +251,11 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-1"
           out="${RUNNER_TEMP}/short20-ab/candidate-1"
           mkdir -p "$out"
           code=0
-          python3 tools/test_ci_image_transport.py --electronics-built-images || code=$?
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --electronics-built-images || code=$?
           printf '%s\n' "$code" > "$out/built-images.exit"
           printf 'built-images exit: %s\n' "$code"
           exit "$code"
@@ -237,6 +263,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-1"
           out="${RUNNER_TEMP}/short20-ab/candidate-1"
           mkdir -p "$out"
           code=0
@@ -248,10 +275,11 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-1"
           out="${RUNNER_TEMP}/short20-ab/candidate-1"
           mkdir -p "$out"
           code=0
-          python3 tools/test_ci_image_transport.py --electronics-pulled-postgres || code=$?
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --electronics-pulled-postgres || code=$?
           printf '%s\n' "$code" > "$out/pulled-postgres.exit"
           printf 'pulled-postgres exit: %s\n' "$code"
           exit "$code"
@@ -259,6 +287,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-1"
           out="${RUNNER_TEMP}/short20-ab/candidate-1"
           mkdir -p "$out"
           code=0
@@ -270,6 +299,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-1"
           out="${RUNNER_TEMP}/short20-ab/candidate-1"
           mkdir -p "$out"
           code=0
@@ -281,6 +311,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-1"
           out="${RUNNER_TEMP}/short20-ab/candidate-1"
           mkdir -p "$out"
           fails=0
@@ -296,6 +327,7 @@ jobs:
         timeout-minutes: 30
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-1"
           out="${RUNNER_TEMP}/short20-ab/candidate-1"
           mkdir -p "$out"
           code=0
@@ -310,6 +342,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-1"
           out="${RUNNER_TEMP}/short20-ab/candidate-1"
           mkdir -p "$out"
           code=0
@@ -324,10 +357,12 @@ jobs:
           ref: ${{ env.ASA_BASE_SHA }}
           persist-credentials: false
           fetch-depth: 0
+          path: source-baseline-2
 
       - name: Select target baseline-2
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-2"
           out="${RUNNER_TEMP}/short20-ab/baseline-2"
           mkdir -p "$out"
           out="${RUNNER_TEMP}/short20-ab/baseline-2"
@@ -335,6 +370,7 @@ jobs:
           printf '%s\n' '50ba580652d08ef442408571dee607d2ad886aa5' > "$out/sha.txt"
           {
             echo 'RUN_LABEL=baseline-2'
+            echo "ASA_CI_SOURCE_ROOT=$GITHUB_WORKSPACE/source-baseline-2"
             echo "RUN_SHA=$(cat "$out/sha.txt")"
             echo "ASA_BUILD_REVISION=50ba580652d08ef442408571dee607d2ad886aa5"
             echo "ASA_ELECTRONICS_EXPECTED_SHA=50ba580652d08ef442408571dee607d2ad886aa5"
@@ -345,11 +381,12 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-2"
           out="${RUNNER_TEMP}/short20-ab/baseline-2"
           mkdir -p "$out"
           fails=0
-          python3 tools/test_ci_image_transport.py --prepare-electronics-postgres || fails=$((fails+1))
-          python3 tools/test_ci_image_transport.py --electronics-compose-model-check || fails=$((fails+1))
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --prepare-electronics-postgres || fails=$((fails+1))
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --electronics-compose-model-check || fails=$((fails+1))
           printf '%s\n' "$fails" > "$out/prepare.exit"
           printf 'prepare failures: %s\n' "$fails"
           exit "$fails"
@@ -358,6 +395,7 @@ jobs:
         timeout-minutes: 30
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-2"
           out="${RUNNER_TEMP}/short20-ab/baseline-2"
           mkdir -p "$out"
           code=0
@@ -369,10 +407,11 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-2"
           out="${RUNNER_TEMP}/short20-ab/baseline-2"
           mkdir -p "$out"
           code=0
-          python3 tools/test_ci_image_transport.py --electronics-built-images || code=$?
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --electronics-built-images || code=$?
           printf '%s\n' "$code" > "$out/built-images.exit"
           printf 'built-images exit: %s\n' "$code"
           exit "$code"
@@ -380,6 +419,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-2"
           out="${RUNNER_TEMP}/short20-ab/baseline-2"
           mkdir -p "$out"
           code=0
@@ -391,10 +431,11 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-2"
           out="${RUNNER_TEMP}/short20-ab/baseline-2"
           mkdir -p "$out"
           code=0
-          python3 tools/test_ci_image_transport.py --electronics-pulled-postgres || code=$?
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --electronics-pulled-postgres || code=$?
           printf '%s\n' "$code" > "$out/pulled-postgres.exit"
           printf 'pulled-postgres exit: %s\n' "$code"
           exit "$code"
@@ -402,6 +443,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-2"
           out="${RUNNER_TEMP}/short20-ab/baseline-2"
           mkdir -p "$out"
           code=0
@@ -413,6 +455,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-2"
           out="${RUNNER_TEMP}/short20-ab/baseline-2"
           mkdir -p "$out"
           code=0
@@ -424,6 +467,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-2"
           out="${RUNNER_TEMP}/short20-ab/baseline-2"
           mkdir -p "$out"
           fails=0
@@ -439,6 +483,7 @@ jobs:
         timeout-minutes: 30
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-2"
           out="${RUNNER_TEMP}/short20-ab/baseline-2"
           mkdir -p "$out"
           code=0
@@ -453,6 +498,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-2"
           out="${RUNNER_TEMP}/short20-ab/baseline-2"
           mkdir -p "$out"
           code=0
@@ -467,10 +513,12 @@ jobs:
           ref: ${{ env.ASA_CANDIDATE_SHA }}
           persist-credentials: false
           fetch-depth: 0
+          path: source-candidate-2
 
       - name: Select target candidate-2
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-2"
           out="${RUNNER_TEMP}/short20-ab/candidate-2"
           mkdir -p "$out"
           out="${RUNNER_TEMP}/short20-ab/candidate-2"
@@ -478,6 +526,7 @@ jobs:
           printf '%s\n' 'c0bdd3795a7fa0695621b77a0fce3f82eb5836e7' > "$out/sha.txt"
           {
             echo 'RUN_LABEL=candidate-2'
+            echo "ASA_CI_SOURCE_ROOT=$GITHUB_WORKSPACE/source-candidate-2"
             echo "RUN_SHA=$(cat "$out/sha.txt")"
             echo "ASA_BUILD_REVISION=c0bdd3795a7fa0695621b77a0fce3f82eb5836e7"
             echo "ASA_ELECTRONICS_EXPECTED_SHA=c0bdd3795a7fa0695621b77a0fce3f82eb5836e7"
@@ -488,11 +537,12 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-2"
           out="${RUNNER_TEMP}/short20-ab/candidate-2"
           mkdir -p "$out"
           fails=0
-          python3 tools/test_ci_image_transport.py --prepare-electronics-postgres || fails=$((fails+1))
-          python3 tools/test_ci_image_transport.py --electronics-compose-model-check || fails=$((fails+1))
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --prepare-electronics-postgres || fails=$((fails+1))
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --electronics-compose-model-check || fails=$((fails+1))
           printf '%s\n' "$fails" > "$out/prepare.exit"
           printf 'prepare failures: %s\n' "$fails"
           exit "$fails"
@@ -501,6 +551,7 @@ jobs:
         timeout-minutes: 30
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-2"
           out="${RUNNER_TEMP}/short20-ab/candidate-2"
           mkdir -p "$out"
           code=0
@@ -512,10 +563,11 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-2"
           out="${RUNNER_TEMP}/short20-ab/candidate-2"
           mkdir -p "$out"
           code=0
-          python3 tools/test_ci_image_transport.py --electronics-built-images || code=$?
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --electronics-built-images || code=$?
           printf '%s\n' "$code" > "$out/built-images.exit"
           printf 'built-images exit: %s\n' "$code"
           exit "$code"
@@ -523,6 +575,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-2"
           out="${RUNNER_TEMP}/short20-ab/candidate-2"
           mkdir -p "$out"
           code=0
@@ -534,10 +587,11 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-2"
           out="${RUNNER_TEMP}/short20-ab/candidate-2"
           mkdir -p "$out"
           code=0
-          python3 tools/test_ci_image_transport.py --electronics-pulled-postgres || code=$?
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --electronics-pulled-postgres || code=$?
           printf '%s\n' "$code" > "$out/pulled-postgres.exit"
           printf 'pulled-postgres exit: %s\n' "$code"
           exit "$code"
@@ -545,6 +599,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-2"
           out="${RUNNER_TEMP}/short20-ab/candidate-2"
           mkdir -p "$out"
           code=0
@@ -556,6 +611,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-2"
           out="${RUNNER_TEMP}/short20-ab/candidate-2"
           mkdir -p "$out"
           code=0
@@ -567,6 +623,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-2"
           out="${RUNNER_TEMP}/short20-ab/candidate-2"
           mkdir -p "$out"
           fails=0
@@ -582,6 +639,7 @@ jobs:
         timeout-minutes: 30
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-2"
           out="${RUNNER_TEMP}/short20-ab/candidate-2"
           mkdir -p "$out"
           code=0
@@ -596,6 +654,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-2"
           out="${RUNNER_TEMP}/short20-ab/candidate-2"
           mkdir -p "$out"
           code=0
@@ -610,10 +669,12 @@ jobs:
           ref: ${{ env.ASA_BASE_SHA }}
           persist-credentials: false
           fetch-depth: 0
+          path: source-baseline-3
 
       - name: Select target baseline-3
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-3"
           out="${RUNNER_TEMP}/short20-ab/baseline-3"
           mkdir -p "$out"
           out="${RUNNER_TEMP}/short20-ab/baseline-3"
@@ -621,6 +682,7 @@ jobs:
           printf '%s\n' '50ba580652d08ef442408571dee607d2ad886aa5' > "$out/sha.txt"
           {
             echo 'RUN_LABEL=baseline-3'
+            echo "ASA_CI_SOURCE_ROOT=$GITHUB_WORKSPACE/source-baseline-3"
             echo "RUN_SHA=$(cat "$out/sha.txt")"
             echo "ASA_BUILD_REVISION=50ba580652d08ef442408571dee607d2ad886aa5"
             echo "ASA_ELECTRONICS_EXPECTED_SHA=50ba580652d08ef442408571dee607d2ad886aa5"
@@ -631,11 +693,12 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-3"
           out="${RUNNER_TEMP}/short20-ab/baseline-3"
           mkdir -p "$out"
           fails=0
-          python3 tools/test_ci_image_transport.py --prepare-electronics-postgres || fails=$((fails+1))
-          python3 tools/test_ci_image_transport.py --electronics-compose-model-check || fails=$((fails+1))
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --prepare-electronics-postgres || fails=$((fails+1))
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --electronics-compose-model-check || fails=$((fails+1))
           printf '%s\n' "$fails" > "$out/prepare.exit"
           printf 'prepare failures: %s\n' "$fails"
           exit "$fails"
@@ -644,6 +707,7 @@ jobs:
         timeout-minutes: 30
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-3"
           out="${RUNNER_TEMP}/short20-ab/baseline-3"
           mkdir -p "$out"
           code=0
@@ -655,10 +719,11 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-3"
           out="${RUNNER_TEMP}/short20-ab/baseline-3"
           mkdir -p "$out"
           code=0
-          python3 tools/test_ci_image_transport.py --electronics-built-images || code=$?
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --electronics-built-images || code=$?
           printf '%s\n' "$code" > "$out/built-images.exit"
           printf 'built-images exit: %s\n' "$code"
           exit "$code"
@@ -666,6 +731,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-3"
           out="${RUNNER_TEMP}/short20-ab/baseline-3"
           mkdir -p "$out"
           code=0
@@ -677,10 +743,11 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-3"
           out="${RUNNER_TEMP}/short20-ab/baseline-3"
           mkdir -p "$out"
           code=0
-          python3 tools/test_ci_image_transport.py --electronics-pulled-postgres || code=$?
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --electronics-pulled-postgres || code=$?
           printf '%s\n' "$code" > "$out/pulled-postgres.exit"
           printf 'pulled-postgres exit: %s\n' "$code"
           exit "$code"
@@ -688,6 +755,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-3"
           out="${RUNNER_TEMP}/short20-ab/baseline-3"
           mkdir -p "$out"
           code=0
@@ -699,6 +767,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-3"
           out="${RUNNER_TEMP}/short20-ab/baseline-3"
           mkdir -p "$out"
           code=0
@@ -710,6 +779,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-3"
           out="${RUNNER_TEMP}/short20-ab/baseline-3"
           mkdir -p "$out"
           fails=0
@@ -725,6 +795,7 @@ jobs:
         timeout-minutes: 30
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-3"
           out="${RUNNER_TEMP}/short20-ab/baseline-3"
           mkdir -p "$out"
           code=0
@@ -739,6 +810,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-baseline-3"
           out="${RUNNER_TEMP}/short20-ab/baseline-3"
           mkdir -p "$out"
           code=0
@@ -753,10 +825,12 @@ jobs:
           ref: ${{ env.ASA_CANDIDATE_SHA }}
           persist-credentials: false
           fetch-depth: 0
+          path: source-candidate-3
 
       - name: Select target candidate-3
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-3"
           out="${RUNNER_TEMP}/short20-ab/candidate-3"
           mkdir -p "$out"
           out="${RUNNER_TEMP}/short20-ab/candidate-3"
@@ -764,6 +838,7 @@ jobs:
           printf '%s\n' 'c0bdd3795a7fa0695621b77a0fce3f82eb5836e7' > "$out/sha.txt"
           {
             echo 'RUN_LABEL=candidate-3'
+            echo "ASA_CI_SOURCE_ROOT=$GITHUB_WORKSPACE/source-candidate-3"
             echo "RUN_SHA=$(cat "$out/sha.txt")"
             echo "ASA_BUILD_REVISION=c0bdd3795a7fa0695621b77a0fce3f82eb5836e7"
             echo "ASA_ELECTRONICS_EXPECTED_SHA=c0bdd3795a7fa0695621b77a0fce3f82eb5836e7"
@@ -774,11 +849,12 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-3"
           out="${RUNNER_TEMP}/short20-ab/candidate-3"
           mkdir -p "$out"
           fails=0
-          python3 tools/test_ci_image_transport.py --prepare-electronics-postgres || fails=$((fails+1))
-          python3 tools/test_ci_image_transport.py --electronics-compose-model-check || fails=$((fails+1))
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --prepare-electronics-postgres || fails=$((fails+1))
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --electronics-compose-model-check || fails=$((fails+1))
           printf '%s\n' "$fails" > "$out/prepare.exit"
           printf 'prepare failures: %s\n' "$fails"
           exit "$fails"
@@ -787,6 +863,7 @@ jobs:
         timeout-minutes: 30
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-3"
           out="${RUNNER_TEMP}/short20-ab/candidate-3"
           mkdir -p "$out"
           code=0
@@ -798,10 +875,11 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-3"
           out="${RUNNER_TEMP}/short20-ab/candidate-3"
           mkdir -p "$out"
           code=0
-          python3 tools/test_ci_image_transport.py --electronics-built-images || code=$?
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --electronics-built-images || code=$?
           printf '%s\n' "$code" > "$out/built-images.exit"
           printf 'built-images exit: %s\n' "$code"
           exit "$code"
@@ -809,6 +887,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-3"
           out="${RUNNER_TEMP}/short20-ab/candidate-3"
           mkdir -p "$out"
           code=0
@@ -820,10 +899,11 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-3"
           out="${RUNNER_TEMP}/short20-ab/candidate-3"
           mkdir -p "$out"
           code=0
-          python3 tools/test_ci_image_transport.py --electronics-pulled-postgres || code=$?
+          python3 "$GITHUB_WORKSPACE/tools/test_ci_image_transport.py" --electronics-pulled-postgres || code=$?
           printf '%s\n' "$code" > "$out/pulled-postgres.exit"
           printf 'pulled-postgres exit: %s\n' "$code"
           exit "$code"
@@ -831,6 +911,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-3"
           out="${RUNNER_TEMP}/short20-ab/candidate-3"
           mkdir -p "$out"
           code=0
@@ -842,6 +923,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-3"
           out="${RUNNER_TEMP}/short20-ab/candidate-3"
           mkdir -p "$out"
           code=0
@@ -853,6 +935,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-3"
           out="${RUNNER_TEMP}/short20-ab/candidate-3"
           mkdir -p "$out"
           fails=0
@@ -868,6 +951,7 @@ jobs:
         timeout-minutes: 30
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-3"
           out="${RUNNER_TEMP}/short20-ab/candidate-3"
           mkdir -p "$out"
           code=0
@@ -882,6 +966,7 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
+          cd "$GITHUB_WORKSPACE/source-candidate-3"
           out="${RUNNER_TEMP}/short20-ab/candidate-3"
           mkdir -p "$out"
           code=0
