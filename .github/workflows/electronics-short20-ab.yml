@@ -9,6 +9,9 @@ run-name: Short20 A/B 20261206 run ${{ github.run_id }}
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - diagnostics/short20-ab-20261206
 
 permissions:
   contents: read
