@@ -1,0 +1,953 @@
+# Diagnostic A/B qualification of the short20 integrated-duty failure seen on PR #1404
+# (head c0bdd3795a7fa0695621b77a0fce3f82eb5836e7, run 47077882576, step 18 of the s2
+# browser job). Six sequential runs on one ubuntu-24.04 runner: baseline 50ba5806 and
+# candidate c0bdd379, three runs each, alternating to spread load-timing effects.
+# Every command, tool version, image digest, environment variable and threshold is the
+# one used by .github/workflows/electronics-r4-m1-focused.yml. Nothing is relaxed here.
+name: Electronics Short20 A/B Diagnostics
+run-name: Short20 A/B 20261206 run ${{ github.run_id }}
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CI: 'true'
+  NX_SKIP_NX_CACHE: 'true'
+  ASA_ELECTRONICS_QUALIFICATION_PROFILE: strict-real-time
+  ASA_ELECTRONICS_FAILURE_REPORT: 'true'
+  ASA_TEST_UID: '1000'
+  ASA_TEST_GID: '1000'
+  ASA_BASE_SHA: 50ba580652d08ef442408571dee607d2ad886aa5
+  ASA_CANDIDATE_SHA: c0bdd3795a7fa0695621b77a0fce3f82eb5836e7
+
+jobs:
+  short20-ab:
+    name: Sequential short20 A/B clock-reference qualification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - name: Checkout baseline-1 (50ba580)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.ASA_BASE_SHA }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Select target baseline-1
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-1"
+          mkdir -p "$out"
+          out="${RUNNER_TEMP}/short20-ab/baseline-1"
+          mkdir -p "$out"
+          printf '%s\n' '50ba580652d08ef442408571dee607d2ad886aa5' > "$out/sha.txt"
+          {
+            echo 'RUN_LABEL=baseline-1'
+            echo "RUN_SHA=$(cat "$out/sha.txt")"
+            echo "ASA_BUILD_REVISION=50ba580652d08ef442408571dee607d2ad886aa5"
+            echo "ASA_ELECTRONICS_EXPECTED_SHA=50ba580652d08ef442408571dee607d2ad886aa5"
+            echo "ASA_IMAGE_TAG=50ba580652d08ef442408571dee607d2ad886aa5"
+            echo 'COMPOSE_PROJECT_NAME=asa-lab-short20-ab-baseline-1'
+          } >> "$GITHUB_ENV"
+      - name: Prepare image-only PostgreSQL transport baseline-1
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-1"
+          mkdir -p "$out"
+          fails=0
+          python3 tools/test_ci_image_transport.py --prepare-electronics-postgres || fails=$((fails+1))
+          python3 tools/test_ci_image_transport.py --electronics-compose-model-check || fails=$((fails+1))
+          printf '%s\n' "$fails" > "$out/prepare.exit"
+          printf 'prepare failures: %s\n' "$fails"
+          exit "$fails"
+      - name: Build isolated Electronics browser images baseline-1
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-1"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test build --build-arg NODE_IMAGE=mirror.gcr.io/library/node@sha256:43aeff40f4afc22e83f7589a2f37e111cff5ca84529571f1c8415bcc5fcc21b2 --build-arg CADDY_IMAGE=mirror.gcr.io/library/caddy@sha256:d8c17a862962def15cde69863a3a463f25a2664942eafd7bdbf050e9c3116b83 --build-arg BUILDKIT_SYNTAX=mirror.gcr.io/docker/dockerfile@sha256:b5f3b260a9678e1d83d2fce86eeddf79420b79147eaba2a25986f47133d73720 migration api web test-runner || code=$?
+          printf '%s\n' "$code" > "$out/build.exit"
+          printf 'build exit: %s\n' "$code"
+          exit "$code"
+      - name: Verify original base layers and exact source revision baseline-1
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-1"
+          mkdir -p "$out"
+          code=0
+          python3 tools/test_ci_image_transport.py --electronics-built-images || code=$?
+          printf '%s\n' "$code" > "$out/built-images.exit"
+          printf 'built-images exit: %s\n' "$code"
+          exit "$code"
+      - name: Start isolated PostgreSQL baseline-1
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-1"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test up -d --wait --wait-timeout 120 postgres || code=$?
+          printf '%s\n' "$code" > "$out/postgres.exit"
+          printf 'postgres exit: %s\n' "$code"
+          exit "$code"
+      - name: Verify original PostgreSQL image identity baseline-1
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-1"
+          mkdir -p "$out"
+          code=0
+          python3 tools/test_ci_image_transport.py --electronics-pulled-postgres || code=$?
+          printf '%s\n' "$code" > "$out/pulled-postgres.exit"
+          printf 'pulled-postgres exit: %s\n' "$code"
+          exit "$code"
+      - name: Apply isolated migrations baseline-1
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-1"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test run --rm --no-deps migration || code=$?
+          printf '%s\n' "$code" > "$out/migration.exit"
+          printf 'migration exit: %s\n' "$code"
+          exit "$code"
+      - name: Start Electronics API and Web baseline-1
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-1"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test up -d --wait --wait-timeout 240 --no-deps api web || code=$?
+          printf '%s\n' "$code" > "$out/api-web.exit"
+          printf 'api-web exit: %s\n' "$code"
+          exit "$code"
+      - name: Prequalify assigned Electronics clock runner baseline-1
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-1"
+          mkdir -p "$out"
+          fails=0
+          mkdir -p "$out"
+          chmod 0777 "$out"
+          python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$RUN_SHA" 'baseline-1' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$out/identity.json" || fails=$((fails+1))
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test run --rm --no-deps -T test-runner python3 tools/electronics-runner-timing.py test-runner before > "$out/assignment.json" || fails=$((fails+1))
+          printf '%s\n' "$fails" > "$out/prequalify.exit"
+          printf 'prequalify failures: %s\n' "$fails"
+          exit "$fails"
+      - name: Clock-reference qualification baseline-1
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-1"
+          mkdir -p "$out"
+          code=0
+          mkdir -p "$out/reports" "$out/artifacts"
+          chmod 0777 "$out/reports" "$out/artifacts"
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test run --rm --no-deps -e NX_SKIP_NX_CACHE=true -e ASA_ELECTRONICS_EXPECTED_SHA -e ASA_ELECTRONICS_QUALIFICATION_PROFILE --volume "$out/reports:/workspace/reports" --volume "$out/artifacts:/workspace/e2e/artifacts" test-runner python3 tools/electronics-clock-reference.py reference || code=$?
+          printf '%s\n' "$code" > "$out/reference.exit"
+          printf 'clock-reference exit: %s\n' "$code"
+          exit "$code"
+      - name: Remove isolated test stack baseline-1
+        if: always()
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-1"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test down -v --remove-orphans || code=$?
+          printf '%s\n' "$code" > "$out/teardown.exit"
+          printf 'teardown exit: %s\n' "$code"
+          exit "$code"
+
+      - name: Checkout candidate-1 (c0bdd37)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.ASA_CANDIDATE_SHA }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Select target candidate-1
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-1"
+          mkdir -p "$out"
+          out="${RUNNER_TEMP}/short20-ab/candidate-1"
+          mkdir -p "$out"
+          printf '%s\n' 'c0bdd3795a7fa0695621b77a0fce3f82eb5836e7' > "$out/sha.txt"
+          {
+            echo 'RUN_LABEL=candidate-1'
+            echo "RUN_SHA=$(cat "$out/sha.txt")"
+            echo "ASA_BUILD_REVISION=c0bdd3795a7fa0695621b77a0fce3f82eb5836e7"
+            echo "ASA_ELECTRONICS_EXPECTED_SHA=c0bdd3795a7fa0695621b77a0fce3f82eb5836e7"
+            echo "ASA_IMAGE_TAG=c0bdd3795a7fa0695621b77a0fce3f82eb5836e7"
+            echo 'COMPOSE_PROJECT_NAME=asa-lab-short20-ab-candidate-1'
+          } >> "$GITHUB_ENV"
+      - name: Prepare image-only PostgreSQL transport candidate-1
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-1"
+          mkdir -p "$out"
+          fails=0
+          python3 tools/test_ci_image_transport.py --prepare-electronics-postgres || fails=$((fails+1))
+          python3 tools/test_ci_image_transport.py --electronics-compose-model-check || fails=$((fails+1))
+          printf '%s\n' "$fails" > "$out/prepare.exit"
+          printf 'prepare failures: %s\n' "$fails"
+          exit "$fails"
+      - name: Build isolated Electronics browser images candidate-1
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-1"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test build --build-arg NODE_IMAGE=mirror.gcr.io/library/node@sha256:43aeff40f4afc22e83f7589a2f37e111cff5ca84529571f1c8415bcc5fcc21b2 --build-arg CADDY_IMAGE=mirror.gcr.io/library/caddy@sha256:d8c17a862962def15cde69863a3a463f25a2664942eafd7bdbf050e9c3116b83 --build-arg BUILDKIT_SYNTAX=mirror.gcr.io/docker/dockerfile@sha256:b5f3b260a9678e1d83d2fce86eeddf79420b79147eaba2a25986f47133d73720 migration api web test-runner || code=$?
+          printf '%s\n' "$code" > "$out/build.exit"
+          printf 'build exit: %s\n' "$code"
+          exit "$code"
+      - name: Verify original base layers and exact source revision candidate-1
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-1"
+          mkdir -p "$out"
+          code=0
+          python3 tools/test_ci_image_transport.py --electronics-built-images || code=$?
+          printf '%s\n' "$code" > "$out/built-images.exit"
+          printf 'built-images exit: %s\n' "$code"
+          exit "$code"
+      - name: Start isolated PostgreSQL candidate-1
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-1"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test up -d --wait --wait-timeout 120 postgres || code=$?
+          printf '%s\n' "$code" > "$out/postgres.exit"
+          printf 'postgres exit: %s\n' "$code"
+          exit "$code"
+      - name: Verify original PostgreSQL image identity candidate-1
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-1"
+          mkdir -p "$out"
+          code=0
+          python3 tools/test_ci_image_transport.py --electronics-pulled-postgres || code=$?
+          printf '%s\n' "$code" > "$out/pulled-postgres.exit"
+          printf 'pulled-postgres exit: %s\n' "$code"
+          exit "$code"
+      - name: Apply isolated migrations candidate-1
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-1"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test run --rm --no-deps migration || code=$?
+          printf '%s\n' "$code" > "$out/migration.exit"
+          printf 'migration exit: %s\n' "$code"
+          exit "$code"
+      - name: Start Electronics API and Web candidate-1
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-1"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test up -d --wait --wait-timeout 240 --no-deps api web || code=$?
+          printf '%s\n' "$code" > "$out/api-web.exit"
+          printf 'api-web exit: %s\n' "$code"
+          exit "$code"
+      - name: Prequalify assigned Electronics clock runner candidate-1
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-1"
+          mkdir -p "$out"
+          fails=0
+          mkdir -p "$out"
+          chmod 0777 "$out"
+          python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$RUN_SHA" 'candidate-1' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$out/identity.json" || fails=$((fails+1))
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test run --rm --no-deps -T test-runner python3 tools/electronics-runner-timing.py test-runner before > "$out/assignment.json" || fails=$((fails+1))
+          printf '%s\n' "$fails" > "$out/prequalify.exit"
+          printf 'prequalify failures: %s\n' "$fails"
+          exit "$fails"
+      - name: Clock-reference qualification candidate-1
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-1"
+          mkdir -p "$out"
+          code=0
+          mkdir -p "$out/reports" "$out/artifacts"
+          chmod 0777 "$out/reports" "$out/artifacts"
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test run --rm --no-deps -e NX_SKIP_NX_CACHE=true -e ASA_ELECTRONICS_EXPECTED_SHA -e ASA_ELECTRONICS_QUALIFICATION_PROFILE --volume "$out/reports:/workspace/reports" --volume "$out/artifacts:/workspace/e2e/artifacts" test-runner python3 tools/electronics-clock-reference.py reference || code=$?
+          printf '%s\n' "$code" > "$out/reference.exit"
+          printf 'clock-reference exit: %s\n' "$code"
+          exit "$code"
+      - name: Remove isolated test stack candidate-1
+        if: always()
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-1"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test down -v --remove-orphans || code=$?
+          printf '%s\n' "$code" > "$out/teardown.exit"
+          printf 'teardown exit: %s\n' "$code"
+          exit "$code"
+
+      - name: Checkout baseline-2 (50ba580)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.ASA_BASE_SHA }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Select target baseline-2
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-2"
+          mkdir -p "$out"
+          out="${RUNNER_TEMP}/short20-ab/baseline-2"
+          mkdir -p "$out"
+          printf '%s\n' '50ba580652d08ef442408571dee607d2ad886aa5' > "$out/sha.txt"
+          {
+            echo 'RUN_LABEL=baseline-2'
+            echo "RUN_SHA=$(cat "$out/sha.txt")"
+            echo "ASA_BUILD_REVISION=50ba580652d08ef442408571dee607d2ad886aa5"
+            echo "ASA_ELECTRONICS_EXPECTED_SHA=50ba580652d08ef442408571dee607d2ad886aa5"
+            echo "ASA_IMAGE_TAG=50ba580652d08ef442408571dee607d2ad886aa5"
+            echo 'COMPOSE_PROJECT_NAME=asa-lab-short20-ab-baseline-2'
+          } >> "$GITHUB_ENV"
+      - name: Prepare image-only PostgreSQL transport baseline-2
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-2"
+          mkdir -p "$out"
+          fails=0
+          python3 tools/test_ci_image_transport.py --prepare-electronics-postgres || fails=$((fails+1))
+          python3 tools/test_ci_image_transport.py --electronics-compose-model-check || fails=$((fails+1))
+          printf '%s\n' "$fails" > "$out/prepare.exit"
+          printf 'prepare failures: %s\n' "$fails"
+          exit "$fails"
+      - name: Build isolated Electronics browser images baseline-2
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-2"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test build --build-arg NODE_IMAGE=mirror.gcr.io/library/node@sha256:43aeff40f4afc22e83f7589a2f37e111cff5ca84529571f1c8415bcc5fcc21b2 --build-arg CADDY_IMAGE=mirror.gcr.io/library/caddy@sha256:d8c17a862962def15cde69863a3a463f25a2664942eafd7bdbf050e9c3116b83 --build-arg BUILDKIT_SYNTAX=mirror.gcr.io/docker/dockerfile@sha256:b5f3b260a9678e1d83d2fce86eeddf79420b79147eaba2a25986f47133d73720 migration api web test-runner || code=$?
+          printf '%s\n' "$code" > "$out/build.exit"
+          printf 'build exit: %s\n' "$code"
+          exit "$code"
+      - name: Verify original base layers and exact source revision baseline-2
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-2"
+          mkdir -p "$out"
+          code=0
+          python3 tools/test_ci_image_transport.py --electronics-built-images || code=$?
+          printf '%s\n' "$code" > "$out/built-images.exit"
+          printf 'built-images exit: %s\n' "$code"
+          exit "$code"
+      - name: Start isolated PostgreSQL baseline-2
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-2"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test up -d --wait --wait-timeout 120 postgres || code=$?
+          printf '%s\n' "$code" > "$out/postgres.exit"
+          printf 'postgres exit: %s\n' "$code"
+          exit "$code"
+      - name: Verify original PostgreSQL image identity baseline-2
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-2"
+          mkdir -p "$out"
+          code=0
+          python3 tools/test_ci_image_transport.py --electronics-pulled-postgres || code=$?
+          printf '%s\n' "$code" > "$out/pulled-postgres.exit"
+          printf 'pulled-postgres exit: %s\n' "$code"
+          exit "$code"
+      - name: Apply isolated migrations baseline-2
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-2"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test run --rm --no-deps migration || code=$?
+          printf '%s\n' "$code" > "$out/migration.exit"
+          printf 'migration exit: %s\n' "$code"
+          exit "$code"
+      - name: Start Electronics API and Web baseline-2
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-2"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test up -d --wait --wait-timeout 240 --no-deps api web || code=$?
+          printf '%s\n' "$code" > "$out/api-web.exit"
+          printf 'api-web exit: %s\n' "$code"
+          exit "$code"
+      - name: Prequalify assigned Electronics clock runner baseline-2
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-2"
+          mkdir -p "$out"
+          fails=0
+          mkdir -p "$out"
+          chmod 0777 "$out"
+          python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$RUN_SHA" 'baseline-2' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$out/identity.json" || fails=$((fails+1))
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test run --rm --no-deps -T test-runner python3 tools/electronics-runner-timing.py test-runner before > "$out/assignment.json" || fails=$((fails+1))
+          printf '%s\n' "$fails" > "$out/prequalify.exit"
+          printf 'prequalify failures: %s\n' "$fails"
+          exit "$fails"
+      - name: Clock-reference qualification baseline-2
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-2"
+          mkdir -p "$out"
+          code=0
+          mkdir -p "$out/reports" "$out/artifacts"
+          chmod 0777 "$out/reports" "$out/artifacts"
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test run --rm --no-deps -e NX_SKIP_NX_CACHE=true -e ASA_ELECTRONICS_EXPECTED_SHA -e ASA_ELECTRONICS_QUALIFICATION_PROFILE --volume "$out/reports:/workspace/reports" --volume "$out/artifacts:/workspace/e2e/artifacts" test-runner python3 tools/electronics-clock-reference.py reference || code=$?
+          printf '%s\n' "$code" > "$out/reference.exit"
+          printf 'clock-reference exit: %s\n' "$code"
+          exit "$code"
+      - name: Remove isolated test stack baseline-2
+        if: always()
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-2"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test down -v --remove-orphans || code=$?
+          printf '%s\n' "$code" > "$out/teardown.exit"
+          printf 'teardown exit: %s\n' "$code"
+          exit "$code"
+
+      - name: Checkout candidate-2 (c0bdd37)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.ASA_CANDIDATE_SHA }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Select target candidate-2
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-2"
+          mkdir -p "$out"
+          out="${RUNNER_TEMP}/short20-ab/candidate-2"
+          mkdir -p "$out"
+          printf '%s\n' 'c0bdd3795a7fa0695621b77a0fce3f82eb5836e7' > "$out/sha.txt"
+          {
+            echo 'RUN_LABEL=candidate-2'
+            echo "RUN_SHA=$(cat "$out/sha.txt")"
+            echo "ASA_BUILD_REVISION=c0bdd3795a7fa0695621b77a0fce3f82eb5836e7"
+            echo "ASA_ELECTRONICS_EXPECTED_SHA=c0bdd3795a7fa0695621b77a0fce3f82eb5836e7"
+            echo "ASA_IMAGE_TAG=c0bdd3795a7fa0695621b77a0fce3f82eb5836e7"
+            echo 'COMPOSE_PROJECT_NAME=asa-lab-short20-ab-candidate-2'
+          } >> "$GITHUB_ENV"
+      - name: Prepare image-only PostgreSQL transport candidate-2
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-2"
+          mkdir -p "$out"
+          fails=0
+          python3 tools/test_ci_image_transport.py --prepare-electronics-postgres || fails=$((fails+1))
+          python3 tools/test_ci_image_transport.py --electronics-compose-model-check || fails=$((fails+1))
+          printf '%s\n' "$fails" > "$out/prepare.exit"
+          printf 'prepare failures: %s\n' "$fails"
+          exit "$fails"
+      - name: Build isolated Electronics browser images candidate-2
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-2"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test build --build-arg NODE_IMAGE=mirror.gcr.io/library/node@sha256:43aeff40f4afc22e83f7589a2f37e111cff5ca84529571f1c8415bcc5fcc21b2 --build-arg CADDY_IMAGE=mirror.gcr.io/library/caddy@sha256:d8c17a862962def15cde69863a3a463f25a2664942eafd7bdbf050e9c3116b83 --build-arg BUILDKIT_SYNTAX=mirror.gcr.io/docker/dockerfile@sha256:b5f3b260a9678e1d83d2fce86eeddf79420b79147eaba2a25986f47133d73720 migration api web test-runner || code=$?
+          printf '%s\n' "$code" > "$out/build.exit"
+          printf 'build exit: %s\n' "$code"
+          exit "$code"
+      - name: Verify original base layers and exact source revision candidate-2
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-2"
+          mkdir -p "$out"
+          code=0
+          python3 tools/test_ci_image_transport.py --electronics-built-images || code=$?
+          printf '%s\n' "$code" > "$out/built-images.exit"
+          printf 'built-images exit: %s\n' "$code"
+          exit "$code"
+      - name: Start isolated PostgreSQL candidate-2
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-2"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test up -d --wait --wait-timeout 120 postgres || code=$?
+          printf '%s\n' "$code" > "$out/postgres.exit"
+          printf 'postgres exit: %s\n' "$code"
+          exit "$code"
+      - name: Verify original PostgreSQL image identity candidate-2
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-2"
+          mkdir -p "$out"
+          code=0
+          python3 tools/test_ci_image_transport.py --electronics-pulled-postgres || code=$?
+          printf '%s\n' "$code" > "$out/pulled-postgres.exit"
+          printf 'pulled-postgres exit: %s\n' "$code"
+          exit "$code"
+      - name: Apply isolated migrations candidate-2
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-2"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test run --rm --no-deps migration || code=$?
+          printf '%s\n' "$code" > "$out/migration.exit"
+          printf 'migration exit: %s\n' "$code"
+          exit "$code"
+      - name: Start Electronics API and Web candidate-2
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-2"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test up -d --wait --wait-timeout 240 --no-deps api web || code=$?
+          printf '%s\n' "$code" > "$out/api-web.exit"
+          printf 'api-web exit: %s\n' "$code"
+          exit "$code"
+      - name: Prequalify assigned Electronics clock runner candidate-2
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-2"
+          mkdir -p "$out"
+          fails=0
+          mkdir -p "$out"
+          chmod 0777 "$out"
+          python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$RUN_SHA" 'candidate-2' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$out/identity.json" || fails=$((fails+1))
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test run --rm --no-deps -T test-runner python3 tools/electronics-runner-timing.py test-runner before > "$out/assignment.json" || fails=$((fails+1))
+          printf '%s\n' "$fails" > "$out/prequalify.exit"
+          printf 'prequalify failures: %s\n' "$fails"
+          exit "$fails"
+      - name: Clock-reference qualification candidate-2
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-2"
+          mkdir -p "$out"
+          code=0
+          mkdir -p "$out/reports" "$out/artifacts"
+          chmod 0777 "$out/reports" "$out/artifacts"
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test run --rm --no-deps -e NX_SKIP_NX_CACHE=true -e ASA_ELECTRONICS_EXPECTED_SHA -e ASA_ELECTRONICS_QUALIFICATION_PROFILE --volume "$out/reports:/workspace/reports" --volume "$out/artifacts:/workspace/e2e/artifacts" test-runner python3 tools/electronics-clock-reference.py reference || code=$?
+          printf '%s\n' "$code" > "$out/reference.exit"
+          printf 'clock-reference exit: %s\n' "$code"
+          exit "$code"
+      - name: Remove isolated test stack candidate-2
+        if: always()
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-2"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test down -v --remove-orphans || code=$?
+          printf '%s\n' "$code" > "$out/teardown.exit"
+          printf 'teardown exit: %s\n' "$code"
+          exit "$code"
+
+      - name: Checkout baseline-3 (50ba580)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.ASA_BASE_SHA }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Select target baseline-3
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-3"
+          mkdir -p "$out"
+          out="${RUNNER_TEMP}/short20-ab/baseline-3"
+          mkdir -p "$out"
+          printf '%s\n' '50ba580652d08ef442408571dee607d2ad886aa5' > "$out/sha.txt"
+          {
+            echo 'RUN_LABEL=baseline-3'
+            echo "RUN_SHA=$(cat "$out/sha.txt")"
+            echo "ASA_BUILD_REVISION=50ba580652d08ef442408571dee607d2ad886aa5"
+            echo "ASA_ELECTRONICS_EXPECTED_SHA=50ba580652d08ef442408571dee607d2ad886aa5"
+            echo "ASA_IMAGE_TAG=50ba580652d08ef442408571dee607d2ad886aa5"
+            echo 'COMPOSE_PROJECT_NAME=asa-lab-short20-ab-baseline-3'
+          } >> "$GITHUB_ENV"
+      - name: Prepare image-only PostgreSQL transport baseline-3
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-3"
+          mkdir -p "$out"
+          fails=0
+          python3 tools/test_ci_image_transport.py --prepare-electronics-postgres || fails=$((fails+1))
+          python3 tools/test_ci_image_transport.py --electronics-compose-model-check || fails=$((fails+1))
+          printf '%s\n' "$fails" > "$out/prepare.exit"
+          printf 'prepare failures: %s\n' "$fails"
+          exit "$fails"
+      - name: Build isolated Electronics browser images baseline-3
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-3"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test build --build-arg NODE_IMAGE=mirror.gcr.io/library/node@sha256:43aeff40f4afc22e83f7589a2f37e111cff5ca84529571f1c8415bcc5fcc21b2 --build-arg CADDY_IMAGE=mirror.gcr.io/library/caddy@sha256:d8c17a862962def15cde69863a3a463f25a2664942eafd7bdbf050e9c3116b83 --build-arg BUILDKIT_SYNTAX=mirror.gcr.io/docker/dockerfile@sha256:b5f3b260a9678e1d83d2fce86eeddf79420b79147eaba2a25986f47133d73720 migration api web test-runner || code=$?
+          printf '%s\n' "$code" > "$out/build.exit"
+          printf 'build exit: %s\n' "$code"
+          exit "$code"
+      - name: Verify original base layers and exact source revision baseline-3
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-3"
+          mkdir -p "$out"
+          code=0
+          python3 tools/test_ci_image_transport.py --electronics-built-images || code=$?
+          printf '%s\n' "$code" > "$out/built-images.exit"
+          printf 'built-images exit: %s\n' "$code"
+          exit "$code"
+      - name: Start isolated PostgreSQL baseline-3
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-3"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test up -d --wait --wait-timeout 120 postgres || code=$?
+          printf '%s\n' "$code" > "$out/postgres.exit"
+          printf 'postgres exit: %s\n' "$code"
+          exit "$code"
+      - name: Verify original PostgreSQL image identity baseline-3
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-3"
+          mkdir -p "$out"
+          code=0
+          python3 tools/test_ci_image_transport.py --electronics-pulled-postgres || code=$?
+          printf '%s\n' "$code" > "$out/pulled-postgres.exit"
+          printf 'pulled-postgres exit: %s\n' "$code"
+          exit "$code"
+      - name: Apply isolated migrations baseline-3
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-3"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test run --rm --no-deps migration || code=$?
+          printf '%s\n' "$code" > "$out/migration.exit"
+          printf 'migration exit: %s\n' "$code"
+          exit "$code"
+      - name: Start Electronics API and Web baseline-3
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-3"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test up -d --wait --wait-timeout 240 --no-deps api web || code=$?
+          printf '%s\n' "$code" > "$out/api-web.exit"
+          printf 'api-web exit: %s\n' "$code"
+          exit "$code"
+      - name: Prequalify assigned Electronics clock runner baseline-3
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-3"
+          mkdir -p "$out"
+          fails=0
+          mkdir -p "$out"
+          chmod 0777 "$out"
+          python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$RUN_SHA" 'baseline-3' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$out/identity.json" || fails=$((fails+1))
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test run --rm --no-deps -T test-runner python3 tools/electronics-runner-timing.py test-runner before > "$out/assignment.json" || fails=$((fails+1))
+          printf '%s\n' "$fails" > "$out/prequalify.exit"
+          printf 'prequalify failures: %s\n' "$fails"
+          exit "$fails"
+      - name: Clock-reference qualification baseline-3
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-3"
+          mkdir -p "$out"
+          code=0
+          mkdir -p "$out/reports" "$out/artifacts"
+          chmod 0777 "$out/reports" "$out/artifacts"
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test run --rm --no-deps -e NX_SKIP_NX_CACHE=true -e ASA_ELECTRONICS_EXPECTED_SHA -e ASA_ELECTRONICS_QUALIFICATION_PROFILE --volume "$out/reports:/workspace/reports" --volume "$out/artifacts:/workspace/e2e/artifacts" test-runner python3 tools/electronics-clock-reference.py reference || code=$?
+          printf '%s\n' "$code" > "$out/reference.exit"
+          printf 'clock-reference exit: %s\n' "$code"
+          exit "$code"
+      - name: Remove isolated test stack baseline-3
+        if: always()
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/baseline-3"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test down -v --remove-orphans || code=$?
+          printf '%s\n' "$code" > "$out/teardown.exit"
+          printf 'teardown exit: %s\n' "$code"
+          exit "$code"
+
+      - name: Checkout candidate-3 (c0bdd37)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.ASA_CANDIDATE_SHA }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Select target candidate-3
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-3"
+          mkdir -p "$out"
+          out="${RUNNER_TEMP}/short20-ab/candidate-3"
+          mkdir -p "$out"
+          printf '%s\n' 'c0bdd3795a7fa0695621b77a0fce3f82eb5836e7' > "$out/sha.txt"
+          {
+            echo 'RUN_LABEL=candidate-3'
+            echo "RUN_SHA=$(cat "$out/sha.txt")"
+            echo "ASA_BUILD_REVISION=c0bdd3795a7fa0695621b77a0fce3f82eb5836e7"
+            echo "ASA_ELECTRONICS_EXPECTED_SHA=c0bdd3795a7fa0695621b77a0fce3f82eb5836e7"
+            echo "ASA_IMAGE_TAG=c0bdd3795a7fa0695621b77a0fce3f82eb5836e7"
+            echo 'COMPOSE_PROJECT_NAME=asa-lab-short20-ab-candidate-3'
+          } >> "$GITHUB_ENV"
+      - name: Prepare image-only PostgreSQL transport candidate-3
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-3"
+          mkdir -p "$out"
+          fails=0
+          python3 tools/test_ci_image_transport.py --prepare-electronics-postgres || fails=$((fails+1))
+          python3 tools/test_ci_image_transport.py --electronics-compose-model-check || fails=$((fails+1))
+          printf '%s\n' "$fails" > "$out/prepare.exit"
+          printf 'prepare failures: %s\n' "$fails"
+          exit "$fails"
+      - name: Build isolated Electronics browser images candidate-3
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-3"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test build --build-arg NODE_IMAGE=mirror.gcr.io/library/node@sha256:43aeff40f4afc22e83f7589a2f37e111cff5ca84529571f1c8415bcc5fcc21b2 --build-arg CADDY_IMAGE=mirror.gcr.io/library/caddy@sha256:d8c17a862962def15cde69863a3a463f25a2664942eafd7bdbf050e9c3116b83 --build-arg BUILDKIT_SYNTAX=mirror.gcr.io/docker/dockerfile@sha256:b5f3b260a9678e1d83d2fce86eeddf79420b79147eaba2a25986f47133d73720 migration api web test-runner || code=$?
+          printf '%s\n' "$code" > "$out/build.exit"
+          printf 'build exit: %s\n' "$code"
+          exit "$code"
+      - name: Verify original base layers and exact source revision candidate-3
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-3"
+          mkdir -p "$out"
+          code=0
+          python3 tools/test_ci_image_transport.py --electronics-built-images || code=$?
+          printf '%s\n' "$code" > "$out/built-images.exit"
+          printf 'built-images exit: %s\n' "$code"
+          exit "$code"
+      - name: Start isolated PostgreSQL candidate-3
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-3"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test up -d --wait --wait-timeout 120 postgres || code=$?
+          printf '%s\n' "$code" > "$out/postgres.exit"
+          printf 'postgres exit: %s\n' "$code"
+          exit "$code"
+      - name: Verify original PostgreSQL image identity candidate-3
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-3"
+          mkdir -p "$out"
+          code=0
+          python3 tools/test_ci_image_transport.py --electronics-pulled-postgres || code=$?
+          printf '%s\n' "$code" > "$out/pulled-postgres.exit"
+          printf 'pulled-postgres exit: %s\n' "$code"
+          exit "$code"
+      - name: Apply isolated migrations candidate-3
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-3"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test run --rm --no-deps migration || code=$?
+          printf '%s\n' "$code" > "$out/migration.exit"
+          printf 'migration exit: %s\n' "$code"
+          exit "$code"
+      - name: Start Electronics API and Web candidate-3
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-3"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test up -d --wait --wait-timeout 240 --no-deps api web || code=$?
+          printf '%s\n' "$code" > "$out/api-web.exit"
+          printf 'api-web exit: %s\n' "$code"
+          exit "$code"
+      - name: Prequalify assigned Electronics clock runner candidate-3
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-3"
+          mkdir -p "$out"
+          fails=0
+          mkdir -p "$out"
+          chmod 0777 "$out"
+          python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$RUN_SHA" 'candidate-3' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$out/identity.json" || fails=$((fails+1))
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test run --rm --no-deps -T test-runner python3 tools/electronics-runner-timing.py test-runner before > "$out/assignment.json" || fails=$((fails+1))
+          printf '%s\n' "$fails" > "$out/prequalify.exit"
+          printf 'prequalify failures: %s\n' "$fails"
+          exit "$fails"
+      - name: Clock-reference qualification candidate-3
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-3"
+          mkdir -p "$out"
+          code=0
+          mkdir -p "$out/reports" "$out/artifacts"
+          chmod 0777 "$out/reports" "$out/artifacts"
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test run --rm --no-deps -e NX_SKIP_NX_CACHE=true -e ASA_ELECTRONICS_EXPECTED_SHA -e ASA_ELECTRONICS_QUALIFICATION_PROFILE --volume "$out/reports:/workspace/reports" --volume "$out/artifacts:/workspace/e2e/artifacts" test-runner python3 tools/electronics-clock-reference.py reference || code=$?
+          printf '%s\n' "$code" > "$out/reference.exit"
+          printf 'clock-reference exit: %s\n' "$code"
+          exit "$code"
+      - name: Remove isolated test stack candidate-3
+        if: always()
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/short20-ab/candidate-3"
+          mkdir -p "$out"
+          code=0
+          docker compose -f compose.yaml -f compose.test.yaml -f .github/compose.registry-ci.yaml -f "$RUNNER_TEMP/asa-electronics-postgres.yaml" --profile test down -v --remove-orphans || code=$?
+          printf '%s\n' "$code" > "$out/teardown.exit"
+          printf 'teardown exit: %s\n' "$code"
+          exit "$code"
+
+      - name: Summarize six-run comparison
+        if: always()
+        run: |
+          set -uo pipefail
+          python3 - <<'PYEOF'
+          import json, os, pathlib
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "short20-ab"
+          rows = []
+          for run_dir in sorted(p for p in root.iterdir() if p.is_dir()):
+              exits = {p.name[:-5]: p.read_text().strip() for p in sorted(run_dir.glob("*.exit"))}
+              short20, duty = [], []
+              ndjson = run_dir / "reports" / "electronics-failures.ndjson"
+              if ndjson.exists():
+                  for line in ndjson.read_text(encoding="utf-8", errors="replace").splitlines():
+                      try:
+                          row = json.loads(line)
+                      except ValueError:
+                          continue
+                      title = "/".join(row.get("titlePath") or [])
+                      if row.get("event") == "testEnd" and "short20" in title:
+                          short20.append({"status": row.get("status"), "expectedStatus": row.get("expectedStatus"), "errors": row.get("errors")})
+              for journal in sorted(run_dir.glob("reports/playwright/**/realtime-682-native.jsonl")):
+                  for line in journal.read_text(encoding="utf-8", errors="replace").splitlines():
+                      try:
+                          row = json.loads(line)
+                      except ValueError:
+                          continue
+                      data = row.get("data") or {}
+                      if row.get("kind") == "short-cycle-result" and data.get("shortMs") == 20:
+                          report = data.get("report") or {}
+                          duty.append({"duty": report.get("duty"), "expectedDuty": report.get("expectedDuty"), "dutyBound": report.get("dutyBound"), "errors": report.get("errors")})
+              rows.append({"run": run_dir.name, "exits": exits, "short20": short20, "integratedDuty": duty})
+          md = ["# Short20 A/B six-run comparison", "",
+          "| run | reference exit | short20 status | duty measured | duty expected | duty bound | errors |",
+          "|---|---|---|---|---|---|---|"]
+          for row in rows:
+              ref = row["exits"].get("reference", "missing")
+              s20 = row["short20"][0]["status"] if row["short20"] else "no-testEnd-record"
+              errs = " | ".join(str(e) for rec in row["short20"] for e in (rec.get("errors") or []))[:600] or "-"
+              if row["integratedDuty"]:
+                  d = row["integratedDuty"][0]
+                  md.append(f"| {row['run']} | {ref} | {s20} | {d.get('duty')} | {d.get('expectedDuty')} | {d.get('dutyBound')} | {errs} |")
+              else:
+                  md.append(f"| {row['run']} | {ref} | {s20} | n/a | n/a | n/a | {errs} |")
+          text = "\n".join(md) + "\n"
+          print(text)
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(text)
+          out = {"runs": rows}
+          root.joinpath("summary.json").write_text(json.dumps(out, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+          bad = [r["run"] for r in rows if any(code not in ("0", "") for code in r["exits"].values())]
+          print(f"runs with recorded non-zero exits: {len(bad)}: {bad}")
+          raise SystemExit(1 if bad or not rows else 0)
+          PYEOF
+      - name: Upload short20 A/B evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: short20-ab-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/short20-ab
+          if-no-files-found: error
+          retention-days: 14
