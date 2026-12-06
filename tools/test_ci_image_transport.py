@@ -29,6 +29,7 @@ GENERAL_OVERLAY_ARGUMENT = ' -f "$RUNNER_TEMP/' + GENERAL_OVERLAY_NAME + '"'
 FOCUSED = ".github/workflows/electronics-r4-m1-focused.yml"
 SCOPED_UI = ".github/workflows/electronics-ui-679-557.yml"
 ARDUINO_GPIO_E2E = ".github/workflows/arduino-settings-native-e2e.yml"
+SHORT20_AB = ".github/workflows/electronics-short20-ab.yml"
 ELECTRONICS_TRANSPORT = "docs/product/electronics/evidence/ci-image-transport-classroom-d13-receipt.json"
 ELECTRONICS_OVERLAY_NAME = "asa-electronics-postgres.yaml"
 ELECTRONICS_OVERLAY_ARGUMENT = ' -f "$RUNNER_TEMP/' + ELECTRONICS_OVERLAY_NAME + '"'
@@ -833,8 +834,21 @@ def require_electronics_job(browser_only=False):
             workflow_ref,
         ) is not None
     )
+    # Temporary diagnostic A/B qualification of the short20 integrated-duty
+    # failure on PR #1404. Restricted to its exact workflow path, job, event,
+    # repository and branch; it authorizes no other pair.
+    short20_ab = (
+        os.environ.get("GITHUB_JOB") == "short20-ab"
+        and repository == "spikeal8-maker/asa-lab"
+        and os.environ.get("GITHUB_EVENT_NAME") in ("push", "workflow_dispatch")
+        and re.fullmatch(
+            re.escape(repository + "/" + SHORT20_AB + "@")
+            + r"refs/heads/diagnostics/short20-ab-20261206",
+            workflow_ref,
+        ) is not None
+    )
     require((os.environ.get("GITHUB_JOB") in jobs and ("/" + FOCUSED + "@") in workflow_ref)
-            or scoped or arduino_native,
+            or scoped or arduino_native or short20_ab,
             "Docker proof is restricted to exact disposable Electronics workflow/job pairs")
 
 
@@ -1386,6 +1400,30 @@ def check_electronics_challenges(receipt):
     ]:
         runtime(name, lambda: prepare_electronics_postgres(effective), False,
                 environment={**arduino_context, **changes})
+
+    short20_context = {
+        "GITHUB_REPOSITORY": "spikeal8-maker/asa-lab",
+        "GITHUB_WORKFLOW_REF": ("spikeal8-maker/asa-lab/" + SHORT20_AB
+                                + "@refs/heads/diagnostics/short20-ab-20261206"),
+        "GITHUB_JOB": "short20-ab",
+        "GITHUB_EVENT_NAME": "push",
+    }
+    runtime("exact short20 A/B diagnostic overlay", lambda: prepare_electronics_postgres(effective),
+            environment=short20_context)
+    runtime("exact short20 A/B dispatch overlay", lambda: prepare_electronics_postgres(effective),
+            environment={**short20_context, "GITHUB_EVENT_NAME": "workflow_dispatch"})
+    for name, changes in [
+        ("short20 wrong job", {"GITHUB_JOB": "browser"}),
+        ("short20 wrong event", {"GITHUB_EVENT_NAME": "pull_request"}),
+        ("short20 wrong repository", {"GITHUB_REPOSITORY": "other/repository"}),
+        ("short20 missing repository", {"GITHUB_REPOSITORY": ""}),
+        ("short20 unknown workflow", {"GITHUB_WORKFLOW_REF": "spikeal8-maker/asa-lab/.github/workflows/other.yml@refs/heads/diagnostics/short20-ab-20261206"}),
+        ("short20 wrong branch", {"GITHUB_WORKFLOW_REF": "spikeal8-maker/asa-lab/" + SHORT20_AB + "@refs/heads/main"}),
+        ("short20 ref suffix spoof", {"GITHUB_WORKFLOW_REF": short20_context["GITHUB_WORKFLOW_REF"] + "@evil"}),
+        ("short20 ref prefix spoof", {"GITHUB_WORKFLOW_REF": "evil/" + short20_context["GITHUB_WORKFLOW_REF"]}),
+    ]:
+        runtime(name, lambda: prepare_electronics_postgres(effective), False,
+                environment={**short20_context, **changes})
 
     for name, env, system, architecture in [
         ("outside Actions", {"GITHUB_ACTIONS": "false"}, "Linux", "x86_64"),
