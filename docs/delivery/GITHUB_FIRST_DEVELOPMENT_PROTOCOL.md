@@ -71,7 +71,7 @@ This optimisation must preserve reproducibility: the reused artifact must be ide
 
 For a feature branch:
 
-`known main → bounded implementation → quick local checks → push → focused CI → self-review → one final convergence → final focused/general evidence → independent review/owner acceptance if required → merge/report → checkpoint; continue the authorized programme under AGENTS.md §2.1`.
+`known main → bounded implementation → quick local checks → push → focused CI → self-review → one final convergence → final focused/general evidence → independent review/owner acceptance if required → merge/report → checkpoint; continue only within owner-approved program bounds, after dependency verification and canonical task selection on main under AGENTS.md §2.1`.
 
 Do not chase every unrelated `main` commit while implementation is in progress.
 

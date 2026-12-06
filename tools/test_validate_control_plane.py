@@ -25,6 +25,7 @@ import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("cp", HERE / "validate_control_plane.py")
@@ -65,6 +66,98 @@ def case(name: str, expect: str = ""):
         CASES.append((name, fn, expect))
         return fn
     return decorate
+
+
+def program_selection_fixture() -> tuple[dict, dict]:
+    task = {
+        "id": "TASK-TEST-PROGRAM-001",
+        "selection_type": "program_continuation",
+        "program_authorization_id": "PROGRAM-AUTH-TEST",
+        "selection_reason": "Previously approved dependency accepted",
+        "selection_action": "implement",
+        "planned_paths": ["src/file.ts"],
+    }
+    current = {
+        "program_authorizations": [{
+            "id": "PROGRAM-AUTH-TEST",
+            "status": "active",
+            "tasks": {task["id"]: {"depends_on": []}},
+            "excluded_task_ids": [],
+        }],
+        "program_progress": {"PROGRAM-AUTH-TEST": {task["id"]: {"status": "pending"}}},
+    }
+    return current, task
+
+
+@case("schema 2 requires an explicit selected program", expect="")
+def schema2_program_selection(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("schema 2 cannot omit selection type", expect="selection_type")
+def schema2_no_legacy_fallback(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    del task["selection_type"]
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("schema 2 rejects unknown program", expect="must exist once and be active")
+def schema2_missing_program(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    current["program_authorizations"] = []
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("schema 2 rejects outside program task", expect="must belong")
+def schema2_outside_task(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    task["id"] = "TASK-TEST-OUTSIDE-001"
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("schema 2 rejects explicitly excluded task", expect="must not be excluded")
+def schema2_excluded_task(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    current["program_authorizations"][0]["excluded_task_ids"] = [task["id"]]
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("program provenance prevents schema downgrade", expect="cannot be downgraded")
+def program_provenance_downgrade(_):
+    errors: list[str] = []
+    notes: list[str] = []
+    sha = "a" * 40
+    base = {"schema_version": "2.0.0", "task": {"id": "TASK-TEST-PROGRAM-001"}}
+    candidate = {"schema_version": "1.2.0", "task": {"id": "TASK-TEST-PROGRAM-001"}}
+    def git_run(args, cwd=None):
+        return (0, sha) if args[1] == "rev-parse" else (0, cp.yaml.safe_dump(base))
+    def external(_root, args):
+        if args[1] == "remote":
+            return "https://github.com/spikeal8-maker/asa-lab.git"
+        return f"{sha}\trefs/heads/main"
+    with patch.object(cp, "run", side_effect=git_run), \
+            patch.object(cp.program_authorization, "_run", side_effect=external):
+        cp.check_program_provenance(candidate, errors, notes, require_remote=True)
+    return errors
+
+
+@case("schema 2 missing canonical main fails closed", expect="requires exact origin/main")
+def program_provenance_missing_main(_):
+    errors: list[str] = []
+    with patch.object(cp, "run", return_value=(1, "")):
+        cp.check_program_provenance({"schema_version": "2.0.0"}, errors, [], require_remote=True)
+    return errors
 
 
 # ── the lease: who may write ─────────────────────────────────────────────────

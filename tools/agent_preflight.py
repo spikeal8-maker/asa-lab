@@ -24,6 +24,7 @@ sys.path.insert(0, str(HERE))
 
 import agent_context
 import agent_recover
+import program_authorization
 
 DEFAULT_ROOT = HERE.parent
 CONTROL_PLANE_SCRIPT = "tools/validate_control_plane.py"
@@ -426,7 +427,7 @@ def _execution_blockers(blockers: list[Any]) -> list[Any]:
         if not isinstance(blocker, dict):
             result.append(blocker)
             continue
-        if blocker.get("kind") == "execution_blocker":
+        if blocker.get("kind") not in ("acceptance_blocker", "deployment_blocker"):
             result.append(blocker)
     return result
 
@@ -464,6 +465,7 @@ def build_preflight(
     planned_paths: list[str] | None = None,
     verify_plan: bool = False,
     diff_base: str | None = None,
+    program_action: str | None = None,
 ) -> dict[str, Any]:
     if "GIT_INDEX_FILE" in os.environ:
         raise ValueError("GIT_INDEX_FILE is set; unset it and rerun preflight so each worktree uses its own index")
@@ -493,6 +495,64 @@ def build_preflight(
     blockers = list(context.get("blocking") or [])
     execution_blockers = _execution_blockers(blockers)
     control_plane = _control_plane(root, skip=skip_control_plane)
+    program_check: dict[str, Any] = {"status": "NOT_APPLICABLE"}
+    current_task = document.get("task")
+    selected_program = (
+        isinstance(current_task, dict)
+        and current_task.get("selection_type") == "program_continuation"
+    )
+    main_sha = (recovery.get("git") or {}).get("origin_main")
+    if remote_refresh["status"] != "FAIL" and isinstance(main_sha, str) and re.fullmatch(r"[0-9a-f]{40}", main_sha):
+        try:
+            main_state = yaml.safe_load(
+                _git_bytes(root, ["show", f"{main_sha}:docs/execution/current.yaml"])
+            )
+            if not isinstance(main_state, dict):
+                raise ValueError("canonical execution state is not a mapping")
+            if main_state.get("schema_version") == "2.0.0" and document.get("schema_version") != "2.0.0":
+                program_check = {"status": "FAIL", "error": "canonical program schema cannot be downgraded"}
+        except (ValueError, yaml.YAMLError) as exc:
+            program_check = {"status": "FAIL", "error": f"cannot read canonical execution state: {exc}"}
+    if program_check["status"] == "FAIL":
+        pass
+    elif selected_program:
+        if document.get("schema_version") != "2.0.0" or not program_action:
+            program_check = {
+                "status": "FAIL",
+                "error": "selected program continuation requires schema 2.0.0 and --program-action",
+            }
+        elif (context.get("task") or {}).get("id") != current_task.get("id"):
+            program_check = {
+                "status": "FAIL",
+                "error": "selected scope does not match the canonical program task",
+            }
+        elif remote_refresh["status"] == "FAIL":
+            program_check = {"status": "FAIL", "error": "canonical main refresh failed"}
+        else:
+            try:
+                program_check = {
+                    "status": "PASS",
+                    **program_authorization.authorize_from_origin_main(
+                        root,
+                        current_task.get("program_authorization_id"),
+                        current_task.get("id"),
+                        program_action,
+                        require_selected=True,
+                        planned_paths=planned,
+                    ),
+                }
+            except ValueError as exc:
+                program_check = {"status": "FAIL", "error": str(exc)}
+    elif document.get("schema_version") == "2.0.0":
+        program_check = {
+            "status": "FAIL",
+            "error": "schema 2.0.0 requires an explicitly selected program continuation",
+        }
+    elif program_action:
+        program_check = {
+            "status": "FAIL",
+            "error": "--program-action requires a canonically selected program task",
+        }
 
     if remote_refresh["status"] == "FAIL":
         mode = "BLOCKED_GIT_FRESHNESS"
@@ -500,6 +560,9 @@ def build_preflight(
     elif control_plane["status"] == "FAIL":
         mode = "BLOCKED_CONTROL_PLANE"
         safe_action = "Repair the control-plane failure before writing."
+    elif program_check["status"] == "FAIL":
+        mode = "BLOCKED_PROGRAM_AUTHORIZATION"
+        safe_action = "Resolve the canonical owner authorization or program selection before writing."
     elif execution_blockers:
         mode = "BLOCKED_EXECUTION"
         safe_action = "Resolve the lane execution blocker before writing."
@@ -544,6 +607,7 @@ def build_preflight(
         "integration_ready": False,
         "release_ready": False,
         "control_plane": control_plane,
+        "program_authorization": program_check,
         "safe_action": safe_action,
         "context": context,
     }
@@ -566,6 +630,7 @@ def render_text(preflight: dict[str, Any]) -> str:
         f"WORKTREE_OVERLAPS: {len(preflight.get('worktree_overlaps') or [])}",
         f"REMOTE_REFRESH: {(preflight.get('remote_refresh') or {}).get('status')}",
         f"CONTROL_PLANE: {(preflight.get('control_plane') or {}).get('status')}",
+        f"PROGRAM_AUTHORIZATION: {(preflight.get('program_authorization') or {}).get('status')}",
         "INTEGRATION_READY: false",
         "RELEASE_READY: false",
     ]
@@ -621,6 +686,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--planned-path", action="append", help="exact repository-relative file; repeat for every intended write")
     parser.add_argument("--diff-base", help="known ancestor commit used to check the complete unpublished diff before commit/push")
+    parser.add_argument(
+        "--program-action",
+        choices=sorted(program_authorization.ALLOWED_ACTIONS),
+        help="action to verify against the selected owner-authorized program on origin/main",
+    )
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help=argparse.SUPPRESS)
     parser.add_argument("--skip-control-plane", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args()
@@ -642,6 +712,7 @@ def main() -> int:
             planned_paths=args.planned_path,
             verify_plan=args.verify_plan,
             diff_base=args.diff_base,
+            program_action=args.program_action,
         )
     except ValueError as exc:
         print(f"agent preflight: FAIL\n- {exc}", file=sys.stderr)
