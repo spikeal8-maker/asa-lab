@@ -397,8 +397,11 @@ def check_program_provenance(
         ).split()
         if advertised != [main_sha, "refs/heads/main"]:
             raise ValueError("origin/main is stale")
+        program_authorization.verify_program_candidate_diff(ROOT, main_sha, base, current)
 
         def verify_selection(program_id: str, task_id: str, action: str, paths: list[str]) -> dict[str, str]:
+            if action == "select_task":
+                program_authorization.verify_selection_diff(ROOT, main_sha)
             return program_authorization.authorize_from_origin_main(
                 ROOT, program_id, task_id, action, planned_paths=paths
             )

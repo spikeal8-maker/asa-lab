@@ -94,13 +94,18 @@ python tools/program_authorization.py --program <program-id> --task <task-id> --
 ```
 
 `AUTHORIZED_NOT_SELECTED` означает только проверку границ; до работы запись
-нового выбора отдельно принимается в `current.yaml` на `main`. Schema `2.0.0`
+нового выбора отдельно принимается в `current.yaml` на `main`; фактический diff
+такого перехода должен содержать только этот файл, включая rename/delete пути.
+Schema `2.0.0`
 требует `selection_type: program_continuation`, `program_authorization_id`,
 `selection_reason`, `selection_action` и `planned_paths` для изменения. Для
 уже выбранной задачи preflight требует `--program-action <action>` и сверяет её
 с актуальным `origin/main`; для изменяющего действия передавай все
 `--planned-path`. Действие и список путей должны точно совпадать с выбранными
 на main; для изменения выбора нужен новый канонический переход.
+Любое изменение `current.yaml` выполняется отдельным diff только этого файла;
+реальный commit/index/worktree diff реализации сверяется с подписанным планом,
+а не только с его декларацией.
 `program_progress` хранит состояние каждой разрешённой задачи
 в том же canonical `current.yaml` как отображение `program_id → task_id →
 {status, ...}`. Допустимы `pending`, `in_progress`, `accepted`, `blocked`,
@@ -119,6 +124,10 @@ preflight не разрешает реализацию, ремонт или ин
 становится действительной за счёт старого комментария.
 Неполный ответ GitHub, недоступная проверка либо непроверяемая рецензия
 блокируют переход. Не записывай `accepted` без фактически подтверждённых условий.
+Merge commit обязан иметь ровно два родителя: проверенные base и head; фактический
+Git diff base→head и base→merge должен совпадать со списком файлов PR, а итоговые версии изменённых путей — с
+проверенным head. На merge SHA обязателен успешный `ASA / required`. Squash
+или изменивший эти файлы merge без доказуемой связи не принимается.
 Для программы `control-plane:check` также fail-closed при недоступном GitHub,
 даже без `--require-github`; legacy offline-check вне программы сохраняется.
 
@@ -135,6 +144,9 @@ blocker (`blocker_sha256`), ID программы (`program_id`) и ID ране�
 проверки их CI/review и закрытия применимого execution blocker.
 При unavailable/stale main, неизвестном blocker или неразрешённой зависимости
 останови только соответствующий переход.
+Execution blocker с известным `blocks` запрещает перечисленные действия;
+неизвестная область действий и legacy blocker без `kind` остаются fail-closed,
+а `allows` не отменяет запрет.
 
 ## 2. Сделай один цельный пакет
 

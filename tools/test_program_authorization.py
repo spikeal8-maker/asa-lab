@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -130,6 +133,25 @@ class ProgramAuthorizationTests(unittest.TestCase):
         self.rejected("applicable execution blocker")
         self.state["blocking"] = [{"kind": "execution_blocker", "allows": ["implement"]}]
         self.rejected("applicable execution blocker")
+        self.state["blocking"] = [{"kind": "", "blocks": ["deployment"]}]
+        self.rejected("unknown blocker kind")
+
+    def test_execution_blocker_respects_action_without_allows_override(self):
+        self.state["blocking"] = [{
+            "kind": "execution_blocker", "task_id": SECOND, "blocks": ["deployment"]
+        }]
+        self.check(task=SECOND, action="implement")
+        self.state["blocking"][0]["blocks"] = ["implementation"]
+        self.state["blocking"][0]["allows"] = ["implement"]
+        self.rejected("applicable execution blocker", task=SECOND, action="implement")
+        for action in ("source_integration", "select_task"):
+            for general_block in ("mutation", "write"):
+                with self.subTest(action=action, general_block=general_block):
+                    self.state["blocking"][0]["blocks"] = [general_block]
+                    paths = ["docs/execution/current.yaml"] if action == "select_task" else ["src/file.ts"]
+                    self.rejected("applicable execution blocker", task=SECOND, action=action, planned_paths=paths)
+        self.state["blocking"][0]["blocks"] = ["unknown-restriction"]
+        self.rejected("unknown action scope", task=SECOND, action="implement")
 
     def test_unknown_or_contradictory_blocker_scope_is_not_ignored(self):
         for scope in ({"task_id": "TASK-UNKNOWN-999"}, {"program_id": "PROGRAM-AUTH-UNKNOWN"},
@@ -345,6 +367,7 @@ class ProgramAuthorizationTests(unittest.TestCase):
 
     def test_fresh_origin_main_and_github_owner_are_required(self):
         sha = "b" * 40
+        self.enterContext(patch.object(auth, "_git_paths", return_value={"src/file.ts"}))
         def read(_root, args):
             if args[:3] == ["gh", "api", "graphql"]:
                 return json.dumps({"data": {"repository": {"pullRequest": {"reviewThreads": {"totalCount": 0, "nodes": []}}}}})
@@ -361,7 +384,7 @@ class ProgramAuthorizationTests(unittest.TestCase):
             if args == ["gh", "api", f"repos/{REPOSITORY}/issues/comments/123"]:
                 return json.dumps(self.comment)
             if args == ["gh", "api", f"repos/{REPOSITORY}/pulls/10"]:
-                return json.dumps({"merged_at": "2026-01-01", "base": {"ref": "main"},
+                return json.dumps({"merged_at": "2026-01-01", "base": {"ref": "main", "sha": "d" * 40},
                                    "head": {"sha": "a" * 40}, "merge_commit_sha": "e" * 40,
                                    "user": {"login": OWNER}, "changed_files": 1, "body": "Fixes #10"})
             if args == ["gh", "api", f"repos/{REPOSITORY}/issues/10"]:
@@ -372,10 +395,21 @@ class ProgramAuthorizationTests(unittest.TestCase):
                 return json.dumps([{"filename": "src/file.ts", "status": "modified"}])
             if args == ["git", "merge-base", "--is-ancestor", "e" * 40, sha]:
                 return ""
+            if args[:2] == ["git", "rev-list"]:
+                return f'{"e" * 40} {"d" * 40} {"a" * 40}'
+            if args[:3] == ["git", "merge-base", "--is-ancestor"]:
+                return ""
+            if args[:3] == ["git", "diff", "--quiet"]:
+                return ""
             if args == ["gh", "api", f"repos/{REPOSITORY}/commits/{'a' * 40}/check-runs?per_page=100"]:
                 return json.dumps({"total_count": 1, "check_runs": [{
                     "name": "ASA / required", "status": "completed", "conclusion": "success",
                     "head_sha": "a" * 40, "app": {"id": 15368},
+                }]})
+            if args == ["gh", "api", f"repos/{REPOSITORY}/commits/{'e' * 40}/check-runs?per_page=100"]:
+                return json.dumps({"total_count": 1, "check_runs": [{
+                    "name": "ASA / required", "status": "completed", "conclusion": "success",
+                    "head_sha": "e" * 40, "app": {"id": 15368},
                 }]})
             if args == ["gh", "api", f"repos/{REPOSITORY}/pulls/10/reviews?per_page=100"]:
                 return json.dumps([{"user": {"login": "reviewer"}, "state": "APPROVED", "commit_id": "a" * 40,
@@ -459,6 +493,70 @@ class ProgramAuthorizationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot change"):
             auth.check_candidate_transition(base, candidate, base_sha=sha, verify_owner=lambda _: None,
                                             verify_selection=select)
+
+    def test_actual_selection_diff_rejects_extra_and_renamed_paths(self):
+        state = {"docs/execution/current.yaml"}
+        with patch.object(auth, "_git_paths", side_effect=[state, state, set(), set()]):
+            auth.verify_selection_diff(Path("."), "c" * 40)
+        for extra in ("src/other.ts", "docs/renamed-from.md"):
+            with self.subTest(extra=extra), \
+                    patch.object(auth, "_git_paths", side_effect=[state | {extra}, state, set(), set()]):
+                with self.assertRaisesRegex(ValueError, "actual selection diff"):
+                    auth.verify_selection_diff(Path("."), "c" * 40)
+        with patch.object(auth, "_git_paths", side_effect=[state, state | {"staged-only.txt"}, set(), set()]):
+            with self.assertRaisesRegex(ValueError, "actual selection diff"):
+                auth.verify_selection_diff(Path("."), "c" * 40)
+        with patch.object(auth, "_git_paths", side_effect=[state, state, set(), {"untracked.txt"}]):
+            with self.assertRaisesRegex(ValueError, "actual selection diff"):
+                auth.verify_selection_diff(Path("."), "c" * 40)
+        with patch.dict(os.environ, {"GIT_INDEX_FILE": "fake-index"}):
+            with self.assertRaisesRegex(ValueError, "custom Git index"):
+                auth._git_paths(Path("."), ["status", "--porcelain"])
+
+    def test_actual_selection_diff_detects_real_git_rename(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            def git(*args):
+                return subprocess.run(["git", *args], cwd=root, capture_output=True, check=True).stdout.decode().strip()
+            git("init", "-q")
+            git("config", "user.email", "fixture@example.test")
+            git("config", "user.name", "Fixture")
+            (root / "docs/execution").mkdir(parents=True)
+            (root / "src").mkdir()
+            (root / "docs/execution/current.yaml").write_text("old\n", encoding="utf-8")
+            (root / "src/old.ts").write_text("old\n", encoding="utf-8")
+            git("add", "docs/execution/current.yaml", "src/old.ts")
+            git("commit", "-q", "-m", "fixture")
+            sha = git("rev-parse", "HEAD")
+            (root / "docs/execution/current.yaml").write_text("new\n", encoding="utf-8")
+            auth.verify_selection_diff(root, sha)
+            git("mv", "src/old.ts", "src/new.ts")
+            with self.assertRaisesRegex(ValueError, "actual selection diff"):
+                auth.verify_selection_diff(root, sha)
+
+    def test_program_candidate_diff_enforces_state_isolation_and_signed_paths(self):
+        base = {
+            "schema_version": "2.0.0",
+            "task": {"selection_action": "implement", "planned_paths": ["src/file.ts"]},
+        }
+        with patch.object(auth, "_git_paths", side_effect=[{"src/file.ts"}, set(), set(), set()]):
+            auth.verify_program_candidate_diff(Path("."), "c" * 40, base, deepcopy(base))
+        with patch.object(auth, "_git_paths", side_effect=[{"src/other.ts"}, set(), set(), set()]):
+            with self.assertRaisesRegex(ValueError, "exceeds the canonical planned paths"):
+                auth.verify_program_candidate_diff(Path("."), "c" * 40, base, deepcopy(base))
+        state_changed = deepcopy(base)
+        state_changed["task"]["status"] = "in_progress"
+        with patch.object(auth, "_git_paths", side_effect=[
+            {"docs/execution/current.yaml", "src/file.ts"}, set(), set(), set()
+        ]):
+            with self.assertRaisesRegex(ValueError, "state transition must contain only"):
+                auth.verify_program_candidate_diff(Path("."), "c" * 40, base, state_changed)
+        with patch.object(auth, "_git_paths", side_effect=[{"docs/execution/current.yaml"}, set(), set(), set()]):
+            auth.verify_program_candidate_diff(Path("."), "c" * 40, base, state_changed)
+        read_only = {"schema_version": "2.0.0", "task": {"selection_action": "test", "planned_paths": []}}
+        with patch.object(auth, "_git_paths", side_effect=[{"src/file.ts"}, set(), set(), set()]):
+            with self.assertRaisesRegex(ValueError, "cannot carry a source mutation"):
+                auth.verify_program_candidate_diff(Path("."), "c" * 40, read_only, deepcopy(read_only))
 
     def test_new_authority_cannot_select_itself_in_same_transition(self):
         base = {"schema_version": "1.2.0", "task": {"id": FIRST}, "blocking": []}
@@ -661,8 +759,9 @@ class ProgramAuthorizationTests(unittest.TestCase):
 
     def test_dependency_rejects_failed_ci_and_self_review(self):
         sha = "a" * 40
+        self.enterContext(patch.object(auth, "_git_paths", return_value={"src/file.ts"}))
         evidence = self.state["program_progress"][PROGRAM][FIRST]
-        pull = {"merged_at": "2026-01-01", "base": {"ref": "main"}, "head": {"sha": sha},
+        pull = {"merged_at": "2026-01-01", "base": {"ref": "main", "sha": "d" * 40}, "head": {"sha": sha},
                 "merge_commit_sha": "e" * 40, "user": {"login": OWNER}, "changed_files": 1, "body": "Fixes #10"}
         rows = {"total_count": 1, "check_runs": [{"name": "ASA / required", "status": "completed",
                                                    "conclusion": "failure", "head_sha": sha,
@@ -673,6 +772,8 @@ class ProgramAuthorizationTests(unittest.TestCase):
         commits = [{"author": {"login": OWNER}, "committer": {"login": OWNER}}]
         def read(_root, args):
             if args[0] == "git":
+                if args[1] == "rev-list":
+                    return f'{"e" * 40} {"d" * 40} {"a" * 40}'
                 return ""
             if args[:3] == ["gh", "api", "graphql"]:
                 return json.dumps({"data": {"repository": {"pullRequest": {"reviewThreads": {"totalCount": 0, "nodes": []}}}}})
@@ -680,6 +781,11 @@ class ProgramAuthorizationTests(unittest.TestCase):
             if endpoint == f"repos/{REPOSITORY}/issues/10":
                 return json.dumps({"number": 10})
             if "/check-runs?" in endpoint:
+                if "e" * 40 in endpoint:
+                    return json.dumps({"total_count": 1, "check_runs": [{
+                        "name": "ASA / required", "status": "completed", "conclusion": "success",
+                        "head_sha": "e" * 40, "app": {"id": 15368},
+                    }]})
                 return json.dumps(rows)
             if "/commits?" in endpoint:
                 return json.dumps(commits)
@@ -714,17 +820,25 @@ class ProgramAuthorizationTests(unittest.TestCase):
 
     def test_dependency_must_match_signed_task_issue_paths_and_review(self):
         sha = "a" * 40
+        self.enterContext(patch.object(auth, "_git_paths", return_value={"src/file.ts"}))
         evidence = self.state["program_progress"][PROGRAM][FIRST]
         program = self.state["program_authorizations"][0]
-        pull = {"merged_at": "2026-01-01", "base": {"ref": "main"}, "head": {"sha": sha},
+        pull = {"merged_at": "2026-01-01", "base": {"ref": "main", "sha": "d" * 40}, "head": {"sha": sha},
                 "merge_commit_sha": "e" * 40, "user": {"login": OWNER}, "changed_files": 1, "body": "Fixes #10"}
         files = [{"filename": "src/file.ts", "status": "modified"}]
         reviews = [{"user": {"login": "independent"}, "state": "APPROVED", "commit_id": sha,
                     "body": review_body(program, FIRST, sha)}]
         thread_nodes = []
         comments = []
+        faults = {"unrelated_merge": False, "wrong_parents": False, "changed_merge_tree": False, "merge_ci_failed": False}
         def read(_root, args):
             if args[0] == "git":
+                if args[1] == "rev-list":
+                    return f'{"e" * 40} {"d" * 40} {"f" * 40 if faults["wrong_parents"] else sha}'
+                if args[:3] == ["git", "merge-base", "--is-ancestor"] and args[3] == sha and faults["unrelated_merge"]:
+                    raise ValueError("reviewed head is not an ancestor")
+                if args[:3] == ["git", "diff", "--quiet"] and faults["changed_merge_tree"]:
+                    raise ValueError("merge tree differs")
                 return ""
             if args[:3] == ["gh", "api", "graphql"]:
                 return json.dumps({"data": {"repository": {"pullRequest": {"reviewThreads": {"totalCount": len(thread_nodes), "nodes": thread_nodes}}}}})
@@ -733,8 +847,9 @@ class ProgramAuthorizationTests(unittest.TestCase):
                 return json.dumps({"number": 10})
             if "/check-runs?" in endpoint:
                 return json.dumps({"total_count": 1, "check_runs": [{
-                    "name": "ASA / required", "status": "completed", "conclusion": "success",
-                    "head_sha": sha, "app": {"id": 15368},
+                    "name": "ASA / required", "status": "completed",
+                    "conclusion": "failure" if "e" * 40 in endpoint and faults["merge_ci_failed"] else "success",
+                    "head_sha": "e" * 40 if "e" * 40 in endpoint else sha, "app": {"id": 15368},
                 }]})
             if "/commits?" in endpoint:
                 return json.dumps([{"author": {"login": OWNER}, "committer": {"login": OWNER}}])
@@ -747,6 +862,28 @@ class ProgramAuthorizationTests(unittest.TestCase):
             return json.dumps(pull)
         with patch.object(auth, "_run", side_effect=read):
             auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
+            faults["wrong_parents"] = True
+            with self.assertRaisesRegex(ValueError, "merge parents"):
+                auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
+            faults["wrong_parents"] = False
+            faults["unrelated_merge"] = True
+            with self.assertRaisesRegex(ValueError, "not an ancestor"):
+                auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
+            faults["unrelated_merge"] = False
+            faults["changed_merge_tree"] = True
+            with self.assertRaisesRegex(ValueError, "reviewed task source differs"):
+                auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
+            faults["changed_merge_tree"] = False
+            faults["merge_ci_failed"] = True
+            with self.assertRaisesRegex(ValueError, "non-success result"):
+                auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
+            faults["merge_ci_failed"] = False
+            with patch.object(auth, "_git_paths", return_value={"src/unreported.ts"}):
+                with self.assertRaisesRegex(ValueError, "PR file list differs"):
+                    auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
+            with patch.object(auth, "_git_paths", side_effect=[{"src/file.ts"}, {"src/file.ts", "src/extra.ts"}]):
+                with self.assertRaisesRegex(ValueError, "merge changes paths"):
+                    auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
             thread_nodes.append({"isResolved": False})
             with self.assertRaisesRegex(ValueError, "unresolved review thread"):
                 auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)

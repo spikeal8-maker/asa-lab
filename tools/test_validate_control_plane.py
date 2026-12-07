@@ -224,7 +224,8 @@ def program_provenance_downgrade(_):
             return "https://github.com/spikeal8-maker/asa-lab.git"
         return f"{sha}\trefs/heads/main"
     with patch.object(cp, "run", side_effect=git_run), \
-            patch.object(cp.program_authorization, "_run", side_effect=external):
+            patch.object(cp.program_authorization, "_run", side_effect=external), \
+            patch.object(cp.program_authorization, "verify_program_candidate_diff"):
         cp.check_program_provenance(candidate, errors, notes, require_remote=True)
     return errors
 
@@ -253,7 +254,8 @@ def program_provenance_legacy_blocker(_):
             return "https://github.com/spikeal8-maker/asa-lab.git"
         return f"{sha}\trefs/heads/main"
     with patch.object(cp, "run", side_effect=git_run), \
-            patch.object(cp.program_authorization, "_run", side_effect=external):
+            patch.object(cp.program_authorization, "_run", side_effect=external), \
+            patch.object(cp.program_authorization, "verify_program_candidate_diff"):
         cp.check_program_provenance(candidate, errors, [], require_remote=True)
     return errors
 

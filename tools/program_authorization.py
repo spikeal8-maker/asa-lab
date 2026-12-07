@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -32,6 +33,20 @@ RESERVED_ACTIONS = frozenset({"deployment", "live_database", "destructive_migrat
 STATUSES = frozenset({"pending", "in_progress", "accepted", "blocked", "deferred"})
 MUTATING_ACTIONS = frozenset({"implement", "bounded_repair", "source_integration", "select_task"})
 GITHUB_LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?\Z")
+ACTION_BLOCK_ALIASES = {
+    "read": {"read", "readonly_diagnostics"},
+    "implement": {"implement", "implementation", "source_changes", "mutation", "write"},
+    "test": {"test", "tests", "focused_verification", "exact_sha_ci"},
+    "bounded_repair": {"bounded_repair", "repair", "implementation", "implement", "mutation", "write"},
+    "source_integration": {"source_integration", "integration", "merge", "source_publication", "mutation", "write"},
+    "select_task": {"select_task", "task_selection", "activation", "selection", "mutation", "write"},
+}
+NON_PROGRAM_BLOCKS = {
+    "deployment", "production_update", "production_deployment", "live_database",
+    "working_database_actions", "destructive_migration", "owner_acceptance",
+    "release_claim", "technical_acceptance", "close_issue", "closeout",
+}
+KNOWN_EXECUTION_BLOCKS = NON_PROGRAM_BLOCKS | set().union(*ACTION_BLOCK_ALIASES.values())
 
 
 def _strings(value: Any, field: str) -> list[str]:
@@ -223,7 +238,7 @@ def scoped_blocker(
 ) -> tuple[str, bool]:
     if not isinstance(blocker, dict):
         raise ValueError("unknown blocker")
-    kind = blocker.get("kind") or "execution_blocker"
+    kind = "execution_blocker" if blocker.get("kind") is None else blocker.get("kind")
     if kind not in ("execution_blocker", "acceptance_blocker", "deployment_blocker"):
         raise ValueError("unknown blocker kind")
     task_id, scoped_program, scoped_lane = blocker.get("task_id"), blocker.get("program_id"), blocker.get("lane")
@@ -249,6 +264,23 @@ def scoped_blocker(
         and (scoped_lane is None or scoped_lane in relevant_lanes or task_id in relevant_tasks)
     )
     return kind, applicable
+
+
+def execution_blocker_blocks(blocker: dict[str, Any], action: str) -> bool:
+    """Legacy/unknown restrictions fail closed; known actions remain scoped."""
+    if blocker.get("kind") is None:
+        return True
+    if blocker.get("kind") != "execution_blocker":
+        raise ValueError("unknown execution blocker kind")
+    if action not in ACTION_BLOCK_ALIASES:
+        raise ValueError("unknown execution action")
+    blocks = blocker.get("blocks")
+    if not isinstance(blocks, list) or not blocks:
+        return True
+    listed = _strings(blocks, "blocker.blocks")
+    if not set(listed) <= KNOWN_EXECUTION_BLOCKS:
+        raise ValueError("applicable execution blocker has unknown action scope")
+    return bool(ACTION_BLOCK_ALIASES[action].intersection(listed))
 
 
 def authorize_transition(
@@ -408,8 +440,10 @@ def authorize_transition(
         kind, applicable = scoped_blocker(blocker, registry, program_id, tasks, {target_task} | ancestors)
         if not applicable:
             continue
-        if kind == "execution_blocker":
+        if kind == "execution_blocker" and execution_blocker_blocks(blocker, action):
             raise ValueError("an applicable execution blocker prevents transition")
+        if kind == "execution_blocker":
+            continue
         blocked_actions = _strings(blocker.get("blocks"), "blocker.blocks")
         if not blocked_actions:
             raise ValueError("blocker.blocks must not be empty")
@@ -430,6 +464,75 @@ def _run(root: Path, args: list[str]) -> str:
     if completed.returncode:
         raise ValueError(f"cannot verify {args[0]}: {completed.stderr.strip()}")
     return completed.stdout.strip()
+
+
+def _git_paths(root: Path, args: list[str]) -> set[str]:
+    """Read NUL-separated Git paths without trimming or interpreting renames."""
+    if "GIT_INDEX_FILE" in os.environ:
+        raise ValueError("custom Git index is not permitted for authorization evidence")
+    try:
+        result = subprocess.run(
+            ["git", *args], cwd=root, capture_output=True, timeout=30, check=False
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(f"cannot inspect actual Git diff: {exc}") from exc
+    if result.returncode:
+        raise ValueError("cannot inspect actual Git diff")
+    raw = result.stdout
+    if not raw:
+        return set()
+    if not raw.endswith(b"\0"):
+        raise ValueError("actual Git path list is incomplete")
+    try:
+        paths = [item.decode("utf-8", errors="strict") for item in raw[:-1].split(b"\0")]
+    except UnicodeError as exc:
+        raise ValueError("actual Git diff contains undecodable paths") from exc
+    if any(not path for path in paths):
+        raise ValueError("actual Git path list is malformed")
+    return set(paths)
+
+
+def candidate_diff_paths(root: Path, base_sha: str) -> set[str]:
+    """Union the real commit, index, worktree and non-ignored untracked paths."""
+    if not SHA.fullmatch(base_sha or ""):
+        raise ValueError("candidate diff requires an exact base SHA")
+    paths = _git_paths(root, ["diff", "--no-renames", "--name-only", "-z", base_sha])
+    paths |= _git_paths(root, ["diff", "--cached", "--no-renames", "--name-only", "-z", base_sha])
+    paths |= _git_paths(root, ["diff", "--no-renames", "--name-only", "-z", base_sha, "HEAD"])
+    paths |= _git_paths(root, ["ls-files", "--others", "--exclude-standard", "-z"])
+    return paths
+
+
+def verify_selection_diff(root: Path, base_sha: str) -> None:
+    """A canonical selection PR must contain no other tracked or untracked path."""
+    paths = candidate_diff_paths(root, base_sha)
+    if paths != {"docs/execution/current.yaml"}:
+        raise ValueError("actual selection diff must contain only docs/execution/current.yaml")
+
+
+def verify_program_candidate_diff(
+    root: Path, base_sha: str, base: dict[str, Any], candidate: dict[str, Any]
+) -> None:
+    """Keep state transitions isolated and source diffs inside the selected plan."""
+    paths = candidate_diff_paths(root, base_sha)
+    state_path = "docs/execution/current.yaml"
+    if base != candidate or state_path in paths:
+        if paths != {state_path}:
+            raise ValueError("canonical state transition must contain only docs/execution/current.yaml")
+        return
+    if candidate.get("schema_version") != "2.0.0":
+        return  # An unchanged legacy selection retains its existing gate.
+    selected = candidate.get("task")
+    if not isinstance(selected, dict):
+        raise ValueError("canonical program selection is missing")
+    action = selected.get("selection_action")
+    if action not in MUTATING_ACTIONS:
+        if paths:
+            raise ValueError("read/test selection cannot carry a source mutation")
+        return
+    planned = set(_strings(selected.get("planned_paths"), "planned_paths"))
+    if not paths <= planned:
+        raise ValueError("actual implementation diff exceeds the canonical planned paths")
 
 
 def verify_program_owner(root: Path, program: dict[str, Any]) -> dict[str, Any]:
@@ -465,6 +568,37 @@ def review_attestation(program: dict[str, Any], task_id: str, sha: str) -> dict[
         "head_sha": sha,
         "decision": "APPROVED",
     }
+
+
+def verify_exact_checks(task_id: str, sha: str, checks: Any, required_checks: list[str]) -> None:
+    if not isinstance(checks, dict) or not isinstance(checks.get("check_runs"), list):
+        raise ValueError(f"{task_id}: exact-SHA check runs are unavailable")
+    runs = checks["check_runs"]
+    if not isinstance(checks.get("total_count"), int) or checks["total_count"] > len(runs):
+        raise ValueError(f"{task_id}: check-run response is incomplete")
+    latest: dict[str, dict[str, Any]] = {}
+    for run in runs:
+        if not isinstance(run, dict) or not isinstance(run.get("name"), str):
+            raise ValueError(f"{task_id}: check-run record is invalid")
+        name = run["name"]
+        order = (run.get("started_at") or "", run.get("id") or 0)
+        previous = latest.get(name)
+        if previous is None or order > (previous.get("started_at") or "", previous.get("id") or 0):
+            latest[name] = run
+    for name, run in latest.items():
+        if (
+            run.get("head_sha") != sha or run.get("status") != "completed"
+            or run.get("conclusion") not in ("success", "skipped")
+        ):
+            raise ValueError(f"{task_id}: exact-SHA check has a non-success result: {name}")
+    for name in required_checks:
+        check = latest.get(name)
+        if (
+            check is None or check.get("head_sha") != sha
+            or check.get("status") != "completed" or check.get("conclusion") != "success"
+            or (check.get("app") or {}).get("id") != 15368
+        ):
+            raise ValueError(f"{task_id}: required exact-SHA check is not successful: {name}")
 
 
 def verify_accepted_dependency(
@@ -515,6 +649,7 @@ def verify_accepted_dependency(
     if (
         not isinstance(pull, dict) or not pull.get("merged_at")
         or (pull.get("base") or {}).get("ref") != "main"
+        or not SHA.fullmatch(str((pull.get("base") or {}).get("sha") or ""))
         or (pull.get("head") or {}).get("sha") != sha
         or not SHA.fullmatch(str(pull.get("merge_commit_sha") or ""))
     ):
@@ -538,6 +673,7 @@ def verify_accepted_dependency(
         or pull.get("changed_files") != len(files)
     ):
         raise ValueError(f"{task_id}: merged PR file list is missing or incomplete")
+    changed_paths: set[str] = set()
     for file in files:
         if not isinstance(file, dict) or not isinstance(file.get("filename"), str):
             raise ValueError(f"{task_id}: merged PR file entry is invalid")
@@ -548,37 +684,33 @@ def verify_accepted_dependency(
             paths.append(file["previous_filename"])
         for path in paths:
             path = _scope_path(path, pattern=False)
+            changed_paths.add(path)
             if not any(path == scope or (scope.endswith("/**") and path.startswith(scope[:-2])) for scope in allowed_paths):
                 raise ValueError(f"{task_id}: merged PR changes a path outside signed task bounds: {path}")
-    _run(root, ["git", "merge-base", "--is-ancestor", pull["merge_commit_sha"], main_sha])
-    if not isinstance(checks, dict) or not isinstance(checks.get("check_runs"), list):
-        raise ValueError(f"{task_id}: exact-SHA check runs are unavailable")
-    runs = checks["check_runs"]
-    if not isinstance(checks.get("total_count"), int) or checks["total_count"] > len(runs):
-        raise ValueError(f"{task_id}: check-run response is incomplete")
-    latest: dict[str, dict[str, Any]] = {}
-    for run in runs:
-        if not isinstance(run, dict) or not isinstance(run.get("name"), str):
-            raise ValueError(f"{task_id}: check-run record is invalid")
-        name = run["name"]
-        order = (run.get("started_at") or "", run.get("id") or 0)
-        previous = latest.get(name)
-        if previous is None or order > (previous.get("started_at") or "", previous.get("id") or 0):
-            latest[name] = run
-    for name, run in latest.items():
-        if (
-            run.get("head_sha") != sha or run.get("status") != "completed"
-            or run.get("conclusion") not in ("success", "skipped")
-        ):
-            raise ValueError(f"{task_id}: exact-SHA check has a non-success result: {name}")
-    for name in required_checks:
-        check = latest.get(name)
-        if (
-            check is None or check.get("head_sha") != sha
-            or check.get("status") != "completed" or check.get("conclusion") != "success"
-            or (check.get("app") or {}).get("id") != 15368
-        ):
-            raise ValueError(f"{task_id}: required exact-SHA check is not successful: {name}")
+    base_sha = pull["base"]["sha"]
+    merge_sha = pull["merge_commit_sha"]
+    parents = _run(root, ["git", "rev-list", "--parents", "-n", "1", merge_sha]).split()
+    if parents != [merge_sha, base_sha, sha]:
+        raise ValueError(f"{task_id}: integrated merge parents do not match the reviewed PR base and head")
+    _run(root, ["git", "merge-base", "--is-ancestor", base_sha, sha])
+    _run(root, ["git", "merge-base", "--is-ancestor", sha, merge_sha])
+    _run(root, ["git", "merge-base", "--is-ancestor", merge_sha, main_sha])
+    actual_paths = _git_paths(root, ["diff", "--no-renames", "--name-only", "-z", base_sha, sha])
+    if actual_paths != changed_paths:
+        raise ValueError(f"{task_id}: GitHub PR file list differs from the actual source diff")
+    integrated_paths = _git_paths(root, ["diff", "--no-renames", "--name-only", "-z", base_sha, merge_sha])
+    if integrated_paths != changed_paths:
+        raise ValueError(f"{task_id}: integrated merge changes paths outside the reviewed PR")
+    try:
+        _run(root, ["git", "diff", "--quiet", "--no-ext-diff", sha, merge_sha, "--", *sorted(changed_paths)])
+    except ValueError as exc:
+        raise ValueError(f"{task_id}: reviewed task source differs from the integrated merge") from exc
+    verify_exact_checks(task_id, sha, checks, required_checks)
+    try:
+        merge_checks = json.loads(_run(root, ["gh", "api", f"repos/{REPOSITORY}/commits/{merge_sha}/check-runs?per_page=100"]))
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise ValueError(f"{task_id}: integrated merge checks are unreadable") from exc
+    verify_exact_checks(task_id, merge_sha, merge_checks, ["ASA / required"])
     if (
         not isinstance(reviews, list) or not isinstance(comments, list)
         or not isinstance(commits, list) or not commits
@@ -875,7 +1007,7 @@ def check_candidate_transition(
                         pending_dependencies.extend(_strings(dependency_item.get("depends_on"), f"{dependency}.depends_on"))
                 for blocker in base_blockers:
                     kind, applicable = scoped_blocker(blocker, registry, ident, graph, relevant_tasks)
-                    if kind == "execution_blocker" and applicable:
+                    if kind == "execution_blocker" and applicable and execution_blocker_blocks(blocker, "select_task"):
                         raise ValueError("execution blocker must be closed before reopening")
             if entry.get("status") == "accepted" and entry != previous:
                 item = graph.get(task_id)

@@ -422,14 +422,22 @@ def _other_worktree_overlaps(
     return result
 
 
-def _execution_blockers(blockers: list[Any]) -> list[Any]:
+def _execution_blockers(blockers: list[Any], *, program_action: str | None = None) -> list[Any]:
     result: list[Any] = []
     for blocker in blockers:
         if not isinstance(blocker, dict):
             result.append(blocker)
             continue
-        if blocker.get("kind") not in ("acceptance_blocker", "deployment_blocker"):
-            result.append(blocker)
+        kind = blocker.get("kind")
+        if kind in ("acceptance_blocker", "deployment_blocker"):
+            continue
+        if kind == "execution_blocker" and program_action:
+            try:
+                if not program_authorization.execution_blocker_blocks(blocker, program_action):
+                    continue
+            except ValueError:
+                pass
+        result.append(blocker)
     return result
 
 
@@ -513,14 +521,16 @@ def build_preflight(
     unresolved_overlaps = [item for item in worktree_overlaps if item.get("status") != "coordinated_isolated"]
     plan = _check_plan(root, planned, diff_base)
     blockers = list(context.get("blocking") or [])
-    execution_blockers = _execution_blockers(blockers)
-    control_plane = _control_plane(root, skip=skip_control_plane)
-    program_check: dict[str, Any] = {"status": "NOT_APPLICABLE"}
     current_task = document.get("task")
     selected_program = (
         isinstance(current_task, dict)
         and current_task.get("selection_type") == "program_continuation"
     )
+    execution_blockers = _execution_blockers(
+        blockers, program_action=program_action if selected_program else None
+    )
+    control_plane = _control_plane(root, skip=skip_control_plane)
+    program_check: dict[str, Any] = {"status": "NOT_APPLICABLE"}
     main_sha = (recovery.get("git") or {}).get("origin_main")
     if remote_refresh["status"] != "FAIL" and isinstance(main_sha, str) and re.fullmatch(r"[0-9a-f]{40}", main_sha):
         try:

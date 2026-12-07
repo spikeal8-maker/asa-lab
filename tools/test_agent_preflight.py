@@ -113,6 +113,19 @@ class AgentPreflightTests(unittest.TestCase):
             {"kind": "acceptance_blocker"}, {"kind": "deployment_blocker"}
         ]), [])
 
+    def test_program_preflight_respects_scoped_execution_action(self):
+        blocker = {"kind": "execution_blocker", "blocks": ["deployment"]}
+        self.assertEqual(MODULE._execution_blockers([blocker], program_action="implement"), [])
+        self.assertEqual(MODULE._execution_blockers([blocker]), [blocker])
+        blocker["blocks"] = ["implementation"]
+        blocker["allows"] = ["implement"]
+        self.assertEqual(MODULE._execution_blockers([blocker], program_action="implement"), [blocker])
+        blocker["blocks"] = ["mutation"]
+        self.assertEqual(MODULE._execution_blockers([blocker], program_action="select_task"), [blocker])
+        self.assertEqual(MODULE._execution_blockers([blocker], program_action="source_integration"), [blocker])
+        blocker["blocks"] = ["unknown-action"]
+        self.assertEqual(MODULE._execution_blockers([blocker], program_action="implement"), [blocker])
+
     def build(self, root: Path, **options):
         with patch.object(MODULE.agent_recover, "_process_snapshot", return_value=[]):
             return MODULE.build_preflight(
