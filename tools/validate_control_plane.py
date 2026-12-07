@@ -349,6 +349,11 @@ def check_program_provenance(
     current: dict[str, Any], errors: list[str], notes: list[str], *, require_remote: bool
 ) -> None:
     """Compare program transitions against accepted main, never the feature branch."""
+    try:
+        program_authorization.reject_unsafe_git_environment()
+    except ValueError as exc:
+        errors.append(f"program provenance: {exc}")
+        return
     code, main_sha = run(["git", "rev-parse", "refs/remotes/origin/main"])
     if code or not FULL_SHA.fullmatch(main_sha):
         if current.get("schema_version") == "2.0.0" or current.get("program_authorizations") or require_remote:
@@ -385,6 +390,20 @@ def check_program_provenance(
     if not relevant:
         return
     try:
+        # Fix the base before any authorization call: unrelated movement of main
+        # must not turn an unchanged control state into a phantom transition.
+        fixed_base = program_authorization.merge_base(ROOT, main_sha)
+        paths = program_authorization.candidate_diff_paths(ROOT, fixed_base)
+        if program_authorization.STATE_PATH in paths:
+            mechanism = paths & (
+                program_authorization.AUTHORIZATION_MECHANISM_PATHS
+                - {program_authorization.STATE_PATH}
+            )
+            if mechanism:
+                raise ValueError(
+                    "a state transition cannot change the authorization mechanism: "
+                    + ", ".join(sorted(mechanism))
+                )
         remote_url = program_authorization._run(ROOT, ["git", "remote", "get-url", "origin"])
         if remote_url not in (
             f"https://github.com/{program_authorization.REPOSITORY}",
@@ -397,11 +416,20 @@ def check_program_provenance(
         ).split()
         if advertised != [main_sha, "refs/heads/main"]:
             raise ValueError("origin/main is stale")
-        program_authorization.verify_program_candidate_diff(ROOT, main_sha, base, current)
+        state_changed = program_authorization.verify_program_candidate_diff(
+            ROOT, fixed_base, base, current, paths=paths
+        )
+        if not state_changed:
+            return
+        if not program_authorization.state_base_is_current(ROOT, main_sha, fixed_base):
+            raise ValueError(
+                "control-state transition must be based on current origin/main; "
+                "converge with main before proposing a new canonical state"
+            )
 
         def verify_selection(program_id: str, task_id: str, action: str, paths: list[str]) -> dict[str, str]:
             if action == "select_task":
-                program_authorization.verify_selection_diff(ROOT, main_sha)
+                program_authorization.verify_selection_diff(ROOT, fixed_base)
             return program_authorization.authorize_from_origin_main(
                 ROOT, program_id, task_id, action, planned_paths=paths
             )

@@ -33,8 +33,7 @@ CONTROL_PLANE_SCRIPT = "tools/validate_control_plane.py"
 
 def _git_bytes(root: Path, arguments: list[str]) -> bytes:
     """Keep NUL-delimited Git paths intact, and never treat a failed read as empty."""
-    if "GIT_INDEX_FILE" in os.environ:
-        raise ValueError("GIT_INDEX_FILE is set; unset it and rerun preflight so each worktree uses its own index")
+    program_authorization.reject_unsafe_git_environment()
     try:
         result = subprocess.run(
             ["git", *arguments], cwd=root, capture_output=True, check=False, timeout=30,
@@ -174,6 +173,10 @@ def _run(
     *,
     timeout: int = 120,
 ) -> tuple[int, str]:
+    try:
+        program_authorization.reject_unsafe_git_environment()
+    except ValueError as exc:
+        return 2, str(exc)
     try:
         result = subprocess.run(
             command,
@@ -495,8 +498,7 @@ def build_preflight(
     diff_base: str | None = None,
     program_action: str | None = None,
 ) -> dict[str, Any]:
-    if "GIT_INDEX_FILE" in os.environ:
-        raise ValueError("GIT_INDEX_FILE is set; unset it and rerun preflight so each worktree uses its own index")
+    program_authorization.reject_unsafe_git_environment()
     root = _physical_path(root)
     planned = _planned_paths(root, planned_paths)
     if verify_plan and (planned is None or diff_base is None):

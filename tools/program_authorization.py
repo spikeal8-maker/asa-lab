@@ -48,6 +48,49 @@ NON_PROGRAM_BLOCKS = {
 }
 KNOWN_EXECUTION_BLOCKS = NON_PROGRAM_BLOCKS | set().union(*ACTION_BLOCK_ALIASES.values())
 
+REPOSITORY_REQUIRED_CHECK = "ASA / required"
+TRUSTED_AUTHORIZATION_WORKFLOW = ".github/workflows/program-authorization.yml"
+STATE_PATH = "docs/execution/current.yaml"
+# A state transition may never ship the code that judges it. Mechanism changes
+# are allowed only in their own reviewed slice, evaluated by the trusted base.
+AUTHORIZATION_MECHANISM_PATHS = frozenset({
+    STATE_PATH,
+    "tools/program_authorization.py",
+    "tools/validate_control_plane.py",
+    "tools/agent_preflight.py",
+    "tools/gate-governance.sh",
+    "tools/requirements.txt",
+    ".github/workflows/spec-validation.yml",
+    TRUSTED_AUTHORIZATION_WORKFLOW,
+})
+# These relocate Git's view of the repository. Authorization evidence must read
+# the checkout the caller names, never an environment-selected one.
+UNSAFE_GIT_ENVIRONMENT = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_COMMON_DIR",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+)
+
+
+def reject_unsafe_git_environment() -> None:
+    """Fail closed when custom Git location variables could redirect evidence."""
+    present = sorted(name for name in UNSAFE_GIT_ENVIRONMENT if name in os.environ)
+    if not present:
+        return
+    if "GIT_INDEX_FILE" in present:
+        raise ValueError(
+            "GIT_INDEX_FILE is set; unset it and rerun so each worktree uses its own "
+            "index (custom Git index is not permitted for authorization evidence)"
+        )
+    raise ValueError(
+        f"{', '.join(present)} is set; unset custom Git environment and rerun "
+        "so authorization evidence reads the real repository"
+    )
+
 
 def _strings(value: Any, field: str) -> list[str]:
     if not isinstance(value, list) or any(not isinstance(v, str) or not v.strip() for v in value):
@@ -362,7 +405,7 @@ def authorize_transition(
         ):
             raise ValueError("each task requires explicit trusted independent reviewer identities")
         blocker_resolution_bounds(item["resolves_blockers"])
-        if "ASA / required" not in required:
+        if REPOSITORY_REQUIRED_CHECK not in required:
             raise ValueError("each task must retain the repository required check")
         for path in paths:
             _scope_path(path, pattern=True)
@@ -455,6 +498,7 @@ def authorize_transition(
 
 
 def _run(root: Path, args: list[str]) -> str:
+    reject_unsafe_git_environment()
     try:
         completed = subprocess.run(
             args, cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=30, check=False
@@ -468,8 +512,7 @@ def _run(root: Path, args: list[str]) -> str:
 
 def _git_paths(root: Path, args: list[str]) -> set[str]:
     """Read NUL-separated Git paths without trimming or interpreting renames."""
-    if "GIT_INDEX_FILE" in os.environ:
-        raise ValueError("custom Git index is not permitted for authorization evidence")
+    reject_unsafe_git_environment()
     try:
         result = subprocess.run(
             ["git", *args], cwd=root, capture_output=True, timeout=30, check=False
@@ -503,25 +546,58 @@ def candidate_diff_paths(root: Path, base_sha: str) -> set[str]:
     return paths
 
 
+def candidate_commit_diff_paths(root: Path, base_sha: str, head_sha: str) -> set[str]:
+    """Read only the committed candidate diff between two exact commits."""
+    if not SHA.fullmatch(base_sha or "") or not SHA.fullmatch(head_sha or ""):
+        raise ValueError("candidate commit diff requires exact base and head SHAs")
+    return _git_paths(root, ["diff", "--no-renames", "--name-only", "-z", base_sha, head_sha])
+
+
+def merge_base(root: Path, main_sha: str, head: str = "HEAD") -> str:
+    """Pin the candidate diff to the fork point, not the moving main tip."""
+    if not SHA.fullmatch(main_sha or ""):
+        raise ValueError("merge base requires an exact main SHA")
+    base = _run(root, ["git", "merge-base", main_sha, head])
+    if not SHA.fullmatch(base):
+        raise ValueError("candidate has no exact merge base with main")
+    return base
+
+
+def state_base_is_current(root: Path, main_sha: str, merge_base_sha: str) -> bool:
+    """A state transition must start from the exact state accepted on current main."""
+    current = _run(root, ["git", "show", f"{main_sha}:{STATE_PATH}"])
+    forked = _run(root, ["git", "show", f"{merge_base_sha}:{STATE_PATH}"])
+    return current == forked
+
+
 def verify_selection_diff(root: Path, base_sha: str) -> None:
     """A canonical selection PR must contain no other tracked or untracked path."""
     paths = candidate_diff_paths(root, base_sha)
-    if paths != {"docs/execution/current.yaml"}:
-        raise ValueError("actual selection diff must contain only docs/execution/current.yaml")
+    if paths != {STATE_PATH}:
+        raise ValueError(f"actual selection diff must contain only {STATE_PATH}")
 
 
 def verify_program_candidate_diff(
-    root: Path, base_sha: str, base: dict[str, Any], candidate: dict[str, Any]
-) -> None:
-    """Keep state transitions isolated and source diffs inside the selected plan."""
-    paths = candidate_diff_paths(root, base_sha)
-    state_path = "docs/execution/current.yaml"
-    if base != candidate or state_path in paths:
-        if paths != {state_path}:
-            raise ValueError("canonical state transition must contain only docs/execution/current.yaml")
-        return
+    root: Path, base_sha: str, base: dict[str, Any], candidate: dict[str, Any],
+    *, paths: set[str] | None = None,
+) -> bool:
+    """Keep state transitions isolated and source diffs inside the selected plan.
+
+    Returns whether this candidate carries a canonical state transition. The diff
+    base must be the fixed merge base so unrelated movement of main cannot turn an
+    unchanged control state into a phantom transition.
+    """
+    paths = candidate_diff_paths(root, base_sha) if paths is None else set(paths)
+    state_changed = STATE_PATH in paths
+    if state_changed:
+        if paths != {STATE_PATH}:
+            raise ValueError(
+                f"canonical state transition must contain only {STATE_PATH}; "
+                "the authorization mechanism cannot change in the same transition"
+            )
+        return True
     if candidate.get("schema_version") != "2.0.0":
-        return  # An unchanged legacy selection retains its existing gate.
+        return False  # An unchanged legacy selection retains its existing gate.
     selected = candidate.get("task")
     if not isinstance(selected, dict):
         raise ValueError("canonical program selection is missing")
@@ -529,10 +605,11 @@ def verify_program_candidate_diff(
     if action not in MUTATING_ACTIONS:
         if paths:
             raise ValueError("read/test selection cannot carry a source mutation")
-        return
+        return False
     planned = set(_strings(selected.get("planned_paths"), "planned_paths"))
     if not paths <= planned:
         raise ValueError("actual implementation diff exceeds the canonical planned paths")
+    return False
 
 
 def verify_program_owner(root: Path, program: dict[str, Any]) -> dict[str, Any]:
@@ -559,6 +636,67 @@ def verify_program_owner(root: Path, program: dict[str, Any]) -> dict[str, Any]:
     return comment
 
 
+def authorize_from_state(
+    root: Path, canonical: dict[str, Any], main_sha: str, program_id: str, target_task: str,
+    action: str, *, planned_paths: list[str] | None = None,
+) -> dict[str, str]:
+    """Authorize against an accepted exact main commit, verified by trusted code.
+
+    The caller must have established that ``main_sha`` is the accepted base (for
+    example the base commit of a pull request taken from the GitHub event and
+    confirmed to be on ``origin/main``). This function never reads the candidate
+    checkout as authority: ``canonical`` and the owner evidence are the only
+    inputs to the pure transition check.
+    """
+    if not SHA.fullmatch(main_sha or "") or not isinstance(canonical, dict):
+        raise ValueError("accepted main state or exact SHA is unavailable")
+    programs = canonical.get("program_authorizations")
+    if not isinstance(programs, list):
+        raise ValueError("no canonical program authorizations")
+    matches = [p for p in programs if isinstance(p, dict) and p.get("id") == program_id]
+    if len(matches) != 1:
+        raise ValueError("program authorization is absent or ambiguous")
+    comment = verify_program_owner(root, matches[0])
+    other_comments: dict[str, Any] = {}
+    for other in programs:
+        if isinstance(other, dict) and other is not matches[0] and other.get("status") == "active":
+            other_id = other.get("id")
+            if not isinstance(other_id, str) or not PROGRAM_ID.fullmatch(other_id):
+                raise ValueError("canonical program authorization has an invalid ID")
+            other_comments[other_id] = verify_program_owner(root, other)
+    authorize_transition(
+        canonical, program_id, target_task, action,
+        repository=REPOSITORY, owner=REPOSITORY.split("/")[0], owner_comment=comment,
+        planned_paths=planned_paths, other_owner_comments=other_comments,
+    )
+    return {"main_sha": main_sha}
+
+
+def verify_trusted_workflow(root: Path, base_sha: str) -> None:
+    """Require the base revision to expose a base-branch pull_request_target judge."""
+    if not SHA.fullmatch(base_sha or ""):
+        raise ValueError("trusted workflow requires an exact base SHA")
+    try:
+        document = yaml.safe_load(_run(root, ["git", "show", f"{base_sha}:{TRUSTED_AUTHORIZATION_WORKFLOW}"]))
+    except yaml.YAMLError as exc:
+        raise ValueError("trusted authorization workflow is invalid YAML") from exc
+    if not isinstance(document, dict):
+        raise ValueError("trusted authorization workflow is missing")
+    triggers = document.get("on", document.get(True))
+    if not isinstance(triggers, dict) or "pull_request_target" not in triggers:
+        raise ValueError("trusted authorization must run from the base branch via pull_request_target")
+    jobs = document.get("jobs")
+    job = jobs.get("trusted-authorization") if isinstance(jobs, dict) else None
+    steps = job.get("steps") if isinstance(job, dict) else None
+    if not isinstance(steps, list):
+        raise ValueError("trusted authorization job is missing")
+    commands = [str(step.get("run") or "") for step in steps if isinstance(step, dict)]
+    if not any("trusted/tools/program_authorization.py" in command for command in commands):
+        raise ValueError("trusted authorization must execute the trusted validator")
+    if any("candidate/tools" in command for command in commands):
+        raise ValueError("trusted authorization must not execute candidate code")
+
+
 def review_attestation(program: dict[str, Any], task_id: str, sha: str) -> dict[str, Any]:
     return {
         "program_id": program["id"],
@@ -570,35 +708,91 @@ def review_attestation(program: dict[str, Any], task_id: str, sha: str) -> dict[
     }
 
 
-def verify_exact_checks(task_id: str, sha: str, checks: Any, required_checks: list[str]) -> None:
+def verify_exact_checks(
+    task_id: str, sha: str, checks: Any, required_checks: list[str]
+) -> list[str]:
+    """Require the trusted contract's checks; report, but do not invent, others.
+
+    ``required_checks`` comes from the owner-approved task contract, never from
+    the candidate. A failing check that the contract does not require belongs to
+    another module or diagnostic lane: it is returned as a visible diagnostic,
+    while every required check must be an exact-SHA, completed success. ``ASA /
+    required`` additionally has to come from the repository protection app.
+    """
     if not isinstance(checks, dict) or not isinstance(checks.get("check_runs"), list):
         raise ValueError(f"{task_id}: exact-SHA check runs are unavailable")
     runs = checks["check_runs"]
     if not isinstance(checks.get("total_count"), int) or checks["total_count"] > len(runs):
         raise ValueError(f"{task_id}: check-run response is incomplete")
+    required = _strings(required_checks, f"{task_id}.required_checks")
     latest: dict[str, dict[str, Any]] = {}
     for run in runs:
         if not isinstance(run, dict) or not isinstance(run.get("name"), str):
             raise ValueError(f"{task_id}: check-run record is invalid")
+        if run.get("head_sha") != sha:
+            raise ValueError(f"{task_id}: check-run evidence is not for the exact SHA")
         name = run["name"]
         order = (run.get("started_at") or "", run.get("id") or 0)
         previous = latest.get(name)
         if previous is None or order > (previous.get("started_at") or "", previous.get("id") or 0):
             latest[name] = run
-    for name, run in latest.items():
-        if (
-            run.get("head_sha") != sha or run.get("status") != "completed"
-            or run.get("conclusion") not in ("success", "skipped")
-        ):
-            raise ValueError(f"{task_id}: exact-SHA check has a non-success result: {name}")
-    for name in required_checks:
+    for name in required:
         check = latest.get(name)
-        if (
-            check is None or check.get("head_sha") != sha
-            or check.get("status") != "completed" or check.get("conclusion") != "success"
-            or (check.get("app") or {}).get("id") != 15368
-        ):
+        if check is None or check.get("status") != "completed" or check.get("conclusion") != "success":
             raise ValueError(f"{task_id}: required exact-SHA check is not successful: {name}")
+        if name == REPOSITORY_REQUIRED_CHECK and (check.get("app") or {}).get("id") != 15368:
+            # Only the repository-protection check must come from the protection
+            # app; other signed required checks may belong to any GitHub App.
+            raise ValueError(f"{task_id}: required exact-SHA check is not successful: {name}")
+    diagnostics: list[str] = []
+    for name, run in latest.items():
+        if name in required:
+            continue
+        conclusion = run.get("conclusion")
+        if run.get("status") != "completed" or conclusion not in ("success", "skipped", "neutral"):
+            diagnostics.append(f"{task_id}: non-required check {name!r} is {run.get('status')}/{conclusion}")
+    return diagnostics
+
+
+def verify_trusted_authorization_run(root: Path, pull_number: str, sha: str) -> None:
+    """Require the base-branch trusted workflow to have judged this exact head.
+
+    The workflow file is read from the base branch under ``pull_request_target``,
+    so the candidate cannot redefine the judge. A bare issue comment or a
+    candidate-side workflow run is not evidence.
+    """
+    try:
+        runs = json.loads(_run(root, [
+            "gh", "api",
+            f"repos/{REPOSITORY}/actions/workflows/program-authorization.yml/runs"
+            "?event=pull_request_target&per_page=100",
+        ]))
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise ValueError("trusted authorization evidence is unreadable") from exc
+    items = runs.get("workflow_runs") if isinstance(runs, dict) else None
+    total = runs.get("total_count") if isinstance(runs, dict) else None
+    if not isinstance(items, list) or not isinstance(total, int) or total != len(items):
+        raise ValueError("trusted authorization evidence is incomplete")
+    for run in items:
+        if not isinstance(run, dict) or run.get("event") != "pull_request_target":
+            continue
+        if run.get("path") not in (
+            TRUSTED_AUTHORIZATION_WORKFLOW, "/" + TRUSTED_AUTHORIZATION_WORKFLOW,
+        ):
+            continue
+        pulls = run.get("pull_requests")
+        if not isinstance(pulls, list):
+            continue
+        bound = any(
+            isinstance(pr, dict) and pr.get("number") == int(pull_number)
+            and (pr.get("head") or {}).get("sha") == sha
+            for pr in pulls
+        )
+        if bound and run.get("status") == "completed" and run.get("conclusion") == "success":
+            return
+    raise ValueError(
+        "trusted base-branch authorization did not succeed for the exact PR head"
+    )
 
 
 def verify_accepted_dependency(
@@ -624,7 +818,7 @@ def verify_accepted_dependency(
     ):
         raise ValueError(f"{task_id}: trusted reviewer identities are missing")
     trusted_reviewers = {login.casefold() for login in reviewers}
-    if "ASA / required" not in required_checks:
+    if REPOSITORY_REQUIRED_CHECK not in required_checks:
         raise ValueError(f"{task_id}: repository required check is missing")
     number = match.group(1)
     try:
@@ -705,12 +899,15 @@ def verify_accepted_dependency(
         _run(root, ["git", "diff", "--quiet", "--no-ext-diff", sha, merge_sha, "--", *sorted(changed_paths)])
     except ValueError as exc:
         raise ValueError(f"{task_id}: reviewed task source differs from the integrated merge") from exc
-    verify_exact_checks(task_id, sha, checks, required_checks)
+    diagnostics = verify_exact_checks(task_id, sha, checks, required_checks)
+    for message in diagnostics:
+        print(f"CHECK_DIAGNOSTIC: {message}", file=sys.stderr)
     try:
         merge_checks = json.loads(_run(root, ["gh", "api", f"repos/{REPOSITORY}/commits/{merge_sha}/check-runs?per_page=100"]))
     except (json.JSONDecodeError, TypeError) as exc:
         raise ValueError(f"{task_id}: integrated merge checks are unreadable") from exc
-    verify_exact_checks(task_id, merge_sha, merge_checks, ["ASA / required"])
+    for message in verify_exact_checks(task_id, merge_sha, merge_checks, [REPOSITORY_REQUIRED_CHECK]):
+        print(f"CHECK_DIAGNOSTIC: {message}", file=sys.stderr)
     if (
         not isinstance(reviews, list) or not isinstance(comments, list)
         or not isinstance(commits, list) or not commits
@@ -752,30 +949,8 @@ def verify_accepted_dependency(
             approved = True
             break
     if not approved:
-        latest_attestations: dict[str, dict[str, Any]] = {}
-        for comment in comments:
-            if not isinstance(comment, dict) or "asa-program-review:v1" not in str(comment.get("body") or ""):
-                continue
-            user = comment.get("user")
-            login = user.get("login") if isinstance(user, dict) else None
-            if isinstance(login, str):
-                latest_attestations[login.casefold()] = comment
-        for login, comment in latest_attestations.items():
-            if (
-                login not in trusted_reviewers or login in authors
-                or (latest_reviews.get(login) or {}).get("state") in ("CHANGES_REQUESTED", "DISMISSED", "PENDING")
-            ):
-                continue
-            marker = re.search(r"<!-- asa-program-review:v1 (\{[^\n]*\}) -->", str(comment.get("body") or ""))
-            try:
-                attestation = json.loads(marker.group(1)) if marker else None
-            except json.JSONDecodeError:
-                attestation = None
-            if attestation == review_attestation(program, task_id, sha):
-                approved = True
-                break
-    if not approved:
         raise ValueError(f"{task_id}: independent exact-SHA review is unavailable")
+    verify_trusted_authorization_run(root, number, sha)
 
 
 def authorize_from_origin_main(
@@ -1014,7 +1189,7 @@ def check_candidate_transition(
                 if not isinstance(item, dict) or verify_progress is None:
                     raise ValueError("accepted program progress requires verified CI and independent review")
                 required_checks = _strings(item.get("required_checks"), f"{task_id}.required_checks")
-                if "ASA / required" not in required_checks:
+                if REPOSITORY_REQUIRED_CHECK not in required_checks:
                     raise ValueError("accepted task must retain the repository required check")
                 verify_progress(task_id, entry, program)
     if old_by_id or new_by_id or base.get("blocking") != candidate.get("blocking"):
@@ -1103,7 +1278,7 @@ def check_candidate_transition(
     if old_by_id != new_by_id or base.get("program_progress") != candidate.get("program_progress"):
         raise ValueError("program bounds and progress cannot change in the task-selection transition")
     selection_permission = verify_selection(
-        program_id, new_task.get("id"), "select_task", ["docs/execution/current.yaml"]
+        program_id, new_task.get("id"), "select_task", [STATE_PATH]
     )
     if not isinstance(selection_permission, dict) or selection_permission.get("main_sha") != base_sha:
         raise ValueError("task selection permission was checked against a different main SHA")
@@ -1112,6 +1287,71 @@ def check_candidate_transition(
     )
     if not isinstance(result, dict) or result.get("main_sha") != base_sha:
         raise ValueError("program selection was checked against a different main SHA")
+
+
+def verify_candidate_against_trusted_base(
+    trusted_root: Path, candidate_root: Path, base_sha: str, head_sha: str, pull_number: str,
+) -> dict[str, str]:
+    """Judge a candidate's canonical state with the base revision's own validator.
+
+    ``trusted_root`` is a checkout of the accepted base commit; ``candidate_root``
+    is a read-only checkout of the candidate. Only the trusted checkout supplies
+    code and authority. The candidate supplies its proposed ``current.yaml`` and
+    its committed diff. A control-state transition is isolated to that file, so
+    the candidate can never ship a weakened verifier together with a state change.
+    """
+    reject_unsafe_git_environment()
+    if not SHA.fullmatch(base_sha or "") or not SHA.fullmatch(head_sha or ""):
+        raise ValueError("trusted verification requires exact base and head SHAs")
+    if _run(trusted_root, ["git", "rev-parse", "HEAD"]) != base_sha:
+        raise ValueError("trusted checkout is not the exact base commit")
+    if _run(candidate_root, ["git", "rev-parse", "HEAD"]) != head_sha:
+        raise ValueError("candidate checkout is not the exact head commit")
+    _run(trusted_root, ["git", "merge-base", "--is-ancestor", base_sha, "refs/remotes/origin/main"])
+    verify_trusted_workflow(trusted_root, base_sha)
+    try:
+        base = yaml.safe_load(_run(trusted_root, ["git", "show", f"{base_sha}:{STATE_PATH}"]))
+        candidate = yaml.safe_load(_run(candidate_root, ["git", "show", f"{head_sha}:{STATE_PATH}"]))
+    except yaml.YAMLError as exc:
+        raise ValueError("canonical execution state is invalid YAML") from exc
+    if not isinstance(base, dict) or not isinstance(candidate, dict):
+        raise ValueError("canonical execution state is not a mapping")
+    # Judge only the candidate's own changes: ``base`` may have moved past the
+    # fork point, and a two-dot diff would report main's commits as reversals.
+    fork = merge_base(candidate_root, base_sha, head_sha)
+    paths = candidate_commit_diff_paths(candidate_root, fork, head_sha)
+    state_changed = verify_program_candidate_diff(candidate_root, fork, base, candidate, paths=paths)
+    if not state_changed:
+        return {
+            "status": "NO_STATE_TRANSITION", "base_sha": base_sha, "head_sha": head_sha,
+            "paths": ",".join(sorted(paths)),
+        }
+    if not state_base_is_current(candidate_root, base_sha, fork):
+        raise ValueError(
+            "control-state transition must be based on current origin/main; "
+            "converge with main before proposing a new canonical state"
+        )
+
+    def verify_selection(program_id: str, task_id: str, action: str, planned: list[str]) -> dict[str, str]:
+        if action == "select_task":
+            verify_selection_diff(candidate_root, fork)
+        return authorize_from_state(
+            trusted_root, base, base_sha, program_id, task_id, action, planned_paths=planned
+        )
+
+    def verify_progress(task_id: str, entry: dict[str, Any], program: dict[str, Any]) -> None:
+        verify_accepted_dependency(candidate_root, base_sha, task_id, entry, program)
+
+    check_candidate_transition(
+        base, candidate, base_sha=base_sha,
+        verify_owner=lambda program: verify_program_owner(trusted_root, program),
+        verify_selection=verify_selection,
+        verify_progress=verify_progress,
+    )
+    return {
+        "status": "AUTHORIZED_STATE_TRANSITION", "base_sha": base_sha, "head_sha": head_sha,
+        "pull": pull_number,
+    }
 
 
 def main() -> int:
@@ -1123,8 +1363,31 @@ def main() -> int:
     parser.add_argument("--owner-contract", type=Path, help="print canonical JSON and owner approval marker")
     parser.add_argument("--review-contract", type=Path, help="print the exact-task independent review marker")
     parser.add_argument("--head-sha", help="exact reviewed candidate SHA")
+    parser.add_argument("--verify-candidate", action="store_true", help="judge a candidate from the trusted base revision")
+    parser.add_argument("--trusted-root", type=Path, help="checkout of the accepted base commit")
+    parser.add_argument("--candidate-root", type=Path, help="read-only checkout of the candidate head")
+    parser.add_argument("--base-sha", help="exact pull request base commit")
+    parser.add_argument("--pull-number", help="pull request number bound to the evidence")
     args = parser.parse_args()
     try:
+        if args.verify_candidate:
+            if (
+                args.owner_contract or args.review_contract or args.program or args.task
+                or args.action or args.planned_path
+            ):
+                raise ValueError("--verify-candidate cannot be combined with a transition check")
+            if (
+                args.trusted_root is None or args.candidate_root is None
+                or not args.base_sha or not args.head_sha
+                or not args.pull_number or not re.fullmatch(r"[1-9][0-9]*", args.pull_number)
+            ):
+                raise ValueError("--verify-candidate requires trusted/candidate roots, SHAs and pull number")
+            result = verify_candidate_against_trusted_base(
+                args.trusted_root.resolve(), args.candidate_root.resolve(),
+                args.base_sha, args.head_sha, args.pull_number,
+            )
+            print(json.dumps(result, sort_keys=True))
+            return 0
         if args.owner_contract:
             if args.program or args.task or args.action or args.planned_path or args.review_contract or args.head_sha:
                 raise ValueError("--owner-contract cannot be combined with a transition check")
@@ -1154,7 +1417,7 @@ def main() -> int:
             print(f"<!-- asa-program-review:v1 {marker} -->")
             return 0
         if args.head_sha:
-            raise ValueError("--head-sha requires --review-contract")
+            raise ValueError("--head-sha requires --review-contract or --verify-candidate")
         if not args.program or not args.task or not args.action:
             raise ValueError("--program, --task and --action are required for a transition check")
         result = authorize_from_origin_main(

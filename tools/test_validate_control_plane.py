@@ -225,7 +225,11 @@ def program_provenance_downgrade(_):
         return f"{sha}\trefs/heads/main"
     with patch.object(cp, "run", side_effect=git_run), \
             patch.object(cp.program_authorization, "_run", side_effect=external), \
-            patch.object(cp.program_authorization, "verify_program_candidate_diff"):
+            patch.object(cp.program_authorization, "merge_base", return_value=sha), \
+            patch.object(cp.program_authorization, "candidate_diff_paths",
+                         return_value={cp.program_authorization.STATE_PATH}), \
+            patch.object(cp.program_authorization, "state_base_is_current", return_value=True), \
+            patch.object(cp.program_authorization, "verify_program_candidate_diff", return_value=True):
         cp.check_program_provenance(candidate, errors, notes, require_remote=True)
     return errors
 
@@ -255,7 +259,81 @@ def program_provenance_legacy_blocker(_):
         return f"{sha}\trefs/heads/main"
     with patch.object(cp, "run", side_effect=git_run), \
             patch.object(cp.program_authorization, "_run", side_effect=external), \
-            patch.object(cp.program_authorization, "verify_program_candidate_diff"):
+            patch.object(cp.program_authorization, "merge_base", return_value=sha), \
+            patch.object(cp.program_authorization, "candidate_diff_paths",
+                         return_value={cp.program_authorization.STATE_PATH}), \
+            patch.object(cp.program_authorization, "state_base_is_current", return_value=True), \
+            patch.object(cp.program_authorization, "verify_program_candidate_diff", return_value=True):
+        cp.check_program_provenance(candidate, errors, [], require_remote=True)
+    return errors
+
+
+@case("main moving without a state edit is not a phantom transition", expect="")
+def program_provenance_code_only_when_main_moved(_):
+    errors: list[str] = []
+    sha = "a" * 40
+    base = {
+        "schema_version": "2.0.0", "task": {"id": "TASK-TEST-PROGRAM-001"},
+        "program_authorizations": [{"id": "PROGRAM-AUTH-TEST", "status": "active", "tasks": {}}],
+    }
+    candidate = {"schema_version": "1.2.0", "task": {"id": "TASK-TEST-PROGRAM-001"}}
+    def git_run(args, cwd=None):
+        return (0, sha) if args[1] == "rev-parse" else (0, cp.yaml.safe_dump(base))
+    def external(_root, args):
+        if args[1] == "remote":
+            return "https://github.com/spikeal8-maker/asa-lab.git"
+        return f"{sha}\trefs/heads/main"
+    with patch.object(cp, "run", side_effect=git_run), \
+            patch.object(cp.program_authorization, "_run", side_effect=external), \
+            patch.object(cp.program_authorization, "merge_base", return_value="b" * 40), \
+            patch.object(cp.program_authorization, "candidate_diff_paths",
+                         return_value={"src/file.ts"}), \
+            patch.object(cp.program_authorization, "verify_program_candidate_diff", return_value=False):
+        cp.check_program_provenance(candidate, errors, [], require_remote=True)
+    return errors
+
+
+@case("a state transition cannot ship its own verifier", expect="cannot change the authorization mechanism")
+def program_provenance_mechanism_with_state(_):
+    errors: list[str] = []
+    sha = "a" * 40
+    base = {"schema_version": "2.0.0", "task": {"id": "TASK-TEST-PROGRAM-001"}}
+    candidate = {"schema_version": "2.0.0", "task": {"id": "TASK-TEST-PROGRAM-001", "status": "ready"}}
+    def git_run(args, cwd=None):
+        return (0, sha) if args[1] == "rev-parse" else (0, cp.yaml.safe_dump(base))
+    def external(_root, args):
+        if args[1] == "remote":
+            return "https://github.com/spikeal8-maker/asa-lab.git"
+        return f"{sha}\trefs/heads/main"
+    with patch.object(cp, "run", side_effect=git_run), \
+            patch.object(cp.program_authorization, "_run", side_effect=external), \
+            patch.object(cp.program_authorization, "merge_base", return_value="b" * 40), \
+            patch.object(cp.program_authorization, "candidate_diff_paths", return_value={
+                cp.program_authorization.STATE_PATH, "tools/program_authorization.py",
+            }):
+        cp.check_program_provenance(candidate, errors, [], require_remote=True)
+    return errors
+
+
+@case("a stale control-state transition waits for current main", expect="must be based on current origin/main")
+def program_provenance_stale_state_rejected(_):
+    errors: list[str] = []
+    sha = "a" * 40
+    base = {"schema_version": "2.0.0", "task": {"id": "TASK-TEST-PROGRAM-001"}}
+    candidate = {"schema_version": "2.0.0", "task": {"id": "TASK-TEST-PROGRAM-001", "status": "ready"}}
+    def git_run(args, cwd=None):
+        return (0, sha) if args[1] == "rev-parse" else (0, cp.yaml.safe_dump(base))
+    def external(_root, args):
+        if args[1] == "remote":
+            return "https://github.com/spikeal8-maker/asa-lab.git"
+        return f"{sha}\trefs/heads/main"
+    with patch.object(cp, "run", side_effect=git_run), \
+            patch.object(cp.program_authorization, "_run", side_effect=external), \
+            patch.object(cp.program_authorization, "merge_base", return_value="b" * 40), \
+            patch.object(cp.program_authorization, "candidate_diff_paths",
+                         return_value={cp.program_authorization.STATE_PATH}), \
+            patch.object(cp.program_authorization, "verify_program_candidate_diff", return_value=True), \
+            patch.object(cp.program_authorization, "state_base_is_current", return_value=False):
         cp.check_program_provenance(candidate, errors, [], require_remote=True)
     return errors
 

@@ -77,6 +77,54 @@ def review_body(program, task, sha):
     return f"<!-- asa-program-review:v1 {json.dumps(auth.review_attestation(program, task, sha))} -->"
 
 
+def trusted_runs(sha, number=10):
+    return json.dumps({"total_count": 1, "workflow_runs": [{
+        "event": "pull_request_target",
+        "path": ".github/workflows/program-authorization.yml",
+        "status": "completed",
+        "conclusion": "success",
+        "pull_requests": [{"number": number, "head": {"sha": sha}}],
+    }]})
+
+
+TRUSTED_WORKFLOW_TEXT = """\
+on:
+  pull_request_target: {}
+jobs:
+  trusted-authorization:
+    steps:
+      - run: python trusted/tools/program_authorization.py --verify-candidate
+"""
+
+
+def init_fixture_repo(repo):
+    def git(*args):
+        return subprocess.run(
+            ["git", *args], cwd=repo, capture_output=True, check=True, text=True
+        ).stdout.strip()
+    git("init", "-q")
+    git("config", "user.email", "fixture@example.test")
+    git("config", "user.name", "Fixture")
+    (repo / "docs/execution").mkdir(parents=True)
+    (repo / "tools").mkdir()
+    (repo / ".github/workflows").mkdir(parents=True)
+    (repo / "src").mkdir()
+    (repo / "docs/execution/current.yaml").write_text(
+        "schema_version: 1.2.0\ntask:\n  id: TASK-TEST-001\n", encoding="utf-8"
+    )
+    (repo / "tools/program_authorization.py").write_text("# trusted\n", encoding="utf-8")
+    (repo / ".github/workflows/program-authorization.yml").write_text(
+        TRUSTED_WORKFLOW_TEXT, encoding="utf-8"
+    )
+    (repo / "src/file.ts").write_text("base\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-q", "-m", "base")
+    git("branch", "-M", "main")
+    base = git("rev-parse", "HEAD")
+    git("update-ref", "refs/remotes/origin/main", base)
+    return git, base
+
+
 class ProgramAuthorizationTests(unittest.TestCase):
     def setUp(self):
         self.state, self.comment = fixture()
@@ -416,6 +464,8 @@ class ProgramAuthorizationTests(unittest.TestCase):
                                     "body": review_body(self.state["program_authorizations"][0], FIRST, "a" * 40)}])
             if args == ["gh", "api", f"repos/{REPOSITORY}/issues/10/comments?per_page=100"]:
                 return "[]"
+            if "actions/workflows/program-authorization.yml/runs" in args[-1]:
+                return trusted_runs("a" * 40)
             raise AssertionError(args)
         with patch.object(auth, "_run", side_effect=read):
             result = auth.authorize_from_origin_main(Path("."), PROGRAM, SECOND, "implement", planned_paths=["src/file.ts"])
@@ -533,6 +583,216 @@ class ProgramAuthorizationTests(unittest.TestCase):
             git("mv", "src/old.ts", "src/new.ts")
             with self.assertRaisesRegex(ValueError, "actual selection diff"):
                 auth.verify_selection_diff(root, sha)
+
+    def test_mechanism_cannot_change_with_state(self):
+        base = {
+            "schema_version": "2.0.0",
+            "task": {"selection_action": "implement", "planned_paths": ["src/file.ts"]},
+        }
+        paths = {auth.STATE_PATH, "tools/program_authorization.py"}
+        with self.assertRaisesRegex(ValueError, "authorization mechanism cannot change"):
+            auth.verify_program_candidate_diff(
+                Path("."), "c" * 40, base, deepcopy(base), paths=paths
+            )
+
+    def test_exact_checks_classifies_by_trusted_contract(self):
+        sha = "a" * 40
+        def run(name, conclusion, *, status="completed", app=15368):
+            return {
+                "name": name, "head_sha": sha, "status": status,
+                "conclusion": conclusion, "app": {"id": app},
+            }
+        checks = {
+            "total_count": 3,
+            "check_runs": [
+                run(auth.REPOSITORY_REQUIRED_CHECK, "success"),
+                run("Electronics focused", "failure"),
+                run("Another diagnostic", None, status="in_progress"),
+            ],
+        }
+        diagnostics = auth.verify_exact_checks("TASK-TEST-001", sha, checks, [auth.REPOSITORY_REQUIRED_CHECK])
+        self.assertEqual(len(diagnostics), 2)
+        self.assertTrue(any("Electronics focused" in item for item in diagnostics))
+        with self.assertRaisesRegex(ValueError, "required exact-SHA check"):
+            auth.verify_exact_checks(
+                "TASK-TEST-001", sha,
+                {"total_count": 1, "check_runs": [run(auth.REPOSITORY_REQUIRED_CHECK, "failure")]},
+                [auth.REPOSITORY_REQUIRED_CHECK],
+            )
+        with self.assertRaisesRegex(ValueError, "required exact-SHA check"):
+            auth.verify_exact_checks(
+                "TASK-TEST-001", sha,
+                {"total_count": 1, "check_runs": [run(auth.REPOSITORY_REQUIRED_CHECK, "success", app=999)]},
+                [auth.REPOSITORY_REQUIRED_CHECK],
+            )
+        with self.assertRaisesRegex(ValueError, "required exact-SHA check"):
+            auth.verify_exact_checks(
+                "TASK-TEST-001", sha,
+                {"total_count": 1, "check_runs": [run(auth.REPOSITORY_REQUIRED_CHECK, None, status="in_progress")]},
+                [auth.REPOSITORY_REQUIRED_CHECK],
+            )
+
+    def test_unsafe_git_environment_is_rejected(self):
+        for name in auth.UNSAFE_GIT_ENVIRONMENT:
+            with self.subTest(name=name), patch.dict(os.environ, {name: "redirect"}):
+                with self.assertRaisesRegex(ValueError, name):
+                    auth.reject_unsafe_git_environment()
+
+    def test_trusted_workflow_must_be_a_base_branch_judge(self):
+        good = yaml.safe_dump({
+            "on": {"pull_request_target": {}},
+            "jobs": {"trusted-authorization": {"steps": [
+                {"run": "python trusted/tools/program_authorization.py --verify-candidate"},
+            ]}},
+        })
+        with patch.object(auth, "_run", return_value=good):
+            auth.verify_trusted_workflow(Path("."), "a" * 40)
+        bad_trigger = yaml.safe_dump({
+            "on": {"pull_request": {}},
+            "jobs": {"trusted-authorization": {"steps": [
+                {"run": "python trusted/tools/program_authorization.py --verify-candidate"},
+            ]}},
+        })
+        with patch.object(auth, "_run", return_value=bad_trigger):
+            with self.assertRaisesRegex(ValueError, "pull_request_target"):
+                auth.verify_trusted_workflow(Path("."), "a" * 40)
+        executes_candidate = yaml.safe_dump({
+            "on": {"pull_request_target": {}},
+            "jobs": {"trusted-authorization": {"steps": [
+                {"run": "python trusted/tools/program_authorization.py --verify-candidate"},
+                {"run": "python candidate/tools/program_authorization.py"},
+            ]}},
+        })
+        with patch.object(auth, "_run", return_value=executes_candidate):
+            with self.assertRaisesRegex(ValueError, "must not execute candidate code"):
+                auth.verify_trusted_workflow(Path("."), "a" * 40)
+
+    def test_trusted_authorization_run_is_bound_to_the_exact_head(self):
+        sha = "a" * 40
+        good = {
+            "total_count": 1,
+            "workflow_runs": [{
+                "event": "pull_request_target",
+                "path": auth.TRUSTED_AUTHORIZATION_WORKFLOW,
+                "status": "completed", "conclusion": "success",
+                "pull_requests": [{"number": 10, "head": {"sha": sha}}],
+            }],
+        }
+        with patch.object(auth, "_run", return_value=json.dumps(good)):
+            auth.verify_trusted_authorization_run(Path("."), "10", sha)
+        bad = deepcopy(good)
+        bad["workflow_runs"][0]["pull_requests"][0]["head"]["sha"] = "b" * 40
+        with patch.object(auth, "_run", return_value=json.dumps(bad)):
+            with self.assertRaisesRegex(ValueError, "trusted base-branch authorization"):
+                auth.verify_trusted_authorization_run(Path("."), "10", sha)
+        bad = deepcopy(good)
+        bad["workflow_runs"][0]["event"] = "pull_request"
+        with patch.object(auth, "_run", return_value=json.dumps(bad)):
+            with self.assertRaisesRegex(ValueError, "trusted base-branch authorization"):
+                auth.verify_trusted_authorization_run(Path("."), "10", sha)
+
+    def test_trusted_base_rejects_candidate_that_ships_its_own_verifier(self):
+        with tempfile.TemporaryDirectory() as raw:
+            repo = Path(raw) / "repo"
+            repo.mkdir()
+            git, base = init_fixture_repo(repo)
+            (repo / "docs/execution/current.yaml").write_text(
+                "schema_version: 2.0.0\ntask:\n  id: TASK-TEST-001\n  status: ready\n",
+                encoding="utf-8",
+            )
+            (repo / "tools/program_authorization.py").write_text("# weakened\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "candidate")
+            head = git("rev-parse", "HEAD")
+            trusted = Path(raw) / "trusted"
+            candidate = Path(raw) / "candidate"
+            git("worktree", "add", "--detach", str(trusted), base)
+            git("worktree", "add", "--detach", str(candidate), head)
+            with self.assertRaisesRegex(ValueError, "authorization mechanism cannot change"):
+                auth.verify_candidate_against_trusted_base(trusted, candidate, base, head, "10")
+
+    def test_trusted_base_accepts_code_only_candidate_when_main_moved(self):
+        with tempfile.TemporaryDirectory() as raw:
+            repo = Path(raw) / "repo"
+            repo.mkdir()
+            git, base = init_fixture_repo(repo)
+            (repo / "src/file.ts").write_text("candidate\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "candidate")
+            head = git("rev-parse", "HEAD")
+            # Main moves after the candidate forked; the fork point still has the
+            # same control state, so this is not a phantom transition.
+            (repo / "docs/execution/current.yaml").write_text(
+                "schema_version: 2.0.0\ntask:\n  id: TASK-TEST-001\n  status: ready\n",
+                encoding="utf-8",
+            )
+            git("add", "-A")
+            git("commit", "-q", "-m", "main moved")
+            moved = git("rev-parse", "HEAD")
+            git("update-ref", "refs/remotes/origin/main", moved)
+            trusted = Path(raw) / "trusted"
+            candidate = Path(raw) / "candidate"
+            git("worktree", "add", "--detach", str(trusted), base)
+            git("worktree", "add", "--detach", str(candidate), head)
+            result = auth.verify_candidate_against_trusted_base(trusted, candidate, base, head, "10")
+            self.assertEqual(result["status"], "NO_STATE_TRANSITION")
+
+    def test_trusted_base_diffs_from_the_fork_point_when_pr_base_is_newer(self):
+        with tempfile.TemporaryDirectory() as raw:
+            repo = Path(raw) / "repo"
+            repo.mkdir()
+            git, base = init_fixture_repo(repo)
+            git("checkout", "-q", "-b", "candidate")
+            (repo / "src/file.ts").write_text("candidate\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "candidate")
+            head = git("rev-parse", "HEAD")
+            git("checkout", "-q", "main")
+            (repo / "docs/execution/current.yaml").write_text(
+                "schema_version: 2.0.0\ntask:\n  id: TASK-TEST-001\n  status: ready\n",
+                encoding="utf-8",
+            )
+            git("add", "-A")
+            git("commit", "-q", "-m", "main advanced past the fork")
+            moved = git("rev-parse", "HEAD")
+            git("update-ref", "refs/remotes/origin/main", moved)
+            trusted = Path(raw) / "trusted"
+            candidate = Path(raw) / "candidate"
+            git("worktree", "add", "--detach", str(trusted), moved)
+            git("worktree", "add", "--detach", str(candidate), head)
+            # The PR base (moved) is not an ancestor of the candidate head. A
+            # two-dot diff would report main's state edit as a candidate change.
+            result = auth.verify_candidate_against_trusted_base(trusted, candidate, moved, head, "10")
+            self.assertEqual(result["status"], "NO_STATE_TRANSITION")
+
+    def test_trusted_base_rejects_state_based_on_stale_main(self):
+        with tempfile.TemporaryDirectory() as raw:
+            repo = Path(raw) / "repo"
+            repo.mkdir()
+            git, base = init_fixture_repo(repo)
+            git("checkout", "-q", "-b", "candidate")
+            (repo / "docs/execution/current.yaml").write_text(
+                "schema_version: 2.0.0\ntask:\n  id: TASK-TEST-001\n  status: ready\n",
+                encoding="utf-8",
+            )
+            git("add", "-A")
+            git("commit", "-q", "-m", "candidate state")
+            head = git("rev-parse", "HEAD")
+            git("checkout", "-q", "main")
+            (repo / "docs/execution/current.yaml").write_text(
+                "schema_version: 2.0.0\ntask:\n  id: TASK-TEST-001\n  status: in_progress\n",
+                encoding="utf-8",
+            )
+            git("add", "-A")
+            git("commit", "-q", "-m", "main changed state")
+            moved = git("rev-parse", "HEAD")
+            git("update-ref", "refs/remotes/origin/main", moved)
+            trusted = Path(raw) / "trusted"
+            candidate = Path(raw) / "candidate"
+            git("worktree", "add", "--detach", str(trusted), moved)
+            git("worktree", "add", "--detach", str(candidate), head)
+            with self.assertRaisesRegex(ValueError, "must be based on current origin/main"):
+                auth.verify_candidate_against_trusted_base(trusted, candidate, moved, head, "10")
 
     def test_program_candidate_diff_enforces_state_isolation_and_signed_paths(self):
         base = {
@@ -795,9 +1055,11 @@ class ProgramAuthorizationTests(unittest.TestCase):
                 return json.dumps(reviews)
             if "/comments?" in endpoint:
                 return "[]"
+            if "actions/workflows/program-authorization.yml/runs" in endpoint:
+                return trusted_runs(sha)
             return json.dumps(pull)
         with patch.object(auth, "_run", side_effect=read):
-            with self.assertRaisesRegex(ValueError, "non-success result"):
+            with self.assertRaisesRegex(ValueError, "required exact-SHA check is not successful"):
                 auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
             rows["check_runs"][0]["conclusion"] = "success"
             rows["check_runs"][0]["app"]["id"] = 999
@@ -830,7 +1092,10 @@ class ProgramAuthorizationTests(unittest.TestCase):
                     "body": review_body(program, FIRST, sha)}]
         thread_nodes = []
         comments = []
-        faults = {"unrelated_merge": False, "wrong_parents": False, "changed_merge_tree": False, "merge_ci_failed": False}
+        faults = {
+        "unrelated_merge": False, "wrong_parents": False, "changed_merge_tree": False,
+        "merge_ci_failed": False, "no_trusted_run": False,
+    }
         def read(_root, args):
             if args[0] == "git":
                 if args[1] == "rev-list":
@@ -859,6 +1124,10 @@ class ProgramAuthorizationTests(unittest.TestCase):
                 return json.dumps(reviews)
             if "/comments?" in endpoint:
                 return json.dumps(comments)
+            if "actions/workflows/program-authorization.yml/runs" in endpoint:
+                if faults["no_trusted_run"]:
+                    return json.dumps({"total_count": 0, "workflow_runs": []})
+                return trusted_runs(sha)
             return json.dumps(pull)
         with patch.object(auth, "_run", side_effect=read):
             auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
@@ -875,7 +1144,7 @@ class ProgramAuthorizationTests(unittest.TestCase):
                 auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
             faults["changed_merge_tree"] = False
             faults["merge_ci_failed"] = True
-            with self.assertRaisesRegex(ValueError, "non-success result"):
+            with self.assertRaisesRegex(ValueError, "required exact-SHA check is not successful"):
                 auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
             faults["merge_ci_failed"] = False
             with patch.object(auth, "_git_paths", return_value={"src/unreported.ts"}):
@@ -904,13 +1173,18 @@ class ProgramAuthorizationTests(unittest.TestCase):
                 auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
             reviews.clear()
             comments.append({"user": {"login": "independent"}, "body": review_body(program, FIRST, sha)})
-            auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
-            reviews.append({"user": {"login": "independent"}, "state": "DISMISSED", "commit_id": sha})
             with self.assertRaisesRegex(ValueError, "independent exact-SHA review"):
                 auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
-            reviews.clear()
             comments[0]["user"]["login"] = OWNER
             with self.assertRaisesRegex(ValueError, "independent exact-SHA review"):
+                auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
+            reviews.append({
+                "user": {"login": "independent"}, "state": "APPROVED", "commit_id": sha,
+                "body": review_body(program, FIRST, sha),
+            })
+            auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
+            faults["no_trusted_run"] = True
+            with self.assertRaisesRegex(ValueError, "trusted base-branch authorization"):
                 auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
 
 
