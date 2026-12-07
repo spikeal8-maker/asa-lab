@@ -25,6 +25,9 @@ MODULE = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
 SPEC.loader.exec_module(MODULE)
 
+RESUME_REF = "refs/asa/resume/preflight-test-1"
+RESUME_PLAN = ["contexts/electronics/state.txt"]
+
 
 def git(root: Path, *args: str) -> str:
     result = subprocess.run(
@@ -886,6 +889,106 @@ class AgentPreflightTests(unittest.TestCase):
             startup = subprocess.run(startup_command, cwd=root, capture_output=True, text=True, check=False)
             self.assertEqual(startup.returncode, 2, startup.stderr)
             self.assertEqual(json.loads(startup.stdout)["mode"], "BLOCKED_PLAN")
+
+    def resume_repo(self, raw: str) -> Path:
+        root = Path(raw)
+        build_repo(root)
+        (root / RESUME_PLAN[0]).write_text("interrupted\n", encoding="utf-8")
+        MODULE.agent_recover.save_checkpoint(
+            root, "electronics", RESUME_PLAN, RESUME_REF, push=True
+        )
+        return root
+
+    def test_confirmed_checkpoint_is_safe_only_with_explicit_check(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.resume_repo(raw)
+            startup = self.build(root, planned_paths=RESUME_PLAN, resume_ref=RESUME_REF)
+            resumed = self.build(
+                root, planned_paths=RESUME_PLAN, resume_ref=RESUME_REF, check=True
+            )
+        self.assertEqual(startup["mode"], "RECOVERY_REQUIRED")
+        self.assertEqual(resumed["mode"], "SAFE_TO_RESUME")
+        self.assertEqual(resumed["operation"], "resume")
+        self.assertEqual(resumed["resume"]["status"], "CONFIRMED")
+        self.assertEqual(resumed["recovery_mode"], "SAFE_TO_RESUME")
+
+    def test_checkpoint_one_byte_or_head_mismatch_refuses_resume(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.resume_repo(raw)
+            path = root / RESUME_PLAN[0]
+            path.write_bytes(path.read_bytes().replace(b"interrupted", b"Interrupted"))
+            changed = self.build(
+                root, planned_paths=RESUME_PLAN, resume_ref=RESUME_REF, check=True
+            )
+            path.write_bytes(path.read_bytes().replace(b"Interrupted", b"interrupted"))
+            git(root, "commit", "-q", "--allow-empty", "-m", "moved")
+            moved = self.build(
+                root, planned_paths=RESUME_PLAN, resume_ref=RESUME_REF, check=True
+            )
+        self.assertEqual(changed["mode"], "RECOVERY_REQUIRED")
+        self.assertIn("content differs", changed["resume"]["reason"])
+        self.assertEqual(moved["mode"], "RECOVERY_REQUIRED")
+        self.assertIn("head differs", moved["resume"]["reason"])
+
+    def test_checkpoint_out_of_plan_edit_and_overlap_refuse_resume(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.resume_repo(raw)
+            (root / "outside.txt").write_text("outside\n", encoding="utf-8")
+            outside = self.build(
+                root, planned_paths=RESUME_PLAN, resume_ref=RESUME_REF, check=True
+            )
+            (root / "outside.txt").unlink()
+            other = root.parent / f"{root.name}-other"
+            git(root, "branch", "other")
+            git(root, "worktree", "add", "-q", str(other), "other")
+            try:
+                (other / RESUME_PLAN[0]).write_text("parallel edit\n", encoding="utf-8")
+                overlap = self.build(
+                    root, planned_paths=RESUME_PLAN, resume_ref=RESUME_REF, check=True
+                )
+            finally:
+                git(root, "worktree", "remove", "--force", str(other))
+        self.assertEqual(outside["mode"], "BLOCKED_PLAN")
+        self.assertIn("outside.txt", outside["plan"]["unplanned_paths"])
+        self.assertEqual(overlap["mode"], "WAITING_HANDOFF")
+        self.assertEqual(
+            overlap["worktree_overlaps"][0]["overlap_paths"], RESUME_PLAN
+        )
+
+    def test_resume_cli_exits_zero_only_for_a_confirmed_checkpoint(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.resume_repo(raw)
+            command = [
+                sys.executable, str(SCRIPT), "--root", str(root), "--scope", "electronics",
+                "--skip-control-plane", "--json", "--check",
+                "--resume-ref", RESUME_REF, "--planned-path", RESUME_PLAN[0],
+            ]
+            confirmed = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False)
+            path = root / RESUME_PLAN[0]
+            path.write_bytes(path.read_bytes().replace(b"interrupted", b"Interrupted"))
+            rejected = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False)
+            no_check = subprocess.run(
+                [part for part in command if part != "--check"],
+                cwd=root, capture_output=True, text=True, check=False,
+            )
+        self.assertEqual(confirmed.returncode, 0, confirmed.stderr)
+        self.assertEqual(json.loads(confirmed.stdout)["mode"], "SAFE_TO_RESUME")
+        self.assertEqual(rejected.returncode, 2, rejected.stderr)
+        self.assertEqual(json.loads(rejected.stdout)["mode"], "RECOVERY_REQUIRED")
+        self.assertEqual(no_check.returncode, 2, no_check.stderr)
+
+    def test_resume_and_verify_plan_are_mutually_exclusive(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.resume_repo(raw)
+            with self.assertRaisesRegex(ValueError, "cannot be combined"):
+                self.build(
+                    root,
+                    planned_paths=RESUME_PLAN,
+                    resume_ref=RESUME_REF,
+                    check=True,
+                    verify_plan=True,
+                    diff_base="HEAD",
+                )
 
     def test_own_new_directory_is_expanded_to_exact_planned_files(self):
         with tempfile.TemporaryDirectory() as raw:

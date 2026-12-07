@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import subprocess
 import sys
 import tempfile
@@ -69,6 +70,25 @@ def build_repo(root: Path) -> None:
     git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
 
 
+def build_repo_with_origin(root: Path) -> Path:
+    """A real bare origin so 'published' and 'local-only' checkpoints differ."""
+    origin = root.parent / f"{root.name}-origin.git"
+    subprocess.run(
+        ["git", "init", "--bare", "-q", str(origin)],
+        check=True,
+        capture_output=True,
+    )
+    build_repo(root)
+    git(root, "remote", "add", "origin", str(origin))
+    git(root, "push", "-q", "origin", "main")
+    git(root, "fetch", "-q", "origin")
+    return origin
+
+
+RESUME_REF = "refs/asa/resume/recover-test-1"
+RESUME_PLAN = ["contexts/electronics/state.txt"]
+
+
 class AgentRecoverTests(unittest.TestCase):
     def snapshot(self, root: Path):
         with patch.object(MODULE, "_process_snapshot", return_value=[]):
@@ -126,6 +146,148 @@ class AgentRecoverTests(unittest.TestCase):
             )
         self.assertEqual(result.returncode, 2)
         self.assertIn(b"RECOVERY_REQUIRED", result.stdout)
+
+    def resume_snapshot(self, root: Path, scope: str = "electronics"):
+        with patch.object(MODULE, "_process_snapshot", return_value=[]):
+            return MODULE.build_snapshot(
+                root,
+                scope,
+                resume_ref=RESUME_REF,
+                planned_paths=RESUME_PLAN,
+                allow_resume=True,
+            )
+
+    def resume_repo(self, raw: str) -> Path:
+        root = Path(raw) / "repo"
+        root.mkdir()
+        build_repo_with_origin(root)
+        (root / RESUME_PLAN[0]).write_text("interrupted\n", encoding="utf-8")
+        MODULE.save_checkpoint(root, "electronics", RESUME_PLAN, RESUME_REF, push=True)
+        return root
+
+    def test_trusted_checkpoint_confirms_resume_without_mutation(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.resume_repo(raw)
+            before = (
+                git(root, "rev-parse", "HEAD"),
+                (root / RESUME_PLAN[0]).read_bytes(),
+                git(root, "status", "--porcelain=v1"),
+            )
+            snapshot = self.resume_snapshot(root)
+            after = (
+                git(root, "rev-parse", "HEAD"),
+                (root / RESUME_PLAN[0]).read_bytes(),
+                git(root, "status", "--porcelain=v1"),
+            )
+        self.assertEqual(snapshot["mode"], "SAFE_TO_RESUME")
+        self.assertEqual(snapshot["resume"]["status"], "CONFIRMED")
+        self.assertEqual(before, after)
+
+    def test_trusted_checkpoint_rejects_one_byte_change(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.resume_repo(raw)
+            path = root / RESUME_PLAN[0]
+            path.write_bytes(path.read_bytes().replace(b"interrupted", b"Interrupted"))
+            snapshot = self.resume_snapshot(root)
+        self.assertEqual(snapshot["mode"], "RECOVERY_REQUIRED")
+        self.assertEqual(snapshot["resume"]["status"], "MISMATCH")
+        self.assertIn("content differs", snapshot["resume"]["reason"])
+
+    def test_trusted_checkpoint_rejects_another_task(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.resume_repo(raw)
+            snapshot = self.resume_snapshot(root, scope="primary")
+        self.assertEqual(snapshot["mode"], "RECOVERY_REQUIRED")
+        self.assertEqual(snapshot["resume"]["status"], "MISMATCH")
+        self.assertIn("task_id differs", snapshot["resume"]["reason"])
+
+    def test_trusted_checkpoint_rejects_moved_head(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.resume_repo(raw)
+            git(root, "commit", "-q", "--allow-empty", "-m", "moved")
+            snapshot = self.resume_snapshot(root)
+        self.assertEqual(snapshot["mode"], "RECOVERY_REQUIRED")
+        self.assertIn("head differs", snapshot["resume"]["reason"])
+
+    def test_trusted_checkpoint_rejects_unplanned_edit(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.resume_repo(raw)
+            (root / "outside.txt").write_text("outside\n", encoding="utf-8")
+            snapshot = self.resume_snapshot(root)
+        self.assertEqual(snapshot["mode"], "RECOVERY_REQUIRED")
+        self.assertEqual(snapshot["resume"]["status"], "UNAVAILABLE")
+        self.assertIn("outside the plan", snapshot["resume"]["reason"])
+
+    def test_local_only_checkpoint_is_not_proof(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw) / "repo"
+            root.mkdir()
+            build_repo_with_origin(root)
+            (root / RESUME_PLAN[0]).write_text("interrupted\n", encoding="utf-8")
+            MODULE.save_checkpoint(root, "electronics", RESUME_PLAN, RESUME_REF, push=False)
+            snapshot = self.resume_snapshot(root)
+        self.assertEqual(snapshot["mode"], "RECOVERY_REQUIRED")
+        self.assertEqual(snapshot["resume"]["status"], "UNAVAILABLE")
+        self.assertIn("not proof", snapshot["resume"]["reason"])
+
+    def test_ordinary_commit_is_not_a_session_checkpoint(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw) / "repo"
+            root.mkdir()
+            build_repo_with_origin(root)
+            git(root, "commit", "-q", "--allow-empty", "-m", "ordinary")
+            sha = git(root, "rev-parse", "HEAD")
+            git(root, "update-ref", "refs/asa/resume/ordinary", sha)
+            git(root, "push", "-q", "origin", "refs/asa/resume/ordinary")
+            with patch.object(MODULE, "_process_snapshot", return_value=[]):
+                snapshot = MODULE.build_snapshot(
+                    root,
+                    "electronics",
+                    resume_ref="refs/asa/resume/ordinary",
+                    planned_paths=RESUME_PLAN,
+                    allow_resume=True,
+                )
+        self.assertEqual(snapshot["mode"], "RECOVERY_REQUIRED")
+        self.assertIn("not an ASA session checkpoint", snapshot["resume"]["reason"])
+
+    def test_checkpoint_requires_full_ref_and_plan_inside_the_plan(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw) / "repo"
+            root.mkdir()
+            build_repo_with_origin(root)
+            with self.assertRaisesRegex(MODULE.ResumeError, "full refs/asa/resume"):
+                MODULE.save_checkpoint(root, "electronics", RESUME_PLAN, "refs/heads/main")
+            with self.assertRaisesRegex(MODULE.ResumeError, "at least one planned path"):
+                MODULE.save_checkpoint(root, "electronics", [], RESUME_REF)
+            (root / "outside.txt").write_text("outside\n", encoding="utf-8")
+            with self.assertRaisesRegex(MODULE.ResumeError, "outside the plan"):
+                MODULE.save_checkpoint(root, "electronics", RESUME_PLAN, RESUME_REF)
+
+    def test_resume_cli_exits_zero_only_for_a_confirmed_checkpoint(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.resume_repo(raw)
+            command = [
+                sys.executable,
+                str(SCRIPT),
+                "--root",
+                str(root),
+                "--scope",
+                "electronics",
+                "--check",
+                "--resume-ref",
+                RESUME_REF,
+                "--planned-path",
+                RESUME_PLAN[0],
+                "--json",
+            ]
+            confirmed = subprocess.run(command, capture_output=True, text=True, check=False)
+            path = root / RESUME_PLAN[0]
+            path.write_bytes(path.read_bytes().replace(b"interrupted", b"Interrupted"))
+            rejected = subprocess.run(command, capture_output=True, text=True, check=False)
+        self.assertEqual(confirmed.returncode, 0, confirmed.stderr)
+        self.assertEqual(json.loads(confirmed.stdout)["mode"], "SAFE_TO_RESUME")
+        self.assertEqual(rejected.returncode, 2, rejected.stderr)
+        self.assertEqual(json.loads(rejected.stdout)["mode"], "RECOVERY_REQUIRED")
 
 
 if __name__ == "__main__":

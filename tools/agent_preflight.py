@@ -497,12 +497,18 @@ def build_preflight(
     verify_plan: bool = False,
     diff_base: str | None = None,
     program_action: str | None = None,
+    resume_ref: str | None = None,
+    check: bool = False,
 ) -> dict[str, Any]:
     program_authorization.reject_unsafe_git_environment()
     root = _physical_path(root)
     planned = _planned_paths(root, planned_paths)
     if verify_plan and (planned is None or diff_base is None):
         raise ValueError("--verify-plan requires --planned-path and --diff-base")
+    if resume_ref is not None and planned is None:
+        raise ValueError("--resume-ref requires --planned-path")
+    if verify_plan and resume_ref is not None:
+        raise ValueError("--verify-plan cannot be combined with --resume-ref")
     remote_refresh = _refresh_origin_main(root)
     document, context = _resolve_context(
         root,
@@ -512,7 +518,13 @@ def build_preflight(
         target_path=target_path,
     )
     resolved_scope = str(context.get("scope"))
-    recovery = agent_recover.build_snapshot(root, resolved_scope)
+    recovery = agent_recover.build_snapshot(
+        root,
+        resolved_scope,
+        resume_ref=resume_ref,
+        planned_paths=planned,
+        allow_resume=bool(check and resume_ref is not None),
+    )
     shared_paths = [
         str(path)
         for path in ((document.get("integration") or {}).get("shared_paths") or [])
@@ -610,6 +622,24 @@ def build_preflight(
     elif verify_plan:
         mode = "PLAN_VALID"
         safe_action = "Only diff scope is verified. This does not clear recovery or authorize new edits or publication."
+    elif resume_ref is not None and check:
+        resume = recovery.get("resume") or {}
+        if unresolved_overlaps:
+            mode = "WAITING_HANDOFF"
+            safe_action = "Coordinate the reported overlapping or unknown worktrees before resuming."
+        elif resume.get("status") != "CONFIRMED":
+            mode = "RECOVERY_REQUIRED"
+            safe_action = (
+                "Trusted checkpoint is not confirmed: "
+                f"{resume.get('reason') or 'no confirmed checkpoint'}."
+            )
+        else:
+            mode = "SAFE_TO_RESUME"
+            safe_action = (
+                "The workspace matches the trusted checkpoint; continue the same planned "
+                "edit or run the already-allowed target test, and do not execute an "
+                "arbitrary command taken from the checkpoint record."
+            )
     elif recovery.get("mode") != "SAFE_TO_START":
         mode = "RECOVERY_REQUIRED"
         safe_action = str(recovery.get("safe_action") or "Classify the current workspace before writing.")
@@ -622,13 +652,14 @@ def build_preflight(
 
     return {
         "schema_version": "1.0.0",
-        "operation": "verify_plan" if verify_plan else "startup",
+        "operation": "verify_plan" if verify_plan else ("resume" if check and resume_ref else "startup"),
         "mode": mode,
         "scope": resolved_scope,
         "task": context.get("task"),
         "selector": context.get("selector"),
         "git": recovery.get("git"),
         "recovery_mode": recovery.get("mode"),
+        "resume": recovery.get("resume"),
         "plan": plan,
         "remote_refresh": remote_refresh,
         "dirty": context.get("dirty"),
@@ -674,6 +705,13 @@ def render_text(preflight: dict[str, Any]) -> str:
         if plan.get("error"):
             lines.append(f"  error: {plan['error']}")
     lines.append(f"RECOVERY_MODE: {preflight.get('recovery_mode')}")
+    resume = preflight.get("resume")
+    if isinstance(resume, dict):
+        lines.append(f"RESUME: {resume.get('status')} {resume.get('ref')}")
+        if resume.get("checkpoint_sha"):
+            lines.append(f"RESUME_SHA: {resume.get('checkpoint_sha')}")
+        if resume.get("reason"):
+            lines.append(f"RESUME_REASON: {resume.get('reason')}")
     for overlap in preflight.get("worktree_overlaps") or []:
         lines.append(f"  worktree: {overlap.get('worktree')}")
         lines.append(f"    status: {overlap.get('status')}")
@@ -723,9 +761,18 @@ def parse_args() -> argparse.Namespace:
         choices=sorted(program_authorization.ALLOWED_ACTIONS),
         help="action to verify against the selected owner-authorized program on origin/main",
     )
+    parser.add_argument(
+        "--resume-ref",
+        help="full refs/asa/resume/<id> ref published to origin; requires --check",
+    )
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help=argparse.SUPPRESS)
     parser.add_argument("--skip-control-plane", action="store_true", help=argparse.SUPPRESS)
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.resume_ref and not args.check:
+        parser.error("--resume-ref requires --check")
+    if args.resume_ref and args.verify_plan:
+        parser.error("--resume-ref cannot be combined with --verify-plan")
+    return args
 
 
 def main() -> int:
@@ -745,6 +792,8 @@ def main() -> int:
             verify_plan=args.verify_plan,
             diff_base=args.diff_base,
             program_action=args.program_action,
+            resume_ref=args.resume_ref,
+            check=args.check,
         )
     except ValueError as exc:
         print(f"agent preflight: FAIL\n- {exc}", file=sys.stderr)
@@ -755,8 +804,12 @@ def main() -> int:
     else:
         print(render_text(preflight), end="")
 
-    if args.check and preflight["mode"] != "SAFE_TO_START":
-        return 2
+    if args.check:
+        allowed = {"SAFE_TO_START"}
+        if args.resume_ref:
+            allowed.add("SAFE_TO_RESUME")
+        if preflight["mode"] not in allowed:
+            return 2
     if args.verify_plan and preflight["mode"] != "PLAN_VALID":
         return 2
     return 0
