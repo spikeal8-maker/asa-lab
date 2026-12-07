@@ -300,6 +300,8 @@ class ProgramAuthorizationTests(unittest.TestCase):
         self.rejected("outside owner-approved task bounds", planned_paths=["outside/file.ts"])
         self.rejected("invalid program path", planned_paths=["src/../secret"])
         self.rejected("outside owner-approved task bounds", planned_paths=["src-sibling/file.ts"])
+        self.rejected("task selection must change only", action="select_task", planned_paths=["src/file.ts"])
+        self.check(action="select_task", planned_paths=["docs/execution/current.yaml"])
 
     def test_cycles_and_foreign_dependencies_are_rejected(self):
         program = self.state["program_authorizations"][0]

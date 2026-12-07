@@ -343,6 +343,8 @@ def authorize_transition(
         if not planned_paths:
             raise ValueError("mutating action requires an exact planned path list")
         paths = _strings(planned_paths, "planned_paths")
+        if action == "select_task" and paths != ["docs/execution/current.yaml"]:
+            raise ValueError("task selection must change only docs/execution/current.yaml")
         allowed = tasks[target_task]["allowed_paths"]
         for path in paths:
             path = _scope_path(path, pattern=False)

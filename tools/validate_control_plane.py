@@ -6,9 +6,9 @@ surface — entry point, policy, delivery manifest, project map, active test
 registry, Git, and the GitHub pull request — must either agree with it or stay
 silent about state entirely. Any disagreement is a FAIL, never a judgement call.
 
-GitHub checks are skipped (not failed) when `gh` is unavailable or unauthenticated,
-so the same command runs locally, in CI and offline. Pass --require-github to turn
-a skipped remote check into a failure.
+Legacy GitHub checks are skipped when `gh` is unavailable or unauthenticated.
+Program authorization and program-state transitions always require verifiable
+fresh GitHub evidence and fail closed offline, even without --require-github.
 """
 
 from __future__ import annotations
@@ -271,10 +271,7 @@ def check_program_selection_shape(current: dict[str, Any], task: dict[str, Any],
         errors.append("schema 2.0.0 requires a nonempty selection_reason")
     if task.get("selection_action") not in program_authorization.ALLOWED_ACTIONS:
         errors.append("schema 2.0.0 requires an allowed selection_action")
-    if task.get("selection_action") in program_authorization.MUTATING_ACTIONS:
-        paths = task.get("planned_paths")
-        if not isinstance(paths, list) or not paths or any(not isinstance(path, str) or not path for path in paths):
-            errors.append("schema 2.0.0 mutating selection requires planned_paths")
+    action = task.get("selection_action")
     programs = current.get("program_authorizations")
     matches = [
         item for item in programs
@@ -286,6 +283,37 @@ def check_program_selection_shape(current: dict[str, Any], task: dict[str, Any],
     program = matches[0]
     if not isinstance(program.get("tasks"), dict) or task.get("id") not in program["tasks"]:
         errors.append("schema 2.0.0 selected task must belong to the approved program")
+        selected_contract = None
+    else:
+        selected_contract = program["tasks"][task["id"]]
+        if not isinstance(selected_contract, dict):
+            errors.append("schema 2.0.0 selected task contract must be a mapping")
+            selected_contract = None
+    if selected_contract is not None:
+        if selected_contract.get("issue") != task.get("issue"):
+            errors.append("schema 2.0.0 selected issue must match the signed task issue")
+        primary = current.get("primary_lane")
+        if not isinstance(primary, dict) or primary.get("id") != selected_contract.get("lane"):
+            errors.append("schema 2.0.0 selected lane must match the signed task lane")
+        try:
+            program_authorization.scope_registry(current, program["tasks"])
+        except (ValueError, TypeError) as exc:
+            errors.append(f"schema 2.0.0 task lane registry: {exc}")
+        try:
+            paths = program_authorization._strings(task.get("planned_paths", []), "planned_paths")
+            if action in program_authorization.MUTATING_ACTIONS and not paths:
+                raise ValueError("mutating selection requires planned_paths")
+            if action == "select_task" and paths != ["docs/execution/current.yaml"]:
+                raise ValueError("task selection must change only docs/execution/current.yaml")
+            allowed = program_authorization._strings(selected_contract.get("allowed_paths"), "allowed_paths")
+            for scope in allowed:
+                program_authorization._scope_path(scope, pattern=True)
+            for path in paths:
+                path = program_authorization._scope_path(path, pattern=False)
+                if not any(path == scope or (scope.endswith("/**") and path.startswith(scope[:-2])) for scope in allowed):
+                    raise ValueError(f"planned path is outside signed task bounds: {path}")
+        except ValueError as exc:
+            errors.append(f"schema 2.0.0 planned_paths: {exc}")
     excluded = program.get("excluded_task_ids")
     if not isinstance(excluded, list) or task.get("id") in excluded:
         errors.append("schema 2.0.0 selected task must not be excluded")
@@ -304,6 +332,17 @@ def check_program_selection_shape(current: dict[str, Any], task: dict[str, Any],
                     errors.append(f"schema 2.0.0 accepted task {key} requires an exact SHA")
                 if not isinstance(entry.get("evidence_url"), str) or not program_authorization.PULL_URL.fullmatch(entry["evidence_url"]):
                     errors.append(f"schema 2.0.0 accepted task {key} requires a repository PR")
+        selected_progress = entries.get(task.get("id"))
+        if isinstance(selected_progress, dict):
+            expected = {
+                "ready": {"pending"},
+                "in_progress": {"in_progress"},
+                "in_review": {"in_progress"},
+                "blocked": {"blocked", "deferred"},
+                "done": {"accepted"},
+            }.get(task.get("status"), set())
+            if selected_progress.get("status") not in expected:
+                errors.append("schema 2.0.0 selected task status must match canonical program progress")
 
 
 def check_program_provenance(

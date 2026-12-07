@@ -71,6 +71,8 @@ def case(name: str, expect: str = ""):
 def program_selection_fixture() -> tuple[dict, dict]:
     task = {
         "id": "TASK-TEST-PROGRAM-001",
+        "issue": 1,
+        "status": "ready",
         "selection_type": "program_continuation",
         "program_authorization_id": "PROGRAM-AUTH-TEST",
         "selection_reason": "Previously approved dependency accepted",
@@ -78,6 +80,9 @@ def program_selection_fixture() -> tuple[dict, dict]:
         "planned_paths": ["src/file.ts"],
     }
     current = {
+        "task": task,
+        "primary_lane": {"id": "electronics"},
+        "parallel_lanes": [],
         "program_authorizations": [{
             "id": "PROGRAM-AUTH-TEST",
             "status": "active",
@@ -137,6 +142,74 @@ def schema2_excluded_task(_):
     return errors
 
 
+@case("schema 2 rejects path traversal before canonical selection", expect="planned_paths")
+def schema2_unsafe_path(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    task["planned_paths"] = ["../../escape"]
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("schema 2 rejects paths outside the signed task scope", expect="outside signed task bounds")
+def schema2_outside_path(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    task["planned_paths"] = ["unapproved/file.ts"]
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("schema 2 selects a task only through canonical current.yaml", expect="task selection must change only")
+def schema2_selection_path(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    task["selection_action"] = "select_task"
+    task["planned_paths"] = ["src/file.ts"]
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("schema 2 accepts selection of canonical current.yaml within signed bounds", expect="")
+def schema2_selection_path_allowed(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    current["program_authorizations"][0]["tasks"][task["id"]]["allowed_paths"].append(
+        "docs/execution/current.yaml"
+    )
+    task["selection_action"] = "select_task"
+    task["planned_paths"] = ["docs/execution/current.yaml"]
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("schema 2 rejects a selected lane not in the canonical registry", expect="selected lane")
+def schema2_unknown_lane(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    current["program_authorizations"][0]["tasks"][task["id"]]["lane"] = "unknown-lane"
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("schema 2 rejects task status that disagrees with progress", expect="must match canonical program progress")
+def schema2_status_mismatch(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    task["status"] = "in_progress"
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("schema 2 rejects a selected issue outside signed task bounds", expect="selected issue")
+def schema2_issue_mismatch(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    task["issue"] = 999
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
 @case("program provenance prevents schema downgrade", expect="cannot be downgraded")
 def program_provenance_downgrade(_):
     errors: list[str] = []
@@ -182,6 +255,22 @@ def program_provenance_legacy_blocker(_):
     with patch.object(cp, "run", side_effect=git_run), \
             patch.object(cp.program_authorization, "_run", side_effect=external):
         cp.check_program_provenance(candidate, errors, [], require_remote=True)
+    return errors
+
+
+@case("program provenance fails closed offline even without --require-github", expect="program provenance:")
+def program_provenance_offline(_):
+    errors: list[str] = []
+    sha = "a" * 40
+    base = {
+        "schema_version": "2.0.0", "task": {"id": "TASK-TEST-PROGRAM-001"},
+        "program_authorizations": [{"id": "PROGRAM-AUTH-TEST", "status": "active"}],
+    }
+    def git_run(args, cwd=None):
+        return (0, sha) if args[1] == "rev-parse" else (0, cp.yaml.safe_dump(base))
+    with patch.object(cp, "run", side_effect=git_run), \
+            patch.object(cp.program_authorization, "_run", side_effect=ValueError("github unavailable")):
+        cp.check_program_provenance(base, errors, [], require_remote=False)
     return errors
 
 
