@@ -21,6 +21,7 @@ import yaml
 TASK_ID = re.compile(r"(?:TASK-[A-Z0-9]+(?:-[A-Z0-9]+)*-[0-9]{3}|VSCR-M[0-9]+-[0-9]{3}[A-Z]?)\Z")
 PROGRAM_ID = re.compile(r"PROGRAM-AUTH-[A-Z0-9][A-Z0-9-]*\Z")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
+SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 REPOSITORY = "spikeal8-maker/asa-lab"
 OWNER_COMMENT = re.compile(
     r"https://github\.com/([^/]+)/([^/]+)/issues/([1-9][0-9]*)#issuecomment-([1-9][0-9]*)\Z"
@@ -30,6 +31,7 @@ ALLOWED_ACTIONS = frozenset({"read", "implement", "test", "bounded_repair", "sou
 RESERVED_ACTIONS = frozenset({"deployment", "live_database", "destructive_migration", "owner_acceptance"})
 STATUSES = frozenset({"pending", "in_progress", "accepted", "blocked", "deferred"})
 MUTATING_ACTIONS = frozenset({"implement", "bounded_repair", "source_integration", "select_task"})
+GITHUB_LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?\Z")
 
 
 def _strings(value: Any, field: str) -> list[str]:
@@ -53,6 +55,30 @@ def contract_digest(program: dict[str, Any]) -> str:
 
 def contract_json(program: dict[str, Any]) -> str:
     return json.dumps(signed_contract(program), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def blocker_digest(blocker: dict[str, Any]) -> str:
+    try:
+        raw = json.dumps(blocker, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("blocker cannot be canonically hashed") from exc
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def blocker_resolution_bounds(value: Any) -> list[dict[str, str]]:
+    if not isinstance(value, list):
+        raise ValueError("resolves_blockers must be a list")
+    seen: set[str] = set()
+    for item in value:
+        if (
+            not isinstance(item, dict) or set(item) != {"id", "blocker_sha256"}
+            or not isinstance(item["id"], str) or not item["id"].strip()
+            or not isinstance(item["blocker_sha256"], str) or not SHA256.fullmatch(item["blocker_sha256"])
+            or item["id"] in seen
+        ):
+            raise ValueError("resolver bounds require unique blocker IDs and exact SHA-256 digests")
+        seen.add(item["id"])
+    return value
 
 
 def check_owner_evidence(program: dict[str, Any], repository: str, owner: str, comment: Any) -> None:
@@ -95,6 +121,136 @@ def _scope_path(value: str, *, pattern: bool) -> str:
     return core + ("/**" if suffix else "")
 
 
+def canonical_task_registry(canonical: dict[str, Any]) -> tuple[dict[str, set[str]], set[str]]:
+    """Collect only supported canonical task-record fields, never arbitrary metadata."""
+    lane_tasks: dict[str, set[str]] = {}
+
+    def register_task(item: Any, lane: str, *, allow_wrapper: bool = False) -> None:
+        if not isinstance(item, dict):
+            raise ValueError("canonical task record is invalid")
+        task = item.get("id") or item.get("task_id")
+        if item.get("id") and item.get("task_id") and item["id"] != item["task_id"]:
+            raise ValueError("canonical task record has conflicting identities")
+        if (
+            isinstance(task, str) and TASK_ID.fullmatch(task)
+            and isinstance(item.get("issue"), int) and not isinstance(item.get("issue"), bool)
+            and item["issue"] > 0 and isinstance(item.get("status"), str)
+        ):
+            lane_tasks.setdefault(task, set()).add(lane)
+        if allow_wrapper:
+            for field in ("task", "accepted_task_snapshot"):
+                if field not in item:
+                    continue
+                child = item[field]
+                if not isinstance(child, dict):
+                    raise ValueError("canonical task wrapper is invalid")
+                child_id = child.get("id") or child.get("task_id")
+                if task and child_id and task != child_id:
+                    raise ValueError("canonical task wrapper has conflicting identities")
+                register_task(child, lane)
+
+    lanes = canonical.get("parallel_lanes", [])
+    primary = canonical.get("primary_lane")
+    if not isinstance(lanes, list):
+        raise ValueError("canonical lane registry is invalid")
+    lane_ids: set[str] = set()
+    if isinstance(primary, dict) and isinstance(primary.get("id"), str):
+        lane_ids.add(primary["id"])
+        register_task(canonical.get("task"), primary["id"])
+    # Explicit compatibility fields from the accepted legacy state. These are
+    # field names, not task IDs or status assertions. Other lane metadata is
+    # intentionally never treated as an authoritative task record.
+    single_fields = (
+        "task", "previous_task", "historical_e1_task",
+        "sp03_accepted_task_snapshot_2026_11_13",
+    )
+    list_fields = ("suspended_slices", "suspended_tasks", "previous_tasks")
+    for lane in lanes:
+        if not isinstance(lane, dict) or not isinstance(lane.get("id"), str) or not lane["id"]:
+            raise ValueError("canonical lane registry is invalid")
+        if lane["id"] in lane_ids:
+            raise ValueError("canonical lane registry contains duplicates")
+        lane_ids.add(lane["id"])
+        for field in single_fields:
+            if field in lane:
+                register_task(lane[field], lane["id"])
+        for field in list_fields:
+            if field not in lane:
+                continue
+            if not isinstance(lane[field], list):
+                raise ValueError("canonical task record list is invalid")
+            for item in lane[field]:
+                register_task(item, lane["id"], allow_wrapper=True)
+    return lane_tasks, lane_ids
+
+
+def scope_registry(canonical: dict[str, Any], tasks: dict[str, Any]) -> tuple[dict[str, set[str]], set[str], dict[str, Any]]:
+    """Resolve task/lane/program identities only from accepted canonical state."""
+    lane_tasks, lane_ids = canonical_task_registry(canonical)
+    canonical_task_lanes = {key: set(value) for key, value in lane_tasks.items()}
+    for task_id, item in tasks.items():
+        if not isinstance(item, dict) or not isinstance(item.get("lane"), str) or item["lane"] not in lane_ids:
+            raise ValueError("program task lane is absent from the canonical lane registry")
+        actual_lanes = canonical_task_lanes.get(task_id)
+        if actual_lanes and actual_lanes != {item["lane"]}:
+            raise ValueError("program task lane conflicts with the canonical task registry")
+        lane_tasks.setdefault(task_id, set()).add(item["lane"])
+    authorizations = canonical.get("program_authorizations")
+    if not isinstance(authorizations, list):
+        raise ValueError("canonical program registry is invalid")
+    all_programs = {
+        p.get("id"): p for p in authorizations
+        if isinstance(p, dict) and isinstance(p.get("id"), str) and p.get("status") == "active"
+    }
+    active_count = sum(1 for p in authorizations if isinstance(p, dict) and p.get("status") == "active")
+    if len(all_programs) != active_count:
+        raise ValueError("canonical active program registry is invalid or duplicated")
+    for other in all_programs.values():
+        graph = other.get("tasks")
+        if isinstance(graph, dict):
+            for task_id, item in graph.items():
+                if isinstance(item, dict) and isinstance(item.get("lane"), str) and item["lane"] in lane_ids:
+                    actual_lanes = lane_tasks.get(task_id)
+                    if actual_lanes and actual_lanes != {item["lane"]}:
+                        raise ValueError("program task lane conflicts with the canonical task registry or another program")
+                    lane_tasks.setdefault(task_id, set()).add(item["lane"])
+    return lane_tasks, lane_ids, all_programs
+
+
+def scoped_blocker(
+    blocker: Any, registry: tuple[dict[str, set[str]], set[str], dict[str, Any]],
+    program_id: str, tasks: dict[str, Any], relevant_tasks: set[str]
+) -> tuple[str, bool]:
+    if not isinstance(blocker, dict):
+        raise ValueError("unknown blocker")
+    kind = blocker.get("kind") or "execution_blocker"
+    if kind not in ("execution_blocker", "acceptance_blocker", "deployment_blocker"):
+        raise ValueError("unknown blocker kind")
+    task_id, scoped_program, scoped_lane = blocker.get("task_id"), blocker.get("program_id"), blocker.get("lane")
+    if any(value is not None and not isinstance(value, str) for value in (task_id, scoped_program, scoped_lane)):
+        raise ValueError("blocker scope is invalid")
+    lane_tasks, lane_ids, all_programs = registry
+    if task_id is not None and task_id not in lane_tasks:
+        raise ValueError("blocker task scope is unknown")
+    if scoped_program is not None and scoped_program not in all_programs:
+        raise ValueError("blocker program scope is unknown")
+    if scoped_lane is not None and scoped_lane not in lane_ids:
+        raise ValueError("blocker lane scope is unknown")
+    if task_id is not None and scoped_lane is not None and scoped_lane not in lane_tasks[task_id]:
+        raise ValueError("blocker task and lane scopes disagree")
+    if task_id is not None and scoped_program is not None:
+        scoped_tasks = all_programs[scoped_program].get("tasks")
+        if not isinstance(scoped_tasks, dict) or task_id not in scoped_tasks:
+            raise ValueError("blocker task and program scopes disagree")
+    relevant_lanes = {tasks[key]["lane"] for key in relevant_tasks}
+    applicable = (
+        (task_id is None or task_id in relevant_tasks)
+        and (scoped_program is None or scoped_program == program_id)
+        and (scoped_lane is None or scoped_lane in relevant_lanes or task_id in relevant_tasks)
+    )
+    return kind, applicable
+
+
 def authorize_transition(
     canonical: Any,
     program_id: str,
@@ -105,6 +261,7 @@ def authorize_transition(
     owner: str,
     owner_comment: Any,
     planned_paths: list[str] | None = None,
+    other_owner_comments: dict[str, Any] | None = None,
 ) -> None:
     """Validate a proposed continuation, raising ValueError on any uncertainty.
 
@@ -142,20 +299,45 @@ def authorize_transition(
     if set(tasks) & set(excluded) or target_task in excluded or target_task not in tasks:
         raise ValueError("task is outside program bounds or explicitly excluded")
     check_owner_evidence(program, repository, owner, owner_comment)
+    for other in authorizations:
+        if not isinstance(other, dict) or other.get("status") not in ("active", "revoked"):
+            raise ValueError("canonical program registry contains an invalid authorization")
+        if other.get("status") == "active" and other is not program:
+            other_id = other.get("id")
+            if not isinstance(other_id, str):
+                raise ValueError("canonical program authorization has no ID")
+            check_owner_evidence(other, repository, owner, (other_owner_comments or {}).get(other_id))
 
     graph: dict[str, list[str]] = {}
     for key, item in tasks.items():
-        if not isinstance(item, dict) or set(item) != {"depends_on", "allowed_paths", "required_checks"}:
-            raise ValueError("each program task must declare dependencies, paths and required checks")
+        if not isinstance(item, dict) or set(item) != {
+            "lane", "issue", "depends_on", "allowed_paths", "required_checks",
+            "resolves_blockers", "reopen_requires", "reviewer_logins",
+        }:
+            raise ValueError("each program task must declare its issue, lane, dependencies, paths, checks and recovery bounds")
+        if not isinstance(item["lane"], str) or not re.fullmatch(r"[a-z][a-z0-9-]*", item["lane"]):
+            raise ValueError("each program task must have a valid lane")
+        if not isinstance(item["issue"], int) or isinstance(item["issue"], bool) or item["issue"] <= 0:
+            raise ValueError("each program task must have a positive issue number")
         deps = _strings(item["depends_on"], f"{key}.depends_on")
         paths = _strings(item["allowed_paths"], f"{key}.allowed_paths")
         required = _strings(item["required_checks"], f"{key}.required_checks")
+        reopen = _strings(item["reopen_requires"], f"{key}.reopen_requires")
+        reviewers = _strings(item["reviewer_logins"], f"{key}.reviewer_logins")
+        if (
+            not reviewers or any(not GITHUB_LOGIN.fullmatch(login) for login in reviewers)
+            or len({login.casefold() for login in reviewers}) != len(reviewers)
+        ):
+            raise ValueError("each task requires explicit trusted independent reviewer identities")
+        blocker_resolution_bounds(item["resolves_blockers"])
         if "ASA / required" not in required:
             raise ValueError("each task must retain the repository required check")
         for path in paths:
             _scope_path(path, pattern=True)
         if key in deps or any(dep not in tasks for dep in deps):
             raise ValueError("dependency is unknown or self-referential")
+        if key in reopen or any(dep not in tasks for dep in reopen):
+            raise ValueError("reopen dependency is unknown or self-referential")
         graph[key] = deps
     if action in MUTATING_ACTIONS:
         if not planned_paths:
@@ -219,23 +401,9 @@ def authorize_transition(
     blockers = canonical.get("blocking")
     if not isinstance(blockers, list):
         raise ValueError("canonical blockers are unavailable")
+    registry = scope_registry(canonical, tasks)
     for blocker in blockers:
-        if not isinstance(blocker, dict):
-            raise ValueError("unknown blocker")
-        kind = blocker.get("kind")
-        if kind not in ("execution_blocker", "acceptance_blocker", "deployment_blocker"):
-            raise ValueError("unknown blocker kind")
-        task_id = blocker.get("task_id")
-        scoped_program = blocker.get("program_id")
-        if (task_id is not None and not isinstance(task_id, str)) or (
-            scoped_program is not None and not isinstance(scoped_program, str)
-        ):
-            raise ValueError("blocker scope is invalid")
-        # An unscoped execution blocker is global; allows never overrides it.
-        applicable = (task_id is None and scoped_program is None) or (
-            (task_id is None or task_id in ({target_task} | ancestors))
-            and (scoped_program is None or scoped_program == program_id)
-        )
+        kind, applicable = scoped_blocker(blocker, registry, program_id, tasks, {target_task} | ancestors)
         if not applicable:
             continue
         if kind == "execution_blocker":
@@ -262,7 +430,7 @@ def _run(root: Path, args: list[str]) -> str:
     return completed.stdout.strip()
 
 
-def verify_program_owner(root: Path, program: dict[str, Any]) -> None:
+def verify_program_owner(root: Path, program: dict[str, Any]) -> dict[str, Any]:
     """Verify that GitHub's repository owner approved the exact signed bounds."""
     evidence = program.get("owner_evidence")
     url = evidence.get("url") if isinstance(evidence, dict) else None
@@ -283,23 +451,63 @@ def verify_program_owner(root: Path, program: dict[str, Any]) -> None:
     if repository.get("full_name") != REPOSITORY or owner != REPOSITORY.split("/")[0]:
         raise ValueError("GitHub repository owner identity mismatch")
     check_owner_evidence(program, REPOSITORY, owner, comment)
+    return comment
+
+
+def review_attestation(program: dict[str, Any], task_id: str, sha: str) -> dict[str, Any]:
+    return {
+        "program_id": program["id"],
+        "task_id": task_id,
+        "issue": program["tasks"][task_id]["issue"],
+        "contract_sha256": contract_digest(program),
+        "head_sha": sha,
+        "decision": "APPROVED",
+    }
 
 
 def verify_accepted_dependency(
-    root: Path, main_sha: str, task_id: str, evidence: dict[str, Any], required_checks: list[str]
+    root: Path, main_sha: str, task_id: str, evidence: dict[str, Any], program: dict[str, Any]
 ) -> None:
     """Verify a dependency's actual merged source, checks and independent review."""
     match = PULL_URL.fullmatch(evidence.get("evidence_url", ""))
     sha = evidence.get("candidate_sha")
     if not match or not isinstance(sha, str) or not SHA.fullmatch(sha):
         raise ValueError(f"{task_id}: accepted dependency requires an exact merged PR and SHA")
+    task = (program.get("tasks") or {}).get(task_id)
+    if not isinstance(task, dict):
+        raise ValueError(f"{task_id}: accepted task is outside the signed program")
+    issue = task.get("issue")
+    if not isinstance(issue, int) or isinstance(issue, bool) or issue <= 0:
+        raise ValueError(f"{task_id}: signed task issue is missing")
+    required_checks = _strings(task.get("required_checks"), f"{task_id}.required_checks")
+    allowed_paths = _strings(task.get("allowed_paths"), f"{task_id}.allowed_paths")
+    reviewers = _strings(task.get("reviewer_logins"), f"{task_id}.reviewer_logins")
+    if (
+        not reviewers or any(not GITHUB_LOGIN.fullmatch(login) for login in reviewers)
+        or len({login.casefold() for login in reviewers}) != len(reviewers)
+    ):
+        raise ValueError(f"{task_id}: trusted reviewer identities are missing")
+    trusted_reviewers = {login.casefold() for login in reviewers}
+    if "ASA / required" not in required_checks:
+        raise ValueError(f"{task_id}: repository required check is missing")
     number = match.group(1)
     try:
         pull = json.loads(_run(root, ["gh", "api", f"repos/{REPOSITORY}/pulls/{number}"]))
+        issue_record = json.loads(_run(root, ["gh", "api", f"repos/{REPOSITORY}/issues/{issue}"]))
         commits = json.loads(_run(root, ["gh", "api", f"repos/{REPOSITORY}/pulls/{number}/commits?per_page=100"]))
+        files = json.loads(_run(root, ["gh", "api", f"repos/{REPOSITORY}/pulls/{number}/files?per_page=100"]))
         checks = json.loads(_run(root, ["gh", "api", f"repos/{REPOSITORY}/commits/{sha}/check-runs?per_page=100"]))
         reviews = json.loads(_run(root, ["gh", "api", f"repos/{REPOSITORY}/pulls/{number}/reviews?per_page=100"]))
         comments = json.loads(_run(root, ["gh", "api", f"repos/{REPOSITORY}/issues/{number}/comments?per_page=100"]))
+        thread_query = (
+            "query($owner:String!,$name:String!,$number:Int!){"
+            "repository(owner:$owner,name:$name){pullRequest(number:$number){"
+            "reviewThreads(first:100){totalCount nodes{isResolved}}}}}"
+        )
+        thread_data = json.loads(_run(root, [
+            "gh", "api", "graphql", "-f", f"query={thread_query}",
+            "-f", "owner=spikeal8-maker", "-f", "name=asa-lab", "-F", f"number={number}",
+        ]))
     except (json.JSONDecodeError, TypeError) as exc:
         raise ValueError(f"{task_id}: dependency evidence is unreadable") from exc
     if (
@@ -309,6 +517,37 @@ def verify_accepted_dependency(
         or not SHA.fullmatch(str(pull.get("merge_commit_sha") or ""))
     ):
         raise ValueError(f"{task_id}: dependency is not merged on main at the exact reviewed SHA")
+    if not isinstance(issue_record, dict) or issue_record.get("number") != issue or "pull_request" in issue_record:
+        raise ValueError(f"{task_id}: signed task issue is unavailable or is not an issue")
+    try:
+        threads = thread_data["data"]["repository"]["pullRequest"]["reviewThreads"]
+        nodes = threads["nodes"]
+        total = threads["totalCount"]
+    except (TypeError, KeyError):
+        raise ValueError(f"{task_id}: review thread evidence is unavailable") from None
+    if not isinstance(nodes, list) or not isinstance(total, int) or total != len(nodes):
+        raise ValueError(f"{task_id}: review thread evidence is incomplete")
+    if any(not isinstance(node, dict) or node.get("isResolved") is not True for node in nodes):
+        raise ValueError(f"{task_id}: unresolved review thread blocks acceptance")
+    if not re.search(rf"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#{issue}\b", str(pull.get("body") or "")):
+        raise ValueError(f"{task_id}: merged PR does not identify the signed task issue")
+    if (
+        not isinstance(files, list) or not files or len(files) >= 100
+        or pull.get("changed_files") != len(files)
+    ):
+        raise ValueError(f"{task_id}: merged PR file list is missing or incomplete")
+    for file in files:
+        if not isinstance(file, dict) or not isinstance(file.get("filename"), str):
+            raise ValueError(f"{task_id}: merged PR file entry is invalid")
+        paths = [file["filename"]]
+        if file.get("status") == "renamed":
+            if not isinstance(file.get("previous_filename"), str):
+                raise ValueError(f"{task_id}: renamed PR file has no previous path")
+            paths.append(file["previous_filename"])
+        for path in paths:
+            path = _scope_path(path, pattern=False)
+            if not any(path == scope or (scope.endswith("/**") and path.startswith(scope[:-2])) for scope in allowed_paths):
+                raise ValueError(f"{task_id}: merged PR changes a path outside signed task bounds: {path}")
     _run(root, ["git", "merge-base", "--is-ancestor", pull["merge_commit_sha"], main_sha])
     if not isinstance(checks, dict) or not isinstance(checks.get("check_runs"), list):
         raise ValueError(f"{task_id}: exact-SHA check runs are unavailable")
@@ -335,7 +574,7 @@ def verify_accepted_dependency(
         if (
             check is None or check.get("head_sha") != sha
             or check.get("status") != "completed" or check.get("conclusion") != "success"
-            or (name == "ASA / required" and (check.get("app") or {}).get("id") != 15368)
+            or (check.get("app") or {}).get("id") != 15368
         ):
             raise ValueError(f"{task_id}: required exact-SHA check is not successful: {name}")
     if (
@@ -344,41 +583,63 @@ def verify_accepted_dependency(
         or len(reviews) >= 100 or len(comments) >= 100 or len(commits) >= 100
     ):
         raise ValueError(f"{task_id}: independent review evidence is unavailable or incomplete")
-    authors = {(pull.get("user") or {}).get("login")}
+    pull_author = (pull.get("user") or {}).get("login")
+    if not isinstance(pull_author, str) or not pull_author:
+        raise ValueError(f"{task_id}: PR author identity is unavailable")
+    authors = {pull_author.casefold()}
     for commit in commits:
         author = (commit.get("author") or {}).get("login") if isinstance(commit, dict) else None
-        if not isinstance(author, str) or not author:
-            raise ValueError(f"{task_id}: commit author identity is unavailable")
-        authors.add(author)
+        committer = (commit.get("committer") or {}).get("login") if isinstance(commit, dict) else None
+        if not isinstance(author, str) or not author or not isinstance(committer, str) or not committer:
+            raise ValueError(f"{task_id}: commit author or committer identity is unavailable")
+        authors.add(author.casefold())
+        authors.add(committer.casefold())
     latest_reviews: dict[str, dict[str, Any]] = {}
     for review in reviews:
-        if isinstance(review, dict) and isinstance((review.get("user") or {}).get("login"), str):
-            latest_reviews[review["user"]["login"]] = review
-    approved = any(
-        login not in authors and review.get("state") == "APPROVED" and review.get("commit_id") == sha
-        for login, review in latest_reviews.items()
-    )
+        user = review.get("user") if isinstance(review, dict) else None
+        if not isinstance(user, dict) or not isinstance(user.get("login"), str):
+            raise ValueError(f"{task_id}: review author identity is unavailable")
+        latest_reviews[user["login"].casefold()] = review
+    if any(
+        review.get("state") == "CHANGES_REQUESTED" and review.get("commit_id") == sha
+        for review in latest_reviews.values()
+    ):
+        raise ValueError(f"{task_id}: exact-SHA review still requests changes")
+    approved = False
+    for login, review in latest_reviews.items():
+        if login not in trusted_reviewers or login in authors or review.get("state") != "APPROVED" or review.get("commit_id") != sha:
+            continue
+        marker = re.search(r"<!-- asa-program-review:v1 (\{[^\n]*\}) -->", str(review.get("body") or ""))
+        try:
+            attestation = json.loads(marker.group(1)) if marker else None
+        except json.JSONDecodeError:
+            attestation = None
+        if attestation == review_attestation(program, task_id, sha):
+            approved = True
+            break
     if not approved:
-        bot_comments = [
-            comment for comment in comments
-            if isinstance(comment, dict)
-            and (comment.get("user") or {}).get("login") == "chatgpt-codex-connector[bot]"
-            and "codex-review-state:v1" in str(comment.get("body") or "")
-        ]
-        bot_comments.sort(key=lambda row: (row.get("updated_at") or row.get("created_at") or "", row.get("id") or 0))
-        if bot_comments:
-            marker = re.search(r"<!-- codex-review-state:v1 (\{[^\n]*\}) -->", str(bot_comments[-1].get("body") or ""))
-            try:
-                review = json.loads(marker.group(1)).get("code_review") or {} if marker else {}
-            except (json.JSONDecodeError, AttributeError):
-                review = {}
+        latest_attestations: dict[str, dict[str, Any]] = {}
+        for comment in comments:
+            if not isinstance(comment, dict) or "asa-program-review:v1" not in str(comment.get("body") or ""):
+                continue
+            user = comment.get("user")
+            login = user.get("login") if isinstance(user, dict) else None
+            if isinstance(login, str):
+                latest_attestations[login.casefold()] = comment
+        for login, comment in latest_attestations.items():
             if (
-                "chatgpt-codex-connector[bot]" not in authors
-                and review.get("commit_sha") == sha and review.get("status") == "completed"
-                and review.get("has_unresolved_findings") is False
-                and review.get("has_any_findings") is False
+                login not in trusted_reviewers or login in authors
+                or (latest_reviews.get(login) or {}).get("state") in ("CHANGES_REQUESTED", "DISMISSED", "PENDING")
             ):
+                continue
+            marker = re.search(r"<!-- asa-program-review:v1 (\{[^\n]*\}) -->", str(comment.get("body") or ""))
+            try:
+                attestation = json.loads(marker.group(1)) if marker else None
+            except json.JSONDecodeError:
+                attestation = None
+            if attestation == review_attestation(program, task_id, sha):
                 approved = True
+                break
     if not approved:
         raise ValueError(f"{task_id}: independent exact-SHA review is unavailable")
 
@@ -423,29 +684,41 @@ def authorize_from_origin_main(
             raise ValueError("the canonical program task is blocked or not active")
         if selected.get("status") == "in_review" and action in ("implement", "bounded_repair"):
             raise ValueError("return the task to in_progress before changing reviewed work")
+        selected_action = selected.get("selection_action")
+        if selected_action != action:
+            raise ValueError("requested action differs from the canonical task selection")
+        selected_paths = selected.get("planned_paths", [])
+        requested_paths = [] if planned_paths is None else planned_paths
+        _strings(selected_paths, "canonical planned_paths")
+        _strings(requested_paths, "requested planned_paths")
+        if sorted(_scope_path(path, pattern=False) for path in selected_paths) != sorted(
+            _scope_path(path, pattern=False) for path in requested_paths
+        ):
+            raise ValueError("requested paths differ from the canonical task selection")
     programs = canonical.get("program_authorizations")
     if not isinstance(programs, list):
         raise ValueError("no canonical program authorizations")
     matches = [p for p in programs if isinstance(p, dict) and p.get("id") == program_id]
     if len(matches) != 1:
         raise ValueError("program authorization is absent or ambiguous")
-    evidence = matches[0].get("owner_evidence")
-    url = evidence.get("url") if isinstance(evidence, dict) else None
-    match = OWNER_COMMENT.fullmatch(url) if isinstance(url, str) else None
-    verify_program_owner(root, matches[0])
-    # Pass the independently fetched comment to the pure authorization oracle.
-    # Never synthesize owner evidence from the checked-out state.
-    try:
-        comment = json.loads(
-            _run(root, ["gh", "api", f"repos/{REPOSITORY}/issues/comments/{match.group(4)}"])
-        )
-    except (json.JSONDecodeError, TypeError) as exc:
-        raise ValueError("GitHub owner evidence is unreadable") from exc
+    comment = verify_program_owner(root, matches[0])
+    other_comments = {}
+    for other in programs:
+        if isinstance(other, dict) and other is not matches[0] and other.get("status") == "active":
+            other_id = other.get("id")
+            if not isinstance(other_id, str) or not PROGRAM_ID.fullmatch(other_id):
+                raise ValueError("canonical program authorization has an invalid ID")
+            other_comments[other_id] = verify_program_owner(root, other)
     authorize_transition(
         canonical, program_id, target_task, action,
         repository=REPOSITORY, owner=REPOSITORY.split("/")[0], owner_comment=comment,
         planned_paths=planned_paths,
+        other_owner_comments=other_comments,
     )
+    if require_selected and action in ("implement", "bounded_repair", "source_integration"):
+        selected_progress = canonical["program_progress"][program_id][target_task]
+        if selected_progress.get("status") != "in_progress":
+            raise ValueError("canonical program progress must be in_progress for this action")
     graph = matches[0]["tasks"]
     ancestors: set[str] = set()
     pending = list(graph[target_task]["depends_on"])
@@ -456,9 +729,11 @@ def authorize_from_origin_main(
             pending.extend(graph[dep]["depends_on"])
     for dep in sorted(ancestors):
         verify_accepted_dependency(
-            root, main_sha, dep, canonical["program_progress"][program_id][dep],
-            graph[dep]["required_checks"],
+            root, main_sha, dep, canonical["program_progress"][program_id][dep], matches[0],
         )
+    for program in programs:
+        if isinstance(program, dict) and program.get("status") == "active":
+            verify_program_owner(root, program)
     if _run(root, ["git", "ls-remote", "--exit-code", "origin", "refs/heads/main"]).split() != [
         main_sha, "refs/heads/main"
     ]:
@@ -490,8 +765,13 @@ def check_candidate_transition(
     new_by_id = {p.get("id"): p for p in new_programs if isinstance(p, dict)}
     if len(old_by_id) != len(old_programs) or len(new_by_id) != len(new_programs):
         raise ValueError("program authorizations are invalid or duplicated")
+    if not old_by_id and not new_by_id and (base.get("closed_program_blockers") or candidate.get("closed_program_blockers")):
+        raise ValueError("blocker closure evidence requires an authorized program")
     if set(old_by_id) - set(new_by_id):
         raise ValueError("program authorizations cannot be removed to bypass their bounds")
+    for previous in old_by_id.values():
+        if previous.get("status") == "active":
+            verify_owner(previous)
     for ident, program in new_by_id.items():
         if not isinstance(ident, str) or not PROGRAM_ID.fullmatch(ident):
             raise ValueError("invalid program authorization ID")
@@ -502,8 +782,28 @@ def check_candidate_transition(
             if previous and previous.get("status") == "revoked" and program.get("status") == "active":
                 if previous.get("owner_evidence") == program.get("owner_evidence"):
                     raise ValueError("reactivation requires new owner evidence")
-            if program.get("status") == "active":
-                verify_owner(program)
+            verify_owner(program)
+    old_registry, _ = canonical_task_registry(base)
+    new_registry, _ = canonical_task_registry(candidate)
+    old_pairs = {(task, lane) for task, lanes in old_registry.items() for lane in lanes}
+    new_pairs = {(task, lane) for task, lanes in new_registry.items() for lane in lanes}
+    for task_id, lane in old_pairs - new_pairs:
+        for blocker in base.get("blocking", []):
+            if (
+                isinstance(blocker, dict) and blocker.get("task_id") == task_id
+                and (blocker.get("lane") is None or blocker.get("lane") == lane)
+            ):
+                raise ValueError("canonical task registry cannot remove an open blocker scope")
+    signed_pairs: set[tuple[str, str]] = set()
+    for program in new_by_id.values():
+        graph = program.get("tasks")
+        if program.get("status") != "active" or not isinstance(graph, dict):
+            continue
+        for task_id, item in graph.items():
+            if isinstance(task_id, str) and isinstance(item, dict) and isinstance(item.get("lane"), str):
+                signed_pairs.add((task_id, item["lane"]))
+    if not (new_pairs - old_pairs) <= signed_pairs:
+        raise ValueError("canonical task registry additions are outside verified program bounds")
     old_progress = base.get("program_progress", {})
     new_progress = candidate.get("program_progress", {})
     if not isinstance(old_progress, dict) or not isinstance(new_progress, dict):
@@ -524,6 +824,57 @@ def check_candidate_transition(
             previous = previous_progress.get(task_id)
             if isinstance(previous, dict) and previous.get("status") == "accepted" and previous != entry:
                 raise ValueError("accepted program progress cannot change or be removed")
+            if entry.get("status") == "in_progress" and (
+                not isinstance(previous, dict) or previous.get("status") != "in_progress"
+            ):
+                selected = candidate.get("task")
+                if (
+                    candidate.get("schema_version") != "2.0.0" or not isinstance(selected, dict)
+                    or selected.get("id") != task_id
+                    or selected.get("selection_type") != "program_continuation"
+                    or selected.get("program_authorization_id") != ident
+                ):
+                    raise ValueError("program progress cannot start a task that is not canonically selected")
+                verify_owner(program)
+            if isinstance(previous, dict) and (
+                (previous.get("status") == "blocked" and entry.get("status") not in ("blocked", "deferred"))
+                or (previous.get("status") == "deferred" and entry.get("status") != "deferred")
+            ):
+                item = graph.get(task_id)
+                if not isinstance(item, dict):
+                    raise ValueError("blocked task is absent from the approved program")
+                reopen = _strings(item.get("reopen_requires"), f"{task_id}.reopen_requires")
+                if not reopen or task_id in reopen or verify_progress is None:
+                    raise ValueError("reopening blocked or deferred task requires approved resolution evidence")
+                verify_owner(program)
+                for resolver in reopen:
+                    resolved = previous_progress.get(resolver)
+                    if (
+                        not isinstance(resolved, dict) or resolved.get("status") != "accepted"
+                        or not isinstance(graph.get(resolver), dict)
+                    ):
+                        raise ValueError("reopening requires previously accepted resolution tasks")
+                    verify_progress(resolver, resolved, program)
+                base_blockers = base.get("blocking")
+                if not isinstance(base_blockers, list):
+                    raise ValueError("canonical blockers are unavailable")
+                registry = scope_registry(base, graph)
+                relevant_tasks = {task_id}
+                pending_dependencies = list(_strings(item.get("depends_on"), f"{task_id}.depends_on"))
+                while pending_dependencies:
+                    dependency = pending_dependencies.pop()
+                    if dependency not in graph:
+                        raise ValueError("reopening dependency is unknown")
+                    if dependency not in relevant_tasks:
+                        relevant_tasks.add(dependency)
+                        dependency_item = graph[dependency]
+                        if not isinstance(dependency_item, dict):
+                            raise ValueError("reopening dependency is invalid")
+                        pending_dependencies.extend(_strings(dependency_item.get("depends_on"), f"{dependency}.depends_on"))
+                for blocker in base_blockers:
+                    kind, applicable = scoped_blocker(blocker, registry, ident, graph, relevant_tasks)
+                    if kind == "execution_blocker" and applicable:
+                        raise ValueError("execution blocker must be closed before reopening")
             if entry.get("status") == "accepted" and entry != previous:
                 item = graph.get(task_id)
                 if not isinstance(item, dict) or verify_progress is None:
@@ -531,7 +882,65 @@ def check_candidate_transition(
                 required_checks = _strings(item.get("required_checks"), f"{task_id}.required_checks")
                 if "ASA / required" not in required_checks:
                     raise ValueError("accepted task must retain the repository required check")
-                verify_progress(task_id, entry, required_checks)
+                verify_progress(task_id, entry, program)
+    if old_by_id or new_by_id or base.get("blocking") != candidate.get("blocking"):
+        old_blockers = base.get("blocking") or []
+        new_blockers = candidate.get("blocking") or []
+        if not isinstance(old_blockers, list) or not isinstance(new_blockers, list):
+            raise ValueError("canonical blockers must be lists")
+
+        def blockers_by_id(entries: list[Any]) -> dict[str, dict[str, Any]]:
+            if any(not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or not entry["id"] for entry in entries):
+                raise ValueError("canonical blocker identity is unknown")
+            indexed = {entry["id"]: entry for entry in entries}
+            if len(indexed) != len(entries):
+                raise ValueError("canonical blocker identities must be unique")
+            return indexed
+
+        old_blocks = blockers_by_id(old_blockers)
+        new_blocks = blockers_by_id(new_blockers)
+        old_closed = base.get("closed_program_blockers", {})
+        new_closed = candidate.get("closed_program_blockers", {})
+        if not isinstance(old_closed, dict) or not isinstance(new_closed, dict):
+            raise ValueError("closed program blocker evidence must be a mapping")
+        if any(new_closed.get(key) != value for key, value in old_closed.items()):
+            raise ValueError("accepted blocker closure evidence is immutable")
+        if set(new_blocks) & set(old_closed):
+            raise ValueError("a closed program blocker ID cannot be reused")
+        scope_fields = ("kind", "lane", "task_id", "program_id", "blocks", "allows")
+        changed = {
+            key for key, blocker in old_blocks.items()
+            if key not in new_blocks or any(blocker.get(field) != new_blocks[key].get(field) for field in scope_fields)
+        }
+        if changed & set(new_blocks):
+            raise ValueError("a closed blocker ID cannot remain active; use a new ID for a new scope")
+        if set(new_closed) - set(old_closed) != changed:
+            raise ValueError("blocker removal or scope changes require matching closure evidence")
+        for key in changed:
+            closure = new_closed[key]
+            if not isinstance(closure, dict) or set(closure) != {"blocker_sha256", "program_id", "resolver_task_id"}:
+                raise ValueError("blocker closure evidence is invalid")
+            if closure["blocker_sha256"] != blocker_digest(old_blocks[key]):
+                raise ValueError("blocker closure evidence does not match the previous blocker")
+            program_id = closure["program_id"]
+            resolver = closure["resolver_task_id"]
+            approved = old_by_id.get(program_id)
+            if not isinstance(approved, dict) or approved.get("status") != "active":
+                raise ValueError("blocker closure requires previously approved program bounds")
+            signed_tasks = approved.get("tasks")
+            task_contract = signed_tasks.get(resolver) if isinstance(signed_tasks, dict) else None
+            if not isinstance(task_contract, dict) or {
+                "id": key, "blocker_sha256": blocker_digest(old_blocks[key])
+            } not in blocker_resolution_bounds(task_contract.get("resolves_blockers")):
+                raise ValueError("blocker closure is outside signed resolver bounds")
+            verify_owner(approved)
+            registry = scope_registry(base, signed_tasks)
+            scoped_blocker(old_blocks[key], registry, program_id, signed_tasks, {resolver})
+            previously = old_progress.get(program_id)
+            resolution = previously.get(resolver) if isinstance(previously, dict) else None
+            if not isinstance(resolution, dict) or resolution.get("status") != "accepted" or verify_progress is None:
+                raise ValueError("blocker closure requires a previously accepted resolution task")
+            verify_progress(resolver, resolution, approved)
     old_task, new_task = base.get("task"), candidate.get("task")
     if not isinstance(old_task, dict) or not isinstance(new_task, dict):
         raise ValueError("canonical task selection is missing")
@@ -578,10 +987,12 @@ def main() -> int:
     parser.add_argument("--action")
     parser.add_argument("--planned-path", action="append")
     parser.add_argument("--owner-contract", type=Path, help="print canonical JSON and owner approval marker")
+    parser.add_argument("--review-contract", type=Path, help="print the exact-task independent review marker")
+    parser.add_argument("--head-sha", help="exact reviewed candidate SHA")
     args = parser.parse_args()
     try:
         if args.owner_contract:
-            if args.program or args.task or args.action or args.planned_path:
+            if args.program or args.task or args.action or args.planned_path or args.review_contract or args.head_sha:
                 raise ValueError("--owner-contract cannot be combined with a transition check")
             try:
                 program = yaml.safe_load(args.owner_contract.read_text(encoding="utf-8"))
@@ -592,6 +1003,24 @@ def main() -> int:
             print(f"```json\n{contract_json(program)}\n```")
             print(f"<!-- asa-program-authorization-v1 sha256:{contract_digest(program)} -->")
             return 0
+        if args.review_contract:
+            if args.owner_contract or args.program or args.action or args.planned_path:
+                raise ValueError("--review-contract cannot be combined with a transition check")
+            try:
+                program = yaml.safe_load(args.review_contract.read_text(encoding="utf-8"))
+            except (OSError, yaml.YAMLError) as exc:
+                raise ValueError("cannot read the reviewed owner contract") from exc
+            if (
+                not isinstance(program, dict) or not isinstance(program.get("tasks"), dict)
+                or args.task not in program["tasks"] or not isinstance(args.head_sha, str)
+                or not SHA.fullmatch(args.head_sha)
+            ):
+                raise ValueError("review marker requires a signed task and exact candidate SHA")
+            marker = json.dumps(review_attestation(program, args.task, args.head_sha), sort_keys=True, separators=(",", ":"))
+            print(f"<!-- asa-program-review:v1 {marker} -->")
+            return 0
+        if args.head_sha:
+            raise ValueError("--head-sha requires --review-contract")
         if not args.program or not args.task or not args.action:
             raise ValueError("--program, --task and --action are required for a transition check")
         result = authorize_from_origin_main(

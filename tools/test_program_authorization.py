@@ -30,9 +30,9 @@ def fixture():
         "allowed_actions": ["implement", "test", "source_integration", "select_task"],
         "excluded_task_ids": [DEFERRED],
         "tasks": {
-            FIRST: {"depends_on": [], "allowed_paths": ["src/**", "docs/execution/current.yaml"], "required_checks": ["ASA / required"]},
-            SECOND: {"depends_on": [FIRST], "allowed_paths": ["src/**", "docs/execution/current.yaml"], "required_checks": ["ASA / required"]},
-            INDEPENDENT: {"depends_on": [], "allowed_paths": ["src/**", "docs/execution/current.yaml"], "required_checks": ["ASA / required"]},
+            FIRST: {"lane": "electronics", "issue": 10, "depends_on": [], "allowed_paths": ["src/**", "docs/execution/current.yaml"], "required_checks": ["ASA / required"], "resolves_blockers": [], "reopen_requires": [], "reviewer_logins": ["reviewer", "independent"]},
+            SECOND: {"lane": "electronics", "issue": 11, "depends_on": [FIRST], "allowed_paths": ["src/**", "docs/execution/current.yaml"], "required_checks": ["ASA / required"], "resolves_blockers": [], "reopen_requires": [], "reviewer_logins": ["reviewer", "independent"]},
+            INDEPENDENT: {"lane": "other", "issue": 12, "depends_on": [], "allowed_paths": ["src/**", "docs/execution/current.yaml"], "required_checks": ["ASA / required"], "resolves_blockers": [], "reopen_requires": [], "reviewer_logins": ["reviewer", "independent"]},
         },
         "owner_evidence": {"url": URL},
     }
@@ -50,6 +50,9 @@ def fixture():
             }
         },
         "blocking": [],
+        "primary_lane": {"id": "electronics"},
+        "task": {"id": FIRST, "issue": 1, "status": "in_progress"},
+        "parallel_lanes": [{"id": "other", "task": {"id": INDEPENDENT, "issue": 2, "status": "in_progress"}}],
     }
     comment = {
         "id": 123,
@@ -67,9 +70,14 @@ def owner_body(program):
     )
 
 
+def review_body(program, task, sha):
+    return f"<!-- asa-program-review:v1 {json.dumps(auth.review_attestation(program, task, sha))} -->"
+
+
 class ProgramAuthorizationTests(unittest.TestCase):
     def setUp(self):
         self.state, self.comment = fixture()
+        self.other_comments = {}
 
     def check(self, task=SECOND, action="implement", state=None, comment=None, planned_paths=None):
         return auth.authorize_transition(
@@ -81,6 +89,7 @@ class ProgramAuthorizationTests(unittest.TestCase):
             owner=OWNER,
             owner_comment=self.comment if comment is None else comment,
             planned_paths=["src/file.ts"] if planned_paths is None else planned_paths,
+            other_owner_comments=self.other_comments,
         )
 
     def rejected(self, text, **kwargs):
@@ -118,9 +127,135 @@ class ProgramAuthorizationTests(unittest.TestCase):
 
     def test_legacy_and_unknown_blockers_fail_closed(self):
         self.state["blocking"] = [{"id": "legacy"}]
-        self.rejected("unknown blocker kind")
+        self.rejected("applicable execution blocker")
         self.state["blocking"] = [{"kind": "execution_blocker", "allows": ["implement"]}]
         self.rejected("applicable execution blocker")
+
+    def test_unknown_or_contradictory_blocker_scope_is_not_ignored(self):
+        for scope in ({"task_id": "TASK-UNKNOWN-999"}, {"program_id": "PROGRAM-AUTH-UNKNOWN"},
+                      {"lane": "unknown-lane"}, {"task_id": FIRST, "lane": "other"}):
+            with self.subTest(scope=scope):
+                self.state["blocking"] = [{"kind": "execution_blocker", **scope}]
+                self.rejected("scope", task=INDEPENDENT)
+        self.state["blocking"] = [{"kind": "execution_blocker", "lane": "electronics"}]
+        self.check(task=INDEPENDENT)
+
+    def test_unapproved_task_shaped_metadata_cannot_launder_blocker_scope(self):
+        base = deepcopy(self.state)
+        base["schema_version"] = "1.2.0"
+        base["blocking"] = [{"id": "UNKNOWN", "kind": "execution_blocker", "task_id": "TASK-FAKE-999"}]
+        with self.assertRaisesRegex(ValueError, "scope is unknown"):
+            self.check(task=INDEPENDENT, state=base)
+        candidate = deepcopy(base)
+        candidate["parallel_lanes"][0]["metadata"] = {
+            "task_id": "TASK-FAKE-999", "issue": 999, "status": "pending",
+        }
+        auth.check_candidate_transition(
+            base, candidate, base_sha="c" * 40,
+            verify_owner=lambda _: None, verify_selection=lambda *_: {}, verify_progress=lambda *_: None,
+        )
+        with self.assertRaisesRegex(ValueError, "scope is unknown"):
+            self.check(task=INDEPENDENT, state=candidate)
+
+    def test_legacy_registry_addition_requires_verified_owner_program(self):
+        base = deepcopy(self.state)
+        base["schema_version"] = "1.2.0"
+        del base["program_authorizations"]
+        del base["program_progress"]
+        candidate = deepcopy(base)
+        candidate["parallel_lanes"][0]["previous_task"] = {
+            "id": "TASK-FAKE-999", "issue": 999, "status": "pending",
+        }
+        with self.assertRaisesRegex(ValueError, "registry additions are outside"):
+            auth.check_candidate_transition(
+                base, candidate, base_sha="c" * 40,
+                verify_owner=lambda _: None, verify_selection=lambda *_: {}, verify_progress=lambda *_: None,
+            )
+
+    def test_legacy_blocker_cannot_be_removed_or_weakened_before_program_registration(self):
+        base = deepcopy(self.state)
+        base["schema_version"] = "1.2.0"
+        del base["program_authorizations"]
+        del base["program_progress"]
+        base["blocking"] = [{
+            "id": "LEGACY-BLOCKER", "kind": "execution_blocker",
+            "task_id": SECOND, "blocks": ["implementation"],
+        }]
+        kwargs = {"base_sha": "c" * 40, "verify_owner": lambda _: None,
+                  "verify_selection": lambda *_: {}, "verify_progress": lambda *_: None}
+        removed = deepcopy(base)
+        removed["blocking"] = []
+        with self.assertRaisesRegex(ValueError, "require matching closure evidence"):
+            auth.check_candidate_transition(base, removed, **kwargs)
+        weakened = deepcopy(base)
+        weakened["blocking"][0]["kind"] = "acceptance_blocker"
+        with self.assertRaisesRegex(ValueError, "closed blocker ID cannot remain active"):
+            auth.check_candidate_transition(base, weakened, **kwargs)
+        added = deepcopy(base)
+        added["blocking"].append({"id": "NEW-BLOCKER", "kind": "execution_blocker"})
+        auth.check_candidate_transition(base, added, **kwargs)
+
+    def test_pre_authorization_metadata_cannot_poison_later_scope(self):
+        base = deepcopy(self.state)
+        base["schema_version"] = "1.2.0"
+        del base["program_authorizations"]
+        del base["program_progress"]
+        base["blocking"] = [{"id": "UNKNOWN", "kind": "execution_blocker", "task_id": "TASK-FAKE-999"}]
+        base["parallel_lanes"][0]["metadata"] = {
+            "task_id": "TASK-FAKE-999", "issue": 999, "status": "pending",
+        }
+        candidate = deepcopy(base)
+        candidate["program_authorizations"] = deepcopy(self.state["program_authorizations"])
+        candidate["program_progress"] = deepcopy(self.state["program_progress"])
+        auth.check_candidate_transition(
+            base, candidate, base_sha="c" * 40,
+            verify_owner=lambda _: None, verify_selection=lambda *_: {}, verify_progress=lambda *_: None,
+        )
+        with self.assertRaisesRegex(ValueError, "scope is unknown"):
+            self.check(task=INDEPENDENT, state=candidate)
+
+    def test_program_task_cannot_change_its_canonical_lane(self):
+        program = self.state["program_authorizations"][0]
+        program["tasks"][FIRST]["lane"] = "other"
+        self.state["program_progress"][PROGRAM][FIRST] = {"status": "pending"}
+        self.state["blocking"] = [{"kind": "execution_blocker", "lane": "electronics"}]
+        self.comment["body"] = owner_body(program)
+        self.rejected("program task lane conflicts", task=FIRST)
+
+    def test_duplicate_canonical_lane_mapping_fails_closed(self):
+        self.state["parallel_lanes"][0]["task"] = {"id": FIRST, "issue": 1, "status": "in_progress"}
+        self.rejected("program task lane conflicts", task=SECOND)
+
+    def test_conflicting_program_lane_mappings_fail_closed(self):
+        task = "TASK-TEST-005"
+        program = self.state["program_authorizations"][0]
+        program["tasks"][task] = {
+            "lane": "electronics", "issue": 15, "depends_on": [], "allowed_paths": ["src/**"],
+            "required_checks": ["ASA / required"], "resolves_blockers": [], "reopen_requires": [], "reviewer_logins": ["reviewer"],
+        }
+        self.state["program_progress"][PROGRAM][task] = {"status": "pending"}
+        other = deepcopy(program)
+        other["id"] = "PROGRAM-AUTH-OTHER"
+        other["tasks"] = {task: {**program["tasks"][task], "lane": "other"}}
+        other["owner_evidence"]["url"] = URL.replace("123", "124")
+        self.state["program_authorizations"].append(other)
+        self.other_comments[other["id"]] = {
+            "id": 124, "html_url": other["owner_evidence"]["url"], "user": {"login": OWNER},
+            "body": owner_body(other),
+        }
+        self.comment["body"] = owner_body(program)
+        self.rejected("program task lane conflicts", task=task)
+
+    def test_revoked_or_unsigned_program_cannot_launder_unknown_blocker_scope(self):
+        fake = {
+            "id": "PROGRAM-AUTH-FAKE", "status": "revoked",
+            "tasks": {"TASK-FAKE-001": {"lane": "electronics"}},
+        }
+        self.state["program_authorizations"].append(fake)
+        self.state["blocking"] = [{"kind": "execution_blocker", "program_id": fake["id"]}]
+        self.rejected("program scope is unknown", task=INDEPENDENT)
+        fake["status"] = "active"
+        self.rejected("owner evidence URL is required", task=INDEPENDENT)
 
     def test_acceptance_blocker_blocks_only_its_declared_action(self):
         self.state["blocking"] = [{
@@ -180,9 +315,14 @@ class ProgramAuthorizationTests(unittest.TestCase):
         task = "TASK-TEST-005"
         program["tasks"][INDEPENDENT]["depends_on"] = [FIRST]
         program["tasks"][task] = {
+            "lane": "electronics",
+            "issue": 15,
             "depends_on": [SECOND, INDEPENDENT],
             "allowed_paths": ["src/**"],
             "required_checks": ["ASA / required"],
+            "resolves_blockers": [],
+            "reopen_requires": [],
+            "reviewer_logins": ["reviewer"],
         }
         accepted = {
             "status": "accepted", "candidate_sha": "a" * 40,
@@ -204,6 +344,8 @@ class ProgramAuthorizationTests(unittest.TestCase):
     def test_fresh_origin_main_and_github_owner_are_required(self):
         sha = "b" * 40
         def read(_root, args):
+            if args[:3] == ["gh", "api", "graphql"]:
+                return json.dumps({"data": {"repository": {"pullRequest": {"reviewThreads": {"totalCount": 0, "nodes": []}}}}})
             if args == ["git", "remote", "get-url", "origin"]:
                 return f"https://github.com/{REPOSITORY}.git"
             if args == ["git", "rev-parse", "refs/remotes/origin/main"]:
@@ -219,9 +361,13 @@ class ProgramAuthorizationTests(unittest.TestCase):
             if args == ["gh", "api", f"repos/{REPOSITORY}/pulls/10"]:
                 return json.dumps({"merged_at": "2026-01-01", "base": {"ref": "main"},
                                    "head": {"sha": "a" * 40}, "merge_commit_sha": "e" * 40,
-                                   "user": {"login": OWNER}})
+                                   "user": {"login": OWNER}, "changed_files": 1, "body": "Fixes #10"})
+            if args == ["gh", "api", f"repos/{REPOSITORY}/issues/10"]:
+                return json.dumps({"number": 10})
             if args == ["gh", "api", f"repos/{REPOSITORY}/pulls/10/commits?per_page=100"]:
-                return json.dumps([{"author": {"login": OWNER}}])
+                return json.dumps([{"author": {"login": OWNER}, "committer": {"login": OWNER}}])
+            if args == ["gh", "api", f"repos/{REPOSITORY}/pulls/10/files?per_page=100"]:
+                return json.dumps([{"filename": "src/file.ts", "status": "modified"}])
             if args == ["git", "merge-base", "--is-ancestor", "e" * 40, sha]:
                 return ""
             if args == ["gh", "api", f"repos/{REPOSITORY}/commits/{'a' * 40}/check-runs?per_page=100"]:
@@ -230,7 +376,8 @@ class ProgramAuthorizationTests(unittest.TestCase):
                     "head_sha": "a" * 40, "app": {"id": 15368},
                 }]})
             if args == ["gh", "api", f"repos/{REPOSITORY}/pulls/10/reviews?per_page=100"]:
-                return json.dumps([{"user": {"login": "reviewer"}, "state": "APPROVED", "commit_id": "a" * 40}])
+                return json.dumps([{"user": {"login": "reviewer"}, "state": "APPROVED", "commit_id": "a" * 40,
+                                    "body": review_body(self.state["program_authorizations"][0], FIRST, "a" * 40)}])
             if args == ["gh", "api", f"repos/{REPOSITORY}/issues/10/comments?per_page=100"]:
                 return "[]"
             raise AssertionError(args)
@@ -246,9 +393,18 @@ class ProgramAuthorizationTests(unittest.TestCase):
             "selection_type": "program_continuation",
             "program_authorization_id": PROGRAM,
             "status": "in_progress",
+            "selection_action": "implement",
+            "planned_paths": ["src/file.ts"],
         }
+        self.state["program_progress"][PROGRAM][SECOND]["status"] = "in_progress"
         with patch.object(auth, "_run", side_effect=read):
             auth.authorize_from_origin_main(Path("."), PROGRAM, SECOND, "implement", require_selected=True, planned_paths=["src/file.ts"])
+        with patch.object(auth, "_run", side_effect=read):
+            with self.assertRaisesRegex(ValueError, "action differs"):
+                auth.authorize_from_origin_main(Path("."), PROGRAM, SECOND, "test", require_selected=True, planned_paths=["src/file.ts"])
+        with patch.object(auth, "_run", side_effect=read):
+            with self.assertRaisesRegex(ValueError, "paths differ"):
+                auth.authorize_from_origin_main(Path("."), PROGRAM, SECOND, "implement", require_selected=True, planned_paths=["src/other.ts"])
         self.state["task"]["status"] = "blocked"
         with patch.object(auth, "_run", side_effect=read):
             with self.assertRaisesRegex(ValueError, "blocked or not active"):
@@ -350,6 +506,23 @@ class ProgramAuthorizationTests(unittest.TestCase):
             auth.check_candidate_transition(base, candidate, base_sha="c" * 40,
                                             verify_owner=reject, verify_selection=lambda *_: {})
 
+    def test_new_revoked_authorization_still_needs_verified_owner(self):
+        base = deepcopy(self.state)
+        base["schema_version"] = "1.2.0"
+        candidate = deepcopy(base)
+        fake = deepcopy(candidate["program_authorizations"][0])
+        fake["id"] = "PROGRAM-AUTH-FAKE"
+        fake["status"] = "revoked"
+        fake["tasks"] = {}
+        candidate["program_authorizations"].append(fake)
+        candidate["program_progress"][fake["id"]] = {}
+        def check_owner(program):
+            if program["id"] == fake["id"]:
+                raise ValueError("revoked program has no owner evidence")
+        with self.assertRaisesRegex(ValueError, "no owner evidence"):
+            auth.check_candidate_transition(base, candidate, base_sha="c" * 40,
+                                            verify_owner=check_owner, verify_selection=lambda *_: {})
+
     def test_orphan_progress_cannot_be_inserted_in_legacy_state(self):
         base = {"schema_version": "1.2.0", "task": {"id": FIRST}}
         candidate = deepcopy(base)
@@ -381,6 +554,25 @@ class ProgramAuthorizationTests(unittest.TestCase):
                                             verify_owner=lambda _: None, verify_selection=lambda *_: {},
                                             verify_progress=reject)
 
+    def test_progress_cannot_start_an_unselected_task(self):
+        base = deepcopy(self.state)
+        base["schema_version"] = "1.2.0"
+        candidate = deepcopy(base)
+        candidate["program_progress"][PROGRAM][SECOND] = {"status": "in_progress"}
+        kwargs = {"base_sha": "c" * 40, "verify_owner": lambda _: None,
+                  "verify_selection": lambda *_: {}, "verify_progress": lambda *_: None}
+        with self.assertRaisesRegex(ValueError, "not canonically selected"):
+            auth.check_candidate_transition(base, candidate, **kwargs)
+        base["schema_version"] = "2.0.0"
+        base["task"] = {
+            "id": SECOND, "selection_type": "program_continuation",
+            "program_authorization_id": PROGRAM, "selection_action": "implement",
+            "planned_paths": ["src/file.ts"],
+        }
+        candidate["schema_version"] = "2.0.0"
+        candidate["task"] = deepcopy(base["task"])
+        auth.check_candidate_transition(base, candidate, **kwargs)
+
     def test_accepted_progress_is_immutable_even_without_new_selection(self):
         base = deepcopy(self.state)
         base["schema_version"] = "1.2.0"
@@ -404,23 +596,93 @@ class ProgramAuthorizationTests(unittest.TestCase):
                 verify_selection=lambda *_: {}, verify_progress=lambda *_: None,
             )
 
+    def test_blocker_removal_requires_prior_approved_and_verified_resolver(self):
+        base = deepcopy(self.state)
+        base["schema_version"] = "1.2.0"
+        base["task"] = {"id": FIRST}
+        blocker = {"id": "BLOCKER-1", "kind": "execution_blocker", "task_id": SECOND}
+        base["blocking"] = [blocker]
+        base["program_authorizations"][0]["tasks"][FIRST]["resolves_blockers"] = [{
+            "id": "BLOCKER-1", "blocker_sha256": auth.blocker_digest(blocker)
+        }]
+        candidate = deepcopy(base)
+        candidate["blocking"] = []
+        kwargs = {"base_sha": "c" * 40, "verify_owner": lambda _: None,
+                  "verify_selection": lambda *_: {}, "verify_progress": lambda *_: None}
+        with self.assertRaisesRegex(ValueError, "require matching closure"):
+            auth.check_candidate_transition(base, candidate, **kwargs)
+        candidate["closed_program_blockers"] = {
+            "BLOCKER-1": {"blocker_sha256": auth.blocker_digest(blocker),
+                          "program_id": PROGRAM, "resolver_task_id": FIRST}
+        }
+        calls = []
+        kwargs["verify_progress"] = lambda *args: calls.append(args)
+        rescope = deepcopy(candidate)
+        rescope["blocking"] = [{**blocker, "kind": "acceptance_blocker"}]
+        with self.assertRaisesRegex(ValueError, "closed blocker ID cannot remain active"):
+            auth.check_candidate_transition(base, rescope, **kwargs)
+        auth.check_candidate_transition(base, candidate, **kwargs)
+        self.assertEqual(calls[0][0], FIRST)
+        candidate["closed_program_blockers"]["BLOCKER-1"]["blocker_sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            auth.check_candidate_transition(base, candidate, **kwargs)
+        candidate["closed_program_blockers"]["BLOCKER-1"]["blocker_sha256"] = auth.blocker_digest(blocker)
+        base["program_authorizations"][0]["tasks"][FIRST]["resolves_blockers"][0]["blocker_sha256"] = "f" * 64
+        candidate["program_authorizations"][0]["tasks"][FIRST]["resolves_blockers"][0]["blocker_sha256"] = "f" * 64
+        with self.assertRaisesRegex(ValueError, "outside signed resolver bounds"):
+            auth.check_candidate_transition(base, candidate, **kwargs)
+
+    def test_blocked_or_deferred_reopening_needs_verified_resolution(self):
+        base = deepcopy(self.state)
+        base["schema_version"] = "1.2.0"
+        base["task"] = {"id": FIRST}
+        base["program_progress"][PROGRAM][SECOND] = {"status": "blocked"}
+        candidate = deepcopy(base)
+        candidate["program_progress"][PROGRAM][SECOND] = {"status": "pending"}
+        kwargs = {"base_sha": "c" * 40, "verify_owner": lambda _: None,
+                  "verify_selection": lambda *_: {}, "verify_progress": lambda *_: None}
+        with self.assertRaisesRegex(ValueError, "requires approved resolution"):
+            auth.check_candidate_transition(base, candidate, **kwargs)
+        base["program_authorizations"][0]["tasks"][SECOND]["reopen_requires"] = [FIRST]
+        candidate["program_authorizations"][0]["tasks"][SECOND]["reopen_requires"] = [FIRST]
+        auth.check_candidate_transition(base, candidate, **kwargs)
+        base["blocking"] = [{"id": "BLOCKER-2", "kind": "execution_blocker", "task_id": SECOND}]
+        candidate["blocking"] = deepcopy(base["blocking"])
+        with self.assertRaisesRegex(ValueError, "blocker must be closed"):
+            auth.check_candidate_transition(base, candidate, **kwargs)
+        base["program_progress"][PROGRAM][SECOND] = {"status": "deferred"}
+        candidate["program_progress"][PROGRAM][SECOND] = {"status": "blocked"}
+        base["program_authorizations"][0]["tasks"][SECOND]["reopen_requires"] = []
+        candidate["program_authorizations"][0]["tasks"][SECOND]["reopen_requires"] = []
+        with self.assertRaisesRegex(ValueError, "requires approved resolution"):
+            auth.check_candidate_transition(base, candidate, **kwargs)
+
     def test_dependency_rejects_failed_ci_and_self_review(self):
         sha = "a" * 40
         evidence = self.state["program_progress"][PROGRAM][FIRST]
         pull = {"merged_at": "2026-01-01", "base": {"ref": "main"}, "head": {"sha": sha},
-                "merge_commit_sha": "e" * 40, "user": {"login": OWNER}}
+                "merge_commit_sha": "e" * 40, "user": {"login": OWNER}, "changed_files": 1, "body": "Fixes #10"}
         rows = {"total_count": 1, "check_runs": [{"name": "ASA / required", "status": "completed",
                                                    "conclusion": "failure", "head_sha": sha,
                                                    "app": {"id": 15368}}]}
-        reviews = [{"user": {"login": OWNER}, "state": "APPROVED", "commit_id": sha}]
+        program = self.state["program_authorizations"][0]
+        reviews = [{"user": {"login": OWNER}, "state": "APPROVED", "commit_id": sha,
+                    "body": review_body(program, FIRST, sha)}]
+        commits = [{"author": {"login": OWNER}, "committer": {"login": OWNER}}]
         def read(_root, args):
             if args[0] == "git":
                 return ""
+            if args[:3] == ["gh", "api", "graphql"]:
+                return json.dumps({"data": {"repository": {"pullRequest": {"reviewThreads": {"totalCount": 0, "nodes": []}}}}})
             endpoint = args[-1]
+            if endpoint == f"repos/{REPOSITORY}/issues/10":
+                return json.dumps({"number": 10})
             if "/check-runs?" in endpoint:
                 return json.dumps(rows)
             if "/commits?" in endpoint:
-                return json.dumps([{"author": {"login": OWNER}}])
+                return json.dumps(commits)
+            if "/files?" in endpoint:
+                return json.dumps([{"filename": "src/file.ts", "status": "modified"}])
             if "/reviews?" in endpoint:
                 return json.dumps(reviews)
             if "/comments?" in endpoint:
@@ -428,46 +690,89 @@ class ProgramAuthorizationTests(unittest.TestCase):
             return json.dumps(pull)
         with patch.object(auth, "_run", side_effect=read):
             with self.assertRaisesRegex(ValueError, "non-success result"):
-                auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, ["ASA / required"])
+                auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
             rows["check_runs"][0]["conclusion"] = "success"
+            rows["check_runs"][0]["app"]["id"] = 999
+            with self.assertRaisesRegex(ValueError, "check is not successful"):
+                auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
+            rows["check_runs"][0]["app"]["id"] = 15368
             with self.assertRaisesRegex(ValueError, "independent exact-SHA review"):
-                auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, ["ASA / required"])
+                auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
+            reviews[0]["user"]["login"] = "untrusted"
+            with self.assertRaisesRegex(ValueError, "independent exact-SHA review"):
+                auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
             reviews[0]["user"]["login"] = "independent"
-            auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, ["ASA / required"])
+            auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
+            commits[0]["committer"]["login"] = "INDEPENDENT"
+            with self.assertRaisesRegex(ValueError, "independent exact-SHA review"):
+                auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
+            commits[0]["committer"] = None
+            with self.assertRaisesRegex(ValueError, "committer identity is unavailable"):
+                auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
 
-    def test_dependency_bot_review_must_be_latest_and_exact_sha(self):
+    def test_dependency_must_match_signed_task_issue_paths_and_review(self):
         sha = "a" * 40
         evidence = self.state["program_progress"][PROGRAM][FIRST]
+        program = self.state["program_authorizations"][0]
         pull = {"merged_at": "2026-01-01", "base": {"ref": "main"}, "head": {"sha": sha},
-                "merge_commit_sha": "e" * 40, "user": {"login": OWNER}}
-        review = {"code_review": {"commit_sha": sha, "status": "completed",
-                                  "has_unresolved_findings": False, "has_any_findings": False}}
-        comments = [{"id": 1, "user": {"login": "chatgpt-codex-connector[bot]"},
-                     "body": f"<!-- codex-review-state:v1 {json.dumps(review)} -->"}]
+                "merge_commit_sha": "e" * 40, "user": {"login": OWNER}, "changed_files": 1, "body": "Fixes #10"}
+        files = [{"filename": "src/file.ts", "status": "modified"}]
+        reviews = [{"user": {"login": "independent"}, "state": "APPROVED", "commit_id": sha,
+                    "body": review_body(program, FIRST, sha)}]
+        thread_nodes = []
+        comments = []
         def read(_root, args):
             if args[0] == "git":
                 return ""
+            if args[:3] == ["gh", "api", "graphql"]:
+                return json.dumps({"data": {"repository": {"pullRequest": {"reviewThreads": {"totalCount": len(thread_nodes), "nodes": thread_nodes}}}}})
             endpoint = args[-1]
+            if endpoint == f"repos/{REPOSITORY}/issues/10":
+                return json.dumps({"number": 10})
             if "/check-runs?" in endpoint:
                 return json.dumps({"total_count": 1, "check_runs": [{
                     "name": "ASA / required", "status": "completed", "conclusion": "success",
                     "head_sha": sha, "app": {"id": 15368},
                 }]})
             if "/commits?" in endpoint:
-                return json.dumps([{"author": {"login": OWNER}}])
+                return json.dumps([{"author": {"login": OWNER}, "committer": {"login": OWNER}}])
+            if "/files?" in endpoint:
+                return json.dumps(files)
             if "/reviews?" in endpoint:
-                return "[]"
+                return json.dumps(reviews)
             if "/comments?" in endpoint:
                 return json.dumps(comments)
             return json.dumps(pull)
         with patch.object(auth, "_run", side_effect=read):
-            auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, ["ASA / required"])
-            failed = deepcopy(review)
-            failed["code_review"]["status"] = "failed"
-            comments.append({"id": 2, "user": {"login": "chatgpt-codex-connector[bot]"},
-                             "body": f"<!-- codex-review-state:v1 {json.dumps(failed)} -->"})
+            auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
+            thread_nodes.append({"isResolved": False})
+            with self.assertRaisesRegex(ValueError, "unresolved review thread"):
+                auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
+            thread_nodes.clear()
+            pull["body"] = "Fixes #999"
+            with self.assertRaisesRegex(ValueError, "does not identify"):
+                auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
+            pull["body"] = "Fixes #10"
+            files[0]["filename"] = "outside/file.ts"
+            with self.assertRaisesRegex(ValueError, "outside signed task bounds"):
+                auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
+            files[0] = {"filename": "src/file.ts", "status": "renamed", "previous_filename": "outside/file.ts"}
+            with self.assertRaisesRegex(ValueError, "outside signed task bounds"):
+                auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
+            files[0] = {"filename": "src/file.ts", "status": "modified"}
+            reviews[0]["body"] = review_body(program, SECOND, sha)
             with self.assertRaisesRegex(ValueError, "independent exact-SHA review"):
-                auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, ["ASA / required"])
+                auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
+            reviews.clear()
+            comments.append({"user": {"login": "independent"}, "body": review_body(program, FIRST, sha)})
+            auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
+            reviews.append({"user": {"login": "independent"}, "state": "DISMISSED", "commit_id": sha})
+            with self.assertRaisesRegex(ValueError, "independent exact-SHA review"):
+                auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
+            reviews.clear()
+            comments[0]["user"]["login"] = OWNER
+            with self.assertRaisesRegex(ValueError, "independent exact-SHA review"):
+                auth.verify_accepted_dependency(Path("."), "b" * 40, FIRST, evidence, program)
 
 
 if __name__ == "__main__":

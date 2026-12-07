@@ -325,6 +325,12 @@ def check_program_provenance(
     if not isinstance(base, dict):
         errors.append("program provenance cannot read accepted origin/main state")
         return
+    try:
+        base_registry, _ = program_authorization.canonical_task_registry(base)
+        current_registry, _ = program_authorization.canonical_task_registry(current)
+    except ValueError as exc:
+        errors.append(f"program provenance: {exc}")
+        return
     relevant = (
         base.get("schema_version") == "2.0.0"
         or current.get("schema_version") == "2.0.0"
@@ -332,6 +338,10 @@ def check_program_provenance(
         or current.get("program_authorizations")
         or base.get("program_progress")
         or current.get("program_progress")
+        or base.get("closed_program_blockers")
+        or current.get("closed_program_blockers")
+        or base_registry != current_registry
+        or base.get("blocking") != current.get("blocking")
     )
     if not relevant:
         return
@@ -358,8 +368,8 @@ def check_program_provenance(
             base, current, base_sha=main_sha,
             verify_owner=lambda program: program_authorization.verify_program_owner(ROOT, program),
             verify_selection=verify_selection,
-            verify_progress=lambda task_id, entry, checks: program_authorization.verify_accepted_dependency(
-                ROOT, main_sha, task_id, entry, checks
+            verify_progress=lambda task_id, entry, program: program_authorization.verify_accepted_dependency(
+                ROOT, main_sha, task_id, entry, program
             ),
         )
     except (ValueError, TypeError) as exc:

@@ -14,6 +14,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
@@ -434,6 +435,25 @@ def _execution_blockers(blockers: list[Any]) -> list[Any]:
 
 def _control_plane(root: Path, *, skip: bool) -> dict[str, Any]:
     if skip:
+        try:
+            origin = _git_bytes(root, ["remote", "get-url", "origin"]).decode("utf-8", errors="strict").strip()
+        except (ValueError, UnicodeError):
+            return {
+                "status": "FAIL",
+                "exit_code": 1,
+                "output": "fixture-only control-plane skip requires a known non-production origin",
+            }
+        try:
+            root.resolve().relative_to(Path(tempfile.gettempdir()).resolve())
+            fixture_root = True
+        except ValueError:
+            fixture_root = False
+        if root.resolve() == DEFAULT_ROOT.resolve() or not fixture_root or origin != ".":
+            return {
+                "status": "FAIL",
+                "exit_code": 1,
+                "output": "fixture-only control-plane skip is forbidden for the canonical repository",
+            }
         return {
             "status": "SKIPPED_FOR_FIXTURE",
             "exit_code": 0,

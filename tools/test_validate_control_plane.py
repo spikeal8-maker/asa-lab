@@ -81,7 +81,11 @@ def program_selection_fixture() -> tuple[dict, dict]:
         "program_authorizations": [{
             "id": "PROGRAM-AUTH-TEST",
             "status": "active",
-            "tasks": {task["id"]: {"depends_on": []}},
+            "tasks": {task["id"]: {
+                "lane": "electronics", "issue": 1, "depends_on": [], "allowed_paths": ["src/**"],
+                "required_checks": ["ASA / required"], "resolves_blockers": [], "reopen_requires": [],
+                "reviewer_logins": ["reviewer"],
+            }},
             "excluded_task_ids": [],
         }],
         "program_progress": {"PROGRAM-AUTH-TEST": {task["id"]: {"status": "pending"}}},
@@ -157,6 +161,27 @@ def program_provenance_missing_main(_):
     errors: list[str] = []
     with patch.object(cp, "run", return_value=(1, "")):
         cp.check_program_provenance({"schema_version": "2.0.0"}, errors, [], require_remote=True)
+    return errors
+
+
+@case("legacy blocker removal requires closure evidence", expect="require matching closure evidence")
+def program_provenance_legacy_blocker(_):
+    errors: list[str] = []
+    sha = "a" * 40
+    base = {
+        "schema_version": "1.2.0", "task": {"id": "TASK-TEST-PROGRAM-001"},
+        "blocking": [{"id": "TEST", "kind": "execution_blocker"}],
+    }
+    candidate = {"schema_version": "1.2.0", "task": base["task"], "blocking": []}
+    def git_run(args, cwd=None):
+        return (0, sha) if args[1] == "rev-parse" else (0, cp.yaml.safe_dump(base))
+    def external(_root, args):
+        if args[1] == "remote":
+            return "https://github.com/spikeal8-maker/asa-lab.git"
+        return f"{sha}\trefs/heads/main"
+    with patch.object(cp, "run", side_effect=git_run), \
+            patch.object(cp.program_authorization, "_run", side_effect=external):
+        cp.check_program_provenance(candidate, errors, [], require_remote=True)
     return errors
 
 

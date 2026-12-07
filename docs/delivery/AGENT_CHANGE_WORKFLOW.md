@@ -61,10 +61,12 @@ committed/pushed/tested и можно ли безопасно завершить
 
 Авторизация программы сначала отдельно принимается в `current.yaml` на `main`.
 `program_authorizations` содержит `id`, `status`, `goal`, `allowed_actions`,
-`excluded_task_ids`, граф `tasks` с `depends_on`, `allowed_paths` и
-`required_checks`, а также
+`excluded_task_ids`, граф `tasks` с `lane`, `issue`, `depends_on`,
+`allowed_paths`, `required_checks`, `resolves_blockers`, `reopen_requires` и
+`reviewer_logins`, а также
 `owner_evidence.url`. Границы задачи допускают точный относительный путь или
-директорию с суффиксом `/**`; каждая задача сохраняет проверку `ASA / required`
+директорию с суффиксом `/**`; `lane` должен существовать в canonical registry на
+main, а каждая задача сохраняет проверку `ASA / required`
 и добавляет свои обязательные проверки. Для выбора задачи разрешение `select_task` и путь
 `docs/execution/current.yaml` должны входить в утверждённые границы. Для любого
 изменяющего действия полный список точных путей обязателен.
@@ -80,6 +82,9 @@ committed/pushed/tested и можно ли безопасно завершить
 а не только непрозрачный digest.
 GitHub `author.login`, URL и digest проверяются, когда авторизация применяется.
 Ссылка или статус, самостоятельно написанные агентом, не заменяют owner decision.
+Сначала отдельным принятым изменением добавь подписанную авторизацию и
+`program_progress` на main, не меняя выбор задачи. Только после этого проверяй
+следующий выбор; добавление авторизации и выбор нельзя объединить.
 
 Перед выбором следующей задачи на свежем main:
 
@@ -94,15 +99,36 @@ python tools/program_authorization.py --program <program-id> --task <task-id> --
 `selection_reason`, `selection_action` и `planned_paths` для изменения. Для
 уже выбранной задачи preflight требует `--program-action <action>` и сверяет её
 с актуальным `origin/main`; для изменяющего действия передавай все
-`--planned-path`. `program_progress` хранит состояние каждой разрешённой задачи
-в том же canonical `current.yaml`; `accepted` требует точный SHA и ссылку на
-evidence. Для каждой принятой зависимости проверяются слитый в main PR,
-точный SHA, обязательные проверки и независимая рецензия через GitHub.
+`--planned-path`. Действие и список путей должны точно совпадать с выбранными
+на main; для изменения выбора нужен новый канонический переход.
+`program_progress` хранит состояние каждой разрешённой задачи
+в том же canonical `current.yaml` как отображение `program_id → task_id →
+{status, ...}`. Допустимы `pending`, `in_progress`, `accepted`, `blocked`,
+`deferred`; `accepted` требует `candidate_sha` и `evidence_url` слитого PR.
+После выбора задачи сначала отдельно запиши её `in_progress` на main; до этого
+preflight не разрешает реализацию, ремонт или интеграцию.
+Для каждой принятой зависимости проверяются слитый в main PR,
+точный SHA, ссылка PR на issue задачи, изменённые пути, обязательные проверки и
+независимая рецензия через GitHub. Независимый рецензент подтверждает конкретную
+задачу и SHA маркером из команды
+`python tools/program_authorization.py --review-contract <contract.yaml> --task <task-id> --head-sha <sha>`;
+маркер публикуется от заранее указанной владельцем в `reviewer_logins`, отличной
+от авторов PR GitHub identity в review или комментарии. Отозванная рецензия не
+становится действительной за счёт старого комментария.
 Неполный ответ GitHub, недоступная проверка либо непроверяемая рецензия
 блокируют переход. Не записывай `accepted` без фактически подтверждённых условий.
 
 Отсутствие полей в старой schema означает legacy single-task, а не разрешение
 перейти к другой задаче. Не изменяй авторизацию и выбор задачи одной операцией.
+Принятый прогресс и evidence закрытия blocker неизменяемы. Удаление blocker или
+изменение его scope требует записи `closed_program_blockers` с digest исходного
+blocker (`blocker_sha256`), ID программы (`program_id`) и ID ранее принятой
+задачи-исправления (`resolver_task_id`), для которой owner
+заранее разрешил именно этот blocker и SHA-256 его исходной записи в
+`resolves_blockers: [{id, blocker_sha256}]`. Закрытый ID удаляется из
+активных blockers; новый scope получает новый ID. Возобновление `blocked` или
+`deferred` допускается только после ранее принятых задач из `reopen_requires`,
+проверки их CI/review и закрытия применимого execution blocker.
 При unavailable/stale main, неизвестном blocker или неразрешённой зависимости
 останови только соответствующий переход.
 

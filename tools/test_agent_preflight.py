@@ -92,6 +92,19 @@ def build_repo(root: Path) -> None:
 
 
 class AgentPreflightTests(unittest.TestCase):
+    def test_control_plane_skip_cannot_authorize_a_github_checkout(self):
+        with patch.object(MODULE, "_git_bytes", return_value=b"https://github.com/spikeal8-maker/asa-lab.git\n"):
+            result = MODULE._control_plane(Path("fixture"), skip=True)
+        self.assertEqual(result["status"], "FAIL")
+        self.assertIn("forbidden", result["output"])
+        with tempfile.TemporaryDirectory() as raw:
+            with patch.object(MODULE, "_git_bytes", return_value=b"git@gh:spikeal8-maker/asa-lab.git\n"):
+                alias = MODULE._control_plane(Path(raw), skip=True)
+            with patch.object(MODULE, "_git_bytes", return_value=b".\n"):
+                fixture = MODULE._control_plane(Path(raw), skip=True)
+        self.assertEqual(alias["status"], "FAIL")
+        self.assertEqual(fixture["status"], "SKIPPED_FOR_FIXTURE")
+
     def test_legacy_or_unknown_blocker_is_fail_closed(self):
         legacy = {"id": "legacy-without-kind"}
         unknown = {"kind": "unrecognized"}
