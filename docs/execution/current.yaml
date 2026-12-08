@@ -19196,6 +19196,63 @@ parallel_lanes:
         workflow: ASA Lab Governance and Code Gates
         commands:
           - pnpm gate:repository
+  - id: robotics-studio-a01
+    parent_lane: robotics
+    worktree_id: robotics-studio-source-map-a01
+    # Advisory task-card namespace. The A01 deliverable is the sole planned path below.
+    owned_paths:
+      - docs/product/electronics/tasks/TASK-ROBOTICS-STUDIO-SOURCE-MAP-001.md
+    task:
+      id: TASK-ROBOTICS-STUDIO-SOURCE-MAP-001
+      issue: 1397
+      branch: main
+      base_branch: main
+      pr: null
+      status: ready
+      checkpoint: studio_a01_source_map_selected
+      owner_acceptance: pending
+      program: ASA-ROB-INTEGRATION-003
+      slice: A01
+      profile: DOC
+      owner_authorization: >-
+        On 2026-12-02 the owner authorized A01 on D2-R2 after the read-only A00
+        assessment, with its own executor, scoped preflight, verification and review.
+      activation_condition: >-
+        Start after this selection reaches main and a fresh preflight for this lane
+        and its exact planned path returns SAFE_TO_START.
+      planned_paths:
+        - docs/product/robotics/ASA_ROBOTICS_INTEGRATION_SOURCE_MAP_v3.md
+      source:
+        repository: spikeal8-maker/asa-robotics-studio
+        commit: a78241b344da053aeee7b893f5c2ac236753a653
+      scope: >-
+        Map the wall-board and user TT sources to existing Lab document, renderer,
+        authoring and persistence consumers. Record incompatibilities, source IDs,
+        qualification gaps and the four v3 inventory and requirement indexes.
+      acceptance: >-
+        Review the source and target symbols, dimension limits, coordinate frames,
+        circuit differences and actual test coverage at the stated revisions.
+        The executor supplies a one-file diff and focused verification for independent review.
+      applicable_constraint: ROBOTICS-FIELD-CORE-D01-D02
+    revisions:
+      kind: observed_snapshot
+      convergence_baseline_sha: 50ba580652d08ef442408571dee607d2ad886aa5
+      head_sha: null
+      observed_at: '2026-12-02T06:51:59Z'
+      main:
+        branch: main
+        sha: 50ba580652d08ef442408571dee607d2ad886aa5
+      observation_note: Fetch main before writing or integrating this documentation slice.
+    gates:
+      focused:
+        workflow: ASA Lab Governance and Code Gates
+        commands:
+          - pnpm gate:governance
+      general:
+        workflow: ASA Lab Governance and Code Gates
+        commands:
+          - pnpm gate:repository
+
   - id: robotics-camera
     parent_lane: robotics
     worktree_id: field-camera-001
