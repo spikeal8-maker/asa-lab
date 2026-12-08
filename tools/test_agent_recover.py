@@ -154,7 +154,6 @@ class AgentRecoverTests(unittest.TestCase):
                 scope,
                 resume_ref=RESUME_REF,
                 planned_paths=RESUME_PLAN,
-                allow_resume=True,
             )
 
     def resume_repo(self, raw: str) -> Path:
@@ -165,7 +164,7 @@ class AgentRecoverTests(unittest.TestCase):
         MODULE.save_checkpoint(root, "electronics", RESUME_PLAN, RESUME_REF, push=True)
         return root
 
-    def test_trusted_checkpoint_confirms_resume_without_mutation(self):
+    def test_matching_snapshot_is_diagnostic_and_never_resumes(self):
         with tempfile.TemporaryDirectory() as raw:
             root = self.resume_repo(raw)
             before = (
@@ -179,8 +178,16 @@ class AgentRecoverTests(unittest.TestCase):
                 (root / RESUME_PLAN[0]).read_bytes(),
                 git(root, "status", "--porcelain=v1"),
             )
-        self.assertEqual(snapshot["mode"], "SAFE_TO_RESUME")
-        self.assertEqual(snapshot["resume"]["status"], "CONFIRMED")
+        # The files match, but agent-written snapshot provenance cannot be
+        # trusted, so recovery stays closed and never grants a resume.
+        self.assertEqual(snapshot["mode"], "RECOVERY_REQUIRED")
+        self.assertEqual(snapshot["resume"]["status"], "UNCONFIRMED")
+        self.assertTrue(snapshot["resume"]["snapshot_match"])
+        self.assertEqual(snapshot["resume"]["provenance"]["status"], "UNCONFIRMED")
+        self.assertEqual(
+            snapshot["resume"]["reason"], MODULE.RESUME_PROVENANCE_REASON
+        )
+        self.assertNotEqual(snapshot["mode"], "SAFE_TO_RESUME")
         self.assertEqual(before, after)
 
     def test_trusted_checkpoint_rejects_one_byte_change(self):
@@ -245,7 +252,6 @@ class AgentRecoverTests(unittest.TestCase):
                     "electronics",
                     resume_ref="refs/asa/resume/ordinary",
                     planned_paths=RESUME_PLAN,
-                    allow_resume=True,
                 )
         self.assertEqual(snapshot["mode"], "RECOVERY_REQUIRED")
         self.assertIn("not an ASA session checkpoint", snapshot["resume"]["reason"])
@@ -263,7 +269,7 @@ class AgentRecoverTests(unittest.TestCase):
             with self.assertRaisesRegex(MODULE.ResumeError, "outside the plan"):
                 MODULE.save_checkpoint(root, "electronics", RESUME_PLAN, RESUME_REF)
 
-    def test_resume_cli_exits_zero_only_for_a_confirmed_checkpoint(self):
+    def test_resume_cli_never_exits_zero_even_when_the_snapshot_matches(self):
         with tempfile.TemporaryDirectory() as raw:
             root = self.resume_repo(raw)
             command = [
@@ -280,14 +286,58 @@ class AgentRecoverTests(unittest.TestCase):
                 RESUME_PLAN[0],
                 "--json",
             ]
-            confirmed = subprocess.run(command, capture_output=True, text=True, check=False)
+            matched = subprocess.run(command, capture_output=True, text=True, check=False)
             path = root / RESUME_PLAN[0]
             path.write_bytes(path.read_bytes().replace(b"interrupted", b"Interrupted"))
             rejected = subprocess.run(command, capture_output=True, text=True, check=False)
-        self.assertEqual(confirmed.returncode, 0, confirmed.stderr)
-        self.assertEqual(json.loads(confirmed.stdout)["mode"], "SAFE_TO_RESUME")
+        # Both a matching and a differing snapshot exit nonzero: only
+        # agent:preflight may grant a resume.
+        self.assertEqual(matched.returncode, 2, matched.stderr)
+        self.assertEqual(json.loads(matched.stdout)["mode"], "RECOVERY_REQUIRED")
+        self.assertNotEqual(json.loads(matched.stdout)["mode"], "SAFE_TO_RESUME")
+        self.assertEqual(json.loads(matched.stdout)["resume"]["status"], "UNCONFIRMED")
         self.assertEqual(rejected.returncode, 2, rejected.stderr)
         self.assertEqual(json.loads(rejected.stdout)["mode"], "RECOVERY_REQUIRED")
+        self.assertEqual(json.loads(rejected.stdout)["resume"]["status"], "MISMATCH")
+
+    def test_late_snapshot_saved_after_the_interruption_is_refused(self):
+        # `resume_repo` writes the checkpoint only after the dirty edit exists,
+        # which is exactly the unprovable "saved after interruption" case.
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.resume_repo(raw)
+            snapshot = self.resume_snapshot(root)
+        self.assertTrue(snapshot["resume"]["snapshot_match"])
+        self.assertEqual(snapshot["resume"]["status"], "UNCONFIRMED")
+        self.assertEqual(snapshot["mode"], "RECOVERY_REQUIRED")
+
+    def test_forged_early_recorded_at_is_not_proof(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.resume_repo(raw)
+            sha = git(root, "rev-parse", RESUME_REF)
+            message = git(root, "log", "-1", "--format=%B", sha).splitlines()
+            record = json.loads("\n".join(message[1:]))
+            record["recorded_at"] = "2000-01-01T00:00:00+00:00"
+            forged = (
+                MODULE.RESUME_MARKER
+                + "\n"
+                + json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            )
+            tree = git(root, "rev-parse", "HEAD^{tree}")
+            commit = subprocess.run(
+                ["git", "commit-tree", tree, "-p", record["head"]],
+                cwd=root,
+                input=forged.encode("utf-8"),
+                capture_output=True,
+                check=True,
+            ).stdout.decode("ascii").strip()
+            git(root, "update-ref", RESUME_REF, commit)
+            git(root, "push", "-q", "-f", "origin", RESUME_REF)
+            snapshot = self.resume_snapshot(root)
+        # An agent can forge either timestamp, so a matching file set plus an
+        # early recorded_at still cannot produce CONFIRMED.
+        self.assertTrue(snapshot["resume"]["snapshot_match"])
+        self.assertEqual(snapshot["resume"]["status"], "UNCONFIRMED")
+        self.assertNotEqual(snapshot["mode"], "SAFE_TO_RESUME")
 
 
 if __name__ == "__main__":

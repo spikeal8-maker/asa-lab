@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
 """Read-only crash recovery snapshot for ASA Lab coding agents.
 
-`build_snapshot()` only reads Git and the working tree. The optional
-`--save-checkpoint` action is a separate, explicit write used to publish a
-session checkpoint before an interruption; normal recovery never edits the
-repository, index or working tree.
+`build_snapshot()` only reads Git and the working tree. It never authorizes a
+resume: a matching snapshot is a diagnostic fact, not permission. Only
+`agent_preflight.py --check --resume-ref` can emit `SAFE_TO_RESUME`, and only
+when an independent source confirms the snapshot's provenance.
+
+The optional `--save-checkpoint` action is a separate, explicit write used to
+publish a diagnostic snapshot before an interruption. The snapshot and its
+`recorded_at` are agent-written and therefore cannot prove that they were saved
+before the interruption; normal recovery never edits the repository, index,
+working tree or refs.
 """
 
 from __future__ import annotations
@@ -39,6 +45,13 @@ PROCESS_TOKENS = (
 RESUME_REF_PREFIX = "refs/asa/resume/"
 RESUME_MARKER = "ASA-RESUME-CHECKPOINT/v1"
 RESUME_SCHEMA = "asa-session-checkpoint/1"
+RESUME_PROVENANCE_REASON = "snapshot provenance is not confirmed"
+RESUME_PROVENANCE_CHECKED = (
+    "origin refs/asa/resume/* are agent-writable and can be published after the interruption",
+    "recorded_at is written by the same agent and cannot prove ordering",
+    "no trusted independent attestation binds this exact snapshot to the same session",
+    "no trusted independent attestation proves the snapshot was saved before interruption",
+)
 RESUME_COMPARED_FIELDS = (
     "repository",
     "root",
@@ -365,13 +378,37 @@ def _compare_records(record: dict[str, Any], current: dict[str, Any]) -> list[st
     return mismatches
 
 
+def _provenance(_record: dict[str, Any], _root: Path, _ref: str) -> dict[str, Any]:
+    """Report whether an existing independent source confirms this snapshot.
+
+    The repository currently has no trusted session-checkpoint attestation
+    source. An agent-written ref, an agent-written ``recorded_at`` and file
+    equality are all self-certifying: the same process can create them after the
+    interruption. The only acceptable source would bind the exact snapshot
+    digest to the same session and to a save time before the interruption.
+
+    This function is intentionally fail-closed. A future external controller may
+    replace it, but it must not be replaced by another agent-written artifact.
+    """
+    return {
+        "status": "UNCONFIRMED",
+        "source": None,
+        "reason": RESUME_PROVENANCE_REASON,
+        "checked": list(RESUME_PROVENANCE_CHECKED),
+        "missing": [
+            "an independent attestation of the exact snapshot digest for this session",
+            "an independent attestation that the snapshot was saved before interruption",
+        ],
+    }
+
+
 def verify_resume(
     root: Path,
     scope: str | None,
     ref: str | None,
     planned_paths: list[str] | None,
 ) -> dict[str, Any]:
-    """Compare the workspace with an immutable checkpoint published to origin."""
+    """Compare the workspace with a snapshot and report its untrusted provenance."""
     try:
         _validate_resume_ref(ref)
         plan = _normalize_plan(planned_paths)
@@ -380,30 +417,41 @@ def verify_resume(
         sha = _remote_checkpoint_sha(root, ref)  # type: ignore[arg-type]
         record = _read_checkpoint(root, sha)
         mismatches = _compare_records(record, _snapshot_record(root, scope, plan))
+        provenance = _provenance(record, root, ref)  # type: ignore[arg-type]
+        snapshot_match = not mismatches
         if mismatches:
-            return {
-                "status": "MISMATCH",
-                "ref": ref,
-                "checkpoint_sha": sha,
-                "reason": "; ".join(mismatches[:3]),
-                "mismatches": mismatches,
-                "recorded_at": record.get("recorded_at"),
-            }
+            status = "MISMATCH"
+            reason = "; ".join(mismatches[:3])
+        elif provenance["status"] != "CONFIRMED":
+            status = "UNCONFIRMED"
+            reason = RESUME_PROVENANCE_REASON
+        else:
+            status = "CONFIRMED"
+            reason = "the workspace matches an independently confirmed snapshot"
         return {
-            "status": "CONFIRMED",
+            "status": status,
+            "snapshot_match": snapshot_match,
             "ref": ref,
             "checkpoint_sha": sha,
-            "reason": "the workspace matches the trusted checkpoint",
-            "mismatches": [],
+            "reason": reason,
+            "mismatches": mismatches,
+            "provenance": provenance,
+            # Diagnostic only. This value is agent-written and never trusted.
             "recorded_at": record.get("recorded_at"),
         }
     except (ResumeError, ValueError, OSError) as exc:
         return {
             "status": "UNAVAILABLE",
+            "snapshot_match": False,
             "ref": ref,
             "checkpoint_sha": None,
             "reason": str(exc),
             "mismatches": [],
+            "provenance": {
+                "status": "UNAVAILABLE",
+                "source": None,
+                "reason": RESUME_PROVENANCE_REASON,
+            },
         }
 
 
@@ -415,7 +463,7 @@ def save_checkpoint(
     *,
     push: bool = False,
 ) -> dict[str, Any]:
-    """Publish a checkpoint commit. This is the only write path in this module."""
+    """Write a diagnostic snapshot. It is never a resume authorization."""
     _validate_resume_ref(ref)
     record = _snapshot_record(root, scope, planned_paths)
     message = (
@@ -454,9 +502,14 @@ def save_checkpoint(
         pushed = True
     return {
         "status": "CHECKPOINT_SAVED",
+        "trust": "DIAGNOSTIC_ONLY",
         "ref": ref,
         "checkpoint_sha": commit,
         "pushed": pushed,
+        "note": (
+            "Agent-written snapshot and timestamp. Not a resume authorization; "
+            "preflight requires independent provenance."
+        ),
     }
 
 
@@ -466,7 +519,6 @@ def build_snapshot(
     *,
     resume_ref: str | None = None,
     planned_paths: list[str] | None = None,
-    allow_resume: bool = False,
 ) -> dict[str, Any]:
     document = agent_context.load_current(root)
     lane = _lane_for_scope(document, scope)
@@ -502,16 +554,25 @@ def build_snapshot(
     if dirty_paths is None:
         recovery_state = "RECOVERY_REQUIRED"
         safe_action = "Git status is unavailable; do not edit or rerun interrupted commands."
-    elif resume is not None and resume["status"] != "CONFIRMED":
+    elif resume is not None and resume["status"] == "CONFIRMED":
+        # A confirmed provenance would still not authorize edits from this
+        # command. Only agent:preflight owns the resume allow decision.
         recovery_state = "RECOVERY_REQUIRED"
-        safe_action = f"Trusted checkpoint is not confirmed: {resume['reason']}."
-    elif resume is not None and resume["status"] == "CONFIRMED" and allow_resume:
-        recovery_state = "SAFE_TO_RESUME"
         safe_action = (
-            "The workspace matches the trusted checkpoint; continue the same planned "
-            "edit or run the already-allowed target test, and do not execute an "
-            "arbitrary command taken from the checkpoint record."
+            "The snapshot and provenance match, but agent:recover never authorizes "
+            "edits. Run `pnpm agent:preflight --check --resume-ref ...` for the only "
+            "allow decision."
         )
+    elif resume is not None and resume.get("snapshot_match"):
+        recovery_state = "RECOVERY_REQUIRED"
+        safe_action = (
+            f"The snapshot matches, but {resume['reason']}. agent:recover never "
+            "authorizes edits; run `pnpm agent:preflight --check --resume-ref ...` "
+            "for the only allow decision."
+        )
+    elif resume is not None:
+        recovery_state = "RECOVERY_REQUIRED"
+        safe_action = f"Resume is not confirmed: {resume['reason']}. Inspect and classify the existing diff."
     elif dirty_paths:
         recovery_state = "RECOVERY_REQUIRED"
         safe_action = "Inspect and classify the existing diff before any new edit or command retry."
@@ -569,10 +630,15 @@ def render_text(snapshot: dict[str, Any]) -> str:
     resume = snapshot.get("resume")
     if isinstance(resume, dict):
         lines.append(f"RESUME: {resume.get('status')} {resume.get('ref')}")
+        lines.append(f"RESUME_MATCH: {bool(resume.get('snapshot_match'))}")
+        provenance = resume.get("provenance") or {}
+        lines.append(f"RESUME_PROVENANCE: {provenance.get('status')}")
         if resume.get("checkpoint_sha"):
             lines.append(f"RESUME_SHA: {resume.get('checkpoint_sha')}")
         if resume.get("reason"):
             lines.append(f"RESUME_REASON: {resume.get('reason')}")
+        for missing in provenance.get("missing") or []:
+            lines.append(f"  provenance_missing: {missing}")
     processes = snapshot.get("running_processes") or []
     lines.append(f"RUNNING_PROCESSES: {len(processes)}")
     for process in processes[:10]:
@@ -592,28 +658,28 @@ def main() -> int:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="return exit 2 unless the result is SAFE_TO_START or a confirmed SAFE_TO_RESUME",
+        help="return exit 2 unless the result is SAFE_TO_START; this command never authorizes a resume",
     )
     parser.add_argument(
         "--resume-ref",
         default=None,
-        help="full refs/asa/resume/<id> ref published to origin for a trusted session checkpoint",
+        help="diagnostic refs/asa/resume/<id> snapshot; matching it never authorizes edits",
     )
     parser.add_argument(
         "--planned-path",
         action="append",
         default=None,
-        help="exact planned repository-relative file; repeat for the full checkpoint plan",
+        help="exact planned repository-relative file; repeat for the full snapshot plan",
     )
     parser.add_argument(
         "--save-checkpoint",
         action="store_true",
-        help="explicitly write a checkpoint commit and ref (never used by recovery)",
+        help="explicitly write a diagnostic snapshot commit and ref (never used by recovery)",
     )
     parser.add_argument(
         "--push",
         action="store_true",
-        help="with --save-checkpoint, push the checkpoint ref to origin",
+        help="with --save-checkpoint, push the diagnostic ref to origin",
     )
     args = parser.parse_args()
     if args.save_checkpoint and args.check:
@@ -642,7 +708,6 @@ def main() -> int:
             args.scope,
             resume_ref=args.resume_ref,
             planned_paths=args.planned_path,
-            allow_resume=bool(args.check and args.resume_ref),
         )
     except ValueError as exc:
         print(f"agent recovery: FAIL: {exc}", file=sys.stderr)
@@ -652,7 +717,7 @@ def main() -> int:
         print(json.dumps(snapshot, ensure_ascii=False, indent=2))
     else:
         print(render_text(snapshot), end="")
-    if args.check and snapshot["mode"] not in {"SAFE_TO_START", "SAFE_TO_RESUME"}:
+    if args.check and snapshot["mode"] != "SAFE_TO_START":
         return 2
     return 0
 

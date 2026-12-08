@@ -523,7 +523,6 @@ def build_preflight(
         resolved_scope,
         resume_ref=resume_ref,
         planned_paths=planned,
-        allow_resume=bool(check and resume_ref is not None),
     )
     shared_paths = [
         str(path)
@@ -624,21 +623,33 @@ def build_preflight(
         safe_action = "Only diff scope is verified. This does not clear recovery or authorize new edits or publication."
     elif resume_ref is not None and check:
         resume = recovery.get("resume") or {}
+        provenance = resume.get("provenance") or {}
         if unresolved_overlaps:
             mode = "WAITING_HANDOFF"
             safe_action = "Coordinate the reported overlapping or unknown worktrees before resuming."
         elif resume.get("status") != "CONFIRMED":
             mode = "RECOVERY_REQUIRED"
-            safe_action = (
-                "Trusted checkpoint is not confirmed: "
-                f"{resume.get('reason') or 'no confirmed checkpoint'}."
-            )
+            if resume.get("snapshot_match"):
+                safe_action = (
+                    f"The snapshot matches, but {resume.get('reason')}. "
+                    "Preflight requires an independent source that binds this exact "
+                    "snapshot to the same session and proves it was saved before "
+                    "interruption. Missing: "
+                    + "; ".join(provenance.get("missing") or ["a trusted provenance source"])
+                    + "."
+                )
+            else:
+                safe_action = (
+                    "Resume is not confirmed: "
+                    f"{resume.get('reason') or agent_recover.RESUME_PROVENANCE_REASON}."
+                )
         else:
             mode = "SAFE_TO_RESUME"
             safe_action = (
-                "The workspace matches the trusted checkpoint; continue the same planned "
-                "edit or run the already-allowed target test, and do not execute an "
-                "arbitrary command taken from the checkpoint record."
+                "The snapshot and an independent provenance source match; continue the "
+                "same planned edit or run the already-allowed target test, and do not "
+                "execute an arbitrary command taken from the snapshot record. This does "
+                "not authorize commit, push, merge or release."
             )
     elif recovery.get("mode") != "SAFE_TO_START":
         mode = "RECOVERY_REQUIRED"
@@ -708,10 +719,15 @@ def render_text(preflight: dict[str, Any]) -> str:
     resume = preflight.get("resume")
     if isinstance(resume, dict):
         lines.append(f"RESUME: {resume.get('status')} {resume.get('ref')}")
+        lines.append(f"RESUME_MATCH: {bool(resume.get('snapshot_match'))}")
+        provenance = resume.get("provenance") or {}
+        lines.append(f"RESUME_PROVENANCE: {provenance.get('status')}")
         if resume.get("checkpoint_sha"):
             lines.append(f"RESUME_SHA: {resume.get('checkpoint_sha')}")
         if resume.get("reason"):
             lines.append(f"RESUME_REASON: {resume.get('reason')}")
+        for missing in provenance.get("missing") or []:
+            lines.append(f"  provenance_missing: {missing}")
     for overlap in preflight.get("worktree_overlaps") or []:
         lines.append(f"  worktree: {overlap.get('worktree')}")
         lines.append(f"    status: {overlap.get('status')}")
@@ -763,7 +779,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--resume-ref",
-        help="full refs/asa/resume/<id> ref published to origin; requires --check",
+        help="diagnostic refs/asa/resume/<id> snapshot; requires --check and independent provenance",
     )
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help=argparse.SUPPRESS)
     parser.add_argument("--skip-control-plane", action="store_true", help=argparse.SUPPRESS)
