@@ -154,10 +154,6 @@ export class StudioAssemblyViewport {
 
   private async loadRover(id: RoverPresetId) {
     const loader = new GLTFLoader();
-    if (id === 'ev3') {
-      const { MeshoptDecoder } = await import('three/addons/libs/meshopt_decoder.module.js');
-      loader.setMeshoptDecoder(MeshoptDecoder);
-    }
     const { scene } = await loader.loadAsync(roverUrls[id]);
     if (this.disposed) disposeObject(scene);
     else this.assets.add(scene);

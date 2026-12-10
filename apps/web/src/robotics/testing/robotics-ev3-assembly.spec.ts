@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BoxGeometry, Group, Mesh, Vector3, type Scene } from 'three';
@@ -21,6 +22,21 @@ vi.mock('three', async (original) => ({
     forceContextLoss() {}
   },
 }));
+
+it('ships the EV3 model without a runtime mesh decoder requirement', () => {
+  const glb = readFileSync('apps/web/src/robotics/assets/studio-ev3.glb');
+  expect(glb.toString('ascii', 0, 4)).toBe('glTF');
+  expect(glb.readUInt32LE(4)).toBe(2);
+  expect(glb.toString('ascii', 16, 20)).toBe('JSON');
+  const jsonChunkEnd = 20 + glb.readUInt32LE(12);
+  const { extensionsUsed = [], extensionsRequired = [] } = JSON.parse(
+    glb.toString('utf8', 20, jsonChunkEnd),
+  ) as { extensionsUsed?: string[]; extensionsRequired?: string[] };
+  expect(extensionsUsed).not.toContain('EXT_meshopt_compression');
+  expect(extensionsRequired.filter((extension) => extension !== 'KHR_mesh_quantization')).toEqual(
+    [],
+  );
+});
 
 it('loads the EV3 inspector model and restores the saved selection alongside the original TT project', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -127,7 +143,7 @@ it('loads the EV3 inspector model and restores the saved selection alongside the
     await act(async () => finishLoad(model));
     expect(load).toHaveBeenLastCalledWith(ev3Url);
     expect(load.mock.calls.filter(([url]) => url === ev3Url)).toHaveLength(2);
-    expect(setDecoder).toHaveBeenCalledTimes(2);
+    expect(setDecoder).not.toHaveBeenCalled();
     expect(container.querySelector('canvas[data-assembly-ready="true"]')).toHaveProperty(
       'dataset.assemblyPreset',
       'ev3',

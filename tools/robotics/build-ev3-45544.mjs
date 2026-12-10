@@ -17,9 +17,16 @@ const { MeshoptEncoder, MeshoptSimplifier } = await import(
   pathToFileURL(requireFromThreeTypes.resolve('meshoptimizer'))
 );
 await Promise.all([MeshoptEncoder.ready, MeshoptSimplifier.ready]);
-const { Box3, DoubleSide, Matrix4, Vector3 } = await import(
-  pathToFileURL(path.join(three, 'build/three.module.js'))
-);
+const {
+  Box3,
+  CatmullRomCurve3,
+  DoubleSide,
+  Matrix4,
+  Mesh,
+  MeshStandardMaterial,
+  TubeGeometry,
+  Vector3,
+} = await import(pathToFileURL(path.join(three, 'build/three.module.js')));
 const { GLTFLoader } = await import(
   pathToFileURL(path.join(three, 'examples/jsm/loaders/GLTFLoader.js'))
 );
@@ -90,6 +97,22 @@ try {
     color_beam: [0, '60483'],
     color_block: [0, '41678'],
     gyro_beam: [72, '32348'],
+    drive_axle: [72, '55013'],
+    connector: [47, '933c01'],
+    medium_motor_body: [71, '99535c01'],
+    medium_motor_rotor: [4, '99543'],
+    knob_gear: [0, '32072'],
+    support_beam: [15, '32526'],
+    fork_beam: [15, '32009'],
+    black_pin: [0, '2780'],
+    chassis_pin: [4, '32054'],
+    stub_axle: [4, '32062'],
+    short_axle: [72, '32073'],
+    cross_axle: [0, '3706'],
+    axle_joiner: [4, '59443'],
+    pivot_bush: [14, '32123a'],
+    support_block: [0, '42003'],
+    support_elbow: [0, '44809'],
   })) {
     const assembled =
       '0 ASA EV3 ' + component + '\n1 ' + color + ' 0 0 0 1 0 0 0 1 0 0 0 1 ' + id + '.dat\n';
@@ -115,54 +138,39 @@ const doc = {
   accessors: [],
   bufferViews: [],
   buffers: [],
-  extensionsUsed: ['EXT_meshopt_compression'],
-  extensionsRequired: ['EXT_meshopt_compression'],
+  extensionsUsed: ['KHR_mesh_quantization'],
+  extensionsRequired: ['KHR_mesh_quantization'],
 };
 const chunks = [];
 let length = 0;
-let fallbackLength = 0;
 let sourceTriangles = 0;
 let exportedTriangles = 0;
 const materialIds = new Map();
 
-function accessor(array, type, componentType, target, limits = {}) {
+function accessor(array, type, componentType, target, limits = {}, byteStride) {
   const raw = Buffer.from(array.buffer, array.byteOffset, array.byteLength);
   const elements = type === 'SCALAR' ? 1 : type === 'VEC3' ? 3 : 4;
-  const count = array.length / elements;
-  const stride = elements * array.BYTES_PER_ELEMENT;
-  const mode = target === 34963 ? 'TRIANGLES' : 'ATTRIBUTES';
-  const compressed = MeshoptEncoder.encodeGltfBuffer(raw, count, stride, mode);
+  const stride = byteStride ?? elements * array.BYTES_PER_ELEMENT;
   const offset = length;
-  chunks.push(compressed);
-  length += compressed.length;
+  chunks.push(raw);
+  length += raw.length;
   const padding = (4 - (length % 4)) % 4;
   if (padding) chunks.push(Buffer.alloc(padding));
   length += padding;
   const bufferView =
     doc.bufferViews.push({
-      buffer: 1,
-      byteOffset: fallbackLength,
+      buffer: 0,
+      byteOffset: offset,
       byteLength: raw.length,
       ...(target === 34962 ? { byteStride: stride } : {}),
       target,
-      extensions: {
-        EXT_meshopt_compression: {
-          buffer: 0,
-          byteOffset: offset,
-          byteLength: compressed.length,
-          byteStride: stride,
-          count,
-          mode,
-        },
-      },
     }) - 1;
-  fallbackLength += raw.length + ((4 - (raw.length % 4)) % 4);
   return (
     doc.accessors.push({
       bufferView,
       componentType,
       type,
-      count,
+      count: raw.length / stride,
       ...limits,
     }) - 1
   );
@@ -277,13 +285,15 @@ function finishMesh(name, sources) {
     exportedTriangles += triangleIndices.length / 3;
     const [remap, vertexCount] = MeshoptEncoder.reorderMesh(triangleIndices, true, true);
     const position = new Float32Array(vertexCount * 3);
-    const normals = new Float32Array(vertexCount * 3);
+    const normals = new Int8Array(vertexCount * 4);
     const colors = new Uint8Array(vertexCount * 4);
     for (let vertex = 0; vertex < remap.length; vertex += 1) {
       const next = remap[vertex];
       if (next >= vertexCount) continue;
       position.set(sourcePositions.subarray(vertex * 3, vertex * 3 + 3), next * 3);
-      normals.set(batch.normals.slice(vertex * 3, vertex * 3 + 3), next * 3);
+      for (let axis = 0; axis < 3; axis += 1) {
+        normals[next * 4 + axis] = Math.round(batch.normals[vertex * 3 + axis] * 127);
+      }
       colors.set(batch.colors.slice(vertex * 4, vertex * 4 + 4), next * 4);
     }
     const min = [Infinity, Infinity, Infinity];
@@ -298,7 +308,7 @@ function finishMesh(name, sources) {
     primitives.push({
       attributes: {
         POSITION: accessor(position, 'VEC3', 5126, 34962, { min, max }),
-        NORMAL: accessor(normals, 'VEC3', 5126, 34962),
+        NORMAL: accessor(normals, 'VEC3', 5120, 34962, { normalized: true }, 4),
         COLOR_0: accessor(colors, 'VEC4', 5121, 34962, { normalized: true }),
       },
       indices: accessor(indices, 'SCALAR', shortIndices ? 5123 : 5125, 34963),
@@ -348,6 +358,18 @@ function addNode(node, parent) {
 }
 const root = addNode({ name: 'EV3 Driving Base 45544', matrix: rootMatrix.toArray() });
 
+const ldu = 0.0004;
+const axleAlongX = new Matrix4().makeScale(ldu, ldu, ldu);
+const axleAlongY = new Matrix4().makeRotationZ(Math.PI / 2).scale(new Vector3(ldu, ldu, ldu));
+const axleAlongNegativeY = new Matrix4()
+  .makeRotationZ(-Math.PI / 2)
+  .scale(new Vector3(ldu, ldu, ldu));
+const partAxisZAlongY = new Matrix4().makeRotationX(-Math.PI / 2).scale(new Vector3(ldu, ldu, ldu));
+// Preserve the axle length and recess its contact faces slightly inside the
+// moulded part's cross-hole so coplanar faces do not flicker in the viewer.
+const crossbarPinAlongY = axleAlongY.clone().scale(new Vector3(1, 0.97, 0.97));
+const armOrientation = new Matrix4().set(0, 0, -ldu, 0, 0, ldu, 0, 0, ldu, 0, 0, 0, 0, 0, 0, 1);
+
 const motorOrientation = new Matrix4().makeRotationZ(-Math.PI / 2);
 const chassis = finishMesh('Chassis and motors', [
   { object: sourceMeshes.driving_base_chassis },
@@ -357,6 +379,8 @@ const chassis = finishMesh('Chassis and motors', [
 addNode({ name: 'Chassis, EV3 brick, drive motors and caster', mesh: chassis }, root);
 const wheel = finishMesh('56 mm Technic wheel and tire', [
   { object: sourceMeshes.driving_base_wheel },
+  // Driving Base steps 6 and 18 use a stopped 8L axle through each motor and rim.
+  positioned('drive_axle', 0, -0.018, 0, axleAlongNegativeY),
 ]);
 addNode({ name: 'Left drive wheel', mesh: wheel, translation: [0, 0.0656, 0] }, root);
 addNode(
@@ -369,11 +393,77 @@ addNode(
   root,
 );
 
+// Robot Educator medium-motor build, steps 2, 8�15 and 17�19.
+// The 4-knob gears transmit rotation from the longitudinal motor output to
+// the transverse lift axle. The two 32009 liftarms are keyed to this axle.
+const [motorX, motorHeight] = [0.032, 0.033];
+const [pivotX, pivotHeight] = [0.048, 0.0185];
+const fixedLift = [positioned('medium_motor_body', motorX, 0, motorHeight, ldrawToSource)];
+for (const side of [-1, 1]) {
+  const lateralAxle = side === 1 ? axleAlongY : axleAlongNegativeY;
+  fixedLift.push(
+    positioned('support_beam', pivotX, side * 0.02, pivotHeight, armOrientation),
+    positioned('support_block', 0.014, side * 0.018, 0.033, armOrientation),
+    positioned('support_elbow', 0.026, side * 0.018, 0.021, armOrientation),
+    positioned('black_pin', 0.025, side * 0.013, motorHeight + 0.008, lateralAxle),
+    positioned('black_pin', 0.025, side * 0.013, motorHeight - 0.008, lateralAxle),
+    positioned('chassis_pin', pivotX - 0.032, side * 0.026, pivotHeight + 0.008, lateralAxle),
+    positioned('chassis_pin', pivotX - 0.032, side * 0.026, pivotHeight + 0.016, lateralAxle),
+    positioned('pivot_bush', pivotX, side * 0.027, pivotHeight, partAxisZAlongY),
+  );
+}
+addNode(
+  {
+    name: 'Medium motor A and lift supports',
+    mesh: finishMesh('Medium motor A and lift supports', fixedLift),
+  },
+  root,
+);
+
+const aRotor = finishMesh('A output axle and knob gear', [
+  positioned('medium_motor_rotor', 0, 0, 0, ldrawToSource),
+  positioned('stub_axle', 0.003, 0, 0, axleAlongX),
+  positioned('knob_gear', 0.008, 0, 0, ldrawToSource),
+]);
+const aOutput = addNode(
+  {
+    name: 'Medium motor A output',
+    mesh: aRotor,
+    translation: [motorX, 0, motorHeight],
+    extras: { ev3Port: 'A', axis: [1, 0, 0] },
+  },
+  root,
+);
+
+const movingLift = [
+  positioned('short_axle', 0, -0.019, 0, axleAlongY),
+  positioned('cross_axle', 0, 0.012, 0, axleAlongY),
+  positioned('axle_joiner', 0, -0.004, 0, partAxisZAlongY),
+  positioned('knob_gear', 0, 0.004, 0, partAxisZAlongY),
+  positioned('cross_axle', 0.064, 0, -0.032, axleAlongY),
+];
+for (const side of [-1, 1]) {
+  movingLift.push(
+    positioned('fork_beam', 0, side * 0.032, -0.032, armOrientation),
+    positioned('axle_joiner', 0.064, side * 0.025, -0.032, partAxisZAlongY),
+    positioned('stub_axle', 0.064, side * 0.03, -0.032, crossbarPinAlongY),
+  );
+}
+addNode(
+  {
+    name: 'Medium motor lift fork pivot',
+    mesh: finishMesh('Technic U-shaped lift fork and transverse axle', movingLift),
+    translation: [pivotX, 0, pivotHeight],
+    extras: { ev3Port: 'A', axis: [0, 1, 0], motorNode: aOutput },
+  },
+  root,
+);
+
 const mounts = [
   {
     name: 'Touch sensor',
     component: 'touch_sensor',
-    local: [0.087, 0.054, 0.014],
+    local: [0.0916, 0.054, 0.014],
     facing: [1, 0, 0],
     port: 1,
   },
@@ -404,7 +494,7 @@ const mounts = [
   {
     name: 'Ultrasonic sensor',
     component: 'ultrasonic_sensor',
-    local: [0.071, 0, 0.005],
+    local: [0.062, 0, 0.001],
     facing: [1, 0, 0],
     port: 4,
   },
@@ -427,13 +517,141 @@ for (const { name, component, local, facing, port, matrix, bracket = [] } of mou
     node,
   );
 }
+
+// Port assignments from the official sensor and medium-motor build sheets,
+// and Driving Base steps 43�44. The flexible cable routes are illustrative.
+const cableMaterial = new MeshStandardMaterial({ color: 0x101419, roughness: 0.7 });
+const cableRoutes = [
+  {
+    port: 'A',
+    start: [23, 22.8, 77.6],
+    end: [-40.4, 0, 27],
+    out: [1, 0, 0],
+    into: [-1, 0, 0],
+    points: [
+      [42, 23, 65],
+      [32, 24, 50],
+      [-5, 28, 57],
+      [-46, 22, 50],
+      [-60, 9, 36],
+      [-56, 1, 27],
+    ],
+  },
+  {
+    port: 'B',
+    start: [23, 7.6, 77.6],
+    end: [-95.6, 24, 16.8],
+    out: [1, 0, 0],
+    into: [-1, 0, 0],
+    points: [
+      [41, 12, 59],
+      [19, 26, 47],
+      [-30, 45, 54],
+      [-90, 43, 53],
+      [-117, 36, 39],
+      [-113, 24, 18],
+    ],
+  },
+  {
+    port: 'C',
+    start: [23, -7.6, 77.6],
+    end: [-95.6, -24, 16.8],
+    out: [1, 0, 0],
+    into: [-1, 0, 0],
+    points: [
+      [40, -13, 61],
+      [19, -25, 45],
+      [-30, -45, 52],
+      [-90, -43, 50],
+      [-114, -33, 37],
+      [-113, -24, 18],
+    ],
+  },
+  {
+    port: 1,
+    start: [-87.6, 10.8, 77.6],
+    end: [48, 54, 18],
+    out: [-1, 0, 0],
+    into: [-1, 0, 0],
+    points: [
+      [-107, 27, 67],
+      [-80, 52, 48],
+      [-28, 54, 40],
+      [16, 57, 34],
+      [34, 55, 20],
+    ],
+  },
+  {
+    port: 2,
+    start: [-87.6, -0.4, 77.6],
+    end: [-120.6, 0, 63.6],
+    out: [-1, 0, 0],
+    into: [-1, 0, 0],
+    points: [
+      [-112, -5, 81],
+      [-142, -12, 78],
+      [-147, -5, 69],
+      [-137, 0, 63.6],
+    ],
+  },
+  {
+    port: 3,
+    start: [-87.6, -11.6, 77.6],
+    end: [76.6, -59, 25.6],
+    out: [-1, 0, 0],
+    into: [0, 0, 1],
+    points: [
+      [-105, -28, 75],
+      [-94, -46, 61],
+      [-50, -57, 44],
+      [29, -59, 40],
+      [63, -61, 43],
+      [76.6, -59, 42],
+    ],
+  },
+  {
+    port: 4,
+    start: [-87.6, -22.8, 77.6],
+    end: [14.6, 0, 3],
+    out: [-1, 0, 0],
+    into: [-1, 0, 0],
+    points: [
+      [-107, -32, 71],
+      [-113, -36, 49],
+      [-80, -34, 36],
+      [-62, -18, 19],
+      [-22, -9, 7],
+      [0, -2, 4],
+    ],
+  },
+];
+function plugAt(socket, outward) {
+  const z = new Vector3(...outward).negate();
+  const up = Math.abs(z.z) > 0.99 ? new Vector3(1, 0, 0) : new Vector3(0, 0, 1);
+  const x = up.cross(z).normalize();
+  const y = z.clone().cross(x);
+  const rotation = new Matrix4().makeBasis(x, y, z).scale(new Vector3(ldu, ldu, ldu));
+  return positioned('connector', ...socket.toArray(), rotation);
+}
+const wiring = [];
+for (const { port, start, end, out, into, points } of cableRoutes) {
+  const first = new Vector3(...start).multiplyScalar(0.001);
+  const last = new Vector3(...end).multiplyScalar(0.001);
+  const curve = new CatmullRomCurve3([
+    first.clone().addScaledVector(new Vector3(...out), 0.006),
+    ...points.map((point) => new Vector3(...point).multiplyScalar(0.001)),
+    last.clone().addScaledVector(new Vector3(...into), 0.006),
+  ]);
+  const sheath = new Mesh(new TubeGeometry(curve, 32, 0.0017, 6, false), cableMaterial);
+  sheath.name = 'Cable ' + port;
+  wiring.push({ object: sheath }, plugAt(first, out), plugAt(last, into));
+}
+addNode({ name: 'EV3 cable routing', mesh: finishMesh('EV3 cable routing', wiring) }, root);
+
 addNode({ name: 'Rear caster center', translation: [-0.104, 0, -0.016] }, root);
 
 const binary = Buffer.concat(chunks, length);
-doc.buffers.push(
-  { byteLength: binary.length },
-  { byteLength: fallbackLength, extensions: { EXT_meshopt_compression: { fallback: true } } },
-);
+doc.buffers.push({ byteLength: binary.length });
 let json = Buffer.from(JSON.stringify(doc));
 json = Buffer.concat([json, Buffer.alloc((4 - (json.length % 4)) % 4, 0x20)]);
 const header = Buffer.alloc(20);
@@ -454,7 +672,7 @@ for (const name of Object.keys(sourceMeshes)) {
 console.log(
   output,
   length,
-  'compressed geometry bytes',
+  'geometry bytes',
   [sourceTriangles, exportedTriangles],
   'unique mesh triangles before and after',
 );

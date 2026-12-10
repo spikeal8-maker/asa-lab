@@ -30,7 +30,13 @@ https://huggingface.co/datasets/Aki-Frank/robotdsl-parts/blob/3a738db5536ddea6f7
 ASA Lab additionally used files from the official LDraw library: Philippe
 Hurbain's EV3 color sensor 95650.dat and gyro sensor 99380.dat, Philippe
 Hurbain's Technic beam 60483.dat, Orion Pobursky's cross block 41678.dat,
-and Ishino Keiichiro's bent liftarm 32348.dat.
+and Ishino Keiichiro's bent liftarm 32348.dat. The powered attachment uses
+parts from the same official LDraw library, notably Philippe Hurbain's EV3
+Medium Motor 99455 constituents (99535c01.dat and 99543.dat), Guy Vivan's
+32072.dat knob wheel, the 32009.dat and 32526.dat Technic liftarms, and
+the specified axles, connectors, and fasteners. The drive axles are
+Philippe Hurbain's 55013.dat, and the cable plugs are 933c01.dat. The
+optional file credits report lists the LDraw files and stated licenses.
 
 LDraw contributors credited by the five RobotDSL sources and the additional
 part files are Alex Taylor, Chris Dee, Donald Sutter, Franklin W. Cain,
@@ -48,37 +54,54 @@ https://creativecommons.org/licenses/by/2.0/
 Changes and geometry
 --------------------
 
-ASA Lab combined the chassis (with its rear ball caster), two instances of
-the source wheel, and both large motors. It positioned the touch and
-ultrasonic assemblies and constructed visual mounts for the color and gyro
-sensors using licensed LDraw Technic parts. The layouts follow LEGO
-Education's Driving Base and sensor instructions. Manual placement
-approximates physical construction. Wires and fastening details are
-simplified or omitted. This asset represents the EV3 Driving Base 45544 in
-ASA Lab's assembly inspector. The EV3 does not yet execute its own program
-on the simulation field. The anchor nodes mark sensor mounting locations.
+ASA Lab assembled the Robot Educator Driving Base with a rear ball caster,
+two large drive motors, the official stopped 8L drive axles, and the
+Medium Motor Driving Base attachment. The lift fork is a U-shaped frame
+with a crossbar. Its transverse axle and the longitudinal motor output
+have separate rotation nodes and are shown in the lowered setup pose.
+The two stock four-knob gears represent the right-angle transmission.
+Part placement follows the illustrated assembly steps. A complete
+mechanical sweep under load has not been validated.
 
-LEGO Education assembly reference:
+The touch sensor sits on the left outboard arm. The right outboard
+color sensor faces the floor for reflected-light readings. The
+ultrasonic faces forward below the medium motor, and the gyro mounts at
+the rear. Plug labels follow the building instructions: motor A raises
+the fork, B and C drive the wheels, and sensor ports 1–4 correspond to
+Touch, Gyro, Color, and Ultrasonic, respectively. Cable paths approximate
+the reference routing. This asset represents the EV3 Driving Base 45544
+in ASA Lab's assembly inspector. The EV3 does not yet execute its own
+program on the simulation field. Anchor nodes mark sensor installation
+locations for the visual model.
+
+LEGO Education assembly references:
 https://education.lego.com/en-us/product-resources/mindstorms-ev3/downloads/building-instructions/
+https://assets.education.lego.com/v3/assets/blt293eea581807678a/blt9f94cc95ebe17900/5f8801dd69efd81ab4debf02/ev3-medium-motor-driving-base.pdf
+https://education.lego.com/en-au/lessons/ev3-robot-trainer/6-the-factory-robot/
+https://assets.education.lego.com/v3/assets/blt293eea581807678a/bltc929cd55244de393/5ec7c07a6ed81c0f8fac5d2a/build-1-3.png
 
 The model uses right-handed glTF world coordinates in meters, with Y up,
 +Z forward and +X toward the robot's left. The origin lies at floor level
 below the midpoint of the drive axle. The wheel radius is 0.028 m, the axle
 centers are at (Â±0.0656, 0.028, 0), and the rear caster center is
-(0, 0.00901, -0.10350). The glTF sensor reference node centers are:
+(0, 0.00901, -0.10350). The 'Medium motor A output' node is at
+(0, 0.06191, 0.03104), along local +X (approximately world +Z).
+The 'Medium motor lift fork pivot' node is at (0, 0.04788, 0.04745),
+along local +Y (world +X). The glTF sensor reference node centers are:
 
-  Touch sensor reference       port 1   ( 0.05400, 0.04450,  0.08656), forward
+  Touch sensor reference       port 1   ( 0.05400, 0.04464,  0.09116), forward
   Gyro sensor reference        port 2   ( 0.00000, 0.09018, -0.09883), chassis attitude
   Color sensor reference       port 3   (-0.05900, 0.01642,  0.08397), downward
-  Ultrasonic sensor reference  port 4   ( 0.00000, 0.03505,  0.07083), forward
+  Ultrasonic sensor reference  port 4   ( 0.00000, 0.03079,  0.06195), forward
 
 The build consolidates compatible materials into colored geometry, reuses
-the wheel mesh, simplifies triangles with a 0.12 mm error budget, and
-encodes vertex and index data with EXT_meshopt_compression. A meshopt glTF
-decoder is required. The asset weighs 2,260,000 bytes. Its mesh instances
-contain 15 primitives and 157,665 triangles. The inspector renders the
-front and back faces of two translucent primitives in separate passes.
-Chromium reports 17 draw calls and 159,721 submitted triangles.
+the wheel mesh, and simplifies triangles offline using meshoptimizer.
+The GLB stores ordinary glTF buffers with normalized byte normals
+(KHR_mesh_quantization). It loads without a runtime mesh decoder or
+WebAssembly. The asset weighs 6,346,324 bytes. Its mesh instances contain
+25 primitives and 212,477 triangles. The inspector renders the front and
+back faces of two translucent primitives in separate passes, yielding
+27 draws and 214,533 submitted triangles.
 
 Reproduction
 ------------
@@ -112,4 +135,4 @@ a list of the individual LDraw source file authors and licenses:
   node tools/robotics/build-ev3-45544.mjs <source-directory> <destination.glb> [file-credits.txt]
 
 Output SHA-256:
-  c6a37e57decf868038c4a8b6ab4dcec099813f0f67fcccc0a79d3e6a916e78c9
+  1f1c0934b1e34c9678122343a0bed7cb77f543978fa417be9ecabda7d71ba925
