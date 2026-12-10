@@ -85,6 +85,8 @@ export class StudioAssemblyViewport {
   private readonly assets = new Set<THREE.Group>();
   private readonly thumbnails = new Map<StudioAssemblyId, THREE.Group>();
   private readonly thumbnailScene = litScene();
+  private readonly thumbnailCamera = new THREE.PerspectiveCamera(32, 1, 0.001, 12);
+  private readonly thumbnailBounds = new WeakMap<THREE.Group, THREE.Box3>();
   private thumbnailRenderer: THREE.WebGLRenderer | undefined;
   private current: THREE.Group | undefined;
   private arm: ReturnType<typeof createManipulatorModel> | undefined;
@@ -221,6 +223,7 @@ export class StudioAssemblyViewport {
   }
 
   async thumbnail(id: StudioAssemblyId, canvas: HTMLCanvasElement, yaw = 0) {
+    if (this.disposed || !canvas.isConnected || !canvas.clientWidth || !canvas.clientHeight) return;
     let model = this.thumbnails.get(id);
     if (!model) {
       if (isArm(id))
@@ -233,26 +236,33 @@ export class StudioAssemblyViewport {
       else {
         const template = await this.rover(id);
         if (this.disposed) return;
-        model = uprightRover(template);
+        model = this.thumbnails.get(id) ?? uprightRover(template);
       }
       this.thumbnails.set(id, model);
     }
     if (this.disposed || !canvas.isConnected) return;
+    const width = Math.round(canvas.clientWidth * 1.5);
+    const height = Math.round(canvas.clientHeight * 1.5);
+    if (width < 1 || height < 1) return;
     this.thumbnailRenderer ??= new THREE.WebGLRenderer({
       antialias: true,
       alpha: false,
       powerPreference: 'low-power',
     });
     const renderer = this.thumbnailRenderer;
-    const width = Math.round(canvas.clientWidth * 1.5),
-      height = Math.round(canvas.clientHeight * 1.5);
-    if (width < 1 || height < 1) return;
-    canvas.width = width;
-    canvas.height = height;
-    renderer.setSize(width, height, false);
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    if (renderer.domElement.width !== width || renderer.domElement.height !== height)
+      renderer.setSize(width, height, false);
     this.thumbnailScene.add(model);
-    const camera = new THREE.PerspectiveCamera(32, width / height, 0.001, 12);
-    placeCamera(camera, new THREE.Box3().setFromObject(model), 'perspective', 1.04, yaw);
+    const camera = this.thumbnailCamera;
+    camera.aspect = width / height;
+    let bounds = this.thumbnailBounds.get(model);
+    if (!bounds) {
+      bounds = new THREE.Box3().setFromObject(model);
+      this.thumbnailBounds.set(model, bounds);
+    }
+    placeCamera(camera, bounds, 'perspective', 1.04, yaw);
     renderer.render(this.thumbnailScene, camera);
     canvas.getContext('2d')?.drawImage(renderer.domElement, 0, 0);
     this.thumbnailScene.remove(model);
