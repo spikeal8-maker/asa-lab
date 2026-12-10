@@ -742,7 +742,12 @@ test('Studio workspace visual matches the field and code layout on desktop and r
     shell.getByRole('tablist', { name: 'Разделы робототехники' }),
   );
   const toolbar = await requireBox(shell.locator('.studio-context-toolbar'));
-  expect(Math.abs(navigation.x + navigation.width / 2 - viewport.width / 2)).toBeLessThan(145);
+  const brand = await requireBox(shell.locator('.robotics-header-brand-zone'));
+  const simulation = await requireBox(
+    shell.getByRole('region', { name: 'Управление моделированием' }),
+  );
+  expect(brand.x + brand.width).toBeLessThanOrEqual(navigation.x + 1);
+  expect(navigation.x + navigation.width).toBeLessThanOrEqual(simulation.x + 1);
   expect(toolbar.y).toBeGreaterThanOrEqual(navigation.y + navigation.height - 5);
   geometry.field = await requireBox(field);
   geometry.observedRobot = await requireBox(robot);
