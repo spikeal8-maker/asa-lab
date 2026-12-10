@@ -7,8 +7,14 @@ ASA authored the round 160 mm chassis, brackets, 42 mm wheels and assembly coord
 Source files include src/round-platform-v8.js, src/robot-model.js,
 src/robot-presets-v14.js, assets/round-v9/manifest.json and assets/manifest.json.
 Modifications include conversion to Lab Z-up coordinates, indexed and simplified surface
-geometry and vertex colours. Texture-only lettering is omitted. To reproduce:
+geometry and vertex colours. The inspector uses separate printed markings for
+the TT and round assemblies. studio-inspector-markings.json retains the Studio
+decal surfaces, UVs and ink pixels from src/component-labels-v5.js and the two
+source assemblies. It also retains the contact-disc proportions from Studio's
+src/robot-model.js and src/mechanics-v5.js. To reproduce:
 node tools/robotics/export-studio-tt.mjs <Studio checkout> apps/web/src/robotics/assets/studio-round.glb round
+node tools/robotics/export-studio-tt.mjs <Studio checkout> apps/web/src/robotics/assets/studio-inspector-markings.json markings
+pnpm exec prettier --write apps/web/src/robotics/assets/studio-inspector-markings.json
 
 The adapted SparkFun ROB-12125 gearbox geometry in studio-round.glb is distributed
 under Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0).

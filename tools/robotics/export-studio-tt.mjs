@@ -1,11 +1,14 @@
 // Usage: node tools/robotics/export-studio-tt.mjs <Studio checkout> <output.glb> [user|round]
+// Use "markings" as the preset and a .json output to export inspector decals.
 // Reuses the same pinned Three release as Studio and the Lab browser.
+import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
+import console from 'node:console';
 import { writeFile } from 'node:fs/promises';
 import { createRequire, registerHooks } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import process from 'node:process';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, URL } from 'node:url';
 
 const [checkout, output, preset = 'user'] = process.argv.slice(2);
 if (!checkout || !output) throw new Error('Expected a Studio checkout and an output GLB path');
@@ -29,9 +32,67 @@ const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
 const { MeshoptSimplifier } = await import('three/addons/libs/meshopt_simplifier.module.js');
 const { mergeVertices, mergeGeometries } =
   await import('three/addons/utils/BufferGeometryUtils.js');
-const { buildRobotPresetModel, robotPresetComponent } = await import(
+const { buildRobotPresetModel, robotPresetComponent, robotPresetConfig } = await import(
   pathToFileURL(resolve(checkout, 'src/robot-presets-v14.js')).href
 );
+
+function exportMarkings(preset) {
+  const model = buildRobotPresetModel(robotPresetComponent(preset));
+  model.updateMatrixWorld(true);
+  const markings = [];
+  model.traverseVisible((mesh) => {
+    if (!mesh.isMesh || !mesh.userData.printedLabel) return;
+    const { data, width, height } = mesh.material.map.image;
+    const mask = Buffer.alloc(Math.ceil((width * height) / 8));
+    let rgb;
+    for (let index = 0; index < width * height; index++) {
+      const offset = index * 4;
+      if (!data[offset + 3]) continue;
+      const pixel = Array.from(data.subarray(offset, offset + 3));
+      rgb ??= pixel;
+      if (data[offset + 3] !== 255 || pixel.some((value, channel) => value !== rgb[channel])) {
+        throw new Error('Expected the Studio decal to have one solid ink color');
+      }
+      mask[index >> 3] |= 1 << (index % 8);
+    }
+    const position = mesh.geometry.attributes.position.clone().applyMatrix4(mesh.matrixWorld);
+    markings.push({
+      label: mesh.userData.printedLabel,
+      width,
+      height,
+      rgb,
+      mask: mask.toString('base64'),
+      position: Array.from(position.array, (value) => Number(value.toFixed(7))),
+      uv: Array.from(mesh.geometry.attributes.uv.array),
+      index: Array.from(mesh.geometry.index.array),
+      flipY: mesh.material.map.flipY,
+    });
+  });
+  return markings;
+}
+
+if (preset === 'markings') {
+  const { getRobotMechanics } = await import(
+    pathToFileURL(resolve(checkout, 'src/mechanics-v5.js')).href
+  );
+  const visuals = { revision };
+  for (const id of ['user', 'round']) {
+    const { width, depth } = getRobotMechanics(robotPresetConfig(id));
+    // The Studio contact disc uses chassis layout dimensions, not wheel track.
+    const widthOnFloor = width * 1.4;
+    const depthOnFloor = depth * 1.3;
+    const radius = Math.max(widthOnFloor, depthOnFloor) * 0.55;
+    visuals[id] = {
+      contact: {
+        xRadius: radius,
+        zRadius: (radius * depthOnFloor) / Math.max(widthOnFloor, depthOnFloor),
+      },
+      markings: exportMarkings(id),
+    };
+  }
+  await writeFile(output, JSON.stringify(visuals) + '\n');
+  process.exit(0);
+}
 await MeshoptSimplifier.ready;
 if (!['user', 'round'].includes(preset)) throw new Error('Unknown Studio rover preset');
 const source = buildRobotPresetModel(robotPresetComponent(preset));
