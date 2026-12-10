@@ -325,6 +325,31 @@ describe('L298N passive flyback in the shared MNA matrix', () => {
     expect(released.state.flybackMask).toBe(0);
   });
 
+  it('releases a clamp below the knee at a large common-mode voltage', () => {
+    const component = board({ enaJumperInstalled: false });
+    const { instance, point, state } = step(component, { ENA: 0, OUT1: -0.701 });
+    expect(state.flybackMask).not.toBe(0);
+    const commonMode = 1e14;
+    const translatedPoint: L298nOperatingPoint = {
+      ...point,
+      terminalVoltages: {
+        ...Object.fromEntries(
+          Object.entries(point.terminalVoltages).map(([pin, voltage]) => [
+            pin,
+            voltage + commonMode,
+          ]),
+        ),
+        OUT1: commonMode - 0.125,
+      },
+    };
+
+    const evaluated = L298N_DC_MODEL.evaluateIteration(instance, state, translatedPoint);
+    expect(evaluated.changed).toBe(true);
+    expect(evaluated.state.flybackMask).toBe(0);
+    const observed = L298N_DC_MODEL.observe(instance, evaluated.state, translatedPoint);
+    expect(observed.terminalCurrents['OUT1']).toBe(0);
+  });
+
   it.each([
     ['OUT1', 'OUT2', 0.25],
     ['OUT1', 'OUT2', -0.25],
