@@ -1049,11 +1049,15 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
   await assemblies.click();
   await expect(ev3).toBeVisible();
   const catalog = inspector.getByRole('complementary', { name: 'Каталог конструкций' });
-  const sources = catalog.getByText('Источники моделей', { exact: true });
+  const sources = catalog.locator('summary').filter({ hasText: /^Источники моделей$/ });
+  const sourceDetails = sources.locator('..');
   await sources.scrollIntoViewIfNeeded();
   await expect(sources).toBeInViewport({ ratio: 1 });
   await sources.click();
-  await expect(catalog.locator('details[open]').filter({ has: sources })).toBeVisible();
+  await expect(sourceDetails).toHaveAttribute('open', '');
+  const ev3Source = sourceDetails.getByRole('link', { name: 'Сборка EV3', exact: true });
+  await ev3Source.scrollIntoViewIfNeeded();
+  await expect(ev3Source).toBeInViewport({ ratio: 1 });
   await sources.click();
   await ev3.getByRole('button', { name: 'Вперёд', exact: true }).click();
   await expect(sensor).toHaveAttribute('data-surface', 'mark');
