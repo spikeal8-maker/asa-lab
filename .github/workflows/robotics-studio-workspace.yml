@@ -80,6 +80,7 @@ jobs:
           apps/web/src/robotics/testing/robotics-field-spatial.spec.ts
           apps/web/src/robotics/testing/robotics-project-host.spec.ts
           apps/web/src/robotics/testing/robotics-project.spec.ts
+          apps/web/src/robotics/testing/robotics-assembly-viewport.spec.ts
           apps/web/src/robotics/testing/robotics-ev3-assembly.spec.ts
           apps/web/src/robotics/testing/robotics-ev3-preview.spec.ts
       - name: Set up the isolated account database

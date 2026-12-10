@@ -105,33 +105,38 @@ function addRoverMarkings(model: THREE.Group, id: Exclude<RoverPresetId, 'ev3'>)
 
 function createFloor() {
   const group = new THREE.Group();
+  // Blend the workspace into the scene background before the opaque model.
+  // Writing depth here would hide an arm's tool below the fixed base plane.
+  const backdrop = {
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.SrcAlphaFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.OneFactor,
+    depthWrite: false,
+  } satisfies THREE.MaterialParameters;
   const grid = new THREE.GridHelper(2.4, 48, '#d9dee7', '#e2e6ec');
   grid.position.y = 0.0004;
-  grid.material.transparent = true;
-  grid.material.opacity = 0.6;
-  const geometry = new THREE.PlaneGeometry(5, 5).rotateX(-Math.PI / 2);
-  const floor = new THREE.Mesh(
-    geometry,
-    new THREE.MeshBasicMaterial({ color: workspaceColor, toneMapped: false }),
-  );
+  grid.material.setValues({ ...backdrop, opacity: 0.6 });
+  grid.renderOrder = -1;
   const shadow = new THREE.Mesh(
-    geometry,
-    new THREE.ShadowMaterial({ color: '#718297', opacity: 0.14, depthWrite: false }),
+    new THREE.PlaneGeometry(5, 5).rotateX(-Math.PI / 2),
+    new THREE.ShadowMaterial({ ...backdrop, color: '#718297', opacity: 0.14, transparent: false }),
   );
   shadow.position.y = 0.0002;
   shadow.receiveShadow = true;
+  shadow.renderOrder = -2;
   const contact = new THREE.Mesh(
     new THREE.CircleGeometry(1, 48).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({
+      ...backdrop,
       color: '#718297',
-      transparent: true,
       opacity: 0.06,
-      depthWrite: false,
     }),
   );
   contact.position.y = 0.001;
   contact.visible = false;
-  group.add(floor, shadow, grid, contact);
+  contact.renderOrder = -3;
+  group.add(contact, shadow, grid);
   return { group, contact };
 }
 
@@ -322,6 +327,9 @@ export class StudioAssemblyViewport {
     );
     if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(width, height, false);
+    // Three rounds its viewport and floors the backing size at fractional DPR.
+    // Align them so a newly opened canvas frames the same pixels as a resized one.
+    this.renderer.setViewport(0, 0, this.canvas.width / ratio, this.canvas.height / ratio);
     this.camera.aspect = width / height;
     this.projectPan();
     if (this.current && this.fitted) this.fit(this.view);
@@ -375,7 +383,8 @@ export class StudioAssemblyViewport {
     this.bounds.getCenter(this.center);
     this.renderer.shadowMap.needsUpdate = true;
     if (resetCamera) {
-      this.floor.group.position.y = this.bounds.min.y;
+      // The stationary arm is authored with its base plane at its local origin.
+      this.floor.group.position.y = this.arm ? this.arm.group.position.y : this.bounds.min.y;
       this.fit();
     } else {
       this.camera.position.add(this.center.clone().sub(this.controls.target));
