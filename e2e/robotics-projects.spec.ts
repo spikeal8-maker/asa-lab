@@ -792,11 +792,6 @@ test('Studio workspace visual matches the field and code layout on desktop and r
   await shell.getByRole('tab', { name: 'Код', exact: true }).click();
   await expect(form).toHaveValue('blocks');
   await expectReadableMode();
-  const modeBox = await requireBox(form);
-  const startBox = await requireBox(shell.getByRole('button', { name: 'Запустить', exact: true }));
-  const clockBox = await requireBox(shell.locator('.robotics-run-readout'));
-  expect(modeBox.x + modeBox.width).toBeLessThan(startBox.x);
-  expect(viewport.width - clockBox.x - clockBox.width).toBeLessThan(18);
   const blocks = shell.getByRole('region', { name: 'Блоки робота', exact: true });
   await expect(
     blocks.locator('.blocklyBlockCanvas [data-id="studio-start"]').first(),
@@ -843,6 +838,89 @@ test('Studio workspace visual matches the field and code layout on desktop and r
   const widerOffsets = await cadDriveOffsets(robotCanvas, 0.19);
   widerOffsets.forEach((offset, i) => expect(offset).toBeCloseTo(defaultOffsets[i]!, 10));
 
+  failures.assertEmpty();
+});
+
+test('Studio workspace visual keeps common navigation and simulation controls reachable', async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const directory = 'e2e/artifacts/robotics-studio-workspace';
+  mkdirSync(directory, { recursive: true });
+  const { projectId, failures } = await createStudioAccountProject(page, 'Автор проверки панели');
+  const header = page.locator('.robotics-unified-header');
+  const brand = header.locator('.workbench-brand');
+  const tabs = header.getByRole('tablist', { name: 'Разделы робототехники' });
+  const controls = header.getByRole('region', { name: 'Управление моделированием' });
+  const time = controls.getByTestId('robotics-time');
+  const run = controls.getByRole('button', { name: 'Запустить', exact: true });
+  const save = header.getByRole('button', { name: 'Сохранить', exact: true });
+  const layouts = [
+    { name: 'desktop', width: 1440, height: 900 },
+    { name: 'phone', width: 390, height: 844 },
+  ] as const;
+  const sections = [
+    ['Поле', 'field'],
+    ['Робот', 'robot'],
+    ['Электроника', 'electronics'],
+    ['Код', 'code'],
+  ] as const;
+  const bounds = async (control: Locator) => {
+    await expect(control).toBeInViewport({ ratio: 1 });
+    const box = await control.boundingBox();
+    if (!box) throw new Error('Видимый элемент панели не получил размеров.');
+    return box;
+  };
+  const centerY = (box: Awaited<ReturnType<typeof bounds>>) => box.y + box.height / 2;
+  for (const { name, width, height } of layouts) {
+    await page.setViewportSize({ width, height });
+    await tabs.getByRole('tab', { name: 'Поле', exact: true }).click();
+    await saved(page, projectId);
+    await run.click();
+    await expect
+      .poll(async () => Number(await time.getAttribute('data-microseconds')))
+      .toBeGreaterThan(0);
+    await controls.getByRole('button', { name: 'Пауза', exact: true }).click();
+    const resume = controls.getByRole('button', { name: 'Продолжить', exact: true });
+    await expect(resume).toBeEnabled();
+    const pausedAt = (await time.getAttribute('data-microseconds'))!;
+    for (const [label, section] of sections) {
+      const tab = tabs.getByRole('tab', { name: label, exact: true });
+      await tab.click();
+      await expect(tab).toHaveAttribute('aria-selected', 'true');
+      await expect(page.getByTestId('robotics-time')).toHaveCount(1);
+      await expect(time).toHaveAttribute('data-microseconds', pausedAt);
+      await noOverflow(page);
+      const [logo, actions, saveButton, nav] = await Promise.all([
+        bounds(brand),
+        bounds(controls),
+        bounds(save),
+        bounds(tabs),
+        bounds(time),
+        bounds(resume),
+      ]);
+      expect(logo.x + logo.width).toBeLessThanOrEqual(actions.x + 1);
+      expect(actions.x + actions.width).toBeLessThanOrEqual(saveButton.x + 1);
+      expect(Math.abs(centerY(logo) - centerY(actions))).toBeLessThan(5);
+      expect(Math.abs(centerY(logo) - centerY(saveButton))).toBeLessThan(5);
+      if (name === 'desktop') {
+        expect(Math.abs(centerY(logo) - centerY(nav))).toBeLessThan(5);
+      } else {
+        expect(nav.y).toBeGreaterThanOrEqual(logo.y + logo.height - 1);
+      }
+      await page.screenshot({
+        path: `${directory}/shared-controls-${name}-${section}.png`,
+        mask: [header.locator('.robotics-header-profile')],
+      });
+    }
+    await resume.click();
+    await expect
+      .poll(async () => Number(await time.getAttribute('data-microseconds')))
+      .toBeGreaterThan(Number(pausedAt));
+    await controls.getByRole('button', { name: 'Сбросить', exact: true }).click();
+    await expect(time).toHaveAttribute('data-microseconds', '0');
+    await expect(run).toBeEnabled();
+  }
   failures.assertEmpty();
 });
 
@@ -954,6 +1032,13 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
   const desktopViewport = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(ev3).toBeVisible();
+  const catalog = inspector.getByRole('complementary', { name: 'Каталог конструкций' });
+  const sources = catalog.getByText('Источники моделей', { exact: true });
+  await sources.scrollIntoViewIfNeeded();
+  await expect(sources).toBeInViewport({ ratio: 1 });
+  await sources.click();
+  await expect(catalog.locator('details[open]').filter({ has: sources })).toBeVisible();
+  await sources.click();
   await ev3.getByRole('button', { name: 'Вперёд', exact: true }).click();
   await expect(sensor).toHaveAttribute('data-surface', 'mark');
   await noOverflow(page);
