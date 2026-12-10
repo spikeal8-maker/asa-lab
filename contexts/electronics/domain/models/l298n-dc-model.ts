@@ -97,6 +97,8 @@ export const L298N_FLYBACK_PROFILE = Object.freeze({
   forwardVoltageVolt: 0.7,
   dynamicResistanceOhm: 0.1,
 });
+// Bounds the branch-current error at the knee to 10 pA for the 0.1 Ω stamp.
+const FLYBACK_KNEE_ROUNDOFF_VOLT = 1e-12;
 /**
  * Bounded 43 mm module profile, not the IC's absolute maximum rating.
  * TTL thresholds follow ST DS0218 Rev 5 table 4. Output resistance, logic
@@ -382,9 +384,8 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
       // An active clamp can set a floating winding's common-mode voltage at Vf
       // without current. Removing its stamp at that tie can make it turn on again.
       // Allow roundoff in the voltage comparison only. The stamp and ledger agree.
-      const roundoff =
-        32 * Number.EPSILON * Math.max(1, Math.abs(anodeVolt), Math.abs(cathodeVolt));
-      const keepActive = (state.flybackMask & bit) !== 0 && overdrive >= -roundoff;
+      const keepActive =
+        (state.flybackMask & bit) !== 0 && overdrive >= -FLYBACK_KNEE_ROUNDOFF_VOLT;
       return overdrive > 0 || keepActive ? mask | bit : mask;
     }, 0);
     const next: L298nIterationState = {
