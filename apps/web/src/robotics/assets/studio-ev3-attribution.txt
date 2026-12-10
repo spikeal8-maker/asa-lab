@@ -14,7 +14,6 @@ source asset IDs are from Aki-Frank/robotdsl-parts, commit
 
   lego_45544_driving_base_chassis
   lego_45544_driving_base_wheel
-  lego_45544_touch_sensor
   lego_45544_ultrasonic_sensor
   lego_ev3_large_motor
 
@@ -33,7 +32,7 @@ Hurbain's Technic beam 60483.dat, Orion Pobursky's cross block 41678.dat,
 and Ishino Keiichiro's bent liftarm 32348.dat. The powered attachment uses
 parts from the same official LDraw library, notably Philippe Hurbain's EV3
 Medium Motor 99455 constituents (99535c01.dat and 99543.dat), Guy Vivan's
-32072.dat knob wheel, the 32009.dat and 32526.dat Technic liftarms, and
+32072.dat knob wheel, the 32009.dat and 32526.dat Technic liftarms, the 60484.dat T-liftarm, and
 the specified axles, connectors, and fasteners. The drive axles are
 Philippe Hurbain's 55013.dat, and the cable plugs are 933c01.dat. The
 optional file credits report lists the LDraw files and stated licenses.
@@ -63,12 +62,14 @@ The two stock four-knob gears represent the right-angle transmission.
 Part placement follows the illustrated assembly steps. A complete
 mechanical sweep under load has not been validated.
 
-The touch sensor sits on the left outboard arm. The right outboard
-color sensor faces the floor for reflected-light readings. The
-ultrasonic faces forward below the medium motor, and the gyro mounts at
-the rear. Plug labels follow the building instructions: motor A raises
-the fork, B and C drive the wheels, and sensor ports 1–4 correspond to
-Touch, Gyro, Color, and Ultrasonic, respectively. Cable paths approximate
+This owner configuration leaves input 1 free and omits the touch sensor,
+its dedicated mount, and cable. The stock outboard 4L axle through the
+left white arm remains part of the Driving Base. The right outboard
+color sensor turns toward the right wheel with its optics facing the
+floor. Its Technic mount uses the existing axle. The ultrasonic sits
+on its two front chassis pegs below the medium motor, and the gyro
+mounts at the rear. Motor A raises the fork, B and C drive the wheels,
+and ports 2, 3, and 4 serve Gyro, Color, and Ultrasonic, respectively. Cable paths approximate
 the reference routing. This asset represents the EV3 Driving Base 45544
 in ASA Lab's assembly inspector. The EV3 does not yet execute its own
 program on the simulation field. Anchor nodes mark sensor installation
@@ -78,6 +79,7 @@ LEGO Education assembly references:
 https://education.lego.com/en-us/product-resources/mindstorms-ev3/downloads/building-instructions/
 https://assets.education.lego.com/v3/assets/blt293eea581807678a/blt9f94cc95ebe17900/5f8801dd69efd81ab4debf02/ev3-medium-motor-driving-base.pdf
 https://education.lego.com/en-au/lessons/ev3-robot-trainer/6-the-factory-robot/
+https://assets.education.lego.com/v3/assets/blt293eea581807678a/blt6656468077aa3027/5ec7c1a7daab7c2a5526c0/ev3-cuboid.pdf
 https://assets.education.lego.com/v3/assets/blt293eea581807678a/bltc929cd55244de393/5ec7c07a6ed81c0f8fac5d2a/build-1-3.png
 
 The model uses right-handed glTF world coordinates in meters, with Y up,
@@ -85,23 +87,31 @@ The model uses right-handed glTF world coordinates in meters, with Y up,
 below the midpoint of the drive axle. The wheel radius is 0.028 m, the axle
 centers are at (Â±0.0656, 0.028, 0), and the rear caster center is
 (0, 0.00901, -0.10350). The 'Medium motor A output' node is at
-(0, 0.06191, 0.03104), along local +X (approximately world +Z).
-The 'Medium motor lift fork pivot' node is at (0, 0.04788, 0.04745),
+(0, 0.06891, 0.03083), along local +X (approximately world +Z).
+The 'Medium motor lift fork pivot' node is at (0, 0.05337, 0.04729),
 along local +Y (world +X). The glTF sensor reference node centers are:
 
-  Touch sensor reference       port 1   ( 0.05400, 0.04464,  0.09116), forward
   Gyro sensor reference        port 2   ( 0.00000, 0.09018, -0.09883), chassis attitude
-  Color sensor reference       port 3   (-0.05900, 0.01642,  0.08397), downward
-  Ultrasonic sensor reference  port 4   ( 0.00000, 0.03079,  0.06195), forward
+  Color sensor reference       port 3   (-0.05900, 0.01520,  0.04179), downward
+  Ultrasonic sensor reference  port 4   ( 0.00000, 0.02975,  0.06061), forward
+
+In the lowered pose, the complete S3 assembly has bounding-box clearances
+of at least 3.76 mm to the right wheel and 8.20 mm to the fork. The optical
+reference point sits 15.20 mm above the floor. The sensor is outside the
+56 mm-wide path of the centered LEGO Cuboid. The two S4 bracket pegs
+share the chassis bore axes, and the lift pins use the upper 32 mm and
+40 mm hole rows in the source coordinates. The lowered pose contains no
+strict triangle crossings between the ultrasonic assembly and the fork,
+the fixed lift supports, or the motor output.
 
 The build consolidates compatible materials into colored geometry, reuses
 the wheel mesh, and simplifies triangles offline using meshoptimizer.
 The GLB stores ordinary glTF buffers with normalized byte normals
 (KHR_mesh_quantization). It loads without a runtime mesh decoder or
-WebAssembly. The asset weighs 6,346,324 bytes. Its mesh instances contain
-25 primitives and 212,477 triangles. The inspector renders the front and
-back faces of two translucent primitives in separate passes, yielding
-27 draws and 214,533 submitted triangles.
+WebAssembly. The asset weighs 6,145,964 bytes. Its mesh instances contain
+206,257 triangles in 23 primitives. Two translucent primitives use
+separate front and back passes in the inspector, yielding 25 draws
+and 208,313 submitted triangles.
 
 Reproduction
 ------------
@@ -116,11 +126,10 @@ respectively:
 
   driving_base_chassis_model.glb
   driving_base_wheel_model.glb
-  touch_sensor_model.glb
   ultrasonic_sensor_model.glb
   large_motor_model.glb
 
-The generator checks the SHA-256 digest of all five input meshes.
+The generator checks the SHA-256 digest of all four input meshes.
 Extract the official LDraw archive so that ldraw/LDConfig.ldr, ldraw/p,
 and ldraw/parts are inside the same source directory. The archive used
 here had this SHA-256 digest:
@@ -135,4 +144,4 @@ a list of the individual LDraw source file authors and licenses:
   node tools/robotics/build-ev3-45544.mjs <source-directory> <destination.glb> [file-credits.txt]
 
 Output SHA-256:
-  1f1c0934b1e34c9678122343a0bed7cb77f543978fa417be9ecabda7d71ba925
+  ff625d8e1e2a8b4fcb367b6ab4c634f1e85e5e8649cfa420ae5a79de56b88941

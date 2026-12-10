@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BoxGeometry, Group, Mesh, Vector3, type Scene } from 'three';
+import { Box3, BoxGeometry, Group, Mesh, PropertyBinding, Vector3, type Scene } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { expect, it, vi } from 'vitest';
 import { createInitialRoboticsProject, parseRoboticsProject } from '@asa-lab/robotics/document';
@@ -23,19 +23,92 @@ vi.mock('three', async (original) => ({
   },
 }));
 
-it('ships the EV3 model without a runtime mesh decoder requirement', () => {
+it('ships the assembled EV3 with a renderable lift, wheels and sensors without a runtime decoder', async () => {
   const glb = readFileSync('apps/web/src/robotics/assets/studio-ev3.glb');
   expect(glb.toString('ascii', 0, 4)).toBe('glTF');
   expect(glb.readUInt32LE(4)).toBe(2);
   expect(glb.toString('ascii', 16, 20)).toBe('JSON');
   const jsonChunkEnd = 20 + glb.readUInt32LE(12);
-  const { extensionsUsed = [], extensionsRequired = [] } = JSON.parse(
-    glb.toString('utf8', 20, jsonChunkEnd),
-  ) as { extensionsUsed?: string[]; extensionsRequired?: string[] };
+  const manifest = JSON.parse(glb.toString('utf8', 20, jsonChunkEnd)) as {
+    scene: number;
+    scenes: { nodes: number[] }[];
+    nodes: {
+      name: string;
+      children?: number[];
+      mesh?: number;
+      extras?: { ev3Port?: number | string; ev3Ports?: (number | string)[]; motorNode?: number };
+    }[];
+    meshes: { name: string }[];
+    extensionsUsed?: string[];
+    extensionsRequired?: string[];
+  };
+  const rootName = 'EV3 Driving Base 45544';
+  const rotorName = 'Medium motor A output';
+  const forkName = 'Medium motor lift fork pivot';
+  const components = [
+    { name: rotorName, port: 'A' },
+    { name: forkName, port: 'A' },
+    { name: 'Left drive wheel' },
+    { name: 'Right drive wheel' },
+    { name: 'Gyro sensor', port: 2 },
+    { name: 'Color sensor', port: 3 },
+    { name: 'Ultrasonic sensor', port: 4 },
+    { name: 'EV3 cable routing' },
+  ];
+  const root = manifest.scenes[manifest.scene]?.nodes
+    .map((index) => manifest.nodes[index])
+    .find((node) => node?.name === rootName);
+  if (!root?.children) throw new Error(`EV3 manifest is missing ${rootName} or its children`);
+  const rootChildren = root.children.map((index) => manifest.nodes[index]);
+  const rotorIndex = root.children.find((index) => manifest.nodes[index]?.name === rotorName);
+  for (const { name, port } of components) {
+    const component = rootChildren.find((node) => node?.name === name);
+    if (component?.mesh === undefined)
+      throw new Error(`EV3 manifest is missing the mesh for ${name}`);
+    if (port !== undefined) expect(component.extras?.ev3Port, name).toBe(port);
+    if (name === forkName) {
+      expect(manifest.meshes[component.mesh]?.name).toBe(
+        'Technic U-shaped lift fork and transverse axle',
+      );
+      expect(component.extras?.motorNode).toBe(rotorIndex);
+    }
+  }
+
+  expect(manifest.nodes.map((node) => node.extras?.ev3Port)).not.toContain(1);
+  const assetNames = [...manifest.nodes, ...manifest.meshes].map(({ name }) => name);
+  expect(assetNames).not.toContain('Touch sensor');
+  expect(assetNames).not.toContain('Touch sensor reference');
+  expect(assetNames).not.toContain('Cable 1');
+  const cablePorts = rootChildren.find((node) => node?.name === 'EV3 cable routing')?.extras
+    ?.ev3Ports;
+  expect(cablePorts).toHaveLength(6);
+  expect(cablePorts).toEqual(expect.arrayContaining(['A', 'B', 'C', 2, 3, 4]));
+
+  const { extensionsUsed = [], extensionsRequired = [] } = manifest;
   expect(extensionsUsed).not.toContain('EXT_meshopt_compression');
   expect(extensionsRequired.filter((extension) => extension !== 'KHR_mesh_quantization')).toEqual(
     [],
   );
+
+  const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(glb).buffer, '');
+  const model = scene.getObjectByName(PropertyBinding.sanitizeNodeName(rootName));
+  expect(model).toBeDefined();
+  for (const { name } of components) {
+    const component = model?.getObjectByName(PropertyBinding.sanitizeNodeName(name));
+    if (!component) throw new Error(`EV3 scene is missing ${name}`);
+    let triangles = 0;
+    component.traverseVisible((object) => {
+      if (!(object instanceof Mesh)) return;
+      const { geometry } = object;
+      const positions = geometry.getAttribute('position');
+      if (positions?.count >= 3) triangles += (geometry.index?.count ?? positions.count) / 3;
+    });
+    expect(triangles, name).toBeGreaterThan(0);
+    const bounds = new Box3().setFromObject(component).getSize(new Vector3());
+    for (const size of bounds.toArray()) {
+      expect(Number.isFinite(size) && size > 0, name).toBe(true);
+    }
+  }
 });
 
 it('loads the EV3 inspector model and restores the saved selection alongside the original TT project', async () => {

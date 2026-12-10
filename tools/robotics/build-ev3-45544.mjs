@@ -38,7 +38,6 @@ const hashes = {
   driving_base_chassis: '60f194f21d1065fedfe5573bc408d6a88d6b36bb83ccbf2fa31af20779635e37',
   driving_base_wheel: 'a8b892b1f51bf2091b313a835b2a274991e9fc0575d64e230f186239a18e2f5e',
   large_motor: '9aa1c55e48e50e66ef9b6cecb62bbacadcd4011d55655b04d2e3c6294701a346',
-  touch_sensor: 'e141566902661124ccf27aad5edeff381e80e0ba7ed45a71737cf0cd022e3a2d',
   ultrasonic_sensor: '4c2ae63ea6e0a574e985b04a4c5dcedb2f36a132ee666ddc9bac9e0590db2841',
 };
 
@@ -112,7 +111,7 @@ try {
     axle_joiner: [4, '59443'],
     pivot_bush: [14, '32123a'],
     support_block: [0, '42003'],
-    support_elbow: [0, '44809'],
+    support_tee: [0, '60484'],
   })) {
     const assembled =
       '0 ASA EV3 ' + component + '\n1 ' + color + ' 0 0 0 1 0 0 0 1 0 0 0 1 ' + id + '.dat\n';
@@ -339,6 +338,7 @@ const ldrawToSource = new Matrix4().set(
   1,
 );
 const colorDown = new Matrix4().set(0, -0.0004, 0, 0, 0.0004, 0, 0, 0, 0, 0, 0.0004, 0, 0, 0, 0, 1);
+const colorBack = new Matrix4().makeRotationZ(Math.PI).multiply(colorDown);
 const colorBeam = new Matrix4().set(0, 0, 0.0004, 0, 0, 0.0004, 0, 0, -0.0004, 0, 0, 0, 0, 0, 0, 1);
 const gyroBeam = new Matrix4().set(-0.0004, 0, 0, 0, 0, 0.0004, 0, 0, 0, 0, -0.0004, 0, 0, 0, 0, 1);
 const positioned = (name, x, y, z, rotation = new Matrix4()) => ({
@@ -396,20 +396,21 @@ addNode(
 // Robot Educator medium-motor build, steps 2, 8�15 and 17�19.
 // The 4-knob gears transmit rotation from the longitudinal motor output to
 // the transverse lift axle. The two 32009 liftarms are keyed to this axle.
-const [motorX, motorHeight] = [0.032, 0.033];
-const [pivotX, pivotHeight] = [0.048, 0.0185];
+const teeOrientation = new Matrix4().makeRotationX(Math.PI).scale(new Vector3(ldu, ldu, ldu));
+const [motorX, motorHeight] = [0.032, 0.04];
+const [pivotX, pivotHeight] = [0.048, 0.024];
 const fixedLift = [positioned('medium_motor_body', motorX, 0, motorHeight, ldrawToSource)];
 for (const side of [-1, 1]) {
   const lateralAxle = side === 1 ? axleAlongY : axleAlongNegativeY;
   fixedLift.push(
     positioned('support_beam', pivotX, side * 0.02, pivotHeight, armOrientation),
-    positioned('support_block', 0.014, side * 0.018, 0.033, armOrientation),
-    positioned('support_elbow', 0.026, side * 0.018, 0.021, armOrientation),
+    positioned('support_block', 0.014, side * 0.018, motorHeight, armOrientation),
+    positioned('support_tee', 0.032, side * 0.012, pivotHeight + 0.016, teeOrientation),
     positioned('black_pin', 0.025, side * 0.013, motorHeight + 0.008, lateralAxle),
     positioned('black_pin', 0.025, side * 0.013, motorHeight - 0.008, lateralAxle),
     positioned('chassis_pin', pivotX - 0.032, side * 0.026, pivotHeight + 0.008, lateralAxle),
     positioned('chassis_pin', pivotX - 0.032, side * 0.026, pivotHeight + 0.016, lateralAxle),
-    positioned('pivot_bush', pivotX, side * 0.027, pivotHeight, partAxisZAlongY),
+    positioned('pivot_bush', pivotX, side * 0.026, pivotHeight, partAxisZAlongY),
   );
 }
 addNode(
@@ -423,7 +424,7 @@ addNode(
 const aRotor = finishMesh('A output axle and knob gear', [
   positioned('medium_motor_rotor', 0, 0, 0, ldrawToSource),
   positioned('stub_axle', 0.003, 0, 0, axleAlongX),
-  positioned('knob_gear', 0.008, 0, 0, ldrawToSource),
+  positioned('knob_gear', 0.0096, 0, 0, ldrawToSource),
 ]);
 const aOutput = addNode(
   {
@@ -438,7 +439,7 @@ const aOutput = addNode(
 const movingLift = [
   positioned('short_axle', 0, -0.019, 0, axleAlongY),
   positioned('cross_axle', 0, 0.012, 0, axleAlongY),
-  positioned('axle_joiner', 0, -0.004, 0, partAxisZAlongY),
+  positioned('axle_joiner', 0, -0.008, 0, partAxisZAlongY),
   positioned('knob_gear', 0, 0.004, 0, partAxisZAlongY),
   positioned('cross_axle', 0.064, 0, -0.032, axleAlongY),
 ];
@@ -461,13 +462,6 @@ addNode(
 
 const mounts = [
   {
-    name: 'Touch sensor',
-    component: 'touch_sensor',
-    local: [0.0916, 0.054, 0.014],
-    facing: [1, 0, 0],
-    port: 1,
-  },
-  {
     name: 'Gyro sensor',
     component: 'gyro_sensor',
     local: [-0.109, 0, 0.052],
@@ -482,19 +476,19 @@ const mounts = [
   {
     name: 'Color sensor',
     component: 'color_sensor',
-    local: [0.065, -0.059, 0.014],
+    local: [0.06, -0.059, 0.014],
     facing: [0, 0, -1],
     port: 3,
-    matrix: colorDown,
+    matrix: colorBack,
     bracket: [
-      positioned('color_beam', -0.005, 0.004, -0.014, colorBeam),
-      positioned('color_block', 0.002, 0.001, -0.004, colorDown),
+      positioned('color_beam', 0, 0.004, -0.014, colorBeam),
+      positioned('color_block', -0.002, -0.001, -0.004, colorBack),
     ],
   },
   {
     name: 'Ultrasonic sensor',
     component: 'ultrasonic_sensor',
-    local: [0.062, 0, 0.001],
+    local: [0.06064, 0, 0],
     facing: [1, 0, 0],
     port: 4,
   },
@@ -504,7 +498,7 @@ for (const { name, component, local, facing, port, matrix, bracket = [] } of mou
   const node = addNode({ name, mesh, translation: local, extras: { ev3Port: port } }, root);
   const offset =
     component === 'color_sensor'
-      ? [0.0186, 0, -0.028]
+      ? [-0.0186, 0, -0.028]
       : component === 'gyro_sensor'
         ? [0.012, 0, 0.013]
         : [0, 0, 0];
@@ -525,7 +519,7 @@ const cableRoutes = [
   {
     port: 'A',
     start: [23, 22.8, 77.6],
-    end: [-40.4, 0, 27],
+    end: [-40.4, 0, 34],
     out: [1, 0, 0],
     into: [-1, 0, 0],
     points: [
@@ -568,20 +562,6 @@ const cableRoutes = [
     ],
   },
   {
-    port: 1,
-    start: [-87.6, 10.8, 77.6],
-    end: [48, 54, 18],
-    out: [-1, 0, 0],
-    into: [-1, 0, 0],
-    points: [
-      [-107, 27, 67],
-      [-80, 52, 48],
-      [-28, 54, 40],
-      [16, 57, 34],
-      [34, 55, 20],
-    ],
-  },
-  {
     port: 2,
     start: [-87.6, -0.4, 77.6],
     end: [-120.6, 0, 63.6],
@@ -597,7 +577,7 @@ const cableRoutes = [
   {
     port: 3,
     start: [-87.6, -11.6, 77.6],
-    end: [76.6, -59, 25.6],
+    end: [48.4, -59, 25.6],
     out: [-1, 0, 0],
     into: [0, 0, 1],
     points: [
@@ -605,14 +585,14 @@ const cableRoutes = [
       [-94, -46, 61],
       [-50, -57, 44],
       [29, -59, 40],
-      [63, -61, 43],
-      [76.6, -59, 42],
+      [45, -61, 43],
+      [48.4, -59, 42],
     ],
   },
   {
     port: 4,
     start: [-87.6, -22.8, 77.6],
-    end: [14.6, 0, 3],
+    end: [13.24, 0, 2],
     out: [-1, 0, 0],
     into: [-1, 0, 0],
     points: [
@@ -646,7 +626,14 @@ for (const { port, start, end, out, into, points } of cableRoutes) {
   sheath.name = 'Cable ' + port;
   wiring.push({ object: sheath }, plugAt(first, out), plugAt(last, into));
 }
-addNode({ name: 'EV3 cable routing', mesh: finishMesh('EV3 cable routing', wiring) }, root);
+addNode(
+  {
+    name: 'EV3 cable routing',
+    mesh: finishMesh('EV3 cable routing', wiring),
+    extras: { ev3Ports: cableRoutes.map(({ port }) => port) },
+  },
+  root,
+);
 
 addNode({ name: 'Rear caster center', translation: [-0.104, 0, -0.016] }, root);
 
