@@ -636,15 +636,15 @@ export function createManipulatorModel(config, { decorative = true } = {}) {
   const mat = (color, metalness = 0.1, roughness = 0.53) =>
     new THREE.MeshStandardMaterial({ color, roughness, metalness });
   const mats = {
-    shell: mat('#e8edf2'),
-    white: mat('#f5f6f5'),
-    blue: mat('#6d89cc'),
-    blueDark: mat('#536da9'),
-    metal: mat('#afbdc9', 0.48, 0.35),
-    lightMetal: mat('#d1d9df', 0.44, 0.36),
-    graphite: mat('#74818e', 0.16),
-    rubber: mat('#7b8790', 0.02, 0.87),
-    wire: mat('#677c92'),
+    shell: mat('#ced8df', 0.2, 0.47),
+    white: mat('#e6e9e7', 0.08, 0.58),
+    blue: mat('#406eac', 0.28, 0.4),
+    blueDark: mat('#304d77', 0.24, 0.43),
+    metal: mat('#a6b0bd', 0.55, 0.33),
+    lightMetal: mat('#c4ccd0', 0.46, 0.39),
+    graphite: mat('#444f5c', 0.16, 0.64),
+    rubber: mat('#333e47', 0.02, 0.9),
+    wire: mat('#45535d', 0.04, 0.7),
     ink: mat('#4264d5'),
     brass: mat('#c3b181', 0.48),
     led: mat('#9bb1ca'),
@@ -723,7 +723,7 @@ export function createManipulatorModel(config, { decorative = true } = {}) {
   function flange(parent, radius, x, diameter) {
     cylinder(parent, radius, 0.003, mats.lightMetal, [x, 0, 0], 'x', true);
     cylinder(parent, radius * 0.64, 0.0032, mats.graphite, [x, 0, 0], 'x');
-    cylinder(parent, radius * 0.48, 0.0034, mats.blue, [x, 0, 0], 'x', true);
+    cylinder(parent, radius * 0.48, 0.0034, mats.brass, [x, 0, 0], 'x', true);
     screwGroup(
       parent,
       Array.from({ length: 4 }, (_, i) => {
@@ -1059,11 +1059,19 @@ export function createManipulatorModel(config, { decorative = true } = {}) {
   cableGroup.name = 'arm-cable-harness';
   cableGroup.userData.decorative = true;
   group.add(cableGroup);
-  const cableSegments = Array.from({ length: decorative ? 16 : 0 }, () => {
-    const node = cylinder(cableGroup, 0.0021, 1, mats.wire, [0, 0, 0], 'y', false, 6);
-    node.userData.decorative = true;
-    return node;
-  });
+  const cable = decorative
+    ? new THREE.InstancedMesh(new THREE.CylinderGeometry(0.0021, 0.0021, 1, 6), mats.wire, 16)
+    : null;
+  const segment = new THREE.Object3D();
+  const start = new THREE.Vector3(),
+    end = new THREE.Vector3(),
+    direction = new THREE.Vector3();
+  if (cable) {
+    cable.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    cable.castShadow = cable.receiveShadow = true;
+    cable.userData.decorative = cable.userData.noFeatureEdges = true;
+    cableGroup.add(cable);
+  }
   let modelKey = '';
   function update(state) {
     const robot = state?.robot || config,
@@ -1108,15 +1116,23 @@ export function createManipulatorModel(config, { decorative = true } = {}) {
           a.clone().lerp(b, 0.75).add(bend),
           b,
         );
+      curve.getPoint(0, start);
       for (let i = 0; i < 8; i++) {
-        const start = curve.getPoint(i / 8),
-          end = curve.getPoint((i + 1) / 8),
-          node = cableSegments[index * 8 + i];
-        node.position.copy(start).add(end).multiplyScalar(0.5);
-        node.quaternion.setFromUnitVectors(axisY, end.clone().sub(start).normalize());
-        node.scale.y = start.distanceTo(end);
+        curve.getPoint((i + 1) / 8, end);
+        segment.position.copy(start).lerp(end, 0.5);
+        direction.subVectors(end, start);
+        segment.scale.y = direction.length();
+        segment.quaternion.setFromUnitVectors(axisY, direction.normalize());
+        segment.updateMatrix();
+        cable.setMatrixAt(index * 8 + i, segment.matrix);
+        start.copy(end);
       }
     });
+    if (cable) {
+      cable.instanceMatrix.needsUpdate = true;
+      cable.computeBoundingBox();
+      cable.computeBoundingSphere();
+    }
     const engaged = p.arm.tool === 'gripper' ? p.arm.targetGripper < 0.15 : p.arm.toolActive;
     mats.led.color.set(engaged ? '#54ac9a' : '#9bb1ca');
 

@@ -29,6 +29,7 @@ function disposeObject(root: THREE.Object3D) {
   const materials = new Set<THREE.Material>();
   root.traverse((child) => {
     if (!(child instanceof THREE.Mesh || child instanceof THREE.Line)) return;
+    if (child instanceof THREE.InstancedMesh) child.dispose();
     geometries.add(child.geometry);
     for (const item of Array.isArray(child.material) ? child.material : [child.material])
       materials.add(item);
