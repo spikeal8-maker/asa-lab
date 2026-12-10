@@ -746,6 +746,7 @@ test('Studio workspace visual matches the field and code layout on desktop and r
   const simulation = await requireBox(
     shell.getByRole('region', { name: 'Управление моделированием' }),
   );
+  expect(navigation.width).toBeGreaterThanOrEqual(580);
   expect(brand.x + brand.width).toBeLessThanOrEqual(navigation.x + 1);
   expect(navigation.x + navigation.width).toBeLessThanOrEqual(simulation.x + 1);
   expect(toolbar.y).toBeGreaterThanOrEqual(navigation.y + navigation.height - 5);
@@ -893,6 +894,7 @@ test('Studio workspace visual keeps common navigation and simulation controls re
       const tab = tabs.getByRole('tab', { name: label, exact: true });
       await tab.click();
       await expect(tab).toHaveAttribute('aria-selected', 'true');
+      expect((await bounds(tab)).width).toBeGreaterThanOrEqual(name === 'desktop' ? 140 : 34);
       await expect(page.getByTestId('robotics-time')).toHaveCount(1);
       await expect(time).toHaveAttribute('data-microseconds', pausedAt);
       await noOverflow(page);
