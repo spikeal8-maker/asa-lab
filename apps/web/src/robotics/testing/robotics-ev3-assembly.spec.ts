@@ -2,10 +2,27 @@
 import { readFileSync } from 'node:fs';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Box3, BoxGeometry, Group, Mesh, PropertyBinding, Vector3, type Scene } from 'three';
+import {
+  Box3,
+  BoxGeometry,
+  Group,
+  Matrix4,
+  Mesh,
+  PropertyBinding,
+  Raycaster,
+  Vector3,
+  type Scene,
+} from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { expect, it, vi } from 'vitest';
 import { createInitialRoboticsProject, parseRoboticsProject } from '@asa-lab/robotics/document';
+import { createFieldSpatialScene } from '../field-spatial-scene';
+import {
+  advanceRoboticsWorld,
+  createRoboticsWorldDocument,
+  createRoboticsWorldState,
+  type RoboticsPose,
+} from '../world';
 import { api } from '../../api';
 import ev3Url from '../assets/studio-ev3.glb?url';
 import { toRoboticsWebProject } from '../robotics-project';
@@ -108,6 +125,167 @@ it('ships the assembled EV3 with a renderable lift, wheels and sensors without a
     for (const size of bounds.toArray()) {
       expect(Number.isFinite(size) && size > 0, name).toBe(true);
     }
+  }
+});
+
+it('places the real EV3 wheels and S3/S4 sensor rays in the ASA field frame', async () => {
+  const bytes = readFileSync('apps/web/src/robotics/assets/studio-ev3.glb');
+  const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, '');
+  const part = (name: string) => {
+    const object = scene.getObjectByName(PropertyBinding.sanitizeNodeName(name));
+    if (!object) throw new Error(`EV3 scene is missing ${name}`);
+    return object;
+  };
+
+  const up = new Vector3(0, 0, 1);
+  // The GLB is +Z forward and +Y up. ASA uses +X forward, +Y left and +Z up.
+  scene.applyMatrix4(new Matrix4().makeBasis(new Vector3(0, 1, 0), up, new Vector3(1, 0, 0)));
+  const carrier = new Group().add(scene);
+  carrier.updateMatrixWorld(true);
+  const wheels = [part('Left drive wheel'), part('Right drive wheel')];
+  const centers = wheels.map((wheel) => wheel.getWorldPosition(new Vector3()));
+  const radius = 0.028;
+  const track = 0.1312;
+  for (const [index, wheel] of wheels.entries()) {
+    const center = centers[index]!;
+    expect(center.x).toBeCloseTo(0, 6);
+    expect(center.y).toBeCloseTo(((index === 0 ? 1 : -1) * track) / 2, 6);
+    expect(center.z).toBeCloseTo(radius, 6);
+    const tire = new Box3().setFromObject(wheel, true);
+    expect(tire.min.z).toBeCloseTo(0, 4);
+    expect(tire.max.z - tire.min.z).toBeCloseTo(2 * radius, 4);
+  }
+
+  const base = createRoboticsWorldDocument();
+  const world = {
+    ...base,
+    initialPose: { xMeters: 0.6, yMeters: 0.56, headingRadians: Math.PI / 2 },
+    robot: { ...base.robot, wheelRadiusMeters: radius, wheelTrackMeters: track },
+    field: {
+      ...base.field,
+      floorMarks: [
+        {
+          id: 's3-stripe',
+          kind: 'line' as const,
+          start: { xMeters: 0.63, yMeters: 0.646 },
+          end: { xMeters: 0.69, yMeters: 0.646 },
+          widthMeters: 0.005,
+          color: '#000000',
+        },
+      ],
+      obstacles: [
+        {
+          id: 's4-wall',
+          xMeters: 0.45,
+          yMeters: 0.85,
+          widthMeters: 0.3,
+          heightMeters: 0.04,
+        },
+      ],
+    },
+  };
+  const initial = advanceRoboticsWorld(world, createRoboticsWorldState(world), {
+    atMicroseconds: 0,
+    leftRpm: 60,
+    rightRpm: 60,
+  });
+  expect(initial.haltReason).toBeNull();
+  const poseAt = (atMicroseconds: number) => {
+    const state = advanceRoboticsWorld(world, initial, {
+      atMicroseconds,
+      leftRpm: 60,
+      rightRpm: 60,
+    });
+    expect(state.haltReason).toBeNull();
+    return state.pose;
+  };
+  const quarter = poseAt(250_000);
+  const travel = quarter.yMeters - initial.pose.yMeters;
+  expect(travel / radius).toBeCloseTo(Math.PI / 2, 10);
+  expect(quarter.xMeters).toBeCloseTo(initial.pose.xMeters, 10);
+  expect(quarter.headingRadians).toBeCloseTo(initial.pose.headingRadians, 10);
+
+  // The mirrored wheel pivots need opposite local angles for the same signed travel.
+  for (const [index, wheel] of wheels.entries()) {
+    const sign = index === 0 ? 1 : -1;
+    const axle = new Vector3(0, 1, 0).transformDirection(wheel.matrixWorld);
+    expect(axle.distanceTo(new Vector3(0, sign, 0))).toBeLessThan(1e-6);
+    for (const signedTravel of [travel, -travel]) {
+      const tread = new Vector3(0, 0, -radius).applyAxisAngle(axle, (sign * signedTravel) / radius);
+      expect(tread.x).toBeCloseTo(-Math.sign(signedTravel) * radius, 6);
+      expect(tread.y).toBeCloseTo(0, 6);
+      expect(tread.z).toBeCloseTo(0, 6);
+    }
+  }
+
+  // jsdom has no 2D context for the start-label texture. The field meshes are real.
+  const canvasContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  const field = (() => {
+    try {
+      return createFieldSpatialScene(world, () => {});
+    } finally {
+      canvasContext.mockRestore();
+    }
+  })();
+  try {
+    field.scene.updateMatrixWorld(true);
+    const mark = field.scene.getObjectByName('mark:s3-stripe');
+    const wall = field.scene.getObjectByName('wall:s4-wall');
+    const floor = field.scene.children.find(
+      (child) =>
+        child instanceof Mesh &&
+        child.geometry instanceof BoxGeometry &&
+        child.position.z === -0.006,
+    );
+    if (!mark || !wall || !floor) throw new Error('Missing field geometry');
+
+    const mountPose = (pose: RoboticsPose) => {
+      carrier.position.set(pose.xMeters, pose.yMeters, 0);
+      carrier.rotation.z = pose.headingRadians;
+      carrier.updateMatrixWorld(true);
+    };
+    const s3 = part('Color sensor reference');
+    expect(s3.userData).toMatchObject({ ev3Port: 3, sourceFacing: [0, 0, -1] });
+    const s3Direction = new Vector3(0, 0, -1);
+    // The exported S3 reference is at the larger window. The smaller window is
+    // 5.2 mm forward in the same part; check both against the actual lens triangles.
+    const windows = [new Vector3(), new Vector3(0.0052, 0, 0)];
+    for (const [pose, onMark] of [
+      [initial.pose, [false, false]],
+      [poseAt(220_000), [false, true]],
+      [quarter, [true, false]],
+    ] as const) {
+      mountPose(pose);
+      const down = s3Direction.clone().transformDirection(s3.matrixWorld);
+      expect(down.dot(up)).toBeLessThan(-0.99);
+      const hits = windows.map((window, index) => {
+        const surface = s3.localToWorld(window.clone());
+        const outside = surface.clone().addScaledVector(down, 0.005);
+        const [lens] = new Raycaster(outside, down.clone().negate(), 0, 0.008).intersectObject(
+          scene,
+          true,
+        );
+        expect(lens?.object).toBe(part('Color_sensor_3'));
+        if (!lens) throw new Error('Missing S3 lens surface');
+        const [ground] = new Raycaster(
+          lens.point.clone().addScaledVector(down, 0.0001),
+          down,
+        ).intersectObjects([scene, floor, mark], true);
+        expect(ground?.object).toBe(onMark[index] ? mark : floor);
+        return lens.point;
+      });
+      expect(hits[0]!.distanceTo(hits[1]!)).toBeCloseTo(0.0052, 4);
+    }
+
+    const s4 = part('Ultrasonic sensor reference');
+    expect(s4.userData).toMatchObject({ ev3Port: 4, sourceFacing: [1, 0, 0] });
+    const origin = s4.getWorldPosition(new Vector3());
+    const forward = new Vector3(1, 0, 0).transformDirection(s4.matrixWorld);
+    expect(forward.y).toBeGreaterThan(0.999);
+    const [obstacle] = new Raycaster(origin, forward).intersectObjects([scene, wall], true);
+    expect(obstacle?.point.y).toBeCloseTo(world.field.obstacles[0]!.yMeters, 5);
+  } finally {
+    field.dispose();
   }
 });
 
