@@ -265,6 +265,26 @@
   display: contents;
 }
 
+/* A tablet in landscape uses the same side-by-side field layout as a desktop. */
+@media (901px <= width < 1280px) {
+  .studio-v29[data-section='field'] .robotics-field-editor-body[data-properties-open='true'] {
+    grid-template-columns: minmax(0, 1fr) clamp(220px, 24vw, 300px);
+  }
+
+  .studio-v29[data-section='field']
+    .robotics-field-editor-body[data-properties-open='true']
+    > .robotics-scene-inspector:not([hidden]) {
+    grid-column: 2;
+    grid-row: 1;
+    position: static;
+    width: auto;
+    max-height: none;
+    border-radius: 7px;
+    box-shadow: none;
+    z-index: auto;
+  }
+}
+
 /* Studio Field keeps its catalogue below the live scene on a phone. */
 .robotics-lab .robotics-field-editor-body[data-mobile-dock] {
   grid-template-columns: minmax(0, 1fr);

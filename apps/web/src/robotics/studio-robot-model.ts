@@ -1,20 +1,26 @@
-import { MathUtils, Mesh, Vector3, type Group, type Object3D } from 'three';
+import { Box3, MathUtils, Mesh, Scene, Vector3, Vector4, type Group, type Object3D } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { RoboticsFieldGeometry } from './RobotField';
 import type { RoboticsWorldState } from './world';
 import modelUrl from './assets/studio-tt.glb?url';
+import fieldModelUrl from './assets/studio-tt-lod.glb?url';
+import distantModelUrl from './assets/studio-tt-distant.glb?url';
 
 type Robot = RoboticsFieldGeometry['robot'];
+type Detail = 0 | 1 | 2;
+type Geometry = Mesh['geometry'];
+const detailUrls = [distantModelUrl, fieldModelUrl, modelUrl] as const;
 interface Instance {
   model?: Object3D;
   fit?: ReturnType<typeof fitAssembly>;
+  stopDetailUpdates?: () => void;
   stamp: number | undefined;
   rpm: [number, number];
   angle: [number, number];
 }
 const instances = new WeakMap<Group, Instance>();
 const loader = new GLTFLoader();
-let template: Promise<Object3D> | undefined;
+const templates = new Map<string, Promise<Object3D>>();
 let users = 0;
 
 // The wheel GLB includes the inboard encoder disk. Its full bounds are wider
@@ -118,34 +124,128 @@ function release(sourceModel: Object3D) {
   for (const material of materials) material.dispose();
 }
 
-/** Both the field and observation scenes instance the same indexed Studio CAD.
- * The parametric Lab model remains usable while the asset is loading. */
+function loadTemplate(url: string) {
+  const cached = templates.get(url);
+  if (cached) return cached;
+  const pending = loader.loadAsync(url).then((gltf) => gltf.scene);
+  templates.set(url, pending);
+  void pending.catch(() => {
+    if (templates.get(url) === pending) templates.delete(url);
+  });
+  return pending;
+}
+
+function trackDetail(
+  group: Group,
+  model: Object3D,
+  local: Instance,
+  base: Detail,
+  invalidate: () => void,
+) {
+  // The field and observer each own one robot scene. Select the geometry before
+  // Three builds the render list from these meshes and the active camera.
+  let scene = group.parent;
+  while (scene && !(scene instanceof Scene)) scene = scene.parent;
+  if (!(scene instanceof Scene)) return;
+  const previous = scene.onBeforeRender;
+  const viewport = new Vector4();
+  const projected = new Vector3();
+  const bounds = new Box3().setFromObject(model);
+  const corners = [bounds.min.x, bounds.max.x].flatMap((x) =>
+    [bounds.min.y, bounds.max.y].flatMap((y) =>
+      [bounds.min.z, bounds.max.z].map((z) => new Vector3(x, y, z)),
+    ),
+  );
+  // Capture bounds while the fitted model is detached, in the robot's local frame.
+  const parts: { mesh: Mesh; geometry: [Geometry?, Geometry?, Geometry?] }[] = [];
+  model.traverse((node) => {
+    if (!(node instanceof Mesh)) return;
+    const geometry: [Geometry?, Geometry?, Geometry?] = [];
+    geometry[base] = node.geometry;
+    parts.push({ mesh: node, geometry });
+  });
+  const requested = new Set<Detail>([base]);
+  const ready = new Set<Detail>([base]);
+  let wanted = base;
+  let displayed = base;
+
+  function loadDetail(detail: Detail) {
+    requested.add(detail);
+    void loadTemplate(detailUrls[detail])
+      .then((source) => {
+        if (instances.get(group) !== local) return;
+        for (const part of parts)
+          part.geometry[detail] = requiredPart(source, part.mesh.name).geometry;
+        ready.add(detail);
+        invalidate();
+      })
+      .catch(() => {
+        // A failed download leaves the already available CAD usable.
+      });
+  }
+  const update: Scene['onBeforeRender'] = function (this: Scene, ...args) {
+    previous.apply(this, args);
+    const [renderer, , camera] = args;
+    renderer.getViewport(viewport);
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const corner of corners) {
+      projected.copy(corner).applyMatrix4(group.matrixWorld).project(camera);
+      minX = Math.min(minX, projected.x);
+      minY = Math.min(minY, projected.y);
+      maxX = Math.max(maxX, projected.x);
+      maxY = Math.max(maxY, projected.y);
+    }
+    const pixels = Math.max((maxX - minX) * viewport.z, (maxY - minY) * viewport.w) / 2;
+    // Hysteresis keeps the same tyres and pivots visible during small zoom/pose changes.
+    if (pixels >= (wanted === 2 ? 100 : 124)) wanted = 2;
+    else if (pixels >= (wanted >= 1 ? 46 : 56)) wanted = 1;
+    else wanted = base;
+    if (!requested.has(wanted)) loadDetail(wanted);
+    const next = ready.has(wanted) ? wanted : wanted === 2 && ready.has(1) ? 1 : base;
+    if (next === displayed) return;
+    for (const { mesh, geometry } of parts) mesh.geometry = geometry[next]!;
+    displayed = next;
+  };
+  scene.onBeforeRender = update;
+  return () => {
+    if (scene.onBeforeRender === update) scene.onBeforeRender = previous;
+  };
+}
+
+/** Use the reduced Studio CAD first, while keeping the fitted part transforms. */
 export function attachStudioRobotModel(group: Group, robot: Robot, invalidate: () => void): void {
   if (typeof WebGL2RenderingContext === 'undefined') return;
   const local: Instance = { stamp: undefined, rpm: [0, 0], angle: [0, 0] };
   instances.set(group, local);
   users += 1;
   const fallback = [...group.children];
-  if (!template) {
-    const pending = loader.loadAsync(modelUrl).then((gltf) => gltf.scene);
-    template = pending;
-    void pending.catch(() => {
-      if (template === pending) template = undefined;
+  function install(sourceModel: Object3D, detail: Detail) {
+    if (instances.get(group) !== local) return;
+    const model = sourceModel.clone(true);
+    local.fit = fitAssembly(model, robot);
+    local.model = model;
+    local.fit.wheels.forEach((wheel, i) => {
+      wheel.rotation.y = local.angle[i]!;
     });
+    for (const child of fallback) child.visible = false;
+    if (detail < 2) {
+      const stopDetailUpdates = trackDetail(group, model, local, detail, invalidate);
+      if (stopDetailUpdates) local.stopDetailUpdates = stopDetailUpdates;
+    }
+    group.add(model);
+    group.userData.studioCad = 'ready';
+    invalidate();
   }
-  void template
-    .then((sourceModel) => {
-      if (instances.get(group) !== local) return;
-      const model = sourceModel.clone(true);
-      local.fit = fitAssembly(model, robot);
-      local.model = model;
-      local.fit.wheels.forEach((wheel, i) => {
-        wheel.rotation.y = local.angle[i]!;
-      });
-      for (const child of fallback) child.visible = false;
-      group.add(model);
-      group.userData.studioCad = 'ready';
-      invalidate();
+  void loadTemplate(distantModelUrl)
+    .then((source) => install(source, 0))
+    .catch(async () => {
+      if (instances.get(group) === local) install(await loadTemplate(fieldModelUrl), 1);
+    })
+    .catch(async () => {
+      if (instances.get(group) === local) install(await loadTemplate(modelUrl), 2);
     })
     .catch(() => {
       if (instances.get(group) !== local) return;
@@ -178,11 +278,11 @@ export function updateStudioRobotWheels(group: Group, state?: RoboticsWorldState
 export function disposeStudioRobotModel(group: Group): void {
   const local = instances.get(group);
   if (!local) return;
+  local.stopDetailUpdates?.();
   local.model?.removeFromParent();
   instances.delete(group);
-  if (--users === 0 && template) {
-    const retired = template;
-    template = undefined;
-    void retired.then(release).catch(() => {});
+  if (--users === 0) {
+    for (const retired of templates.values()) void retired.then(release).catch(() => {});
+    templates.clear();
   }
 }
