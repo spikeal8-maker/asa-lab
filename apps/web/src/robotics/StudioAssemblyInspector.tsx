@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { CheckIcon, InspectIcon, RotateIcon, SearchIcon } from '../electronics/workbench-icons';
+import { AlignIcon, MoveIcon, RulerIcon, UngroupIcon } from '../three-d/three-d-icons';
 import {
   STUDIO_ARM_SENSORS,
   STUDIO_ARM_TOOLS,
@@ -24,8 +26,15 @@ import {
 import creditsUrl from './assets/studio-assemblies-attribution.txt?url';
 import ttCredits from './assets/studio-tt-attribution.txt?url';
 import ev3Credits from './assets/studio-ev3-attribution.txt?url';
+import fabricationCredits from './assets/studio-fabrication/attribution.txt?url';
 import './studio-assembly.css';
 import { StudioEv3Preview } from './StudioEv3Preview';
+import { StudioRoverCatalog } from './StudioRoverCatalog';
+import {
+  roverInspector,
+  type StudioRoverPlacement,
+  type StudioRoverSettings,
+} from './studio-rover';
 
 const mobilePresets = [
   {
@@ -54,6 +63,15 @@ const ready = [
 const all = [...mobilePresets, ...MANIPULATOR_PRESETS];
 const empty: StudioAssemblyDocument = { version: 1, selected: 'user', arms: {} };
 type Gesture = { base: StudioAssemblyDocument; pose?: ArmConfig };
+type RoverPlacement = NonNullable<ReturnType<ReturnType<typeof roverInspector>['placement']>>;
+type RoverDrag = {
+  base: StudioAssemblyDocument;
+  slot: string;
+  pointerId: number;
+  start: { x: number; y: number; z: number };
+  placement: RoverPlacement;
+  next?: StudioRoverPlacement;
+};
 function armSettings({ angles, gripper, tool, toolActive, sensors }: ArmConfig) {
   const installed = STUDIO_ARM_SENSORS.filter(({ id }) => sensors[id]);
   return {
@@ -66,6 +84,13 @@ function armSettings({ angles, gripper, tool, toolActive, sensors }: ArmConfig) 
       : {}),
   };
 }
+const roverModes = [
+  ['select', 'Выбрать деталь', InspectIcon],
+  ['move', 'Переместить деталь', MoveIcon],
+  ['orbit', 'Вращать модель', RotateIcon],
+  ['measure', 'Измерить расстояние', RulerIcon],
+] as const;
+
 const cameraModes = [
   ['perspective', '3D', 'Перспектива'],
   ['top', 'Сверху', 'Вид сверху'],
@@ -86,6 +111,16 @@ export function StudioAssemblyInspector({
   onCommit: (value: StudioAssemblyDocument) => boolean;
 }) {
   const id = value.selected;
+  const rover = id === 'user' || id === 'round' ? id : null;
+  const roverSettings = rover ? value.rovers?.[rover] : undefined;
+  const roverDrag = useRef<RoverDrag | null>(null);
+  const pointerStart = useRef<{ x: number; y: number } | null>(null);
+  const [roverSlot, setRoverSlot] = useState<string | null>(null);
+  const [centerMass, setCenterMass] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
+  const [roverMode, setRoverMode] = useState<(typeof roverModes)[number][0]>('select');
+  const measurementStart = useRef<ReturnType<StudioAssemblyViewport['pickPoint']>>(null);
+  const [measurement, setMeasurement] = useState<'start' | 'finish' | number>('start');
   const gesture = useRef<Gesture | null>(null);
   const [preview, setPreview] = useState<Gesture | null>(null);
   const [view, setView] = useState<StudioAssemblyView>('perspective');
@@ -99,6 +134,9 @@ export function StudioAssemblyInspector({
   const previews = useRef(new Map<StudioAssemblyId, HTMLCanvasElement>());
   const visiblePreviews = useRef(new Set<HTMLCanvasElement>());
   const viewport = useRef<StudioAssemblyViewport | null>(null);
+  const partThumbnail = useCallback((part: string, element: HTMLCanvasElement, yaw?: number) => {
+    void viewport.current?.partThumbnail(part, element, yaw).catch(() => {});
+  }, []);
   const rotateWheels = useCallback(
     (b: number, c: number) => viewport.current?.rotateEv3Wheels(b, c),
     [],
@@ -130,6 +168,14 @@ export function StudioAssemblyInspector({
   }, [value, active]);
 
   useEffect(() => {
+    const drag = roverDrag.current;
+    if (drag && (!active || drag.base !== value)) {
+      roverDrag.current = null;
+      viewport.current?.setRoverDragging(false);
+    }
+  }, [value, active]);
+
+  useEffect(() => {
     const element = canvas.current;
     if (!active || !element) return;
     let viewer: StudioAssemblyViewport;
@@ -153,13 +199,13 @@ export function StudioAssemblyInspector({
     if (!active || !viewer) return;
     let current = true;
     setStatus(null);
-    void viewer.display(id, arm).catch(() => {
+    void viewer.display(id, arm, roverSettings, roverSlot ?? undefined, centerMass).catch(() => {
       if (current) setStatus('model');
     });
     return () => {
       current = false;
     };
-  }, [id, arm, active, loadAttempt]);
+  }, [id, arm, active, loadAttempt, roverSettings, roverSlot, centerMass]);
 
   useEffect(() => {
     const viewer = viewport.current;
@@ -237,6 +283,9 @@ export function StudioAssemblyInspector({
 
   function choose(next: StudioAssemblyId) {
     if (next !== id) {
+      setRoverSlot(null);
+      measurementStart.current = null;
+      setMeasurement('start');
       // Keep an imported legacy profile in the library after browsing another model.
       const arms =
         id === 'arm-articulated-long' && !savedPose && persisted
@@ -245,6 +294,22 @@ export function StudioAssemblyInspector({
       onCommit({ ...value, selected: next, arms });
     }
     selectView('perspective');
+  }
+  function chooseRover(next: 'user' | 'round', chassis: string) {
+    const nextSettings = value.rovers?.[next];
+    onCommit({
+      ...value,
+      selected: next,
+      rovers: {
+        ...value.rovers,
+        [next]: { ...nextSettings, parts: { ...nextSettings?.parts, chassis } },
+      },
+    });
+    setRoverSlot(null);
+    selectView('perspective');
+  }
+  function saveRover(next: StudioRoverSettings) {
+    if (rover) onCommit({ ...value, rovers: { ...value.rovers, [rover]: next } });
   }
   function saveArm(next: ArmConfig) {
     if (!isArm(id)) return;
@@ -304,6 +369,75 @@ export function StudioAssemblyInspector({
     setLibraryView(next);
   }
 
+  function beginRoverDrag(event: React.PointerEvent<HTMLCanvasElement>) {
+    const viewer = viewport.current;
+    if (!viewer || !rover || roverMode !== 'move' || event.button !== 0 || !event.isPrimary) return;
+    const slot = viewer.pickSlot(event.clientX, event.clientY);
+    const placement = slot && roverInspector(rover, roverSettings).placement(slot);
+    if (!slot || !placement) return;
+    const { bounds } = placement;
+    if (bounds.minX === bounds.maxX && bounds.minZ === bounds.maxZ) return;
+    const start = viewer.pickPoint(event.clientX, event.clientY);
+    if (!start) return;
+    viewer.setRoverDragging(true);
+    event.currentTarget.setPointerCapture(event.pointerId);
+    roverDrag.current = { base: value, slot, pointerId: event.pointerId, start, placement };
+    setRoverSlot(slot);
+    setDock(true);
+    showLibrary('assembly');
+  }
+
+  function moveRover(event: React.PointerEvent<HTMLCanvasElement>) {
+    const viewer = viewport.current;
+    const drag = roverDrag.current;
+    if (!viewer || !drag || drag.pointerId !== event.pointerId) return;
+    const point = viewer.roverDragPoint(event.clientX, event.clientY, drag.start.y);
+    if (!point) return;
+    const { selected, bounds } = drag.placement;
+    const x = Math.max(bounds.minX, Math.min(bounds.maxX, selected.x + point.x - drag.start.x));
+    const z = Math.max(bounds.minZ, Math.min(bounds.maxZ, selected.z + point.z - drag.start.z));
+    drag.next = { ...selected, x, z };
+    viewer.previewRoverDrag(drag.slot, x - selected.x, z - selected.z);
+  }
+
+  function finishRoverDrag(pointerId: number, commit: boolean) {
+    const drag = roverDrag.current;
+    if (!drag || drag.pointerId !== pointerId) return false;
+    roverDrag.current = null;
+    viewport.current?.setRoverDragging(false);
+    const selected = drag.placement.selected;
+    const next = drag.next;
+    if (commit && next && drag.base === value && (next.x !== selected.x || next.z !== selected.z)) {
+      saveRover({
+        ...roverSettings,
+        placements: { ...roverSettings?.placements, [drag.slot]: next },
+      });
+    }
+    return true;
+  }
+
+  function pickRover(clientX: number, clientY: number) {
+    if (roverMode === 'orbit') return;
+    if (roverMode === 'measure') {
+      const point = viewport.current?.pickPoint(clientX, clientY);
+      if (!point) return;
+      if (measurementStart.current) {
+        setMeasurement(Math.round(point.distanceTo(measurementStart.current) * 1000));
+        measurementStart.current = null;
+      } else {
+        measurementStart.current = point;
+        setMeasurement('finish');
+      }
+      return;
+    }
+    const slot = viewport.current?.pickSlot(clientX, clientY);
+    if (slot) {
+      setRoverSlot(slot);
+      setDock(true);
+      showLibrary('assembly');
+    }
+  }
+
   const toolbar = (
     <div
       className="studio-assembly-tools"
@@ -324,6 +458,48 @@ export function StudioAssemblyInspector({
           </option>
         ))}
       </select>
+      {rover && (
+        <div className="studio-rover-toolbar" role="group" aria-label="Инструменты сборки">
+          {roverModes.map(([mode, label, Icon]) => (
+            <button
+              type="button"
+              key={mode}
+              aria-label={label}
+              title={label}
+              aria-pressed={roverMode === mode}
+              onClick={() => {
+                setRoverMode(mode);
+                measurementStart.current = null;
+                setMeasurement('start');
+                if (mode === 'move') {
+                  setDock(true);
+                  showLibrary('assembly');
+                }
+              }}
+            >
+              <Icon width={16} height={16} />
+            </button>
+          ))}
+          <button
+            type="button"
+            aria-label="Разнести сборку"
+            title="Разнести сборку"
+            aria-pressed={Boolean(roverSettings?.explode)}
+            onClick={() => saveRover({ ...roverSettings, explode: roverSettings?.explode ? 0 : 1 })}
+          >
+            <UngroupIcon width={16} height={16} />
+          </button>
+          <button
+            type="button"
+            aria-label="Показать центр масс"
+            title="Показать центр масс"
+            aria-pressed={centerMass}
+            onClick={() => setCenterMass((visible) => !visible)}
+          >
+            <AlignIcon width={16} height={16} />
+          </button>
+        </div>
+      )}
       <div className="studio-assembly-views">
         {cameraModes.map(([mode, label, title]) => (
           <button
@@ -379,7 +555,42 @@ export function StudioAssemblyInspector({
             ref={canvas}
             aria-label={'Модель конструкции: ' + selected.label}
             data-tool-position={toolPosition?.map((coordinate) => coordinate.toFixed(6)).join(',')}
+            onPointerDownCapture={beginRoverDrag}
+            onPointerMove={moveRover}
+            onPointerDown={(event) => {
+              pointerStart.current = { x: event.clientX, y: event.clientY };
+            }}
+            onPointerCancel={(event) => {
+              pointerStart.current = null;
+              finishRoverDrag(event.pointerId, false);
+            }}
+            onLostPointerCapture={(event) => {
+              finishRoverDrag(event.pointerId, false);
+            }}
+
+            onPointerUp={(event) => {
+              const start = pointerStart.current;
+              pointerStart.current = null;
+              if (finishRoverDrag(event.pointerId, true)) return;
+              if (
+                !rover ||
+                event.button !== 0 ||
+                !start ||
+                Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5
+              )
+                return;
+              pickRover(event.clientX, event.clientY);
+            }}
           />
+          {rover && roverMode === 'measure' && (
+            <output className="studio-rover-measurement" aria-live="polite">
+              {measurement === 'start'
+                ? 'Выберите первую точку'
+                : measurement === 'finish'
+                  ? 'Выберите вторую точку'
+                  : `Расстояние: ${measurement} мм`}
+            </output>
+          )}
           <button
             className="studio-assembly-dock-toggle"
             type="button"
@@ -426,21 +637,22 @@ export function StudioAssemblyInspector({
               rotateWheels={rotateWheels}
             />
           )}
-          <div className="studio-assembly-library-switch" role="group" aria-label="Компоненты">
-            <button
-              type="button"
-              aria-pressed={libraryView === 'catalog'}
-              onClick={() => showLibrary('catalog')}
-            >
-              Каталог
-            </button>
-            <button
-              type="button"
-              aria-pressed={libraryView === 'assembly'}
-              onClick={() => showLibrary('assembly')}
-            >
-              Сборка
-            </button>
+          <div className="studio-assembly-library-heading">
+            <h2>Компоненты</h2>
+            {rover && (
+              <button
+                type="button"
+                aria-label="Найти деталь"
+                title="Найти деталь"
+                aria-pressed={showSearch}
+                onClick={() => {
+                  showLibrary('catalog');
+                  setShowSearch((visible) => !visible);
+                }}
+              >
+                <SearchIcon width={16} height={16} />
+              </button>
+            )}
           </div>
           {libraryView === 'catalog' ? (
             <section aria-label="Готовые роботы" hidden={!dock}>
@@ -465,13 +677,37 @@ export function StudioAssemblyInspector({
                         else previews.current.delete(preset.id);
                       }}
                     />
+                    {id === preset.id && (
+                      <CheckIcon
+                        className="studio-assembly-current-preset"
+                        width={16}
+                        height={16}
+                      />
+                    )}
                     <strong>{preset.label}</strong>
                     <small>{preset.description}</small>
                   </button>
                 ))}
               </div>
             </section>
-          ) : (
+          ) : null}
+          <div className="studio-assembly-library-switch" role="group" aria-label="Компоненты">
+            <button
+              type="button"
+              aria-pressed={libraryView === 'catalog'}
+              onClick={() => showLibrary('catalog')}
+            >
+              Каталог
+            </button>
+            <button
+              type="button"
+              aria-pressed={libraryView === 'assembly'}
+              onClick={() => showLibrary('assembly')}
+            >
+              Сборка
+            </button>
+          </div>
+          {libraryView === 'assembly' && !rover && (
             <section className="studio-assembly-parts" aria-label="Состав сборки">
               <h3>{selected.label}</h3>
               <ul>
@@ -488,6 +724,23 @@ export function StudioAssemblyInspector({
                 )}
               </ul>
             </section>
+          )}
+          {rover && (
+            <StudioRoverCatalog
+              key={rover + '/' + showSearch}
+              model={rover}
+              settings={roverSettings}
+              view={libraryView}
+              selectedSlot={roverSlot}
+              onSelectSlot={setRoverSlot}
+              onChange={saveRover}
+              onChangeModel={chooseRover}
+              centerMass={centerMass}
+              onCenterMass={setCenterMass}
+              thumbnail={partThumbnail}
+              editingPlacement={roverMode === 'move'}
+              showSearch={showSearch}
+            />
           )}
           {arm && (
             <section className="studio-arm-controls" aria-label="Управление манипулятором">
@@ -608,6 +861,9 @@ export function StudioAssemblyInspector({
             <summary>Источники моделей</summary>
             <a href={creditsUrl} target="_blank" rel="noreferrer">
               Сборки и манипуляторы
+            </a>
+            <a href={fabricationCredits} target="_blank" rel="noreferrer">
+              Файлы деталей и лицензии
             </a>
             <a href={ttCredits} target="_blank" rel="noreferrer">
               Комплектующие TT

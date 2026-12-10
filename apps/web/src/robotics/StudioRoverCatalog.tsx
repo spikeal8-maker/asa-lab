@@ -1,0 +1,492 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { CheckIcon } from '../electronics/workbench-icons';
+import { roverInspector, type StudioRoverSettings } from './studio-rover';
+import files from './assets/studio-fabrication/manifest.json';
+
+type FileEntry = { filename: string; label: string; asset?: string };
+
+const partFiles: Record<string, readonly FileEntry[]> = files;
+const urls = import.meta.glob<string>('./assets/studio-fabrication/*.{stl,dxf,step,zip,asset}', {
+  eager: true,
+  import: 'default',
+  query: '?url',
+});
+
+function downloads(id: string, chassis: string | null) {
+  const author = chassis === 'chassis-user-platform' || chassis === 'chassis-user-platform-wide';
+  const round = chassis === 'chassis-round-160';
+  const oval = chassis === 'chassis-user-oval';
+  const mounts = [
+    (author || round) && id === 'sensor-hcsr04' && 'range-eye-holder-hcsr04-v7',
+    (author || round) && id === 'sensor-ping3' && 'range-eye-holder-ping-v7',
+    (author || round) && id === 'driver-l298n' && 'board-spacer-4-v7',
+    author && id === 'caster-swivel-21' && 'caster-riser-user',
+    (author || oval) && id === 'caster-ball' && 'caster-adapter-v5',
+    (author || oval) && id === 'servo-sg90' && 'pusher-arm-v6',
+    oval && id === 'servo-sg90' && 'servo-adapter-oval-v5',
+  ];
+  return [id, ...mounts].flatMap((key) => (key ? (partFiles[key] ?? []) : []));
+}
+
+const categories = [
+  ['chassis', 'Шасси'],
+  ['motor', 'Моторы'],
+  ['wheel', 'Колёса'],
+  ['electronics', 'Платы'],
+  ['battery', 'Питание'],
+  ['sensor', 'Датчики'],
+  ['support', 'Крепления'],
+] as const;
+
+type Thumbnail = (id: string, canvas: HTMLCanvasElement, yaw?: number) => void;
+
+function PartPreview({
+  id,
+  thumbnail,
+  large = false,
+}: {
+  id: string;
+  thumbnail: Thumbnail;
+  large?: boolean;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const drag = useRef<{ x: number; yaw: number } | null>(null);
+  const yaw = useRef(0);
+
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    yaw.current = 0;
+    let visible = false;
+    const render = () => {
+      if (visible) thumbnail(id, canvas, yaw.current);
+    };
+    const visibility = new IntersectionObserver(([entry]) => {
+      visible = entry?.isIntersecting ?? false;
+      render();
+    });
+    const resize = new ResizeObserver(render);
+    visibility.observe(canvas);
+    resize.observe(canvas);
+    return () => {
+      visibility.disconnect();
+      resize.disconnect();
+    };
+  }, [id, thumbnail]);
+
+  return (
+    <canvas
+      ref={ref}
+      className={large ? 'studio-rover-preview studio-rover-preview-large' : 'studio-rover-preview'}
+      aria-hidden="true"
+      onPointerDown={(event) => {
+        if (!large || event.button !== 0) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = { x: event.clientX, yaw: yaw.current };
+      }}
+      onPointerMove={(event) => {
+        if (!drag.current) return;
+        yaw.current = drag.current.yaw + (event.clientX - drag.current.x) * 0.02;
+        thumbnail(id, event.currentTarget, yaw.current);
+      }}
+      onLostPointerCapture={() => {
+        drag.current = null;
+      }}
+    />
+  );
+}
+
+export function StudioRoverCatalog({
+  model,
+  settings,
+  view,
+  selectedSlot,
+  onSelectSlot,
+  onChange,
+  onChangeModel,
+  centerMass,
+  onCenterMass,
+  thumbnail,
+  editingPlacement,
+  showSearch,
+}: {
+  model: 'user' | 'round';
+  settings: StudioRoverSettings | undefined;
+  view: 'catalog' | 'assembly';
+  selectedSlot: string | null;
+  onSelectSlot: (slot: string | null) => void;
+  onChange: (settings: StudioRoverSettings) => void;
+  onChangeModel: (model: 'user' | 'round', chassis: string) => void;
+  centerMass: boolean;
+  onCenterMass: (visible: boolean) => void;
+  thumbnail: Thumbnail;
+  editingPlacement: boolean;
+  showSearch: boolean;
+}) {
+  const [detail, setDetail] = useState<string | null>(null);
+  const [category, setCategory] = useState<string>('chassis');
+  const [search, setSearch] = useState('');
+  const assembly = useMemo(() => roverInspector(model, settings), [model, settings]);
+  const catalog = Array.from(
+    new Map(
+      assembly.slots.flatMap(({ choices }) => choices.map((part) => [part.id, part] as const)),
+    ).values(),
+  );
+  const chassis = assembly.slots.find(({ id }) => id === 'chassis')?.installed ?? null;
+  const needle = (showSearch ? search.trim() : '').toLocaleLowerCase('ru');
+  const visible = catalog.filter(
+    (part) =>
+      !part.hidden &&
+      (part.category !== 'chassis' ||
+        ['chassis-user-platform-wide', 'chassis-round-160'].includes(part.id)) &&
+      (needle
+        ? [part.label, part.id, part.description].join(' ').toLocaleLowerCase('ru').includes(needle)
+        : part.category === category),
+  );
+  const detailSlots =
+    view === 'catalog' && detail
+      ? assembly.slots.filter(({ choices }) => choices.some(({ id }) => id === detail))
+      : [];
+  const slot =
+    detailSlots.length > 0
+      ? (detailSlots.find(({ id }) => id === selectedSlot) ??
+        detailSlots.find(({ choices }) =>
+          choices.some(({ id, allowed }) => id === detail && allowed),
+        ) ??
+        detailSlots[0])
+      : view === 'assembly'
+        ? assembly.slots.find(({ id }) => id === selectedSlot)
+        : undefined;
+  const shown = slot?.choices.find(
+    ({ id }) => id === (view === 'catalog' ? detail : slot.installed),
+  );
+  const placement = view === 'assembly' && slot ? assembly.placement(slot.id) : null;
+  const availableFiles = shown ? downloads(shown.id, chassis) : [];
+
+  function setPart(slotId: string, part: string | null) {
+    if (slotId === 'chassis' && part === 'chassis-round-160' && model !== 'round') {
+      onChangeModel('round', part);
+      return;
+    }
+    if (slotId === 'chassis' && part === 'chassis-user-platform-wide' && model !== 'user') {
+      onChangeModel('user', part);
+      return;
+    }
+    onChange({ ...settings, parts: { ...settings?.parts, [slotId]: part } });
+  }
+
+  function place(next: NonNullable<StudioRoverSettings['placements']>[string]) {
+    if (slot) onChange({ ...settings, placements: { ...settings?.placements, [slot.id]: next } });
+  }
+
+  return (
+    <section className="studio-rover-catalog" aria-label="Компоненты робота">
+      {view === 'assembly'
+        ? !slot && (
+            <ul className="studio-rover-slot-list">
+              {assembly.slots.map((item) => {
+                const installed = item.choices.find(({ id }) => id === item.installed);
+                return (
+                  <li key={item.id}>
+                    <button type="button" onClick={() => onSelectSlot(item.id)}>
+                      {installed && <PartPreview id={installed.id} thumbnail={thumbnail} />}
+                      <span>
+                        <small>{item.label}</small>
+                        {installed?.label ?? 'Пусто'}
+                      </span>
+                    </button>
+                    {installed && (
+                      <button
+                        type="button"
+                        aria-label={'Снять: ' + item.label}
+                        onClick={() => setPart(item.id, null)}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )
+        : !shown && (
+            <>
+              {showSearch && (
+                <input
+                  type="search"
+                  aria-label="Найти деталь"
+                  placeholder="Найти деталь"
+                  value={search}
+                  onChange={(event) => setSearch(event.currentTarget.value)}
+                />
+              )}
+              <label className="studio-rover-category-mobile">
+                <select
+                  aria-label="Категории компонентов"
+                  value={category}
+                  onChange={(event) => {
+                    setSearch('');
+                    setCategory(event.currentTarget.value);
+                  }}
+                >
+                  {categories.map(([id, label]) => (
+                    <option key={id} value={id}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div
+                className="studio-rover-categories"
+                role="group"
+                aria-label="Категории компонентов"
+              >
+                {categories.map(([id, label]) => (
+                  <button
+                    type="button"
+                    key={id}
+                    aria-pressed={!needle && category === id}
+                    onClick={() => {
+                      setSearch('');
+                      setCategory(id);
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {visible.length > 0 ? (
+                <ul className="studio-rover-card-list">
+                  {visible.map((option) => (
+                    <li key={option.id}>
+                      <button
+                        type="button"
+                        aria-pressed={detail === option.id}
+                        onClick={() => setDetail(option.id)}
+                      >
+                        <PartPreview id={option.id} thumbnail={thumbnail} />
+                        <strong>{option.label}</strong>
+                        {option.spec && <small>{option.spec}</small>}
+                        {assembly.slots.some(({ installed }) => installed === option.id) && (
+                          <span
+                            className="studio-rover-installed-mark"
+                            role="img"
+                            aria-label="Установлено"
+                          >
+                            <CheckIcon width={14} height={14} />
+                          </span>
+                        )}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p role="status">Детали не найдены</p>
+              )}
+            </>
+          )}
+      {slot && (
+        <button
+          type="button"
+          className="studio-rover-back"
+          onClick={() => {
+            setDetail(null);
+            onSelectSlot(null);
+          }}
+        >
+          {view === 'catalog' ? 'К каталогу' : 'К составу сборки'}
+        </button>
+      )}
+      {view === 'assembly' && slot && !shown && <p>{slot.label} · деталь не установлена</p>}
+      {shown && slot && (
+        <div className="studio-rover-part-detail">
+          <h3>{shown.label}</h3>
+          <PartPreview id={shown.id} thumbnail={thumbnail} large />
+          {shown.description && <p>{shown.description}</p>}
+          {view === 'catalog' && (
+            <>
+              {detailSlots.length > 1 && (
+                <label>
+                  Место установки
+                  <select value={slot.id} onChange={(event) => onSelectSlot(event.target.value)}>
+                    {detailSlots.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {shown.id !== slot.installed && (
+                <button
+                  type="button"
+                  disabled={!shown.allowed}
+                  onClick={() => setPart(slot.id, shown.id)}
+                >
+                  Установить
+                </button>
+              )}
+              {!shown.allowed && shown.reason && <p>{shown.reason}</p>}
+            </>
+          )}
+          {view === 'assembly' && (
+            <button type="button" onClick={() => setPart(slot.id, null)}>
+              Снять деталь
+            </button>
+          )}
+          {availableFiles.length > 0 && (
+            <>
+              <h4>Файлы детали</h4>
+              <ul className="studio-rover-file-list">
+                {availableFiles.map(({ filename, label, asset }) => (
+                  <li key={filename}>
+                    <a
+                      href={urls['./assets/studio-fabrication/' + (asset ?? filename)]}
+                      download={filename}
+                    >
+                      Скачать {filename}
+                    </a>
+                    <small>{label}</small>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
+      {editingPlacement && !placement && view === 'assembly' && (
+        <p>Выберите установленную деталь с доступным размещением.</p>
+      )}
+      {placement && (
+        <fieldset className="studio-rover-placement">
+          <legend>Размещение детали</legend>
+          {editingPlacement && (
+            <div className="studio-rover-placement-coordinates">
+              {(
+                [
+                  ['x', placement.bounds.minX, placement.bounds.maxX],
+                  ['y', placement.bounds.minY, placement.bounds.maxY],
+                  ['z', placement.bounds.minZ, placement.bounds.maxZ],
+                ] as const
+              ).map(([axis, min, max]) => (
+                <label key={axis}>
+                  {axis.toUpperCase()}, мм
+                  <input
+                    key={placement.selected[axis]}
+                    type="number"
+                    min={min * 1000}
+                    max={max * 1000}
+                    step="any"
+                    defaultValue={Math.round(placement.selected[axis] * 1000)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') event.currentTarget.blur();
+                    }}
+                    onBlur={(event) => {
+                      const input = event.currentTarget;
+                      const value = input.valueAsNumber / 1000;
+                      if (!input.validity.valid || !Number.isFinite(value)) {
+                        input.value = String(Math.round(placement.selected[axis] * 1000));
+                      } else if (value !== Math.round(placement.selected[axis] * 1000) / 1000) {
+                        place({ ...placement.selected, [axis]: value });
+                      }
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
+          )}
+          {placement.decks.length > 0 && (
+            <label>
+              Ярус
+              <select
+                value={placement.selected.deck}
+                onChange={(event) => {
+                  const deck = placement.decks.find(({ id }) => id === event.target.value);
+                  if (deck) place({ ...placement.selected, deck: deck.id, y: 0 });
+                }}
+              >
+                {placement.decks.map(({ id, label }) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {placement.presets.length > 0 && (
+            <label>
+              Положение
+              <select
+                value=""
+                onChange={(event) => {
+                  const preset = placement.presets.find(({ id }) => id === event.target.value);
+                  if (preset) {
+                    const { x, y, z, rotation, deck } = preset;
+                    place({ x, y, z, rotation, deck });
+                  }
+                }}
+              >
+                <option value="" disabled>
+                  Выбрать положение
+                </option>
+                {placement.presets.map(({ id, label }) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </fieldset>
+      )}
+      {view === 'assembly' && (
+        <div className="studio-rover-assembly-options">
+          <label>
+            Разнести детали · {Math.round((settings?.explode ?? 0) * 100)}%
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={settings?.explode ?? 0}
+              onChange={(event) =>
+                onChange({ ...settings, explode: event.currentTarget.valueAsNumber })
+              }
+            />
+          </label>
+          <details>
+            <summary>Баланс</summary>
+            <label>
+              <input
+                type="checkbox"
+                checked={centerMass}
+                onChange={(event) => onCenterMass(event.currentTarget.checked)}
+              />
+              Показать центр масс
+            </label>
+            <dl>
+              <dt>Масса</dt>
+              <dd>{Math.round(assembly.massKg * 1000)} г</dd>
+              <dt>Центр масс X / Y / Z</dt>
+              <dd>
+                {[assembly.center.x, assembly.center.y, assembly.center.z]
+                  .map((coordinate) => Math.round(coordinate * 1000))
+                  .join(' / ')}{' '}
+                мм
+              </dd>
+              <dt>Запас до края опор</dt>
+              <dd>{Math.round(assembly.stability.minimumMargin * 1000)} мм</dd>
+            </dl>
+          </details>
+          {assembly.issues.length > 0 && (
+            <ul aria-label="Проверка сборки">
+              {assembly.issues.map(({ slot, text }) => (
+                <li key={slot + text}>{text}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

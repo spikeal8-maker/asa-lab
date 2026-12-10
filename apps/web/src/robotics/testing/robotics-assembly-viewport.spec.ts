@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createInitialRoboticsProject, parseRoboticsProject } from '@asa-lab/robotics/document';
 import { Box3, CustomBlending, Group, type Scene } from 'three';
 import { afterEach, expect, it, vi } from 'vitest';
+import fabrication from '../assets/studio-fabrication/manifest.json';
 import { createManipulatorConfig } from '../studio-arm-model.js';
 import { StudioAssemblyViewport } from '../studio-assembly-model';
 
@@ -25,6 +31,76 @@ afterEach(() => {
   vi.unstubAllGlobals();
   render.mockReset();
   setViewport.mockReset();
+});
+
+it('reopens the selected platform and keeps the TT and N20 builds independent', () => {
+  const project = {
+    ...createInitialRoboticsProject(),
+    studioAssembly: {
+      version: 1,
+      selected: 'user',
+      arms: {},
+      rovers: {
+        user: {
+          parts: {
+            chassis: 'chassis-user-platform-wide',
+            motorLeft: 'motor-tt',
+            sensor: 'sensor-hcsr04',
+          },
+          placements: { sensor: { x: 0.02, deck: 'upper' } },
+        },
+        round: {
+          parts: {
+            chassis: 'chassis-round-160',
+            motorLeft: 'motor-n20',
+            sensor: 'sensor-hcsr04',
+          },
+          placements: { sensor: { x: -0.02, deck: 'underUpper' } },
+        },
+      },
+    },
+  };
+  expect(parseRoboticsProject(project)).toMatchObject({
+    ok: true,
+    project: { studioAssembly: project.studioAssembly },
+  });
+  const edited = {
+    ...project.studioAssembly,
+    selected: 'round',
+    rovers: {
+      ...project.studioAssembly.rovers,
+      user: {
+        ...project.studioAssembly.rovers.user,
+        parts: { ...project.studioAssembly.rovers.user.parts, sensor: 'sensor-ping3' },
+      },
+    },
+  };
+  const save = parseRoboticsProject({ ...project, studioAssembly: edited });
+  expect(save.ok).toBe(true);
+  if (!save.ok) throw new Error('Expected the edited Studio assembly to be valid');
+
+  const reloaded = parseRoboticsProject(JSON.parse(JSON.stringify(save.project)));
+  expect(reloaded).toMatchObject({ ok: true, project: { studioAssembly: edited } });
+});
+
+it.each([
+  [
+    'wheel-tt65',
+    'TT65-whole-wheel.stl',
+    '57bc1221fe9003b6f49c6bc4e0b57597c64e24c2f779e82c207a962c22e23d82',
+  ],
+  [
+    'chassis-user-platform-wide',
+    'user-platform-200x148x4-v21.stl',
+    'd9dfa103b3c932e402cddd9277375ca6f3aa81e4fd721663e2d93403bc643adc',
+  ],
+] as const)('lists the original fabrication download for %s', (part, filename, sha256) => {
+  expect(fabrication[part]).toContainEqual(
+    expect.objectContaining({ filename, kind: 'fabrication' }),
+  );
+  const directory = dirname(fileURLToPath(import.meta.url));
+  const file = readFileSync(resolve(directory, '../assets/studio-fabrication', filename));
+  expect(createHash('sha256').update(file).digest('hex')).toBe(sha256);
 });
 
 it('keeps the workspace at the arm base after lowering the tool and reopening that pose', async () => {

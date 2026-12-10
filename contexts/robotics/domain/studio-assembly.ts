@@ -1,3 +1,5 @@
+import { roverSlots } from './studio-rover-slots.js';
+
 /** Authored configurations explored in Studio's assembly inspector. Runtime positions,
  * cameras and the simulated robot stay in their own contracts. */
 export type StudioArmPreset = 'arm-articulated' | 'arm-parallel' | 'arm-articulated-long';
@@ -95,7 +97,29 @@ export interface StudioArmSettings {
   readonly toolActive: boolean;
   readonly sensors?: Readonly<Partial<Record<StudioArmSensor, boolean>>>;
 }
+export type StudioRoverPreset = 'user' | 'round';
+export interface StudioRoverPlacement {
+  readonly x?: number;
+  readonly y?: number;
+  readonly z?: number;
+  readonly rotation?: number;
+  readonly deck?: string;
+}
+export interface StudioRoverSettings {
+  readonly parts?: Readonly<Record<string, string | null>>;
+  readonly placements?: Readonly<Record<string, StudioRoverPlacement>>;
+  readonly explode?: number;
+  readonly lineSensorCount?: number;
+  readonly servoAngle?: number;
+  readonly servoLevel?: 'lower' | 'upper';
+  readonly lineSensorLayout?: 'terrain' | 'front' | 'inset' | 'narrow' | 'wide';
+  readonly roundLineLayout?: 'terrain' | 'front' | 'wide' | 'near';
+  readonly roundRangeMount?: 'upper' | 'under';
+  readonly powerSwitchOn?: boolean;
+  readonly accessoryPowerOn?: boolean;
+}
 export interface StudioAssemblyDocument {
+  readonly rovers?: Readonly<Partial<Record<StudioRoverPreset, StudioRoverSettings>>>;
   readonly version: 1;
   readonly selected: StudioAssemblyPreset;
   readonly arms: Readonly<Partial<Record<StudioArmPreset, StudioArmSettings>>>;
@@ -127,12 +151,12 @@ function record(value: unknown, allowed: readonly string[]): Record<string, unkn
 }
 function numberIn(value: unknown, min: number, max: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
-    throw new Error('Настройка манипулятора выходит за допустимые пределы.');
+    throw new Error('Настройка сборки выходит за допустимые пределы.');
   }
   return value;
 }
 export function parseStudioAssembly(value: unknown): StudioAssemblyDocument {
-  const source = record(value, ['version', 'selected', 'arms']);
+  const source = record(value, ['version', 'selected', 'arms', 'rovers']);
   const { selected, version } = source;
   if (
     version !== 1 ||
@@ -181,5 +205,75 @@ export function parseStudioAssembly(value: unknown): StudioAssemblyDocument {
       ...(Object.keys(sensors).length ? { sensors } : {}),
     };
   }
-  return { version, selected: selected as StudioAssemblyPreset, arms };
+  const rovers: Partial<Record<StudioRoverPreset, StudioRoverSettings>> = {};
+  if ('rovers' in source) {
+    const savedRovers = record(source.rovers, ['user', 'round']);
+    for (const id of ['user', 'round'] as const)
+      if (Object.hasOwn(savedRovers, id)) rovers[id] = parseStudioRover(id, savedRovers[id]);
+  }
+  return {
+    version,
+    selected: selected as StudioAssemblyPreset,
+    arms,
+    ...(Object.keys(rovers).length ? { rovers } : {}),
+  };
+}
+
+function parseStudioRover(id: StudioRoverPreset, value: unknown): StudioRoverSettings {
+  const layouts = {
+    servoLevel: ['upper', 'lower'],
+    lineSensorLayout: ['terrain', 'front', 'inset', 'narrow', 'wide'],
+    roundLineLayout: ['terrain', 'front', 'wide', 'near'],
+    roundRangeMount: ['upper', 'under'],
+  };
+  const flags = ['powerSwitchOn', 'accessoryPowerOn'] as const;
+  const source = record(value, [
+    'parts',
+    'placements',
+    'explode',
+    'lineSensorCount',
+    'servoAngle',
+    ...Object.keys(layouts),
+    ...flags,
+  ]);
+  const slots = roverSlots[id];
+  const parts: Record<string, string | null> = {};
+  if ('parts' in source)
+    for (const [slot, part] of Object.entries(record(source.parts, Object.keys(slots)))) {
+      if (part !== null && (typeof part !== 'string' || !slots[slot]?.includes(part)))
+        throw new Error('Деталь несовместима с выбранной платформой.');
+      parts[slot] = part;
+    }
+  const placements: Record<string, StudioRoverPlacement> = {};
+  if ('placements' in source)
+    for (const [slot, raw] of Object.entries(record(source.placements, Object.keys(slots)))) {
+      const pose = record(raw, ['x', 'y', 'z', 'rotation', 'deck']);
+      for (const axis of ['x', 'y', 'z']) if (axis in pose) numberIn(pose[axis], -0.25, 0.25);
+      if ('rotation' in pose) numberIn(pose.rotation, -Math.PI * 2, Math.PI * 2);
+      if (
+        'deck' in pose &&
+        (typeof pose.deck !== 'string' ||
+          !['mount', 'base', 'upper', 'underUpper', 'underside'].includes(pose.deck))
+      )
+        throw new Error('Неизвестный ярус крепления.');
+      placements[slot] = { ...pose };
+    }
+  if ('explode' in source) numberIn(source.explode, 0, 1);
+  if ('servoAngle' in source) numberIn(source.servoAngle, 0, 180);
+  if (
+    'lineSensorCount' in source &&
+    (typeof source.lineSensorCount !== 'number' || ![1, 2, 3].includes(source.lineSensorCount))
+  )
+    throw new Error('Недопустимое число датчиков.');
+  for (const flag of flags)
+    if (flag in source && typeof source[flag] !== 'boolean')
+      throw new Error('Некорректное положение выключателя.');
+  for (const [key, allowed] of Object.entries(layouts))
+    if (key in source && (typeof source[key] !== 'string' || !allowed.includes(source[key])))
+      throw new Error('Неизвестная компоновка робота.');
+  return {
+    ...source,
+    ...('parts' in source ? { parts } : {}),
+    ...('placements' in source ? { placements } : {}),
+  } as StudioRoverSettings;
 }
