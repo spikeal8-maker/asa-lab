@@ -1,7 +1,7 @@
 /** Authored configurations explored in Studio's assembly inspector. Runtime positions,
  * cameras and the simulated robot stay in their own contracts. */
 export type StudioArmPreset = 'arm-articulated' | 'arm-parallel' | 'arm-articulated-long';
-export type StudioAssemblyPreset = 'user' | 'round' | StudioArmPreset;
+export type StudioAssemblyPreset = 'user' | 'round' | 'ev3' | StudioArmPreset;
 export interface StudioArmSettings {
   readonly angles: readonly number[];
   readonly gripper: number;
@@ -49,7 +49,10 @@ export function parseStudioAssembly(value: unknown): StudioAssemblyDocument {
   const { selected, version } = source;
   if (
     version !== 1 ||
-    (selected !== 'user' && selected !== 'round' && !presets.includes(selected as StudioArmPreset))
+    (selected !== 'user' &&
+      selected !== 'round' &&
+      selected !== 'ev3' &&
+      !presets.includes(selected as StudioArmPreset))
   ) {
     throw new Error('Неизвестная модель или версия конфигурации робота.');
   }

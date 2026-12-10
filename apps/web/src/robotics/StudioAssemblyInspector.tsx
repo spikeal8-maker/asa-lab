@@ -17,11 +17,28 @@ import {
 } from './studio-assembly-model';
 import creditsUrl from './assets/studio-assemblies-attribution.txt?url';
 import ttCredits from './assets/studio-tt-attribution.txt?url';
+import ev3Credits from './assets/studio-ev3-attribution.txt?url';
 import './studio-assembly.css';
 
 const mobilePresets = [
-  { id: 'user', label: 'Авторский', description: 'TT · колёса 65 мм' },
-  { id: 'round', label: 'Компактный', description: 'N20 · колёса 42 мм' },
+  {
+    id: 'user',
+    label: 'Авторский',
+    optionLabel: 'Авторская · TT',
+    description: 'TT · колёса 65 мм',
+  },
+  {
+    id: 'round',
+    label: 'Компактный',
+    optionLabel: 'Круглая · N20',
+    description: 'N20 · колёса 42 мм',
+  },
+  {
+    id: 'ev3',
+    label: 'LEGO Education EV3',
+    optionLabel: 'LEGO Education EV3',
+    description: 'Учебная сборка',
+  },
 ] as const;
 const ready = [
   ...mobilePresets,
@@ -52,11 +69,14 @@ export function StudioAssemblyInspector({
   const gesture = useRef<Gesture | null>(null);
   const [preview, setPreview] = useState<Gesture | null>(null);
   const [view, setView] = useState<StudioAssemblyView>('perspective');
+  const requestedView = useRef(view);
   const [dock, setDock] = useState(true);
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState<'webgl' | 'model' | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [focusCard, setFocusCard] = useState<StudioAssemblyId | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const previews = useRef(new Map<StudioAssemblyId, HTMLCanvasElement>());
+  const visiblePreviews = useRef(new Set<HTMLCanvasElement>());
   const viewport = useRef<StudioAssemblyViewport | null>(null);
   const selected = all.find((p) => p.id === id)!;
   const savedPose = isArm(id) ? value.arms[id] : undefined;
@@ -84,10 +104,11 @@ export function StudioAssemblyInspector({
     let viewer: StudioAssemblyViewport;
     try {
       viewer = new StudioAssemblyViewport(element);
+      viewer.fit(requestedView.current);
       viewport.current = viewer;
-      setStatus('');
+      setStatus(null);
     } catch {
-      setStatus('Для просмотра этой 3D-сборки требуется WebGL 2.');
+      setStatus('webgl');
       return;
     }
     return () => {
@@ -100,32 +121,56 @@ export function StudioAssemblyInspector({
     const viewer = viewport.current;
     if (!active || !viewer) return;
     let current = true;
-    void viewer
-      .display(id, arm)
-      .then(() => {
-        if (current) setStatus('');
-      })
-      .catch(() => {
-        if (current) setStatus('Не удалось загрузить модель сборки.');
-      });
+    setStatus(null);
+    void viewer.display(id, arm).catch(() => {
+      if (current) setStatus('model');
+    });
     return () => {
       current = false;
     };
-  }, [id, arm, active]);
+  }, [id, arm, active, loadAttempt]);
 
   useEffect(() => {
     const viewer = viewport.current;
     if (!active || !dock || !viewer) return;
-    const observer = new ResizeObserver((entries) => {
+    const visible = visiblePreviews.current;
+    const resize = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const card = entry.target as HTMLCanvasElement;
+        if (!visible.has(card)) continue;
         const preset = card.dataset.preset as StudioAssemblyId;
         void viewer.thumbnail(preset, card).catch(() => {});
       }
     });
-    for (const item of previews.current.values()) observer.observe(item);
-    return () => observer.disconnect();
-  }, [dock, active]);
+    // The viewport root also accounts for clipping by the scrollable library.
+    const intersection =
+      typeof IntersectionObserver === 'undefined'
+        ? undefined
+        : new IntersectionObserver((entries) => {
+            for (const entry of entries) {
+              const card = entry.target as HTMLCanvasElement;
+              if (entry.isIntersecting) {
+                visible.add(card);
+                resize.observe(card);
+              } else {
+                visible.delete(card);
+                resize.unobserve(card);
+              }
+            }
+          });
+    for (const card of previews.current.values()) {
+      if (intersection) intersection.observe(card);
+      else {
+        visible.add(card);
+        resize.observe(card);
+      }
+    }
+    return () => {
+      intersection?.disconnect();
+      resize.disconnect();
+      visible.clear();
+    };
+  }, [dock, active, choices]);
 
   useEffect(() => {
     const viewer = viewport.current;
@@ -142,6 +187,7 @@ export function StudioAssemblyInspector({
       stop();
       if (document.hidden || media.matches) return;
       timer = window.setInterval(() => {
+        if (!visiblePreviews.current.has(element)) return;
         const rect = element.getBoundingClientRect();
         if (!rect.width || rect.bottom < 0 || rect.top > innerHeight) return;
         angle += 0.09;
@@ -167,8 +213,7 @@ export function StudioAssemblyInspector({
           : value.arms;
       onCommit({ ...value, selected: next, arms });
     }
-    setView('perspective');
-    viewport.current?.fit('perspective');
+    selectView('perspective');
   }
   function saveArm(next: ArmConfig) {
     if (!isArm(id)) return;
@@ -217,10 +262,11 @@ export function StudioAssemblyInspector({
       setPreview(null);
     },
   };
-  const selectView = (mode: StudioAssemblyView) => {
+  function selectView(mode: StudioAssemblyView) {
+    requestedView.current = mode;
     setView(mode);
     viewport.current?.fit(mode);
-  };
+  }
 
   return (
     <section
@@ -236,11 +282,9 @@ export function StudioAssemblyInspector({
         >
           {choices.map((preset) => (
             <option key={preset.id} value={preset.id}>
-              {preset.id === 'user'
-                ? 'Авторская · TT'
-                : preset.id === 'round'
-                  ? 'Круглая · N20'
-                  : 'Манипулятор · ' + preset.label.toLowerCase()}
+              {'optionLabel' in preset
+                ? preset.optionLabel
+                : 'Манипулятор · ' + preset.label.toLowerCase()}
             </option>
           ))}
         </select>
@@ -299,10 +343,22 @@ export function StudioAssemblyInspector({
             aria-label={'Модель конструкции: ' + selected.label}
             data-tool-position={toolPosition?.map((coordinate) => coordinate.toFixed(6)).join(',')}
           />
-          {status && (
+          {status === 'webgl' && (
             <p role="status" className="studio-assembly-status">
-              {status}
+              Для просмотра этой 3D-сборки требуется WebGL 2.
             </p>
+          )}
+          {status === 'model' && (
+            <div className="studio-assembly-status">
+              <p role="status">Не удалось загрузить модель сборки.</p>
+              <button
+                type="button"
+                style={{ pointerEvents: 'auto' }}
+                onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+              >
+                Повторить загрузку
+              </button>
+            </div>
           )}
           <span className="studio-assembly-field-model">На поле · Авторская TT</span>
         </div>
@@ -446,6 +502,9 @@ export function StudioAssemblyInspector({
             </a>
             <a href={ttCredits} target="_blank" rel="noreferrer">
               Комплектующие TT
+            </a>
+            <a href={ev3Credits} target="_blank" rel="noreferrer">
+              Сборка EV3
             </a>
           </details>
         </aside>

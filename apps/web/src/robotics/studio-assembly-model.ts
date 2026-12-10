@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
@@ -9,10 +10,13 @@ import {
 } from './studio-arm-model.js';
 import userUrl from './assets/studio-tt.glb?url';
 import roundUrl from './assets/studio-round.glb?url';
+import ev3Url from './assets/studio-ev3.glb?url';
 
-export type StudioAssemblyId = 'user' | 'round' | ArmPresetId;
+export type StudioAssemblyId = StudioAssemblyDocument['selected'];
 export type StudioAssemblyView = 'perspective' | 'top' | 'front';
-export const isArm = (id: StudioAssemblyId): id is ArmPresetId => id !== 'user' && id !== 'round';
+type RoverPresetId = Exclude<StudioAssemblyId, ArmPresetId>;
+const roverUrls: Record<RoverPresetId, string> = { user: userUrl, round: roundUrl, ev3: ev3Url };
+export const isArm = (id: StudioAssemblyId): id is ArmPresetId => !Object.hasOwn(roverUrls, id);
 
 function litScene() {
   const scene = new THREE.Scene();
@@ -64,9 +68,9 @@ function placeCamera(
   return sphere.center;
 }
 
-// The WebGL materials are shared by the two Lab-coordinate GLB instances. Use
-// Studio's Y-up frame for the inspector so arms and rovers share one orbit camera.
-function uprightRover(source: THREE.Group) {
+// The inspector uses Y up and −Z forward. The EV3 model is Y up and +Z forward.
+function uprightRover(id: RoverPresetId, source: THREE.Group) {
+  if (id === 'ev3') return source.clone(true).rotateY(Math.PI);
   const group = new THREE.Group();
   group.rotation.setFromRotationMatrix(
     new THREE.Matrix4().set(0, -1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 0, 0, 0, 0, 1),
@@ -81,7 +85,7 @@ export class StudioAssemblyViewport {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly controls: OrbitControls;
   private readonly resizeObserver: ResizeObserver;
-  private readonly loaders = new Map<string, Promise<THREE.Group>>();
+  private readonly loaders = new Map<RoverPresetId, Promise<THREE.Group>>();
   private readonly assets = new Set<THREE.Group>();
   private readonly thumbnails = new Map<StudioAssemblyId, THREE.Group>();
   private readonly thumbnailScene = litScene();
@@ -136,17 +140,28 @@ export class StudioAssemblyViewport {
     else this.render();
   };
 
-  private rover(id: 'round' | 'user') {
+  private rover(id: RoverPresetId) {
     let pending = this.loaders.get(id);
     if (!pending) {
-      pending = new GLTFLoader().loadAsync(id === 'user' ? userUrl : roundUrl).then(({ scene }) => {
-        if (this.disposed) disposeObject(scene);
-        else this.assets.add(scene);
-        return scene;
+      pending = this.loadRover(id).catch((error: unknown) => {
+        this.loaders.delete(id);
+        throw error;
       });
       this.loaders.set(id, pending);
     }
     return pending;
+  }
+
+  private async loadRover(id: RoverPresetId) {
+    const loader = new GLTFLoader();
+    if (id === 'ev3') {
+      const { MeshoptDecoder } = await import('three/addons/libs/meshopt_decoder.module.js');
+      loader.setMeshoptDecoder(MeshoptDecoder);
+    }
+    const { scene } = await loader.loadAsync(roverUrls[id]);
+    if (this.disposed) disposeObject(scene);
+    else this.assets.add(scene);
+    return scene;
   }
 
   private dropCurrent() {
@@ -160,6 +175,7 @@ export class StudioAssemblyViewport {
   async display(id: StudioAssemblyId, config: ArmConfig | undefined) {
     const serial = ++this.sequence;
     const switching = this.preset !== id;
+    const needsFit = switching || !this.current;
     this.preset = id;
     if (switching) {
       this.canvas.dataset.assemblyReady = 'false';
@@ -180,7 +196,7 @@ export class StudioAssemblyViewport {
     } else if (!isArm(id) && !this.current) {
       const template = await this.rover(id);
       if (this.disposed || serial !== this.sequence) return;
-      this.current = uprightRover(template);
+      this.current = uprightRover(id, template);
       this.scene.add(this.current);
       delete this.canvas.dataset.armTool;
     }
@@ -188,14 +204,14 @@ export class StudioAssemblyViewport {
     this.canvas.dataset.assemblyPreset = id;
     this.canvas.dataset.assemblyReady = 'true';
     this.bounds.setFromObject(this.current);
-    if (switching) this.fit('perspective');
+    if (needsFit) this.fit();
     else this.render();
   }
 
   fit(view = this.view) {
-    if (!this.current) return;
     this.view = view;
     this.fitted = true;
+    if (!this.current) return;
     this.changingCamera = true;
     this.controls.target.copy(placeCamera(this.camera, this.bounds, view, 1));
     this.controls.update();
@@ -231,7 +247,7 @@ export class StudioAssemblyViewport {
       else {
         const template = await this.rover(id);
         if (this.disposed) return;
-        model = this.thumbnails.get(id) ?? uprightRover(template);
+        model = this.thumbnails.get(id) ?? uprightRover(id, template);
       }
       this.thumbnails.set(id, model);
     }
