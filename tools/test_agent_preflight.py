@@ -113,6 +113,29 @@ class AgentPreflightTests(unittest.TestCase):
             {"kind": "acceptance_blocker"}, {"kind": "deployment_blocker"}
         ]), [])
 
+    def test_exact_path_preflight_cannot_hide_a_lane_execution_blocker(self):
+        from test_agent_targeted_context import fixture as mapped_fixture
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            build_repo(root)
+            mapped_fixture(root)
+            state = root / "docs/execution/current.yaml"
+            document = yaml.safe_load(state.read_text(encoding="utf-8"))
+            document["blocking"] = [
+                {"id": "ELEC-DO-NOT-WRITE", "kind": "execution_blocker", "blocks": ["implementation"]},
+            ]
+            state.write_text(yaml.safe_dump(document), encoding="utf-8")
+            git(root, "add", "-A")
+            git(root, "commit", "-qm", "mapped preflight fixture")
+            result = MODULE.build_preflight(
+                root, target_path="apps/web/src/electronics/TestSurface.tsx", skip_control_plane=True,
+                planned_paths=["apps/web/src/electronics/TestSurface.tsx"],
+            )
+        self.assertEqual(result["mode"], "BLOCKED_EXECUTION")
+        self.assertEqual(result["execution_blocking"][0]["id"], "ELEC-DO-NOT-WRITE")
+        self.assertEqual(result["gates"]["focused"], ["pnpm test:electronics"])
+
     def test_program_preflight_respects_scoped_execution_action(self):
         blocker = {"kind": "execution_blocker", "blocks": ["deployment"]}
         self.assertEqual(MODULE._execution_blockers([blocker], program_action="implement"), [])
