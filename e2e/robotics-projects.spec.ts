@@ -1117,7 +1117,9 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
   await page.setViewportSize({ width: 390, height: 844 });
   await model.scrollIntoViewIfNeeded();
   // Chromium rounds the overflow container's scroll offset to CSS pixels.
-  await expect(model).toBeInViewport({ ratio: 0.995 });
+  await expect(model).toBeInViewport({ ratio: 0.997 });
+  await visibleControl(page, model);
+  expect((await model.boundingBox())!.width).toBeLessThanOrEqual(200);
   await model.click({ trial: true });
   await expect(canvas).toBeVisible();
   await noOverflow(page);
