@@ -884,18 +884,83 @@ test('Studio workspace visual captures the native robot catalogue and mobile fie
 test('Studio workspace visual inspects real robot assemblies and articulates a stationary arm', async ({
   page,
 }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(150_000);
   const directory = 'e2e/artifacts/robotics-studio-workspace';
   mkdirSync(directory, { recursive: true });
   const { projectId, failures } = await createStudioAccountProject(page, 'Автор сборки робота');
   const original = (await readProject(page, projectId)).draft.document;
+  await page.getByRole('tab', { name: 'Поле', exact: true }).click();
+  await fieldPrimaryButton(page, 'Сверху').click();
+  await page.getByRole('button', { name: 'Показать поле целиком', exact: true }).click();
+  await showObjectCatalog(page, 'Трасса');
+  await page
+    .getByTestId('robotics-field-palette')
+    .getByRole('button', { name: 'Линия', exact: true })
+    .click();
+  const field = page.getByTestId('robotics-field');
+  const y = original.world.initialPose.yMeters + 0.04179 + (0.028 * Math.PI) / 4;
+  const line = await field.evaluate(
+    (element, { x, y }) => {
+      if (!(element instanceof SVGSVGElement)) throw new Error('Нет проекции поля');
+      const matrix = element.getScreenCTM();
+      if (!matrix) throw new Error('Нет преобразования координат поля');
+      return [x - 0.07, x + 0.07].map((endpoint) => {
+        const { x, y: screenY } = new DOMPoint(endpoint * 1000, y * 1000).matrixTransform(matrix);
+        return { x, y: screenY };
+      });
+    },
+    { x: original.world.initialPose.xMeters + 0.059, y: original.world.field.heightMeters - y },
+  );
+  await page.mouse.click(line[0]!.x, line[0]!.y);
+  await page.mouse.click(line[1]!.x, line[1]!.y);
+  await page.mouse.click(line[1]!.x, line[1]!.y, { button: 'right' });
+  await expect(field.locator('[data-object-kind="line"]')).toHaveCount(1);
+  await saved(page, projectId);
+
   await page.getByRole('tab', { name: 'Робот', exact: true }).click();
   const inspector = page.getByRole('region', { name: 'Готовые конструкции роботов' });
   const model = inspector.getByRole('combobox', { name: 'Модель робота' });
   const canvas = inspector.locator('canvas[data-assembly-ready="true"]');
+  const ev3 = inspector.getByRole('region', { name: 'Ручная проверка колёс EV3' });
+  const sensor = ev3.getByLabel('Цвет под датчиком S3', { exact: true });
+  await model.selectOption('ev3');
+  await expect(canvas).toHaveAttribute('data-assembly-preset', 'ev3', { timeout: 20_000 });
+  const baseline = (await saved(page, projectId)).draft;
+  await expect(ev3.getByRole('img', { name: 'Ход EV3 по разметке поля проекта' })).toBeVisible();
+  await expect(sensor).toHaveAttribute('data-surface', 'floor');
+  await ev3.getByRole('button', { name: 'Вперёд', exact: true }).click();
+  await expect(canvas).toHaveAttribute('data-ev3-wheel-b-degrees', '45');
+  await expect(canvas).toHaveAttribute('data-ev3-wheel-c-degrees', '45');
+  await expect(sensor).toHaveAttribute('data-surface', 'mark');
+  await page.screenshot({ path: directory + '/lab-robot-ev3.png' });
+  await ev3.getByRole('button', { name: 'Назад', exact: true }).click();
+  await expect(canvas).toHaveAttribute('data-ev3-wheel-b-degrees', '0');
+  await expect(sensor).toHaveAttribute('data-surface', 'floor');
+  await ev3.getByRole('button', { name: 'Повернуть влево' }).click();
+  await expect(canvas).toHaveAttribute('data-ev3-wheel-b-degrees', '-45');
+  await expect(canvas).toHaveAttribute('data-ev3-wheel-c-degrees', '45');
+  await ev3.getByRole('button', { name: 'Сбросить ход' }).click();
+  await expect(canvas).toHaveAttribute('data-ev3-wheel-b-degrees', '0');
+  await expect(canvas).toHaveAttribute('data-ev3-wheel-c-degrees', '0');
+  await expect(sensor).toHaveAttribute('data-surface', 'floor');
+  const desktopViewport = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(ev3).toBeVisible();
+  await ev3.getByRole('button', { name: 'Вперёд', exact: true }).click();
+  await expect(sensor).toHaveAttribute('data-surface', 'mark');
+  await noOverflow(page);
+  await page.screenshot({ path: directory + '/lab-robot-ev3-phone.png' });
+  await ev3.getByRole('button', { name: 'Сбросить ход' }).click();
+  await expect(sensor).toHaveAttribute('data-surface', 'floor');
+  const afterPreview = (await readProject(page, projectId)).draft;
+  expect(afterPreview.revision).toBe(baseline.revision);
+  expect(afterPreview.document).toEqual(baseline.document);
+  await page.setViewportSize(desktopViewport);
+
   for (const preset of ['user', 'round', 'arm-parallel', 'arm-articulated']) {
     await model.selectOption(preset);
     await expect(canvas).toHaveAttribute('data-assembly-preset', preset, { timeout: 20_000 });
+    await expect(ev3).toBeHidden();
     if (preset === 'user') await page.screenshot({ path: directory + '/lab-robot.png' });
     if (preset === 'round') await page.screenshot({ path: directory + '/lab-robot-round.png' });
   }

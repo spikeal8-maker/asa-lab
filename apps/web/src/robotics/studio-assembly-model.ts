@@ -16,6 +16,10 @@ export type StudioAssemblyId = StudioAssemblyDocument['selected'];
 export type StudioAssemblyView = 'perspective' | 'top' | 'front';
 type RoverPresetId = Exclude<StudioAssemblyId, ArmPresetId>;
 const roverUrls: Record<RoverPresetId, string> = { user: userUrl, round: roundUrl, ev3: ev3Url };
+const wheelAxis = new THREE.Vector3(0, 1, 0);
+const wheelNames = ['Left drive wheel', 'Right drive wheel'].map(
+  THREE.PropertyBinding.sanitizeNodeName,
+);
 export const isArm = (id: StudioAssemblyId): id is ArmPresetId => !Object.hasOwn(roverUrls, id);
 
 function litScene() {
@@ -96,6 +100,8 @@ export class StudioAssemblyViewport {
   private arm: ReturnType<typeof createManipulatorModel> | undefined;
   private armKey = '';
   private preset: StudioAssemblyId | undefined;
+  private ev3Angles: readonly [number, number] = [0, 0];
+  private ev3Wheels: { object: THREE.Object3D; rest: THREE.Quaternion }[] = [];
   private sequence = 0;
   private disposed = false;
   private bounds = new THREE.Box3();
@@ -166,6 +172,27 @@ export class StudioAssemblyViewport {
     this.current = undefined;
     this.arm = undefined;
     this.armKey = '';
+    this.ev3Wheels = [];
+    delete this.canvas.dataset.ev3WheelBDegrees;
+    delete this.canvas.dataset.ev3WheelCDegrees;
+  }
+
+  private applyEv3Wheels() {
+    if (this.ev3Wheels.length !== 2) return;
+    for (const [index, { object, rest }] of this.ev3Wheels.entries()) {
+      // The C wheel's authored pivot is mirrored, so its local Y axis is reversed.
+      const radians = THREE.MathUtils.degToRad(this.ev3Angles[index]! * (index === 0 ? 1 : -1));
+      object.quaternion.copy(rest);
+      object.rotateOnAxis(wheelAxis, radians);
+    }
+    this.canvas.dataset.ev3WheelBDegrees = String(this.ev3Angles[0]);
+    this.canvas.dataset.ev3WheelCDegrees = String(this.ev3Angles[1]);
+  }
+
+  rotateEv3Wheels(b: number, c: number) {
+    this.ev3Angles = [b, c];
+    this.applyEv3Wheels();
+    if (this.ev3Wheels.length === 2) this.render();
   }
 
   async display(id: StudioAssemblyId, config: ArmConfig | undefined) {
@@ -193,6 +220,13 @@ export class StudioAssemblyViewport {
       const template = await this.rover(id);
       if (this.disposed || serial !== this.sequence) return;
       this.current = uprightRover(id, template);
+      if (id === 'ev3') {
+        this.ev3Wheels = wheelNames.flatMap((name) => {
+          const object = this.current?.getObjectByName(name);
+          return object ? [{ object, rest: object.quaternion.clone() }] : [];
+        });
+        this.applyEv3Wheels();
+      }
       this.scene.add(this.current);
       delete this.canvas.dataset.armTool;
     }

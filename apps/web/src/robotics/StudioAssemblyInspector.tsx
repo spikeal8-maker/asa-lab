@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
+import type { RoboticsWorldDocument } from '@asa-lab/robotics/world-document';
 import {
   MANIPULATOR_LIMITS,
   MANIPULATOR_PRESETS,
@@ -19,6 +20,7 @@ import creditsUrl from './assets/studio-assemblies-attribution.txt?url';
 import ttCredits from './assets/studio-tt-attribution.txt?url';
 import ev3Credits from './assets/studio-ev3-attribution.txt?url';
 import './studio-assembly.css';
+import { StudioEv3Preview } from './StudioEv3Preview';
 
 const mobilePresets = [
   {
@@ -59,10 +61,12 @@ const cameraModes = [
 export function StudioAssemblyInspector({
   active,
   value = empty,
+  world,
   onCommit,
 }: {
   active: boolean;
   value: StudioAssemblyDocument | undefined;
+  world?: RoboticsWorldDocument;
   onCommit: (value: StudioAssemblyDocument) => boolean;
 }) {
   const id = value.selected;
@@ -78,6 +82,10 @@ export function StudioAssemblyInspector({
   const previews = useRef(new Map<StudioAssemblyId, HTMLCanvasElement>());
   const visiblePreviews = useRef(new Set<HTMLCanvasElement>());
   const viewport = useRef<StudioAssemblyViewport | null>(null);
+  const rotateWheels = useCallback(
+    (b: number, c: number) => viewport.current?.rotateEv3Wheels(b, c),
+    [],
+  );
   const selected = all.find((p) => p.id === id)!;
   const savedPose = isArm(id) ? value.arms[id] : undefined;
   const persisted = useMemo(() => {
@@ -273,6 +281,7 @@ export function StudioAssemblyInspector({
       className="studio-assembly-inspector"
       aria-label="Готовые конструкции роботов"
       hidden={!active}
+      data-ev3-preview={id === 'ev3' && !!world}
     >
       <div className="studio-assembly-tools" role="group" aria-label="Просмотр конструкции">
         <select
@@ -509,6 +518,13 @@ export function StudioAssemblyInspector({
           </details>
         </aside>
       </div>
+      {active && id === 'ev3' && world && (
+        <StudioEv3Preview
+          key={`${world.initialPose.xMeters}/${world.initialPose.yMeters}/${world.initialPose.headingRadians}`}
+          world={world}
+          rotateWheels={rotateWheels}
+        />
+      )}
     </section>
   );
 }

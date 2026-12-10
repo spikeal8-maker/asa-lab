@@ -16,6 +16,41 @@
 .studio-assembly-inspector [hidden] {
   display: none;
 }
+.studio-assembly-inspector[data-ev3-preview='true'] {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.studio-ev3-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(100px, 26vw, 170px);
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  border-top: 1px solid #dfe5ee;
+  background: #fff;
+}
+.studio-ev3-preview-controls,
+.studio-ev3-preview-readings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+}
+.studio-ev3-preview-readings {
+  margin-top: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.studio-ev3-preview-swatch {
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin-right: 4px;
+  border: 1px solid #69748c;
+  border-radius: 2px;
+}
+.studio-ev3-preview > svg {
+  width: 100%;
+  height: clamp(105px, 18dvh, 140px);
+}
 .studio-assembly-inspector button,
 .studio-assembly-inspector select {
   box-sizing: border-box;
@@ -230,6 +265,9 @@
   }
 }
 @media (max-width: 520px) {
+  .studio-ev3-preview button {
+    min-height: 32px;
+  }
   .studio-assembly-tools {
     gap: 3px;
   }

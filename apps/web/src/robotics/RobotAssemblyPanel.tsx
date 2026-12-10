@@ -66,6 +66,7 @@ export function RobotAssemblyPanel({ studioInspector = false, ...props }: RobotA
           <StudioAssemblyInspector
             active={Boolean(showInspector && props.active)}
             value={props.project.studioAssembly}
+            world={props.project.world}
             onCommit={props.onStudioAssemblyChange}
           />
         </Suspense>

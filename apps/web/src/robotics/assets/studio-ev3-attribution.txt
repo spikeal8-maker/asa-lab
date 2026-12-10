@@ -72,8 +72,9 @@ mounts at the rear. Motor A raises the fork, B and C drive the wheels,
 and ports 2, 3, and 4 serve Gyro, Color, and Ultrasonic, respectively. Cable paths approximate
 the reference routing. This asset represents the EV3 Driving Base 45544
 in ASA Lab's assembly inspector. The EV3 does not yet execute its own
-program on the simulation field. Anchor nodes mark sensor installation
-locations for the visual model.
+program on the simulation field. The manual preview moves its B/C wheels
+and samples field markings below the S3 optical anchor. Anchor nodes
+mark sensor installation locations for the visual model.
 
 LEGO Education assembly references:
 https://education.lego.com/en-us/product-resources/mindstorms-ev3/downloads/building-instructions/
