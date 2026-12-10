@@ -111,6 +111,15 @@ class QualificationTests(unittest.TestCase):
         for item in (self.root / slot).iterdir():
             item.unlink()
 
+    def interrupt(self, slot, file, *, observation=None):
+        path = self.root / slot / file
+        start, begin, first, *rest = map(json.loads, path.read_text().splitlines())
+        if observation is not None:
+            begin["runnerTiming"] = observation
+        footer = dict(rest[-1], sequence=4, status="interrupted")
+        footer["observedAttemptCounts"] = dict.fromkeys(MODULE["END_STATUSES"], 0) | {first["status"]: 1}
+        path.write_text("\n".join(map(json.dumps, (start, begin, first, footer))) + "\n")
+
     def test_full_pass_preserves_frozen_counts_and_legacy_status(self):
         data = self.result()
         self.assertEqual((data["status"], data["failure_kind"]), ("passed", "PASS"))
@@ -168,6 +177,12 @@ class QualificationTests(unittest.TestCase):
                 self.assertNotIn(mode, data["paceProofs"])
                 original.write_bytes(real_bytes)
 
+    def test_overload_accepts_a_lagging_presented_frame_from_producer(self):
+        proof = pace_fixture("overload")
+        proof[0]["recoveredPresentedMicroseconds"] = 1750
+        self.write("s4", "overload-receipt.json", proof)
+        self.assertEqual(self.result()["failure_kind"], "PASS")
+
     def test_rejects_replaced_universal_ids_even_when_another_slot_is_missing(self):
         roster = self.universal["s1"].copy()
         forged = "a" * 20 + "-" + "b" * 20
@@ -201,18 +216,45 @@ class QualificationTests(unittest.TestCase):
         self.assertEqual(data["failed_test_ids"], [])
 
     def test_cancelled_step_can_retain_a_valid_partial_journal(self):
-        path = self.root / "s1" / "universal.ndjson"
-        start, begin, first, *rest = map(json.loads, path.read_text().splitlines())
-        footer = dict(rest[-1], sequence=4, status="interrupted")
-        footer["observedAttemptCounts"] = dict.fromkeys(MODULE["END_STATUSES"], 0) | {"passed": 1}
-        path.write_text("\n".join(map(json.dumps, (start, begin, first, footer))) + "\n")
+        self.interrupt("s1", "universal.ndjson")
         self.write("s1", "universal-exit.json", "cancelled")
         data = self.result("cancelled")
         self.assertEqual(data["failure_kind"], "RUN_INCOMPLETE")
-        self.assertTrue(any("validated journal stopped" in reason for reason in data["incomplete_reasons"]))
+        self.assertTrue(any("validated universal journal stopped" in reason for reason in data["incomplete_reasons"]))
         self.assertEqual(data["failed_test_ids"], [])
         self.write("s1", "universal-exit.json", "success")
         self.assertEqual(self.result()["failure_kind"], "EVIDENCE_INVALID")
+
+    def test_cancelled_step_keeps_a_verified_failure_from_before_interruption(self):
+        roster = self.universal["s1"]
+        actual = next(iter(roster))
+        self.report("s1", "universal.ndjson", roster, failed=actual)
+        self.interrupt("s1", "universal.ndjson")
+        self.write("s1", "universal-exit.json", "cancelled")
+        data = self.result("cancelled")
+        self.assertEqual(data["failed_test_ids"], [actual])
+        self.assertTrue(data["incomplete_reasons"])
+
+    def test_interrupted_reference_requires_prequalified_hardware_and_nonzero_exit(self):
+        for observation, code, error_file in (
+            (REFERENCE, "broken", "reference-exit.json"),
+            (REFERENCE, 0, "reference-exit.json"),
+            (OTHER, 1, "reference.ndjson"),
+        ):
+            with self.subTest(observation=observation, code=code):
+                self.reference(TEST_ID)
+                self.interrupt("s4", "reference.ndjson", observation=observation)
+                self.write("s4", "reference-exit.json", code)
+                data = self.result("cancelled")
+                self.assertEqual(data["failure_kind"], "EVIDENCE_INVALID")
+                self.assertEqual(data["invalid_evidence"]["s4"][0]["file"], error_file)
+                self.assertEqual(data["failed_test_ids"], [])
+        self.reference(TEST_ID)
+        self.interrupt("s4", "reference.ndjson")
+        self.write("s4", "reference-exit.json", 1)
+        data = self.result("cancelled")
+        self.assertEqual(data["failed_test_ids"], [TEST_ID])
+        self.assertTrue(data["incomplete_reasons"])
 
     def test_cancelled_run_does_not_invent_test_failure(self):
         self.remove_slot("s4")

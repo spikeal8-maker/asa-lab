@@ -133,10 +133,6 @@ class EvidenceError(ValueError):
     """A fixed verifier message, safe to include in a CI summary."""
 
 
-class EvidenceInterrupted(EvidenceError):
-    """A valid partial journal corroborated by a cancelled runner outcome."""
-
-
 def verify(equal, message):
     if not equal:
         raise EvidenceError(message)
@@ -184,22 +180,22 @@ def load_report(path, head, expected, *, cancelled=False):
                Path(row["location"]["file"]).name == expected[key][1][2], "unexpected test result")
         counts[row["status"]] += 1
         seen.add(key)
-        if row["status"] != "passed":
+        if row["status"] in ("failed", "timedOut"):
             failures.append(key)
             details[key] = {"status": row["status"], "reason": short_failure_reason(row)}
+    checked_counts = {status: counts[status] for status in END_STATUSES}
+    verify(end["dataEventsOmitted"] == end["runnerErrorCount"] == 0 and not end["evidenceLimited"] and
+           end["observedAttemptCounts"] == checked_counts, "incomplete or conflicting report footer")
     if interrupted:
-        verify(end["dataEventsOmitted"] == end["runnerErrorCount"] == 0 and not end["evidenceLimited"] and
-               end["observedAttemptCounts"] == {status: counts[status] for status in END_STATUSES},
-               "incomplete or conflicting interrupted report footer")
-        raise EvidenceInterrupted("validated journal stopped before qualification completed")
-    verify(len(tests) == len(expected), "incomplete report")
-    verify(end["event"] == "end" and end["status"] == ("failed" if failures else "passed") and
-           end["dataEventsOmitted"] == end["runnerErrorCount"] == 0 and not end["evidenceLimited"] and
-           end["observedAttemptCounts"] == {status: counts[status] for status in END_STATUSES},
-           "incomplete or conflicting report footer")
+        observed = sorted(row["testId"] for row in tests if row["status"] != "interrupted")
+    else:
+        verify(len(tests) == len(expected) and end["event"] == "end" and
+               end["status"] == ("failed" if failures else "passed"), "incomplete or conflicting report footer")
+        observed = sorted(expected)
     return {
         "before": begin.get("runnerTiming", {}),
-        "ids": sorted(expected),
+        "ids": observed,
+        "interrupted": interrupted,
         "failedIds": failures,
         "failureDetails": details,
         "sha256": hashlib.sha256(raw).hexdigest(),
@@ -328,7 +324,7 @@ def check_pace_proof(mode, proof):
         presented = row.get("recoveredPresentedMicroseconds")
         verify(row.get("stalledRate") == 0 and finite_measurement(row.get("recoveredRate"))
                and row["recoveredRate"] > 0 and nature(stopped_at) and nature(presented)
-               and stopped_at < presented <= horizon and first["atMicroseconds"] > stopped_at,
+               and stopped_at < horizon and 0 < presented <= horizon and first["atMicroseconds"] > stopped_at,
                "Invalid overload stall or recovery measurements")
         return
     calibration = row.get("calibration")
@@ -429,18 +425,19 @@ def qualification(head, inputs, browser_result, run, attempt):
                     field = "universal-exit.json"
                     verify(not (universal["failedIds"] and outcome == "success"), "conflicting universal exit outcome")
                     result["universal"] = universal
-                    universals.update(universal["ids"])
                     record_failures(slot, universal)
-                    if universal["failedIds"] or outcome != "success":
-                        data["errors"].append(f"{slot}: universal qualification failed")
-                    if not universal["failedIds"] and outcome != "success":
-                        incomplete.append(f"{slot}: universal job did not finish successfully")
+                    if universal["interrupted"]:
+                        incomplete.append(f"{slot}: validated universal journal stopped before qualification completed")
+                        data["errors"].append(f"{slot}: universal qualification interrupted")
+                    else:
+                        universals.update(universal["ids"])
+                        if universal["failedIds"] or outcome != "success":
+                            data["errors"].append(f"{slot}: universal qualification failed")
+                        if not universal["failedIds"] and outcome != "success":
+                            incomplete.append(f"{slot}: universal job did not finish successfully")
                 else:
                     verify(outcome == "skipped" and not (path / "universal.ndjson").exists(),
                            "unexpected execution for the empty discovery shard")
-        except EvidenceInterrupted as error:
-            incomplete.append(f"{slot}: {error}")
-            data["errors"].append(f"{slot}: {error}")
         except (OSError, TypeError, ValueError, KeyError, IndexError, AttributeError) as error:
             record_invalid(slot, field, safe_evidence_reason(error))
 
@@ -458,10 +455,14 @@ def qualification(head, inputs, browser_result, run, attempt):
                 field = "reference-exit.json"
                 code = read(path / field)
                 verify(type(code) is int and code >= 0, "invalid reference exit code")
-                verify(not (physical["failedIds"] and code == 0), "conflicting reference exit outcome")
+                verify(not ((physical["failedIds"] or physical["interrupted"]) and code == 0),
+                       "conflicting reference exit outcome")
                 result["reference"] = physical
                 record_failures(slot, physical)
-                if not physical["failedIds"] and code == 0:
+                if physical["interrupted"]:
+                    incomplete.append(f"{slot}: validated reference journal stopped before qualification completed")
+                    data["errors"].append(f"{slot}: strict reference qualification interrupted")
+                elif not physical["failedIds"] and code == 0:
                     references += 1
                 else:
                     data["errors"].append(f"{slot}: strict reference qualification failed")
@@ -470,9 +471,6 @@ def qualification(head, inputs, browser_result, run, attempt):
             else:
                 verify(not any((path / name).exists() for name in ("reference.ndjson", "reference-exit.json")),
                        "reference attempt without prequalification")
-        except EvidenceInterrupted as error:
-            incomplete.append(f"{slot}: {error}")
-            data["errors"].append(f"{slot}: {error}")
         except (OSError, TypeError, ValueError, KeyError, IndexError, AttributeError) as error:
             record_invalid(slot, field, safe_evidence_reason(error))
     data["universalIds"] = sorted(universals)
