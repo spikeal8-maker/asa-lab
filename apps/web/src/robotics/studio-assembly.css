@@ -4,13 +4,16 @@
   min-width: 0;
   min-height: 0;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   color: #1b243b;
   background: #f6f8fc;
   font:
     13px/1.35 Inter,
     'Segoe UI',
     sans-serif;
+}
+.studio-assembly-inspector:has(> .studio-assembly-tools) {
+  grid-template-rows: auto minmax(0, 1fr);
 }
 .studio-assembly-inspector[hidden],
 .studio-assembly-inspector [hidden] {
@@ -57,8 +60,7 @@
   border-radius: 4px;
   background: #f6f8fc;
 }
-.studio-assembly-inspector button,
-.studio-assembly-inspector select {
+:is(.studio-assembly-inspector, .studio-assembly-tools) :is(button, select) {
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
@@ -74,12 +76,12 @@
   font: inherit;
   cursor: pointer;
 }
-.studio-assembly-inspector button[aria-pressed='true'] {
+:is(.studio-assembly-inspector, .studio-assembly-tools) button[aria-pressed='true'] {
   background: #edf1ff;
   color: #3552c4;
   border-color: #bdcaf9;
 }
-.studio-assembly-inspector :is(button, select, input):focus-visible {
+:is(.studio-assembly-inspector, .studio-assembly-tools) :is(button, select, input):focus-visible {
   outline: 2px solid #4263ed;
   outline-offset: 1px;
 }
@@ -93,6 +95,14 @@
   border-bottom: 1px solid #dfe5ee;
   flex-wrap: wrap;
 }
+.studio-assembly-tools[data-hosted='true'] {
+  flex-wrap: nowrap;
+  width: max-content;
+  border: 0;
+  padding: 0;
+  font-size: 13px;
+  white-space: nowrap;
+}
 .studio-assembly-tools select {
   appearance: auto;
   display: block;
@@ -104,9 +114,6 @@
   display: flex;
   gap: 2px;
   align-items: center;
-}
-.studio-assembly-tools .studio-assembly-dock-toggle {
-  margin-left: auto;
 }
 .studio-assembly-content {
   display: grid;
@@ -294,15 +301,17 @@
   .studio-assembly-tools select {
     min-height: 32px;
   }
-  .studio-assembly-tools select {
+  .studio-assembly-tools[data-hosted='false'] select {
     max-width: calc(100% - 70px);
   }
-  .studio-assembly-views {
-    order: 2;
+  .studio-assembly-tools[data-hosted='false'] .studio-assembly-views {
     width: 100%;
   }
-  .studio-assembly-views button {
+  .studio-assembly-tools[data-hosted='false'] .studio-assembly-views button {
     flex: 1;
+  }
+  .studio-assembly-tools[data-hosted='true'] select {
+    max-width: min(38dvw, 150px);
   }
   .studio-assembly-inspector input[type='range'] {
     min-height: 25px;

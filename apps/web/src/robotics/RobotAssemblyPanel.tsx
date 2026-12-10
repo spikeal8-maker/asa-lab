@@ -45,6 +45,7 @@ interface RobotAssemblyPanelProps {
   active?: boolean;
   observation?: boolean;
   studioInspector?: boolean;
+  toolbarHost?: HTMLElement | null;
   liveState?: ReturnType<typeof createRoboticsWorldState> | undefined;
   liveDistance?: ReturnType<typeof measureRoboticsDistance> | undefined;
   running: boolean;
@@ -53,7 +54,11 @@ interface RobotAssemblyPanelProps {
   onOpenElectronics: () => void;
 }
 
-export function RobotAssemblyPanel({ studioInspector = false, ...props }: RobotAssemblyPanelProps) {
+export function RobotAssemblyPanel({
+  studioInspector = false,
+  toolbarHost = null,
+  ...props
+}: RobotAssemblyPanelProps) {
   const showInspector = studioInspector && !props.running;
   const [visited, setVisited] = useState(showInspector);
   useEffect(() => {
@@ -65,6 +70,7 @@ export function RobotAssemblyPanel({ studioInspector = false, ...props }: RobotA
         <Suspense fallback={null}>
           <StudioAssemblyInspector
             active={Boolean(showInspector && props.active)}
+            toolbarHost={toolbarHost}
             value={props.project.studioAssembly}
             world={props.project.world}
             onCommit={props.onStudioAssemblyChange}

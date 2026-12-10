@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import type { RoboticsWorldDocument } from '@asa-lab/robotics/world-document';
 import {
@@ -60,11 +61,13 @@ const cameraModes = [
 
 export function StudioAssemblyInspector({
   active,
+  toolbarHost,
   value = empty,
   world,
   onCommit,
 }: {
   active: boolean;
+  toolbarHost?: HTMLElement | null;
   value: StudioAssemblyDocument | undefined;
   world?: RoboticsWorldDocument;
   onCommit: (value: StudioAssemblyDocument) => boolean;
@@ -276,74 +279,82 @@ export function StudioAssemblyInspector({
     viewport.current?.fit(mode);
   }
 
+  const toolbar = (
+    <div
+      className="studio-assembly-tools"
+      data-hosted={Boolean(toolbarHost)}
+      role="group"
+      aria-label="Просмотр конструкции"
+    >
+      <select
+        aria-label="Модель робота"
+        value={id}
+        onChange={(event) => choose(event.target.value as StudioAssemblyId)}
+      >
+        {choices.map((preset) => (
+          <option key={preset.id} value={preset.id}>
+            {'optionLabel' in preset
+              ? preset.optionLabel
+              : 'Манипулятор · ' + preset.label.toLowerCase()}
+          </option>
+        ))}
+      </select>
+      <button
+        type="button"
+        aria-expanded={dock}
+        aria-controls="studio-assembly-library"
+        onClick={() => setDock((value) => !value)}
+      >
+        Сборки
+      </button>
+      <div className="studio-assembly-views">
+        {cameraModes.map(([mode, label, title]) => (
+          <button
+            key={mode}
+            type="button"
+            title={title}
+            aria-label={title}
+            aria-pressed={view === mode}
+            onClick={() => selectView(mode)}
+          >
+            {label}
+          </button>
+        ))}
+        <button
+          type="button"
+          aria-label="Отдалить модель"
+          title="Отдалить"
+          onClick={() => viewport.current?.zoom(1 / 1.25)}
+        >
+          −
+        </button>
+        <button
+          type="button"
+          aria-label="Приблизить модель"
+          title="Приблизить"
+          onClick={() => viewport.current?.zoom(1.25)}
+        >
+          +
+        </button>
+        <button
+          type="button"
+          aria-label="Показать модель целиком"
+          title="Показать сборку целиком"
+          onClick={() => viewport.current?.fit(view)}
+        >
+          ⛶
+        </button>
+      </div>
+    </div>
+  );
+
   return (
     <section
       className="studio-assembly-inspector"
       aria-label="Готовые конструкции роботов"
       hidden={!active}
     >
-      <div className="studio-assembly-tools" role="group" aria-label="Просмотр конструкции">
-        <select
-          aria-label="Модель робота"
-          value={id}
-          onChange={(event) => choose(event.target.value as StudioAssemblyId)}
-        >
-          {choices.map((preset) => (
-            <option key={preset.id} value={preset.id}>
-              {'optionLabel' in preset
-                ? preset.optionLabel
-                : 'Манипулятор · ' + preset.label.toLowerCase()}
-            </option>
-          ))}
-        </select>
-        <div className="studio-assembly-views">
-          {cameraModes.map(([mode, label, title]) => (
-            <button
-              key={mode}
-              type="button"
-              title={title}
-              aria-label={title}
-              aria-pressed={view === mode}
-              onClick={() => selectView(mode)}
-            >
-              {label}
-            </button>
-          ))}
-          <button
-            type="button"
-            aria-label="Отдалить модель"
-            title="Отдалить"
-            onClick={() => viewport.current?.zoom(1 / 1.25)}
-          >
-            −
-          </button>
-          <button
-            type="button"
-            aria-label="Приблизить модель"
-            title="Приблизить"
-            onClick={() => viewport.current?.zoom(1.25)}
-          >
-            +
-          </button>
-          <button
-            type="button"
-            aria-label="Показать модель целиком"
-            title="Показать сборку целиком"
-            onClick={() => viewport.current?.fit(view)}
-          >
-            ⛶
-          </button>
-        </div>
-        <button
-          type="button"
-          className="studio-assembly-dock-toggle"
-          aria-expanded={dock}
-          aria-controls="studio-assembly-library"
-          onClick={() => setDock((value) => !value)}
-        >
-          Сборки
-        </button>
-      </div>
+      {active && (toolbarHost ? createPortal(toolbar, toolbarHost) : toolbar)}
       <div className="studio-assembly-content" data-dock={dock}>
         <div className="studio-assembly-stage">
           <canvas
