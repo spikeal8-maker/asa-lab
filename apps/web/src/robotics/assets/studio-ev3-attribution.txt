@@ -79,7 +79,7 @@ LEGO Education assembly references:
 https://education.lego.com/en-us/product-resources/mindstorms-ev3/downloads/building-instructions/
 https://assets.education.lego.com/v3/assets/blt293eea581807678a/blt9f94cc95ebe17900/5f8801dd69efd81ab4debf02/ev3-medium-motor-driving-base.pdf
 https://education.lego.com/en-au/lessons/ev3-robot-trainer/6-the-factory-robot/
-https://assets.education.lego.com/v3/assets/blt293eea581807678a/blt6656468077aa3027/5ec7c1a7daab7c2a5526c0/ev3-cuboid.pdf
+https://assets.education.lego.com/v3/assets/blt293eea581807678a/blt0d71a6e6cb801837/5f880460feae340396c3b6d1/cuboid.pdf?locale=en-us
 https://assets.education.lego.com/v3/assets/blt293eea581807678a/bltc929cd55244de393/5ec7c07a6ed81c0f8fac5d2a/build-1-3.png
 
 The model uses right-handed glTF world coordinates in meters, with Y up,
