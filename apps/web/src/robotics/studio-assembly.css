@@ -16,28 +16,31 @@
 .studio-assembly-inspector [hidden] {
   display: none;
 }
-.studio-assembly-inspector[data-ev3-preview='true'] {
-  grid-template-rows: auto minmax(0, 1fr) auto;
-}
 .studio-ev3-preview {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(100px, 26vw, 170px);
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
   align-items: center;
-  padding: 6px 8px;
-  border-top: 1px solid #dfe5ee;
-  background: #fff;
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #dfe5ee;
 }
-.studio-ev3-preview-controls,
+.studio-ev3-preview-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.studio-ev3-preview-controls button:last-child {
+  grid-column: 1 / -1;
+}
 .studio-ev3-preview-readings {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 8px;
   align-items: center;
-}
-.studio-ev3-preview-readings {
   margin-top: 5px;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 .studio-ev3-preview-swatch {
   display: inline-block;
@@ -50,7 +53,9 @@
 .studio-ev3-preview > canvas {
   display: block;
   width: 100%;
-  height: clamp(105px, 18dvh, 140px);
+  height: clamp(80px, 13dvh, 120px);
+  border-radius: 4px;
+  background: #f6f8fc;
 }
 .studio-assembly-inspector button,
 .studio-assembly-inspector select {
@@ -121,6 +126,8 @@
   background: #eceff4;
 }
 .studio-assembly-stage > canvas {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
@@ -149,11 +156,16 @@
 }
 .studio-assembly-library {
   min-width: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior-y: contain;
   padding: 9px;
   background: #fff;
   border-left: 1px solid #dfe5ee;
+}
+.studio-assembly-library:focus-visible {
+  outline: 2px solid #4263ed;
+  outline-offset: -2px;
 }
 .studio-assembly-inspector h3 {
   margin: 3px 0 8px;
@@ -239,7 +251,7 @@
 @media (max-width: 900px) {
   .studio-assembly-content {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) minmax(100px, clamp(170px, 28dvh, 225px));
+    grid-template-rows: minmax(0, 1fr) min(48%, clamp(160px, 28dvh, 224px));
   }
   .studio-assembly-content[data-dock='false'] {
     grid-template-rows: minmax(0, 1fr);
@@ -247,6 +259,7 @@
   .studio-assembly-library {
     border-left: 0;
     border-top: 1px solid #dfe5ee;
+    touch-action: pan-y;
   }
   .studio-assembly-inspector .studio-assembly-cards button {
     display: grid;
@@ -263,6 +276,11 @@
   .studio-assembly-cards small {
     margin: 1px 3px;
     line-height: 1.18;
+  }
+}
+@media (min-width: 360px) and (max-width: 900px) {
+  .studio-ev3-preview {
+    grid-template-columns: minmax(0, 1fr) minmax(96px, 28%);
   }
 }
 @media (max-width: 520px) {

@@ -281,7 +281,6 @@ export function StudioAssemblyInspector({
       className="studio-assembly-inspector"
       aria-label="Готовые конструкции роботов"
       hidden={!active}
-      data-ev3-preview={id === 'ev3' && !!world}
     >
       <div className="studio-assembly-tools" role="group" aria-label="Просмотр конструкции">
         <select
@@ -376,7 +375,15 @@ export function StudioAssemblyInspector({
           className="studio-assembly-library"
           aria-label="Каталог конструкций"
           hidden={!dock}
+          tabIndex={0}
         >
+          {active && id === 'ev3' && world && (
+            <StudioEv3Preview
+              key={`${world.initialPose.xMeters}/${world.initialPose.yMeters}/${world.initialPose.headingRadians}`}
+              world={world}
+              rotateWheels={rotateWheels}
+            />
+          )}
           <h3>Готовые роботы</h3>
           <div className="studio-assembly-cards">
             {choices.map((preset) => (
@@ -518,13 +525,6 @@ export function StudioAssemblyInspector({
           </details>
         </aside>
       </div>
-      {active && id === 'ev3' && world && (
-        <StudioEv3Preview
-          key={`${world.initialPose.xMeters}/${world.initialPose.yMeters}/${world.initialPose.headingRadians}`}
-          world={world}
-          rotateWheels={rotateWheels}
-        />
-      )}
     </section>
   );
 }
