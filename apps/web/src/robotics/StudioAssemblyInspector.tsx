@@ -354,7 +354,8 @@ export function StudioAssemblyInspector({
       aria-label="Готовые конструкции роботов"
       hidden={!active}
     >
-      {active && (toolbarHost ? createPortal(toolbar, toolbarHost) : toolbar)}
+      {!toolbarHost && toolbar}
+      {active && toolbarHost && createPortal(toolbar, toolbarHost)}
       <div className="studio-assembly-content" data-dock={dock}>
         <div className="studio-assembly-stage">
           <canvas
