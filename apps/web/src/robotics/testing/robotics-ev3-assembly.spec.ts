@@ -33,7 +33,11 @@ const gpu = vi.hoisted(() => ({ render: vi.fn<(scene: Scene) => void>() }));
 vi.mock('three', async (original) => ({
   ...(await original<typeof import('three')>()),
   WebGLRenderer: class {
+    shadowMap = {};
+    getPixelRatio = () => 1;
     setPixelRatio() {}
+    setSize() {}
+    setViewport() {}
     render = gpu.render;
     dispose() {}
     forceContextLoss() {}
@@ -291,6 +295,7 @@ it('places the real EV3 wheels and S3/S4 sensor rays in the ASA field frame', as
 
 it('loads the EV3 inspector model and restores the saved selection alongside the original TT project', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
   const observeResize = vi.fn();
   vi.stubGlobal(
     'ResizeObserver',
@@ -311,8 +316,12 @@ it('loads the EV3 inspector model and restores the saved selection alongside the
   const model = {
     scene: new Group(),
   } as Awaited<ReturnType<GLTFLoader['loadAsync']>>;
-  model.scene.add(new Mesh(new BoxGeometry(0.1, 0.1, 0.1)));
-  const load = vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockResolvedValue(model);
+  model.scene.name = 'EV3 fixture';
+  const tt = { ...model, scene: new Group() };
+  for (const { scene } of [model, tt]) scene.add(new Mesh(new BoxGeometry(0.1, 0.1, 0.1)));
+  const load = vi
+    .spyOn(GLTFLoader.prototype, 'loadAsync')
+    .mockImplementation(async (url) => (url === ev3Url ? model : tt));
   const setDecoder = vi.spyOn(GLTFLoader.prototype, 'setMeshoptDecoder');
   const projectId = '64d1b8a0-4500-4000-8000-000000000001';
   const ownerId = '64d1b8a0-4500-4000-8000-000000000002';
@@ -400,14 +409,14 @@ it('loads the EV3 inspector model and restores the saved selection alongside the
       'ev3',
     );
     const stage = container.querySelector<HTMLCanvasElement>('canvas[data-assembly-ready="true"]')!;
-    const [orbitX, orbitY, orbitZ] = stage.dataset.orbit!.split(',').map(Number);
     expect(topView.getAttribute('aria-pressed')).toBe('true');
-    expect(orbitY).toBeGreaterThan(0);
-    expect(orbitX).toBeCloseTo(0);
-    expect(orbitZ).toBeCloseTo(0);
-    const displayed = gpu.render.mock.lastCall?.[0].children.find(
-      (child) => child instanceof Group,
-    );
+    await vi.waitFor(() => {
+      const [orbitX, orbitY, orbitZ] = stage.dataset.orbit!.split(',').map(Number);
+      expect(orbitY).toBeGreaterThan(0);
+      expect(orbitX).toBeCloseTo(0);
+      expect(orbitZ).toBeCloseTo(0);
+    });
+    const displayed = gpu.render.mock.lastCall?.[0].getObjectByName(model.scene.name);
     expect(new Vector3(0, 0, 1).applyQuaternion(displayed!.quaternion).z).toBeCloseTo(-1);
     expect(model.scene.rotation.y).toBe(0);
     expect(container.textContent).toContain('На поле · Авторская TT');
