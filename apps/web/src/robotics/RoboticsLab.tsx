@@ -48,7 +48,6 @@ import { RoboticsElectronicsToolbar } from './RoboticsElectronicsToolbar';
 import { RobotAssemblyPanel } from './RobotAssemblyPanel';
 import { StudioDrivePanel } from './StudioDrivePanel';
 import { StudioProgramMonitor } from './StudioDriveBlocks';
-import { CubeIcon } from '../three-d/three-d-icons';
 import {
   createRoboticsProgramPreset,
   DEFAULT_ROBOTICS_PROGRAM_PRESET_ID,
@@ -166,10 +165,8 @@ export function RoboticsHeader({
   const skipNextTitleBlur = useRef(false);
   const brand = (
     <>
-      <CubeIcon className="workbench-brand-mark" />
-      <span className="workbench-brand-name">
-        <b>ASA</b> LAB
-      </span>
+      <img className="workbench-brand-mark" src="/asa-lab-mark.svg" alt="" />
+      <span className="workbench-brand-name">ASA Lab</span>
     </>
   );
   const navItems = navigation
@@ -222,6 +219,7 @@ export function RoboticsHeader({
           }}
         />
       </div>
+      {simulationControls}
       <span className={'robotics-header-status is-' + statusKind} role="status" aria-live="polite">
         {statusLabel}
       </span>
@@ -260,7 +258,6 @@ export function RoboticsHeader({
           </details>
         ) : null}
       </div>
-      {simulationControls}
       <div className="robotics-header-controls">
         {tabs}
         {onOpenSaved ? (
@@ -1243,30 +1240,32 @@ export function RoboticsWorkspace({
       ) : null}
     </>
   );
+  const contextTools = (
+    <div className="studio-context-toolbar" role="group" aria-label="Инструменты раздела">
+      <button
+        type="button"
+        ref={previewToggle}
+        className={
+          mobileProgram
+            ? 'studio-observer-toggle studio-program-preview-toggle'
+            : 'studio-observer-toggle'
+        }
+        aria-label={mobileProgram ? previewLabel : 'Панель наблюдения'}
+        title={mobileProgram ? previewLabel : 'Панель наблюдения'}
+        aria-expanded={mobileProgram ? previewOpen : undefined}
+        aria-controls={mobileProgram ? 'robotics-panel-field' : undefined}
+        aria-pressed={mobileProgram ? undefined : observerToggle}
+        onClick={toggleObserver}
+      >
+        <span aria-hidden="true" className="studio-sidebar-icon" />
+        {mobileProgram && <span>Поле</span>}
+      </button>
+      {editorActions}
+      <div className="studio-toolbar-slot" ref={setToolsHost} />
+    </div>
+  );
   const simulationControls = (
     <section className="robotics-run-bar" aria-label="Управление моделированием">
-      <div className="studio-context-toolbar">
-        <button
-          type="button"
-          ref={previewToggle}
-          className={
-            mobileProgram
-              ? 'studio-observer-toggle studio-program-preview-toggle'
-              : 'studio-observer-toggle'
-          }
-          aria-label={mobileProgram ? previewLabel : 'Панель наблюдения'}
-          title={mobileProgram ? previewLabel : 'Панель наблюдения'}
-          aria-expanded={mobileProgram ? previewOpen : undefined}
-          aria-controls={mobileProgram ? 'robotics-panel-field' : undefined}
-          aria-pressed={mobileProgram ? undefined : observerToggle}
-          onClick={toggleObserver}
-        >
-          <span aria-hidden="true" className="studio-sidebar-icon" />
-          {mobileProgram && <span>Поле</span>}
-        </button>
-        <div className="studio-toolbar-slot" ref={setToolsHost} />
-        {!mobileProgram && editorActions}
-      </div>
       <div className="robotics-run-readout">
         <SimulationSpeedControl pacing={controller.simulationPacing} onChange={changeRate}>
           <output
@@ -1314,48 +1313,51 @@ export function RoboticsWorkspace({
   );
 
   const tabs = (
-    <nav
-      className="workbench-mode-buttons robotics-tabs"
-      role="tablist"
-      aria-label="Разделы робототехники"
-    >
-      {SECTIONS.map((item, index) => (
-        <button
-          type="button"
-          key={item.id}
-          className={section === item.id ? 'active' : ''}
-          id={`robotics-tab-${item.id}`}
-          role="tab"
-          aria-label={item.label}
-          title={item.label}
-          aria-selected={section === item.id}
-          aria-controls={`robotics-panel-${item.id}`}
-          tabIndex={section === item.id ? 0 : -1}
-          ref={(element) => {
-            tabRefs.current[item.id] = element;
-          }}
-          onClick={() => navigate(item.id)}
-          onKeyDown={(event) => {
-            const offset = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-            const next =
-              event.key === 'Home'
-                ? SECTIONS[0]
-                : event.key === 'End'
-                  ? SECTIONS[SECTIONS.length - 1]
-                  : offset
-                    ? SECTIONS[(index + offset + SECTIONS.length) % SECTIONS.length]
-                    : null;
-            if (next) {
-              event.preventDefault();
-              navigate(next.id);
-            }
-          }}
-        >
-          <RoboticsSectionIcon section={item.id} />
-          <span>{item.label}</span>
-        </button>
-      ))}
-    </nav>
+    <div className="studio-section-controls">
+      <nav
+        className="workbench-mode-buttons robotics-tabs"
+        role="tablist"
+        aria-label="Разделы робототехники"
+      >
+        {SECTIONS.map((item, index) => (
+          <button
+            type="button"
+            key={item.id}
+            className={section === item.id ? 'active' : ''}
+            id={`robotics-tab-${item.id}`}
+            role="tab"
+            aria-label={item.label}
+            title={item.label}
+            aria-selected={section === item.id}
+            aria-controls={`robotics-panel-${item.id}`}
+            tabIndex={section === item.id ? 0 : -1}
+            ref={(element) => {
+              tabRefs.current[item.id] = element;
+            }}
+            onClick={() => navigate(item.id)}
+            onKeyDown={(event) => {
+              const offset = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+              const next =
+                event.key === 'Home'
+                  ? SECTIONS[0]
+                  : event.key === 'End'
+                    ? SECTIONS[SECTIONS.length - 1]
+                    : offset
+                      ? SECTIONS[(index + offset + SECTIONS.length) % SECTIONS.length]
+                      : null;
+              if (next) {
+                event.preventDefault();
+                navigate(next.id);
+              }
+            }}
+          >
+            <RoboticsSectionIcon section={item.id} />
+            <span>{item.label}</span>
+          </button>
+        ))}
+      </nav>
+      {contextTools}
+    </div>
   );
 
   return (
@@ -1565,6 +1567,7 @@ export function RoboticsWorkspace({
           hidden={!robotVisible}
         >
           <RobotAssemblyPanel
+            toolbarHost={section === 'robot' ? toolsHost : null}
             studioInspector={section === 'robot' && simple}
             onStudioAssemblyChange={local.setStudioAssembly}
             active={robotVisible}
@@ -1632,7 +1635,6 @@ export function RoboticsWorkspace({
           aria-labelledby={codeDrawerVisible ? undefined : 'robotics-tab-program'}
           hidden={!codeOpen}
         >
-          {mobileProgram && <div className="studio-mobile-program-actions">{editorActions}</div>}
           <div
             ref={codeHostRef}
             tabIndex={-1}
@@ -1642,7 +1644,7 @@ export function RoboticsWorkspace({
             {simple && studioDrive ? (
               <StudioDrivePanel
                 ref={simpleHandle}
-                toolsHost={section === 'program' && !mobileProgram ? toolsHost : null}
+                toolsHost={section === 'program' ? toolsHost : null}
                 serial={controller.arduinoSerialByBoard[displayedProject.world.bindings.boardId]}
                 program={studioDrive}
                 running={running}
