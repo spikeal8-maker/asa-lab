@@ -1004,7 +1004,11 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
 
   await page.getByRole('tab', { name: 'Робот', exact: true }).click();
   const inspector = page.getByRole('region', { name: 'Готовые конструкции роботов' });
-  const model = inspector.getByRole('combobox', { name: 'Модель робота' });
+  const toolbar = page
+    .locator('.robotics-unified-header')
+    .getByRole('group', { name: 'Инструменты раздела', exact: true });
+  const model = toolbar.getByRole('combobox', { name: 'Модель робота', exact: true });
+  const assemblies = toolbar.getByRole('button', { name: 'Сборки', exact: true });
   const canvas = inspector.locator('canvas[data-assembly-ready="true"]');
   const ev3 = inspector.getByRole('region', { name: 'Ручная проверка колёс EV3' });
   const sensor = ev3.getByLabel('Цвет под датчиком S3', { exact: true });
@@ -1038,6 +1042,11 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
   await ev3.getByRole('button', { name: 'Сбросить ход' }).click();
   const desktopViewport = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });
+  await assemblies.scrollIntoViewIfNeeded();
+  await expect(assemblies).toBeInViewport({ ratio: 1 });
+  await assemblies.click();
+  await expect(ev3).toBeHidden();
+  await assemblies.click();
   await expect(ev3).toBeVisible();
   const catalog = inspector.getByRole('complementary', { name: 'Каталог конструкций' });
   const sources = catalog.getByText('Источники моделей', { exact: true });
@@ -1102,6 +1111,8 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
     'true',
   );
   await page.setViewportSize({ width: 390, height: 844 });
+  await model.scrollIntoViewIfNeeded();
+  await expect(model).toBeInViewport({ ratio: 1 });
   await expect(model).toBeVisible();
   await expect(canvas).toBeVisible();
   await noOverflow(page);
