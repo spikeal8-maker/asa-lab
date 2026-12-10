@@ -4,7 +4,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
   createManipulatorConfig,
   createManipulatorModel,
-  getManipulatorPose,
   type ArmConfig,
   type ArmPresetId,
 } from './studio-arm-model.js';
@@ -176,17 +175,12 @@ export class StudioAssemblyViewport {
       } else {
         this.arm?.update({ robot: { manipulator: config } });
       }
-      this.canvas.dataset.toolPosition = getManipulatorPose({ manipulator: config })
-        .tcp.toArray()
-        .map((v) => v.toFixed(6))
-        .join(',');
       this.canvas.dataset.armTool = config.tool;
     } else if (!isArm(id) && !this.current) {
       const template = await this.rover(id);
       if (this.disposed || serial !== this.sequence) return;
       this.current = uprightRover(template);
       this.scene.add(this.current);
-      delete this.canvas.dataset.toolPosition;
       delete this.canvas.dataset.armTool;
     }
     if (!this.current || this.disposed) return;

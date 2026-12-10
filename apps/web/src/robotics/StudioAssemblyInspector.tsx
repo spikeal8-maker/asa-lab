@@ -5,6 +5,7 @@ import {
   MANIPULATOR_PRESETS,
   MANIPULATOR_TOOLS,
   createManipulatorConfig,
+  getManipulatorPose,
   manipulatorJointLabels,
   type ArmConfig,
 } from './studio-arm-model.js';
@@ -67,6 +68,10 @@ export function StudioAssemblyInspector({
       : initial;
   }, [id, savedPose]);
   const arm = preview?.base === value && preview.pose ? preview.pose : persisted;
+  const toolPosition = useMemo(
+    () => (active && arm ? getManipulatorPose({ manipulator: arm }).tcp.toArray() : undefined),
+    [active, arm],
+  );
   const choices = id === 'arm-articulated-long' || value.arms['arm-articulated-long'] ? all : ready;
   useEffect(() => {
     gesture.current = null;
@@ -289,7 +294,11 @@ export function StudioAssemblyInspector({
       </div>
       <div className="studio-assembly-content" data-dock={dock}>
         <div className="studio-assembly-stage">
-          <canvas ref={canvas} aria-label={'Модель конструкции: ' + selected.label} />
+          <canvas
+            ref={canvas}
+            aria-label={'Модель конструкции: ' + selected.label}
+            data-tool-position={toolPosition?.map((coordinate) => coordinate.toFixed(6)).join(',')}
+          />
           {status && (
             <p role="status" className="studio-assembly-status">
               {status}
@@ -348,6 +357,21 @@ export function StudioAssemblyInspector({
                   </button>
                 ))}
               </div>
+              {toolPosition && (
+                <section className="studio-arm-coordinates" aria-label="Инструмент от основания">
+                  <h4>
+                    Инструмент от основания <small>мм</small>
+                  </h4>
+                  <dl>
+                    {['X', 'Y', 'Z'].map((axis, index) => (
+                      <div key={axis}>
+                        <dt>{axis}</dt>
+                        <dd>{Math.round(toolPosition[index]! * 1000)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
+              )}
               {arm.tool === 'gripper' ? (
                 <label className="studio-arm-angle">
                   <span>Раскрытие</span>

@@ -251,3 +251,20 @@
     min-height: 25px;
   }
 }
+.studio-arm-coordinates h4 {
+  margin: 0 0 4px;
+}
+.studio-arm-coordinates dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0;
+}
+.studio-arm-coordinates dl > div {
+  padding: 3px 6px;
+  background: #f6f8fc;
+}
+.studio-arm-coordinates dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
