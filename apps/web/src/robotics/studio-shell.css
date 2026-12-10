@@ -1023,6 +1023,36 @@
   }
 }
 
+@media (max-width: 900px) {
+  .studio-v29[data-section='field'] .robotics-workspace[data-mobile-monitor='true'] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr) clamp(112px, 26dvh, 220px);
+    grid-template-areas: 'main main' 'monitor robot';
+  }
+
+  .studio-v29[data-section='field']
+    .robotics-workspace[data-mobile-monitor='true']
+    > .studio-code-monitor {
+    display: flex;
+    grid-area: monitor;
+  }
+
+  .studio-v29[data-section='field']
+    .robotics-workspace[data-mobile-monitor='true']
+    > .robotics-robot-panel:not([hidden]) {
+    display: flex;
+    grid-area: robot;
+  }
+
+  .studio-v29[data-section='field']
+    .robotics-workspace[data-mobile-monitor='true']
+    > .robotics-schematic.preview:not([hidden]) {
+    display: flex;
+    grid-area: monitor;
+    margin-top: 31px;
+  }
+}
+
 /* Studio v29 compact Program keeps one editor mounted above its optional field. */
 .studio-v29 .robotics-workspace[data-mobile-program='true'] {
   grid-template-columns: minmax(0, 1fr);

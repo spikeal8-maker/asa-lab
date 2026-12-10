@@ -382,9 +382,3 @@
     grid-template-rows: minmax(0, 1fr) min(174px, 45dvh);
   }
 }
-
-@media (max-width: 900px) {
-  .studio-v29[data-section='field'] .studio-context-toolbar > .studio-observer-toggle {
-    display: none;
-  }
-}
