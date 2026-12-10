@@ -1008,7 +1008,7 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
     .locator('.robotics-unified-header')
     .getByRole('group', { name: 'Инструменты раздела', exact: true });
   const model = toolbar.getByRole('combobox', { name: 'Модель робота', exact: true });
-  const assemblies = toolbar.getByRole('button', { name: 'Сборки', exact: true });
+  const assemblies = inspector.getByRole('button', { name: 'Сборки', exact: true });
   const canvas = inspector.locator('canvas[data-assembly-ready="true"]');
   const ev3 = inspector.getByRole('region', { name: 'Ручная проверка колёс EV3' });
   const sensor = ev3.getByLabel('Цвет под датчиком S3', { exact: true });
@@ -1094,22 +1094,37 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
   await expect(canvas).toHaveAttribute('data-tool-position', toolPosition!);
   await page.getByRole('button', { name: 'Повторить последнее изменение' }).click();
   await expect(canvas).toHaveAttribute('data-tool-position', moved!);
+  const composition = catalog.getByRole('region', { name: 'Состав сборки' });
+  const partsTab = catalog.getByRole('button', { name: 'Сборка', exact: true });
+  const catalogTab = catalog.getByRole('button', { name: 'Каталог', exact: true });
+  const readyRobots = catalog.getByRole('region', { name: 'Готовые роботы' });
+  await expect(readyRobots).toBeVisible();
+  await partsTab.click();
+  await expect(composition.getByText('Захват', { exact: true })).toBeVisible();
   await inspector.getByRole('button', { name: 'Присоска', exact: true }).click();
   await expect(inspector.getByRole('button', { name: 'Присоска', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true',
   );
+  const armSensor = catalog.getByRole('checkbox', { name: 'Датчик расстояния', exact: true });
+  await armSensor.check();
+  await expect(canvas).toHaveAttribute('data-arm-tool', 'suction');
+  await expect(composition.getByText('Присоска', { exact: true })).toBeVisible();
+  await expect(composition.getByText('Датчик расстояния', { exact: true })).toBeVisible();
+  await expect(composition.getByText('Захват', { exact: true })).toHaveCount(0);
   await page.screenshot({ path: directory + '/lab-robot-arm.png' });
   const pose = await canvas.getAttribute('data-tool-position');
   const stored = (await saved(page, projectId)).draft.document;
   expect(stored.studioAssembly).toMatchObject({
     selected: 'arm-articulated',
-    arms: { 'arm-articulated': { tool: 'suction' } },
+    arms: { 'arm-articulated': { tool: 'suction', sensors: { distance: true } } },
   });
   await page.reload();
   await page.getByRole('tab', { name: 'Робот', exact: true }).click();
   await expect(model).toHaveValue('arm-articulated');
   await expect(canvas).toHaveAttribute('data-tool-position', pose!);
+  await expect(canvas).toHaveAttribute('data-arm-tool', 'suction');
+  await expect(armSensor).toBeChecked();
   await expect(inspector.getByRole('button', { name: 'Присоска', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true',
@@ -1122,6 +1137,19 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
   expect((await model.boundingBox())!.width).toBeLessThanOrEqual(200);
   await model.click({ trial: true });
   await expect(canvas).toBeVisible();
+  await partsTab.click();
+  await expect(composition.getByText('Датчик расстояния', { exact: true })).toBeVisible();
+  const dockedHeight = (await canvas.boundingBox())!.height;
+  await assemblies.click();
+  await expect(composition).toBeHidden();
+  await expect(assemblies).toBeInViewport({ ratio: 1 });
+  await expect.poll(async () => (await canvas.boundingBox())!.height).toBeGreaterThan(dockedHeight);
+  await expect(canvas).toHaveAttribute('data-tool-position', pose!);
+  await assemblies.click();
+  await expect(composition).toBeVisible();
+  await expect(composition.getByText('Датчик расстояния', { exact: true })).toBeVisible();
+  await catalogTab.click();
+  await expect(readyRobots).toBeVisible();
   await noOverflow(page);
   await page.screenshot({ path: directory + '/lab-robot-phone.png' });
   expect((await readProject(page, projectId)).draft.document.circuit).toEqual(original.circuit);

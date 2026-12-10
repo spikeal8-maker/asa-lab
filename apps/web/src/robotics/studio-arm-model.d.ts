@@ -1,7 +1,7 @@
 import type { Group, Vector3 } from 'three';
+import type { StudioArmSensor, StudioArmTool } from '@asa-lab/robotics/document';
 
 export type ArmPresetId = 'arm-articulated' | 'arm-parallel' | 'arm-articulated-long';
-export type ArmTool = 'gripper' | 'suction' | 'pen';
 
 export interface ArmConfig {
   readonly kind: 'articulated' | 'parallel';
@@ -10,9 +10,9 @@ export interface ArmConfig {
   readonly targets: readonly number[];
   readonly gripper: number;
   readonly targetGripper: number;
-  readonly tool: ArmTool;
+  readonly tool: StudioArmTool;
   readonly toolActive: boolean;
-  readonly sensors: Readonly<Record<'distance' | 'color' | 'keyboard' | 'pointer', boolean>>;
+  readonly sensors: Readonly<Record<StudioArmSensor, boolean>>;
 }
 export const MANIPULATOR_PRESETS: ReadonlyArray<{
   id: ArmPresetId;
@@ -21,7 +21,6 @@ export const MANIPULATOR_PRESETS: ReadonlyArray<{
   label: string;
   description: string;
 }>;
-export const MANIPULATOR_TOOLS: ReadonlyArray<{ id: ArmTool; label: string }>;
 export const MANIPULATOR_LIMITS: ReadonlyArray<readonly [number, number]>;
 export function manipulatorJointLabels(kind: ArmConfig['kind']): readonly string[];
 export function createManipulatorConfig(id: ArmPresetId): ArmConfig;

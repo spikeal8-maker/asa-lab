@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
+import {
+  STUDIO_ARM_SENSORS,
+  STUDIO_ARM_TOOLS,
+  STUDIO_ASSEMBLY_PARTS,
+  type StudioAssemblyDocument,
+} from '@asa-lab/robotics/document';
 import type { RoboticsWorldDocument } from '@asa-lab/robotics/world-document';
 import {
   MANIPULATOR_LIMITS,
   MANIPULATOR_PRESETS,
-  MANIPULATOR_TOOLS,
   createManipulatorConfig,
   getManipulatorPose,
   manipulatorJointLabels,
@@ -50,8 +54,17 @@ const ready = [
 const all = [...mobilePresets, ...MANIPULATOR_PRESETS];
 const empty: StudioAssemblyDocument = { version: 1, selected: 'user', arms: {} };
 type Gesture = { base: StudioAssemblyDocument; pose?: ArmConfig };
-function armSettings({ angles, gripper, tool, toolActive }: ArmConfig) {
-  return { angles, gripper, tool, toolActive };
+function armSettings({ angles, gripper, tool, toolActive, sensors }: ArmConfig) {
+  const installed = STUDIO_ARM_SENSORS.filter(({ id }) => sensors[id]);
+  return {
+    angles,
+    gripper,
+    tool,
+    toolActive,
+    ...(installed.length
+      ? { sensors: Object.fromEntries(installed.map(({ id }) => [id, true])) }
+      : {}),
+  };
 }
 const cameraModes = [
   ['perspective', '3D', 'Перспектива'],
@@ -78,6 +91,7 @@ export function StudioAssemblyInspector({
   const [view, setView] = useState<StudioAssemblyView>('perspective');
   const requestedView = useRef(view);
   const [dock, setDock] = useState(true);
+  const [libraryView, setLibraryView] = useState<'catalog' | 'assembly'>('catalog');
   const [status, setStatus] = useState<'webgl' | 'model' | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [focusCard, setFocusCard] = useState<StudioAssemblyId | null>(null);
@@ -95,7 +109,13 @@ export function StudioAssemblyInspector({
     if (!isArm(id)) return undefined;
     const initial = createManipulatorConfig(id);
     return savedPose
-      ? { ...initial, ...savedPose, targets: savedPose.angles, targetGripper: savedPose.gripper }
+      ? {
+          ...initial,
+          ...savedPose,
+          targets: savedPose.angles,
+          targetGripper: savedPose.gripper,
+          sensors: { ...initial.sensors, ...savedPose.sensors },
+        }
       : initial;
   }, [id, savedPose]);
   const arm = preview?.base === value && preview.pose ? preview.pose : persisted;
@@ -143,7 +163,7 @@ export function StudioAssemblyInspector({
 
   useEffect(() => {
     const viewer = viewport.current;
-    if (!active || !dock || !viewer) return;
+    if (!active || !dock || libraryView !== 'catalog' || !viewer) return;
     const visible = visiblePreviews.current;
     const resize = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -181,12 +201,12 @@ export function StudioAssemblyInspector({
       resize.disconnect();
       visible.clear();
     };
-  }, [dock, active, choices]);
+  }, [dock, active, choices, libraryView]);
 
   useEffect(() => {
     const viewer = viewport.current;
     const element = focusCard && previews.current.get(focusCard);
-    if (!active || !dock || !viewer || !element || !focusCard) return;
+    if (!active || !dock || libraryView !== 'catalog' || !viewer || !element || !focusCard) return;
     const media = matchMedia('(prefers-reduced-motion: reduce)');
     let angle = 0;
     let timer: number | undefined;
@@ -213,7 +233,7 @@ export function StudioAssemblyInspector({
       document.removeEventListener('visibilitychange', start);
       media.removeEventListener('change', start);
     };
-  }, [focusCard, dock, active]);
+  }, [focusCard, dock, active, libraryView]);
 
   function choose(next: StudioAssemblyId) {
     if (next !== id) {
@@ -279,6 +299,11 @@ export function StudioAssemblyInspector({
     viewport.current?.fit(mode);
   }
 
+  function showLibrary(next: typeof libraryView) {
+    setFocusCard(null);
+    setLibraryView(next);
+  }
+
   const toolbar = (
     <div
       className="studio-assembly-tools"
@@ -299,14 +324,6 @@ export function StudioAssemblyInspector({
           </option>
         ))}
       </select>
-      <button
-        type="button"
-        aria-expanded={dock}
-        aria-controls="studio-assembly-library"
-        onClick={() => setDock((value) => !value)}
-      >
-        Сборки
-      </button>
       <div className="studio-assembly-views">
         {cameraModes.map(([mode, label, title]) => (
           <button
@@ -363,6 +380,19 @@ export function StudioAssemblyInspector({
             aria-label={'Модель конструкции: ' + selected.label}
             data-tool-position={toolPosition?.map((coordinate) => coordinate.toFixed(6)).join(',')}
           />
+          <button
+            className="studio-assembly-dock-toggle"
+            type="button"
+            aria-expanded={dock}
+            aria-controls="studio-assembly-library"
+            title={dock ? 'Скрыть боковую панель' : 'Показать боковую панель'}
+            onClick={() => {
+              setFocusCard(null);
+              setDock((value) => !value);
+            }}
+          >
+            Сборки
+          </button>
           {status === 'webgl' && (
             <p role="status" className="studio-assembly-status">
               Для просмотра этой 3D-сборки требуется WebGL 2.
@@ -396,33 +426,69 @@ export function StudioAssemblyInspector({
               rotateWheels={rotateWheels}
             />
           )}
-          <h3>Готовые роботы</h3>
-          <div className="studio-assembly-cards">
-            {choices.map((preset) => (
-              <button
-                type="button"
-                key={preset.id}
-                aria-label={'Рассмотреть: ' + preset.label}
-                aria-pressed={id === preset.id}
-                onClick={() => choose(preset.id)}
-                onPointerEnter={() => setFocusCard(preset.id)}
-                onPointerLeave={() => setFocusCard(null)}
-                onFocus={() => setFocusCard(preset.id)}
-                onBlur={() => setFocusCard(null)}
-              >
-                <canvas
-                  aria-hidden="true"
-                  data-preset={preset.id}
-                  ref={(node) => {
-                    if (node) previews.current.set(preset.id, node);
-                    else previews.current.delete(preset.id);
-                  }}
-                />
-                <strong>{preset.label}</strong>
-                <small>{preset.description}</small>
-              </button>
-            ))}
+          <div className="studio-assembly-library-switch" role="group" aria-label="Компоненты">
+            <button
+              type="button"
+              aria-pressed={libraryView === 'catalog'}
+              onClick={() => showLibrary('catalog')}
+            >
+              Каталог
+            </button>
+            <button
+              type="button"
+              aria-pressed={libraryView === 'assembly'}
+              onClick={() => showLibrary('assembly')}
+            >
+              Сборка
+            </button>
           </div>
+          {libraryView === 'catalog' ? (
+            <section aria-label="Готовые роботы" hidden={!dock}>
+              <div className="studio-assembly-cards">
+                {choices.map((preset) => (
+                  <button
+                    type="button"
+                    key={preset.id}
+                    aria-label={'Рассмотреть: ' + preset.label}
+                    aria-pressed={id === preset.id}
+                    onClick={() => choose(preset.id)}
+                    onPointerEnter={() => setFocusCard(preset.id)}
+                    onPointerLeave={() => setFocusCard(null)}
+                    onFocus={() => setFocusCard(preset.id)}
+                    onBlur={() => setFocusCard(null)}
+                  >
+                    <canvas
+                      aria-hidden="true"
+                      data-preset={preset.id}
+                      ref={(node) => {
+                        if (node) previews.current.set(preset.id, node);
+                        else previews.current.delete(preset.id);
+                      }}
+                    />
+                    <strong>{preset.label}</strong>
+                    <small>{preset.description}</small>
+                  </button>
+                ))}
+              </div>
+            </section>
+          ) : (
+            <section className="studio-assembly-parts" aria-label="Состав сборки">
+              <h3>{selected.label}</h3>
+              <ul>
+                {STUDIO_ASSEMBLY_PARTS[id].map((part) => (
+                  <li key={part}>{part}</li>
+                ))}
+                {arm && (
+                  <>
+                    <li>{STUDIO_ARM_TOOLS.find(({ id }) => id === arm.tool)?.label}</li>
+                    {STUDIO_ARM_SENSORS.filter(({ id }) => arm.sensors[id]).map(({ id, label }) => (
+                      <li key={id}>{label}</li>
+                    ))}
+                  </>
+                )}
+              </ul>
+            </section>
+          )}
           {arm && (
             <section className="studio-arm-controls" aria-label="Управление манипулятором">
               <h3>
@@ -430,7 +496,7 @@ export function StudioAssemblyInspector({
                 <small>{arm.angles.length} осей</small>
               </h3>
               <div className="studio-arm-tools" role="group" aria-label="Рабочий инструмент">
-                {MANIPULATOR_TOOLS.map((tool) => (
+                {STUDIO_ARM_TOOLS.map((tool) => (
                   <button
                     key={tool.id}
                     type="button"
@@ -441,6 +507,21 @@ export function StudioAssemblyInspector({
                   </button>
                 ))}
               </div>
+              <fieldset className="studio-arm-sensors">
+                <legend>Датчики на модели</legend>
+                {STUDIO_ARM_SENSORS.map(({ id, label }) => (
+                  <label key={id}>
+                    <input
+                      type="checkbox"
+                      checked={arm.sensors[id]}
+                      onChange={(event) =>
+                        changeArm({ sensors: { ...arm.sensors, [id]: event.target.checked } })
+                      }
+                    />
+                    {label}
+                  </label>
+                ))}
+              </fieldset>
               {toolPosition && (
                 <section className="studio-arm-coordinates" aria-label="Инструмент от основания">
                   <h4>

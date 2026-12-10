@@ -8,7 +8,15 @@ import { STUDIO_DRIVE_MAX_SOURCE_LENGTH, type StudioDriveProgram } from './studi
 import { parseStudioBlockWorkspace } from './studio-blocks.js';
 import { parseStudioAssembly, type StudioAssemblyDocument } from './studio-assembly.js';
 
-export { parseStudioAssembly, type StudioAssemblyDocument } from './studio-assembly.js';
+export {
+  parseStudioAssembly,
+  STUDIO_ARM_SENSORS,
+  STUDIO_ARM_TOOLS,
+  STUDIO_ASSEMBLY_PARTS,
+  type StudioArmSensor,
+  type StudioArmTool,
+  type StudioAssemblyDocument,
+} from './studio-assembly.js';
 
 export { createInitialRoboticsProject } from './default-project.js';
 export {

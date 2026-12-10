@@ -1,29 +1,11 @@
 // Display geometry and joint frames from ASA Robotics Studio v29, commit 7dfb8416.
 // See assets/studio-assemblies-attribution.txt for source and modifications.
 import * as THREE from 'three';
+import { STUDIO_ARM_SENSORS, STUDIO_ARM_TOOLS } from '@asa-lab/robotics/document';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-/** Optional teaching modules. These are explicit installed capabilities,
- * rather than claims that every manipulator contains these sensors. */
-const MANIPULATOR_SENSOR_KEYS_V20 = Object.freeze(['distance', 'color', 'keyboard', 'pointer']);
-const MANIPULATOR_SENSOR_MODULES_V20 = Object.freeze({
-  distance: Object.freeze({
-    label: 'Расстояние',
-    center: [-0.012, -0.027, 0.027],
-    size: [0.02, 0.012, 0.008],
-    range: 2,
-  }),
-  color: Object.freeze({
-    label: 'Цвет',
-    center: [0.012, -0.027, 0.027],
-    size: [0.02, 0.012, 0.008],
-    range: 0.1,
-  }),
-});
-function normalizeManipulatorSensorsV20(sensors = {}) {
-  return Object.fromEntries(
-    MANIPULATOR_SENSOR_KEYS_V20.map((key) => [key, sensors?.[key] === true]),
-  );
+function normalizeManipulatorSensors(sensors) {
+  return Object.fromEntries(STUDIO_ARM_SENSORS.map(({ id }) => [id, sensors?.[id] === true]));
 }
 
 // Authored teaching mechanisms, not manufacturer CAD or a hardware calibration.
@@ -71,11 +53,6 @@ export function manipulatorJointLabels(kind) {
     ? ['Основание', 'Плечо', 'Вылет', 'Вращение кисти']
     : ['Основание', 'Плечо', 'Локоть', 'Наклон кисти', 'Вращение кисти'];
 }
-export const MANIPULATOR_TOOLS = Object.freeze([
-  { id: 'gripper', label: 'Захват', length: 0.096, maxMass: 0.18 },
-  { id: 'suction', label: 'Присоска', length: 0.066, maxMass: 0.12 },
-  { id: 'pen', label: 'Ручка', length: 0.084, maxMass: 0 },
-]);
 export const MANIPULATOR_DIMENSIONS = Object.freeze({
   base: [0.152, 0.04, 0.132],
   shoulderHeight: 0.085,
@@ -105,8 +82,7 @@ const v = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const axisX = v(1, 0, 0),
   axisY = v(0, 1, 0),
   identity = new THREE.Quaternion();
-const toolDefinition = (tool) =>
-  MANIPULATOR_TOOLS.find((t) => t.id === tool) || MANIPULATOR_TOOLS[0];
+const toolDefinition = (tool) => STUDIO_ARM_TOOLS.find((t) => t.id === tool) || STUDIO_ARM_TOOLS[0];
 
 export function normalizeManipulator(raw) {
   if (!raw || !['articulated', 'parallel'].includes(raw.kind)) return null;
@@ -125,7 +101,7 @@ export function normalizeManipulator(raw) {
     speed: clamp(raw.speed ?? 60, 5, 120),
     tool: toolDefinition(raw.tool).id,
     toolActive: raw.toolActive === true,
-    sensors: normalizeManipulatorSensorsV20(raw.sensors),
+    sensors: normalizeManipulatorSensors(raw.sensors),
   };
 }
 export function createManipulatorConfig(input) {
@@ -458,11 +434,11 @@ function getAssemblyParts(robot, pose) {
     result.push(part('arm-pen-shaft', point(0, -0.0445, 0), [0.009, 0.063, 0.009], q, 'pen-shaft'));
     result.push(part('arm-pen-tip', point(0, -0.08, 0), [0.002, 0.008, 0.002], q, 'pen-tip'));
   }
-  for (const [key, module] of Object.entries(MANIPULATOR_SENSOR_MODULES_V20))
-    if (arm.sensors[key])
+  for (const { id, center, size } of STUDIO_ARM_SENSORS)
+    if (arm.sensors[id])
       result.push(
-        part('arm-sensor-' + key, point(...module.center), [...module.size], q, 'optical-module', {
-          sensorKind: key,
+        part('arm-sensor-' + id, point(...center), [...size], q, 'optical-module', {
+          sensorKind: id,
         }),
       );
   return result;

@@ -144,6 +144,17 @@
 .studio-assembly-stage > canvas:active {
   cursor: grabbing;
 }
+.studio-assembly-dock-toggle {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+}
+.studio-assembly-inspector .studio-assembly-dock-toggle[aria-expanded='true'] {
+  background: #edf1ff;
+  color: #3552c4;
+  border-color: #bdcaf9;
+}
 .studio-assembly-field-model,
 .studio-assembly-status {
   position: absolute;
@@ -184,6 +195,39 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
+}
+.studio-assembly-library-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.studio-assembly-parts ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.studio-assembly-parts li {
+  padding: 5px 0;
+  border-bottom: 1px solid #edf0f5;
+}
+.studio-arm-sensors {
+  display: grid;
+  gap: 4px;
+  border: 1px solid #dfe5ee;
+  border-radius: 6px;
+  margin: 8px 0;
+  padding: 4px 8px;
+}
+.studio-arm-sensors label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+}
+.studio-arm-sensors input {
+  margin: 0;
+  accent-color: #4263ed;
 }
 .studio-assembly-inspector .studio-assembly-cards button {
   display: flex;
@@ -291,6 +335,9 @@
   }
 }
 @media (max-width: 520px) {
+  .studio-assembly-inspector .studio-assembly-dock-toggle {
+    min-height: 36px;
+  }
   .studio-ev3-preview button {
     min-height: 32px;
   }
@@ -300,9 +347,6 @@
   .studio-assembly-tools button,
   .studio-assembly-tools select {
     min-height: 32px;
-  }
-  .studio-assembly-tools[data-hosted='false'] select {
-    max-width: calc(100% - 70px);
   }
   .studio-assembly-tools[data-hosted='false'] .studio-assembly-views {
     width: 100%;
