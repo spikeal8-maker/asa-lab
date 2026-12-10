@@ -91,7 +91,7 @@ const INITIAL: L298nIterationState = Object.freeze({
  * ST L298 DS0218 Rev 5, Figure 8/9, requires external fast flyback diodes for
  * inductive/PWM loads. A piecewise-linear Vf + I*R branch remains in the SAME
  * MNA matrix and observation ledger; it neither resets winding current nor
- * supplies energy. At exactly Vf the zero-current diode is selected off.
+ * supplies energy. At Vf the existing active set is retained.
  */
 export const L298N_FLYBACK_PROFILE = Object.freeze({
   forwardVoltageVolt: 0.7,
@@ -372,13 +372,21 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
       A: sameBridgeRails(state.channelA, channelA),
       B: sameBridgeRails(state.channelB, channelB),
     };
-    const flybackMask = FLYBACK_EDGES.reduce(
-      (mask, [anode, cathode, channel], index) =>
-        matchingRails[channel] && v(anode) - v(cathode) > L298N_FLYBACK_PROFILE.forwardVoltageVolt
-          ? mask | (1 << index)
-          : mask,
-      0,
-    );
+    const flybackMask = FLYBACK_EDGES.reduce((mask, [anode, cathode, channel], index) => {
+      if (!matchingRails[channel]) return mask;
+      const anodeVolt = v(anode);
+      const cathodeVolt = v(cathode);
+      const overdrive = anodeVolt - cathodeVolt - L298N_FLYBACK_PROFILE.forwardVoltageVolt;
+      if (!Number.isFinite(overdrive)) return mask;
+      const bit = 1 << index;
+      // An active clamp can set a floating winding's common-mode voltage at Vf
+      // without current. Removing its stamp at that tie can make it turn on again.
+      // Allow roundoff in the voltage comparison only. The stamp and ledger agree.
+      const roundoff =
+        32 * Number.EPSILON * Math.max(1, Math.abs(anodeVolt), Math.abs(cathodeVolt));
+      const keepActive = (state.flybackMask & bit) !== 0 && overdrive >= -roundoff;
+      return overdrive > 0 || keepActive ? mask | bit : mask;
+    }, 0);
     const next: L298nIterationState = {
       channelA,
       channelB,
