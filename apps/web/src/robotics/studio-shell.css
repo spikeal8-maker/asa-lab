@@ -19,9 +19,9 @@
 }
 .studio-v29 .robotics-unified-header.workbench-header {
   display: grid;
-  grid-template-columns: minmax(150px, 1fr) minmax(0, 610px) auto auto auto auto auto;
+  grid-template-columns: minmax(150px, 1fr) minmax(0, 580px) auto auto auto auto auto;
   grid-template-rows: 38px 36px;
-  gap: 0 8px;
+  gap: 0 7px;
   align-items: center;
   padding: 0 8px;
   margin: 0;
@@ -109,7 +109,7 @@
   position: static;
   display: flex;
   width: 100%;
-  max-width: 610px;
+  max-width: 580px;
   margin: 0;
   align-items: center;
   justify-self: center;
@@ -199,6 +199,11 @@
   padding: 0;
   border: 0;
   background: white;
+}
+.studio-v29 .robotics-unified-header :is(.robotics-run-readout, .robotics-run-buttons) {
+  height: auto;
+  min-height: 0;
+  max-height: none;
 }
 .studio-v29 .studio-context-toolbar {
   display: flex;
