@@ -20,6 +20,27 @@ OTHER = {**REFERENCE, "hardwareClass": {**REFERENCE["hardwareClass"], "status": 
 TEST_ID = next(iter(MODULE["WALL_CASES"]))
 
 
+def pace_fixture(mode):
+    replay = {
+        "preflight": 1, "fullRepliesEqual": True, "committed": 4000, "reachedMicroseconds": 4000,
+        "horizons": [0, 2000, 4000], "positiveWindows": 2, "ledEdges": 2, "thermalEntries": 1,
+        "inputs": [
+            {"targetId": "uno", "operation": "serialRx", "payload": "Z", "atMicroseconds": 2500},
+            {"targetId": "button", "operation": "state", "payload": True, "atMicroseconds": 3000},
+        ],
+    }
+    if mode == "overload":
+        return [{"selectedRate": 2, "stalledRate": 0, "stalledCommittedMicroseconds": 2000,
+                 "recoveredRate": 0.7, "recoveredPresentedMicroseconds": 4000, **replay}]
+    return [{
+        "selectedRate": 2, "cdpPageThrottle": 8, "calibration": {"ms": 5.5, "value": 93},
+        "throttledCalibration": {"ms": 12.5, "value": 93}, "normal": {"rate": 0.8},
+        "slower": {"rate": 0.4}, "normalUiRate": 0.77, "slowerUiRate": 0.38, "replay": replay,
+        "terminal": {"quality": True, "C": 4000, "P": 4000},
+        "stopped": {"committed": 0, "running": False, "ratePresent": False, "wallMs": 102},
+    }]
+
+
 class QualificationTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -40,12 +61,15 @@ class QualificationTests(unittest.TestCase):
                 self.report(slot, "universal.ndjson", titles)
         self.write("s4", "reference-before.json", REFERENCE)
         self.write("s4", "reference-exit.json", 0)
-        self.write("s4", "overload-receipt.json", [{"status": "passed"}])
-        self.write("s4", "slow-cpu-receipt.json", [{"status": "passed"}])
+        for mode in ("overload", "slow-cpu"):
+            self.write("s4", f"{mode}-receipt.json", pace_fixture(mode))
         self.reference()
         ids = sorted(key for roster in self.universal.values() for key in roster)
         digest = hashlib.sha256(("\n".join(ids) + "\n").encode()).hexdigest()
-        patched = patch.dict(QUALIFY.__globals__, {"UNIVERSAL_ROSTER_SHA256": digest})
+        slot_digests = {slot: MODULE["roster_digest"](roster) for slot, roster in self.universal.items()}
+        patched = patch.dict(QUALIFY.__globals__, {
+            "UNIVERSAL_ROSTER_SHA256": digest, "UNIVERSAL_SLOT_ROSTER_SHA256": slot_digests,
+        })
         patched.start()
         self.addCleanup(patched.stop)
 
@@ -130,6 +154,65 @@ class QualificationTests(unittest.TestCase):
         self.assertEqual((data["status"], data["failure_kind"]), ("failed", "EVIDENCE_INVALID"))
         self.assertEqual(data["invalid_evidence"]["s1"][0]["file"], "assignment.json")
         self.assertEqual(data["invalid_evidence"]["s4"][0]["file"], "overload-receipt.json")
+
+    def test_pace_proofs_require_scenario_measurements_not_arbitrary_objects(self):
+        swapped = pace_fixture("slow-cpu")
+        for mode, proof in (("slow-cpu", [{"errors": ["not a receipt"]}]), ("overload", swapped),
+                            ("overload", [{"arbitrary": True}])):
+            with self.subTest(mode=mode, proof=proof):
+                original = self.root / "s4" / f"{mode}-receipt.json"
+                real_bytes = original.read_bytes()
+                self.write("s4", original.name, proof)
+                data = self.result()
+                self.assertEqual((data["status"], data["failure_kind"]), ("failed", "EVIDENCE_INVALID"))
+                self.assertNotIn(mode, data["paceProofs"])
+                original.write_bytes(real_bytes)
+
+    def test_rejects_replaced_universal_ids_even_when_another_slot_is_missing(self):
+        roster = self.universal["s1"].copy()
+        forged = "a" * 20 + "-" + "b" * 20
+        roster[forged] = roster.pop(next(iter(roster)))
+        self.write("s1", "universal-roster.json", roster)
+        self.write("s1", "universal-exit.json", "failure")
+        self.report("s1", "universal.ndjson", roster, failed=forged)
+        self.remove_slot("s2")
+        self.reference(TEST_ID)
+        data = self.result("failure")
+        self.assertEqual(data["failure_kind"], "EVIDENCE_INVALID")
+        self.assertIn("s2", data["missing_slots"])
+        self.assertEqual(data["failed_test_ids"], [TEST_ID])
+
+    def test_retains_verified_universal_id_even_when_another_slot_is_missing(self):
+        roster = self.universal["s1"]
+        actual = next(iter(roster))
+        self.write("s1", "universal-exit.json", "failure")
+        self.report("s1", "universal.ndjson", roster, failed=actual)
+        self.remove_slot("s2")
+        data = self.result("failure")
+        self.assertEqual(data["failure_kind"], "EVIDENCE_MISSING")
+        self.assertEqual(data["failed_test_ids"], [actual])
+
+    def test_skipped_universal_slot_cannot_supply_a_failure(self):
+        roster = self.universal["s1"]
+        self.write("s1", "universal-exit.json", "skipped")
+        self.report("s1", "universal.ndjson", roster, failed=next(iter(roster)))
+        data = self.result("failure")
+        self.assertEqual(data["failure_kind"], "EVIDENCE_INVALID")
+        self.assertEqual(data["failed_test_ids"], [])
+
+    def test_cancelled_step_can_retain_a_valid_partial_journal(self):
+        path = self.root / "s1" / "universal.ndjson"
+        start, begin, first, *rest = map(json.loads, path.read_text().splitlines())
+        footer = dict(rest[-1], sequence=4, status="interrupted")
+        footer["observedAttemptCounts"] = dict.fromkeys(MODULE["END_STATUSES"], 0) | {"passed": 1}
+        path.write_text("\n".join(map(json.dumps, (start, begin, first, footer))) + "\n")
+        self.write("s1", "universal-exit.json", "cancelled")
+        data = self.result("cancelled")
+        self.assertEqual(data["failure_kind"], "RUN_INCOMPLETE")
+        self.assertTrue(any("validated journal stopped" in reason for reason in data["incomplete_reasons"]))
+        self.assertEqual(data["failed_test_ids"], [])
+        self.write("s1", "universal-exit.json", "success")
+        self.assertEqual(self.result()["failure_kind"], "EVIDENCE_INVALID")
 
     def test_cancelled_run_does_not_invent_test_failure(self):
         self.remove_slot("s4")
