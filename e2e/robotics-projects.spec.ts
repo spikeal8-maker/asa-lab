@@ -1116,8 +1116,9 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
   );
   await page.setViewportSize({ width: 390, height: 844 });
   await model.scrollIntoViewIfNeeded();
-  await expect(model).toBeInViewport({ ratio: 1 });
-  await expect(model).toBeVisible();
+  // Chromium rounds the overflow container's scroll offset to CSS pixels.
+  await expect(model).toBeInViewport({ ratio: 0.995 });
+  await model.click({ trial: true });
   await expect(canvas).toBeVisible();
   await noOverflow(page);
   await page.screenshot({ path: directory + '/lab-robot-phone.png' });
