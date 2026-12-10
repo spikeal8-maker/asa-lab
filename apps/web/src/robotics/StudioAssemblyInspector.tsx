@@ -216,7 +216,7 @@ export function StudioAssemblyInspector({
         const card = entry.target as HTMLCanvasElement;
         if (!visible.has(card)) continue;
         const preset = card.dataset.preset as StudioAssemblyId;
-        void viewer.thumbnail(preset, card).catch(() => {});
+        void viewer.thumbnail(preset, card, 0, value.rovers).catch(() => {});
       }
     });
     // The viewport root also accounts for clipping by the scrollable library.
@@ -247,7 +247,7 @@ export function StudioAssemblyInspector({
       resize.disconnect();
       visible.clear();
     };
-  }, [dock, active, choices, libraryView]);
+  }, [dock, active, choices, libraryView, value.rovers]);
 
   useEffect(() => {
     const viewer = viewport.current;
@@ -268,7 +268,7 @@ export function StudioAssemblyInspector({
         const rect = element.getBoundingClientRect();
         if (!rect.width || rect.bottom < 0 || rect.top > innerHeight) return;
         angle += 0.09;
-        void viewer.thumbnail(focusCard, element, angle).catch(() => {});
+        void viewer.thumbnail(focusCard, element, angle, value.rovers).catch(() => {});
       }, 110);
     };
     start();
@@ -279,7 +279,7 @@ export function StudioAssemblyInspector({
       document.removeEventListener('visibilitychange', start);
       media.removeEventListener('change', start);
     };
-  }, [focusCard, dock, active, libraryView]);
+  }, [focusCard, dock, active, libraryView, value.rovers]);
 
   function choose(next: StudioAssemblyId) {
     if (next !== id) {

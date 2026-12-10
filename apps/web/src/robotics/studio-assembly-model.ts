@@ -245,7 +245,6 @@ export class StudioAssemblyViewport {
       pending?: Promise<THREE.Group>;
     }
   >();
-  private readonly cardCanvas = new Map<StudioAssemblyId, HTMLCanvasElement>();
   private dragPreview: { node: THREE.Object3D; start: THREE.Vector3 } | undefined;
   private readonly componentThumbs = new Map<string, THREE.Group>();
   private armKey = '';
@@ -547,16 +546,6 @@ export class StudioAssemblyViewport {
     } else if (id === 'user' || id === 'round') {
       const { explode = 0, ...construction } = roverSettings ?? {};
       const key = id + JSON.stringify(construction);
-      const oldCard = this.savedCards.get(id);
-      if (oldCard?.key !== key) {
-        if (oldCard?.model) disposeObject(oldCard.model);
-        if (Object.keys(construction).length)
-          this.savedCards.set(id, { key, settings: construction });
-        else this.savedCards.delete(id);
-        const card = this.cardCanvas.get(id);
-        if (card && (oldCard || this.savedCards.has(id)))
-          void this.thumbnail(id, card).catch(() => {});
-      }
       if (this.roverKey !== key) {
         const next = await createStudioRover(id, construction);
         if (this.disposed || serial !== this.sequence) {
@@ -619,9 +608,24 @@ export class StudioAssemblyViewport {
     this.controls.update();
   }
 
-  async thumbnail(id: StudioAssemblyId, canvas: HTMLCanvasElement, yaw = 0) {
+  async thumbnail(
+    id: StudioAssemblyId,
+    canvas: HTMLCanvasElement,
+    yaw = 0,
+    rovers?: StudioAssemblyDocument['rovers'],
+  ) {
     if (this.disposed || !canvas.isConnected || !canvas.clientWidth || !canvas.clientHeight) return;
-    this.cardCanvas.set(id, canvas);
+    if (id === 'user' || id === 'round') {
+      const construction = { ...rovers?.[id] };
+      delete construction.explode;
+      const key = Object.keys(construction).length ? JSON.stringify(construction) : undefined;
+      const previous = this.savedCards.get(id);
+      if (previous?.key !== key) {
+        if (previous?.model) disposeObject(previous.model);
+        if (key) this.savedCards.set(id, { key, settings: construction });
+        else this.savedCards.delete(id);
+      }
+    }
     const saved = id === 'user' || id === 'round' ? this.savedCards.get(id) : undefined;
     if (saved && (id === 'user' || id === 'round')) {
       if (!saved.model) {
@@ -660,6 +664,7 @@ export class StudioAssemblyViewport {
       }
       this.thumbnails.set(id, model);
     }
+    if ((id === 'user' || id === 'round') && this.savedCards.has(id)) return;
     this.drawThumbnail(model, canvas, yaw);
   }
 
@@ -729,7 +734,6 @@ export class StudioAssemblyViewport {
     this.componentThumbs.clear();
     for (const entry of this.savedCards.values()) if (entry.model) disposeObject(entry.model);
     this.savedCards.clear();
-    this.cardCanvas.clear();
     this.thumbnails.clear();
     this.assets.clear();
     this.loaders.clear();

@@ -57,6 +57,12 @@ function PartPreview({
     const canvas = ref.current;
     if (!canvas) return;
     yaw.current = 0;
+    if (typeof IntersectionObserver === 'undefined') {
+      const { width, height } = canvas.getBoundingClientRect();
+      if (width > 0 && height > 0 && getComputedStyle(canvas).visibility === 'visible')
+        thumbnail(id, canvas, yaw.current);
+      return;
+    }
     let visible = false;
     const render = () => {
       if (visible) thumbnail(id, canvas, yaw.current);
@@ -65,12 +71,12 @@ function PartPreview({
       visible = entry?.isIntersecting ?? false;
       render();
     });
-    const resize = new ResizeObserver(render);
+    const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(render);
     visibility.observe(canvas);
-    resize.observe(canvas);
+    resize?.observe(canvas);
     return () => {
       visibility.disconnect();
-      resize.disconnect();
+      resize?.disconnect();
     };
   }, [id, thumbnail]);
 

@@ -49,3 +49,26 @@ it('bakes the edited assembly in metres with solid labels, a separate wheel pivo
     vi.unstubAllGlobals();
   }
 }, 20000);
+
+it('edits the effective mounting deck and retains a relative height after removing the upper plate', async () => {
+  const packed = readFileSync('apps/web/src/robotics/assets/studio-constructor/geometry.bin.gz');
+  vi.stubGlobal('fetch', async () => new Response(Uint8Array.from(packed)));
+  try {
+    for (const id of ['user', 'round'] as const) {
+      const pose = { deck: 'upper', x: 0.004, y: 0.002, z: 0.014, rotation: 0.5 };
+      const settings = { parts: { topPlate: null }, placements: { controller: pose } };
+      const placement = roverInspector(id, settings).placement('controller')!;
+      expect(placement.decks.map((deck) => deck.id)).not.toContain('upper');
+      expect(placement.selected).toEqual({ ...pose, deck: 'base' });
+      const selected = { ...placement.selected, x: 0.006 };
+      const edited = { ...settings, placements: { controller: selected } };
+      const base = placement.decks.find((deck) => deck.id === selected.deck)!;
+      const model = await bakeStudioRover(id, edited);
+      const controller = model.getObjectByName('controller')!;
+      expect(controller.position.toArray()).toEqual([selected.x, base.y + selected.y, selected.z]);
+      expect(roverInspector(id, edited).placement('controller')!.selected).toEqual(selected);
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}, 20000);

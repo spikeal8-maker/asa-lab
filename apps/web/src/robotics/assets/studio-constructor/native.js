@@ -12958,6 +12958,7 @@ export {
   getRobotStability,
   getStandardCompatibilityIssues,
   normalizeRobot,
+  resolvedPlacement,
   robotPresetConfig,
   setGeometryBuffer,
   updateModelEdges,

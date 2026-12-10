@@ -49,6 +49,10 @@ export function getRobotStability(config: RoverConfig): {
   criticalSlope: { front: number; rear: number; left: number; right: number };
 };
 export function getRobotPlacementOptions(config: RoverConfig, slot: string): Options | null;
+export function resolvedPlacement(
+  config: RoverConfig,
+  slot: string,
+): (Pose & { offsetY: number }) | null;
 export function setGeometryBuffer(buffer: ArrayBuffer): void;
 export function createRobotModel(
   config: RoverConfig,

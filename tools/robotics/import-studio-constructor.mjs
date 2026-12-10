@@ -3,7 +3,7 @@
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire, registerHooks } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
@@ -84,7 +84,7 @@ const bundle = await esbuild.build({
   absWorkingDir: checkout,
   stdin: {
     contents: [
-      "export {createRobotModel,buildComponentModel,getRobotPlacementOptions,getRobotStability} from './src/robot-model.js';",
+      "export {createRobotModel,buildComponentModel,getRobotPlacementOptions,resolvedPlacement,getRobotStability} from './src/robot-model.js';",
       "export {PART_CATALOG,SLOT_LABELS,getAssemblyIssues,normalizeRobot} from './src/catalog.js';",
       "export {getInstallationCompatibility,getStandardCompatibilityIssues} from './src/compatibility-v8.js';",
       "export {robotPresetConfig} from './src/robot-presets-v14.js';",
@@ -109,6 +109,11 @@ const bundle = await esbuild.build({
         build.onLoad({ filter: /.*/, namespace: 'studio' }, () => ({
           contents:
             'let buffer;export function setGeometryBuffer(bytes){buffer=bytes;}export function unpack(value){if(value && typeof value==="object"){for(const [key,child] of Object.entries(value)){if(child?.__studioBuffer){const [offset,length,index]=child.__studioBuffer;Object.defineProperty(value,key,{configurable:true,enumerable:true,get(){if(!buffer)throw new Error("CAD buffers not loaded");const view=index?Array.from(new Uint32Array(buffer,offset,length)):new Float32Array(buffer,offset,length);Object.defineProperty(value,key,{enumerable:true,value:view});return view;}});}else unpack(child);}}return value;}',
+        }));
+        // Use the same mounting-frame calculation for rendering and inspector edits.
+        build.onLoad({ filter: /[\\/]robot-model\.js$/ }, async ({ path }) => ({
+          contents: (await readFile(path, 'utf8')) + '\nexport { resolvedPlacement };',
+          resolveDir: dirname(path),
         }));
         build.onLoad({ filter: dataModules }, ({ path }) => ({
           contents: "import {unpack} from 'studio:buffers';\n" + data[path],

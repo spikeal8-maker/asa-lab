@@ -47,9 +47,11 @@ export function roverInspector(id: StudioRoverPreset, settings?: StudioRoverSett
     placement(slot: string) {
       if (!config.parts[slot]) return null;
       const options = studio.getRobotPlacementOptions(config, slot);
-      return (
-        options && { ...options, selected: { ...options.default, ...config.placements[slot] } }
-      );
+      if (!options) return null;
+      const pose = studio.resolvedPlacement(config, slot);
+      if (!pose) return null;
+      const { x, z, rotation, deck, offsetY } = pose;
+      return { ...options, selected: { x, y: offsetY, z, rotation, deck } };
     },
   };
 }
