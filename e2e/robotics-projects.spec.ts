@@ -926,9 +926,13 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
   await model.selectOption('ev3');
   await expect(canvas).toHaveAttribute('data-assembly-preset', 'ev3', { timeout: 20_000 });
   const baseline = (await saved(page, projectId)).draft;
-  await expect(ev3.getByRole('img', { name: 'Ход EV3 по разметке поля проекта' })).toBeVisible();
+  const plan = ev3.getByRole('img', { name: 'Ход EV3 по разметке поля проекта' });
+  await expect(plan).toBeVisible();
   await expect(sensor).toHaveAttribute('data-surface', 'floor');
-  await ev3.getByRole('button', { name: 'Вперёд', exact: true }).click();
+  const forward = ev3.getByRole('button', { name: 'Вперёд', exact: true });
+  await forward.focus();
+  await forward.press('Enter');
+  await expect(forward).toBeFocused();
   await expect(canvas).toHaveAttribute('data-ev3-wheel-b-degrees', '45');
   await expect(canvas).toHaveAttribute('data-ev3-wheel-c-degrees', '45');
   await expect(sensor).toHaveAttribute('data-surface', 'mark');
@@ -943,6 +947,10 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
   await expect(canvas).toHaveAttribute('data-ev3-wheel-b-degrees', '0');
   await expect(canvas).toHaveAttribute('data-ev3-wheel-c-degrees', '0');
   await expect(sensor).toHaveAttribute('data-surface', 'floor');
+  await ev3.getByRole('button', { name: 'Повернуть вправо' }).click();
+  await expect(canvas).toHaveAttribute('data-ev3-wheel-b-degrees', '45');
+  await expect(canvas).toHaveAttribute('data-ev3-wheel-c-degrees', '-45');
+  await ev3.getByRole('button', { name: 'Сбросить ход' }).click();
   const desktopViewport = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(ev3).toBeVisible();
@@ -950,11 +958,17 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
   await expect(sensor).toHaveAttribute('data-surface', 'mark');
   await noOverflow(page);
   await page.screenshot({ path: directory + '/lab-robot-ev3-phone.png' });
-  await ev3.getByRole('button', { name: 'Сбросить ход' }).click();
-  await expect(sensor).toHaveAttribute('data-surface', 'floor');
   const afterPreview = (await readProject(page, projectId)).draft;
   expect(afterPreview.revision).toBe(baseline.revision);
+  expect(afterPreview.document.world.initialPose).toEqual(baseline.document.world.initialPose);
   expect(afterPreview.document).toEqual(baseline.document);
+  await page.reload();
+  await page.getByRole('tab', { name: 'Робот', exact: true }).click();
+  await expect(model).toHaveValue('ev3');
+  await expect(canvas).toHaveAttribute('data-ev3-wheel-b-degrees', '0');
+  await expect(canvas).toHaveAttribute('data-ev3-wheel-c-degrees', '0');
+  await expect(plan).toBeVisible();
+  await expect(sensor).toHaveAttribute('data-surface', 'floor');
   await page.setViewportSize(desktopViewport);
 
   for (const preset of ['user', 'round', 'arm-parallel', 'arm-articulated']) {

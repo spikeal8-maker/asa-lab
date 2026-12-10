@@ -47,7 +47,8 @@
   border: 1px solid #69748c;
   border-radius: 2px;
 }
-.studio-ev3-preview > svg {
+.studio-ev3-preview > canvas {
+  display: block;
   width: 100%;
   height: clamp(105px, 18dvh, 140px);
 }
