@@ -301,6 +301,12 @@ def qualification(head, inputs, browser_result, run, attempt):
             trusted_slots.add(slot)
             field = "assignment.json"
             first = read(path / "assignment.json")
+            verify(isinstance(first, dict) and first.get("status") in ("available", "unavailable")
+                   and first.get("scope") == "test-runner" and first.get("phase") == "before"
+                   and isinstance(first.get("hardwareClass"), dict)
+                   and first["hardwareClass"].get("referenceId") == HARDWARE
+                   and first["hardwareClass"].get("status") in ("reference", "other", "unverified"),
+                   "invalid hardware assignment")
             kind = hardware_class(first)
             result["hardware"] = kind
             if kind == "reference":
@@ -384,7 +390,9 @@ def qualification(head, inputs, browser_result, run, attempt):
             continue
         try:
             path = inputs / "s4" / name
-            verify(bool(read(path)), f"Empty {mode} proof")
+            proof = read(path)
+            verify(isinstance(proof, list) and bool(proof) and all(isinstance(row, dict) and row for row in proof),
+                   f"Invalid or empty {mode} proof")
             data["paceProofs"][mode] = hashlib.sha256(path.read_bytes()).hexdigest()
         except (OSError, TypeError, ValueError) as error:
             record_invalid("s4", name, safe_evidence_reason(error))

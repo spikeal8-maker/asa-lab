@@ -16,6 +16,7 @@ REFERENCE = {
     "status": "available", "scope": "test-runner", "phase": "before", "architecture": "x86_64",
     "hardwareClass": {"referenceId": MODULE["HARDWARE"], "status": "reference"},
 }
+OTHER = {**REFERENCE, "hardwareClass": {**REFERENCE["hardwareClass"], "status": "other"}}
 TEST_ID = next(iter(MODULE["WALL_CASES"]))
 
 
@@ -27,7 +28,7 @@ class QualificationTests(unittest.TestCase):
         self.universal = {}
         for index, slot in enumerate(MODULE["SLOTS"], 1):
             self.write(slot, "identity.json", [HEAD, slot, RUN, ATTEMPT])
-            self.write(slot, "assignment.json", REFERENCE if slot == "s4" else {})
+            self.write(slot, "assignment.json", REFERENCE if slot == "s4" else OTHER)
             if slot not in MODULE["UNIVERSAL_COUNTS"]:
                 continue
             titles = {f"{index:020x}-{offset:020x}": ("", "", "universal.spec.ts", f"case {offset}")
@@ -39,8 +40,8 @@ class QualificationTests(unittest.TestCase):
                 self.report(slot, "universal.ndjson", titles)
         self.write("s4", "reference-before.json", REFERENCE)
         self.write("s4", "reference-exit.json", 0)
-        self.write("s4", "overload-receipt.json", {"status": "passed"})
-        self.write("s4", "slow-cpu-receipt.json", {"status": "passed"})
+        self.write("s4", "overload-receipt.json", [{"status": "passed"}])
+        self.write("s4", "slow-cpu-receipt.json", [{"status": "passed"}])
         self.reference()
         ids = sorted(key for roster in self.universal.values() for key in roster)
         digest = hashlib.sha256(("\n".join(ids) + "\n").encode()).hexdigest()
@@ -121,6 +122,14 @@ class QualificationTests(unittest.TestCase):
         self.assertEqual(data["failed_test_ids"], [])
         self.assertEqual(set(data["invalid_evidence"]), {"s1", "s4"})
         self.assertNotIn("PRIVATE_TEST_PAYLOAD", "\n".join(MODULE["qualification_summary"](data)))
+
+    def test_valid_json_with_wrong_assignment_or_pace_shape_is_invalid(self):
+        self.write("s1", "assignment.json", ["not", "an", "assignment"])
+        self.write("s4", "overload-receipt.json", ["not", "a", "receipt"])
+        data = self.result()
+        self.assertEqual((data["status"], data["failure_kind"]), ("failed", "EVIDENCE_INVALID"))
+        self.assertEqual(data["invalid_evidence"]["s1"][0]["file"], "assignment.json")
+        self.assertEqual(data["invalid_evidence"]["s4"][0]["file"], "overload-receipt.json")
 
     def test_cancelled_run_does_not_invent_test_failure(self):
         self.remove_slot("s4")
