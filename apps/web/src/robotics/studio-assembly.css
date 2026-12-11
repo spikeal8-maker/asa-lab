@@ -1,0 +1,630 @@
+.studio-assembly-inspector {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  color: #1b243b;
+  background: #f6f8fc;
+  font:
+    13px/1.35 Inter,
+    'Segoe UI',
+    sans-serif;
+}
+.studio-assembly-inspector:has(> .studio-assembly-tools) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.studio-assembly-inspector[hidden],
+.studio-assembly-inspector [hidden] {
+  display: none;
+}
+.studio-ev3-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #dfe5ee;
+}
+.studio-ev3-preview-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.studio-ev3-preview-controls button:last-child {
+  grid-column: 1 / -1;
+}
+.studio-ev3-preview-readings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  margin-top: 5px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.studio-ev3-preview-swatch {
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin-right: 4px;
+  border: 1px solid #69748c;
+  border-radius: 2px;
+}
+.studio-ev3-preview > canvas {
+  display: block;
+  width: 100%;
+  height: clamp(80px, 13dvh, 120px);
+  border-radius: 4px;
+  background: #f6f8fc;
+}
+:is(.studio-assembly-inspector, .studio-assembly-tools) :is(button, select) {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  min-width: 0;
+  min-height: 28px;
+  padding: 3px 8px;
+  border: 1px solid #dde3ef;
+  border-radius: 5px;
+  background: white;
+  color: #34435c;
+  font: inherit;
+  cursor: pointer;
+}
+:is(.studio-assembly-inspector, .studio-assembly-tools) button[aria-pressed='true'] {
+  background: #edf1ff;
+  color: #3552c4;
+  border-color: #bdcaf9;
+}
+:is(.studio-assembly-inspector, .studio-assembly-tools) :is(button, select, input):focus-visible {
+  outline: 2px solid #4263ed;
+  outline-offset: 1px;
+}
+.studio-assembly-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  min-width: 0;
+  background: #fff;
+  border-bottom: 1px solid #dfe5ee;
+  flex-wrap: wrap;
+}
+.studio-assembly-tools[data-hosted='true'] {
+  flex-wrap: nowrap;
+  width: max-content;
+  border: 0;
+  padding: 0;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.studio-assembly-tools select {
+  appearance: auto;
+  display: block;
+  max-width: min(100%, 260px);
+  padding: 3px 5px;
+  font-weight: 600;
+}
+.studio-assembly-views {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
+.studio-assembly-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(220px, 24vw, 315px);
+  min-height: 0;
+  min-width: 0;
+  gap: 5px;
+}
+.studio-assembly-content[data-dock='false'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.studio-assembly-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #eceff4;
+}
+.studio-assembly-stage > canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+.studio-assembly-stage > canvas:active {
+  cursor: grabbing;
+}
+.studio-assembly-dock-toggle {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+}
+.studio-assembly-inspector .studio-assembly-dock-toggle[aria-expanded='true'] {
+  background: #edf1ff;
+  color: #3552c4;
+  border-color: #bdcaf9;
+}
+.studio-assembly-field-model,
+.studio-assembly-status {
+  position: absolute;
+  bottom: 6px;
+  left: 7px;
+  margin: 0;
+  padding: 3px 6px;
+  background: #ffffffea;
+  border-radius: 3px;
+  color: #485772;
+  font-size: 11px;
+  pointer-events: none;
+}
+.studio-assembly-status {
+  bottom: auto;
+  top: 10px;
+}
+.studio-assembly-library {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior-y: contain;
+  padding: 9px;
+  background: #fff;
+  border-left: 1px solid #dfe5ee;
+}
+.studio-assembly-library:focus-visible {
+  outline: 2px solid #4263ed;
+  outline-offset: -2px;
+}
+.studio-assembly-inspector h3 {
+  margin: 3px 0 8px;
+  font-size: 13px;
+  font-weight: 650;
+  color: #263654;
+}
+.studio-assembly-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.studio-assembly-library-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.studio-assembly-parts ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.studio-assembly-parts li {
+  padding: 5px 0;
+  border-bottom: 1px solid #edf0f5;
+}
+.studio-arm-sensors {
+  display: grid;
+  gap: 4px;
+  border: 1px solid #dfe5ee;
+  border-radius: 6px;
+  margin: 8px 0;
+  padding: 4px 8px;
+}
+.studio-arm-sensors label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+}
+.studio-arm-sensors input {
+  margin: 0;
+  accent-color: #4263ed;
+}
+.studio-assembly-inspector .studio-assembly-cards button {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 0 0 5px;
+  overflow: hidden;
+  border-radius: 7px;
+}
+.studio-assembly-cards canvas {
+  display: block;
+  width: 100%;
+  height: 75px;
+  background: #eceff4;
+}
+.studio-assembly-cards strong,
+.studio-assembly-cards small {
+  margin: 4px 6px 0;
+  overflow-wrap: anywhere;
+}
+.studio-assembly-cards small,
+.studio-arm-controls h3 small {
+  font-size: 11px;
+  color: #63738c;
+}
+.studio-arm-controls {
+  margin-top: 10px;
+  padding: 8px 0;
+  border-top: 1px solid #dfe5ee;
+}
+.studio-arm-controls h3,
+.studio-arm-angle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.studio-arm-tools {
+  display: flex;
+  gap: 3px;
+  flex-wrap: wrap;
+  margin: 6px 0;
+}
+.studio-arm-angle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  margin-bottom: 5px;
+}
+.studio-arm-angle output {
+  font-variant-numeric: tabular-nums;
+}
+.studio-arm-angle input {
+  grid-column: 1/-1;
+  width: 100%;
+  margin: 0;
+  accent-color: #4263ed;
+}
+.studio-assembly-credit {
+  margin: 10px 0 0;
+  font-size: 11px;
+  color: #61718a;
+}
+.studio-assembly-credit summary {
+  cursor: pointer;
+}
+.studio-assembly-credit a {
+  display: block;
+  margin: 4px 0;
+}
+@media (max-width: 900px) {
+  .studio-assembly-content {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) min(48%, clamp(160px, 28dvh, 224px));
+  }
+  .studio-assembly-content[data-dock='false'] {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .studio-assembly-library {
+    border-left: 0;
+    border-top: 1px solid #dfe5ee;
+    touch-action: pan-y;
+  }
+  .studio-assembly-inspector .studio-assembly-cards button {
+    display: grid;
+    grid-template-columns: 42px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    align-items: center;
+    padding: 3px;
+  }
+  .studio-assembly-cards canvas {
+    grid-area: 1/1/3/2;
+    height: 38px;
+  }
+  .studio-assembly-cards strong,
+  .studio-assembly-cards small {
+    margin: 1px 3px;
+    line-height: 1.18;
+  }
+}
+@media (min-width: 360px) and (max-width: 900px) {
+  .studio-ev3-preview {
+    grid-template-columns: minmax(0, 1fr) minmax(96px, 28%);
+  }
+}
+@media (max-width: 520px) {
+  .studio-assembly-inspector .studio-assembly-dock-toggle {
+    min-height: 36px;
+  }
+  .studio-ev3-preview button {
+    min-height: 32px;
+  }
+  .studio-assembly-tools {
+    gap: 3px;
+  }
+  .studio-assembly-tools button,
+  .studio-assembly-tools select {
+    min-height: 32px;
+  }
+  .studio-assembly-tools[data-hosted='false'] .studio-assembly-views {
+    width: 100%;
+  }
+  .studio-assembly-tools[data-hosted='false'] .studio-assembly-views button {
+    flex: 1;
+  }
+  .studio-assembly-tools[data-hosted='true'] select {
+    max-width: min(38dvw, 150px);
+  }
+  .studio-assembly-inspector input[type='range'] {
+    min-height: 25px;
+  }
+}
+.studio-arm-coordinates h4 {
+  margin: 0 0 4px;
+}
+.studio-arm-coordinates dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0;
+}
+.studio-arm-coordinates dl > div {
+  padding: 3px 6px;
+  background: #f6f8fc;
+}
+.studio-arm-coordinates dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-rover-catalog {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.studio-rover-catalog label {
+  display: grid;
+  gap: 4px;
+}
+
+.studio-rover-slot-list,
+.studio-rover-file-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 5px;
+}
+
+.studio-rover-slot-list button {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+}
+
+.studio-rover-slot-list small {
+  text-align: right;
+}
+
+.studio-rover-part-detail,
+.studio-rover-placement,
+.studio-rover-assembly-options {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.studio-rover-part-detail :is(h3, h4, p) {
+  margin: 0;
+}
+
+.studio-rover-file-list a {
+  display: inline-block;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+}
+
+.studio-rover-assembly-options label:has(input[type='checkbox']) {
+  display: flex;
+  align-items: center;
+}
+
+.studio-rover-categories {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.studio-rover-catalog .studio-rover-categories button {
+  justify-content: flex-start;
+}
+
+.studio-rover-catalog .studio-rover-category-mobile {
+  display: none;
+}
+
+.studio-rover-card-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.studio-rover-card-list button {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  padding: 5px;
+  text-align: left;
+}
+
+.studio-rover-card-list strong {
+  overflow-wrap: anywhere;
+}
+
+.studio-rover-catalog button[aria-pressed='true'] {
+  border-color: var(--studio-accent, #3468cf);
+  background: #eaf2ff;
+}
+
+.studio-rover-slot-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px;
+}
+
+.studio-rover-slot-list li button:first-child {
+  justify-content: flex-start;
+  align-items: center;
+}
+
+.studio-rover-slot-list li button + button {
+  width: auto;
+  text-align: center;
+}
+
+.studio-rover-slot-list small,
+.studio-rover-file-list small {
+  display: block;
+  text-align: left;
+}
+
+.studio-rover-preview {
+  display: block;
+  width: 100%;
+  height: 60px;
+}
+
+.studio-rover-slot-list .studio-rover-preview {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+}
+
+.studio-rover-preview-large {
+  height: 145px;
+  touch-action: pan-y;
+}
+
+.studio-rover-assembly-options dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px;
+}
+
+.studio-rover-assembly-options dd {
+  margin: 0;
+}
+
+.studio-rover-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.studio-assembly-tools .studio-rover-toolbar button {
+  padding-inline: 5px;
+}
+
+.studio-rover-measurement {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  max-width: calc(100% - 88px);
+  padding: 3px 7px;
+  background: #fff;
+  border-radius: 5px;
+}
+
+.studio-assembly-library-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.studio-assembly-library-heading h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.studio-assembly-library-switch {
+  margin-top: 8px;
+}
+
+.studio-assembly-cards button,
+.studio-rover-card-list button {
+  position: relative;
+}
+
+.studio-assembly-current-preset,
+.studio-rover-installed-mark {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: inline-flex;
+  border-radius: 50%;
+  color: #fff;
+  background: #4263ed;
+}
+
+.studio-rover-installed-mark {
+  right: auto;
+  left: 5px;
+  border-radius: 4px;
+  color: #277d50;
+  background: #e4f6e9;
+}
+
+@media (max-width: 700px) {
+  .studio-rover-catalog .studio-rover-categories {
+    display: none;
+  }
+
+  .studio-rover-catalog .studio-rover-category-mobile {
+    display: grid;
+  }
+}
+
+.studio-rover-placement-coordinates {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.studio-rover-placement-coordinates input {
+  width: 100%;
+  min-width: 0;
+}
+
+.studio-rover-catalog .studio-rover-back {
+  justify-self: start;
+}
+
+.studio-rover-catalog .studio-rover-card-list button {
+  display: grid;
+  width: 100%;
+  justify-content: stretch;
+  align-content: start;
+}
+
+.studio-rover-catalog .studio-rover-slot-list li button:first-child {
+  width: 100%;
+}
+
+.studio-rover-catalog input[type='search'] {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}

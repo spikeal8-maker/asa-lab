@@ -4,17 +4,51 @@ import {
 } from '@asa-lab/electronics/engine';
 import { parseRoboticsWorldDocument, type RoboticsWorldDocument } from './world.js';
 import { extendRoboticsWorld, isRoboticsWorldV3 } from './world-document.js';
+import { STUDIO_DRIVE_MAX_SOURCE_LENGTH, type StudioDriveProgram } from './studio-drive.js';
+import { parseStudioBlockWorkspace } from './studio-blocks.js';
+import { parseStudioAssembly, type StudioAssemblyDocument } from './studio-assembly.js';
+
+export {
+  parseStudioAssembly,
+  STUDIO_ARM_SENSORS,
+  STUDIO_ARM_TOOLS,
+  STUDIO_ASSEMBLY_PARTS,
+  type StudioArmSensor,
+  type StudioArmTool,
+  type StudioAssemblyDocument,
+} from './studio-assembly.js';
 
 export { createInitialRoboticsProject } from './default-project.js';
+export {
+  STUDIO_DRIVE_EXAMPLES,
+  studioExampleWorkspace,
+  type StudioDriveExample,
+} from './studio-examples.js';
+export {
+  createStudioBlockWorkspace,
+  generateStudioBlockCpp,
+  generateStudioBlockPython,
+  parseStudioBlockWorkspace,
+  type StudioBlockWorkspace,
+} from './studio-blocks.js';
+export {
+  prepareStudioDriveProject,
+  STUDIO_DRIVE_EXAMPLE,
+  STUDIO_SONAR_DRIVE_EXAMPLE,
+  STUDIO_DRIVE_MAX_SOURCE_LENGTH,
+  type StudioDriveProgram,
+} from './studio-drive.js';
 export type { RoboticsWorldDocument } from './world.js';
 
 /** Authored source only. Project Core owns identity, title, rights and revision. */
 export interface RoboticsProject {
+  readonly studioAssembly?: StudioAssemblyDocument;
   readonly schemaVersion: 2 | 3;
   /** Legacy local-document label, independent of the account Project.title. */
   readonly title: string;
   readonly circuit: ElectronicsEngineDocument;
   readonly world: RoboticsWorldDocument;
+  readonly studioDrive?: StudioDriveProgram;
 }
 
 export type RoboticsProjectParseResult =
@@ -50,6 +84,41 @@ export function parseRoboticsProject(value: unknown): RoboticsProjectParseResult
     const electrical = parseElectronicsEngineDocument(source.circuit);
     if (!electrical.ok) return { ok: false, message: `Схема: ${electrical.message}` };
     const circuit = structuredClone(electrical.document);
+    let studioDrive: StudioDriveProgram | undefined;
+    if (source.studioDrive !== undefined) {
+      const drive = source.studioDrive as Partial<StudioDriveProgram> | null;
+      if (
+        !drive ||
+        typeof drive !== 'object' ||
+        Array.isArray(drive) ||
+        typeof drive.active !== 'boolean' ||
+        typeof drive.source !== 'string' ||
+        drive.source.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH ||
+        (drive.pythonEdited !== undefined && typeof drive.pythonEdited !== 'boolean') ||
+        (drive.cppSource !== undefined &&
+          (typeof drive.cppSource !== 'string' ||
+            drive.cppSource.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH)) ||
+        (drive.cppEdited !== undefined && typeof drive.cppEdited !== 'boolean') ||
+        (drive.mode === 'cpp' && typeof drive.cppSource !== 'string') ||
+        (drive.mode !== undefined &&
+          drive.mode !== 'blocks' &&
+          drive.mode !== 'python' &&
+          drive.mode !== 'cpp') ||
+        (drive.mode === 'blocks' && !drive.workspace)
+      )
+        throw new Error('Некорректный документ простой программы.');
+      studioDrive = {
+        active: drive.active,
+        source: drive.source,
+        ...(drive.cppSource === undefined ? {} : { cppSource: drive.cppSource }),
+        ...(drive.cppEdited === undefined ? {} : { cppEdited: drive.cppEdited }),
+        ...(drive.pythonEdited === undefined ? {} : { pythonEdited: drive.pythonEdited }),
+        ...(drive.mode === undefined ? {} : { mode: drive.mode }),
+        ...(drive.workspace === undefined
+          ? {}
+          : { workspace: parseStudioBlockWorkspace(drive.workspace) }),
+      };
+    }
     return {
       ok: true,
       project: {
@@ -57,6 +126,10 @@ export function parseRoboticsProject(value: unknown): RoboticsProjectParseResult
         title: source.title,
         circuit: { ...circuit, simulation: { ...circuit.simulation, running: false } },
         world: world.world,
+        ...(source.studioAssembly === undefined
+          ? {}
+          : { studioAssembly: parseStudioAssembly(source.studioAssembly) }),
+        ...(studioDrive ? { studioDrive } : {}),
       },
     };
   } catch (error) {

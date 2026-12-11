@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { ModuleRegistry, MODULE_PREVIEW_SHAPE_LIMIT, previewDigest } from '@asa-lab/module-sdk';
+import { createStudioEmptyField } from '../domain/world-document.js';
 import { ROBOTICS_MODULE } from '../module.js';
-import { createInitialRoboticsProject, type RoboticsProject } from '../domain/document.js';
+import {
+  createInitialRoboticsProject,
+  prepareStudioDriveProject,
+  type RoboticsProject,
+} from '../domain/document.js';
 import {
   createRoboticsBall,
   createRoboticsFloorMark,
@@ -31,6 +36,54 @@ describe('Robotics Project Core provider', () => {
     expect(registry.listLearningAssignable()).toEqual([]);
     const project = provider.createEmptyProject();
     expect(provider.validate(project)).toEqual({ ok: true, payload: project, diagnostics: [] });
+  });
+
+  it('starts an account project with two empty simple-program hats and an editable Arduino circuit', () => {
+    const project = provider.createEmptyProject();
+    const drive = project.studioDrive;
+    expect(drive).toMatchObject({
+      active: true,
+      mode: 'blocks',
+      pythonEdited: false,
+      source: 'def setup():\n    pass\n\ndef loop():\n    pass\n',
+    });
+    expect(drive?.workspace?.blocks.blocks.map((block) => block.type)).toEqual([
+      'robot_start',
+      'robot_forever',
+    ]);
+    expect(prepareStudioDriveProject(project).ok).toBe(true);
+    expect(project.circuit).toEqual(createInitialRoboticsProject(createStudioEmptyField()).circuit);
+    expect(project.world.field).toMatchObject({
+      widthMeters: 1.2,
+      heightMeters: 2.4,
+      gridMeters: 0.3,
+      obstacles: [],
+      balls: [],
+      bodies: [],
+      floorMarks: [],
+      floorColor: '#ffffff',
+    });
+    expect(project.world.initialPose).toEqual({
+      xMeters: 0.6,
+      yMeters: 0.2,
+      headingRadians: Math.PI / 2,
+    });
+    expect(createInitialRoboticsProject().world.field.widthMeters).toBe(5);
+    if (!drive) throw new Error('Missing simple program');
+    const arduino = { ...project, studioDrive: { ...drive, active: false } };
+    expect(provider.validateReplacement!(project, arduino)).toEqual({ ok: true });
+    expect(provider.validate(arduino)).toEqual({ ok: true, payload: arduino, diagnostics: [] });
+    expect(prepareStudioDriveProject(arduino)).toEqual({ ok: true, project: arduino });
+  });
+
+  it('opens and saves a previously authored Arduino project without enabling simple mode', () => {
+    const saved = { ...createInitialRoboticsProject(), title: 'Мой робот Arduino' };
+    const opened = provider.validate(saved);
+    expect(opened).toEqual({ ok: true, payload: saved, diagnostics: [] });
+    if (!opened.ok) throw new Error('Expected a valid Arduino project');
+    expect(opened.payload.studioDrive).toBeUndefined();
+    expect(provider.validateReplacement!(saved, opened.payload)).toEqual({ ok: true });
+    expect(prepareStudioDriveProject(opened.payload)).toEqual({ ok: true, project: saved });
   });
 
   it('validates editable incomplete work and reports invalid source without fallback', () => {

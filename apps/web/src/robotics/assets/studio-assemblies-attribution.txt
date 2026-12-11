@@ -1,0 +1,40 @@
+ASA Robotics Studio — ready assemblies and articulated inspection
+Source revision 7dfb84163d2822e83e573729babe1a11630e0802
+https://github.com/spikeal8-maker/asa-robotics-studio/tree/7dfb84163d2822e83e573729babe1a11630e0802
+
+studio-round.glb was exported from buildRobotPresetModel(robotPresetComponent('round')).
+ASA authored the round 160 mm chassis, brackets, 42 mm wheels and assembly coordinates.
+Source files include src/round-platform-v8.js, src/robot-model.js,
+src/robot-presets-v14.js, assets/round-v9/manifest.json and assets/manifest.json.
+Modifications include conversion to Lab Z-up coordinates, indexed and simplified surface
+geometry and vertex colours. The inspector uses separate printed markings for
+the TT and round assemblies. studio-inspector-markings.json retains the Studio
+decal surfaces, UVs and ink pixels from src/component-labels-v5.js and the two
+source assemblies. It also retains the contact-disc proportions from Studio's
+src/robot-model.js and src/mechanics-v5.js. To reproduce:
+node tools/robotics/export-studio-tt.mjs <Studio checkout> apps/web/src/robotics/assets/studio-round.glb round
+node tools/robotics/export-studio-tt.mjs <Studio checkout> apps/web/src/robotics/assets/studio-inspector-markings.json markings
+pnpm exec prettier --write apps/web/src/robotics/assets/studio-inspector-markings.json
+
+The adapted SparkFun ROB-12125 gearbox geometry in studio-round.glb is distributed
+under Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0).
+Credit: SparkFun Electronics. Source model:
+https://github.com/sparkfun/3D_Models/blob/master/products/12125/display/12125.json
+https://creativecommons.org/licenses/by-sa/4.0/
+Studio source manifest identifies SHA-256 405d814bdd01f40448a6723231c8cd8b8118d9ae2e29b75132eefd0126a292af.
+
+Arduino Uno R3 and HC-SR04: Charles Fox and FreeCAD-library contributors.
+L298N: FreeCAD-library contributors. CC BY 3.0.
+https://github.com/FreeCAD/FreeCAD-library
+https://creativecommons.org/licenses/by/3.0/
+18650 battery holder: Ilia O. / Makers Pet, Apache License 2.0.
+https://github.com/makerspet/store/tree/b0310d69beb8687a8eecd0ba3dda3a25e93e1d64/BAT-HLD-2X18650
+Full notices for shared components are also served with studio-tt-attribution.txt.
+
+Studio's src/manipulator-v15.js and src/manipulator-sensor-contract-v20.js supply
+the owner's articulated and parallel teaching arm dimensions, original Three.js
+geometry, joint frames and tools. Adaptation: isolate their visual model for ASA Lab,
+use inspector-local poses, omit Studio's simulation loop and SVG thumbnails.
+The arms are original educational models. Their reference mechanisms are documented
+in the Studio sources. The project’s owner-supplied geometry retains its original terms.
+Three.js: MIT. https://github.com/mrdoob/three.js/blob/dev/LICENSE

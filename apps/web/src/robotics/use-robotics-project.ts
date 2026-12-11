@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
 import { analyseArduinoSourceSupport } from '@asa-lab/electronics';
 import {
+  prepareStudioDriveProject,
+  parseStudioAssembly,
+  STUDIO_DRIVE_MAX_SOURCE_LENGTH,
+  type StudioAssemblyDocument,
+  type StudioDriveProgram,
+} from '@asa-lab/robotics/document';
+import {
   api,
   type Project,
   type ProjectDraft,
@@ -8,6 +15,7 @@ import {
   type SchematicDocument,
 } from '../api';
 import type { EditorPersistenceIssue } from '../components/editor-chrome/EditorPersistenceIndicator';
+import { reportClientDiagnostic } from '../client-diagnostics';
 import { WorkbenchAutosaveScheduler } from '../electronics/workbench-autosave';
 import { readArduinoProgramState } from '../electronics/arduino-program-state';
 import { cloneJson } from '../electronics/workbench-geometry';
@@ -23,6 +31,7 @@ import {
 import { onSessionLoggedOut } from '../session-fetch';
 import {
   parseRoboticsProject,
+  toRoboticsWebProject,
   validateRoboticsBindings,
   withRoboticsWorld,
   upgradeRoboticsProjectToV3,
@@ -47,14 +56,15 @@ const messageOf = (reason: unknown): string =>
   reason instanceof Error ? reason.message : 'Не удалось выполнить действие.';
 
 function programIdentity(project: RoboticsProject): string {
-  return JSON.stringify(
+  return JSON.stringify([
+    project.studioDrive?.active === true,
     project.circuit.components
       .filter(
         (component) =>
           component.componentTypeId === 'arduino-uno' || component.variantId === 'arduino-uno',
       )
       .map((component) => [component.id, readArduinoProgramState(component.stateProperties)]),
-  );
+  ]);
 }
 
 /** One authoring document and history for the field, assembly, circuit and code.
@@ -112,9 +122,57 @@ export function useRoboticsSource(
     setRobotProject(next);
   }, []);
   const getCurrentProject = useCallback(() => sourceRef.current, []);
-  const getCurrentDocument = useCallback(() => sourceRef.current.circuit, []);
+  // The worker and workbench must see the same circuit object for a given authored
+  // revision. Persistence and history always read the original project instead.
+  const preparedProjects = useRef(
+    new WeakMap<RoboticsProject, { circuit: SchematicDocument; error: string | null }>(),
+  );
+  const prepare = useCallback((project: RoboticsProject) => {
+    if (!project.studioDrive?.active) return { circuit: project.circuit, error: null };
+    let cached = preparedProjects.current.get(project);
+    if (!cached) {
+      const result = prepareStudioDriveProject(project);
+      cached = {
+        circuit: toRoboticsWebProject(result.project).circuit,
+        error: result.ok ? null : result.message,
+      };
+      preparedProjects.current.set(project, cached);
+    }
+    return cached;
+  }, []);
+  const prepared = prepare(robotProject);
+  const getCurrentDocument = useCallback(() => prepare(sourceRef.current).circuit, [prepare]);
+  const setStudioAssembly = useCallback(
+    (value: StudioAssemblyDocument): boolean => {
+      if (runningRef.current) return false;
+      try {
+        const studioAssembly = parseStudioAssembly(value);
+        publish({ ...sourceRef.current, studioAssembly });
+        return true;
+      } catch (reason) {
+        setNotice(messageOf(reason));
+        return false;
+      }
+    },
+    [publish],
+  );
+  const setStudioDrive = useCallback(
+    (program: StudioDriveProgram): boolean => {
+      if (
+        runningRef.current ||
+        program.source.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH ||
+        (program.cppSource?.length ?? 0) > STUDIO_DRIVE_MAX_SOURCE_LENGTH
+      )
+        return false;
+      if (Boolean(sourceRef.current.studioDrive?.active) !== program.active) flushProgram();
+      replaceProgram(() => publish({ ...sourceRef.current, studioDrive: { ...program } }));
+      return true;
+    },
+    [flushProgram, publish, replaceProgram],
+  );
   const commitDocument = useCallback(
     (next: SchematicDocument, message?: string): void => {
+      if (sourceRef.current.studioDrive?.active) return;
       const circuit = next.simulation.running
         ? { ...next, simulation: { ...next.simulation, running: false } }
         : next;
@@ -130,14 +188,23 @@ export function useRoboticsSource(
         return false;
       }
       try {
-        publish(withRoboticsWorld(sourceRef.current, world));
+        const authored = sourceRef.current;
+        if (authored.studioDrive?.active) {
+          const updated = withRoboticsWorld(
+            { ...authored, circuit: prepare(authored).circuit },
+            world,
+          );
+          publish({ ...authored, world: updated.world });
+        } else {
+          publish(withRoboticsWorld(authored, world));
+        }
         return true;
       } catch (reason) {
         setNotice(messageOf(reason));
         return false;
       }
     },
-    [publish],
+    [prepare, publish],
   );
   const enableExtendedField = useCallback((): boolean => {
     if (runningRef.current) {
@@ -172,7 +239,10 @@ export function useRoboticsSource(
       if (!target || (allow && !allow(current.circuit, target.circuit))) return false;
       if (
         runningRef.current &&
-        (!allow || JSON.stringify(current.world) !== JSON.stringify(target.world))
+        (!allow ||
+          JSON.stringify(current.world) !== JSON.stringify(target.world) ||
+          bytes(current.studioAssembly) !== bytes(target.studioAssembly) ||
+          JSON.stringify(current.studioDrive) !== JSON.stringify(target.studioDrive))
       )
         return false;
       history.cursor += direction;
@@ -223,12 +293,15 @@ export function useRoboticsSource(
       return;
     }
     flushProgram();
-    const error = validateRoboticsBindings(sourceRef.current);
+    const effective = prepare(sourceRef.current);
+    const error =
+      effective.error ??
+      validateRoboticsBindings({ ...sourceRef.current, circuit: effective.circuit });
     if (error) {
       setNotice(error);
       return;
     }
-    for (const board of sourceRef.current.circuit.components) {
+    for (const board of effective.circuit.components) {
       if (board.componentTypeId !== 'arduino-uno' && board.variantId !== 'arduino-uno') continue;
       const program = readArduinoProgramState(board.stateProperties);
       const unsupported = analyseArduinoSourceSupport(program.source).find(
@@ -243,7 +316,7 @@ export function useRoboticsSource(
     setSimulationStatus('starting');
     setSimulationRunning(true);
     setNotice(null);
-  }, [flushProgram]);
+  }, [flushProgram, prepare]);
   const resetSimulation = useCallback((): void => {
     runningRef.current = false;
     setSimulationRunning(false);
@@ -255,6 +328,10 @@ export function useRoboticsSource(
     getCurrentProject,
     getCurrentDocument,
     setWorld,
+    setStudioAssembly,
+    setStudioDrive,
+    studioDriveError: prepared.error,
+    getCurrentStudioDriveError: () => prepare(sourceRef.current).error,
     enableExtendedField,
     publish,
     replaceDocument,
@@ -265,7 +342,7 @@ export function useRoboticsSource(
     getProgramRevision,
     replaceProgram,
     workbench: {
-      document: robotProject.circuit,
+      document: prepared.circuit,
       getCurrentDocument,
       notice,
       setNotice,
@@ -289,6 +366,10 @@ export interface RoboticsProjectController {
   readonly getCurrentProject: () => RoboticsProject;
   readonly hasUnsavedChanges: () => boolean;
   readonly setWorld: (world: RoboticsWorldDocument) => boolean;
+  readonly setStudioAssembly: (value: StudioAssemblyDocument) => boolean;
+  readonly setStudioDrive: (program: StudioDriveProgram) => boolean;
+  readonly studioDriveError: string | null;
+  readonly getCurrentStudioDriveError: () => string | null;
   readonly enableExtendedField: () => boolean;
   readonly hasSavedProject: boolean;
   readonly openSavedProject: () => boolean;
@@ -531,16 +612,22 @@ export function useRoboticsProject(
               unloading,
             });
           } catch (reason) {
-            if (scope.active)
+            if (scope.active) {
+              reportClientDiagnostic('autosave_failed', 'robotics', { phase: 'save' });
               reportError(
                 `Сохранение не подтверждено. ${messageOf(reason)} Повторите отправку.`,
                 'offline',
               );
+            }
             return false;
           }
           if (!scope.active) return false;
           if (!response.ok) {
             const status = response.status;
+            reportClientDiagnostic('autosave_failed', 'robotics', {
+              phase: 'save',
+              httpStatus: status,
+            });
             // These responses confirm that this payload was rejected. A learner
             // can correct it and send the current source. Ambiguous delivery and
             // conflicts retain their original attempt and base revision.
@@ -574,6 +661,10 @@ export function useRoboticsProject(
             !Number.isSafeInteger(response.data.draft.revision) ||
             response.data.draft.revision <= attempt.baseRevision
           ) {
+            reportClientDiagnostic('autosave_failed', 'robotics', {
+              phase: 'save',
+              httpStatus: response.status,
+            });
             reportError(
               'Сервер не подтвердил корректную версию проекта. Повторите сохранение.',
               'server',
@@ -661,6 +752,10 @@ export function useRoboticsProject(
         const response = await api.renameProject(projectId, title);
         if (!scope.active) return false;
         if (!response.ok) {
+          reportClientDiagnostic('autosave_failed', 'robotics', {
+            phase: 'save',
+            httpStatus: response.status,
+          });
           reportError(
             response.error.message || 'Не удалось сохранить название проекта.',
             response.status === 401 ? 'auth' : 'server',
@@ -679,7 +774,10 @@ export function useRoboticsProject(
     setRenaming(true);
     const pending = run()
       .catch((reason: unknown) => {
-        reportError(messageOf(reason), 'offline');
+        if (scope.active) {
+          reportClientDiagnostic('autosave_failed', 'robotics', { phase: 'save' });
+          reportError(messageOf(reason), 'offline');
+        }
         return false;
       })
       .finally(() => {

@@ -1,8 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FieldView, FieldViewportControls } from './RobotFieldSpatialView';
 import type { SchematicDocument } from '../api';
+import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import { RobotField } from './RobotField';
 import { RoboticsNumberField } from './RobotFieldEditor';
+import studioCadCredits from './assets/studio-tt-attribution.txt?url';
 import { validateRoboticsBindings, type RoboticsProject } from './robotics-project';
 import {
   createRoboticsWorldState,
@@ -12,6 +14,11 @@ import {
 } from './world';
 
 const RobotFieldSpatialView = lazy(() => import('./RobotFieldSpatialView'));
+const StudioAssemblyInspector = lazy(() =>
+  import('./StudioAssemblyInspector').then((module) => ({
+    default: module.StudioAssemblyInspector,
+  })),
+);
 const VIEWS = [
   { id: 'orbit', label: 'Перспектива' },
   { id: 'front', label: 'Спереди' },
@@ -33,21 +40,60 @@ const DIMENSIONS = [
   { key: 'wheelTrackMeters', label: 'Колея', min: 0.05, max: 0.5 },
 ] as const;
 
-export function RobotAssemblyPanel({
-  project,
-  active = false,
-  observation = false,
-  running,
-  onCommit,
-  onOpenElectronics,
-}: {
+interface RobotAssemblyPanelProps {
   project: RoboticsProject;
   active?: boolean;
   observation?: boolean;
+  studioInspector?: boolean;
+  toolbarHost?: HTMLElement | null;
+  viewportRef?: (element: HTMLDivElement | null) => void;
+  liveState?: ReturnType<typeof createRoboticsWorldState> | undefined;
+  liveDistance?: ReturnType<typeof measureRoboticsDistance> | undefined;
   running: boolean;
   onCommit: (world: RoboticsWorldDocument) => boolean;
+  onStudioAssemblyChange: (value: StudioAssemblyDocument) => boolean;
   onOpenElectronics: () => void;
-}) {
+}
+
+export function RobotAssemblyPanel({
+  studioInspector = false,
+  toolbarHost = null,
+  ...props
+}: RobotAssemblyPanelProps) {
+  const showInspector = studioInspector && !props.running;
+  const [visited, setVisited] = useState(showInspector);
+  useEffect(() => {
+    if (showInspector) setVisited(true);
+  }, [showInspector]);
+  return (
+    <>
+      {(showInspector || visited) && (
+        <Suspense fallback={null}>
+          <StudioAssemblyInspector
+            active={Boolean(showInspector && props.active)}
+            toolbarHost={toolbarHost}
+            value={props.project.studioAssembly}
+            world={props.project.world}
+            onCommit={props.onStudioAssemblyChange}
+          />
+        </Suspense>
+      )}
+      {!showInspector && <LabRobotAssemblyPanel {...props} />}
+    </>
+  );
+}
+
+function LabRobotAssemblyPanel({
+  project,
+  viewportRef,
+  active = false,
+  observation = false,
+  liveState,
+  liveDistance,
+  running,
+  onCommit,
+  onOpenElectronics,
+}: RobotAssemblyPanelProps) {
   const world = project.world;
   const [visited, setVisited] = useState(active);
   const [view, setView] = useState<FieldView>('orbit');
@@ -83,6 +129,8 @@ export function RobotAssemblyPanel({
     () => measureRoboticsDistance(world, world.initialPose, start.balls),
     [world, start],
   );
+  const state = liveState ?? start;
+  const distance = liveDistance ?? sourceDistance;
   const labelOf = (component: SchematicDocument['components'][number]) =>
     component.name ? `${component.name} · ${component.id}` : component.id;
   return (
@@ -107,48 +155,87 @@ export function RobotAssemblyPanel({
             role="group"
             aria-label="Камера конструкции робота"
           >
-            <div className="robotics-field-view-switch">
-              {VIEWS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-pressed={view === item.id}
-                  onClick={() => setView(item.id)}
+            {observation ? (
+              <div className="studio-robot-observation-bar">
+                <select
+                  aria-label="Ракурс модели робота"
+                  value={view}
+                  onChange={(event) => setView(event.target.value as FieldView)}
                 >
-                  {item.label}
+                  {VIEWS.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.id === 'orbit' ? 'Модель' : item.label}
+                    </option>
+                  ))}
+                </select>
+                <output aria-label="Обороты левого колеса" title="Левое колесо, об/мин">
+                  Л {Math.round(state.leftRpm)}
+                </output>
+                <output aria-label="Обороты правого колеса" title="Правое колесо, об/мин">
+                  П {Math.round(state.rightRpm)}
+                </output>
+                <output aria-label="Дистанция по дальномеру" title="Расстояние до препятствия">
+                  {distance.status === 'ok'
+                    ? Math.round(distance.distanceMeters * 100) + ' см'
+                    : '—'}
+                </output>
+                <button
+                  type="button"
+                  aria-label="Показать конструкцию целиком"
+                  title="Показать конструкцию целиком"
+                  disabled={!ready}
+                  onClick={() => commands.current?.fit()}
+                >
+                  ⛶
                 </button>
-              ))}
-            </div>
-            <div className="robotics-assembly-zoom">
-              <button
-                type="button"
-                aria-label="Отдалить конструкцию"
-                disabled={!ready}
-                onClick={() => commands.current?.zoom(1 / 1.25)}
-              >
-                −
-              </button>
-              <output aria-label="Масштаб конструкции">{Math.round(zoom * 100)}%</output>
-              <button
-                type="button"
-                aria-label="Приблизить конструкцию"
-                disabled={!ready}
-                onClick={() => commands.current?.zoom(1.25)}
-              >
-                +
-              </button>
-              <button
-                type="button"
-                aria-label="Показать конструкцию целиком"
-                disabled={!ready}
-                onClick={() => commands.current?.fit()}
-              >
-                Всё
-              </button>
-            </div>
+              </div>
+            ) : (
+              <>
+                <div className="robotics-field-view-switch">
+                  {VIEWS.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={view === item.id}
+                      onClick={() => setView(item.id)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="robotics-assembly-zoom">
+                  <button
+                    type="button"
+                    aria-label="Отдалить конструкцию"
+                    disabled={!ready}
+                    onClick={() => commands.current?.zoom(1 / 1.25)}
+                  >
+                    −
+                  </button>
+                  <output aria-label="Масштаб конструкции">{Math.round(zoom * 100)}%</output>
+                  <button
+                    type="button"
+                    aria-label="Приблизить конструкцию"
+                    disabled={!ready}
+                    onClick={() => commands.current?.zoom(1.25)}
+                  >
+                    +
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Показать конструкцию целиком"
+                    disabled={!ready}
+                    onClick={() => commands.current?.fit()}
+                  >
+                    Всё
+                  </button>
+                </div>
+              </>
+            )}
           </div>
           <div
             className="robotics-assembly-viewport"
+            ref={viewportRef}
             data-testid="robotics-assembly-viewport"
             data-active={active}
             data-renderer={ready ? 'webgl' : 'svg'}
@@ -158,6 +245,8 @@ export function RobotAssemblyPanel({
               <Suspense fallback={null}>
                 <RobotFieldSpatialView
                   world={world}
+                  state={state}
+                  distance={distance}
                   subject="robot"
                   view={view}
                   active={active}
@@ -171,8 +260,8 @@ export function RobotAssemblyPanel({
             <div className="robotics-assembly-fallback" hidden={ready}>
               <RobotField
                 world={world}
-                state={start}
-                distance={sourceDistance}
+                state={state}
+                distance={distance}
                 showGrid={false}
                 view="robot"
                 testIdPrefix="robotics-assembly"
@@ -321,6 +410,9 @@ export function RobotAssemblyPanel({
               нагрузки на мотор при контакте пока нет.
             </p>
           </details>
+          <a href={studioCadCredits} target="_blank" rel="noreferrer">
+            Источники 3D-модели TT
+          </a>
           <details className="robotics-settings-group">
             <summary>Arduino · будущие модули</summary>
             <ul className="robotics-future-modules">

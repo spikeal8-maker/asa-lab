@@ -8,8 +8,29 @@ export interface RoboticsPose extends RoboticsPoint {
   readonly headingRadians: number;
 }
 
+export const ROBOTICS_OBJECT_MATERIALS = [
+  'plastic',
+  'felt',
+  'rubber',
+  'foam',
+  'wood',
+  'aluminium',
+  'clay',
+  'paper',
+] as const;
+export type RoboticsObjectMaterial = (typeof ROBOTICS_OBJECT_MATERIALS)[number];
+export interface RoboticsObjectAppearance {
+  readonly variantId: string;
+  readonly material: RoboticsObjectMaterial;
+  readonly color: string;
+}
+
 /** Lower-left origin before rotation; rotation is about the rectangle's centre. */
 export interface RoboticsRectObstacle extends RoboticsPoint {
+  /** Actual elevation and reference mass of a fixed board, when specified. */
+  readonly verticalHeightMeters?: number;
+  readonly massKg?: number;
+  readonly appearance?: RoboticsObjectAppearance;
   readonly id: string;
   readonly label?: string;
   readonly widthMeters: number;
@@ -19,6 +40,7 @@ export interface RoboticsRectObstacle extends RoboticsPoint {
 
 /** A translating planar disc, without spin, rolling inertia or vertical motion. */
 export interface RoboticsBall extends RoboticsPoint {
+  readonly appearance?: RoboticsObjectAppearance;
   readonly id: string;
   readonly label?: string;
   readonly radiusMeters: number;
@@ -42,6 +64,7 @@ export interface RoboticsPhysicsParameters {
   readonly tireFrictionCoefficient: number;
 }
 export interface RoboticsBodyBase extends RoboticsPose {
+  readonly appearance?: RoboticsObjectAppearance;
   readonly id: string;
   readonly label?: string;
   readonly massKg: number;
@@ -124,6 +147,7 @@ export interface RoboticsWorldDocument {
     readonly widthMeters: number;
     readonly heightMeters: number;
     readonly gridMeters: number;
+    readonly floorColor?: string;
     readonly obstacles: readonly RoboticsRectObstacle[];
     readonly balls: readonly RoboticsBall[];
     readonly floorMarks: readonly RoboticsFloorMark[];
@@ -175,7 +199,7 @@ export const ROBOTICS_FIELD_LIMITS = {
 
 export const ROBOTICS_BALL_LIMITS = {
   radiusMeters: { min: 0.02, max: 0.25 },
-  massKg: { min: 0.01, max: 5 },
+  massKg: { min: 0.001, max: 5 },
   frictionCoefficient: { min: 0, max: 1 },
   restitution: { min: 0, max: 1 },
   rollingResistanceCoefficient: { min: 0, max: 1 },
@@ -187,7 +211,7 @@ export const ROBOTICS_BODY_LIMITS = {
   widthMeters: { min: 0.02, max: 0.6 },
   depthMeters: { min: 0.02, max: 0.6 },
   heightMeters: { min: 0.01, max: 1 },
-  massKg: { min: 0.01, max: 5 },
+  massKg: { min: 0.0001, max: 5 },
   slidingFrictionCoefficient: { min: 0, max: 1 },
   contactFrictionCoefficient: { min: 0, max: 1 },
   restitution: { min: 0, max: 1 },
@@ -359,6 +383,27 @@ export function createRoboticsWorldDocument(
   };
 }
 
+/** Studio empty course: a 0.20 m TT chassis starts 0.10 m clear of the near edge. */
+export function createStudioEmptyField(): RoboticsWorldV3Document {
+  const world = createRoboticsWorldV3Document('arena', 'dynamic');
+  return {
+    ...world,
+    field: {
+      ...world.field,
+      widthMeters: 1.2,
+      heightMeters: 2.4,
+      gridMeters: 0.3,
+      obstacles: [],
+      floorColor: '#ffffff',
+    },
+    initialPose: {
+      xMeters: 0.6,
+      yMeters: 0.1 + world.robot.bodyLengthMeters / 2,
+      headingRadians: Math.PI / 2,
+    },
+  };
+}
+
 export function getRoboticsPhysicsMode(world: RoboticsWorldDocument): RoboticsPhysicsMode {
   return world.physicsProfile === 'rigid-body-2d-v1' ? 'dynamic' : 'educational';
 }
@@ -486,6 +531,26 @@ function identifier(value: unknown, label: string): string {
   return value;
 }
 
+function colorValue(value: unknown): string {
+  if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value))
+    throw new Error('Некорректный цвет поля или предмета.');
+  return value;
+}
+
+function appearance(value: unknown): { appearance?: RoboticsObjectAppearance } {
+  if (value === undefined) return {};
+  const item = record(value, 'оформление предмета');
+  const material = ROBOTICS_OBJECT_MATERIALS.find((name) => name === item.material);
+  if (!material) throw new Error('Неизвестный материал предмета.');
+  return {
+    appearance: {
+      variantId: identifier(item.variantId, 'образец предмета'),
+      material,
+      color: colorValue(item.color),
+    },
+  };
+}
+
 function label(value: unknown): { readonly label?: string } {
   if (value === undefined) return {};
   if (typeof value !== 'string' || value.trim() === '' || value.length > 80)
@@ -542,10 +607,19 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
       return {
         id: objectId(obstacle.id),
         ...label(obstacle.label),
+        ...appearance(obstacle.appearance),
         xMeters: bounded(obstacle.xMeters, 'X стены', -diagonal, widthMeters),
         yMeters: bounded(obstacle.yMeters, 'Y стены', -diagonal, heightMeters),
         widthMeters: bounded(obstacle.widthMeters, 'ширина стены', 0.02, diagonal),
-        heightMeters: bounded(obstacle.heightMeters, 'высота стены', 0.02, diagonal),
+        heightMeters: bounded(obstacle.heightMeters, 'толщина стены', 0.01, diagonal),
+        ...(obstacle.verticalHeightMeters === undefined
+          ? {}
+          : {
+              verticalHeightMeters: bounded(obstacle.verticalHeightMeters, 'высота стены', 0.01, 1),
+            }),
+        ...(obstacle.massKg === undefined
+          ? {}
+          : { massKg: limited(obstacle.massKg, 'масса стены', ROBOTICS_BODY_LIMITS.massKg) }),
         headingRadians: bounded(
           obstacle.headingRadians === undefined ? 0 : obstacle.headingRadians,
           'угол стены',
@@ -564,6 +638,7 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
     return {
       id: objectId(ball.id),
       ...label(ball.label),
+      ...appearance(ball.appearance),
       ...point(ball, 'мяч'),
       radiusMeters: limited(ball.radiusMeters, 'радиус мяча', ROBOTICS_BALL_LIMITS.radiusMeters),
       massKg: limited(ball.massKg, 'масса мяча', ROBOTICS_BALL_LIMITS.massKg),
@@ -720,6 +795,7 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
         const common: RoboticsBodyBase = {
           id: objectId(body.id),
           ...label(body.label),
+          ...appearance(body.appearance),
           ...point(body, 'предмет'),
           headingRadians: bounded(body.headingRadians, 'угол предмета', -Math.PI, Math.PI),
           heightMeters: limited(
@@ -829,6 +905,7 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
       widthMeters,
       heightMeters,
       gridMeters: limited(field.gridMeters, 'шаг сетки', ROBOTICS_FIELD_LIMITS.gridMeters),
+      ...(field.floorColor === undefined ? {} : { floorColor: colorValue(field.floorColor) }),
       obstacles,
       balls,
       floorMarks,

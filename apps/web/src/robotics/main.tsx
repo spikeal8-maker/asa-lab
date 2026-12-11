@@ -2,6 +2,11 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AppErrorBoundary } from '../AppErrorBoundary';
 import { loadProductionLibrary } from '../electronics/production-manifest-adapter';
+import {
+  createInitialRoboticsProject,
+  STUDIO_SONAR_DRIVE_EXAMPLE,
+} from '@asa-lab/robotics/document';
+import { toRoboticsWebProject } from './robotics-project';
 import { RoboticsLab } from './RoboticsLab';
 import '../styles.css';
 import '../accessibility.css';
@@ -25,10 +30,20 @@ root.render(
 
 void loadProductionLibrary().then(
   () => {
+    const initialProject = toRoboticsWebProject({
+      ...createInitialRoboticsProject(),
+      title: 'TT-робот · остановка перед препятствием',
+      studioDrive: {
+        active: true,
+        mode: 'python',
+        pythonEdited: true,
+        source: STUDIO_SONAR_DRIVE_EXAMPLE,
+      },
+    });
     root.render(
       <StrictMode>
         <AppErrorBoundary>
-          <RoboticsLab />
+          <RoboticsLab initialProject={initialProject} />
         </AppErrorBoundary>
       </StrictMode>,
     );
