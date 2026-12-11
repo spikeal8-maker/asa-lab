@@ -75,8 +75,8 @@ jobs:
       - name: Fetch the pinned Studio reference for browser comparison
         run: |
           reference="$RUNNER_TEMP/studio-v29.html"
-          curl --fail --location --retry 2 --output "$reference" https://raw.githubusercontent.com/spikeal8-maker/asa-robotics-studio/7dfb84163d2822e83e573729babe1a11630e0802/main.html
-          test "$(git hash-object --no-filters "$reference")" = "6d2f26e47e01a6f42c31990512cc038bec7bb409"
+          curl --fail --location --retry 2 --output "$reference" https://raw.githubusercontent.com/spikeal8-maker/asa-robotics-studio/9d5fdcbb93c1c218506fce6fa7d40175994a6fd5/main.html
+          echo "c4c308fa21e1b40e486e52a34b5e011f8d0d228a03564c6dd617cb277f70beba  $reference" | sha256sum --check --strict
           echo "ASA_STUDIO_REFERENCE_FILE=$reference" >> "$GITHUB_ENV"
       - name: Verify the workspace and capture both interfaces
         run: pnpm exec playwright test e2e/robotics-projects.spec.ts --grep 'Studio workspace visual' --workers=1 --retries=0 --reporter=list
