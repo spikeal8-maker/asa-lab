@@ -143,6 +143,9 @@ it('installs real arm options and restores their composition from a validated pr
         tool: 'suction',
         sensors: expect.objectContaining({ distance: true, color: false }),
       }),
+      undefined,
+      undefined,
+      false,
     );
     const assemblyModel = createManipulatorModel(
       { manipulator: display.mock.lastCall![1]! },

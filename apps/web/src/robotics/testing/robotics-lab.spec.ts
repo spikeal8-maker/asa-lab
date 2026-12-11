@@ -76,6 +76,7 @@ vi.mock('../../electronics/use-electronics-workbench', () => ({
       toggleSimulation: port.toggle,
       resetSimulation: port.reset,
       setSimulationRate: port.setRate,
+      arduinoSerialByBoard: {},
       sendArduinoSerialRx: port.serial,
       setRuntimeSensorDistance: port.sensor,
       setRuntimeHcSr04EnvironmentSample: port.environment,
@@ -428,7 +429,10 @@ describe('robotics UI integration with the common workbench port', () => {
     expect(save?.parentElement).toBe(header);
     expect(save?.nextElementSibling).toBe(header!.querySelector('.robotics-header-notice'));
     expect(header!.querySelector('.robotics-header-notice')?.nextElementSibling).toBe(
-      header!.querySelector('.robotics-run-bar'),
+      header!.querySelector('.robotics-header-controls'),
+    );
+    expect(header!.querySelector('.robotics-run-bar')?.nextElementSibling).toBe(
+      header!.querySelector('.robotics-header-status'),
     );
     expect(header!.querySelector('.robotics-header-controls')?.lastElementChild).toBe(
       header!.querySelector('.robotics-header-profile'),

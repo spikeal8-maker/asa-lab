@@ -2010,7 +2010,7 @@ export function RobotFieldEditor({
             className="studio-field-dock-content"
             hidden={mobileDock?.collapsed}
             ref={(node) => {
-              if (node) node.inert = Boolean(mobileDock?.collapsed);
+              node?.toggleAttribute('inert', Boolean(mobileDock?.collapsed));
             }}
           >
             <div

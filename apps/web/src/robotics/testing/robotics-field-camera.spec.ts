@@ -209,6 +209,7 @@ describe('FIELD-CAMERA-001 actual field editor integration', () => {
         }),
       );
     });
+    await act(async () => button('Сверху').click());
     const svg = field();
     svg.setPointerCapture = vi.fn();
     svg.hasPointerCapture = () => false;
@@ -451,6 +452,9 @@ describe('FIELD-CAMERA-001 actual field editor integration', () => {
   });
 
   it('defers drawing on first touch, takes over for pinch, and does not place on either finger release', async () => {
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[data-dock-tab="tracks"]')!.click(),
+    );
     await act(async () => button('Линия').click());
     const original = box();
     await pointer(field(), 'pointerdown', 250, 200, { id: 11, type: 'touch' });
