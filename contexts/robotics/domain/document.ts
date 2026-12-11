@@ -34,6 +34,7 @@ export {
 export {
   prepareStudioDriveProject,
   STUDIO_DRIVE_EXAMPLE,
+  STUDIO_SONAR_DRIVE_EXAMPLE,
   STUDIO_DRIVE_MAX_SOURCE_LENGTH,
   type StudioDriveProgram,
 } from './studio-drive.js';

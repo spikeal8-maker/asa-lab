@@ -20,6 +20,7 @@ import {
   prepareStudioDriveProject,
   type StudioBlockWorkspace,
   STUDIO_DRIVE_EXAMPLE,
+  STUDIO_SONAR_DRIVE_EXAMPLE,
   STUDIO_DRIVE_EXAMPLES,
   studioExampleWorkspace,
   STUDIO_DRIVE_MAX_SOURCE_LENGTH,
@@ -426,6 +427,40 @@ while True:
       prepareStudioDriveProject(projectWith(straight.replace('wait(0.02)', 'sensors.distance()')))
         .ok,
     ).toBe(false);
+  });
+
+  it('switches both bridges from drive to stop after the HC-SR04 receives a nearer obstacle', () => {
+    const prepared = prepareStudioDriveProject(projectWith(STUDIO_SONAR_DRIVE_EXAMPLE));
+    if (!prepared.ok) throw new Error(prepared.message);
+    let state = resetElectronicsTimedState();
+    for (const [time, expected] of [
+      [25000, 5],
+      [140000, 0],
+    ] as const) {
+      const inputs: ElectronicsTimedInputEvent[] =
+        time === 25000
+          ? []
+          : [
+              {
+                atMicroseconds: 25001,
+                targetId: 'sonar',
+                operation: 'distanceMeters',
+                payload: 0.3,
+              },
+            ];
+      const step = advanceElectronicsToHorizon(prepared.project.circuit, {
+        state,
+        requestedHorizonMicroseconds: time,
+        inputEvents: inputs,
+        maxEvents: 1024,
+      });
+      expect(step.executionStatus, JSON.stringify(step.diagnostics)).toBe('ready');
+      state = step.state;
+      const board = step.observation.components.find(
+        (component) => component.componentId === 'uno',
+      )!;
+      for (const pin of ['d4', 'd8']) expect(board.terminalVoltages[pin]).toBeCloseTo(expected, 2);
+    }
   });
 
   it('retains the authored Python and original Arduino independently through a document round-trip', () => {

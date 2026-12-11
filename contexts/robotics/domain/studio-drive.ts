@@ -21,6 +21,16 @@ wait(0.8)
 motors.stop()
 `;
 
+export const STUDIO_SONAR_DRIVE_EXAMPLE = `from asa_robot import motors, sensors, wait
+
+def loop():
+    if sensors.distance_cm() > 60:
+        motors.wheels(25, 25)
+    else:
+        motors.stop()
+    wait(0.06)
+`;
+
 // D2/D13 remain the echo/trigger pins of the starter HC-SR04.
 const channels = {
   left: { enable: 5, first: 4, second: 7, en: 'ENA', in1: 'IN1', in2: 'IN2' },
@@ -183,9 +193,55 @@ export function compileStudioDrive(
   let serial = false;
   let loopIndex = 0;
   let cursor = 0;
+  let usesSonar = false;
+  function suite(destination: string[], indent: number, depth: number) {
+    const next = lines[cursor];
+    if (!next || next.indent <= indent) throw new Error('Добавьте команды с отступом.');
+    while (cursor < lines.length && lines[cursor]!.indent > indent) {
+      if (lines[cursor]!.indent !== next.indent) {
+        lineNumber = lines[cursor]!.line;
+        throw new Error('Проверьте отступ команды.');
+      }
+      statement(destination, depth);
+    }
+  }
   function statement(destination: string[], depth: number) {
     const line = lines[cursor++]!;
     lineNumber = line.line;
+    if (depth > 8) throw new Error('Превышен предел вложенности.');
+    const range = /^if +sensors\.distance_cm\(\)\s*(<=|>=|==|<|>)\s*(\d+(?:\.\d+)?)\s*:$/.exec(
+      line.text,
+    );
+    if (range) {
+      usesSonar = true;
+      const threshold = Number(range[2]);
+      if (!Number.isFinite(threshold) || threshold > 999)
+        throw new Error('Расстояние задаётся в сантиметрах от 0 до 999.');
+      // The Studio API uses 999 cm when no echo arrives in 30 ms.
+      destination.push(
+        'digitalWrite(13, LOW);',
+        'delayMicroseconds(2);',
+        'digitalWrite(13, HIGH);',
+        'delayMicroseconds(10);',
+        'digitalWrite(13, LOW);',
+        'studioEchoUs = pulseIn(2, HIGH, 30000);',
+        'studioDistanceCm = studioEchoUs / 58.0;',
+        'if (studioEchoUs == 0) {',
+        'studioDistanceCm = 999;',
+        '}',
+        `if (studioDistanceCm ${range[1]} ${threshold}) {`,
+      );
+      suite(destination, line.indent, depth + 1);
+      const alternate = lines[cursor];
+      if (alternate?.indent === line.indent && alternate.text === 'else:') {
+        lineNumber = alternate.line;
+        cursor++;
+        destination.push('} else {');
+        suite(destination, line.indent, depth + 1);
+      }
+      destination.push('}');
+      return;
+    }
     const repeat =
       /^for (?:_|repeat_\d+) in range\(\s*(\d{1,4})\s*\):$/.exec(line.text) ??
       /^for repeat_\d+ in range\(max\(0, min\(1000, int\((\d{1,4})\)\)\)\):$/.exec(line.text);
@@ -197,17 +253,9 @@ export function compileStudioDrive(
     }
     const count = Number(repeat[1]);
     if (count > 1000 || depth >= 8) throw new Error('Превышен предел повторений или вложенности.');
-    const next = lines[cursor];
-    if (!next || next.indent <= line.indent) throw new Error('Добавьте тело цикла.');
     const variable = 'studioRepeat' + loopIndex++;
     destination.push(`for (int ${variable} = 0; ${variable} < ${count}; ${variable}++) {`);
-    while (cursor < lines.length && lines[cursor]!.indent > line.indent) {
-      if (lines[cursor]!.indent !== next.indent) {
-        lineNumber = lines[cursor]!.line;
-        throw new Error('Проверьте отступ команды.');
-      }
-      statement(destination, depth + 1);
-    }
+    suite(destination, line.indent, depth + 1);
     destination.push('}');
   }
   try {
@@ -243,7 +291,11 @@ export function compileStudioDrive(
           cursor++;
           continue;
         }
-        if (/^from asa_robot import (?:motors|wait)(?:\s*,\s*(?:motors|wait))*$/.test(line.text)) {
+        if (
+          /^from asa_robot import (?:motors|wait|sensors)(?:\s*,\s*(?:motors|wait|sensors))*$/.test(
+            line.text,
+          )
+        ) {
           cursor++;
           continue;
         }
@@ -259,7 +311,11 @@ export function compileStudioDrive(
     if (section && !bodyIndent) throw new Error('В теле функции нужна команда или pass.');
     if (!functions.has('loop')) setup.push(...stoppedOutputs);
     if (serial) setup.unshift('Serial.begin(9600);');
-    return { ok: true, sketch: renderDriveSketch(setup, loop) };
+    if (usesSonar) setup.unshift('pinMode(13, OUTPUT);', 'pinMode(2, INPUT);');
+    const declarations = usesSonar
+      ? 'unsigned long studioEchoUs = 0;\nfloat studioDistanceCm = 999;\n'
+      : '';
+    return { ok: true, sketch: declarations + renderDriveSketch(setup, loop) };
   } catch (error) {
     return {
       ok: false,

@@ -4,6 +4,7 @@ import {
   generateStudioBlockCpp,
   generateStudioBlockPython,
   STUDIO_DRIVE_MAX_SOURCE_LENGTH,
+  STUDIO_SONAR_DRIVE_EXAMPLE,
   type StudioDriveProgram,
 } from '@asa-lab/robotics/document';
 import { StudioDriveBlocks, type StudioBlocksHandle } from './StudioDriveBlocks';
@@ -25,6 +26,10 @@ const commands = [
   ],
   ['wait(0.8)', 'Подождать 0,8 секунды модельного времени.'],
   ['motors.stop()', 'Отключить оба мотора.'],
+  [
+    'if sensors.distance_cm() > 60:',
+    'Сравнить показание переднего дальномера с порогом в сантиметрах. При отсутствии эха датчик Studio возвращает 999.',
+  ],
 ] as const;
 const cppCommands = [
   [
@@ -236,6 +241,24 @@ export const StudioDrivePanel = forwardRef<
             </div>
           ))}
         </dl>
+        {mode === 'python' && (
+          <button
+            type="button"
+            disabled={running}
+            onClick={() => {
+              if (
+                source.trim() &&
+                program.pythonEdited !== false &&
+                source !== STUDIO_SONAR_DRIVE_EXAMPLE &&
+                !window.confirm('Заменить ваш черновик Python программой с дальномером?')
+              )
+                return;
+              onChange({ ...program, source: STUDIO_SONAR_DRIVE_EXAMPLE, pythonEdited: true });
+            }}
+          >
+            Открыть пример с дальномером
+          </button>
+        )}
       </details>
       {Boolean(serial?.tx?.length) && (
         <details className="robotics-studio-commands studio-example-serial">
