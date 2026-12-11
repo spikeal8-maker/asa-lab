@@ -305,13 +305,29 @@ def _isolated_coordination(
     if record is None or planned is None:
         return None
     try:
-        author, other = record["author"], record["peer"]
+        author = record["author"]
+        multiple = "peers" in record
+        if multiple and "peer" in record:
+            return None
+        peers = record["peers"] if multiple else [record["peer"]]
+        if not isinstance(peers, list) or not all(
+            isinstance(side, dict) and isinstance(side.get("worktree"), str) and side["worktree"]
+            for side in [author, *peers]
+        ):
+            return None
+        matching = [side for side in peers if _path_key(str(Path(side["worktree"]).absolute()))
+                    == _path_key(str(peer))]
+        if len(matching) != 1:
+            return None
+        other = matching[0]
+        author_branch, peer_branch = author["branch"], other["branch"]
+        if not isinstance(author_branch, str) or not author_branch:
+            return None
+        if not (isinstance(peer_branch, str) and peer_branch) and not (multiple and peer_branch is None):
+            return None
         if not isinstance(record["paths"], list) or not all(isinstance(path, str) for path in record["paths"]):
             return None
         if not isinstance(record["repository_origin"], str) or not record["repository_origin"]:
-            return None
-        if not all(isinstance(side, dict) and all(isinstance(side.get(key), str) and side[key]
-                   for key in ("worktree", "branch")) for side in (author, other)):
             return None
         approved = _planned_paths(root, record["paths"])
         if not approved or not set(overlaps).issubset(approved) or not set(approved).issubset(planned):
@@ -320,14 +336,14 @@ def _isolated_coordination(
             if _physical_path(Path(expected["worktree"])) != actual:
                 return None
             for args, wanted in ((["rev-parse", "--show-toplevel"], str(actual)),
-                                 (["branch", "--show-current"], expected["branch"]),
+                                 (["branch", "--show-current"], expected["branch"] or ""),
                                  (["remote", "get-url", "origin"], record["repository_origin"])):
                 observed = _git_bytes(actual, args).decode("utf-8", errors="strict").strip()
                 if (_path_key(observed) if args[1] == "--show-toplevel" else observed) != (
                     _path_key(wanted) if args[1] == "--show-toplevel" else wanted
                 ):
                     return None
-        if author["branch"] == other["branch"] or root.is_relative_to(peer) or peer.is_relative_to(root):
+        if author_branch == peer_branch or root.is_relative_to(peer) or peer.is_relative_to(root):
             return None
         if _git_bytes(peer, ["rev-parse", "HEAD"]).decode("ascii").strip() != other["head"]:
             return None
@@ -343,9 +359,24 @@ def _isolated_coordination(
             return None
         for path in overlaps:
             own_file, peer_file = _physical_path(root / path), _physical_path(peer / path)
+            expected_sha = other["path_sha256"][path]
+            if multiple and expected_sha is None:
+                # Only a plain unstaged deletion qualifies. In particular, a
+                # staged modification followed by deletion retains foreign bytes.
+                status = _git_bytes(peer, ["--literal-pathspecs", "status", "--porcelain=v1", "-z",
+                                           "--untracked-files=all", "--", path])
+                if status != b" D " + path.encode("utf-8") + b"\0":
+                    return None
+                try:
+                    peer_file.lstat()
+                except FileNotFoundError:
+                    continue
+                return None
+            if peer_branch is None:
+                return None
             if os.path.samefile(own_file, peer_file):
                 return None
-            if hashlib.sha256(peer_file.read_bytes()).hexdigest() != other["path_sha256"][path]:
+            if hashlib.sha256(peer_file.read_bytes()).hexdigest() != expected_sha:
                 return None
         return {"canonical_main_sha": record["canonical_main_sha"],
                 "purpose": "isolated_development_only"}

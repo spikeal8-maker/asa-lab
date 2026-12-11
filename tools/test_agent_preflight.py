@@ -358,9 +358,10 @@ class AgentPreflightTests(unittest.TestCase):
         self.assertEqual(code, 2)
 
     @contextmanager
-    def other_worktree(self, root: Path):
-        other = root.parent / f"{root.name}-other"
-        git(root, "worktree", "add", "-q", "-b", "other", str(other))
+    def other_worktree(self, root: Path, *, detached: bool = False):
+        other = root.parent / f"{root.name}-{'detached' if detached else 'other'}"
+        args = ["--detach"] if detached else ["-b", "other"]
+        git(root, "worktree", "add", "-q", *args, str(other))
         try:
             yield other
         finally:
@@ -374,17 +375,22 @@ class AgentPreflightTests(unittest.TestCase):
         git(root, "add", "docs/execution/current.yaml")
         git(root, "commit", "-qm", "shared workflow policy")
 
-    def approve_isolated_peer(self, root: Path, other: Path, *, canonical: bool = True):
+    def approve_isolated_peer(self, root: Path, other: Path, *, canonical: bool = True,
+                              deleted_peers: list[dict] | None = None):
         relative = "contexts/electronics/state.txt"
         record = {
             "status": "owner_approved", "purpose": "isolated_development_only",
             "repository_origin": ".",
             "author": {"worktree": str(root), "branch": "worker"},
-            "peer": {"worktree": str(other), "branch": "other",
-                     "head": git(other, "rev-parse", "HEAD"),
-                     "path_sha256": {relative: hashlib.sha256((other / relative).read_bytes()).hexdigest()}},
             "paths": [relative],
         }
+        if deleted_peers is None:
+            record["peer"] = {
+                "worktree": str(other), "branch": "other", "head": git(other, "rev-parse", "HEAD"),
+                "path_sha256": {relative: hashlib.sha256((other / relative).read_bytes()).hexdigest()},
+            }
+        else:
+            record["peers"] = deleted_peers
         if not canonical:
             git(root, "checkout", "-qb", "worker")
         path = root / "docs/execution/current.yaml"
@@ -418,6 +424,67 @@ class AgentPreflightTests(unittest.TestCase):
         self.assertFalse(result["integration_ready"])
         self.assertFalse(result["release_ready"])
         self.assertEqual(before, after)
+
+    def deleted_peer(self, peer: Path, relative: str):
+        return {"worktree": str(peer), "branch": git(peer, "branch", "--show-current") or None,
+                "head": git(peer, "rev-parse", "HEAD"), "path_sha256": {relative: None}}
+
+    def test_accepted_main_consent_coordinates_each_exact_unstaged_deletion(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            build_repo(root)
+            relative = "contexts/electronics/state.txt"
+            with self.other_worktree(root) as named, self.other_worktree(root, detached=True) as detached:
+                peers = [named, detached]
+                for peer in peers:
+                    (peer / relative).unlink()
+                self.approve_isolated_peer(root, named, deleted_peers=[self.deleted_peer(peer, relative) for peer in peers])
+                indexes = [Path(git(peer, "rev-parse", "--absolute-git-dir")) / "index" for peer in peers]
+                before = [index.read_bytes() for index in indexes]
+                result = self.build(root, planned_paths=[relative])
+                self.assertEqual(before, [index.read_bytes() for index in indexes])
+                self.assertTrue(all(not (peer / relative).exists() for peer in peers))
+        self.assertEqual(result["mode"], "SAFE_TO_START")
+        self.assertEqual([item["status"] for item in result["worktree_overlaps"]], ["coordinated_isolated"] * 2)
+        self.assertFalse(result["integration_ready"])
+        self.assertFalse(result["release_ready"])
+
+    def test_deleted_peer_consent_requires_an_exact_peer_and_plain_absent_deletion(self):
+        for change in ("unlisted", "missing-branch", "wrong-head", "duplicate", "staged", "mixed", "recreated"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as raw:
+                root = Path(raw)
+                build_repo(root)
+                relative = "contexts/electronics/state.txt"
+                with self.other_worktree(root, detached=True) as peer:
+                    target = peer / relative
+                    if change == "mixed":
+                        target.write_text("staged foreign bytes\n", encoding="utf-8")
+                        git(peer, "add", relative)
+                    target.unlink()
+                    if change == "staged":
+                        git(peer, "add", "-u", relative)
+                    if change == "recreated":
+                        target.write_text("recreated foreign bytes\n", encoding="utf-8")
+                    entry = self.deleted_peer(peer, relative)
+                    if change == "unlisted":
+                        entry["worktree"] += "-different"
+                    if change == "missing-branch":
+                        del entry["branch"]
+                    if change == "wrong-head":
+                        entry["head"] = "0" * 40
+                    self.approve_isolated_peer(root, peer, deleted_peers=[entry] * (2 if change == "duplicate" else 1))
+                    git_bytes = MODULE._git_bytes
+
+                    def inspect(checkout, arguments):
+                        if change == "recreated" and arguments[0] == "--literal-pathspecs":
+                            # The peer file reappeared after the deletion status was read.
+                            return f" D {relative}\0".encode("utf-8")
+                        return git_bytes(checkout, arguments)
+
+                    with patch.object(MODULE, "_git_bytes", side_effect=inspect):
+                        result = self.build(root, planned_paths=[relative])
+                self.assertEqual(result["mode"], "WAITING_HANDOFF")
+                self.assertEqual(result["worktree_overlaps"][0]["status"], "overlap")
 
     def test_git_inspection_disables_optional_index_writes(self):
         completed = subprocess.CompletedProcess(["git"], 0, stdout=b"known\n", stderr=b"")
