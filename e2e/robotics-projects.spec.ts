@@ -5,6 +5,7 @@ import { expect, test, type BrowserContext, type Locator, type Page } from '@pla
 import type { PublicRoboticsArtifactV6 } from '../packages/contracts/src/public-robotics-artifact-v6';
 import type { Project, ProjectDraft } from '../contexts/projects/domain/project';
 import type { RoboticsProject } from '../contexts/robotics/domain/document';
+import { measureRoboticsDistance } from '../contexts/robotics/domain/world';
 import { createRoboticsBall } from '../contexts/robotics/domain/world-document';
 import { collectBrowserFailures } from './browser-failures';
 import { accountMenu, openAccountMenu, openPortalSection, portalTopBar } from './portal-navigation';
@@ -3395,21 +3396,18 @@ test('FIELD v3 authors tiled tracks and real objects, runs Arduino contacts, and
     }
     await showObjectCatalog(page);
     await noOverflow(page);
-    for (const label of ['Мяч', 'Банка', 'Брусок', 'Стена'])
-      await visibleControl(
-        page,
-        page
-          .getByTestId('robotics-field-palette')
-          .getByRole('button', { name: label, exact: true }),
-      );
+    const checkCatalogCards = async (labels: string[]) => {
+      const palette = page.getByTestId('robotics-field-palette');
+      for (const label of labels) {
+        const card = palette.getByRole('button', { name: label, exact: true });
+        await card.scrollIntoViewIfNeeded();
+        await visibleControl(page, card);
+        await expect(card).toBeInViewport();
+      }
+    };
+    await checkCatalogCards(['Мяч', 'Банка', 'Брусок', 'Стена']);
     await showObjectCatalog(page, 'Трасса');
-    for (const label of ['Кривая', 'Прямая', 'Поворот', 'Т-развилка', 'Перекрёсток'])
-      await visibleControl(
-        page,
-        page
-          .getByTestId('robotics-field-palette')
-          .getByRole('button', { name: label, exact: true }),
-      );
+    await checkCatalogCards(['Кривая', 'Прямая', 'Поворот', 'Т-развилка', 'Перекрёсток']);
     await page.getByRole('button', { name: 'Показать поле целиком', exact: true }).click();
     for (let step = 0; step < 3; step++)
       await page.getByRole('button', { name: 'Приблизить поле', exact: true }).click();
@@ -3706,7 +3704,7 @@ test('SPLIT-WORKSPACE UI_ONLY retains real editors and Field through resize, foc
     return value;
   };
   const inspectStatusClearance = async (label: string) => {
-    const status = workspace.locator(':scope > .robotics-observation');
+    const status = field.locator('.robotics-field-viewport > .robotics-observation');
     const details = status.locator(':scope > .robotics-status-popover');
     const trigger = details.locator(':scope > summary');
     const ruler = field.locator('.robotics-side-scale:visible');
@@ -3933,7 +3931,15 @@ test('SPLIT-WORKSPACE UI_ONLY retains real editors and Field through resize, foc
     expect(Math.abs(canvas.x + canvas.width - left.x - left.width)).toBeLessThanOrEqual(2);
     expect(Math.abs(canvas.y - toolbar.y - toolbar.height)).toBeLessThanOrEqual(2);
     expect(Math.abs(canvas.y + canvas.height - left.y - left.height)).toBeLessThanOrEqual(2);
-    expect(Math.abs(left.y + left.height - area.y - area.height)).toBeLessThanOrEqual(2);
+    const contentBottom = await workspace.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return (
+        element.getBoundingClientRect().bottom -
+        parseFloat(style.paddingBottom) -
+        parseFloat(style.borderBottomWidth)
+      );
+    });
+    expect(Math.abs(left.y + left.height - contentBottom)).toBeLessThanOrEqual(2);
     await noOverflow(page);
     return { left, toolbar, canvas, area, cameraControl, fitControl, telemetry };
   };
@@ -4255,7 +4261,24 @@ test('SPLIT-WORKSPACE UI_ONLY retains real editors and Field through resize, foc
   expect(fieldDeleted.draft.document.world.field.balls.some((item) => item.id === ball.id)).toBe(
     false,
   );
-  expect(fieldDeleted.draft.document.circuit).toEqual(withBall.draft.document.circuit);
+  const editedWorld = fieldDeleted.draft.document.world;
+  const sonar = measureRoboticsDistance(editedWorld, editedWorld.initialPose);
+  if (sonar.status !== 'ok') throw new Error(sonar.message);
+  expect(fieldDeleted.draft.document.circuit).toEqual({
+    ...withBall.draft.document.circuit,
+    components: withBall.draft.document.circuit.components.map((component) =>
+      component.id === editedWorld.bindings.distanceSensorId
+        ? {
+            ...component,
+            stateProperties: {
+              ...component.stateProperties,
+              distanceMeters: sonar.distanceMeters,
+              echoAvailable: true,
+            },
+          }
+        : component,
+    ),
+  });
   await fieldInput.focus();
   await fieldInput.press('Control+z');
   expect((await saved(page, projectId)).draft.document).toEqual(withBall.draft.document);

@@ -11,6 +11,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { ArduinoCodePanel, type ArduinoCodePanelHandle } from '../electronics/ArduinoCodePanel';
 import { CircuitIcon, CodeIcon, SaveIcon } from '../electronics/workbench-icons';
 import { SimulationSpeedControl } from '../electronics/SimulationSpeedControl';
@@ -428,6 +429,7 @@ export function RoboticsWorkspace({
   const [mobileMonitor, setMobileMonitor] = useState(false);
   const [fieldMonitor, setFieldMonitor] = useState<'program' | 'circuit'>('program');
   const [toolsHost, setToolsHost] = useState<HTMLDivElement | null>(null);
+  const [fieldViewport, setFieldViewport] = useState<HTMLDivElement | null>(null);
   const [observerRatio, setObserverRatio] = useState(60);
   const rowDrag = useRef<{ pointerId: number; top: number; height: number } | null>(null);
   const [workspaceWidth, setWorkspaceWidth] = useState(window.innerWidth);
@@ -1240,6 +1242,8 @@ export function RoboticsWorkspace({
       ) : null}
     </>
   );
+  const placeObservation = (content: ReactNode) =>
+    section === 'program' && fieldViewport ? createPortal(content, fieldViewport) : content;
   const contextTools = (
     <div className="studio-context-toolbar" role="group" aria-label="Инструменты раздела">
       <button
@@ -1532,6 +1536,7 @@ export function RoboticsWorkspace({
             compactDock={split}
             observation={split}
             toolbarHost={section === 'field' ? toolsHost : null}
+            viewportRef={setFieldViewport}
             interactionKey={`${section}:${pane}:${observationSubject}:${paneWidth}`}
             interactive={shortcutOwner === 'field' || (!split && fieldVisible)}
             sourceSchemaVersion={local.robotProject.schemaVersion}
@@ -1670,92 +1675,94 @@ export function RoboticsWorkspace({
             ) : null}
           </div>
         </section>
-        <aside
-          className="robotics-observation"
-          aria-label="Наблюдение за роботом"
-          hidden={section === 'robot' && !sideVisible}
-        >
-          {section === 'robot' ? (
-            <div className="robotics-mini-field">
-              <div className="robotics-panel-toolbar">
-                <h2>Поле</h2>
-                <button type="button" onClick={() => navigate('field')} aria-label="Открыть поле">
-                  ↗
-                </button>
-              </div>
-              <RobotField
-                world={sourceWorld}
-                state={worldState}
-                distance={distance}
-                showGrid={showGrid}
-                testIdPrefix="robotics-preview"
-              />
-            </div>
-          ) : null}
-          <details className="robotics-status-popover">
-            <summary>{simple ? 'Состояние робота' : 'Состояние и Serial'}</summary>
-            <dl className="robotics-metrics">
-              <div>
-                <dt>До препятствия</dt>
-                <dd
-                  data-testid="robotics-distance"
-                  data-distance-meters={distance.status === 'ok' ? distance.distanceMeters : ''}
-                >
-                  {distance.status === 'ok'
-                    ? `${number(distance.distanceMeters * 100)} см`
-                    : 'Вне диапазона'}
-                </dd>
-              </div>
-              <div>
-                <dt>Левый мотор</dt>
-                <dd data-testid="robotics-left-rpm" data-rpm={worldState.leftRpm}>
-                  {number(worldState.leftRpm, 0)} об/мин
-                </dd>
-              </div>
-              <div>
-                <dt>Правый мотор</dt>
-                <dd data-testid="robotics-right-rpm" data-rpm={worldState.rightRpm}>
-                  {number(worldState.rightRpm, 0)} об/мин
-                </dd>
-              </div>
-            </dl>
-            {!simple && (
-              <details className="robotics-drive" open={section === 'field'}>
-                <summary>Команды Serial</summary>
-                <div className="robotics-drive-pad">
-                  {(
-                    [
-                      ['F', 'Вперёд', '↑'],
-                      ['L', 'Влево', '↶'],
-                      ['S', 'Выбег', '■'],
-                      ['R', 'Вправо', '↷'],
-                    ] as const
-                  ).map(([command, label, symbol]) => (
-                    <button
-                      type="button"
-                      key={command}
-                      disabled={!canCommand}
-                      onClick={() => sendCommand(command, label)}
-                    >
-                      <span aria-hidden="true">{symbol}</span>
-                      {label}
-                    </button>
-                  ))}
+        {placeObservation(
+          <aside
+            className="robotics-observation"
+            aria-label="Наблюдение за роботом"
+            hidden={section === 'robot' && !sideVisible}
+          >
+            {section === 'robot' ? (
+              <div className="robotics-mini-field">
+                <div className="robotics-panel-toolbar">
+                  <h2>Поле</h2>
+                  <button type="button" onClick={() => navigate('field')} aria-label="Открыть поле">
+                    ↗
+                  </button>
                 </div>
-                <p className="robotics-help">
-                  Команды F/L/R/S работают, если программа их обрабатывает.{' '}
-                  {paused || pausing
-                    ? 'Продолжите программу, чтобы отправить команду.'
-                    : lastCommand
-                      ? `Отправлено: ${lastCommand}.`
-                      : !running
-                        ? 'Сначала запустите программу.'
-                        : ''}
-                </p>
-              </details>
-            )}
-          </details>
-        </aside>
+                <RobotField
+                  world={sourceWorld}
+                  state={worldState}
+                  distance={distance}
+                  showGrid={showGrid}
+                  testIdPrefix="robotics-preview"
+                />
+              </div>
+            ) : null}
+            <details className="robotics-status-popover">
+              <summary>{simple ? 'Состояние робота' : 'Состояние и Serial'}</summary>
+              <dl className="robotics-metrics">
+                <div>
+                  <dt>До препятствия</dt>
+                  <dd
+                    data-testid="robotics-distance"
+                    data-distance-meters={distance.status === 'ok' ? distance.distanceMeters : ''}
+                  >
+                    {distance.status === 'ok'
+                      ? `${number(distance.distanceMeters * 100)} см`
+                      : 'Вне диапазона'}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Левый мотор</dt>
+                  <dd data-testid="robotics-left-rpm" data-rpm={worldState.leftRpm}>
+                    {number(worldState.leftRpm, 0)} об/мин
+                  </dd>
+                </div>
+                <div>
+                  <dt>Правый мотор</dt>
+                  <dd data-testid="robotics-right-rpm" data-rpm={worldState.rightRpm}>
+                    {number(worldState.rightRpm, 0)} об/мин
+                  </dd>
+                </div>
+              </dl>
+              {!simple && (
+                <details className="robotics-drive" open={section === 'field'}>
+                  <summary>Команды Serial</summary>
+                  <div className="robotics-drive-pad">
+                    {(
+                      [
+                        ['F', 'Вперёд', '↑'],
+                        ['L', 'Влево', '↶'],
+                        ['S', 'Выбег', '■'],
+                        ['R', 'Вправо', '↷'],
+                      ] as const
+                    ).map(([command, label, symbol]) => (
+                      <button
+                        type="button"
+                        key={command}
+                        disabled={!canCommand}
+                        onClick={() => sendCommand(command, label)}
+                      >
+                        <span aria-hidden="true">{symbol}</span>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="robotics-help">
+                    Команды F/L/R/S работают, если программа их обрабатывает.{' '}
+                    {paused || pausing
+                      ? 'Продолжите программу, чтобы отправить команду.'
+                      : lastCommand
+                        ? `Отправлено: ${lastCommand}.`
+                        : !running
+                          ? 'Сначала запустите программу.'
+                          : ''}
+                  </p>
+                </details>
+              )}
+            </details>
+          </aside>,
+        )}
         <section
           data-editing-pane="editor"
           onFocusCapture={(event) => ownPane('editor', event.target as HTMLElement)}

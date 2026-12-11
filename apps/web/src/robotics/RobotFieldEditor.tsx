@@ -476,6 +476,7 @@ export function RobotFieldEditor({
   mobileDock,
   observation = false,
   toolbarHost,
+  viewportRef,
   interactive = true,
   interactionKey = '',
 }: {
@@ -498,6 +499,7 @@ export function RobotFieldEditor({
   mobileDock?: { collapsed: boolean; setCollapsed: (collapsed: boolean) => void } | undefined;
   observation?: boolean;
   toolbarHost?: HTMLElement | null;
+  viewportRef?: (element: HTMLDivElement | null) => void;
   interactive?: boolean;
   interactionKey?: string;
 }) {
@@ -1728,7 +1730,11 @@ export function RobotFieldEditor({
         onLostPointerCapture={(event) => panePointers.current.delete(event.pointerId)}
       >
         <div className="robotics-field-stage" data-view={fieldView}>
-          <div className="robotics-field-viewport" data-top-artwork={topSvg ? 'svg' : 'webgl'}>
+          <div
+            ref={viewportRef}
+            className="robotics-field-viewport"
+            data-top-artwork={topSvg ? 'svg' : 'webgl'}
+          >
             <div
               ref={canvasRef}
               className="robotics-field-canvas robotics-field-scroll"
