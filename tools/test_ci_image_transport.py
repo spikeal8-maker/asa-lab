@@ -167,6 +167,12 @@ def general_d0_v1_contract(contract):
 def general_d1_v1_contract(contract):
     """Add applicability after D0 without changing any full-job transport step."""
     contract = deepcopy(contract)
+    # Only the governance job needs to read owner approval comments and exact
+    # check runs for bounded program continuation. No write access is granted.
+    contract["jobs"]["governance"]["controls"]["permissions"] = {
+        "contents": "read", "pull-requests": "read", "actions": "read",
+        "checks": "read", "issues": "read",
+    }
     contract["workflow_controls"]["env"].update({
         "SOURCE_SHA": "${{ github.event.pull_request.head.sha || github.sha }}",
         "BASE_SHA": "${{ github.event.pull_request.base.sha || github.event.before }}",
@@ -1034,6 +1040,13 @@ def check_challenges(receipt):
               "run: pnpm gate:code", "run: pnpm gate:code || true")}, False)
     challenge("weakened permissions", {general: source[general].replace(
               "  contents: read", "  contents: write", 1)}, False)
+    for permission in ("checks", "issues"):
+        changed = parse_yaml(source[general])
+        del changed["jobs"]["governance"]["permissions"][permission]
+        challenge("governance missing read-only " + permission, {general: json.dumps(changed)}, False)
+        changed = parse_yaml(source[general])
+        changed["jobs"]["governance"]["permissions"][permission] = "write"
+        challenge("governance escalates " + permission, {general: json.dumps(changed)}, False)
     challenge("ignored gate errors", {general: source[general].replace(
               "      - name: Code gate", "      - name: Code gate\n        continue-on-error: true")}, False)
     challenge("changed health budget", {general: source[general].replace(
