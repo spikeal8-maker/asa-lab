@@ -446,7 +446,7 @@
   background: #c6cddd;
 }
 .studio-v29 .robotics-workspace > .robotics-observation,
-.studio-v29 .robotics-field-viewport > .robotics-observation {
+.studio-v29 :is(.robotics-field-viewport, .robotics-assembly-viewport) > .robotics-observation {
   position: absolute;
   inset: auto auto 12px 14px;
   grid-area: auto;
@@ -461,7 +461,7 @@
   box-shadow: none;
   overflow: auto;
 }
-.studio-v29 .robotics-field-viewport > .robotics-observation {
+.studio-v29 :is(.robotics-field-viewport, .robotics-assembly-viewport) > .robotics-observation {
   display: block;
   inset: auto auto 56px 8px;
   max-width: min(260px, calc(100% - 16px));

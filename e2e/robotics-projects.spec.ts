@@ -3853,8 +3853,8 @@ test('SPLIT-WORKSPACE UI_ONLY retains real editors and Field through resize, foc
     await noOverflow(page);
     return { left, right, canvas, divider, area, width };
   };
-  const observerStatus = async () => {
-    const details = workspace.locator(':scope > .robotics-observation > .robotics-status-popover');
+  const observerStatus = async (container = workspace) => {
+    const details = container.locator(':scope > .robotics-observation > .robotics-status-popover');
     const trigger = details.locator(':scope > summary');
     await visibleControl(page, trigger);
     if ((await details.getAttribute('open')) === null) await trigger.click();
@@ -4379,7 +4379,7 @@ test('SPLIT-WORKSPACE UI_ONLY retains real editors and Field through resize, foc
   await observeRobot.click();
   await expect(field).toBeHidden();
   await expect(robot).toBeVisible();
-  await observerStatus();
+  await observerStatus(assembly);
   await observation.getByRole('button', { name: previousSubject, exact: true }).click();
   await code.press('Control+Home');
   await code.press('Shift+ArrowRight');

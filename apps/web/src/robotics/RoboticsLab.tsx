@@ -429,6 +429,7 @@ export function RoboticsWorkspace({
   const [mobileMonitor, setMobileMonitor] = useState(false);
   const [fieldMonitor, setFieldMonitor] = useState<'program' | 'circuit'>('program');
   const [toolsHost, setToolsHost] = useState<HTMLDivElement | null>(null);
+  const [robotViewport, setRobotViewport] = useState<HTMLDivElement | null>(null);
   const [fieldViewport, setFieldViewport] = useState<HTMLDivElement | null>(null);
   const [observerRatio, setObserverRatio] = useState(60);
   const rowDrag = useRef<{ pointerId: number; top: number; height: number } | null>(null);
@@ -1242,9 +1243,10 @@ export function RoboticsWorkspace({
       ) : null}
     </>
   );
+  const observationViewport = !fieldVisible && robotVisible ? robotViewport : fieldViewport;
   const placeObservation = (content: ReactNode) =>
-    section === 'program' && fieldViewport && (fieldVisible || !robotVisible)
-      ? createPortal(content, fieldViewport)
+    section === 'program' && observationViewport
+      ? createPortal(content, observationViewport)
       : content;
   const contextTools = (
     <div className="studio-context-toolbar" role="group" aria-label="Инструменты раздела">
@@ -1574,6 +1576,7 @@ export function RoboticsWorkspace({
           hidden={!robotVisible}
         >
           <RobotAssemblyPanel
+            viewportRef={setRobotViewport}
             toolbarHost={section === 'robot' ? toolsHost : null}
             studioInspector={section === 'robot' && simple}
             onStudioAssemblyChange={local.setStudioAssembly}

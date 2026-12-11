@@ -46,6 +46,7 @@ interface RobotAssemblyPanelProps {
   observation?: boolean;
   studioInspector?: boolean;
   toolbarHost?: HTMLElement | null;
+  viewportRef?: (element: HTMLDivElement | null) => void;
   liveState?: ReturnType<typeof createRoboticsWorldState> | undefined;
   liveDistance?: ReturnType<typeof measureRoboticsDistance> | undefined;
   running: boolean;
@@ -84,6 +85,7 @@ export function RobotAssemblyPanel({
 
 function LabRobotAssemblyPanel({
   project,
+  viewportRef,
   active = false,
   observation = false,
   liveState,
@@ -233,6 +235,7 @@ function LabRobotAssemblyPanel({
           </div>
           <div
             className="robotics-assembly-viewport"
+            ref={viewportRef}
             data-testid="robotics-assembly-viewport"
             data-active={active}
             data-renderer={ready ? 'webgl' : 'svg'}
