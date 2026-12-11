@@ -461,6 +461,7 @@
   overflow: auto;
 }
 .studio-v29 .robotics-status-popover > summary {
+  min-height: 28px;
   cursor: pointer;
   padding: 4px 8px;
   color: var(--studio-muted);
@@ -936,7 +937,6 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;
-    position: relative;
     height: auto;
     padding-inline-end: 0;
   }
@@ -950,9 +950,8 @@
     overflow: visible;
   }
   .studio-v29[data-section='field'] .studio-context-toolbar > .studio-observer-toggle {
-    position: absolute;
-    top: 5px;
-    right: 76px;
+    grid-row: 2;
+    justify-self: start;
   }
   .studio-v29[data-section='field'] .studio-toolbar-slot > .robotics-field-toolbar {
     flex-direction: column;

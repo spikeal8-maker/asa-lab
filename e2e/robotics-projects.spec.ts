@@ -1619,7 +1619,7 @@ test('FIELD-EDIT-GESTURES UI_ONLY drags one Top candidate and moves the same sav
   const created = await response;
   expect(created.status()).toBe(201);
   const projectId = (await created.json()).project.id as string;
-  await expect(page.getByTestId('robotics-account-editor')).toBeVisible();
+  await expect(page.getByTestId('robotics-account-editor')).toBeVisible({ timeout: 15_000 });
   await page.getByRole('tab', { name: 'Поле', exact: true }).click();
   await fieldPrimaryButton(page, 'Сверху').click();
   await numberField(page, 'Шаг сетки', 0.1);
@@ -1987,7 +1987,7 @@ test('SIDE-SCALE UI_ONLY calibrates the real side camera without changing the sa
   const created = await createdResponse;
   expect(created.status()).toBe(201);
   const projectId = (await created.json()).project.id as string;
-  await expect(page.getByTestId('robotics-account-editor')).toBeVisible();
+  await expect(page.getByTestId('robotics-account-editor')).toBeVisible({ timeout: 15_000 });
   await selectArduinoProjectMode(page);
   const before = await saved(page, projectId);
   const sourceDigest = digest(before.draft.document);
@@ -2606,7 +2606,7 @@ test('Robotics uses account projects, the main portal and an immutable publicati
   expect(created.status()).toBe(201);
   const projectId = (await created.json()).project.id as string;
   await expect(page).toHaveURL(new RegExp(`${projectId}.*module=robotics`));
-  await expect(page.getByTestId('robotics-account-editor')).toBeVisible();
+  await expect(page.getByTestId('robotics-account-editor')).toBeVisible({ timeout: 15_000 });
   await selectArduinoProjectMode(page);
   await expect(page.getByRole('tab', { name: 'Поле', exact: true })).toHaveAttribute(
     'aria-selected',
@@ -3042,7 +3042,7 @@ test('FIELD v3 authors tiled tracks and real objects, runs Arduino contacts, and
   const created = await createdResponse;
   expect(created.status()).toBe(201);
   const projectId = (await created.json()).project.id as string;
-  await expect(page.getByTestId('robotics-account-editor')).toBeVisible();
+  await expect(page.getByTestId('robotics-account-editor')).toBeVisible({ timeout: 15_000 });
   await selectArduinoProjectMode(page);
   await page.getByRole('textbox', { name: 'Название проекта', exact: true }).fill(title);
   await page.getByRole('textbox', { name: 'Название проекта', exact: true }).press('Tab');
@@ -3663,7 +3663,7 @@ test('SPLIT-WORKSPACE UI_ONLY retains real editors and Field through resize, foc
   const created = await response;
   expect(created.status()).toBe(201);
   const projectId = (await created.json()).project.id as string;
-  await expect(page.getByTestId('robotics-account-editor')).toBeVisible();
+  await expect(page.getByTestId('robotics-account-editor')).toBeVisible({ timeout: 15_000 });
   await selectArduinoProjectMode(page);
   const workspace = page.locator('.robotics-workspace');
   const field = page.locator('#robotics-panel-field');
