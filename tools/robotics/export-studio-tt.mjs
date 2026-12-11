@@ -80,6 +80,8 @@ if (preset === 'field-lod' || preset === 'field-distant') {
       }
       locked[minimum] = locked[maximum] = 1;
     }
+    // Keep the front transducers and edge-mounted board recognizable at field scale.
+    const distantError = mesh.name === 'sensor' ? 0.035 : 0.082;
     const [reduced] = MeshoptSimplifier.simplifyWithAttributes(
       indices,
       position.array,
@@ -89,7 +91,7 @@ if (preset === 'field-lod' || preset === 'field-distant') {
       distant ? [0.025, 0.025, 0.025, 0.09, 0.09, 0.09] : [0.15, 0.15, 0.15, 1, 1, 1],
       locked,
       Math.max(3, Math.floor((indices.length * (distant ? 0.035 : 0.24)) / 3) * 3),
-      distant ? 0.082 : 0.009,
+      distant ? distantError : 0.009,
       ['Permissive'],
     );
     originalTriangles += indices.length / 3;
@@ -97,17 +99,19 @@ if (preset === 'field-lod' || preset === 'field-distant') {
     const vertices = [...new Set(reduced)];
     const remap = new Map(vertices.map((id, i) => [id, i]));
     for (const [name, attribute] of Object.entries(geometry.attributes)) {
-      const compact = new attribute.array.constructor(vertices.length * attribute.itemSize);
-      vertices.forEach((id, i) => {
-        compact.set(
-          attribute.array.subarray(id * attribute.itemSize, (id + 1) * attribute.itemSize),
-          i * attribute.itemSize,
-        );
-      });
-      geometry.setAttribute(
-        name,
-        new THREE.BufferAttribute(compact, attribute.itemSize, attribute.normalized),
+      const { itemSize, normalized } = attribute;
+      const compact = new THREE.BufferAttribute(
+        new attribute.array.constructor(vertices.length * itemSize),
+        itemSize,
+        normalized,
       );
+      vertices.forEach((id, i) => {
+        // GLTFLoader can expose padded RGB bytes through an interleaved attribute.
+        for (let component = 0; component < itemSize; component++) {
+          compact.setComponent(i, component, attribute.getComponent(id, component));
+        }
+      });
+      geometry.setAttribute(name, compact);
     }
     geometry.setIndex(Array.from(reduced, (id) => remap.get(id)));
   }

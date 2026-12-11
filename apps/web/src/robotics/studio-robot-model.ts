@@ -26,6 +26,9 @@ let users = 0;
 // The wheel GLB includes the inboard encoder disk. Its full bounds are wider
 // than the tyre; these are the tyre dimensions of the Studio TT preset.
 const tyre = { radius: 0.0325, width: 0.026 };
+// Studio measures the HC-SR04 from the front of the transducers, 12.5 mm
+// forward of the bracket pivot in the source CAD.
+const sensorFaceForward = 0.0125;
 
 function requiredPart(parts: Object3D, name: string): Mesh {
   const part = parts.getObjectByName(name);
@@ -36,7 +39,7 @@ function requiredPart(parts: Object3D, name: string): Mesh {
 // Keep the document's exact decimal for a scale/measure round trip that differs
 // only by floating-point rounding. A genuine discrepancy stays measurable.
 function measuredLength(length: number, requested: number) {
-  return Math.abs(length - requested) <= Number.EPSILON * requested ? requested : length;
+  return Math.abs(length - requested) <= Number.EPSILON * Math.abs(requested) ? requested : length;
 }
 
 function fitAssembly(model: Object3D, robot: Robot) {
@@ -79,9 +82,12 @@ function fitAssembly(model: Object3D, robot: Robot) {
     encoder.scale.copy(wheel.scale);
     motor.position.y = wheelY - side * (robot.wheelWidthMeters / 2 + inset * sy);
   }
-  sensor.position.x = robot.sensorForwardMeters;
-  sensor.position.y = robot.sensorLateralMeters;
   sensor.rotation.z = robot.sensorHeadingRadians;
+  const faceForward = sensorFaceForward * sensor.scale.x;
+  const faceX = faceForward * Math.cos(sensor.rotation.z);
+  const faceY = faceForward * Math.sin(sensor.rotation.z);
+  sensor.position.x = robot.sensorForwardMeters - faceX;
+  sensor.position.y = robot.sensorLateralMeters - faceY;
 
   const left = drives[0].wheel;
   const right = drives[1].wheel;
@@ -100,8 +106,8 @@ function fitAssembly(model: Object3D, robot: Robot) {
       wheelRadiusMeters: measuredLength(left.position.z, robot.wheelRadiusMeters),
       wheelWidthMeters: measuredLength(tyre.width * left.scale.y, robot.wheelWidthMeters),
       wheelTrackMeters: left.position.y - right.position.y,
-      sensorForwardMeters: sensor.position.x,
-      sensorLateralMeters: sensor.position.y,
+      sensorForwardMeters: measuredLength(sensor.position.x + faceX, robot.sensorForwardMeters),
+      sensorLateralMeters: measuredLength(sensor.position.y + faceY, robot.sensorLateralMeters),
       sensorHeadingRadians: sensor.rotation.z,
     },
   };
