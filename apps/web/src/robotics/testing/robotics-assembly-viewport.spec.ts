@@ -80,7 +80,27 @@ it('reopens the selected platform and keeps the TT and N20 builds independent', 
   if (!save.ok) throw new Error('Expected the edited Studio assembly to be valid');
 
   const reloaded = parseRoboticsProject(JSON.parse(JSON.stringify(save.project)));
-  expect(reloaded).toMatchObject({ ok: true, project: { studioAssembly: edited } });
+  expect(reloaded).toMatchObject({
+    ok: true,
+    project: {
+      studioAssembly: edited,
+      world: {
+        robot: {
+          bodyLengthMeters: 0.16,
+          bodyWidthMeters: 0.16,
+          wheelRadiusMeters: 0.021,
+          wheelTrackMeters: 0.114,
+        },
+      },
+    },
+  });
+  const customRobot = { ...save.project.world.robot, wheelTrackMeters: 0.12 };
+  expect(
+    parseRoboticsProject({
+      ...save.project,
+      world: { ...save.project.world, robot: customRobot },
+    }),
+  ).toMatchObject({ ok: true, project: { world: { robot: customRobot } } });
 });
 
 it.each([

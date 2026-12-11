@@ -3,6 +3,19 @@ import { roverSlots } from './studio-rover-slots.js';
 /** Authored configurations explored in Studio's assembly inspector. Runtime positions,
  * cameras and the simulated robot stay in their own contracts. */
 export type StudioArmPreset = 'arm-articulated' | 'arm-parallel' | 'arm-articulated-long';
+// The Studio CAD is in metres. The Lab origin is on the drive axle, 8.5 mm
+// ahead of the centre of the round deck.
+export const STUDIO_N20_ROBOT = {
+  bodyLengthMeters: 0.16,
+  bodyWidthMeters: 0.16,
+  wheelRadiusMeters: 0.021,
+  wheelWidthMeters: 0.019,
+  wheelTrackMeters: 0.114,
+  sensorForwardMeters: 0.069,
+  sensorLateralMeters: 0,
+  sensorHeadingRadians: 0,
+} as const;
+
 export type StudioAssemblyPreset = 'user' | 'round' | 'ev3' | StudioArmPreset;
 
 export const STUDIO_ARM_TOOLS = [

@@ -245,6 +245,7 @@ function LabRobotAssemblyPanel({
               <Suspense fallback={null}>
                 <RobotFieldSpatialView
                   world={world}
+                  roundRobot={project.studioAssembly?.selected === 'round'}
                   state={state}
                   distance={distance}
                   subject="robot"

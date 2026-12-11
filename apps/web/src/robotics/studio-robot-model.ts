@@ -2,6 +2,7 @@ import { Box3, MathUtils, Mesh, Scene, Vector3, Vector4, type Group, type Object
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { RoboticsFieldGeometry } from './RobotField';
 import type { RoboticsWorldState } from './world';
+import roundModelUrl from './assets/studio-round.glb?url';
 import modelUrl from './assets/studio-tt.glb?url';
 import fieldModelUrl from './assets/studio-tt-lod.glb?url';
 import distantModelUrl from './assets/studio-tt-distant.glb?url';
@@ -42,16 +43,18 @@ function measuredLength(length: number, requested: number) {
   return Math.abs(length - requested) <= Number.EPSILON * Math.abs(requested) ? requested : length;
 }
 
-function fitAssembly(model: Object3D, robot: Robot) {
-  const parts = model.getObjectByName('StudioTT');
-  if (!parts) throw new Error('Missing Studio TT assembly');
+function fitAssembly(model: Object3D, robot: Robot, round: boolean) {
+  const name = round ? 'StudioRound' : 'StudioTT';
+  const parts = model.getObjectByName(name);
+  if (!parts) throw new Error('Missing assembly: ' + name);
+  const sourceTyre = round ? { radius: 0.021, width: 0.019 } : tyre;
   const deck = requiredPart(parts, 'chassis');
   if (!deck.geometry.boundingBox) deck.geometry.computeBoundingBox();
   const size = deck.geometry.boundingBox!.getSize(new Vector3());
   const sx = robot.bodyLengthMeters / size.x;
   const sy = robot.bodyWidthMeters / size.y;
-  const sz = robot.wheelRadiusMeters / tyre.radius;
-  const tyreScale = robot.wheelWidthMeters / tyre.width;
+  const sz = robot.wheelRadiusMeters / sourceTyre.radius;
+  const tyreScale = robot.wheelWidthMeters / sourceTyre.width;
   const sensor = requiredPart(parts, 'sensor');
   function driveParts(side: 'Left' | 'Right') {
     const wheel = requiredPart(model, 'wheel' + side);
@@ -63,7 +66,7 @@ function fitAssembly(model: Object3D, robot: Robot) {
       encoder,
       side: side === 'Left' ? 1 : -1,
       // Distance from the inner tyre face to the pivot of the source gearmotor.
-      inset: Math.abs(wheel.position.y - motor.position.y) - tyre.width / 2,
+      inset: Math.abs(wheel.position.y - motor.position.y) - sourceTyre.width / 2,
     };
   }
   const drives = [driveParts('Left'), driveParts('Right')] as const;
@@ -104,7 +107,7 @@ function fitAssembly(model: Object3D, robot: Robot) {
       bodyLengthMeters: measuredLength(size.x * deck.scale.x, robot.bodyLengthMeters),
       bodyWidthMeters: measuredLength(size.y * deck.scale.y, robot.bodyWidthMeters),
       wheelRadiusMeters: measuredLength(left.position.z, robot.wheelRadiusMeters),
-      wheelWidthMeters: measuredLength(tyre.width * left.scale.y, robot.wheelWidthMeters),
+      wheelWidthMeters: measuredLength(sourceTyre.width * left.scale.y, robot.wheelWidthMeters),
       wheelTrackMeters: left.position.y - right.position.y,
       sensorForwardMeters: measuredLength(sensor.position.x + faceX, robot.sensorForwardMeters),
       sensorLateralMeters: measuredLength(sensor.position.y + faceY, robot.sensorLateralMeters),
@@ -222,7 +225,12 @@ function trackDetail(
 }
 
 /** Use the reduced Studio CAD first, while keeping the fitted part transforms. */
-export function attachStudioRobotModel(group: Group, robot: Robot, invalidate: () => void): void {
+export function attachStudioRobotModel(
+  group: Group,
+  robot: Robot,
+  invalidate: () => void,
+  round = false,
+): void {
   if (typeof WebGL2RenderingContext === 'undefined') return;
   const local: Instance = { stamp: undefined, rpm: [0, 0], angle: [0, 0] };
   instances.set(group, local);
@@ -231,7 +239,7 @@ export function attachStudioRobotModel(group: Group, robot: Robot, invalidate: (
   function install(sourceModel: Object3D, detail: Detail) {
     if (instances.get(group) !== local) return;
     const model = sourceModel.clone(true);
-    local.fit = fitAssembly(model, robot);
+    local.fit = fitAssembly(model, robot, round);
     local.model = model;
     local.fit.wheels.forEach((wheel, i) => {
       wheel.rotation.y = local.angle[i]!;
@@ -245,6 +253,17 @@ export function attachStudioRobotModel(group: Group, robot: Robot, invalidate: (
     group.userData.studioCad = 'ready';
     invalidate();
   }
+  function markFallback() {
+    if (instances.get(group) !== local) return;
+    group.userData.studioCad = 'fallback';
+    invalidate();
+  }
+  if (round) {
+    void loadTemplate(roundModelUrl)
+      .then((source) => install(source, 2))
+      .catch(markFallback);
+    return;
+  }
   void loadTemplate(distantModelUrl)
     .then((source) => install(source, 0))
     .catch(async () => {
@@ -253,11 +272,7 @@ export function attachStudioRobotModel(group: Group, robot: Robot, invalidate: (
     .catch(async () => {
       if (instances.get(group) === local) install(await loadTemplate(modelUrl), 2);
     })
-    .catch(() => {
-      if (instances.get(group) !== local) return;
-      group.userData.studioCad = 'fallback';
-      invalidate();
-    });
+    .catch(markFallback);
 }
 
 export function updateStudioRobotWheels(group: Group, state?: RoboticsWorldState): void {

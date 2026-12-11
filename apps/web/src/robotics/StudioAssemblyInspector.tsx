@@ -115,6 +115,7 @@ export function StudioAssemblyInspector({
   const roverSettings = rover ? value.rovers?.[rover] : undefined;
   const roverDrag = useRef<RoverDrag | null>(null);
   const pointerStart = useRef<{ x: number; y: number } | null>(null);
+  const [partCardHost, setPartCardHost] = useState<HTMLDivElement | null>(null);
   const [roverSlot, setRoverSlot] = useState<string | null>(null);
   const [centerMass, setCenterMass] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
@@ -621,7 +622,10 @@ export function StudioAssemblyInspector({
               </button>
             </div>
           )}
-          <span className="studio-assembly-field-model">На поле · Авторская TT</span>
+          {active && <div ref={setPartCardHost} className="studio-part-card-host" />}
+          <span className="studio-assembly-field-model">
+            На поле · {id === 'round' ? 'Компактный N20' : 'Авторская TT'}
+          </span>
         </div>
         <aside
           id="studio-assembly-library"
@@ -732,6 +736,7 @@ export function StudioAssemblyInspector({
               settings={roverSettings}
               view={libraryView}
               selectedSlot={roverSlot}
+              partCardHost={partCardHost}
               onSelectSlot={setRoverSlot}
               onChange={saveRover}
               onChangeModel={chooseRover}

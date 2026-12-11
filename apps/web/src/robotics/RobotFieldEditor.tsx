@@ -458,6 +458,7 @@ export function moveFieldObject(
 
 export function RobotFieldEditor({
   world,
+  roundRobot = false,
   allowExport = true,
   state,
   distance,
@@ -481,6 +482,7 @@ export function RobotFieldEditor({
   interactionKey = '',
 }: {
   world: RoboticsWorldDocument;
+  roundRobot?: boolean;
   allowExport?: boolean;
   state: RoboticsWorldState;
   distance: RoboticsDistanceMeasurement;
@@ -1871,6 +1873,7 @@ export function RobotFieldEditor({
                 >
                   <RobotFieldSpatialView
                     world={world}
+                    roundRobot={roundRobot}
                     state={state}
                     distance={distance}
                     showGrid={showGrid}
