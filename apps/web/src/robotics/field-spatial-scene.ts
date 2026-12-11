@@ -229,6 +229,7 @@ function createDecorations(
 export function createRobotVisual(
   robot: RoboticsFieldGeometry['robot'],
   invalidate: () => void = () => {},
+  roundRobot = false,
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = 'robot';
@@ -354,7 +355,7 @@ export function createRobotVisual(
     addMesh(sensor, receiver, aluminium, 0.008, side * 0.012);
     addMesh(sensor, emitter, plastic, 0.014, side * 0.012);
   }
-  attachStudioRobotModel(group, robot, invalidate);
+  attachStudioRobotModel(group, robot, invalidate, roundRobot);
   return group;
 }
 
@@ -719,7 +720,11 @@ function placementGeometryKey(placement: SpatialPlacement): string {
   }
 }
 
-export function createFieldSpatialScene(world: RoboticsFieldGeometry, invalidate: () => void) {
+export function createFieldSpatialScene(
+  world: RoboticsFieldGeometry,
+  invalidate: () => void,
+  roundRobot = false,
+) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(SPATIAL_FIELD_BACKGROUND);
   const field = world.field;
@@ -929,7 +934,7 @@ export function createFieldSpatialScene(world: RoboticsFieldGeometry, invalidate
     bodyMeshes.set(body.id, item);
   }
 
-  const robot = createRobotVisual(world.robot, invalidate);
+  const robot = createRobotVisual(world.robot, invalidate, roundRobot);
   addShadow(
     robot,
     world.robot.bodyLengthMeters / 2,
@@ -1222,10 +1227,11 @@ export function readRobotVisualGeometry(robot: THREE.Group) {
 export function createRobotSpatialScene(
   world: RoboticsFieldGeometry,
   invalidate: () => void = () => {},
+  roundRobot = false,
 ): ReturnType<typeof createFieldSpatialScene> {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(SPATIAL_FIELD_BACKGROUND);
-  const robot = createRobotVisual(world.robot, invalidate);
+  const robot = createRobotVisual(world.robot, invalidate, roundRobot);
   robot.name = 'robot';
   scene.add(robot);
   const contact = addMesh(

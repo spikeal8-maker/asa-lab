@@ -4,6 +4,7 @@ import {
   prepareStudioDriveProject,
   parseStudioAssembly,
   STUDIO_DRIVE_MAX_SOURCE_LENGTH,
+  STUDIO_N20_ROBOT,
   type StudioAssemblyDocument,
   type StudioDriveProgram,
 } from '@asa-lab/robotics/document';
@@ -38,6 +39,7 @@ import {
   type RoboticsProject,
 } from './robotics-project';
 import type { RoboticsWorldDocument } from './world';
+import { createRoboticsWorldDocument } from './world-document';
 
 const HISTORY_LIMIT = 80;
 // PostgreSQL JSONB may return object keys in a different order. Only comparisons
@@ -147,7 +149,17 @@ export function useRoboticsSource(
       if (runningRef.current) return false;
       try {
         const studioAssembly = parseStudioAssembly(value);
-        publish({ ...sourceRef.current, studioAssembly });
+        const project = sourceRef.current;
+        const wasRound = project.studioAssembly?.selected === 'round';
+        const isRound = studioAssembly.selected === 'round';
+        const world =
+          wasRound === isRound
+            ? project.world
+            : {
+                ...project.world,
+                robot: isRound ? STUDIO_N20_ROBOT : createRoboticsWorldDocument().robot,
+              };
+        publish({ ...project, studioAssembly, world });
         return true;
       } catch (reason) {
         setNotice(messageOf(reason));

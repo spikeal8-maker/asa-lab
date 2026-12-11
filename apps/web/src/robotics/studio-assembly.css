@@ -628,3 +628,40 @@
   min-width: 0;
   box-sizing: border-box;
 }
+
+.studio-part-card-host {
+  position: absolute;
+  inset: 3rem 0.65rem auto auto;
+  z-index: 3;
+  width: min(17rem, calc(100% - 1.3rem));
+  pointer-events: none;
+}
+
+.studio-part-card {
+  max-height: min(25rem, 55vh);
+  overflow: auto;
+  pointer-events: auto;
+  background: #f9fbff;
+  border: 1px solid #d5deef;
+  border-radius: 0.65rem;
+  padding: 0.55rem;
+  box-shadow: 0 0.5rem 1.5rem #182b5426;
+}
+
+.studio-part-card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.studio-part-card header h3 {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.studio-part-card-spec {
+  color: #53627a;
+  font-size: 0.8125rem;
+  text-align: center;
+}

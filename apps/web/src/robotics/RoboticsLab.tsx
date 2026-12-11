@@ -1532,6 +1532,7 @@ export function RoboticsWorkspace({
             </div>
           )}
           <RobotFieldEditor
+            roundRobot={displayedProject.studioAssembly?.selected === 'round'}
             mobileDock={
               mobileField ? { collapsed: dockCollapsed, setCollapsed: setDockCollapsed } : undefined
             }

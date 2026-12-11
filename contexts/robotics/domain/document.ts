@@ -3,13 +3,22 @@ import {
   type ElectronicsEngineDocument,
 } from '@asa-lab/electronics/engine';
 import { parseRoboticsWorldDocument, type RoboticsWorldDocument } from './world.js';
-import { extendRoboticsWorld, isRoboticsWorldV3 } from './world-document.js';
+import {
+  createRoboticsWorldDocument,
+  extendRoboticsWorld,
+  isRoboticsWorldV3,
+} from './world-document.js';
 import { STUDIO_DRIVE_MAX_SOURCE_LENGTH, type StudioDriveProgram } from './studio-drive.js';
 import { parseStudioBlockWorkspace } from './studio-blocks.js';
-import { parseStudioAssembly, type StudioAssemblyDocument } from './studio-assembly.js';
+import {
+  parseStudioAssembly,
+  STUDIO_N20_ROBOT,
+  type StudioAssemblyDocument,
+} from './studio-assembly.js';
 
 export {
   parseStudioAssembly,
+  STUDIO_N20_ROBOT,
   STUDIO_ARM_SENSORS,
   STUDIO_ARM_TOOLS,
   STUDIO_ASSEMBLY_PARTS,
@@ -119,16 +128,23 @@ export function parseRoboticsProject(value: unknown): RoboticsProjectParseResult
           : { workspace: parseStudioBlockWorkspace(drive.workspace) }),
       };
     }
+    const studioAssembly =
+      source.studioAssembly === undefined ? undefined : parseStudioAssembly(source.studioAssembly);
+    const defaultRobot = createRoboticsWorldDocument().robot;
+    const savedRobot = world.world.robot;
+    const legacyRound =
+      studioAssembly?.selected === 'round' &&
+      (Object.keys(defaultRobot) as (keyof typeof defaultRobot)[]).every(
+        (dimension) => savedRobot[dimension] === defaultRobot[dimension],
+      );
     return {
       ok: true,
       project: {
         schemaVersion: source.schemaVersion === 3 ? 3 : 2,
         title: source.title,
         circuit: { ...circuit, simulation: { ...circuit.simulation, running: false } },
-        world: world.world,
-        ...(source.studioAssembly === undefined
-          ? {}
-          : { studioAssembly: parseStudioAssembly(source.studioAssembly) }),
+        world: legacyRound ? { ...world.world, robot: STUDIO_N20_ROBOT } : world.world,
+        ...(studioAssembly ? { studioAssembly } : {}),
         ...(studioDrive ? { studioDrive } : {}),
       },
     };

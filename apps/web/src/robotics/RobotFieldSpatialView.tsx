@@ -362,6 +362,7 @@ export function bindSpatialFieldGestures(
 
 interface SpatialViewProps {
   world: RoboticsFieldGeometry;
+  roundRobot?: boolean;
   subject?: 'field' | 'robot';
   state?: RoboticsWorldState | undefined;
   distance?: RoboticsDistanceMeasurement | undefined;
@@ -380,6 +381,7 @@ interface SpatialViewProps {
 
 interface SceneProps {
   world: RoboticsFieldGeometry;
+  roundRobot?: boolean;
   subject: 'field' | 'robot';
   state: RoboticsWorldState | undefined;
   distance: RoboticsDistanceMeasurement | undefined;
@@ -423,6 +425,7 @@ function createViewport(
   let drawing = null as
     ReturnType<typeof createFieldSpatialScene> | ReturnType<typeof createRobotSpatialScene> | null;
   let source: RoboticsFieldGeometry | null = null;
+  let sourceRoundRobot = false;
   const size = new THREE.Vector2();
   let visible = false;
   let frame = 0;
@@ -712,7 +715,16 @@ function createViewport(
 
   function update(): void {
     gestures.sync();
-    const { world, state, distance, showGrid, selection, active, view } = getProps();
+    const {
+      world,
+      roundRobot = false,
+      state,
+      distance,
+      showGrid,
+      selection,
+      active,
+      view,
+    } = getProps();
     if (!active || !visible || disposed || contextLost || renderFailed) {
       clearPlacementPreview();
       gestures.cancel();
@@ -724,7 +736,10 @@ function createViewport(
       return;
     }
     if (controls) controls.enabled = view !== 'top' || getProps().subject === 'robot';
-    if (source !== world && (getProps().subject !== 'robot' || source?.robot !== world.robot)) {
+    if (
+      sourceRoundRobot !== roundRobot ||
+      (source !== world && (getProps().subject !== 'robot' || source?.robot !== world.robot))
+    ) {
       const resize =
         !source ||
         source.field.widthMeters !== world.field.widthMeters ||
@@ -733,9 +748,10 @@ function createViewport(
       drawing?.dispose();
       drawing =
         getProps().subject === 'robot'
-          ? createRobotSpatialScene(world, invalidate)
-          : createFieldSpatialScene(world, invalidate);
+          ? createRobotSpatialScene(world, invalidate, roundRobot)
+          : createFieldSpatialScene(world, invalidate, roundRobot);
       source = world;
+      sourceRoundRobot = roundRobot;
       if (resize || getProps().subject === 'robot') {
         fittedViews.clear();
         projection();
@@ -994,6 +1010,7 @@ function createViewport(
 
 export default function RobotFieldSpatialView({
   world,
+  roundRobot = false,
   subject = 'field',
   state,
   distance,
@@ -1012,6 +1029,7 @@ export default function RobotFieldSpatialView({
   const canvas = useRef<HTMLCanvasElement>(null);
   const props = useRef<SceneProps>({
     world,
+    roundRobot,
     subject,
     state,
     distance,
@@ -1028,6 +1046,7 @@ export default function RobotFieldSpatialView({
   });
   props.current = {
     world,
+    roundRobot,
     subject,
     state,
     distance,
