@@ -340,6 +340,22 @@ describe('FIELD-CAMERA-001 actual field editor integration', () => {
     expect(commit).not.toHaveBeenCalled();
   });
 
+  it('keeps the initial overhead zoom calibrated after the workspace layout changes', async () => {
+    const original = cameraMetrics();
+    dimensions = { width: 420, height: 600 };
+    await act(async () => window.dispatchEvent(new Event('resize')));
+
+    expect(zoomLabel()).toBe('100%');
+    const fit = fitFieldCamera(
+      { minX: 0, minY: 0, maxX: world.field.widthMeters, maxY: world.field.heightMeters },
+      dimensions,
+    );
+    expect(cameraMetrics().pixelsPerMeter).toBeCloseTo(fit.pixelsPerMeter * 2, 10);
+    expect(cameraMetrics().centerX).toBeCloseTo(original.centerX, 8);
+    expect(cameraMetrics().centerY).toBeCloseTo(original.centerY, 8);
+    expect(commit).not.toHaveBeenCalled();
+  });
+
   it('keeps explicit whole-field fit at50% through responsive resize and zoom', async () => {
     await act(async () => button('Показать поле целиком').click());
     for (const width of [390, 320, 700, 900]) {

@@ -10,8 +10,16 @@ import { collectBrowserFailures } from './browser-failures';
 import { accountMenu, openAccountMenu, openPortalSection, portalTopBar } from './portal-navigation';
 
 // This spec uses the ordinary production entry, cookie sessions and Project Core
-// against e2e/server.mjs's real isolated PostgreSQL. No request is fulfilled,
-// aborted or replaced by a browser fixture; editor/source assertions use its API.
+// against e2e/server.mjs's real isolated PostgreSQL. The unrelated MAX login
+// SDK is the only external script stubbed in these ordinary account journeys.
+async function isolateExternalLogin(context: BrowserContext) {
+  await context.route('https://st.max.ru/js/max-web-app.js', (route) =>
+    route.fulfill({ contentType: 'application/javascript', body: '' }),
+  );
+}
+
+test.beforeEach(({ context }) => isolateExternalLogin(context));
+
 const EVIDENCE = 'e2e/artifacts/robotics-projects';
 const WIDTHS = [1440, 1024, 390, 320] as const;
 const PRIVATE_SOURCE = 'ROBOTICS_PRIVATE_PROGRAM_MUST_NOT_APPEAR_PUBLICLY';
@@ -210,6 +218,12 @@ async function ensureFieldDockVisible(page: Page): Promise<void> {
       style.visibility !== 'hidden'
     );
   });
+  const mobileToggle = page.getByRole('button', { name: 'Развернуть компоненты поля' });
+  if (await mobileToggle.isVisible()) {
+    await mobileToggle.click();
+    await expect(page.locator('#robotics-field-dock-content')).toBeVisible();
+    return;
+  }
   if (visibleInViewport) return;
   const toggle = page.locator('.robotics-field-toolbar .robotics-field-catalog-toggle');
   await expect(toggle).toBeVisible();
@@ -426,7 +440,7 @@ async function measurePrimaryControl(control: Locator, hitTest: boolean, minimum
       hittable: !hitTest || (hit !== null && element.contains(hit)),
     };
   }, hitTest);
-  expect(measurement.unclipped).toBe(true);
+  expect(measurement.unclipped, JSON.stringify(measurement.bounds)).toBe(true);
   expect(measurement.hittable).toBe(true);
   expect(measurement.bounds.width).toBeGreaterThanOrEqual(minimum);
   expect(measurement.bounds.height).toBeGreaterThanOrEqual(minimum);
@@ -1608,11 +1622,14 @@ test('FIELD-EDIT-GESTURES UI_ONLY drags one Top candidate and moves the same sav
   await expect(page.getByTestId('robotics-account-editor')).toBeVisible();
   await page.getByRole('tab', { name: 'Поле', exact: true }).click();
   await fieldPrimaryButton(page, 'Сверху').click();
+  await numberField(page, 'Шаг сетки', 0.1);
   const initial = await saved(page, projectId);
   await showObjectCatalog(page);
   const paletteBall = page
     .getByTestId('robotics-field-palette')
     .getByRole('button', { name: 'Мяч', exact: true });
+  await paletteBall.scrollIntoViewIfNeeded();
+  await expect(paletteBall).toBeInViewport();
   const card = await paletteBall.boundingBox();
   const svg = page.getByTestId('robotics-field');
   await expect(page.getByLabel('Масштаб поля', { exact: true })).toHaveText('100%');
@@ -1988,6 +2005,7 @@ test('SIDE-SCALE UI_ONLY calibrates the real side camera without changing the sa
       viewport: { width: 1440, height: 900 },
       deviceScaleFactor: dpr,
     });
+    await isolateExternalLogin(context);
     try {
       const target = await context.newPage();
       const failures = collectBrowserFailures(target, {
@@ -2603,10 +2621,8 @@ test('Robotics uses account projects, the main portal and an immutable publicati
   expect(initialUno.stateProperties?.['arduinoCodeMode']).toBe('blocks');
   expect(String(initialUno.stateProperties?.['arduinoWorkspace'])).toContain('blocks');
 
-  // The supported field's tallest aspect ratio is 0.8 × 2.4 metres. Remove the
-  // starter wall through the inspector before narrowing its authored geometry.
-  await selectFieldObject(page, 'wall:barrier');
-  await page.getByRole('button', { name: 'Удалить предмет', exact: true }).click();
+  expect(initial.draft.document.world.field.obstacles).toEqual([]);
+  await fieldPrimaryButton(page, 'Сверху').click();
   await numberField(page, 'Высота поля', 2.4);
   await numberField(page, 'Ширина поля', 0.8);
   await numberField(page, 'Шаг сетки', 0.2);
@@ -2775,6 +2791,7 @@ test('Robotics uses account projects, the main portal and an immutable publicati
       baseURL: origin(page),
       viewport: { width: 1440, height: 900 },
     });
+    await isolateExternalLogin(secondDevice);
     contexts.push(secondDevice);
     expect((await secondDevice.storageState()).origins).toEqual([]);
     const restored = await secondDevice.newPage();
@@ -2855,6 +2872,7 @@ test('Robotics uses account projects, the main portal and an immutable publicati
       baseURL: origin(restored),
       viewport: { width: 1440, height: 900 },
     });
+    await isolateExternalLogin(otherAccount);
     contexts.push(otherAccount);
     const viewer = await otherAccount.newPage();
     failures.push(
@@ -3035,9 +3053,8 @@ test('FIELD v3 authors tiled tracks and real objects, runs Arduino contacts, and
   await expect(page.getByRole('combobox', { name: 'Режим физики', exact: true })).toHaveValue(
     'dynamic',
   );
-  await selectFieldObject(page, 'wall:barrier');
-  await page.getByRole('button', { name: 'Удалить предмет', exact: true }).click();
-  await openFieldSettings(page);
+  expect(initial.draft.document.world.field.obstacles).toEqual([]);
+  await fieldPrimaryButton(page, 'Сверху').click();
   await page
     .locator('summary')
     .filter({ hasText: /^Плитки и размер поля$/ })
@@ -3070,6 +3087,9 @@ test('FIELD v3 authors tiled tracks and real objects, runs Arduino contacts, and
   expect(tiled.draft.document.world.physics?.accuracy).toBe('precise');
   await page.getByRole('combobox', { name: 'Покрытие поля', exact: true }).selectOption('wood');
 
+  await fieldToolbar(page)
+    .getByRole('button', { name: 'Показать поле целиком', exact: true })
+    .click();
   const add = async (label: string) => {
     await showObjectCatalog(page, label === 'Линия' || label === 'Кривая' ? 'Трасса' : 'Предметы');
     await page
@@ -3272,6 +3292,9 @@ test('FIELD v3 authors tiled tracks and real objects, runs Arduino contacts, and
   );
   await page.getByRole('checkbox', { name: 'Привязка', exact: true }).uncheck();
 
+  await selectFieldObject(page, 'robot');
+  await numberField(page, 'Старт Y', 0.9);
+  await numberField(page, 'Направление робота', 0);
   await page.getByRole('tab', { name: 'Робот', exact: true }).click();
   await numberField(page, 'Датчик: вперёд от центра', 0);
   await numberField(page, 'Датчик: влево от центра', 100);
@@ -3441,6 +3464,7 @@ test('FIELD v3 authors tiled tracks and real objects, runs Arduino contacts, and
       baseURL: origin(page),
       viewport: { width: 1440, height: 900 },
     });
+    await isolateExternalLogin(secondDevice);
     contexts.push(secondDevice);
     expect((await secondDevice.storageState()).origins).toEqual([]);
     const restored = await secondDevice.newPage();
@@ -3511,6 +3535,7 @@ test('FIELD v3 authors tiled tracks and real objects, runs Arduino contacts, and
       baseURL: origin(restored),
       viewport: { width: 1440, height: 900 },
     });
+    await isolateExternalLogin(otherAccount);
     contexts.push(otherAccount);
     const viewer = await otherAccount.newPage();
     failures.push(

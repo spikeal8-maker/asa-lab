@@ -21,7 +21,7 @@ import {
 } from './field-camera';
 
 type CameraMode = 'workspace' | 'observation';
-type CameraFit = FieldBounds | 'field' | null;
+type CameraFit = FieldBounds | 'field' | 'initial' | null;
 type CameraView = { camera: FieldCamera | null; viewport: FieldViewport };
 
 function isTextEditor(target: EventTarget | null): boolean {
@@ -57,7 +57,7 @@ export function useFieldCamera(
   const viewRef = useRef(view);
   const optionsRef = useRef(options);
   const boundsRef = useRef(bounds);
-  const fitTarget = useRef<CameraFit>('field');
+  const fitTarget = useRef<CameraFit>(mode === 'workspace' ? 'initial' : 'field');
   const activeMode = useRef(mode);
   const savedViews = useRef<Partial<Record<CameraMode, { view: CameraView; fit: CameraFit }>>>({});
   const spaceRef = useRef(false);
@@ -99,7 +99,7 @@ export function useFieldCamera(
       activeMode.current = mode;
       const saved = savedViews.current[mode];
       viewRef.current = saved?.view ?? { camera: null, viewport: { width: 1, height: 1 } };
-      fitTarget.current = saved ? saved.fit : 'field';
+      fitTarget.current = saved ? saved.fit : mode === 'workspace' ? 'initial' : 'field';
     }
     let firstMeasurement = true;
     const measure = () => {
@@ -118,7 +118,10 @@ export function useFieldCamera(
       firstMeasurement = false;
       const target = fitTarget.current;
       const field = boundsRef.current;
-      const fit = fitFieldCamera(target === 'field' || target === null ? field : target, viewport);
+      const fit = fitFieldCamera(
+        target === 'field' || target === 'initial' || target === null ? field : target,
+        viewport,
+      );
       const next: CameraView = { camera: fit, viewport };
       if (current.camera && target === null) {
         // An observer's chosen framing is relative to the pane, which changes
@@ -137,17 +140,18 @@ export function useFieldCamera(
         } else {
           next.camera = current.camera;
         }
-      } else if (!current.camera && mode === 'workspace') {
+      } else if (target === 'initial') {
         next.camera = {
           ...fit,
-          xMeters: optionsRef.current.initialFocus?.xMeters ?? fit.xMeters,
-          yMeters: optionsRef.current.initialFocus?.yMeters ?? fit.yMeters,
+          xMeters:
+            current.camera?.xMeters ?? optionsRef.current.initialFocus?.xMeters ?? fit.xMeters,
+          yMeters:
+            current.camera?.yMeters ?? optionsRef.current.initialFocus?.yMeters ?? fit.yMeters,
           pixelsPerMeter: Math.min(
             10_000,
             fit.pixelsPerMeter * (optionsRef.current.initialMagnification ?? 1),
           ),
         };
-        fitTarget.current = null;
       }
       viewRef.current = next;
       setView(next);
