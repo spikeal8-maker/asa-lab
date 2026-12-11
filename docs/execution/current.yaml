@@ -85,7 +85,7 @@ parallel_lanes:
     parent_lane: robotics
     worktree_id: studio-simple-parity
     owned_paths:
-      - apps/web/src/robotics/StudioAssemblyInspector.tsx
+      - tools/robotics/export-studio-tt.mjs
     task:
       id: TASK-ROBOTICS-STUDIO-SIMPLE-PARITY-001
       issue: 1408
@@ -107,8 +107,8 @@ parallel_lanes:
       focused:
         workflow: Robotics Studio workspace
         commands:
-          - pnpm exec vitest run apps/web/src/robotics/testing/robotics-field-spatial.spec.ts
-          - pnpm exec playwright test e2e/robotics-projects.spec.ts --grep 'Studio workspace visual' --workers=1
+          - pnpm test:robotics
+          - pnpm test:robotics:browser
       general:
         workflow: ASA Lab Governance and Code Gates
         commands:
