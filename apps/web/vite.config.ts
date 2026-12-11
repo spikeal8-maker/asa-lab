@@ -323,6 +323,8 @@ export default defineConfig(({ command }) => {
             if (/\/electronics\/electronics-(document-repair|project-recovery)\./.test(id)) {
               return 'electronics-recovery';
             }
+            // Keep optional Three.js tools in the chunks that actually use them.
+            if (id.includes('/three/examples/jsm/')) return undefined;
             if (id.includes('/node_modules/.pnpm/three@') || id.includes('/node_modules/three/')) {
               return 'three-vendor';
             }
