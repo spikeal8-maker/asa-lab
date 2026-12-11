@@ -1243,7 +1243,9 @@ export function RoboticsWorkspace({
     </>
   );
   const placeObservation = (content: ReactNode) =>
-    section === 'program' && fieldViewport ? createPortal(content, fieldViewport) : content;
+    section === 'program' && fieldViewport && (fieldVisible || !robotVisible)
+      ? createPortal(content, fieldViewport)
+      : content;
   const contextTools = (
     <div className="studio-context-toolbar" role="group" aria-label="Инструменты раздела">
       <button
