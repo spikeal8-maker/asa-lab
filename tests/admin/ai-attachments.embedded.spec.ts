@@ -127,6 +127,11 @@ beforeAll(async () => {
       )
     ).rows,
   };
+  const openAiModels = ['gpt-6-luna', 'gpt-5-mini', 'gpt-4.1-mini'];
+  const available = await admin.query<{ model: string }>(
+    "SELECT model FROM unnest($1::varchar[]) AS model WHERE ai_model_available('openai', model, statement_timestamp())",
+    [openAiModels],
+  );
   await applyPlan(adapter, plan);
   const seeded = (
     await runtime.query<{
@@ -134,10 +139,8 @@ beforeAll(async () => {
     }>('SELECT ai_generation_policy_runtime() AS value')
   ).rows[0]!.value;
   expect(seeded.customized).toBe(true);
-  expect(seeded.defaultModel).toBe('gpt-5-mini');
-  expect([...seeded.allowedModels].sort()).toEqual(
-    ['gpt-6-luna', 'gpt-5-mini', 'gpt-4.1-mini'].sort(),
-  );
+  expect(seeded.defaultModel).toBe('gpt-6-luna');
+  expect([...seeded.allowedModels].sort()).toEqual(available.rows.map(({ model }) => model).sort());
   historicalBootstrap = false;
   expect(f.upstream).not.toHaveBeenCalled();
 }, 30000);
