@@ -235,14 +235,28 @@ describe('account robotics whole-document project host', () => {
     });
     act(() => host.host.undo());
     expect(host.getCurrentProject().studioAssembly).toEqual(posed);
+    expect(host.getCurrentProject().world).toEqual(opened.draft.document.world);
     act(() => host.host.undo());
     expect(host.getCurrentProject().studioAssembly).toEqual(selected);
     act(() => host.host.redo());
     expect(host.getCurrentProject().studioAssembly).toEqual(posed);
+    expect(host.getCurrentProject().world).toEqual(opened.draft.document.world);
     act(() => host.host.redo());
     const authored = host.getCurrentProject();
     expect(authored.studioAssembly).toEqual({ ...posed, selected: 'round' });
-    expect(authored.world).toEqual(opened.draft.document.world);
+    expect(authored.world).toEqual({
+      ...opened.draft.document.world,
+      robot: {
+        bodyLengthMeters: 0.16,
+        bodyWidthMeters: 0.16,
+        wheelRadiusMeters: 0.021,
+        wheelWidthMeters: 0.019,
+        wheelTrackMeters: 0.114,
+        sensorForwardMeters: 0.069,
+        sensorLateralMeters: 0,
+        sensorHeadingRadians: 0,
+      },
+    });
     expect(authored.circuit).toEqual(opened.draft.document.circuit);
     expect(saves).not.toHaveBeenCalled();
     await act(async () => {
@@ -257,6 +271,7 @@ describe('account robotics whole-document project host', () => {
       draft: { ...opened.draft, document: structuredClone(authored), revision: 2 },
     });
     expect(host.getCurrentProject().studioAssembly).toEqual(authored.studioAssembly);
+    expect(host.getCurrentProject().world).toEqual(authored.world);
     expect(host.getSavedRevision()).toBe(2);
     expect(host.hasUnsavedChanges()).toBe(false);
     expect(saves).toHaveBeenCalledTimes(1);
