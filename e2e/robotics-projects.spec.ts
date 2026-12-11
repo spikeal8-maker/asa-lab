@@ -4375,6 +4375,12 @@ test('SPLIT-WORKSPACE UI_ONLY retains real editors and Field through resize, foc
       'arduinoSource'
     ],
   ).toBe(text);
+  const previousSubject = await observation.getByRole('button', { pressed: true }).innerText();
+  await observeRobot.click();
+  await expect(field).toBeHidden();
+  await expect(robot).toBeVisible();
+  await observerStatus();
+  await observation.getByRole('button', { name: previousSubject, exact: true }).click();
   await code.press('Control+Home');
   await code.press('Shift+ArrowRight');
   const selection = () =>
