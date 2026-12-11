@@ -298,6 +298,19 @@ def _canonical_coordination(root: Path, context: dict[str, Any], main_sha: str |
         return None
 
 
+def _index_fingerprint(index: Path) -> tuple[int, int, int, int, bytes]:
+    index = _physical_path(index)
+    info = index.lstat()
+    return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns,
+            hashlib.sha256(index.read_bytes()).digest())
+
+
+def _plain_unstaged_deletion(peer: Path, path: str) -> bool:
+    status = _git_bytes(peer, ["--literal-pathspecs", "status", "--porcelain=v1", "-z",
+                               "--untracked-files=all", "--", path])
+    return status == b" D " + path.encode("utf-8") + b"\0"
+
+
 def _isolated_coordination(
     root: Path, peer: Path, overlaps: list[str], planned: list[str] | None,
     record: dict[str, Any] | None,
@@ -357,26 +370,37 @@ def _isolated_coordination(
             return None
         if metadata[0][1] == metadata[1][1] or os.path.samefile(metadata[0][1], metadata[1][1]):
             return None
+        peer_index = metadata[1][1]
+        index_before = None
         for path in overlaps:
             own_file, peer_file = _physical_path(root / path), _physical_path(peer / path)
             expected_sha = other["path_sha256"][path]
             if multiple and expected_sha is None:
                 # Only a plain unstaged deletion qualifies. In particular, a
                 # staged modification followed by deletion retains foreign bytes.
-                status = _git_bytes(peer, ["--literal-pathspecs", "status", "--porcelain=v1", "-z",
-                                           "--untracked-files=all", "--", path])
-                if status != b" D " + path.encode("utf-8") + b"\0":
+                if index_before is None:
+                    index_before = _index_fingerprint(peer_index)
+                if not _plain_unstaged_deletion(peer, path):
                     return None
                 try:
                     peer_file.lstat()
                 except FileNotFoundError:
-                    continue
+                    if _plain_unstaged_deletion(peer, path):
+                        continue
                 return None
             if peer_branch is None:
                 return None
             if os.path.samefile(own_file, peer_file):
                 return None
             if hashlib.sha256(peer_file.read_bytes()).hexdigest() != expected_sha:
+                return None
+        if index_before is not None:
+            # Reject changes observed during the read; this is not a worktree lock.
+            if _git_bytes(peer, ["branch", "--show-current"]).decode("utf-8").strip() != (peer_branch or ""):
+                return None
+            if _git_bytes(peer, ["rev-parse", "HEAD"]).decode("ascii").strip() != other["head"]:
+                return None
+            if _index_fingerprint(peer_index) != index_before:
                 return None
         return {"canonical_main_sha": record["canonical_main_sha"],
                 "purpose": "isolated_development_only"}

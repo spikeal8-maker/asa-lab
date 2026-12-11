@@ -486,6 +486,38 @@ class AgentPreflightTests(unittest.TestCase):
                 self.assertEqual(result["mode"], "WAITING_HANDOFF")
                 self.assertEqual(result["worktree_overlaps"][0]["status"], "overlap")
 
+    def test_deleted_peer_consent_rejects_index_changes_during_inspection(self):
+        for mutate_after in (1, 2):
+            with self.subTest(mutate_after=mutate_after), tempfile.TemporaryDirectory() as raw:
+                root = Path(raw)
+                build_repo(root)
+                relative = "contexts/electronics/state.txt"
+                with self.other_worktree(root) as peer:
+                    target = peer / relative
+                    target.write_text("foreign staged bytes\n", encoding="utf-8")
+                    blob = git(peer, "hash-object", "-w", relative)
+                    target.unlink()
+                    self.approve_isolated_peer(root, peer, deleted_peers=[self.deleted_peer(peer, relative)])
+                    git_bytes = MODULE._git_bytes
+                    exact_reads = 0
+
+                    def inspect(checkout, arguments):
+                        nonlocal exact_reads
+                        status = git_bytes(checkout, arguments)
+                        if arguments[0] == "--literal-pathspecs":
+                            exact_reads += 1
+                            if exact_reads == mutate_after:
+                                self.assertEqual(status, f" D {relative}\0".encode("utf-8"))
+                                git(peer, "update-index", "--cacheinfo", f"100644,{blob},{relative}")
+                        return status
+
+                    with patch.object(MODULE, "_git_bytes", side_effect=inspect):
+                        result = self.build(root, planned_paths=[relative])
+                    self.assertEqual(git(peer, "status", "--porcelain=v1", "--", relative), f"MD {relative}")
+                self.assertEqual(exact_reads, 2)
+                self.assertEqual(result["mode"], "WAITING_HANDOFF")
+                self.assertEqual(result["worktree_overlaps"][0]["status"], "overlap")
+
     def test_git_inspection_disables_optional_index_writes(self):
         completed = subprocess.CompletedProcess(["git"], 0, stdout=b"known\n", stderr=b"")
         with patch.object(MODULE.subprocess, "run", return_value=completed) as run:
