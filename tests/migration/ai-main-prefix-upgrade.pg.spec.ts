@@ -125,6 +125,7 @@ const expectedPending = [
   '0344', // 0344_ai_prompt_settings.sql
   '0345', // 0345_crm_account_access.sql
   '0346', // 0346_crm_activity.sql
+  '0347', // 0347_crm_activity_period.sql
 ];
 
 interface Identity {

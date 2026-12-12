@@ -76,6 +76,7 @@ async function catalog(
         }>;
         next: object | null;
         matchedCount: number;
+        analytics: { activeInPeriod: number; activeObserved: number };
       };
     }>(
       "SELECT admin_user_catalog_v2($1,'platform',NULL,NULL,'all','all',$2,'desc',$3,$4,$5,'page') data",
@@ -167,6 +168,41 @@ it('matches the model drill-down, including registered adults and excluding them
   await expect(catalog({ ...f, aiModel: 'b' }, 'ai_requests', page.next)).rejects.toMatchObject({
     code: '22023',
   });
+});
+it('uses the same activity window for counts, filtered rows, ordering and cursors', async () => {
+  for (const [owner, days] of [
+    [first, 2],
+    [second, 18],
+  ] as const) {
+    await db.query(
+      `INSERT INTO product_analytics_events(actor_kind, account_id, principal_id, event_type, outcome, occurred_at, persisted_at)
+       SELECT 'account',account_id,id,'auth.login','succeeded',clock_timestamp()-make_interval(days=>$2),clock_timestamp()
+       FROM principals WHERE id=$1`,
+      [owner, days],
+    );
+  }
+  const short = await catalog({ days: '7' }, 'last_activity');
+  expect(short.analytics).toMatchObject({ activeInPeriod: 1, activeObserved: 2 });
+  const recent = await catalog({ days: '7', activity: 'recent' }, 'last_activity');
+  expect(recent.items.map((row) => row.principalId)).toEqual([first]);
+  const quiet = await catalog({ days: '7', activity: 'quiet' }, 'last_activity');
+  expect(quiet.matchedCount + recent.matchedCount).toBe(short.matchedCount);
+  expect(quiet.items.map((row) => row.principalId)).toEqual(
+    expect.arrayContaining([admin, second]),
+  );
+  const month = await catalog({ activity: 'recent' }, 'last_activity', null, 1);
+  expect(month.analytics.activeInPeriod).toBe(2);
+  expect(month.next).toBeTruthy();
+  expect(
+    (await catalog({ activity: 'recent' }, 'last_activity', month.next, 1)).items[0]?.principalId,
+  ).toBe(second);
+  await expect(
+    catalog({ activity: 'recent', days: '7' }, 'last_activity', month.next, 1),
+  ).rejects.toMatchObject({ code: '22023' });
+  expect((await catalog({ activity: 'unknown' })).items.map((row) => row.principalId)).toContain(
+    admin,
+  );
+  expect((await catalog({ activity: 'observed' })).matchedCount).toBe(2);
 });
 it('rejects non-admins and invalid windows and applies migrations only once', async () => {
   await expect(report(first)).rejects.toMatchObject({ code: '42501' });

@@ -98,6 +98,7 @@ export interface CatalogAnalytics {
   emailAbsent: number;
   sourceUnknown: number;
   activeObserved: number;
+  activeInPeriod?: number;
   aiCoverage?: 'all_authorized' | 'students_only_accounts_unavailable';
   aiLegacyRequests?: number | null;
   aiRequests: number | null;
@@ -168,7 +169,7 @@ export function parseCatalogFilters(raw: Record<string, unknown>): CatalogFilter
     ],
     age: ['all', 'known', 'unknown'],
     email: ['all', 'present', 'absent', 'verified', 'unverified'],
-    activity: ['all', 'observed', 'unknown'],
+    activity: ['all', 'observed', 'unknown', 'recent', 'quiet'],
     source: ['all', 'observed', 'unknown'],
     students: ['all', 'only', 'exclude'],
     aiUse: ['all', 'yes', 'no'],

@@ -123,6 +123,10 @@ it('destroys only its owned client if rollback fails and preserves the primary q
 });
 
 it('validates advanced filters and leaves unknown age distinct from zero', () => {
+  for (const activity of ['recent', 'quiet', 'observed', 'unknown']) {
+    expect(parseCatalogFilters({ activity, days: '7' })).toEqual({ activity, days: '7' });
+  }
+  expect(() => parseCatalogFilters({ activity: 'never' })).toThrow('ADMIN_CATALOG_QUERY_INVALID');
   expect(parseCatalogFilters({ ageMin: '0', ageMax: '18', days: '90' })).toEqual({
     ageMin: '0',
     ageMax: '18',

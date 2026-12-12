@@ -474,10 +474,16 @@ export function AdminUsersCatalog({
           Пользователи{' '}
           <span aria-live="polite">{page?.matchedCount?.toLocaleString('ru-RU') ?? '…'}</span>
         </h1>
-        {page?.analytics && (
-          <span className="cp-summary">
-            С активностью <b>{page.analytics.activeObserved}</b>
-          </span>
+        {page?.analytics?.activeInPeriod != null && (
+          <button
+            type="button"
+            className="cp-summary"
+            aria-pressed={filters.activity === 'recent'}
+            onClick={() => setFilter('activity', filters.activity === 'recent' ? 'all' : 'recent')}
+          >
+            Активны за {filters.days ?? '30'} дн.{' '}
+            <b>{page.analytics.activeInPeriod.toLocaleString('ru-RU')}</b>
+          </button>
         )}
         {scope.kind === 'organization' && (
           <button
@@ -508,8 +514,9 @@ export function AdminUsersCatalog({
               группу «Ученики».
             </p>
             <p>
-              Активность учитывает входы и сохранённые действия. Время последней связи с устройством
-              можно посмотреть в карточке.
+              Нажмите на число активных, чтобы оставить в списке только тех, кто вошёл или совершил
+              действие за выбранный период. Срок можно изменить в основных фильтрах. Фоновые
+              обновления сеанса не учитываются.
             </p>
             <p>В CSV попадают все найденные записи. Максимум 10 000 строк и 16 МиБ.</p>
             {page?.analytics && (
@@ -651,18 +658,20 @@ export function AdminUsersCatalog({
               </select>
             </label>
             <label>
-              <span>Наблюдавшаяся активность</span>
+              <span>Активность</span>
               <select
                 value={filters.activity ?? 'all'}
                 onChange={(e) => setFilter('activity', e.target.value)}
               >
                 <option value="all">Любая</option>
-                <option value="observed">Есть наблюдения</option>
+                <option value="recent">Есть за период</option>
+                <option value="quiet">Нет за период</option>
+                <option value="observed">Есть за всё время</option>
                 <option value="unknown">Не зафиксирована</option>
               </select>
             </label>
             <label>
-              <span>Период событий и ИИ</span>
+              <span>Период</span>
               <select
                 value={filters.days ?? '30'}
                 onChange={(e) => setFilter('days', e.target.value)}
@@ -875,6 +884,9 @@ export function AdminUsersCatalog({
               <span>
                 {filters.aiFrom} — {filters.aiTo}
               </span>
+            )}
+            {filters.activity === 'quiet' && (
+              <span>Без активности за {filters.days ?? '30'} дн.</span>
             )}
             {count > 0 && <span>Фильтров · {count}</span>}
             {sort !== 'last_activity' && (

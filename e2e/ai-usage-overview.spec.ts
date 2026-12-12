@@ -943,7 +943,23 @@ test(
       // the three hours when Moscow and UTC are on different dates.
       await page.getByRole('button', { name: 'Вернуться к аналитике по Москве' }).click();
       await page.getByRole('button', { name: '30 дней', exact: true }).click();
-      await expect(page.locator('.aia-kpis [data-testid="ai-usage-requests"] b')).toHaveText('9');
+      // The 30-day window includes the fixture immediately before the UTC week.
+      // Compare the exact selected Moscow dates, including near midnight.
+      const bounds = await page
+        .locator('.aia-period input[type=date]')
+        .evaluateAll((nodes) => nodes.map((node) => (node as HTMLInputElement).value));
+      expect(bounds).toHaveLength(2);
+      expect(Date.parse(bounds[1]!) - Date.parse(bounds[0]!)).toBe(29 * 86400000);
+      const moscow = await db.query<{ requests: number }>(
+        `SELECT count(*)::integer AS requests FROM ai_usage_journal
+         WHERE admitted_at >= ($1::date::timestamp AT TIME ZONE 'Europe/Moscow')
+           AND admitted_at < (($2::date + 1)::timestamp AT TIME ZONE 'Europe/Moscow')`,
+        bounds,
+      );
+      expect(moscow.rows[0]!.requests).toBeGreaterThanOrEqual(fixture.requests);
+      await expect(page.locator('.aia-kpis [data-testid="ai-usage-requests"] b')).toHaveText(
+        String(moscow.rows[0]!.requests),
+      );
       await expect(page.locator('.aia-plot')).toHaveCount(3);
       await expect(page.getByRole('heading', { name: 'Последние запросы' })).toBeVisible();
       for (const width of [1440, 390, 320]) {

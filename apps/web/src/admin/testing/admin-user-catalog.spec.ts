@@ -279,7 +279,8 @@ it('uses server matched aggregates, clears incompatible age bounds and exposes e
         ageUnknown: 61,
         emailAbsent: 61,
         sourceUnknown: 61,
-        activeObserved: 0,
+        activeObserved: 12,
+        activeInPeriod: 7,
         aiRequests: null,
         aiTokenCovered: null,
         periodDays: 30,
@@ -290,6 +291,12 @@ it('uses server matched aggregates, clears incompatible age bounds and exposes e
   );
   await show({ ...scope, kind: 'organization', id: 'school' });
   expect(host.querySelector('h1')?.textContent).toContain('61');
+  await button('Активны за 30 дн. 7');
+  expect(api.mock.lastCall?.[0].filters?.activity).toBe('recent');
+  await select('Период', '7');
+  expect(api.mock.lastCall?.[0].filters).toMatchObject({ activity: 'recent', days: '7' });
+  await button('Активны за 7 дн. 7');
+  expect(api.mock.lastCall?.[0].filters?.activity).toBe('all');
   await button('О пользователях');
   expect(host.textContent).toContain('считаются отдельно');
   expect(

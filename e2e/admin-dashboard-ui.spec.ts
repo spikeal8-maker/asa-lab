@@ -638,6 +638,8 @@ async function fixture(page: Page) {
             account: user.account ? { ...user.account, email } : null,
           };
         });
+        if (url.searchParams.get('activity') === 'recent')
+          items = items.filter((x) => x.lastActivityAt);
         if (url.searchParams.get('students') === 'exclude')
           items = items.filter((x) => x.kind !== 'student');
         if (url.searchParams.get('students') === 'only')
@@ -685,6 +687,7 @@ async function fixture(page: Page) {
                 ageUnknown: 30,
                 emailAbsent: 30,
                 sourceUnknown: 60,
+                activeInPeriod: sample ? items.filter((x) => x.lastActivityAt).length : 9,
                 activeObserved: sample ? items.filter((x) => x.lastActivityAt).length : 12,
                 aiRequests: 4,
                 aiTokenCovered: 2,
@@ -1560,9 +1563,7 @@ for (const width of [1440, 1024, 390, 320]) {
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
     await page.getByRole('button', { name: 'Основные', exact: true }).click();
-    await page
-      .getByRole('combobox', { name: 'Период событий и ИИ', exact: true })
-      .selectOption('90');
+    await page.getByRole('combobox', { name: 'Период', exact: true }).selectOption('90');
     await page.getByRole('button', { name: 'Готово', exact: true }).click();
     await page.getByRole('button', { name: 'О пользователях', exact: true }).click();
     if (await stats.isVisible()) await stats.click();
@@ -1575,9 +1576,7 @@ for (const width of [1440, 1024, 390, 320]) {
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
     await page.getByRole('button', { name: 'Основные', exact: true }).click();
-    await page
-      .getByRole('combobox', { name: 'Период событий и ИИ', exact: true })
-      .selectOption('7');
+    await page.getByRole('combobox', { name: 'Период', exact: true }).selectOption('7');
     await page.getByRole('button', { name: 'Готово', exact: true }).click();
     await page.getByRole('button', { name: 'О пользователях', exact: true }).click();
     if (await stats.isVisible()) await stats.click();
@@ -1585,9 +1584,7 @@ for (const width of [1440, 1024, 390, 320]) {
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
     await page.getByRole('button', { name: 'Основные', exact: true }).click();
-    await page
-      .getByRole('combobox', { name: 'Период событий и ИИ', exact: true })
-      .selectOption('30');
+    await page.getByRole('combobox', { name: 'Период', exact: true }).selectOption('30');
     await page.getByRole('button', { name: 'Готово', exact: true }).click();
     await page.getByRole('button', { name: 'О пользователях', exact: true }).click();
     if (await stats.isVisible()) await stats.click();
@@ -1748,6 +1745,11 @@ for (const width of [1440, 390]) {
     await expect(card.getByText('Мой робот', { exact: true })).toBeVisible();
     await page.screenshot({ path: `${evidence}/crm-class-${width}.png` });
     await page.keyboard.press('Escape');
+    const recent = page.getByRole('button', { name: 'Активны за 30 дн. 11', exact: true });
+    await recent.click();
+    await expect(rows).toHaveCount(11);
+    await recent.click();
+    await expect(rows).toHaveCount(12);
     await page.getByRole('button', { name: 'Без учеников', exact: true }).click();
     await expect(rows).toHaveCount(7);
     await page.getByLabel('Поиск пользователей').fill('irina@example.test');
