@@ -371,16 +371,33 @@ try {
     await page.waitForFunction((source) => window.latest.source === source, initial.source);
     await page.screenshot({ path: resolve(output, `${width}-reconnected.png`) });
     const saved = await page.evaluate(() => JSON.parse(window.latest.state));
+    // A restore deliberately fires no onChange. Inspect each new workspace
+    // directly so an old published value cannot hide a lost block or input.
+    const readMountedProgram = async (previousId) => {
+      await page.waitForFunction((previous) => {
+        const w = window.fixture.S.common.getMainWorkspace();
+        return w && w.id !== previous && Boolean(w.getBlockById('loop'));
+      }, previousId);
+      const program = await page.evaluate(() => {
+        const { S, A } = window.fixture;
+        const w = S.common.getMainWorkspace();
+        return {
+          id: w.id,
+          state: S.serialization.workspaces.save(w),
+          source: A.generateArduinoCode(w),
+        };
+      });
+      assert.deepEqual(program.state, saved);
+      assert.equal(program.source, initial.source);
+      return program.id;
+    };
+    const original = await page.evaluate(() => window.fixture.S.common.getMainWorkspace().id);
     await page.click('#mode');
     await page.waitForSelector('textarea');
     await page.click('#mode');
-    await page.waitForSelector('.blocklyMainBackground');
-    await page.waitForTimeout(250);
-    assert.deepEqual(await page.evaluate(() => JSON.parse(window.latest.state)), saved);
-    assert.equal(await page.evaluate(() => window.latest.source), initial.source);
+    const restored = await readMountedProgram(original);
     await page.evaluate(() => window.fixture.reopen());
-    await page.waitForTimeout(300);
-    assert.deepEqual(await page.evaluate(() => JSON.parse(window.latest.state)), saved);
+    await readMountedProgram(restored);
     // Remove both roots, retaining their pupil chains: rootless fallback becomes active.
     await page.evaluate(() => {
       const { S } = window.fixture,
