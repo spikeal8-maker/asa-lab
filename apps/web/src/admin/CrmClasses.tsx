@@ -1,3 +1,4 @@
+import { CrmIcon } from './CrmIcons';
 import { useState, useRef, useEffect, type ReactNode } from 'react';
 import { crmApi, type CrmSubject, type CrmClass } from './crm-user-api';
 import { publicModuleName } from '../projects-public/presentation';
@@ -44,7 +45,13 @@ const actions: Record<string, string> = {
   'assignment.created': 'Выдано задание',
 };
 function when(at: string) {
-  return new Date(at).toLocaleString('ru-RU');
+  return new Date(at).toLocaleString('ru-RU', {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    ...(new Date(at).getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}),
+  });
 }
 export function CrmClasses({
   subject,
@@ -87,9 +94,10 @@ export function CrmClasses({
   return (
     <section className="crm-classes" aria-label="Классы и учебная работа">
       <header>
-        <h3>Классы и учебная работа {rows ? ' · ' + rows.length : ''}</h3>
+        <h3>Классы {rows ? ' · ' + rows.length : ''}</h3>
         <button type="button" onClick={() => refresh((v) => v + 1)}>
-          Обновить классы
+          <CrmIcon name="refresh" size={16} />
+          <span className="sr-only">Обновить классы</span>
         </button>
       </header>
       {error ? (
@@ -107,7 +115,7 @@ export function CrmClasses({
               { kind: 'student', targetId: row.seatId }
             : undefined;
         return (
-          <article key={key}>
+          <article key={key} data-open={open === key}>
             <button
               className="crm-class-title"
               type="button"
@@ -117,38 +125,60 @@ export function CrmClasses({
                 select(open === key ? '' : key);
               }}
             >
+              <span className="cp-class-symbol">
+                <CrmIcon name="classes" size={21} />
+              </span>
               <span>
                 <strong>{row.title}</strong>
                 <small>
-                  {roles[row.role] ?? row.role} · {states[row.status] ?? row.status}
+                  {roles[row.role] ?? row.role}
                   {row.name ? ' · ' + row.name : ''}
                 </small>
               </span>
-              <span>
-                Заданий в классе · {row.assignments}
-                <small>
-                  Проектов · {row.projects}
-                  {row.requests === null ? '' : ' · Запросов ИИ · ' + row.requests}
-                </small>
+              <span className="cp-state" data-state={row.status}>
+                {states[row.status] ?? row.status}
               </span>
-              <span aria-hidden="true">{open === key ? '−' : '+'}</span>
+              <span className="cp-link">{key === open ? 'Скрыть' : 'Открыть'}</span>
             </button>
-            {open === key ? (
+            {key === open && (
               <div className="crm-class-body">
-                {row.access ? <p>Ученическое место · {states[row.access] ?? row.access}</p> : null}
-                {row.seatId ? (
-                  <h4>
-                    Начатые работы · {row.work.length} · сдано{' '}
-                    {row.work.filter((w) => w.submitted).length}
-                  </h4>
-                ) : null}
+                {row.access && row.access !== 'active' && <p>{states[row.access] ?? row.access}</p>}
+                <dl className="cp-class-stats">
+                  <div>
+                    <dt>Заданий</dt>
+                    <dd>{row.assignments}</dd>
+                  </div>
+                  {row.seatId && (
+                    <div>
+                      <dt>Сдано работ</dt>
+                      <dd>{row.work.filter((w) => w.submitted).length}</dd>
+                    </div>
+                  )}
+                  <div>
+                    <dt>Проектов</dt>
+                    <dd>{row.projects}</dd>
+                  </div>
+                  {row.requests !== null && (
+                    <div>
+                      <dt>Запросов ИИ</dt>
+                      <dd>{row.requests}</dd>
+                    </div>
+                  )}
+                </dl>
+                {row.seatId && <h4>Работы</h4>}
+                {row.seatId && !row.work.length && <p>Пока нет начатых работ</p>}
                 {row.work.map((w) => (
                   <div className="crm-class-work" key={w.projectId}>
-                    <strong>{w.title}</strong>
-                    <small>
-                      {publicModuleName(w.module)} · {w.submitted ? 'Сдано' : 'Начато'} {when(w.at)}{' '}
-                      · {w.personal ? 'Личный проект' : 'Проект класса'}
-                    </small>
+                    <div>
+                      <strong>{w.title}</strong>
+                      <small>
+                        {publicModuleName(w.module)} · {when(w.at)}
+                        {w.personal ? ' · Личный проект' : ''}
+                      </small>
+                    </div>
+                    <span className="cp-state" data-state={w.submitted ? 'active' : 'started'}>
+                      {w.submitted ? 'Сдано' : 'Начато'}
+                    </span>
                     {w.personal
                       ? project(subject, w.projectId)
                       : student
@@ -156,14 +186,17 @@ export function CrmClasses({
                         : null}
                   </div>
                 ))}
-                <h4>Последние действия в классе</h4>
+                <h4>Последние действия</h4>
                 {row.actions.length ? (
                   <ol>
                     {row.actions.map((a, i) => (
                       <li key={i}>
-                        <time dateTime={a.at}>{when(a.at)}</time> · {actions[a.action] ?? a.action}
-                        {a.title ? ' · ' + a.title : ''}
-                        {a.count > 1 ? ' × ' + a.count : ''}
+                        <time dateTime={a.at}>{when(a.at)}</time>
+                        <span>
+                          {actions[a.action] ?? 'Действие в классе'}
+                          {a.title ? ' · ' + a.title : ''}
+                          {a.count > 1 ? ' × ' + a.count : ''}
+                        </span>
                       </li>
                     ))}
                   </ol>
@@ -174,6 +207,7 @@ export function CrmClasses({
                   <>
                     <button
                       type="button"
+                      className="cp-class-link"
                       aria-expanded={child === key}
                       onClick={() => choose(child === key ? '' : key)}
                     >
@@ -185,7 +219,7 @@ export function CrmClasses({
                   </>
                 ) : null}
               </div>
-            ) : null}
+            )}
           </article>
         );
       })}

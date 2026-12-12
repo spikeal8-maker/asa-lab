@@ -1,3 +1,4 @@
+import { CrmIcon, CrmInfo, Initials } from './CrmIcons';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   crmApi,
@@ -19,10 +20,9 @@ const when = (value: string) =>
     timeZone: 'Europe/Moscow',
     day: '2-digit',
     month: '2-digit',
-    year: 'numeric',
+    ...(new Date(value).getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}),
     hour: '2-digit',
     minute: '2-digit',
-    second: '2-digit',
   });
 const states: Record<string, string> = {
   succeeded: 'Готово',
@@ -71,18 +71,9 @@ function Detail({ item, denied }: { item: CrmRequest; denied: () => void }) {
   if (!value) return <p role="status">Загружаем запрос…</p>;
   return (
     <div className="crq-detail">
-      <p>
-        {item.provider ?? 'Провайдер неизвестен'} ·{' '}
-        {item.actual && item.actual !== item.model ? 'Ответила ' + item.actual + ' · ' : ''}Вход{' '}
-        {count(item.input)} · Выход {count(item.output)} ·{' '}
-        {item.durationMs === null
-          ? 'Длительность неизвестна'
-          : (item.durationMs / 1000).toLocaleString('ru-RU') + ' с'}{' '}
-        {item.error ?? ''}
-      </p>
       {value.question ? (
         <section>
-          <strong>Запрос пользователя</strong>
+          <strong>Запрос</strong>
           <p>{value.question}</p>
         </section>
       ) : null}
@@ -114,15 +105,29 @@ function Detail({ item, denied }: { item: CrmRequest; denied: () => void }) {
         )
       ) : null}
       {value.files?.length ? (
-        <div>
-          Файлы из запроса
+        <div className="crq-files">
           {value.files.map((file) => (
-            <p key={file.name}>
-              {file.name} · текущая версия {file.version}
-            </p>
+            <span key={file.name}>
+              <CrmIcon name="projects" size={15} />
+              {file.name} <small>версия {file.version}</small>
+            </span>
           ))}
         </div>
       ) : null}
+      <footer>
+        <span>{item.actual ?? item.model ?? 'Модель неизвестна'}</span>
+        {item.durationMs !== null && (
+          <span>{(item.durationMs / 1000).toLocaleString('ru-RU')} с</span>
+        )}
+        <CrmInfo title="Подробности запроса">
+          <p>Провайдер · {item.provider ?? '—'}</p>
+          <p>Запрошена модель · {item.model ?? '—'}</p>
+          <p>Токены на входе · {count(item.input)}</p>
+          <p>Токены на выходе · {count(item.output)}</p>
+          <p>Время по Москве · {when(item.at)}</p>
+        </CrmInfo>
+      </footer>
+      {item.error && <p role="alert">{item.error}</p>}
     </div>
   );
 }
@@ -208,19 +213,15 @@ function Feed({
   const items = page?.items ?? [];
   const close = () => open(null);
   return (
-    <section className="crq" aria-label="Журнал запросов ИИ">
+    <section className={compact ? 'crq crq-compact' : 'crq'} aria-label="Журнал запросов ИИ">
       <header>
         <div>
           <h3>{compact ? 'Последний запрос ИИ' : 'Последние запросы'}</h3>
-          <small>
-            Время по Москве{from && to ? ' · ' + from + ' — ' + to : ''}
-            {model ? ' · ' + model : ''}
-          </small>
+          {!compact && model && <small>{model}</small>}
         </div>
         {!compact ? (
           <div className="crq-controls">
             <label>
-              На странице{' '}
               <select
                 aria-label="Запросов на странице"
                 value={limit}
@@ -241,7 +242,7 @@ function Feed({
                 refresh((v) => v + 1);
               }}
             >
-              Обновить
+              <CrmIcon name="refresh" size={16} /> <span className="sr-only">Обновить</span>
             </button>
           </div>
         ) : null}
@@ -277,14 +278,17 @@ function Feed({
                 onClick={() => open(item)}
                 aria-label={'Открыть карточку: ' + item.name}
               >
-                <strong>{item.name}</strong>
-                <small>
-                  {item.kind === 'student'
-                    ? (item.classTitle ?? 'Ученическое место')
-                    : item.username
-                      ? '@' + item.username
-                      : 'Аккаунт'}
-                </small>
+                <Initials name={item.name} />
+                <span>
+                  <strong>{item.name}</strong>
+                  <small>
+                    {item.kind === 'student'
+                      ? (item.classTitle ?? 'Ученическое место')
+                      : item.username
+                        ? '@' + item.username
+                        : 'Аккаунт'}
+                  </small>
+                </span>
               </button>
             ) : null}
             <button
@@ -293,27 +297,24 @@ function Feed({
               aria-expanded={opened === key}
               onClick={() => expand(opened === key ? '' : key)}
             >
-              <span>
-                <strong>{item.title || 'Нет сохранённого диалога'}</strong>
+              <span className="crq-kind" title={operation}>
+                <CrmIcon
+                  name={item.operation === 'image' || item.image ? 'image' : 'messages'}
+                  size={17}
+                />
+              </span>
+              <span className="crq-chat">
+                <strong>{item.title || operation}</strong>
                 <small>
-                  {operation} · <time dateTime={item.at}>{when(item.at)}</time>
+                  <time dateTime={item.at} title="По Москве">
+                    {when(item.at)}
+                  </time>
+                  {!compact && item.model && <span>{item.model}</span>}
                 </small>
               </span>
-              <span>
-                {item.model ?? 'Модель неизвестна'}
-                <small>
-                  Токены {count(item.input)} → {count(item.output)}
-                </small>
+              <span className="cp-state" data-state={item.state}>
+                {states[item.state] ?? 'Нет данных'}
               </span>
-              <span>
-                <b data-state={item.state}>{states[item.state] ?? 'Нет данных'}</b>
-                <small>
-                  {item.durationMs === null
-                    ? '—'
-                    : (item.durationMs / 1000).toLocaleString('ru-RU') + ' с'}
-                </small>
-              </span>
-              <span aria-hidden="true">{opened === key ? '−' : '+'}</span>
             </button>
             {opened === key ? (
               <Detail
@@ -331,8 +332,7 @@ function Feed({
       {!compact && (items.length || pages.length) ? (
         <footer>
           <span aria-live="polite">
-            {items.length ? offset + 1 + '–' + (offset + items.length) : 'Нет записей'} · страница{' '}
-            {pages.length + 1}
+            {items.length ? offset + 1 + '–' + (offset + items.length) : 'Нет записей'} · МСК
           </span>
           <div className="crq-controls">
             <button

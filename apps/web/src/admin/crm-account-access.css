@@ -1,55 +1,93 @@
-.crm-access,
-.crm-recovery,
-.crm-recovery form,
-.crm-access form,
-.crm-access label,
-.crm-recovery label {
-  display: grid;
-  gap: 12px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
 .crm-access {
-  padding: 16px;
-  border: 1px solid var(--border, #9baec04d);
-  border-radius: 14px;
-  margin: 12px 0;
-}
-.crm-recovery {
-  width: min(440px, calc(100% - 32px));
-  margin: 8vh auto;
-  padding: 24px;
-  box-sizing: border-box;
-}
-.crm-access :is(h3, p),
-.crm-recovery p {
-  margin: 0;
-  line-height: 1.55;
-}
-.crm-access input,
-.crm-recovery input {
-  font: inherit;
-  width: 100%;
+  display: grid;
   min-width: 0;
-  box-sizing: border-box;
-  padding: 10px;
-  border: 1px solid #899caf;
-  border-radius: 8px;
-  color: inherit;
-  background: transparent;
+  gap: 12px;
+  color: var(--cp-text);
+  padding: 0 0 12px;
 }
+.crm-access header,
 .crm-access-actions {
   display: flex;
-  flex-wrap: wrap;
   gap: 8px;
-  margin-top: 8px;
+  align-items: center;
+  flex-wrap: wrap;
 }
-.crm-access-actions button {
-  max-width: 100%;
-  white-space: normal;
-  min-height: 42px;
+.crm-access header h3 {
+  margin: 0;
+  font-size: 16px;
 }
-.crm-access [role='alert'],
-.crm-recovery [role='alert'] {
-  color: var(--danger, #c33939);
+.crm-access header > .cp-icon-button {
+  margin-left: auto;
+}
+.crm-user-dialog .crm-access form,
+.crm-access > div:not(.crm-access-actions) {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  width: 100%;
+  max-width: 480px;
+  min-width: 0;
+}
+.crm-access label {
+  display: grid;
+  gap: 5px;
+  font-weight: 550;
+  font-size: 13px;
+  min-width: 0;
+}
+.crm-access input {
+  font-size: 14px;
+  color: var(--cp-text);
+  background: var(--cp-base);
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 7px 10px;
+  border: 1px solid var(--cp-line);
+  border-radius: 8px;
+}
+.crm-access p,
+.crm-access small {
+  font-size: 13px;
+  line-height: 1.45;
+  margin: 0;
+  color: var(--cp-muted);
+}
+.crm-access p[role='alert'] {
+  color: var(--cp-red);
+}
+.crm-access .crm-access-actions button {
+  margin: 0;
+  width: auto;
+  font-size: 13px;
+  min-height: 37px;
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+.crm-access .crm-access-actions .admin-danger-button {
+  margin-left: auto;
+}
+.crm-access > .crm-access-actions button:first-child {
+  background: var(--cp-tint);
+  color: var(--cp-blue);
+  border-color: transparent;
+}
+.crm-user-dialog .crm-access form :is(small, label, .crm-access-actions, button, input) {
+  margin: 0;
+}
+.crm-user-dialog .crm-access form .crm-access-actions {
+  align-items: center;
+}
+@media (max-width: 600px) {
+  .crm-access input {
+    font-size: 16px;
+  }
+  .crm-access > .crm-access-actions > button:first-child {
+    width: 100%;
+  }
+  .crm-access .crm-access-actions button {
+    font-size: 12px;
+    min-height: 40px;
+    padding: 8px 10px;
+  }
 }

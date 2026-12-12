@@ -1,3 +1,4 @@
+import { CrmIcon, CrmInfo } from './CrmIcons';
 import { useState, useRef, useEffect, type FormEvent } from 'react';
 import { call, type AdminAccount } from './admin-api';
 import { crmApi } from './crm-user-api';
@@ -126,11 +127,28 @@ export function CrmAccountAccess({
   }
   return (
     <section className="crm-access" aria-label="Восстановление и удаление">
-      <h3>Восстановление и удаление</h3>
-      <p>
-        Пользователь задаёт пароль сам. Передайте одноразовую ссылку лично после проверки личности.
-        Почта и MAX для этого не нужны.
-      </p>
+      <header>
+        <CrmIcon name="key" />
+        <h3>
+          {action === 'issue'
+            ? 'Восстановление пароля'
+            : action === 'close'
+              ? 'Удаление аккаунта'
+              : action === 'cancel'
+                ? 'Отзыв ссылки'
+                : 'Пароль и аккаунт'}
+        </h3>
+        <CrmInfo title="Как восстановить доступ">
+          <p>
+            Сначала проверьте личность пользователя. Передайте ссылку лично. Почта и MAX для этого
+            не нужны.
+          </p>
+          <p>
+            Пользователь задаёт пароль сам. Новая ссылка отменяет предыдущую. Старый пароль
+            действует до завершения восстановления.
+          </p>
+        </CrmInfo>
+      </header>
       {!action ? (
         <div className="crm-access-actions">
           {account.status === 'active' ? (
@@ -162,28 +180,25 @@ export function CrmAccountAccess({
               </label>
             </>
           ) : null}
-          {action === 'issue' ? (
-            <p>
-              Ссылка действует 15 минут. Предыдущая перестанет работать. Старый пароль действует до
-              завершения восстановления.
-            </p>
-          ) : null}
+          {action === 'issue' && <small>Для @{account.username} · один раз · 15 минут</small>}
           <label>
-            Основание для журнала
+            Причина
             <input
               name="reason"
               minLength={3}
               maxLength={500}
               required
-              placeholder="Без паролей и кодов"
+              placeholder="Например, потерян доступ"
+              aria-label="Основание для журнала"
             />
           </label>
           {action !== 'cancel' ? (
             <label>
-              Ваш пароль администратора
+              Пароль администратора
               <input
                 type="password"
                 name="password"
+                aria-label="Ваш пароль администратора"
                 autoComplete="current-password"
                 maxLength={200}
                 required

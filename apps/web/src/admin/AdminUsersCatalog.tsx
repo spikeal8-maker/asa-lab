@@ -3,12 +3,11 @@ import './ai-analytics.css';
 import { useState, useRef, useCallback, useEffect, type ReactNode, type FormEvent } from 'react';
 import { CatalogScopeFilters } from './CatalogScopeFilters';
 import { CatalogAnalytics } from './CatalogAnalytics';
-import { OrganizationClassBindings } from './OrganizationClassBindings';
+import { CrmIcon, CrmInfo, Initials } from './CrmIcons';
 import './crm-directory.css';
 import { adminScopeResponsibilityKey } from './admin-model';
 import { AdminUserHistoryPanel } from './AdminUserHistory';
 import { CrmResponsibilities } from './CrmResponsibilities';
-import { CrmRequests } from './CrmRequests';
 import { CrmUserCardLauncher } from './CrmUserCard';
 import {
   adminApi,
@@ -48,7 +47,7 @@ function date(value: string | null) {
 }
 const statusLabel: Record<string, string> = {
   active: 'Активно',
-  issued: 'Выдано',
+  issued: 'Доступ выдан',
   suspended: 'Приостановлено',
   removed: 'Удалено',
   closed: 'Закрыто',
@@ -69,105 +68,99 @@ function deviceDescription(user: AdminCatalogUser) {
   return structured.join(' · ') || user.lastDevice || 'Устройство не зафиксировано';
 }
 function AcquisitionObservation({ user }: { user: AdminCatalogUser }) {
-  const observed = user.acquisitionLatest;
+  const seen = user.acquisitionLatest;
+  if (!seen && !user.lastDevice && !user.lastIpAddress && !user.browser) return null;
   return (
-    <>
-      {user.aiRequests != null && (
-        <p className="aia-record">
-          <strong>ИИ · {user.aiRequests} запр.</strong> · вход {user.aiInputTokens ?? '—'} · выход{' '}
-          {user.aiOutputTokens ?? '—'}
-          {user.aiLastAt ? ' · последнее обращение ' + date(user.aiLastAt) : ''}
-        </p>
-      )}
-      <p className="crm-acquisition-observation">
-        <strong>Метки браузера за 90 дней: </strong>
-        {observed ? (
-          <>
-            source: {observed.source ?? 'неизвестно'} · medium: {observed.medium ?? 'неизвестно'} ·
-            campaign: {observed.campaign ?? 'неизвестно'}
-            <small>Последнее наблюдение: {date(observed.observedAt)}</small>
-          </>
-        ) : observed === null ? (
-          'нет доступных наблюдений'
-        ) : (
-          'сведения недоступны'
+    <div className="cp-meta">
+      <CrmInfo title="Устройство и источник визита">
+        <p>{deviceDescription(user)}</p>
+        {user.lastIpAddress && <p>IP {user.lastIpAddress}</p>}
+        {seen && (
+          <p>
+            {[seen.source, seen.medium, seen.campaign].filter(Boolean).join(' · ') || 'Нет меток'}{' '}
+            <time>{date(seen.observedAt)}</time>
+          </p>
         )}
-      </p>
-    </>
+      </CrmInfo>
+    </div>
   );
 }
-export function UserUsage({ user }: { user: AdminCatalogUser }) {
-  return (
-    <span className="crm-row-usage">
-      <strong>
-        {user.aiRequests == null
-          ? 'Нет данных ИИ'
-          : user.aiRequests.toLocaleString('ru-RU') + ' запр. ИИ'}
-      </strong>
-      <small>{user.aiLastAt ? 'Последний · ' + date(user.aiLastAt) : 'За выбранный период'}</small>
-      {user.aiInputTokens != null || user.aiOutputTokens != null ? (
-        <small>
-          Токены · {user.aiInputTokens ?? '—'} → {user.aiOutputTokens ?? '—'}
-        </small>
-      ) : null}
-      {user.classIds?.length ? <small>Классов · {new Set(user.classIds).size}</small> : null}
-    </span>
-  );
-}
-function DirectoryTotals({ page }: { page: AdminCatalogPage }) {
-  const a = page.analytics;
-  if (!a) return null;
-  const period = a.aiFrom && a.aiTo ? a.aiFrom + ' — ' + a.aiTo : 'за ' + a.periodDays + ' дн.';
-  return (
-    <section className="crm-directory-totals" tabIndex={0} aria-label="Сводка по найденным записям">
-      {[
-        ['Всего записей', page.matchedCount, 'по текущим фильтрам'],
-        ['Аккаунты', a.accounts, 'личные профили'],
-        ['Ученические места', a.students, 'включая связанные'],
-        ['С активностью', a.activeObserved, 'за ' + a.periodDays + ' дн.'],
-        [
-          'Запросы ИИ',
-          a.aiRequests,
-          (a.aiCoverage === 'students_only_accounts_unavailable' ? 'ученики · ' : '') + period,
-        ],
-      ].map(([label, n, hint]) => (
-        <div key={String(label)}>
-          <span>{label}</span>
-          <strong>{typeof n === 'number' ? n.toLocaleString('ru-RU') : '—'}</strong>
-          <small>{hint}</small>
-        </div>
-      ))}
-    </section>
-  );
-}
-function UserSummary({ user }: { user: AdminCatalogUser }) {
+const roleNames: Record<string, string> = {
+  platform_admin: 'Администратор',
+  educator: 'Преподаватель',
+  registered_student: 'Ученик',
+  guardian: 'Представитель',
+  creator: 'Автор',
+  owner: 'Владелец',
+  school_admin: 'Администратор',
+  member: 'Участник',
+  learner: 'Ученик',
+};
+export function UserSummary({ user, self = false }: { user: AdminCatalogUser; self?: boolean }) {
+  const account = user.account;
+  const role =
+    user.kind === 'student'
+      ? 'Ученик'
+      : account?.isPlatformAdmin
+        ? 'Администратор'
+        : (roleNames[account?.organizationRole ?? ''] ??
+            Object.keys(roleNames)
+              .filter((r) => user.roles?.includes(r))
+              .map((r) => roleNames[r])
+              .slice(0, 2)
+              .join(', ')) ||
+          'Пользователь';
+  const contact =
+    user.kind === 'student'
+      ? user.classTitle || 'Ученик'
+      : account?.email || user.email || (account?.username ? '@' + account.username : '');
+  const t = user.lastActivityAt ? new Date(user.lastActivityAt) : null;
+  const day = t?.toLocaleDateString('ru-RU', {
+    day: 'numeric',
+    month: 'short',
+    ...(t.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}),
+  });
+  const hour = t?.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  const state =
+    user.status === 'active'
+      ? 'Активен'
+      : user.status === 'suspended'
+        ? 'Заблокирован'
+        : user.status === 'closed'
+          ? 'Закрыт'
+          : (statusLabel[user.status] ?? user.status);
   return (
     <>
-      <span className="admin-user-identity">
-        <strong>{user.displayName}</strong>
-        <small>
-          {user.kind === 'student' ? `Ученик · ${user.classTitle ?? 'Класс не указан'}` : 'Аккаунт'}
-        </small>
+      <span className="cp-who">
+        <Initials name={user.displayName} />
+        <span>
+          <strong title={user.displayName}>
+            {user.displayName}
+            {self ? ' (вы)' : ''}
+          </strong>
+          <small title={contact}>{contact}</small>
+        </span>
       </span>
-      <span>
-        <strong>{user.lastIpAddress ?? 'IP не зафиксирован'}</strong>
-        <small>{deviceDescription(user)}</small>
+      <span className="cp-role">{role}</span>
+      <span className="cp-at" title={t?.toLocaleString('ru-RU')}>
+        {t ? (
+          <>
+            <time dateTime={user.lastActivityAt!}>{day}</time>
+            <small>{hour}</small>
+          </>
+        ) : (
+          '—'
+        )}
       </span>
-      <span>
-        <strong>{date(user.lastActivityAt)}</strong>
-        <small>Событий за 30 дней: {user.recentActivityCount}</small>
-      </span>
-      <span>
-        <strong>{statusLabel[user.status] ?? user.status}</strong>
-        <small>
-          {user.classStatus
-            ? `Класс: ${statusLabel[user.classStatus] ?? user.classStatus}`
-            : 'Только просмотр'}
-        </small>
-      </span>
-      <UserUsage user={user} />
-      <span className="admin-user-chevron" aria-hidden="true">
-        ↗
+      <span className="cp-state" data-state={user.status}>
+        {user.status === 'issued' ? (
+          <>
+            <span className="cp-issued-desktop">{state}</span>
+            <span className="cp-issued-mobile">Ученик</span>
+          </>
+        ) : (
+          state
+        )}
       </span>
     </>
   );
@@ -175,12 +168,14 @@ function UserSummary({ user }: { user: AdminCatalogUser }) {
 export function AdminUsersCatalog({
   scope,
   actorId,
+  scopeControl,
   version,
   onAccessDenied,
   renderAccount,
 }: {
   scope: AdminScope;
   actorId?: string;
+  scopeControl?: ReactNode;
   version: number;
   onAccessDenied: () => void;
   renderAccount: (user: AdminCatalogUser, extra?: ReactNode) => ReactNode;
@@ -195,7 +190,9 @@ export function AdminUsersCatalog({
   const validModel = !draft.model.trim() || aiModelValid(draft.model.trim());
   const aiScope = scope.kind === 'platform' && scope.role === 'platform_admin';
   const [batch, setBatch] = useState(20),
-    [journal, toggleJournal] = useState(false);
+    [expanded, expand] = useState(false),
+    [group, choose] = useState('main'),
+    [analytics, inspect] = useState(false);
   const [query, setQuery] = useState(''),
     [search, setSearch] = useState('');
   const [kind, setKind] = useState<AdminCatalogInput['kind']>('all'),
@@ -412,88 +409,381 @@ export function AdminUsersCatalog({
     if (search === query.trim()) void load(null);
     else setSearch(query.trim());
   };
+  useEffect(() => {
+    if (query.trim() === search) return;
+    const pending = setTimeout(() => setSearch(query.trim()), 330);
+    return () => clearTimeout(pending);
+  }, [query, search]);
+  const page = state.kind === 'ready' ? state.page : null;
+  const count =
+    Object.entries(filters).filter(
+      ([k, v]) => v && v !== 'all' && !(k === 'days' && v === '30') && k !== 'students',
+    ).length +
+    Number(kind !== 'all') +
+    Number(status !== 'all');
+  function reset() {
+    setQuery('');
+    setSearch('');
+    setKind('all');
+    setStatus('all');
+    setSort('last_activity');
+    setDirection('desc');
+    setFilters({});
+    setDraft({ from: '', to: '', model: '' });
+    if (window.location.hash.startsWith('#/admin/users?aiFrom='))
+      window.history.replaceState(null, '', '#/admin/users');
+    setExportError(null);
+
+    choose('main');
+    inspect(false);
+  }
+  function toggleSort(next: AdminCatalogInput['sort']) {
+    setSort(next);
+    setDirection(
+      sort === next ? (direction === 'asc' ? 'desc' : 'asc') : next === 'name' ? 'asc' : 'desc',
+    );
+  }
+  function column(field: AdminCatalogInput['sort'], name: string) {
+    return (
+      <button
+        type="button"
+        className="cp-column"
+        data-selected={sort === field}
+        onClick={() => toggleSort(field)}
+        aria-label={
+          name +
+          (sort === field
+            ? direction === 'asc'
+              ? ', по возрастанию'
+              : ', по убыванию'
+            : ', сортировать')
+        }
+      >
+        {name}
+        <CrmIcon name={sort === field ? (direction === 'asc' ? 'up' : 'down') : 'sort'} size={14} />
+      </button>
+    );
+  }
   return (
-    <section className="admin-users-crm admin-users-catalog" aria-labelledby="admin-users-title">
-      <h2 id="admin-users-title" className="sr-only">
-        Пользователи
-      </h2>
-      {aiScope ? (
-        <nav className="crm-directory-modes" aria-label="Представление пользователей">
-          <button type="button" aria-pressed={!journal} onClick={() => toggleJournal(false)}>
-            Все записи
+    <section
+      className="admin-users-crm admin-users-catalog cp-directory"
+      aria-labelledby="admin-users-title"
+    >
+      <header className="cp-head">
+        <h1 id="admin-users-title">
+          Пользователи{' '}
+          <span aria-live="polite">{page?.matchedCount?.toLocaleString('ru-RU') ?? '…'}</span>
+        </h1>
+        {page?.analytics && (
+          <span className="cp-summary">
+            С активностью <b>{page.analytics.activeObserved}</b>
+          </span>
+        )}
+        {scope.kind === 'organization' && (
+          <button
+            className="cp-scope"
+            type="button"
+            onClick={() => {
+              choose('main');
+              expand(true);
+            }}
+          >
+            {scope.title}
           </button>
-          <button type="button" aria-pressed={journal} onClick={() => toggleJournal(true)}>
-            Последние запросы ИИ
+        )}
+        <div className="cp-tools">
+          <button
+            type="button"
+            className="cp-icon-button"
+            disabled={exporting || !page || search !== query.trim()}
+            onClick={() => void download()}
+            aria-label="Скачать все результаты (CSV)"
+            title="Скачать все результаты (CSV)"
+          >
+            <CrmIcon name="download" />
           </button>
-        </nav>
-      ) : null}
-      {journal && aiScope ? (
-        <>
-          <p className="admin-catalog-note">
-            Запросы всей платформы. Нажмите имя, чтобы открыть карточку, или название диалога, чтобы
-            прочитать конкретный запрос.
-          </p>
-          <CrmRequests />
-        </>
-      ) : null}
-      <div className="crm-directory-view" hidden={journal && aiScope}>
-        {state.kind === 'ready' ? <DirectoryTotals page={state.page} /> : null}
-        <form className="admin-catalog-filters" onSubmit={submit}>
-          <div className="crm-search-row">
-            <label className="admin-catalog-search">
-              <span>Поиск пользователей</span>
+          <CrmInfo title="О пользователях" wide={analytics}>
+            <p>
+              Аккаунты и ученические места считаются отдельно. Взрослый учащийся тоже входит в
+              группу «Ученики».
+            </p>
+            <p>
+              Активность учитывает входы и сохранённые действия. Время последней связи с устройством
+              можно посмотреть в карточке.
+            </p>
+            <p>В CSV попадают все найденные записи. Максимум 10 000 строк и 16 МиБ.</p>
+            {page?.analytics && (
+              <>
+                <button type="button" className="cp-btn" onClick={() => inspect(!analytics)}>
+                  {analytics ? 'Скрыть статистику' : 'Статистика каталога'}
+                </button>
+                {analytics && <CatalogAnalytics value={page.analytics} />}
+              </>
+            )}
+          </CrmInfo>
+        </div>
+      </header>
+      <div className="cp-table">
+        <div className="cp-controls">
+          <form role="search" className="cp-search" onSubmit={submit}>
+            <CrmIcon name="search" />
+            <input
+              type="search"
+              aria-label="Поиск пользователей"
+              maxLength={100}
+              value={query}
+              placeholder="Имя, почта, логин или класс"
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </form>
+          <div className="cp-segments" role="group" aria-label="Ученики">
+            {(
+              [
+                ['all', 'Все'],
+                ['only', 'Ученики'],
+                ['exclude', 'Без учеников'],
+              ] as const
+            ).map(([v, t]) => (
+              <button
+                type="button"
+                key={v}
+                aria-pressed={(filters.students || 'all') === v}
+                onClick={() => setFilter('students', v)}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="cp-btn cp-filter"
+            aria-controls="cp-filters"
+            aria-expanded={expanded}
+            onClick={() => expand(!expanded)}
+            aria-label="Фильтры"
+          >
+            <CrmIcon name="filter" />
+            <span>Фильтры</span>
+            {count > 0 && <b>{count}</b>}
+          </button>
+        </div>
+        <div className="cp-filters" id="cp-filters" hidden={!expanded}>
+          <div className="cp-filter-tabs">
+            {[
+              ['main', 'Основные'],
+              ['school', 'Классы'],
+              ['personal', 'Профиль'],
+              ['sort', 'Сортировка'],
+              ...(aiScope ? [['ai', 'ИИ']] : []),
+            ].map(([key, title]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={group === key}
+                onClick={() => choose(key!)}
+              >
+                {title}
+              </button>
+            ))}
+          </div>
+          <div className="cp-fields" hidden={group !== 'main'}>
+            {scopeControl}
+            <label>
+              <span>Тип записи</span>
+              <select value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
+                <option value="all">Все типы</option>
+                <option value="accounts">Аккаунты</option>
+                <option value="students">Ученические места</option>
+              </select>
+            </label>
+            <label>
+              <span>Состояние записи</span>
+              <select
+                value={status}
+                onChange={(event) => setStatus(event.target.value as typeof status)}
+              >
+                <option value="all">Все состояния</option>
+                <option value="active">Действующие записи</option>
+                <option value="inactive">Неактивные записи</option>
+              </select>
+            </label>
+            <label>
+              <span>Возможность или роль</span>
+              <select
+                value={filters.role ?? 'all'}
+                onChange={(e) => setFilter('role', e.target.value)}
+              >
+                {[
+                  ['all', 'Все'],
+                  ['learner', 'Ученическое место'],
+                  ['creator', 'Автор'],
+                  ['educator', 'Преподаватель'],
+                  ['registered_student', 'Учащийся (аккаунт)'],
+                  ['guardian', 'Представитель'],
+                  ['platform_admin', 'Администратор платформы'],
+                  ['owner', 'Владелец организации'],
+                  ['school_admin', 'Администратор организации'],
+                  ['member', 'Участник организации'],
+                ].map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>Почта</span>
+              <select
+                value={filters.email ?? 'all'}
+                onChange={(e) => setFilter('email', e.target.value)}
+              >
+                {[
+                  ['all', 'Любое состояние'],
+                  ['present', 'Указана'],
+                  ['absent', 'Не указана'],
+                  ['verified', 'Подтверждена'],
+                  ['unverified', 'Не подтверждена'],
+                ].map(([v, t]) => (
+                  <option key={v} value={v}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>Наблюдавшаяся активность</span>
+              <select
+                value={filters.activity ?? 'all'}
+                onChange={(e) => setFilter('activity', e.target.value)}
+              >
+                <option value="all">Любая</option>
+                <option value="observed">Есть наблюдения</option>
+                <option value="unknown">Не зафиксирована</option>
+              </select>
+            </label>
+            <label>
+              <span>Период событий и ИИ</span>
+              <select
+                value={filters.days ?? '30'}
+                onChange={(e) => setFilter('days', e.target.value)}
+              >
+                <option value="7">7 дней</option>
+                <option value="30">30 дней</option>
+                <option value="90">90 дней</option>
+              </select>
+            </label>
+          </div>
+          <div className="cp-fields" hidden={group !== 'personal'}>
+            <label>
+              <span>Создано с</span>
               <input
-                type="search"
-                maxLength={100}
-                value={query}
-                placeholder="Имя, почта, логин или класс"
-                onChange={(event) => setQuery(event.target.value)}
+                type="date"
+                value={filters.registeredAfter ?? ''}
+                onChange={(e) => setFilter('registeredAfter', e.target.value)}
               />
             </label>
-            <button type="submit" className="btn-secondary">
-              Найти
-            </button>
+            <label>
+              <span>Создано по</span>
+              <input
+                type="date"
+                value={filters.registeredBefore ?? ''}
+                onChange={(e) => setFilter('registeredBefore', e.target.value)}
+              />
+            </label>
+            <label>
+              <span>Возраст</span>
+              <select
+                value={filters.age ?? 'all'}
+                onChange={(e) => setFilter('age', e.target.value)}
+              >
+                <option value="all">Любой / неизвестный</option>
+                <option value="known">Известен</option>
+                <option value="unknown">Неизвестен</option>
+              </select>
+            </label>
+            <label>
+              <span>Возраст от</span>
+              <input
+                type="number"
+                min="0"
+                max="120"
+                disabled={filters.age === 'unknown'}
+                value={filters.ageMin ?? ''}
+                onChange={(e) => setFilter('ageMin', e.target.value)}
+              />
+            </label>
+            <label>
+              <span>Возраст до</span>
+              <input
+                type="number"
+                min="0"
+                max="120"
+                disabled={filters.age === 'unknown'}
+                value={filters.ageMax ?? ''}
+                onChange={(e) => setFilter('ageMax', e.target.value)}
+              />
+            </label>
+            <label>
+              <span>Источник первого известного визита</span>
+              <select
+                value={filters.source ?? 'all'}
+                onChange={(e) => setFilter('source', e.target.value)}
+              >
+                <option value="all">Любой</option>
+                <option value="observed">Зафиксирован</option>
+                <option value="unknown">Неизвестен</option>
+              </select>
+            </label>
           </div>
-          <label>
-            <span>Сортировка</span>
-            <select value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}>
-              <option value="last_activity">Последняя активность</option>
-              <option value="name">По имени</option>
-              <option value="activity">События за 30 дней</option>
-              <option value="created">Дата создания</option>
-              {aiScope && (
-                <>
-                  <option value="ai_requests">Запросы ИИ</option>
-                  <option value="ai_tokens">Известные токены ИИ</option>
-                  <option value="ai_last">Последний запрос ИИ</option>
-                </>
-              )}
-            </select>
-          </label>
-          <label>
-            <span>Направление</span>
-            <select
-              value={direction}
-              onChange={(event) => setDirection(event.target.value as typeof direction)}
-            >
-              <option value="desc">По убыванию</option>
-              <option value="asc">По возрастанию</option>
-            </select>
-          </label>
-
-          <label>
-            <span>Ученики</span>
-            <select
-              value={filters.students ?? 'all'}
-              onChange={(e) => setFilter('students', e.target.value)}
-            >
-              <option value="all">Все пользователи</option>
-              <option value="only">Только ученики</option>
-              <option value="exclude">Без учеников</option>
-            </select>
-          </label>
+          <div className="cp-fields" hidden={group !== 'sort'}>
+            <label>
+              <span>Сортировка</span>
+              <select value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}>
+                <option value="last_activity">Последняя активность</option>
+                <option value="name">По имени</option>
+                <option value="activity">События за 30 дней</option>
+                <option value="created">Дата создания</option>
+                {aiScope && (
+                  <>
+                    <option value="ai_requests">Запросы ИИ</option>
+                    <option value="ai_tokens">Известные токены ИИ</option>
+                    <option value="ai_last">Последний запрос ИИ</option>
+                  </>
+                )}
+              </select>
+            </label>
+            <label>
+              <span>Направление</span>
+              <select
+                value={direction}
+                onChange={(event) => setDirection(event.target.value as typeof direction)}
+              >
+                <option value="desc">По убыванию</option>
+                <option value="asc">По возрастанию</option>
+              </select>
+            </label>
+            <label>
+              <span>Загружать по</span>
+              <select value={batch} onChange={(event) => setBatch(Number(event.target.value))}>
+                {[20, 50, 100, 150].map((n) => (
+                  <option key={n} value={n}>
+                    {n} записей
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="cp-fields" hidden={group !== 'school'}>
+            <CatalogScopeFilters
+              key={JSON.stringify([actorId, scopeKind, scopeId])}
+              scope={scope}
+              filters={filters}
+              onChange={setFilter}
+              onAccessDenied={onAccessDenied}
+            />
+          </div>
           {aiScope && (
-            <>
+            <div className="cp-fields" hidden={group !== 'ai'}>
               <label>
                 <span>Использование ИИ</span>
                 <select
@@ -505,294 +795,116 @@ export function AdminUsersCatalog({
                   <option value="no">Без запросов</option>
                 </select>
               </label>
-            </>
-          )}
-          <label>
-            <span>Загружать по</span>
-            <select value={batch} onChange={(event) => setBatch(Number(event.target.value))}>
-              {[20, 50, 100, 150].map((n) => (
-                <option key={n} value={n}>
-                  {n} записей
-                </option>
-              ))}
-            </select>
-          </label>
-          {aiScope && (
-            <>
-              <details className="aia-directory">
-                <summary>
-                  Период и модель ИИ ·{' '}
-                  {filters.aiFrom
-                    ? filters.aiFrom + ' — ' + filters.aiTo + ' МСК'
-                    : 'последние ' + (filters.days ?? '30') + ' дн.'}{' '}
-                  · {filters.aiModel || 'все модели'}
-                </summary>
-                <div className="aia-period">
-                  <label>
-                    Модель ИИ
-                    <input
-                      value={draft.model}
-                      placeholder="Все модели"
-                      maxLength={200}
-                      onChange={(e) => setDraft({ ...draft, model: e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    С
-                    <input
-                      type="date"
-                      value={draft.from}
-                      max={moscowDateKey(Date.now())}
-                      onChange={(e) => setDraft({ ...draft, from: e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    По
-                    <input
-                      type="date"
-                      value={draft.to}
-                      max={moscowDateKey(Date.now())}
-                      onChange={(e) => setDraft({ ...draft, to: e.target.value })}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    disabled={!validRange || !validModel}
-                    onClick={() =>
-                      setFilters({
-                        ...filters,
-                        aiFrom: draft.from,
-                        aiTo: draft.to,
-                        aiModel: draft.model.trim(),
-                        aiUse:
-                          filters.aiUse === 'no'
-                            ? 'no'
-                            : draft.model.trim() || draft.from
-                              ? 'yes'
-                              : (filters.aiUse ?? 'all'),
-                      })
-                    }
-                  >
-                    Применить к ИИ
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDraft({ from: '', to: '', model: '' });
-                      setFilters({ ...filters, aiUse: 'all', aiFrom: '', aiTo: '', aiModel: '' });
-                    }}
-                  >
-                    Сбросить ИИ
-                  </button>
-                </div>
-                {!validRange && (
-                  <p role="alert">Укажите обе даты за период до 365 дней включительно.</p>
-                )}
-                {!validModel && <p role="alert">Введите идентификатор модели из обзора ИИ.</p>}
-                <small>
-                  Даты относятся только к ИИ. События и регистрации используют общий период. Ученики
-                  определяются по месту в классе или роли независимо от возраста.
-                </small>
-              </details>
-            </>
-          )}
-          <details className="crm-directory-advanced">
-            <summary>
-              <span>Дополнительные фильтры</span>
-              <span className="crm-filter-hint"> · сортировка, ученики, ИИ</span>
-            </summary>
-            <div className="crm-directory-fields">
-              <label>
-                <span>Тип записи</span>
-                <select
-                  value={kind}
-                  onChange={(event) => setKind(event.target.value as typeof kind)}
+              <div className="aia-period">
+                <label>
+                  Модель ИИ
+                  <input
+                    value={draft.model}
+                    placeholder="Все модели"
+                    maxLength={200}
+                    onChange={(e) => setDraft({ ...draft, model: e.target.value })}
+                  />
+                </label>
+                <label>
+                  С
+                  <input
+                    type="date"
+                    value={draft.from}
+                    max={moscowDateKey(Date.now())}
+                    onChange={(e) => setDraft({ ...draft, from: e.target.value })}
+                  />
+                </label>
+                <label>
+                  По
+                  <input
+                    type="date"
+                    value={draft.to}
+                    max={moscowDateKey(Date.now())}
+                    onChange={(e) => setDraft({ ...draft, to: e.target.value })}
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={!validRange || !validModel}
+                  onClick={() =>
+                    setFilters({
+                      ...filters,
+                      aiFrom: draft.from,
+                      aiTo: draft.to,
+                      aiModel: draft.model.trim(),
+                      aiUse:
+                        filters.aiUse === 'no'
+                          ? 'no'
+                          : draft.model.trim() || draft.from
+                            ? 'yes'
+                            : (filters.aiUse ?? 'all'),
+                    })
+                  }
                 >
-                  <option value="all">Все типы</option>
-                  <option value="accounts">Аккаунты</option>
-                  <option value="students">Ученические места</option>
-                </select>
-              </label>
-              <label>
-                <span>Состояние записи</span>
-                <select
-                  value={status}
-                  onChange={(event) => setStatus(event.target.value as typeof status)}
+                  Применить к ИИ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraft({ from: '', to: '', model: '' });
+                    setFilters({ ...filters, aiUse: 'all', aiFrom: '', aiTo: '', aiModel: '' });
+                  }}
                 >
-                  <option value="all">Все состояния</option>
-                  <option value="active">Действующие записи</option>
-                  <option value="inactive">Неактивные записи</option>
-                </select>
-              </label>
-              <label>
-                <span>Возможность или роль</span>
-                <select
-                  value={filters.role ?? 'all'}
-                  onChange={(e) => setFilter('role', e.target.value)}
-                >
-                  {[
-                    ['all', 'Все'],
-                    ['learner', 'Ученическое место'],
-                    ['creator', 'Автор'],
-                    ['educator', 'Преподаватель'],
-                    ['registered_student', 'Учащийся (аккаунт)'],
-                    ['guardian', 'Представитель'],
-                    ['platform_admin', 'Администратор платформы'],
-                    ['owner', 'Владелец организации'],
-                    ['school_admin', 'Администратор организации'],
-                    ['member', 'Участник организации'],
-                  ].map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                <span>Возраст</span>
-                <select
-                  value={filters.age ?? 'all'}
-                  onChange={(e) => setFilter('age', e.target.value)}
-                >
-                  <option value="all">Любой / неизвестный</option>
-                  <option value="known">Известен</option>
-                  <option value="unknown">Неизвестен</option>
-                </select>
-              </label>
-              <label>
-                <span>Возраст от</span>
-                <input
-                  type="number"
-                  min="0"
-                  max="120"
-                  disabled={filters.age === 'unknown'}
-                  value={filters.ageMin ?? ''}
-                  onChange={(e) => setFilter('ageMin', e.target.value)}
-                />
-              </label>
-              <label>
-                <span>Возраст до</span>
-                <input
-                  type="number"
-                  min="0"
-                  max="120"
-                  disabled={filters.age === 'unknown'}
-                  value={filters.ageMax ?? ''}
-                  onChange={(e) => setFilter('ageMax', e.target.value)}
-                />
-              </label>
-              <label>
-                <span>Почта</span>
-                <select
-                  value={filters.email ?? 'all'}
-                  onChange={(e) => setFilter('email', e.target.value)}
-                >
-                  {[
-                    ['all', 'Любое состояние'],
-                    ['present', 'Указана'],
-                    ['absent', 'Не указана'],
-                    ['verified', 'Подтверждена'],
-                    ['unverified', 'Не подтверждена'],
-                  ].map(([v, t]) => (
-                    <option key={v} value={v}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                <span>Наблюдавшаяся активность</span>
-                <select
-                  value={filters.activity ?? 'all'}
-                  onChange={(e) => setFilter('activity', e.target.value)}
-                >
-                  <option value="all">Любая</option>
-                  <option value="observed">Есть наблюдения</option>
-                  <option value="unknown">Не зафиксирована</option>
-                </select>
-              </label>
-              <label>
-                <span>Источник первого известного визита</span>
-                <select
-                  value={filters.source ?? 'all'}
-                  onChange={(e) => setFilter('source', e.target.value)}
-                >
-                  <option value="all">Любой</option>
-                  <option value="observed">Зафиксирован</option>
-                  <option value="unknown">Неизвестен</option>
-                </select>
-              </label>
-              <label>
-                <span>Создано с</span>
-                <input
-                  type="date"
-                  value={filters.registeredAfter ?? ''}
-                  onChange={(e) => setFilter('registeredAfter', e.target.value)}
-                />
-              </label>
-              <label>
-                <span>Создано по</span>
-                <input
-                  type="date"
-                  value={filters.registeredBefore ?? ''}
-                  onChange={(e) => setFilter('registeredBefore', e.target.value)}
-                />
-              </label>
-              <CatalogScopeFilters
-                key={JSON.stringify([actorId, scopeKind, scopeId])}
-                scope={scope}
-                filters={filters}
-                onChange={setFilter}
-                onAccessDenied={onAccessDenied}
-              />
-              <label>
-                <span>Период событий и ИИ</span>
-                <select
-                  value={filters.days ?? '30'}
-                  onChange={(e) => setFilter('days', e.target.value)}
-                >
-                  <option value="7">7 дней</option>
-                  <option value="30">30 дней</option>
-                  <option value="90">90 дней</option>
-                </select>
-              </label>
+                  Сбросить ИИ
+                </button>
+              </div>
+              {!validRange && (
+                <p role="alert">Укажите обе даты за период до 365 дней включительно.</p>
+              )}
+              {!validModel && <p role="alert">Введите идентификатор модели из обзора ИИ.</p>}
             </div>
-          </details>
-          <div className="crm-directory-buttons">
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => {
-                setQuery('');
-                setSearch('');
-                setKind('all');
-                setStatus('all');
-                setSort('last_activity');
-                setDirection('desc');
-                setFilters({});
-                setDraft({ from: '', to: '', model: '' });
-                if (window.location.hash.startsWith('#/admin/users?aiFrom='))
-                  window.history.replaceState(null, '', '#/admin/users');
-                setExportError(null);
-              }}
-            >
+          )}
+          <div className="cp-done">
+            <button type="button" className="cp-link" onClick={reset}>
               Сбросить фильтры
             </button>
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={exporting || state.kind !== 'ready'}
-              onClick={() => void download()}
-            >
-              {exporting ? 'Готовим таблицу…' : 'Скачать все результаты (CSV)'}
+            <button type="button" className="cp-btn" onClick={() => expand(false)}>
+              Готово
             </button>
           </div>
-        </form>
-        {exporting ? (
-          <button type="button" onClick={cancelExport}>
-            Отменить выгрузку
-          </button>
-        ) : null}
+        </div>
+        {!expanded && (count > 0 || sort !== 'last_activity' || direction !== 'desc') && (
+          <div className="cp-applied">
+            {filters.aiModel && <strong>{filters.aiModel}</strong>}{' '}
+            {filters.aiFrom && (
+              <span>
+                {filters.aiFrom} — {filters.aiTo}
+              </span>
+            )}
+            {count > 0 && <span>Фильтров · {count}</span>}
+            {sort !== 'last_activity' && (
+              <button type="button" className="cp-link" onClick={() => toggleSort(sort)}>
+                {
+                  {
+                    name: 'Имя',
+                    activity: 'Число событий',
+                    created: 'Дата создания',
+                    ai_requests: 'Запросы ИИ',
+                    ai_tokens: 'Токены',
+                    ai_last: 'Последний запрос',
+                  }[sort]
+                }{' '}
+                <CrmIcon size={14} name={direction === 'asc' ? 'up' : 'down'} />
+              </button>
+            )}
+            <button type="button" className="cp-link" onClick={reset}>
+              Сбросить фильтры
+            </button>
+          </div>
+        )}
+        {exporting && (
+          <span className="cp-progress">
+            Готовим таблицу…{' '}
+            <button type="button" onClick={cancelExport}>
+              Отменить выгрузку
+            </button>
+          </span>
+        )}
         {exportError ? (
           <p role="alert">
             {exportError}{' '}
@@ -816,17 +928,6 @@ export function AdminUsersCatalog({
         ) : null}
         {state.kind === 'ready' ? (
           <>
-            <p aria-live="polite">
-              {filters.aiModel || filters.aiFrom ? (
-                <strong className="crm-current-model">
-                  {filters.aiModel || 'Все модели'} ·{' '}
-                  {filters.aiFrom || 'последние ' + (filters.days ?? '30') + ' дн.'}
-                  {filters.aiTo ? ' — ' + filters.aiTo : ''}
-                </strong>
-              ) : null}
-              Найдено записей: {state.page.matchedCount ?? 'подсчёт недоступен'}. Загружено:{' '}
-              {state.page.items.length}.
-            </p>
             {state.page.studentCoverage.state === 'unavailable' ? (
               <p className="admin-catalog-note" role="status">
                 Ученические места для этой области недоступны: связь классов с организацией не
@@ -843,12 +944,11 @@ export function AdminUsersCatalog({
               </div>
             ) : null}
             {state.page.items.length ? (
-              <div className="crm-directory-columns" aria-hidden="true">
-                <span>Пользователь</span>
-                <span>Устройство и IP</span>
-                <span>Активность</span>
+              <div className="cp-columns">
+                {column('name', 'Пользователь')}
+                <span>Роль</span>
+                {column('last_activity', 'Активность')}
                 <span>Доступ</span>
-                <span>ИИ и классы</span>
               </div>
             ) : null}
             <div className="admin-user-list" role="list">
@@ -912,52 +1012,27 @@ export function AdminUsersCatalog({
                 ),
               )}
             </div>
-            <p className="admin-catalog-note">
-              Показано записей: {state.page.items.length}. События за 30 дней до{' '}
-              {date(state.page.asOf)}. Порядок активности основан на событиях и начале сессии;
-              последняя связь показывается отдельно. Метки браузера не доказывают источник
-              регистрации; наблюдения старше 90 дней недоступны.
-            </p>
             {state.moreError ? (
               <p role="alert" className="admin-inline-error">
                 {state.moreError}
               </p>
             ) : null}
-            {state.page.next ? (
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={state.more}
-                onClick={() => void load(state.page.next, true)}
-              >
-                {state.more ? 'Загружаем…' : 'Показать ещё'}
-              </button>
-            ) : null}
-            {state.page.analytics ? (
-              <details className="crm-directory-insights">
-                <summary>Аналитика пользователей</summary>
-                <CatalogAnalytics value={state.page.analytics} />
-              </details>
-            ) : null}
+            {state.page.next && (
+              <footer className="cp-more">
+                <span>
+                  {state.page.items.length} из {state.page.matchedCount ?? '…'}
+                </span>
+                <button
+                  type="button"
+                  className="cp-link"
+                  disabled={state.more}
+                  onClick={() => void load(state.page.next, true)}
+                >
+                  {state.more ? 'Загружаем…' : 'Показать ещё'}
+                </button>
+              </footer>
+            )}
           </>
-        ) : null}
-        <details className="crm-directory-help">
-          <summary>О данных и выгрузке</summary>
-          <p className="admin-catalog-note">
-            Аккаунты и ученические места учитываются отдельно. Состояние записи не означает, что
-            пользователь сейчас онлайн.
-          </p>
-          <p className="admin-catalog-note">
-            CSV: до 10 000 записей, 16 МиБ; запрос до 8 секунд. Отмена прекращает ожидание и
-            скачивание файла.
-          </p>
-        </details>
-        {scope.kind === 'platform' ? (
-          <OrganizationClassBindings
-            key={actorId ?? scopeKind}
-            onAccessDenied={onAccessDenied}
-            onChanged={() => void load(null)}
-          />
         ) : null}
       </div>
     </section>

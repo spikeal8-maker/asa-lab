@@ -58,8 +58,10 @@ async function button(text: string) {
     [...host.querySelectorAll('button')]
       .find(
         (item) =>
-          item.textContent === text ||
-          (text === 'Полная карточка пользователя' && item.matches('.admin-user-row')),
+          !item.closest('[hidden]') &&
+          (item.getAttribute('aria-label') === text ||
+            item.textContent === text ||
+            (text === 'Полная карточка пользователя' && item.matches('.admin-user-row'))),
       )!
       .click(),
   );
@@ -91,7 +93,7 @@ it('keeps server ordering, typed same-UUID Account and Seat entries, and account
   expect(
     host.querySelector('[data-actor-key^="student:"] button')?.getAttribute('aria-haspopup'),
   ).toBe('dialog');
-  expect(host.textContent).toContain('Выдано');
+  expect(host.textContent).toContain('Доступ выдан');
 });
 it('loads every server page with its opaque cursor, no first-50 client sort', async () => {
   const rows = Array.from({ length: 50 }, (_, i) =>
@@ -113,7 +115,7 @@ it('loads every server page with its opaque cursor, no first-50 client sort', as
   await button('Показать ещё');
   expect(api.mock.calls[1]![0].cursor).toBe('opaque');
   expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(51);
-  expect(host.textContent).toContain('Показано записей: 51');
+  expect(host.querySelectorAll('[data-actor-key]')).toHaveLength(51);
 });
 it('sends server filters/sort/direction and resets cursor for every criteria change', async () => {
   const api = vi
@@ -192,6 +194,14 @@ it('uses structured device fields once and keeps the fallback when they are abse
   };
   vi.spyOn(adminApi, 'users').mockResolvedValue(ok(catalogPageFixture([seat])));
   await show();
+  expect(host.textContent).not.toContain('Chrome');
+  vi.spyOn(crmApi, 'profile').mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: crmProfileFixture('student'),
+  });
+  await button('Полная карточка пользователя');
+  await button('Устройство и источник визита');
   expect(host.textContent).toContain('Chrome · Windows · Компьютер');
   expect(host.textContent!.match(/Chrome/g)).toHaveLength(1);
   vi.mocked(adminApi.users).mockResolvedValue(
@@ -200,6 +210,8 @@ it('uses structured device fields once and keeps the fallback when they are abse
     ),
   );
   await select('Тип записи', 'students');
+  await button('Полная карточка пользователя');
+  await button('Устройство и источник визита');
   expect(host.textContent).toContain('Chrome · Windows');
 });
 
@@ -277,8 +289,9 @@ it('uses server matched aggregates, clears incompatible age bounds and exposes e
     }),
   );
   await show({ ...scope, kind: 'organization', id: 'school' });
-  expect(host.textContent).toContain('Найдено записей: 61');
-  expect(host.textContent).toContain('не число уникальных людей');
+  expect(host.querySelector('h1')?.textContent).toContain('61');
+  await button('О пользователях');
+  expect(host.textContent).toContain('считаются отдельно');
   expect(
     [...host.querySelectorAll('button')].some(
       (b) => b.textContent === 'История проектов, публикаций и ИИ',
@@ -433,6 +446,7 @@ it('cancels an export and ignores its late completion while a replacement export
   await act(async () => finish({ ok: true, status: 200, data: { csv: 'late', count: 1 } }));
   expect(click).not.toHaveBeenCalled();
   expect(host.textContent).toContain('Готовим таблицу…');
+  await button('О пользователях');
   expect(host.textContent).toContain('16 МиБ');
 });
 
@@ -448,7 +462,7 @@ it('carries the exact AI window and model to the first page, filters students an
     sort: 'ai_requests',
     filters: { aiModel: 'org/model:1', aiFrom: '2025-01-01', aiTo: '2025-01-07', aiUse: 'yes' },
   });
-  await select('Ученики', 'exclude');
+  await button('Без учеников');
   expect(users.mock.lastCall?.[0]).toMatchObject({
     filters: { students: 'exclude', aiModel: 'org/model:1' },
   });

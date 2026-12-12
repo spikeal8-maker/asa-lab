@@ -1,244 +1,359 @@
 .crq,
 .crm-classes {
-  --line: color-mix(in srgb, currentColor 15%, transparent);
-  --muted: color-mix(in srgb, currentColor 74%, transparent);
-  --glass: color-mix(in srgb, currentColor 4%, transparent);
-  display: block;
-  grid-column: 1/-1;
-  box-sizing: border-box;
-  width: 100%;
+  display: grid;
   min-width: 0;
-  padding: clamp(10px, 2vw, 18px);
-  border: 1px solid var(--line);
-  background: var(--admin-surface, #fff);
-  color: var(--admin-text, #15324e);
-  border-radius: 16px;
-  overflow-wrap: anywhere;
-  container-type: inline-size;
+  gap: 6px;
+  color: var(--cp-text);
   font-size: 14px;
-  line-height: 1.45;
+  align-content: start;
+}
+.crq:not(.crq-compact) {
+  padding-block: 10px;
 }
 .crq > header,
-.crq > footer,
 .crm-classes > header,
-.crq-controls {
+.crq > footer,
+.crq-controls,
+.crq-detail > footer {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-}
-:is(.crq, .crm-classes) > header {
-  padding-bottom: 14px;
-}
-:is(.crq, .crm-classes) > header h3 {
-  margin: 0;
-  font-size: 17px;
-}
-.crq > footer {
-  padding-top: 12px;
-}
-.crq-controls label {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
-.crq-controls :is(button, select),
-.crm-classes > header button,
-.crm-class-body > button,
-.crm-project-filter select,
-.crq > p button {
-  min-height: 38px;
-  border: 1px solid var(--line);
+.crq > header,
+.crm-classes > header {
+  margin-bottom: 5px;
+}
+.crq h3,
+.crm-classes h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.crq.crq-compact h3 {
+  font-size: 14px;
+}
+.crq :is(small, footer),
+.crm-classes small {
+  font-size: 12px;
+  color: var(--cp-muted);
+}
+.crq-controls {
+  gap: 4px;
+}
+.crq-controls :is(select, button),
+.crm-classes > header > button,
+.crm-class-work button,
+.cp-class-link {
+  border: 1px solid var(--cp-line);
   border-radius: 8px;
-  background: var(--glass);
-  color: inherit;
-  padding: 6px 12px;
+  background: var(--cp-base);
+  min-height: 34px;
+  width: auto;
+  padding: 5px 10px;
+  color: var(--cp-blue);
   font: inherit;
+  font-size: 13px;
+  font-weight: 550;
   cursor: pointer;
-  white-space: normal;
 }
-.crq-controls :disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-.crq-item,
-.crm-classes > article {
-  border-top: 1px solid var(--line);
+.crq-controls button:disabled {
+  opacity: 0.5;
 }
 .crq-item {
   display: grid;
-  grid-template-columns: minmax(115px, 1fr) minmax(0, 3.8fr);
-  align-items: stretch;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  border-top: 1px solid var(--cp-line);
+  padding: 4px 0;
 }
 .crq-item.single {
   grid-template-columns: minmax(0, 1fr);
 }
-.crq-item > button,
-.crm-classes .crm-class-title {
-  background: none;
-  color: inherit;
+.crq-item .crq-person,
+.crq-item .crq-body {
   border: 0;
-  text-align: left;
-  white-space: normal;
-  padding: 14px 8px;
-  min-width: 0;
-  cursor: pointer;
-  border-radius: 8px;
-  font: inherit;
-  overflow-wrap: anywhere;
-}
-.crq-body,
-.crm-class-title {
-  display: grid;
-  width: 100%;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(85px, 0.6fr) 18px;
-  gap: 10px;
+  background: transparent;
+  display: flex;
   align-items: center;
-}
-.crm-class-title {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 18px;
-}
-.crq-item > button:hover,
-.crm-class-title:hover,
-.crq-controls button:enabled:hover,
-.crq-item > button[aria-expanded='true'],
-.crm-class-title[aria-expanded='true'] {
-  background: var(--glass);
-}
-.crq .crq-person strong,
-.crm-class-title strong {
-  color: var(--crm-link, #155eac);
-  font-weight: 650;
-}
-.crq .crq-person:hover strong {
-  text-decoration: underline;
-}
-.crq-body [data-state] {
-  font-size: 13px;
-  font-weight: 600;
-}
-.crq-body [data-state='succeeded'] {
-  color: #127750;
-}
-.crq-body [data-state='failed'] {
-  color: #ba3232;
-}
-.crq-item > button small,
-.crq > header small,
-.crm-class-title small,
-.crm-class-work small {
-  display: block;
-  color: var(--muted);
-  font-size: 12px;
-  margin-top: 3px;
-}
-.crq-detail,
-.crm-class-body {
-  grid-column: 1/-1;
-  padding: 14px;
-  background: var(--glass);
-  border-radius: 12px;
-  margin-bottom: 12px;
+  text-align: left;
+  gap: 10px;
+  cursor: pointer;
+  padding: 9px 10px;
+  width: 100%;
   min-width: 0;
+  font: inherit;
+  color: var(--cp-text);
+  border-radius: 8px;
+}
+.crq-item button:is(.crq-body, .crq-person):hover,
+.crq-body[aria-expanded='true'] {
+  background: var(--cp-soft);
+}
+.crq-item .crq-person strong {
+  color: var(--cp-blue);
+}
+.crq-person > span:last-child,
+.crq-chat {
+  min-width: 0;
+  flex: 1;
+}
+.crq-item :is(.crq-person, .crq-body) :is(strong, small) {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  line-height: 1.55;
+}
+.crq-chat small span {
+  margin-left: 12px;
+}
+.crq-kind,
+.cp-class-symbol {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  background: var(--cp-tint);
+  color: var(--cp-blue);
+  border-radius: 9px;
+}
+.crq-item .cp-state {
+  font-size: 12px;
+  padding: 4px 8px;
+  flex: none;
+}
+.crq-detail {
+  grid-column: 1/-1;
+  min-width: 0;
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
 }
 .crq-detail section {
-  padding: 10px 0;
-  border-top: 1px solid var(--line);
+  padding: 10px 12px;
+  max-width: 94%;
+  min-width: 0;
+  border-radius: 12px 12px 12px 2px;
+  background: var(--cp-soft);
+  justify-self: start;
+}
+.crq-detail section:first-child {
+  justify-self: end;
+  background: var(--cp-tint);
+  border-radius: 12px 12px 2px 12px;
+}
+.crq-detail section strong {
+  color: var(--cp-blue);
+  font-size: 12px;
 }
 .crq-detail p {
-  margin: 4px 0 8px;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 34vh;
+  line-height: 1.5;
+  margin: 2px 0 0;
+  font-size: 14px;
+  max-height: 28rem;
   overflow: auto;
 }
 .crq-detail img {
   display: block;
-  max-height: 50vh;
+  width: auto;
   max-width: 100%;
-  height: auto;
-  border-radius: 12px;
+  max-height: 420px;
+  object-fit: contain;
+  border-radius: 8px;
 }
-.crm-class-body h4,
-.crq-detail strong {
-  margin: 8px 0;
+.crq-detail > footer {
+  justify-content: flex-start;
+  gap: 12px;
+}
+.crq-detail > footer .cp-icon-button {
+  margin-left: auto;
+}
+.crq-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.crq-files > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 13px;
+  background: var(--cp-soft);
+  border-radius: 7px;
+  padding: 7px 10px;
+}
+.crm-classes article {
+  border: 1px solid var(--cp-line);
+  border-radius: 12px;
+  min-width: 0;
+}
+.crm-classes .crm-class-title {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 12px;
+  text-align: left;
+  width: 100%;
+  min-width: 0;
+  cursor: pointer;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--cp-base);
+  font: inherit;
+  color: inherit;
+}
+.crm-classes article[data-open='true'] .crm-class-title,
+.crm-classes .crm-class-title:hover {
+  background: var(--cp-soft);
+}
+.crm-class-title strong {
+  font-size: 15px;
+}
+.crm-class-title small,
+.crm-class-work small {
+  display: block;
+  margin-top: 3px;
+}
+.crm-class-body {
+  padding: 14px;
+  min-width: 0;
+}
+.crm-class-body .cp-class-stats {
+  background: transparent;
+  padding: 4px 0 14px;
+  border-bottom: 1px solid var(--cp-line);
+  border-radius: 0;
+}
+.crm-class-body h4 {
+  margin: 18px 0 8px;
+  font-size: 14px;
+  color: var(--cp-text);
+}
+.crm-class-work {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--cp-line);
+}
+.crm-class-work:has([aria-label='Сохранённые данные проекта']) > div:last-child {
+  grid-column: 1/-1;
+}
+.crm-class-work:has([aria-label='Сохранённые данные проекта']) {
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 .crm-class-body ol {
-  padding-left: 22px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
 }
 .crm-class-body li {
+  font-size: 13px;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  line-height: 1.5;
   margin: 6px 0;
 }
 .crm-class-body time {
   font-size: 12px;
-  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  color: var(--cp-muted);
+  flex: none;
 }
-.crm-class-work {
+.crm-class-body .cp-class-link {
+  background: var(--cp-tint);
+  border: 0;
+  margin: 6px 0 8px;
+}
+.crm-class-body .crm-full-card {
   padding: 10px 0;
-  border-bottom: 1px solid var(--line);
+  min-width: 0;
 }
-.crq-thread {
-  font-size: 14px;
-  font-weight: 650;
-  margin-bottom: 6px;
-}
-@container (max-width:700px) {
+@media (max-width: 680px) {
   .crq-item {
     grid-template-columns: minmax(0, 1fr);
+    padding-block: 6px;
   }
-  .crq-item > .crq-person {
+  .crq-item .crq-person {
+    padding: 6px;
+  }
+  .crq-item .crq-person > span:last-child {
     display: flex;
+    align-items: center;
     gap: 8px;
-    flex-wrap: wrap;
-    align-items: baseline;
-    padding-bottom: 0;
   }
-  .crq-body {
-    grid-template-columns: minmax(0, 1fr) minmax(78px, 0.6fr) 18px;
-    gap: 4px 10px;
-  }
-  .crq-body > span:first-child {
-    grid-column: 1/3;
-  }
-  .crq-body > span:last-child {
-    grid-row: 1;
-    grid-column: 3;
-  }
-  .crq-controls label {
-    font-size: 13px;
-  }
-}
-@container (max-width:400px) {
-  .crm-class-title {
-    grid-template-columns: minmax(0, 1fr) 18px;
-  }
-  .crm-class-title > span:last-child {
-    grid-column: 2;
-    grid-row: 1;
+  .crq-item .crq-person .cp-avatar {
+    width: 26px;
+    height: 26px;
+    font-size: 10px;
   }
   .crq-item .crq-body {
-    padding: 10px 0;
+    padding: 8px 6px;
   }
-  .crq-detail,
+  .crq-kind {
+    display: none;
+  }
+  .crq-detail {
+    padding: 8px 2px;
+  }
+  .crq-item .cp-state {
+    font-size: 11px;
+  }
+  .crq h3 {
+    font-size: 14px;
+  }
+  .crq-controls :is(button, select) {
+    min-height: 36px;
+    padding: 5px 7px;
+  }
+  .crm-classes .crm-class-title {
+    display: flex;
+    gap: 9px;
+    align-items: center;
+    padding: 11px;
+  }
+  .crm-class-title > span:nth-child(2) {
+    flex: 1;
+    min-width: 0;
+  }
+  .crm-class-title .cp-state {
+    display: none;
+  }
+  .crm-class-title > span:nth-child(2) small {
+    overflow-wrap: anywhere;
+  }
+  .crm-class-title .cp-link {
+    padding: 0 2px;
+    font-size: 12px;
+  }
   .crm-class-body {
-    padding: 8px;
+    padding: 10px;
   }
-}
-@media (prefers-color-scheme: dark) {
-  .crq,
-  .crm-classes {
-    --crm-link: #8ec7ff;
-    background: #17232f;
-    color: #e3edf8;
-    color-scheme: dark;
+  .crm-class-work {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
   }
-  .crq-body [data-state='succeeded'] {
-    color: #69d7ad;
+  .crm-class-work > div:last-child {
+    grid-column: 1/-1;
   }
-  .crq-body [data-state='failed'] {
-    color: #ff9797;
+  .crm-class-body li {
+    display: grid;
+    gap: 2px;
+  }
+  .crm-class-body li time {
+    order: 2;
+  }
+  .crm-class-body .cp-class-link {
+    width: 100%;
   }
 }
 .crm-project-filter {
@@ -264,64 +379,4 @@
   max-height: 48vh;
   max-width: 100%;
   object-fit: contain;
-}
-
-.crm-class-work button,
-.crm-profile-actions button {
-  margin-top: 6px;
-  padding: 8px 12px;
-  min-height: 38px;
-  border: 1px solid #9db5c8;
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
-  white-space: normal;
-}
-.crm-profile-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  overflow-wrap: anywhere;
-  margin-bottom: 12px;
-}
-.crm-profile-actions span {
-  margin-right: auto;
-}
-.crm-profile-actions button {
-  margin-top: 0;
-  font-size: 13px;
-}
-@media (max-width: 600px) {
-  .crm-user-dialog .admin-crm-facts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 4px;
-  }
-  .crm-user-dialog .admin-crm-facts dd {
-    overflow-wrap: anywhere;
-  }
-  .crm-user-dialog .admin-user-tabs.asa-system-tabs {
-    gap: 4px;
-  }
-  .crm-user-dialog .admin-user-tabs.asa-system-tabs button {
-    font-size: 12px;
-    white-space: normal;
-    padding-inline: 8px;
-  }
-  .crm-user-dialog .crm-full-card {
-    padding: 8px;
-  }
-  .crm-user-dialog .crm-user-dialog-content {
-    padding: 9px;
-  }
-  .crm-profile-actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
-  }
-  .crm-profile-actions span {
-    grid-column: 1/-1;
-  }
 }
