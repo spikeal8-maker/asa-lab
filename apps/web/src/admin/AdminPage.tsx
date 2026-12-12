@@ -11,6 +11,7 @@ import {
 import {
   adminApi,
   type AdminAccount,
+  type AdminCatalogUser,
   type AdminAccountCrm,
   type AdminApiResult,
   type AdminAuditCursor,
@@ -34,7 +35,7 @@ import {
 } from './admin-model';
 import { AdminDashboard, IpActivitySection, VerificationMethodsSection } from './AdminDashboard';
 import { CrmAccountAccess } from './CrmAccountAccess';
-import { AdminUsersCatalog } from './AdminUsersCatalog';
+import { AdminUsersCatalog, UserUsage } from './AdminUsersCatalog';
 import { AdminUserHistoryPanel } from './AdminUserHistory';
 import { CrmRequests, PlatformCrm } from './CrmRequests';
 import { CrmUserCard, CrmContent, CrmClassPanel } from './CrmUserCard';
@@ -840,7 +841,7 @@ function UserCrmPanelBody({
   return (
     <div className="admin-crm-panel">
       {failure ? <p role="alert">{failure}</p> : null}
-      {activeTab !== 'overview' ? (
+      {activeTab === 'profile' || activeTab === 'security' ? (
         <dl className="admin-crm-facts">
           <div>
             <dt>Регистрация</dt>
@@ -853,7 +854,7 @@ function UserCrmPanelBody({
           <div>
             <dt>Почта</dt>
             <dd>
-              {detail.email} · {statusLabel(detail.emailVerificationState)}
+              {detail.email || 'Не указана'} · {statusLabel(detail.emailVerificationState)}
             </dd>
           </div>
           <div>
@@ -959,6 +960,25 @@ function UserCrmPanelBody({
           id={`admin-user-${account.accountId}-panel-overview`}
           aria-labelledby={`admin-user-${account.accountId}-tab-overview`}
         >
+          <div className="crm-profile-actions">
+            <span>
+              <strong>@{detail.username}</strong> · {accountAccessLabel(detail.status)}
+            </span>
+            <button type="button" className="btn-secondary" onClick={() => setActiveTab('classes')}>
+              Классы и работы
+            </button>
+            {canManage ? (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setActiveTab('security')}
+              >
+                {isSelf || account.isPlatformAdmin
+                  ? 'Управление доступом'
+                  : 'Доступ и восстановление'}
+              </button>
+            ) : null}
+          </div>
           <CrmUserDashboard
             subject={{ kind: 'account', targetId: account.accountId }}
             onAccessDenied={revoke}
@@ -1336,6 +1356,7 @@ function AccountsCrmSection({
       onAccessDenied={onAccessDenied}
       renderAccount={(user, extra) => (
         <AccountCatalogRow
+          user={user}
           account={user.account!}
           lastActivityAt={user.lastActivityAt}
           scope={scope}
@@ -1350,6 +1371,7 @@ function AccountsCrmSection({
   );
 }
 function AccountCatalogRow({
+  user,
   account,
   lastActivityAt,
   scope,
@@ -1359,6 +1381,7 @@ function AccountCatalogRow({
   onAccessDenied,
   extra,
 }: {
+  user: AdminCatalogUser;
   account: AdminAccount;
   lastActivityAt: string | null;
   scope: AdminScope;
@@ -1416,6 +1439,7 @@ function AccountCatalogRow({
             {account.accountId === currentAccountId ? ' · Вы' : ''}
           </small>
         </span>
+        <UserUsage user={user} />
         <span className="admin-user-chevron" aria-hidden="true">
           ⌄
         </span>

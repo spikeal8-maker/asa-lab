@@ -438,7 +438,7 @@ function CrmCardBody(subject: CrmCardProps) {
                       (profile.kind === 'account'
                         ? profile.linkedIdentities.some((i) => i.kind === 'student') ||
                           profile.teachingClasses?.length
-                          ? 'Учебные места и преподавательские классы — в разделе «Безопасность и доступ»'
+                          ? 'Классы и учебные работы доступны в разделе «Классы»'
                           : 'Связанные учебные места и преподавательские классы не найдены'
                         : 'Не указан'))
                     )}

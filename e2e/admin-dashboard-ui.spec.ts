@@ -42,13 +42,49 @@ async function fixture(page: Page) {
     if (!url.pathname.startsWith('/api/')) {
       const file = resolve(
         dist,
-        `.${decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname)}`,
+        `.${decodeURIComponent(['/', '/recover-account'].includes(url.pathname) ? '/index.html' : url.pathname)}`,
       );
       if (!file.startsWith(`${dist}${sep}`) || !existsSync(file)) return route.abort();
       return route.fulfill({ path: file });
     }
     const reply = (data: unknown, status = 200) => route.fulfill({ json: data, status });
     const path = url.pathname;
+    if (path === '/api/crm/v1/requests')
+      return reply({
+        items: [
+          {
+            kind: 'account',
+            id: WORKSPACE,
+            targetId: OTHER,
+            name: 'Ирина Семёнова',
+            username: 'irina',
+            status: 'active',
+            isPlatformAdmin: false,
+            classTitle: null,
+            title: 'Моя первая игра',
+            at: '2026-10-24T11:14:00Z',
+            operation: 'chat',
+            provider: 'ollama',
+            model: 'test-model',
+            actual: null,
+            input: '208',
+            output: '641',
+            durationMs: 4300,
+            state: 'succeeded',
+            image: false,
+            error: null,
+          },
+        ],
+        next: null,
+      });
+    if (path.endsWith('/requests/' + WORKSPACE))
+      return reply({
+        title: 'Моя первая игра',
+        question: 'Сделай игру',
+        answer: 'Готово',
+        imageReady: false,
+        files: [{ name: 'game.html', version: 2 }],
+      });
     if (path.startsWith('/api/crm/v1/responsibilities/')) {
       const [, , , , , kind, scope, target] = path.split('/');
       return reply({
@@ -61,8 +97,50 @@ async function fixture(page: Page) {
         allowedRoles: kind === 'classroom' ? ['co_teacher'] : ['member', 'educator'],
       });
     }
+    if (path === '/api/crm/v1/recover') return reply({ changed: true }, 201);
+    if (path === '/api/crm/v1/users/account/' + OTHER + '/access')
+      return reply({
+        action: 'issue',
+        token: 'x'.repeat(43),
+        expiresAt: new Date(Date.now() + 900000).toISOString(),
+      });
     if (path.startsWith('/api/crm/v1/users/')) {
       const kind = path.includes('/student/') ? 'student' : 'account';
+      if (path.endsWith('/classes'))
+        return reply({
+          items: [
+            {
+              id: SCHOOL,
+              role: 'student',
+              title: 'Программирование и робототехника',
+              status: 'active',
+              seatId: WORKSPACE,
+              name: 'Ирина',
+              access: 'active',
+              projects: 2,
+              requests: 8,
+              assignments: 3,
+              work: [
+                {
+                  title: 'Мой робот',
+                  personal: false,
+                  projectId: OTHER,
+                  module: 'robotics',
+                  submitted: true,
+                  at: '2026-10-28T09:00:00Z',
+                },
+              ],
+              actions: [
+                {
+                  action: 'project.saved',
+                  title: 'Мой робот',
+                  at: '2026-10-28T08:34:11Z',
+                  count: 3,
+                },
+              ],
+            },
+          ],
+        });
       if (path.endsWith('/dashboard')) return reply(crmDashboardFixture(kind));
       if (path.endsWith('/email') || path.endsWith('/email/cancel'))
         return reply({
@@ -452,6 +530,11 @@ async function fixture(page: Page) {
               matchedCount: 61,
               items: catalog.items.map((item) => ({
                 ...item,
+                aiRequests: item.kind === 'account' ? 3 : 1,
+                aiLastAt: '2026-10-25T10:00:00Z',
+                aiInputTokens: '241',
+                aiOutputTokens: '1265',
+                classIds: [SCHOOL],
                 acquisitionLatest: {
                   source: 'school',
                   medium: 'email',
@@ -506,6 +589,7 @@ async function fixture(page: Page) {
       const user = catalogUserFixture('account', '20000000-0000-4000-8000-000000000002');
       return reply({
         ...user.account,
+        email: 'profile@example.test',
         firstAuthenticatedAt: user.createdAt,
         organizations: [],
         sessions: [],
@@ -865,7 +949,8 @@ for (const width of [1440, 1024, 390, 320]) {
     const card = account.getByRole('region', { name: 'Полная карточка пользователя', exact: true });
     await expect(card.getByRole('textbox', { name: 'Имя', exact: true })).toHaveValue(/Полное имя/);
     await expect(card.getByText('36 лет', { exact: true })).toBeVisible();
-    await expect(account.getByRole('tab')).toHaveCount(8);
+    await expect(account.getByRole('tab')).toHaveCount(9);
+    await expect(account.getByRole('tab', { name: 'Классы', exact: true })).toBeVisible();
     await expect(card.getByRole('navigation', { name: 'Разделы CRM' })).toHaveCount(0);
     await card
       .getByRole('textbox', { name: 'Имя', exact: true })
@@ -915,7 +1000,15 @@ for (const width of [1440, 1024, 390, 320]) {
     await noPageOverflow(page);
     if (width === 1440 || width === 390)
       await page.screenshot({ path: `${evidence}/crm-access-${width}.png`, fullPage: true });
+    await account.getByRole('tab', { name: 'Классы', exact: true }).click();
+    await account.getByRole('button', { name: /Программирование и робототехника/ }).click();
+    await expect(account.getByText('Сохранён проект', { exact: false }).first()).toBeVisible();
+    await noPageOverflow(page);
+    if (width === 1440 || width === 390)
+      await page.screenshot({ path: `${evidence}/crm-classes-${width}.png`, fullPage: true });
     await account.getByRole('tab', { name: 'Переписка с ИИ', exact: true }).click();
+    await account.getByRole('button', { name: /Моя первая игра/ }).click();
+    await expect(account.getByText('Сделай игру', { exact: true })).toBeVisible();
     await expect(
       account.getByText('Очень длинный вопрос ученика:', { exact: false }),
     ).toBeVisible();
@@ -1398,3 +1491,46 @@ test('catalog CSV cancellation blocks a late download', async ({ page }) => {
   await expect(page.getByText('CSV: до 10 000 записей', { exact: false })).toBeVisible();
   expect(downloads).toBe(0);
 });
+
+for (const width of [1440, 390]) {
+  test(`CRM request opens account and administrator-assisted recovery at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const f = await fixture(page);
+    f.directory();
+    await page.goto('/#/admin/users');
+    await page.getByRole('button', { name: 'Последние запросы ИИ', exact: true }).click();
+    const feed = page.getByRole('region', { name: 'Журнал запросов ИИ' }).first();
+    const batch = feed.getByRole('combobox', { name: 'Запросов на странице' });
+    await expect(batch).toHaveValue('20');
+    await batch.selectOption('150');
+    await feed.getByRole('button', { name: /Моя первая игра/ }).click();
+    await expect(feed.getByText('Сделай игру', { exact: true })).toBeVisible();
+    await noPageOverflow(page);
+    await page.screenshot({ path: `${evidence}/crm-requests-${width}.png` });
+    await feed.getByRole('button', { name: 'Открыть карточку: Ирина Семёнова' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Доступ и восстановление' }).click();
+    const support = dialog.getByRole('region', { name: 'Восстановление и удаление' });
+    await support.getByRole('button', { name: 'Создать ссылку восстановления' }).click();
+    await expect(
+      support.getByRole('button', { name: 'Создать ссылку восстановления' }),
+    ).toBeEnabled();
+    await support.scrollIntoViewIfNeeded();
+    expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await page.screenshot({ path: `${evidence}/crm-support-${width}.png` });
+    await support.getByLabel('Основание для журнала').fill('Контрольный пример');
+    await support.getByLabel('Ваш пароль администратора').fill('fixture password');
+    await support.getByRole('button', { name: 'Создать ссылку восстановления' }).click();
+    const link = await support.getByLabel(/Ссылка видна один раз/).inputValue();
+    expect(link).toBe('http://127.0.0.1:4612/recover-account#' + 'x'.repeat(43));
+    await page.goto(link);
+    await expect(page.getByRole('heading', { name: 'Новый пароль' })).toBeVisible();
+    await expect(page).toHaveURL('http://127.0.0.1:4612/recover-account');
+    await page.getByLabel('Новый пароль', { exact: true }).fill('new fixture password');
+    await page.getByLabel('Повторите пароль').fill('new fixture password');
+    await page.getByRole('button', { name: 'Сохранить новый пароль' }).click();
+    await expect(page.getByRole('heading', { name: 'Пароль изменён' })).toBeVisible();
+  });
+}

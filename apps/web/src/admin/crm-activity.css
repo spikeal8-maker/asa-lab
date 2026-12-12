@@ -265,3 +265,63 @@
   max-width: 100%;
   object-fit: contain;
 }
+
+.crm-class-work button,
+.crm-profile-actions button {
+  margin-top: 6px;
+  padding: 8px 12px;
+  min-height: 38px;
+  border: 1px solid #9db5c8;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  white-space: normal;
+}
+.crm-profile-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  margin-bottom: 12px;
+}
+.crm-profile-actions span {
+  margin-right: auto;
+}
+.crm-profile-actions button {
+  margin-top: 0;
+  font-size: 13px;
+}
+@media (max-width: 600px) {
+  .crm-user-dialog .admin-crm-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .crm-user-dialog .admin-crm-facts dd {
+    overflow-wrap: anywhere;
+  }
+  .crm-user-dialog .admin-user-tabs.asa-system-tabs {
+    gap: 4px;
+  }
+  .crm-user-dialog .admin-user-tabs.asa-system-tabs button {
+    font-size: 12px;
+    white-space: normal;
+    padding-inline: 8px;
+  }
+  .crm-user-dialog .crm-full-card {
+    padding: 8px;
+  }
+  .crm-user-dialog .crm-user-dialog-content {
+    padding: 9px;
+  }
+  .crm-profile-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .crm-profile-actions span {
+    grid-column: 1/-1;
+  }
+}

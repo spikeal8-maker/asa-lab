@@ -457,3 +457,18 @@ it('carries the exact AI window and model to the first page, filters students an
   expect(window.location.hash).toBe('#/admin/users');
   window.history.replaceState(null, '', '#/');
 });
+
+it('offers a 20 row default and composes a 150-row batch through authorized keyset pages', async () => {
+  const rows = Array.from({ length: 150 }, (_, i) => catalogUserFixture('student', 'seat-' + i));
+  const api = vi
+    .spyOn(adminApi, 'users')
+    .mockResolvedValueOnce(ok(catalogPageFixture(rows.slice(0, 20), 'next-20')))
+    .mockResolvedValueOnce(ok(catalogPageFixture(rows.slice(0, 100), 'next-100')))
+    .mockResolvedValueOnce(ok(catalogPageFixture(rows.slice(100))));
+  await show();
+  expect(api.mock.calls[0]?.[0].limit).toBe(20);
+  await select('Загружать по', '150');
+  expect(api.mock.calls[1]?.[0]).toMatchObject({ limit: 100, cursor: null });
+  expect(api.mock.calls[2]?.[0]).toMatchObject({ limit: 50, cursor: 'next-100' });
+  expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(150);
+});
