@@ -1,7 +1,7 @@
 import { isAiAnalytics } from '@asa-lab/contracts';
 import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { applyPlan, planMigrations } from '../../tools/migrate.mjs';
 let db: PGlite, admin: string;
 const plan = planMigrations('migrations');
@@ -149,6 +149,20 @@ it('uses Moscow midnight, distinct owners, exact known totals, missing data and 
   expect((await report(admin, '2026-01-01', '2026-01-07')).series.map((x) => x.requests)).toEqual([
     0, 0, 0, 0, 0, 0, 0,
   ]);
+});
+it('counts only elapsed requests at 01:10 Moscow while UTC is still on the previous date', async () => {
+  // The same Moscow day contains a request at 00:40 and another at 23:59:59.
+  const instant = Date.parse('2026-04-04T22:10:00Z');
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(instant);
+  try {
+    const data = await report(admin, to, to);
+    expect(Date.parse(data.generatedAt)).toBe(instant);
+    expect(data.requests).toBe(1);
+    expect(data.series.map((point) => point.requests)).toEqual([1, ...Array(23).fill(0)]);
+    expect(data.recent.map((event) => event.model)).toEqual(['b']);
+  } finally {
+    clock.mockRestore();
+  }
 });
 it('matches the model drill-down, including registered adults and excluding them without an age predicate', async () => {
   const f = { aiFrom: from, aiTo: to, aiUse: 'yes', aiModel: 'a' };

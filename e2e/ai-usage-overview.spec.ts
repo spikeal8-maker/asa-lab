@@ -942,7 +942,18 @@ test(
       // Compare both calendar reports with the same fixture, including during
       // the three hours when Moscow and UTC are on different dates.
       await page.getByRole('button', { name: 'Вернуться к аналитике по Москве' }).click();
-      await page.getByRole('button', { name: '30 дней', exact: true }).click();
+      const [response] = await Promise.all([
+        page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          if (url.pathname !== ENDPOINT) return false;
+          const from = url.searchParams.get('from');
+          const to = url.searchParams.get('to');
+          return !!from && !!to && Date.parse(to) - Date.parse(from) === 29 * 86400000;
+        }),
+        page.getByRole('button', { name: '30 дней', exact: true }).click(),
+      ]);
+      expect(response.status()).toBe(200);
+      const snapshot = await response.json();
       // The 30-day window includes the fixture immediately before the UTC week.
       // Compare the exact selected Moscow dates, including near midnight.
       const bounds = await page
@@ -950,13 +961,18 @@ test(
         .evaluateAll((nodes) => nodes.map((node) => (node as HTMLInputElement).value));
       expect(bounds).toHaveLength(2);
       expect(Date.parse(bounds[1]!) - Date.parse(bounds[0]!)).toBe(29 * 86400000);
+      expect(snapshot).toMatchObject({ schemaVersion: 2, from: bounds[0], to: bounds[1] });
+      // From 00:00 to 03:00 Moscow the upper UTC fixture falls on the selected
+      // day but is still in the future. Compare at the exact API snapshot time.
       const moscow = await db.query<{ requests: number }>(
         `SELECT count(*)::integer AS requests FROM ai_usage_journal
          WHERE admitted_at >= ($1::date::timestamp AT TIME ZONE 'Europe/Moscow')
-           AND admitted_at < (($2::date + 1)::timestamp AT TIME ZONE 'Europe/Moscow')`,
-        bounds,
+           AND admitted_at < (($2::date + 1)::timestamp AT TIME ZONE 'Europe/Moscow')
+           AND admitted_at <= $3::timestamptz`,
+        [...bounds, snapshot.generatedAt],
       );
       expect(moscow.rows[0]!.requests).toBeGreaterThanOrEqual(fixture.requests);
+      expect(snapshot.requests).toBe(moscow.rows[0]!.requests);
       await expect(page.locator('.aia-kpis [data-testid="ai-usage-requests"] b')).toHaveText(
         String(moscow.rows[0]!.requests),
       );
