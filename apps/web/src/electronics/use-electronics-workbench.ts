@@ -39,7 +39,6 @@ import {
   familySearchText,
   renderedSize,
   selectedFamilyVariant,
-  visualAsset,
   workbenchCatalog,
   type ComponentCategory,
   type ComponentVisualState,
@@ -122,7 +121,8 @@ import {
   type TerminalRef,
   type VertexDrag,
 } from './workbench-model';
-import { calculateLiveSimulation, calculateSimulationPreflight } from './live-simulation';
+import { calculateLiveSimulation } from './live-simulation';
+import { useStoppedLedWarmup, useStoppedSimulationPreflight } from './stopped-simulation-preflight';
 import type {
   ElectronicsLiveSimulationWorkerController,
   LiveSimulationInputBudget,
@@ -135,7 +135,6 @@ import {
   simulationFailureMessage,
   type SimulationStatusMessage,
 } from './simulation-failure';
-import { warmProductionAsset } from './production-asset-contracts';
 import { unlockPiezoAudio, usePiezoAudio } from './use-piezo-audio';
 import {
   applyRuntimeComponentOverrides,
@@ -1188,9 +1187,9 @@ export function useElectronicsWorkbenchHost(
           lastCircuitMessage = null;
           setGenerationPending(true);
           setCommittedHorizonMicroseconds(0);
-          ledPresentation.reset();
+          const rate = simulationPacing.read().rate;
+          ledPresentation.reset(rate);
           if (simulationPacing.explicit) {
-            const rate = simulationPacing.read().rate;
             ledPresentation.setPlaybackRate(rate, Math.round(window.performance.now() * 1000));
             if (rate === 0) {
               simulationPacing.request(0);
@@ -1275,7 +1274,7 @@ export function useElectronicsWorkbenchHost(
             ledPresentation.acceptSnapshot(nextResult, latestCommittedHorizon);
           }
           observeReanchor();
-          const message = circuitStateMessage(nextResult);
+          const message = circuitStateMessage(nextResult, lastCircuitMessage);
           if (message !== lastCircuitMessage) {
             lastCircuitMessage = message;
             setSimulationMessage(message);
@@ -1390,42 +1389,13 @@ export function useElectronicsWorkbenchHost(
   );
   usePiezoAudio(runtimeDocument, nativeOpticalPresentation, simulationRunning);
 
-  const staticPreflightResult = useMemo(() => {
-    if (!document || simulationRunning) return null;
-    const runningDocument = {
-      ...document,
-      simulation: { ...document.simulation, running: true },
-    };
-    return calculateSimulationPreflight(runningDocument);
-  }, [document, simulationRunning]);
+  const stoppedPreflight = useStoppedSimulationPreflight(
+    projectId,
+    document,
+    !simulationRunning && status === 'ready',
+  );
 
-  useEffect(() => {
-    if (!document || !staticPreflightResult || status !== 'ready') return;
-    const timer = window.setTimeout(() => {
-      const previewByComponent = new Map(
-        staticPreflightResult.components.map((componentResult) => [
-          componentResult.componentId,
-          componentResult,
-        ]),
-      );
-      for (const component of document.components) {
-        if (component.kind !== 'led') continue;
-        const entry = catalogEntry(component);
-        const componentResult = previewByComponent.get(component.id);
-        if (!entry || !componentResult) continue;
-        const state = ordinaryLedVisualState(componentResult);
-        const visualComponent = {
-          ...component,
-          stateProperties: {
-            ...component.stateProperties,
-            ledBrightness: Math.round(clamp(componentResult.brightness ?? 0, 0, 100)),
-          },
-        };
-        warmProductionAsset(visualAsset(entry, visualComponent, state));
-      }
-    }, 120);
-    return () => window.clearTimeout(timer);
-  }, [document, staticPreflightResult, status]);
+  useStoppedLedWarmup(document, stoppedPreflight.result);
 
   async function toggleSimulationWithAudio(): Promise<void> {
     if (!simulationRunning) {
@@ -3713,7 +3683,7 @@ export function useElectronicsWorkbenchHost(
     for (const item of result?.components ?? []) map.set(item.componentId, item);
     return map;
   }, [result]);
-  const diagnosticResult = simulationRunning ? result : (staticPreflightResult ?? result);
+  const diagnosticResult = simulationRunning ? result : stoppedPreflight.result;
   const runtimePresentationResultByComponent = useMemo(
     () => (simulationRunning ? resultByComponent : new Map<string, ComponentResult>()),
     [resultByComponent, simulationRunning],
@@ -3925,7 +3895,10 @@ export function useElectronicsWorkbenchHost(
       return nativeOpticalPresentation.readClock() / 1000;
     },
     simulationStatus: simulationRunning && generationPending ? 'starting' : simulationStatus,
-    simulationMessage,
+    simulationMessage:
+      !simulationRunning && stoppedPreflight.error
+        ? simulationFailureMessage(stoppedPreflight.error)
+        : simulationMessage,
     libraryOpen,
     setLibraryOpen,
     libraryQuery,

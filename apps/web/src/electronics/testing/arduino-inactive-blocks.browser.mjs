@@ -14,11 +14,7 @@ const worker = await build({
   write: false,
   format: 'esm',
   platform: 'browser',
-  alias: {
-    '@asa-lab/electronics': resolve('contexts/electronics/index.ts'),
-    '@asa-lab/electronics/engine': resolve('contexts/electronics/engine.ts'),
-    '@asa-lab/electronics/simulation': resolve('contexts/electronics/simulation.ts'),
-  },
+  tsconfig: resolve('tsconfig.base.json'),
 });
 const result = await build({
   stdin: {
@@ -77,12 +73,12 @@ const result = await build({
       let stored=JSON.stringify(legacy), root;
       window.fixture={S,A,activeArduinoGraph,legacy,mount:()=>{
         root=createRoot(document.getElementById('app'));
-        function Demo(){const [mode,setMode]=React.useState('blocks');return <>
+        function Demo(){const programWorkspaceRef=React.useRef(null);const [mode,setMode]=React.useState('blocks');return <>
           <button id="mode" onClick={()=>setMode(mode==='blocks'?'text':'blocks')}>mode</button>
           <button id="undo" onClick={()=>S.common.getMainWorkspace().undo(false)}>Undo</button>
           <button id="redo" onClick={()=>S.common.getMainWorkspace().undo(true)}>Redo</button>
           {mode==='blocks'?<div className="arduino-block-editor" style={{height:650,'--arduino-flyout-width':'100px'}}>
-            <ScratchWorkspace initialWorkspace={stored} category="control" flyoutWidth={100} paletteScale={0.45}
+            <ScratchWorkspace initialWorkspace={stored} inputPins={[]} programWorkspaceRef={programWorkspaceRef} category="control" flyoutWidth={100} paletteScale={0.45}
               onChange={(state,source)=>{stored=state;window.latest={state,source};window.publishes=(window.publishes||0)+1}}/>
           </div>:<textarea aria-label="source" readOnly value={window.latest?.source}/>}
         </>};root.render(<Demo/>);
@@ -93,10 +89,7 @@ const result = await build({
   format: 'iife',
   platform: 'browser',
   jsx: 'automatic',
-  alias: {
-    '@asa-lab/electronics': resolve('contexts/electronics/index.ts'),
-    '@asa-lab/electronics/engine': resolve('contexts/electronics/engine.ts'),
-  },
+  tsconfig: resolve('tsconfig.base.json'),
   define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
   plugins: [
     {
@@ -147,7 +140,17 @@ try {
     });
     await page.addScriptTag({ content: result.outputFiles[0].text });
     await page.evaluate(() => window.fixture.mount());
-    await page.waitForFunction(() => window.latest);
+    await page.waitForFunction(() =>
+      window.fixture.S.common.getMainWorkspace()?.getBlockById('loop'),
+    );
+    await page.evaluate(() => {
+      const { S, A } = window.fixture;
+      const workspace = S.common.getMainWorkspace();
+      window.latest = {
+        source: A.generateArduinoCode(workspace),
+        state: JSON.stringify(S.serialization.workspaces.save(workspace)),
+      };
+    });
     await page.waitForTimeout(250);
     await page.evaluate((width) => {
       const w = window.fixture.S.common.getMainWorkspace();
@@ -368,16 +371,33 @@ try {
     await page.waitForFunction((source) => window.latest.source === source, initial.source);
     await page.screenshot({ path: resolve(output, `${width}-reconnected.png`) });
     const saved = await page.evaluate(() => JSON.parse(window.latest.state));
+    // A restore deliberately fires no onChange. Inspect each new workspace
+    // directly so an old published value cannot hide a lost block or input.
+    const readMountedProgram = async (previousId) => {
+      await page.waitForFunction((previous) => {
+        const w = window.fixture.S.common.getMainWorkspace();
+        return w && w.id !== previous && Boolean(w.getBlockById('loop'));
+      }, previousId);
+      const program = await page.evaluate(() => {
+        const { S, A } = window.fixture;
+        const w = S.common.getMainWorkspace();
+        return {
+          id: w.id,
+          state: S.serialization.workspaces.save(w),
+          source: A.generateArduinoCode(w),
+        };
+      });
+      assert.deepEqual(program.state, saved);
+      assert.equal(program.source, initial.source);
+      return program.id;
+    };
+    const original = await page.evaluate(() => window.fixture.S.common.getMainWorkspace().id);
     await page.click('#mode');
     await page.waitForSelector('textarea');
     await page.click('#mode');
-    await page.waitForSelector('.blocklyMainBackground');
-    await page.waitForTimeout(250);
-    assert.deepEqual(await page.evaluate(() => JSON.parse(window.latest.state)), saved);
-    assert.equal(await page.evaluate(() => window.latest.source), initial.source);
+    const restored = await readMountedProgram(original);
     await page.evaluate(() => window.fixture.reopen());
-    await page.waitForTimeout(300);
-    assert.deepEqual(await page.evaluate(() => JSON.parse(window.latest.state)), saved);
+    await readMountedProgram(restored);
     // Remove both roots, retaining their pupil chains: rootless fallback becomes active.
     await page.evaluate(() => {
       const { S } = window.fixture,

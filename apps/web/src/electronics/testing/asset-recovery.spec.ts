@@ -546,6 +546,45 @@ describe('ordinary image mount lifecycle', () => {
       },
     };
   }
+  it.each(['online', 'quiet', 'remount'] as const)(
+    'shares the terminal SVG failure with a late catalog consumer until %s recovery',
+    async (recovery) => {
+      const stage = mount();
+      const catalog = mount();
+      const asset = '/assets/electronics/late-generator-' + recovery + '.svg';
+      const svg = readFileSync(
+        resolve(process.cwd(), 'apps/web/public' + catalogEntry('signal-generator')!.asset),
+        'utf8',
+      );
+      const invalid = { ok: true, text: async () => '<html>bad asset</html>' };
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce(invalid)
+        .mockResolvedValueOnce(invalid)
+        .mockResolvedValueOnce(invalid)
+        .mockResolvedValue({ ok: true, text: async () => svg });
+      vi.stubGlobal('fetch', fetch);
+      await stage.render(asset, [], 'signal-generator');
+      await stage.advance(650);
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(stage.host.querySelector('[data-owner-svg-status="failed"]')).not.toBeNull();
+      if (recovery === 'remount') stage.unmount();
+      await catalog.render(asset, [], 'signal-generator');
+      if (recovery !== 'remount') {
+        await catalog.advance(800);
+        expect(fetch).toHaveBeenCalledTimes(3);
+        expect(catalog.host.querySelector('[data-owner-svg-status="failed"]')).not.toBeNull();
+        if (recovery === 'online') {
+          await act(async () => {
+            window.dispatchEvent(new Event('online'));
+          });
+        } else await catalog.advance(3_000);
+        expect(stage.host.querySelector('[data-testid="signal-generator-runtime"]')).not.toBeNull();
+      }
+      expect(fetch).toHaveBeenCalledTimes(4);
+      expect(catalog.host.querySelector('[data-testid="signal-generator-runtime"]')).not.toBeNull();
+    },
+  );
   it('unmounts both ultrasonic images before loading the replacement variant', async () => {
     const fixture = mount();
     const ping = catalogEntry('ultrasonic-sensor')!;
