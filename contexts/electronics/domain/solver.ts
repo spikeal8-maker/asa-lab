@@ -3686,7 +3686,7 @@ function solveCircuitStep(
     l298nDevices.length === 0 ? undefined : createL298nInputDriveResolver(l298nDriveContext);
   const resolveL298nLogicSource =
     l298nDevices.length === 0 ? undefined : createL298nLogicSourceResolver(l298nDriveContext);
-  const l298nConnectedOutputs =
+  const l298nConnectedTerminals =
     l298nDevices.length === 0
       ? undefined
       : new Map(
@@ -3695,7 +3695,7 @@ function solveCircuitStep(
               [
                 component.id,
                 new Set(
-                  ['OUT1', 'OUT2', 'OUT3', 'OUT4'].filter(
+                  terminalsForComponent(component).filter(
                     (pin) =>
                       (netlist.terminalsByNode.get(physicalNodeIndex(component, pin))?.length ??
                         0) > 1,
@@ -3717,7 +3717,7 @@ function solveCircuitStep(
         ]),
       ),
       drivenTerminals: resolveL298nInputDrive?.(component, terminals) ?? new Set<Terminal>(),
-      connectedOutputs: l298nConnectedOutputs!.get(component.id)!,
+      connectedTerminals: l298nConnectedTerminals!.get(component.id)!,
       externalLogicSourcePresent:
         resolveL298nLogicSource?.(component, (other, terminal) =>
           voltageFrom(values, physicalNodeIndex(other, terminal)),
@@ -4456,7 +4456,7 @@ function solveCircuitStep(
           l298n &&
           ((l298n.channelA === 'unknown' && (terminal === 'OUT1' || terminal === 'OUT2')) ||
             (l298n.channelB === 'unknown' && (terminal === 'OUT3' || terminal === 'OUT4'))) &&
-          !l298nConnectedOutputs?.get(component.id)?.has(terminal)
+          !l298nConnectedTerminals?.get(component.id)?.has(terminal)
         )
           continue;
         terminalVoltages[terminal] = round(physicalVoltageAt(component, terminal));

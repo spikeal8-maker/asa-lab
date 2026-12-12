@@ -50,8 +50,8 @@ export interface L298nIterationState {
 export interface L298nOperatingPoint {
   readonly terminalVoltages: Readonly<Record<Terminal, number>>;
   readonly drivenTerminals: ReadonlySet<string>;
-  /** Open output pins cannot drive another net. Unspecified means both channels are observable. */
-  readonly connectedOutputs?: ReadonlySet<Terminal>;
+  /** Pins sharing a physical net with another terminal. Omission keeps all limits in force. */
+  readonly connectedTerminals?: ReadonlySet<Terminal>;
   readonly externalLogicSourcePresent?: boolean;
 }
 export interface L298nObservation {
@@ -225,7 +225,7 @@ export function l298nUnresolvedInputs(
   channelB: L298nChannelState,
   point: L298nOperatingPoint,
 ): Terminal[] {
-  const outputs = point.connectedOutputs;
+  const outputs = point.connectedTerminals;
   const pins: Terminal[] = [];
   if (channelA.mode === 'unknown' && (!outputs || outputs.has('OUT1') || outputs.has('OUT2'))) {
     if (!config.enaJumperInstalled) pins.push('ENA');
@@ -259,6 +259,11 @@ export function l298nFailureMessage(
   if (state.voltageOutOfRange) {
     const voltage = (pin: string) => point.terminalVoltages[pin] - point.terminalVoltages['GND'];
     if (
+      voltage('+12V') < L298N_BOARD_PROFILE.minimumSupplyVoltageVolt ||
+      voltage('+12V') > L298N_BOARD_PROFILE.motorMaximumVolt
+    )
+      return 'L298N: напряжение силового питания вне допустимого диапазона. Проверьте напряжение и полярность батареи на +12V и GND.';
+    if (
       config.regulatorJumperInstalled &&
       voltage('+12V') > L298N_BOARD_PROFILE.regulator.maximumInputVolt
     )
@@ -268,11 +273,6 @@ export function l298nFailureMessage(
       voltage('+5V') > L298N_BOARD_PROFILE.logicMaximumVolt
     )
       return 'L298N: напряжение на +5V вне допустимого диапазона. Проверьте полярность и питание логики относительно GND.';
-    if (
-      voltage('+12V') < L298N_BOARD_PROFILE.minimumSupplyVoltageVolt ||
-      voltage('+12V') > L298N_BOARD_PROFILE.motorMaximumVolt
-    )
-      return 'L298N: напряжение силового питания вне допустимого диапазона. Проверьте напряжение и полярность батареи на +12V и GND.';
     return 'L298N: напряжение управляющего входа вне допустимого диапазона. Проверьте уровень IN/EN относительно GND и общий минус источников.';
   }
   if (issue.overCurrent) {
@@ -449,12 +449,17 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
       motorVolt > L298N_BOARD_PROFILE.motorMaximumVolt ||
       (config.regulatorJumperInstalled &&
         regulatorInputVolt > L298N_BOARD_PROFILE.regulator.maximumInputVolt) ||
-      controls.some(
-        (pin) =>
-          !Number.isFinite(v(pin) - ground) ||
-          v(pin) - ground < L298N_INPUT_PROFILE.minimumVoltageVolt ||
-          v(pin) - ground > L298N_INPUT_PROFILE.maximumVoltageVolt,
-      );
+      controls.some((pin) => {
+        const voltage = v(pin) - ground;
+        if (!Number.isFinite(voltage)) return true;
+        // An open pin has only the numerical shunt to the solver reference.
+        // Connected pins still need rating checks even if no driver was recognized.
+        if (point.connectedTerminals && !point.connectedTerminals.has(pin)) return false;
+        return (
+          voltage < L298N_INPUT_PROFILE.minimumVoltageVolt ||
+          voltage > L298N_INPUT_PROFILE.maximumVoltageVolt
+        );
+      });
     // A change of bridge arms invalidates voltages measured with the old stamp.
     // Evaluate that channel's diodes on the next matrix, including during coast.
     const matchingRails = {
@@ -463,6 +468,16 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
     };
     const flybackMask = FLYBACK_EDGES.reduce((mask, [anode, cathode, channel], index) => {
       if (!matchingRails[channel]) return mask;
+      // Without a winding or a conducting bridge an isolated output has no
+      // return path. Its numerical reference is not a source of flyback current.
+      const bridge = channel === 'A' ? channelA : channelB;
+      const output = anode === 'GND' ? cathode : anode;
+      if (
+        bridge.firstRail === null &&
+        point.connectedTerminals &&
+        !point.connectedTerminals.has(output)
+      )
+        return mask;
       const anodeVolt = v(anode);
       const cathodeVolt = v(cathode);
       const overdrive = anodeVolt - cathodeVolt - L298N_FLYBACK_PROFILE.forwardVoltageVolt;

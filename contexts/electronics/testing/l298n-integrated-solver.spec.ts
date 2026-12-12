@@ -205,6 +205,68 @@ describe('L298N real ASA Lab netlist -> shared DC solver', () => {
       expect((reverse ? -1 : 1) * motor.current).toBeGreaterThan(0);
     },
   );
+  it.each([1.5, 9])(
+    'keeps open pins independent of the reference chosen by source order at %s V',
+    (volts) => {
+      const doc = oneMotor(9, false);
+      const aux = base('aux', 'source', volts);
+      const runs = [
+        [aux, ...doc.components],
+        [...doc.components, aux],
+      ].map((components) => {
+        const result = analyseCircuit(
+          {
+            ...doc,
+            components,
+            connections: [...doc.connections, wire('aux-ground', 'aux', 'a', 'driver', 'GND')],
+          },
+          { simulationTimeMs: 500 },
+        );
+        expect(result.status, JSON.stringify(result.diagnostics)).toBe('solved');
+        expect(result.quality.passed).toBe(true);
+        const driver = result.components.find((component) => component.componentId === 'driver')!;
+        expect(driver.terminalCurrents?.OUT3).toBe(0);
+        expect(driver.terminalCurrents?.OUT4).toBe(0);
+        const motor = result.components.find((component) => component.componentId === 'motor')!;
+        expect(motor.current).toBeGreaterThan(0);
+        return motor.current;
+      });
+      expect(runs[0]).toBeCloseTo(runs[1]!, 6);
+    },
+  );
+
+  it('rejects an excessive voltage on a connected input even without a load on that channel', () => {
+    const doc = oneMotor(9, false);
+    const result = solveCircuit({
+      ...doc,
+      connections: [...doc.connections, wire('bad-input', 'driver', '+12V', 'driver', 'IN3')],
+    });
+    expect(result.status).toBe('unsupported');
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: 'unsupported_topology',
+        message: expect.stringContaining('управляющего входа'),
+      }),
+    );
+  });
+
+  it.each([
+    [13, 'Снимите 5V_EN'],
+    [36, 'силового питания вне допустимого диапазона'],
+  ] as const)(
+    'reports the limiting supply rating at %i V with 5V_EN installed',
+    (motorVolt, reason) => {
+      const result = solveCircuit(harness({ motorVolt, regulatorJumperInstalled: true }));
+      expect(result.status).toBe('unsupported');
+      expect(result.diagnostics).toContainEqual(
+        expect.objectContaining({
+          code: 'unsupported_topology',
+          message: expect.stringContaining(reason),
+        }),
+      );
+    },
+  );
+
   it('keeps a 6 V holder solved at regulator dropout and explains why the motor is stopped', () => {
     const result = analyseCircuit(oneMotor(6, false), { simulationTimeMs: 500 });
     expect(result.quality.passed).toBe(true);
