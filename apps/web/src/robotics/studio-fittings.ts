@@ -2,19 +2,75 @@ import * as THREE from 'three';
 import type { StudioRoverSettings } from './studio-rover';
 export type Fitting = NonNullable<StudioRoverSettings['fittings']>[number];
 
-export const fittingLabels: Record<Fitting['type'], string> = {
-  screw8: 'Винт M3×8',
-  screw30: 'Винт M3×30',
-  nut: 'Гайка M3',
-  spacer30: 'Стойка M3×30',
-};
-// The mounting plane is the underside of the head, nut or spacer.
+// Dimensions in mm. The mounting plane is the underside of the head or ring.
+// Radius is measured to the corners for hexagonal parts, bore is an inner radius.
+interface FittingProfile {
+  kind: 'screw' | 'spacer' | 'washer' | 'nut';
+  shape: 'circle' | 'hex';
+  height: number;
+  radius: number;
+  bore: number;
+  shaft: number;
+  shaftRadius: number;
+  label: string;
+}
+const screw = (shaft: number) =>
+  ({
+    kind: 'screw',
+    shape: 'circle',
+    height: 3,
+    radius: 2.75,
+    bore: 0,
+    shaft,
+    shaftRadius: 1.5,
+    label: 'Винт M3×' + shaft,
+  }) as const;
+const spacer = (height: number) =>
+  ({
+    kind: 'spacer',
+    shape: 'hex',
+    height,
+    radius: 5 / Math.sqrt(3),
+    bore: 1.5,
+    shaft: 0,
+    shaftRadius: 0,
+    label: 'Стойка M3×' + height,
+  }) as const;
+
 export const fittingDimensions = {
-  screw8: { height: 3, shaft: 8 },
-  screw30: { height: 3, shaft: 30 },
-  nut: { height: 2.4, shaft: 0 },
-  spacer30: { height: 30, shaft: 0 },
-} as const;
+  screw8: screw(8),
+  screw12: screw(12),
+  screw16: screw(16),
+  screw20: screw(20),
+  screw30: screw(30),
+  nut: {
+    kind: 'nut',
+    shape: 'hex',
+    height: 2.4,
+    radius: 5.5 / Math.sqrt(3),
+    bore: 1.5,
+    shaft: 0,
+    shaftRadius: 0,
+    label: 'Гайка M3',
+  },
+  washer: {
+    kind: 'washer',
+    shape: 'circle',
+    height: 0.5,
+    radius: 3.5,
+    bore: 1.6,
+    shaft: 0,
+    shaftRadius: 0,
+    label: 'Шайба M3 · 3,2×7×0,5 мм',
+  },
+  spacer10: spacer(10),
+  spacer20: spacer(20),
+  spacer30: spacer(30),
+} as const satisfies Record<Fitting['type'], FittingProfile>;
+
+export const fittingLabels = Object.fromEntries(
+  Object.entries(fittingDimensions).map(([type, profile]) => [type, profile.label]),
+) as Record<Fitting['type'], string>;
 
 // Display geometry in millimetres. Threads are represented by a smooth bore.
 function hexagon(radius: number) {
@@ -25,19 +81,24 @@ function hexagon(radius: number) {
   );
 }
 function makeGeometry(type: Fitting['type']) {
-  const { height: depth, shaft: length } = fittingDimensions[type];
-  const screw = length > 0;
-  const outer = new THREE.Shape(
-    screw ? undefined : hexagon((type === 'nut' ? 5.5 : 5) / Math.sqrt(3)),
-  );
-  if (screw) outer.absarc(0, 0, 2.75, 0, 2 * Math.PI, false);
-  const hole = new THREE.Path(screw ? hexagon(2.5 / Math.sqrt(3)) : undefined);
-  if (!screw) hole.absarc(0, 0, 1.5, 0, Math.PI * 2, true);
+  const {
+    height: depth,
+    shaft: length,
+    shape,
+    radius,
+    bore,
+    shaftRadius,
+  } = fittingDimensions[type];
+  const isScrew = length > 0;
+  const outer = new THREE.Shape(shape === 'hex' ? hexagon(radius) : undefined);
+  if (shape === 'circle') outer.absarc(0, 0, radius, 0, 2 * Math.PI, false);
+  const hole = new THREE.Path(isScrew ? hexagon(2.5 / Math.sqrt(3)) : undefined);
+  if (!isScrew) hole.absarc(0, 0, bore, 0, Math.PI * 2, true);
   outer.holes.push(hole);
   const body = new THREE.ExtrudeGeometry(outer, { depth, bevelEnabled: false, curveSegments: 12 });
   body.rotateX(-Math.PI / 2);
-  if (!screw) return [body];
-  const shaft = new THREE.CylinderGeometry(1.5, 1.5, length + 1.6, 20);
+  if (!isScrew) return [body];
+  const shaft = new THREE.CylinderGeometry(shaftRadius, shaftRadius, length + 1.6, 20);
   shaft.translate(0, 0.8 - length / 2, 0);
   return [body, shaft];
 }
@@ -59,7 +120,7 @@ export function attachFittings(
     const geometries = templates.get(type) ?? makeGeometry(type);
     templates.set(type, geometries);
     const metal = new THREE.MeshStandardMaterial({
-      color: type === 'spacer30' ? 0xc5934a : 0x9caab9,
+      color: fittingDimensions[type].kind === 'spacer' ? 0xc5934a : 0x9caab9,
       metalness: 0.62,
       roughness: 0.36,
     });

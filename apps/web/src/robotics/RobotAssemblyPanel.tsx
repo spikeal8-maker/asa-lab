@@ -45,6 +45,7 @@ const DIMENSIONS = [
 ] as const;
 
 interface RobotAssemblyPanelProps {
+  allowExport?: boolean;
   project: RoboticsProject;
   studioAssembly?: StudioAssemblyDocument | undefined;
   active?: boolean;
@@ -154,6 +155,7 @@ export function RobotAssemblyPanel({
       {(showInspector || visited) && (
         <Suspense fallback={null}>
           <StudioAssemblyInspector
+            allowExport={props.allowExport ?? false}
             active={Boolean(showInspector && props.active)}
             toolbarHost={toolbarHost}
             value={props.studioAssembly ?? props.project.studioAssembly}
