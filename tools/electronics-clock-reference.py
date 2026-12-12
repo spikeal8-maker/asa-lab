@@ -354,6 +354,7 @@ def qualification(head, inputs, browser_result, run, attempt):
             "errors": [], "universalIds": [], "referenceIds": []}
     universals = set()
     references = 0
+    reference_files = ("reference-before.json", "reference.ndjson", "reference-exit.json")
     trusted_slots = set()
     missing, invalid, failures, incomplete = {}, {}, [], []
 
@@ -395,9 +396,16 @@ def qualification(head, inputs, browser_result, run, attempt):
                    and first["hardwareClass"].get("status") in ("reference", "other", "unverified"),
                    "invalid hardware assignment")
             kind = hardware_class(first)
+            # A malformed sample cannot excuse a runner already marked as a
+            # reference, even if a different runner supplied all 25 verdicts.
+            declared = first["hardwareClass"]["status"]
+            verify(first["status"] != "unavailable" or declared == "unverified",
+                   "unavailable hardware sample claims a verified class")
+            verify(declared != "reference" or kind == "reference",
+                   "reference assignment contradicts the hardware sample")
             result["hardware"] = kind
             if kind == "reference":
-                require_files(slot, "reference-before.json", "reference.ndjson", "reference-exit.json")
+                require_files(slot, *reference_files)
         except (OSError, TypeError, ValueError, KeyError, IndexError, AttributeError) as error:
             record_invalid(slot, field, safe_evidence_reason(error))
             continue
@@ -470,8 +478,9 @@ def qualification(head, inputs, browser_result, run, attempt):
                     if not physical["failedIds"]:
                         incomplete.append(f"{slot}: reference job did not finish successfully")
             else:
-                verify(not any((path / name).exists() for name in ("reference.ndjson", "reference-exit.json")),
-                       "reference attempt without prequalification")
+                for name in reference_files:
+                    if (path / name).exists():
+                        record_invalid(slot, name, "reference attempt without prequalification")
         except (OSError, TypeError, ValueError, KeyError, IndexError, AttributeError) as error:
             record_invalid(slot, field, safe_evidence_reason(error))
     data["universalIds"] = sorted(universals)

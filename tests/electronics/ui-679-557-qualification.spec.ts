@@ -526,6 +526,9 @@ describe('strict clock cohort report', () => {
       "        (path/'reference.ndjson').unlink()",
       "        (path/'reference-exit.json').unlink()",
       '    answers.append(status())',
+      "    for slot in ('s1', 'arduino-realtime'):",
+      "        (root/slot/'reference-before.json').unlink()",
+      '    answers.append(status())',
       '    print(json.dumps(answers))',
     ].join('\n');
     const output = execFileSync(
@@ -541,6 +544,7 @@ describe('strict clock cohort report', () => {
       ['failed', 252, 25, 'EVIDENCE_MISSING'],
       ['failed', 252, 25, 'RUN_INCOMPLETE'],
       ['failed', 252, 25, 'EVIDENCE_MISSING'],
+      ['failed', 252, 0, 'EVIDENCE_INVALID'],
       ['failed', 252, 0, 'RUN_INCOMPLETE'],
     ]);
   });

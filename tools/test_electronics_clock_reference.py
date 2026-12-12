@@ -126,6 +126,39 @@ class QualificationTests(unittest.TestCase):
         self.assertEqual((len(data["universalIds"]), len(data["referenceIds"])), (252, 25))
         self.assertEqual(len(data["paceProofs"]), 2)
 
+    def test_second_reference_assignment_cannot_silently_drop_out_of_the_cohort(self):
+        for value in (None, "aarch64", "", 64):
+            with self.subTest(architecture=value):
+                assignment = dict(REFERENCE)
+                if value is None:
+                    del assignment["architecture"]
+                else:
+                    assignment["architecture"] = value
+                self.write("s1", "assignment.json", assignment)
+                data = self.result()
+                self.assertEqual((data["status"], data["failure_kind"]), ("failed", "EVIDENCE_INVALID"))
+                self.assertEqual(data["invalid_evidence"]["s1"][0]["file"], "assignment.json")
+        self.write("s1", "assignment.json", {**REFERENCE, "status": "unavailable"})
+        self.assertEqual(self.result()["failure_kind"], "EVIDENCE_INVALID")
+
+    def test_nonreference_slot_rejects_each_unexpected_reference_file(self):
+        for name in ("reference-before.json", "reference.ndjson", "reference-exit.json"):
+            with self.subTest(name=name):
+                self.write("s1", name, REFERENCE)
+                data = self.result()
+                (self.root / "s1" / name).unlink()
+                self.assertEqual((data["status"], data["failure_kind"]), ("failed", "EVIDENCE_INVALID"))
+                self.assertEqual(data["invalid_evidence"]["s1"][0]["file"], name)
+        self.assertEqual(self.result()["failure_kind"], "PASS")
+
+    def test_unavailable_sample_can_only_report_unverified_hardware(self):
+        unverified = {"status": "unavailable", "scope": "test-runner", "phase": "before",
+                      "hardwareClass": {"referenceId": MODULE["HARDWARE"], "status": "unverified"}}
+        self.write("s1", "assignment.json", unverified)
+        self.assertEqual(self.result()["failure_kind"], "PASS")
+        self.write("s1", "assignment.json", {**unverified, "hardwareClass": OTHER["hardwareClass"]})
+        self.assertEqual(self.result()["failure_kind"], "EVIDENCE_INVALID")
+
     def test_partial_attempt_reports_exact_missing_files(self):
         for slot in ("s1", "s3"):
             self.remove_slot(slot)
