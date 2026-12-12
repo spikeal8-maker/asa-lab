@@ -1422,7 +1422,7 @@ export function RoboticsWorkspace({
                 selectProgramLanguage(mode);
             }}
           >
-            <option value="blocks">Блоки · простое</option>
+            <option value="blocks">{mobileProgram ? 'Блоки' : 'Блоки · простое'}</option>
             <option value="python">Python · простое</option>
             <option value="cpp">C++ · простое</option>
             <option value="arduino" disabled={mechanical}>
@@ -1533,7 +1533,7 @@ export function RoboticsWorkspace({
           disabled={starting || (!running && Boolean(bindingError))}
         >
           <SmallIcon name={running ? 'stop' : 'play'} />
-          <span>{primaryLabel}</span>
+          <span>{simple && primaryLabel === 'Запустить' ? 'Запуск' : primaryLabel}</span>
         </button>
         <button
           type="button"

@@ -320,6 +320,31 @@
   border-color: #4864ef;
   box-shadow: inset 0 0 0 1px #4864ef;
 }
+.studio-v29[data-studio='true'] .studio-rover-catalog .studio-rover-card-list button {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 0 0 7px;
+  overflow: hidden;
+}
+.studio-v29[data-studio='true'] .studio-rover-card-list button :is(strong, small) {
+  display: block;
+  padding: 0 7px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 16px;
+  font-weight: 500;
+}
+.studio-v29[data-studio='true'] .studio-rover-card-list button strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.studio-v29 .studio-part-card-spec svg {
+  width: 13px;
+  height: 13px;
+  vertical-align: middle;
+  margin-right: 3px;
+}
 .studio-part-card .studio-rover-part-detail {
   display: block;
   min-width: 0;
@@ -531,6 +556,76 @@
 @media (max-width: 900px) {
   .studio-v29[data-studio='true'] .studio-rover-card-list button .studio-rover-preview {
     height: 76px;
+  }
+}
+@media (max-width: 760px) {
+  /* Code shares one row with playback on the phone. Keep secondary tools scrollable. */
+  .studio-v29.robotics-lab[data-studio='true'][data-section='program']
+    .robotics-unified-header.workbench-header {
+    grid-template-rows: 32px 30px 47px;
+    height: 110px;
+    min-height: 110px;
+    max-height: 110px;
+  }
+  .studio-v29[data-studio='true'][data-section='program']
+    .robotics-unified-header
+    .studio-context-toolbar {
+    grid-area: 3/1/4/-1;
+    margin-right: 174px;
+    min-width: 0;
+    height: 45px;
+    overflow-x: auto;
+    padding: 0;
+    align-items: center;
+  }
+  .studio-v29[data-studio='true'][data-section='program']
+    .robotics-unified-header
+    .studio-language-select {
+    width: 76px;
+    min-width: 0;
+    flex: 0 0 76px;
+    padding-inline: 2px;
+  }
+  .studio-v29[data-studio='true'][data-section='program']
+    .robotics-unified-header
+    > .robotics-run-bar {
+    grid-area: 3/1/4/-1;
+    justify-self: end;
+    width: auto;
+    height: 42px;
+    padding: 0;
+    gap: 4px;
+  }
+  .studio-v29[data-studio='true'][data-section='program']
+    .robotics-unified-header
+    .robotics-run-bar
+    .robotics-run-buttons
+    .robotics-button {
+    height: 40px;
+    width: 39px;
+    min-height: 40px;
+    min-width: 39px;
+    flex: 0 0 39px;
+  }
+  .studio-v29[data-studio='true'][data-section='program'] .robotics-run-bar .robotics-run-readout {
+    order: -1;
+  }
+  .studio-v29[data-studio='true'][data-section='program'] .studio-program-preview-toggle {
+    height: 41px;
+  }
+  .studio-v29[data-studio='true'] .robotics-unified-header::before {
+    inset-block-start: 62px;
+  }
+}
+@media (max-width: 365px) {
+  .studio-v29[data-studio='true'][data-section='program'] .studio-program-preview-toggle {
+    width: 58px;
+    padding: 0;
+  }
+  .studio-v29[data-studio='true'][data-section='program']
+    .robotics-unified-header
+    .studio-language-select {
+    flex-basis: 68px;
   }
 }
 @media (max-width: 760px) {
@@ -926,6 +1021,68 @@
   border-radius: 5px;
   font-weight: 500;
   color: #344468;
+}
+.studio-object-dimensions .robotics-number-field,
+.studio-object-dimensions .studio-object-material {
+  margin: 0;
+  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 0;
+  min-width: 0;
+  position: relative;
+}
+.studio-object-dimensions label > span {
+  height: 16px;
+}
+.studio-object-dimensions .robotics-number-field input,
+.studio-object-material select {
+  min-height: 29px;
+  min-width: 0;
+  width: 100%;
+  height: 29px;
+  padding: 0 4px;
+  font: inherit;
+  background: #f4f6fb;
+  color: #344468;
+  border: 1px solid var(--studio-line);
+  border-radius: 5px;
+  text-overflow: ellipsis;
+}
+.studio-object-material select {
+  padding-left: 19px;
+  background: white;
+}
+.studio-object-material i {
+  position: absolute;
+  top: 24px;
+  left: 5px;
+  pointer-events: none;
+}
+.studio-object-card [role='alert'] {
+  color: #b22b25;
+  overflow-wrap: anywhere;
+}
+.studio-object-turns {
+  display: flex;
+  gap: 4px;
+  padding: 0 6px 6px;
+  flex-shrink: 0;
+}
+.studio-object-turns button {
+  background: #f6f8fc;
+  border: 1px solid var(--studio-line);
+  height: 30px;
+}
+.studio-object-card footer > span {
+  margin-right: auto;
+  min-width: 0;
+  font-size: 10px;
+}
+.studio-object-card button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 .studio-object-dimensions i {
   display: inline-block;

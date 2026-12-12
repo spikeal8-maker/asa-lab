@@ -1219,8 +1219,12 @@ test('Studio workspace visual keeps common navigation and simulation controls re
       } else {
         expect(nav.y).toBeGreaterThanOrEqual(logo.y + logo.height - 1);
         if (section === 'code') {
-          expect(Math.abs(centerY(logo) - centerY(actions))).toBeLessThan(5);
-          expect(actions.x + actions.width).toBeLessThanOrEqual(saveButton.x + 1);
+          const row = await bounds(header.locator('.studio-context-toolbar'));
+          expect(actions.y).toBeGreaterThanOrEqual(nav.y + nav.height);
+          expect(Math.abs(centerY(row) - centerY(actions))).toBeLessThan(3);
+          expect(row.x + row.width).toBeLessThanOrEqual(actions.x + 1);
+          expect(actions.x + actions.width).toBeLessThanOrEqual(width);
+          expect((await bounds(resume)).height).toBeGreaterThanOrEqual(38);
         } else {
           // Studio v29 uses separate tool and playback rows on the phone.
           const row = await bounds(header.locator('.studio-context-toolbar'));
@@ -1872,6 +1876,33 @@ test('Studio drags calibrated objects as 3D meshes in top and perspective views'
     expect(kind === 'ball' ? field.balls : field.bodies).toContainEqual(
       expect.objectContaining({ appearance: expect.objectContaining({ variantId: variant }) }),
     );
+    const controls = viewport.locator('.studio-object-card');
+    const width = controls.getByRole('spinbutton', { name: 'Шир., см', exact: true });
+    if (kind === 'box') {
+      await width.fill('10');
+      await width.press('Enter');
+      await expect(
+        properties.getByRole('spinbutton', { name: 'Длина бруска', exact: true }),
+      ).toHaveValue('0.1');
+      await controls
+        .getByRole('button', { name: 'Повернуть вокруг X на 90°', exact: true })
+        .click();
+      await controls.getByLabel('Материал предмета').selectOption('foam');
+      const revised = (await saved(page, projectId)).draft.document.world.field;
+      expect(revised.bodies).toContainEqual(
+        expect.objectContaining({
+          widthMeters: 0.1,
+          depthMeters: 0.12,
+          heightMeters: 0.06,
+          massKg: 0.0252,
+          slidingFrictionCoefficient: 0.72,
+          contactFrictionCoefficient: 0.72,
+          appearance: expect.objectContaining({ variantId: variant, material: 'foam' }),
+        }),
+      );
+    } else {
+      await expect(width).toHaveCount(0);
+    }
     await page.getByRole('button', { name: 'Закрыть карточку предмета', exact: true }).click();
   }
   failures.assertEmpty();

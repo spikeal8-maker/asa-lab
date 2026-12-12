@@ -1,5 +1,11 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { FieldPanelIcon } from './FieldPanelIcon';
+import { RoboticsNumberField } from './RoboticsNumberField';
+import {
+  ROBOTICS_BODY_LIMITS,
+  ROBOTICS_OBJECT_MATERIALS,
+  type RoboticsObjectMaterial,
+} from '@asa-lab/robotics/world-document';
 import type { FieldCatalogItem } from './field-object-presets';
 import type {
   RoboticsWorldDocument,
@@ -351,13 +357,27 @@ export function StudioWiringInspector({
 }
 
 const displayNumber = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });
+// Studio v29 material colours and solid densities (kg/m³). Contact
+// coefficients come from the same Lab builders as palette placement.
+const finishes = {
+  plastic: ['#8eabc9', 1240],
+  felt: ['#91a56c', 220],
+  rubber: ['#63717d', 1100],
+  foam: ['#abd8cf', 35],
+  wood: ['#c9a474', 600],
+  aluminium: ['#b8c7d3', 2700],
+  clay: ['#b56f54', 1800],
+  paper: ['#d6c3a0', 700],
+} as const satisfies Record<RoboticsObjectMaterial, readonly [string, number]>;
+type Centimeters = [number, number, number];
+
 const materialLabel = {
   aluminium: 'Алюминий',
   plastic: 'Пластик',
   wood: 'Дерево',
-  paper: 'Бумага',
-  clay: 'Глина',
-  foam: 'Пеноматериал',
+  paper: 'Картон',
+  clay: 'Керамический кирпич',
+  foam: 'Вспененный полимер',
   felt: 'Войлок',
   rubber: 'Резина',
 };
@@ -428,6 +448,8 @@ export function StudioObjectCard({
   onPlace,
   onSettings,
   onRotate,
+  onChange,
+  onPaste,
   onCopy,
   onDuplicate,
   onRemove,
@@ -438,18 +460,21 @@ export function StudioObjectCard({
   onPlace: () => void;
   onSettings: () => void;
   onRotate: () => void;
+  onChange: (variant: FieldCatalogItem) => boolean;
+  onPaste: (() => void) | undefined;
   onCopy: () => void;
   onDuplicate: () => void;
   onRemove: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [info, setInfo] = useState(false);
+  const [error, setError] = useState('');
   const spec = item.studio;
   if (!spec) return null;
   const width = 'diameterMm' in spec ? spec.diameterMm : spec.widthMm;
   const depth = 'depthMm' in spec ? spec.depthMm : width;
   const height = spec.kind === 'ball' ? width : spec.heightMm;
-  const size = !selected
+  const size: Centimeters = !selected
     ? [width / 10, depth / 10, height / 10]
     : 'radiusMeters' in selected
       ? [
@@ -465,13 +490,63 @@ export function StudioObjectCard({
             (selected.verticalHeightMeters ?? height / 1000) * 100,
           ];
   const name = selected?.label ?? item.label;
+  const finish = selected?.appearance ?? spec.appearance;
+  const mass = selected?.massKg ?? spec.massKg;
+  const editable = item.id === 'block-wood' || item.id === 'wall-board';
+  const limits = [
+    ROBOTICS_BODY_LIMITS.widthMeters,
+    item.kind === 'wall' ? { min: 0.01, max: 1 } : ROBOTICS_BODY_LIMITS.depthMeters,
+    ROBOTICS_BODY_LIMITS.heightMeters,
+  ] as const;
+  const change = (dimensions: Centimeters, material = finish.material, turning = false) => {
+    const [w, d, h] = dimensions;
+    const appearance =
+      material === finish.material
+        ? finish
+        : {
+            ...finish,
+            material,
+            color: finishes[material][0],
+          };
+    let next = { ...spec, appearance, massKg: mass };
+    if (editable && 'widthMm' in spec) {
+      // Retain a custom specimen's density during resizing. A measurement
+      // on a sealed can or ball is independent of its surface finish.
+      const density =
+        material === finish.material
+          ? (mass * 1e6) / (size[0] * size[1] * size[2])
+          : finishes[material][1];
+      const massKg = turning ? mass : Number(((w * d * h * density) / 1e6).toFixed(9));
+      if (massKg < ROBOTICS_BODY_LIMITS.massKg.min || massKg > ROBOTICS_BODY_LIMITS.massKg.max) {
+        setError('Допустимая масса предмета от 0,1 до 5000 г.');
+        return false;
+      }
+      next = { ...spec, widthMm: w * 10, depthMm: d * 10, heightMm: h * 10, massKg, appearance };
+    }
+    const accepted = onChange({ ...item, studio: next });
+    setError(accepted ? '' : 'Проверьте границы поля и соседние предметы.');
+    return accepted;
+  };
+  const turn = (axis: 0 | 1) => {
+    const dimensions: Centimeters = [...size];
+    const other = axis === 0 ? 1 : 0;
+    [dimensions[other], dimensions[2]] = [size[2], size[other]];
+    if (
+      dimensions[other] > limits[other].max * 100 ||
+      dimensions[other] < limits[other].min * 100
+    ) {
+      setError('Размер предмета после поворота вне допустимых границ.');
+      return;
+    }
+    change(dimensions, finish.material, true);
+  };
   return (
     <aside
       className="studio-object-card"
       aria-label={name}
       data-expanded={expanded}
       onKeyDown={(event) => {
-        if (event.key === 'Escape') {
+        if (event.key === 'Escape' && !event.defaultPrevented) {
           event.stopPropagation();
           if (expanded) setExpanded(false);
           else onClose();
@@ -480,7 +555,7 @@ export function StudioObjectCard({
     >
       <header>
         <strong title={name}>{name}</strong>
-        <small>{displayNumber.format((selected?.massKg ?? spec.massKg) * 1000)} г</small>
+        <small>{displayNumber.format(mass * 1000)} г</small>
         <button
           type="button"
           aria-pressed={info}
@@ -504,31 +579,67 @@ export function StudioObjectCard({
       </header>
       {!selected && <CatalogPreview item={item} />}
       <div className="studio-object-dimensions">
-        {['Шир., см', 'Длин., см', 'Выс., см'].map((label, i) => (
-          <span key={label}>
-            {label}
-            <b>{displayNumber.format(size[i]!)}</b>
-          </span>
-        ))}
-        <span>
-          Материал
-          <b>
-            <i style={{ backgroundColor: spec.appearance.color }} />
-            {materialLabel[spec.appearance.material]}
-          </b>
-        </span>
+        {['Шир., см', 'Длин., см', 'Выс., см'].map((label, i) =>
+          editable ? (
+            <RoboticsNumberField
+              key={label}
+              label={label}
+              value={size[i]!}
+              min={limits[i]!.min * 100}
+              max={limits[i]!.max * 100}
+              step={0.5}
+              onValidationReset={() => setError('')}
+              onCommit={(value) => {
+                const dimensions: Centimeters = [...size];
+                dimensions[i] = value;
+                return change(dimensions);
+              }}
+            />
+          ) : (
+            <span key={label} title="Размер стандартного предмета">
+              {label}
+              <b>{displayNumber.format(size[i]!)}</b>
+            </span>
+          ),
+        )}
+        <label className="studio-object-material">
+          <span>Материал</span>
+          <i style={{ backgroundColor: finish.color }} />
+          <select
+            aria-label="Материал предмета"
+            value={finish.material}
+            onChange={(event) => change(size, event.target.value as RoboticsObjectMaterial)}
+          >
+            {ROBOTICS_OBJECT_MATERIALS.map((id) => (
+              <option key={id} value={id}>
+                {materialLabel[id]}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
+      {error && <p role="alert">{error}</p>}
       {info && (
         <p>
-          {item.label} · {item.detail}
+          {item.label} · {size.map((n) => displayNumber.format(n * 10)).join(' × ')} мм ·{' '}
+          {materialLabel[finish.material]}
         </p>
       )}
-      {selected ? (
-        <footer>
-          <button type="button" onClick={onSettings} title="Открыть свойства предмета">
-            <StudioIcon name="measure" />
-            Свойства
-          </button>
+      {selected && (
+        <div className="studio-object-turns">
+          {editable &&
+            (['X', 'Y'] as const).map((axis) => (
+              <button
+                type="button"
+                key={axis}
+                aria-label={'Повернуть вокруг ' + axis + ' на 90°'}
+                title={'Повернуть вокруг ' + axis + ' на 90°'}
+                onClick={() => turn(axis === 'X' ? 0 : 1)}
+              >
+                <StudioIcon name="rotate" />
+                {axis}
+              </button>
+            ))}
           {item.kind !== 'ball' && (
             <button
               type="button"
@@ -536,9 +647,20 @@ export function StudioObjectCard({
               aria-label="Повернуть вокруг Z на 90°"
               onClick={onRotate}
             >
-              <StudioIcon name="undo" />Z
+              <StudioIcon name="rotate" />Z
             </button>
           )}
+          <button type="button" onClick={onSettings} title="Открыть свойства предмета">
+            <StudioIcon name="measure" />
+            Свойства
+          </button>
+        </div>
+      )}
+      {selected ? (
+        <footer>
+          <span>
+            {item.kind === 'ball' ? 'Размер стандартного предмета' : 'Поворот — кнопками 90°'}
+          </span>
           <button
             type="button"
             aria-label="Копировать предмет"
@@ -546,6 +668,15 @@ export function StudioObjectCard({
             onClick={onCopy}
           >
             <StudioIcon name="copy" />
+          </button>
+          <button
+            type="button"
+            aria-label="Вставить из буфера"
+            title="Вставить из буфера (Ctrl+V)"
+            disabled={!onPaste}
+            onClick={onPaste}
+          >
+            <StudioIcon name="paste" />
           </button>
           <button
             type="button"

@@ -72,7 +72,7 @@ function PartPreview({
   const ref = useRef<HTMLCanvasElement>(null);
   const drag = useRef<{ x: number; yaw: number } | null>(null);
   const defaultYaw = large ? (3 * Math.PI) / 2 : 0;
-  const defaultZoom = large ? 0.84 : 1.04;
+  const defaultZoom = large ? 0.59 : 1.04;
   const yaw = useRef(defaultYaw);
   const [view, setView] = useState<StudioPartView>('perspective');
   const [zoom, setZoom] = useState(defaultZoom);
@@ -463,7 +463,11 @@ export function StudioRoverCatalog({
             large
             controls={expandedSlot === slot.id}
           />
-          {floatingCard && shown.spec && <p className="studio-part-card-spec">{shown.spec}</p>}
+          {floatingCard && shown.spec && (
+            <p className="studio-part-card-spec">
+              <StudioIcon name="measure" /> {shown.spec}
+            </p>
+          )}
         </>
       )}
       {shown.description && !floatingCard && <p>{shown.description}</p>}
@@ -597,8 +601,8 @@ export function StudioRoverCatalog({
                         }}
                       >
                         <PartPreview id={option.id} thumbnail={thumbnail} />
-                        <strong>{option.label}</strong>
-                        {option.spec && <small>{option.spec}</small>}
+                        <strong title={option.label}>{option.label}</strong>
+                        {option.spec && <small title={option.spec}>{option.spec}</small>}
                         {assembly.slots.some(({ installed }) => installed === option.id) && (
                           <span
                             className="studio-rover-installed-mark"

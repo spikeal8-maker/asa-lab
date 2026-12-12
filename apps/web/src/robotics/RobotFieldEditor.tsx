@@ -1441,6 +1441,88 @@ export function RobotFieldEditor({
       fail(error);
     }
   }
+  function editCard(variant: FieldCatalogItem) {
+    const spec = variant.studio;
+    if (!spec || running) return false;
+    if (previewItem) {
+      setCatalogVariant(variant);
+      setPreviewItem(variant);
+      return true;
+    }
+    const field = world.field;
+    const source = pickedItem;
+    if (!source) return false;
+    const { id } = source;
+    const changedFinish = spec.appearance.material !== source.appearance?.material;
+    if ('kind' in source && source.kind === spec.kind) {
+      const preset = buildCatalogBody(source.kind, id, source, variant);
+      const next = {
+        ...source,
+        appearance: spec.appearance,
+        massKg: spec.massKg,
+        ...(changedFinish
+          ? {
+              slidingFrictionCoefficient: preset.slidingFrictionCoefficient,
+              contactFrictionCoefficient: preset.contactFrictionCoefficient,
+              restitution: preset.restitution,
+            }
+          : {}),
+        ...(source.kind === 'box' && spec.kind === 'box' && variant.id === 'block-wood'
+          ? {
+              widthMeters: spec.widthMm / 1000,
+              depthMeters: spec.depthMm / 1000,
+              heightMeters: spec.heightMm / 1000,
+            }
+          : {}),
+      };
+      return commit({
+        ...world,
+        field: { ...field, bodies: field.bodies!.map((body) => (body === source ? next : body)) },
+      });
+    }
+    if (!('kind' in source) && 'radiusMeters' in source && spec.kind === 'ball') {
+      const preset = buildCatalogBall(id, source, variant);
+      if (
+        preset.rollingResistanceCoefficient === undefined ||
+        preset.contactFrictionCoefficient === undefined
+      )
+        return false;
+      const next = {
+        ...source,
+        appearance: spec.appearance,
+        frictionCoefficient: preset.frictionCoefficient,
+        rollingResistanceCoefficient: preset.rollingResistanceCoefficient,
+        contactFrictionCoefficient: preset.contactFrictionCoefficient,
+        restitution: preset.restitution,
+      };
+      return commit({
+        ...world,
+        field: { ...field, balls: field.balls.map((ball) => (ball === source ? next : ball)) },
+      });
+    }
+    if (!('kind' in source) && !('radiusMeters' in source) && spec.kind === 'wall') {
+      const board = buildCatalogWall(id, source, variant);
+      const next = {
+        ...source,
+        appearance: spec.appearance,
+        massKg: spec.massKg,
+        widthMeters: board.widthMeters,
+        heightMeters: board.heightMeters,
+        verticalHeightMeters: spec.heightMm / 1000,
+        // A board rotates about its centre, but its stored origin is the lower left corner.
+        xMeters: source.xMeters + (source.widthMeters - board.widthMeters) / 2,
+        yMeters: source.yMeters + (source.heightMeters - board.heightMeters) / 2,
+      };
+      return commit({
+        ...world,
+        field: {
+          ...field,
+          obstacles: field.obstacles.map((wall) => (wall === source ? next : wall)),
+        },
+      });
+    }
+    return false;
+  }
   function rotate(angle: number) {
     if (!selection || running) return;
     try {
@@ -2456,6 +2538,8 @@ export function RobotFieldEditor({
                 onPlace={() => add(undefined, currentCard.kind)}
                 onRotate={() => rotate(Math.PI / 2)}
                 onCopy={() => setClipboard(pickedItem)}
+                onChange={editCard}
+                onPaste={clipboard ? paste : undefined}
                 onDuplicate={duplicate}
                 onRemove={remove}
               />

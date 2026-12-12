@@ -863,6 +863,7 @@ export class StudioAssemblyViewport {
     if (canvas.height !== height) canvas.height = height;
     if (renderer.domElement.width !== width || renderer.domElement.height !== height)
       renderer.setSize(width, height, false);
+    this.thumbnailScene.background = new THREE.Color('#f6f8fc');
     this.thumbnailScene.add(model);
     const camera = this.thumbnailCamera;
     camera.aspect = width / height;
