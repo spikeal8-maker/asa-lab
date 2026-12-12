@@ -540,6 +540,7 @@ interface ClockPreparation {
   rawDisplayInitialObserved?: boolean;
 }
 type OwnedClockRequest = {
+  loopWindow?: number;
   readonly sleepingPrefix: SleepingPhysicsState | undefined;
   readonly validatedDigest?: string;
   runtime?: ReturnType<typeof createOwnedClockedArduinoRuntime>;
@@ -813,6 +814,10 @@ function createArduinoCircuitClockRequest(
     step(workerSlice?: { readonly canResume: () => boolean }) {
       if (disposed || !data) return undefined;
       const admitted = stillOwned();
+      ownership.loopWindow =
+        workerSlice && data.options.maxClockEvents === undefined && !data.options.inputs.length
+          ? PHYSICS_QUANTUM_US
+          : 0;
       if (!admitted) {
         preparation?.operatingPoint.revokeTemplates();
         if (suspended) {
@@ -839,8 +844,7 @@ function createArduinoCircuitClockRequest(
         );
       let next = clock.next();
       ownership.continued = true;
-      // A native Worker can resume an already-owned pause within this same synchronous call.
-      // The clock still checks every checkpoint. A new entry repeats the producer check above.
+      // Worker resumes preserve checkpoints. Every new entry rechecks the producer.
       while (
         suspended &&
         workerSlice &&
@@ -2051,12 +2055,11 @@ function* iterateArduinoCircuitClock(
         runtime.resumeAtMs <= reachedMicroseconds / 1000
       )
         return invalidContinuation();
-      // Restart only the per-quantum counters/cached read view, as in the
-      // generic importer. The physics and circuit execution stay live.
+      // Retain the position inside the last virtual batch of a coalesced loop.
       events.length = 0;
       cachedFrame = undefined;
       cachedFrameTime = -1;
-      clockEvents = 0;
+      clockEvents %= budget;
     }
     const time = nextTime();
     const pwmDue = hasL298n && nextPwmTime() === time;
@@ -2124,6 +2127,7 @@ function* iterateArduinoCircuitClock(
             Math.min(targetMicroseconds, electricalBarrier - 1) / 1000,
             budget - clockEvents,
             true,
+            ownership.loopWindow,
           )
         : advanceClockedArduinoRuntime(
             source,
@@ -2170,6 +2174,7 @@ function* iterateArduinoCircuitClock(
       }
       reachedMicroseconds = at;
       clockEvents += Math.max(1, advanced.executedInstructions ?? 1);
+      if (retainedBoard && clockEvents > budget) events.length = 0;
       continue;
     }
     let sensorOutputChanged = false;
