@@ -194,12 +194,6 @@ describe('actual Account context heartbeat contention', () => {
         [tokenHash],
       ],
       [
-        "UPDATE accounts SET status='suspended' WHERE id=$1",
-        [accountId],
-        "UPDATE accounts SET status='active' WHERE id=$1",
-        [accountId],
-      ],
-      [
         "UPDATE workspaces SET status='suspended' WHERE id=$1",
         [workspaceId],
         "UPDATE workspaces SET status='active' WHERE id=$1",
@@ -221,6 +215,27 @@ describe('actual Account context heartbeat contention', () => {
       }
       expect((await runtime.query(currentSql, [tokenHash])).rows).toHaveLength(1);
     }
+    // Suspension revokes the existing session. Only a fresh login can return
+    // an account context after the account has been reactivated.
+    await admin.query("UPDATE accounts SET status='suspended' WHERE id=$1", [accountId]);
+    try {
+      expect((await runtime.query(currentSql, [tokenHash])).rows).toEqual([]);
+    } finally {
+      await admin.query("UPDATE accounts SET status='active' WHERE id=$1", [accountId]);
+    }
+    const revoked = await admin.query(
+      'SELECT principal_id,revoked_at FROM sessions_v2 WHERE token_hash=$1',
+      [tokenHash],
+    );
+    expect(revoked.rows[0].revoked_at).not.toBeNull();
+    expect((await runtime.query(currentSql, [tokenHash])).rows).toEqual([]);
+    const freshHash = `synthetic-context-${crypto.randomUUID()}`;
+    await runtime.query('SELECT session_v2_create($1,$2,$3,12,NULL)', [
+      revoked.rows[0].principal_id,
+      workspaceId,
+      freshHash,
+    ]);
+    expect((await runtime.query(currentSql, [freshHash])).rows).toHaveLength(1);
     expect((await runtime.query(currentSql, ['unknown-token'])).rows).toEqual([]);
     const definition = (
       await admin.query(

@@ -1,3 +1,4 @@
+import { AccountRecoveryPage } from './pages/AccountRecoveryPage';
 import { EmailConfirmationPage, takeEmailProof } from './pages/EmailConfirmationPage';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -10,9 +11,10 @@ import './components/system-tabs.css';
 import './pages/PublicEntryHeroV2.css';
 
 const emailConfirmation = window.location.pathname === '/confirm-email';
-const emailProof = emailConfirmation ? takeEmailProof() : '';
+const recovery = window.location.pathname === '/' && window.location.search === '?recover-account';
+const emailProof = emailConfirmation || recovery ? takeEmailProof() : '';
 const container = document.getElementById('root');
-installClientDiagnostics();
+if (!recovery) installClientDiagnostics();
 if (!container) {
   throw new Error('root element missing');
 }
@@ -23,7 +25,13 @@ if (!container) {
 createRoot(container).render(
   <React.StrictMode>
     <AppErrorBoundary>
-      {emailConfirmation ? <EmailConfirmationPage token={emailProof} /> : <App />}
+      {recovery ? (
+        <AccountRecoveryPage token={emailProof} />
+      ) : emailConfirmation ? (
+        <EmailConfirmationPage token={emailProof} />
+      ) : (
+        <App />
+      )}
     </AppErrorBoundary>
   </React.StrictMode>,
 );

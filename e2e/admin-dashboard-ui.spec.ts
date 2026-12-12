@@ -28,7 +28,8 @@ async function fixture(page: Page) {
     failDashboard = false,
     empty = false;
   let accessCalls = 0;
-  let catalogMode = false;
+  let catalogMode = false,
+    sample = false;
   let directoryMode = false,
     bound = false;
   const exportQueries: URLSearchParams[] = [];
@@ -49,6 +50,98 @@ async function fixture(page: Page) {
     }
     const reply = (data: unknown, status = 200) => route.fulfill({ json: data, status });
     const path = url.pathname;
+    if (path === '/api/admin/v1/ai/usage-overview') {
+      const from = url.searchParams.get('from')!,
+        to = url.searchParams.get('to')!;
+      const at = new Date(Date.parse(to) + 3600000).toISOString();
+      const totals = { requests: 1, people: 1, failed: 0, input: '241', output: '1265' };
+      const series = Array.from(
+        { length: 1 + (Date.parse(to) - Date.parse(from)) / 86400000 },
+        (_, i) => {
+          const date = new Date(Date.parse(from) + i * 86400000)
+            .toISOString()
+            .slice(0, 16)
+            .replace('T', ' ');
+          return {
+            ...(date.startsWith(to)
+              ? totals
+              : { requests: 0, people: 0, failed: 0, input: null, output: null }),
+            at: date,
+          };
+        },
+      );
+      return reply({
+        ...totals,
+        schemaVersion: 2,
+        timeZone: 'Europe/Moscow',
+        from,
+        to,
+        generatedAt: at,
+        journalFrom: at,
+        completed: 1,
+        pending: 0,
+        durationMs: 4300,
+        unknownInput: 0,
+        unknownOutput: 0,
+        modelCount: 1,
+        series,
+        models: [{ ...totals, name: 'test-model', points: { [series.at(-1)!.at]: 1 } }],
+        recent: [
+          {
+            at,
+            model: 'test-model',
+            actual: null,
+            provider: null,
+            operation: 'chat',
+            status: 'succeeded',
+            error: null,
+            durationMs: 4300,
+            input: '241',
+            output: '1265',
+          },
+        ],
+        switches: 0,
+        transitions: [],
+        search: { web: 0, images: 0, weather: 0 },
+        files: { created: 1, edits: 0 },
+      });
+    }
+    if (path === '/api/crm/v1/requests')
+      return reply({
+        items: [
+          {
+            kind: 'account',
+            id: WORKSPACE,
+            targetId: OTHER,
+            name: 'Ирина Семёнова',
+            username: 'irina',
+            status: 'active',
+            isPlatformAdmin: false,
+            classTitle: null,
+            title: 'Моя первая игра',
+            at: '2026-10-24T11:14:00Z',
+            operation: 'chat',
+            provider: 'ollama',
+            model: 'test-model',
+            actual: null,
+            input: '208',
+            output: '641',
+            durationMs: 4300,
+            state: 'succeeded',
+            image: false,
+            error: null,
+          },
+        ],
+        next: null,
+      });
+    if (path.endsWith('/requests/' + WORKSPACE))
+      return reply({
+        title: 'Моя первая игра',
+        question: 'Сделай игру',
+        answer: 'Готово',
+        imageReady: false,
+        files: [{ name: 'game.html', version: 2 }],
+      });
     if (path.startsWith('/api/crm/v1/responsibilities/')) {
       const [, , , , , kind, scope, target] = path.split('/');
       return reply({
@@ -61,9 +154,74 @@ async function fixture(page: Page) {
         allowedRoles: kind === 'classroom' ? ['co_teacher'] : ['member', 'educator'],
       });
     }
+    if (path === '/api/crm/v1/recover') return reply({ changed: true }, 201);
+    if (path === '/api/crm/v1/users/account/' + OTHER + '/access')
+      return reply({
+        action: 'issue',
+        token: 'x'.repeat(43),
+        expiresAt: new Date(Date.now() + 900000).toISOString(),
+      });
     if (path.startsWith('/api/crm/v1/users/')) {
       const kind = path.includes('/student/') ? 'student' : 'account';
-      if (path.endsWith('/dashboard')) return reply(crmDashboardFixture(kind));
+      if (path.endsWith('/classes'))
+        return reply({
+          items: [
+            {
+              id: SCHOOL,
+              role: 'student',
+              title: 'Программирование и робототехника',
+              status: 'active',
+              seatId: WORKSPACE,
+              name: 'Яков',
+              access: 'active',
+              projects: 2,
+              requests: 8,
+              assignments: 3,
+              work: [
+                {
+                  title: 'Мой робот',
+                  personal: false,
+                  projectId: OTHER,
+                  module: 'robotics',
+                  submitted: true,
+                  at: '2026-10-28T09:00:00Z',
+                },
+              ],
+              actions: [
+                {
+                  action: 'project.saved',
+                  title: 'Мой робот',
+                  at: '2026-10-28T08:34:11Z',
+                  count: 3,
+                },
+              ],
+            },
+          ],
+        });
+      if (path.endsWith('/dashboard')) {
+        const d = crmDashboardFixture(kind);
+        if (!sample) return reply(d);
+        const actions = [
+          1, 2, 2, 0, 1, 1, 2, 4, 3, 1, 2, 0, 0, 1, 3, 2, 2, 1, 4, 7, 5, 3, 0, 1, 2, 4, 2, 3, 6, 5,
+        ];
+        const ai = [
+          0, 0, 0, 1, 2, 1, 0, 0, 1, 1, 0, 0, 0, 1, 2, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0,
+        ];
+        return reply({
+          ...d,
+          totals: {
+            ...d.totals,
+            events: actions.reduce((s, n) => s + n, 0),
+            aiRequests: ai.reduce((s, n) => s + n, 0),
+          },
+          activity: d.activity.map((day, i) => ({ ...day, events: actions[i], aiRequests: ai[i] })),
+          latestActions: [
+            ...d.latestActions,
+            { eventType: 'project.open', module: 'robotics', occurredAt: '2026-10-25T10:27:00Z' },
+            { eventType: 'auth.login', module: 'portal', occurredAt: '2026-10-25T10:10:00Z' },
+          ],
+        });
+      }
       if (path.endsWith('/email') || path.endsWith('/email/cancel'))
         return reply({
           accountId: OTHER,
@@ -194,6 +352,19 @@ async function fixture(page: Page) {
             'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAnsAAAAASUVORK5CYII=',
             'base64',
           ),
+        });
+      if (
+        path === '/api/crm/v1/users/student/' + WORKSPACE + '/projects/' + OTHER &&
+        !url.searchParams.has('classroomId')
+      )
+        return reply({
+          projectId: OTHER,
+          title: 'Мой робот',
+          module: 'robotics',
+          source: 'draft',
+          revision: 4,
+          updatedAt: '2026-10-28T09:00:00Z',
+          document: { motors: 2 },
         });
       if (path.includes('/projects/'))
         return reply({
@@ -432,15 +603,60 @@ async function fixture(page: Page) {
             ),
           ]
         : [accountUser, ...(organization && !(directoryMode && bound) ? [] : [student])];
+      if (sample) {
+        items = [
+          'Яков Лебедев',
+          'Анна Котова',
+          'Ирина Семёнова',
+          'Андрей Громов',
+          'Мария Горина',
+          'Ольга Миронова',
+          'Софья Лукина',
+          'Игорь Орлов',
+          'Лев Ковалёв',
+          'Галина Павлова',
+          'Михаил Данилов',
+          'Алиса Леонова',
+        ].map((name, i) => {
+          const learner = [1, 4, 6, 7, 9].includes(i);
+          const user = catalogUserFixture(
+            learner ? 'student' : 'account',
+            shared.slice(0, -2) + String(i + 2).padStart(2, '0'),
+            name,
+          );
+          const email =
+            ['yakov', '', 'irina', 'gromov', '', 'olga', '', '', 'lev', '', 'danilov', 'alisa'][i] +
+            '@example.test';
+          return {
+            ...user,
+            lastActivityAt:
+              i === 11
+                ? null
+                : new Date(Date.parse('2026-10-25T11:00:00Z') - i * i * 14320000).toISOString(),
+            classTitle: learner ? ['Робототехника', 'Электроника', 'Моделирование'][i % 3]! : null,
+            email: learner ? null : email,
+            account: user.account ? { ...user.account, email } : null,
+          };
+        });
+        if (url.searchParams.get('activity') === 'recent')
+          items = items.filter((x) => x.lastActivityAt);
+        if (url.searchParams.get('students') === 'exclude')
+          items = items.filter((x) => x.kind !== 'student');
+        if (url.searchParams.get('students') === 'only')
+          items = items.filter((x) => x.kind === 'student');
+      }
       const kind = url.searchParams.get('kind');
       if (kind === 'accounts') items = items.filter((item) => item.kind === 'account');
       if (kind === 'students') items = items.filter((item) => item.kind === 'student');
       if (url.searchParams.get('status') === 'inactive') items = [];
       const search = url.searchParams.get('search')?.toLowerCase();
-      if (search) items = items.filter((item) => item.displayName.toLowerCase().includes(search));
+      if (search)
+        items = items.filter(
+          (item) => item.displayName.toLowerCase().includes(search) || item.email?.includes(search),
+        );
       const catalog = catalogPageFixture(
         items,
-        url.searchParams.has('cursor') || kind !== 'all' || organization || search
+        sample || url.searchParams.has('cursor') || kind !== 'all' || organization || search
           ? null
           : 'fixture-next',
         organization && !directoryMode,
@@ -449,9 +665,14 @@ async function fixture(page: Page) {
         directoryMode
           ? {
               ...catalog,
-              matchedCount: 61,
+              matchedCount: sample ? items.length : 61,
               items: catalog.items.map((item) => ({
                 ...item,
+                aiRequests: item.kind === 'account' ? 3 : 1,
+                aiLastAt: '2026-10-25T10:00:00Z',
+                aiInputTokens: '241',
+                aiOutputTokens: '1265',
+                classIds: [SCHOOL],
                 acquisitionLatest: {
                   source: 'school',
                   medium: 'email',
@@ -466,7 +687,8 @@ async function fixture(page: Page) {
                 ageUnknown: 30,
                 emailAbsent: 30,
                 sourceUnknown: 60,
-                activeObserved: 12,
+                activeInPeriod: sample ? items.filter((x) => x.lastActivityAt).length : 9,
+                activeObserved: sample ? items.filter((x) => x.lastActivityAt).length : 12,
                 aiRequests: 4,
                 aiTokenCovered: 2,
                 aiInputTokens: '90071992547409931234567890',
@@ -506,6 +728,8 @@ async function fixture(page: Page) {
       const user = catalogUserFixture('account', '20000000-0000-4000-8000-000000000002');
       return reply({
         ...user.account,
+        ...(sample ? { username: 'yakov' } : {}),
+        email: 'profile@example.test',
         firstAuthenticatedAt: user.createdAt,
         organizations: [],
         sessions: [],
@@ -525,7 +749,8 @@ async function fixture(page: Page) {
     return reply({ items: [], next: null });
   });
   return {
-    directory: () => {
+    directory: (people = false) => {
+      sample = people;
       directoryMode = true;
       catalogMode = true;
     },
@@ -791,8 +1016,10 @@ for (const width of [1440, 1024, 390, 320]) {
     const student = page.locator(`[data-actor-key="student:${OTHER}"]`);
     await expect(account.locator('button.admin-user-row')).toBeInViewport();
     await expect(student.locator('button.admin-user-row')).toBeInViewport();
-    const insights = page.locator('.crm-directory-insights');
-    await expect(insights).not.toHaveAttribute('open');
+    await expect(
+      page.locator('.cp-directory details:visible,.cp-directory select:visible,.cp-directory .crq'),
+    ).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: /Пользователи 61/ })).toBeVisible();
     await expect(
       page.getByRole('region', { name: 'Аналитика выбранных записей', exact: true }),
     ).toBeHidden();
@@ -820,10 +1047,9 @@ for (const width of [1440, 1024, 390, 320]) {
       await expect(dashboard.locator('circle[tabindex="0"]')).toHaveCount(2);
       await dashboard.locator('circle[tabindex="0"]').first().focus();
       await page.keyboard.press('End');
-      await expect(dashboard.locator('svg').first().locator('circle').last()).toHaveAttribute(
-        'tabindex',
-        '0',
-      );
+      await expect(
+        dashboard.locator('svg[role=img]').first().locator('circle').last(),
+      ).toHaveAttribute('tabindex', '0');
       expect(
         await dashboard
           .locator('.crm-person-dates')
@@ -865,7 +1091,8 @@ for (const width of [1440, 1024, 390, 320]) {
     const card = account.getByRole('region', { name: 'Полная карточка пользователя', exact: true });
     await expect(card.getByRole('textbox', { name: 'Имя', exact: true })).toHaveValue(/Полное имя/);
     await expect(card.getByText('36 лет', { exact: true })).toBeVisible();
-    await expect(account.getByRole('tab')).toHaveCount(8);
+    await expect(account.getByRole('tab')).toHaveCount(9);
+    await expect(account.getByRole('tab', { name: 'Классы', exact: true })).toBeVisible();
     await expect(card.getByRole('navigation', { name: 'Разделы CRM' })).toHaveCount(0);
     await card
       .getByRole('textbox', { name: 'Имя', exact: true })
@@ -883,9 +1110,11 @@ for (const width of [1440, 1024, 390, 320]) {
     if (width === 1440 || width === 390)
       await page.screenshot({ path: `${evidence}/crm-profile-${width}.png`, fullPage: true });
     await account.getByRole('tab', { name: 'Безопасность и доступ', exact: true }).click();
+    await account.getByRole('button', { name: 'Вход', exact: true }).click();
     await expect(
       account.getByRole('button', { name: 'Назначить администратором', exact: true }),
     ).toBeVisible();
+    await account.getByRole('button', { name: 'Роли', exact: true }).click();
     await expect(
       card.getByRole('region', { name: 'Смена электронной почты', exact: true }),
     ).toContainText('Ожидает подтверждения: new.long.pending.email.for.layout.review@example.test');
@@ -915,7 +1144,28 @@ for (const width of [1440, 1024, 390, 320]) {
     await noPageOverflow(page);
     if (width === 1440 || width === 390)
       await page.screenshot({ path: `${evidence}/crm-access-${width}.png`, fullPage: true });
+    await account.getByRole('tab', { name: 'Классы', exact: true }).click();
+    await account.getByRole('button', { name: /Программирование и робототехника/ }).click();
+    await expect(account.getByText('Сохранён проект', { exact: false }).first()).toBeVisible();
+    await noPageOverflow(page);
+    if (width === 1440 || width === 390)
+      await page.screenshot({ path: `${evidence}/crm-classes-${width}.png`, fullPage: true });
+    await account.getByRole('button', { name: 'Просмотр проекта', exact: true }).click();
+    await expect(account.getByRole('region', { name: 'Сохранённые данные проекта' })).toContainText(
+      'версия 4',
+    );
+    await account.getByRole('button', { name: 'Открыть учебный профиль и работы' }).click();
+    const schoolProfile = account.getByRole('navigation', { name: 'Разделы CRM' });
+    await expect(schoolProfile.getByRole('button', { name: 'Публикации и история' })).toBeVisible();
+    await schoolProfile.getByRole('button', { name: 'Проекты', exact: true }).click();
+    await expect(account.locator('.classroom-work-card')).toHaveCount(1);
+    await noPageOverflow(page);
     await account.getByRole('tab', { name: 'Переписка с ИИ', exact: true }).click();
+    await account.getByRole('button', { name: /Моя первая игра/ }).click();
+    await expect(account.getByText('Сделай игру', { exact: true })).toBeVisible();
+    if (width === 1440 || width === 390)
+      await page.screenshot({ path: `${evidence}/crm-transcript-${width}.png`, fullPage: true });
+    await account.getByRole('button', { name: 'Все сообщения', exact: true }).click();
     await expect(
       account.getByText('Очень длинный вопрос ученика:', { exact: false }),
     ).toBeVisible();
@@ -925,8 +1175,6 @@ for (const width of [1440, 1024, 390, 320]) {
     ).toBeVisible();
     expect(await page.evaluate(() => '__crmInjected' in window)).toBe(false);
     await noPageOverflow(page);
-    if (width === 1440 || width === 390)
-      await page.screenshot({ path: `${evidence}/crm-transcript-${width}.png`, fullPage: true });
     await account.getByRole('tab', { name: 'Проекты', exact: true }).click();
     const project = account.locator('.classroom-work-card');
     await expect(project.getByRole('img', { name: 'Электроника' })).toBeVisible();
@@ -939,8 +1187,12 @@ for (const width of [1440, 1024, 390, 320]) {
     await noPageOverflow(page);
     await project.screenshot({ path: `${evidence}/crm-project-card-${width}.png` });
     await project.getByRole('button', { name: /^Предпросмотр работы / }).click();
-    await account.getByText('Полные данные проекта — только просмотр', { exact: true }).click();
+    await account
+      .getByRole('button', { name: 'Полные данные проекта — только просмотр', exact: true })
+      .click();
     await expect(account.locator('pre')).toContainText('Полное сохранённое содержимое');
+    await page.keyboard.press('Escape');
+    await expect(account.locator('pre')).toHaveCount(0);
     await account.getByRole('tab', { name: 'Входы и действия', exact: true }).click();
     await expect(
       account.getByRole('heading', { name: 'Все входы и устройства', exact: true }),
@@ -1173,7 +1425,7 @@ for (const width of [1440, 1024, 390, 320]) {
     await expect(account).toBeVisible();
     await expect(student).toBeVisible();
     await expect(student.getByRole('button')).toHaveCount(1);
-    await expect(student).toContainText('Выдано');
+    await expect(student).toContainText('Доступ выдан');
     await noPageOverflow(page);
     await student.locator('button.admin-user-row').click();
     await student.getByRole('button', { name: 'Публикации и история', exact: true }).click();
@@ -1199,13 +1451,14 @@ for (const width of [1440, 1024, 390, 320]) {
     await student
       .getByRole('button', { name: 'Закрыть карточку пользователя', exact: true })
       .click();
-    await page.getByText('Дополнительные фильтры', { exact: true }).click();
+    await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
     await noPageOverflow(page);
     if (width === 1440 || width === 390)
       await page.screenshot({ path: `${evidence}/users-${width}.png`, fullPage: true });
     await page.getByRole('button', { name: 'Показать ещё', exact: true }).click();
-    await expect(page.getByText('Показано записей: 3.', { exact: false })).toBeVisible();
+    await expect(page.locator('.admin-user-list > *')).toHaveCount(3);
     expect(f.catalogQueries().at(-1)!.get('cursor')).toBe('fixture-next');
+    await page.getByRole('button', { name: 'Сортировка', exact: true }).click();
     await page.getByRole('combobox', { name: 'Сортировка', exact: true }).selectOption('name');
     await expect.poll(() => f.catalogQueries().at(-1)!.get('sort')).toBe('name');
     expect(f.catalogQueries().at(-1)!.has('cursor')).toBe(false);
@@ -1225,6 +1478,7 @@ for (const width of [1440, 1024, 390, 320]) {
     await account
       .getByRole('button', { name: 'Закрыть карточку пользователя', exact: true })
       .click();
+    await page.getByRole('button', { name: 'Основные', exact: true }).click();
     await page.getByRole('combobox', { name: 'Тип записи', exact: true }).selectOption('students');
     await expect(account).toHaveCount(0);
     await expect(student).toBeVisible();
@@ -1233,7 +1487,7 @@ for (const width of [1440, 1024, 390, 320]) {
       'связь классов с организацией не подтверждена',
     );
     // A different administrative scope mounts a fresh, compact directory.
-    await page.getByText('Дополнительные фильтры', { exact: true }).click();
+    await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
     await expect(page.getByRole('combobox', { name: 'Тип записи', exact: true })).toHaveValue(
       'all',
     );
@@ -1257,14 +1511,16 @@ for (const width of [1440, 1024, 390, 320]) {
     const f = await fixture(page);
     f.directory();
     await page.goto('/#/admin/users');
-    await expect(page.getByText('Найдено записей: 61.', { exact: false })).toBeVisible();
-    await page.getByText('Дополнительные фильтры', { exact: true }).click();
+    await expect(page.getByRole('heading', { name: /Пользователи 61/ })).toBeVisible();
+    await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
     await page
       .getByRole('combobox', { name: 'Возможность или роль', exact: true })
       .selectOption('learner');
     await expect.poll(() => f.catalogQueries().at(-1)?.get('role')).toBe('learner');
+    await page.getByRole('button', { name: 'Профиль', exact: true }).click();
     await page.getByRole('combobox', { name: 'Возраст', exact: true }).selectOption('unknown');
     await expect.poll(() => f.catalogQueries().at(-1)?.get('age')).toBe('unknown');
+    await page.getByRole('button', { name: 'Классы', exact: true }).click();
     await page.getByRole('button', { name: 'Найти значения фильтра', exact: true }).click();
     await page
       .getByRole('combobox', { name: 'Класс', exact: true })
@@ -1272,6 +1528,7 @@ for (const width of [1440, 1024, 390, 320]) {
     await expect
       .poll(() => f.catalogQueries().at(-1)?.get('classId'))
       .toBe('40000000-0000-4000-8000-000000000001');
+    await page.getByRole('button', { name: 'Готово', exact: true }).click();
     const ready = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Скачать все результаты (CSV)', exact: true }).click();
     const download = await ready;
@@ -1282,7 +1539,9 @@ for (const width of [1440, 1024, 390, 320]) {
     expect(csv).toContain('Строка 60');
     expect(csv.split('\r\n')).toHaveLength(62);
     expect(f.exportQueries().at(-1)?.get('classId')).toBe('40000000-0000-4000-8000-000000000001');
-    await page.getByText('Аналитика пользователей', { exact: true }).click();
+    await page.getByRole('button', { name: 'О пользователях', exact: true }).click();
+    const stats = page.getByRole('button', { name: 'Статистика каталога', exact: true });
+    await stats.click();
     const analytics = page.getByRole('region', {
       name: 'Аналитика выбранных записей',
       exact: true,
@@ -1301,34 +1560,44 @@ for (const width of [1440, 1024, 390, 320]) {
     await expect(events).toBeVisible();
     await expect(records).toBeVisible();
     await expect(events.locator('circle')).toHaveCount(30);
-    await page
-      .getByRole('combobox', { name: 'Период событий и ИИ', exact: true })
-      .selectOption('90');
-    // A new server-filtered page starts with optional analytics collapsed.
-    await page.getByText('Аналитика пользователей', { exact: true }).click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
+    await page.getByRole('button', { name: 'Основные', exact: true }).click();
+    await page.getByRole('combobox', { name: 'Период', exact: true }).selectOption('90');
+    await page.getByRole('button', { name: 'Готово', exact: true }).click();
+    await page.getByRole('button', { name: 'О пользователях', exact: true }).click();
+    if (await stats.isVisible()) await stats.click();
     await expect(events.locator('circle')).toHaveCount(90);
     await expect(records.locator('circle')).toHaveCount(90);
     await events.locator('circle').nth(10).focus();
     await expect(analytics.locator('.crm-analytics-chart-value').last()).toContainText('UTC: 10');
     await page.keyboard.press('Tab');
     await expect(analytics.locator('.crm-analytics-chart-value').last()).toContainText('UTC: 11');
-    await page
-      .getByRole('combobox', { name: 'Период событий и ИИ', exact: true })
-      .selectOption('7');
-    await page.getByText('Аналитика пользователей', { exact: true }).click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
+    await page.getByRole('button', { name: 'Основные', exact: true }).click();
+    await page.getByRole('combobox', { name: 'Период', exact: true }).selectOption('7');
+    await page.getByRole('button', { name: 'Готово', exact: true }).click();
+    await page.getByRole('button', { name: 'О пользователях', exact: true }).click();
+    if (await stats.isVisible()) await stats.click();
     await expect(events.locator('circle')).toHaveCount(7);
-    await page
-      .getByRole('combobox', { name: 'Период событий и ИИ', exact: true })
-      .selectOption('30');
-    await page.getByText('Аналитика пользователей', { exact: true }).click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
+    await page.getByRole('button', { name: 'Основные', exact: true }).click();
+    await page.getByRole('combobox', { name: 'Период', exact: true }).selectOption('30');
+    await page.getByRole('button', { name: 'Готово', exact: true }).click();
+    await page.getByRole('button', { name: 'О пользователях', exact: true }).click();
+    if (await stats.isVisible()) await stats.click();
     await expect(events.locator('circle')).toHaveCount(30);
     await analytics.getByText('Наблюдения источников и кампаний', { exact: true }).click();
     await expect(analytics).toContainText('Хранение: 90 дней');
+    await page.keyboard.press('Escape');
     await expect(
       page.locator('.admin-user-list').getByText('Метки браузера за 90 дней:', { exact: false }),
     ).toHaveCount(0);
     await noPageOverflow(page);
     await page.screenshot({ path: `${evidence}/crm-directory-${width}.png`, fullPage: true });
+    await page.goto('/#/admin/organizations');
     await page.getByText('Связь классов с организациями', { exact: true }).click();
     await page.getByRole('button', { name: 'Найти классы и организации', exact: true }).click();
     const manager = page.locator('.crm-directory-bindings');
@@ -1346,6 +1615,8 @@ for (const width of [1440, 1024, 390, 320]) {
     await noPageOverflow(page);
     if (width === 1440 || width === 390)
       await page.screenshot({ path: `${evidence}/crm-binding-${width}.png`, fullPage: true });
+    await page.goto('/#/admin/users');
+    await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
     await page.getByRole('combobox', { name: 'Область управления' }).selectOption({ index: 1 });
     const student = page.locator('[data-actor-key="student:20000000-0000-4000-8000-000000000002"]');
     await expect(student).toBeVisible();
@@ -1394,7 +1665,96 @@ test('catalog CSV cancellation blocks a late download', async ({ page }) => {
   });
   await expect.poll(() => typeof finish).toBe('function');
   await finish();
-  await page.getByText('О данных и выгрузке', { exact: true }).click();
-  await expect(page.getByText('CSV: до 10 000 записей', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'О пользователях', exact: true }).click();
+  await expect(page.getByText('Максимум 10 000 строк', { exact: false })).toBeVisible();
   expect(downloads).toBe(0);
 });
+
+for (const width of [1440, 390]) {
+  test(`CRM request opens account and administrator-assisted recovery at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const f = await fixture(page);
+    f.directory();
+    await page.goto('/#/admin/ai');
+    const feed = page.getByRole('region', { name: 'Журнал запросов ИИ' }).first();
+    const batch = feed.getByRole('combobox', { name: 'Запросов на странице' });
+    await expect(batch).toHaveValue('20');
+    await batch.selectOption('150');
+    await feed.getByRole('button', { name: /Моя первая игра/ }).click();
+    await expect(feed.getByText('Сделай игру', { exact: true })).toBeVisible();
+    await noPageOverflow(page);
+    await feed.screenshot({ path: `${evidence}/crm-requests-${width}.png` });
+    await feed.getByRole('button', { name: 'Открыть карточку: Ирина Семёнова' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('tab', { name: 'Безопасность и доступ' }).click();
+    const support = dialog.getByRole('region', { name: 'Восстановление и удаление' });
+    await support.getByRole('button', { name: 'Создать ссылку восстановления' }).click();
+    await expect(
+      support.getByRole('button', { name: 'Создать ссылку восстановления' }),
+    ).toBeEnabled();
+    await support.scrollIntoViewIfNeeded();
+    expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await page.screenshot({ path: `${evidence}/crm-support-${width}.png` });
+    await support.getByLabel('Основание для журнала').fill('Контрольный пример');
+    await support.getByLabel('Ваш пароль администратора').fill('fixture password');
+    await support.getByRole('button', { name: 'Создать ссылку восстановления' }).click();
+    const link = await support.getByLabel(/Ссылка видна один раз/).inputValue();
+    expect(link).toBe('http://127.0.0.1:4612/?recover-account#' + 'x'.repeat(43));
+    await page.goto(link);
+    await expect(page.getByRole('heading', { name: 'Новый пароль' })).toBeVisible();
+    await expect(page).toHaveURL('http://127.0.0.1:4612/');
+    await page.getByLabel('Новый пароль', { exact: true }).fill('new fixture password');
+    await page.getByLabel('Повторите пароль').fill('new fixture password');
+    await page.getByRole('button', { name: 'Сохранить новый пароль' }).click();
+    await expect(page.getByRole('heading', { name: 'Пароль изменён' })).toBeVisible();
+    await page.route('**/api/auth/me', (route) =>
+      route.fulfill({ json: { authenticated: false } }),
+    );
+    await page.getByRole('link', { name: 'Перейти ко входу' }).click();
+    await expect(page.getByRole('heading', { name: 'Вход', exact: true })).toBeVisible();
+  });
+}
+
+for (const width of [1440, 390]) {
+  test(`people only directory search, filters and drill down at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const f = await fixture(page);
+    f.directory(true);
+    await page.goto('/#/admin/users');
+    const list = page.locator('.admin-user-list');
+    const rows = list.locator('.admin-user-row');
+    await expect(rows).toHaveCount(12);
+    await expect(page.locator('.cp-directory')).not.toContainText('Последние запросы');
+    await expect(list).not.toContainText('Токены');
+    await expect(
+      page.locator('.cp-directory details:visible,.cp-directory select:visible'),
+    ).toHaveCount(0);
+    await noPageOverflow(page);
+    await page.screenshot({ path: `${evidence}/crm-people-${width}.png` });
+    await rows.first().click();
+    const card = page.getByRole('dialog');
+    await expect(
+      card.getByRole('region', { name: 'Обзор пользователя' }).getByRole('img'),
+    ).toHaveCount(2);
+    await expect(card.getByText('Моя первая игра', { exact: true })).toBeVisible();
+    await page.screenshot({ path: `${evidence}/crm-overview-${width}.png` });
+    await card.getByRole('tab', { name: 'Классы' }).click();
+    await card.getByRole('button', { name: /Программирование и робототехника/ }).click();
+    await expect(card.getByText('Мой робот', { exact: true })).toBeVisible();
+    await page.screenshot({ path: `${evidence}/crm-class-${width}.png` });
+    await page.keyboard.press('Escape');
+    const recent = page.getByRole('button', { name: 'Активны за 30 дн. 11', exact: true });
+    await recent.click();
+    await expect(rows).toHaveCount(11);
+    await recent.click();
+    await expect(rows).toHaveCount(12);
+    await page.getByRole('button', { name: 'Без учеников', exact: true }).click();
+    await expect(rows).toHaveCount(7);
+    await page.getByLabel('Поиск пользователей').fill('irina@example.test');
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText('Ирина Семёнова');
+    await noPageOverflow(page);
+  });
+}

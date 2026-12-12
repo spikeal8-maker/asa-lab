@@ -35,7 +35,9 @@ async function show(
 }
 async function button(text: string) {
   await act(async () =>
-    [...host.querySelectorAll('button')].find((item) => item.textContent === text)!.click(),
+    [...host.querySelectorAll('button')]
+      .find((item) => item.textContent === text || item.getAttribute('aria-label') === text)!
+      .click(),
   );
 }
 it('shows typed profile/age/roles; successful profile change updates from server and invalidates the directory', async () => {
@@ -223,7 +225,9 @@ it('never displays a latest snapshot as a saved version and keeps document data 
     ),
   );
   expect(host.querySelector('img')).toBeNull();
-  expect(host.querySelector('details')!.open).toBe(false);
+  expect(host.querySelector('pre')).toBeNull();
+  await button('Полные данные проекта — только просмотр');
+  expect(host.querySelector('pre')).not.toBeNull();
   expect(host.textContent).toContain('1 элементов');
   expect(host.textContent).toContain('Скачать документ JSON');
 });

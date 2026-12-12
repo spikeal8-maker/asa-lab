@@ -46,6 +46,7 @@ it('refreshes the same file on image completion without another message and reta
           })),
         },
   }));
+  const onAttach = vi.fn();
   const onSources = vi.fn();
   const render = (refreshKey: string, latestRequestId = 'request') =>
     root.render(
@@ -54,6 +55,7 @@ it('refreshes the same file on image completion without another message and reta
         refreshKey,
         busy: false,
         onSources,
+        onAttach,
         messages,
         targets,
         latestRequestId,
@@ -66,6 +68,14 @@ it('refreshes the same file on image completion without another message and reta
     expect(anchor.contains(card)).toBe(true);
     expect(mount.querySelector('dialog')).toBeNull();
     expect(host.querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-scripts');
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="Прикрепить HTML к сообщению"]')?.click(),
+    );
+    expect(onAttach.mock.lastCall?.[0]).toMatchObject({
+      name: 'snake.html',
+      type: 'text/html',
+      size: contents[0]!.length,
+    });
     head = 2;
     // Native image completion enriches the existing acknowledgement: no new history row.
     await act(async () => render('1:false:image:complete'));
