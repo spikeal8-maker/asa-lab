@@ -1,3 +1,5 @@
+import { studioAxleError } from './studio-geometry.js';
+import { usesStudioPing, pingRangeError } from './studio-range.js';
 import type { RoboticsProject } from './document.js';
 import { createInitialRoboticsProject } from './default-project.js';
 import { measureRoboticsDistance } from './world.js';
@@ -443,16 +445,11 @@ export function studioRoverAssemblyError(project: RoboticsProject): string | nul
   const rover = assembly?.rovers?.[id];
   for (const [slot, label] of Object.entries(driveSlots))
     if (rover?.parts?.[slot] === null) return 'Установите ' + label + ' в разделе «Робот».';
+  const axleError = studioAxleError(id, rover);
+  if (axleError) return axleError;
   if (rover?.parts?.powerSwitch !== null && rover?.powerSwitchOn === false)
     return 'Включите питание в разделе «Робот».';
   return null;
-}
-
-function usesPing(project: RoboticsProject) {
-  return (
-    project.studioAssembly?.selected === 'user' &&
-    project.studioAssembly.rovers?.user?.parts?.sensor === 'sensor-ping3'
-  );
 }
 
 /** The electrical solver may only run a supported assembly, including from the Arduino editor. */
@@ -471,15 +468,14 @@ export function studioHardwareError(project: RoboticsProject): string | null {
     const sonar = project.circuit.components.find(
       (part) => part.id === project.world.bindings.distanceSensorId,
     );
-    if (usesPing(project) && sonar?.componentTypeId !== 'ultrasonic-sensor')
+    if (usesStudioPing(project) && sonar?.componentTypeId !== 'ultrasonic-sensor')
       return 'Установите PING))) на схеме Arduino и назначьте его дальномером.';
-    if (!usesPing(project) && sonar?.componentTypeId === 'ultrasonic-sensor')
+    if (!usesStudioPing(project) && sonar?.componentTypeId === 'ultrasonic-sensor')
       return 'Выберите PING))) в сборке или замените дальномер на схеме на HC-SR04.';
   }
-  if (usesPing(project)) {
+  if (usesStudioPing(project)) {
     const sample = measureRoboticsDistance(project.world, project.world.initialPose);
-    if (sample.status !== 'ok' || sample.distanceMeters < 0.02 || sample.distanceMeters > 3)
-      return 'PING))) работает в диапазоне 2–300 см. Переместите робот или препятствие.';
+    return pingRangeError(sample);
   }
   return null;
 }
@@ -523,7 +519,7 @@ export function prepareStudioDriveProject(
   const hardwareError = studioHardwareError(project);
   if (hardwareError && project.studioAssembly?.selected !== 'user')
     return { ok: false, project, message: hardwareError };
-  const ping = usesPing(project);
+  const ping = usesStudioPing(project);
   const pack =
     project.studioAssembly?.rovers?.user?.parts?.battery ??
     (project.studioAssembly ? 'battery-2x18650' : 'battery-4aa');

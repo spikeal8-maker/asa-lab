@@ -1,3 +1,4 @@
+import { alignStudioAxle, studioAxleError } from '@asa-lab/robotics/document';
 import { StudioIcon } from './StudioIcon';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -267,6 +268,15 @@ export function StudioRoverCatalog({
   }
 
   const floatingCard = view === 'assembly' && shown && partCardHost;
+  const axleError = studioAxleError(model, settings);
+  const axleNotice = axleError && settings && (
+    <div className="studio-axle-notice">
+      <span role="alert">{axleError}</span>
+      <button type="button" onClick={() => onChange(alignStudioAxle(model, settings))}>
+        Выровнять приводы
+      </button>
+    </div>
+  );
   const placementControls = placement && (
     <fieldset className="studio-rover-placement">
       <legend>Размещение детали</legend>
@@ -503,6 +513,7 @@ export function StudioRoverCatalog({
   );
   return (
     <section className="studio-rover-catalog" aria-label="Компоненты робота">
+      {!floatingCard && axleNotice}
       {view === 'catalog' && categoryHost && createPortal(categorySelect, categoryHost)}
       {view === 'assembly'
         ? !slot && (
@@ -622,6 +633,7 @@ export function StudioRoverCatalog({
               }}
             >
               {partDetail}
+              {axleNotice}
               {shown && slot && collapsedSlot !== slot.id && (
                 <>
                   {placementControls && (

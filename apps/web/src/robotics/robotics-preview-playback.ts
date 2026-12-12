@@ -1,3 +1,4 @@
+import { pingRangeError } from '@asa-lab/robotics/document';
 import { createRoboticsRuntime } from '@asa-lab/robotics/runtime';
 import {
   measureRoboticsDistance,
@@ -116,8 +117,9 @@ export function startRoboticsPreview(
         finish(measurement.message);
         return;
       }
-      if (ping && (measurement.status !== 'ok' || measurement.distanceMeters > 3)) {
-        finish('PING))) работает в диапазоне 2–300 см. Переместите робот или препятствие.');
+      const rangeError = ping && pingRangeError(measurement);
+      if (rangeError) {
+        finish(rangeError);
         return;
       }
       const echo =

@@ -2,7 +2,9 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
   createStudioArmPlayback,
   createStudioMotion,
+  pingRangeError,
   studioRoverAssemblyError,
+  usesStudioPing,
   type StudioAssemblyDocument,
 } from '@asa-lab/robotics/document';
 import { createRoboticsRuntime } from '@asa-lab/robotics/runtime';
@@ -39,6 +41,16 @@ export function createMechanicalSession(project: RoboticsProject) {
   }
   const error = studioRoverAssemblyError(project);
   if (error) throw new Error(error);
+  const ping = usesStudioPing(project);
+  function readDistanceCm() {
+    const sample = measureRoboticsDistance(world, state.pose, state.balls, state.bodies);
+    const rangeError = ping && pingRangeError(sample);
+    if (rangeError) throw new Error(rangeError);
+    if (sample.status !== 'ok' && sample.status !== 'no-echo') throw new Error(sample.message);
+    return sample.status === 'ok' ? sample.distanceMeters * 100 : 999;
+  }
+  // Validate PING before enabling Start, then reuse the reading for the first tick.
+  const initialPingCm = ping ? readDistanceCm() : undefined;
   const motion = createStudioMotion(studioDrive, model);
   const readS3 =
     model === 'ev3' ? () => sampleEv3Floor(world.field, ev3SensorPoint(state.pose)) : undefined;
@@ -48,9 +60,8 @@ export function createMechanicalSession(project: RoboticsProject) {
   return (us: number) => {
     while (!finished && elapsed + tick <= us) {
       elapsed += tick;
-      const sample = measureRoboticsDistance(world, state.pose, state.balls, state.bodies);
-      if (sample.status !== 'ok' && sample.status !== 'no-echo') throw new Error(sample.message);
-      const reading = sample.status === 'ok' ? sample.distanceMeters * 100 : 999;
+      const reading =
+        elapsed === 0 && initialPingCm !== undefined ? initialPingCm : readDistanceCm();
       const step = motion.step(elapsed === 0 ? 0 : tick / 1e6, reading, readS3);
       state = runtime.advance({
         atMicroseconds: elapsed,
