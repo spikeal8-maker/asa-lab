@@ -28,7 +28,7 @@
   height: var(--playback-height);
 }
 
-.project-playback-stage
+:is(.project-playback-stage, .work-preview-tools)
   :is(.public-three-d-tools, .public-electronics-tools, .public-robotics-tools) {
   display: flex;
   align-items: center;
@@ -40,7 +40,7 @@
   border-bottom: 1px solid var(--playback-line);
 }
 
-.project-playback-stage
+:is(.project-playback-stage, .work-preview-tools)
   :is(.public-three-d-tools, .public-electronics-tools, .public-robotics-tools)
   button {
   align-items: center;
@@ -60,13 +60,58 @@
   cursor: pointer;
 }
 
-.project-playback-stage
+:is(.project-playback-stage, .work-preview-tools)
   :is(.public-electronics-tools, .public-robotics-tools, .public-three-d-tools)
   button:is(:hover, [aria-pressed='true']) {
   background: var(--asa-slate-100, #eef4f6);
 }
 .project-playback-stage .public-three-d-tools button:last-child {
   margin-inline-start: auto;
+}
+
+/* Preserve the plain header for snapshots and viewers with their own tools. */
+.work-preview-tools:empty {
+  display: none;
+}
+.work-preview-head:has(> .work-preview-tools:not(:empty)) {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.work-preview-head:has(> .work-preview-tools:not(:empty)) > div:first-child {
+  flex: 1 1 0;
+}
+.work-preview-head > .work-preview-tools {
+  flex: none;
+  width: auto;
+  max-width: 100%;
+}
+.work-preview-head > .work-preview-tools .public-three-d-tools {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+.work-preview-tools .public-three-d-tools .project-playback-fit span {
+  display: none;
+}
+.work-preview-tools .public-three-d-tools .project-playback-fit svg {
+  display: inline;
+}
+.work-preview-head:has(> .work-preview-tools:not(:empty)) .work-preview-close {
+  margin-block: 0;
+}
+@media (max-width: 600px) {
+  .work-preview-head > .work-preview-tools {
+    order: 1;
+    width: 100%;
+  }
+  .work-preview-head > .work-preview-tools .public-three-d-tools {
+    justify-content: space-between;
+    gap: 0;
+  }
+  .work-preview-tools .public-three-d-tools button:last-child {
+    margin-inline-start: 0;
+  }
 }
 .project-playback-stage .public-three-d-stage canvas {
   cursor: grab;

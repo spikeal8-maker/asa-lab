@@ -1,8 +1,23 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useDialogFocus } from '../components/settings-navigation';
 import '../components/work-preview.css';
 import './project-playback-stage.css';
+
+const DialogTools = createContext<HTMLDivElement | null>(null);
+
+/** Only move the controls. The scene and its camera stay mounted across
+ * fullscreen changes and when the dialog header first becomes available. */
+export function ProjectPlaybackTools({
+  children,
+  fullscreen,
+}: {
+  readonly children: JSX.Element;
+  readonly fullscreen: boolean;
+}): JSX.Element {
+  const header = useContext(DialogTools);
+  return header && !fullscreen ? createPortal(children, header) : children;
+}
 
 /** The same stage surrounds a saved classroom document and an authorized public artifact. */
 export function ProjectPlaybackStage({ children }: { readonly children: ReactNode }): JSX.Element {
@@ -25,6 +40,7 @@ export function ProjectPreviewDialog({
   readonly onClose: () => void;
 }): JSX.Element {
   const dialog = useRef<HTMLDivElement>(null);
+  const [tools, setTools] = useState<HTMLDivElement | null>(null);
   useDialogFocus(true, dialog);
   useEffect(() => {
     function escape(event: KeyboardEvent): void {
@@ -48,6 +64,7 @@ export function ProjectPreviewDialog({
             <h2>{title}</h2>
             {byline && <p>{byline}</p>}
           </div>
+          <div className="work-preview-tools" ref={setTools} />
           <button
             type="button"
             className="work-preview-close"
@@ -59,7 +76,7 @@ export function ProjectPreviewDialog({
             <span aria-hidden="true">×</span>
           </button>
         </header>
-        {children}
+        <DialogTools.Provider value={tools}>{children}</DialogTools.Provider>
       </div>
     </div>,
     document.body,

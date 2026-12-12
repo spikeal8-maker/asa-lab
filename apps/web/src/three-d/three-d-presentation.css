@@ -20,6 +20,11 @@
   min-width: 0;
   min-height: 0;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .three-d-hover-preview {
+    touch-action: pan-y pinch-zoom;
+  }
+}
 .three-d-hover-preview > .project-preview-snapshot,
 .three-d-hover-preview > .project-preview-figure {
   width: 100%;

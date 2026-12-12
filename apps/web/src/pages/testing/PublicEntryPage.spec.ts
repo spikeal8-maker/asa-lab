@@ -2,6 +2,18 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { PublicEntryPage } from '../PublicEntryPage';
+import { creatorViewFromHash } from '../../creator-portal/navigation';
+
+it('opens the public catalogue from every project link and keeps the community anchor separate', () => {
+  const html = renderToStaticMarkup(createElement(PublicEntryPage, { onChoose: vi.fn() }));
+  const links = [...html.matchAll(/<a [^>]*href="([^"]+)"[^>]*>(Проекты|Смотреть проекты)<\/a>/g)];
+  expect(links).toHaveLength(5);
+  for (const [, href] of links) {
+    expect(href).toBe('/#/explore');
+    expect(creatorViewFromHash(href!.slice(1)).kind).toBe('public-projects');
+  }
+  expect(html).toContain('href="#community">Сообщество</a>');
+});
 
 describe('PublicEntryPage licensing notice', () => {
   it('offers the corresponding source from the public entry page', () => {
