@@ -1,10 +1,11 @@
 // Usage: node tools/robotics/export-studio-tt.mjs <Studio checkout> <output.glb> [user|round]
 // Use "markings" as the preset and a .json output to export inspector decals.
+// For "field-lod" or "field-distant", pass the existing Studio TT GLB instead of a checkout.
 // Reuses the same pinned Three release as Studio and the Lab browser.
 import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
 import console from 'node:console';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { createRequire, registerHooks } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import process from 'node:process';
@@ -12,9 +13,6 @@ import { pathToFileURL, URL } from 'node:url';
 
 const [checkout, output, preset = 'user'] = process.argv.slice(2);
 if (!checkout || !output) throw new Error('Expected a Studio checkout and an output GLB path');
-const revision = execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], {
-  encoding: 'utf8',
-}).trim();
 const requireWeb = createRequire(new URL('../../apps/web/package.json', import.meta.url));
 const threeModule = resolve(dirname(requireWeb.resolve('three')), 'three.module.js');
 registerHooks({
@@ -32,6 +30,105 @@ const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
 const { MeshoptSimplifier } = await import('three/addons/libs/meshopt_simplifier.module.js');
 const { mergeVertices, mergeGeometries } =
   await import('three/addons/utils/BufferGeometryUtils.js');
+
+// GLTFExporter uses the browser FileReader callback for its two binary Blob
+// stages. Both are native Node Blob.arrayBuffer reads in this offline tool.
+globalThis.FileReader = class {
+  async readAsArrayBuffer(blob) {
+    this.result = await blob.arrayBuffer();
+    this.onloadend?.();
+  }
+};
+
+if (preset === 'field-lod' || preset === 'field-distant') {
+  const distant = preset === 'field-distant';
+  const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+  const bytes = await readFile(checkout);
+  const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, '');
+  const assembly = scene.getObjectByName('StudioTT');
+  if (!assembly) throw new Error('Expected the Studio TT field assembly');
+  await MeshoptSimplifier.ready;
+  let originalTriangles = 0;
+  let reducedTriangles = 0;
+  for (const mesh of assembly.children) {
+    const geometry = mesh.geometry;
+    const { position, normal, color } = geometry.attributes;
+    const indices = Uint32Array.from(geometry.index.array);
+    const attributes = new Float32Array(position.count * 6);
+    for (let i = 0; i < position.count; i++) {
+      attributes.set(
+        [
+          normal.getX(i),
+          normal.getY(i),
+          normal.getZ(i),
+          color.getX(i),
+          color.getY(i),
+          color.getZ(i),
+        ],
+        i * 6,
+      );
+    }
+    // Protect the bounds used to fit the chassis, and limit changes to the other silhouettes.
+    const locked = new Uint8Array(position.count);
+    for (const component of [0, 1, 2]) {
+      let minimum = 0;
+      let maximum = 0;
+      for (let i = 1; i < position.count; i++) {
+        const value = position.getComponent(i, component);
+        if (value < position.getComponent(minimum, component)) minimum = i;
+        if (value > position.getComponent(maximum, component)) maximum = i;
+      }
+      locked[minimum] = locked[maximum] = 1;
+    }
+    // Keep the front transducers and edge-mounted board recognizable at field scale.
+    const distantError = mesh.name === 'sensor' ? 0.035 : 0.082;
+    const [reduced] = MeshoptSimplifier.simplifyWithAttributes(
+      indices,
+      position.array,
+      3,
+      attributes,
+      6,
+      distant ? [0.025, 0.025, 0.025, 0.09, 0.09, 0.09] : [0.15, 0.15, 0.15, 1, 1, 1],
+      locked,
+      Math.max(3, Math.floor((indices.length * (distant ? 0.035 : 0.24)) / 3) * 3),
+      distant ? distantError : 0.009,
+      ['Permissive'],
+    );
+    originalTriangles += indices.length / 3;
+    reducedTriangles += reduced.length / 3;
+    const vertices = [...new Set(reduced)];
+    const remap = new Map(vertices.map((id, i) => [id, i]));
+    for (const [name, attribute] of Object.entries(geometry.attributes)) {
+      const { itemSize, normalized } = attribute;
+      const compact = new THREE.BufferAttribute(
+        new attribute.array.constructor(vertices.length * itemSize),
+        itemSize,
+        normalized,
+      );
+      vertices.forEach((id, i) => {
+        // GLTFLoader can expose padded RGB bytes through an interleaved attribute.
+        for (let component = 0; component < itemSize; component++) {
+          compact.setComponent(i, component, attribute.getComponent(id, component));
+        }
+      });
+      geometry.setAttribute(name, compact);
+    }
+    geometry.setIndex(Array.from(reduced, (id) => remap.get(id)));
+  }
+  const glb = await new GLTFExporter().parseAsync(assembly, { binary: true });
+  await writeFile(output, new Uint8Array(glb));
+  console.log(
+    'Field LOD: %d → %d triangles (%d bytes)',
+    originalTriangles,
+    reducedTriangles,
+    glb.byteLength,
+  );
+  process.exit(0);
+}
+
+const revision = execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], {
+  encoding: 'utf8',
+}).trim();
 const { buildRobotPresetModel, robotPresetComponent, robotPresetConfig } = await import(
   pathToFileURL(resolve(checkout, 'src/robot-presets-v14.js')).href
 );
@@ -221,14 +318,6 @@ for (const part of source.children) {
   }
 }
 
-// GLTFExporter uses the browser FileReader callback for its two binary Blob
-// stages. Both are native Node Blob.arrayBuffer reads in this offline tool.
-globalThis.FileReader = class {
-  async readAsArrayBuffer(blob) {
-    this.result = await blob.arrayBuffer();
-    this.onloadend?.();
-  }
-};
 const glb = await new GLTFExporter().parseAsync(outputScene, { binary: true });
 await writeFile(output, new Uint8Array(glb));
 console.log(
