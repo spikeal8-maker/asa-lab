@@ -85,7 +85,10 @@ const publishButton = () =>
 
 it('moves from a personal preview into the same publication settings without a write or stacked dialogs', async () => {
   const cover = await open(personal);
-  expect(publicProjectsApi.status).not.toHaveBeenCalled();
+  expect(publicProjectsApi.status).toHaveBeenCalledExactlyOnceWith(
+    personal.id,
+    expect.any(AbortSignal),
+  );
   expect(publishButton()?.textContent).toBe('Опубликовать');
   await act(async () => publishButton()!.click());
   expect(document.querySelectorAll('[role=dialog]')).toHaveLength(1);
@@ -94,6 +97,8 @@ it('moves from a personal preview into the same publication settings without a w
     'Публикация проекта',
   );
   expect(publicProjectsApi.status).toHaveBeenCalledWith(personal.id);
+  expect(publicProjectsApi.status).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(publicProjectsApi.status).mock.calls[0]?.[1]?.aborted).toBe(true);
   expect(publicProjectsApi.publish).not.toHaveBeenCalled();
   await act(async () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
@@ -105,7 +110,6 @@ it('moves from a personal preview into the same publication settings without a w
 it.each([
   { isLearningWork: true },
   { privateClassroomCopy: true as const },
-  { scope: 'classroom' as const },
   { status: 'archived' as const },
 ])('does not offer publication for protected or non-personal work %o', async (fields) => {
   await open({ ...personal, ...fields });
@@ -117,4 +121,94 @@ it('does not offer publication when permission to view was lost', async () => {
   await open(personal, false);
   expect(publishButton()).toBeNull();
   expect(publicProjectsApi.status).not.toHaveBeenCalled();
+});
+
+it.each([
+  'classroom_safe_mode',
+  'publication_forbidden',
+  'learning_work_protected',
+  'preview_required',
+])('does not offer publishing when the server reports %s', async (reasonCode) => {
+  vi.mocked(publicProjectsApi.status).mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: { canPublish: false, reasonCode, publication: null },
+  });
+  await open(personal);
+  expect(publishButton()).toBeNull();
+  expect(publicProjectsApi.publish).not.toHaveBeenCalled();
+});
+
+it.each(['personal' as const, 'classroom' as const])(
+  'keeps approval separate for %s student projects',
+  async (scope) => {
+    vi.mocked(publicProjectsApi.status).mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { canPublish: true, requiresApproval: true, reasonCode: null, publication: null },
+    });
+    await open({ ...personal, scope });
+    expect(publishButton()?.textContent).toBe('Согласование публикации');
+    expect(publicProjectsApi.publish).not.toHaveBeenCalled();
+  },
+);
+
+it('offers no direct action for class projects outside a student review flow', async () => {
+  await open({ ...personal, scope: 'classroom' });
+  expect(publishButton()).toBeNull();
+});
+
+it('does not assume permission while status is pending or unavailable', async () => {
+  let deny!: () => void;
+  vi.mocked(publicProjectsApi.status).mockReturnValue(
+    new Promise((resolve) => {
+      deny = () =>
+        resolve({ ok: false, status: 403, error: { code: 'forbidden', message: 'Нет доступа' } });
+    }),
+  );
+  await open(personal);
+  expect(publishButton()).toBeNull();
+  await act(async () => deny());
+  expect(publishButton()).toBeNull();
+});
+
+it('rechecks revoked rights on opening settings without sending the publication', async () => {
+  await open(personal);
+  vi.mocked(publicProjectsApi.status).mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: { canPublish: false, reasonCode: 'classroom_safe_mode', publication: null },
+  });
+  await act(async () => publishButton()!.click());
+  expect(
+    host.querySelector<HTMLButtonElement>('[data-testid="publication-publish"]')?.disabled,
+  ).toBe(true);
+  expect(publicProjectsApi.publish).not.toHaveBeenCalled();
+});
+
+it('lets the owner manage a live listing without offering a forbidden new publication', async () => {
+  vi.mocked(publicProjectsApi.status).mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: {
+      canPublish: false,
+      reasonCode: 'publication_forbidden',
+      publication: {
+        publicationId: 'listing',
+        revisionId: 'v1',
+        revisionNo: 1,
+        versionNo: 1,
+        state: 'public',
+        publicPath: null,
+        publishedAt: '2026-12-01T10:00:00Z',
+      },
+    },
+  });
+  await open(personal);
+  expect(publishButton()?.textContent).toBe('Управление публикацией');
+  await act(async () => publishButton()!.click());
+  expect(host.querySelector('[data-testid="publication-revoke"]')).not.toBeNull();
+  expect(
+    host.querySelector<HTMLButtonElement>('[data-testid="publication-publish"]')?.disabled,
+  ).toBe(true);
 });

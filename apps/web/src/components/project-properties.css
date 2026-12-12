@@ -266,8 +266,27 @@
   border-radius: 8px;
 }
 .project-publish-sheet .publication-panel-actions > .publication-revoke {
-  background: transparent;
-  border-color: transparent;
+  color: var(--asa-danger, #a42b24);
+  background: var(--surface);
+  border: 1px solid #e6c6c2;
+}
+.project-properties .publication-revoke-prompt [data-testid='publication-revoke-confirm'] {
+  background: var(--asa-danger, #a42b24);
+  color: white;
+}
+.project-properties .publication-revoke-prompt {
+  clear: both;
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid #e6c6c2;
+  border-radius: 9px;
+  background: var(--surface);
+}
+.project-properties .publication-revoke-prompt strong {
+  font-size: 15px;
+}
+.project-properties .publication-revoke-prompt p {
+  margin: 6px 0;
 }
 @media (max-width: 740px) {
   .project-publish-sheet form {

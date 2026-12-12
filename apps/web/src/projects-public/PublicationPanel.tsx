@@ -42,6 +42,16 @@ export function PublicationPanel({
   const [confirmRevoke, setConfirmRevoke] = useState(false);
   const request = useRef(0);
   const inFlight = useRef(false);
+  const revokeTrigger = useRef<HTMLButtonElement>(null);
+  const cancelRevoke = useRef<HTMLButtonElement>(null);
+  const returnToRevoke = useRef(false);
+  useEffect(() => {
+    if (confirmRevoke) cancelRevoke.current?.focus();
+    else if (returnToRevoke.current) {
+      returnToRevoke.current = false;
+      revokeTrigger.current?.focus();
+    }
+  }, [confirmRevoke]);
   const time = useSchoolTime();
   const reload = useCallback(async () => {
     const current = ++request.current;
@@ -84,7 +94,12 @@ export function PublicationPanel({
       inFlight.current ||
       disabled ||
       loading ||
-      (operation === 'publish' && status?.requiresApproval)
+      (operation === 'publish' &&
+        (!status?.canPublish ||
+          status.reasonCode !== null ||
+          status.requiresApproval ||
+          confirmRevoke)) ||
+      (operation === 'revoke' && (!confirmRevoke || status?.publication?.state !== 'public'))
     )
       return;
     if (operation === 'publish' && !metadata.title.trim()) {
@@ -151,12 +166,22 @@ export function PublicationPanel({
         setError('Ответ сервера не удалось прочитать. Проверьте состояние публикации.');
         return;
       }
+      if (
+        operation === 'revoke' &&
+        result.data.publication &&
+        result.data.publication.state !== 'revoked'
+      ) {
+        setError('Удаление из каталога не подтверждено. Проверьте состояние публикации.');
+        return;
+      }
       applyMutationStatus(result.data);
       setConfirmRevoke(false);
       setNotice(
         operation === 'publish'
-          ? 'Публикация сохранена. Её можно открыть в каталоге.'
-          : 'Публикация снята. Личный проект сохранён.',
+          ? result.data.publication?.publicPath
+            ? 'Публикация сохранена. Её можно открыть в каталоге.'
+            : 'Публикация сохранена. Публичный доступ ограничен.'
+          : 'Публикация удалена из каталога. Личный проект сохранён.',
       );
     } catch {
       if (current === request.current)
@@ -277,124 +302,146 @@ export function PublicationPanel({
           {publicAccess && publication ? (
             <p className="publication-published-at">{time.dateTime(publication.publishedAt)}</p>
           ) : null}
-          <p className="publication-help">
-            В каталог попадут сохранённая версия и данные из формы. Правки появятся после обновления
-            публикации.{' '}
-            {moduleKey === 'robotics'
-              ? 'В публичном просмотре будут доступны сохранённое поле и конструкция робота.'
-              : moduleKey === 'three-d'
-                ? 'Модель можно будет вращать и приближать.'
-                : moduleKey === 'blocks'
-                  ? 'Посетители смогут запустить проект Scratch.'
-                  : moduleKey === 'electronics' || !moduleKey
-                    ? 'Если есть программа Arduino, она также станет доступна для просмотра и запуска.'
-                    : null}
-          </p>
-          {status.moderationReason ? (
-            <p
-              className="publication-permission"
-              data-testid="publication-moderation-reason"
-              role="status"
-            >
-              Администратор скрыл публикацию. Причина: {status.moderationReason}. Вы можете
-              исправить работу и обновить её, но публичный доступ восстановит только администратор
-              платформы.
+          <div hidden={confirmRevoke}>
+            <p className="publication-help">
+              В каталог попадут сохранённая версия и данные из формы. Правки появятся после
+              обновления публикации.{' '}
+              {moduleKey === 'robotics'
+                ? 'В публичном просмотре будут доступны сохранённое поле и конструкция робота.'
+                : moduleKey === 'three-d'
+                  ? 'Модель можно будет вращать и приближать.'
+                  : moduleKey === 'blocks'
+                    ? 'Посетители смогут запустить проект Scratch.'
+                    : moduleKey === 'electronics' || !moduleKey
+                      ? 'Если есть программа Arduino, она также станет доступна для просмотра и запуска.'
+                      : null}
             </p>
-          ) : null}
-          {reason ? (
-            <p className="publication-permission" data-testid="publication-permission">
-              {reason}
-            </p>
-          ) : null}
-          {requiresApproval && status.canPublish ? (
-            <Suspense fallback={<p role="status">Загружаем заявку…</p>}>
-              <StudentPublicationAuthor
-                key={projectId}
-                projectId={projectId}
-                metadata={metadata}
-                sourceRevision={sourceRevision}
-                publicationIsPublic={publicAccess}
-                eligible={
-                  moduleKey === 'three-d' ||
-                  moduleKey === 'electronics' ||
-                  moduleKey === 'robotics' ||
-                  moduleKey === 'blocks'
-                }
-                disabled={blocked}
-                onPublished={reload}
-                onBusyChange={onBusyChange}
-              />
-            </Suspense>
-          ) : null}
-          {moduleKey !== 'robotics' && publication && status.acquisition ? (
-            <label className="publication-permission">
-              <input
-                type="checkbox"
-                checked={status.acquisition.allowed}
-                disabled={blocked}
-                onChange={(event) => void consent(event.currentTarget.checked)}
-              />
-              <span>Разрешить получение проекта</span>
-              <small>
-                Другие пользователи смогут добавить к себе опубликованную версию, если это разрешают
-                лицензия, платформа и класс. Черновик останется приватным.
-              </small>
-            </label>
-          ) : null}
-          <div className="publication-panel-actions">
-            {!requiresApproval && (
-              <button
-                type="button"
-                className="btn-primary"
-                data-testid="publication-publish"
-                disabled={blocked || !status.canPublish || !metadata.title.trim()}
-                onClick={() => void change('publish')}
+            {status.moderationReason ? (
+              <p
+                className="publication-permission"
+                data-testid="publication-moderation-reason"
+                role="status"
               >
-                {busy === 'publish' ? 'Публикуем…' : live ? 'Обновить публикацию' : 'Опубликовать'}
-              </button>
-            )}
-            {publicAccess && publication ? (
-              <PortalLink
-                className="btn-secondary"
-                data-testid="publication-open"
-                href={publicationHref(publication.publicationId)}
-              >
-                Открыть публикацию
-              </PortalLink>
+                Администратор скрыл публикацию. Причина: {status.moderationReason}. Вы можете
+                исправить работу и обновить её, но публичный доступ восстановит только администратор
+                платформы.
+              </p>
             ) : null}
-            {live ? (
-              <button
-                type="button"
-                className="btn-secondary publication-revoke"
-                data-testid="publication-revoke"
-                disabled={blocked}
-                onClick={() => setConfirmRevoke(true)}
-              >
-                Снять с публикации
-              </button>
+            {reason ? (
+              <p className="publication-permission" data-testid="publication-permission">
+                {reason}
+              </p>
+            ) : null}
+            {requiresApproval && status.canPublish ? (
+              <Suspense fallback={<p role="status">Загружаем заявку…</p>}>
+                <StudentPublicationAuthor
+                  key={projectId}
+                  projectId={projectId}
+                  metadata={metadata}
+                  sourceRevision={sourceRevision}
+                  publicationIsPublic={publicAccess}
+                  eligible={
+                    moduleKey === 'three-d' ||
+                    moduleKey === 'electronics' ||
+                    moduleKey === 'robotics' ||
+                    moduleKey === 'blocks'
+                  }
+                  disabled={blocked}
+                  onPublished={reload}
+                  onBusyChange={onBusyChange}
+                />
+              </Suspense>
+            ) : null}
+            {moduleKey !== 'robotics' && publication && status.acquisition ? (
+              <label className="publication-permission">
+                <input
+                  type="checkbox"
+                  checked={status.acquisition.allowed}
+                  disabled={blocked}
+                  onChange={(event) => void consent(event.currentTarget.checked)}
+                />
+                <span>Разрешить получение проекта</span>
+                <small>
+                  Другие пользователи смогут добавить к себе опубликованную версию, если это
+                  разрешают лицензия, платформа и класс. Черновик останется приватным.
+                </small>
+              </label>
+            ) : null}
+            <div className="publication-panel-actions">
+              {!requiresApproval && (
+                <button
+                  type="button"
+                  className="btn-primary"
+                  data-testid="publication-publish"
+                  disabled={
+                    blocked ||
+                    confirmRevoke ||
+                    !status.canPublish ||
+                    status.reasonCode !== null ||
+                    !metadata.title.trim()
+                  }
+                  onClick={() => void change('publish')}
+                >
+                  {busy === 'publish'
+                    ? 'Публикуем…'
+                    : live
+                      ? 'Обновить публикацию'
+                      : 'Опубликовать'}
+                </button>
+              )}
+              {publicAccess && publication ? (
+                <PortalLink
+                  className="btn-secondary"
+                  data-testid="publication-open"
+                  href={publicationHref(publication.publicationId)}
+                >
+                  Открыть публикацию
+                </PortalLink>
+              ) : null}
+              {live ? (
+                <button
+                  type="button"
+                  className="btn-secondary publication-revoke"
+                  data-testid="publication-revoke"
+                  ref={revokeTrigger}
+                  aria-expanded={confirmRevoke}
+                  disabled={blocked}
+                  onClick={() => setConfirmRevoke(true)}
+                >
+                  Удалить публикацию из каталога
+                </button>
+              ) : null}
+            </div>
+            {publicAccess && publication ? (
+              <SharePublicationLink
+                key={publication.publicationId}
+                publicationId={publication.publicationId}
+              />
             ) : null}
           </div>
-          {publicAccess && publication ? (
-            <SharePublicationLink
-              key={publication.publicationId}
-              publicationId={publication.publicationId}
-            />
-          ) : null}
         </>
       ) : null}
       {confirmRevoke ? (
         <div
           className="publication-revoke-prompt"
           role="group"
-          aria-label="Подтверждение снятия с публикации"
+          aria-label="Удаление публикации из каталога"
         >
-          <p>Публикация исчезнет из каталога, а публичная ссылка перестанет открываться.</p>
+          <strong>Удалить публикацию из каталога?</strong>
+          <p>
+            Работа исчезнет из «Проектов», публичная ссылка перестанет открываться. Исходный проект
+            и история версий сохранятся.
+          </p>
           <div className="publication-panel-actions">
             <button
               type="button"
               className="btn-secondary"
+              ref={cancelRevoke}
               disabled={blocked}
-              onClick={() => setConfirmRevoke(false)}
+              onClick={() => {
+                returnToRevoke.current = true;
+                setConfirmRevoke(false);
+              }}
             >
               Оставить публикацию
             </button>
@@ -405,7 +452,7 @@ export function PublicationPanel({
               disabled={blocked}
               onClick={() => void change('revoke')}
             >
-              {busy === 'revoke' ? 'Снимаем…' : 'Подтвердить снятие'}
+              {busy === 'revoke' ? 'Удаляем…' : 'Удалить из каталога'}
             </button>
           </div>
         </div>

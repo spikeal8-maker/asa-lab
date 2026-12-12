@@ -7,6 +7,7 @@ import { ViewIcon } from '../electronics/workbench-icons';
 import { ProjectPreviewDialog } from './ProjectPlaybackStage';
 import { ProjectActionIcon } from './ProjectActionIcon';
 import type { ProjectCardMenuItem } from './ProjectCard';
+import { publicProjectsApi } from '../projects-public/api';
 
 const SavedViewer = lazy(() =>
   import('../components/ClassroomSubmittedProjectPreview')
@@ -66,10 +67,7 @@ export function ProjectCover({
           project={project}
           editor={editor}
           publication={
-            project.scope === 'personal' &&
-            project.status === 'active' &&
-            !project.isLearningWork &&
-            !project.privateClassroomCopy
+            project.status === 'active' && !project.isLearningWork && !project.privateClassroomCopy
               ? publication
               : undefined
           }
@@ -159,21 +157,67 @@ function OwnProjectDialog({
           Открыть в редакторе
         </PortalLink>
         {saved && publication && (
-          <button
-            type="button"
-            className="btn-primary"
-            aria-haspopup="dialog"
-            disabled={publication.disabled}
-            onClick={() => {
-              onClose();
-              publication.onSelect();
-            }}
-          >
-            <ProjectActionIcon label="Публикация" />
-            Опубликовать
-          </button>
+          <PreviewPublicationAction
+            key={saved.revision}
+            project={project}
+            action={publication}
+            onClose={onClose}
+          />
         )}
       </div>
     </ProjectPreviewDialog>
+  );
+}
+
+/** Mount only inside an open, readable preview. The menu provides navigation,
+ * the owner endpoint decides whether to offer publishing or approval. The
+ * settings form checks again and the server authorizes each actual write. */
+function PreviewPublicationAction({
+  project,
+  action,
+  onClose,
+}: {
+  project: Project;
+  action: ProjectCardMenuItem;
+  onClose: () => void;
+}) {
+  const [label, setLabel] = useState<string | null>(null);
+  useEffect(() => {
+    const abort = new AbortController();
+    setLabel(null);
+    void publicProjectsApi
+      .status(project.id, abort.signal)
+      .then((result) => {
+        if (abort.signal.aborted || !result.ok || typeof result.data?.canPublish !== 'boolean')
+          return;
+        const { canPublish, requiresApproval, reasonCode, publication } = result.data;
+        if (project.scope === 'classroom' && requiresApproval !== true) return;
+        if (canPublish && reasonCode === null) {
+          setLabel(requiresApproval ? 'Согласование публикации' : 'Опубликовать');
+        } else if (publication?.state === 'public') {
+          // An existing owner can still withdraw a publication after losing the right to publish.
+          setLabel('Управление публикацией');
+        }
+      })
+      .catch(() => {
+        /* Keep the preview usable if access could not be established. */
+      });
+    return () => abort.abort();
+  }, [project.id, project.scope]);
+  if (!label) return null;
+  return (
+    <button
+      type="button"
+      className="btn-primary"
+      aria-haspopup="dialog"
+      disabled={action.disabled}
+      onClick={() => {
+        onClose();
+        action.onSelect();
+      }}
+    >
+      <ProjectActionIcon label="Публикация" />
+      {label}
+    </button>
   );
 }

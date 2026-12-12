@@ -238,6 +238,29 @@ it.each([
   expect(publicProjectsApi.publish).not.toHaveBeenCalled();
 });
 
+it('requires explicit removal, restores focus on cancel and never claims a still-live listing was removed', async () => {
+  const remove = vi.spyOn(publicProjectsApi, 'revoke').mockResolvedValue(response(status()));
+  await render('three-d');
+  const trigger = host.querySelector<HTMLButtonElement>('[data-testid="publication-revoke"]')!;
+  expect(trigger.textContent).toContain('Удалить публикацию из каталога');
+  await act(async () => trigger.click());
+  expect(remove).not.toHaveBeenCalled();
+  expect(host.textContent).toContain('Исходный проект и история версий сохранятся');
+  expect(trigger.closest('[hidden]')).not.toBeNull();
+  const cancel = host.querySelector<HTMLButtonElement>('.publication-revoke-prompt button')!;
+  expect(document.activeElement).toBe(cancel);
+  await act(async () => cancel.click());
+  expect(remove).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(trigger);
+  await act(async () => trigger.click());
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[data-testid="publication-revoke-confirm"]')!.click(),
+  );
+  expect(remove).toHaveBeenCalledExactlyOnceWith(projectId);
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('не подтверждено');
+  expect(host.querySelector('.notice-success')).toBeNull();
+});
+
 it('keeps publication separate from saving properties and explains the actual 3D viewer', async () => {
   const project = {
     id: projectId,
