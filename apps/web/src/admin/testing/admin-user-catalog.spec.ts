@@ -435,3 +435,25 @@ it('cancels an export and ignores its late completion while a replacement export
   expect(host.textContent).toContain('Готовим таблицу…');
   expect(host.textContent).toContain('16 МиБ');
 });
+
+it('carries the exact AI window and model to the first page, filters students and resets', async () => {
+  window.history.replaceState(
+    null,
+    '',
+    '#/admin/users?aiFrom=2025-01-01&aiTo=2025-01-07&aiUse=yes&aiModel=org%2Fmodel%3A1',
+  );
+  const users = vi.spyOn(adminApi, 'users').mockResolvedValue(ok(catalogPageFixture()));
+  await show();
+  expect(users.mock.lastCall?.[0]).toMatchObject({
+    sort: 'ai_requests',
+    filters: { aiModel: 'org/model:1', aiFrom: '2025-01-01', aiTo: '2025-01-07', aiUse: 'yes' },
+  });
+  await select('Ученики', 'exclude');
+  expect(users.mock.lastCall?.[0]).toMatchObject({
+    filters: { students: 'exclude', aiModel: 'org/model:1' },
+  });
+  await button('Сбросить фильтры');
+  expect(users.mock.lastCall?.[0]).toMatchObject({ filters: {}, sort: 'last_activity' });
+  expect(window.location.hash).toBe('#/admin/users');
+  window.history.replaceState(null, '', '#/');
+});

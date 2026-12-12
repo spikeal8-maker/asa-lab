@@ -159,8 +159,15 @@ export function CatalogAnalytics({ value: a }: { value: Analytics }) {
     <section className="crm-directory-analytics" aria-label="Аналитика выбранных записей">
       <h3>Аналитика выбранных записей</h3>
       <p>
-        Период событий и ИИ: {a.periodDays} дней. Аккаунты и ученические места считаются отдельно;
-        это не число уникальных людей.
+        {a.aiFrom && a.aiTo ? (
+          <>
+            Период ИИ с {a.aiFrom} по {a.aiTo} включительно, МСК. События за {a.periodDays} дней.
+          </>
+        ) : (
+          <>Период событий и ИИ: {a.periodDays} дней.</>
+        )}{' '}
+        Аккаунты и ученические места считаются отдельно. Итог показывает количество записей. Это не
+        число уникальных людей.
       </p>
       <dl className="crm-analytics-kpis">
         {(

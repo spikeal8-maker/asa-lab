@@ -1,8 +1,17 @@
+import { aiPeriodValid, aiModelValid } from '@asa-lab/contracts';
 import type { AdminAccountView } from './admin-control-plane.service.js';
 
 export const CATALOG_KINDS = ['all', 'accounts', 'students'] as const;
 export const CATALOG_STATUSES = ['all', 'active', 'inactive'] as const;
-export const CATALOG_SORTS = ['name', 'last_activity', 'activity', 'created'] as const;
+export const CATALOG_SORTS = [
+  'name',
+  'last_activity',
+  'activity',
+  'created',
+  'ai_requests',
+  'ai_tokens',
+  'ai_last',
+] as const;
 export interface AdminCatalogQuery {
   kind: (typeof CATALOG_KINDS)[number];
   status: (typeof CATALOG_STATUSES)[number];
@@ -56,6 +65,7 @@ export interface AdminCatalogUser {
   aiInputTokens?: string | null;
   aiOutputTokens?: string | null;
   aiPeriodDays?: number;
+  aiLastAt?: string | null;
   account: AdminAccountView | null;
 }
 export interface AdminCatalogPage {
@@ -93,6 +103,8 @@ export interface CatalogAnalytics {
   aiRequests: number | null;
   aiTokenCovered: number | null;
   periodDays: number;
+  aiFrom?: string | null;
+  aiTo?: string | null;
   registrationSource: 'not_stored';
   geo: 'not_stored';
   roles: Record<string, number>;
@@ -130,6 +142,11 @@ export type CatalogFilters = Partial<
     | 'registeredAfter'
     | 'registeredBefore'
     | 'source'
+    | 'students'
+    | 'aiUse'
+    | 'aiModel'
+    | 'aiFrom'
+    | 'aiTo'
     | 'days',
     string
   >
@@ -153,6 +170,8 @@ export function parseCatalogFilters(raw: Record<string, unknown>): CatalogFilter
     email: ['all', 'present', 'absent', 'verified', 'unverified'],
     activity: ['all', 'observed', 'unknown'],
     source: ['all', 'observed', 'unknown'],
+    students: ['all', 'only', 'exclude'],
+    aiUse: ['all', 'yes', 'no'],
     days: ['7', '30', '90'],
   };
   for (const key of [
@@ -167,6 +186,11 @@ export function parseCatalogFilters(raw: Record<string, unknown>): CatalogFilter
     'registeredAfter',
     'registeredBefore',
     'source',
+    'students',
+    'aiUse',
+    'aiFrom',
+    'aiTo',
+    'aiModel',
     'days',
   ] as const) {
     const value = raw[key];
@@ -200,6 +224,8 @@ export function parseCatalogFilters(raw: Record<string, unknown>): CatalogFilter
     result.registeredAfter > result.registeredBefore
   )
     invalid();
+  if ((result.aiFrom || result.aiTo) && !aiPeriodValid(result.aiFrom, result.aiTo)) invalid();
+  if (result.aiModel && !aiModelValid(result.aiModel)) invalid();
   return result;
 }
 export function catalogCsv(items: readonly AdminCatalogUser[]): string {
@@ -232,6 +258,7 @@ export function catalogCsv(items: readonly AdminCatalogUser[]): string {
     ['acquisitionMedium', 'Канал UTM: последнее заявление браузера за 90 дней'],
     ['acquisitionCampaign', 'Кампания UTM: последнее заявление браузера за 90 дней'],
     ['acquisitionObservedAt', 'Время наблюдения UTM (не источник регистрации)'],
+    ['aiLastAt', 'Последнее обращение к ИИ за период'],
     ['aiPeriodDays', 'Период ИИ, дней'],
     ['aiRequests', 'Запросы ИИ за период'],
     ['aiLegacyRequests', 'Обращения из прежнего журнала без токенов'],

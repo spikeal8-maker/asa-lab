@@ -1,3 +1,4 @@
+import { aiPeriodValid } from '@asa-lab/contracts';
 import type { AiWebSearchAdminUpdate, AiGenerationPolicyUpdate } from '@asa-lab/contracts';
 import { AiPolicyError } from './ai-generation-policy.js';
 import { AiWebSearchError } from './ai-web-search.js';
@@ -108,6 +109,22 @@ export class AiAdminController {
   @Header('Cache-Control', 'private, no-store')
   async usageOverview(@Req() request: FastifyRequest) {
     const actor = await this.requirePlatformAdmin(request);
+    const query = (request.query ?? {}) as Record<string, unknown>;
+    if (Object.keys(query).length) {
+      const { from, to } = query;
+      if (
+        Object.keys(query).length !== 2 ||
+        typeof from !== 'string' ||
+        typeof to !== 'string' ||
+        !aiPeriodValid(from, to)
+      )
+        return reject(
+          'ai_usage_period_invalid',
+          'Укажите период до 365 дней включительно по Москве.',
+          400,
+        );
+      return this.safe(() => this.ai.usageAnalytics(actor, from, to));
+    }
     return this.safe(() => this.ai.usageOverview(actor));
   }
 

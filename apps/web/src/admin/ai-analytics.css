@@ -1,0 +1,235 @@
+.aia-body,
+.aia-charts,
+.aia-kpis {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.aia-body {
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+}
+.aia-period,
+.aia-ranges,
+.aia-tools,
+.aia-panel header,
+.aia-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.aia-period {
+  font-size: 13px;
+}
+.aia-period label,
+.aia-scroll label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+.aia-period :is(input, button),
+.aia-legend button {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  min-height: 40px;
+  padding: 6px 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+}
+.aia-period button,
+.aia-legend button,
+.aia-body summary,
+.aia-directory summary {
+  cursor: pointer;
+}
+.aia-period button:is(:hover, [aria-pressed='true']),
+.aia-period [type='submit'] {
+  background: var(--admin-blue, var(--primary));
+  border-color: transparent;
+  color: #fff;
+}
+.aia-period button:disabled,
+.aia-legend [aria-pressed='false'] {
+  opacity: 0.58;
+}
+.aia-body small,
+.aia-period small,
+.aia-chart header span,
+.aia-plot,
+.aia-scroll th,
+.aia-record {
+  color: var(--muted);
+  font-size: 13px;
+}
+.aia-kpis {
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 1px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--border);
+}
+.aia-kpis > div,
+.aia-panel {
+  padding: 14px;
+  background: var(--surface);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.aia-kpis b {
+  display: block;
+  font-size: clamp(20px, 3cqi, 26px);
+  font-weight: 650;
+  line-height: 1.15;
+  margin: 6px 0;
+}
+.aia-body a {
+  color: var(--admin-blue, var(--primary));
+  text-underline-offset: 3px;
+  font-weight: 600;
+  display: inline-block;
+  padding-block: 4px;
+}
+.aia-panel {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.aia-panel header {
+  justify-content: space-between;
+}
+.aia-panel h3 {
+  font-size: 16px;
+  font-weight: 640;
+}
+.aia-panel details,
+.aia-panel p,
+.aia-tools,
+.aia-legend {
+  margin-top: 10px;
+}
+.aia-tools {
+  gap: 10px 24px;
+}
+.aia-legend button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  padding: 4px 8px;
+  min-height: 34px;
+  overflow-wrap: anywhere;
+}
+.aia-legend span {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+}
+.aia-plot {
+  margin: 12px 10px 0 56px;
+  position: relative;
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+.aia-plot small {
+  position: absolute;
+  right: calc(100% + 10px);
+  white-space: nowrap;
+  top: 0;
+}
+.aia-plot small + small {
+  top: 139px;
+}
+.aia-plot svg {
+  display: block;
+  width: 100%;
+  height: 155px;
+  overflow: visible;
+}
+.aia-plot > div {
+  display: flex;
+  justify-content: space-between;
+}
+.aia-scroll {
+  max-width: 100%;
+  overflow: auto;
+  max-height: 26rem;
+  margin-top: 8px;
+}
+.aia-scroll table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+  font-size: 13px;
+}
+.aia-scroll :is(td, th) {
+  padding: 9px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.aia-scroll th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  font-weight: 550;
+}
+.aia-scroll small {
+  display: block;
+  font-size: 12px;
+}
+.aia-scroll tr:last-child td {
+  border-bottom: 0;
+}
+.aia-scroll [data-state='failed'] {
+  color: var(--danger, #ce4253);
+}
+.aia-scroll tr:hover td {
+  background: color-mix(in srgb, var(--admin-blue, var(--primary)) 5%, transparent);
+}
+.aia-directory {
+  grid-column: 1/-1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.aia-directory .aia-period {
+  margin-block: 12px;
+}
+.aia-record {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+@container (min-width:820px) {
+  .aia-charts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .aia-panel,
+  .aia-kpis > div {
+    padding: 10px;
+  }
+  .aia-period label {
+    flex: 1 1 144px;
+  }
+  .aia-period input {
+    flex: 1;
+  }
+  .aia-legend button {
+    min-height: 42px;
+  }
+  .aia-ranges {
+    gap: 5px;
+  }
+  .aia-ranges button {
+    padding-inline: 7px;
+  }
+}

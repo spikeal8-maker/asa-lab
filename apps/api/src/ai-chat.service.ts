@@ -459,6 +459,9 @@ export class AiChatService {
   saveComfyUi(actor: string, raw: unknown) {
     return this.comfySettings.save(actor, raw);
   }
+  usageAnalytics(actor: string, from: string, to: string) {
+    return this.usage.analytics(actor, from, to);
+  }
   usageOverview(actor: string) {
     return this.usage.overview(actor);
   }
