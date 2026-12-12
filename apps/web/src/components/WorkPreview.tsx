@@ -394,7 +394,11 @@ function WorkPreviewDialog({
               />
             )}
             <div className="work-preview-actions">
-              <button type="button" className="btn-secondary" onClick={onOpenEditor}>
+              <button
+                type="button"
+                className="btn-secondary work-preview-editor"
+                onClick={onOpenEditor}
+              >
                 Открыть в редакторе
               </button>
               {previewScope && copySource ? (

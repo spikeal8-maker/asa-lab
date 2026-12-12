@@ -131,11 +131,18 @@
   font-size: 14px;
   font-weight: 600;
 }
-.own-preview-actions .own-preview-editor {
+.own-preview-actions .own-preview-editor,
+.modal.work-preview .work-preview-actions .work-preview-editor {
   color: var(--asa-blue-700, #0067a1);
   text-decoration: none;
 }
-.own-preview-actions .own-preview-editor:hover {
+.modal.work-preview .work-preview-actions .work-preview-editor {
+  background: transparent;
+  border-color: transparent;
+  font-weight: 600;
+}
+.own-preview-actions .own-preview-editor:hover,
+.modal.work-preview .work-preview-actions .work-preview-editor:is(:hover, :focus-visible) {
   background: var(--asa-slate-100, #eef4f6);
   text-decoration: underline;
 }
