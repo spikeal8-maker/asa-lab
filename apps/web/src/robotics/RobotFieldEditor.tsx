@@ -5,6 +5,8 @@ import { StudioFieldThumbnail } from './StudioFieldThumbnail';
 import { FieldPanelIcon } from './FieldPanelIcon';
 import { StudioIcon } from './StudioIcon';
 import { fieldCatalogCards } from './field-catalog-view';
+import atlas from './assets/studio-field-catalog.json';
+import atlasUrl from './assets/studio-field-catalog.webp?url';
 import {
   FIELD_CATALOG,
   buildCatalogBall,
@@ -260,6 +262,22 @@ const TRACK_CARDS: readonly CatalogCard[] = [
     (item) => item.id !== 'select' && !isSpatialPlacementTool(item.id) && item.id !== 'stamp',
   ).map((item) => ({ kind: item.id as Exclude<Tool, 'select'>, id: item.id, label: item.label })),
 ];
+
+// Crop the same immutable resource for every card. Labels and drag data come from the project.
+const catalogFrames = new Map(
+  atlas.ids.map(
+    (id, index) =>
+      [
+        id,
+        {
+          width: `${atlas.columns * 100}%`,
+          height: `${atlas.rows * 100}%`,
+          left: `${-(index % atlas.columns) * 100}%`,
+          top: `${-Math.floor(index / atlas.columns) * 100}%`,
+        },
+      ] as const,
+  ),
+);
 
 function FieldToolArtwork({ kind }: { kind: Tool }) {
   const common = {
@@ -524,7 +542,7 @@ export function RobotFieldEditor({
   const searchButton = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const catalogViewport = useRef<HTMLDivElement>(null);
-  const [catalogImages, setCatalogImages] = useState<Record<string, string>>({});
+  const [atlasUnavailable, setAtlasUnavailable] = useState(false);
   const catalogCards: readonly CatalogCard[] = useMemo(
     () => (dockTab === 'tracks' ? TRACK_CARDS : fieldCatalogCards(catalogCategory, catalogSearch)),
     [catalogCategory, catalogSearch, dockTab],
@@ -549,28 +567,7 @@ export function RobotFieldEditor({
   const [propertiesOpen, setPropertiesOpen] = useState(
     () => Boolean(studioAssembly) && !observation && window.innerWidth > 900,
   );
-  // The monitor and a folded phone dock do not need a second WebGL context.
-  const showCatalog =
-    active &&
-    !observation &&
-    (dockTab === 'objects' || dockTab === 'tracks') &&
-    (mobileDock
-      ? !mobileDock.collapsed
-      : propertiesOpen || (!compactDock && window.innerWidth >= 1280));
-  useEffect(() => {
-    if (!showCatalog) return;
-    let cancelled = false;
-    void import('./field-spatial-scene')
-      .then(({ renderCatalogPreviews }) => {
-        if (!cancelled) setCatalogImages(renderCatalogPreviews());
-      })
-      .catch(() => {
-        /* Keep the accessible schematic palette on WebGL fallback. */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [showCatalog]);
+  const showCatalogArt = active && !observation && !mobileDock?.collapsed && !atlasUnavailable;
   const [snap, setSnap] = useState(false);
   const [pan, setPan] = useState(false);
   const [dropHover, setDropHover] = useState(false);
@@ -2339,6 +2336,7 @@ export function RobotFieldEditor({
                   <div className="robotics-field-palette-grid" data-catalog={dockTab}>
                     {catalogCards.map((card) => {
                       const kind = card.kind;
+                      const frame = showCatalogArt && catalogFrames.get(card.id);
                       const detail = card.stamp
                         ? fieldLengthFormat.format((world.field.tiles?.sizeMeters ?? 0.3) * 1000) +
                           ' × ' +
@@ -2428,8 +2426,18 @@ export function RobotFieldEditor({
                           }}
                         >
                           <span className="robotics-field-palette-art">
-                            {catalogImages[card.id] ? (
-                              <img src={catalogImages[card.id]} alt="" draggable={false} />
+                            {frame ? (
+                              <span className="studio-field-atlas">
+                                <img
+                                  src={atlasUrl}
+                                  alt=""
+                                  draggable={false}
+                                  loading="lazy"
+                                  decoding="async"
+                                  style={frame}
+                                  onError={() => setAtlasUnavailable(true)}
+                                />
+                              </span>
                             ) : (
                               <FieldToolArtwork kind={kind} />
                             )}

@@ -249,12 +249,24 @@
   place-items: center;
   pointer-events: none;
 }
-.robotics-lab .robotics-scene-inspector .robotics-field-palette-art img {
+.robotics-lab .studio-field-atlas {
   display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  filter: drop-shadow(0 3px 2px #202d4621);
+  position: relative;
+  width: min(100%, 90px);
+  aspect-ratio: 90 / 96;
+  overflow: hidden;
+}
+.robotics-lab .studio-field-atlas img {
+  display: block;
+  position: absolute;
+  max-width: none;
+  max-height: none;
+}
+.robotics-lab .robotics-scene-inspector [data-palette-kind='stamp'] .robotics-field-palette-art {
+  background: white;
+}
+.robotics-lab [data-mobile-dock] .studio-field-atlas {
+  width: min(100%, 60px);
 }
 .robotics-lab .robotics-scene-inspector .robotics-field-palette-art svg {
   width: 60%;
@@ -389,59 +401,6 @@
 .studio-v29 .robotics-field-toolbar[data-observation='true'] [hidden] {
   display: none;
 }
-.robotics-lab .robotics-scene-inspector .robotics-field-palette-art img {
-  transform: scale(1.17);
-}
-.robotics-lab .robotics-scene-inspector [data-palette-kind='ball'] .robotics-field-palette-art img {
-  transform: scale(1.65);
-}
-.robotics-lab .robotics-scene-inspector [data-palette-kind='can'] .robotics-field-palette-art img {
-  transform: scale(1.66);
-}
-/* Preserve relative specimen sizes within a family in the fixed-size Studio cards. */
-.robotics-lab
-  .robotics-scene-inspector
-  [data-robotics-palette-tool='ball-pool-50']
-  .robotics-field-palette-art
-  img {
-  transform: scale(1.45);
-}
-.robotics-lab
-  .robotics-scene-inspector
-  [data-robotics-palette-tool='ball-table-tennis']
-  .robotics-field-palette-art
-  img {
-  transform: scale(1.32);
-}
-.robotics-lab
-  .robotics-scene-inspector
-  [data-robotics-palette-tool='ball-basketball-7']
-  .robotics-field-palette-art
-  img {
-  transform: scale(2.07);
-}
-.robotics-lab
-  .robotics-scene-inspector
-  [data-robotics-palette-tool='ball-football-5']
-  .robotics-field-palette-art
-  img {
-  transform: scale(1.92);
-}
-.robotics-lab
-  .robotics-scene-inspector
-  [data-robotics-palette-tool='foam-20']
-  .robotics-field-palette-art
-  img {
-  transform: scale(0.61);
-}
-.robotics-lab
-  .robotics-scene-inspector
-  [data-robotics-palette-tool='foam-30']
-  .robotics-field-palette-art
-  img {
-  transform: scale(0.88);
-}
-
 .studio-field-dock-content:not([hidden]) {
   display: contents;
 }

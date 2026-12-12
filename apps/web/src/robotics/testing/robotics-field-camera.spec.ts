@@ -288,6 +288,23 @@ describe('FIELD-CAMERA-001 actual field editor integration', () => {
     expect(container.querySelectorAll('.robotics-field-toolbar')).toHaveLength(1);
   });
 
+  it('shares one atlas without WebGL and keeps the selected preset usable on an image error', async () => {
+    const images = Array.from(
+      container.querySelectorAll<HTMLImageElement>('.studio-field-atlas img'),
+    );
+    expect(images.length).toBeGreaterThan(1);
+    expect(new Set(images.map((image) => image.src)).size).toBe(1);
+    const card = button('Настольный теннис · 40 мм');
+    expect(card.querySelector('img')?.src).toContain('studio-field-catalog.webp');
+    await act(async () => {
+      images[0]!.dispatchEvent(new Event('error'));
+    });
+    expect(container.querySelectorAll('.studio-field-atlas img')).toHaveLength(0);
+    expect(card.querySelector('.robotics-field-palette-art svg')).not.toBeNull();
+    await act(async () => card.click());
+    expect(card.getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('calibrates normal100% at twice old fit and preserves button/keyboard levels without a commit', async () => {
     const original = cameraMetrics();
     expect(zoomLabel()).toBe('100%');

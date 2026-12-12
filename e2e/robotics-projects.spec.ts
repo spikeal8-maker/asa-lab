@@ -757,6 +757,7 @@ test('Studio workspace visual matches the field and code layout on desktop and r
   const directory = 'e2e/artifacts/robotics-studio-workspace';
   mkdirSync(directory, { recursive: true });
   const viewport = { width: 1440, height: 900 };
+  let referenceCard: { x: number; y: number; width: number; height: number } | null = null;
   const referenceFile = process.env['ASA_STUDIO_REFERENCE_FILE'];
   if (referenceFile) {
     const referenceContext = await browser.newContext({ viewport });
@@ -771,7 +772,10 @@ test('Studio workspace visual matches the field and code layout on desktop and r
           await expect(reference.locator('#main-host canvas').first()).toBeVisible({
             timeout: 20_000,
           });
-          await expect(reference.locator('.fu-card-grid button').first()).toBeVisible();
+          const card = reference.locator('.fu-card-grid .fu-card').first();
+          await expect(card).toBeVisible();
+          referenceCard = await card.boundingBox();
+          expect(referenceCard).not.toBeNull();
         } else {
           await expect(reference.locator('select[data-representation]')).toHaveValue(
             'simple:blocks',
@@ -838,6 +842,25 @@ test('Studio workspace visual matches the field and code layout on desktop and r
   geometry.field = await requireBox(field);
   geometry.observedRobot = await requireBox(robot);
   geometry.catalog = await requireBox(shell.locator('.robotics-scene-inspector'));
+  const firstCard = shell.locator('.robotics-field-palette-card').first();
+  const actualCard = await requireBox(firstCard);
+  geometry.firstCard = actualCard;
+  await expect
+    .poll(() =>
+      firstCard
+        .locator('.studio-field-atlas img')
+        .evaluate((node: HTMLImageElement) => node.complete && node.naturalWidth > 0),
+    )
+    .toBe(true);
+  if (referenceCard) {
+    geometry.referenceCard = referenceCard;
+    for (const axis of ['x', 'y', 'width', 'height'] as const) {
+      expect(
+        Math.abs(actualCard[axis] - referenceCard[axis]),
+        'Карточка предмета, ' + axis,
+      ).toBeLessThanOrEqual(2);
+    }
+  }
   expect(geometry.observedRobot.x + geometry.observedRobot.width).toBeLessThanOrEqual(
     geometry.field.x + 3,
   );
@@ -1054,6 +1077,96 @@ test('Studio workspace visual captures the native robot catalogue and mobile fie
   }
 });
 
+// The starting pose in the empty Studio field points along +Y. The EV3
+// colour sensor sits 59 mm to the right and 41.79 mm in front of its axle.
+async function drawEv3Stripe(page: Page, original: RoboticsProject, travel: number) {
+  await fieldPrimaryButton(page, 'Сверху').click();
+  await page.getByRole('button', { name: 'Показать поле целиком', exact: true }).click();
+  await showObjectCatalog(page, 'Трасса');
+  await page
+    .getByTestId('robotics-field-palette')
+    .getByRole('button', { name: 'Линия', exact: true })
+    .click();
+  const field = page.getByTestId('robotics-field');
+  const y = original.world.initialPose.yMeters + 0.04179 + travel;
+  const line = await field.evaluate(
+    (element, { x, y }) => {
+      if (!(element instanceof SVGSVGElement)) throw new Error('Нет проекции поля');
+      const matrix = element.getScreenCTM();
+      if (!matrix) throw new Error('Нет преобразования координат поля');
+      return [x - 0.07, x + 0.07].map((endpoint) => {
+        const { x, y: screenY } = new DOMPoint(endpoint * 1000, y * 1000).matrixTransform(matrix);
+        return { x, y: screenY };
+      });
+    },
+    { x: original.world.initialPose.xMeters + 0.059, y: original.world.field.heightMeters - y },
+  );
+  await page.mouse.click(line[0]!.x, line[0]!.y);
+  await page.mouse.click(line[1]!.x, line[1]!.y);
+  await page.mouse.click(line[1]!.x, line[1]!.y, { button: 'right' });
+  await expect(field.locator('[data-object-kind="line"]')).toHaveCount(1);
+}
+
+test('Studio simple EV3 Python stops at the actual S3 stripe after account reload', async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  const { projectId, failures } = await createStudioAccountProject(page, 'Автор задания S3');
+  const original = (await readProject(page, projectId)).draft.document;
+  const tab = (name: string) => page.getByRole('tab', { name, exact: true }).click();
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await tab('Поле');
+  await drawEv3Stripe(page, original, 0.12);
+  await tab('Робот');
+  await page.getByRole('combobox', { name: 'Модель робота', exact: true }).selectOption('ev3');
+  await tab('Код');
+  await page
+    .getByRole('combobox', { name: 'Режим программирования', exact: true })
+    .selectOption('python');
+  await page
+    .locator('.robotics-studio-commands summary')
+    .filter({ hasText: 'Справочник команд' })
+    .click();
+  await button('Остановиться на разметке по S3').click();
+  const savedProject = (await saved(page, projectId)).draft.document;
+  expect(savedProject.studioDrive?.source).toContain('if sensors.on_mark():');
+  expect(savedProject.studioAssembly?.selected).toBe('ev3');
+  const stripe = savedProject.world.field.floorMarks[0];
+  if (stripe?.kind !== 'line') throw Error('В сохранённом поле отсутствует линия S3.');
+  await page.reload();
+  await tab('Поле');
+  await fieldPrimaryButton(page, 'Перспектива').click();
+  const field = page.locator('#robotics-panel-field').getByTestId('robotics-field-spatial').first();
+  await expect(
+    field.locator('canvas[data-studio-assembly="ev3"][data-studio-cad=ready]'),
+  ).toBeVisible({ timeout: 20000 });
+  const sample = () =>
+    field.evaluate((el) => ({
+      time: Number(el.dataset.microseconds),
+      x: Number(el.dataset.xMeters),
+      y: Number(el.dataset.yMeters),
+    }));
+  const origin = await sample();
+  await button('Запустить').click();
+  await expect.poll(async () => (await sample()).time, { timeout: 40000 }).toBeGreaterThan(2400000);
+  const stopped = await sample();
+  expect(stopped.y - origin.y).toBeGreaterThan(0.08);
+  expect(stopped.x).toBeCloseTo(origin.x, 5);
+  expect(Math.abs(stopped.y + 0.04179 - stripe.start.yMeters)).toBeLessThanOrEqual(
+    stripe.widthMeters / 2,
+  );
+  await expect
+    .poll(async () => (await sample()).time, { timeout: 10000 })
+    .toBeGreaterThan(stopped.time + 400000);
+  expect((await sample()).y).toBeCloseTo(stopped.y, 5);
+  await button('Остановить').click();
+  await page.screenshot({ path: EVIDENCE + '/ev3-s3-stripe.png' });
+  await button('Сбросить').click();
+  await expect.poll(sample).toEqual(origin);
+  expect((await readProject(page, projectId)).draft.document).toEqual(savedProject);
+  failures.assertEmpty();
+});
+
 test('Studio workspace visual inspects real robot assemblies and articulates a stationary arm', async ({
   page,
 }) => {
@@ -1076,31 +1189,7 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
     .toBe(true);
   const coldStart = [...modelRequests];
   expect(coldStart.filter((file) => !/^studio-tt-(?:distant|lod)-/.test(file))).toEqual([]);
-  await fieldPrimaryButton(page, 'Сверху').click();
-  await page.getByRole('button', { name: 'Показать поле целиком', exact: true }).click();
-  await showObjectCatalog(page, 'Трасса');
-  await page
-    .getByTestId('robotics-field-palette')
-    .getByRole('button', { name: 'Линия', exact: true })
-    .click();
-  const field = page.getByTestId('robotics-field');
-  const y = original.world.initialPose.yMeters + 0.04179 + (0.028 * Math.PI) / 4;
-  const line = await field.evaluate(
-    (element, { x, y }) => {
-      if (!(element instanceof SVGSVGElement)) throw new Error('Нет проекции поля');
-      const matrix = element.getScreenCTM();
-      if (!matrix) throw new Error('Нет преобразования координат поля');
-      return [x - 0.07, x + 0.07].map((endpoint) => {
-        const { x, y: screenY } = new DOMPoint(endpoint * 1000, y * 1000).matrixTransform(matrix);
-        return { x, y: screenY };
-      });
-    },
-    { x: original.world.initialPose.xMeters + 0.059, y: original.world.field.heightMeters - y },
-  );
-  await page.mouse.click(line[0]!.x, line[0]!.y);
-  await page.mouse.click(line[1]!.x, line[1]!.y);
-  await page.mouse.click(line[1]!.x, line[1]!.y, { button: 'right' });
-  await expect(field.locator('[data-object-kind="line"]')).toHaveCount(1);
+  await drawEv3Stripe(page, original, (0.028 * Math.PI) / 4);
   await saved(page, projectId);
 
   await page.getByRole('tab', { name: 'Робот', exact: true }).click();

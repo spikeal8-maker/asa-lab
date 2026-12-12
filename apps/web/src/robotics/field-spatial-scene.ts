@@ -622,8 +622,8 @@ function createBody(
 
 let catalogPreviews: Record<string, string> | undefined;
 
-// Studio uses the placed object's actual geometry in its cards. One short-lived
-// renderer serves the whole palette, including every editor instance in the shell.
+// Offline export only (tools/robotics/export-field-catalog.mjs). The editor reads
+// the generated atlas so a project never needs a second renderer for the palette.
 export function renderCatalogPreviews(): Record<string, string> {
   if (catalogPreviews) return catalogPreviews;
   const images: Record<string, string> = {};
