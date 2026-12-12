@@ -1218,8 +1218,18 @@ test('Studio workspace visual keeps common navigation and simulation controls re
         expect(Math.abs(centerY(logo) - centerY(nav))).toBeLessThan(5);
       } else {
         expect(nav.y).toBeGreaterThanOrEqual(logo.y + logo.height - 1);
-        expect(Math.abs(centerY(logo) - centerY(actions))).toBeLessThan(5);
-        expect(actions.x + actions.width).toBeLessThanOrEqual(saveButton.x + 1);
+        if (section === 'code') {
+          expect(Math.abs(centerY(logo) - centerY(actions))).toBeLessThan(5);
+          expect(actions.x + actions.width).toBeLessThanOrEqual(saveButton.x + 1);
+        } else {
+          // Studio v29 uses separate tool and playback rows on the phone.
+          const row = await bounds(header.locator('.studio-context-toolbar'));
+          expect(row.y).toBeGreaterThanOrEqual(nav.y + nav.height - 1);
+          expect(actions.y).toBeGreaterThanOrEqual(row.y + row.height - 1);
+          expect(actions.x + actions.width).toBeLessThanOrEqual(width);
+          expect(actions.height).toBeGreaterThanOrEqual(28);
+          expect((await bounds(header)).height).toBe(129);
+        }
       }
       await page.screenshot({
         path: `${directory}/shared-controls-${name}-${section}.png`,
@@ -1812,6 +1822,61 @@ test('Studio workspace visual places a table tennis ball in a new account field 
   failures.assertEmpty();
 });
 
+test('Studio drags calibrated objects as 3D meshes in top and perspective views', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { projectId, failures } = await createStudioAccountProject(
+    page,
+    'Автор проверки объёмных предметов',
+  );
+  await page.getByRole('tab', { name: 'Поле', exact: true }).click();
+  const palette = page.getByTestId('robotics-field-palette');
+  const viewport = page.locator('#robotics-panel-field .robotics-field-viewport');
+  const scene = viewport.locator('canvas[data-rendered=true]').first();
+  const properties = page.locator('#robotics-field-catalog .robotics-field-object-dock');
+  for (const [view, variant, kind, heading] of [
+    ['Сверху', 'ball-table-tennis', 'ball', 'Настольный теннис'],
+    ['Перспектива', 'block-wood', 'box', 'Деревянный брусок'],
+  ] as const) {
+    await fieldPrimaryButton(page, view).click();
+    await expect(scene).toHaveAttribute('data-studio-cad', 'ready');
+    await fieldToolbar(page)
+      .getByRole('button', { name: 'Показать поле целиком', exact: true })
+      .click();
+    await showObjectCatalog(page);
+    for (const label of ['Стена', 'Мяч', 'Банка', 'Брусок']) {
+      await expect(palette.getByRole('button', { name: label, exact: true })).toHaveCount(0);
+    }
+    const card = palette.locator('[data-robotics-palette-tool="' + variant + '"]');
+    await card.scrollIntoViewIfNeeded();
+    const a = await card.boundingBox();
+    const b = await viewport.boundingBox();
+    if (!a || !b) throw new Error('Не удалось измерить карточку и сцену');
+    const x = Math.round(b.x + b.width / 2);
+    const y = Math.round(b.y + b.height / 2);
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(a.x - 12, a.y + a.height / 2, { steps: 5 });
+    await page.mouse.move(x - 1, y - 1, { steps: 14 });
+    await page.mouse.move(x, y);
+    await expect
+      .poll(async () => JSON.parse((await scene.getAttribute('data-placement-preview')) ?? 'null'))
+      .toMatchObject({ kind, valid: true, meshCount: 1 });
+    await expect(viewport.locator('[data-field-ghost]')).toHaveCount(0);
+    await page.mouse.up();
+    await expect(properties).toBeVisible();
+    await expect(properties).toContainText(heading);
+    await expect(scene).toHaveAttribute('data-placement-preview', 'null');
+    const field = (await saved(page, projectId)).draft.document.world.field;
+    expect(kind === 'ball' ? field.balls : field.bodies).toContainEqual(
+      expect.objectContaining({ appearance: expect.objectContaining({ variantId: variant }) }),
+    );
+    await page.getByRole('button', { name: 'Закрыть карточку предмета', exact: true }).click();
+  }
+  failures.assertEmpty();
+});
+
 test('Studio simple code saves, drives both motors and stops the account robot on the field', async ({
   page,
 }) => {
@@ -2220,7 +2285,8 @@ test('FIELD-EDIT-GESTURES UI_ONLY drags one Top candidate and moves the same sav
   expect(created.status()).toBe(201);
   const projectId = (await created.json()).project.id as string;
   await expect(page.getByTestId('robotics-account-editor')).toBeVisible({ timeout: 15_000 });
-  await page.getByRole('tab', { name: 'Поле', exact: true }).click();
+  // The generic 120 mm ball and SVG placement handles belong to Lab's detailed editor.
+  await selectArduinoProjectMode(page);
   await fieldPrimaryButton(page, 'Сверху').click();
   await numberField(page, 'Шаг сетки', 0.1);
   const initial = await saved(page, projectId);
@@ -5248,7 +5314,9 @@ test('PERSPECTIVE-PLACE UI_ONLY places four real palette objects by native drag 
   expect(created.status()).toBe(201);
   const projectId = (await created.json()).project.id as string;
   await expect(page.getByTestId('robotics-account-editor')).toBeVisible();
-  await page.getByRole('tab', { name: 'Поле', exact: true }).click();
+  // Exercise all four generic primitives, including Lab's wall and strict grid snapping.
+  await selectArduinoProjectMode(page);
+  await saved(page, projectId);
   const spatial = page.getByTestId('robotics-field-spatial');
   const canvas = spatial.locator('canvas');
   const orbit = fieldPrimaryButton(page, 'Перспектива');
