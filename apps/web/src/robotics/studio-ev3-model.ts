@@ -1,3 +1,4 @@
+import { ev3Outlines } from './studio-ev3-edges';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { disposeStudioModel } from './studio-model-resources';
@@ -9,31 +10,18 @@ export const ev3WheelNames = ['Left drive wheel', 'Right drive wheel'].map(
   THREE.PropertyBinding.sanitizeNodeName,
 );
 
-function matchEv3Black(geometry: THREE.BufferGeometry, color: THREE.Color) {
-  const darkVertices = new Set<string>();
-  const colors = geometry.getAttribute('color');
-  if (!colors) return darkVertices;
-  const positions = geometry.getAttribute('position');
-  const hash = (x: number, y: number, z: number) =>
-    [x, y, z].map((v) => Math.round(v * 1e5)).join(',');
-
-  for (let vertex = 0; vertex < colors.count; vertex += 1) {
-    const red = colors.getX(vertex);
-    const green = colors.getY(vertex);
-    const blue = colors.getZ(vertex);
-    const lightest = Math.max(red, green, blue);
-    const darkest = Math.min(red, green, blue);
-    // The EV3 GLB stores LDraw's plastic and rubber colors in linear vertex colors.
-    // Lift dark neutral colors without changing bright bricks or saturated accents.
-    if (lightest > 0.065 || lightest - darkest > 0.03) continue;
-    colors.setXYZ(vertex, color.r, color.g, color.b);
-    darkVertices.add(hash(positions.getX(vertex), positions.getY(vertex), positions.getZ(vertex)));
+export async function styleStudioEv3(scene: THREE.Group): Promise<void> {
+  // Share one time budget across the lift, drivetrain and all other meshes.
+  // Never publish the shared template until every outline is ready.
+  let deadline = performance.now() + 10;
+  async function checkpoint() {
+    if (performance.now() < deadline || typeof window === 'undefined') return;
+    const scheduler = (window as Window & { scheduler?: { yield?: () => Promise<void> } })
+      .scheduler;
+    if (scheduler?.yield) await scheduler.yield();
+    else await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+    deadline = performance.now() + 10;
   }
-  colors.needsUpdate = true;
-  return darkVertices;
-}
-
-export function styleStudioEv3(scene: THREE.Group): void {
   const material = new THREE.LineBasicMaterial({
     color: studioRobotColors.outline,
     transparent: true,
@@ -52,49 +40,24 @@ export function styleStudioEv3(scene: THREE.Group): void {
     THREE.BufferGeometry,
     { dark: THREE.BufferGeometry; light: THREE.BufferGeometry }
   >();
-  const hash = (x: number, y: number, z: number) =>
-    [x, y, z].map((v) => Math.round(v * 1e5)).join(',');
+  const meshes: THREE.Mesh[] = [];
   scene.traverse((child) => {
-    if (!(child instanceof THREE.Mesh)) return;
+    if (child instanceof THREE.Mesh) meshes.push(child);
+  });
+  for (const child of meshes) {
     let edges = outlines.get(child.geometry);
     if (!edges) {
       const wheel = ev3WheelNames.some(
         (name) => child.name === name || child.parent?.name === name,
       );
-      const blackVertices = matchEv3Black(child.geometry, wheel ? rubber : black);
-      const outline = new THREE.EdgesGeometry(child.geometry, 37);
-      const positions = outline.getAttribute('position');
-      const dark: number[] = [];
-      const light: number[] = [];
-      for (let i = 0; i < positions.count; i += 2) {
-        const x = positions.getX(i),
-          y = positions.getY(i),
-          z = positions.getZ(i);
-        const x2 = positions.getX(i + 1),
-          y2 = positions.getY(i + 1),
-          z2 = positions.getZ(i + 1);
-        const target =
-          blackVertices.has(hash(x, y, z)) && blackVertices.has(hash(x2, y2, z2)) ? dark : light;
-        target.push(x, y, z, x2, y2, z2);
-      }
-      outline.dispose();
-      edges = {
-        dark: new THREE.BufferGeometry().setAttribute(
-          'position',
-          new THREE.Float32BufferAttribute(dark, 3),
-        ),
-        light: new THREE.BufferGeometry().setAttribute(
-          'position',
-          new THREE.Float32BufferAttribute(light, 3),
-        ),
-      };
+      edges = await ev3Outlines(child.geometry, wheel ? rubber : black, checkpoint);
       outlines.set(child.geometry, edges);
     }
     child.add(
       new THREE.LineSegments(edges.light, material),
       new THREE.LineSegments(edges.dark, edgeTint),
     );
-  });
+  }
 }
 
 export function poseStudioEv3Lift(model: THREE.Object3D, degrees: number): void {
@@ -125,7 +88,7 @@ async function loadEv3Template() {
         child.receiveShadow = true;
       }
     });
-    styleStudioEv3(scene);
+    await styleStudioEv3(scene);
     return scene;
   } catch (error) {
     disposeStudioModel(scene);

@@ -286,8 +286,6 @@ export function studioExampleWorkspace(example: StudioDriveExample): StudioBlock
   const start = chain(example.commands);
   if (start) {
     graph.blocks.blocks[0]!.inputs = { DO: { block: start } };
-    // Presets include wide motor commands and introductory comments under the first hat.
-    graph.blocks.blocks[1]!.x = 620;
   }
   return graph;
 }

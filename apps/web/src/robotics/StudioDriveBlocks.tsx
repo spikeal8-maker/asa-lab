@@ -300,8 +300,8 @@ export const StudioDriveBlocks = forwardRef<
 >(function StudioDriveBlocks({ value, readOnly, onChange, ev3, hasSerial, onHistory }, ref) {
   const host = useRef<HTMLDivElement>(null);
   const workspace = useRef<Scratch.WorkspaceSvg | null>(null);
-  const latest = useRef({ value, onChange });
-  latest.current = { value, onChange };
+  const latest = useRef({ value, onChange, onHistory });
+  latest.current = { value, onChange, onHistory };
   const accepted = useRef(value);
   const nativeStamp = useRef('');
   const loopAnchor = useRef(initialLoop);
@@ -331,7 +331,7 @@ export const StudioDriveBlocks = forwardRef<
     return { blocks: saved.blocks };
   }
   function reportHistory(board: Scratch.WorkspaceSvg) {
-    onHistory(board.getUndoStack().length > 0, board.getRedoStack().length > 0);
+    latest.current.onHistory(board.getUndoStack().length > 0, board.getRedoStack().length > 0);
   }
   function restore(board: Scratch.WorkspaceSvg, graph: StudioBlockWorkspace) {
     Scratch.serialization.workspaces.load({ blocks: graph.blocks }, board);
@@ -347,7 +347,7 @@ export const StudioDriveBlocks = forwardRef<
   }
   function flush() {
     const board = workspace.current;
-    if (!board || board.options.readOnly) return accepted.current;
+    if (!board || board.isReadOnly()) return accepted.current;
     const saved = snapshot(board);
     const stamp = JSON.stringify(saved);
     if (stamp !== nativeStamp.current) {
@@ -368,7 +368,7 @@ export const StudioDriveBlocks = forwardRef<
   }
   function history(redo: boolean) {
     const board = workspace.current;
-    if (!board || board.options.readOnly) return;
+    if (!board || board.isReadOnly()) return;
     board.undo(redo);
     reportHistory(board);
     flush();
@@ -381,6 +381,7 @@ export const StudioDriveBlocks = forwardRef<
 
   const choose = useRef<(type: Command) => void>(undefined);
   choose.current = (type) => {
+    if (readOnly) return;
     setCommand(type);
     if (isAssignment(type)) setTarget('robot_start');
     setPalette(null);
@@ -398,9 +399,8 @@ export const StudioDriveBlocks = forwardRef<
       media: new URL('.', new URL(scratchZoomInUrl, document.baseURI)).href,
       scratchTheme: Scratch.ScratchBlocksTheme.CLASSIC,
       theme: ARDUINO_SCRATCH_THEME,
-      readOnly,
-      ...(readOnly ? {} : { toolbox: { kind: 'flyoutToolbox', contents: [] } }),
-      trashcan: !readOnly,
+      toolbox: { kind: 'flyoutToolbox', contents: [] },
+      trashcan: true,
       sounds: false,
       zoom: {
         controls: true,
@@ -446,7 +446,12 @@ export const StudioDriveBlocks = forwardRef<
         flyout.setVisible(false);
         setPalette(null);
       }
-      if (!readOnly && !event.isUiEvent && workspace.current === board && !board.isDragging()) {
+      if (
+        !event.isUiEvent &&
+        workspace.current === board &&
+        !board.isReadOnly() &&
+        !board.isDragging()
+      ) {
         flush();
         reportHistory(board);
         void Scratch.renderManagement.finishQueuedRenders().then(layout);
@@ -467,6 +472,21 @@ export const StudioDriveBlocks = forwardRef<
       workspace.current = null;
       board.dispose();
     };
+  }, []);
+
+  // Keep the native board and its undo/redo stacks across runs. Only replacing
+  // the graph in restore() invalidates the block IDs referenced by history.
+  useLayoutEffect(() => {
+    const board = workspace.current;
+    if (!board) return;
+    if (readOnly) {
+      board.cancelCurrentGesture();
+      board.hideChaff();
+      setPalette(null);
+      if (menu.current) menu.current.open = false;
+    }
+    board.setIsReadOnly(readOnly);
+    reportHistory(board);
   }, [readOnly]);
 
   useLayoutEffect(() => {
@@ -493,8 +513,8 @@ export const StudioDriveBlocks = forwardRef<
 
   useLayoutEffect(() => {
     const flyout = workspace.current?.getFlyout();
-    if (!flyout || readOnly) return;
-    if (!palette) {
+    if (!flyout) return;
+    if (readOnly || !palette) {
       flyout.setVisible(false);
       return;
     }
@@ -596,7 +616,14 @@ export const StudioDriveBlocks = forwardRef<
             if (event.currentTarget.open) setPalette(null);
           }}
         >
-          <summary aria-label="Вставить блок в стек" title="Вставить блок в стек">
+          <summary
+            aria-label="Вставить блок в стек"
+            title="Вставить блок в стек"
+            aria-disabled={readOnly}
+            onClick={(event) => {
+              if (readOnly) event.preventDefault();
+            }}
+          >
             <svg
               width="18"
               height="18"

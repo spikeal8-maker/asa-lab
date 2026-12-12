@@ -1571,6 +1571,26 @@ test('Studio workspace visual applies a real program and opens the field below i
   const program = (await saved(page, projectId)).draft.document.studioDrive!;
   expect(JSON.stringify(program.workspace)).toContain('robot_motors');
   expect(program.source).toBe(draft);
+  // Large built-in examples must use the responsive anchors too. The repeat
+  // stack may require a vertical scroll, but not a horizontal search on a phone.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const board = page.getByRole('region', { name: 'Блоки робота', exact: true });
+  await expect
+    .poll(async () => {
+      const first = await board.locator('[data-id="studio-start"]').boundingBox();
+      const loop = await board.locator('[data-id="studio-forever"]').boundingBox();
+      const view = await board.boundingBox();
+      return Boolean(
+        first &&
+        loop &&
+        view &&
+        loop.y >= first.y + first.height &&
+        loop.x >= view.x &&
+        loop.x + loop.width <= view.x + view.width,
+      );
+    })
+    .toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.reload();
   await code.click();
   await mode.selectOption('python');
@@ -1871,6 +1891,19 @@ test('Studio simple blocks expose six palettes and keep arithmetic through undo,
   await workspace.getByRole('button', { name: 'Переменные', exact: true }).click();
   await workspace.locator('[data-studio-command="studio_change"]').press('Enter');
   await expect(button('Отменить последнее изменение')).toBeEnabled();
+  // Running temporarily locks this graph. Its undo history belongs to it.
+  await button('Запустить').click();
+  await expect(button('Остановить')).toBeEnabled({ timeout: 20000 });
+  await expect(button('Отменить последнее изменение')).toBeDisabled();
+  await expect(workspace.getByRole('button', { name: 'Переменные', exact: true })).toBeDisabled();
+  await button('Остановить').click();
+  await expect(button('Отменить последнее изменение')).toBeEnabled();
+  await button('Отменить последнее изменение').click();
+  await button('Код из блоков').click();
+  await expect(preview).not.toHaveValue(/# SPEED = 45/);
+  await button('Повторить последнее изменение').click();
+  await expect(preview).toHaveValue(/# SPEED = 45/);
+  await button('Код из блоков').click();
   await button('Справочник команд').click();
   page.once('dialog', (dialog) => dialog.accept());
   await button('Остановиться перед препятствием').click();
