@@ -2,6 +2,7 @@
 from collections import Counter
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -116,13 +117,25 @@ WALL_CASES = {
 
 UNIVERSAL_COUNTS = {"s1": 83, "s2": 127, "s3": 0, "s4": 42}
 UNIVERSAL_ROSTER_SHA256 = "de66b050228b2007489a207cf64061f3f65ade0b68990f2e8c8662cfc6a39d9c"
+# Canonical slot rosters (ID and title path) from the complete, successful strict
+# run 48566128923/1. Their union reproduces the existing frozen ID digest above.
+UNIVERSAL_SLOT_ROSTER_SHA256 = {
+    "s1": "fb3f056494d090384d396b9585678165df16e1842453c2d6895f3c2d468e36d4",
+    "s2": "358e94dff76becaa3ae544bddff10103322ef2cad4a147fbb1bddad4d7a5d154",
+    "s3": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "s4": "252e4cc8c9be0697fe539aa3dd3f7b794088e348987595422dc01de61fd1e5ca",
+}
 SLOTS = (*UNIVERSAL_COUNTS, "arduino-realtime")
 END_STATUSES = ("passed", "failed", "timedOut", "skipped", "interrupted", "unknown")
 
 
+class EvidenceError(ValueError):
+    """A fixed verifier message, safe to include in a CI summary."""
+
+
 def verify(equal, message):
     if not equal:
-        raise ValueError(message)
+        raise EvidenceError(message)
 
 
 def hardware_class(observation):
@@ -139,38 +152,73 @@ def hardware_class(observation):
     return classified.get("status", "unverified")
 
 
-def load_report(path, head, expected):
+def roster_digest(roster):
+    return hashlib.sha256(json.dumps(roster, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
+
+
+def load_report(path, head, expected, *, cancelled=False):
     raw = path.read_bytes()
     rows = [json.loads(line) for line in raw.decode("utf-8").splitlines()]
-    verify(len(rows) == len(expected) + 3 and
+    verify(3 <= len(rows) <= len(expected) + 3 and
            all(row["schemaVersion"] == 1 and row["sequence"] == i
                for i, row in enumerate(rows, 1)), "incomplete report")
     start, begin, *tests, end = rows
     verify(start["event"] == "started" and start["expectedSourceSha"] == head and
            start["qualificationProfile"] == "strict-real-time" and start["mode"] == "test" and
            begin["event"] == "begin" and begin["expectedTestCount"] == len(expected), "incorrect report identity")
-    verify(len({row["testId"] for row in tests}) == len(expected), "duplicate test identity")
     counts = Counter()
     failures = []
+    details = {}
+    seen = set()
+    interrupted = cancelled and end["event"] == "end" and end["status"] == "interrupted"
+    accepted_statuses = ("passed", "failed", "timedOut", "interrupted") if interrupted else ("passed", "failed", "timedOut")
     for row in tests:
         key = row["testId"]
         verify(row["event"] == "testEnd" and row["expectedStatus"] == "passed" and row["retry"] == 0 and
-               row["status"] in ("passed", "failed", "timedOut") and key in expected and
+               row["status"] in accepted_statuses and key in expected and key not in seen and
                tuple(row["titlePath"]) == expected[key][1] and
                Path(row["location"]["file"]).name == expected[key][1][2], "unexpected test result")
         counts[row["status"]] += 1
-        if row["status"] != "passed":
+        seen.add(key)
+        if row["status"] in ("failed", "timedOut"):
             failures.append(key)
-    verify(end["event"] == "end" and end["status"] == ("failed" if failures else "passed") and
-           end["dataEventsOmitted"] == end["runnerErrorCount"] == 0 and not end["evidenceLimited"] and
-           end["observedAttemptCounts"] == {status: counts[status] for status in END_STATUSES},
-           "incomplete or conflicting report footer")
+            details[key] = {"status": row["status"], "reason": short_failure_reason(row)}
+    checked_counts = {status: counts[status] for status in END_STATUSES}
+    verify(end["dataEventsOmitted"] == end["runnerErrorCount"] == 0 and not end["evidenceLimited"] and
+           end["observedAttemptCounts"] == checked_counts, "incomplete or conflicting report footer")
+    if interrupted:
+        observed = sorted(row["testId"] for row in tests if row["status"] != "interrupted")
+    else:
+        verify(len(tests) == len(expected) and end["event"] == "end" and
+               end["status"] == ("failed" if failures else "passed"), "incomplete or conflicting report footer")
+        observed = sorted(expected)
     return {
         "before": begin.get("runnerTiming", {}),
-        "ids": sorted(expected),
+        "ids": observed,
+        "interrupted": interrupted,
         "failedIds": failures,
+        "failureDetails": details,
         "sha256": hashlib.sha256(raw).hexdigest(),
     }
+
+
+def short_failure_reason(row):
+    # Emit only a recognized fragment, never a stack, operand or arbitrary
+    # error string. Tests can include credentials or CI command syntax in errors.
+    errors = row.get("errors")
+    for error in errors if isinstance(errors, list) else ():
+        message = error.get("message") if isinstance(error, dict) else None
+        if not isinstance(message, str):
+            continue
+        if re.search(r"\b[Tt]est timeout of [0-9]+\s*ms exceeded\b", message):
+            return "test timeout exceeded"
+        if "TimeoutError:" in message:
+            return "TimeoutError"
+        if "AssertionError:" in message:
+            return "AssertionError"
+        if "expect(" in message and "Received:" in message:
+            return "assertion did not match"
+    return None
 
 
 def list_entries(suite, parents=()):
@@ -227,69 +275,290 @@ def run_reference():
     return subprocess.run([*GATE, *arguments], env=environment, check=False).returncode
 
 
+NEXT_ACTIONS = {
+    "EVIDENCE_MISSING": "Collect the missing artifacts for one complete attempt on this exact SHA.",
+    "EVIDENCE_INVALID": "Correct the listed evidence and collect one consistent attempt on this exact SHA.",
+    "TEST_FAILURE": "Reproduce the verified test IDs in their reported slots.",
+    "RUN_INCOMPLETE": "Check the cohort job outcome and complete a single attempt on this exact SHA.",
+    "PASS": "Check the remaining required CI and independent review on this exact SHA.",
+}
+
+
+def nature(value):
+    return type(value) is int and 0 <= value <= 2**53 - 1
+
+
+def finite_measurement(value):
+    return (type(value) is int and abs(value) <= 2**53 - 1) or (type(value) is float and math.isfinite(value))
+
+
+def check_pace_proof(mode, proof):
+    """Validate the focused browser producer's one measured scenario and replay."""
+    verify(isinstance(proof, list) and len(proof) == 1 and isinstance(proof[0], dict),
+           f"Expected one measured {mode} scenario")
+    row = proof[0]
+    verify(row.get("selectedRate") == 2 and "errors" not in row, f"Invalid {mode} scenario")
+    replay = row if mode == "overload" else row.get("replay")
+    verify(isinstance(replay, dict) and replay.get("fullRepliesEqual") is True
+           and replay.get("preflight") == 1, f"Missing {mode} deterministic control replay")
+    horizon = replay.get("committed")
+    timeline = replay.get("horizons")
+    inputs = replay.get("inputs")
+    verify(nature(horizon) and horizon > 0 and replay.get("reachedMicroseconds") == horizon
+           and isinstance(timeline, list) and len(timeline) >= 3
+           and all(nature(item) for item in timeline)
+           and timeline[0] == 0 and timeline[-1] == horizon and timeline == sorted(timeline)
+           and all(nature(replay.get(key)) and replay[key] >= minimum for key, minimum in
+                   (("positiveWindows", 2), ("ledEdges", 2), ("thermalEntries", 1)))
+           and replay["positiveWindows"] == sum(b > a for a, b in zip(timeline, timeline[1:]))
+           and isinstance(inputs, list) and len(inputs) == 2
+           and all(isinstance(item, dict) and nature(item.get("atMicroseconds"))
+                   and item["atMicroseconds"] <= horizon for item in inputs),
+           f"Invalid {mode} replay horizon or input measurements")
+    first, second = inputs
+    verify((first.get("targetId"), first.get("operation"), first.get("payload")) == ("uno", "serialRx", "Z")
+           and (second.get("targetId"), second.get("operation")) == ("button", "state")
+           and second.get("payload") is True
+           and first["atMicroseconds"] <= second["atMicroseconds"], f"Wrong {mode} replay inputs")
+    if mode == "overload":
+        stopped_at = row.get("stalledCommittedMicroseconds")
+        presented = row.get("recoveredPresentedMicroseconds")
+        verify(row.get("stalledRate") == 0 and finite_measurement(row.get("recoveredRate"))
+               and row["recoveredRate"] > 0 and nature(stopped_at) and nature(presented)
+               and stopped_at < horizon and 0 < presented <= horizon and first["atMicroseconds"] > stopped_at,
+               "Invalid overload stall or recovery measurements")
+        return
+    calibration = row.get("calibration")
+    throttled = row.get("throttledCalibration")
+    normal, slower = row.get("normal"), row.get("slower")
+    terminal, stopped = row.get("terminal"), row.get("stopped")
+    verify(row.get("cdpPageThrottle") == 8
+           and all(isinstance(report, dict) for report in (calibration, throttled, normal, slower, terminal, stopped))
+           and all(finite_measurement(item) for item in
+                   (calibration.get("ms"), throttled.get("ms"), normal.get("rate"), slower.get("rate"),
+                    row.get("normalUiRate"), row.get("slowerUiRate"), stopped.get("wallMs")))
+           and type(calibration.get("value")) is int and calibration["value"] == throttled.get("value")
+           and calibration["ms"] > 0 and throttled["ms"] >= calibration["ms"] * 2
+           and 0 < slower["rate"] < normal["rate"] * 0.85
+           and row["normalUiRate"] > 0 and 0 < row["slowerUiRate"] < 2 * 0.9
+           and terminal.get("quality") is True and terminal.get("C") == horizon
+           and nature(terminal.get("P")) and 0 < terminal["P"] <= horizon
+           and first["atMicroseconds"] < second["atMicroseconds"]
+           and stopped.get("committed") == 0 and stopped.get("running") is False
+           and stopped.get("ratePresent") is False and 0 <= stopped["wallMs"] <= 1000,
+           "Invalid slow-CPU calibration, terminal frame or Stop measurements")
+
+
 def qualification(head, inputs, browser_result, run, attempt):
     data = {"head": head, "run": run, "attempt": attempt, "slots": {},
             "errors": [], "universalIds": [], "referenceIds": []}
     universals = set()
     references = 0
+    trusted_slots = set()
+    missing, invalid, failures, incomplete = {}, {}, [], []
+
+    def require_files(slot, *names):
+        absent = [name for name in names if not (inputs / slot / name).exists()]
+        if absent:
+            missing.setdefault(slot, []).extend(absent)
+        return not absent
+
+    def record_invalid(slot, field, reason):
+        invalid.setdefault(slot, []).append({"file": field, "reason": reason})
+        data["errors"].append(f"{slot}: {field}: {reason}")
+
+    def record_failures(slot, report):
+        failures.extend({"slot": slot, "id": test_id, **detail}
+                        for test_id, detail in sorted(report["failureDetails"].items()))
+
     for slot in SLOTS:
         path = inputs / slot
         result = data["slots"][slot] = {}
+        required = ["identity.json", "assignment.json"]
+        if slot in UNIVERSAL_COUNTS:
+            required += ["universal-roster.json", "universal-exit.json"]
+            if UNIVERSAL_COUNTS[slot]:
+                required.append("universal.ndjson")
+        require_files(slot, *required)
+        if any(name in missing.get(slot, ()) for name in required[:2]):
+            continue
+        field = "identity.json"
         try:
             verify(read(path / "identity.json") == [head, slot, run, attempt], "wrong cohort run or SHA")
+            trusted_slots.add(slot)
+            field = "assignment.json"
             first = read(path / "assignment.json")
+            verify(isinstance(first, dict) and first.get("status") in ("available", "unavailable")
+                   and first.get("scope") == "test-runner" and first.get("phase") == "before"
+                   and isinstance(first.get("hardwareClass"), dict)
+                   and first["hardwareClass"].get("referenceId") == HARDWARE
+                   and first["hardwareClass"].get("status") in ("reference", "other", "unverified"),
+                   "invalid hardware assignment")
             kind = hardware_class(first)
             result["hardware"] = kind
-            if slot in UNIVERSAL_COUNTS:
+            if kind == "reference":
+                require_files(slot, "reference-before.json", "reference.ndjson", "reference-exit.json")
+        except (OSError, TypeError, ValueError, KeyError, IndexError, AttributeError) as error:
+            record_invalid(slot, field, safe_evidence_reason(error))
+            continue
+
+        try:
+            if slot in UNIVERSAL_COUNTS and not any(
+                name.startswith("universal-") or name == "universal.ndjson"
+                for name in missing.get(slot, ())
+            ):
+                field = "universal-roster.json"
                 roster_rows = read(path / "universal-roster.json")
-                verify(len(roster_rows) == UNIVERSAL_COUNTS[slot]
+                verify(isinstance(roster_rows, dict) and len(roster_rows) == UNIVERSAL_COUNTS[slot]
+                       and all(re.fullmatch(r"[a-f0-9]{20}-[a-f0-9]{20}", key) for key in roster_rows)
                        and not (roster_rows.keys() & (universals | WALL_CASES.keys())),
                        "incorrect or overlapping universal roster")
-                outcome = read(path / "universal-exit.json")
+                verify(roster_digest(roster_rows) == UNIVERSAL_SLOT_ROSTER_SHA256[slot],
+                       "Universal roster differs from the frozen slot IDs or title paths")
+                field = "universal-exit.json"
+                outcome = read(path / field)
+                verify(outcome in ("success", "failure", "cancelled", "skipped"), "unknown universal outcome")
                 if roster_rows:
+                    verify(outcome != "skipped", "Nonempty universal slot was marked skipped but supplied a journal")
+                    field = "universal.ndjson"
                     expected = {key: (slot, tuple(titles)) for key, titles in roster_rows.items()}
-                    universal = result["universal"] = load_report(path / "universal.ndjson", head, expected)
-                    universals.update(universal["ids"])
-                    if universal["failedIds"] or outcome != "success":
-                        data["errors"].append(f"{slot}: universal qualification failed")
+                    universal = load_report(path / field, head, expected, cancelled=outcome == "cancelled")
+                    field = "universal-exit.json"
+                    verify(not (universal["failedIds"] and outcome == "success"), "conflicting universal exit outcome")
+                    result["universal"] = universal
+                    record_failures(slot, universal)
+                    if universal["interrupted"]:
+                        incomplete.append(f"{slot}: validated universal journal stopped before qualification completed")
+                        data["errors"].append(f"{slot}: universal qualification interrupted")
+                    else:
+                        universals.update(universal["ids"])
+                        if universal["failedIds"] or outcome != "success":
+                            data["errors"].append(f"{slot}: universal qualification failed")
+                        if not universal["failedIds"] and outcome != "success":
+                            incomplete.append(f"{slot}: universal job did not finish successfully")
                 else:
                     verify(outcome == "skipped" and not (path / "universal.ndjson").exists(),
                            "unexpected execution for the empty discovery shard")
+        except (OSError, TypeError, ValueError, KeyError, IndexError, AttributeError) as error:
+            record_invalid(slot, field, safe_evidence_reason(error))
+
+        field = "reference.ndjson"
+        try:
             if kind == "reference":
-                observed_before = read(path / "reference-before.json")
-                physical = result["reference"] = load_report(path / "reference.ndjson", head, WALL_CASES)
+                if any(name.startswith("reference") for name in missing.get(slot, ())):
+                    continue
+                field = "reference-before.json"
+                observed_before = read(path / field)
+                field = "reference.ndjson"
+                physical = load_report(path / field, head, WALL_CASES, cancelled=browser_result == "cancelled")
                 verify(hardware_class(observed_before) == hardware_class(physical["before"]) == "reference",
                        "reference assignment and browser hardware differ")
-                code = read(path / "reference-exit.json")
-                if not physical["failedIds"] and code == 0:
+                field = "reference-exit.json"
+                code = read(path / field)
+                verify(type(code) is int and code >= 0, "invalid reference exit code")
+                verify(not ((physical["failedIds"] or physical["interrupted"]) and code == 0),
+                       "conflicting reference exit outcome")
+                result["reference"] = physical
+                record_failures(slot, physical)
+                if physical["interrupted"]:
+                    incomplete.append(f"{slot}: validated reference journal stopped before qualification completed")
+                    data["errors"].append(f"{slot}: strict reference qualification interrupted")
+                elif not physical["failedIds"] and code == 0:
                     references += 1
                 else:
                     data["errors"].append(f"{slot}: strict reference qualification failed")
+                    if not physical["failedIds"]:
+                        incomplete.append(f"{slot}: reference job did not finish successfully")
             else:
                 verify(not any((path / name).exists() for name in ("reference.ndjson", "reference-exit.json")),
                        "reference attempt without prequalification")
-        except (OSError, TypeError, ValueError, KeyError, IndexError) as error:
-            data["errors"].append(f"{slot}: {error}")
+        except (OSError, TypeError, ValueError, KeyError, IndexError, AttributeError) as error:
+            record_invalid(slot, field, safe_evidence_reason(error))
     data["universalIds"] = sorted(universals)
     data["referenceIds"] = sorted(WALL_CASES) if references else []
     if len(universals) != 252:
         data["errors"].append(f"Expected 252 distinct universal cases, observed {len(universals)}")
     elif hashlib.sha256(("\n".join(data["universalIds"]) + "\n").encode()).hexdigest() != UNIVERSAL_ROSTER_SHA256:
-        data["errors"].append("Universal test identities differ from the frozen complete roster")
+        record_invalid("cohort", "universal-roster.json", "Universal test identities differ from the frozen complete roster")
+        failures = [item for item in failures if item["id"] in WALL_CASES]
     data["paceProofs"] = {}
     for mode in ("overload", "slow-cpu"):
+        name = f"{mode}-receipt.json"
+        if not require_files("s4", name) or "s4" not in trusted_slots:
+            continue
         try:
-            path = inputs / "s4" / f"{mode}-receipt.json"
-            verify(bool(read(path)), f"Empty {mode} proof")
+            path = inputs / "s4" / name
+            check_pace_proof(mode, read(path))
             data["paceProofs"][mode] = hashlib.sha256(path.read_bytes()).hexdigest()
         except (OSError, TypeError, ValueError) as error:
-            data["errors"].append(f"{mode}: {error}")
+            record_invalid("s4", name, safe_evidence_reason(error))
     if not references:
         data["errors"].append("No successful prequalified reference measurement")
     if browser_result != "success":
         data["errors"].append("A cohort job or generic pace proof did not complete successfully")
+        if not failures:
+            incomplete.append(f"browser cohort outcome: {browser_result}"
+                              if browser_result in ("failure", "cancelled", "skipped")
+                              else "browser cohort outcome: unknown")
+    if not references and not (missing or invalid or failures or incomplete):
+        incomplete.append("No prequalified reference slot finished successfully")
+    data["errors"].extend(f"{slot}: missing {', '.join(names)}" for slot, names in missing.items())
     data["status"] = "failed" if data["errors"] else "passed"
+    if invalid:
+        failure_kind = "EVIDENCE_INVALID"
+    elif browser_result in ("cancelled", "skipped") and not failures:
+        failure_kind = "RUN_INCOMPLETE"
+    elif missing:
+        failure_kind = "EVIDENCE_MISSING"
+    elif failures:
+        failure_kind = "TEST_FAILURE"
+    elif data["status"] == "failed":
+        failure_kind = "RUN_INCOMPLETE"
+    else:
+        failure_kind = "PASS"
+    data.update(failure_kind=failure_kind, missing_slots=missing, invalid_evidence=invalid,
+                failed_test_ids=sorted({item["id"] for item in failures}), failed_tests=failures,
+                incomplete_reasons=incomplete, next_action=NEXT_ACTIONS[failure_kind])
     return data
+
+
+def safe_evidence_reason(error):
+    # Assertion messages come from this verifier, not from artifact content.
+    # Malformed external values and runner error text must never reach stdout.
+    if isinstance(error, json.JSONDecodeError):
+        return f"invalid JSON at line {error.lineno}, column {error.colno}"
+    if isinstance(error, UnicodeError):
+        return "invalid UTF-8"
+    if isinstance(error, EvidenceError):
+        return str(error)
+    if isinstance(error, OSError):
+        return "cannot read evidence"
+    return "invalid evidence structure"
+
+
+def qualification_summary(data):
+    # Report validated observations even in an interrupted journal. Only
+    # completed slots contribute to universalIds and the qualification gate.
+    observed_universal = {
+        test_id for slot in data["slots"].values() for test_id in slot.get("universal", {}).get("ids", ())
+    }
+    observed_reference = {
+        test_id for slot in data["slots"].values() for test_id in slot.get("reference", {}).get("ids", ())
+    }
+    yield (f"{data['head']} run={data['run']}/{data['attempt']} {data['failure_kind']} "
+           f"(checked {len(observed_universal)}/252 universal, {len(observed_reference)}/25 strict reference)")
+    for slot, files in data["missing_slots"].items():
+        yield f"missing {slot}: {', '.join(files)}"
+    for slot, entries in data["invalid_evidence"].items():
+        for entry in entries:
+            yield f"invalid {slot}/{entry['file']}: {entry['reason']}"
+    for failure in data["failed_tests"][:8]:
+        reason = f" — {failure['reason']}" if failure["reason"] else ""
+        yield f"failed {failure['slot']}: {failure['id']} ({failure['status']}){reason}"
+    if len(data["failed_tests"]) > 8:
+        yield "Additional verified failures are listed in clock-qualification.json."
+    yield from data["incomplete_reasons"]
+    yield f"next: {data['next_action']}"
 
 
 if __name__ == "__main__":
@@ -310,10 +579,7 @@ if __name__ == "__main__":
         verify(re.fullmatch(r"[a-f0-9]{40}", head), "exact source SHA required")
         data = qualification(head, Path(inputs), browser_result, run, attempt)
         store(Path(output), data)
-        print(f"{data['status']}: {len(data['universalIds'])}/252 universal, "
-              f"{len(data['referenceIds'])}/25 strict reference")
-        for error in data["errors"]:
-            print(error)
+        print("\n".join(qualification_summary(data)))
         sys.exit(int(data["status"] != "passed"))
     else:
         raise ValueError("unrecognized clock qualification command")
