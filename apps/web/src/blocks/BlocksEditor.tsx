@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { saveProjectSnapshot } from '../project-snapshot-client';
 import { BlocksEditorShell } from './BlocksEditorShell';
 import { BlocksRuntimeBridge, requireExactHttpOrigin } from './runtime-protocol';
@@ -50,12 +50,19 @@ export function BlocksEditor({
 }: BlocksEditorProps): JSX.Element {
   const runtimeOrigin = useMemo(configuredRuntimeOrigin, []);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const loadedFrameRef = useRef<HTMLIFrameElement | null>(null);
+  const frameLoadHandlerRef = useRef<{
+    frame: HTMLIFrameElement;
+    onLoad: () => void;
+  } | null>(null);
   const bridgeRef = useRef<BlocksRuntimeBridge | null>(null);
   const homeSavePendingRef = useRef(false);
   const onHomeClickRef = useRef(onHomeClick);
   const [startupState, setStartupState] = useState<BlocksEditorStartupState>('loading');
+  const [exitSaveFailed, setExitSaveFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const diagnosticInstance = useMemo(() => newClientId(), [projectId, attempt]);
+  const runtimePath = `/internal/blocks/?asaStatus=parent&diagnosticInstance=${diagnosticInstance}`;
   useEffect(() => beginDiagnosticContext('scratch', diagnosticInstance), [diagnosticInstance]);
 
   onHomeClickRef.current = onHomeClick;
@@ -64,18 +71,57 @@ export function BlocksEditor({
     const activeBridge = bridgeRef.current;
     if (!activeBridge || homeSavePendingRef.current) return;
     homeSavePendingRef.current = true;
+    setExitSaveFailed(false);
+    const started = performance.now();
+    const reportExitFailure = (failureCode: string) =>
+      reportClientDiagnostic('autosave_failed', 'scratch', {
+        phase: 'save',
+        category: 'technical',
+        failureCode,
+        durationMs: Math.round(performance.now() - started),
+      });
     void activeBridge
       .requestSaveBeforeExit()
       .then((result) => {
-        if (result.ok && bridgeRef.current === activeBridge) onHomeClickRef.current();
-        else if (!result.ok && bridgeRef.current === activeBridge)
-          reportClientDiagnostic('autosave_failed', 'scratch');
+        if (bridgeRef.current !== activeBridge) return;
+        if (result.ok) {
+          onHomeClickRef.current();
+          return;
+        }
+        setExitSaveFailed(true);
+        if (result.reason === 'save_exit_timeout') {
+          reportExitFailure('scratch-save-exit-timeout');
+        } else if (
+          ['editor_not_ready', 'upstream_saver_unavailable'].includes(result.reason ?? '')
+        ) {
+          reportExitFailure('scratch-save-exit-unavailable');
+        }
       })
-      .catch(() => reportClientDiagnostic('autosave_failed', 'scratch'))
+      .catch(() => {
+        if (bridgeRef.current !== activeBridge) return;
+        setExitSaveFailed(true);
+        reportExitFailure('scratch-save-exit-unavailable');
+      })
       .finally(() => {
-        homeSavePendingRef.current = false;
+        if (bridgeRef.current === activeBridge) homeSavePendingRef.current = false;
       });
   }, []);
+
+  // The iframe initially stays on about:blank. Observe its real navigation, but
+  // do not treat the initial blank document as a loaded Scratch runtime.
+  useLayoutEffect(() => {
+    const frame = iframeRef.current;
+    if (!frame) return undefined;
+    if (loadedFrameRef.current !== frame) loadedFrameRef.current = null;
+    const onLoad = (): void => {
+      if (frame.getAttribute('src') !== runtimePath) return;
+      loadedFrameRef.current = frame;
+      const handler = frameLoadHandlerRef.current;
+      if (handler?.frame === frame) handler.onLoad();
+    };
+    frame.addEventListener('load', onLoad);
+    return () => frame.removeEventListener('load', onLoad);
+  }, [projectId, recoveryPrincipalKey, attempt, runtimePath, actorKey(telemetryActor)]);
 
   useEffect(() => {
     if (!runtimeOrigin) return undefined;
@@ -399,12 +445,22 @@ export function BlocksEditor({
       if (bridgeRef.current === bridge) bridgeRef.current = null;
       bridge = null;
       homeSavePendingRef.current = false;
+      setExitSaveFailed(false);
       setStartupState('loading');
       void connect(loadGeneration, requestController);
     };
 
     window.addEventListener('message', onMessage);
-    frame.addEventListener('load', onLoad);
+    frameLoadHandlerRef.current = { frame, onLoad };
+    // Start navigation only after both listeners and the identity-bound tracker
+    // exist. A cached iframe load during DOM insertion can precede even layout
+    // effects; neither an imperative nor a React load listener can recover it.
+    // StrictMode replay retains this same frame's completed navigation instead
+    // of reloading it or forwarding an old frame's completion to a replacement.
+    if (frame.getAttribute('src') !== runtimePath) {
+      loadedFrameRef.current = null;
+      frame.src = runtimePath;
+    } else if (loadedFrameRef.current === frame) onLoad();
     return () => {
       activity.dispose();
       disposed = true;
@@ -419,7 +475,7 @@ export function BlocksEditor({
       document.removeEventListener('visibilitychange', noteVisible);
       window.removeEventListener('pageshow', noteVisible);
       window.removeEventListener('online', noteVisible);
-      frame.removeEventListener('load', onLoad);
+      if (frameLoadHandlerRef.current?.onLoad === onLoad) frameLoadHandlerRef.current = null;
       window.removeEventListener('message', onMessage);
       bridge?.stop();
       if (bridgeRef.current === bridge) bridgeRef.current = null;
@@ -429,6 +485,7 @@ export function BlocksEditor({
     projectId,
     recoveryPrincipalKey,
     runtimeOrigin,
+    runtimePath,
     attempt,
     requestHomeExit,
     actorKey(telemetryActor),
@@ -460,9 +517,16 @@ export function BlocksEditor({
           key={`${projectId}:${recoveryPrincipalKey}:${actorKey(telemetryActor)}:${attempt}`}
           ref={iframeRef}
           title="Scratch runtime"
-          src={`/internal/blocks/?asaStatus=parent&diagnosticInstance=${diagnosticInstance}`}
         />
       </BlocksEditorShell>
+      {exitSaveFailed && (
+        <div className="blocks-editor-exit-warning">
+          <span role="alert">Сохранение не подтверждено. Проект остаётся открытым.</span>
+          <button type="button" className="blocks-editor-loading-button" onClick={requestHomeExit}>
+            Повторить сохранение
+          </button>
+        </div>
+      )}
       <div
         className="blocks-editor-loading-overlay"
         data-asa-blocks-loading-overlay

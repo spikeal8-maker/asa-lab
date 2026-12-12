@@ -26,12 +26,113 @@ let teacherAccount: string;
 let sequence = 0;
 let releaseSubmissionSuiteLock: (() => Promise<void>) | undefined;
 
-function traceGradedCase(policy: string): (stage: string) => void {
+function traceGradedCase(policy: string, teacherHomeDiagnostic = false): (stage: string) => void {
   const started = performance.now();
   let stage = 'setup';
+  let stageStarted = started;
+  let finished = false;
   const mark = (next: string) => {
+    if (teacherHomeDiagnostic && !finished) {
+      const now = performance.now();
+      console.info(
+        `[VS002 timing] ${policy} ${JSON.stringify({
+          event: 'stage',
+          stage: next,
+          previous_stage: stage,
+          previous_stage_ms: Math.round(now - stageStarted),
+          total_ms: Math.round(now - started),
+        })}`,
+      );
+      stageStarted = now;
+    }
     stage = next;
   };
+  if (teacherHomeDiagnostic) {
+    let probeInFlight = false;
+    const probes = [3_500, 30_000, 55_000].map((delay) =>
+      setTimeout(() => {
+        if (finished) return;
+        const requested = performance.now();
+        const snapshot = {
+          stage,
+          total_ms: Math.round(requested - started),
+          stage_ms: Math.round(requested - stageStarted),
+          app_pool: { total: app.totalCount, idle: app.idleCount, waiting: app.waitingCount },
+          previous_probe_pending: probeInFlight,
+        };
+        // Pool counters remain visible even if the separate admin observer is itself delayed.
+        console.info(`[VS002 timing] ${policy} ${JSON.stringify({ event: 'probe', ...snapshot })}`);
+        if (probeInFlight) return;
+        probeInFlight = true;
+        void admin
+          .query(
+            `SELECT pid, state, wait_event_type, wait_event, pg_blocking_pids(pid) AS blocking_pids,
+                    floor(extract(epoch FROM clock_timestamp() - query_start) * 1000)::int AS query_ms,
+                    CASE
+                      WHEN query LIKE '%learning_direct_project_attempt_start%' THEN 'start'
+                      WHEN query LIKE '%learning_direct_project_submission_create%' THEN 'submission'
+                      WHEN query LIKE '%learning_attempt_review_v2%' THEN 'review'
+                      WHEN query LIKE '%learning_canonical_evidence_for_teacher_account%' THEN 'teacher_account_evidence'
+                      WHEN query LIKE '%classroom_gradebook_list%' THEN 'gradebook_metadata'
+                      WHEN query LIKE '%learning_canonical_evidence_for_seat%' THEN 'evidence'
+                      ELSE 'other'
+                    END AS operation
+               FROM pg_stat_activity
+              WHERE datname = current_database() AND pid <> pg_backend_pid()
+                AND (state = 'active' OR wait_event_type = 'Lock')
+              ORDER BY query_ms DESC
+              LIMIT 12`,
+          )
+          .then((result) => {
+            if (finished) return;
+            console.info(
+              `[VS002 pg waits] ${policy} ${JSON.stringify({
+                ...snapshot,
+                probe_ms: Math.round(performance.now() - requested),
+                rows: result.rows,
+              })}`,
+            );
+          })
+          .catch((error: unknown) => {
+            if (finished) return;
+            const sqlstate =
+              typeof error === 'object' &&
+              error !== null &&
+              'code' in error &&
+              typeof error.code === 'string' &&
+              /^[0-9A-Z]{5}$/.test(error.code)
+                ? error.code
+                : null;
+            console.info(
+              `[VS002 pg waits] ${policy} ${JSON.stringify({
+                ...snapshot,
+                probe_ms: Math.round(performance.now() - requested),
+                error: 'probe_failed',
+                sqlstate,
+              })}`,
+            );
+          })
+          .finally(() => {
+            probeInFlight = false;
+          });
+      }, delay),
+    );
+    onTestFinished(() => {
+      finished = true;
+      probes.forEach(clearTimeout);
+      const now = performance.now();
+      console.info(
+        `[VS002 timing] ${policy} ${JSON.stringify({
+          event: 'test_finished',
+          stage,
+          stage_ms: Math.round(now - stageStarted),
+          total_ms: Math.round(now - started),
+          probe_pending: probeInFlight,
+        })}`,
+      );
+    });
+    return mark;
+  }
   const probe = setTimeout(() => {
     // Healthy cases are quiet; report the stalled stage and DB waits only under CI contention.
     console.info(
@@ -239,6 +340,159 @@ afterAll(async () => {
 });
 
 describe('LRN-VS-002 canonical direct project attempt', () => {
+  it('keeps a removed learner’s official history readable and serializes new grading with removal', async () => {
+    const classroom = await createClass();
+    const seat = await createSeat(classroom, 'Оценка до удаления');
+    const learner = await activateSeat(seat);
+    const version = await createActivity('История результата', 'teacher_selected', true);
+    const assignment = await assign(classroom, version, 'whole_class');
+    const project = await createProject(learner, 'Зафиксированная работа');
+    const attempt = (
+      await inTenant((client) =>
+        client.query('SELECT * FROM learning_direct_project_attempt_start($1,$2,$3,$4)', [
+          learner,
+          seat,
+          assignment,
+          project,
+        ]),
+      )
+    ).rows[0];
+    expect(attempt.result_code).toBe('ok');
+    const submission = (
+      await inTenant((client) =>
+        client.query('SELECT * FROM learning_direct_project_submission_create($1,$2,$3,$4,1)', [
+          learner,
+          seat,
+          assignment,
+          'removed:submit:' + ++sequence,
+        ]),
+      )
+    ).rows[0];
+    expect(submission.result_code).toBe('ok');
+
+    const teacherScope = [teacherAccount, teacherPrincipal, classroom];
+    const reviewSql = 'SELECT * FROM learning_attempt_review_v2($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)';
+    const originalReview = [
+      ...teacherScope,
+      attempt.attempt_id,
+      'accepted',
+      8,
+      null,
+      null,
+      null,
+      'removed:review:' + ++sequence,
+    ];
+    const reviewed = (await app.query(reviewSql, originalReview)).rows[0];
+    expect(reviewed.result_code).toBe('ok');
+    const selectionSql = 'SELECT learning_teacher_select_attempt($1,$2,$3,$4,$5,$6,$7,$8) AS code';
+    const selectionScope = [...teacherScope, attempt.participation_id, attempt.attempt_id];
+    const originalSelection = [
+      ...selectionScope,
+      null,
+      'Официальный результат',
+      'removed:select:' + ++sequence,
+    ];
+    expect((await app.query(selectionSql, originalSelection)).rows[0].code).toBe('ok');
+    const exactSubmission = () =>
+      app.query('SELECT * FROM learning_teacher_exact_submission($1,$2,$3)', [
+        teacherAccount,
+        classroom,
+        attempt.attempt_id,
+      ]);
+    const frozen = (await exactSubmission()).rows;
+    expect(frozen).toHaveLength(1);
+    const readAssessmentState = async () =>
+      (
+        await admin.query(
+          `SELECT
+             ARRAY(SELECT id FROM learning_evaluations
+               WHERE attempt_id=$1 AND evaluator_kind='teacher' ORDER BY id) AS teacher_evaluations,
+             ARRAY(SELECT id FROM assessment_results WHERE attempt_id=$1 ORDER BY id) AS results,
+             ARRAY(SELECT id FROM audit_events
+               WHERE entity_id=$2 AND action='learning.result.selected' ORDER BY id) AS selection_events,
+             (SELECT assessment_result_id FROM gradebook_entries
+               WHERE classroom_assignment_id=$3 AND seat_id=$4) AS official_result`,
+          [attempt.attempt_id, attempt.participation_id, assignment, seat],
+        )
+      ).rows[0];
+    const beforeRemoval = await readAssessmentState();
+    expect(beforeRemoval.teacher_evaluations).toHaveLength(1);
+    expect(beforeRemoval.selection_events).toHaveLength(1);
+    expect(beforeRemoval).toMatchObject({
+      results: [reviewed.assessment_result_id],
+      official_result: reviewed.assessment_result_id,
+    });
+
+    const pendingReview = [
+      ...teacherScope,
+      attempt.attempt_id,
+      'accepted',
+      9,
+      null,
+      'Новая проверка',
+      reviewed.assessment_result_id,
+      'removed:correction:' + ++sequence,
+    ];
+    const remover = await app.connect();
+    let reviewer: pg.PoolClient | undefined;
+    let correction: Promise<unknown> | undefined;
+    let removalCommitted = false;
+    try {
+      reviewer = await app.connect();
+      await remover.query('BEGIN');
+      await reviewer.query("SET statement_timeout = '20s'");
+      const removerPid = (await remover.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+      const reviewerPid = (await reviewer.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+      expect(
+        (
+          await remover.query('SELECT classroom_management_remove_seat($1,$2,$3) AS removed', [
+            teacherAccount,
+            classroom,
+            seat,
+          ])
+        ).rows[0].removed,
+      ).toBe(true);
+      correction = reviewer.query(reviewSql, pendingReview).then(
+        (result) => result.rows[0],
+        (error: unknown) => error,
+      );
+      await expect
+        .poll(
+          async () =>
+            (await admin.query('SELECT pg_blocking_pids($1) AS blockers', [reviewerPid])).rows[0]
+              .blockers,
+          { timeout: 10_000 },
+        )
+        .toContain(removerPid);
+      await remover.query('COMMIT');
+      removalCommitted = true;
+      expect(await correction).toMatchObject({ code: 'P5L03' });
+    } finally {
+      remover.release(!removalCommitted);
+      try {
+        await correction;
+      } finally {
+        reviewer?.release(true);
+      }
+    }
+
+    expect((await app.query(reviewSql, originalReview)).rows[0]).toMatchObject({
+      result_code: 'ok',
+      assessment_result_id: reviewed.assessment_result_id,
+    });
+    expect((await app.query(selectionSql, originalSelection)).rows[0].code).toBe('ok');
+    await expect(
+      app.query(selectionSql, [
+        ...selectionScope,
+        attempt.attempt_id,
+        'Новый выбор',
+        'removed:reselect:' + ++sequence,
+      ]),
+    ).rejects.toMatchObject({ code: 'P5L03' });
+    expect((await exactSubmission()).rows).toEqual(frozen);
+    expect(await readAssessmentState()).toEqual(beforeRemoval);
+  }, 60_000);
+
   it('counts only current named Direct Seats and their exact origin attempts', async () => {
     const classroomId = await createClass();
     const namedSeat = await createSeat(classroomId, 'Named learner');
@@ -1247,11 +1501,18 @@ describe('LRN-VS-002 canonical direct project attempt', () => {
 
   // The full lifecycle repeatedly queries Teacher Home and can be delayed by shared CI database load.
   it('Teacher Home follows exact review and resubmission independently of notification read/OFF, preserving correction history', async () => {
+    const mark = traceGradedCase('Teacher Home', true);
+    mark('setup:create class');
     const cls = await createClass();
+    mark('setup:create seat');
     const seat = await createSeat(cls, 'Доработка');
+    mark('setup:create activity');
     const version = await createActivity('Без числовой оценки');
+    mark('setup:assign');
     const assignment = await assign(cls, version, 'whole_class');
+    mark('setup:activate seat');
     const learner = await activateSeat(seat);
+    mark('setup:create project');
     const project = await createProject(learner, 'Проект для проверки');
     const start = async () =>
       (
@@ -1298,11 +1559,14 @@ describe('LRN-VS-002 canonical direct project attempt', () => {
           ]),
         )
       ).rows[0];
+    mark('start:initial');
     const a = await start();
     expect(a.result_code).toBe('ok');
+    mark('notifications:read preferences');
     const preferences = (
       await app.query('SELECT learning_notification_preferences_get($1) AS x', [teacherPrincipal])
     ).rows[0].x;
+    mark('notifications:enable');
     expect(
       (
         await app.query(
@@ -1317,32 +1581,44 @@ describe('LRN-VS-002 canonical direct project attempt', () => {
         )
       ).rows[0].code,
     ).toBe('ok');
+    mark('submit:initial');
     expect((await submit()).result_code).toBe('ok');
     const reviewItems = async () =>
       (await attention()).reviews.filter((r) => r.assignmentId === assignment);
+    mark('attention 1:submitted');
     expect(await reviewItems()).toMatchObject([
       { attemptId: a.attempt_id, seatId: seat, classroomId: cls },
     ]);
+    mark('attention 1:submitted complete');
+    mark('compatibility:insert work');
     // A compatibility row and canonical attempt represent one work, not two.
     await admin.query(
       'INSERT INTO classroom_assignment_work(tenant_id,assignment_id,seat_id,project_id,started_at,submitted_at) VALUES($1,$2,$3,$4,now(),now()) ON CONFLICT DO NOTHING',
       [owner.tenantId, assignment, seat, project],
     );
+    mark('attention 2:compatibility row');
     expect(await reviewItems()).toHaveLength(1);
+    mark('attention 2:compatibility row complete');
+    mark('notifications:list');
     const notifications = (
       await app.query('SELECT item FROM learning_notifications_list($1)', [teacherPrincipal])
     ).rows
       .map((r) => r.item)
       .filter((n) => n.attemptId === a.attempt_id);
     expect(notifications).toHaveLength(1);
+    mark('notifications:mark read');
     await app.query('SELECT learning_notifications_mark_read($1,$2::uuid[],now())', [
       teacherPrincipal,
       notifications.map((n) => n.id),
     ]);
+    mark('attention 3:notification read');
     expect(await reviewItems()).toHaveLength(1);
+    mark('attention 3:notification read complete');
+    mark('notifications:reread preferences');
     const currentPrefs = (
       await app.query('SELECT learning_notification_preferences_get($1) AS x', [teacherPrincipal])
     ).rows[0].x;
+    mark('notifications:disable');
     expect(
       (
         await app.query(
@@ -1357,7 +1633,10 @@ describe('LRN-VS-002 canonical direct project attempt', () => {
         )
       ).rows[0].code,
     ).toBe('ok');
+    mark('attention 4:notifications off');
     expect(await reviewItems()).toHaveLength(1);
+    mark('attention 4:notifications off complete');
+    mark('review:changes requested');
     const returned = await review(
       a.attempt_id,
       'changes_requested',
@@ -1368,9 +1647,13 @@ describe('LRN-VS-002 canonical direct project attempt', () => {
       attempt_state: 'closed',
       percentage_basis_points: null,
     });
+    mark('attention 5:changes requested');
     expect(await reviewItems()).toHaveLength(0);
+    mark('attention 5:changes requested complete');
+    mark('review:idempotent retry');
     const retry = await review(a.attempt_id, 'changes_requested', 'course01:review:' + sequence);
     expect(retry.assessment_result_id).toBe(returned.assessment_result_id);
+    mark('history:returned lifecycle');
     const returnedLifecycle = (
       await admin.query(
         'SELECT attempt.state, result.review_decision FROM learning_attempts attempt JOIN assessment_results result ON result.attempt_id=attempt.id WHERE attempt.id=$1 ORDER BY result.revision_number DESC LIMIT 1',
@@ -1381,6 +1664,7 @@ describe('LRN-VS-002 canonical direct project attempt', () => {
       state: 'closed',
       review_decision: 'changes_requested',
     });
+    mark('history:extra attempt grant');
     expect(
       (
         await admin.query('SELECT extra_attempts FROM activity_participations WHERE id=$1', [
@@ -1388,10 +1672,14 @@ describe('LRN-VS-002 canonical direct project attempt', () => {
         ])
       ).rows[0].extra_attempts,
     ).toBe(1);
+    mark('start:revision');
     const b = await start();
     expect(b).toMatchObject({ result_code: 'ok', attempt_number: 2 });
+    mark('attention 6:revision started');
     expect(await reviewItems()).toHaveLength(0);
+    mark('attention 6:revision started complete');
     expect(b.attempt_id).not.toBe(a.attempt_id);
+    mark('history:revision origin');
     expect(
       (
         await admin.query('SELECT revision_of_attempt_id FROM learning_attempts WHERE id=$1', [
@@ -1400,6 +1688,7 @@ describe('LRN-VS-002 canonical direct project attempt', () => {
       ).rows[0].revision_of_attempt_id,
     ).toBe(a.attempt_id);
 
+    mark('evidence:revision');
     const revisionEvidence = (
       await admin.query(
         "SELECT evidence FROM learning_canonical_evidence_internal($1,$2,false) WHERE evidence->>'classroomAssignmentId'=$3",
@@ -1411,24 +1700,34 @@ describe('LRN-VS-002 canonical direct project attempt', () => {
       state: 'in_progress',
       revisionOfAttemptId: a.attempt_id,
     });
+    mark('projection:revision');
     const revisionProjection = (
       await new LearningCanonicalProjectionService(app, {}).forSeat(seat)
     ).get(canonicalProjectionKey(seat, assignment));
     expect(revisionProjection?.surface.workflowState).toBe('in_progress');
     expect(revisionProjection?.surface.flags).toContain('revision_in_progress');
 
+    mark('submit:revision');
     expect((await submit()).result_code).toBe('ok');
+    mark('attention 7:resubmitted');
     expect(await reviewItems()).toMatchObject([{ attemptId: b.attempt_id }]);
+    mark('attention 7:resubmitted complete');
+    mark('review:invalid points');
     expect(
       (await review(b.attempt_id, 'accepted', 'course01:bad-points:' + ++sequence, null, 100))
         .result_code,
     ).toBe('invalid_points');
+    mark('review:accept');
     const accepted = await review(b.attempt_id, 'accepted', 'course01:accepted:' + ++sequence);
     expect(accepted.result_code).toBe('ok');
+    mark('attention 8:accepted');
     expect(await reviewItems()).toHaveLength(0);
+    mark('attention 8:accepted complete');
+    mark('history:closed timestamp');
     const closed = (
       await admin.query('SELECT evaluated_at FROM learning_attempts WHERE id=$1', [b.attempt_id])
     ).rows[0].evaluated_at;
+    mark('review:correction');
     const correction = await review(
       b.attempt_id,
       'accepted',
@@ -1436,6 +1735,7 @@ describe('LRN-VS-002 canonical direct project attempt', () => {
       accepted.assessment_result_id,
     );
     expect(correction.result_code).toBe('ok');
+    mark('review:stale correction');
     expect(
       (
         await review(
@@ -1446,6 +1746,7 @@ describe('LRN-VS-002 canonical direct project attempt', () => {
         )
       ).result_code,
     ).toBe('result_revision_conflict');
+    mark('history:result revisions');
     const rows = (
       await admin.query(
         'SELECT * FROM assessment_results WHERE attempt_id=$1 ORDER BY revision_number',
@@ -1459,15 +1760,19 @@ describe('LRN-VS-002 canonical direct project attempt', () => {
       raw_points: null,
       completion_value: true,
     });
+    mark('history:preserved closed timestamp');
     expect(
       (await admin.query('SELECT evaluated_at FROM learning_attempts WHERE id=$1', [b.attempt_id]))
         .rows[0].evaluated_at,
     ).toEqual(closed);
+    mark('start:attempt limit');
     expect((await start()).result_code).toBe('attempt_limit_reached');
+    mark('compatibility:set prior result');
     await admin.query(
       'UPDATE gradebook_entries SET assessment_result_id=$2 WHERE classroom_assignment_id=$1',
       [assignment, accepted.assessment_result_id],
     );
+    mark('evidence:final canonical result');
     const evidence = (
       await inTenant((c) =>
         c.query('SELECT * FROM learning_canonical_evidence_for_seat($1)', [seat]),
@@ -1483,6 +1788,7 @@ describe('LRN-VS-002 canonical direct project attempt', () => {
         completionValue: true,
       },
     });
+    mark('complete');
   }, 60_000);
   it('returns an archived accepted original through exact append-only review without duplicate grants', async () => {
     const submittedWork = async (label: string, attachOrigin = true) => {

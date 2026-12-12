@@ -20,6 +20,9 @@ run() {
 
 run "$PYTHON" -m compileall -q tools
 run "$PYTHON" tools/test_collect_logs.py
+run "$PYTHON" tools/test_ci_metrics.py
+run "$PYTHON" tools/test_ci_required.py
+run "$PYTHON" tools/test_devex_plan.py
 
 # State consistency first: every later validator reads the active task from
 # docs/execution/current.yaml, so a drifted control plane must fail loudly here
@@ -43,6 +46,8 @@ fi
 # only because something went red at an awkward moment; a third turned up while
 # these cases were being written.
 run "$PYTHON" tools/test_validate_control_plane.py
+run "$PYTHON" tools/test_program_authorization.py
+run "$PYTHON" tools/test_validate_delivery_program.py
 run "$PYTHON" tools/test_agent_context.py
 run "$PYTHON" tools/test_agent_targeted_context.py
 run "$PYTHON" tools/test_validate_document_registry.py
@@ -64,6 +69,7 @@ run "$PYTHON" tools/validate_architecture.py
 run "$PYTHON" tools/validate_capability_map.py
 run "$PYTHON" tools/validate_project_map.py
 run "$PYTHON" tools/test_validate_test_catalog.py
+run "$PYTHON" tools/test_dev_check.py
 run "$PYTHON" tools/validate_test_catalog.py
 run "$PYTHON" tools/validate_delivery_program.py
 run "$PYTHON" tools/validate_infrastructure_focus.py

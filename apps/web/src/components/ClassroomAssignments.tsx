@@ -8,12 +8,11 @@ import {
 } from '../api';
 import { AssignmentEditorDialog } from './AssignmentEditor';
 import { AssignmentView } from './AssignmentView';
-import { AssignLearningActivityDialog } from './AssignLearningActivityDialog';
 import { LearningConditions } from './LearningConditions';
 import { LearningAudience } from './LearningAudience';
 import { useSchoolTime } from './school-time';
 import { seatAvatar } from '../creator-portal/default-avatars';
-import { WorkPreview } from './WorkPreview';
+import { classroomWorkScope, WorkPreview } from './WorkPreview';
 import './classroom-assignments.css';
 import {
   canonicalLearningClass,
@@ -81,7 +80,6 @@ export function ClassroomAssignments({
   const [items, setItems] = useState<ClassroomAssignment[] | null>(null);
   const [modules, setModules] = useState<readonly ModuleSummary[]>([]);
   const [creating, setCreating] = useState(false);
-  const [assigning, setAssigning] = useState(false);
   /** Какое задание правим той же формой. null — пишем новое. */
   const [editing, setEditing] = useState<LibraryAssignment | null>(null);
   const [open, setOpen] = useState<ClassroomAssignment | null>(null);
@@ -270,6 +268,14 @@ export function ClassroomAssignments({
 
         {previewing?.projectId ? (
           <WorkPreview
+            previewScope={classroomWorkScope(
+              open.moduleKey,
+              classroomId,
+              previewing.seatId,
+              true,
+              !archived,
+            )}
+            expectedAssignmentId={open.id}
             projectId={previewing.projectId}
             snapshotRevision={previewing.snapshotRevision}
             moduleKey={open.moduleKey}
@@ -283,11 +289,15 @@ export function ClassroomAssignments({
               setPreviewing(null);
               onOpenProject(projectId, open.moduleKey);
             }}
-            onGraded={() => {
-              void api.classroomAssignmentProgress(classroomId, open.id).then((result) => {
-                if (result.ok) setProgress(result.data.items);
-              });
-            }}
+            {...(archived
+              ? { readOnly: true as const }
+              : {
+                  onGraded: () => {
+                    void api.classroomAssignmentProgress(classroomId, open.id).then((result) => {
+                      if (result.ok) setProgress(result.data.items);
+                    });
+                  },
+                })}
           />
         ) : null}
         {editorDialog}
@@ -301,26 +311,6 @@ export function ClassroomAssignments({
         <div>
           <h2>Задания класса</h2>
           <p>Каждый ученик получает свою копию работы. Прогресс виден сразу.</p>
-        </div>
-        <div className="assignment-heading-actions">
-          <button
-            type="button"
-            className="portal-create-button"
-            disabled={archived}
-            onClick={() => setAssigning(true)}
-          >
-            Назначить задание
-          </button>
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={archived}
-            onClick={() => {
-              window.location.hash = '#/challenges';
-            }}
-          >
-            Создать задание
-          </button>
         </div>
       </div>
 
@@ -449,17 +439,6 @@ export function ClassroomAssignments({
       )}
 
       {editorDialog}
-      {assigning ? (
-        <AssignLearningActivityDialog
-          classroomId={classroomId}
-          onClose={() => setAssigning(false)}
-          onAssigned={(title, count) => {
-            setAssigning(false);
-            setNotice(`Задание «${title}» назначено: ${count}.`);
-            void reload();
-          }}
-        />
-      ) : null}
     </section>
   );
 }

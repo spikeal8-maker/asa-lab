@@ -11,12 +11,19 @@ import {
 } from '../engine';
 
 import * as simulation from '../domain/simulation';
+import * as inputDigest from '../domain/simulation-input-digest';
 import * as solver from '../domain/solver';
+import { rawDisplayCircuit } from './fixtures/raw-seven-segment';
 import * as arduinoRuntime from '../domain/arduino-program-runtime';
 import { ARDUINO_GROUND_TERMINALS } from '../domain/arduino-model';
 import { ARDUINO_NUMERIC_TYPES } from '../domain/arduino-values';
 import { electricalModelFor } from '../domain/model-registry';
-import { resolveElectricalModelIdentity } from '../domain/model-identity';
+import {
+  componentModelIdentityIsInstalled,
+  electricalModelIdentityForComponent,
+  resolveElectricalModelIdentity,
+} from '../domain/model-identity';
+import type { SchematicComponent } from '../domain/document';
 import { ORDINARY_LED_PROFILES } from '../domain/led-model';
 import { RESISTOR_DEVICE_MODEL, SOURCE_DEVICE_MODEL } from '../domain/models/linear-dc-models';
 import { thermalProfileFor } from '../domain/models/thermal-transient-model';
@@ -108,6 +115,41 @@ function pirCircuit(): ElectronicsEngineDocument {
 }
 
 describe('Electronics canonical timed engine facade', () => {
+  it('upgrades only the exact installed HC-SR04 v1 profile to the rail-connected output profile', () => {
+    const legacy: SchematicComponent = {
+      id: 'sonar',
+      kind: 'visual',
+      value: 0,
+      position: { x: 0, y: 0 },
+      componentTypeId: 'ultrasonic-hc-sr04',
+      electricalModelId: 'hc-sr04-distance-sensor',
+      electricalModelVersion: 1,
+      modelProfileId: 'hc-sr04-canonical-echo-v1',
+      modelProfileVersion: 1,
+    };
+    const installed = resolveElectricalModelIdentity(legacy);
+    expect(installed).toEqual({
+      electricalModelId: 'hc-sr04-distance-sensor',
+      electricalModelVersion: 1,
+      modelProfileId: 'hc-sr04-canonical-echo-v1',
+      modelProfileVersion: 3,
+    });
+    expect(electricalModelIdentityForComponent(legacy)).toEqual(installed);
+    expect(componentModelIdentityIsInstalled(legacy)).toBe(true);
+    for (const unknown of [
+      { ...legacy, electricalModelVersion: 2 },
+      { ...legacy, modelProfileVersion: 4 },
+      { ...legacy, modelProfileId: 'hc-sr04-foreign-profile' },
+    ]) {
+      expect(componentModelIdentityIsInstalled(unknown)).toBe(false);
+      expect(electricalModelIdentityForComponent(unknown)).toMatchObject({
+        electricalModelVersion: unknown.electricalModelVersion,
+        modelProfileId: unknown.modelProfileId,
+        modelProfileVersion: unknown.modelProfileVersion,
+      });
+    }
+  });
+
   it('preserves complete timed returns with the former analysis-based registry lookup', () => {
     const supported = circuit(
       'void setup(){pinMode(13,OUTPUT);}void loop(){digitalWrite(13,HIGH);delay(1);digitalWrite(13,LOW);delay(1);}',
@@ -212,6 +254,12 @@ describe('Electronics canonical timed engine facade', () => {
         diagnostics: [{ code: 'invalid_timed_continuation' }],
       });
       expect(rejected.state.continuation!.modelSetDigest).toBe('sha256:stale-models');
+      const reset = advanceElectronicsToHorizon(document, {
+        requestedHorizonMicroseconds: 20,
+        state: resetElectronicsTimedState(),
+      });
+      expect(reset.executionStatus).toBe('ready');
+      expect(reset.state.continuation!.modelSetDigest).toBe(simulation.simulationModelSetDigest());
     } finally {
       quality.mockRestore();
       analysis.mockRestore();
@@ -692,6 +740,90 @@ describe('event execution request ownership and physical barriers', () => {
     }
     throw new Error('bounded reference did not finish');
   };
+  it('hashes the immutable owned document once at the original engine validation boundary', () => {
+    const document = eventCircuit(
+      'void setup(){pinMode(13,OUTPUT);}void loop(){digitalWrite(13,HIGH);delay(20);digitalWrite(13,LOW);delay(20);}',
+    );
+    const digest = vi.spyOn(inputDigest, 'simulationInputDigest');
+    try {
+      const actual = finish(document, { requestedHorizonMicroseconds: 1000, maxEvents: 1024 });
+      expect(actual.result.executionStatus).toBe('ready');
+      expect(digest).toHaveBeenCalledTimes(1);
+    } finally {
+      digest.mockRestore();
+    }
+  });
+
+  it('keeps direct public scheduler validation independent of the owned digest', () => {
+    const document = eventCircuit(
+      'void setup(){pinMode(13,OUTPUT);}void loop(){digitalWrite(13,HIGH);delay(20);}',
+    );
+    const digest = vi.spyOn(inputDigest, 'simulationInputDigest');
+    try {
+      const actual = advanceElectronicsToHorizon(document, {
+        requestedHorizonMicroseconds: 1000,
+        maxEvents: 1024,
+      });
+      expect(actual.executionStatus).toBe('ready');
+      expect(digest).toHaveBeenCalledTimes(2);
+    } finally {
+      digest.mockRestore();
+    }
+  });
+
+  it('does not reuse the validation digest for a request with live inputs', () => {
+    const document = eventCircuit('void setup(){Serial.begin(9600);}void loop(){delay(1);}');
+    const request = {
+      requestedHorizonMicroseconds: 1000,
+      maxEvents: 1024,
+      inputEvents: [
+        { atMicroseconds: 500, targetId: 'uno', operation: 'serialRx' as const, payload: 'A' },
+      ],
+    };
+    const expected = advanceElectronicsToHorizon(document, request);
+    const digest = vi.spyOn(inputDigest, 'simulationInputDigest');
+    try {
+      expect(finish(document, request).result).toEqual(expected);
+      expect(digest).toHaveBeenCalledTimes(2);
+    } finally {
+      digest.mockRestore();
+    }
+  });
+
+  it('revalidates edited source and inputs for every independently owned request', () => {
+    const document = eventCircuit(
+      'void setup(){pinMode(13,OUTPUT);}void loop(){digitalWrite(13,HIGH);delay(20);}',
+    );
+    const digest = vi.spyOn(inputDigest, 'simulationInputDigest');
+    try {
+      const first = finish(document, {
+        requestedHorizonMicroseconds: 1000,
+        maxEvents: 1024,
+      }).result;
+      (document.components[0]!.stateProperties as Record<string, unknown>).arduinoSource =
+        'void setup(){pinMode(13,OUTPUT);}void loop(){digitalWrite(13,LOW);delay(20);}';
+      Object.assign(document.components[1]!, { value: 220 });
+      const second = finish(document, {
+        requestedHorizonMicroseconds: 1000,
+        maxEvents: 1024,
+      }).result;
+      expect(digest).toHaveBeenCalledTimes(2);
+      expect(digest.mock.results[0]!.value).not.toBe(digest.mock.results[1]!.value);
+      expect(second.state.continuation!.documentDigest).not.toBe(
+        first.state.continuation!.documentDigest,
+      );
+      digest.mockClear();
+      expect(second).toEqual(
+        advanceElectronicsToHorizon(document, {
+          requestedHorizonMicroseconds: 1000,
+          maxEvents: 1024,
+        }),
+      );
+    } finally {
+      digest.mockRestore();
+    }
+  });
+
   it.each([7, 256])(
     'retains owned execution across public requests with committed GPIO history, budget %i',
     (budget) => {
@@ -959,6 +1091,87 @@ describe('event execution request ownership and physical barriers', () => {
       quality.mockRestore();
     }
   });
+
+  it.each(['terminals', 'identity'] as const)(
+    'rejects a raw display %s change made before importing the solver',
+    async (entry) => {
+      vi.resetModules();
+      const registry = await import('../domain/model-registry');
+      const identities = await import('../domain/model-identity');
+      const display = rawDisplayCircuit().components.find((item) => item.kind === 'seven-segment')!;
+      const target =
+        entry === 'terminals'
+          ? registry.electricalModelFor(display).requiredTerminals
+          : identities.resolveElectricalModelIdentity(display);
+      const key = entry === 'terminals' ? 'filter' : 'modelProfileVersion';
+      const original = Object.getOwnPropertyDescriptor(target, key);
+      let reads = 0;
+      const filter = () => {
+        reads++;
+        return [];
+      };
+      try {
+        Object.defineProperty(target, key, {
+          ...(original ?? { configurable: true, writable: true }),
+          value: entry === 'terminals' ? filter : 3,
+        });
+        const fresh = await import('../domain/solver');
+        expect(fresh.rawDisplayElectricalDefinitionIsOriginal()).toBe(false);
+        expect(reads).toBe(0);
+      } finally {
+        if (original) Object.defineProperty(target, key, original);
+        else Reflect.deleteProperty(target, key);
+        vi.resetModules();
+      }
+    },
+  );
+
+  it.each([false, true])(
+    'keeps only the raw display electrical cache until producer loss (legacy resistors: %s)',
+    (legacyResistors) => {
+      const doc = rawDisplayCircuit({ legacyResistors });
+      const descriptor = Object.getOwnPropertyDescriptor(RESISTOR_DEVICE_MODEL, 'normalize')!;
+      const prepare = vi.spyOn(solver, 'prepareCircuitSolve');
+      const reuse = vi.spyOn(solver, 'createArduinoOperatingPointReuse');
+      const runtime = vi.spyOn(arduinoRuntime, 'createOwnedClockedArduinoRuntime');
+      const session = createElectronicsAdvanceSession(
+        doc,
+        {
+          requestedHorizonMicroseconds: 101,
+          maxEvents: 7,
+        },
+        { observeSevenSegmentTemporal: true },
+      );
+      try {
+        expect(session.step()).toBeNull();
+        expect(prepare).toHaveBeenCalled();
+        expect(reuse).toHaveBeenCalledTimes(1);
+        const before = prepare.mock.calls.length;
+        const normalize = vi.fn(descriptor.value);
+        Object.defineProperty(RESISTOR_DEVICE_MODEL, 'normalize', {
+          ...descriptor,
+          value: normalize,
+        });
+        expect(session.step()).toBeNull();
+        expect(normalize).toHaveBeenCalled();
+        Object.defineProperty(RESISTOR_DEVICE_MODEL, 'normalize', descriptor);
+        let result;
+        do {
+          result = session.step();
+        } while (!result);
+        expect(result.executionStatus).toBe('ready');
+        expect(prepare).toHaveBeenCalledTimes(before);
+        expect(reuse).toHaveBeenCalledTimes(1);
+        expect(runtime).not.toHaveBeenCalled();
+      } finally {
+        session.dispose();
+        Object.defineProperty(RESISTOR_DEVICE_MODEL, 'normalize', descriptor);
+        prepare.mockRestore();
+        reuse.mockRestore();
+        runtime.mockRestore();
+      }
+    },
+  );
 
   it.each([1, 7, 256, 1024])(
     'restores normalizer exception priority after a real owned null boundary, budget %i',

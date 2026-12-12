@@ -1,22 +1,42 @@
 /* @vitest-environment jsdom */
-import { act, createElement, startTransition, StrictMode, Suspense, useLayoutEffect } from 'react';
+import {
+  act,
+  createElement,
+  startTransition,
+  StrictMode,
+  Suspense,
+  useLayoutEffect,
+  useSyncExternalStore,
+} from 'react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createRoot, type Root } from 'react-dom/client';
+import { flushSync } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   resetElectronicsTimedState,
+  type ElectronicsHcSr04EnvironmentSample,
   type ElectronicsLedTemporalObservation,
 } from '@asa-lab/electronics/engine';
 import { api, type Project, type SchematicDocument, type SolveResult } from '../../api';
+import { reportClientDiagnostic } from '../../client-diagnostics';
 import type { LiveSimulationWorkerCallbacks } from '../live-simulation-worker-controller';
 import { ElectronicsLiveSimulationWorkerController } from '../live-simulation-worker-controller';
 import { loadSimulationWorkerController } from '../load-simulation-worker-controller';
 import { SimulationFailure } from '../simulation-failure';
+import * as liveSimulation from '../live-simulation';
+import * as productionAssets from '../production-asset-contracts';
 import { catalogEntry } from '../component-catalog';
 import { configureProductionLibrary } from '../production-manifest-adapter';
-import { ProductionComponentVisual } from '../ProductionComponentVisual';
-import { useElectronicsWorkbench } from '../use-electronics-workbench';
+import { ProductionComponentVisual, NativeOpticalProvider } from '../NativeOpticalComponentVisual';
+import {
+  useElectronicsWorkbench,
+  useElectronicsWorkbenchHost,
+  type ElectronicsWorkbenchProjectHost,
+} from '../use-electronics-workbench';
+import { addComponentToDocument } from '../workbench-document';
+import { SchematicView, BomView } from '../AlternateWorkbenchViews';
+import { WorkbenchHeader } from '../WorkbenchHeader';
 import { evaluateSimulationWorkerRequestBatched } from '../simulation-worker-evaluator';
 import {
   ELECTRONICS_SIMULATION_ENGINE_REVISION,
@@ -32,6 +52,9 @@ const transport = vi.hoisted(() => ({
     stop: ReturnType<typeof vi.fn>;
     restart: ReturnType<typeof vi.fn>;
     sendSerialRx: ReturnType<typeof vi.fn>;
+    setPaused: ReturnType<typeof vi.fn>;
+    committedHorizonMicroseconds: number;
+    hasPendingAdvance: boolean;
   }>,
 }));
 vi.mock('../live-simulation-worker-controller', () => ({
@@ -57,6 +80,11 @@ vi.mock('../live-simulation-worker-controller', () => ({
       }
     });
     sendSerialRx = vi.fn();
+    committedHorizonMicroseconds = 0;
+    hasPendingAdvance = false;
+    setPaused = vi.fn((paused: boolean, reanchor?: (committed: number) => void) => {
+      if (!paused) reanchor?.(this.committedHorizonMicroseconds);
+    });
     constructor() {
       transport.instances.push(this);
     }
@@ -122,58 +150,174 @@ let host: HTMLDivElement;
 let root: Root;
 let workbench: ReturnType<typeof useElectronicsWorkbench>;
 let renders: number;
+let headerMounted = false;
 let suspendRender: Promise<void> | null;
 let onLayoutCommit: (() => void) | null;
 let frameSequence = 0;
 const frameCallbacks = new Map<number, FrameRequestCallback>();
-function Probe({ id = 'clock-project' }: { id?: string }) {
+function NativeProjectionOutput() {
+  const snapshot = useSyncExternalStore(
+    workbench.nativeOpticalPresentation.subscribe,
+    workbench.nativeOpticalPresentation.getSnapshot,
+    workbench.nativeOpticalPresentation.getSnapshot,
+  );
+  useLayoutEffect(() => onLayoutCommit?.(), [snapshot]);
+  if (suspendRender) throw suspendRender;
+  return createElement(
+    'output',
+    {
+      'data-source': workbench.document?.components.find((c) => c.id === 'uno')?.stateProperties
+        ?.arduinoSource,
+    },
+    `${workbench.simulationTimeMs}:${workbench.result?.current}`,
+  );
+}
+function Probe({
+  id = 'clock-project',
+  view = 'breadboard',
+}: {
+  id?: string;
+  view?: 'breadboard' | 'schematic' | 'bom';
+}) {
   workbench = useElectronicsWorkbench(id, 'clock-pupil');
-  useLayoutEffect(() => onLayoutCommit?.());
   renders += 1;
   if (suspendRender) throw suspendRender;
   return createElement(
-    'div',
-    null,
+    NativeOpticalProvider,
+    { port: workbench.nativeOpticalPresentation },
     createElement(
-      'output',
-      {
-        'data-source': workbench.document?.components.find((component) => component.id === 'uno')
-          ?.stateProperties?.arduinoSource,
-      },
-      `${workbench.simulationTimeMs}:${workbench.result?.current}`,
-    ),
-    createElement(
-      'svg',
+      'div',
       null,
-      ...(workbench.document?.components ?? [])
-        .filter((component) => component.kind === 'led')
-        .map((component) => {
-          const entry = catalogEntry(component);
-          if (!entry) throw new Error('Mounted LED fixture requires its real catalogue entry');
-          return createElement(
-            'g',
-            { key: component.id, 'data-testid': `clock-led-${component.id}` },
-            createElement(ProductionComponentVisual, {
-              entry,
-              component,
-              width: 40,
-              height: 60,
-              visualState: workbench.componentVisualState(component),
-              effectiveBrightness: workbench.componentLedBrightness(component),
-              simulationRunning: workbench.simulationRunning,
-              simulationTimeMs: workbench.simulationTimeMs,
-              preparedLedAsset: workbench.preparedComponentLedAsset(component),
-              committedLedAsset: workbench.committedComponentLedAsset(component),
-              rollbackLedAsset: workbench.rollbackComponentLedAsset(component),
-              onLedAssetReadiness: workbench.onLedAssetReadiness,
-              result: workbench.runtimePresentationResultByComponent.get(component.id),
-            }),
-          );
-        }),
+      createElement(NativeProjectionOutput),
+      headerMounted
+        ? createElement(WorkbenchHeader, {
+            controller: workbench,
+            user: { id: 'clock-pupil', email: '', displayName: 'Pupil' },
+            view: 'breadboard',
+            notesOpen: false,
+            codeOpen: false,
+            onBack: () => {},
+            onViewChange: () => {},
+            onToggleNotes: () => {},
+            onToggleCode: () => {},
+            onToggleLibrary: () => {},
+            onOpenShare: () => {},
+            onExportView: () => {},
+          })
+        : null,
+      view !== 'breadboard' && workbench.document
+        ? view === 'schematic'
+          ? createElement(SchematicView, { document: workbench.document, controller: workbench })
+          : createElement(BomView, { document: workbench.document })
+        : createElement(
+            'svg',
+            null,
+            ...(workbench.document?.components ?? [])
+              .filter(
+                (component) =>
+                  component.kind === 'led' || component.componentTypeId === 'arduino-uno',
+              )
+              .map((component) => {
+                const entry = catalogEntry(component);
+                if (!entry) {
+                  if (component.kind === 'led')
+                    throw new Error('Mounted LED fixture requires its real catalogue entry');
+                  return null;
+                }
+                return createElement(
+                  'g',
+                  { key: component.id, 'data-testid': `clock-led-${component.id}` },
+                  createElement(ProductionComponentVisual, {
+                    entry,
+                    component,
+                    width: 40,
+                    height: 60,
+                    visualState: workbench.componentVisualState(component),
+                    effectiveBrightness: workbench.componentLedBrightness(component),
+                    effectiveArduinoLActive: workbench.componentArduinoLActive(component),
+                    simulationRunning: workbench.simulationRunning,
+                    simulationTimeMs: workbench.simulationTimeMs,
+                    preparedLedAsset: workbench.preparedComponentLedAsset(component),
+                    committedLedAsset: workbench.committedComponentLedAsset(component),
+                    rollbackLedAsset: workbench.rollbackComponentLedAsset(component),
+                    onLedAssetReadiness: workbench.onLedAssetReadiness,
+                    result: workbench.runtimePresentationResultByComponent.get(component.id),
+                  }),
+                );
+              }),
+          ),
     ),
   );
 }
 const worker = () => transport.instances.at(-1)!;
+
+function localProjectHost(): ElectronicsWorkbenchProjectHost {
+  configureProductionLibrary(
+    JSON.parse(
+      readFileSync(
+        resolve('apps/web/public/assets/electronics/component-database/catalog.json'),
+        'utf8',
+      ),
+    ),
+  );
+  const added = addComponentToDocument(initial, 'ultrasonic-hc-sr04', { x: 300, y: 300 }, 'sonar');
+  const document: SchematicDocument = {
+    ...added.document,
+    components: added.document.components.map((component) =>
+      component.id === 'sonar'
+        ? { ...component, stateProperties: { ...component.stateProperties, distanceMeters: 0.5 } }
+        : component,
+    ),
+  };
+  return {
+    project: null,
+    document,
+    serverRevision: 0,
+    getCurrentDocument: () => document,
+    result: null,
+    versions: [],
+    status: 'ready',
+    saveStatus: 'saved',
+    saveError: null,
+    saveIssue: null,
+    localCopySaved: true,
+    exportEmergencyCopy: vi.fn(),
+    saveBeforeLeave: vi.fn(async () => {}),
+    notice: null,
+    setNotice: vi.fn(),
+    simulationRunning: true,
+    simulationStatus: 'running',
+    confirmSimulationStarted: vi.fn(),
+    busy: false,
+    projectTitle: 'Local robotics',
+    setProjectTitle: vi.fn(),
+    canUndo: false,
+    canRedo: false,
+    undo: vi.fn(() => false),
+    redo: vi.fn(() => false),
+    commitDocument: vi.fn(),
+    saveNow: vi.fn(async () => {}),
+    toggleSimulation: vi.fn(async () => {}),
+    resetSimulation: vi.fn(),
+    checkpoint: vi.fn(async () => {}),
+    renameProject: vi.fn(async () => {}),
+  };
+}
+
+function LocalHostProbe({
+  projectState,
+  keyboardShortcutsEnabled,
+}: {
+  projectState: ElectronicsWorkbenchProjectHost;
+  keyboardShortcutsEnabled?: boolean;
+}) {
+  workbench = useElectronicsWorkbenchHost('local-robotics', projectState, {
+    runtimeInputEventLimit: 1000,
+    reportSimulationDiagnostics: false,
+    ...(keyboardShortcutsEnabled === undefined ? {} : { keyboardShortcutsEnabled }),
+  });
+  return null;
+}
 function deferredController() {
   let resolve!: (controller: typeof ElectronicsLiveSimulationWorkerController) => void;
   let reject!: (reason: Error) => void;
@@ -230,10 +374,12 @@ beforeEach(() => {
   localStorage.clear();
   transport.instances.length = 0;
   transport.autoReady = true;
+  vi.mocked(reportClientDiagnostic).mockClear();
   vi.mocked(loadSimulationWorkerController)
     .mockReset()
     .mockResolvedValue(ElectronicsLiveSimulationWorkerController);
   renders = 0;
+  headerMounted = false;
   suspendRender = null;
   onLayoutCommit = null;
   openedDocument = initial;
@@ -271,9 +417,423 @@ afterEach(async () => {
   host.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
+
+describe('shared workbench with a local project host', () => {
+  it('shares the stopped calculation and only warms the latest ready document', async () => {
+    const project = localProjectHost();
+    const makeDocument = (ledColour: 'red' | 'green'): SchematicDocument => ({
+      ...initial,
+      components: [
+        ...initial.components,
+        {
+          id: 'led',
+          kind: 'led',
+          componentTypeId: 'led-5mm',
+          value: 2,
+          position: { x: 200, y: 0 },
+          pinIds: ['anode', 'cathode'],
+          stateProperties: { ledColour },
+        },
+      ],
+    });
+    const diagnostic = {
+      code: 'component_overload',
+      severity: 'warning' as const,
+      message: 'Проверьте нагрузку светодиода',
+      componentIds: ['led'],
+    };
+    const calculate = vi.spyOn(liveSimulation, 'calculateSimulationPreflight').mockReturnValue({
+      ...ready,
+      diagnostics: [diagnostic],
+      components: [
+        {
+          componentId: 'led',
+          brightness: 42,
+          lit: true,
+          current: 0.01,
+          voltageDrop: 2,
+          terminalVoltages: { anode: 2, cathode: 0 },
+        },
+      ],
+    });
+    const warm = vi.spyOn(productionAssets, 'warmProductionAsset').mockImplementation(() => {});
+    const render = async (document: SchematicDocument, running = false) =>
+      act(async () =>
+        root.render(
+          createElement(LocalHostProbe, {
+            projectState: {
+              ...project,
+              document,
+              getCurrentDocument: () => document,
+              simulationRunning: running,
+              simulationStatus: running ? 'running' : 'stopped',
+            },
+          }),
+        ),
+      );
+
+    await render(makeDocument('red'));
+    expect(calculate).toHaveBeenCalledTimes(1);
+    expect(workbench.diagnosticsByComponent.get('led')).toEqual([diagnostic]);
+    await tick(119);
+
+    const latest = makeDocument('green');
+    await render(latest);
+    await tick(119);
+    expect(calculate).toHaveBeenCalledTimes(2);
+    expect(warm).not.toHaveBeenCalled();
+    await tick(1);
+    expect(calculate).toHaveBeenCalledTimes(2);
+    expect(warm).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/led_green_i042\.svg$/));
+
+    await render(makeDocument('red'));
+    await render(latest, true);
+    await tick(120);
+    expect(calculate).toHaveBeenCalledTimes(3);
+    expect(warm).toHaveBeenCalledTimes(1);
+  });
+
+  it('scopes shortcuts to the embedded editing page and restores the legacy default exactly once', async () => {
+    const projectState = {
+      ...localProjectHost(),
+      simulationRunning: false,
+      simulationStatus: 'stopped' as const,
+    };
+    const key = (code: string, ctrlKey = false) =>
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          code,
+          key: code === 'Delete' ? 'Delete' : code,
+          ctrlKey,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    await act(async () =>
+      root.render(createElement(LocalHostProbe, { projectState, keyboardShortcutsEnabled: false })),
+    );
+    act(() => workbench.selectComponent('uno', false));
+    act(() => {
+      key('ArrowRight');
+      key('Delete');
+      key('KeyV', true);
+      key('KeyZ', true);
+      key('Enter', true);
+    });
+    expect(projectState.commitDocument).not.toHaveBeenCalled();
+    expect(projectState.undo).not.toHaveBeenCalled();
+    expect(projectState.toggleSimulation).not.toHaveBeenCalled();
+    for (let cycle = 0; cycle < 2; cycle += 1) {
+      await act(async () => root.render(createElement(LocalHostProbe, { projectState })));
+      act(() => key('ArrowRight'));
+      expect(projectState.commitDocument).toHaveBeenCalledTimes(cycle + 1);
+      await act(async () =>
+        root.render(
+          createElement(LocalHostProbe, { projectState, keyboardShortcutsEnabled: false }),
+        ),
+      );
+      act(() => key('ArrowRight'));
+      expect(projectState.commitDocument).toHaveBeenCalledTimes(cycle + 1);
+    }
+  });
+
+  it('never restarts the Worker generation when only keyboard scope changes', async () => {
+    const projectState = localProjectHost();
+    await act(async () =>
+      root.render(createElement(LocalHostProbe, { projectState, keyboardShortcutsEnabled: true })),
+    );
+    const active = worker();
+    expect(active.start).toHaveBeenCalledOnce();
+    const stopped = active.stop.mock.calls.length;
+    for (const enabled of [false, true, false, true])
+      await act(async () =>
+        root.render(
+          createElement(LocalHostProbe, { projectState, keyboardShortcutsEnabled: enabled }),
+        ),
+      );
+    expect(worker()).toBe(active);
+    expect(active.start).toHaveBeenCalledOnce();
+    expect(active.stop).toHaveBeenCalledTimes(stopped);
+    expect(active.restart).not.toHaveBeenCalled();
+  });
+
+  it('keeps a local failure visible and resets the host without scheduling backend diagnostics', async () => {
+    const projectState = localProjectHost();
+    await act(async () => root.render(createElement(LocalHostProbe, { projectState })));
+    await act(async () =>
+      worker().callbacks!.onFailure(
+        new SimulationFailure('runtime', 'arduino_execution_failed', 'Недопустимая команда'),
+      ),
+    );
+    expect(projectState.resetSimulation).toHaveBeenCalledOnce();
+    expect(workbench.simulationMessage).toMatchObject({
+      code: 'arduino_execution_failed',
+      text: 'Исполнение программы остановлено: Недопустимая команда',
+    });
+    expect(reportClientDiagnostic).not.toHaveBeenCalled();
+    expect(api.saveDraft).not.toHaveBeenCalled();
+  });
+
+  it('sends only a runtime sensor override without document, history or server persistence edits', async () => {
+    const projectState = localProjectHost();
+    const original = JSON.stringify(projectState.document);
+    await act(async () => root.render(createElement(LocalHostProbe, { projectState })));
+    expect(api.me).not.toHaveBeenCalled();
+    expect(api.openProject).not.toHaveBeenCalled();
+    expect(worker().callbacks?.inputEventLimit).toBe(1000);
+    worker().update.mockClear();
+    const distanceSetter = workbench.setRuntimeSensorDistance;
+    await act(async () => {
+      expect(workbench.setRuntimeSensorDistance('sonar', 0.25)).toBe(true);
+    });
+    expect(worker().update).toHaveBeenCalledOnce();
+    expect(
+      worker().update.mock.calls[0]![0].components.find(
+        (component: { id: string }) => component.id === 'sonar',
+      ).stateProperties.distanceMeters,
+    ).toBe(0.25);
+    expect(JSON.stringify(projectState.document)).toBe(original);
+    expect(projectState.getCurrentDocument()).toBe(projectState.document);
+    expect(projectState.commitDocument).not.toHaveBeenCalled();
+    expect(workbench.documentMutationEpoch()).toBe(0);
+    expect(api.saveDraft).not.toHaveBeenCalled();
+    expect(workbench.setRuntimeSensorDistance).toBe(distanceSetter);
+    worker().update.mockClear();
+    await act(async () => {
+      expect(workbench.setRuntimeSensorDistance('sonar', 0.25)).toBe(true);
+    });
+    expect(worker().update).not.toHaveBeenCalled();
+    const starts = worker().start.mock.calls.length;
+    await act(async () =>
+      root.render(
+        createElement(LocalHostProbe, {
+          projectState: { ...projectState, notice: 'Локальный проект' },
+        }),
+      ),
+    );
+    expect(worker().start).toHaveBeenCalledTimes(starts);
+    await act(async () =>
+      root.render(
+        createElement(LocalHostProbe, {
+          projectState: { ...projectState, simulationRunning: false, simulationStatus: 'stopped' },
+        }),
+      ),
+    );
+    await act(async () => {
+      expect(distanceSetter('sonar', 0.1)).toBe(false);
+    });
+    expect(projectState.commitDocument).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid sensors, range and exhausted budget, and ignores stale callbacks after Stop', async () => {
+    const projectState = localProjectHost();
+    await act(async () => root.render(createElement(LocalHostProbe, { projectState })));
+    worker().update.mockClear();
+    await act(async () => {
+      for (const value of [-1, 0, 0.019, 4.001, Number.NaN, Number.POSITIVE_INFINITY]) {
+        expect(workbench.setRuntimeSensorDistance('sonar', value)).toBe(false);
+        expect(
+          workbench.setRuntimeHcSr04EnvironmentSample('sonar', {
+            kind: 'echo',
+            distanceMeters: value,
+          }),
+        ).toBe(false);
+      }
+      for (const sample of [null, { kind: 'unknown' }, { kind: 'echo', distanceMeters: '1' }])
+        expect(
+          workbench.setRuntimeHcSr04EnvironmentSample(
+            'sonar',
+            sample as unknown as ElectronicsHcSr04EnvironmentSample,
+          ),
+        ).toBe(false);
+      expect(workbench.setRuntimeSensorDistance('missing', 0.5)).toBe(false);
+      expect(workbench.setRuntimeSensorDistance('uno', 0.5)).toBe(false);
+      expect(workbench.setRuntimeHcSr04EnvironmentSample('missing', { kind: 'no-echo' })).toBe(
+        false,
+      );
+      expect(workbench.setRuntimeHcSr04EnvironmentSample('uno', { kind: 'no-echo' })).toBe(false);
+    });
+    expect(worker().update).not.toHaveBeenCalled();
+    const callbacks = worker().callbacks!;
+    const exhausted = {
+      limit: 1000,
+      admitted: 1000,
+      accepted: 998,
+      pending: 1,
+      inFlight: 1,
+      exhausted: true,
+    };
+    await act(async () => callbacks.onInputBudget?.(exhausted));
+    expect(workbench.runtimeInputBudget).toEqual(exhausted);
+    expect(workbench.setRuntimeSensorDistance('sonar', 0.25)).toBe(false);
+    expect(workbench.setRuntimeHcSr04EnvironmentSample('sonar', { kind: 'no-echo' })).toBe(false);
+    await act(async () =>
+      root.render(
+        createElement(LocalHostProbe, {
+          projectState: { ...projectState, simulationRunning: false, simulationStatus: 'stopped' },
+        }),
+      ),
+    );
+    expect(workbench.setRuntimeSensorDistance('sonar', 0.25)).toBe(false);
+    expect(workbench.setRuntimeHcSr04EnvironmentSample('sonar', { kind: 'no-echo' })).toBe(false);
+    await act(async () =>
+      callbacks.onInputBudget?.({
+        ...exhausted,
+        admitted: 1,
+        accepted: 1,
+        pending: 0,
+        inFlight: 0,
+        exhausted: false,
+      }),
+    );
+    expect(workbench.runtimeInputBudget).toEqual(exhausted);
+    await act(async () => root.render(createElement(LocalHostProbe, { projectState })));
+    expect(workbench.runtimeInputBudget).toBeNull();
+    expect(projectState.commitDocument).not.toHaveBeenCalled();
+    expect(api.saveDraft).not.toHaveBeenCalled();
+  });
+
+  it('applies HC environment samples atomically only to runtime and lets the numeric setter restore reflection', async () => {
+    const projectState = localProjectHost();
+    const original = JSON.stringify(projectState.document);
+    await act(async () => root.render(createElement(LocalHostProbe, { projectState })));
+    const setter = workbench.setRuntimeHcSr04EnvironmentSample;
+    worker().update.mockClear();
+    await act(async () => {
+      expect(setter('sonar', { kind: 'echo', distanceMeters: 0.5 })).toBe(true);
+    });
+    expect(worker().update).not.toHaveBeenCalled();
+    await act(async () => {
+      expect(setter('sonar', { kind: 'no-echo' })).toBe(true);
+    });
+    expect(worker().update).toHaveBeenCalledOnce();
+    const sonarProperties = () =>
+      worker()
+        .update.mock.calls.at(-1)![0]
+        .components.find((component: { id: string }) => component.id === 'sonar').stateProperties;
+    expect(sonarProperties()).toMatchObject({ distanceMeters: 0.5, echoAvailable: false });
+    worker().update.mockClear();
+    await act(async () => {
+      expect(setter('sonar', { kind: 'no-echo' })).toBe(true);
+    });
+    expect(worker().update).not.toHaveBeenCalled();
+    await act(async () => {
+      expect(setter('sonar', { kind: 'echo', distanceMeters: 0.75 })).toBe(true);
+    });
+    expect(worker().update).toHaveBeenCalledOnce();
+    expect(sonarProperties()).toMatchObject({ distanceMeters: 0.75, echoAvailable: true });
+    await act(async () => {
+      expect(setter('sonar', { kind: 'no-echo' })).toBe(true);
+    });
+    worker().update.mockClear();
+    await act(async () => {
+      expect(workbench.setRuntimeSensorDistance('sonar', 0.75)).toBe(true);
+    });
+    expect(worker().update).toHaveBeenCalledOnce();
+    expect(sonarProperties()).toMatchObject({ distanceMeters: 0.75, echoAvailable: true });
+    expect(workbench.setRuntimeHcSr04EnvironmentSample).toBe(setter);
+    worker().update.mockClear();
+    await act(async () => {
+      expect(setter('sonar', { kind: 'no-echo' })).toBe(true);
+      expect(setter('sonar', { kind: 'echo', distanceMeters: 0.75 })).toBe(true);
+    });
+    expect(worker().update).toHaveBeenCalledOnce();
+    expect(sonarProperties()).toMatchObject({ distanceMeters: 0.75, echoAvailable: true });
+    expect(JSON.stringify(projectState.document)).toBe(original);
+    expect(projectState.getCurrentDocument()).toBe(projectState.document);
+    expect(projectState.commitDocument).not.toHaveBeenCalled();
+    expect(workbench.documentMutationEpoch()).toBe(0);
+    expect(api.saveDraft).not.toHaveBeenCalled();
+    await act(async () =>
+      root.render(
+        createElement(LocalHostProbe, {
+          projectState: { ...projectState, simulationRunning: false, simulationStatus: 'stopped' },
+        }),
+      ),
+    );
+    expect(setter('sonar', { kind: 'no-echo' })).toBe(false);
+  });
+});
+
 describe('mounted workbench host demand clock', () => {
+  it('does not backdate a paced event-history demand when accepted input work is ahead of display', async () => {
+    transport.autoReady = false;
+    await mount();
+    await act(async () => {
+      await workbench.toggleSimulation();
+    });
+    const worker = transport.instances[0]!;
+    await act(async () => {
+      worker.callbacks!.onInitialReady?.(0);
+      worker.callbacks!.onCommittedHorizon?.(0);
+      worker.callbacks!.onResult(
+        ready,
+        { profile: 'ordinary-led-held-v1', fromMicroseconds: 0, toMicroseconds: 0, components: [] },
+        'electrothermal-events-v2',
+      );
+    });
+    await frame(0);
+    worker.committedHorizonMicroseconds = 100000;
+    await act(async () => {
+      worker.callbacks!.onCommittedHorizon?.(100000);
+      worker.callbacks!.onResult(
+        { ...ready },
+        {
+          profile: 'ordinary-led-held-v1',
+          fromMicroseconds: 0,
+          toMicroseconds: 100000,
+          components: [],
+        },
+        'electrothermal-events-v2',
+      );
+      workbench.setSimulationRate(0.1);
+    });
+    await tick(10);
+    expect(worker.update.mock.calls.at(-1)?.[1]).toBe(100000);
+  });
+  it.each(['dc-inputs-v1', 'rc-inputs-v2', 'electrothermal-v1'] as const)(
+    'paces and pauses actual generic %s host demand without inventing observations',
+    async (profile) => {
+      transport.autoReady = false;
+      await mount();
+      await act(async () => {
+        await workbench.toggleSimulation();
+      });
+      const worker = transport.instances[0]!;
+      await act(async () => {
+        worker.callbacks!.onInitialReady?.(0);
+        worker.callbacks!.onCommittedHorizon?.(0);
+        worker.callbacks!.onResult(ready, undefined, profile);
+      });
+      await frame(0);
+      await act(async () => workbench.setSimulationRate(0.1));
+      await tick(100);
+      expect(worker.update.mock.calls.at(-1)?.[1]).toBe(10000);
+      expect(workbench.simulationTimeMs).toBe(0);
+      worker.committedHorizonMicroseconds = 10000;
+      await act(async () => {
+        worker.callbacks!.onCommittedHorizon?.(10000);
+        worker.callbacks!.onResult({ ...ready }, undefined, profile);
+      });
+      await frame(0);
+      expect(workbench.simulationTimeMs).toBe(10);
+      await act(async () => workbench.setSimulationRate(0));
+      expect(worker.setPaused).toHaveBeenLastCalledWith(true);
+      const calls = worker.update.mock.calls.length;
+      await tick(5000);
+      expect(worker.update).toHaveBeenCalledTimes(calls);
+      expect(workbench.simulationTimeMs).toBe(10);
+      await act(async () => workbench.setSimulationRate(0.1));
+      await tick(100);
+      expect(worker.update.mock.calls.at(-1)?.[1]).toBe(20000);
+      expect(worker.start).toHaveBeenCalledTimes(1);
+      expect(workbench.simulationTimeMs).toBe(10);
+    },
+  );
+
   it('restores normal demand from a real motor clock profile while publishing only actual ready frames', async () => {
     transport.autoReady = false;
     const motor: SchematicDocument = {
@@ -378,6 +938,89 @@ describe('mounted workbench host demand clock', () => {
     expect(workbench.result).toBe(next.result);
     expect(workbench.simulationTimeMs).toBe(100);
     expect(api.saveDraft).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['standard', undefined, 5_000],
+    ['school', 'school', 10_000],
+  ] as const)(
+    'enforces the %s cold-start budget before the first accepted Worker result',
+    async (_label, profile, budgetMs) => {
+      vi.stubEnv('VITE_ASA_ELECTRONICS_STARTUP_PROFILE', profile);
+      const loading = deferredController();
+      await mount();
+      await act(async () => workbench.toggleSimulation());
+      await frame();
+      expect(workbench.simulationStatus).toBe('starting');
+      expect(workbench.simulationTimeMs).toBe(0);
+      await tick(budgetMs - 1);
+      expect(workbench.simulationRunning).toBe(true);
+      expect(workbench.simulationStatus).toBe('starting');
+      await tick(1);
+      expect(workbench.simulationRunning).toBe(false);
+      expect(workbench.simulationMessage?.code).toBe('startup-timeout');
+      expect(workbench.simulationMessage?.text).toContain(`${budgetMs / 1000} секунд`);
+      expect(workbench.simulationTimeMs).toBe(0);
+      // A late dynamic import cannot resurrect the timed-out generation.
+      await act(async () => loading.resolve());
+      expect(transport.instances).toHaveLength(0);
+    },
+  );
+
+  it('cancels the cold-start deadline on first accepted H0 and never charges it to model time', async () => {
+    transport.autoReady = false;
+    const loading = deferredController();
+    await mount();
+    await act(async () => workbench.toggleSimulation());
+    await frame();
+    await tick(4_999);
+    await act(async () => loading.resolve());
+    const instance = worker();
+    await act(async () => {
+      instance.callbacks!.onInitialReady?.(0);
+      instance.callbacks!.onCommittedHorizon?.(0);
+      instance.callbacks!.onResult(ready, undefined, 'dc-inputs-v1');
+    });
+    expect(workbench.simulationRunning).toBe(true);
+    expect(workbench.simulationStatus).not.toBe('starting');
+    expect(workbench.simulationTimeMs).toBe(0);
+    await tick(200);
+    expect(workbench.simulationMessage?.code).not.toBe('startup-timeout');
+    expect(workbench.simulationRunning).toBe(true);
+  });
+
+  it('cancels the cold-start deadline on Stop before a lazy Worker import resolves', async () => {
+    const loading = deferredController();
+    await mount();
+    await act(async () => workbench.toggleSimulation());
+    await frame();
+    await act(async () => workbench.toggleSimulation());
+    await tick(6_000);
+    expect(workbench.simulationRunning).toBe(false);
+    expect(workbench.simulationMessage?.code).not.toBe('startup-timeout');
+    await act(async () => loading.resolve());
+    expect(transport.instances).toHaveLength(0);
+  });
+
+  it('gives a restarted Arduino generation a fresh preparation budget', async () => {
+    transport.autoReady = false;
+    await mount();
+    await act(async () => workbench.toggleSimulation());
+    const instance = worker();
+    await act(async () => {
+      instance.callbacks!.onInitialReady?.(0);
+      instance.callbacks!.onCommittedHorizon?.(0);
+      instance.callbacks!.onResult(ready, undefined, 'dc-inputs-v1');
+    });
+    await tick(3_000);
+    await act(async () => workbench.resetArduinoRuntime('uno'));
+    expect(instance.restart).toHaveBeenCalledTimes(1);
+    expect(workbench.simulationStatus).toBe('starting');
+    await tick(4_999);
+    expect(workbench.simulationRunning).toBe(true);
+    await tick(1);
+    expect(workbench.simulationRunning).toBe(false);
+    expect(workbench.simulationMessage?.code).toBe('startup-timeout');
   });
 
   it('loads only after Start and preserves every pending committed input in order before H0', async () => {
@@ -556,6 +1199,120 @@ describe('mounted workbench host demand clock', () => {
       expect(worker().update.mock.calls.at(-1)![1]).toBe(10_000);
     });
   }
+
+  it.each(['schematic', 'bom'] as const)(
+    'commits assetless Uno endpoints in actual %s view',
+    async (view) => {
+      await act(async () => root.render(createElement(Probe, { view })));
+      await act(async () => workbench.toggleSimulation());
+      await frame();
+      await tick(20);
+      await act(async () => {
+        worker().callbacks!.onCommittedHorizon!(10_000);
+        worker().callbacks!.onResult({ ...ready, current: 2 }, undefined, 'dc-inputs-v1');
+      });
+      await frame();
+      expect(workbench.simulationTimeMs).toBe(10);
+      expect(workbench.result?.current).toBe(2);
+      expect(
+        host.querySelector(
+          view === 'schematic' ? '.workbench-schematic-view' : '.workbench-bom-view',
+        ),
+      ).not.toBeNull();
+    },
+  );
+
+  it.each(['schematic', 'bom'] as const)(
+    'retains an in-flight assetless endpoint when switching to %s',
+    async (view) => {
+      await mount();
+      await act(async () => workbench.toggleSimulation());
+      await frame();
+      await tick(20);
+      await act(async () => {
+        worker().callbacks!.onCommittedHorizon!(10_000);
+        worker().callbacks!.onResult({ ...ready, current: 3 }, undefined, 'dc-inputs-v1');
+        root.render(
+          createElement(Suspense, { fallback: 'pending' }, createElement(Probe, { view })),
+        );
+      });
+      await frame();
+      expect(workbench.simulationTimeMs).toBe(10);
+      expect(workbench.result?.current).toBe(3);
+      const stale = worker();
+      await act(async () => workbench.toggleSimulation());
+      await act(async () =>
+        stale.callbacks!.onResult({ ...ready, current: 99 }, undefined, 'dc-inputs-v1'),
+      );
+      await frame();
+      expect(workbench.simulationTimeMs).toBe(0);
+      expect(workbench.simulationRunning).toBe(false);
+      expect(workbench.nativeOpticalPresentation.getSnapshot().committed).toBeNull();
+    },
+  );
+
+  it('updates the actual Header clock through four complete receipts and RAFs without whole Workbench renders', async () => {
+    headerMounted = true;
+    await mount();
+    await act(async () => workbench.toggleSimulation());
+    await frame();
+    const before = renders;
+    for (let second = 1; second <= 4; second++) {
+      await tick(1000);
+      await act(async () => {
+        worker().callbacks!.onSerialProjection!([]);
+        worker().callbacks!.onCommittedHorizon!(second * 1_000_000);
+        worker().callbacks!.onResult({ ...ready, current: second }, undefined, 'dc-inputs-v1');
+      });
+      await frame();
+      expect(host.querySelector('.workbench-simulation-time')?.textContent).toContain(
+        `00:00:0${second}`,
+      );
+      expect(workbench.committedSimulationTimeMs).toBe(second * 1000);
+    }
+    expect(renders - before).toBe(0);
+  });
+
+  it.each(['Stop', 'Reset', 'source', 'unmount'] as const)(
+    'keeps the actual Header clock safe from queued publication after %s',
+    async (change) => {
+      headerMounted = true;
+      await mount();
+      await act(async () => workbench.toggleSimulation());
+      await frame();
+      await tick(1000);
+      await act(async () => {
+        worker().callbacks!.onCommittedHorizon!(1_000_000);
+        worker().callbacks!.onResult(ready, undefined, 'dc-inputs-v1');
+      });
+      await frame();
+      expect(host.querySelector('.workbench-simulation-time')?.textContent).toContain('00:00:01');
+      await tick(1000);
+      await act(async () => {
+        worker().callbacks!.onCommittedHorizon!(2_000_000);
+        worker().callbacks!.onResult(ready, undefined, 'dc-inputs-v1');
+      });
+      const staleFrames = [...frameCallbacks.values()];
+      await act(async () => {
+        if (change === 'Stop') workbench.toggleSimulation();
+        if (change === 'Reset') workbench.resetArduinoRuntime('uno');
+        if (change === 'source')
+          workbench.updateArduinoProgram('uno', {
+            arduinoSource: 'void setup(){}void loop(){delay(77);}',
+          });
+        if (change === 'unmount') root.unmount();
+      });
+      await act(async () => {
+        for (const callback of staleFrames) callback(window.performance.now());
+      });
+      const clock = host.querySelector('.workbench-simulation-time');
+      if (change === 'Stop' || change === 'unmount') expect(clock).toBeNull();
+      else expect(clock?.textContent).toContain(change === 'source' ? '00:00:01' : '00:00:00');
+      expect(workbench.committedSimulationTimeMs).toBe(
+        change === 'source' || change === 'unmount' ? 1000 : 0,
+      );
+    },
+  );
 
   it('waits through preflight and H0, then retains elapsed demand across later ready frames', async () => {
     transport.autoReady = false;
@@ -863,10 +1620,11 @@ describe('mounted workbench host demand clock', () => {
       worker().callbacks!.onCommittedHorizon!(25_000);
       worker().callbacks!.onResult(next, undefined, 'dc-inputs-v1');
     });
-    expect(renders).toBeGreaterThan(before);
+    expect(renders).toBe(before);
     expect(workbench.result).toBe(ready);
     expect(workbench.simulationTimeMs).toBe(0);
-    expect(workbench.committedSimulationTimeMs).toBe(25);
+    // The canonical receipt is retained immediately; its UI metric joins the real RAF.
+    expect(workbench.committedSimulationTimeMs).toBe(0);
     expect(host.textContent).toBe('0:1');
     await frame();
     expect(workbench.result).toBe(next);
@@ -963,6 +1721,11 @@ describe('mounted workbench host demand clock', () => {
         new SimulationFailure('technical', 'worker-runtime', 'Worker failed'),
       ),
     );
+    expect(reportClientDiagnostic).toHaveBeenCalledWith('simulation_failed', 'electronics', {
+      phase: 'simulation',
+      category: 'technical',
+      failureCode: 'worker-runtime',
+    });
     expect(workbench.simulationRunning).toBe(false);
     expect(workbench.simulationTimeMs).toBe(0);
     worker().update.mockClear();
@@ -1078,6 +1841,7 @@ describe('mounted workbench LED temporal display', () => {
     if (to > 0) expect(worker().update.mock.calls.at(-1)![1]).toBeGreaterThanOrEqual(to);
     expect(to - next.observation.fromMicroseconds).toBeLessThanOrEqual(25_000);
     await act(async () => {
+      worker().callbacks!.onSerialProjection!([]);
       if (initialReady) worker().callbacks!.onInitialReady!(0);
       worker().callbacks!.onCommittedHorizon!(to);
       worker().callbacks!.onResult(next.result, next.observation, 'electrothermal-events-v2');
@@ -1094,8 +1858,7 @@ describe('mounted workbench LED temporal display', () => {
     expect(worker().update.mock.calls.at(-1)![1]).toBeGreaterThanOrEqual(toMicroseconds);
   }
 
-  // Keep the original physical edge times. An eighth-paced producer reaches
-  // those edges through real requested 6.25ms windows, not a future 25ms reply.
+  // Keep original physical edges and deliver only requested complete prefixes.
   async function receiveHeldPrefix(from: number, to: number, half: number) {
     expect(to).toBeGreaterThan(from);
     let last: ReturnType<typeof opticalReady> | undefined;
@@ -1109,7 +1872,7 @@ describe('mounted workbench LED temporal display', () => {
       // A held vector can ACK later cursor positions without a React render.
       // Publish this new result at the full requested endpoint on its first RAF;
       // no intermediate same-result render is required by the production hook.
-      await frame((next - cursor) / 1000 / 0.125);
+      await frame((next - cursor) / 1000);
       expect(workbench.simulationTimeMs).toBe(next / 1000);
       cursor = next;
     }
@@ -1120,7 +1883,7 @@ describe('mounted workbench LED temporal display', () => {
   // native renderer tests, invoke the real React-installed callback with an
   // induced record. No event is dispatched or Event.isTrusted property changed.
   // Real element/binding/readiness and React layout ACK run; browser paint does not.
-  async function loadMountedImages() {
+  async function loadMountedImages(beforePublication?: () => void) {
     const images = [...host.querySelectorAll<SVGImageElement>('image.workbench-led-asset')];
     expect(images.length).toBeGreaterThan(0);
     await act(async () => {
@@ -1135,6 +1898,9 @@ describe('mounted workbench LED temporal display', () => {
           throw new Error('Mounted image load callback is missing');
         callback({ nativeEvent: { target: image, isTrusted: true } });
       }
+      // Binding notifications are already queued; their readiness callback
+      // queues publication after this cancellation, never inside native load.
+      if (beforePublication) queueMicrotask(() => flushSync(beforePublication));
     });
   }
   function assertCommitted(
@@ -1172,37 +1938,993 @@ describe('mounted workbench LED temporal display', () => {
     expect(workbench.result).toBeNull();
     expect(workbench.componentLedBrightness(led)).toBe(0);
     await loadMountedImages();
-    // Readiness alone does not publish; the real hook's following layout does.
-    expect(workbench.result).toBeNull();
+    // A cold resource publishes through a queued flush/layout ACK without
+    // requiring an additional RAF after its actual mounted readiness.
+    expect(workbench.result).toBe(first.result);
+    assertCommitted(80, 'lit');
     await frame(16);
     expect(workbench.result).toBe(first.result);
     assertCommitted(80, 'lit');
     return first;
   }
 
-  async function residentLowBoundary() {
-    await startOptical(25_000);
+  it.each([0, 1, 2])(
+    'mounts the first cold native resource for joint LED %i before its display RAF is eligible',
+    async (activeIndex) => {
+      const leds = [led, { ...led, id: 'led-d3' }, { ...led, id: 'led-d4' }];
+      openedDocument = { ...initial, components: [initial.components[0]!, ...leds] };
+      const joint = (times: number[], values: number[][]) => {
+        const channels = leds.map((component, index) => {
+          const single = observed(
+            times.map((atMicroseconds, sample) => ({
+              atMicroseconds,
+              brightness: values[sample]![index]!,
+              current: values[sample]![index]! > 0 ? 0.01 : 0,
+            })),
+          );
+          return {
+            electrical: { ...single.result.components[0]!, componentId: component.id },
+            temporal: { ...single.observation.components[0]!, componentId: component.id },
+          };
+        });
+        const observation: ElectronicsLedTemporalObservation = {
+          profile: 'ordinary-led-held-v1',
+          fromMicroseconds: times[0]!,
+          toMicroseconds: times.at(-1)!,
+          components: channels.map((channel) => channel.temporal),
+          arduinoIndicators: [
+            {
+              componentId: 'uno',
+              truncated: false,
+              samples: times.map((atMicroseconds) => ({ atMicroseconds, voltage: 0 })),
+            },
+          ],
+        };
+        const result: SolveResult = {
+          ...ready,
+          components: [
+            ...channels.map((channel) => channel.electrical),
+            { componentId: 'uno', current: -0.01, voltageDrop: 5, terminalVoltages: { d13: 0 } },
+          ],
+        };
+        return { result, observation };
+      };
+      await mount();
+      await loadMountedImages();
+      await act(async () => workbench.toggleSimulation());
+      await receive(joint([0], [[0, 0, 0]]), true);
+      await frame();
+      expect(leds.map((component) => workbench.componentLedBrightness(component))).toEqual([
+        0, 0, 0,
+      ]);
+      await tick(10);
+      const high = [0, 0, 0];
+      high[activeIndex] = 70;
+      const receivedAt = window.performance.now();
+      await receive(joint([0, 7, 1_000], [[0, 0, 0], high, high]));
+      const component = leds[activeIndex]!;
+      const preparation = workbench.preparedComponentLedAsset(component)!;
+      expect(preparation.asset).toMatch(/_i070\.svg$/);
+      const cold = [
+        ...host.querySelectorAll<SVGImageElement>(
+          `[data-testid="clock-led-${component.id}"] image.workbench-led-asset`,
+        ),
+      ].find((image) => image.getAttribute('href') === preparation.asset)!;
+      expect(cold).toBeDefined();
+      expect(cold.style.opacity).toBe('0');
+      expect(workbench.simulationTimeMs).toBe(0);
+      await frame(8);
+      await frame(8);
+      // Induced native load runs the binding and queued parent layout ACK.
+      // No additional RAF is needed; this is not a browser paint measurement.
+      await loadMountedImages();
+      expect(leds.map((item) => workbench.componentLedBrightness(item))).toEqual(high);
+      expect(workbench.simulationTimeMs).toBe(1);
+      await frame(8);
+      expect(window.performance.now() - receivedAt).toBe(24);
+      expect(leds.map((item) => workbench.componentLedBrightness(item))).toEqual(high);
+      expect(workbench.componentArduinoLActive(initial.components[0]!)).toBe(false);
+      const committed = workbench.committedComponentLedAsset(component)!;
+      expect(committed.token).not.toBe(preparation.token);
+      expect(committed.element).toBe(cold);
+      expect(committed.isCurrent()).toBe(true);
+      expect(committed.isActive()).toBe(true);
+      expect(cold.style.opacity).toBe('1');
+      expect(workbench.simulationTimeMs).toBe(1);
+      for (const item of leds)
+        expect(
+          host.querySelectorAll(`[data-testid="clock-led-${item.id}"] image.workbench-led-asset`)
+            .length,
+        ).toBeLessThanOrEqual(3);
+    },
+  );
+
+  it('settles only the existing cold native proposal before declaring Paused', async () => {
+    await mount();
+    await loadMountedImages();
+    await act(async () => workbench.toggleSimulation());
+    await receive(opticalReady(0), true);
+    await frame();
+    const pending = workbench.preparedComponentLedAsset(led)!;
+    expect(pending.asset).toMatch(/_i080\.svg$/);
+    expect(workbench.result).toBeNull();
+    await act(async () => workbench.setSimulationRate(0));
+    expect(workbench.simulationPacing.read().phase).toBe('pausing');
+    expect(workbench.preparedComponentLedAsset(led)?.token).toBe(pending.token);
+    await loadMountedImages();
+    await frame();
+    assertCommitted(80, 'lit');
+    expect(workbench.simulationPacing.read().phase).toBe('paused');
+    const updates = worker().update.mock.calls.length;
+    await tick(1000);
+    await frames(3);
+    await loadMountedImages();
+    expect(worker().update).toHaveBeenCalledTimes(updates);
+    expect(workbench.simulationTimeMs).toBe(0);
+    assertCommitted(80, 'lit');
+    expect(workbench.preparedComponentLedAsset(led)).toEqual(pending);
+    await act(async () => workbench.setSimulationRate(0.1));
+    await tick(10);
+    await act(async () => intervalCallback()());
+    expect(worker().update.mock.calls.at(-1)?.[1]).toBe(1000);
+  });
+
+  it('does not replace an unacknowledged native request with a later accepted asset', async () => {
+    await mount();
+    await loadMountedImages();
+    await act(async () => workbench.toggleSimulation());
+    await receive(opticalReady(0), true);
+    await frame();
+    const pending = workbench.preparedComponentLedAsset(led)!;
+    expect(pending.asset).toMatch(/_i080\.svg$/);
+    await tick(10);
+    await receive(
+      observed([
+        { atMicroseconds: 0, brightness: 80, current: 0.01 },
+        { atMicroseconds: 7, brightness: 30, current: 0.01 },
+        { atMicroseconds: 1_000, brightness: 30, current: 0.01 },
+      ]),
+    );
+    expect(workbench.preparedComponentLedAsset(led)?.token).toBe(pending.token);
+    expect(host.querySelector('image[href$="_i030.svg"]')).toBeNull();
+    expect(workbench.result).toBeNull();
+    await loadMountedImages();
+    await frame();
+    assertCommitted(80, 'lit');
+    expect(workbench.simulationTimeMs).toBe(0);
+    // The later solved resource can mount only after the first complete vector ACK.
+    expect(workbench.preparedComponentLedAsset(led)?.asset).toMatch(/_i030\.svg$/);
+    expect(host.querySelector<SVGImageElement>('image[href$="_i030.svg"]')?.style.opacity).toBe(
+      '0',
+    );
+  });
+
+  it.each(['Reset', 'Stop', 'failure'] as const)(
+    'cancels a cold native preparation on %s and ignores its late load',
+    async (cancellation) => {
+      await mount();
+      await loadMountedImages();
+      await act(async () => workbench.toggleSimulation());
+      const off = observed([{ atMicroseconds: 0, brightness: 0, current: 0 }]);
+      await receive(off, true);
+      await frame();
+      await tick(10);
+      await receive(
+        observed([
+          { atMicroseconds: 0, brightness: 0, current: 0 },
+          { atMicroseconds: 7, brightness: 80, current: 0.01 },
+          { atMicroseconds: 1_000, brightness: 80, current: 0.01 },
+        ]),
+      );
+      const warming = workbench.preparedComponentLedAsset(led)!;
+      expect(warming.asset).toMatch(/_i080\.svg$/);
+      await act(async () => {
+        if (cancellation === 'Reset') workbench.resetArduinoRuntime('uno');
+        else if (cancellation === 'Stop') await workbench.toggleSimulation();
+        else
+          worker().callbacks!.onFailure(
+            new SimulationFailure('technical', 'worker-runtime', 'Worker failed'),
+          );
+      });
+      expect(workbench.preparedComponentLedAsset(led)).toBeUndefined();
+      await loadMountedImages();
+      await frames(3);
+      expect(workbench.componentLedBrightness(led)).toBe(0);
+      expect(workbench.simulationTimeMs).toBe(0);
+      expect(workbench.committedComponentLedAsset(led)).toBeUndefined();
+      if (cancellation === 'Reset') {
+        await receive(off, true);
+        await frame();
+        assertCommitted(0, 'off');
+        expect(workbench.committedComponentLedAsset(led)?.token).not.toBe(warming.token);
+      }
+    },
+  );
+
+  it.each(['Stop', 'Reset', 'source', 'unmount'] as const)(
+    'cancels readiness publication queued before %s without another RAF',
+    async (cancellation) => {
+      await mount();
+      await loadMountedImages();
+      await act(async () => workbench.toggleSimulation());
+      await receive(opticalReady(0, 0, 100_000), true);
+      await frame();
+      await frame(16);
+      const before = frameSequence;
+      const pendingToken = workbench.preparedComponentLedAsset(led)!.token;
+      await loadMountedImages(() => {
+        if (cancellation === 'Stop') workbench.toggleSimulation();
+        else if (cancellation === 'Reset') workbench.resetArduinoRuntime('uno');
+        else if (cancellation === 'source')
+          workbench.updateArduinoProgram('uno', {
+            arduinoSource: 'void setup(){}void loop(){delay(777);}',
+          });
+        else root.render(null);
+      });
+      expect(frameSequence).toBe(before);
+      expect(workbench.committedComponentLedAsset(led)?.token).not.toBe(pendingToken);
+      if (cancellation === 'unmount') expect(host.querySelector('image')).toBeNull();
+      else {
+        expect(workbench.componentLedBrightness(led)).toBe(0);
+        expect(workbench.committedComponentLedAsset(led)).toBeUndefined();
+      }
+    },
+  );
+
+  it('cancels queued native work before a new generation with the same asset', async () => {
+    await mount();
+    await loadMountedImages();
+    await act(async () => workbench.toggleSimulation());
+    const off = observed([{ atMicroseconds: 0, brightness: 0, current: 0 }]);
+    await receive(off, true);
+    await frame();
+    await tick(10);
+    const high = observed([
+      { atMicroseconds: 0, brightness: 0, current: 0 },
+      { atMicroseconds: 7, brightness: 80, current: 0.01 },
+      { atMicroseconds: 1_000, brightness: 80, current: 0.01 },
+    ]);
+    await act(async () => {
+      worker().callbacks!.onCommittedHorizon!(1_000);
+      worker().callbacks!.onResult(high.result, high.observation, 'electrothermal-events-v2');
+      workbench.resetArduinoRuntime('uno');
+    });
+    expect(workbench.preparedComponentLedAsset(led)).toBeUndefined();
+    expect(host.querySelector('image[href$="_i080.svg"]')).toBeNull();
+    await receive(off, true);
+    await frame();
+    await tick(10);
+    await receive(high);
+    expect(workbench.preparedComponentLedAsset(led)?.asset).toMatch(/_i080\.svg$/);
+    expect(workbench.componentLedBrightness(led)).toBe(0);
+    expect(workbench.simulationTimeMs).toBe(0);
+  });
+
+  it.each(['changed', 'changed back'] as const)(
+    'withholds speculative native preparation after a %s source until a real Reset',
+    async (edit) => {
+      await mount();
+      await loadMountedImages();
+      await act(async () => workbench.toggleSimulation());
+      const off = observed([{ atMicroseconds: 0, brightness: 0, current: 0 }]);
+      await receive(off, true);
+      await frame();
+      await tick(10);
+      const high = observed([
+        { atMicroseconds: 0, brightness: 0, current: 0 },
+        { atMicroseconds: 7, brightness: 80, current: 0.01 },
+        { atMicroseconds: 1_000, brightness: 80, current: 0.01 },
+      ]);
+      const originalSource = initial.components[0]!.stateProperties!.arduinoSource;
+      const editedSource = 'void setup(){}void loop(){delay(77);}';
+      await act(async () => workbench.updateArduinoProgram('uno', { arduinoSource: editedSource }));
+      if (edit === 'changed back')
+        await act(async () =>
+          workbench.updateArduinoProgram('uno', { arduinoSource: originalSource }),
+        );
+      expect(host.querySelector('output')?.getAttribute('data-source')).toBe(
+        edit === 'changed back' ? originalSource : editedSource,
+      );
+      // Source-only edits do not start a controller generation. This old
+      // in-flight response can therefore arrive after the new source layout;
+      // its callback supplies no identity that could prove the new source.
+      await receive(high);
+      expect(Boolean(host.querySelector('image[href$="_i080.svg"]'))).toBe(false);
+      expect(workbench.preparedComponentLedAsset(led)?.asset).toMatch(/_i000\.svg$/);
+      expect(workbench.componentLedBrightness(led)).toBe(0);
+      expect(workbench.simulationTimeMs).toBe(0);
+      await act(async () => workbench.resetArduinoRuntime('uno'));
+      await receive(off, true);
+      await frame();
+      await tick(10);
+      // A genuine new generation re-enables the same first cold native state.
+      await receive(high);
+      expect(workbench.preparedComponentLedAsset(led)?.asset).toMatch(/_i080\.svg$/);
+      expect(workbench.componentLedBrightness(led)).toBe(0);
+      expect(workbench.simulationTimeMs).toBe(0);
+    },
+  );
+
+  it('does not acknowledge an unseen LED/L vector during an alternate-view transition', async () => {
+    await mount();
+    await loadMountedImages();
+    await act(async () => workbench.toggleSimulation());
+    await receive(observed([{ atMicroseconds: 0, brightness: 0, current: 0 }]), true);
+    await frame();
+    await tick(10);
+    await receive(
+      observed([
+        { atMicroseconds: 0, brightness: 0, current: 0 },
+        { atMicroseconds: 2, brightness: 70, current: 0.01 },
+        { atMicroseconds: 1000, brightness: 70, current: 0.01 },
+      ]),
+    );
+    await act(async () =>
+      root.render(
+        createElement(
+          Suspense,
+          { fallback: 'pending' },
+          createElement(Probe, { view: 'schematic' }),
+        ),
+      ),
+    );
+    await frame(8);
+    expect(host.querySelector('image')).toBeNull();
+    expect(workbench.componentLedBrightness(led)).toBe(0);
+    expect(workbench.componentArduinoLActive(initial.components[0]!)).toBe(false);
+    expect(workbench.simulationTimeMs).toBe(0);
+    await act(async () => workbench.toggleSimulation());
+    await act(async () =>
+      root.render(createElement(Suspense, { fallback: 'pending' }, createElement(Probe))),
+    );
+    await loadMountedImages();
+    await frame();
+    expect(workbench.nativeOpticalPresentation.getSnapshot().committed).toBeNull();
+    expect(workbench.componentLedBrightness(led)).toBe(0);
+  });
+
+  it('prepares a real native HIGH resource without rerendering the whole Workbench', async () => {
+    await mount();
+    await loadMountedImages();
+    await act(async () => workbench.toggleSimulation());
+    await receive(observed([{ atMicroseconds: 0, brightness: 0, current: 0 }]), true);
+    await frame();
+    await tick(10);
+    const before = renders;
+    await receive(
+      observed([
+        { atMicroseconds: 0, brightness: 0, current: 0 },
+        { atMicroseconds: 2, brightness: 70, current: 0.01 },
+        { atMicroseconds: 1000, brightness: 70, current: 0.01 },
+      ]),
+    );
+    expect(renders - before).toBe(0);
+    expect(host.querySelector('image[href$="_i070.svg"]')).not.toBeNull();
+    expect(
+      workbench.componentLedBrightness(openedDocument.components.find((c) => c.kind === 'led')!),
+    ).toBe(0);
+    await frame(8);
+    const beforePublication = renders;
+    await loadMountedImages();
+    expect(renders - beforePublication).toBe(0);
+    expect(workbench.componentLedBrightness(led)).toBe(70);
+    expect(workbench.componentArduinoLActive(initial.components[0]!)).toBe(true);
+    expect(workbench.simulationTimeMs).toBe(1);
+    assertCommitted(70, 'lit');
+  });
+
+  it('coalesces four actual held receipts into one real RAF metric without four full Workbench renders', async () => {
+    await mount();
+    await loadMountedImages();
+    await act(async () => workbench.toggleSimulation());
+    await receive(observed([{ atMicroseconds: 0, brightness: 0, current: 0 }]), true);
+    await frame();
+    const before = renders;
+    worker().update.mockClear();
+    for (let index = 1; index <= 4; index++) {
+      await tick(10);
+      await receive(
+        observed([
+          { atMicroseconds: (index - 1) * 10_000, brightness: 0, current: 0 },
+          { atMicroseconds: index * 10_000, brightness: 0, current: 0 },
+        ]),
+      );
+    }
+    expect(worker().update.mock.calls.map((call) => call[1])).toEqual([
+      10_000, 20_000, 30_000, 40_000,
+    ]);
+    expect(renders - before).toBe(0);
+    expect(workbench.committedSimulationTimeMs).toBe(0);
+    expect(workbench.simulationTimeMs).toBe(0);
+    workbench.sendArduinoSerialRx('uno', 'unthrottled');
+    expect(worker().sendSerialRx).toHaveBeenLastCalledWith('uno', 'unthrottled', 40_000);
+    await frame();
+    expect(workbench.committedSimulationTimeMs).toBe(40);
+    expect(workbench.simulationTimeMs).toBe(40);
+    expect(renders - before).toBe(0);
+    assertCommitted(0, 'off');
+  });
+
+  it('skips editor renders for identical idle single-board Serial receipts', async () => {
+    await mount();
+    await act(async () => workbench.toggleSimulation());
+    const receive = worker().callbacks!.onSerialProjection!;
+    const publish = (serial: Parameters<typeof receive>[0]) => act(async () => receive(serial));
+    const expectPublished = async (serial: Parameters<typeof receive>[0]) => {
+      const previous = workbench.arduinoSerialByBoard;
+      await publish(serial);
+      expect(workbench.arduinoSerialByBoard).not.toBe(previous);
+      expect(Object.values(workbench.arduinoSerialByBoard)).toEqual(serial);
+    };
+    const idle = {
+      componentId: 'uno',
+      streamGeneration: 'project:1:1',
+      begun: true,
+      baudRate: 9600,
+      tx: [],
+      rxPendingBytes: 0,
+    };
+
+    await expectPublished([idle]);
+    const before = renders;
+    for (let receipt = 0; receipt < 4; receipt++) {
+      await publish([{ ...idle, tx: [] }]);
+    }
+    expect(renders - before).toBe(0);
+
+    let last = idle;
+    for (const change of [
+      { streamGeneration: 'project:1:2' },
+      { begun: false },
+      { baudRate: 115200 },
+      { rxPendingBytes: 3 },
+      { componentId: 'second' },
+    ]) {
+      last = { ...last, ...change };
+      await expectPublished([last]);
+    }
+
+    const tx = { ...last, tx: [{ sequence: 0, atMicroseconds: 1000, text: 'ready' }] };
+    await expectPublished([tx]);
+    await expectPublished([{ ...tx, tx: [...tx.tx] }]);
+    await expectPublished([last]);
+
+    const twoBoards = [idle, last];
+    await expectPublished(twoBoards);
+    await expectPublished(twoBoards.map((board) => ({ ...board, tx: [] })));
+    await expectPublished([idle]);
+    await expectPublished([]);
+    await expectPublished([idle]);
+  });
+
+  it('publishes changed Serial projections and clears them immediately without RAF', async () => {
+    await mount();
+    await act(async () => workbench.toggleSimulation());
+    const projection = {
+      componentId: 'uno',
+      begun: true,
+      baudRate: 9600,
+      tx: [],
+      rxPendingBytes: 0,
+    };
+    await act(async () => worker().callbacks!.onSerialProjection!([projection]));
+    expect(workbench.arduinoSerialByBoard.uno).toBe(projection);
+    const tx = { ...projection, tx: [{ sequence: 0, atMicroseconds: 1000, text: 'ready' }] };
+    await act(async () => worker().callbacks!.onSerialProjection!([tx]));
+    expect(workbench.arduinoSerialByBoard.uno).toBe(tx);
+    const rx = { ...tx, rxPendingBytes: 3, baudRate: 115200, begun: false };
+    await act(async () => worker().callbacks!.onSerialProjection!([rx]));
+    expect(workbench.arduinoSerialByBoard.uno).toBe(rx);
+    await act(async () => worker().callbacks!.onSerialProjection!([]));
+    expect(workbench.arduinoSerialByBoard).toEqual({});
+  });
+
+  it.each(['Reset', 'source'] as const)(
+    'preserves immediate empty Serial clearing after %s',
+    async (change) => {
+      await mount();
+      await act(async () => workbench.toggleSimulation());
+      await act(async () =>
+        worker().callbacks!.onSerialProjection!([
+          { componentId: 'uno', begun: true, baudRate: 9600, tx: [], rxPendingBytes: 2 },
+        ]),
+      );
+      await act(async () => {
+        if (change === 'Reset') workbench.resetArduinoRuntime('uno');
+        else
+          workbench.updateArduinoProgram('uno', {
+            arduinoSource: 'void setup(){}void loop(){delay(77);}',
+          });
+        // Controller owns generation filtering and projects [] immediately at generation entry.
+        worker().callbacks!.onSerialProjection!([]);
+      });
+      expect(workbench.arduinoSerialByBoard).toEqual({});
+    },
+  );
+
+  it.each(['Stop', 'unmount'] as const)(
+    'ignores stale Serial receipts after %s',
+    async (change) => {
+      await mount();
+      await act(async () => workbench.toggleSimulation());
+      const stale = worker().callbacks!;
+      const projection = {
+        componentId: 'uno',
+        begun: true,
+        baudRate: 9600,
+        tx: [],
+        rxPendingBytes: 1,
+      };
+      await act(async () => stale.onSerialProjection!([projection]));
+      await act(async () => {
+        if (change === 'Stop') workbench.toggleSimulation();
+        if (change === 'unmount') root.unmount();
+      });
+      const after = workbench.arduinoSerialByBoard;
+      const count = renders;
+      await act(async () => {
+        stale.onSerialProjection!([{ ...projection, rxPendingBytes: 99 }]);
+        stale.onSerialProjection!([]);
+      });
+      expect(workbench.arduinoSerialByBoard).toBe(after);
+      expect(renders).toBe(count);
+    },
+  );
+
+  it.each(['Stop', 'Reset', 'source', 'unmount'] as const)(
+    'cancels pending display-only committed time across %s without changing canonical inputs',
+    async (change) => {
+      await mount();
+      await loadMountedImages();
+      await act(async () => workbench.toggleSimulation());
+      await receive(observed([{ atMicroseconds: 0, brightness: 0, current: 0 }]), true);
+      await frame();
+      await tick(10);
+      await receive(
+        observed([
+          { atMicroseconds: 0, brightness: 0, current: 0 },
+          { atMicroseconds: 10_000, brightness: 0, current: 0 },
+        ]),
+      );
+      expect(workbench.committedSimulationTimeMs).toBe(0);
+      await act(async () => {
+        if (change === 'Stop') workbench.toggleSimulation();
+        if (change === 'Reset') workbench.resetArduinoRuntime('uno');
+        if (change === 'source')
+          workbench.updateArduinoProgram('uno', {
+            arduinoSource: 'void setup(){}void loop(){delay(77);}',
+          });
+        if (change === 'unmount') root.unmount();
+      });
+      const rendersAfterCancellation = renders;
+      await frame();
+      expect(workbench.committedSimulationTimeMs).toBe(0);
+      if (change === 'unmount') expect(renders).toBe(rendersAfterCancellation);
+      if (change === 'Reset') {
+        workbench.sendArduinoSerialRx('uno', 'after-reset');
+        expect(worker().sendSerialRx).toHaveBeenLastCalledWith('uno', 'after-reset', 0);
+      }
+    },
+  );
+
+  it('does not spend the first real 16ms RAF displaying an already resident OFF H0 and miss the first 20ms HIGH', async () => {
+    await mount();
+    await loadMountedImages();
+    await act(async () => workbench.toggleSimulation());
+    await receive(observed([{ atMicroseconds: 0, brightness: 0, current: 0 }]), true);
+    await requestedHorizon(10_000);
+    await receive(
+      observed([
+        { atMicroseconds: 0, brightness: 0, current: 0 },
+        { atMicroseconds: 2, brightness: 80, current: 0.01 },
+        { atMicroseconds: 10_000, brightness: 80, current: 0.01 },
+      ]),
+    );
+    await loadMountedImages();
+    // All resources are resident before the first actual RAF; no network/cold
+    // loading or changed physical timing can explain a lost first short phase.
+    await frame(6);
+    assertCommitted(80, 'lit');
+    expect(workbench.componentArduinoLActive(initial.components[0]!)).toBe(true);
+    await requestedHorizon(20_004);
+    await receive(
+      observed([
+        { atMicroseconds: 10_000, brightness: 80, current: 0.01 },
+        { atMicroseconds: 20_004, brightness: 0, current: 0 },
+      ]),
+    );
+    await frame(7);
+    assertCommitted(0, 'off');
+    expect(workbench.componentArduinoLActive(initial.components[0]!)).toBe(false);
+  });
+
+  it('presents the first short HIGH at RAF16 even when complete history already includes LOW20004 and end25000', async () => {
+    await mount();
+    await loadMountedImages();
+    await act(async () => workbench.toggleSimulation());
+    await receive(observed([{ atMicroseconds: 0, brightness: 0, current: 0 }]), true);
+    // Deliberately deliver a complete bounded future history before RAF16;
+    // do not let a latest-result LOW replace the earlier current HIGH.
+    const future = observed([
+      { atMicroseconds: 0, brightness: 0, current: 0 },
+      { atMicroseconds: 2, brightness: 80, current: 0.01 },
+      { atMicroseconds: 20_004, brightness: 0, current: 0 },
+      { atMicroseconds: 25_000, brightness: 0, current: 0 },
+    ]);
+    // Adversarial transport fixture: the hook receives a complete future window.
+    // This is not a claim that the current host naturally requests25ms at0ms.
+    await act(async () => {
+      worker().callbacks!.onCommittedHorizon!(25_000);
+      worker().callbacks!.onResult(future.result, future.observation, 'electrothermal-events-v2');
+    });
+    await loadMountedImages();
+    await frame(16);
+    assertCommitted(80, 'lit');
+    expect(workbench.componentArduinoLActive(initial.components[0]!)).toBe(true);
+    await frame(17);
+    assertCommitted(0, 'off');
+    expect(workbench.componentArduinoLActive(initial.components[0]!)).toBe(false);
+  });
+
+  it('withholds the dark H0 bootstrap while its actual OFF native lease is unready', async () => {
+    await mount();
+    await act(async () => workbench.toggleSimulation());
+    await receive(observed([{ atMicroseconds: 0, brightness: 0, current: 0 }]), true);
+    expect(workbench.committedComponentLedAsset(led)).toBeUndefined();
+    expect(workbench.result).toBeNull();
+    await loadMountedImages();
+    assertCommitted(0, 'off');
+  });
+
+  it.each(['Stop', 'Reset', 'source', 'unmount'] as const)(
+    'rejects dark H0 readiness queued across %s',
+    async (change) => {
+      await mount();
+      await act(async () => workbench.toggleSimulation());
+      await receive(observed([{ atMicroseconds: 0, brightness: 0, current: 0 }]), true);
+      expect(workbench.committedComponentLedAsset(led)).toBeUndefined();
+      const before = workbench.preparedComponentLedAsset(led)?.token;
+      await loadMountedImages(() => {
+        if (change === 'Stop') workbench.toggleSimulation();
+        if (change === 'Reset') workbench.resetArduinoRuntime('uno');
+        if (change === 'source')
+          workbench.updateArduinoProgram('uno', {
+            arduinoSource: 'void setup(){}void loop(){delay(77);}',
+          });
+        if (change === 'unmount') root.unmount();
+      });
+      expect(workbench.committedComponentLedAsset(led)).toBeUndefined();
+      if (change === 'Stop' || change === 'Reset')
+        expect(workbench.preparedComponentLedAsset(led)?.token).not.toBe(before);
+    },
+  );
+
+  it('prepares the actual current complete fast-cycle resource instead of its obsolete first HIGH without moving the display', async () => {
+    await mount();
+    await loadMountedImages();
+    await act(async () => workbench.toggleSimulation());
+    await receive(observed([{ atMicroseconds: 0, brightness: 0, current: 0 }]), true);
+    await frame();
+    const prior = workbench.committedComponentLedAsset(led)!;
+    await requestedHorizon(24_000);
+    const samples = [{ atMicroseconds: 0, brightness: 0, current: 0 }];
+    for (let at = 1; at < 24_000; at += 1000) {
+      const brightness = Math.floor((at - 1) / 1000) % 2 === 0 ? 80 : 0;
+      samples.push({ atMicroseconds: at, brightness, current: brightness ? 0.01 : 0 });
+    }
+    samples.push({ ...samples.at(-1)!, atMicroseconds: 24_000 });
+    await receive(observed(samples));
+    expect(workbench.preparedComponentLedAsset(led)?.asset).toMatch(/_i040\.svg$/);
+    expect(workbench.committedComponentLedAsset(led)).toBe(prior);
+    expect(prior.isActive()).toBe(true);
+    expect(workbench.componentLedBrightness(led)).toBe(0);
+    expect(workbench.simulationTimeMs).toBe(0);
+  });
+
+  it('retires an existing speculative token on source layout without disturbing the displayed native lease', async () => {
+    await mount();
+    await loadMountedImages();
+    await act(async () => workbench.toggleSimulation());
+    const off = observed([{ atMicroseconds: 0, brightness: 0, current: 0 }]);
+    await receive(off, true);
+    await frame();
+    const displayed = workbench.committedComponentLedAsset(led)!;
+    await tick(10);
+    await receive(
+      observed([
+        { atMicroseconds: 0, brightness: 0, current: 0 },
+        { atMicroseconds: 7, brightness: 80, current: 0.01 },
+        { atMicroseconds: 1_000, brightness: 80, current: 0.01 },
+      ]),
+    );
+    expect(workbench.preparedComponentLedAsset(led)?.asset).toMatch(/_i080\.svg$/);
+    await act(async () =>
+      workbench.updateArduinoProgram('uno', {
+        arduinoSource: 'void setup(){}void loop(){delay(77);}',
+      }),
+    );
+    expect(workbench.preparedComponentLedAsset(led)).toBeUndefined();
+    await loadMountedImages();
+    expect(workbench.preparedComponentLedAsset(led)).toBeUndefined();
+    expect(workbench.committedComponentLedAsset(led)).toBe(displayed);
+    expect(displayed.isCurrent()).toBe(true);
+    expect(displayed.isActive()).toBe(true);
+    expect(workbench.componentLedBrightness(led)).toBe(0);
+    expect(workbench.simulationTimeMs).toBe(0);
+  });
+
+  it('rejects queued native history after a source layout commits before Worker generation changes', async () => {
+    await mount();
+    await loadMountedImages();
+    await act(async () => workbench.toggleSimulation());
+    const off = observed([{ atMicroseconds: 0, brightness: 0, current: 0 }]);
+    await receive(off, true);
+    await frame();
+    await tick(10);
+    const high = observed([
+      { atMicroseconds: 0, brightness: 0, current: 0 },
+      { atMicroseconds: 7, brightness: 80, current: 0.01 },
+      { atMicroseconds: 1_000, brightness: 80, current: 0.01 },
+    ]);
+    const source = 'void setup(){}void loop(){delay(77);}';
+    await act(async () => {
+      worker().callbacks!.onCommittedHorizon!(1_000);
+      worker().callbacks!.onResult(high.result, high.observation, 'electrothermal-events-v2');
+      flushSync(() => workbench.updateArduinoProgram('uno', { arduinoSource: source }));
+    });
+    // This transport deliberately withholds onGenerationPending. The real
+    // source layout alone must reject the already queued old-document work.
+    expect(host.querySelector('output')?.getAttribute('data-source')).toBe(source);
+    expect(host.querySelector('image[href$="_i080.svg"]')).toBeNull();
+    expect(workbench.preparedComponentLedAsset(led)?.asset).toMatch(/_i000\.svg$/);
+    await act(async () => worker().callbacks!.onGenerationPending!());
+    await receive(off, true);
+    await frame();
+    await tick(10);
+    await receive(high);
+    expect(workbench.preparedComponentLedAsset(led)?.asset).toMatch(/_i080\.svg$/);
+    expect(workbench.componentLedBrightness(led)).toBe(0);
+  });
+
+  async function prepareResidentLowBoundary() {
+    await startOptical(100_000);
     const high = workbench.committedComponentLedAsset(led);
     if (!high) throw new Error('The first HIGH must own a native lease');
     const off = [...host.querySelectorAll<SVGImageElement>('image.workbench-led-asset')].find(
       (image) => image !== high.element,
     );
     if (!off) throw new Error('The already-loaded resident OFF image is missing');
-    await receiveHeldPrefix(0, 18_750, 25_000);
-    await tick(18);
-    const low = opticalReady(25_000, 18_750, 25_000);
+    await receiveHeldPrefix(0, 93_750, 100_000);
+    const low = opticalReady(100_000, 93_750, 100_000);
+    return { low, high, off };
+  }
+
+  async function residentLowBoundary() {
+    const { low, high, off } = await prepareResidentLowBoundary();
+    // The ordinary RAF path is mandatory when the prior mounted vector has
+    // not been observed in a render-opportunity task.
+    workbench.nativeOpticalPresentation.clearRenderWitness();
     await receive(low);
-    // Two intervening shared frames still display HIGH. The following RAF
-    // reaches the real LOW edge and is eligible to prepare its resident asset.
-    await frame();
-    assertCommitted(80, 'lit');
-    await frame(16);
     assertCommitted(80, 'lit');
     expect(workbench.componentArduinoLActive(initial.components[0]!)).toBe(true);
     return { low, high, off };
   }
 
-  it('publishes a loaded resident asset within its preparation RAF after two full frames', async () => {
+  it('presents one already elapsed resident phase and skips the reserved current-vector ACK', async () => {
+    const { low, off } = await prepareResidentLowBoundary();
+    await tick(10);
+    expect(workbench.nativeOpticalPresentation.hasRenderWitness()).toBe(true);
+    const queuedFrame = frameSequence;
+    await receive(low);
+    assertCommitted(0, 'off');
+    expect(workbench.componentArduinoLActive(initial.components[0]!)).toBe(false);
+    expect(workbench.committedComponentLedAsset(led)?.element).toBe(off);
+    expect(frameSequence).toBe(queuedFrame);
+    expect(workbench.result).toBe(low.result);
+    expect(workbench.simulationTimeMs).toBe(100);
+
+    await requestedHorizon(106_250);
+    const same = opticalReady(106_250, 100_000, 100_000);
+    await receive(same);
+    await frame();
+    expect(workbench.simulationTimeMs).toBe(100);
+    expect(workbench.result).toBe(low.result);
+    await frame();
+    expect(workbench.result).toBe(same.result);
+    expect(workbench.simulationTimeMs).toBe(106.25);
+  });
+
+  it.each(['before its RAF', 'after its first render task'] as const)(
+    'retries ready data that arrived %s without overwriting the previous phase',
+    async (readyTiming) => {
+      const { low } = await prepareResidentLowBoundary();
+      await tick(10);
+      await receive(low);
+      assertCommitted(0, 'off');
+      const port = workbench.nativeOpticalPresentation;
+      expect(port.hasRenderWitness()).toBe(false);
+      await requestedHorizon(120_000);
+      const high = observed([
+        { atMicroseconds: 100_000, brightness: 0, current: 0 },
+        { atMicroseconds: 120_000, brightness: 80, current: 0.01 },
+      ]);
+      const before = frameSequence;
+      if (readyTiming === 'before its RAF') await receive(high);
+      await frame();
+      assertCommitted(0, 'off');
+      expect(port.hasRenderWitness()).toBe(false);
+      await tick(0);
+      // The real frame's render task observed the original mounted phase.
+      expect(port.hasRenderWitness()).toBe(true);
+      assertCommitted(0, 'off');
+      if (readyTiming === 'after its first render task') await receive(high);
+      else await tick(2);
+      assertCommitted(80, 'lit');
+      expect(workbench.result).toBe(high.result);
+      expect(frameSequence).toBe(before + 1);
+    },
+  );
+
+  it('returns an early proposal with an unready asset to the ordinary RAF', async () => {
+    const { high } = await prepareResidentLowBoundary();
+    await tick(10);
+    expect(workbench.nativeOpticalPresentation.hasRenderWitness()).toBe(true);
+    const next = observed([
+      { atMicroseconds: 93_750, brightness: 80, current: 0.01 },
+      { atMicroseconds: 100_000, brightness: 60, current: 0.008 },
+    ]);
+    await receive(next);
+    assertCommitted(80, 'lit');
+    expect(workbench.committedComponentLedAsset(led)).toBe(high);
+    expect(workbench.nativeOpticalPresentation.getSnapshot().rollback).toBeNull();
+
+    await frame(16);
+    await loadMountedImages();
+    await frame();
+    assertCommitted(60, 'lit');
+    expect(workbench.result).toBe(next.result);
+  });
+
+  it('restores the exact mounted vector if an early proposal gets no joint layout ACK', async () => {
+    const { low, high } = await prepareResidentLowBoundary();
+    await tick(10);
+    const port = workbench.nativeOpticalPresentation;
+    expect(port.hasRenderWitness()).toBe(true);
+    const layout = port.afterLayout.bind(port);
+    const missed = vi.fn();
+    const suspendedLayout = vi.spyOn(port, 'afterLayout').mockImplementation((snapshot) => {
+      if (snapshot.observation && snapshot.observation !== snapshot.committed) missed();
+      else layout(snapshot);
+    });
+    await receive(low);
+    suspendedLayout.mockRestore();
+    expect(missed).toHaveBeenCalled();
+    assertCommitted(80, 'lit');
+    expect(workbench.committedComponentLedAsset(led)).toBe(high);
+    expect(port.getSnapshot().observation).toBe(port.getSnapshot().committed);
+    expect(port.getSnapshot().rollback).toBeNull();
+
+    await frame(16);
+    assertCommitted(0, 'off');
+    expect(workbench.result).toBe(low.result);
+  });
+
+  it.each(['native preparation', 'joint layout'] as const)(
+    'settles Pause when %s discards an early publication',
+    async (during) => {
+      const { low, high } = await prepareResidentLowBoundary();
+      await tick(10);
+      const port = workbench.nativeOpticalPresentation;
+      expect(port.hasRenderWitness()).toBe(true);
+      const priorResult = workbench.result;
+      const priorTime = workbench.simulationTimeMs;
+      const priorPreparation = port.getSnapshot().preparation;
+      const pausedInLayout = vi.fn();
+      onLayoutCommit = () => {
+        const snapshot = port.getSnapshot();
+        if (
+          during === 'native preparation' &&
+          (!snapshot.preparation || snapshot.preparation === priorPreparation)
+        )
+          return;
+        if (during === 'joint layout' && snapshot.observation === snapshot.committed) return;
+        onLayoutCommit = null;
+        workbench.setSimulationRate(0);
+        expect(workbench.simulationPacing.read().phase).toBe('pausing');
+        pausedInLayout();
+      };
+
+      await receive(low);
+      expect(pausedInLayout).toHaveBeenCalledTimes(1);
+      expect(workbench.simulationPacing.read().phase).toBe('paused');
+      expect(workbench.result).toBe(priorResult);
+      expect(workbench.simulationTimeMs).toBe(priorTime);
+      expect(workbench.committedComponentLedAsset(led)).toBe(high);
+      expect(port.getSnapshot().rollback).toBeNull();
+      expect(port.getSnapshot().preparation).toBeNull();
+      assertCommitted(80, 'lit');
+      await frames(2);
+      expect(workbench.simulationPacing.read().phase).toBe('paused');
+      assertCommitted(80, 'lit');
+    },
+  );
+
+  it('waits for an ordinary pending native frame before settling Pause with a prior visible vector', async () => {
+    const { high } = await prepareResidentLowBoundary();
+    await tick(10);
+    workbench.nativeOpticalPresentation.clearRenderWitness();
+    const next = observed([
+      { atMicroseconds: 93_750, brightness: 80, current: 0.01 },
+      { atMicroseconds: 100_000, brightness: 60, current: 0.008 },
+    ]);
+    await receive(next);
+    await frame(16);
+    const pending = workbench.preparedComponentLedAsset(led);
+    expect(pending?.asset).toMatch(/_i060\.svg$/);
+    assertCommitted(80, 'lit');
+
+    await act(async () => workbench.setSimulationRate(0));
+    expect(workbench.simulationPacing.read().phase).toBe('pausing');
+    expect(workbench.preparedComponentLedAsset(led)).toEqual(pending);
+    expect(workbench.committedComponentLedAsset(led)).toBe(high);
+
+    await loadMountedImages();
+    await frame();
+    assertCommitted(60, 'lit');
+    expect(workbench.simulationPacing.read().phase).toBe('paused');
+  });
+
+  it('rechecks visibility before acknowledging a mounted early proposal', async () => {
+    const { low, high } = await prepareResidentLowBoundary();
+    await tick(10);
+    const port = workbench.nativeOpticalPresentation;
+    const layout = port.afterLayout.bind(port);
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const hiddenAfterProposal = vi.spyOn(port, 'afterLayout').mockImplementation((snapshot) => {
+      if (snapshot.observation && snapshot.observation !== snapshot.committed)
+        visibility.mockReturnValue('hidden');
+      layout(snapshot);
+    });
+    await receive(low);
+    expect(document.visibilityState).toBe('hidden');
+    hiddenAfterProposal.mockRestore();
+    visibility.mockRestore();
+    assertCommitted(80, 'lit');
+    expect(workbench.committedComponentLedAsset(led)).toBe(high);
+    expect(port.getSnapshot().rollback).toBeNull();
+
+    await frame(16);
+    assertCommitted(0, 'off');
+  });
+
+  it.each(['Stop', 'Reset', 'source'] as const)(
+    'rejects an already queued early publication across %s',
+    async (change) => {
+      const { low } = await prepareResidentLowBoundary();
+      await tick(10);
+      expect(workbench.nativeOpticalPresentation.hasRenderWitness()).toBe(true);
+      const stale = worker().callbacks!;
+      await act(async () => {
+        stale.onCommittedHorizon!(low.observation.toMicroseconds);
+        stale.onResult(low.result, low.observation, 'electrothermal-events-v2');
+        flushSync(() => {
+          if (change === 'Stop') workbench.toggleSimulation();
+          if (change === 'Reset') workbench.resetArduinoRuntime('uno');
+          if (change === 'source')
+            workbench.updateArduinoProgram('uno', {
+              arduinoSource: 'void setup(){}void loop(){delay(77);}',
+            });
+        });
+      });
+      expect(workbench.result).not.toBe(low.result);
+      expect(workbench.nativeOpticalPresentation.getSnapshot().rollback).toBeNull();
+      if (change !== 'source')
+        expect(workbench.nativeOpticalPresentation.hasRenderWitness()).toBe(false);
+      await tick(0);
+      expect(workbench.result).not.toBe(low.result);
+    },
+  );
+  it('publishes a loaded resident asset within its first eligible preparation RAF at the real phase deadline', async () => {
     const { off } = await residentLowBoundary();
     const before = frameSequence;
     await frame(16);
@@ -1211,7 +2933,7 @@ describe('mounted workbench LED temporal display', () => {
     assertCommitted(0, 'off');
     expect(workbench.componentArduinoLActive(initial.components[0]!)).toBe(false);
     expect(workbench.committedComponentLedAsset(led)?.element).toBe(off);
-    expect(workbench.simulationTimeMs).toBe(25);
+    expect(workbench.simulationTimeMs).toBe(100);
   });
 
   for (const interruption of ['native invalidation', 'Stop', 'Suspense'] as const) {
@@ -1270,24 +2992,24 @@ describe('mounted workbench LED temporal display', () => {
         expect(host.textContent).not.toContain('pending');
       }
       await loadMountedImages();
-      // A native callback, including a fresh post-invalidation load, is not ACK.
-      expect(workbench.simulationTimeMs).toBe(beforeModelTime);
-      expect(workbench.componentLedBrightness(led)).toBe(80);
+      // Fresh readiness queues publication; the real parent layout performs ACK.
+      expect(workbench.simulationTimeMs).toBe(100);
+      expect(workbench.componentLedBrightness(led)).toBe(0);
       expect(workbench.preparedComponentLedAsset(led)?.token).toBe(pendingToken);
       await frame();
       assertCommitted(0, 'off');
       expect(workbench.componentArduinoLActive(initial.components[0]!)).toBe(false);
-      expect(workbench.simulationTimeMs).toBe(25);
+      expect(workbench.simulationTimeMs).toBe(100);
     });
   }
 
-  it('keeps temporal demand at 0.125 pace and within 6.25ms of the last actual native frame', async () => {
+  it('keeps temporal demand at 1 pace and within 50ms of the last actual native frame', async () => {
     const first = await startOptical(50_000);
     const before = renders;
     worker().update.mockClear();
     for (let turn = 0; turn < 10; turn++) await tick(10);
     expect(worker().update.mock.calls.map((call) => call[1])).toEqual([
-      5_000, 6_250, 6_250, 6_250, 6_250, 6_250, 6_250, 6_250, 6_250, 6_250,
+      40_000, 50_000, 50_000, 50_000, 50_000, 50_000, 50_000, 50_000, 50_000, 50_000,
     ]);
     expect(renders).toBe(before);
     expect(workbench.result).toBe(first.result);
@@ -1300,22 +3022,22 @@ describe('mounted workbench LED temporal display', () => {
     expect(workbench.simulationTimeMs).toBe(6.25);
     assertCommitted(80, 'lit');
     await tick(10);
-    expect(worker().update.mock.calls.at(-1)![1]).toBe(12_500);
+    expect(worker().update.mock.calls.at(-1)![1]).toBe(56_250);
   });
 
-  it('publishes explicit HIGH and LOW only after shared RAF, native readiness and layout ACK', async () => {
+  it('publishes explicit HIGH and LOW through RAF and layout when a previous frame is unwitnessed', async () => {
     await startOptical(50_000);
     const first = await receiveHeldPrefix(0, 25_000, 50_000);
     expect(workbench.result).toBe(first.result);
     const beforeLow = await receiveHeldPrefix(25_000, 43_750, 50_000);
     await requestedHorizon(50_000);
     const low = opticalReady(50_000, 43_750, 50_000);
+    workbench.nativeOpticalPresentation.clearRenderWitness();
     await receive(low);
     expect(low.result.components[0]!.brightness).toBe(0);
     expect(workbench.result).toBe(beforeLow.result);
     assertCommitted(80, 'lit');
     await frame();
-    assertCommitted(80, 'lit');
     await frames(4);
     expect(workbench.result).toBe(low.result);
     assertCommitted(0, 'off');
@@ -1324,6 +3046,7 @@ describe('mounted workbench LED temporal display', () => {
     const beforeHigh = await receiveHeldPrefix(75_000, 93_750, 50_000);
     await requestedHorizon(100_000);
     const high = opticalReady(100_000, 93_750, 50_000);
+    workbench.nativeOpticalPresentation.clearRenderWitness();
     await receive(high);
     expect(high.result.components[0]!.brightness).toBe(80);
     expect(workbench.result).toBe(beforeHigh.result);
@@ -1332,6 +3055,25 @@ describe('mounted workbench LED temporal display', () => {
     await frames(4);
     expect(workbench.result).toBe(high.result);
     assertCommitted(80, 'lit');
+  });
+
+  it('samples an actual 30ms phase at current wall time after native startup', async () => {
+    await startOptical(30_000);
+    await receiveHeldPrefix(0, 25_000, 30_000);
+    await requestedHorizon(50_000);
+    const low = opticalReady(50_000, 25_000, 30_000);
+    await receive(low);
+    assertCommitted(0, 'off');
+    expect(workbench.simulationTimeMs).toBe(50);
+    await requestedHorizon(60_000);
+    const high = opticalReady(60_000, 50_000, 30_000);
+    await receive(high);
+    assertCommitted(0, 'off');
+    await frame();
+    assertCommitted(0, 'off');
+    await frame();
+    assertCommitted(80, 'lit');
+    expect(workbench.simulationTimeMs).toBe(60);
   });
 
   it('pairs the accepted mean with the actual result and clears it on Reset and Stop', async () => {

@@ -60,6 +60,11 @@ type MountedWitness = {
   nativeError: (element: object, trusted: boolean) => void;
   changed: (element: object, previousHref: string, href: string) => void;
   current: (element: object, href: string, connected: boolean) => number | null;
+  currentLoad: (
+    element: object,
+    href: string,
+    connected: boolean,
+  ) => { id: number; at: number } | null;
 };
 
 // Execute the real pure qualification and native-element witness functions.
@@ -101,6 +106,9 @@ const functionNames = new Set([
   'observation',
   'temporalObservation',
   'validTemporalPaint',
+  'individualMillisPaintEdges',
+  'validTemporalYield',
+  'd2NativeWorkerWindowValid',
   'temporalPhysicalBrightness',
   'temporalJointWitness',
   'temporalStartupBoundary',
@@ -147,7 +155,7 @@ const oracleJavaScript = ts.transpileModule(
   `${declarations.join('\n')}
 ({ profile: ownerQualificationProfile, qualify: recordOwnerQualifiedWallClock,
    required: ownerQualificationRequiredSites, complete: requireOwnerQualificationComplete,
-   millis: recordOwnerMillisAcquisition, mounted: createOwnerMountedImageWitness,
+   millis: recordOwnerMillisAcquisition, mounted: createOwnerMountedImageWitness, individualMillisPaintEdges, d2NativeWorkerWindowValid, validTemporalYield,
    clock: assertTemporalWallClock,
    v3: { sites: OWNER_V3_TIMING_SITES, acquisitions: OWNER_V3_ACQUISITION_SITES,
      cases: OWNER_V3_CASES, caseBudgets: OWNER_V3_CASE_BUDGETS, pace: OWNER_V3_PACE, registry: OWNER_V3_REGISTRY_REVISION,
@@ -198,6 +206,17 @@ function oracle(
     test: { info: () => ({ title: v3Value?.title ?? value?.title ?? '' }) },
   }) as {
     v3: V3Oracle;
+    validTemporalYield: (advance: Record<string, unknown>) => boolean;
+    d2NativeWorkerWindowValid: (
+      frames: Array<Record<string, unknown>>,
+      errors: Array<{ at: number; requestId: string; code: string }>,
+      generation: number,
+    ) => boolean;
+    individualMillisPaintEdges: (
+      rows: readonly unknown[],
+      index: number,
+      from: number,
+    ) => Array<{ at: number; level: number; confirming: { at: number; brightness: number[] } }>;
     profile: (value?: string, entrypoint?: string) => string;
     qualify: (
       ledger: Ledger | null,
@@ -508,6 +527,25 @@ describe('actual mounted SVG load witness', () => {
     actual.nativeError(element, true);
     expect(actual.current(element, 'high.webp', true)).toBeNull();
   });
+  it('distinguishes trusted loads of the same href at the same clock tick', () => {
+    const actual = oracle().mounted();
+    const first = {},
+      replacement = {};
+    const href = 'high.svg';
+    actual.nativeLoad(first, href, 10, true, true);
+    const original = actual.currentLoad(first, href, true)!;
+    actual.nativeLoad(replacement, href, 10, true, true);
+    const second = actual.currentLoad(replacement, href, true)!;
+    expect(second.at).toBe(original.at);
+    expect(second.id).toBeGreaterThan(original.id);
+    expect(actual.currentLoad(first, href, true)).toEqual(original);
+    actual.nativeLoad(first, href, 10, false, true);
+    expect(actual.currentLoad(first, href, true)).toEqual(original);
+    actual.nativeLoad(first, href, 10, true, true);
+    const reload = actual.currentLoad(first, href, true)!;
+    expect(reload.at).toBe(original.at);
+    expect(reload.id).toBeGreaterThan(second.id);
+  });
   it('keeps diagnostic decode outside painted signatures and retains actual load/error/href wiring', () => {
     expect(readyText).toContain("attributeFilter: ['href', 'xlink:href']");
     expect(readyText).toContain('attributeOldValue: true');
@@ -782,6 +820,7 @@ type V3Oracle = {
     generation: number,
     from: number,
     to?: number,
+    individualFrames?: Array<{ at: number; brightness: number[] }>,
   ) => {
     witnesses: unknown[];
     violations: Array<{ at: number; reason: string }>;
@@ -801,7 +840,7 @@ function v3Ledger(title: string): V3Ledger {
     title,
     expectedSourceSha: 'a'.repeat(40),
     observerSha256: 'b'.repeat(64),
-    expectedPace: 0.125,
+    expectedPace: 1,
     registryRevision: v3RegistryRevision,
     stages: [],
     entries: [],
@@ -840,8 +879,8 @@ function populateV3(value: V3Ledger): V3Oracle {
     const absolute = definition.kind === 'absolute-wall-model';
     const model = absolute ? 1000 : null;
     const raw = absolute
-      ? 8000
-      : ((definition.bounds.minimumMs ?? 0) + definition.bounds.maximumMs!) / 2 / 0.125;
+      ? 1000
+      : ((definition.bounds.minimumMs ?? 0) + definition.bounds.maximumMs!) / 2 / 1;
     actual.record(value, value.title, definition.site, v3Provenance(definition), [raw], model);
   }
   for (const definition of actual.acquisitions.filter((entry) => entry.title === value.title)) {
@@ -861,7 +900,7 @@ function populateV3(value: V3Ledger): V3Oracle {
 describe('fixed v3 normalization over the frozen exhaustive registry', () => {
   it('requires all 38 timing records and 4 acquisitions in the unchanged 12 ready cases', () => {
     const actual = oracle().v3;
-    expect(actual.pace).toBe(0.125);
+    expect(actual.pace).toBe(1);
     expect(actual.registry).toBe(v3RegistryRevision);
     expect(actual.sites).toHaveLength(38);
     expect(actual.acquisitions).toHaveLength(4);
@@ -1365,7 +1404,7 @@ describe('fixed v3 normalization over the frozen exhaustive registry', () => {
       const value = v3Ledger(definition.title);
       const provenance = v3Provenance(definition);
       if (definition.kind === 'absolute-wall-model') {
-        for (const raw of [6000, 10000]) {
+        for (const raw of [750, 1250]) {
           const measured = actual.evaluate(
             value,
             value.title,
@@ -1375,9 +1414,9 @@ describe('fixed v3 normalization over the frozen exhaustive registry', () => {
             1000,
           );
           expect(measured.v3Outcome, definition.site).toBe('PASS');
-          expect(measured.strictOutcome, definition.site).toBe('FAIL');
+          expect(measured.strictOutcome, definition.site).toBe('PASS');
         }
-        for (const raw of [5999.999, 10000.001])
+        for (const raw of [749.999, 1250.001])
           expect(
             actual.evaluate(value, value.title, definition.site, provenance, [raw], 1000).v3Outcome,
           ).toBe('FAIL');
@@ -1390,25 +1429,22 @@ describe('fixed v3 normalization over the frozen exhaustive registry', () => {
           1000,
         );
         expect(oldPass.strictOutcome).toBe('PASS');
-        expect(oldPass.v3Outcome).toBe('FAIL');
+        expect(oldPass.v3Outcome).toBe('PASS');
       } else {
         const lower = definition.bounds.minimumMs ?? 0;
         const upper = definition.bounds.maximumMs!;
         for (const bound of [lower, upper])
           expect(
-            actual.evaluate(value, value.title, definition.site, provenance, [bound / 0.125])
-              .v3Outcome,
+            actual.evaluate(value, value.title, definition.site, provenance, [bound / 1]).v3Outcome,
           ).toBe('PASS');
         expect(
-          actual.evaluate(value, value.title, definition.site, provenance, [
-            (upper + 0.001) / 0.125,
-          ]).v3Outcome,
+          actual.evaluate(value, value.title, definition.site, provenance, [(upper + 0.001) / 1])
+            .v3Outcome,
         ).toBe('FAIL');
         if (lower > 0)
           expect(
-            actual.evaluate(value, value.title, definition.site, provenance, [
-              (lower - 0.001) / 0.125,
-            ]).v3Outcome,
+            actual.evaluate(value, value.title, definition.site, provenance, [(lower - 0.001) / 1])
+              .v3Outcome,
           ).toBe('FAIL');
       }
     }
@@ -1440,9 +1476,9 @@ describe('fixed v3 normalization over the frozen exhaustive registry', () => {
         samples: [
           {
             rawWallMs: 16000,
-            normalizedWallMs: 2000,
+            normalizedWallMs: 16000,
             strictComparedMs: 15000,
-            v3ComparedMs: 1000,
+            v3ComparedMs: 15000,
             strictPassed: false,
             v3Passed: false,
           },
@@ -1484,7 +1520,7 @@ describe('fixed v3 normalization over the frozen exhaustive registry', () => {
     for (const definition of definitions) {
       const value = v3Ledger(definition.title);
       const absolute = definition.kind === 'absolute-wall-model';
-      const raw = absolute ? 16000 : (definition.bounds.maximumMs! + 1) / 0.125;
+      const raw = absolute ? 16000 : (definition.bounds.maximumMs! + 1) / 1;
       expect(() =>
         actual.record(
           value,
@@ -1504,14 +1540,14 @@ describe('fixed v3 normalization over the frozen exhaustive registry', () => {
     const actual = oracle().v3;
     for (const definition of actual.sites.filter((entry) => entry.kind.endsWith('-array'))) {
       const value = v3Ledger(definition.title);
-      const good = ((definition.bounds.minimumMs ?? 0) + definition.bounds.maximumMs!) / 2 / 0.125;
-      const raw = [good, (definition.bounds.maximumMs! + 0.01) / 0.125, good];
+      const good = ((definition.bounds.minimumMs ?? 0) + definition.bounds.maximumMs!) / 2 / 1;
+      const raw = [good, (definition.bounds.maximumMs! + 0.01) / 1, good];
       expect(() =>
         actual.record(value, value.title, definition.site, v3Provenance(definition), raw),
       ).toThrow('fixed-pace');
       const entry = value.entries[0] as V3Timing;
       expect(entry.rawWallMs).toEqual(raw);
-      expect(raw).toEqual([good, (definition.bounds.maximumMs! + 0.01) / 0.125, good]);
+      expect(raw).toEqual([good, (definition.bounds.maximumMs! + 0.01) / 1, good]);
       expect(entry.samples.map((sample) => sample.index)).toEqual([0, 1, 2]);
       expect(entry.samples.map((sample) => sample.v3Passed)).toEqual([true, false, true]);
       expect(entry.v3Outcome).toBe('FAIL');
@@ -1611,7 +1647,7 @@ describe('fixed v3 normalization over the frozen exhaustive registry', () => {
         blockly,
         definition.site,
         v3Provenance(definition),
-        [definition.kind === 'absolute-wall-model' ? 8000 : 800],
+        [definition.kind === 'absolute-wall-model' ? 1000 : 100],
         definition.kind === 'absolute-wall-model' ? 1000 : null,
       );
     }
@@ -1621,7 +1657,7 @@ describe('fixed v3 normalization over the frozen exhaustive registry', () => {
       ['schema', 'electronics-classroom-qualification-v2'],
       ['profile', 'strict-real-time'],
       ['entrypoint', entrypoint],
-      ['expectedPace', 1],
+      ['expectedPace', 0.5],
       ['registryRevision', ''],
       ['expectedSourceSha', ''],
       ['observerSha256', ''],
@@ -1800,6 +1836,52 @@ describe('v3 original acquisition boundary and complete real prefix', () => {
   });
 });
 
+describe('D13 actual capture framing precondition', () => {
+  const source = readFileSync(
+    new URL('../../e2e/electronics-classroom-timing.spec.ts', import.meta.url),
+    'utf8',
+  );
+  const parsed = ts.createSourceFile('d13.ts', source, ts.ScriptTarget.Latest, true);
+  const declaration = parsed.statements.find(
+    (node): node is ts.FunctionDeclaration =>
+      ts.isFunctionDeclaration(node) && node.name?.text === 'd13BoardInsideCaptureViewport',
+  );
+  if (!declaration) throw new Error('Actual D13 framing predicate is missing');
+  const inside = runInNewContext(
+    ts.transpileModule(declaration.getText(parsed) + '\n d13BoardInsideCaptureViewport;', {
+      compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText,
+  ) as (board: unknown, stage: unknown, viewport: unknown) => boolean;
+  const stage = { x: 0, y: 178, width: 1200, height: 822 };
+  const viewport = { width: 1600, height: 1000 };
+  const clipped = {
+    x: -41.81632614135742,
+    y: 225.14283752441406,
+    width: 363.16815185546875,
+    height: 271.27783203125,
+  };
+  it('rejects the saved clipped framing and accepts a completely contained board', () => {
+    expect(inside(clipped, stage, viewport)).toBe(false);
+    expect(inside({ ...clipped, x: 39 }, stage, viewport)).toBe(true);
+  });
+  it('rejects every clipped edge, absent geometry and nonfinite or empty dimensions', () => {
+    for (const board of [
+      null,
+      { ...clipped, x: 1190 },
+      { ...clipped, x: 39, y: 177 },
+      { ...clipped, x: 39, y: 999 },
+      { ...clipped, x: NaN },
+      { ...clipped, x: 39, width: 0 },
+      { ...clipped, x: 39, height: Infinity },
+    ])
+      expect(inside(board, stage, viewport)).toBe(false);
+    expect(inside({ ...clipped, x: 39 }, null, viewport)).toBe(false);
+    expect(inside({ ...clipped, x: 39 }, stage, null)).toBe(false);
+    expect(inside({ ...clipped, x: 39 }, { ...stage, x: 40 }, viewport)).toBe(false);
+    expect(inside({ ...clipped, x: 39 }, stage, { width: 400, height: 300 })).toBe(false);
+  });
+});
+
 describe('v3 preserves real functional publication and native observations', () => {
   // Analytic input for the actual extracted oracle. These induced records are
   // not a browser receipt and never fill missing fields in historical evidence.
@@ -1887,6 +1969,52 @@ describe('v3 preserves real functional publication and native observations', () 
     );
     expect(result.witnesses).toEqual([expect.objectContaining({ at: 150, readyAt: 120 })]);
     expect(raw).toEqual(original);
+  });
+
+  function resetStartupFixture() {
+    const raw = startupFixture();
+    raw.frames.unshift({
+      ...raw.frames[1]!,
+      at: 8,
+      requestAt: 5,
+      generationId: 6,
+      responseGenerationId: 6,
+      requestId: 'before-reset',
+    });
+    return raw;
+  }
+
+  it('retains every dark Reset startup row without borrowing a pre-action request', () => {
+    const raw = resetStartupFixture();
+    const original = structuredClone(raw);
+    const result = oracle().v3.causality(raw, 'source', 7, 10);
+    expect(result.violations).toEqual([]);
+    expect(result.startup.frames).toHaveLength(3);
+    expect(result.startup.frames.every((row) => row.status === 'DARK_STARTUP')).toBe(true);
+    expect(result.startup.h0ReadyAt).toBe(100);
+    expect(result.startup.h0RequestId).toBe('100');
+    expect(result.witnesses).toEqual([expect.objectContaining({ at: 150, readyAt: 120 })]);
+    expect(raw).toEqual(original);
+  });
+
+  it('still rejects old-generation receipts after Reset, bright pre-H0 rows and missing new H0', () => {
+    for (const invalid of ['late-old-receipt', 'bright-before-request', 'missing-new-h0']) {
+      const raw = resetStartupFixture();
+      if (invalid === 'late-old-receipt') raw.frames[0]!.at = 19;
+      if (invalid === 'bright-before-request') raw.paintFrames[0]!.brightness[0] = 80;
+      if (invalid === 'missing-new-h0') raw.frames.splice(1, 1);
+      const original = structuredClone(raw);
+      const result = oracle().v3.causality(raw, 'source', 7, 10);
+      const reason =
+        invalid === 'late-old-receipt'
+          ? 'electrical ready state already received before initial H0'
+          : invalid === 'bright-before-request'
+            ? 'native LEDs are not completely dark and ready before H0'
+            : 'initial electrical H0 is missing or invalid';
+      expect(result.violations, invalid).toContainEqual(expect.objectContaining({ reason }));
+      if (invalid === 'missing-new-h0') expect(result.startup.h0ReadyAt).toBeNull();
+      expect(raw, invalid).toEqual(original);
+    }
   });
 
   it('rejects lit, unready, obscured or incomplete native startup and advertised model state', () => {
@@ -2096,6 +2224,165 @@ describe('v3 preserves real functional publication and native observations', () 
     }
   });
 
+  it('witnesses a single millis output across adjacent native frames when its neighbour changes', () => {
+    const edges = oracle().individualMillisPaintEdges;
+    const receipt = (seq: number, levels: number[]) => ({
+      at: seq * 10,
+      previousFrameAt: (seq - 1) * 10,
+      rafSequence: seq,
+      brightness: levels,
+      images: levels.map((value, i) => ({
+        href: value ? 'on.svg' : 'off.svg',
+        lit: value > 0,
+        decoded: true,
+        visible: true,
+        unoccluded: true,
+        opacity: 1,
+        rect: { x: i, y: 2, width: 10, height: 20 },
+        hitTargets: ['led' + i],
+      })),
+      imageDiagnostics: levels.map((value, index) => ({
+        href: value ? 'on.svg' : 'off.svg',
+        resourceDecoded: true,
+        mountedLoadAt: 5,
+        mountedLoadId: index + 1,
+      })),
+    });
+    const first = receipt(1, [0, 70, 0]);
+    const next = receipt(2, [0, 70, 70]);
+    expect(edges([first, next], 1, 10)).toMatchObject([
+      { at: 10, level: 1, confirming: { at: 20, brightness: [0, 70, 70] } },
+    ]);
+    expect(edges([first, next], 2, 10)).toEqual([]);
+    expect(edges([first, next], 1, 11)).toEqual([]);
+    const invalid: Array<(row: typeof next) => void> = [
+      (row) => {
+        row.rafSequence++;
+      },
+      (row) => {
+        row.previousFrameAt--;
+      },
+      (row) => {
+        row.brightness[1] = 65;
+      },
+      (row) => {
+        row.images[1]!.href = row.imageDiagnostics[1]!.href = 'another.svg';
+      },
+      (row) => {
+        row.images[1]!.unoccluded = false;
+      },
+      (row) => {
+        row.images[1]!.decoded = false;
+      },
+      (row) => {
+        row.images[1]!.rect.x++;
+      },
+      (row) => {
+        row.imageDiagnostics[1]!.mountedLoadAt++;
+      },
+      (row) => {
+        row.imageDiagnostics[1]!.mountedLoadId++;
+      },
+      (row) => {
+        row.imageDiagnostics[1]!.mountedLoadAt = row.at + 1;
+      },
+    ];
+    for (const change of invalid) {
+      const altered = structuredClone(next);
+      change(altered);
+      expect(edges([first, altered], 1, 10)).toEqual([]);
+    }
+    const hidden = structuredClone(next);
+    hidden.images[1]!.unoccluded = false;
+    expect(edges([first, hidden, receipt(3, [0, 70, 0])], 1, 10)).toEqual([]);
+    const unidentified = [first, next].map((row) => {
+      const copy = structuredClone(row);
+      copy.imageDiagnostics[1]!.mountedLoadId = 0;
+      return copy;
+    });
+    expect(edges(unidentified, 1, 10)).toEqual([]);
+    const detachedDecoderPending = structuredClone(next);
+    detachedDecoderPending.imageDiagnostics[1]!.resourceDecoded = false;
+    expect(edges([first, detachedDecoderPending], 1, 10)).toHaveLength(1);
+  });
+
+  it('allows an owned unpublished D2 checkpoint between ready receipts without using it to witness a PNG', () => {
+    const { d2NativeWorkerWindowValid, validTemporalYield, v3 } = oracle();
+    const advance = {
+      executionStatus: 'yielded',
+      result: null,
+      diagnostics: [],
+      committedHorizonMicroseconds: 500,
+      requestedHorizonMicroseconds: 1000,
+      state: { continuation: { committedHorizonMicroseconds: 500 } },
+    };
+    const raw = startupFixture();
+    const before = { ...raw.frames[0]!, sourceMatches: true };
+    const after = { ...raw.frames[1]!, sourceMatches: true };
+    const yielded = {
+      ...before,
+      requestId: 'yield',
+      at: 110,
+      requestAt: 105,
+      executionStatus: 'yielded',
+      solved: false,
+      qualityPassed: false,
+      components: [],
+      validYield: validTemporalYield(advance),
+      committedHorizonMicroseconds: advance.committedHorizonMicroseconds,
+      requestedHorizonMicroseconds: advance.requestedHorizonMicroseconds,
+      continuationHorizonMicroseconds: advance.committedHorizonMicroseconds,
+    };
+    const frames = [before, yielded, after];
+    const dark = raw.paintRuns[0]!;
+    const paintRuns = [
+      {
+        ...dark,
+        first: { ...dark.first, at: 115, previousFrameAt: 100 },
+        lastAt: 115,
+        witnessAt: [115],
+      },
+    ];
+    expect(d2NativeWorkerWindowValid(frames, [], 7)).toBe(true);
+    const physical = v3.causality({ frames, paintRuns }, 'source', 7, 100, 120);
+    expect(physical.violations).toEqual([]);
+    expect(physical.witnesses).toEqual([
+      expect.objectContaining({ requestId: '100', readyAt: 100 }),
+    ]);
+    const onlyYield = v3.causality({ frames: [yielded], paintRuns }, 'source', 7, 100, 120);
+    expect(onlyYield.witnesses).toEqual([]);
+    expect(onlyYield.violations).toContainEqual(
+      expect.objectContaining({ reason: 'no causally preceding electrical state' }),
+    );
+
+    for (const invalid of [
+      { sourceMatches: false },
+      { generationId: 8 },
+      { responseGenerationId: 8 },
+      { executionStatus: 'fault' },
+      { executionStatus: 'unknown' },
+      { validYield: false },
+    ])
+      expect(
+        d2NativeWorkerWindowValid([frames[0]!, { ...yielded, ...invalid }, frames[2]!], [], 7),
+      ).toBe(false);
+    for (const invalid of [
+      { result: {} },
+      { result: undefined },
+      { ledTemporal: {} },
+      { diagnostics: [{ code: 'fault' }] },
+      { state: {} },
+      { state: { continuation: { committedHorizonMicroseconds: 499 } } },
+      { requestedHorizonMicroseconds: 499 },
+      { committedHorizonMicroseconds: NaN },
+    ])
+      expect(validTemporalYield({ ...advance, ...invalid })).toBe(false);
+    for (const code of ['cancelled', 'internal', 'invalid_advance'])
+      expect(d2NativeWorkerWindowValid(frames, [{ at: 110, requestId: 'failed', code }], 7)).toBe(
+        false,
+      );
+  });
+
   it('keeps the actual supersession allowance at 50 raw wall milliseconds', () => {
     const actual = oracle().v3;
     const frame = (at: number, brightness: number) => ({
@@ -2138,6 +2425,10 @@ describe('v3 preserves real functional publication and native observations', () 
     expect(actual.causality(raw(250.001), 'source', 7, 0).violations).toEqual([
       expect.objectContaining({ reason: 'electrical state superseded more than 50 ms ago' }),
     ]);
+    const individual = [{ at: 250.001, brightness: [80, 80, 80] }];
+    expect(actual.causality(raw(250), 'source', 7, 0, Infinity, individual).violations).toEqual([
+      expect.objectContaining({ reason: 'electrical state superseded more than 50 ms ago' }),
+    ]);
     expect(readyCompact).toContain('const OWNER_TEMPORAL_PUBLICATION_LAG_MS = 50;');
     expect(readyCompact).toContain(
       'const setupFrom = firstSetup.at + OWNER_TEMPORAL_PUBLICATION_LAG_MS;',
@@ -2147,9 +2438,46 @@ describe('v3 preserves real functional publication and native observations', () 
   it('retains the exact primary observer, original model guards and every acquisition outside the allowlist', () => {
     const originalObserver = readFileSync(
       new URL('../../e2e/electronics-classroom-timing.spec.ts', import.meta.url),
+      'utf8',
     );
+    const nativeAcquireStart = '      const { beforeShot, frameOffset } = await page.evaluate(\n';
+    const nativeAcquireEnd =
+      "      const name = label + (active ? '-high-' : '-low-') + attempt;\n";
+    const start = originalObserver.indexOf(nativeAcquireStart);
+    const end = originalObserver.indexOf(nativeAcquireEnd);
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    expect(originalObserver.lastIndexOf(nativeAcquireStart)).toBe(start);
+    expect(originalObserver.lastIndexOf(nativeAcquireEnd)).toBe(end);
+    // Reconstruct the frozen observer with just the previous D13 pre-screenshot
+    // handoff. All the observer, screenshots, classifier and v3 checks outside
+    // that one acquisition remain covered by the original digest.
+    const previousNativeAcquire = `      await page.waitForFunction(
+        (active) => {
+          const paint = (window as ProbeWindow).__classroomD13?.paints.at(-1);
+          return (
+            paint?.stable &&
+            paint.assetsReady &&
+            paint.ledLit === active &&
+            paint.lActive === active
+          );
+        },
+        active,
+        { timeout: 5_000 },
+      );
+      const { beforeShot, frameOffset } = await page.evaluate(() => {
+        const probe = (window as ProbeWindow).__classroomD13!;
+        return { beforeShot: probe.paints.at(-1)!, frameOffset: probe.frames.length };
+      });
+`;
+    const frozenObserver =
+      originalObserver.slice(0, start) + previousNativeAcquire + originalObserver.slice(end);
+    expect(createHash('sha256').update(frozenObserver).digest('hex')).toBe(
+      'd93b7d2fa15f6c458d291b6534841a1d1d3e9701c75623370a9a0a6e2697d5b8',
+    );
+    // Freeze the complete updated observer, including the revised acquisition.
     expect(createHash('sha256').update(originalObserver).digest('hex')).toBe(
-      'a84a5f2f9d1133c8df0223d011275a7e0fd4e936e00f47cc8acba2529b5cf2cd',
+      '17bbb85eab857bca7673dda0b596c493730b7a8a0e551ba71eb35e36d5c5018c',
     );
     expect(readyCompact).toContain(
       "if (ownerQualificationLedger?.profile === 'classroom-d13-v2') test.setTimeout(60_000);",
@@ -2503,7 +2831,7 @@ describe('actual v3 acquisition and afterEach preserve reached failures without 
         dimensions: definition.dimensions,
         expectedSourceSha256: v3LifecycleSourceSha256,
         observedProvenance: null,
-        expectedPace: 0.125,
+        expectedPace: 1,
         horizonMicroseconds: definition.horizonMicroseconds,
         waitStartedAt: 100,
         originalDeadlineAt: 5100,
@@ -2681,8 +3009,8 @@ describe('actual v3 acquisition and afterEach preserve reached failures without 
     for (const timing of actual.sites.filter((entry) => entry.title === value.title)) {
       const absolute = timing.kind === 'absolute-wall-model';
       const raw = absolute
-        ? 8000
-        : ((timing.bounds.minimumMs ?? 0) + timing.bounds.maximumMs!) / 2 / 0.125;
+        ? 1000
+        : ((timing.bounds.minimumMs ?? 0) + timing.bounds.maximumMs!) / 2 / 1;
       actual.record(
         value,
         value.title,
@@ -2871,7 +3199,7 @@ describe('prospective eighth-pace discovery and lossless transport', () => {
       expect(result.seedCalls).toBe(1);
       expect(result.ledger).toMatchObject({
         title,
-        expectedPace: 0.125,
+        expectedPace: 1,
         registryRevision: v3RegistryRevision,
       });
       for (const profile of ['strict-real-time', 'classroom-d13-v2']) {
@@ -3330,5 +3658,844 @@ describe('prospective eighth-pace discovery and lossless transport', () => {
     expect(
       (captured.worker as Array<{ generationId: number }>).map((row) => row.generationId),
     ).toEqual([0, 0, 1, 1]);
+  });
+});
+
+describe('Issue 682 durable batch and active long interval', () => {
+  const text = readFileSync(
+    new URL('../../e2e/electronics-interactions.spec.ts', import.meta.url),
+    'utf8',
+  );
+  const parsed = ts.createSourceFile('interactions.ts', text, ts.ScriptTarget.Latest, true);
+  const actualFunction = (name: string) =>
+    parsed.statements
+      .find((node) => ts.isFunctionDeclaration(node) && node.name?.text === name)!
+      .getText(parsed);
+  const compile = (source: string) =>
+    ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  type Row = { sequence: number; kind: string; at: number; [key: string]: unknown };
+  async function journal(failure?: 'write' | 'partial' | 'observe') {
+    let binding!: (_: unknown, rows: Row[]) => number;
+    let clock = 100;
+    let bytes = '';
+    let armed = false;
+    const events: string[] = [];
+    const append = (_: string, value: string, options: { flush: boolean }) => {
+      expect(options.flush).toBe(true);
+      events.push('append');
+      if (armed && failure === 'partial') bytes += value.slice(0, 13);
+      if (armed && (failure === 'write' || failure === 'partial')) throw new Error(failure);
+      bytes += value;
+      events.push('durable');
+    };
+    const create = runInNewContext(
+      compile(actualFunction('realtime682Journal') + '\nrealtime682Journal;'),
+      {
+        appendFileSync: append,
+        writeFileSync: () => {},
+        Date: { now: () => clock++ },
+      },
+    );
+    // Finish initialization before inducing a filesystem error on a browser batch.
+    const page = {
+      exposeBinding: async (_: string, callback: typeof binding) => {
+        binding = callback;
+      },
+      addInitScript: async () => {},
+    };
+    const result = await create(page, 'journal', {
+      phaseMs: 1000,
+      observe: () => {
+        events.push('observe');
+        if (armed && failure === 'observe') throw new Error('observe');
+      },
+    });
+    bytes = '';
+    events.length = 0;
+    clock = 100;
+    armed = true;
+    return { send: (rows: Row[]) => binding(null, rows), result, events, bytes: () => bytes };
+  }
+  const rows = (count = 256): Row[] =>
+    Array.from({ length: count }, (_, index) => ({
+      sequence: index + 1,
+      kind: 'paint',
+      at: index / 2,
+      value: `original-${index}`,
+    }));
+  it('samples short phases in the product RAF and excludes a later task from that paint', async () => {
+    const journalSource = actualFunction('realtime682Journal');
+    const init = journalSource.slice(
+      journalSource.indexOf('page.addInitScript(') + 'page.addInitScript('.length,
+      journalSource.indexOf('}, recordLimit);') + 1,
+    );
+    const received: Row[] = [];
+    const frames: (() => void)[] = [];
+    const tasks: (() => void)[] = [];
+    let now = 0;
+    let level = 0;
+    const host = {
+      Worker: class {},
+      __realtime682Batch: async (batch: Row[]) => received.push(...batch),
+    } as unknown as Window & {
+      __realtime682ShortCapture: (short: boolean) => void;
+      __realtime682Flush: () => Promise<unknown>;
+    };
+    const visual = { getAttribute: () => String(level) };
+    const root = {
+      querySelector: (selector: string) => (selector.startsWith('[data-led-') ? visual : null),
+    };
+    const install = runInNewContext(compile(`(${init})`), {
+      window: host,
+      document: {
+        addEventListener() {},
+        querySelector: (selector: string) =>
+          selector.startsWith('[data-component-id=') ? root : null,
+      },
+      performance: { now: () => now },
+      MutationObserver: class {
+        observe() {}
+        takeRecords() {
+          return [];
+        }
+      },
+      requestAnimationFrame: (fn: () => void) => frames.push(fn),
+      setTimeout: (fn: () => void) => tasks.push(fn),
+      queueMicrotask,
+      structuredClone,
+    });
+    install(200);
+    host.__realtime682ShortCapture(true);
+    const render = () => frames.splice(0).forEach((run) => run());
+    const deliver = () => tasks.splice(0).forEach((run) => run());
+    const product = () => {
+      level = 70;
+      frames.push(product);
+    };
+    frames.push(product);
+    render();
+    deliver();
+    now = 16;
+    render();
+    now = 18;
+    level = 0; // A Worker delivery after rendering, before the observer timer.
+    deliver();
+    now = 32;
+    render();
+    await host.__realtime682Flush();
+    const atLevel = (kind: string, at: number) =>
+      (
+        received.find((row) => row.kind === kind && (row.witnessAt ?? row.at) === at)?.leds as
+          { brightness: number }[] | undefined
+      )?.[0]?.brightness;
+    expect(atLevel('paint', 16)).toBe(70);
+    expect(atLevel('render-task-snapshot', 18)).toBe(0);
+    expect(received.filter((row) => row.kind === 'paint')).toHaveLength(1);
+    expect(received.find((row) => row.kind === 'paint')?.witnessEpoch).toBe(2);
+    deliver();
+    // Lose the last (native read) callback but keep the heartbeat, product and timer.
+    frames.pop();
+    now = 48;
+    render();
+    deliver();
+    now = 64;
+    render();
+    await host.__realtime682Flush();
+    expect(atLevel('paint', 48)).toBeUndefined();
+    expect(received.some((row) => row.kind === 'render-opportunity-missed' && row.at === 48)).toBe(
+      true,
+    );
+  });
+  it('writes identical per-row envelopes in one flushed append before every observer and ACK', async () => {
+    const run = await journal();
+    const batch = rows();
+    expect(run.send(batch)).toBe(256);
+    expect(run.bytes()).toBe(
+      batch
+        .map((data, index) => JSON.stringify({ kind: 'browser', nodeAt: 100 + index, data }) + '\n')
+        .join(''),
+    );
+    expect(run.events).toEqual(['append', 'durable', ...Array(256).fill('observe')]);
+    expect(run.send([{ sequence: 257, kind: 'paint', at: 129 }])).toBe(257);
+  });
+  it.each(['gap', 'NaN', 'serialization', 'empty', 'oversized'] as const)(
+    'rejects the whole %s batch without append, observation or later ACK',
+    async (failure) => {
+      const run = await journal();
+      const batch = rows(3);
+      if (failure === 'gap') batch[2]!.sequence = 5;
+      if (failure === 'NaN') batch[2]!.at = NaN;
+      if (failure === 'serialization') batch[2]!.value = BigInt(1);
+      expect(() =>
+        run.send(failure === 'empty' ? [] : failure === 'oversized' ? rows(257) : batch),
+      ).toThrow();
+      expect(run.bytes()).toBe('');
+      expect(run.events).toEqual([]);
+      expect(() => run.send(rows(1))).toThrow('no ACK');
+    },
+  );
+  it.each(['write', 'partial'] as const)(
+    'retains %s failure without observation or a subsequent ACK',
+    async (failure) => {
+      const run = await journal(failure);
+      expect(() => run.send(rows(2))).toThrow(failure);
+      expect(run.events).toEqual(['append']);
+      expect(run.result.records).toEqual([]);
+      expect(run.result.errors).toEqual([`Error: ${failure}`]);
+      const original = run.bytes();
+      expect(() => run.send(rows(2))).toThrow('no ACK');
+      expect(run.bytes()).toBe(original);
+    },
+  );
+  it('latches an observer failure after durability without a later duplicate append or ACK', async () => {
+    const run = await journal('observe');
+    const batch = rows(2);
+    expect(() => run.send(batch)).toThrow('observe');
+    expect(run.events).toEqual(['append', 'durable', 'observe']);
+    expect(run.result.errors).toEqual(['Error: observe']);
+    const originals = run.bytes();
+    expect(originals.split('\n')).toHaveLength(3);
+    expect(() => run.send(batch)).toThrow('no ACK');
+    expect(run.bytes()).toBe(originals);
+    expect(run.events).toEqual(['append', 'durable', 'observe']);
+  });
+  it('compares short30 with a complete native frame trace while preserving exact electrical duty', () => {
+    const check = runInNewContext(
+      compile(actualFunction('realtime682ShortCycleAudit') + '\nrealtime682ShortCycleAudit;'),
+    );
+    const electrical = Array.from({ length: 21 }, (_, index) => ({
+      at: 2 + Math.floor(index / 2) * 60_005 + (index % 2) * 30_002,
+      high: index % 2 === 0,
+    }));
+    const refresh = 1000 / 60;
+    // Two 0.1 ms changes to when the screen refreshes can move a correct
+    // transition by a full frame while the cadence still satisfies the gate.
+    const samples = Array.from({ length: 38 }, (_, index) => ({
+      at: 0.003 + index * refresh + (index === 18 || index === 36 ? 0.1 : 0),
+      epoch: index + 1,
+    }));
+    const opportunities = samples.map(({ at, epoch }) => ({ at: at - 0.001, epoch }));
+    const native = electrical.map(({ at, high }) => ({
+      at: samples.find((sample) => sample.at >= at / 1000)!.at,
+      high,
+    }));
+    const complete = { samples, opportunities };
+    const correct = check(30, 0, electrical, native, 10, complete);
+    expect(correct.errors).toEqual([]);
+    expect(correct.physicalDuty).toBe(correct.expectedDuty);
+    expect(correct.duty).toBeCloseTo(0.555296, 5);
+    expect(correct.sampledExpectedDuty).toBe(correct.duty);
+    expect(Math.abs(correct.duty - correct.expectedDuty)).toBeGreaterThan(correct.dutyBound);
+    expect(correct.dutyBound).toBeCloseTo(0.04777546);
+
+    const missing = samples.filter(({ epoch }) => epoch !== 7);
+    expect(
+      check(30, 0, electrical, native, 10, { ...complete, samples: missing }).errors,
+    ).toContain('incomplete-native-raf');
+    expect(
+      check(30, 0, electrical, native, 10, { ...complete, opportunities: opportunities.slice(1) })
+        .errors,
+    ).toContain('incomplete-native-raf');
+    expect(
+      check(30, 0, electrical, native, 10, { ...complete, samples: samples.slice(0, -2) }).errors,
+    ).toContain('incomplete-native-raf');
+    const unattested = native.map((edge, index) =>
+      index === 1 ? { ...edge, at: edge.at + 0.1 } : edge,
+    );
+    expect(check(30, 0, electrical, unattested, 10, complete).errors).toContain(
+      'incomplete-native-raf',
+    );
+    const incorrect = electrical.map((edge, index) =>
+      index === 1 ? { ...edge, at: edge.at + 1 } : edge,
+    );
+    expect(check(30, 0, incorrect, native, 10, complete).errors).toEqual(
+      expect.arrayContaining(['electrical-front-1', 'electrical-duty']),
+    );
+    expect(check(30, 0, electrical, native.slice(0, -1), 10, complete).errors).toContain(
+      'missing-front',
+    );
+  });
+  const long = runInNewContext(
+    compile(
+      actualFunction('realtime682ShortCycleAudit') +
+        '\n' +
+        actualFunction('createRealtime682LongAudit') +
+        '\ncreateRealtime682LongAudit;',
+    ),
+  );
+  it.each(['render-opportunity-missed', 'render-opportunity-late'])(
+    'retains %s as a failure only inside the active interval',
+    (kind) => {
+      const evaluate = (at: number) => {
+        const audit = long(1000, 'source');
+        audit.envelope({ kind: 'start-action', data: { at: 0 } });
+        audit.accept({
+          sequence: 1,
+          kind: 'response',
+          source: 'source',
+          at: 1,
+          ok: true,
+          generation: 1,
+          requestGeneration: 1,
+          computeMs: 0,
+          advance: {
+            executionStatus: 'ready',
+            requestedHorizonMicroseconds: 0,
+            committedHorizonMicroseconds: 0,
+            result: { solved: true, quality: { passed: true } },
+            diagnostics: [],
+            ledTemporal: {
+              fromMicroseconds: 0,
+              toMicroseconds: 0,
+              components: ['led0', 'led1', 'led2'].map((componentId) => ({
+                componentId,
+                samples: [{ atMicroseconds: 0, brightness: 0, current: 0 }],
+              })),
+            },
+          },
+        });
+        audit.envelope({ kind: 'long-stop-action', data: { at: 10 } });
+        audit.accept({ sequence: 2, kind, at });
+        return audit.finish();
+      };
+      expect(evaluate(9).errors).toContain('unobserved-render-opportunity');
+      for (const at of [10, 11]) {
+        const result = evaluate(at);
+        expect(result.errors).not.toContain('unobserved-render-opportunity');
+        expect(result.errors).toContain('missing-native-Stop');
+        expect(result.errors).toContain('incomplete-final-ACK');
+        expect(result.sequence).toBe(2);
+      }
+    },
+  );
+});
+
+describe('Issue 682 native pointer receipt', () => {
+  const text = readFileSync(
+    new URL('../../e2e/electronics-interactions.spec.ts', import.meta.url),
+    'utf8',
+  );
+  const parsed = ts.createSourceFile('interactions.ts', text, ts.ScriptTarget.Latest, true);
+  const release = parsed.statements.find(
+    (node) => ts.isFunctionDeclaration(node) && node.name?.text === 'realtime682ButtonRelease',
+  )!;
+  const check = runInNewContext(
+    ts.transpileModule(release.getText(parsed) + '\nrealtime682ButtonRelease;', {
+      compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText,
+  ) as (rows: Record<string, unknown>[]) => boolean;
+  const start = text.indexOf('    const buttonPointers = new Set<number>();');
+  const end = text.indexOf('    const visible =', start);
+  function capture() {
+    const listeners = new Map<string, (event: unknown) => void>();
+    const rows: Record<string, unknown>[] = [];
+    class Target {
+      tagName = 'rect';
+      id = '';
+      constructor(
+        readonly component: string | null,
+        readonly stage = true,
+      ) {}
+      closest(selector: string) {
+        if (selector === '[data-component-id]') return this.component ? this : null;
+        if (selector === '.workbench-stage') return this.stage ? this : null;
+        return null;
+      }
+      getAttribute(name: string) {
+        return name === 'data-component-id' ? this.component : 'raw-stage-class';
+      }
+    }
+    runInNewContext(
+      ts.transpileModule(text.slice(start, end), {
+        compilerOptions: { target: ts.ScriptTarget.ES2022 },
+      }).outputText,
+      {
+        document: {
+          addEventListener: (type: string, listener: (event: unknown) => void) =>
+            listeners.set(type, listener),
+        },
+        HTMLInputElement: class {},
+        push: (kind: string, row: Record<string, unknown>) => rows.push({ kind, ...row }),
+      },
+    );
+    const emit = (type: string, component: string | null, pointerId = 7, trusted = true) =>
+      listeners.get(type)!({
+        target: new Target(component),
+        pointerId,
+        buttons: type === 'pointerdown' ? 1 : 0,
+        isTrusted: trusted,
+      });
+    return { rows, emit };
+  }
+  it('retains the actual stage release separately from its genuine button origin', () => {
+    const { rows, emit } = capture();
+    emit('pointerdown', 'button-682');
+    emit('pointerup', null);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toMatchObject({
+      target: 'stage',
+      pointerOrigin: 'button-682',
+      pointerId: 7,
+      buttons: 0,
+      trusted: true,
+      rawTarget: { component: null, stage: true, className: 'raw-stage-class' },
+    });
+    expect(check(rows)).toBe(true);
+  });
+  it('rejects absent, orphan, mismatched, untrusted and cancelled releases', () => {
+    const { rows, emit } = capture();
+    emit('pointerdown', 'button-682');
+    emit('pointerup', null);
+    expect(check(rows.slice(0, 1))).toBe(false);
+    expect(check(rows.slice(1))).toBe(false);
+    for (const mutation of [
+      { pointerId: 8 },
+      { trusted: false },
+      { buttons: 1 },
+      { type: 'pointercancel' },
+    ])
+      expect(check([rows[0]!, { ...rows[1]!, ...mutation }])).toBe(false);
+    expect(check([{ ...rows[0]!, trusted: false }, rows[1]!])).toBe(false);
+  });
+  it('cancellation clears the actual capture and cannot be redeemed by a later release', () => {
+    const { rows, emit } = capture();
+    emit('pointerdown', 'button-682');
+    emit('pointercancel', null);
+    emit('pointerup', null);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]!.type).toBe('pointercancel');
+    expect(check(rows)).toBe(false);
+  });
+  it('never invents a stage release without a genuine down for that pointer', () => {
+    const { rows, emit } = capture();
+    emit('pointerdown', 'button-682');
+    emit('pointerup', null, 8);
+    expect(rows).toHaveLength(1);
+    expect(check(rows)).toBe(false);
+  });
+});
+
+// Execute the native pixel classifier and phase-credit seam from the canonical
+// browser test, within this already-gated adversarial qualification suite.
+const nativeText = readFileSync(
+  new URL('../../e2e/electronics-classroom-timing.spec.ts', import.meta.url),
+  'utf8',
+);
+const nativeSource = ts.createSourceFile('native.ts', nativeText, ts.ScriptTarget.Latest, true);
+const nativeDeclarations = nativeSource.statements.filter(
+  (node) =>
+    ts.isFunctionDeclaration(node) &&
+    node.name &&
+    ['classifyNativePng', 'qualifyNativeObservedPhase', 'nativeSamples'].includes(node.name.text),
+);
+if (nativeDeclarations.length !== 3) throw new Error('Missing actual native qualification seam');
+function nativeQualificationOracle(globals: Record<string, unknown> = {}) {
+  return runInNewContext(
+    ts.transpileModule(
+      nativeDeclarations.map((node) => node.getText(nativeSource)).join('\n') +
+        '\n({ classify: classifyNativePng, qualify: qualifyNativeObservedPhase, samples: nativeSamples })',
+      { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+    ).outputText,
+    globals,
+  );
+}
+const nativeOracle = nativeQualificationOracle();
+function nativeFixture() {
+  const rect = { x: 1, y: 1, width: 20, height: 20 };
+  const paint = {
+    at: 100,
+    previousAt: 90,
+    stable: true,
+    assetsReady: true,
+    running: 'running',
+    ledLit: true,
+    lActive: true,
+    led: { rect },
+    board: { rect },
+    lRect: rect,
+  };
+  const expected = {
+    epoch: 3,
+    source: 'canonical sketch',
+    workerId: 3,
+    generationId: 5,
+    projectSessionId: 'same-session',
+  };
+  const frame = {
+    at: 120,
+    status: 'ready',
+    solved: true,
+    quality: { passed: true },
+    source: expected.source,
+    loadedSource: expected.source,
+    workerId: 3,
+    generationId: 5,
+    requestedGenerationId: 5,
+    projectSessionId: expected.projectSessionId,
+    committedUs: 100000,
+    requestedUs: 100000,
+    continuationUs: 100000,
+    d13Voltage: 0 as number | null,
+    components: [
+      {
+        componentId: 'led0',
+        voltageDrop: 0,
+        current: 0,
+        brightness: 0,
+        terminalVoltages: {} as Record<string, number>,
+      },
+      {
+        componentId: 'uno',
+        voltageDrop: 0,
+        current: 0,
+        terminalVoltages: { d13: 0 } as Record<string, number>,
+      },
+    ],
+  };
+  const highFrame = {
+    ...frame,
+    at: 260,
+    committedUs: 200000,
+    requestedUs: 200000,
+    continuationUs: 200000,
+    d13Voltage: 5,
+    components: [
+      { ...frame.components[0]!, current: 0.01, brightness: 100 },
+      { ...frame.components[1]!, terminalVoltages: { d13: 5 } },
+    ],
+  };
+  const capture = {
+    epoch: 3,
+    source: expected.source,
+    capturedAt: 400,
+    frames: [frame, highFrame],
+    paints: [
+      { ...paint, at: 160, previousAt: 140, ledLit: false, lActive: false },
+      { ...paint, at: 300, previousAt: 280 },
+    ],
+    errors: [] as object[],
+    observerErrors: [] as string[],
+    clicks: [] as object[],
+  };
+  const points = [0, 1, 2, 3].map((x) => ({ x, y: 0, low: [0, 0, 0], high: [200, 200, 200] }));
+  const references = { width: 4, height: 1, led: points, l: points };
+  const png = (active: boolean) => ({
+    width: 4,
+    height: 1,
+    data: Buffer.from(
+      Array.from({ length: 4 }, () => (active ? [200, 200, 200, 255] : [0, 0, 0, 255])).flat(),
+    ),
+  });
+  return { paint, expected, capture, references, png };
+}
+describe('native photographed phase qualification', () => {
+  it('credits exact LOW under a HIGH request and requires HIGH and LOW across the set', () => {
+    const f = nativeFixture();
+    const observed = new Set<string>();
+    for (const active of [false, true]) {
+      const pixels = nativeOracle.classify(f.png(active), f.references);
+      const phase = nativeOracle.qualify(
+        pixels.observedPhase,
+        f.paint,
+        f.capture,
+        f.expected,
+        true,
+      );
+      if (phase) observed.add(phase);
+    }
+    expect([...observed]).toEqual(['LOW', 'HIGH']);
+    expect(nativeText).toContain('observedPhases.add(qualifiedObservedPhase)');
+    expect(nativeText).toContain('if (!observedPhases.has(required))');
+    expect(nativeText).not.toContain('pixels.observedPhase === requestedPhase');
+  });
+  it('runs the actual capture-set caller with LOW under HIGH request and HIGH under LOW requests', async () => {
+    const f = nativeFixture();
+    const reports: Array<Record<string, unknown>> = [];
+    let shots = 0;
+    let now = 0;
+    let nextId = 0;
+    let expireWithoutPhase = false;
+    const frames = new Map<number, () => void>();
+    const timers = new Map<number, () => void>();
+    const browserProbe = {
+      ...f.capture,
+      paints: [f.paint],
+      frames: f.capture.frames.map((frame) => JSON.stringify(frame)),
+    };
+    const oracle = nativeQualificationOracle({
+      window: {
+        __classroomD13: browserProbe,
+        setTimeout: (callback: () => void, delay: number) => {
+          expect(delay).toBe(5_000);
+          timers.set(++nextId, callback);
+          return nextId;
+        },
+      },
+      clearTimeout: (id: number) => timers.delete(id),
+      requestAnimationFrame: (callback: () => void) => {
+        frames.set(++nextId, callback);
+        return nextId;
+      },
+      cancelAnimationFrame: (id: number) => frames.delete(id),
+      performance: { now: () => now },
+      nativeAssetBasis: () => ({}),
+      nativeReferences: async () => f.references,
+      PNG: { sync: { read: (png: unknown) => png } },
+      artifactRoot: 'artifacts',
+      resolve: (...parts: string[]) => parts.join('/'),
+      persist: (_name: string, report: Record<string, unknown>) => reports.push(report),
+      test: { info: () => ({ attach: async () => {} }) },
+    });
+    const page = {
+      evaluate: async (
+        read: (argument?: unknown) => unknown,
+        argument?: { active?: boolean; phaseMs?: number; epoch?: number; source?: string },
+      ) => {
+        const active = argument?.active;
+        if (active === undefined) {
+          now = f.capture.capturedAt;
+          return read(argument);
+        }
+        browserProbe.frames = [];
+        const opposite = { ...f.paint, at: 68, previousAt: 52, ledLit: !active, lActive: !active };
+        const onset = {
+          ...f.paint,
+          at: 84,
+          previousAt: 68,
+          stable: false,
+          ledLit: active,
+          lActive: active,
+        };
+        const latest = { ...f.paint, previousAt: 84, ledLit: active, lActive: active };
+        const nextFrame = (paints: typeof browserProbe.paints, at: number) => {
+          expect(frames.size).toBe(1);
+          const [id, run] = frames.entries().next().value!;
+          frames.delete(id);
+          browserProbe.paints = paints;
+          now = at;
+          run();
+        };
+        const pending = read(argument);
+        // Archived LOW capture attempts had already changed to HIGH. Also reject a
+        // stale same-phase plateau, foreign evidence and a too-late leading pair.
+        nextFrame([opposite, onset, { ...latest, ledLit: !active, lActive: !active }], 101);
+        nextFrame([{ ...opposite, ledLit: active, lActive: active }, onset, latest], 101);
+        browserProbe.source = 'superseded sketch';
+        nextFrame([opposite, onset, latest], 101);
+        browserProbe.source = f.expected.source;
+        browserProbe.epoch = f.expected.epoch + 1;
+        nextFrame([opposite, onset, latest], 101);
+        browserProbe.epoch = f.expected.epoch;
+        nextFrame([opposite, onset, latest], 336);
+        if (expireWithoutPhase) {
+          expect(timers.size).toBe(1);
+          const [id, expire] = timers.entries().next().value!;
+          timers.delete(id);
+          expire();
+        } else {
+          nextFrame([opposite, onset, latest], 101);
+        }
+        expect(frames.size).toBe(0);
+        expect(timers.size).toBe(0);
+        return pending;
+      },
+      screenshot: async () => {
+        browserProbe.paints = f.capture.paints;
+        browserProbe.frames = f.capture.frames.map((frame) => JSON.stringify(frame));
+        return f.png(shots++ !== 0);
+      },
+    };
+    expect(
+      await oracle.samples(page, 'matrix-300', { ...f.capture, frames: f.capture.frames }),
+    ).toEqual([]);
+    expect(shots).toBe(5); // Same original per-request three-attempt budget.
+    expect(reports[0]).toMatchObject({
+      requestedPhase: 'HIGH',
+      qualifiedObservedPhase: 'LOW',
+      unambiguousPhase: true,
+    });
+    expect(reports[2]).toMatchObject({
+      requestedPhase: 'LOW',
+      qualifiedObservedPhase: 'HIGH',
+      unambiguousPhase: true,
+    });
+    shots = 1;
+
+    expect(
+      await oracle.samples(page, 'only-high', { ...f.capture, frames: f.capture.frames }),
+    ).toEqual(['native image never captured an unambiguous LOW phase']);
+    // LOW pixels and LOW DOM still cannot qualify when every electrical receipt is HIGH.
+    f.capture.frames[0] = { ...f.capture.frames[1]!, at: 120 };
+    shots = 0;
+    expect(
+      await oracle.samples(page, 'runtime-only-high', { ...f.capture, frames: f.capture.frames }),
+    ).toEqual(['native image never captured an unambiguous LOW phase']);
+
+    expireWithoutPhase = true;
+    const shotsBeforeTimeout = shots;
+    await expect(
+      oracle.samples(page, 'no-fresh-phase', { ...f.capture, frames: f.capture.frames }),
+    ).rejects.toThrow('No fresh live phase for native D13 capture');
+    expect(shots).toBe(shotsBeforeTimeout);
+  });
+  it.each(['UNKNOWN', 'MISMATCH'])('rejects %s regardless of stable DOM witnesses', (phase) => {
+    const f = nativeFixture();
+    expect(nativeOracle.qualify(phase, f.paint, f.capture, f.expected, true)).toBeNull();
+  });
+  it.each([
+    'missing LOW witness',
+    'unstable witness',
+    'unready assets',
+    'witness before interval',
+    'witness after interval',
+    'previous witness outside interval',
+    'epoch',
+    'source',
+    'worker',
+    'generation',
+    'requested generation',
+    'session',
+    'loaded source',
+    'frame source',
+    'failed electrical quality',
+    'unsolved',
+    'non-ready',
+    'no frames',
+    'frame before interval',
+    'frame after interval',
+    'error',
+    'observer error',
+    'new action',
+    'geometry',
+    'opposite runtime phase',
+    'missing LED',
+    'missing Uno',
+    'missing runtime D13',
+    'missing board D13',
+    'missing brightness',
+    'invalid forward current',
+    'incomplete model horizon',
+  ])('rejects invalid evidence: %s', (defect) => {
+    const f = nativeFixture();
+    const low = f.capture.paints[0]!;
+    const frame = f.capture.frames[0]!;
+    switch (defect) {
+      case 'opposite runtime phase':
+        f.capture.frames[0] = { ...f.capture.frames[1]!, at: frame.at };
+        break;
+      case 'missing LED':
+        frame.components = frame.components.filter((component) => component.componentId !== 'led0');
+        break;
+      case 'missing Uno':
+        frame.components = frame.components.filter((component) => component.componentId !== 'uno');
+        break;
+      case 'missing runtime D13':
+        frame.d13Voltage = null;
+        break;
+      case 'missing board D13':
+        frame.components[1]!.terminalVoltages = {};
+        break;
+      case 'missing brightness':
+        delete frame.components[0]!.brightness;
+        break;
+      case 'invalid forward current':
+        frame.components[0]!.current = 0.01;
+        break;
+      case 'incomplete model horizon':
+        frame.continuationUs--;
+        break;
+      case 'missing LOW witness':
+        low.ledLit = true;
+        break;
+      case 'unstable witness':
+        low.stable = false;
+        break;
+      case 'unready assets':
+        low.assetsReady = false;
+        break;
+      case 'witness before interval':
+        low.at = 99;
+        break;
+      case 'witness after interval':
+        low.at = 401;
+        break;
+      case 'previous witness outside interval':
+        low.previousAt = 99;
+        break;
+      case 'epoch':
+        f.capture.epoch++;
+        break;
+      case 'source':
+        f.capture.source = 'stale';
+        break;
+      case 'worker':
+        frame.workerId++;
+        break;
+      case 'generation':
+        frame.generationId++;
+        break;
+      case 'requested generation':
+        frame.requestedGenerationId++;
+        break;
+      case 'session':
+        frame.projectSessionId = 'stale';
+        break;
+      case 'loaded source':
+        frame.loadedSource = 'stale';
+        break;
+      case 'frame source':
+        frame.source = 'stale';
+        break;
+      case 'failed electrical quality':
+        frame.quality.passed = false;
+        break;
+      case 'unsolved':
+        frame.solved = false;
+        break;
+      case 'non-ready':
+        frame.status = 'failed';
+        break;
+      case 'no frames':
+        f.capture.frames = [];
+        break;
+      case 'frame before interval':
+        frame.at = 99;
+        break;
+      case 'frame after interval':
+        frame.at = 401;
+        break;
+      case 'error':
+        f.capture.errors.push({});
+        break;
+      case 'observer error':
+        f.capture.observerErrors.push('observer failed');
+        break;
+      case 'new action':
+        f.capture.clicks.push({});
+        break;
+    }
+    expect(
+      nativeOracle.qualify('LOW', f.paint, f.capture, f.expected, defect !== 'geometry'),
+    ).toBeNull();
+  });
+  it.each([
+    'dimensions',
+    'transparent pixels',
+    'ambiguous pixels',
+    'reference separation',
+    'reference coordinates',
+  ])('rejects invalid PNG/reference proof: %s', (defect) => {
+    const f = nativeFixture();
+    const png = f.png(false);
+    if (defect === 'dimensions') f.references.width++;
+    if (defect === 'transparent pixels') png.data[3] = 0;
+    if (defect === 'ambiguous pixels') png.data.fill(100);
+    if (defect === 'reference separation')
+      for (const point of f.references.led) point.high = point.low;
+    if (defect === 'reference coordinates') f.references.led[0]!.x = -1;
+    const pixels = nativeOracle.classify(png, f.references);
+    expect(
+      nativeOracle.qualify(pixels.observedPhase, f.paint, f.capture, f.expected, true),
+    ).toBeNull();
   });
 });

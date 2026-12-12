@@ -4,20 +4,26 @@ import type {
   ElectronicsLedTemporalComponent,
   ElectronicsLedTemporalObservation,
   ElectronicsLedTemporalSample,
+  ElectronicsSevenSegmentTemporal,
 } from '@asa-lab/electronics/engine';
 import type { SolveResult } from '../api';
 
 // A complete observation can be 25 ms apart. Two distinct phases must each fit
 // the available cadence; the monitor's frame rate cannot restore omitted states.
 export const LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS = 25_000;
+// Optical averaging is separate from the complete-observation producer cadence.
+// A 20 ms held phase is visible at 60 Hz; genuinely sub-frame cycles retain
+// their integrated brightness from actual complete electrical history.
+const FAST_PHASE_MICROSECONDS = 16_667;
 // Two complete cycles plus the current phase, including near the cadence limit.
 const HISTORY_MICROSECONDS = 5 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS;
 const MAX_HISTORY_SAMPLES = 513;
-// One deliberately shared classroom clock. Electrical instruction time is unchanged.
-export const ELECTRONICS_CLASSROOM_PACE = 0.125;
+const DISPLAY_SEGMENTS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'dp'];
+// One wall microsecond advances one physical microsecond; instruction time is unchanged.
+export const ELECTRONICS_CLASSROOM_PACE = 1;
 // Keep the requested future window within 50 ms of wall time at the shared pace.
 // This demand bound is separate from the unchanged optical phase classification.
-export const ELECTRONICS_CLASSROOM_LOOKAHEAD_MICROSECONDS = 6_250;
+export const ELECTRONICS_CLASSROOM_LOOKAHEAD_MICROSECONDS = 50_000;
 
 export function classroomRequestedHorizon(
   hostOffsetMicroseconds: number,
@@ -38,13 +44,33 @@ export interface LedPresentationFrame {
   readonly atMicroseconds: number;
   readonly brightness: ReadonlyMap<string, number>;
   readonly arduinoLStates: ReadonlyMap<string, boolean>;
+  readonly sevenSegmentBrightness?: ReadonlyMap<string, Readonly<Record<string, number>>>;
 }
 
-function sameOpticalFrame(left: LedPresentationFrame, right: LedPresentationFrame): boolean {
+export interface LedNativeAssetFrame extends Omit<LedPresentationFrame, 'token'> {
+  readonly generation: number;
+}
+
+function sameLedBrightness(
+  left: ReadonlyMap<string, number>,
+  right: ReadonlyMap<string, number>,
+): boolean {
   return (
-    left.brightness.size === right.brightness.size &&
-    [...left.brightness].every(
-      ([id, value]) => Math.round(value) === Math.round(right.brightness.get(id) ?? -1),
+    left.size === right.size &&
+    [...left].every(([id, value]) => Math.round(value) === Math.round(right.get(id) ?? -1))
+  );
+}
+
+export function sameOpticalFrame(left: LedPresentationFrame, right: LedPresentationFrame): boolean {
+  return (
+    sameLedBrightness(left.brightness, right.brightness) &&
+    (left.sevenSegmentBrightness?.size ?? 0) === (right.sevenSegmentBrightness?.size ?? 0) &&
+    [...(left.sevenSegmentBrightness ?? [])].every(([id, branches]) =>
+      DISPLAY_SEGMENTS.every(
+        (segment) =>
+          Math.round(branches[segment]!) ===
+          Math.round(right.sevenSegmentBrightness?.get(id)?.[segment] ?? -1),
+      ),
     ) &&
     left.arduinoLStates.size === right.arduinoLStates.size &&
     [...left.arduinoLStates].every(([id, value]) => right.arduinoLStates.get(id) === value)
@@ -52,6 +78,11 @@ function sameOpticalFrame(left: LedPresentationFrame, right: LedPresentationFram
 }
 
 type HeldPresentationSample = ElectronicsLedTemporalSample | ElectronicsArduinoIndicatorSample;
+
+interface HeldHistory<T extends HeldPresentationSample> {
+  readonly samples: readonly T[];
+  readonly completeSince: number;
+}
 
 function heldValue(sample: HeldPresentationSample): number {
   return 'voltage' in sample ? sample.voltage : sample.brightness;
@@ -151,20 +182,21 @@ function validComponent(
         transitions === component.transitionCount;
 }
 
-function recentSamples<T extends HeldPresentationSample>(
-  previous: readonly T[] | undefined,
+function retainHistory<T extends HeldPresentationSample>(
+  previous: HeldHistory<T> | undefined,
   component: { readonly samples: readonly T[]; readonly truncated: boolean },
+  from: number,
   to: number,
   cursor = to,
-): readonly T[] {
+): HeldHistory<T> {
   const first = component.samples[0]!;
-  const previousEnd = previous?.at(-1);
+  const previousEnd = previous?.samples.at(-1);
   const continuous =
     !component.truncated &&
     previousEnd?.atMicroseconds === first.atMicroseconds &&
     sameState(previousEnd, first);
   const combined = continuous
-    ? [...previous!.slice(0, -1), ...component.samples]
+    ? [...previous!.samples.slice(0, -1), ...component.samples]
     : [...component.samples];
   const samples: T[] = [];
   for (let index = 0; index < combined.length; index++) {
@@ -176,7 +208,10 @@ function recentSamples<T extends HeldPresentationSample>(
   const firstRecent = samples.findIndex(
     (sample) => sample.atMicroseconds >= cursor - HISTORY_MICROSECONDS,
   );
-  return samples.slice(Math.max(0, firstRecent - 1, samples.length - MAX_HISTORY_SAMPLES));
+  return {
+    samples: samples.slice(Math.max(0, firstRecent - 1, samples.length - MAX_HISTORY_SAMPLES)),
+    completeSince: component.truncated ? to : continuous ? previous!.completeSince : from,
+  };
 }
 
 function fastCycleBrightness(samples: readonly ElectronicsLedTemporalSample[], to: number) {
@@ -189,10 +224,10 @@ function fastCycleBrightness(samples: readonly ElectronicsLedTemporalSample[], t
   // about the programme, GPIO level or host timer supplies a missing edge.
   if (edges.length < 5) return undefined;
   const recent = edges.slice(-5);
-  if (to - recent[4]! >= LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS) return undefined;
+  if (to - recent[4]! >= FAST_PHASE_MICROSECONDS) return undefined;
   for (let index = 1; index < recent.length; index++) {
     const phase = recent[index]! - recent[index - 1]!;
-    if (phase <= 0 || phase >= LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS) return undefined;
+    if (phase <= 0 || phase >= FAST_PHASE_MICROSECONDS) return undefined;
   }
   const start = recent[0]!;
   const end = recent[4]!;
@@ -208,58 +243,132 @@ function fastCycleBrightness(samples: readonly ElectronicsLedTemporalSample[], t
 
 /** Only accepted optical observations are retained; electrical results stay untouched. */
 export class LedTemporalPresentation {
-  private committed: number | null = null;
-  private histories = new Map<string, readonly ElectronicsLedTemporalSample[]>();
-  private completeSince = new Map<string, number>();
-  private indicatorHistories = new Map<string, readonly ElectronicsArduinoIndicatorSample[]>();
-  private indicatorCompleteSince = new Map<string, number>();
-  private cursor: number | null = null;
-  private sampledAt: number | null = null;
-  private frameSequence = 0;
-  private generation = 0;
-  private animationFrame = 0;
-  private committedAnimationFrame = -3;
-  private presentedFrame: LedPresentationFrame | null = null;
-  private pendingFrame: LedPresentationFrame | null = null;
-  private snapshot: Omit<LedPresentationFrame, 'token'> | null = null;
-  private reanchors = 0;
+  private a: number | null = null;
+  private b = new Map<string, HeldHistory<ElectronicsLedTemporalSample>>();
+  private c = new Map<string, HeldHistory<ElectronicsArduinoIndicatorSample>>();
+  private d: number | null = null;
+  private e: { w: number; m: number } | null = null;
+  private f = 0;
+  private g = 0;
+  private h = 0;
+  private i = -3;
+  private j: LedPresentationFrame | null = null;
+  private k: LedPresentationFrame | null = null;
+  private l: Omit<LedPresentationFrame, 'token'> | null = null;
+  private m = 0;
+  private displays = new Map<string, Map<string, HeldHistory<ElectronicsLedTemporalSample>>>();
+  private displayFailures = new Map<string, number>();
+  private playbackRate = 1;
+  private pacingChanged = false;
+  private paceFrame: LedPresentationFrame | null = null;
+  private elapsedFrame: { readonly proposal: LedPresentationFrame; readonly slot: number } | null =
+    null;
+  private elapsedAckSlot = -1;
+  private distinctCommitWallMicroseconds: number | null = null;
+  private firstRafAfterCommit: number | null = null;
+  private opticalTransitions: 0 | 1 | 2 = 0;
+
+  /** Reanchor only this host adapter; pending frames retain their original ACK. */
+  setPlaybackRate(rate: number, wallMicroseconds: number): void {
+    this.playbackRate = rate;
+    this.pacingChanged = true;
+    this.paceFrame = this.k;
+    if (this.d !== null) this.e = { w: wallMicroseconds, m: this.presentedMicroseconds };
+  }
 
   /** A discontinuity is observable evidence, never successful phase preservation. */
   get reanchorCount(): number {
-    return this.reanchors;
+    return this.m;
   }
 
   /** The cap follows acknowledged display, never a prepared future asset. */
   get presentedMicroseconds(): number {
-    return this.presentedFrame?.atMicroseconds ?? 0;
+    return this.j?.atMicroseconds ?? 0;
   }
 
   get preparedFrame(): LedPresentationFrame | null {
-    return this.pendingFrame;
+    return this.k;
   }
 
   get displayedFrame(): LedPresentationFrame | null {
-    return this.presentedFrame;
+    return this.j;
+  }
+
+  /**
+   * Read the nearest native resource need in already accepted history. This is
+   * not a display frame: it has no ACK token and cannot advance the cursor or
+   * count a RAF. In particular, an intermediate HIGH must not be skipped just
+   * because the accepted endpoint has returned LOW before the next paint.
+   */
+  get nextNativeAssetFrame(): LedNativeAssetFrame | null {
+    return this.nextNativeAssetFrameAt();
+  }
+
+  /** Resource demand can follow wall time without preparing or acknowledging a frame. */
+  nextNativeAssetFrameAt(wallMicroseconds?: number): LedNativeAssetFrame | null {
+    if (this.d === null || this.a === null) return null;
+    const target =
+      wallMicroseconds === undefined || this.e === null
+        ? this.d
+        : Math.min(
+            this.a,
+            Math.max(
+              this.d,
+              this.e.m + Math.floor(Math.max(0, wallMicroseconds - this.e.w) * this.playbackRate),
+            ),
+          );
+    const times = new Set([target, this.a]);
+    if (!this.l) {
+      for (const { samples } of this.b.values()) {
+        for (const sample of samples) {
+          // Native brightness can change at a solved sample or when the
+          // existing fast-cycle policy expires into the real held state.
+          for (const time of [
+            sample.atMicroseconds,
+            sample.atMicroseconds + FAST_PHASE_MICROSECONDS,
+          ])
+            if (time > target && time < this.a) times.add(time);
+        }
+      }
+    }
+    let last: LedNativeAssetFrame | null = null;
+    for (const time of [...times].sort((left, right) => left - right)) {
+      const frame = this.o(time);
+      if (!frame) return null;
+      last = { ...frame, generation: this.g };
+      if (!this.j || !sameLedBrightness(frame.brightness, this.j.brightness)) return last;
+    }
+    return last;
   }
 
   get canPublishDistinctFrame(): boolean {
-    return this.presentedFrame === null || this.animationFrame - this.committedAnimationFrame > 2;
+    return (
+      this.j === null ||
+      this.h > this.i ||
+      (this.elapsedFrame !== null && this.elapsedFrame.proposal === this.k)
+    );
   }
 
   reset(): void {
-    this.committed = null;
-    this.histories.clear();
-    this.completeSince.clear();
-    this.indicatorHistories.clear();
-    this.indicatorCompleteSince.clear();
-    this.cursor = null;
-    this.sampledAt = null;
-    this.pendingFrame = null;
-    this.presentedFrame = null;
-    this.snapshot = null;
-    this.animationFrame = 0;
-    this.committedAnimationFrame = -3;
-    this.generation++;
+    this.a = null;
+    this.b.clear();
+    this.c.clear();
+    this.displays.clear();
+    this.displayFailures.clear();
+    this.d = null;
+    this.e = null;
+    this.paceFrame = null;
+    this.elapsedFrame = null;
+    this.elapsedAckSlot = -1;
+    this.k = null;
+    this.j = null;
+    this.l = null;
+    this.h = 0;
+    this.i = -3;
+    this.distinctCommitWallMicroseconds = null;
+    this.firstRafAfterCommit = null;
+    this.opticalTransitions = 0;
+    this.g++;
   }
 
   accept(
@@ -278,6 +387,7 @@ export class LedTemporalPresentation {
       !Array.isArray(observation.components) ||
       (observation.arduinoIndicators !== undefined &&
         !Array.isArray(observation.arduinoIndicators)) ||
+      (observation.sevenSegments !== undefined && !Array.isArray(observation.sevenSegments)) ||
       !result.solved ||
       !result.quality?.passed
     ) {
@@ -310,20 +420,82 @@ export class LedTemporalPresentation {
       }
       ids.add(indicator.componentId);
     }
-    if (this.committed !== observation.fromMicroseconds) {
-      if (this.committed !== null) this.reanchors++;
+    const displays: readonly ElectronicsSevenSegmentTemporal[] = observation.sevenSegments ?? [];
+    for (const display of displays) {
+      if (
+        !display ||
+        typeof display.componentId !== 'string' ||
+        ids.has(display.componentId) ||
+        !Array.isArray(display.branches) ||
+        display.branches.length !== DISPLAY_SEGMENTS.length ||
+        Array.from(display.branches).some(
+          (branch) =>
+            !validComponent(branch, observation.fromMicroseconds, observation.toMicroseconds) ||
+            !DISPLAY_SEGMENTS.includes(branch.componentId),
+        ) ||
+        new Set(display.branches.map((branch) => branch.componentId)).size !==
+          DISPLAY_SEGMENTS.length
+      ) {
+        this.reset();
+        return brightness;
+      }
+      if (display.failedAtMicroseconds !== undefined) {
+        const failedAt = display.failedAtMicroseconds;
+        if (
+          !Number.isSafeInteger(failedAt) ||
+          failedAt < observation.fromMicroseconds ||
+          failedAt > observation.toMicroseconds ||
+          display.branches.some((branch: ElectronicsLedTemporalComponent) => {
+            const held = branch.samples
+              .filter((sample) => sample.atMicroseconds <= failedAt)
+              .at(-1);
+            return (
+              !held ||
+              held.brightness !== 0 ||
+              held.current !== 0 ||
+              branch.samples.some(
+                (sample) =>
+                  sample.atMicroseconds >= failedAt &&
+                  (sample.brightness !== 0 || sample.current !== 0),
+              )
+            );
+          })
+        ) {
+          this.reset();
+          return brightness;
+        }
+      }
+      ids.add(display.componentId);
+    }
+    if (observation.sevenSegments !== undefined) {
+      const required = result.components.filter((component) =>
+        DISPLAY_SEGMENTS.every((segment) => component.branchBrightness?.[segment] !== undefined),
+      );
+      if (
+        required.length !== displays.length ||
+        required.some(
+          (component) => !displays.some((display) => display.componentId === component.componentId),
+        )
+      ) {
+        this.reset();
+        return brightness;
+      }
+    }
+    if (this.a !== observation.fromMicroseconds) {
+      if (this.a !== null) this.m++;
       this.reset();
     }
-    if (wallMicroseconds !== undefined && this.cursor === null)
-      this.cursor = observation.fromMicroseconds;
-    const next = new Map<string, readonly ElectronicsLedTemporalSample[]>();
-    const nextCompleteSince = new Map<string, number>();
+    if (wallMicroseconds !== undefined && this.d === null) {
+      this.d = observation.fromMicroseconds;
+      this.e = { w: wallMicroseconds, m: observation.fromMicroseconds };
+    }
+    const next = new Map<string, HeldHistory<ElectronicsLedTemporalSample>>();
     for (const component of observation.components) {
       const electrical = result.components.find(
         (entry) => entry.componentId === component.componentId,
       );
       const final = component.samples.at(-1)!;
-      const previous = this.histories.get(component.componentId);
+      const previous = this.b.get(component.componentId);
       if (
         !electrical ||
         electrical.brightness !== final.brightness ||
@@ -335,38 +507,83 @@ export class LedTemporalPresentation {
           (component.samples.some(
             (sample: ElectronicsLedTemporalSample) => sample.brightness !== 0 || sample.current > 0,
           ) ||
-            previous?.some((sample) => sample.brightness !== 0 || sample.current > 0))) ||
+            previous?.samples.some((sample) => sample.brightness !== 0 || sample.current > 0))) ||
         electrical.presentationState === 'failed' ||
         electrical.deviceHealth === 'failed_open' ||
         electrical.damageState === 'failed'
       )
         continue;
-      const previousEnd = previous?.at(-1);
-      const first = component.samples[0]!;
-      const continuous =
-        previousEnd !== undefined &&
-        previousEnd.atMicroseconds === first.atMicroseconds &&
-        sameState(previousEnd, first);
-      nextCompleteSince.set(
-        component.componentId,
-        component.truncated
-          ? observation.toMicroseconds
-          : continuous
-            ? (this.completeSince.get(component.componentId) ?? observation.fromMicroseconds)
-            : observation.fromMicroseconds,
-      );
-      const samples = recentSamples(
+      const history = retainHistory(
         previous,
         component,
+        observation.fromMicroseconds,
         observation.toMicroseconds,
-        this.cursor ?? observation.toMicroseconds,
+        this.d ?? observation.toMicroseconds,
       );
-      next.set(component.componentId, samples);
-      const mean = fastCycleBrightness(samples, observation.toMicroseconds);
+      next.set(component.componentId, history);
+      const mean = fastCycleBrightness(history.samples, observation.toMicroseconds);
       if (mean !== undefined) brightness.set(component.componentId, mean);
     }
-    const nextIndicators = new Map<string, readonly ElectronicsArduinoIndicatorSample[]>();
-    const nextIndicatorCompleteSince = new Map<string, number>();
+    const nextDisplays = new Map<string, Map<string, HeldHistory<ElectronicsLedTemporalSample>>>();
+    const nextDisplayFailures = new Map<string, number>();
+    for (const display of displays) {
+      const electrical = result.components.find(
+        (component) => component.componentId === display.componentId,
+      );
+      if (!electrical) {
+        this.reset();
+        return new Map();
+      }
+      if (
+        electrical.presentationState === 'failed' ||
+        electrical.deviceHealth === 'failed_open' ||
+        electrical.damageState === 'failed'
+      ) {
+        if (
+          display.failedAtMicroseconds === undefined ||
+          display.branches.some(
+            (branch) =>
+              branch.samples.at(-1)!.brightness !== 0 || branch.samples.at(-1)!.current !== 0,
+          )
+        ) {
+          this.reset();
+          return new Map();
+        }
+        // A scan can already be dark before thermal failure. Only the captured
+        // failed-health observation may cut off an earlier healthy-cycle mean.
+        const failedAt = display.failedAtMicroseconds;
+        nextDisplayFailures.set(
+          display.componentId,
+          Math.min(this.displayFailures.get(display.componentId) ?? failedAt, failedAt),
+        );
+      } else if (display.failedAtMicroseconds !== undefined) {
+        this.reset();
+        return new Map();
+      }
+      const branches = new Map<string, HeldHistory<ElectronicsLedTemporalSample>>();
+      for (const branch of display.branches) {
+        const final = branch.samples.at(-1)!;
+        if (
+          electrical.branchBrightness?.[branch.componentId] !== final.brightness ||
+          electrical.branchCurrents?.[branch.componentId] !== final.current
+        ) {
+          this.reset();
+          return new Map();
+        }
+        branches.set(
+          branch.componentId,
+          retainHistory(
+            this.displays.get(display.componentId)?.get(branch.componentId),
+            branch,
+            observation.fromMicroseconds,
+            observation.toMicroseconds,
+            this.d ?? observation.toMicroseconds,
+          ),
+        );
+      }
+      nextDisplays.set(display.componentId, branches);
+    }
+    const nextIndicators = new Map<string, HeldHistory<ElectronicsArduinoIndicatorSample>>();
     for (const indicator of arduinoIndicators) {
       const electrical = result.components.find(
         (entry) => entry.componentId === indicator.componentId,
@@ -376,39 +593,28 @@ export class LedTemporalPresentation {
         this.reset();
         return new Map();
       }
-      const previous = this.indicatorHistories.get(indicator.componentId);
-      const previousEnd = previous?.at(-1);
-      const first = indicator.samples[0]!;
-      const continuous =
-        previousEnd !== undefined &&
-        previousEnd.atMicroseconds === first.atMicroseconds &&
-        sameState(previousEnd, first);
-      nextIndicatorCompleteSince.set(
-        indicator.componentId,
-        indicator.truncated
-          ? observation.toMicroseconds
-          : continuous
-            ? (this.indicatorCompleteSince.get(indicator.componentId) ??
-              observation.fromMicroseconds)
-            : observation.fromMicroseconds,
-      );
       nextIndicators.set(
         indicator.componentId,
-        recentSamples(
-          previous,
+        retainHistory(
+          this.c.get(indicator.componentId),
           indicator,
+          observation.fromMicroseconds,
           observation.toMicroseconds,
-          this.cursor ?? observation.toMicroseconds,
+          this.d ?? observation.toMicroseconds,
         ),
       );
     }
-    this.indicatorHistories = nextIndicators;
-    this.indicatorCompleteSince = nextIndicatorCompleteSince;
-    this.committed = observation.toMicroseconds;
-    this.histories = next;
-    this.completeSince = nextCompleteSince;
-    if (this.pendingFrame && [...this.pendingFrame.brightness.keys()].some((id) => !next.has(id)))
-      this.pendingFrame = null;
+    this.c = nextIndicators;
+    this.a = observation.toMicroseconds;
+    this.b = next;
+    this.displays = nextDisplays;
+    this.displayFailures = nextDisplayFailures;
+    if (this.k && [...this.k.brightness.keys()].some((id) => !next.has(id))) this.k = null;
+    if (
+      this.k &&
+      [...(this.k.sevenSegmentBrightness?.keys() ?? [])].some((id) => !nextDisplays.has(id))
+    )
+      this.k = null;
     // Ingestion never advances or publishes the optical cursor. In particular,
     // a burst of completed Worker windows cannot compress a later visible phase.
     return brightness;
@@ -421,13 +627,13 @@ export class LedTemporalPresentation {
       !result.quality?.passed ||
       !Number.isSafeInteger(atMicroseconds) ||
       atMicroseconds < 0 ||
-      (this.committed !== null && atMicroseconds < this.committed)
+      (this.a !== null && atMicroseconds < this.a)
     ) {
       this.reset();
       return;
     }
-    if (this.histories.size || this.indicatorHistories.size) this.reset();
-    this.snapshot = {
+    if (this.b.size || this.c.size || this.displays.size) this.reset();
+    this.l = {
       atMicroseconds,
       brightness: new Map(
         result.components.flatMap((component) =>
@@ -438,53 +644,199 @@ export class LedTemporalPresentation {
       ),
       arduinoLStates: new Map(),
     };
-    this.committed = atMicroseconds;
-    if (this.cursor === null) this.cursor = atMicroseconds;
+    this.a = atMicroseconds;
+    if (this.d === null) this.d = atMicroseconds;
+  }
+
+  /**
+   * Bootstrap only a complete, entirely dark H0 that can reuse an actual native
+   * OFF vector. This is not an animation-frame tick or a presentation ACK.
+   */
+  prepareInitialFrame(): LedPresentationFrame | null {
+    if (this.j || this.k || this.d !== 0 || this.a !== 0 || this.l) return null;
+    const values = this.o(0);
+    if (
+      !values ||
+      (values.brightness.size === 0 && !values.sevenSegmentBrightness?.size) ||
+      [...values.brightness.values()].some((value) => value !== 0) ||
+      [...(values.sevenSegmentBrightness?.values() ?? [])].some((branches) =>
+        Object.values(branches).some((value) => value !== 0),
+      ) ||
+      [...values.arduinoLStates.values()].some(Boolean)
+    )
+      return null;
+    const frame = { ...values, token: `${this.g}:${++this.f}` };
+    this.k = frame;
+    return frame;
   }
 
   /**
    * Prepare one frame from accepted history on the shared animation-frame path.
    * The caller must acknowledge its actual joint DOM commit. A pending native
-   * asset or React commit freezes this exact frame and discards elapsed wall
-   * time; no saved waiting-time debt is repaid in a subsequent phase.
+   * asset or React commit freezes this exact frame. The monotonic wall origin
+   * remains unchanged; after ACK only complete accepted history can catch up.
    */
   prepareFrame(wallMicroseconds: number): LedPresentationFrame | null {
-    this.animationFrame++;
-    const elapsed = this.sampledAt === null ? 0 : Math.max(0, wallMicroseconds - this.sampledAt);
-    this.sampledAt = wallMicroseconds;
-    if (this.pendingFrame) return this.pendingFrame;
-    if (this.cursor === null || this.committed === null) return null;
-    const target = this.snapshot
-      ? this.snapshot.atMicroseconds
-      : this.presentedFrame === null
-        ? this.cursor
-        : Math.min(this.committed, this.cursor + Math.floor(elapsed * ELECTRONICS_CLASSROOM_PACE));
-    const brightness = this.snapshot?.brightness ?? this.atTime(target);
-    const voltages = this.indicatorVoltagesAtTime(target);
-    if (
-      !this.snapshot &&
-      (brightness.size !== this.histories.size || voltages.size !== this.indicatorHistories.size)
-    ) {
+    this.h++;
+    if (this.j && this.firstRafAfterCommit === null) this.firstRafAfterCommit = wallMicroseconds;
+    if (this.h === this.elapsedAckSlot) return null;
+    const elapsed = this.e === null ? 0 : Math.max(0, wallMicroseconds - this.e.w);
+    if (this.k) return this.k;
+    if (this.playbackRate === 0 && this.j !== null) return null;
+    if (this.d === null || this.a === null) return null;
+    const target = this.l
+      ? this.l.atMicroseconds
+      : this.j === null
+        ? this.d
+        : Math.min(
+            this.a,
+            this.pacingChanged
+              ? Math.max(this.d, (this.e?.m ?? this.d) + Math.floor(elapsed * this.playbackRate))
+              : (this.e?.m ?? this.d) + Math.floor(elapsed * ELECTRONICS_CLASSROOM_PACE),
+          );
+    const values = this.o(target);
+    if (!values) {
       // Missing/truncated coverage cannot establish a displayable frame. Report
       // the discontinuity and forget it; never jump across unpresented phases.
-      this.reanchors++;
+      this.m++;
       this.reset();
       return null;
     }
     const frame: LedPresentationFrame = {
-      token: `${this.generation}:${++this.frameSequence}`,
-      atMicroseconds: target,
-      brightness,
-      arduinoLStates: new Map([...voltages].map(([id, voltage]) => [id, voltage >= 2.5])),
+      ...values,
+      token: `${this.g}:${++this.f}`,
     };
+    if (this.j && !sameOpticalFrame(this.j, frame) && !this.canPublishDistinctFrame) return null;
+    this.k = frame;
+    return frame;
+  }
+
+  /**
+   * Offer one distinct phase after the host has witnessed the prior mounted vector.
+   * This does not count an RAF. A successful ACK reserves the next actual one.
+   */
+  prepareElapsedFrame(wallMicroseconds: number): LedPresentationFrame | null {
     if (
-      this.presentedFrame &&
-      !sameOpticalFrame(this.presentedFrame, frame) &&
-      !this.canPublishDistinctFrame
+      this.k ||
+      !this.j ||
+      this.h < this.i ||
+      this.d === null ||
+      this.a === null ||
+      !this.e ||
+      this.l ||
+      this.displays.size ||
+      !this.b.size ||
+      this.c.size !== 1 ||
+      this.playbackRate !== 1 ||
+      this.pacingChanged
     )
       return null;
-    this.pendingFrame = frame;
+    const target = Math.min(this.a, this.e.m + Math.max(0, wallMicroseconds - this.e.w));
+    if (target <= this.d) return null;
+    const points = new Set([target]);
+    for (const { samples, completeSince } of this.b.values()) {
+      if (completeSince > this.d) return null;
+      for (const sample of samples)
+        for (const time of [sample.atMicroseconds, sample.atMicroseconds + FAST_PHASE_MICROSECONDS])
+          if (time > this.d && time < target) points.add(time);
+    }
+    for (const { samples, completeSince } of this.c.values()) {
+      if (completeSince > this.d) return null;
+      for (const sample of samples)
+        if (sample.atMicroseconds > this.d && sample.atMicroseconds < target)
+          points.add(sample.atMicroseconds);
+    }
+    let changed = false;
+    let previous = this.j;
+    for (const time of [...points].sort((left, right) => left - right)) {
+      const values = this.o(time, false);
+      if (!values) return null;
+      const candidate = { ...values, token: '' };
+      if (!sameOpticalFrame(previous, candidate)) {
+        if (changed) return null;
+        changed = true;
+      }
+      previous = candidate;
+    }
+    if (!changed || this.waitForPaint(target, wallMicroseconds)) return null;
+    const lastUnaveraged = this.o(this.d, false);
+    if (!lastUnaveraged || !sameOpticalFrame(this.j, { ...lastUnaveraged, token: '' })) return null;
+    const frame = { ...previous, token: `${this.g}:${++this.f}` };
+    this.k = frame;
+    this.elapsedFrame = { proposal: frame, slot: this.h + 1 };
     return frame;
+  }
+
+  cancelElapsedFrame(frame: LedPresentationFrame): void {
+    if (this.elapsedFrame?.proposal !== frame) return;
+    if (this.k === frame) this.k = null;
+    this.elapsedFrame = null;
+  }
+
+  /** Defer only an early, between-paints offer. Always sample the normal RAF. */
+  private waitForPaint(target: number, wall: number): boolean {
+    const shown = this.j;
+    if (
+      !shown ||
+      !this.e ||
+      this.distinctCommitWallMicroseconds === null ||
+      this.pacingChanged ||
+      this.l ||
+      this.displays.size ||
+      !this.b.size ||
+      this.b.size !== shown.brightness.size
+    )
+      return false;
+    const sinceCommit = wall - this.distinctCommitWallMicroseconds;
+    // A commit just after a refresh can spend almost one refresh interval in
+    // the DOM before its first display opportunity. For long phases the first
+    // actual RAF provides a lower bound on how long the phase has been visible.
+    const established = sinceCommit >= ELECTRONICS_CLASSROOM_LOOKAHEAD_MICROSECONDS;
+    const elapsed =
+      established && this.firstRafAfterCommit !== null
+        ? wall - this.firstRafAfterCommit
+        : sinceCommit;
+    const cursor = shown.atMicroseconds;
+    let from = 0;
+    let to = target;
+    // Intersect the actual held intervals for the complete LED and Uno vector.
+    // A truncated interval or rapid change cannot qualify a short pulse for a hold.
+    for (const history of [...this.b.values(), ...this.c.values()]) {
+      const { samples } = history;
+      let index = samples.length - 1;
+      while (index >= 0 && samples[index]!.atMicroseconds > cursor) index--;
+      if (index < 0) return false;
+      const held = samples[index]!;
+      let first = index;
+      while (first > 0 && sameState(samples[first - 1]!, held)) first--;
+      from = Math.max(from, history.completeSince, samples[first]!.atMicroseconds);
+      for (let next = index + 1; next < samples.length; next++) {
+        const sample = samples[next]!;
+        if (sample.atMicroseconds > target + FAST_PHASE_MICROSECONDS) break;
+        if (sameState(samples[next - 1]!, sample)) continue;
+        // The successor may end before the next paint. Offer it now if so.
+        if (sample.atMicroseconds > target) return false;
+        to = Math.min(to, sample.atMicroseconds);
+      }
+      if (to - from < 2 * FAST_PHASE_MICROSECONDS || elapsed >= to - from) return false;
+    }
+    const withinOneRefresh = elapsed + FAST_PHASE_MICROSECONDS >= to - from;
+    if (established) {
+      // Keep the cold-start allowance. Later phases may defer a between-frame
+      // offer only when their actual paint opportunity was materially shorter.
+      const transitionWall = this.e.w + (to - this.e.m);
+      if (
+        (this.opticalTransitions !== 1 &&
+          (this.firstRafAfterCommit === null || withinOneRefresh)) ||
+        wall - transitionWall >= ELECTRONICS_CLASSROOM_LOOKAHEAD_MICROSECONDS
+      )
+        return false;
+    }
+    // Allow one refresh interval of quantisation once the screen has had two
+    // opportunities to paint. The next call samples the current confirmed history.
+    if (this.h > this.i + 1 && withinOneRefresh) return false;
+    const unaveraged = this.o(cursor, false);
+    return unaveraged !== null && sameOpticalFrame(shown, { ...unaveraged, token: shown.token });
   }
 
   /** The only cursor commit. A native load callback alone must never call this. */
@@ -493,25 +845,40 @@ export class LedTemporalPresentation {
     wallMicroseconds: number,
     distinctOpticalCommit = false,
   ): boolean {
-    if (this.pendingFrame !== frame) return false;
-    const changed =
-      distinctOpticalCommit ||
-      this.presentedFrame === null ||
-      !sameOpticalFrame(this.presentedFrame, frame);
-    this.cursor = frame.atMicroseconds;
-    this.presentedFrame = frame;
-    this.pendingFrame = null;
-    this.sampledAt = wallMicroseconds;
-    if (changed) this.committedAnimationFrame = this.animationFrame;
+    if (this.k !== frame) return false;
+    const changed = distinctOpticalCommit || this.j === null || !sameOpticalFrame(this.j, frame);
+    if (
+      this.j &&
+      this.opticalTransitions < 2 &&
+      changed &&
+      (!distinctOpticalCommit || !sameOpticalFrame(this.j, frame))
+    )
+      this.opticalTransitions = this.opticalTransitions === 0 ? 1 : 2;
+    this.d = frame.atMicroseconds;
+    this.j = frame;
+    this.k = null;
+    this.e ??= { w: wallMicroseconds, m: frame.atMicroseconds };
+    if (this.paceFrame === frame) {
+      this.e = { w: wallMicroseconds, m: frame.atMicroseconds };
+      this.paceFrame = null;
+    }
+    if (changed) {
+      this.distinctCommitWallMicroseconds = wallMicroseconds;
+      this.firstRafAfterCommit = null;
+      const reserved = this.elapsedFrame?.proposal === frame ? this.elapsedFrame.slot : this.h;
+      this.i = Math.max(this.h, reserved);
+      if (reserved > this.h) this.elapsedAckSlot = reserved;
+    }
+    this.elapsedFrame = null;
     return true;
   }
 
   /** A read of the last acknowledged vector; it cannot advance model time. */
   sample(): ReadonlyMap<string, number> {
-    return this.presentedFrame?.brightness ?? new Map();
+    return this.j?.brightness ?? new Map();
   }
 
-  private throughTime<T extends HeldPresentationSample>(samples: readonly T[], time: number) {
+  private n<T extends HeldPresentationSample>(samples: readonly T[], time: number) {
     let end = samples.length - 1;
     while (end >= 0 && samples[end]!.atMicroseconds > time) end--;
     if (end < 0) return [];
@@ -523,27 +890,62 @@ export class LedTemporalPresentation {
 
   /** Arduino L and ordinary LED always refer to the same acknowledged frame. */
   arduinoLStates(): ReadonlyMap<string, boolean> {
-    return this.presentedFrame?.arduinoLStates ?? new Map();
+    return this.j?.arduinoLStates ?? new Map();
   }
 
-  private indicatorVoltagesAtTime(time: number): ReadonlyMap<string, number> {
+  /** Both preparation paths sample the same complete LED/L vector. */
+  private o(
+    atMicroseconds: number,
+    allowAveraging = true,
+  ): Omit<LedPresentationFrame, 'token'> | null {
+    if (this.l) return this.l;
+    const brightness = this.q(atMicroseconds, allowAveraging);
+    if (!brightness) return null;
+    const voltages = this.p(atMicroseconds);
+    const sevenSegmentBrightness = new Map<string, Readonly<Record<string, number>>>();
+    for (const [id, branches] of this.displays) {
+      const values: Record<string, number> = {};
+      for (const [segment, history] of branches) {
+        if (history.completeSince > atMicroseconds) return null;
+        const prefix = this.n(history.samples, atMicroseconds);
+        const final = prefix.at(-1);
+        if (!final) return null;
+        values[segment] =
+          atMicroseconds >= (this.displayFailures.get(id) ?? Number.POSITIVE_INFINITY)
+            ? 0
+            : (fastCycleBrightness(prefix, atMicroseconds) ?? final.brightness);
+      }
+      sevenSegmentBrightness.set(id, values);
+    }
+    if (brightness.size !== this.b.size || voltages.size !== this.c.size) return null;
+    return {
+      atMicroseconds,
+      brightness,
+      ...(sevenSegmentBrightness.size ? { sevenSegmentBrightness } : {}),
+      arduinoLStates: new Map([...voltages].map(([id, voltage]) => [id, voltage >= 2.5])),
+    };
+  }
+
+  private p(time: number): ReadonlyMap<string, number> {
     const voltages = new Map<string, number>();
-    for (const [id, samples] of this.indicatorHistories) {
-      if ((this.indicatorCompleteSince.get(id) ?? Infinity) > time) continue;
-      const last = this.throughTime(samples, time).at(-1);
+    for (const [id, { samples, completeSince }] of this.c) {
+      if (completeSince > time) continue;
+      const last = this.n(samples, time).at(-1);
       if (last) voltages.set(id, last.voltage);
     }
     return voltages;
   }
 
-  private atTime(time: number): ReadonlyMap<string, number> {
+  private q(time: number, allowAveraging: boolean): ReadonlyMap<string, number> | null {
     const brightness = new Map<string, number>();
-    for (const [id, samples] of this.histories) {
-      if ((this.completeSince.get(id) ?? Infinity) > time) continue;
-      const prefix = this.throughTime(samples, time);
+    for (const [id, { samples, completeSince }] of this.b) {
+      if (completeSince > time) continue;
+      const prefix = this.n(samples, time);
       const last = prefix.at(-1);
       if (!last) continue;
-      brightness.set(id, fastCycleBrightness(prefix, time) ?? last.brightness);
+      const average = fastCycleBrightness(prefix, time);
+      if (average !== undefined && !allowAveraging) return null;
+      brightness.set(id, average ?? last.brightness);
     }
     return brightness;
   }

@@ -29,6 +29,9 @@ class DiagnosticFixtureModule {}
 describe('structured server error evidence', () => {
   it.each([
     ['electronics_hole_binding_reference', 400, 'validation_error', true],
+    ['robotics_document_version', 400, 'validation_error', true],
+    ['robotics_document_version', 500, 'validation_error', false],
+    ['robotics_document_version', 400, 'permission_denied', false],
     ['private-student-data', 400, 'validation_error', false],
     ['electronics_hole_binding_reference', 500, 'validation_error', false],
     ['electronics_hole_binding_reference', 403, 'permission_denied', false],
@@ -135,6 +138,13 @@ describe('structured server error evidence', () => {
     });
     expect(JSON.stringify(safe)).not.toMatch(/private-value|SELECT/);
   });
+  it.each(['three-d', 'robotics'])('accepts %s only as untrusted request context', (module) => {
+    const request = {
+      headers: { 'x-asa-diagnostic-module': module },
+    } as unknown as FastifyRequest;
+    expect(diagnosticContext(request)).toEqual({ module, untrustedClientContext: true });
+  });
+
   it('logs one correlated 500 and keeps the public error response and expected 4xx semantics', () => {
     const reply = vi.fn();
     const adapter = {
@@ -148,6 +158,7 @@ describe('structured server error evidence', () => {
       headers: {
         'x-asa-diagnostic-module': 'scratch',
         'x-asa-diagnostic-instance': '20000000-0000-4000-8000-000000000001',
+        'x-asa-client-attempt-id': '30000000-0000-4000-8000-000000000001',
       },
     } as unknown as FastifyRequest;
     const host = {
@@ -167,6 +178,8 @@ describe('structured server error evidence', () => {
         module: 'scratch',
         revision: 'abcdef0',
         status: 500,
+        clientAttemptId: request.headers['x-asa-client-attempt-id'],
+        untrustedClientContext: true,
       });
       expect(JSON.stringify(event)).not.toContain('private-value');
       expect(reply.mock.calls[0]![1]).toEqual({
@@ -183,9 +196,25 @@ describe('structured server error evidence', () => {
           headers: {
             'x-asa-diagnostic-instance': 'private-value',
             'x-asa-diagnostic-module': 'secret',
+            'x-asa-client-attempt-id': 'private-value',
           },
         } as FastifyRequest),
       ).toEqual({});
+      expect(
+        diagnosticContext({
+          ...request,
+          headers: { 'x-asa-client-attempt-id': ['30000000-0000-4000-8000-000000000001'] },
+        } as unknown as FastifyRequest),
+      ).toEqual({});
+      expect(
+        diagnosticContext({
+          ...request,
+          headers: { 'x-asa-client-attempt-id': '30000000-0000-4000-8000-000000000001' },
+        } as unknown as FastifyRequest),
+      ).toEqual({
+        clientAttemptId: '30000000-0000-4000-8000-000000000001',
+        untrustedClientContext: true,
+      });
     } finally {
       out.mockRestore();
     }

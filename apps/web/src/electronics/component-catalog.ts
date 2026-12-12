@@ -1,3 +1,4 @@
+import { switchSelectedTerminal } from '@asa-lab/electronics/rendering';
 import type { ComponentKind, SchematicComponent, Terminal } from '../api';
 import {
   defaultProductionType,
@@ -32,6 +33,8 @@ export type ComponentCategory =
 export type SemanticComponentCategory = Exclude<ComponentCategory, 'basic' | 'all' | 'preview'>;
 export type CatalogTier = 'core' | 'supported' | 'preview';
 export type CatalogEntry = ProductionCatalogItem;
+/** Catalog identity shared by the derived two-contact renderer and hit routing. */
+export const SPST_COMPONENT_TYPE = 'switch-spst';
 export type ComponentVisualState =
   'default' | 'off' | 'lit' | 'reverse' | 'overcurrent' | 'burned' | 'pressed' | 'on';
 
@@ -108,6 +111,7 @@ export const TINKERCAD_BASIC_FAMILY_ORDER = [
   'potentiometer',
   'capacitor',
   'spdt-switch',
+  'spst-switch',
   'battery-9v',
   'battery-3v',
   'battery-holder-aa',
@@ -289,12 +293,21 @@ export function familyById(familyId: string): ComponentFamily | null {
   return workbenchCatalog().find((family) => family.familyId === familyId) ?? null;
 }
 
-export function familyForVariant(variantId: string | null | undefined): ComponentFamily | null {
-  if (!variantId) return null;
+export function familyForVariant(
+  variantOrTypeId: string | null | undefined,
+): ComponentFamily | null {
+  if (!variantOrTypeId) return null;
+  const families = workbenchCatalog();
   return (
-    workbenchCatalog().find((family) =>
-      family.variants.some((variant) => variant.variantId === variantId),
-    ) ?? null
+    families.find((family) =>
+      family.variants.some((variant) => variant.variantId === variantOrTypeId),
+    ) ??
+    families.find((family) =>
+      family.variants.some(
+        (variant) => variant.enabled && variant.componentTypeId === variantOrTypeId,
+      ),
+    ) ??
+    null
   );
 }
 
@@ -391,7 +404,7 @@ export function visualAsset(
   }
   if (entry.key === 'button-tactile-6mm')
     return entry.stateAssets[component.state ? 'pressed' : 'released'] ?? entry.asset;
-  if (entry.key === 'switch-spdt')
+  if (entry.kind === 'switch')
     return entry.stateAssets[component.state ? 'right' : 'left'] ?? entry.asset;
   if (entry.key === 'incandescent-lamp') {
     const level = String(
@@ -441,6 +454,23 @@ export function renderedSize(entry: CatalogEntry, rotation = 0): { width: number
   };
 }
 
+/**
+ * With ENA/ENB shunts removed, their input-side header pads are real external
+ * PWM terminals. Coordinates are from the owner's contacts.json, not guessed
+ * from the rendered SVG. The other four jumper contacts stay configuration-only.
+ */
+export function l298nExternalEnablePad(
+  component: SchematicComponent,
+  terminal: string,
+): { readonly xMm: number; readonly yMm: number } | null {
+  if (component.componentTypeId !== 'l298n-motor-driver') return null;
+  if (terminal === 'ENA' && component.stateProperties?.['enaJumperInstalled'] === false)
+    return { xMm: 5.63, yMm: 22.32 };
+  if (terminal === 'ENB' && component.stateProperties?.['enbJumperInstalled'] === false)
+    return { xMm: 5.64, yMm: 34.96 };
+  return null;
+}
+
 export function terminalPosition(
   componentOrType: SchematicComponent | ComponentKind | string,
   origin: { x: number; y: number },
@@ -457,7 +487,10 @@ export function terminalPosition(
     resistor: { a: 'lead-1', b: 'lead-2' },
     led: { a: 'anode', b: 'cathode' },
     button: { a: 'SW-A1', b: 'SW-B1' },
-    switch: { a: 'common', b: component?.state === true ? 'throw-right' : 'throw-left' },
+    switch: {
+      a: 'common',
+      b: switchSelectedTerminal(component),
+    },
     potentiometer: { a: 'terminal-1', b: 'terminal-2', wiper: 'wiper' },
     diode: { a: 'anode', b: 'cathode' },
     piezo: { a: 'positive', b: 'negative' },
@@ -468,7 +501,9 @@ export function terminalPosition(
     : component
       ? (aliases[component.kind]?.[terminal] ?? terminal)
       : terminal;
-  let spec = entry?.terminals[resolved];
+  let spec =
+    entry?.terminals[resolved] ??
+    (component ? (l298nExternalEnablePad(component, resolved) ?? undefined) : undefined);
   if (entry && component?.kind === 'rgb-led') {
     const layout = RGB_PIN_LAYOUTS[String(component.stateProperties?.['pinLayout'] ?? 'RCBG')];
     const slot = layout?.indexOf(resolved) ?? -1;

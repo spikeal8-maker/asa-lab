@@ -57,7 +57,7 @@ Do not rerun a heavy job without a new code change or a concrete infrastructure-
 
 Inspect failures as: `workflow → job → step → short log fragment`; full logs are last resort.
 
-A failure in another module is not permission to repair that module inside the current slice.
+A failure in another module is not permission to repair it inside the current slice. Select a separate authorized repair checkpoint under AGENTS.md §2.1.
 
 ## Scratch build optimisation
 
@@ -71,7 +71,7 @@ This optimisation must preserve reproducibility: the reused artifact must be ide
 
 For a feature branch:
 
-`known main → bounded implementation → quick local checks → push → focused CI → self-review → one final convergence → final focused/general evidence → independent review/owner acceptance if required → merge/report → STOP`.
+`known main → bounded implementation → quick local checks → push → focused CI → self-review → one final convergence → final focused/general evidence → independent review/owner acceptance if required → merge/report → checkpoint; continue only within owner-approved program bounds, after dependency verification and canonical task selection on main under AGENTS.md §2.1`.
 
 Do not chase every unrelated `main` commit while implementation is in progress.
 

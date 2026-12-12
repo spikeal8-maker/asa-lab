@@ -1,13 +1,30 @@
 import {
+  ordinaryOwnedGraph,
+  strictOwnedDocument,
+  ordinaryOwnedContinuation,
+} from './arduino-clock-admission.js';
+import {
+  PHYSICS_QUANTUM_US,
+  integerTime,
+  identicalPhysicalState,
+  invalidClockThermalEpoch,
+  invalidClockPhysicalCheckpoint,
+  type ArduinoCircuitClockProfile,
+} from './arduino-clock-physics.js';
+import {
   advanceClockedArduinoRuntime,
   analyseArduinoProgramSyntax,
   arduinoRuntimeStateMatchesProgram,
+  ownedArduinoRuntimeStateMatchesProgram,
   createOwnedClockedArduinoRuntime,
   type ArduinoRuntimeEvent,
   type ArduinoRuntimeState,
   type ArduinoToneState,
+  type ArduinoTerminalVoltages,
+  type ArduinoPinMode,
 } from './arduino-program-runtime.js';
 import { analyseArduinoSourceSupport } from './arduino-capabilities.js';
+import { observeArduinoInputs } from './arduino-adc-observation.js';
 import {
   ARDUINO_SERIAL_RX_INGRESS_TEXT_LIMIT,
   enqueueArduinoSerialRx,
@@ -35,6 +52,13 @@ import { NPN_DEVICE_MODEL } from './models/npn-dc-model.js';
 import { PNP_DEVICE_MODEL } from './models/pnp-dc-model.js';
 import type { ElectronicsDocument, SchematicComponent, Terminal } from './document.js';
 import { simulationInputDigest } from './simulation-input-digest.js';
+import { buildNetlist } from './netlist.js';
+import { l298nControlNetIndices } from './models/l298n-input-network.js';
+import {
+  nextL298nExternalSquareEdgeMicroseconds,
+  prepareL298nExternalSquareWaves,
+  nextL298nPwmEdgeMicroseconds,
+} from './models/l298n-pwm-model.js';
 import { REGULATED_POWER_SUPPLY_PROFILE } from './models/regulated-power-supply-model.js';
 import {
   SIGNAL_GENERATOR_MAX_AMPLITUDE_VPP,
@@ -60,32 +84,47 @@ import {
   compileCircuit,
   verifyCircuitQuality,
   createArduinoQualityTraversal,
+  createArduinoCheckpointQuality,
   type SimulationQuality,
 } from './simulation.js';
 import {
+  circuitTerminalNodes,
+  rawDisplayElectricalDefinitionIsOriginal,
   prepareCircuitSolve,
   createArduinoOperatingPointReuse,
   createArduinoQualityLayoutOwner,
-  clockedRcStateIsCompatible,
-  clockedPhysicalStateIsCompatible,
+  createArduinoElectricalCheckpointSolver,
   solveCircuitWithHeldArduino,
   solveRcCircuitWithHeldArduino,
+  solveRcCircuitWithHeldArduinoAndExternalShaft,
+  TT_NATIVE_DRIVE_MAX_INTERVAL_US,
+  type ArduinoElectricalTemplateOwner,
+  type ComponentResult,
   type SolveResult,
   type ArduinoThermalEpoch,
 } from './solver.js';
+import { resolveBrushedMotorProfileSelection } from './models/brushed-motor-profiles.js';
+import {
+  createBrushedMotorExternalShaftState,
+  type BrushedMotorExternalShaftResult,
+  type BrushedMotorExternalShaftState,
+} from './models/brushed-motor-transient-model.js';
 import {
   isElectrolyticCapacitor,
   type CapacitorTransientState,
 } from './models/capacitor-transient-model.js';
 import {
   advanceHcSr04Due,
+  hcSr04AcceptsTriggerFall,
   hcSr04DistanceMeters,
+  hcSr04EchoAvailable,
   hcSr04InputLevels,
   hcSr04NextDueMicroseconds,
   initialHcSr04RuntimeState,
   isHcSr04,
   isHcSr04RuntimeState,
   observeHcSr04Inputs,
+  type HcSr04EnvironmentSample,
   type HcSr04RuntimeState,
 } from './models/hc-sr04-runtime.js';
 import {
@@ -108,11 +147,8 @@ import {
   type ServoMotorRuntimeState,
 } from './models/servo-runtime.js';
 
-const MAX_TIME_US = 2 ** 50 - 1001;
 const MAX_INPUT_EVENTS = 1024;
 const MAX_BOARDS = 8;
-// Fixed barriers independent of UI refresh times. Adaptive trial steps stay inside each barrier.
-const PHYSICS_QUANTUM_US = 1000;
 const ELECTROTHERMAL_MODELS = new Set([
   'ordinary-led',
   'rgb-led',
@@ -130,6 +166,18 @@ function usesElectrothermalProfile(document: ElectronicsDocument): boolean {
   if (
     document.components.some((component) =>
       ELECTROTHERMAL_MODELS.has(electricalModelFor(component).id),
+    )
+  )
+    return true;
+  // A photoresistor without a source still accepts ambient-light inputs.
+  // Select a thermal clock only when its circuit can supply electrical power.
+  if (
+    document.components.some((component) => component.kind === 'photoresistor') &&
+    document.components.some(
+      (component) =>
+        isArduinoUno(component) ||
+        electricalModelFor(component).id === 'ideal-dc-source' ||
+        electricalModelFor(component).id === 'function-generator',
     )
   )
     return true;
@@ -155,36 +203,18 @@ function usesElectrothermalProfile(document: ElectronicsDocument): boolean {
   );
 }
 
-// Reuse a zero-duration solve only when every carried physical input is identical.
-// Object.is also distinguishes signed zero; no state or frame is retained between advances.
-function identicalPhysicalState(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true;
-  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false;
-  if (Array.isArray(left) !== Array.isArray(right)) return false;
-  const keys = Object.keys(left);
-  return (
-    keys.length === Object.keys(right).length &&
-    keys.every(
-      (key) =>
-        Object.hasOwn(right, key) &&
-        identicalPhysicalState(
-          (left as Record<string, unknown>)[key],
-          (right as Record<string, unknown>)[key],
-        ),
-    )
-  );
-}
-
 export interface ArduinoCircuitInputEvent {
   readonly atMicroseconds: number;
   readonly componentId: string;
   readonly property:
     | 'state'
     | 'wiperPosition'
+    | 'illumination'
     | 'temperatureCelsius'
     | 'moisturePercent'
     | 'motionDetected'
     | 'distanceMeters'
+    | 'echoAvailable'
     | 'serialRx'
     | 'voltageSetpointVolt'
     | 'currentLimitAmp'
@@ -203,8 +233,7 @@ export interface ArduinoCircuitInputEvent {
 
 export interface ArduinoCircuitClockState {
   readonly version: 1;
-  readonly profile:
-    'dc-inputs-v1' | 'rc-inputs-v2' | 'electrothermal-v1' | 'electrothermal-events-v2';
+  readonly profile: ArduinoCircuitClockProfile;
   readonly documentDigest: string;
   readonly reachedMicroseconds: number;
   /** Ordered, append-only history. Array index is the stable event sequence. */
@@ -248,9 +277,77 @@ export interface ArduinoCircuitClockAdvance {
   readonly diagnostics: readonly ArduinoCircuitClockDiagnostic[];
 }
 
-function integerTime(value: number): boolean {
-  return Number.isSafeInteger(value) && value >= 0 && value <= MAX_TIME_US;
+export interface ArduinoCircuitHcSr04Barrier {
+  readonly kind: 'query';
+  readonly componentId: string;
+  readonly atMicroseconds: number;
+  readonly triggerHighSinceMicroseconds: number;
+  readonly committedHorizonMicroseconds: number;
+  readonly phase: 'pre-mcu' | 'post-gpio';
 }
+
+type HcSr04ClockSuspension =
+  | ArduinoCircuitHcSr04Barrier
+  | { readonly kind: 'working'; readonly committedHorizonMicroseconds: number };
+
+export interface ArduinoCircuitShaftSample {
+  readonly measuredAtMicroseconds: number;
+  readonly angleRadian: number;
+  readonly angularVelocityRadPerSecond: number;
+}
+
+interface ArduinoCircuitShaftBarrierBase {
+  readonly componentId: string;
+  readonly port: string;
+  readonly axis: 'positive-output-shaft';
+  readonly fromMicroseconds: number;
+  readonly toMicroseconds: number;
+  readonly committedHorizonMicroseconds: number;
+}
+
+export type ArduinoCircuitShaftBarrier = ArduinoCircuitShaftBarrierBase &
+  (
+    | { readonly kind: 'shaft-start' }
+    | {
+        readonly kind: 'shaft-interval';
+        readonly leftShaft: ArduinoCircuitShaftSample;
+        readonly winding: BrushedMotorExternalShaftResult;
+        readonly windingVoltageVolt: number;
+        readonly components: readonly ComponentResult[];
+        readonly quality: SimulationQuality;
+      }
+  );
+
+type ShaftClockCapability = Pick<ArduinoCircuitShaftBarrierBase, 'componentId' | 'port'> & {
+  readonly onCheckpoint: (atMicroseconds: number) => void;
+};
+/** Private handshake between one owned generator and its dedicated Worker session. */
+interface SleepingPhysicsState {
+  waiting: boolean;
+  actualHorizon?: number;
+}
+const sleepingPhysicsStates = new WeakMap<object, SleepingPhysicsState>();
+export function createArduinoSleepingPhysicsPrefix() {
+  const state: SleepingPhysicsState = { waiting: false };
+  const permit = {
+    waiting: () => state.waiting,
+    grant: (horizon: number) => {
+      if (!state.waiting || state.actualHorizon !== undefined || !integerTime(horizon))
+        return false;
+      state.actualHorizon = horizon;
+      return true;
+    },
+  };
+  sleepingPhysicsStates.set(permit, state);
+  return permit;
+}
+export type ArduinoSleepingPhysicsPrefix = ReturnType<typeof createArduinoSleepingPhysicsPrefix>;
+interface OwnedClockPause {
+  readonly kind: 'owned-clock-pause';
+  readonly checkpoint: () => ArduinoCircuitClockState;
+}
+type ClockSuspension = HcSr04ClockSuspension | ArduinoCircuitShaftBarrier | OwnedClockPause;
+type ClockResponse = HcSr04EnvironmentSample | ArduinoCircuitShaftSample | undefined;
 
 function clockedComponent(component: SchematicComponent): boolean {
   // A narrow, opt-in electrical profile. Do not silently freeze physical history.
@@ -273,6 +370,7 @@ function clockedComponent(component: SchematicComponent): boolean {
         'resistor',
         'momentary-button',
         'spdt-switch',
+        'spst-switch',
         'potentiometer',
         'photoresistor',
         'analog-temperature-sensor',
@@ -284,6 +382,7 @@ function clockedComponent(component: SchematicComponent): boolean {
         'ideal-dc-source',
         'capacitor',
         'piezo-transducer',
+        'l298n-dual-hbridge',
       ].includes(model.id))
   );
 }
@@ -356,6 +455,12 @@ function validInputs(
             Number.isFinite(event.value) &&
             event.value >= 0 &&
             event.value <= 1) ||
+          (event.property === 'illumination' &&
+            component.kind === 'photoresistor' &&
+            typeof event.value === 'number' &&
+            Number.isFinite(event.value) &&
+            event.value >= 0 &&
+            event.value <= 1) ||
           (event.property === 'moisturePercent' &&
             component.componentTypeId === 'soil-moisture-sensor' &&
             typeof event.value === 'number' &&
@@ -378,6 +483,9 @@ function validInputs(
             Number.isFinite(event.value) &&
             event.value >= 0.02 &&
             event.value <= (component.componentTypeId === 'ultrasonic-hc-sr04' ? 4 : 3)) ||
+          (event.property === 'echoAvailable' &&
+            component.componentTypeId === 'ultrasonic-hc-sr04' &&
+            typeof event.value === 'boolean') ||
           (event.property === 'serialRx' &&
             isArduinoUno(component) &&
             typeof event.value === 'string' &&
@@ -423,6 +531,12 @@ function applyInput(
  * Simultaneous boards see the same pre-instruction frame, never a peer's future.
  * The caller supplies the full input history (or omits it to keep the old history).
  */
+interface ClockObservers {
+  readonly observeLedState?: LedElectricalObserver;
+  readonly observeRawDisplayState?: LedElectricalObserver;
+  readonly invalidateRawDisplayState?: () => void;
+  rawDisplayInitialObserved?: boolean;
+}
 interface ClockPreparation {
   readonly sourceSupport: Map<string, ReturnType<typeof analyseArduinoSourceSupport>>;
   activeDocument?: ElectronicsDocument;
@@ -434,9 +548,11 @@ interface ClockPreparation {
   physicalState?: CapacitorTransientState;
   failureTime?: number;
   readonly operatingPoint: ReturnType<typeof createArduinoOperatingPointReuse>;
-  readonly observeLedState?: LedElectricalObserver;
 }
 type OwnedClockRequest = {
+  readonly sleepingPrefix: SleepingPhysicsState | undefined;
+  preparation?: ClockPreparation;
+  readonly validatedDigest?: string;
   runtime?: ReturnType<typeof createOwnedClockedArduinoRuntime>;
   source?: string;
   continued: boolean;
@@ -453,19 +569,18 @@ function clearOwnedQuality(ownership: OwnedClockRequest): void {
   ownership.quality?.layout.dispose();
   delete ownership.quality;
 }
-const ownedClockRequests = new WeakMap<ClockPreparation, OwnedClockRequest>();
+const ownedClockRequests = new WeakMap<ClockObservers, OwnedClockRequest>();
 
-function ordinaryOwnedGraph(value: unknown, visited = new Set<object>()): boolean {
-  if (!value || typeof value !== 'object') return typeof value !== 'function';
-  if (visited.has(value)) return true;
-  visited.add(value);
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== Array.prototype && prototype !== null)
-    return false;
-  return Reflect.ownKeys(value).every((key) => {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
-    return 'value' in descriptor && ordinaryOwnedGraph(descriptor.value, visited);
-  });
+const originalRuntimeValidator = arduinoRuntimeStateMatchesProgram;
+
+function matchesOwnedRuntime(
+  owner: NonNullable<OwnedClockRequest['runtime']>,
+  source: string,
+  state: ArduinoRuntimeState,
+): boolean {
+  return arduinoRuntimeStateMatchesProgram === originalRuntimeValidator
+    ? ownedArduinoRuntimeStateMatchesProgram(owner, source, state)
+    : arduinoRuntimeStateMatchesProgram(source, state);
 }
 
 function originalOwnedProducers(): boolean {
@@ -480,6 +595,7 @@ function originalOwnedProducers(): boolean {
     pnp !== undefined &&
     'value' in pnp &&
     pnp.value === 'pnp-transistor' &&
+    arduinoRuntimeStateMatchesProgram === originalRuntimeValidator &&
     arduinoGroundTerminalsHaveOriginalDefinition() &&
     strictElectricalTerminalsHaveOriginalDefinition() &&
     strictElectricalIdentitiesHaveOriginalDefinition() &&
@@ -490,81 +606,6 @@ function originalOwnedProducers(): boolean {
   );
 }
 
-function ordinaryOwnedSource(source: unknown): boolean {
-  // Conservative syntax exclusion, before compilation/support analysis. These
-  // routes can consult mutable public support/peripheral tables. The existing
-  // prepared AST later proves every executed expression and command separately.
-  return typeof source === 'string' && !/#|\b[A-Za-z_]\w*\s*\.|\bServo\b|->/.test(source);
-}
-
-function strictOwnedDocument(document: ElectronicsDocument): boolean {
-  if (!Array.isArray(document.components)) return false;
-  let boards = 0;
-  for (const component of document.components) {
-    if (!component || typeof component !== 'object') return false;
-    const type = component.componentTypeId;
-    if (component.variantId !== undefined && component.variantId !== type) return false;
-    if (
-      Object.values(component.stateProperties ?? {}).some(
-        (value) => !['string', 'number', 'boolean'].includes(typeof value),
-      )
-    )
-      return false;
-    if (type === 'arduino-uno' && component.kind === 'visual') {
-      boards++;
-      if (!ordinaryOwnedSource(arduinoSourceFor(component))) return false;
-    } else if (type === 'resistor-axial' && component.kind === 'resistor') {
-      // Canonical identity validation retains its original position below.
-    } else if (type === 'led-5mm' && component.kind === 'led') {
-      const colour = component.stateProperties?.['ledColour'];
-      if (
-        colour !== undefined &&
-        !['red', 'orange', 'yellow', 'green', 'blue', 'white'].includes(String(colour))
-      )
-        return false;
-    } else return false;
-  }
-  return boards === 1;
-}
-
-function ordinaryOwnedContinuation(serialized: unknown): boolean {
-  if (typeof serialized !== 'string') return false;
-  try {
-    const previous = JSON.parse(serialized) as ArduinoCircuitClockState;
-    return (
-      previous !== null &&
-      Array.isArray(previous.inputs) &&
-      previous.inputs.length === 0 &&
-      [previous.hcSr04, previous.pingUltrasonic, previous.servoMotors].every(
-        (entries) => entries === undefined || (Array.isArray(entries) && entries.length === 0),
-      ) &&
-      Array.isArray(previous.boards) &&
-      previous.boards.length === 1 &&
-      previous.boards.every((board) => {
-        const runtime = board?.runtime;
-        return (
-          runtime &&
-          (board.loadedSource === undefined ||
-            board.loadedSource === null ||
-            ordinaryOwnedSource(board.loadedSource)) &&
-          !runtime.serial &&
-          !runtime.servo &&
-          !runtime.pulseWait &&
-          !runtime.ultrasonicAdapter &&
-          runtime.tones &&
-          Object.keys(runtime.tones).length === 0 &&
-          // eventQueue is bounded history of already executed GPIO events, not
-          // pending work. The canonical continuation validator checks its full
-          // shape and ordering before constructing any owned runtime below.
-          Array.isArray(runtime.eventQueue)
-        );
-      })
-    );
-  } catch {
-    return false;
-  }
-}
-
 /** Package internal; constructed immediately after the engine's two original clones. */
 export function createOwnedArduinoCircuitClockRequest(
   document: ElectronicsDocument,
@@ -572,28 +613,45 @@ export function createOwnedArduinoCircuitClockRequest(
     readonly inputEvents?: readonly unknown[];
     readonly state?: { readonly continuation: { readonly serializedState: string } | null };
   },
+  electricalTemplateOwner?: ArduinoElectricalTemplateOwner,
+  sleepingPrefix?: ArduinoSleepingPhysicsPrefix,
 ) {
   // Nothing can retain the graph before this decision. Once a generic callback
   // could have seen it, restoration of the public producers cannot promote it.
   let admitted = false;
+  let rawDisplay = false;
   try {
-    admitted =
+    const eligible =
       ordinaryOwnedGraph([document, request]) &&
       originalOwnedProducers() &&
-      strictOwnedDocument(document) &&
       (request.inputEvents === undefined ||
         (Array.isArray(request.inputEvents) && request.inputEvents.length === 0)) &&
       (!request.state?.continuation ||
         ordinaryOwnedContinuation(request.state.continuation.serializedState));
+    admitted = eligible && strictOwnedDocument(document);
+    rawDisplay =
+      eligible &&
+      !admitted &&
+      document.components.some((component) => component.kind === 'seven-segment') &&
+      strictOwnedDocument(document, true) &&
+      rawDisplayElectricalDefinitionIsOriginal();
   } catch {
     // Malformed public arguments retain their original validation/exception path.
   }
+  let validatedDigest: string | undefined;
   const check = () => {
     admitted = admitted && originalOwnedProducers();
+    rawDisplay =
+      rawDisplay && originalOwnedProducers() && rawDisplayElectricalDefinitionIsOriginal();
     return admitted;
   };
   return {
     check,
+    validateDigest: () => {
+      const digest = simulationInputDigest(document, 0);
+      validatedDigest = check() ? digest : undefined;
+      return digest;
+    },
     create: (
       target: number,
       initial: ArduinoCircuitClockState | undefined,
@@ -602,6 +660,7 @@ export function createOwnedArduinoCircuitClockRequest(
         readonly maxClockEvents?: number;
       },
       observeLedTemporal: boolean,
+      observeSevenSegmentTemporal = false,
     ) =>
       createArduinoCircuitClockRequest(
         document,
@@ -610,6 +669,11 @@ export function createOwnedArduinoCircuitClockRequest(
         options,
         observeLedTemporal,
         check,
+        () => rawDisplay,
+        validatedDigest,
+        observeSevenSegmentTemporal,
+        electricalTemplateOwner,
+        sleepingPrefix,
       ),
   };
 }
@@ -624,48 +688,128 @@ function createArduinoCircuitClockRequest(
   },
   observeLedTemporal: boolean,
   stillOwned: () => boolean,
+  hasPrivateDisplay: () => boolean,
+  validatedDigest?: string,
+  observeSevenSegmentTemporal = false,
+  electricalTemplateOwner?: ArduinoElectricalTemplateOwner,
+  sleepingPrefix?: ArduinoSleepingPhysicsPrefix,
 ) {
-  let collector = observeLedTemporal
-    ? createLedTemporalObservation(
-        document.components
-          .filter((component) => component.kind === 'led')
-          .map((component) => component.id),
-        initial?.reachedMicroseconds ?? 0,
-        document.components
-          .filter((component) => isArduinoUno(component) && component.pinIds?.includes('d13'))
-          .map((component) => component.id),
-      )
-    : null;
-  const ownership: OwnedClockRequest = { continued: false };
-  let preparation: ClockPreparation | undefined = stillOwned()
-    ? { sourceSupport: new Map(), operatingPoint: createArduinoOperatingPointReuse() }
-    : undefined;
-  if (preparation) ownedClockRequests.set(preparation, ownership);
+  let collector =
+    observeLedTemporal || observeSevenSegmentTemporal
+      ? createLedTemporalObservation(
+          document.components
+            .filter((component) => observeLedTemporal && component.kind === 'led')
+            .map((component) => component.id),
+          initial?.reachedMicroseconds ?? 0,
+          document.components
+            .filter(
+              (component) =>
+                observeLedTemporal && isArduinoUno(component) && component.pinIds?.includes('d13'),
+            )
+            .map((component) => component.id),
+          observeSevenSegmentTemporal
+            ? document.components
+                .filter((component) => component.kind === 'seven-segment')
+                .map((component) => component.id)
+            : [],
+        )
+      : null;
+  // Observers follow the whole request even when model callbacks revoke solver reuse.
+  let observers: ClockObservers | undefined = {
+    ...(collector ? { observeLedState: collector.observe } : {}),
+    ...(collector &&
+    observeSevenSegmentTemporal &&
+    document.components.some((component) => component.kind === 'seven-segment')
+      ? {
+          observeRawDisplayState: collector.observe,
+          invalidateRawDisplayState: collector.invalidate,
+        }
+      : {}),
+  };
+  const ownership: OwnedClockRequest = {
+    continued: false,
+    sleepingPrefix: sleepingPrefix && sleepingPhysicsStates.get(sleepingPrefix),
+    ...(validatedDigest === undefined ? {} : { validatedDigest }),
+  };
+  if (stillOwned() || hasPrivateDisplay()) {
+    ownership.preparation = {
+      sourceSupport: new Map(),
+      operatingPoint: createArduinoOperatingPointReuse(electricalTemplateOwner),
+    };
+    ownedClockRequests.set(observers, ownership);
+  }
   let previous = initial;
+  let suspended:
+    | {
+        readonly clock: ReturnType<typeof iterateArduinoCircuitClock>;
+        readonly checkpoint: OwnedClockPause['checkpoint'];
+      }
+    | undefined;
   let data: { document: ElectronicsDocument; target: number; options: typeof options } | undefined =
     { document, target, options };
   let disposed = false;
   return {
-    step() {
-      if (disposed || !data) return undefined;
-      if (!stillOwned()) {
+    step(workerSlice?: { readonly canResume: () => boolean }) {
+      if (disposed || !data || !observers) return undefined;
+      const admitted = stillOwned();
+      if (!admitted && !hasPrivateDisplay()) {
+        ownership.preparation?.operatingPoint.revokeTemplates();
+        if (suspended) {
+          previous = suspended.checkpoint();
+          suspended.clock.return(undefined as never);
+          suspended = undefined;
+        }
         clearOwnedQuality(ownership);
         ownership.runtime?.dispose();
         ownership.runtime = null;
-        if (preparation) ownedClockRequests.delete(preparation);
-        // Drop every derived cache before the first generic callback can run.
-        preparation = undefined;
+        ownedClockRequests.delete(observers);
+        delete ownership.preparation;
       }
-      const advanced = advanceArduinoCircuitClockWithObserver(
-        data.document,
-        data.target,
-        previous,
-        data.options,
-        preparation,
-        collector?.observe,
-      );
+      const clock =
+        suspended?.clock ??
+        iterateArduinoCircuitClock(
+          data.document,
+          ownership.sleepingPrefix?.actualHorizon ?? data.target,
+          previous,
+          data.options,
+          observers,
+          undefined,
+          undefined,
+          admitted,
+        );
+      let next = clock.next();
       ownership.continued = true;
+      // A native Worker can resume an already-owned pause within this same synchronous call.
+      // The clock still checks every checkpoint. A new entry repeats the producer check above.
+      while (
+        suspended &&
+        workerSlice &&
+        !next.done &&
+        next.value.kind === 'owned-clock-pause' &&
+        workerSlice.canResume()
+      )
+        next = clock.next();
+      if (!next.done) {
+        if (next.value.kind !== 'owned-clock-pause')
+          throw new Error('Ordinary clock requested an external sample.');
+        suspended = { clock, checkpoint: next.value.checkpoint };
+        previous = undefined;
+        return { advanced: null, ledTemporal: null };
+      }
+      suspended = undefined;
+      const advanced = next.value;
       previous = advanced.state ?? undefined;
+      if (electricalTemplateOwner && advanced.executionStatus !== 'yielded') {
+        if (
+          advanced.executionStatus === 'ready' &&
+          advanced.result?.solved &&
+          advanced.result.quality.passed &&
+          advanced.diagnostics.length === 0 &&
+          stillOwned()
+        )
+          ownership.preparation?.operatingPoint.retainTemplates();
+        else ownership.preparation?.operatingPoint.revokeTemplates();
+      }
       return {
         advanced,
         ledTemporal:
@@ -677,22 +821,26 @@ function createArduinoCircuitClockRequest(
     dispose() {
       if (disposed) return;
       disposed = true;
+      suspended?.clock.return(undefined as never);
+      suspended = undefined;
       clearOwnedQuality(ownership);
       ownership.runtime?.dispose();
       ownership.runtime = null;
-      if (preparation) ownedClockRequests.delete(preparation);
+      if (observers) ownedClockRequests.delete(observers);
+      delete ownership.preparation;
       previous = undefined;
-      preparation = undefined;
+      observers = undefined;
       data = undefined;
       collector = null;
     },
   };
 }
-/** Borrowed-document adapter; observation never authorizes derived solver reuse. */
+/** Borrowed-document adapter. Observing a frame does not authorize derived solver reuse. */
 export function createArduinoCircuitClockExecutor(
   document: ElectronicsDocument,
   observeLedState?: LedElectricalObserver,
 ) {
+  const observers = observeLedState ? { observeLedState } : undefined;
   return (
     horizon: number,
     previous?: ArduinoCircuitClockState,
@@ -700,15 +848,7 @@ export function createArduinoCircuitClockExecutor(
       readonly inputs?: readonly ArduinoCircuitInputEvent[];
       readonly maxClockEvents?: number;
     } = {},
-  ) =>
-    advanceArduinoCircuitClockWithObserver(
-      document,
-      horizon,
-      previous,
-      options,
-      undefined,
-      observeLedState,
-    );
+  ) => advanceArduinoCircuitClock(document, horizon, previous, options, observers);
 }
 
 export function advanceArduinoCircuitClock(
@@ -719,22 +859,71 @@ export function advanceArduinoCircuitClock(
     readonly inputs?: readonly ArduinoCircuitInputEvent[];
     readonly maxClockEvents?: number;
   } = {},
-  ownedPreparation?: ClockPreparation,
+  observers?: ClockObservers,
 ): ArduinoCircuitClockAdvance {
-  return advanceArduinoCircuitClockWithObserver(
+  const clock = iterateArduinoCircuitClock(
     document,
     targetMicroseconds,
     previous,
     options,
-    ownedPreparation,
-    ownedPreparation
-      ? (time, components) => ownedPreparation.observeLedState?.(time, components)
-      : undefined,
+    observers,
   );
+  const final = clock.next();
+  if (final.done) return final.value;
+  clock.return(undefined as never);
+  throw new Error('Synchronous Arduino clock unexpectedly suspended.');
 }
 
-// Observation is independent of the private capability that permits derived reuse.
-function advanceArduinoCircuitClockWithObserver(
+/** TEST_ONLY. Owns an uninterrupted fresh clock with one selected HC-SR04. */
+export function createArduinoCircuitHcSr04TestClock(
+  document: ElectronicsDocument,
+  targetMicroseconds: number,
+  options: {
+    readonly inputs: readonly ArduinoCircuitInputEvent[];
+    readonly maxClockEvents?: number;
+  },
+  queryComponentId: string,
+) {
+  return iterateArduinoCircuitClock(
+    document,
+    targetMicroseconds,
+    undefined,
+    options,
+    undefined,
+    queryComponentId,
+  ) as Generator<
+    HcSr04ClockSuspension,
+    ArduinoCircuitClockAdvance,
+    HcSr04EnvironmentSample | undefined
+  >;
+}
+
+/** TEST_ONLY. The canonical scheduler owns the entire coupled test clock. */
+export function createArduinoCircuitShaftTestClock(
+  document: ElectronicsDocument,
+  targetMicroseconds: number,
+  options: {
+    readonly inputs: readonly ArduinoCircuitInputEvent[];
+    readonly maxClockEvents?: number;
+  },
+  shaftPort: ShaftClockCapability,
+) {
+  return iterateArduinoCircuitClock(
+    document,
+    targetMicroseconds,
+    undefined,
+    options,
+    undefined,
+    undefined,
+    shaftPort,
+  ) as Generator<
+    Exclude<ClockSuspension, ArduinoCircuitHcSr04Barrier | OwnedClockPause>,
+    ArduinoCircuitClockAdvance,
+    ArduinoCircuitShaftSample | undefined
+  >;
+}
+
+function* iterateArduinoCircuitClock(
   document: ElectronicsDocument,
   targetMicroseconds: number,
   previous: ArduinoCircuitClockState | undefined,
@@ -742,12 +931,14 @@ function advanceArduinoCircuitClockWithObserver(
     readonly inputs?: readonly ArduinoCircuitInputEvent[];
     readonly maxClockEvents?: number;
   },
-  ownedPreparation?: ClockPreparation,
-  observeLedState?: LedElectricalObserver,
-): ArduinoCircuitClockAdvance {
-  const ownership = ownedPreparation ? ownedClockRequests.get(ownedPreparation) : undefined;
-  // A borrowed executor or an unregistered preparation never proves model origin.
-  if (!ownership) ownedPreparation = undefined;
+  observers: ClockObservers | undefined,
+  queryComponentId?: string,
+  shaftPort?: ShaftClockCapability,
+  retainOwnedClock = false,
+): Generator<ClockSuspension, ArduinoCircuitClockAdvance, ClockResponse> {
+  const request = observers ? ownedClockRequests.get(observers) : undefined;
+  const ownedPreparation = request?.preparation;
+  const ownership = retainOwnedClock ? request : undefined;
   const fault = (code: string, message: string): ArduinoCircuitClockAdvance => ({
     executionStatus: 'fault',
     result: null,
@@ -782,6 +973,31 @@ function advanceArduinoCircuitClockWithObserver(
             component.kind === 'led'))
       );
     });
+  // Keep the legacy 1 ms physical history for an interactive LED circuit. A
+  // sleeping MCU does not consume an electrical observation between input edges.
+  const sleepingButtonPhysics =
+    !eventPhysics &&
+    document.components.filter(isArduinoUno).length === 1 &&
+    document.components.every((component) => {
+      const model = electricalModelFor(component);
+      return (
+        model.support === 'supported' &&
+        model.version === 1 &&
+        model.profileVersion === 1 &&
+        ((model.id === 'arduino-uno' &&
+          model.profileId === 'arduino-uno-r3' &&
+          isArduinoUno(component)) ||
+          (model.id === 'resistor' &&
+            model.profileId === 'axial-resistor' &&
+            component.kind === 'resistor') ||
+          (model.id === 'ordinary-led' &&
+            model.profileId === 'generic-red-led' &&
+            component.kind === 'led') ||
+          (model.id === 'momentary-button' &&
+            model.profileId === 'tactile-button-6mm' &&
+            component.kind === 'button'))
+      );
+    });
   const profile = eventPhysics
     ? 'electrothermal-events-v2'
     : usesElectrothermalProfile(document)
@@ -790,9 +1006,13 @@ function advanceArduinoCircuitClockWithObserver(
         ? 'rc-inputs-v2'
         : 'dc-inputs-v1';
   const hasPhysics = profile !== 'dc-inputs-v1';
+  const hasL298n = document.components.some(
+    (component) => component.componentTypeId === 'l298n-motor-driver',
+  );
   const hasTimeDependentObservation = document.components.some(
     (component) =>
       component.componentTypeId === 'signal-generator' ||
+      component.componentTypeId === 'l298n-motor-driver' ||
       electricalModelFor(component).id === 'piezo-transducer',
   );
   const unsupported = document.components.find((component) => !clockedComponent(component));
@@ -804,9 +1024,40 @@ function advanceArduinoCircuitClockWithObserver(
   const boards = document.components
     .filter(isArduinoUno)
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  let winding: BrushedMotorExternalShaftState | undefined;
+  if (shaftPort) {
+    const motors = document.components.filter(
+      (component) => electricalModelFor(component).id === 'dc-motor',
+    );
+    const motor = motors[0];
+    const selection = motor && resolveBrushedMotorProfileSelection(motor);
+    if (
+      boards.length !== 1 ||
+      motors.length !== 1 ||
+      motor?.id !== shaftPort.componentId ||
+      !selection?.ok ||
+      selection.profile.profileId !== 'adafruit-3777-tt-48to1' ||
+      document.components.some(isElectrolyticCapacitor)
+    )
+      return fault(
+        'invalid_tt_shaft_scope',
+        'The selected circuit needs one Uno, one 48:1 TT and no capacitors.',
+      );
+    winding = createBrushedMotorExternalShaftState(shaftPort.componentId, selection.profile);
+  }
   const hcSr04Components = document.components
     .filter(isHcSr04)
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  if (
+    queryComponentId !== undefined &&
+    (boards.length !== 1 ||
+      hcSr04Components.length !== 1 ||
+      hcSr04Components[0]?.id !== queryComponentId)
+  )
+    return fault(
+      'invalid_hc_sr04_query_scope',
+      'The test requires one Uno and the selected HC-SR04.',
+    );
   const pingUltrasonicComponents = document.components
     .filter(isPingUltrasonic)
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -821,6 +1072,14 @@ function advanceArduinoCircuitClockWithObserver(
       'invalid_hc_sr04_distance',
       `${invalidHcSr04.id}: distanceMeters должен быть 0.02…4.00 м.`,
     );
+  const invalidHcSr04Echo = hcSr04Components.find(
+    (component) => hcSr04EchoAvailable(component) === null,
+  );
+  if (invalidHcSr04Echo)
+    return fault(
+      'invalid_hc_sr04_echo_available',
+      `${invalidHcSr04Echo.id}: echoAvailable должен быть логическим значением.`,
+    );
   const invalidPingUltrasonic = pingUltrasonicComponents.find(
     (component) => pingUltrasonicDistanceMeters(component) === null,
   );
@@ -833,7 +1092,8 @@ function advanceArduinoCircuitClockWithObserver(
     return fault('invalid_board_count', 'Профиль поддерживает не более 8 плат Arduino.');
   let digest: string;
   try {
-    digest = ownedPreparation?.digest ?? simulationInputDigest(document, 0);
+    digest =
+      ownedPreparation?.digest ?? ownership?.validatedDigest ?? simulationInputDigest(document, 0);
     if (ownedPreparation) ownedPreparation.digest = digest;
   } catch {
     return fault('invalid_document', 'Электрический документ содержит некорректные значения.');
@@ -927,6 +1187,8 @@ function advanceArduinoCircuitClockWithObserver(
     if (typeof lastGood === 'string') executionSources.set(board.id, lastGood);
   }
   const runnableBoards = boards.filter((board) => executionSources.has(board.id));
+  if (shaftPort && runnableBoards.length !== 1)
+    return fault('invalid_tt_shaft_scope', 'The native TT test requires one runnable Uno program.');
   const pendingProgramLoads = new Set(
     previous
       ? runnableBoards
@@ -959,36 +1221,22 @@ function advanceArduinoCircuitClockWithObserver(
       (eventPhysics
         ? !Array.isArray(previous.thermalEpochs) ||
           previous.thermalEpochs.length !== (previous.physicalState?.thermal.length ?? 0) ||
-          previous.thermalEpochs.some(
-            (epoch, index) =>
-              epoch.componentId !== previous.physicalState?.thermal[index]?.componentId ||
-              !integerTime(epoch.atMicroseconds) ||
-              epoch.atMicroseconds > previous.reachedMicroseconds ||
-              !Number.isFinite(epoch.temperatureCelsius) ||
-              !Number.isFinite(epoch.accumulatedDamage) ||
-              epoch.accumulatedDamage < 0 ||
-              !Number.isFinite(epoch.loadRatio) ||
-              epoch.loadRatio < 0 ||
-              epoch.loadRatio > 20,
+          previous.thermalEpochs.some((epoch, index) =>
+            invalidClockThermalEpoch(
+              epoch,
+              previous.physicalState?.thermal[index]?.componentId,
+              previous.reachedMicroseconds,
+            ),
           )
         : previous.thermalEpochs !== undefined) ||
       !integerTime(previous.reachedMicroseconds) ||
       previous.reachedMicroseconds > targetMicroseconds ||
-      (hasPhysics
-        ? previous.physicalState
-          ? !(
-              profile === 'electrothermal-v1' || profile === 'electrothermal-events-v2'
-                ? clockedPhysicalStateIsCompatible
-                : clockedRcStateIsCompatible
-            )(document, previous.physicalState, previous.reachedMicroseconds / 1000) ||
-            !integerTime(Math.round(previous.physicalState.simulationTimeMs * 1000)) ||
-            Math.round(previous.physicalState.simulationTimeMs * 1000) / 1000 !==
-              previous.physicalState.simulationTimeMs ||
-            previous.reachedMicroseconds -
-              Math.round(previous.physicalState.simulationTimeMs * 1000) >=
-              PHYSICS_QUANTUM_US
-          : previous.reachedMicroseconds >= PHYSICS_QUANTUM_US
-        : previous.physicalState !== undefined) ||
+      invalidClockPhysicalCheckpoint(
+        document,
+        profile,
+        previous.reachedMicroseconds,
+        previous.physicalState,
+      ) ||
       !validInputs(document, previous.inputs) ||
       !Number.isInteger(previous.nextInputIndex) ||
       previous.nextInputIndex < 0 ||
@@ -1112,6 +1360,7 @@ function advanceArduinoCircuitClockWithObserver(
     }
   }
   let reachedMicroseconds = previous?.reachedMicroseconds ?? -1;
+  let closedHorizonMicroseconds = 0;
   let physicalState = previous?.physicalState;
   const thermalEpochs = new Map(
     (previous?.thermalEpochs ?? []).map((epoch) => [epoch.componentId, epoch]),
@@ -1126,7 +1375,7 @@ function advanceArduinoCircuitClockWithObserver(
         // Physical/quality consumers always receive the detached held view.
         if (
           ownership?.runtime &&
-          !arduinoRuntimeStateMatchesProgram(loadedSources.get(board.id) ?? '', state)
+          !matchesOwnedRuntime(ownership.runtime, loadedSources.get(board.id) ?? '', state)
         )
           throw new Error('Invalid private Arduino state at electrical boundary.');
         return [board.id, arduinoSnapshotFromState(state)] as const;
@@ -1137,13 +1386,18 @@ function advanceArduinoCircuitClockWithObserver(
   const withQuality = (
     frame: SolveResult,
     time: number,
+    l298nPwmSampleTimeMs?: number,
   ): NonNullable<ArduinoCircuitClockAdvance['result']> => {
+    const qualityOptions = { simulationTimeMs: time / 1000, l298nPwmSampleTimeMs };
     if (!ownedPreparation)
       return {
         ...frame,
-        quality: verifyCircuitQuality(activeDocument, compileCircuit(activeDocument), frame, {
-          simulationTimeMs: time / 1000,
-        }),
+        quality: verifyCircuitQuality(
+          activeDocument,
+          compileCircuit(activeDocument),
+          frame,
+          qualityOptions,
+        ),
       };
     // Compilation depends only on the immutable active document, never on a frame.
     // Each applied input replaces that document; every frame is still independently verified.
@@ -1151,10 +1405,8 @@ function advanceArduinoCircuitClockWithObserver(
       if (ownership) clearOwnedQuality(ownership);
       qualityCircuit = compileCircuit(activeDocument);
       qualityDocument = activeDocument;
-      if (ownedPreparation) {
-        ownedPreparation.qualityDocument = activeDocument;
-        ownedPreparation.qualityCircuit = qualityCircuit;
-      }
+      ownedPreparation.qualityDocument = activeDocument;
+      ownedPreparation.qualityCircuit = qualityCircuit;
     }
     if (
       ownership?.runtime &&
@@ -1164,7 +1416,10 @@ function advanceArduinoCircuitClockWithObserver(
         ownership.quality.circuit !== qualityCircuit)
     ) {
       clearOwnedQuality(ownership);
-      const layout = createArduinoQualityLayoutOwner(ownedPreparation.operatingPoint);
+      const layout = createArduinoQualityLayoutOwner(ownedPreparation.operatingPoint, {
+        document: activeDocument,
+        compiled: qualityCircuit,
+      });
       ownership.quality = {
         document: activeDocument,
         circuit: qualityCircuit,
@@ -1172,7 +1427,6 @@ function advanceArduinoCircuitClockWithObserver(
         traversal: createArduinoQualityTraversal(activeDocument, qualityCircuit, layout.owner),
       };
     }
-    const qualityOptions = { simulationTimeMs: time / 1000 };
     return {
       ...frame,
       quality: ownership?.quality
@@ -1187,16 +1441,40 @@ function advanceArduinoCircuitClockWithObserver(
     if (solveDocument !== activeDocument || !solvePreparation) {
       solvePreparation = prepareCircuitSolve(activeDocument);
       solveDocument = activeDocument;
-      if (ownedPreparation) {
-        ownedPreparation.solveDocument = activeDocument;
-        ownedPreparation.solve = solvePreparation;
-      }
+      ownedPreparation.solveDocument = activeDocument;
+      ownedPreparation.solve = solvePreparation;
     }
     return solvePreparation;
   };
   const operatingPointReuse = ownedPreparation?.operatingPoint;
-  const advancePhysics = (time: number) =>
-    withQuality(
+  if (
+    !ownership ||
+    !eventPhysics ||
+    inputs.length !== 0 ||
+    compileDiagnostics.size !== 0 ||
+    pendingProgramLoads.size !== 0 ||
+    !executionSources.get(runnableBoards[0]?.id ?? '')?.trim()
+  )
+    operatingPointReuse?.revokeTemplates();
+  const adcInputs = (
+    boardId: string,
+    time: number,
+    voltages: ArduinoTerminalVoltages,
+    ownModes?: ReadonlyMap<string, ArduinoPinMode>,
+  ) =>
+    observeArduinoInputs(
+      voltages,
+      activeDocument,
+      preparation()?.(activeDocument)?.terminalNodes ?? circuitTerminalNodes(activeDocument),
+      boardId,
+      time,
+      (id, pin) => (id === boardId && ownModes ? ownModes.get(pin) : states.get(id)?.pinModes[pin]),
+    );
+  const advancePhysics = (time: number) => {
+    // Previous GPIO/PWM is held over this interval. The subsequent zero-time
+    // sample observes the new timer level at the same causal boundary.
+    const heldPwmTime = hasL298n ? (physicalState?.simulationTimeMs ?? 0) : undefined;
+    return withQuality(
       solveRcCircuitWithHeldArduino(
         activeDocument,
         time / 1000,
@@ -1208,9 +1486,36 @@ function advanceArduinoCircuitClockWithObserver(
         preparation(),
         operatingPointReuse,
         eventPhysics ? thermalEpochs : undefined,
+        undefined,
+        heldPwmTime,
       ),
       time,
+      heldPwmTime,
     );
+  };
+  let shaft: ArduinoCircuitShaftSample | undefined;
+  const solveShaftFrame = (time: number) => {
+    if (!winding || !shaft || shaft.measuredAtMicroseconds !== winding.atMicroseconds)
+      throw new Error('TT shaft and electrical state are not at the same time.');
+    const heldPwmTime =
+      hasL298n && time > winding.atMicroseconds ? winding.atMicroseconds / 1000 : undefined;
+    const solved = solveRcCircuitWithHeldArduinoAndExternalShaft(
+      {
+        winding,
+        toMicroseconds: time,
+        angularVelocityRadPerSecond: shaft.angularVelocityRadPerSecond,
+      },
+      activeDocument,
+      snapshots(),
+      physicalState,
+      hcSr04States,
+      pingUltrasonicStates,
+      servoStates,
+      preparation(),
+      heldPwmTime,
+    );
+    return { frame: withQuality(solved.frame, time, heldPwmTime), accepted: solved.accepted };
+  };
   const sample = (time: number): NonNullable<ArduinoCircuitClockAdvance['result']> => {
     // Generator output and passive piezo edge-age recognition depend on the
     // observation horizon even when no runtime output or physical state changes.
@@ -1219,13 +1524,19 @@ function advanceArduinoCircuitClockWithObserver(
       (cachedFrameTime === time || (profile === 'dc-inputs-v1' && !hasTimeDependentObservation))
     )
       return cachedFrame;
-    if (hasPhysics) {
+    if (winding) {
+      if (time !== winding.atMicroseconds)
+        throw new Error('Cannot observe an unconfirmed TT interval.');
+      const { frame } = solveShaftFrame(time);
+      if (frame.solved && frame.quality.passed) physicalState = frame.transientState;
+      cachedFrame = frame;
+    } else if (hasPhysics) {
       // A horizon between canonical events may be observed but never committed:
       // otherwise UI frame rate would change adaptive integration and later ADC reads.
       const advanced = advancePhysics(time);
       if (!advanced.solved || !advanced.quality.passed) return advanced;
-      // Only owned preparation proves that a repeated solve has no foreign callbacks.
-      // Generic execution retains the original follow-up solve.
+      // The follow-up still runs whenever integration or a zero-duration settle changed
+      // any physical input. Otherwise it would repeat exactly the solve just verified.
       cachedFrame = withQuality(
         ownedPreparation &&
           physicalState?.simulationTimeMs === time / 1000 &&
@@ -1266,6 +1577,7 @@ function advanceArduinoCircuitClockWithObserver(
   const observeSensors = (
     frame: NonNullable<ArduinoCircuitClockAdvance['result']>,
     time: number,
+    environment?: HcSr04EnvironmentSample,
   ): boolean => {
     let echoChanged = false;
     for (const component of hcSr04Components) {
@@ -1280,7 +1592,10 @@ function advanceArduinoCircuitClockWithObserver(
         time,
         levels.powered,
         levels.triggerHigh,
-        hcSr04DistanceMeters(activeComponent)!,
+        environment?.kind === 'echo'
+          ? environment.distanceMeters
+          : hcSr04DistanceMeters(activeComponent)!,
+        environment ? environment.kind === 'echo' : hcSr04EchoAvailable(activeComponent)!,
       );
       hcSr04States.set(component.id, step.state);
       echoChanged ||= step.echoChanged;
@@ -1319,6 +1634,40 @@ function advanceArduinoCircuitClockWithObserver(
     }
     return echoChanged;
   };
+  const selectedTriggerFall = (
+    frame: NonNullable<ArduinoCircuitClockAdvance['result']>,
+    time: number,
+  ): number | undefined => {
+    const selected =
+      queryComponentId === undefined ? undefined : hcSr04States.get(queryComponentId);
+    if (!selected) return undefined;
+    const voltages =
+      frame.components.find((entry) => entry.componentId === queryComponentId)?.terminalVoltages ??
+      {};
+    const { powered, triggerHigh } = hcSr04InputLevels(voltages);
+    return hcSr04AcceptsTriggerFall(selected, time, powered, triggerHigh)
+      ? selected.triggerHighSinceMicroseconds
+      : undefined;
+  };
+  function* observeSensorsWithQuery(
+    frame: NonNullable<ArduinoCircuitClockAdvance['result']>,
+    time: number,
+    phase: ArduinoCircuitHcSr04Barrier['phase'],
+  ): Generator<ArduinoCircuitHcSr04Barrier, boolean, ClockResponse> {
+    const highSince = selectedTriggerFall(frame, time);
+    if (highSince === undefined) return observeSensors(frame, time);
+    const environment = yield {
+      kind: 'query',
+      componentId: queryComponentId!,
+      atMicroseconds: time,
+      triggerHighSinceMicroseconds: highSince,
+      committedHorizonMicroseconds: closedHorizonMicroseconds,
+      phase,
+    };
+    if (!environment || !('kind' in environment))
+      throw new Error('The HC-SR04 clock resumed without its query response.');
+    return observeSensors(frame, time, environment);
+  }
   const isNonFatalPassiveNoSource = (frame: SolveResult): boolean =>
     boards.length === 0 &&
     !hasPhysics &&
@@ -1347,6 +1696,19 @@ function advanceArduinoCircuitClockWithObserver(
       ]),
       Number.POSITIVE_INFINITY,
     );
+  const nextPwmTime = (): number => {
+    if (!hasL298n) return Number.POSITIVE_INFINITY;
+    // L298N is outside private runtime admission. Rebuild only wire connectivity,
+    // once per event selection, before callbacks can change the borrowed document.
+    const pwmNodes = buildNetlist(activeDocument).nodeOf;
+    const pwmControlNodes = l298nControlNetIndices(activeDocument, pwmNodes);
+    const externalPwmWaves = prepareL298nExternalSquareWaves(activeDocument, pwmNodes).waves;
+    const time = Math.max(0, reachedMicroseconds);
+    return Math.min(
+      nextL298nPwmEdgeMicroseconds(activeDocument, pwmNodes, pwmControlNodes, states, time),
+      nextL298nExternalSquareEdgeMicroseconds(externalPwmWaves, time),
+    );
+  };
   const nextPhysicsTime = (): number =>
     hasPhysics
       ? (Math.floor(
@@ -1355,7 +1717,13 @@ function advanceArduinoCircuitClockWithObserver(
           1) *
         PHYSICS_QUANTUM_US
       : Number.POSITIVE_INFINITY;
-  const nextTime = (): number =>
+  const nextShaftTime = (): number => {
+    if (!winding) return Number.POSITIVE_INFINITY;
+    if (reachedMicroseconds < 0) return 0;
+    if (winding.atMicroseconds >= targetMicroseconds) return Number.POSITIVE_INFINITY;
+    return Math.min(winding.atMicroseconds + TT_NATIVE_DRIVE_MAX_INTERVAL_US, targetMicroseconds);
+  };
+  const nextTime = (pwmTime = nextPwmTime()): number =>
     Math.min(
       ...runnableBoards.map((board) => {
         if (pendingProgramLoads.has(board.id)) return previous?.reachedMicroseconds ?? 0;
@@ -1365,13 +1733,15 @@ function advanceArduinoCircuitClockWithObserver(
       inputs[nextInputIndex]?.atMicroseconds ?? Number.POSITIVE_INFINITY,
       nextSensorTime(),
       nextToneTime(),
+      pwmTime,
       nextPhysicsTime(),
+      nextShaftTime(),
       eventPhysics ? failureTime : Number.POSITIVE_INFINITY,
     );
   // Locate the first failed integer timestamp with the same thermal equation.
   // Monotone constant-load temperature/damage permits binary search with verified neighbours.
   let failureTime = Number.POSITIVE_INFINITY;
-  const locateFailure = (frame: SolveResult): void => {
+  const locateFailure = (frame: Pick<SolveResult, 'components'>): void => {
     failureTime = Number.POSITIVE_INFINITY;
     if (!eventPhysics || !physicalState) return;
     const from = Math.round(physicalState.simulationTimeMs * 1000);
@@ -1402,10 +1772,49 @@ function advanceArduinoCircuitClockWithObserver(
       failureTime = Math.min(failureTime, high);
     }
   };
+  const solveCheckpoint =
+    operatingPointReuse &&
+    createArduinoElectricalCheckpointSolver(activeDocument, operatingPointReuse);
+  let checkpointQuality:
+    { owner: object; verify: ReturnType<typeof createArduinoCheckpointQuality> } | undefined;
+  const checkedCheckpoint = (time: number) => {
+    const quality = ownership?.quality;
+    if (
+      !quality ||
+      !solveCheckpoint ||
+      !ownership?.runtime ||
+      !eventPhysics ||
+      inputs.length ||
+      !physicalState ||
+      quality.document !== activeDocument ||
+      quality.circuit !== qualityCircuit
+    )
+      return undefined;
+    const prepared = preparation();
+    if (!prepared) return undefined;
+    const handle = solveCheckpoint(
+      prepared,
+      snapshots(),
+      time / 1000,
+      physicalState,
+      thermalEpochs,
+    );
+    if (!handle) return undefined;
+    if (checkpointQuality?.owner !== quality.layout.owner)
+      checkpointQuality = {
+        owner: quality.layout.owner,
+        verify: createArduinoCheckpointQuality(
+          activeDocument,
+          quality.circuit,
+          quality.layout.owner,
+        ),
+      };
+    return checkpointQuality.verify(handle);
+  };
   const commitPhysics = (time: number): boolean => {
-    const advanced = advancePhysics(time);
+    const advanced = checkedCheckpoint(time) ?? advancePhysics(time);
     if (!advanced.solved || !advanced.quality.passed || !advanced.transientState) return false;
-    observeLedState?.(time, advanced.components);
+    observers?.observeLedState?.(time, advanced.components);
     physicalState = advanced.transientState;
     cachedFrame = undefined;
     for (const thermal of physicalState.thermal) {
@@ -1442,13 +1851,190 @@ function advanceArduinoCircuitClockWithObserver(
       const checkpointTime = Math.round(physicalState!.simulationTimeMs * 1000);
       const frame = sample(checkpointTime);
       locateFailure(frame);
-      if (frame.solved && frame.quality.passed) observeLedState?.(checkpointTime, frame.components);
+      if (frame.solved && frame.quality.passed)
+        observers?.observeLedState?.(checkpointTime, frame.components);
     }
   }
+  if (!eventPhysics && observers?.observeRawDisplayState && !observers.rawDisplayInitialObserved) {
+    const from = previous?.reachedMicroseconds ?? 0;
+    const frame = sample(from);
+    if (frame.solved && frame.quality.passed)
+      observers.observeRawDisplayState(from, frame.components);
+    else observers.invalidateRawDisplayState?.();
+    observers.rawDisplayInitialObserved = true;
+  }
+  function* requestShaftSample(
+    interval:
+      | {
+          readonly measured: ArduinoCircuitShaftSample;
+          readonly accepted: NonNullable<ReturnType<typeof solveShaftFrame>['accepted']>;
+          readonly frame: ReturnType<typeof solveShaftFrame>['frame'];
+        }
+      | undefined,
+    toMicroseconds: number,
+  ): Generator<ArduinoCircuitShaftBarrier, ArduinoCircuitShaftSample, ClockResponse> {
+    const base = {
+      componentId: shaftPort!.componentId,
+      port: shaftPort!.port,
+      axis: 'positive-output-shaft' as const,
+      fromMicroseconds: interval?.measured.measuredAtMicroseconds ?? 0,
+      toMicroseconds,
+      committedHorizonMicroseconds: closedHorizonMicroseconds,
+    };
+    const reply = yield interval
+      ? {
+          ...base,
+          kind: 'shaft-interval',
+          leftShaft: interval.measured,
+          winding: interval.accepted.transition,
+          windingVoltageVolt: interval.accepted.voltageVolt,
+          components: interval.frame.components,
+          quality: interval.frame.quality,
+        }
+      : { ...base, kind: 'shaft-start' };
+    if (
+      !reply ||
+      !('measuredAtMicroseconds' in reply) ||
+      reply.measuredAtMicroseconds !== toMicroseconds
+    )
+      throw new Error('The TT clock resumed without its native shaft sample.');
+    return reply;
+  }
+  if (shaftPort) shaft = yield* requestShaftSample(undefined, 0);
   // A returned frame is never a speculative MCU state. Failure discards this whole batch.
+  const suspendedClock = queryComponentId !== undefined || shaftPort !== undefined;
+  const retainedBoard =
+    retainOwnedClock &&
+    ownership &&
+    eventPhysics &&
+    inputs.length === 0 &&
+    compileDiagnostics.size === 0
+      ? runnableBoards[0]
+      : undefined;
+  const invalidContinuation = () =>
+    fault(
+      'invalid_clock_continuation',
+      'Продолжение не соответствует схеме, программе или достигнутому времени. Нужен Reset.',
+    );
   let clockEvents = 0;
-  while (nextTime() <= targetMicroseconds && clockEvents < budget) {
-    const time = nextTime();
+  let prefix =
+    ownership?.sleepingPrefix?.actualHorizon === undefined ? ownership?.sleepingPrefix : undefined;
+  for (;;) {
+    const pwmTime = nextPwmTime();
+    const time = nextTime(pwmTime);
+    if (
+      !prefix &&
+      (time > targetMicroseconds || !(suspendedClock || clockEvents < budget || retainedBoard))
+    )
+      break;
+    if (prefix) {
+      const runtime = retainedBoard && states.get(retainedBoard.id);
+      // The loop below is independent of the endpoint while the sleeping MCU has nothing
+      // to execute and the next event is a strictly earlier fixed physics barrier.
+      const ordinaryTick =
+        runtime &&
+        !suspendedClock &&
+        !winding &&
+        clockEvents < budget &&
+        pendingProgramLoads.size === 0 &&
+        time < targetMicroseconds &&
+        time === nextPhysicsTime() &&
+        failureTime > time &&
+        !runtime.pulseWait &&
+        !runtime.ultrasonicAdapter &&
+        !runtime.servo &&
+        Object.keys(runtime.tones).length === 0 &&
+        Math.round(runtime.resumeAtMs * 1000) > time;
+      if (!ordinaryTick) {
+        prefix.waiting = true;
+        yield { kind: 'owned-clock-pause', checkpoint };
+        const actual = prefix.actualHorizon;
+        if (actual === undefined || !integerTime(actual) || actual < targetMicroseconds)
+          return invalidContinuation();
+        targetMicroseconds = actual;
+        prefix = undefined;
+        continue;
+      }
+    }
+    if (retainedBoard && clockEvents >= budget) {
+      const runtime = states.get(retainedBoard.id);
+      const source = loadedSources.get(retainedBoard.id);
+      if (
+        !ownership?.runtime ||
+        pendingProgramLoads.size !== 0 ||
+        !runtime ||
+        typeof source !== 'string' ||
+        source !== ownership.source
+      )
+        break;
+      rememberPhysics();
+      yield { kind: 'owned-clock-pause', checkpoint };
+      // The admitted document, board identity and empty input history were
+      // imported once. Recheck the changing checkpoint fields before work.
+      if (thermalEpochs.size !== (physicalState?.thermal.length ?? 0)) return invalidContinuation();
+      let epochIndex = 0;
+      for (const epoch of thermalEpochs.values())
+        if (
+          invalidClockThermalEpoch(
+            epoch,
+            physicalState?.thermal[epochIndex++]?.componentId,
+            reachedMicroseconds,
+          )
+        )
+          return invalidContinuation();
+      if (
+        !integerTime(reachedMicroseconds) ||
+        reachedMicroseconds > targetMicroseconds ||
+        invalidClockPhysicalCheckpoint(document, profile, reachedMicroseconds, physicalState) ||
+        !matchesOwnedRuntime(ownership.runtime, source, runtime) ||
+        runtime.clockProfile !== 'instruction-us-v1' ||
+        runtime.faults.length > 0 ||
+        runtime.virtualTimeMs > reachedMicroseconds / 1000 ||
+        runtime.resumeAtMs <= reachedMicroseconds / 1000
+      )
+        return invalidContinuation();
+      // Restart only the per-quantum counters/cached read view, as in the
+      // generic importer. The physics and circuit execution stay live.
+      events.length = 0;
+      cachedFrame = undefined;
+      cachedFrameTime = -1;
+      clockEvents = 0;
+    }
+    const pwmDue = hasL298n && pwmTime === time;
+    if (pwmDue) cachedFrame = undefined;
+    if (suspendedClock) {
+      // A due operation may leave other work scheduled at the very same timestamp.
+      // Only a timestamp strictly behind the next operation is externally committed.
+      if (reachedMicroseconds >= 0 && reachedMicroseconds < time) {
+        closedHorizonMicroseconds = Math.max(closedHorizonMicroseconds, reachedMicroseconds);
+        shaftPort?.onCheckpoint(closedHorizonMicroseconds);
+      }
+      if (clockEvents >= budget) {
+        yield { kind: 'working', committedHorizonMicroseconds: closedHorizonMicroseconds };
+        clockEvents = 0;
+      }
+    }
+    if (winding && shaft && winding.atMicroseconds < time) {
+      const { frame, accepted } = solveShaftFrame(time);
+      if (
+        !frame.solved ||
+        !frame.quality.passed ||
+        !frame.transientState ||
+        !accepted ||
+        accepted.transition.state.failureMode !== 'none'
+      )
+        return fault(
+          'tt_shaft_electrical_advance_failed',
+          frame.diagnostics.map((entry) => entry.message).join(' ') ||
+            'The TT electrical interval failed acceptance.',
+        );
+      shaft = yield* requestShaftSample({ measured: shaft, accepted, frame }, time);
+      // The electrical interval and its same-time physical response become private
+      // state together. Arduino and peripherals still have their original order at t.
+      winding = accepted.transition.state;
+      physicalState = frame.transientState;
+      cachedFrame = undefined;
+    }
     const onlyBoard = runnableBoards[0];
     const currentRuntime = onlyBoard ? states.get(onlyBoard.id) : undefined;
     const electricalBarrier = Math.min(
@@ -1467,7 +2053,10 @@ function advanceArduinoCircuitClockWithObserver(
     ) {
       const source = executionSources.get(onlyBoard.id)!;
       if (ownership && ownership.runtime === undefined) {
-        ownership.runtime = createOwnedClockedArduinoRuntime(source, currentRuntime);
+        ownership.runtime = createOwnedClockedArduinoRuntime(source, currentRuntime, {
+          accountForStableLoops: true,
+          retainEventHistory: true,
+        });
         ownership.source = source;
       }
       let readFailed = false;
@@ -1482,12 +2071,15 @@ function advanceArduinoCircuitClockWithObserver(
             {},
             Math.min(targetMicroseconds, electricalBarrier - 1) / 1000,
             currentRuntime,
-            ({ simulationTimeMs }) => {
+            ({ simulationTimeMs, pinModes }) => {
               const at = Math.round(simulationTimeMs * 1000);
               if (!commitPhysics(at)) readFailed = true;
-              return (
+              return adcInputs(
+                onlyBoard.id,
+                at,
                 sample(at).components.find((c) => c.componentId === onlyBoard.id)
-                  ?.terminalVoltages ?? {}
+                  ?.terminalVoltages ?? {},
+                pinModes,
               );
             },
             { instructionBudget: budget - clockEvents, stopAtElectricalBoundary: true },
@@ -1541,7 +2133,7 @@ function advanceArduinoCircuitClockWithObserver(
     const physicsDue = nextPhysicsTime() === time || failureDue;
     if (hasPhysics && eventPhysics) {
       if (!commitPhysics(time)) return fault('physical_advance_failed', 'Physical barrier failed.');
-    } else if (hasPhysics) {
+    } else if (hasPhysics && !winding) {
       const advanced = advancePhysics(time);
       if (!advanced.solved || !advanced.quality.passed || !advanced.transientState)
         return fault(
@@ -1552,11 +2144,16 @@ function advanceArduinoCircuitClockWithObserver(
       physicalState = advanced.transientState;
       cachedFrame = undefined;
     }
-    // At a pure strict-v2 physics barrier the real step and its quality check
-    // above already ran. Only an actual MCU input read needs another observation;
-    // sleeping boards and write-only instructions consume no electrical frame.
+    // The physical step and its quality check above already ran. Strict-v2 can
+    // observe lazily at MCU reads; the narrow legacy button route may only skip
+    // an extra observation while the MCU sleeps past this input-free barrier.
     const lazyPhysicsObservation =
-      eventPhysics &&
+      (eventPhysics ||
+        (sleepingButtonPhysics &&
+          runnableBoards.every((board) => {
+            const runtime = states.get(board.id);
+            return runtime !== undefined && Math.round(runtime.resumeAtMs * 1000) > time;
+          }))) &&
       physicsDue &&
       !failureDue &&
       !sensorOutputChanged &&
@@ -1619,14 +2216,30 @@ function advanceArduinoCircuitClockWithObserver(
     if (!lazyPhysicsObservation) {
       const observed = observe();
       if (observationFault) return observationFault;
-      sensorOutputChanged ||= observeSensors(observed, time);
+      if (!eventPhysics) observers?.observeRawDisplayState?.(time, observed.components);
+      if (!sensorOutputChanged) {
+        sensorOutputChanged =
+          queryComponentId === undefined
+            ? observeSensors(observed, time)
+            : yield* observeSensorsWithQuery(observed, time, 'pre-mcu');
+      } else if (
+        queryComponentId !== undefined &&
+        selectedTriggerFall(observed, time) !== undefined
+      ) {
+        // The v1 short-circuit above skips all pre-MCU sensors after a due output change.
+        // Opt-in cannot establish this edge's ordering without changing that rule.
+        return fault(
+          'ambiguous_hc_sr04_query_order',
+          'A due sensor output masked a selected Trig edge.',
+        );
+      }
     }
     const updates: [string, ArduinoRuntimeState, string][] = [];
     let electricalStateChanged = false;
     for (const board of runnableBoards) {
       const state = states.get(board.id);
       const pulseInputSample =
-        Boolean(state?.pulseWait) && (inputChanged || physicsDue || sensorOutputChanged);
+        Boolean(state?.pulseWait) && (inputChanged || physicsDue || sensorOutputChanged || pwmDue);
       const toneBarrierDue =
         arduinoServoNextDueMicroseconds(state?.servo) === time ||
         Object.values(state?.tones ?? {}).some(
@@ -1652,11 +2265,15 @@ function advanceArduinoCircuitClockWithObserver(
               {},
             time / 1000,
             state,
-            lazyPhysicsObservation
-              ? () =>
-                  observe().components.find((entry) => entry.componentId === board.id)
-                    ?.terminalVoltages ?? {}
-              : undefined,
+            ({ pinModes }) =>
+              adcInputs(
+                board.id,
+                time,
+                (lazyPhysicsObservation ? observe() : frame)?.components.find(
+                  (entry) => entry.componentId === board.id,
+                )?.terminalVoltages ?? {},
+                pinModes,
+              ),
             { instructionBudget: 1, pulseInputSample },
           );
       // A failed lazy read precedes any interpreter failure and discards all of
@@ -1738,7 +2355,11 @@ function advanceArduinoCircuitClockWithObserver(
             'electrical_quality_failed',
             'Не выполнены проверки конечности, KCL или напряжения источников.',
           );
-        if (observeSensors(postCommitFrame, time)) {
+        const sensorChanged =
+          queryComponentId === undefined
+            ? observeSensors(postCommitFrame, time)
+            : yield* observeSensorsWithQuery(postCommitFrame, time, 'post-gpio');
+        if (sensorChanged) {
           cachedFrame = undefined;
           postCommitFrame = sample(time);
         }
@@ -1772,6 +2393,14 @@ function advanceArduinoCircuitClockWithObserver(
       if (!commitPhysics(time))
         return fault('physical_advance_failed', 'Electrical settle failed.');
     }
+    if (!eventPhysics && electricalStateChanged && observers?.observeRawDisplayState) {
+      // An optical read is a zero-duration observation, never a physical checkpoint.
+      // Record the settled held state after all same-time GPIO updates are committed.
+      const settled = sample(time);
+      if (settled.solved && settled.quality.passed)
+        observers.observeRawDisplayState(time, settled.components);
+      else observers.invalidateRawDisplayState?.();
+    }
     reachedMicroseconds = time;
     clockEvents++;
   }
@@ -1799,49 +2428,55 @@ function advanceArduinoCircuitClockWithObserver(
       pendingProgramLoads.delete(board.id);
     }
   }
-  if (ownedPreparation && eventPhysics) {
-    if (physicalState) ownedPreparation.physicalState = physicalState;
-    ownedPreparation.failureTime = failureTime;
+  function rememberPhysics(): void {
+    if (ownedPreparation && eventPhysics) {
+      if (physicalState) ownedPreparation.physicalState = physicalState;
+      ownedPreparation.failureTime = failureTime;
+    }
   }
-  const state: ArduinoCircuitClockState = {
-    version: 1,
-    profile,
-    documentDigest: digest,
-    reachedMicroseconds,
-    inputs: inputs.map((event) => ({ ...event })),
-    nextInputIndex,
-    ...(physicalState ? { physicalState } : {}),
-    ...(eventPhysics ? { thermalEpochs: [...thermalEpochs.values()] } : {}),
-    ...(hcSr04Components.length > 0
-      ? {
-          hcSr04: hcSr04Components.map((component) => ({
-            componentId: component.id,
-            runtime: hcSr04States.get(component.id)!,
-          })),
-        }
-      : {}),
-    ...(pingUltrasonicComponents.length > 0
-      ? {
-          pingUltrasonic: pingUltrasonicComponents.map((component) => ({
-            componentId: component.id,
-            runtime: pingUltrasonicStates.get(component.id)!,
-          })),
-        }
-      : {}),
-    ...(servoComponents.length > 0
-      ? {
-          servoMotors: servoComponents.map((component) => ({
-            componentId: component.id,
-            runtime: servoStates.get(component.id)!,
-          })),
-        }
-      : {}),
-    boards: boards.map((board) => ({
-      componentId: board.id,
-      loadedSource: loadedSources.get(board.id) ?? null,
-      runtime: states.get(board.id)!,
-    })),
-  };
+  function checkpoint(): ArduinoCircuitClockState {
+    return {
+      version: 1,
+      profile,
+      documentDigest: digest,
+      reachedMicroseconds,
+      inputs: inputs.map((event) => ({ ...event })),
+      nextInputIndex,
+      ...(physicalState ? { physicalState } : {}),
+      ...(eventPhysics ? { thermalEpochs: [...thermalEpochs.values()] } : {}),
+      ...(hcSr04Components.length > 0
+        ? {
+            hcSr04: hcSr04Components.map((component) => ({
+              componentId: component.id,
+              runtime: hcSr04States.get(component.id)!,
+            })),
+          }
+        : {}),
+      ...(pingUltrasonicComponents.length > 0
+        ? {
+            pingUltrasonic: pingUltrasonicComponents.map((component) => ({
+              componentId: component.id,
+              runtime: pingUltrasonicStates.get(component.id)!,
+            })),
+          }
+        : {}),
+      ...(servoComponents.length > 0
+        ? {
+            servoMotors: servoComponents.map((component) => ({
+              componentId: component.id,
+              runtime: servoStates.get(component.id)!,
+            })),
+          }
+        : {}),
+      boards: boards.map((board) => ({
+        componentId: board.id,
+        loadedSource: loadedSources.get(board.id) ?? null,
+        runtime: states.get(board.id)!,
+      })),
+    };
+  }
+  rememberPhysics();
+  const state = checkpoint();
   let result: ArduinoCircuitClockAdvance['result'] = null;
   if (ready) {
     const frame = sample(targetMicroseconds);
@@ -1856,7 +2491,9 @@ function advanceArduinoCircuitClockWithObserver(
         'Не выполнены проверки конечности, KCL или напряжения источников.',
       );
     if (eventPhysics && frame.solved && frame.quality.passed)
-      observeLedState?.(targetMicroseconds, frame.components);
+      observers?.observeLedState?.(targetMicroseconds, frame.components);
+    if (!eventPhysics && frame.solved && frame.quality.passed)
+      observers?.observeRawDisplayState?.(targetMicroseconds, frame.components);
     // The public controller observation contains ordinary stable data fields.
     // Reading these private projections once materializes their detached values.
     if (ownership?.runtime)
@@ -1865,6 +2502,7 @@ function advanceArduinoCircuitClockWithObserver(
         void board.runtime.locals;
         void board.runtime.scopes;
       }
+    shaftPort?.onCheckpoint(targetMicroseconds);
     result = {
       ...frame,
       controllerState: {

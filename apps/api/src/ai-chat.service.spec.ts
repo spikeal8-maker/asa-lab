@@ -1,8 +1,12 @@
+import { prePolzaPool } from './testing/ai-pre-polza-pool.fixture';
+import { aiUsageQueryFixture } from './testing/ai-usage-query.fixture';
+import { aiAdminFixture } from './testing/ai-admin-config.fixture';
 import { createCipheriv, randomBytes } from 'node:crypto';
-import type pg from 'pg';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ActiveContextUseCase } from '@asa-lab/identity';
 import { describe, expect, it, vi } from 'vitest';
+import type { AiAccessService } from './ai-access.service';
+import type { SeatContextUseCase } from './seat-context';
 import { AiChatController } from './ai-chat.controller';
 import { AiChatService, AiServiceError } from './ai-chat.service';
 
@@ -22,7 +26,7 @@ function secureRuntime() {
     enabled: true,
     configuration_version: 1,
     provider: 'openai' as const,
-    model: 'gpt-5-mini' as const,
+    model: 'gpt-6-luna' as const,
     api_key_ciphertext: ciphertext.toString('base64url'),
     api_key_iv: iv.toString('base64url'),
     api_key_auth_tag: cipher.getAuthTag().toString('base64url'),
@@ -30,6 +34,40 @@ function secureRuntime() {
 }
 
 describe('ASA native AI Chat', () => {
+  it('returns immutable generated-image profile labels without consulting the current model catalog', async () => {
+    const generated = {
+      requestId: REQUEST,
+      recipe: 'school-sdxl@1',
+      profileName: 'First approved SDXL',
+      width: 768,
+      height: 768,
+      mimeType: 'image/png',
+      sizeBytes: 123,
+      downloadUrl: `/api/ai/threads/${THREAD}/image-generations/${REQUEST}/image`,
+    };
+    const query = vi.fn(async (sql: string) => {
+      if (!sql.includes('ai_text_messages_page'))
+        throw new Error('History must not resolve current profile settings');
+      return {
+        rows: [
+          {
+            id: REQUEST,
+            role: 'assistant',
+            content: 'Изображение создано.',
+            state: 'complete',
+            created_at: new Date('2026-11-30T00:00:00Z'),
+            request_id: REQUEST,
+            generation_kind: 'image',
+            generated_images: [generated],
+          },
+        ],
+      };
+    });
+    const service = new AiChatService(prePolzaPool(query));
+    const history = await service.messages(PRINCIPAL, THREAD);
+    expect(history[0]!.generatedImages).toEqual([generated]);
+    expect(query).toHaveBeenCalledTimes(1);
+  });
   for (const outcome of [
     'complete',
     'stopped',
@@ -71,9 +109,18 @@ describe('ASA native AI Chat', () => {
           resolve: vi.fn(async () => ({ principalId: PRINCIPAL, accountId: PRINCIPAL })),
         } as unknown as ActiveContextUseCase,
         ai as unknown as AiChatService,
+        { resolveExisting: vi.fn(async () => null) } as unknown as SeatContextUseCase,
+        { owner: vi.fn(async () => PRINCIPAL) } as unknown as AiAccessService,
       );
       const write = vi.fn();
-      const raw = { writeHead: vi.fn(), once: vi.fn(), write, end: vi.fn() };
+      const raw = {
+        writeHead: vi.fn(),
+        flushHeaders: vi.fn(),
+        once: vi.fn(),
+        off: vi.fn(),
+        write,
+        end: vi.fn(),
+      };
       await controller.sendStream(
         {
           cookies: {},
@@ -90,7 +137,8 @@ describe('ASA native AI Chat', () => {
           requestId: outcome === 'uppercase' ? requestId.toUpperCase() : requestId,
         },
       );
-      expect(write).toHaveBeenCalledTimes(1);
+      expect(write).toHaveBeenCalledTimes(2);
+      expect(write).toHaveBeenNthCalledWith(1, ': connected\n\n');
       expect(write).toHaveBeenCalledWith(
         'event: done\ndata: ' + JSON.stringify({ ...result, messages: current }) + '\n\n',
       );
@@ -103,15 +151,18 @@ describe('ASA native AI Chat', () => {
         {
           enabled: true,
           provider: 'openai',
-          model: 'gpt-5-mini',
+          model: 'gpt-6-luna',
           api_key_configured: true,
+          provider_configurations: aiAdminFixture({ apiKeyConfigured: true })
+            .providerConfigurations,
+          migrated_from_model: null,
           key_fingerprint: 'a1b2c3d4e5f6',
           configuration_version: 3,
           updated_at: new Date('2026-10-14T00:00:00Z'),
         },
       ],
     }));
-    const service = new AiChatService({ query } as unknown as pg.Pool, {
+    const service = new AiChatService(prePolzaPool(query), {
       encryptionKey: ROOT,
     });
     const config = await service.adminConfig(PRINCIPAL);
@@ -122,7 +173,10 @@ describe('ASA native AI Chat', () => {
 
   it('encrypts a replaced GPT key without submitting raw credentials to SQL', async () => {
     const calls: unknown[][] = [];
+    let configurationVersion = 1;
     const query = vi.fn(async (sql: string, params: unknown[] = []) => {
+      const journal = aiUsageQueryFixture(sql);
+      if (journal) return journal;
       calls.push([sql, ...params]);
       if (sql.includes('ai_admin_get_config')) {
         return {
@@ -130,18 +184,22 @@ describe('ASA native AI Chat', () => {
             {
               enabled: false,
               provider: 'openai',
-              model: 'gpt-5-mini',
+              model: 'gpt-6-luna',
               api_key_configured: false,
+              provider_configurations: aiAdminFixture({ apiKeyConfigured: false })
+                .providerConfigurations,
+              migrated_from_model: null,
               key_fingerprint: null,
-              configuration_version: 1,
+              configuration_version: configurationVersion,
               updated_at: null,
             },
           ],
         };
       }
-      return { rows: [{ ai_admin_set_config: 2 }] };
+      configurationVersion += 1;
+      return { rows: [{ ai_admin_set_config: configurationVersion }] };
     });
-    const service = new AiChatService({ query } as unknown as pg.Pool, {
+    const service = new AiChatService(prePolzaPool(query), {
       encryptionKey: ROOT,
     });
     await service.saveAdminConfig(
@@ -149,12 +207,12 @@ describe('ASA native AI Chat', () => {
       {
         enabled: true,
         provider: 'openai',
-        model: 'gpt-5-mini',
+        model: 'gpt-6-luna',
         apiKey: 'sk-test-private-key-123456',
       },
       'test-admin-request',
     );
-    const write = calls.find((call) => String(call[0]).includes('ai_admin_set_config'));
+    const write = calls.find((call) => String(call[0]).includes('ai_admin_set_provider_config'));
     expect(write).toBeDefined();
     expect(write?.[5]).toBe('replace');
     expect(JSON.stringify(write)).not.toContain('sk-test-private-key-123456');
@@ -167,10 +225,14 @@ describe('ASA native AI Chat', () => {
     const queries: string[] = [];
     let persisted = false;
     const query = vi.fn(async (sql: string) => {
+      const journal = aiUsageQueryFixture(sql);
+      if (journal) return journal;
       queries.push(sql);
       if (sql.includes('ai_runtime_config')) return { rows: [secureRuntime()] };
-      if (sql.includes('ai_chat_begin')) return { rows: [{ admitted: true }] };
-      if (sql.includes('ai_chat_messages')) {
+      if (sql.includes('ai_text_begin')) return { rows: [{ admitted: true }] };
+      if (sql.includes('ai_text_generation_context'))
+        return { rows: [{ role: 'user', content: 'Объясни Arduino' }] };
+      if (sql.includes('ai_text_messages_page')) {
         return {
           rows: persisted
             ? [
@@ -202,13 +264,13 @@ describe('ASA native AI Chat', () => {
           { status: 200, headers: { 'content-type': 'application/json' } },
         ),
     );
-    const service = new AiChatService({ query } as unknown as pg.Pool, {
+    const service = new AiChatService(prePolzaPool(query), {
       encryptionKey: ROOT,
       fetchImpl,
     });
     const result = await service.send(PRINCIPAL, THREAD, 'Объясни Arduino', REQUEST);
     expect(result.messages).toHaveLength(2);
-    expect(queries.findIndex((sql) => sql.includes('ai_chat_begin'))).toBeLessThan(
+    expect(queries.findIndex((sql) => sql.includes('ai_text_begin'))).toBeLessThan(
       queries.findIndex((sql) => sql.includes('ai_chat_finish')),
     );
     expect(fetchImpl).toHaveBeenCalledTimes(1);
@@ -220,17 +282,21 @@ describe('ASA native AI Chat', () => {
       input: unknown[];
     };
     expect(body.store).toBe(false);
-    expect(body.model).toBe('gpt-5-mini');
+    expect(body.model).toBe('gpt-6-luna');
     expect(body.input).toHaveLength(1);
   });
 
   it('does not retry a rejected paid request and releases the thread lock', async () => {
     const queries: string[] = [];
     const query = vi.fn(async (sql: string) => {
+      const journal = aiUsageQueryFixture(sql);
+      if (journal) return journal;
       queries.push(sql);
       if (sql.includes('ai_runtime_config')) return { rows: [secureRuntime()] };
-      if (sql.includes('ai_chat_begin')) return { rows: [{ admitted: true }] };
-      if (sql.includes('ai_chat_messages')) {
+      if (sql.includes('ai_text_begin')) return { rows: [{ admitted: true }] };
+      if (sql.includes('ai_text_generation_context'))
+        return { rows: [{ role: 'user', content: 'Вопрос' }] };
+      if (sql.includes('ai_text_messages_page')) {
         return { rows: [{ id: 'u1', role: 'user', content: 'Вопрос', created_at: new Date() }] };
       }
       return { rows: [] };
@@ -239,13 +305,13 @@ describe('ASA native AI Chat', () => {
       async () =>
         new Response(JSON.stringify({ error: { message: 'Unauthorized' } }), { status: 401 }),
     );
-    const service = new AiChatService({ query } as unknown as pg.Pool, {
+    const service = new AiChatService(prePolzaPool(query), {
       encryptionKey: ROOT,
       fetchImpl,
     });
     await expect(service.send(PRINCIPAL, THREAD, 'Вопрос', REQUEST)).rejects.toMatchObject({
-      code: 'ai_provider_error',
-      status: 503,
+      code: 'ai_provider_authentication_failed',
+      status: 502,
     } satisfies Partial<AiServiceError>);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(queries.some((sql) => sql.includes('ai_chat_abort'))).toBe(true);
@@ -254,9 +320,11 @@ describe('ASA native AI Chat', () => {
 
   it('does not call provider again when the same client request ID is replayed', async () => {
     const query = vi.fn(async (sql: string) => {
+      const journal = aiUsageQueryFixture(sql);
+      if (journal) return journal;
       if (sql.includes('ai_runtime_config')) return { rows: [secureRuntime()] };
-      if (sql.includes('ai_chat_begin')) return { rows: [{ admitted: false }] };
-      if (sql.includes('ai_chat_messages')) {
+      if (sql.includes('ai_text_begin')) return { rows: [{ admitted: false }] };
+      if (sql.includes('ai_text_messages_page')) {
         return {
           rows: [
             {
@@ -274,7 +342,7 @@ describe('ASA native AI Chat', () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => {
       throw new Error('A replay must never POST to provider');
     });
-    const service = new AiChatService({ query } as unknown as pg.Pool, {
+    const service = new AiChatService(prePolzaPool(query), {
       encryptionKey: ROOT,
       fetchImpl,
     });
@@ -287,10 +355,14 @@ describe('ASA native AI Chat', () => {
   it('persists interrupted streamed text before releasing its active SQL request', async () => {
     const calls: Array<{ sql: string; params: unknown[] }> = [];
     const query = vi.fn(async (sql: string, params: unknown[] = []) => {
+      const journal = aiUsageQueryFixture(sql);
+      if (journal) return journal;
       calls.push({ sql, params });
       if (sql.includes('ai_runtime_config')) return { rows: [secureRuntime()] };
-      if (sql.includes('ai_chat_begin')) return { rows: [{ admitted: true }] };
-      if (sql.includes('ai_chat_messages')) return { rows: [] };
+      if (sql.includes('ai_text_begin')) return { rows: [{ admitted: true }] };
+      if (sql.includes('ai_text_generation_context'))
+        return { rows: [{ role: 'user', content: 'Вопрос' }] };
+      if (sql.includes('ai_text_messages_page')) return { rows: [] };
       return { rows: [{ ai_chat_finish: true }] };
     });
     const fetchImpl = vi.fn<typeof fetch>(
@@ -299,7 +371,7 @@ describe('ASA native AI Chat', () => {
           headers: { 'content-type': 'text/event-stream' },
         }),
     );
-    const service = new AiChatService({ query } as unknown as pg.Pool, {
+    const service = new AiChatService(prePolzaPool(query), {
       encryptionKey: ROOT,
       fetchImpl,
     });
@@ -326,6 +398,8 @@ describe('ASA native AI Chat', () => {
       let answer: Record<string, unknown> | null = null;
       const calls: Array<{ sql: string; params: unknown[] }> = [];
       const query = vi.fn(async (sql: string, params: unknown[] = []) => {
+        const journal = aiUsageQueryFixture(sql);
+        if (journal) return journal;
         calls.push({ sql, params });
         if (sql.includes('ai_runtime_config')) {
           return {
@@ -333,17 +407,19 @@ describe('ASA native AI Chat', () => {
               {
                 ...secureRuntime(),
                 provider,
-                model: provider === 'openai' ? 'gpt-5-mini' : 'deepseek-chat',
+                model: provider === 'openai' ? 'gpt-6-luna' : 'deepseek-flash',
               },
             ],
           };
         }
-        if (sql.includes('ai_chat_begin')) {
+        if (sql.includes('ai_text_generation_context'))
+          return { rows: [{ role: 'user', content: 'Вопрос' }] };
+        if (sql.includes('ai_text_begin')) {
           const replayed = admitted;
           admitted = true;
           return { rows: [{ admitted: !replayed }] };
         }
-        if (sql.includes('ai_chat_messages')) {
+        if (sql.includes('ai_text_messages_page')) {
           return {
             rows: [
               {
@@ -381,7 +457,7 @@ describe('ASA native AI Chat', () => {
             ),
           ),
       );
-      const service = new AiChatService({ query } as unknown as pg.Pool, {
+      const service = new AiChatService(prePolzaPool(query), {
         encryptionKey: ROOT,
         fetchImpl,
       });
@@ -416,8 +492,12 @@ describe('ASA native AI Chat', () => {
 
   it('uses the same digital-laboratory instruction for JSON and streaming requests', async () => {
     const query = vi.fn(async (sql: string) => {
+      const journal = aiUsageQueryFixture(sql);
+      if (journal) return journal;
       if (sql.includes('ai_runtime_config')) return { rows: [secureRuntime()] };
-      if (sql.includes('ai_chat_begin')) return { rows: [{ admitted: true }] };
+      if (sql.includes('ai_text_begin')) return { rows: [{ admitted: true }] };
+      if (sql.includes('ai_text_generation_context'))
+        return { rows: [{ role: 'user', content: 'Вопрос' }] };
       return { rows: [] };
     });
     const fetchImpl = vi.fn<typeof fetch>(async (_url, options) => {
@@ -429,7 +509,7 @@ describe('ASA native AI Chat', () => {
           )
         : new Response(JSON.stringify({ status: 'completed', output_text: 'Ответ' }));
     });
-    const service = new AiChatService({ query } as unknown as pg.Pool, {
+    const service = new AiChatService(prePolzaPool(query), {
       encryptionKey: ROOT,
       fetchImpl,
     });
@@ -455,14 +535,18 @@ describe('ASA native AI Chat', () => {
     const thread = 'bcdefabc-defa-4bcd-9bcd-bcdefabcdefa';
     const request = 'cdefabcd-efab-4cde-acde-cdefabcdefab';
     const query = vi.fn(async (sql: string) => {
+      const journal = aiUsageQueryFixture(sql);
+      if (journal) return journal;
       if (sql.includes('ai_runtime_config')) return { rows: [secureRuntime()] };
-      if (sql.includes('ai_chat_begin')) return { rows: [{ admitted: true }] };
+      if (sql.includes('ai_text_begin')) return { rows: [{ admitted: true }] };
+      if (sql.includes('ai_text_generation_context'))
+        return { rows: [{ role: 'user', content: 'Вопрос' }] };
       return { rows: [] };
     });
     const fetchImpl = vi.fn<typeof fetch>(
       async () => new Response('event: response.output_text.delta\ndata: {"delta":"Часть"}\n\n'),
     );
-    const service = new AiChatService({ query } as unknown as pg.Pool, {
+    const service = new AiChatService(prePolzaPool(query), {
       encryptionKey: ROOT,
       fetchImpl,
     });
@@ -502,7 +586,7 @@ describe('ASA native AI Chat', () => {
       cursor_at: `2026-10-19T10:00:00.123${String(index).padStart(3, '0')}Z`,
     }));
     const query = vi.fn(async () => ({ rows }));
-    const service = new AiChatService({ query } as unknown as pg.Pool);
+    const service = new AiChatService(prePolzaPool(query));
     const threads = await service.threadPage(PRINCIPAL);
     expect(threads.items).toHaveLength(50);
     expect(threads.items.at(-1)?.updatedAt).toBe('2026-10-19T10:00:00.123Z');
@@ -528,11 +612,18 @@ describe('ASA native AI Chat', () => {
           })),
         } as unknown as ActiveContextUseCase,
         ai as unknown as AiChatService,
+        { resolveExisting: vi.fn(async () => null) } as unknown as SeatContextUseCase,
+        { owner: vi.fn(async () => PRINCIPAL) } as unknown as AiAccessService,
       );
-      const req = { cookies: {} } as unknown as FastifyRequest;
+      const req = { cookies: {}, headers: {} } as unknown as FastifyRequest;
       await controller.threads(req, at, beforeId);
       await controller.messages(req, beforeId, at, beforeId);
-      expect(ai.threadPage).toHaveBeenCalledWith(PRINCIPAL, { at, id: beforeId.toLowerCase() });
+      expect(ai.threadPage).toHaveBeenCalledWith(
+        PRINCIPAL,
+        { at, id: beforeId.toLowerCase() },
+        '',
+        false,
+      );
       expect(ai.messagePage).toHaveBeenCalledWith(PRINCIPAL, beforeId.toLowerCase(), {
         at,
         id: beforeId.toLowerCase(),
@@ -557,8 +648,10 @@ describe('ASA native AI Chat', () => {
         })),
       } as unknown as ActiveContextUseCase,
       ai as unknown as AiChatService,
+      { resolveExisting: vi.fn(async () => null) } as unknown as SeatContextUseCase,
+      { owner: vi.fn(async () => PRINCIPAL) } as unknown as AiAccessService,
     );
-    const req = { cookies: {} } as unknown as FastifyRequest;
+    const req = { cookies: {}, headers: {} } as unknown as FastifyRequest;
     await expect(controller.threads(req, at, THREAD)).rejects.toMatchObject({
       status: 400,
       response: { error: { code: 'ai_cursor_invalid' } },
@@ -572,14 +665,19 @@ describe('ASA native AI Chat', () => {
 
   it('explicit admin connection test verifies one response without enabling chat or storing a thread', async () => {
     const query = vi.fn(async (sql: string) => {
+      const journal = aiUsageQueryFixture(sql);
+      if (journal) return journal;
       if (sql.includes('ai_admin_get_config'))
         return {
           rows: [
             {
               enabled: false,
               provider: 'openai',
-              model: 'gpt-5-mini',
+              model: 'gpt-6-luna',
               api_key_configured: true,
+              provider_configurations: aiAdminFixture({ apiKeyConfigured: true })
+                .providerConfigurations,
+              migrated_from_model: null,
               key_fingerprint: 'test-hash',
               configuration_version: 7,
               updated_at: null,
@@ -598,14 +696,14 @@ describe('ASA native AI Chat', () => {
             'event: response.completed\ndata: {"type":"response.completed"}\n\n',
         ),
     );
-    const service = new AiChatService({ query } as unknown as pg.Pool, {
+    const service = new AiChatService(prePolzaPool(query), {
       encryptionKey: ROOT,
       fetchImpl,
     });
     const result = await service.testConnection(PRINCIPAL, 7);
     expect(result).toMatchObject({
       provider: 'openai',
-      model: 'gpt-5-mini',
+      model: 'gpt-6-luna',
       configurationVersion: 7,
     });
     expect(JSON.stringify(result)).not.toContain('sk-test-private-key');
@@ -624,8 +722,11 @@ describe('ASA native AI Chat', () => {
               {
                 enabled: true,
                 provider: 'openai',
-                model: 'gpt-5-mini',
+                model: 'gpt-6-luna',
                 api_key_configured: true,
+                provider_configurations: aiAdminFixture({ apiKeyConfigured: true })
+                  .providerConfigurations,
+                migrated_from_model: null,
                 configuration_version: 2,
                 updated_at: null,
               },
@@ -634,13 +735,13 @@ describe('ASA native AI Chat', () => {
         : { rows: [secureRuntime()] },
     );
     const fetchImpl = vi.fn<typeof fetch>();
-    const service = new AiChatService({ query } as unknown as pg.Pool, {
+    const service = new AiChatService(prePolzaPool(query), {
       encryptionKey: 'ab'.repeat(32),
       fetchImpl,
     });
     expect((await service.status()).enabled).toBe(false);
     await expect(service.testConnection(PRINCIPAL, 2)).rejects.toMatchObject({
-      code: 'ai_key_unavailable',
+      code: 'ai_key_decryption_failed',
     });
     expect(fetchImpl).not.toHaveBeenCalled();
   });

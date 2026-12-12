@@ -2,7 +2,8 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { api, type BotProof, type SessionPayload } from '../api';
 import { AuthHomeBrand } from '../components/AuthHomeBrand';
 import { BotCheck } from '../components/BotCheck';
-import { SocialAuthButtons, useAuthProviders } from '../auth-providers';
+import { VisibilityField } from '../components/VisibilityField';
+import { AuthProviderStatus, SocialAuthButtons, useAuthProviders } from '../auth-providers';
 
 export function LoginPage({
   onSignedIn,
@@ -23,11 +24,12 @@ export function LoginPage({
 }): JSX.Element {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [botProof, setBotProof] = useState<BotProof | null>(null);
   const [botReset, setBotReset] = useState(0);
-  const { providers, refresh: refreshProviders } = useAuthProviders();
+  const { providers, status: providerStatus, refresh: refreshProviders } = useAuthProviders();
   const [socialRegistration, setSocialRegistration] = useState(false);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [localPreviewEnabled, setLocalPreviewEnabled] = useState(false);
@@ -51,7 +53,7 @@ export function LoginPage({
     if (pending.current) return;
     setMessage(null);
     if (!identifier.trim() || !password) {
-      setMessage('Введите email или имя пользователя и пароль.');
+      setMessage('Введите почту или логин и пароль.');
       identifierRef.current?.focus();
       return;
     }
@@ -106,10 +108,7 @@ export function LoginPage({
   return (
     <div className="page-center">
       <main className="login-card" aria-busy={busy}>
-        <button type="button" className="btn-ghost entry-back" onClick={onBack}>
-          ← Назад
-        </button>
-        <AuthHomeBrand onHome={onHome} />
+        <AuthHomeBrand onHome={onHome} onBack={onBack} />
         <h1 className="auth-title">Вход</h1>
         {onClassCodeLogin ? (
           <nav className="auth-method-switch" aria-label="Способ входа">
@@ -123,7 +122,7 @@ export function LoginPage({
         ) : null}
         {contextMessage ? <p className="max-link-copy">{contextMessage}</p> : null}
         <form onSubmit={(event) => void submit(event)} noValidate hidden={socialRegistration}>
-          <label htmlFor="identifier">Email или имя пользователя</label>
+          <label htmlFor="identifier">Почта или логин</label>
           <input
             id="identifier"
             ref={identifierRef}
@@ -137,9 +136,11 @@ export function LoginPage({
             onChange={(event) => setIdentifier(event.target.value)}
           />
           <label htmlFor="password">Пароль</label>
-          <input
+          <VisibilityField
             id="password"
-            type="password"
+            fieldLabel="пароль"
+            visible={showPassword}
+            onVisibilityChange={setShowPassword}
             autoComplete="current-password"
             value={password}
             disabled={busy}
@@ -168,6 +169,9 @@ export function LoginPage({
           </button>
         </form>
 
+        {!contextMessage ? (
+          <AuthProviderStatus status={providerStatus} onRetry={() => void refreshProviders()} />
+        ) : null}
         {!contextMessage ? (
           <SocialAuthButtons
             providers={providers}
@@ -207,12 +211,14 @@ export function LoginPage({
           </button>
         ) : null}
 
-        <p className="auth-account-switch">
-          <span>Нет аккаунта?</span>{' '}
-          <button type="button" className="link-button" onClick={onCreateAccount}>
-            Создать
-          </button>
-        </p>
+        {!socialRegistration ? (
+          <p className="auth-account-switch">
+            <span>Нет аккаунта?</span>{' '}
+            <button type="button" className="link-button" onClick={onCreateAccount}>
+              Создать
+            </button>
+          </p>
+        ) : null}
         <p className="auth-organization-link">
           <button
             type="button"

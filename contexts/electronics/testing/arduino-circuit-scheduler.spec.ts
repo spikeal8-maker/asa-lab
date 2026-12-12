@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as solver from '../domain/solver.js';
 import { createHash } from 'node:crypto';
 import {
   advanceArduinoCircuitClock,
@@ -1131,6 +1132,157 @@ describe('Arduino shared dc-inputs-v1 circuit clock', () => {
     expect(failed.result!.diagnostics.map((entry) => entry.code)).toContain('component_failed');
   });
 
+  it('runs an Uno-powered photoresistor on the thermal clock and carries burnout forward', () => {
+    const ldr = { ...part('ldr', 'photoresistor', 0), stateProperties: { illumination: 1 } };
+    const doc = circuit(
+      [board('uno', 'void setup(){}void loop(){delay(100);}'), ldr],
+      [
+        ['uno', 'power-5v', 'ldr', 'a'],
+        ['ldr', 'b', 'uno', 'power-gnd-1'],
+      ],
+    );
+    const early = through(doc, 5_000);
+    expect(early.executionStatus).toBe('ready');
+    expect(early.state?.profile).toBe('electrothermal-v1');
+    const observation = early.result!.components.find((entry) => entry.componentId === 'ldr')!;
+    expect(observation.powerUtilizationPercent).toBeGreaterThan(100);
+    expect(observation.accumulatedDamagePercent).toBeLessThan(1);
+    const physical = early.state!.physicalState!;
+    // Resume near the end of sustained overload so this test need not replay
+    // tens of thousands of 1 ms barriers for a mildly overloaded sensor.
+    const nearFailure: ArduinoCircuitClockState = {
+      ...early.state!,
+      physicalState: {
+        ...physical,
+        thermal: physical.thermal.map((entry) =>
+          entry.componentId === 'ldr' ? { ...entry, accumulatedDamage: 0.99999 } : entry,
+        ),
+      },
+    };
+    const failed = through(doc, 15_000, nearFailure);
+    expect(failed.executionStatus).toBe('ready');
+    expect(failed.result!.components.find((entry) => entry.componentId === 'ldr')).toMatchObject({
+      current: 0,
+      deviceHealth: 'failed_open',
+    });
+    const dimmed = through(doc, 20_000, failed.state!, [
+      { atMicroseconds: 16_000, componentId: 'ldr', property: 'illumination', value: 0 },
+    ]);
+    expect(dimmed.state?.reachedMicroseconds).toBe(20_000);
+    expect(dimmed.result!.components.find((entry) => entry.componentId === 'ldr')).toMatchObject({
+      current: 0,
+      deviceHealth: 'failed_open',
+    });
+  });
+
+  it('keeps a passive photoresistor observable across a light change without a source', () => {
+    const doc = circuit([
+      { ...part('ldr', 'photoresistor', 0), stateProperties: { illumination: 0 } },
+    ]);
+    const dark = through(doc, 0);
+    expect(dark.executionStatus).toBe('ready');
+    expect(dark.state?.profile).toBe('dc-inputs-v1');
+    expect(dark.result?.diagnostics.map((entry) => entry.code)).toContain('no_source');
+    const lit = through(doc, 2_000, dark.state!, [
+      { atMicroseconds: 1_000, componentId: 'ldr', property: 'illumination', value: 1 },
+    ]);
+    expect(lit.executionStatus).toBe('ready');
+    expect(lit.state).toMatchObject({ profile: 'dc-inputs-v1', reachedMicroseconds: 2_000 });
+    expect(lit.result?.diagnostics.map((entry) => entry.code)).toContain('no_source');
+  });
+
+  it('samples live photoresistor light through a safe Uno divider on the same clock', () => {
+    const doc = circuit(
+      [
+        board('uno', 'int reading;void setup(){}void loop(){reading=analogRead(A0);delay(1);}'),
+        { ...part('ldr', 'photoresistor', 0), stateProperties: { illumination: 0 } },
+        part('sense', 'resistor', 10_000),
+      ],
+      [
+        ['uno', 'power-5v', 'ldr', 'a'],
+        ['ldr', 'b', 'sense', 'a'],
+        ['ldr', 'b', 'uno', 'a0'],
+        ['sense', 'b', 'uno', 'power-gnd-1'],
+      ],
+    );
+    const dark = through(doc, 5_000);
+    expect(dark.state?.profile).toBe('electrothermal-v1');
+    const inputs: readonly ArduinoCircuitInputEvent[] = [
+      { atMicroseconds: 6_000, componentId: 'ldr', property: 'illumination', value: 1 },
+      { atMicroseconds: 12_000, componentId: 'ldr', property: 'illumination', value: 0 },
+    ];
+    const bright = through(doc, 10_000, dark.state!, inputs.slice(0, 1));
+    const darkAgain = through(doc, 16_000, bright.state!, inputs);
+    const whole = through(doc, 16_000, undefined, inputs);
+    expect(darkAgain.state?.reachedMicroseconds).toBe(16_000);
+    expect(darkAgain.result).toStrictEqual(whole.result);
+    expect(darkAgain.state).toStrictEqual(whole.state);
+    expect(runtime(bright).variables.reading).toBeGreaterThan(900);
+    expect(runtime(dark).variables.reading).toBeLessThan(20);
+    expect(runtime(darkAgain).variables.reading).toBe(runtime(dark).variables.reading);
+    for (const sample of [dark, bright, darkAgain]) {
+      expect(sample.result?.quality.passed).toBe(true);
+      expect(sample.result!.components.find((entry) => entry.componentId === 'ldr')).toMatchObject({
+        deviceHealth: 'normal',
+        accumulatedDamagePercent: 0,
+      });
+    }
+  });
+
+  it('reads lamp light on A0 as the filament warms and cools without electrical coupling', () => {
+    const doc = circuit(
+      [
+        board('uno', 'int reading;void setup(){}void loop(){reading=analogRead(A0);delay(10);}'),
+        {
+          ...part('ldr', 'photoresistor', 0),
+          stateProperties: {
+            illumination: 0,
+            lightSourceComponentId: 'lamp',
+            lightSourceDistanceCm: 10,
+          },
+        },
+        part('sense', 'resistor', 10_000),
+        part('lamp-power', 'source', 6),
+        { ...part('switch', 'button', 0), state: false },
+        {
+          ...part('lamp', 'lamp', 6),
+          componentTypeId: 'incandescent-lamp',
+          pinIds: ['L1', 'L2'],
+        },
+      ],
+      [
+        ['uno', 'power-5v', 'ldr', 'a'],
+        ['ldr', 'b', 'sense', 'a'],
+        ['ldr', 'b', 'uno', 'a0'],
+        ['sense', 'b', 'uno', 'power-gnd-1'],
+        ['lamp-power', 'a', 'switch', 'a'],
+        ['switch', 'b', 'lamp', 'L1'],
+        ['lamp', 'L2', 'lamp-power', 'b'],
+      ],
+    );
+    const dark = through(doc, 20_000);
+    const inputs: readonly ArduinoCircuitInputEvent[] = [
+      { atMicroseconds: 21_000, componentId: 'switch', property: 'state', value: true },
+      { atMicroseconds: 601_000, componentId: 'switch', property: 'state', value: false },
+    ];
+    const warm = through(doc, 600_000, dark.state!, inputs.slice(0, 1));
+    const cold = through(doc, 1_100_000, warm.state!, inputs);
+    const sensor = (frame: ArduinoCircuitClockAdvance) =>
+      frame.result!.components.find((entry) => entry.componentId === 'ldr')!;
+    expect(sensor(dark)).toMatchObject({ illuminanceLux: 0, effectiveResistanceOhm: 1_000_000 });
+    expect(sensor(warm).illuminanceLux).toBeGreaterThan(60);
+    expect(sensor(warm).effectiveResistanceOhm).toBeLessThan(5_000);
+    expect(sensor(warm).current).toBeCloseTo(
+      sensor(warm).voltageDrop / sensor(warm).effectiveResistanceOhm!,
+      8,
+    );
+    expect(runtime(dark).variables.reading).toBeLessThan(20);
+    expect(runtime(warm).variables.reading).toBeGreaterThan(600);
+    expect(runtime(cold).variables.reading).toBe(runtime(dark).variables.reading);
+    expect(cold.state?.reachedMicroseconds).toBe(1_100_000);
+    for (const frame of [dark, warm, cold]) expect(frame.result?.quality.passed).toBe(true);
+  });
+
   it('rejects malformed continuation before any carried GPIO is used as a source', () => {
     const doc = buttonCircuit();
     const valid = through(doc, 10).state!;
@@ -1469,9 +1621,31 @@ describe('Arduino shared dc-inputs-v1 circuit clock', () => {
     expect(done.events.some((event) => event.componentId === 'b-unsupported')).toBe(false);
   });
 
+  it('loads a switch programme and keeps an independent board executing', () => {
+    const source =
+      'void setup(){pinMode(13,OUTPUT);}void loop(){switch(2){case 2:digitalWrite(13,HIGH);break;default:digitalWrite(13,LOW);}delay(1);}';
+    const done = through(
+      circuit([
+        board('switch-board', source),
+        board(
+          'peer',
+          'void setup(){pinMode(13,OUTPUT);digitalWrite(13,LOW);}void loop(){delay(100);}',
+        ),
+      ]),
+      10,
+    );
+    expect(done.executionStatus).toBe('ready');
+    expect(
+      done.state!.boards.find((entry) => entry.componentId === 'switch-board')!.loadedSource,
+    ).toBe(source);
+    expect(runtime(done, 'switch-board').outputVoltages.d13).toBe(5);
+    expect(runtime(done, 'peer').outputVoltages.d13).toBe(0);
+    expect(done.diagnostics.filter((entry) => entry.code === 'unsupported-syntax')).toEqual([]);
+  });
+
   it.each([
-    ['unsupported-call', 'void setup(){random();}void loop(){}'],
-    ['unsupported-syntax', 'void setup(){int x=1;switch(x){case 1:break;}}void loop(){}'],
+    ['unsupported-call', 'void setup(){shiftIn(2,3,4);}void loop(){}'],
+    ['unsupported-syntax', 'void setup(){goto done;done:;}void loop(){}'],
     ['preprocessor', '#include <Unknown.h>\nvoid setup(){}\nvoid loop(){}'],
   ])('keeps known unsupported %s board-local without last-good', (code, source) => {
     const result = through(circuit([board('uno', source)]), 10);
@@ -1491,8 +1665,8 @@ describe('Arduino shared dc-inputs-v1 circuit clock', () => {
   });
 
   it.each([
-    ['unsupported-call', 'void setup(){random();}void loop(){}'],
-    ['unsupported-syntax', 'void setup(){int x=1;switch(x){case 1:break;}}void loop(){}'],
+    ['unsupported-call', 'void setup(){shiftIn(2,3,4);}void loop(){}'],
+    ['unsupported-syntax', 'void setup(){goto done;done:;}void loop(){}'],
     ['preprocessor', '#include <Unknown.h>\nvoid setup(){}\nvoid loop(){}'],
   ])('keeps last-good runtime through known unsupported %s editor source', (code, source) => {
     const sourceA =
@@ -1523,7 +1697,7 @@ describe('Arduino shared dc-inputs-v1 circuit clock', () => {
           'a-valid',
           'void setup(){pinMode(13,OUTPUT);digitalWrite(13,HIGH);}void loop(){delay(100);}',
         ),
-        board('b-unsupported', 'void setup(){random();}void loop(){}'),
+        board('b-unsupported', 'void setup(){shiftIn(2,3,4);}void loop(){}'),
       ]),
       10,
     );
@@ -1902,5 +2076,147 @@ describe('Arduino shared dc-inputs-v1 circuit clock', () => {
       advanceArduinoCircuitClock(busy, 100000, first.state!, { maxClockEvents: 8 }).state!
         .reachedMicroseconds,
     ).toBe(15);
+  });
+});
+
+describe('legacy interactive LED sleeping physics observation', () => {
+  const source =
+    'void setup(){pinMode(13,OUTPUT);pinMode(2,INPUT_PULLUP);Serial.begin(9600);}void loop(){digitalWrite(13,digitalRead(2)==LOW);if(Serial.available()>0){int received=Serial.read();Serial.println(received);}delay(30);}';
+  const document = () =>
+    circuit(
+      [
+        board('uno', source),
+        {
+          ...part('r', 'resistor', 330),
+          componentTypeId: 'resistor-axial',
+          pinIds: ['lead-1', 'lead-2'],
+        },
+        { ...part('led', 'led', 2), componentTypeId: 'led-5mm', pinIds: ['anode', 'cathode'] },
+        {
+          ...part('key', 'button'),
+          componentTypeId: 'button-tactile-6mm',
+          pinIds: ['SW-A1', 'SW-A2', 'SW-B1', 'SW-B2'],
+        },
+      ],
+      [
+        ['uno', 'd13', 'r', 'lead-1'],
+        ['r', 'lead-2', 'led', 'anode'],
+        ['led', 'cathode', 'uno', 'power-gnd-1'],
+        ['uno', 'd2', 'key', 'SW-A1'],
+        ['key', 'SW-B1', 'uno', 'power-gnd-1'],
+      ],
+    );
+  const inputs: ArduinoCircuitInputEvent[] = [
+    { atMicroseconds: 225001, componentId: 'key', property: 'state', value: true },
+    { atMicroseconds: 325001, componentId: 'key', property: 'state', value: false },
+    { atMicroseconds: 675001, componentId: 'uno', property: 'serialRx', value: 'A' },
+  ];
+  it('preserves every byte of 59 complete legacy frames, inputs, thermal history and Serial', () => {
+    let state: ArduinoCircuitClockState | undefined;
+    const frames: ArduinoCircuitClockAdvance[] = [];
+    for (let horizon = 0; horizon <= 1450000; horizon += 25000) {
+      const done = through(document(), horizon, state, inputs, 1024);
+      expect(done.executionStatus).toBe('ready');
+      expect(done.result?.quality.passed).toBe(true);
+      expect(done.state?.profile).toBe('electrothermal-v1');
+      frames.push(done);
+      state = JSON.parse(JSON.stringify(done.state));
+    }
+    expect(createHash('sha256').update(JSON.stringify(frames)).digest('hex')).toBe(
+      'e458e5d8f505221d9c9b0d5d2614d1fcb89a01b89ac9c2cf056c272446198164',
+    );
+  });
+  it.each([225000, 225001, 225002, 325000, 325001, 325002, 675000, 675001, 675002])(
+    'retains exact input and MCU wake barriers at %i us',
+    (horizon) => {
+      const doc = document();
+      const whole = through(doc, horizon, undefined, inputs, 1024);
+      const split = through(doc, horizon - 1, undefined, inputs, 7);
+      const done = through(doc, horizon, JSON.parse(JSON.stringify(split.state)), inputs, 1);
+      expect(done.state).toEqual(whole.state);
+      expect(done.result).toEqual(whole.result);
+      expect(done.diagnostics).toEqual(whole.diagnostics);
+    },
+  );
+  it('does not repeatedly observe an unchanged sleeping circuit at all 25 physics barriers', () => {
+    const spy = vi.spyOn(solver, 'solveRcCircuitWithHeldArduino');
+    try {
+      const first = through(document(), 1000, undefined, inputs, 1024);
+      spy.mockClear();
+      const done = through(document(), 25000, first.state!, inputs, 1024);
+      expect(done.executionStatus).toBe('ready');
+      expect(done.result?.quality.passed).toBe(true);
+      expect(spy.mock.calls.length).toBeGreaterThanOrEqual(24);
+      expect(spy.mock.calls.length).toBeLessThan(40);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+  it('never skips a failed physical solve while the MCU sleeps', () => {
+    const doc = document();
+    const first = through(doc, 1000, undefined, inputs, 1024);
+    const original = solver.solveRcCircuitWithHeldArduino;
+    const spy = vi.spyOn(solver, 'solveRcCircuitWithHeldArduino').mockImplementation((...args) => {
+      const result = original(...args);
+      return { ...result, solved: false };
+    });
+    try {
+      const done = advanceArduinoCircuitClock(doc, 25000, first.state!, {
+        inputs,
+        maxClockEvents: 1024,
+      });
+      expect(done.executionStatus).toBe('fault');
+      expect(done.result).toBeNull();
+      expect(done.state).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+  it('loads changed source immediately instead of skipping its pending setup as sleeping', () => {
+    const doc = document();
+    const first = through(doc, 1000, undefined, inputs, 1024);
+    const replacement =
+      'void setup(){pinMode(13,OUTPUT);digitalWrite(13,HIGH);}void loop(){delay(30);}';
+    const changed = {
+      ...doc,
+      components: doc.components.map((component) =>
+        component.id === 'uno'
+          ? {
+              ...component,
+              stateProperties: { ...component.stateProperties, arduinoSource: replacement },
+            }
+          : component,
+      ),
+    };
+    const done = through(changed, 2000, first.state!, inputs, 1024);
+    expect(done.executionStatus).toBe('ready');
+    expect(done.state!.boards[0]!.loadedSource).toBe(replacement);
+    expect(runtime(done).outputVoltages.d13).toBe(5);
+    expect(done.events.some((event) => event.kind === 'output-change')).toBe(true);
+  });
+  it('keeps an unsupported extra model fail-closed outside the narrow sleeping eligibility', () => {
+    const doc = document();
+    const done = through(
+      {
+        ...doc,
+        components: [
+          ...doc.components,
+          { ...part('unknown', 'visual'), componentTypeId: 'unknown-component' },
+        ],
+      },
+      25000,
+      undefined,
+      inputs,
+    );
+    expect(done.executionStatus).toBe('fault');
+    expect(done.result).toBeNull();
+    expect(done.state).toBeNull();
+    expect(done.diagnostics[0]?.code).toBe('clocked_profile_unsupported');
+  });
+  it('Reset reproduces the complete initial canonical frame after button and Serial activity', () => {
+    const doc = document();
+    const initial = through(doc, 0, undefined, inputs);
+    through(doc, 800000, undefined, inputs);
+    expect(through(doc, 0, undefined, inputs)).toEqual(initial);
   });
 });

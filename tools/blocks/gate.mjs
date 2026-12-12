@@ -41,6 +41,9 @@ const focused = [
     '--check',
     'apps/api/src/blocks-runtime-capability.ts',
     'apps/api/src/blocks-runtime-capability.spec.ts',
+    'apps/api/src/public-scratch-player.ts',
+    'apps/api/src/public-scratch-player.controller.ts',
+    'apps/api/src/public-scratch-player.spec.ts',
     'apps/api/src/blocks-runtime-authority.ts',
     'apps/api/src/blocks-runtime-authority.spec.ts',
     'apps/api/src/blocks-runtime-config.ts',
@@ -81,6 +84,7 @@ const focused = [
     'node',
     '--test',
     'tools/blocks/checks.test.mjs',
+    'tools/blocks/browser/product-aliases.test.mjs',
     'tools/blocks/host.test.mjs',
     'infra/scratch-editor/tests/editor-autosave.test.mjs',
     'tools/blocks/recovery.test.mjs',
@@ -97,6 +101,8 @@ const focused = [
   ['pnpm', 'nx', 'build', 'identity'],
   // ProjectsController now imports the Learning projection during API test collection.
   ['pnpm', 'nx', 'build', 'learning'],
+  // The saved project preview imports the robotics document type.
+  ['pnpm', 'nx', 'build', 'robotics'],
   ['pnpm', 'nx', 'run', 'blocks:typecheck'],
   ['pnpm', 'exec', 'tsc', '-p', 'apps/web/src/blocks/tsconfig.json'],
   ['pnpm', 'exec', 'eslint', 'contexts/blocks', 'apps/web/src/blocks'],
@@ -125,6 +131,7 @@ const focused = [
     'apps/web/src/blocks',
   ],
   ['pnpm', 'vitest', 'run', 'contexts/blocks/testing', 'apps/web/src/blocks/testing'],
+  ['pnpm', 'vitest', 'run', 'apps/api/src/public-scratch-player.spec.ts'],
   [
     'pnpm',
     'vitest',
@@ -287,6 +294,7 @@ const focused = [
     '--emitDecoratorMetadata',
     '--skipLibCheck',
     'apps/web/src/build-metadata.d.ts',
+    'apps/web/src/vite-env.d.ts',
     'tests/blocks/save-diagnostics.spec.ts',
     'apps/web/src/client-diagnostics.ts',
     'apps/web/src/client-diagnostics.spec.ts',

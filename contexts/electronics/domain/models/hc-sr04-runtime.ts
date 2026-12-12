@@ -11,14 +11,18 @@ export const HC_SR04_PROFILE = Object.freeze({
   minimumSupplyVolt: 4.5,
   maximumSupplyVolt: 5.5,
   digitalHighThresholdVolt: 2.5,
-  echoHighVolt: 5,
   echoOutputResistanceOhm: 10,
+  // Functional profile: only the output load draws current from VCC.
+  quiescentCurrentAmp: 0,
 });
 
 type HcSr04Phase = 'idle' | 'trigger-high' | 'echo-delay' | 'echo-high';
 
+export type HcSr04EnvironmentSample =
+  { readonly kind: 'echo'; readonly distanceMeters: number } | { readonly kind: 'no-echo' };
+
 export interface HcSr04RuntimeState {
-  readonly version: 1;
+  readonly version: 2;
   readonly phase: HcSr04Phase;
   readonly powered: boolean;
   readonly triggerHighSinceMicroseconds?: number | undefined;
@@ -35,8 +39,7 @@ interface HcSr04RuntimeStep {
 interface HcSr04ElectricalBranch {
   readonly id: 'echo';
   readonly terminal: 'echo';
-  readonly ground: 'gnd';
-  readonly targetVoltage: number;
+  readonly rail: 'vcc' | 'gnd';
   readonly resistanceOhm: number;
 }
 
@@ -55,32 +58,38 @@ export function hcSr04DistanceMeters(component: SchematicComponent): number | nu
   if (!isHcSr04(component)) return null;
   const value =
     component.stateProperties?.['distanceMeters'] ?? HC_SR04_PROFILE.defaultDistanceMeters;
-  return typeof value === 'number' &&
+  return isHcSr04DistanceMeters(value) ? value : null;
+}
+
+export function isHcSr04DistanceMeters(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
     Number.isFinite(value) &&
     value >= HC_SR04_PROFILE.minimumDistanceMeters &&
     value <= HC_SR04_PROFILE.maximumDistanceMeters
-    ? value
-    : null;
+  );
+}
+
+export function hcSr04EchoAvailable(component: SchematicComponent): boolean | null {
+  if (!isHcSr04(component)) return null;
+  const value = component.stateProperties?.['echoAvailable'];
+  return value === undefined ? true : typeof value === 'boolean' ? value : null;
 }
 
 export function hcSr04EchoWidthMicroseconds(distanceMeters: number): number {
-  if (
-    !Number.isFinite(distanceMeters) ||
-    distanceMeters < HC_SR04_PROFILE.minimumDistanceMeters ||
-    distanceMeters > HC_SR04_PROFILE.maximumDistanceMeters
-  )
+  if (!isHcSr04DistanceMeters(distanceMeters))
     throw new RangeError('HC-SR04 distance must be between 0.02 and 4.00 m.');
   return Math.round(distanceMeters * 100 * HC_SR04_PROFILE.microsecondsPerCentimeter);
 }
 export function initialHcSr04RuntimeState(): HcSr04RuntimeState {
-  return { version: 1, phase: 'idle', powered: false };
+  return { version: 2, phase: 'idle', powered: false };
 }
 
 export function isHcSr04RuntimeState(value: unknown): value is HcSr04RuntimeState {
   if (!value || typeof value !== 'object') return false;
   const state = value as Partial<HcSr04RuntimeState>;
   if (
-    state.version !== 1 ||
+    state.version !== 2 ||
     !['idle', 'trigger-high', 'echo-delay', 'echo-high'].includes(state.phase ?? '') ||
     typeof state.powered !== 'boolean'
   )
@@ -112,13 +121,17 @@ export function hcSr04EchoHigh(state: HcSr04RuntimeState): boolean {
   return state.powered && state.phase === 'echo-high';
 }
 
+function hcSr04Drive(state: HcSr04RuntimeState): 'vcc' | 'gnd' | null {
+  return state.powered ? (hcSr04EchoHigh(state) ? 'vcc' : 'gnd') : null;
+}
+
 export function hcSr04ElectricalBranch(state: HcSr04RuntimeState): HcSr04ElectricalBranch | null {
-  if (!state.powered) return null;
+  const rail = hcSr04Drive(state);
+  if (rail === null) return null;
   return {
     id: 'echo',
     terminal: 'echo',
-    ground: 'gnd',
-    targetVoltage: hcSr04EchoHigh(state) ? HC_SR04_PROFILE.echoHighVolt : 0,
+    rail,
     resistanceOhm: HC_SR04_PROFILE.echoOutputResistanceOhm,
   };
 }
@@ -142,7 +155,7 @@ export function advanceHcSr04Due(
 ): HcSr04RuntimeStep {
   if (!isHcSr04RuntimeState(state) || !canonicalTime(nowMicroseconds))
     throw new TypeError('Invalid HC-SR04 runtime continuation.');
-  const before = hcSr04EchoHigh(state);
+  const before = hcSr04Drive(state);
   let next = state;
   if (
     next.phase === 'echo-delay' &&
@@ -159,34 +172,55 @@ export function advanceHcSr04Due(
     nowMicroseconds >= (next.echoEndMicroseconds ?? Number.POSITIVE_INFINITY)
   ) {
     next = {
-      version: 1,
+      version: 2,
       phase: 'idle',
       powered: next.powered,
       lastEchoStartMicroseconds: next.lastEchoStartMicroseconds,
       lastEchoEndMicroseconds: next.echoEndMicroseconds,
     };
   }
-  return { state: next, echoChanged: before !== hcSr04EchoHigh(next) };
+  return { state: next, echoChanged: before !== hcSr04Drive(next) };
 }
+
+/** The same accepted, powered falling edge is used for measurement and query admission. */
+export function hcSr04AcceptsTriggerFall(
+  state: HcSr04RuntimeState,
+  nowMicroseconds: number,
+  powered: boolean,
+  triggerHigh: boolean,
+): boolean {
+  return (
+    powered &&
+    !triggerHigh &&
+    state.phase === 'trigger-high' &&
+    state.triggerHighSinceMicroseconds !== undefined &&
+    nowMicroseconds - state.triggerHighSinceMicroseconds >=
+      HC_SR04_PROFILE.minimumTriggerHighMicroseconds
+  );
+}
+
 export function observeHcSr04Inputs(
   state: HcSr04RuntimeState,
   nowMicroseconds: number,
   powered: boolean,
   triggerHigh: boolean,
   distanceMeters: number,
+  echoAvailable = true,
 ): HcSr04RuntimeStep {
   if (!isHcSr04RuntimeState(state) || !canonicalTime(nowMicroseconds))
     throw new TypeError('Invalid HC-SR04 runtime continuation.');
-  const echoBefore = hcSr04EchoHigh(state);
+  if (typeof echoAvailable !== 'boolean')
+    throw new TypeError('HC-SR04 echoAvailable must be boolean.');
+  const echoBefore = hcSr04Drive(state);
   if (!powered) {
     const next: HcSr04RuntimeState = {
-      version: 1,
+      version: 2,
       phase: 'idle',
       powered: false,
       lastEchoStartMicroseconds: state.lastEchoStartMicroseconds,
       lastEchoEndMicroseconds: state.lastEchoEndMicroseconds,
     };
-    return { state: next, echoChanged: echoBefore };
+    return { state: next, echoChanged: echoBefore !== null };
   }
 
   let next: HcSr04RuntimeState = state.powered ? state : { ...state, powered: true };
@@ -197,13 +231,12 @@ export function observeHcSr04Inputs(
       triggerHighSinceMicroseconds: nowMicroseconds,
     };
   } else if (next.phase === 'trigger-high' && !triggerHigh) {
-    const highDuration = nowMicroseconds - next.triggerHighSinceMicroseconds!;
-    if (highDuration >= HC_SR04_PROFILE.minimumTriggerHighMicroseconds) {
+    if (hcSr04AcceptsTriggerFall(next, nowMicroseconds, powered, triggerHigh) && echoAvailable) {
       const echoStartMicroseconds = nowMicroseconds + HC_SR04_PROFILE.echoStartLatencyMicroseconds;
       const echoEndMicroseconds =
         echoStartMicroseconds + hcSr04EchoWidthMicroseconds(distanceMeters);
       next = {
-        version: 1,
+        version: 2,
         phase: 'echo-delay',
         powered: true,
         echoStartMicroseconds,
@@ -213,7 +246,7 @@ export function observeHcSr04Inputs(
       };
     } else {
       next = {
-        version: 1,
+        version: 2,
         phase: 'idle',
         powered: true,
         lastEchoStartMicroseconds: next.lastEchoStartMicroseconds,
@@ -221,5 +254,5 @@ export function observeHcSr04Inputs(
       };
     }
   }
-  return { state: next, echoChanged: echoBefore !== hcSr04EchoHigh(next) };
+  return { state: next, echoChanged: echoBefore !== hcSr04Drive(next) };
 }
