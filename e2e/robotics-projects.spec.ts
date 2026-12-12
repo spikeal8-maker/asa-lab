@@ -739,6 +739,29 @@ test('Studio custom assembly keeps its field model, fittings and program across 
   expect((await displacement()).sideways).toBeCloseTo(0, 5);
   await button('Сбросить').click();
   await expect.poll(displacement).toEqual({ forward: 0, sideways: 0 });
+  await fieldPrimaryButton(page, 'Сверху').click();
+  await button('Показать поле целиком').click();
+  const top = page.getByTestId('robotics-field');
+  const hit = top.locator('[data-object-kind="robot"]');
+  await expect(top).toHaveAttribute('data-render-layer', 'interaction');
+  const bounds = await hit.boundingBox();
+  if (!bounds) throw Error('Нет области для переноса робота.');
+  const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+  await page.mouse.move(center.x, center.y);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(center.x + 32, center.y - 32, { steps: 4 });
+    await expect
+      .poll(async () => Number(await hit.getAttribute('data-x-meters')))
+      .toBeGreaterThan(origin.xMeters);
+    await expect(top).toHaveAttribute('data-render-layer', 'interaction');
+    await expect(canvas).toBeVisible();
+    await expect(top.locator('[data-studio-plan]')).toHaveCount(0);
+    await page.mouse.move(center.x, center.y);
+  } finally {
+    await page.mouse.up();
+  }
+  await expect.poll(displacement).toEqual({ forward: 0, sideways: 0 });
   await tab('Робот');
   await expect(model).toHaveValue('custom-1');
   await expect(model.locator('option:checked')).toContainText('Лунный вездеход');
@@ -1102,6 +1125,12 @@ async function drawEv3Stripe(page: Page, original: RoboticsProject, travel: numb
     { x: original.world.initialPose.xMeters + 0.059, y: original.world.field.heightMeters - y },
   );
   await page.mouse.click(line[0]!.x, line[0]!.y);
+  await page.mouse.move(line[1]!.x, line[1]!.y);
+  await expect(field.locator('.robotics-draft-stroke')).toHaveCSS('stroke-opacity', '1');
+  await expect(field).toHaveAttribute('data-render-layer', 'interaction');
+  await expect(
+    page.locator('#robotics-panel-field canvas[data-studio-cad=ready]').first(),
+  ).toBeVisible();
   await page.mouse.click(line[1]!.x, line[1]!.y);
   await page.mouse.click(line[1]!.x, line[1]!.y, { button: 'right' });
   await expect(field.locator('[data-object-kind="line"]')).toHaveCount(1);

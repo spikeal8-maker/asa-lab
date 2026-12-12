@@ -413,6 +413,7 @@ interface SpatialViewProps {
   onSelect?: ((key: RoboticsObjectKey) => void) | undefined;
   edit?: SpatialEdit | undefined;
   placementPreview?: SpatialPlacement | null;
+  topMove?: SpatialObjectPreview | null;
   topProjection?: { camera: FieldCamera; viewport: FieldViewport } | undefined;
   onReady?: ((ready: boolean) => void) | undefined;
   onControls?: ((controls: FieldViewportControls | null) => void) | undefined;
@@ -434,6 +435,7 @@ interface SceneProps {
   onSelect: SpatialViewProps['onSelect'];
   edit: SpatialViewProps['edit'];
   placementPreview: SpatialPlacement | null;
+  topMove: SpatialObjectPreview | null;
   topProjection: SpatialViewProps['topProjection'];
   onReady: SpatialViewProps['onReady'];
   onZoom: SpatialViewProps['onZoom'];
@@ -877,7 +879,13 @@ function createViewport(
     sourceAssembly = studioAssembly;
     if (selectedView !== view || !controls) switchView(view);
     if (view === 'top') projection();
-    drawing?.applySnapshot(state, distance, showGrid, selection, preview);
+    drawing?.applySnapshot(
+      state,
+      distance,
+      showGrid,
+      selection,
+      view === 'top' ? getProps().topMove : preview,
+    );
     if (getProps().subject === 'field')
       drawing?.setPlacementPreview(view === 'orbit' ? getProps().placementPreview : null);
     invalidate();
@@ -1147,6 +1155,7 @@ export default function RobotFieldSpatialView({
   onSelect,
   edit,
   placementPreview = null,
+  topMove = null,
   topProjection,
   onReady,
   onControls,
@@ -1168,6 +1177,7 @@ export default function RobotFieldSpatialView({
     onSelect,
     edit,
     placementPreview,
+    topMove,
     topProjection,
     onReady,
     onZoom,
@@ -1187,6 +1197,7 @@ export default function RobotFieldSpatialView({
     onSelect,
     edit,
     placementPreview,
+    topMove,
     topProjection,
     onReady,
     onZoom,
@@ -1255,6 +1266,7 @@ export default function RobotFieldSpatialView({
     active,
     Boolean(edit),
     placementPreview,
+    topMove,
     topProjection,
     subject,
   ]);

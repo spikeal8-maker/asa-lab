@@ -265,7 +265,7 @@ function LabRobotAssemblyPanel({
             <div className="robotics-assembly-fallback" hidden={ready}>
               <RobotField
                 world={world}
-                showRobotArtwork={!studioAssembly}
+                studioAssembly={studioAssembly}
                 state={state}
                 distance={distance}
                 showGrid={false}

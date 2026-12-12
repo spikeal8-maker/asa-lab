@@ -64,7 +64,7 @@ import {
   FIELD_CAMERA_NORMAL_MAGNIFICATION,
   fitFieldCamera,
 } from './field-camera';
-import type { FieldViewportControls } from './RobotFieldSpatialView';
+import type { FieldViewportControls, SpatialObjectPreview } from './RobotFieldSpatialView';
 import type { SpatialPlacement } from './field-spatial-scene';
 import { RobotFieldSettings } from './RobotFieldSettings';
 import {
@@ -563,6 +563,7 @@ export function RobotFieldEditor({
   const [tracePoints, setTracePoints] = useState<RoboticsPoint[]>([]);
   const [traceCursor, setTraceCursor] = useState<RoboticsPoint | null>(null);
   const [draft, setDraft] = useState<RoboticsWorldDocument | null>(null);
+  const [topMove, setTopMove] = useState<SpatialObjectPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [propertiesOpen, setPropertiesOpen] = useState(
     () => Boolean(studioAssembly) && !observation && window.innerWidth > 900,
@@ -724,6 +725,7 @@ export function RobotFieldEditor({
       current.svg.releasePointerCapture(current.pointerId);
     if (releaseCapture && resizing?.svg.hasPointerCapture?.(resizing.pointerId))
       resizing.svg.releasePointerCapture(resizing.pointerId);
+    setTopMove(null);
     setDraft(null);
   }
   function changeFieldView(next: FieldView) {
@@ -1285,7 +1287,13 @@ export function RobotFieldEditor({
     const point = pointerPosition(event);
     if (!point) return;
     try {
-      current.next = moved(current, point);
+      const movedObject = moveFieldObject(current, point, snap);
+      current.next = movedObject.world;
+      setTopMove({
+        key: current.key,
+        dxMeters: movedObject.dxMeters,
+        dyMeters: movedObject.dyMeters,
+      });
       setDraft(current.next);
       setError(null);
     } catch (error) {
@@ -1509,7 +1517,14 @@ export function RobotFieldEditor({
     }
   }
   const renderDraft = observation ? null : draft;
-  const editingPreview = !observation && Boolean(renderDraft || ghost || tracePoints.length);
+  // The orthographic scene already knows how to move whole objects. Keep
+  // its CAD alive during drags and draw ink and palette ghosts above it.
+  // A vertex resize still needs the full SVG with the modified shape.
+  const editingPreview =
+    !observation &&
+    (studioAssembly
+      ? Boolean(renderDraft && !topMove)
+      : Boolean(renderDraft || ghost || tracePoints.length));
   const topSvg = topView && (!spatialReady || editingPreview);
   const pixelsPerMeter = cameraControl.camera?.pixelsPerMeter ?? fitScale;
   const scaleMeters = [10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001].find(
@@ -1905,7 +1920,7 @@ export function RobotFieldEditor({
               <div className="robotics-field-camera-surface">
                 <RobotField
                   world={scene}
-                  showRobotArtwork={!studioAssembly}
+                  studioAssembly={studioAssembly}
                   renderLayer={spatialReady && !editingPreview ? 'interaction' : 'full'}
                   projection={projection}
                   state={previewState}
@@ -1966,11 +1981,12 @@ export function RobotFieldEditor({
                     roundRobot={roundRobot}
                     studioAssembly={studioAssembly}
                     state={state}
-                    distance={distance}
+                    distance={topView && topMove ? previewDistance : distance}
                     showGrid={showGrid}
                     selection={observation ? null : selection}
                     view={fieldView}
                     active={active && !(topView && editingPreview)}
+                    topMove={topView && renderDraft && studioAssembly ? topMove : null}
                     topProjection={projection}
                     placementPreview={placementPreview}
                     onReady={handleSpatialReady}

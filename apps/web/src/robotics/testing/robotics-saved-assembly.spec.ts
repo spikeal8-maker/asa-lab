@@ -1,6 +1,8 @@
 /* @vitest-environment jsdom */
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { RobotField } from '../RobotField';
 import { it, expect, vi } from 'vitest';
 import {
   createInitialRoboticsProject,
@@ -139,3 +141,35 @@ it('invalidates a pending snapshot when the assembly changes without editing the
     vi.unstubAllGlobals();
   }
 });
+
+it.each(['user', 'round', 'ev3', 'arm-parallel', 'arm-articulated'] as const)(
+  'uses the selected %s plan in SVG fallback and a single hit target under WebGL',
+  (selected) => {
+    const project = fixture(selected);
+    for (const view of ['field', 'robot'] as const) {
+      const render = (renderLayer: 'full' | 'interaction') => {
+        const el = document.createElement('div');
+        el.innerHTML = renderToStaticMarkup(
+          createElement(RobotField, {
+            world: project.world,
+            studioAssembly: project.studioAssembly,
+            showGrid: false,
+            view,
+            renderLayer,
+          }),
+        );
+        return el;
+      };
+      const fallback = render('full');
+      expect(fallback.querySelector('[data-studio-plan]')?.getAttribute('data-studio-plan')).toBe(
+        selected,
+      );
+      expect(fallback.querySelector('[data-robot-artwork="schematic"]')).toBeNull();
+      const overlay = render('interaction');
+      expect(overlay.querySelector('[data-studio-plan]')).toBeNull();
+      expect(
+        overlay.querySelectorAll('[data-object-kind="robot"] rect[fill="transparent"]'),
+      ).toHaveLength(1);
+    }
+  },
+);

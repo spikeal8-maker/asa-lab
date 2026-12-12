@@ -1,3 +1,5 @@
+import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
+import { StudioRobotPlan } from './StudioRobotPlan';
 import { useId, type MouseEventHandler, type PointerEventHandler } from 'react';
 import { fieldCameraViewBox, type FieldCamera, type FieldViewport } from './field-camera';
 import type {
@@ -52,11 +54,11 @@ export function RobotField({
   draftStroke,
   projection,
   renderLayer = 'full',
-  showRobotArtwork = true,
+  studioAssembly,
 }: {
   world: RoboticsFieldGeometry;
   renderLayer?: 'full' | 'interaction';
-  showRobotArtwork?: boolean;
+  studioAssembly?: StudioAssemblyDocument | undefined;
   projection?: { camera: FieldCamera; viewport: FieldViewport } | undefined;
   state?: RoboticsWorldState;
   distance?: RoboticsDistanceMeasurement;
@@ -558,6 +560,7 @@ export function RobotField({
                 {draftStroke.points.map((point, index) => (
                   <circle
                     key={index}
+                    className="robotics-draft-point"
                     cx={point.xMeters * 1000}
                     cy={height - point.yMeters * 1000}
                     r="16"
@@ -844,14 +847,21 @@ export function RobotField({
         data-heading-radians={pose.headingRadians}
         transform={`translate(${pose.xMeters * 1000} ${height - pose.yMeters * 1000}) rotate(${(-pose.headingRadians * 180) / Math.PI})`}
       >
-        {!showRobotArtwork ? (
-          <rect
-            x={-length / 2}
-            y={-bodyWidth / 2}
-            width={length}
-            height={bodyWidth}
-            fill="transparent"
-          />
+        {studioAssembly ? (
+          <>
+            {renderLayer === 'full' && (
+              <g pointerEvents="none">
+                <StudioRobotPlan assembly={studioAssembly} world={world} />
+              </g>
+            )}
+            <rect
+              x={-length / 2}
+              y={-bodyWidth / 2}
+              width={length}
+              height={bodyWidth}
+              fill="transparent"
+            />
+          </>
         ) : (
           <g data-robot-artwork="schematic">
             <rect
