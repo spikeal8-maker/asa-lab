@@ -491,6 +491,7 @@ async function verifyNativeZoom(sourcePage: Page) {
   let evidence: unknown;
   try {
     await zoom.page.goto('/#/admin/ai?section=overview');
+    if (!BASELINE) await zoom.page.getByRole('button', { name: 'Недельный отчёт UTC' }).click();
     await assertMetrics(zoom.page);
     const geometry = () =>
       zoom.page.evaluate(() => ({
@@ -894,6 +895,8 @@ test(
       );
       await expect(page.getByRole('heading', { name: 'Обзор', exact: true })).toBeVisible();
       await expect(page.getByText('Данных за период нет', { exact: true })).toBeVisible();
+      await page.getByRole('button', { name: 'Недельный отчёт UTC' }).click();
+      await expect(page.getByText('Данных за период нет', { exact: true })).toBeVisible();
       const initial = await overview(page);
       expect(initial).toMatchObject({
         schemaVersion: 1,
@@ -936,6 +939,20 @@ test(
         ),
       );
 
+      // Compare both calendar reports with the same fixture, including during
+      // the three hours when Moscow and UTC are on different dates.
+      await page.getByRole('button', { name: 'Вернуться к аналитике по Москве' }).click();
+      await page.getByRole('button', { name: '30 дней', exact: true }).click();
+      await expect(page.locator('.aia-kpis [data-testid="ai-usage-requests"] b')).toHaveText('9');
+      await expect(page.locator('.aia-plot')).toHaveCount(3);
+      await expect(page.getByRole('heading', { name: 'Последние запросы' })).toBeVisible();
+      for (const width of [1440, 390, 320]) {
+        await page.setViewportSize(viewportFor(width));
+        await assertLayout(page, width);
+        await screenshot(page, 'moscow-analytics-' + width);
+      }
+      await page.getByRole('button', { name: 'Недельный отчёт UTC' }).click();
+      await assertMetrics(page);
       for (const width of [1440, 390, 320, 768, 1024, 1920]) {
         for (const colorScheme of ['light', 'dark'] as const) {
           await page.setViewportSize(viewportFor(width));

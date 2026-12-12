@@ -1,0 +1,176 @@
+import { isAiAnalytics } from '@asa-lab/contracts';
+import { randomUUID } from 'node:crypto';
+import { PGlite } from '@electric-sql/pglite';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { applyPlan, planMigrations } from '../../tools/migrate.mjs';
+let db: PGlite, admin: string;
+const plan = planMigrations('migrations');
+function client() {
+  return {
+    query: async (sql: string, params?: unknown[]) =>
+      params?.length ? db.query(sql, params) : { rows: (await db.exec(sql)).at(-1)?.rows ?? [] },
+  };
+}
+async function runtime<T>(sql: string, params: unknown[] = []) {
+  await db.exec('SET ROLE asalab_app');
+  try {
+    return await db.query<T>(sql, params);
+  } finally {
+    await db.exec('RESET ROLE');
+  }
+}
+async function identity(elevated = false) {
+  const account = (
+    await db.query<{ id: string }>(
+      "INSERT INTO accounts(email,password_hash,birth_date,country) VALUES($1,'test',DATE '1990-01-01','RU') RETURNING id",
+      ['search-' + randomUUID() + '@example.test'],
+    )
+  ).rows[0]!.id;
+  const principal = (
+    await db.query<{ id: string }>(
+      "INSERT INTO principals(kind,account_id) VALUES('account',$1) RETURNING id",
+      [account],
+    )
+  ).rows[0]!.id;
+  if (elevated)
+    await db.query(
+      "INSERT INTO capability_grants(account_id,capability,state,policy_version,granted_by) VALUES($1,'platform_admin','verified','admin-stage-a-2026-08','admin')",
+      [account],
+    );
+  return principal;
+}
+beforeAll(async () => {
+  db = new PGlite();
+  await applyPlan(client(), plan);
+  if (!(await db.query("SELECT 1 FROM pg_proc WHERE proname='digest'")).rows.length)
+    await db.exec(
+      "CREATE FUNCTION public.digest(bytea,text) RETURNS bytea LANGUAGE sql AS 'SELECT sha256($1)'",
+    );
+  admin = await identity(true);
+}, 60000);
+afterAll(async () => db.close());
+const from = '2026-04-04',
+  to = '2026-04-05';
+async function report(actor = admin, a = from, b = to) {
+  return (
+    await runtime<{ data: import('@asa-lab/contracts').AiAnalytics }>(
+      'SELECT ai_usage_analytics($1,$2,$3) data',
+      [actor, a, b],
+    )
+  ).rows[0]!.data;
+}
+async function catalog(
+  filters: Record<string, string>,
+  sort = 'ai_requests',
+  cursor: object | null = null,
+  limit = 20,
+) {
+  return (
+    await runtime<{
+      data: {
+        items: Array<{
+          principalId: string;
+          aiLastAt: string;
+          aiRequests: number;
+          aiPeriodDays: number;
+        }>;
+        next: object | null;
+        matchedCount: number;
+      };
+    }>(
+      "SELECT admin_user_catalog_v2($1,'platform',NULL,NULL,'all','all',$2,'desc',$3,$4,$5,'page') data",
+      [admin, sort, limit, cursor, filters],
+    )
+  ).rows[0]!.data;
+}
+let first: string, second: string;
+beforeAll(async () => {
+  first = await identity();
+  second = await identity();
+  const chat = randomUUID();
+  await db.query(
+    "INSERT INTO capability_grants(account_id,capability,state,policy_version,granted_by) SELECT account_id,'registered_student','verified','admin-stage-a-2026-08','admin' FROM principals WHERE id=$1",
+    [first],
+  );
+  for (const [owner, at, model, status, tokens] of [
+    [first, '2026-04-03T20:59:59Z', 'excluded', 'failed', 50],
+    [first, '2026-04-03T21:00:00Z', 'a', 'succeeded', '9007199254740991'],
+    [first, '2026-04-03T22:00:00Z', 'a', 'succeeded', 2],
+    [first, '2026-04-04T21:40:00Z', 'b', 'failed', null],
+    [second, '2026-04-05T20:59:59Z', 'a', 'running', null],
+    [second, '2026-04-05T21:00:00Z', 'excluded', 'failed', 50],
+  ]) {
+    await db.query(
+      "INSERT INTO ai_usage_journal(owner_principal_id,account_id,thread_id,request_id,admitted_at,operation,requested_model,status,input_tokens) SELECT id,account_id,$2,$3,$4,'chat',$5,$6,$7 FROM principals WHERE id=$1",
+      [owner, chat, randomUUID(), at, model, status, tokens],
+    );
+  }
+});
+it('uses Moscow midnight, distinct owners, exact known totals, missing data and ordered model transitions', async () => {
+  const data = await report();
+  expect(isAiAnalytics(data, from, to)).toBe(true);
+  expect(isAiAnalytics({ ...data, requests: Number.MAX_SAFE_INTEGER + 1 }, from, to)).toBe(false);
+  expect(isAiAnalytics(await report(admin, to, to), to, to)).toBe(true);
+  expect(data).toMatchObject({
+    requests: 4,
+    people: 2,
+    failed: 1,
+    pending: 1,
+    completed: 2,
+    input: '9007199254740993',
+    output: null,
+    unknownInput: 2,
+    unknownOutput: 4,
+    switches: 1,
+    transitions: [{ from: 'a', to: 'b', count: 1 }],
+  });
+  expect(data.series.map((d) => d.requests)).toEqual([2, 2]);
+  expect(data.models[0]).toMatchObject({
+    name: 'a',
+    requests: 3,
+    people: 2,
+    points: { '2026-04-04 00:00': 2, '2026-04-05 00:00': 1 },
+  });
+  expect(data.recent[0]).toMatchObject({ model: 'a', status: 'running' });
+  for (const forbidden of [
+    first,
+    second,
+    'excluded',
+    'principal',
+    'request_id',
+    'thread_id',
+    'prompt',
+    'email',
+    'content',
+  ])
+    expect(JSON.stringify(data)).not.toContain(forbidden);
+  expect((await report(admin, from, from)).series).toHaveLength(24);
+  expect((await report(admin, '2026-01-01', '2026-01-07')).series.map((x) => x.requests)).toEqual([
+    0, 0, 0, 0, 0, 0, 0,
+  ]);
+});
+it('matches the model drill-down, including registered adults and excluding them without an age predicate', async () => {
+  const f = { aiFrom: from, aiTo: to, aiUse: 'yes', aiModel: 'a' };
+  const page = await catalog(f, 'ai_requests', null, 1);
+  expect(page.matchedCount).toBe(2);
+  expect(page.items[0]).toMatchObject({ principalId: first, aiRequests: 2, aiPeriodDays: 2 });
+  expect(page.next).toBeTruthy();
+  expect((await catalog(f, 'ai_requests', page.next, 1)).items[0]?.principalId).toBe(second);
+  expect((await catalog({ ...f, students: 'only' })).items.map((x) => x.principalId)).toEqual([
+    first,
+  ]);
+  expect((await catalog({ ...f, students: 'exclude' })).items.map((x) => x.principalId)).toEqual([
+    second,
+  ]);
+  expect((await catalog(f, 'ai_last')).items[0]?.principalId).toBe(second);
+  expect((await catalog(f, 'ai_tokens')).items[0]?.principalId).toBe(first);
+  await expect(catalog({ ...f, aiModel: 'b' }, 'ai_requests', page.next)).rejects.toMatchObject({
+    code: '22023',
+  });
+});
+it('rejects non-admins and invalid windows and applies migrations only once', async () => {
+  await expect(report(first)).rejects.toMatchObject({ code: '42501' });
+  await expect(report(admin, to, from)).rejects.toMatchObject({ code: '22023' });
+  await expect(catalog({ aiFrom: from })).rejects.toMatchObject({ code: '22023' });
+  expect(await applyPlan(client(), plan)).toBe(0);
+});

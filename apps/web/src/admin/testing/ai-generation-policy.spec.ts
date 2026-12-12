@@ -504,3 +504,59 @@ it('notifies budget catalog only after confirmed policy save and catalog refresh
   ).toBeGreaterThan(0);
   expect(changed.mock.calls.length).toBeGreaterThan(1);
 });
+
+it('previews, restores and undoes the repository template without writing until Save', async () => {
+  const data = generationPolicyFixture({
+    defaultSystemPrompt: 'Здравствуй, {{display_name}}',
+    promptVersion: 'v2',
+    immutableInstructions: 'Правила',
+  });
+  vi.mocked(call).mockResolvedValue({ ok: true, status: 200, data });
+  await act(async () =>
+    root.render(
+      createElement(AdminAiGenerationPolicy, { section: 'prompt', onAccessDenied: denied }),
+    ),
+  );
+  const click = async (label: string) =>
+    act(async () =>
+      [...host.querySelectorAll('button')].find((b) => b.textContent === label)!.click(),
+    );
+  await text('Черновик');
+  await click('Вернуть стандартный');
+  await click('Предпросмотр');
+  expect(host.querySelector('[aria-label="Пример промпта"]')?.textContent).toContain('Анна');
+  await click('Отменить возврат');
+  await click('Редактор');
+  expect(host.querySelector('textarea')?.value).toBe('Черновик');
+  await text('Привет {{ display_name }}');
+  await submit();
+  expect(writes()).toHaveLength(0);
+  await click('Вернуть стандартный');
+  await submit();
+  expect(writes()[0].systemPrompt).toBe(data.defaultSystemPrompt);
+  expect(writes()[0]).not.toHaveProperty('immutableInstructions');
+});
+
+it('saves only the prompt when the previous default model is offline', async () => {
+  const data = generationPolicyFixture({
+    usesDefaultPrompt: false,
+    defaultModel: 'offline',
+    allowedModels: ['offline'],
+    models: [],
+  });
+  vi.mocked(call).mockResolvedValue({ ok: true, status: 200, data });
+  await act(async () =>
+    root.render(
+      createElement(AdminAiGenerationPolicy, { section: 'prompt', onAccessDenied: denied }),
+    ),
+  );
+  await text('Новая инструкция');
+  expect(host.querySelector<HTMLButtonElement>('[type=submit]')?.disabled).toBe(false);
+  await submit();
+  expect(writes()[0]).toEqual({
+    scope: 'prompt',
+    systemPrompt: 'Новая инструкция',
+    configurationVersion: data.configurationVersion,
+    requestId: expect.any(String),
+  });
+});

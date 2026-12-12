@@ -62,3 +62,18 @@ it.each([
     expect(imageGenerationRequested(prompt)).toBe(false);
   },
 );
+
+it.each(['Сделай мне змейку', 'Сделай 3D игру', 'Напиши программу на HTML', 'Create a game'])(
+  'requires a real file for %s',
+  (q) => expect(artifactMutationRequested(q, false)).toBe(true),
+);
+it.each(['Исправь в ней управление', 'Добавь паузу в змейку', 'Поменяй скорость'])(
+  'recognizes follow-up %s',
+  (q) => expect(artifactMutationRequested(q, true)).toBe(true),
+);
+it.each([
+  'Как исправить управление в игре?',
+  'Объясни, как сделать сайт',
+  'Не меняй игру',
+  'Объясни как добавить паузу',
+])('allows read-only question %s', (q) => expect(artifactMutationRequested(q, true)).toBe(false));

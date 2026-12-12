@@ -135,6 +135,12 @@ it('validates advanced filters and leaves unknown age distinct from zero', () =>
     { registeredAfter: '2026-10-25', registeredBefore: '2026-10-24' },
     { role: ['educator'] },
     { days: '10000' },
+    { students: 'child' },
+    { aiUse: 'sometimes' },
+    { aiFrom: '2026-02-01' },
+    { aiModel: 'https://example.test' },
+    { aiFrom: '2024-01-01', aiTo: '2025-01-01' },
+    { aiFrom: '2024-02-30', aiTo: '2024-03-01' },
     { classId: 'oops' },
     { email: 'password_hash' },
   ])

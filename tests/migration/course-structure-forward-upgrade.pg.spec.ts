@@ -211,6 +211,9 @@ describe('Course Builder structure forward upgrade', () => {
         '0339', // Private, exact StudentSeat publication review.
         '0340', // Project card dates, activity and scoped CRM previews.
         '0341', // Immutable ComfyUI profiles, frozen image jobs and guarded publication.
+        '0342', // 0342_ai_web_retrieval.sql
+        '0343', // 0343_ai_analytics.sql
+        '0344', // 0344_ai_prompt_settings.sql
       ];
       const pre153 = plan.filter((item) => Number(item.version) <= 152);
       const upgradePlan = plan.filter((item) => Number(item.version) > 152);
@@ -581,6 +584,9 @@ describe('Course Builder structure forward upgrade', () => {
           '0339', // Private, exact StudentSeat publication review.
           '0340', // Project card dates, activity and scoped CRM previews.
           '0341', // Immutable ComfyUI profiles, frozen image jobs and guarded publication.
+          '0342', // 0342_ai_web_retrieval.sql
+          '0343', // 0343_ai_analytics.sql
+          '0344', // 0344_ai_prompt_settings.sql
         ]);
         expect(
           await applyIsolatedTestPlan(

@@ -1,3 +1,5 @@
+import { aiPeriodValid, aiModelValid, moscowDateKey } from '@asa-lab/contracts';
+import './ai-analytics.css';
 import { useState, useRef, useCallback, useEffect, type ReactNode, type FormEvent } from 'react';
 import { CatalogScopeFilters } from './CatalogScopeFilters';
 import { CatalogAnalytics } from './CatalogAnalytics';
@@ -16,6 +18,26 @@ import {
   type CatalogFilters,
 } from './admin-api';
 
+function initialFilters(scope: AdminScope): CatalogFilters {
+  if (
+    scope.kind !== 'platform' ||
+    scope.role !== 'platform_admin' ||
+    typeof window === 'undefined' ||
+    !window.location.hash.startsWith('#/admin/users?')
+  )
+    return {};
+  const params = new URLSearchParams(window.location.hash.split('?')[1]);
+  const aiFrom = params.get('aiFrom') ?? '',
+    aiTo = params.get('aiTo') ?? '',
+    aiModel = params.get('aiModel');
+  if (
+    !aiPeriodValid(aiFrom, aiTo) ||
+    params.get('aiUse') !== 'yes' ||
+    (aiModel !== null && !aiModelValid(aiModel))
+  )
+    return {};
+  return { aiFrom, aiTo, aiUse: 'yes', ...(aiModel ? { aiModel } : {}) };
+}
 type State =
   | { kind: 'loading'; key: string }
   | { kind: 'error'; key: string; message: string }
@@ -48,20 +70,29 @@ function deviceDescription(user: AdminCatalogUser) {
 function AcquisitionObservation({ user }: { user: AdminCatalogUser }) {
   const observed = user.acquisitionLatest;
   return (
-    <p className="crm-acquisition-observation">
-      <strong>Метки браузера за 90 дней: </strong>
-      {observed ? (
-        <>
-          source: {observed.source ?? 'неизвестно'} · medium: {observed.medium ?? 'неизвестно'} ·
-          campaign: {observed.campaign ?? 'неизвестно'}
-          <small>Последнее наблюдение: {date(observed.observedAt)}</small>
-        </>
-      ) : observed === null ? (
-        'нет доступных наблюдений'
-      ) : (
-        'сведения недоступны'
+    <>
+      {user.aiRequests != null && (
+        <p className="aia-record">
+          <strong>ИИ · {user.aiRequests} запр.</strong> · вход {user.aiInputTokens ?? '—'} · выход{' '}
+          {user.aiOutputTokens ?? '—'}
+          {user.aiLastAt ? ' · последнее обращение ' + date(user.aiLastAt) : ''}
+        </p>
       )}
-    </p>
+      <p className="crm-acquisition-observation">
+        <strong>Метки браузера за 90 дней: </strong>
+        {observed ? (
+          <>
+            source: {observed.source ?? 'неизвестно'} · medium: {observed.medium ?? 'неизвестно'} ·
+            campaign: {observed.campaign ?? 'неизвестно'}
+            <small>Последнее наблюдение: {date(observed.observedAt)}</small>
+          </>
+        ) : observed === null ? (
+          'нет доступных наблюдений'
+        ) : (
+          'сведения недоступны'
+        )}
+      </p>
+    </>
   );
 }
 function UserSummary({ user }: { user: AdminCatalogUser }) {
@@ -108,13 +139,24 @@ export function AdminUsersCatalog({
   onAccessDenied: () => void;
   renderAccount: (user: AdminCatalogUser, extra?: ReactNode) => ReactNode;
 }): JSX.Element {
+  const [filters, setFilters] = useState<CatalogFilters>(() => initialFilters(scope));
+  const [draft, setDraft] = useState(() => ({
+    from: filters.aiFrom ?? '',
+    to: filters.aiTo ?? '',
+    model: filters.aiModel ?? '',
+  }));
+  const validRange = (!draft.from && !draft.to) || aiPeriodValid(draft.from, draft.to);
+  const validModel = !draft.model.trim() || aiModelValid(draft.model.trim());
+  const aiScope = scope.kind === 'platform' && scope.role === 'platform_admin';
   const [query, setQuery] = useState(''),
     [search, setSearch] = useState('');
   const [kind, setKind] = useState<AdminCatalogInput['kind']>('all'),
     [status, setStatus] = useState<AdminCatalogInput['status']>('all'),
-    [sort, setSort] = useState<AdminCatalogInput['sort']>('last_activity'),
+    [sort, setSort] = useState<AdminCatalogInput['sort']>(
+      filters.aiFrom ? 'ai_requests' : 'last_activity',
+    ),
     [direction, setDirection] = useState<AdminCatalogInput['direction']>('desc');
-  const [filters, setFilters] = useState<CatalogFilters>({});
+
   const [exporting, setExporting] = useState(false),
     [exportError, setExportError] = useState<string | null>(null);
   const exportLock = useRef(false);
@@ -322,8 +364,127 @@ export function AdminUsersCatalog({
             <option value="name">По имени</option>
             <option value="activity">События за 30 дней</option>
             <option value="created">Дата создания</option>
+            {aiScope && (
+              <>
+                <option value="ai_requests">Запросы ИИ</option>
+                <option value="ai_tokens">Известные токены ИИ</option>
+                <option value="ai_last">Последний запрос ИИ</option>
+              </>
+            )}
           </select>
         </label>
+        <label>
+          <span>Направление</span>
+          <select
+            value={direction}
+            onChange={(event) => setDirection(event.target.value as typeof direction)}
+          >
+            <option value="desc">По убыванию</option>
+            <option value="asc">По возрастанию</option>
+          </select>
+        </label>
+
+        <label>
+          <span>Ученики</span>
+          <select
+            value={filters.students ?? 'all'}
+            onChange={(e) => setFilter('students', e.target.value)}
+          >
+            <option value="all">Все пользователи</option>
+            <option value="only">Только ученики</option>
+            <option value="exclude">Без учеников</option>
+          </select>
+        </label>
+        {aiScope && (
+          <>
+            <label>
+              <span>Использование ИИ</span>
+              <select
+                value={filters.aiUse ?? 'all'}
+                onChange={(e) => setFilter('aiUse', e.target.value)}
+              >
+                <option value="all">Все</option>
+                <option value="yes">Есть запросы</option>
+                <option value="no">Без запросов</option>
+              </select>
+            </label>
+            <details className="aia-directory">
+              <summary>
+                Период и модель ИИ ·{' '}
+                {filters.aiFrom
+                  ? filters.aiFrom + ' — ' + filters.aiTo + ' МСК'
+                  : 'последние ' + (filters.days ?? '30') + ' дн.'}{' '}
+                · {filters.aiModel || 'все модели'}
+              </summary>
+              <div className="aia-period">
+                <label>
+                  Модель ИИ
+                  <input
+                    value={draft.model}
+                    placeholder="Все модели"
+                    maxLength={200}
+                    onChange={(e) => setDraft({ ...draft, model: e.target.value })}
+                  />
+                </label>
+                <label>
+                  С
+                  <input
+                    type="date"
+                    value={draft.from}
+                    max={moscowDateKey(Date.now())}
+                    onChange={(e) => setDraft({ ...draft, from: e.target.value })}
+                  />
+                </label>
+                <label>
+                  По
+                  <input
+                    type="date"
+                    value={draft.to}
+                    max={moscowDateKey(Date.now())}
+                    onChange={(e) => setDraft({ ...draft, to: e.target.value })}
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={!validRange || !validModel}
+                  onClick={() =>
+                    setFilters({
+                      ...filters,
+                      aiFrom: draft.from,
+                      aiTo: draft.to,
+                      aiModel: draft.model.trim(),
+                      aiUse:
+                        filters.aiUse === 'no'
+                          ? 'no'
+                          : draft.model.trim() || draft.from
+                            ? 'yes'
+                            : (filters.aiUse ?? 'all'),
+                    })
+                  }
+                >
+                  Применить к ИИ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraft({ from: '', to: '', model: '' });
+                    setFilters({ ...filters, aiUse: 'all', aiFrom: '', aiTo: '', aiModel: '' });
+                  }}
+                >
+                  Сбросить ИИ
+                </button>
+              </div>
+              {!validRange && (
+                <p role="alert">Укажите обе даты за период до 365 дней включительно.</p>
+              )}
+              {!validModel && <p role="alert">Введите идентификатор модели из обзора ИИ.</p>}
+              <small>
+                Даты относятся только к ИИ. События и регистрации используют общий период. Ученики
+                определяются по месту в классе или роли независимо от возраста.
+              </small>
+            </details>
+          </>
+        )}
         <details className="crm-directory-advanced">
           <summary>Дополнительные фильтры</summary>
           <div className="crm-directory-fields">
@@ -344,16 +505,6 @@ export function AdminUsersCatalog({
                 <option value="all">Все состояния</option>
                 <option value="active">Действующие записи</option>
                 <option value="inactive">Неактивные записи</option>
-              </select>
-            </label>
-            <label>
-              <span>Направление</span>
-              <select
-                value={direction}
-                onChange={(event) => setDirection(event.target.value as typeof direction)}
-              >
-                <option value="desc">По убыванию</option>
-                <option value="asc">По возрастанию</option>
               </select>
             </label>
             <label>
@@ -501,6 +652,9 @@ export function AdminUsersCatalog({
             setSort('last_activity');
             setDirection('desc');
             setFilters({});
+            setDraft({ from: '', to: '', model: '' });
+            if (window.location.hash.startsWith('#/admin/users?aiFrom='))
+              window.history.replaceState(null, '', '#/admin/users');
             setExportError(null);
           }}
         >

@@ -1,3 +1,5 @@
+import { type AiAnalytics, isAiAnalytics } from '@asa-lab/contracts';
+import { AiUsageAnalytics, UsagePeriod, lastDays } from './AiUsageAnalytics';
 import { useEffect, useState } from 'react';
 import type { AiUsageOverview } from '@asa-lab/contracts';
 import { call } from './admin-api';
@@ -13,6 +15,7 @@ import './ai-usage-overview.css';
 type State =
   | { readonly kind: 'loading' }
   | { readonly kind: 'error' }
+  | { readonly kind: 'analytics'; readonly data: AiAnalytics }
   | { readonly kind: 'ready'; readonly data: AiUsageOverview };
 
 const compactCount = new Intl.NumberFormat('ru-RU', {
@@ -163,6 +166,14 @@ function DailyRequests({ data }: { readonly data: AiUsageOverview }) {
 }
 
 export function AdminAiUsageOverview({ onAccessDenied }: { readonly onAccessDenied: () => void }) {
+  const [utc, setUtc] = useState(() => {
+    try {
+      return window.sessionStorage.getItem('asa.ai.weekly-utc') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [period, setPeriod] = useState(() => lastDays(7));
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<State>({ kind: 'loading' });
 
@@ -174,10 +185,13 @@ export function AdminAiUsageOverview({ onAccessDenied }: { readonly onAccessDeni
       if (active) setState({ kind: 'error' });
       controller.abort();
     }, 15_000);
-    void call<unknown>('/api/admin/v1/ai/usage-overview', {
-      cache: 'no-store',
-      signal: controller.signal,
-    })
+    void call<unknown>(
+      '/api/admin/v1/ai/usage-overview' + (utc ? '' : '?' + new URLSearchParams(period)),
+      {
+        cache: 'no-store',
+        signal: controller.signal,
+      },
+    )
       .then((response) => {
         if (!active || controller.signal.aborted) return;
         window.clearTimeout(timeout);
@@ -186,9 +200,11 @@ export function AdminAiUsageOverview({ onAccessDenied }: { readonly onAccessDeni
           if (response.status === 401 || response.status === 403) onAccessDenied();
         } else {
           setState(
-            isAiUsageOverview(response.data)
-              ? { kind: 'ready', data: response.data }
-              : { kind: 'error' },
+            isAiAnalytics(response.data, period.from, period.to)
+              ? { kind: 'analytics', data: response.data }
+              : isAiUsageOverview(response.data)
+                ? { kind: 'ready', data: response.data }
+                : { kind: 'error' },
           );
         }
       })
@@ -202,7 +218,7 @@ export function AdminAiUsageOverview({ onAccessDenied }: { readonly onAccessDeni
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [onAccessDenied, revision]);
+  }, [onAccessDenied, revision, period, utc]);
 
   const data = state.kind === 'ready' ? state.data : null;
   return (
@@ -213,6 +229,15 @@ export function AdminAiUsageOverview({ onAccessDenied }: { readonly onAccessDeni
     >
       <header className="asa-ai-usage-heading">
         <h2 id="ai-usage-title">Обзор</h2>
+        {state.kind === 'analytics' ? (
+          <p className="asa-ai-usage-period">
+            Обновлено{' '}
+            {new Date(state.data.generatedAt).toLocaleString('ru-RU', {
+              timeZone: 'Europe/Moscow',
+            })}{' '}
+            МСК
+          </p>
+        ) : null}
         {data ? (
           <p className="asa-ai-usage-period">
             <span>
@@ -253,6 +278,18 @@ export function AdminAiUsageOverview({ onAccessDenied }: { readonly onAccessDeni
           </button>
         ) : null}
       </header>
+      {utc ? null : data ? (
+        <p>Сервер поддерживает только недельный отчёт UTC.</p>
+      ) : (
+        <UsagePeriod
+          period={period}
+          change={(p) => {
+            setState({ kind: 'loading' });
+            setPeriod({ ...p });
+          }}
+        />
+      )}
+      {state.kind === 'analytics' ? <AiUsageAnalytics data={state.data} /> : null}
       {state.kind === 'loading' ? (
         <div className="asa-ai-usage-message" role="status">
           <p>Загружаем данные…</p>
@@ -303,6 +340,23 @@ export function AdminAiUsageOverview({ onAccessDenied }: { readonly onAccessDeni
           <DailyRequests data={data} />
         </>
       ) : null}
+      <div>
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={() => {
+            try {
+              window.sessionStorage.setItem('asa.ai.weekly-utc', String(!utc));
+            } catch {
+              /* Session storage is optional. */
+            }
+            setState({ kind: 'loading' });
+            setUtc(!utc);
+          }}
+        >
+          {utc ? 'Вернуться к аналитике по Москве' : 'Недельный отчёт UTC'}
+        </button>
+      </div>
     </section>
   );
 }

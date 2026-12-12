@@ -50,9 +50,12 @@ export type {
   AiCloudCatalogModel,
   AiGenerationPolicy,
   AiGenerationPolicyUpdate,
+  AiSystemPromptUpdate,
 } from './ai-generation-policy.js';
 export { adminDashboardDateBounds, moscowDateKey } from './admin-dashboard-period.js';
 export type { AdminDashboardPeriod, AdminDashboardRange } from './admin-dashboard-period.js';
+export type { AiAnalytics } from './ai-analytics.js';
+export { aiPeriodValid, aiModelValid, isAiAnalytics } from './ai-analytics.js';
 export type { AiDashboardUsage, AiUsageOverview, AiUsageTokenTotal } from './ai-usage-overview.js';
 export type {
   AiWebSearchMode,

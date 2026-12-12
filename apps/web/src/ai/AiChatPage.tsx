@@ -2174,6 +2174,7 @@ export function AiChatPage({
                       }
                       busy={busy}
                       onSources={receiveWorkingSources}
+                      onAttach={(file) => void addFiles([file])}
                       messages={messages}
                       targets={workingTargets}
                       latestRequestId={

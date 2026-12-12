@@ -73,6 +73,9 @@ const schoolPendingFiles = [
   '0339_student_project_publication_approval.sql',
   '0340_project_card_metadata.sql',
   '0341_ai_image_profiles.sql',
+  '0342_ai_web_retrieval.sql',
+  '0343_ai_analytics.sql',
+  '0344_ai_prompt_settings.sql',
 ];
 // Published canonical SQL and the unchanged, renumbered unreleased queue SQL.
 // Normalize checkout line endings only; never permit an alternate DB checksum.
@@ -388,7 +391,7 @@ describe.skipIf(process.env.ASA_IMAGE_QUEUE_TEST !== '1')(
             client,
             migrations.filter((m: { version: string }) => m.version <= '0340'),
           ),
-        ).toBe(schoolPendingFiles.length - 1);
+        ).toBe(schoolPendingFiles.filter((file) => file.slice(0, 4) <= '0340').length);
         const waitingActor = await owner();
         await begin(waitingActor);
         const native = await aiTextFixture(admin, runtime);
@@ -425,7 +428,15 @@ describe.skipIf(process.env.ASA_IMAGE_QUEUE_TEST !== '1')(
             'SELECT to_jsonb(m) AS value FROM schema_migrations m ORDER BY version',
           )
         ).rows.map((row) => row.value);
-        expect(await applyPlan(client, migrations)).toBe(1);
+        expect(
+          await applyPlan(
+            client,
+            migrations.filter((m) => m.version <= '0341'),
+          ),
+        ).toBe(1);
+        expect(await applyPlan(client, migrations)).toBe(
+          schoolPendingFiles.filter((file) => file.slice(0, 4) > '0341').length,
+        );
         profileUpgradeAfter = await upgradeProfileSnapshot(client, true);
         profileLedgerAfter = (
           await client.query(

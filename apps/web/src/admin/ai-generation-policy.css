@@ -492,3 +492,77 @@
 .asa-settings-compact .asa-ai-policy-heading {
   flex-wrap: wrap;
 }
+
+.asa-prompt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.asa-prompt-actions button {
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 1px solid var(--border, #b9c9d6);
+  border-radius: 8px;
+  color: inherit;
+  background: var(--surface, #fff);
+  font: inherit;
+  cursor: pointer;
+}
+.asa-prompt-actions button[aria-pressed='true'] {
+  background: var(--primary, #12699c);
+  color: var(--surface, #fff);
+}
+.asa-prompt-actions button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.asa-ai-policy .asa-ai-policy-heading details {
+  min-width: 0;
+}
+.asa-ai-policy .asa-ai-policy-heading summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+.asa-ai-policy .asa-prompt-sample,
+.asa-ai-policy-editor textarea {
+  margin: 0;
+  padding: 14px;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--border, #b9c9d6);
+  font: 400 15px/1.6 system-ui;
+  color: var(--text, #16344b);
+  background: var(--surface, #fff);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.asa-ai-policy-editor textarea[hidden] {
+  display: none;
+}
+.asa-ai-policy-prompt-grid {
+  align-items: start;
+}
+.asa-ai-policy-editor {
+  grid-template-rows: auto auto auto;
+}
+.asa-ai-policy-editor :is(textarea, .asa-prompt-sample) {
+  height: clamp(360px, 55vh, 720px);
+  min-height: 320px;
+  overflow: auto;
+}
+.asa-ai-policy-editor small,
+.asa-ai-policy-heading p,
+.asa-ai-policy-variables > p {
+  color: var(--muted, #52697b);
+  font-size: 13px;
+}
+@media (max-width: 680px) {
+  .asa-prompt-actions button {
+    min-height: 44px;
+    flex: 1 1 124px;
+  }
+  .asa-ai-policy-editor textarea {
+    font-size: 16px;
+  }
+}

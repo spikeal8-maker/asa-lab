@@ -584,6 +584,21 @@ const upgradeArtifacts = [
     '0341_ai_image_profiles.sql',
     '8ae9b86338662bfff2a87648442b683a0c641f323a29bfb6f24581e4617b314a',
   ],
+  [
+    '0342',
+    '0342_ai_web_retrieval.sql',
+    '57dc9f55c5a4b4399d0163df54688e56c9895210ab4de2d4bf0a44de4476fb62',
+  ],
+  [
+    '0343',
+    '0343_ai_analytics.sql',
+    '4c17f6e0d58210fd145521c244b198aab377b74d27035c3e35c7e746d2f351ae',
+  ],
+  [
+    '0344',
+    '0344_ai_prompt_settings.sql',
+    '503f560dcdda21382db45a9ebe24a35d9569d95117c1e2a5edda383056aa3ab5',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;
