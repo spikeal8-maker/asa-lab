@@ -15,15 +15,26 @@ const LEARNING_TABS = [
 export function ClassroomLearning({
   classroomId,
   archived,
+  onChanged,
+  onReview,
   onOpenProject,
 }: {
   readonly classroomId: string;
   readonly archived: boolean;
+  readonly onChanged?: () => void;
+  readonly onReview?: () => void;
   readonly onOpenProject: (projectId: string, moduleKey: string) => void;
 }): JSX.Element {
   const [tab, setTab] = useState<'courses' | 'assignments' | 'quizzes'>('courses');
   const [assignmentRefresh, setAssignmentRefresh] = useState(0);
   const destination = useLearningDestination();
+  function openReview(assignmentId: string, seatId: string) {
+    window.location.hash = `/classrooms/${classroomId}?assignment=${encodeURIComponent(assignmentId)}&learner=${encodeURIComponent(seatId)}`;
+    onReview?.();
+  }
+  function refreshClass() {
+    onChanged?.();
+  }
 
   useEffect(() => {
     if (destination.courseRun && !destination.assignment) setTab('courses');
@@ -35,6 +46,7 @@ export function ClassroomLearning({
         classroomId={classroomId}
         archived={archived}
         onAssigned={() => {
+          refreshClass();
           setTab('assignments');
           setAssignmentRefresh((value) => value + 1);
         }}
@@ -50,6 +62,8 @@ export function ClassroomLearning({
         <ClassroomCourses
           classroomId={classroomId}
           archived={archived}
+          onChanged={refreshClass}
+          onReview={openReview}
           onOpenProject={onOpenProject}
         />
       ) : tab === 'assignments' ? (
@@ -57,10 +71,12 @@ export function ClassroomLearning({
           key={assignmentRefresh}
           classroomId={classroomId}
           archived={archived}
+          onChanged={refreshClass}
+          onReview={openReview}
           onOpenProject={onOpenProject}
         />
       ) : (
-        <ClassroomQuizzes classroomId={classroomId} archived={archived} />
+        <ClassroomQuizzes onChanged={refreshClass} classroomId={classroomId} archived={archived} />
       )}
     </section>
   );

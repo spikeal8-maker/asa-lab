@@ -682,7 +682,7 @@
     .classroom-roster-table
     :is(.classroom-roster-head, .classroom-roster-row) {
     display: grid;
-    grid-template-columns: 18px minmax(155px, 1fr) 76px 62px 62px 108px 84px 46px 34px;
+    grid-template-columns: 18px minmax(155px, 1fr) 76px 58px 84px 108px 84px 46px 34px;
     grid-template-rows: minmax(33px, auto);
     align-items: center;
     gap: 4px;
@@ -741,6 +741,10 @@
     > span:last-child {
     grid-column: 5;
     grid-row: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    font-size: 12px;
   }
 
   .teacher-open-compact.classroom-owner-workspace.classroom-workspace
@@ -861,7 +865,7 @@
   .teacher-open-compact.classroom-owner-workspace.classroom-workspace
     .classroom-roster-table
     :is(.classroom-roster-head, .classroom-roster-row) {
-    grid-template-columns: 18px minmax(224px, 1fr) 56px 46px 60px 60px 86px 50px 32px;
+    grid-template-columns: 18px minmax(205px, 1fr) 56px 46px 79px 60px 86px 50px 32px;
     column-gap: 3px;
   }
 

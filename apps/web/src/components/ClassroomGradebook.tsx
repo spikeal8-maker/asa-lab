@@ -485,6 +485,7 @@ export function ReviewDetail({
 }
 
 type GradebookStudentNavigation = {
+  onChanged?: (() => void) | undefined;
   classroomId: string;
   onOpenStudent?: ((seatId: string) => void) | undefined;
 };
@@ -492,11 +493,23 @@ type GradebookStudentNavigation = {
 export function ClassroomGradebook({
   classroomId,
   onOpenStudent,
+  onChanged,
 }: GradebookStudentNavigation): JSX.Element {
-  return <JournalModes key={classroomId} classroomId={classroomId} onOpenStudent={onOpenStudent} />;
+  return (
+    <JournalModes
+      onChanged={onChanged}
+      key={classroomId}
+      classroomId={classroomId}
+      onOpenStudent={onOpenStudent}
+    />
+  );
 }
 
-function JournalModes({ classroomId, onOpenStudent }: GradebookStudentNavigation): JSX.Element {
+function JournalModes({
+  classroomId,
+  onOpenStudent,
+  onChanged,
+}: GradebookStudentNavigation): JSX.Element {
   const destination = useLearningDestination();
   const [mode, setMode] = useState<'manual' | 'assignments'>(() =>
     destination.assignment ? 'assignments' : 'manual',
@@ -532,7 +545,11 @@ function JournalModes({ classroomId, onOpenStudent }: GradebookStudentNavigation
           onOpenStudent={onOpenStudent}
         />
       ) : (
-        <AssignedClassroomGradebook classroomId={classroomId} onOpenStudent={onOpenStudent} />
+        <AssignedClassroomGradebook
+          onChanged={onChanged}
+          classroomId={classroomId}
+          onOpenStudent={onOpenStudent}
+        />
       )}
     </div>
   );
@@ -550,6 +567,7 @@ function readHiddenColumns(key: string): string[] {
 function AssignedClassroomGradebook({
   classroomId,
   onOpenStudent,
+  onChanged,
 }: GradebookStudentNavigation): JSX.Element {
   const [canAssign, setCanAssign] = useState(false);
   const [items, setItems] = useState<GradebookEntry[] | null>(null);
@@ -568,6 +586,10 @@ function AssignedClassroomGradebook({
   const detailRef = useRef<HTMLDivElement>(null);
   const matrixRef = useJournalMatrix();
   const loadRevision = useRef(0);
+  function refreshAfterChange() {
+    onChanged?.();
+    return reload();
+  }
   useEffect(() => {
     const detail = detailRef.current;
     if (!detail) return;
@@ -763,7 +785,7 @@ function AssignedClassroomGradebook({
             setShowQueue(false);
             setCourse('');
             setSearch('');
-            void reload();
+            void refreshAfterChange();
           }}
         />
       ) : null}
@@ -948,7 +970,7 @@ function AssignedClassroomGradebook({
               classroomId={classroomId}
               item={opened}
               readOnly={opened.removedFromClass === true}
-              onChanged={reload}
+              onChanged={refreshAfterChange}
               onClose={closeWork}
             />
           ) : (
@@ -957,7 +979,7 @@ function AssignedClassroomGradebook({
               classroomId={classroomId}
               item={opened}
               readOnly={opened.removedFromClass === true}
-              onChanged={reload}
+              onChanged={refreshAfterChange}
               onClose={closeWork}
             />
           )}

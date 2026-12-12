@@ -2991,9 +2991,9 @@ for (const module of ['electronics', 'three-d'])
     expect(
       await learner.evaluate(() => Reflect.has(window, '__courseInformationalBlockExecuted')),
     ).toBe(false);
-    await learner.getByRole('button', { name: 'Отметить пройденным', exact: true }).click();
+    await learner.getByRole('button', { name: 'Материал прочитан', exact: true }).click();
     await expect(
-      learner.getByRole('button', { name: 'Отметить непройденным', exact: true }),
+      learner.getByRole('button', { name: 'Снять отметку о прочтении', exact: true }),
     ).toBeVisible();
     await learner.getByRole('button', { name: 'Далее →', exact: true }).click();
     const startLesson = learner.getByRole('button', { name: 'Начать задание', exact: true });
@@ -3571,7 +3571,7 @@ test('Written Course response: compact author, Seat and Account drafts, immutabl
   await page.setViewportSize({ width: 1440, height: 900 });
   await learner.page.reload();
   await expect(responseEditor.getByRole('status')).toContainText('Ответ сдан');
-  await learner.page.getByRole('button', { name: 'Отметить пройденным', exact: true }).click();
+  await learner.page.getByRole('button', { name: 'Материал прочитан', exact: true }).click();
   await expect(learner.page.getByRole('progressbar', { name: 'Прогресс курса' })).toHaveAttribute(
     'aria-valuenow',
     '1',
@@ -4492,11 +4492,18 @@ test('Course Activity blocks preserve mixed order and open exact Electronics and
 
   // Both practical works belong to one published CourseVersion, but the
   // informational lesson must also have its own durable completion.
-  const markTheory = player.getByRole('button', { name: 'Отметить пройденным', exact: true });
+  const markTheory = player.getByRole('button', { name: 'Материал прочитан', exact: true });
   await expect(markTheory).toBeVisible();
   await markTheory.click();
+  await expect(player.locator('.seat-course-material-progress')).toContainText(
+    'Материал прочитан · Практики: 0 из 2',
+  );
+  await expect(player.getByRole('progressbar', { name: 'Прогресс курса' })).toHaveAttribute(
+    'aria-valuenow',
+    '0',
+  );
   await expect(
-    player.getByRole('button', { name: 'Отметить непройденным', exact: true }),
+    player.getByRole('button', { name: 'Снять отметку о прочтении', exact: true }),
   ).toBeVisible();
 
   let electronicsCard = player
@@ -4983,7 +4990,7 @@ test('Course Activity blocks preserve mixed order and open exact Electronics and
     });
   }
   await expect(
-    player.getByRole('button', { name: 'Отметить непройденным', exact: true }),
+    player.getByRole('button', { name: 'Снять отметку о прочтении', exact: true }),
   ).toBeVisible();
   await learner.page.reload();
   const restored = await openCourse();

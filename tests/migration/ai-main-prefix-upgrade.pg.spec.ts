@@ -120,6 +120,7 @@ const expectedPending = [
   '0339', // Private, exact StudentSeat publication review.
   '0340', // Project card dates, activity and scoped CRM previews.
   '0341', // Immutable ComfyUI profiles, frozen image jobs and guarded publication.
+  '0342', // Teacher course progress and practice-to-journal links.
 ];
 
 interface Identity {

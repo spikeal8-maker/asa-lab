@@ -262,39 +262,64 @@
     align-items: stretch;
     flex-direction: column;
   }
+}
 
-  .assignment-list > li,
+.assignment-list > li > *,
+.assignment-progress > li > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.assignment-title {
+  flex-wrap: wrap;
+}
+.assignment-list > li > .assignment-row-sample.is-empty {
+  visibility: hidden;
+}
+
+@container classroom (max-width: 1020px) {
+  .assignment-list > li {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .assignment-list
+    > li
+    > :is(.assignment-title, .assignment-module, .assignment-counts, .assignment-due) {
+    grid-column: 1 / -1;
+  }
+  .assignment-list > li > .assignment-row-sample.is-empty {
+    display: none;
+  }
+  .assignment-list > li > img.assignment-row-sample {
+    grid-column: 1 / -1;
+  }
+  .assignment-list > li > button:not(.assignment-title) {
+    min-height: 40px;
+    padding-inline: 5px;
+    white-space: normal;
+  }
+}
+
+@media (max-width: 860px) {
   .assignment-progress > li {
-    grid-template-columns: 44px minmax(0, 1fr);
+    grid-template-columns: 36px minmax(0, 1fr);
     gap: 6px 12px;
   }
-
-  .assignment-list > li > *,
-  .assignment-progress > li > * {
-    grid-column: 2;
+  .assignment-progress > li > :is(.assignment-state, button) {
+    grid-column: 1 / -1;
   }
-
-  /* На узком экране картинка держит первую колонку рядом с названием. */
-  .assignment-row-sample {
-    grid-row: 1;
-    grid-column: 1;
+}
+@media (max-width: 480px) {
+  .assignment-list > li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 12px;
   }
-
-  .assignment-progress img {
-    grid-row: 1 / span 3;
-    grid-column: 1;
+  .assignment-list > li > .assignment-row-sample.is-empty {
+    display: none;
   }
-
-  .assignment-progress-name,
-  .assignment-state {
-    grid-column: 2;
-  }
-
-  .assignment-list > li > button:last-child,
-  .assignment-progress > li > button:last-child {
-    grid-column: 2;
-    grid-row: 1;
-    justify-self: end;
+  .assignment-list > li > button:not(.assignment-title) {
+    min-height: 44px;
   }
 }
 

@@ -574,6 +574,18 @@ describe('course outline API', () => {
         module_key: 'electronics',
         sample_image: null,
         seat_count: '3',
+        practices: [
+          {
+            blockId: 'block-a',
+            learningActivityVersionId: VERSION_ID,
+            classroomAssignmentId: ASSIGNMENT_ID,
+            title: 'Схема',
+            kind: 'project',
+            moduleKey: 'electronics',
+            startedCount: 1,
+            submittedCount: 0,
+          },
+        ],
         lesson_started_count: '1',
         lesson_submitted_count: '0',
         lesson_completed_count: '0',
@@ -595,6 +607,13 @@ describe('course outline API', () => {
                   id: LESSON_ID,
                   classroomAssignmentId: ASSIGNMENT_ID,
                   seatCount: 3,
+                  practices: [
+                    expect.objectContaining({
+                      blockId: 'block-a',
+                      classroomAssignmentId: ASSIGNMENT_ID,
+                      learningActivityVersionId: VERSION_ID,
+                    }),
+                  ],
                   startedCount: 1,
                   completedCount: 0,
                 }),
@@ -605,7 +624,7 @@ describe('course outline API', () => {
       ],
     });
     expect(target.query).toHaveBeenCalledWith(
-      expect.stringContaining('classroom_course_runs_for_teacher'),
+      expect.stringContaining('JOIN learning_teacher_course_progress'),
       ['account-id', CLASSROOM_ID],
     );
   });
