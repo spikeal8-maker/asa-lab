@@ -122,6 +122,7 @@ const expectedPending = [
   '0341', // Immutable ComfyUI profiles, frozen image jobs and guarded publication.
   '0342', // 0342_ai_web_retrieval.sql
   '0343', // 0343_ai_analytics.sql
+  '0344', // 0344_ai_prompt_settings.sql
 ];
 
 interface Identity {

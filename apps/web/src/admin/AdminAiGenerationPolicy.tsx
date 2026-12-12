@@ -2,7 +2,11 @@ import type { ReactNode } from 'react';
 import { InfoHint } from '../components/InfoHint';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AiPromptGuide } from './AiPromptGuide';
-import type { AiGenerationPolicy, AiGenerationPolicyUpdate } from '@asa-lab/contracts';
+import type {
+  AiGenerationPolicy,
+  AiGenerationPolicyUpdate,
+  AiSystemPromptUpdate,
+} from '@asa-lab/contracts';
 import { call } from './admin-api';
 import './ai-generation-policy.css';
 
@@ -22,6 +26,7 @@ export function policyShape(value: unknown): value is AiGenerationPolicy {
     data.schemaVersion === 1 &&
     Number.isSafeInteger(data.configurationVersion) &&
     typeof data.systemPrompt === 'string' &&
+    (data.usesDefaultPrompt === undefined || typeof data.usesDefaultPrompt === 'boolean') &&
     [data.defaultSystemPrompt, data.immutableInstructions, data.promptVersion].every(
       (v) => v === undefined || typeof v === 'string',
     ) &&
@@ -149,9 +154,17 @@ export function AdminAiGenerationPolicy({
     }
   }, [config, section, busy]);
 
+  const separate = typeof config?.usesDefaultPrompt === 'boolean';
+  const promptOnly = section === 'prompt' && separate;
+  const returningToStandard =
+    promptOnly &&
+    beforeReset !== null &&
+    config?.usesDefaultPrompt === false &&
+    systemPrompt === config.defaultSystemPrompt;
   const dirty =
     !!config &&
-    (systemPrompt !== config.systemPrompt ||
+    (returningToStandard ||
+      systemPrompt !== config.systemPrompt ||
       defaultModel !== config.defaultModel ||
       JSON.stringify(allowedModels) !== JSON.stringify(config.allowedModels) ||
       JSON.stringify(modelPreferences) !== JSON.stringify(config.modelPreferences ?? []) ||
@@ -184,7 +197,7 @@ export function AdminAiGenerationPolicy({
     systemPrompt.length <= 12000 &&
     !malformed &&
     unknownVariables.length === 0 &&
-    defaultAvailable;
+    (promptOnly || defaultAvailable);
 
   function insertVariable(name: string) {
     setPreview(false);
@@ -207,18 +220,28 @@ export function AdminAiGenerationPolicy({
     setBusy(true);
     setError('');
     setNotice('');
-    const fields = {
-      configurationVersion: config.configurationVersion,
-      systemPrompt,
-      defaultModel,
-      allowedModels,
-      modelPreferences,
-      providerOrder,
-    };
+    const fields = promptOnly
+      ? {
+          scope: 'prompt' as const,
+          configurationVersion: config.configurationVersion,
+          systemPrompt,
+        }
+      : {
+          ...(separate ? { scope: 'models' as const } : {}),
+          configurationVersion: config.configurationVersion,
+          systemPrompt: separate ? config.systemPrompt : systemPrompt,
+          defaultModel,
+          allowedModels,
+          modelPreferences,
+          providerOrder,
+        };
     const signature = JSON.stringify(fields);
     if (attempt.current?.signature !== signature)
       attempt.current = { signature, id: crypto.randomUUID() };
-    const payload: AiGenerationPolicyUpdate = { ...fields, requestId: attempt.current.id };
+    const payload: AiGenerationPolicyUpdate | AiSystemPromptUpdate = {
+      ...fields,
+      requestId: attempt.current.id,
+    };
     try {
       const reply = await call<unknown>('/api/admin/v1/ai/generation-policy', {
         method: 'PUT',
@@ -433,7 +456,11 @@ export function AdminAiGenerationPolicy({
                   {config.defaultSystemPrompt && (
                     <button
                       type="button"
-                      disabled={busy || systemPrompt === config.defaultSystemPrompt}
+                      disabled={
+                        busy ||
+                        (systemPrompt === config.defaultSystemPrompt &&
+                          (config.usesDefaultPrompt !== false || returningToStandard))
+                      }
                       onClick={() => {
                         setBeforeReset(systemPrompt);
                         setSystemPrompt(config.defaultSystemPrompt!);
@@ -474,9 +501,19 @@ export function AdminAiGenerationPolicy({
                     <summary>
                       Стандарт ASA Lab · {config.promptVersion} ·{' '}
                       {systemPrompt === config.defaultSystemPrompt
-                        ? 'используется'
+                        ? returningToStandard
+                          ? 'будет применён после сохранения'
+                          : config.usesDefaultPrompt === false
+                            ? 'сохранённая копия'
+                            : 'используется'
                         : 'текст отличается'}
                     </summary>
+                    {separate && (
+                      <p>
+                        Стандарт обновляется вместе с ASA Lab. Собственный текст сохраняется до
+                        следующей правки или возврата к стандарту.
+                      </p>
+                    )}
                     <pre className="asa-prompt-sample">{config.defaultSystemPrompt}</pre>
                   </details>
                 )}
@@ -864,7 +901,7 @@ export function AdminAiGenerationPolicy({
               ) : null}
             </>
           )}
-          {!defaultAvailable ? (
+          {!defaultAvailable && !promptOnly ? (
             <p role="alert">
               Выберите разрешённую подключённую модель по умолчанию во вкладке «Настройки».
             </p>

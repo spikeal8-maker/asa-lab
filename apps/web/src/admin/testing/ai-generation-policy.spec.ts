@@ -536,3 +536,27 @@ it('previews, restores and undoes the repository template without writing until 
   expect(writes()[0].systemPrompt).toBe(data.defaultSystemPrompt);
   expect(writes()[0]).not.toHaveProperty('immutableInstructions');
 });
+
+it('saves only the prompt when the previous default model is offline', async () => {
+  const data = generationPolicyFixture({
+    usesDefaultPrompt: false,
+    defaultModel: 'offline',
+    allowedModels: ['offline'],
+    models: [],
+  });
+  vi.mocked(call).mockResolvedValue({ ok: true, status: 200, data });
+  await act(async () =>
+    root.render(
+      createElement(AdminAiGenerationPolicy, { section: 'prompt', onAccessDenied: denied }),
+    ),
+  );
+  await text('Новая инструкция');
+  expect(host.querySelector<HTMLButtonElement>('[type=submit]')?.disabled).toBe(false);
+  await submit();
+  expect(writes()[0]).toEqual({
+    scope: 'prompt',
+    systemPrompt: 'Новая инструкция',
+    configurationVersion: data.configurationVersion,
+    requestId: expect.any(String),
+  });
+});

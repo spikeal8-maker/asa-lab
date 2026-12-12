@@ -1,5 +1,9 @@
 import { aiPeriodValid } from '@asa-lab/contracts';
-import type { AiWebSearchAdminUpdate, AiGenerationPolicyUpdate } from '@asa-lab/contracts';
+import type {
+  AiWebSearchAdminUpdate,
+  AiGenerationPolicyUpdate,
+  AiSystemPromptUpdate,
+} from '@asa-lab/contracts';
 import { AiPolicyError } from './ai-generation-policy.js';
 import { AiWebSearchError } from './ai-web-search.js';
 import {
@@ -170,7 +174,9 @@ export class AiAdminController {
   async saveGenerationPolicy(@Req() request: FastifyRequest, @Body() raw: unknown) {
     this.requireSameOrigin(request);
     const actor = await this.requirePlatformAdmin(request);
-    return this.safe(() => this.ai.saveGenerationPolicy(actor, raw as AiGenerationPolicyUpdate));
+    return this.safe(() =>
+      this.ai.saveGenerationPolicy(actor, raw as AiGenerationPolicyUpdate | AiSystemPromptUpdate),
+    );
   }
 
   @Post(':provider/catalog')

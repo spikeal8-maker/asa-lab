@@ -56,6 +56,7 @@ import { providedPageUrls } from './ai-web-search-provider.js';
 import { AI_MAX_ANSWER_CHARS, AI_GENERATION_TIMEOUT_MS } from './ai-generation-limits.js';
 import type {
   AiGenerationPolicyUpdate,
+  AiSystemPromptUpdate,
   AiWebSearchAdminUpdate,
   AiWebSearchEvidence,
   AiWebSearchMode,
@@ -474,7 +475,7 @@ export class AiChatService {
   saveTokenBudgets(actor: string, input: unknown) {
     return new AiTokenBudgetStore(this.pool).save(actor, input);
   }
-  saveGenerationPolicy(actor: string, input: AiGenerationPolicyUpdate) {
+  saveGenerationPolicy(actor: string, input: AiGenerationPolicyUpdate | AiSystemPromptUpdate) {
     return this.policy.save(actor, input, this.key !== null);
   }
   private policyPayload(
@@ -1651,7 +1652,11 @@ export class AiChatService {
         const instructions =
           (policy?.customized
             ? await this.policy.instructions(principalId, threadId, requestId, promptRuntime)
-            : policyInstructions(ASSISTANT_INSTRUCTIONS, {}, promptRuntime)) + visual.context;
+            : policyInstructions(
+                policy?.systemPrompt || ASSISTANT_INSTRUCTIONS,
+                {},
+                promptRuntime,
+              )) + visual.context;
         const reply = useLlama
           ? await streamLlamaCppText({
               ...this.llamaCppArgs(llama!),
@@ -2564,7 +2569,11 @@ export class AiChatService {
         const instructions =
           (policy?.customized || useLlama
             ? await this.policy.instructions(principalId, threadId, requestId, nativeRuntime)
-            : policyInstructions(ASSISTANT_INSTRUCTIONS, {}, nativeRuntime)) + fileInstructions;
+            : policyInstructions(
+                policy?.systemPrompt || ASSISTANT_INSTRUCTIONS,
+                {},
+                nativeRuntime,
+              )) + fileInstructions;
         const context = files?.text
           ? historyContext.map((item, index) =>
               index === historyContext.length - 1 && item.role === 'user'
@@ -3028,7 +3037,11 @@ export class AiChatService {
           const finalInstructions =
             policy?.customized || useLlama
               ? await this.policy.instructions(principalId, threadId, requestId, finalRuntime)
-              : policyInstructions(ASSISTANT_INSTRUCTIONS, {}, finalRuntime);
+              : policyInstructions(
+                  policy?.systemPrompt || ASSISTANT_INSTRUCTIONS,
+                  {},
+                  finalRuntime,
+                );
           let followup = await invokeModel({
             pageImages: toolPageImages,
             instructions:
@@ -3077,7 +3090,11 @@ export class AiChatService {
               const readInstructions =
                 policy?.customized || useLlama
                   ? await this.policy.instructions(principalId, threadId, requestId, readRuntime)
-                  : policyInstructions(ASSISTANT_INSTRUCTIONS, {}, readRuntime);
+                  : policyInstructions(
+                      policy?.systemPrompt || ASSISTANT_INSTRUCTIONS,
+                      {},
+                      readRuntime,
+                    );
               followup = await invokeModel({
                 pageImages: readPageImages,
                 instructions:

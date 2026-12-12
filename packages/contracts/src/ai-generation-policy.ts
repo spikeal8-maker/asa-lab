@@ -59,6 +59,8 @@ export interface AiGenerationPolicy {
   readonly defaultSystemPrompt?: string;
   readonly immutableInstructions?: string;
   readonly promptVersion?: string;
+  /** Present when the prompt can be changed independently of the model catalogue. */
+  readonly usesDefaultPrompt?: boolean;
   readonly defaultModel: string | null;
   readonly allowedModels: readonly string[];
   readonly models: readonly AiGenerationModel[];
@@ -68,7 +70,14 @@ export interface AiGenerationPolicy {
   readonly observations?: readonly AiCatalogObservation[];
 }
 
+export interface AiSystemPromptUpdate {
+  readonly scope: 'prompt';
+  readonly configurationVersion: number;
+  readonly systemPrompt: string;
+  readonly requestId: string;
+}
 export interface AiGenerationPolicyUpdate {
+  readonly scope?: 'models';
   readonly configurationVersion: number;
   readonly systemPrompt: string;
   readonly defaultModel: string | null;

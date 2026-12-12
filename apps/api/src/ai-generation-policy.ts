@@ -360,6 +360,7 @@ export class AiGenerationPolicyStore {
       defaultSystemPrompt: AI_DEFAULT_SYSTEM_PROMPT,
       immutableInstructions: AI_IMMUTABLE_INSTRUCTIONS,
       promptVersion: AI_PROMPT_VERSION,
+      usesDefaultPrompt: !row.systemPrompt,
       defaultModel: row.defaultModel,
       allowedModels: row.allowedModels,
       variables: AI_PROMPT_VARIABLES,
@@ -421,15 +422,49 @@ export class AiGenerationPolicyStore {
     };
   }
   async save(actor: string, input: unknown, encryptionReady: boolean) {
-    await reloadOllamaCloudCatalog(this.pool);
-    await reloadPolzaCatalog(this.pool);
-    const v = validPolicyInput(input);
+    const { scope, ...fields } =
+      input && typeof input === 'object' && !Array.isArray(input)
+        ? (input as Record<string, unknown>)
+        : {};
+    if (scope !== undefined && scope !== 'models' && scope !== 'prompt')
+      throw new AiPolicyError('ai_policy_invalid', 400, 'Неизвестный раздел настроек.');
+    if (
+      scope === 'prompt' &&
+      Object.keys(fields).some(
+        (k) => !['systemPrompt', 'configurationVersion', 'requestId'].includes(k),
+      )
+    )
+      throw new AiPolicyError(
+        'ai_policy_invalid',
+        400,
+        'Вместе с промптом нельзя изменять настройки моделей.',
+      );
+    if (scope !== 'prompt') {
+      await reloadOllamaCloudCatalog(this.pool);
+      await reloadPolzaCatalog(this.pool);
+    }
+    const v = validPolicyInput(
+      scope === 'prompt' ? { ...fields, allowedModels: [], defaultModel: null } : fields,
+    );
+    const payload =
+      scope === 'prompt'
+        ? {
+            scope,
+            configurationVersion: v.configurationVersion,
+            systemPrompt: v.systemPrompt,
+            requestId: v.requestId.toLowerCase(),
+            useDefault: v.systemPrompt === AI_DEFAULT_SYSTEM_PROMPT,
+          }
+        : scope === 'models'
+          ? { ...v, scope, requestId: v.requestId.toLowerCase() }
+          : v;
     try {
-      await this.pool.query('SELECT ai_generation_policy_set($1,$2::jsonb,$3::uuid)', [
-        actor,
-        JSON.stringify(v),
-        v.requestId,
-      ]);
+      await this.pool.query(
+        scope
+          ? 'SELECT ai_generation_section_set($1,$2::jsonb,$3::uuid)'
+          : 'SELECT ai_generation_policy_set($1,$2::jsonb,$3::uuid)',
+        [actor, JSON.stringify(payload), v.requestId],
+      );
     } catch (e) {
       const code = (e as { code?: string }).code;
       if (code === '40001')
