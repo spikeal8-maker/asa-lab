@@ -465,7 +465,7 @@ describe('provider JSON completion semantics', () => {
         provider,
         model:
           provider === 'openai'
-            ? 'gpt-5-mini'
+            ? 'gpt-6-luna'
             : provider === 'deepseek'
               ? 'deepseek-flash'
               : 'gemma4:31b',
@@ -499,7 +499,7 @@ describe('provider JSON completion semantics', () => {
       await streamProviderText({
         fetchImpl,
         provider: 'openai',
-        model: 'gpt-5-mini',
+        model: 'gpt-6-luna',
         apiKey: 'test',
         context: [],
         instructions: '',

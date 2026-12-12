@@ -832,7 +832,8 @@ try {
       )
       .setFieldValue('3800', 'VALUE');
   });
-  await page.getByRole('button', { name: 'Открыть', exact: true }).click();
+  await page.getByLabel('Настройки пользователя', { exact: true }).click();
+  await page.getByRole('button', { name: 'Открыть сохранённый проект', exact: true }).click();
   await delay(300);
   assert.match(
     (await save()).circuit.components.find((part) => part.id === 'uno').stateProperties

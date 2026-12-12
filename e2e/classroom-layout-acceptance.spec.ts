@@ -618,10 +618,25 @@ for (const width of [320, 390, 1440]) {
     const openEditor = tile.locator('.classroom-work-card-editor');
     await card.focus();
     await expect(openEditor).toHaveCSS('opacity', '1');
-    const picture = await tile.locator('.classroom-work-card-picture').boundingBox();
-    const action = await openEditor.boundingBox();
-    expect(action?.y).toBeGreaterThanOrEqual(picture!.y);
-    expect(action!.y + action!.height).toBeLessThanOrEqual(picture!.y + picture!.height);
+    await expect
+      .poll(() =>
+        tile.evaluate((element) => {
+          const picture = element
+            .querySelector('.classroom-work-card-picture')
+            ?.getBoundingClientRect();
+          const action = element
+            .querySelector('.classroom-work-card-editor')
+            ?.getBoundingClientRect();
+          return Boolean(
+            picture &&
+            action &&
+            action.height > 0 &&
+            action.top >= picture.top &&
+            action.bottom <= picture.bottom,
+          );
+        }),
+      )
+      .toBe(true);
     await expect(tile.getByRole('img')).toHaveCount(1);
     await expect(tile.getByText('Открытий —')).toBeVisible();
     mkdirSync(out, { recursive: true });
@@ -676,7 +691,12 @@ for (const width of [320, 390, 1440]) {
       } else if (moduleKey === 'robotics') {
         const editor = page.getByTestId('robotics-account-editor');
         await expect(editor).toBeVisible();
-        await editor.getByRole('button', { name: 'Элементы поля', exact: true }).click();
+        await editor.getByRole('tab', { name: 'Поле', exact: true }).click();
+        const fieldDock = editor.locator('#robotics-field-dock-content');
+        if (await fieldDock.isHidden()) {
+          await editor.getByRole('button', { name: 'Развернуть компоненты поля' }).click();
+        }
+        await expect(fieldDock).toBeVisible();
         await expect(editor.getByRole('button', { name: 'Импортировать поле JSON' })).toBeVisible();
         await expect(
           editor.getByRole('button', { name: 'Экспортировать поле JSON', includeHidden: true }),

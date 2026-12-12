@@ -19,7 +19,7 @@ function fixture() {
     enabled: true,
     configuration_version: 4,
     provider: 'openai',
-    model: 'gpt-5-mini',
+    model: 'gpt-6-luna',
     api_key_ciphertext: ciphertext.toString('base64url'),
     api_key_iv: iv.toString('base64url'),
     api_key_auth_tag: cipher.getAuthTag().toString('base64url'),
@@ -90,7 +90,7 @@ function fixture() {
       request,
       delta,
       new AbortController().signal,
-      'gpt-5-mini',
+      'gpt-6-luna',
       source,
     );
   return { config, context, query, fetchImpl, service, run, events };
