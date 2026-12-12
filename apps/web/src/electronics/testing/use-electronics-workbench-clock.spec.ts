@@ -2039,6 +2039,29 @@ describe('mounted workbench LED temporal display', () => {
     },
   );
 
+  it.each([0, 0.1])(
+    'honours normal speed selected while stopped after running at ×%s',
+    async (rate) => {
+      await startOptical(20_000);
+      await act(async () => workbench.setSimulationRate(rate));
+      await act(async () => workbench.toggleSimulation());
+      expect(workbench.simulationRunning).toBe(false);
+      await act(async () => workbench.setSimulationRate(1));
+      await act(async () => workbench.toggleSimulation());
+      await receive(opticalReady(0, 0, 20_000), true);
+      await settleNativeFrame();
+      expect(workbench.simulationPacing.explicit).toBe(false);
+      assertCommitted(80, 'lit');
+      await receiveHeldPrefix(0, 18_750, 20_000);
+      await requestedHorizon(20_000);
+      await receive(opticalReady(20_000, 18_750, 20_000));
+      await settleNativeFrame();
+      assertCommitted(0, 'off');
+      expect(workbench.componentArduinoLActive(initial.components[0]!)).toBe(false);
+      expect(workbench.simulationTimeMs).toBe(20);
+    },
+  );
+
   it('settles only the existing cold native proposal before declaring Paused', async () => {
     await mount();
     await loadMountedImages();
