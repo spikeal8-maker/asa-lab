@@ -1429,16 +1429,33 @@ function* iterateArduinoCircuitClock(
   const events: (ArduinoRuntimeEvent & { readonly componentId: string })[] = [];
   let cachedFrame: NonNullable<ArduinoCircuitClockAdvance['result']> | undefined;
   let cachedFrameTime = -1;
+  // The private runtime publishes a new state on change. Reuse validation
+  // only while this generator owns the uninterrupted synchronous batch.
+  let validatedOwner: NonNullable<OwnedClockRequest['runtime']> | undefined;
+  let validatedState: ArduinoRuntimeState | undefined;
+  let validatedSource: string | undefined;
   const snapshots = () =>
     new Map(
       boards.map((board) => {
         const state = states.get(board.id) ?? coldState;
-        // Physical/quality consumers always receive the detached held view.
-        if (
-          ownership?.runtime &&
-          !matchesOwnedRuntime(ownership.runtime, loadedSources.get(board.id) ?? '', state)
-        )
-          throw new Error('Invalid private Arduino state at electrical boundary.');
+        const owner = ownership?.runtime;
+        if (owner) {
+          const source = loadedSources.get(board.id) ?? '';
+          const original = arduinoRuntimeStateMatchesProgram === originalRuntimeValidator;
+          if (
+            !original ||
+            owner !== validatedOwner ||
+            state !== validatedState ||
+            source !== validatedSource
+          ) {
+            if (!matchesOwnedRuntime(owner, source, state))
+              throw new Error('Invalid private Arduino state at electrical boundary.');
+            validatedOwner = original ? owner : undefined;
+            validatedState = state;
+            validatedSource = source;
+          }
+        }
+        // Every physical and quality consumer still receives a fresh detached view.
         return [board.id, arduinoSnapshotFromState(state)] as const;
       }),
     );
@@ -1710,6 +1727,7 @@ function* iterateArduinoCircuitClock(
   ): Generator<ArduinoCircuitHcSr04Barrier, boolean, ClockResponse> {
     const highSince = selectedTriggerFall(frame, time);
     if (highSince === undefined) return observeSensors(frame, time);
+    validatedOwner = undefined;
     const environment = yield {
       kind: 'query',
       componentId: queryComponentId!,
@@ -1942,6 +1960,7 @@ function* iterateArduinoCircuitClock(
       toMicroseconds,
       committedHorizonMicroseconds: closedHorizonMicroseconds,
     };
+    validatedOwner = undefined;
     const reply = yield interval
       ? {
           ...base,
@@ -2005,6 +2024,7 @@ function* iterateArduinoCircuitClock(
         Math.round(runtime.resumeAtMs * 1000) > time;
       if (!ordinaryTick) {
         prefix.waiting = true;
+        validatedOwner = undefined;
         yield { kind: 'owned-clock-pause', checkpoint };
         const actual = prefix.actualHorizon;
         if (actual === undefined || !integerTime(actual) || actual < targetMicroseconds)
@@ -2026,6 +2046,7 @@ function* iterateArduinoCircuitClock(
       )
         break;
       rememberPhysics();
+      validatedOwner = undefined;
       yield { kind: 'owned-clock-pause', checkpoint };
       // The admitted document, board identity and empty input history were
       // imported once. Recheck the changing checkpoint fields before work.
@@ -2069,6 +2090,7 @@ function* iterateArduinoCircuitClock(
         shaftPort?.onCheckpoint(closedHorizonMicroseconds);
       }
       if (clockEvents >= budget) {
+        validatedOwner = undefined;
         yield { kind: 'working', committedHorizonMicroseconds: closedHorizonMicroseconds };
         clockEvents = 0;
       }
