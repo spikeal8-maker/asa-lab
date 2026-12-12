@@ -1305,9 +1305,15 @@ for (const width of [1440, 1024, 390, 320])
         await page.setViewportSize({ width: 1440, height: 900 });
         lastCheckpoint = 'before-home';
         writeRaw(lastCheckpoint);
-        await page.goto('/#/home');
+        // The optional MAX SDK can hold the page load event after the portal is usable.
+        await page.goto('/#/home', { waitUntil: 'commit' });
         const session = await page.context().request.get('/api/auth/me');
         expect(session.status()).toBe(200);
+        await expect(
+          page
+            .getByRole('region', { name: 'Электроника', exact: true })
+            .getByRole('button', { name: 'Создать цепь', exact: true }),
+        ).toBeEnabled();
         const user = ((await session.json()) as { user: { id: string } }).user.id;
         const created = await page.context().request.post('/api/projects', {
           headers: { origin: new URL(page.url()).origin, 'idempotency-key': crypto.randomUUID() },
@@ -1346,7 +1352,7 @@ for (const width of [1440, 1024, 390, 320])
             response.request().method() === 'GET' &&
             new URL(response.url()).pathname === `/api/projects/${projectId}`,
         );
-        await page.goto(`/#/home/${projectId}`);
+        await page.goto(`/#/home/${projectId}`, { waitUntil: 'commit' });
         const delivered = (await (await delivery).json()) as {
           draft: { revision: number; document: SchematicDocument };
         };
@@ -1866,16 +1872,18 @@ for (const width of [1440, 1024, 390, 320])
           ),
         ).toBe(true);
         expect(puts).toHaveLength(1);
-        expect((await server(page, projectId)).draft).toEqual(saved.draft);
+        const finalServer = await server(page, projectId);
+        lastServer = finalServer;
+        expect(finalServer.draft).toEqual(saved.draft);
         failures.assertEmpty();
         await checkpoint('complete');
       } catch (error) {
         retainPrimary(error);
         throw error;
       } finally {
-        // Node evidence is already available even when the page was closed by timeout.
-        writeCleanupRaw(lastCheckpoint);
-        for (const [name, capture] of [
+        // The complete checkpoint already persisted the checked server, observer and storage.
+        const completed = lastCheckpoint === 'complete' && !establishedFailure();
+        const diagnosticCaptures = [
           [
             'observer',
             async () => {
@@ -1907,9 +1915,14 @@ for (const width of [1440, 1024, 390, 320])
               await page.screenshot({ path: info.outputPath('finally.png') });
             },
           ],
-        ] as const) {
-          await supplemental(name, capture);
+        ] as const;
+        if (!completed) {
+          // Node evidence is already available even when the page was closed by timeout.
           writeCleanupRaw(lastCheckpoint);
+          for (const [name, capture] of diagnosticCaptures) {
+            await supplemental(name, capture);
+            writeCleanupRaw(lastCheckpoint);
+          }
         }
         await supplemental(
           'worker-journal-attachment',
@@ -1920,7 +1933,7 @@ for (const width of [1440, 1024, 390, 320])
             }),
           true,
         );
-        writeCleanupRaw(lastCheckpoint);
+        if (!completed || establishedFailure()) writeCleanupRaw(lastCheckpoint);
         await supplemental(
           'raw-attachment',
           () =>
@@ -1930,7 +1943,7 @@ for (const width of [1440, 1024, 390, 320])
             }),
           true,
         );
-        writeCleanupRaw(lastCheckpoint);
+        if (!completed || establishedFailure()) writeCleanupRaw(lastCheckpoint);
       }
       requireMandatoryEvidence();
     });

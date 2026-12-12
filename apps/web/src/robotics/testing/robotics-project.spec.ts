@@ -103,6 +103,48 @@ function readyAdvance(
 }
 
 describe('Robotics project built from the real Electronics catalogue', () => {
+  it('preserves source arm poses, independent tools and legacy long-reach profiles without editing TT', () => {
+    const project = createDefaultRoboticsProject();
+    const serial = {
+      angles: [35, 22, -10, 90, 20],
+      tool: 'suction',
+      toolActive: true,
+      gripper: 0.4,
+    };
+    const parallel = { angles: [-35, 45, 12, -10], tool: 'pen', toolActive: false, gripper: 0.9 };
+    const long = { ...serial, angles: [0, 10, 15, -5, 74], tool: 'gripper' };
+    const arms = {
+      'arm-articulated': serial,
+      'arm-parallel': parallel,
+      'arm-articulated-long': long,
+    };
+    const assembly = { version: 1, selected: 'arm-articulated-long', arms };
+    const roundTripped = parseRoboticsProject(
+      JSON.parse(JSON.stringify({ ...project, studioAssembly: assembly })),
+    );
+    expect(roundTripped.ok).toBe(true);
+    if (!roundTripped.ok) throw new Error(roundTripped.message);
+    expect(roundTripped.project.studioAssembly).toEqual(assembly);
+    expect(roundTripped.project.circuit).toEqual(project.circuit);
+    expect(roundTripped.project.world).toEqual(project.world);
+    const legacy = parseRoboticsProject(project);
+    expect(legacy.ok && legacy.project.studioAssembly === undefined).toBe(true);
+
+    for (const invalid of [
+      { ...assembly, version: 2 },
+      { ...assembly, selected: 'unknown' },
+      { ...assembly, camera: { x: 1 } },
+      { ...assembly, arms: { round: parallel } },
+      { ...assembly, arms: { 'arm-parallel': serial } },
+      { ...assembly, arms: { 'arm-articulated': { ...serial, angles: [0, 86, 0, 0, 0] } } },
+      { ...assembly, arms: { 'arm-articulated': { ...serial, gripper: Infinity } } },
+      { ...assembly, arms: { 'arm-articulated': { ...serial, tool: 'unknown' } } },
+      { ...assembly, arms: { 'arm-articulated': { ...serial, toolActive: 1 } } },
+      { ...assembly, arms: { 'arm-articulated': { ...serial, targets: [0, 0, 0, 0, 0] } } },
+    ])
+      expect(parseRoboticsProject({ ...project, studioAssembly: invalid }).ok).toBe(false);
+  });
+
   it('feeds canonical motor observations into v3 dynamics and returns actual HC samples without source edits', () => {
     const project = createDefaultRoboticsProject();
     const source = JSON.stringify(project);
@@ -200,7 +242,10 @@ describe('Robotics project built from the real Electronics catalogue', () => {
       source: ROBOTICS_ARDUINO_SOURCE,
     });
     const sonar = project.circuit.components.find((item) => item.id === 'sonar')!;
-    expect(sonar.stateProperties?.distanceMeters).toBeCloseTo(1.245, 12);
+    const measured = measureRoboticsDistance(project.world, project.world.initialPose);
+    expect(measured.status).toBe('ok');
+    if (measured.status !== 'ok') throw new Error(measured.message);
+    expect(sonar.stateProperties?.distanceMeters).toBeCloseTo(measured.distanceMeters, 12);
     expect(parseElectronicsEngineDocument(project.circuit).ok).toBe(true);
   });
 
@@ -255,7 +300,13 @@ describe('Robotics project built from the real Electronics catalogue', () => {
   });
 
   it('migrates only M0 omissions and retains the exact legacy source and circuit', () => {
-    const original = createDefaultRoboticsProject();
+    // Legacy v2 fields remain within historical 2.4m bounds; only new v3 projects default to 5m.
+    const initial = createDefaultRoboticsProject();
+    const original = {
+      ...initial,
+      schemaVersion: 2 as const,
+      world: createRoboticsWorldDocument('practice'),
+    };
     const legacy = JSON.parse(JSON.stringify(original));
     legacy.schemaVersion = 1;
     delete legacy.world.physicsProfile;
@@ -290,7 +341,7 @@ describe('Robotics project built from the real Electronics catalogue', () => {
     );
     expect(
       next.circuit.components.find((item) => item.id === 'sonar')?.stateProperties?.distanceMeters,
-    ).toBeCloseTo(0.645, 12);
+    ).toBeCloseTo(0.355, 12);
     const expectedWorld = createRoboticsWorldV3Document('compact');
     expect(next.world).toEqual(expectedWorld);
   });
@@ -336,7 +387,13 @@ describe('Robotics project built from the real Electronics catalogue', () => {
 /** Preserve the original integration/kinematic oracles for historical source explicitly. */
 function createLegacyRoboticsProject(): RoboticsProject {
   const initial = createDefaultRoboticsProject();
-  const world = createRoboticsWorldDocument();
+  // Physics integration below tests a historical rover approaching a barrier
+  // from the left. Keep that fixture explicit; production start is centered.
+  const sample = createRoboticsWorldDocument();
+  const world = {
+    ...sample,
+    initialPose: { ...sample.initialPose, xMeters: 0.25, yMeters: 0.9 },
+  };
   return withRoboticsWorld({ ...initial, schemaVersion: 2, world }, world);
 }
 
@@ -490,7 +547,12 @@ describe('Robotics fixture running the unchanged canonical Arduino and electric 
 
   it('closes the world → HC-SR04 → pulseIn → GPIO → motor loop and preserves a real coasting margin', () => {
     const initial = createLegacyRoboticsProject();
-    const project = withRoboticsWorld(initial, createRoboticsWorldDocument('compact'));
+    const sample = createRoboticsWorldDocument('compact');
+    const historicalCompact = {
+      ...sample,
+      initialPose: { ...sample.initialPose, xMeters: 0.25, yMeters: 0.6 },
+    };
+    const project = withRoboticsWorld(initial, historicalCompact);
     const document = engineDocument(project);
     const sourceBytes = JSON.stringify(project);
     let timedState: ElectronicsTimedState = resetElectronicsTimedState();

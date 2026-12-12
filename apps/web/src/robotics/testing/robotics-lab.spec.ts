@@ -76,10 +76,12 @@ vi.mock('../../electronics/use-electronics-workbench', () => ({
       toggleSimulation: port.toggle,
       resetSimulation: port.reset,
       setSimulationRate: port.setRate,
+      arduinoSerialByBoard: {},
       sendArduinoSerialRx: port.serial,
       setRuntimeSensorDistance: port.sensor,
       setRuntimeHcSr04EnvironmentSample: port.environment,
       fitScene: port.fit,
+      fitSceneScaled: port.fit,
       selection: null,
       removeSelection: port.remove,
       cancelFamilyPlacement: vi.fn(),
@@ -174,8 +176,10 @@ const originalScrollIntoView = Object.getOwnPropertyDescriptor(
 );
 
 function control(label: string): HTMLButtonElement {
-  const found = [...container.querySelectorAll('button')].find((button) =>
-    button.textContent?.includes(label),
+  const found = [...container.querySelectorAll('button')].find(
+    (button) =>
+      button.getAttribute('aria-label') === label ||
+      (!button.hasAttribute('aria-label') && button.textContent?.includes(label)),
   );
   if (!found) throw new Error(`Missing control: ${label}`);
   return found;
@@ -377,6 +381,7 @@ beforeEach(() => {
     return 1;
   });
   vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -397,7 +402,7 @@ afterEach(() => {
 });
 
 describe('robotics UI integration with the common workbench port', () => {
-  it('keeps one Electronics-style header, four labelled icon tabs and Save at the far right', async () => {
+  it('keeps one workbench header, centred section navigation, project actions and contextual field controls', async () => {
     await mountAccountEditor();
     const header = container.querySelector<HTMLElement>('.robotics-lab > .robotics-unified-header');
     expect(header).not.toBeNull();
@@ -414,13 +419,27 @@ describe('robotics UI integration with the common workbench port', () => {
       'Поле',
       'Робот',
       'Электроника',
-      'Программа',
+      'Код',
     ]);
     expect(tabs.every((tab) => tab.querySelector('svg') !== null)).toBe(true);
     const save = header!.querySelector<HTMLButtonElement>('.robotics-header-save');
     expect(save?.getAttribute('aria-label')).toBe('Сохранить');
     expect(save?.getAttribute('role')).not.toBe('tab');
-    expect(header!.querySelector('.robotics-header-controls')?.lastElementChild).toBe(save);
+    expect(header!.querySelector('.studio-toolbar-slot .robotics-field-toolbar')).not.toBeNull();
+    expect(save?.parentElement).toBe(header);
+    expect(save?.nextElementSibling).toBe(header!.querySelector('.robotics-header-notice'));
+    expect(header!.querySelector('.robotics-header-notice')?.nextElementSibling).toBe(
+      header!.querySelector('.robotics-header-controls'),
+    );
+    expect(header!.querySelector('.robotics-run-bar')?.nextElementSibling).toBe(
+      header!.querySelector('.robotics-header-status'),
+    );
+    expect(header!.querySelector('.robotics-header-controls')?.lastElementChild).toBe(
+      header!.querySelector('.robotics-header-profile'),
+    );
+    expect(header!.querySelector('.robotics-header-avatar img')).not.toBeNull();
+    expect(header!.querySelector('[data-testid="robotics-notice"]')).not.toBeNull();
+    expect(container.querySelector('.robotics-lab > .robotics-notice')).toBeNull();
     expect(header!.querySelector('.robotics-header-menu-panel')?.textContent).toContain(
       'Публикация',
     );
@@ -439,27 +458,127 @@ describe('robotics UI integration with the common workbench port', () => {
     expect(header!.querySelector('.robotics-header-save')).toBe(save);
   });
 
-  it.each(['Save', 'automatic snapshot'] as const)(
-    'opens the actual publication dialog after %s already confirmed the source without another PUT',
-    async (trigger) => {
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
-      const { project, snapshot, publication } = await mountAccountEditor();
-      if (trigger === 'Save') await click('Сохранить');
-      else await act(async () => vi.advanceTimersByTimeAsync(4000));
-      expect(snapshot).toHaveBeenCalledTimes(1);
-      expect(snapshot.mock.calls[0]?.[2]).toBe(1);
-      expect(isProjectSnapshotConfirmed(project.id, 1)).toBe(true);
-
-      await click('Публикация');
-      expect(container.querySelector('[role="dialog"]')?.textContent).toContain(
-        'Публикация проекта',
-      );
-      expect(container.querySelector('[data-testid="publication-publish"]')).not.toBeNull();
-      expect(publication).toHaveBeenCalledWith(project.id);
-      expect(snapshot).toHaveBeenCalledTimes(1);
-      expect(container.textContent).not.toContain('Не удалось подготовить изображение');
+  it.each(['standalone', 'account'])(
+    'keeps the same sole header controls and editor instances across tabs in %s',
+    async (entry) => {
+      if (entry === 'account') await mountAccountEditor();
+      const header = container.querySelector('.robotics-unified-header')!;
+      const controls = header.querySelector('.robotics-run-bar')!;
+      const clock = metric('robotics-time');
+      const stage = metric('canonical-stage');
+      await click('Код');
+      const program = metric('canonical-program');
+      const mounts = [port.stageMounts, port.programMounts];
+      const circuit = port.host!.getCurrentDocument();
+      const initialSource = JSON.stringify(circuit);
+      await click('Запустить');
+      expect(port.toggle).toHaveBeenCalledOnce();
+      act(() => port.presentation!.setObservation(electricalObservation(100_000)));
+      await click('Пауза');
+      const pauseCommands = port.setRate.mock.calls.length;
+      const pose = metric('robotics-robot').getAttribute('data-x-meters');
+      await click('Изменить скорость моделирования');
+      const pacePanel = header.querySelector('.workbench-simulation-pace-panel');
+      expect(pacePanel).not.toBeNull();
+      for (const tab of ['Поле', 'Робот', 'Электроника', 'Код', 'Поле']) {
+        await click(tab);
+        expect(container.querySelectorAll('.robotics-run-bar')).toHaveLength(1);
+        expect(container.querySelector('.robotics-unified-header .robotics-run-bar')).toBe(
+          controls,
+        );
+        expect(metric('robotics-time')).toBe(clock);
+        expect(header.querySelector('.workbench-simulation-pace-panel')).toBe(pacePanel);
+        expect(clock.dataset.microseconds).toBe('100000');
+        expect(metric('robotics-robot').getAttribute('data-x-meters')).toBe(pose);
+        expect(control('Продолжить').disabled).toBe(false);
+        expect(metric('canonical-stage')).toBe(stage);
+        expect(metric('canonical-program')).toBe(program);
+        expect([port.stageMounts, port.programMounts]).toEqual(mounts);
+        expect(JSON.stringify(port.host!.getCurrentDocument())).toBe(initialSource);
+      }
+      expect(port.setRate.mock.calls).toHaveLength(pauseCommands);
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(document.activeElement).toBe(control('Изменить скорость моделирования'));
+      await click('Продолжить');
+      expect(port.setRate).toHaveBeenLastCalledWith(1);
+      expect(port.toggle).toHaveBeenCalledOnce();
+      await click('Сбросить');
+      expect(port.reset).toHaveBeenCalledOnce();
+      expect(clock.dataset.microseconds).toBe('0');
+      expect(control('Пауза').disabled).toBe(true);
+      expect(header.querySelector('.robotics-run-bar')).toBe(controls);
+      expect(port.host!.getCurrentDocument()).toBe(circuit);
     },
   );
+
+  it('shows the shared construction preview on the field and in the Robot editor and preserves source/editor ownership on camera changes', async () => {
+    const stage = metric('canonical-stage');
+    const snapshot = JSON.stringify(port.host!.getCurrentDocument());
+    const viewport = () =>
+      container.querySelector<HTMLElement>('[data-testid="robotics-assembly-viewport"]')!;
+    expect(viewport().dataset.active).toBe('true');
+    expect(viewport().closest('[hidden]')).toBeNull();
+    await click('Робот');
+    expect(viewport().dataset.active).toBe('true');
+    const panel = container.querySelector('#robotics-panel-robot')!;
+    const cameraButtons = [
+      ...panel.querySelectorAll<HTMLButtonElement>('.robotics-field-view-switch button'),
+    ];
+    expect(cameraButtons.map((button) => button.textContent)).toEqual([
+      'Перспектива',
+      'Спереди',
+      'Сверху',
+      'Сбоку',
+    ]);
+    for (const button of cameraButtons) {
+      await act(async () => button.click());
+      expect(button.getAttribute('aria-pressed')).toBe('true');
+      expect(JSON.stringify(port.host!.getCurrentDocument())).toBe(snapshot);
+    }
+    // jsdom has no GPU: the original labelled SVG and mm form remain usable.
+    expect(panel.querySelector('[data-testid="robotics-assembly-field"]')).not.toBeNull();
+    const length = panel.querySelector<HTMLInputElement>('input[aria-label="Длина корпуса"]');
+    expect(length).not.toBeNull();
+    expect(length?.value).toBe('200');
+    await click('Электроника');
+    expect(viewport().dataset.active).toBe('true');
+    expect(container.querySelector('#robotics-panel-robot')?.getAttribute('role')).toBe('region');
+    expect(metric('canonical-stage')).toBe(stage);
+    expect(port.stageMounts).toBe(1);
+    expect(port.stageUnmounts).toBe(0);
+    expect(JSON.stringify(port.host!.getCurrentDocument())).toBe(snapshot);
+  });
+
+  it('keeps idle snapshot uploads off, captures explicit Save once and reuses its confirmation for publication', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    const { project, snapshot, publication } = await mountAccountEditor();
+    await act(async () => vi.advanceTimersByTimeAsync(125_000));
+    expect(snapshot).not.toHaveBeenCalled();
+    expect(isProjectSnapshotConfirmed(project.id, 1)).toBe(false);
+    expect(publication).not.toHaveBeenCalled();
+
+    await click('Сохранить');
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    expect(snapshot.mock.calls[0]?.[0]).toBe(project.id);
+    expect(snapshot.mock.calls[0]?.[2]).toBe(1);
+    expect(isProjectSnapshotConfirmed(project.id, 1)).toBe(true);
+
+    await act(async () => vi.advanceTimersByTimeAsync(125_000));
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    expect(isProjectSnapshotConfirmed(project.id, 1)).toBe(true);
+    expect(publication).not.toHaveBeenCalled();
+
+    await click('Публикация');
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    expect(snapshot.mock.calls[0]?.[2]).toBe(1);
+    expect(isProjectSnapshotConfirmed(project.id, 1)).toBe(true);
+    expect(container.querySelector('[role="dialog"]')?.textContent).toContain('Публикация проекта');
+    expect(container.querySelector('[data-testid="publication-publish"]')).not.toBeNull();
+    expect(publication).toHaveBeenCalledWith(project.id);
+    expect(container.textContent).not.toContain('Не удалось подготовить изображение');
+  });
 
   it('keeps publication closed when the current snapshot was not acknowledged', async () => {
     const { project, snapshot, publication } = await mountAccountEditor();
@@ -556,11 +675,12 @@ describe('robotics UI integration with the common workbench port', () => {
       return createElement(RoboticsWorkspace, {
         project: account,
         projectId: project.id,
-        header: (tabs) => createElement('header', null, project.title, tabs),
+        header: (tabs, _notices, controls) =>
+          createElement('header', null, project.title, tabs, controls),
       });
     }
     act(() => root.render(createElement(AccountHarness)));
-    await click('Программа');
+    await click('Код');
     const source = 'void setup(){} void loop(){delay(43);}';
     port.programFlush.mockImplementation(() =>
       port.programPublish!('uno', { arduinoSource: source }),
@@ -585,11 +705,12 @@ describe('robotics UI integration with the common workbench port', () => {
   it('keeps the same mounted canonical stage when opening and closing the canonical programmer', async () => {
     const stage = metric('canonical-stage');
     expect(stage.textContent).toContain('9 canonical components');
-    expect(port.fit).toHaveBeenCalledOnce();
-    await click('Программа');
+    expect(port.fit).not.toHaveBeenCalled();
+    await click('Код');
     expect(metric('canonical-program')).toBeTruthy();
     expect(metric('canonical-stage')).toBe(stage);
-    expect(stage.closest('[hidden]')).toBeNull();
+    expect(stage.closest('[hidden]')).not.toBeNull();
+    expect(container.querySelector('#robotics-panel-field')?.hasAttribute('hidden')).toBe(false);
     await click('Закрыть общий редактор');
     expect(metric('canonical-stage')).toBe(stage);
     expect(port.stageMounts).toBe(1);
@@ -597,6 +718,7 @@ describe('robotics UI integration with the common workbench port', () => {
     expect(port.options).toEqual({
       runtimeInputEventLimit: 1000,
       reportSimulationDiagnostics: false,
+      // Closing fullscreen Code returns to Electronics.
       keyboardShortcutsEnabled: false,
     });
   });
@@ -605,7 +727,7 @@ describe('robotics UI integration with the common workbench port', () => {
     const stage = metric('canonical-stage');
     for (const [name, id] of [
       ['Электроника', 'electronics'],
-      ['Программа', 'program'],
+      ['Код', 'program'],
       ['Робот', 'robot'],
       ['Поле', 'field'],
     ]) {
@@ -616,16 +738,389 @@ describe('robotics UI integration with the common workbench port', () => {
       expect(container.querySelector(`#robotics-panel-${id}`)?.hasAttribute('hidden')).toBe(false);
       expect(container.querySelectorAll('[role="tabpanel"]:not([hidden])')).toHaveLength(1);
       expect(document.activeElement).toBe(tab);
-      expect(port.options?.keyboardShortcutsEnabled).toBe(id === 'electronics');
+      expect(port.options?.keyboardShortcutsEnabled).toBe(false);
+      if (id === 'electronics') {
+        act(() => (container.querySelector('.robotics-workbench') as HTMLElement).focus());
+        expect(port.options?.keyboardShortcutsEnabled).toBe(true);
+      }
       expect(metric('canonical-stage')).toBe(stage);
-      expect(stage.closest('[hidden]')).toBeNull();
+      expect(Boolean(stage.closest('[hidden]'))).toBe(id === 'program' || id === 'field');
     }
     expect(port.stageMounts).toBe(1);
     expect(port.stageUnmounts).toBe(0);
   });
 
+  it('retains the actual shared Field, Stage and program through split panes without duplicate tabpanel ownership', async () => {
+    const field = container.querySelector('#robotics-panel-field')!;
+    const stage = metric('canonical-stage');
+    const original = JSON.stringify(port.host!.getCurrentDocument());
+    await click('Электроника');
+    expect(field.hasAttribute('hidden')).toBe(false);
+    expect(field.getAttribute('role')).toBe('region');
+    expect(
+      container.querySelector('.robotics-field-editor-body')?.getAttribute('data-compact-dock'),
+    ).toBe('true');
+    expect(stage.closest('[hidden]')).toBeNull();
+    const robot = container.querySelector('#robotics-panel-robot')!;
+    const switcher = metric('robotics-observation-switch');
+    const selectObservation = async (label: string) => {
+      const button = [...switcher.querySelectorAll('button')].find(
+        (item) => item.textContent === label,
+      )!;
+      await act(async () => button.click());
+      expect(button.getAttribute('aria-pressed')).toBe('true');
+    };
+    expect(robot.hasAttribute('hidden')).toBe(false);
+    expect(switcher.querySelector('[aria-pressed="true"]')?.textContent).toBe('Оба вида');
+    const fieldDock = container.querySelector('#robotics-field-catalog')!;
+    expect(fieldDock.hasAttribute('hidden')).toBe(true);
+    await selectObservation('Робот');
+    expect(field.hasAttribute('hidden')).toBe(true);
+    expect(robot.hasAttribute('hidden')).toBe(false);
+    expect(robot.getAttribute('role')).toBe('region');
+    expect(robot.querySelector('.robotics-assembly-settings')?.hasAttribute('hidden')).toBe(true);
+    await selectObservation('Поле');
+    expect(field.hasAttribute('hidden')).toBe(false);
+    expect(robot.hasAttribute('hidden')).toBe(true);
+    await click('Код');
+    const program = metric('canonical-program');
+    await click('Поле');
+    expect(container.querySelector('#robotics-panel-field')).toBe(field);
+    expect(field.getAttribute('role')).toBe('tabpanel');
+    expect(
+      container.querySelector('.robotics-field-editor-body')?.getAttribute('data-compact-dock'),
+    ).toBe('false');
+    await click('Робот');
+    expect(field.hasAttribute('hidden')).toBe(true);
+    expect(container.querySelector('#robotics-panel-robot')).toBe(robot);
+    expect(robot.hasAttribute('hidden')).toBe(false);
+    expect(robot.getAttribute('role')).toBe('tabpanel');
+    expect(robot.querySelector('.robotics-assembly-settings')?.hasAttribute('hidden')).toBe(false);
+    await click('Код');
+    expect(container.querySelector('#robotics-panel-field')).toBe(field);
+    expect(metric('canonical-stage')).toBe(stage);
+    expect(metric('canonical-program')).toBe(program);
+    expect(port.stageMounts).toBe(1);
+    expect(port.programMounts).toBe(1);
+    expect(container.querySelectorAll('[id="robotics-field-catalog"]')).toHaveLength(1);
+    expect(container.querySelectorAll('.robotics-mini-field')).toHaveLength(0);
+    expect(JSON.stringify(port.host!.getCurrentDocument())).toBe(original);
+  });
+
+  it('keeps desktop editor preference through compact clamping, bounds keyboard and captured pointer resize, and ignores late canceled movement', async () => {
+    await click('Код');
+    const workspace = container.querySelector<HTMLElement>('.robotics-workspace')!;
+    const separator = container.querySelector<HTMLElement>(
+      '[role="separator"][aria-orientation="vertical"]',
+    )!;
+    const source = JSON.stringify(port.host!.getCurrentDocument());
+    const width = () => Number(separator.getAttribute('aria-valuenow'));
+    const key = async (value: string, shiftKey = false) => {
+      await act(async () =>
+        separator.dispatchEvent(
+          new KeyboardEvent('keydown', { key: value, shiftKey, bubbles: true }),
+        ),
+      );
+    };
+    expect(separator.getAttribute('aria-label')).toBe('Ширина редактора');
+    const initialWidth = Math.round(1440 * 0.615);
+    expect(width()).toBe(initialWidth);
+    await key('ArrowRight');
+    expect(width()).toBe(initialWidth + 16);
+    await key('ArrowRight', true);
+    expect(width()).toBe(initialWidth + 56);
+    await key('Home');
+    expect(width()).toBe(320);
+    await key('End');
+    expect(width()).toBe(1440 - 260);
+    await key('ArrowRight');
+    expect(width()).toBe(1440 - 260);
+    const captures = new Set<number>();
+    separator.setPointerCapture = (id) => {
+      captures.add(id);
+    };
+    separator.hasPointerCapture = (id) => captures.has(id);
+    separator.releasePointerCapture = (id) => {
+      captures.delete(id);
+    };
+    const pointer = async (type: string, x: number) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0 });
+      Object.defineProperty(event, 'pointerId', { value: 77 });
+      await act(async () => separator.dispatchEvent(event));
+    };
+    await key('Home');
+    await pointer('pointerdown', 1120);
+    // Same-width/height-only layout notifications cannot abort captured resize.
+    await act(async () => window.dispatchEvent(new Event('resize')));
+    expect(captures.has(77)).toBe(true);
+    await pointer('pointermove', 840);
+    expect(width()).toBe(600);
+    await pointer('lostpointercapture', 840);
+    await pointer('pointermove', 400);
+    expect(width()).toBe(600);
+    expect(captures.size).toBe(0);
+    const preference = localStorage.getItem('asa-lab:robotics:editor-width:v1');
+    const resize = async (value: number) => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value });
+      await act(async () => window.dispatchEvent(new Event('resize')));
+    };
+    await resize(320);
+    expect(workspace.dataset.compactSplit).toBe('true');
+    expect(separator.hasAttribute('hidden')).toBe(true);
+    expect(width()).toBe(320);
+    expect(localStorage.getItem('asa-lab:robotics:editor-width:v1')).toBe(preference);
+    await resize(1440);
+    expect(workspace.dataset.compactSplit).toBe('false');
+    expect(width()).toBe(600);
+    expect(separator.hasAttribute('hidden')).toBe(false);
+    expect(JSON.stringify(port.host!.getCurrentDocument())).toBe(source);
+  });
+
+  it('persists Electronics observer width independently and restores its chosen subject across compact panes', async () => {
+    const observationKey = 'asa-lab:robotics:electronics-observation-width:v1';
+    const codeKey = 'asa-lab:robotics:editor-width:v1';
+    const separator = container.querySelector<HTMLElement>(
+      '[role="separator"][aria-orientation="vertical"]',
+    )!;
+    const field = container.querySelector<HTMLElement>('#robotics-panel-field')!;
+    const robot = container.querySelector<HTMLElement>('#robotics-panel-robot')!;
+    const stage = metric('canonical-stage');
+    const source = JSON.stringify(port.host!.getCurrentDocument());
+    const width = () => Number(separator.getAttribute('aria-valuenow'));
+    const key = async (value: string) => {
+      await act(async () =>
+        separator.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true })),
+      );
+    };
+    const resize = async (value: number) => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value });
+      await act(async () => window.dispatchEvent(new Event('resize')));
+    };
+    await click('Электроника');
+    expect(separator.getAttribute('aria-label')).toBe('Ширина панели наблюдения');
+    expect(width()).toBe(240);
+    await key('Home');
+    expect(width()).toBe(200);
+    await key('ArrowRight');
+    expect(width()).toBe(216);
+    await key('End');
+    expect(width()).toBe(360);
+    expect(localStorage.getItem(observationKey)).toBe('360');
+    expect(localStorage.getItem(codeKey)).toBeNull();
+    const robotButton = metric('robotics-observation-switch').querySelectorAll('button')[1]!;
+    await act(async () => robotButton.click());
+    expect(field.hidden).toBe(true);
+    expect(robot.hidden).toBe(false);
+    await resize(320);
+    expect(separator.hidden).toBe(true);
+    expect(robot.hidden).toBe(true);
+    const chooser = container.querySelector('.robotics-pane-choice')!;
+    const [editor, observation] = [...chooser.querySelectorAll('button')];
+    expect(observation!.textContent).toBe('Наблюдение');
+    await act(async () => observation!.click());
+    expect(robot.hidden).toBe(false);
+    expect(stage.closest('[hidden]')).not.toBeNull();
+    await act(async () => editor!.click());
+    expect(robot.hidden).toBe(true);
+    expect(stage.closest('[hidden]')).toBeNull();
+    await resize(1440);
+    expect(robot.hidden).toBe(false);
+    expect(width()).toBe(360);
+    expect(localStorage.getItem(observationKey)).toBe('360');
+    await click('Код');
+    expect(width()).toBe(Math.round(1440 * 0.615));
+    expect(JSON.stringify(port.host!.getCurrentDocument())).toBe(source);
+  });
+
+  it('hands shortcut ownership to only the actual focused visible pane, never the header, separator or covered Circuit', async () => {
+    await click('Электроника');
+    const stageHost = container.querySelector<HTMLElement>('.robotics-workbench')!;
+    const field = container.querySelector<HTMLElement>('#robotics-panel-field')!;
+    const separator = container.querySelector<HTMLElement>(
+      '[role="separator"][aria-orientation="vertical"]',
+    )!;
+    expect(port.options?.keyboardShortcutsEnabled).toBe(false);
+    act(() => stageHost.focus());
+    expect(port.options?.keyboardShortcutsEnabled).toBe(true);
+    act(() => field.focus());
+    expect(port.options?.keyboardShortcutsEnabled).toBe(false);
+    act(() => separator.focus());
+    expect(port.options?.keyboardShortcutsEnabled).toBe(false);
+    act(() => stageHost.focus());
+    expect(port.options?.keyboardShortcutsEnabled).toBe(true);
+    await click('Открыть код');
+    expect(stageHost.inert).toBe(true);
+    expect(port.options?.keyboardShortcutsEnabled).toBe(false);
+    await click('Код');
+    act(() => field.focus());
+    expect(port.options?.keyboardShortcutsEnabled).toBe(false);
+    act(() => control('Сохранить').focus());
+    expect(container.querySelector<HTMLElement>('.robotics-workspace')?.dataset.shortcutOwner).toBe(
+      'none',
+    );
+  });
+
+  it('releases actual Field-owned pointer capture on editor focus without disabling the next visible Field edit', async () => {
+    await click('Электроника');
+    const field = container.querySelector<HTMLElement>('#robotics-panel-field')!;
+    const stage = container.querySelector<HTMLElement>('.robotics-workbench')!;
+    act(() => field.focus());
+    const target = field.querySelector<HTMLElement>('.robotics-field-stage-status')!;
+    const release = vi.fn();
+    let captured = true;
+    target.hasPointerCapture = () => captured;
+    target.releasePointerCapture = () => {
+      captured = false;
+      release();
+    };
+    const down = new MouseEvent('pointerdown', { bubbles: true });
+    Object.defineProperty(down, 'pointerId', { value: 93 });
+    await act(async () => target.dispatchEvent(down));
+    act(() => stage.focus());
+    expect(release).toHaveBeenCalledOnce();
+    expect(captured).toBe(false);
+    // Focus returns to the same mounted Field, not a gated/recreated scene.
+    act(() => field.focus());
+    expect(container.querySelector('#robotics-panel-field')).toBe(field);
+    expect(container.querySelector<HTMLElement>('.robotics-workspace')?.dataset.shortcutOwner).toBe(
+      'field',
+    );
+    expect(port.options?.keyboardShortcutsEnabled).toBe(false);
+  });
+
+  it('sends exactly one lifecycle cancellation to the actual owned Circuit pointer and ignores completed or recursively lost capture', async () => {
+    await click('Электроника');
+    const stage = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    stage.setAttribute('class', 'workbench-canvas');
+    metric('canonical-stage').append(stage);
+    const ids: number[] = [];
+    stage.addEventListener('pointercancel', (event) => {
+      const id = (event as globalThis.PointerEvent).pointerId;
+      ids.push(id);
+      const lost = new Event('lostpointercapture', { bubbles: true });
+      Object.defineProperty(lost, 'pointerId', { value: id });
+      stage.dispatchEvent(lost);
+    });
+    const event = async (type: string, id: number) => {
+      const pointer = new MouseEvent(type, { bubbles: true });
+      Object.defineProperties(pointer, {
+        pointerId: { value: id },
+        pointerType: { value: 'mouse' },
+      });
+      await act(async () => stage.dispatchEvent(pointer));
+    };
+    const field = container.querySelector<HTMLElement>('#robotics-panel-field')!;
+    await event('pointerdown', 12);
+    act(() => field.focus());
+    expect(ids).toEqual([12]);
+    await event('pointerup', 12);
+    act(() => control('Сохранить').focus());
+    expect(ids).toEqual([12]);
+    await event('pointerdown', 13);
+    await event('lostpointercapture', 13);
+    expect(ids).toEqual([12, 13]);
+    await event('pointerdown', 14);
+    await event('pointerup', 14);
+    await click('Робот');
+    expect(ids).toEqual([12, 13]);
+  });
+
+  it('switches compact real panes without remount or hidden focus, flushes pending program, and rejects unseen Field commits', async () => {
+    await click('Код');
+    const field = container.querySelector<HTMLElement>('#robotics-panel-field')!;
+    const stage = metric('canonical-stage');
+    const program = metric('canonical-program');
+    const documentBefore = JSON.stringify(port.host!.getCurrentDocument());
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 320 });
+    await act(async () => window.dispatchEvent(new Event('resize')));
+    const choice = container.querySelector<HTMLElement>('.robotics-pane-choice')!;
+    expect(choice.hidden).toBe(false);
+    expect(field.hidden).toBe(true);
+    const buttons = [...choice.querySelectorAll<HTMLButtonElement>('button')];
+    await act(async () => buttons[1]!.click());
+    expect(field.hidden).toBe(false);
+    expect(program.closest('[hidden]')).not.toBeNull();
+    expect(document.activeElement?.closest('[hidden], [inert]')).toBeNull();
+    await act(async () => buttons[0]!.click());
+    expect(field.hidden).toBe(true);
+    expect(program.closest('[hidden]')).toBeNull();
+    expect(port.programFlush).toHaveBeenCalled();
+    // Programmatically delivering a stale hidden-canvas Delete cannot edit the source.
+    const canvas = field.querySelector<HTMLElement>('.robotics-field-canvas')!;
+    await act(async () =>
+      canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })),
+    );
+    expect(JSON.stringify(port.host!.getCurrentDocument())).toBe(documentBefore);
+    expect(metric('canonical-stage')).toBe(stage);
+    expect(metric('canonical-program')).toBe(program);
+    expect(port.stageMounts).toBe(1);
+    expect(port.programMounts).toBe(1);
+  });
+
+  it('opens the compact Studio field beneath the same simple editor and restores its disclosure across widths', async () => {
+    await click('Код');
+    const mode = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Режим программирования"]',
+    )!;
+    await act(async () => {
+      mode.value = 'python';
+      mode.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const field = container.querySelector<HTMLElement>('#robotics-panel-field')!;
+    const text = container.querySelector<HTMLTextAreaElement>('.robotics-studio-source textarea')!;
+    const value = text.value;
+    text.setSelectionRange(2, 5);
+    async function resize(width: number) {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+      await act(async () => window.dispatchEvent(new Event('resize')));
+    }
+    await resize(900);
+    expect(field.hidden).toBe(true);
+    expect(container.querySelector<HTMLElement>('.robotics-pane-choice')!.hidden).toBe(true);
+    await click('Показать поле');
+    expect(field.hidden).toBe(false);
+    expect(text.closest('[hidden]')).toBeNull();
+    expect(container.querySelector('.robotics-studio-source textarea')).toBe(text);
+    expect(container.querySelector<HTMLElement>('#robotics-panel-robot')!.hidden).toBe(true);
+    expect([text.selectionStart, text.selectionEnd]).toEqual([2, 5]);
+    await resize(901);
+    expect(container.querySelector('.studio-program-preview-toggle')).toBeNull();
+    await resize(390);
+    expect(field.hidden).toBe(false);
+    const close = field.querySelector<HTMLButtonElement>('[aria-label="Свернуть поле"]')!;
+    await act(async () => {
+      close.focus();
+      close.click();
+    });
+    expect(field.hidden).toBe(true);
+    expect(document.activeElement).toBe(control('Показать поле'));
+    expect(text.value).toBe(value);
+    expect(container.querySelector('.robotics-studio-source textarea')).toBe(text);
+  });
+
+  it('folds only the mobile field catalogue and preserves the selected tab while switching sections', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    await act(async () => window.dispatchEvent(new Event('resize')));
+    const tracks = container.querySelector<HTMLButtonElement>('[data-dock-tab="tracks"]')!;
+    const content = container.querySelector<HTMLElement>('#robotics-field-dock-content')!;
+    await act(async () => tracks.click());
+    await click('Свернуть компоненты поля');
+    expect(content.hidden).toBe(true);
+    expect(content.hasAttribute('inert')).toBe(true);
+    expect(control('Развернуть компоненты поля').closest('[hidden]')).toBeNull();
+    await click('Код');
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('#robotics-tab-field')!.click(),
+    );
+    expect(content.hidden).toBe(true);
+    await click('Развернуть компоненты поля');
+    expect(content.hidden).toBe(false);
+    expect(content.hasAttribute('inert')).toBe(false);
+    expect(tracks.getAttribute('aria-selected')).toBe('true');
+  });
+
   it('resynchronizes direct host history and rejects stale editor flush/publication in the same event', async () => {
-    await click('Программа');
+    await click('Код');
     const original = port.host!.getCurrentDocument()!;
     const publishFromOldEditor = port.programPublish!;
     const changedSource = 'void setup(){} void loop(){delay(37);}';
@@ -668,7 +1163,7 @@ describe('robotics UI integration with the common workbench port', () => {
     await click('Влево');
     expect(port.serial).toHaveBeenNthCalledWith(1, 'uno', 'F');
     expect(port.serial).toHaveBeenNthCalledWith(2, 'uno', 'L');
-    expect(metric('robotics-robot').getAttribute('data-x-meters')).toBe('0.25');
+    expect(metric('robotics-robot').getAttribute('data-x-meters')).toBe('2.5');
     expect(metric('robotics-time').dataset.microseconds).toBe('0');
     await click('Пауза');
     expect(port.host?.simulationRunning).toBe(true);
@@ -695,7 +1190,7 @@ describe('robotics UI integration with the common workbench port', () => {
     await click('Запустить');
     expect(commands.at(-1)).toEqual({ rate: 1, running: true });
     act(() => port.presentation!.setObservation(electricalObservation(100_000)));
-    expect(Number(metric('robotics-robot').getAttribute('data-x-meters'))).toBeGreaterThan(0.25);
+    expect(Number(metric('robotics-robot').getAttribute('data-x-meters'))).toBeGreaterThan(2.5);
     await click('Пауза');
     const pausedCommandCount = commands.length;
     act(() => container.querySelector<HTMLButtonElement>('#robotics-tab-robot')!.click());
@@ -703,7 +1198,7 @@ describe('robotics UI integration with the common workbench port', () => {
     expect(commands).toHaveLength(pausedCommandCount);
     expect(port.pacing!.read().phase).toBe('paused');
     await click('Остановить');
-    expect(metric('robotics-robot').getAttribute('data-x-meters')).toBe('0.25');
+    expect(metric('robotics-robot').getAttribute('data-x-meters')).toBe('2.5');
     expect(metric('robotics-time').dataset.microseconds).toBe('0');
     await click('Запустить');
     expect(commands.at(-1)).toEqual({ rate: 1, running: true });
@@ -723,7 +1218,7 @@ describe('robotics UI integration with the common workbench port', () => {
     expect(port.environment).not.toHaveBeenCalled();
     act(() => port.presentation!.commit(next));
     expect(metric('robotics-time').dataset.microseconds).toBe('100000');
-    expect(Number(metric('robotics-robot').getAttribute('data-x-meters'))).toBeGreaterThan(0.25);
+    expect(Number(metric('robotics-robot').getAttribute('data-x-meters'))).toBeGreaterThan(2.5);
     expect(port.environment).toHaveBeenCalledOnce();
     expect(port.environment.mock.calls[0]?.[0]).toBe('sonar');
     expect(port.environment.mock.calls[0]?.[1]).toMatchObject({
@@ -744,10 +1239,10 @@ describe('robotics UI integration with the common workbench port', () => {
   it('resets the world when the shared Arduino reset commits a new time-zero generation', async () => {
     await click('Запустить');
     act(() => port.presentation!.setObservation(electricalObservation(100_000)));
-    expect(Number(metric('robotics-robot').getAttribute('data-x-meters'))).toBeGreaterThan(0.25);
+    expect(Number(metric('robotics-robot').getAttribute('data-x-meters'))).toBeGreaterThan(2.5);
     act(() => port.presentation!.setObservation(electricalObservation(0, 0, 0)));
     expect(metric('robotics-time').dataset.microseconds).toBe('0');
-    expect(metric('robotics-robot').getAttribute('data-x-meters')).toBe('0.25');
+    expect(metric('robotics-robot').getAttribute('data-x-meters')).toBe('2.5');
   });
   it('reports a six-metre field as typed no-echo without halting or changing saved source', async () => {
     act(() => root.unmount());
@@ -756,6 +1251,9 @@ describe('robotics UI integration with the common workbench port', () => {
     const source = withRoboticsWorld(initial, {
       ...initial.world,
       field: { ...initial.world.field, widthMeters: 6, obstacles: [] },
+      // Explicit no-echo fixture: move the sensor near the left edge.
+      // Normal field presets always start the robot at the exact center.
+      initialPose: { ...initial.world.initialPose, xMeters: 0.25 },
     });
     act(() => root.render(createElement(RoboticsLab, { initialProject: source })));
     const circuit = port.host!.getCurrentDocument();
@@ -783,6 +1281,8 @@ describe('robotics UI integration with the common workbench port', () => {
     });
     expect(port.setRate).toHaveBeenLastCalledWith(0);
     expect(metric('robotics-notice').textContent).toContain('Достигнут лимит');
+    expect(metric('robotics-notice').closest('.robotics-unified-header')).not.toBeNull();
+    expect(metric('robotics-notice').hasAttribute('hidden')).toBe(false);
     expect(control('Продолжить').disabled).toBe(true);
     expect(port.reset).not.toHaveBeenCalled();
     expect(metric('robotics-lab').dataset.inputAdmitted).toBe('1000');

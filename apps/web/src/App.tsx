@@ -33,8 +33,11 @@ const OrganizationLoginPage = lazy(() =>
     default: module.OrganizationLoginPage,
   })),
 );
-import { JoinClassPage } from './pages/JoinClassPage';
+const JoinClassPage = lazy(() =>
+  import('./pages/JoinClassPage').then((module) => ({ default: module.JoinClassPage })),
+);
 import { studentSessionPayload } from './creator-portal/student-session';
+import type { OwnProgressActor } from './creator-portal/personal-progress';
 import type { PublicIntent } from './pages/PublicEntryPage';
 const PublicEntryPage = lazy(() =>
   import('./pages/PublicEntryPage').then((module) => ({ default: module.PublicEntryPage })),
@@ -157,7 +160,7 @@ import {
 } from './creator-portal/portal-navigation-guard';
 import './creator-portal/creator-portal.css';
 import './creator-portal/portal-workspace.css';
-import './creator-portal/home-workspace.css';
+import './creator-portal/portal-home-shared.css';
 import './creator-portal/portal-header-adaptive.css';
 import './projects-public/public-projects.css';
 
@@ -200,9 +203,6 @@ function publicViewFromHash(): PublicView {
 export function App(): JSX.Element {
   const [session, setSession] = useState<SessionState>({ kind: 'checking' });
   const portalScope = portalSessionKey(session);
-  usePortalGameNotifications(
-    session.kind === 'authenticated' || session.kind === 'student' ? portalScope : '',
-  );
   usePresentationSessionLifetime(
     session.kind === 'checking'
       ? undefined
@@ -291,6 +291,15 @@ export function App(): JSX.Element {
 
   const [view, setViewState] = useState<CreatorPortalView>(() =>
     creatorViewFromLocation(window.location),
+  );
+  // Robotics runs locally; polling unrelated game invitations inside its editor
+  // creates needless 5-second requests and wastes shared server capacity.
+  usePortalGameNotifications(
+    (session.kind === 'authenticated' || session.kind === 'student') &&
+      !(view.kind === 'editor' && view.moduleKey === 'robotics')
+      ? portalScope
+      : '',
+    view.kind === 'editor' && view.moduleKey === 'electronics',
   );
   const actor = telemetryActor(session);
   const actorIdentity =
@@ -966,12 +975,18 @@ export function App(): JSX.Element {
     }
     if (publicView.kind === 'join-class') {
       return (
-        <JoinClassPage
+        <PageDeliveryBoundary
           key={window.location.hash}
-          onBack={() => setPublicView({ kind: 'sign-in' })}
-          onHome={goToPublicHome}
-          onSignedIn={() => void checkSession()}
-        />
+          label="Открываем вход в класс"
+          backLabel="На главную"
+          onBack={goToPublicHome}
+        >
+          <JoinClassPage
+            onBack={() => setPublicView({ kind: 'sign-in' })}
+            onHome={goToPublicHome}
+            onSignedIn={() => void checkSession()}
+          />
+        </PageDeliveryBoundary>
       );
     }
     if (publicView.kind === 'organization-sign-in') {
@@ -1074,13 +1089,19 @@ export function App(): JSX.Element {
       setView({ kind });
     };
     return (
-      <JoinClassPage
+      <PageDeliveryBoundary
         key={window.location.hash}
-        accountDisplayName={session.session.account.displayName}
+        label="Открываем вход в класс"
+        backLabel="На главную"
         onBack={() => leaveJoin('home')}
-        onHome={() => leaveJoin('home')}
-        onSignedIn={() => leaveJoin('attending')}
-      />
+      >
+        <JoinClassPage
+          accountDisplayName={session.session.account.displayName}
+          onBack={() => leaveJoin('home')}
+          onHome={() => leaveJoin('home')}
+          onSignedIn={() => leaveJoin('attending')}
+        />
+      </PageDeliveryBoundary>
     );
   }
 
@@ -1089,6 +1110,20 @@ export function App(): JSX.Element {
   // What a seat cannot do is expressed as capabilities it does not hold, so
   // nothing below this line has to ask which kind of person is signed in.
   const isSeatLearner = session.kind === 'student';
+  const progressActor: OwnProgressActor =
+    session.kind === 'student'
+      ? {
+          kind: 'seat',
+          seatId: session.session.student.seatId,
+          classroomId: session.session.classroom.id,
+          displayName: session.session.student.displayName,
+          avatarKey: session.session.student.avatarKey,
+        }
+      : {
+          kind: 'account',
+          accountId: session.session.account.id,
+          displayName: session.session.account.displayName,
+        };
   const portalSession: SessionPayload =
     session.kind === 'student' ? studentSessionPayload(session.session) : session.session;
 
@@ -1122,6 +1157,7 @@ export function App(): JSX.Element {
   const renderPortalHeader = (active: CreatorPortalSection): JSX.Element => (
     <PortalHeader
       session={portalSession}
+      progressActor={progressActor}
       active={active}
       seatLearner={isSeatLearner}
       classroomBadge={canManageClasses ? awaitingReview : undefined}
@@ -1316,6 +1352,7 @@ export function App(): JSX.Element {
                   >
                     <CreatorHomePage
                       session={portalSession}
+                      actor={progressActor}
                       onNavigate={navigate}
                       onAllProjects={(module) =>
                         setView({ kind: 'my-projects', ...(module ? { module } : {}) })
@@ -1394,6 +1431,7 @@ export function App(): JSX.Element {
                 {view.kind === 'learning' ? (
                   <LearningPage
                     seat={session.kind === 'student' ? session.session : null}
+                    actor={progressActor}
                     onOpenProject={(projectId, moduleKey) =>
                       setView({
                         kind: 'editor',
@@ -1467,6 +1505,9 @@ export function App(): JSX.Element {
                   <ClassroomPage
                     classroomId={view.classroomId}
                     onBack={() => setView({ kind: 'classrooms' })}
+                    onNavigateClassroom={(classroomId, classroomTitle) =>
+                      setView({ kind: 'classroom', classroomId, classroomTitle })
+                    }
                     onOpenProjects={(classroomTitle) =>
                       setView({
                         kind: 'classroom-projects',

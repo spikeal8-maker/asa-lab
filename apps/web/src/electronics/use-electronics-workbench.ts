@@ -17,7 +17,7 @@ import type {
 } from '@asa-lab/electronics/engine';
 import { reportClientDiagnostic } from '../client-diagnostics';
 import { useCanvasAnnotations } from './use-canvas-annotations';
-import { SimulationPacing } from './simulation-pacing';
+import { SimulationPacing, armHostWake } from './simulation-pacing';
 import {
   annotationOnlyDocumentChange,
   createAnnotationRuntimeDocumentSelector,
@@ -64,16 +64,19 @@ import {
   type WireVertexAssistTarget,
 } from './workbench-geometry';
 import { useWorkbenchProjectState } from './use-workbench-project-state';
-import {
-  LedTemporalPresentation,
-  classroomRequestedHorizon,
-  sameOpticalFrame,
-  type LedPresentationFrame,
-} from './led-temporal-presentation';
+import { LedTemporalPresentation, classroomRequestedHorizon } from './led-temporal-presentation';
 import type { LedAssetPreparation, LedAssetReadiness } from './ProductionComponentVisual';
 import {
   NativeOpticalPresentation,
+  createPendingOpticalObservation,
+  matchingNativeAssets,
+  matchingOpticalValues,
+  opticalAssetLeasesReady,
+  opticalFrameAssets,
+  recordOpticalAssetReadiness,
+  restorableOpticalObservation,
   type NativeOpticalObservation,
+  type PendingOpticalObservation,
 } from './native-optical-presentation';
 import {
   addComponentToDocument,
@@ -125,6 +128,7 @@ import type {
   LiveSimulationInputBudget,
 } from './live-simulation-worker-controller';
 import { loadSimulationWorkerController } from './load-simulation-worker-controller';
+import { electronicsColdStartBudgetMs } from './simulation-startup-budget';
 import {
   circuitStateMessage,
   SimulationFailure,
@@ -179,78 +183,6 @@ type LiveOpticalObservation = NativeOpticalObservation;
 type WorkbenchSerialProjection = ElectronicsArduinoSerialProjection & {
   readonly streamGeneration?: string;
 };
-
-interface PendingOpticalObservation {
-  readonly frame: LedPresentationFrame;
-  readonly result: SolveResult;
-  readonly assets: ReadonlyMap<string, string>;
-  readonly readiness: Map<string, LedAssetReadiness>;
-}
-
-function recordOpticalAssetReadiness(
-  pending: PendingOpticalObservation | null,
-  event: LedAssetReadiness,
-): boolean {
-  if (
-    !pending ||
-    event.token !== pending.frame.token ||
-    event.asset !== pending.assets.get(event.componentId)
-  )
-    return false;
-  if (event.status === 'ready' && event.isCurrent())
-    pending.readiness.set(event.componentId, event);
-  else pending.readiness.delete(event.componentId);
-  return true;
-}
-
-function opticalAssetLeasesReady(pending: PendingOpticalObservation, active = false): boolean {
-  return [...pending.assets].every(([componentId, asset]) => {
-    const lease = pending.readiness.get(componentId);
-    return (
-      lease?.status === 'ready' &&
-      lease.token === pending.frame.token &&
-      lease.componentId === componentId &&
-      lease.asset === asset &&
-      lease.isCurrent() &&
-      (!active || lease.isActive())
-    );
-  });
-}
-
-function restorableOpticalObservation(
-  previous: LiveOpticalObservation | null,
-): LiveOpticalObservation | null {
-  // A single stale native resource invalidates the whole joint rollback vector.
-  return previous &&
-    [...previous.ledAssets.values()].every((lease) => lease.status === 'ready' && lease.isCurrent())
-    ? previous
-    : null;
-}
-
-function matchingOpticalValues(
-  previous: LiveOpticalObservation,
-  frame: LedPresentationFrame,
-  assets: ReadonlyMap<string, string>,
-): boolean {
-  return (
-    sameOpticalFrame(frame, previous.frame) &&
-    matchingNativeAssets(previous.ledAssets, assets, true)
-  );
-}
-
-function matchingNativeAssets(
-  leases: ReadonlyMap<string, LedAssetReadiness>,
-  assets: ReadonlyMap<string, string>,
-  active = false,
-): boolean {
-  return (
-    leases.size === assets.size &&
-    [...assets].every(([id, asset]) => {
-      const lease = leases.get(id);
-      return lease?.asset === asset && lease.isCurrent() && (!active || lease.isActive());
-    })
-  );
-}
 
 export function readLocalElectronicsViewport(projectId: string): Viewport | null {
   try {
@@ -791,11 +723,23 @@ export function useElectronicsWorkbenchHost(
     let latestResultDocument: SchematicDocument | null = null;
     let latestCommittedHorizon = 0;
     let generationConfirmed = false;
+    let opticsIdle = false;
+    // Time to the first accepted result includes lazy module loading and Worker startup.
+    // It is deliberately independent of the canonical Arduino clock and Run timing.
+    const startupBudgetMs = electronicsColdStartBudgetMs(
+      import.meta.env.VITE_ASA_ELECTRONICS_STARTUP_PROFILE,
+    );
+    let startupDeadline: number | null = null;
+    const clearStartupDeadline = () => {
+      if (startupDeadline !== null) window.clearTimeout(startupDeadline);
+      startupDeadline = null;
+    };
     let previousSerial: readonly WorkbenchSerialProjection[] = [];
     let lastCircuitMessage: SimulationStatusMessage | null = null;
     let pending: PendingOpticalObservation | null = null;
     let displayed: LiveOpticalObservation | null = null;
     let publishing = false;
+    let elapsedWaitingForWitness = false;
     let animationFrame: number | null = null;
     let recordedReanchors = ledPresentation.reanchorCount;
     let queuedNativePreparation: { document: SchematicDocument } | null = null;
@@ -839,6 +783,8 @@ export function useElectronicsWorkbenchHost(
     };
     cancelNativePreparationRef.current = cancelNativePreparation;
     const cancelOpticalPublication = () => {
+      nativeOpticalPresentation.clearRenderWitness();
+      elapsedWaitingForWitness = false;
       pending = null;
       displayed = null;
       publishing = false;
@@ -875,37 +821,6 @@ export function useElectronicsWorkbenchHost(
       });
     };
     ledAssetReadinessRef.current = acceptAssetReadiness;
-    const candidateAssets = (
-      frame: Pick<LedPresentationFrame, 'brightness'>,
-      solved: SolveResult,
-      document = runtimeDocumentRef.current,
-    ) => {
-      const assets = new Map<string, string>();
-      for (const component of document?.components ?? []) {
-        if (component.kind !== 'led') continue;
-        const entry = catalogEntry(component);
-        if (!entry || entry.key !== 'led-5mm') continue;
-        const electrical = solved.components.find((value) => value.componentId === component.id);
-        const brightness = Math.round(
-          clamp(frame.brightness.get(component.id) ?? electrical?.brightness ?? 0, 0, 100),
-        );
-        const state = ordinaryLedVisualState(electrical);
-        const visualState =
-          state === 'off' || state === 'lit' ? (brightness > 0 ? 'lit' : 'off') : state;
-        assets.set(
-          component.id,
-          visualAsset(
-            entry,
-            {
-              ...component,
-              stateProperties: { ...component.stateProperties, ledBrightness: brightness },
-            },
-            visualState,
-          ),
-        );
-      }
-      return assets;
-    };
     const queueNativePreparation = () => {
       const document = latestResultDocument;
       if (
@@ -942,13 +857,8 @@ export function useElectronicsWorkbenchHost(
         if (initial) {
           // A resident dark H0 need not consume the first real display RAF.
           // The same native leases and parent layout still own its sole ACK.
-          const assets = candidateAssets(initial, latestResult, document);
-          const candidate: PendingOpticalObservation = {
-            frame: initial,
-            result: latestResult,
-            assets,
-            readiness: new Map(),
-          };
+          const assets = opticalFrameAssets(initial, latestResult, document);
+          const candidate = createPendingOpticalObservation(initial, latestResult, assets);
           pending = candidate;
           nativePreparation = null;
           flushSync(() => {
@@ -969,7 +879,7 @@ export function useElectronicsWorkbenchHost(
           Math.round(window.performance.now() * 1000),
         );
         if (!frame) return;
-        const assets = candidateAssets(frame, latestResult, document);
+        const assets = opticalFrameAssets(frame, latestResult, document);
         if (assets.size === 0) return;
         if (displayed && matchingNativeAssets(displayed.ledAssets, assets)) return;
         if (
@@ -1006,6 +916,7 @@ export function useElectronicsWorkbenchHost(
             !currentSession() ||
             !session?.active ||
             pending !== candidate ||
+            candidate.canAcknowledge?.() === false ||
             !ledPresentation.acknowledgeFrame(candidate.frame, wallMicroseconds, true)
           )
             return false;
@@ -1024,7 +935,7 @@ export function useElectronicsWorkbenchHost(
       setRollbackLedAssets(displayed?.ledAssets ?? null);
       nativeOpticalPresentation.setObservation(next, true);
     };
-    const publishReady = (candidate: PendingOpticalObservation) => {
+    const publishReady = (candidate: PendingOpticalObservation, ownsFrame?: () => boolean) => {
       const ready = () =>
         currentSession() &&
         session?.active === true &&
@@ -1033,7 +944,8 @@ export function useElectronicsWorkbenchHost(
         pending === candidate &&
         ledPresentation.preparedFrame === candidate.frame &&
         ledPresentation.canPublishDistinctFrame &&
-        opticalAssetLeasesReady(candidate);
+        opticalAssetLeasesReady(candidate) &&
+        (!ownsFrame || ownsFrame());
       if (!ready()) return;
       // A flush may also commit a pending Stop/source change or Suspense work.
       // Recheck the exact pending frame and native leases inside publication;
@@ -1041,6 +953,73 @@ export function useElectronicsWorkbenchHost(
       flushSync(() => {
         if (ready()) publish(candidate);
       });
+    };
+    const prepareNativeFrame = (
+      candidate: PendingOpticalObservation,
+      ownsFrame?: () => boolean,
+    ) => {
+      const { frame, assets } = candidate;
+      flushSync(() => {
+        if (
+          currentSession() &&
+          session?.active &&
+          pending === candidate &&
+          ledPresentation.preparedFrame === frame &&
+          (!ownsFrame || ownsFrame())
+        )
+          setLedAssetPreparation({ token: frame.token, assets });
+      });
+      publishReady(candidate, ownsFrame);
+    };
+    const publishElapsedFrame = () => {
+      elapsedWaitingForWitness = false;
+      const result = latestResult;
+      const canAcknowledge = () =>
+        currentSession() &&
+        session?.active === true &&
+        !simulationPacing.explicit &&
+        opticsIdle &&
+        latestResult === result &&
+        latestResultDocument === runtimeDocumentRef.current &&
+        nativePreparationSource === nativePreparationSourceRef.current &&
+        window.document.visibilityState === 'visible';
+      const ownsFrame = () => canAcknowledge() && nativeOpticalPresentation.hasRenderWitness();
+      if (!result || !displayed || pending || publishing || !canAcknowledge()) return;
+      if (!ownsFrame()) {
+        elapsedWaitingForWitness = true;
+        return;
+      }
+      const frame = ledPresentation.prepareElapsedFrame(
+        Math.round(window.performance.now() * 1000),
+      );
+      if (!frame) return;
+      const assets = opticalFrameAssets(frame, result, runtimeDocumentRef.current);
+      if (assets.size !== displayed.ledAssets.size) {
+        ledPresentation.cancelElapsedFrame(frame);
+        return;
+      }
+      const candidate = createPendingOpticalObservation(frame, result, assets, canAcknowledge);
+      pending = candidate;
+      nativePreparation = null;
+      try {
+        prepareNativeFrame(candidate, ownsFrame);
+      } finally {
+        if (pending === candidate) {
+          pending = null;
+          ledPresentation.cancelElapsedFrame(frame);
+          if (publishing) {
+            opticalPublicationRef.current = null;
+            publishing = false;
+            displayed = restorableOpticalObservation(displayed);
+            flushSync(() => {
+              setRollbackLedAssets(null);
+              setLiveObservation(displayed);
+            });
+          }
+          setLedAssetPreparation(null);
+          settlePause();
+        }
+      }
     };
     const presentLeds = () => {
       if (!currentSession()) return;
@@ -1084,7 +1063,7 @@ export function useElectronicsWorkbenchHost(
           }
         }
         if (!frame || !latestResult) return;
-        const assets = candidateAssets(frame, latestResult);
+        const assets = opticalFrameAssets(frame, latestResult, runtimeDocumentRef.current);
         if (displayed && matchingOpticalValues(displayed, frame, assets)) {
           // No visible value/resource changes: the already committed native vector
           // is a witness for this later time within the same solved held phase.
@@ -1100,12 +1079,7 @@ export function useElectronicsWorkbenchHost(
           }
           return;
         }
-        const candidate: PendingOpticalObservation = {
-          frame,
-          result: latestResult,
-          assets,
-          readiness: new Map(),
-        };
+        const candidate = createPendingOpticalObservation(frame, latestResult, assets);
         pending = candidate;
         nativePreparation = null;
         if (assets.size === 0) {
@@ -1115,20 +1089,16 @@ export function useElectronicsWorkbenchHost(
         }
         // Resident native resources can issue their new lease in this layout.
         // A genuinely unready resource keeps the same pending frame for a later RAF.
-        flushSync(() => {
-          if (
-            currentSession() &&
-            session?.active &&
-            pending === candidate &&
-            ledPresentation.preparedFrame === frame
-          )
-            setLedAssetPreparation({ token: frame.token, assets });
-        });
-        publishReady(candidate);
+        prepareNativeFrame(candidate);
       } finally {
         // Optical commit never flushes a queued whole-Workbench metric update.
-        if (currentSession() && nativePreparationSource === nativePreparationSourceRef.current)
+        if (currentSession() && nativePreparationSource === nativePreparationSourceRef.current) {
           setCommittedHorizonMicroseconds(latestCommittedHorizon);
+          nativeOpticalPresentation.witnessAfterAnimationFrame(
+            publishElapsedFrame,
+            () => elapsedWaitingForWitness,
+          );
+        }
       }
     };
     animationFrame = window.requestAnimationFrame(presentLeds);
@@ -1143,6 +1113,7 @@ export function useElectronicsWorkbenchHost(
     simulationCommandRef.current = dispatch;
     const fail = (failure: SimulationFailure) => {
       if (!currentSession()) return;
+      clearStartupDeadline();
       active = false;
       pendingCommands.length = 0;
       if (reportSimulationDiagnostics)
@@ -1159,6 +1130,19 @@ export function useElectronicsWorkbenchHost(
       setLiveObservation(null);
       setArduinoSerialByBoard({});
       setSimulationMessage(simulationFailureMessage(failure));
+    };
+    const armStartupDeadline = () => {
+      clearStartupDeadline();
+      startupDeadline = window.setTimeout(() => {
+        if (!currentSession() || generationConfirmed) return;
+        fail(
+          new SimulationFailure(
+            'technical',
+            'startup-timeout',
+            `Подготовка моделирования не завершилась за ${startupBudgetMs / 1000} секунд. Повторите запуск.`,
+          ),
+        );
+      }, startupBudgetMs);
     };
     const start = (worker: ElectronicsLiveSimulationWorkerController) => {
       if (!currentSession()) return;
@@ -1180,8 +1164,24 @@ export function useElectronicsWorkbenchHost(
         readHostHorizonMicroseconds: () => {
           return currentSession() && session?.active ? readHostHorizonMicroseconds() : null;
         },
+        allowIdlePollCoalescing: () => opticsIdle && !!ledPresentation.displayedFrame,
+        scheduleArduinoWake: (due, dispatch) =>
+          armHostWake(
+            currentSession() &&
+              session?.active &&
+              !normalHostClockRef.current &&
+              !simulationPacing.explicit
+              ? simulationStartedAtRef.current
+              : null,
+            due - simulationHostOffsetMicrosecondsRef.current,
+            ledPresentation.presentedMicroseconds,
+            () => currentSession() && session?.active && dispatch(),
+          ),
         onGenerationPending: () => {
           if (!currentSession()) return;
+          // A real Reset starts a new generation and receives a new budget.
+          // The first generation keeps the deadline armed before module import.
+          if (generationConfirmed) armStartupDeadline();
           simulationStartedAtRef.current = null;
           normalHostClockRef.current = false;
           generationConfirmed = false;
@@ -1207,6 +1207,25 @@ export function useElectronicsWorkbenchHost(
           setLiveObservation(null);
           setSimulationMessage(null);
         },
+        onPreflightAssets: (result, document) => {
+          if (
+            !currentSession() ||
+            !session?.active ||
+            generationConfirmed ||
+            displayed ||
+            pending ||
+            publishing ||
+            nativePreparationSource !== nativePreparationSourceRef.current ||
+            runtimeDocumentRef.current !== document ||
+            simulationPacing.read().rate === 0
+          )
+            return;
+          nativeOpticalPresentation.preparePreflightAssets(
+            result,
+            document,
+            () => ++nativePreparationSequence,
+          );
+        },
         onInitialReady: (hostOffsetMicroseconds) => {
           if (!currentSession() || simulationStartedAtRef.current !== null) return;
           simulationHostOffsetMicrosecondsRef.current = hostOffsetMicroseconds;
@@ -1221,12 +1240,14 @@ export function useElectronicsWorkbenchHost(
           latestResultDocument = runtimeDocumentRef.current;
           if (ledTemporal) {
             normalHostClockRef.current = false;
-            ledPresentation.accept(
-              nextResult,
-              ledTemporal,
-              Math.round(window.performance.now() * 1000),
-            );
+            opticsIdle =
+              ledPresentation.accept(
+                nextResult,
+                ledTemporal,
+                Math.round(window.performance.now() * 1000),
+              ).size === 0;
           } else {
+            opticsIdle = false;
             if (
               clockProfileId === 'electrothermal-events-v2' ||
               (clockProfileId === undefined &&
@@ -1261,9 +1282,11 @@ export function useElectronicsWorkbenchHost(
           }
           if (!generationConfirmed) {
             generationConfirmed = true;
+            clearStartupDeadline();
             setGenerationPending(false);
             confirmSimulationStarted();
           }
+          if (ledTemporal && opticsIdle) queueMicrotask(publishElapsedFrame);
           queueNativePreparation();
         },
         onCommittedHorizon: (horizon) => {
@@ -1306,6 +1329,9 @@ export function useElectronicsWorkbenchHost(
       }
       pendingCommands.length = 0;
     };
+    // Arm before loading a lazy controller, not after the first Worker response.
+    armStartupDeadline();
+    setGenerationPending(true);
     if (controller) start(controller);
     else {
       void loadSimulationWorkerController()
@@ -1320,6 +1346,7 @@ export function useElectronicsWorkbenchHost(
     }
     return () => {
       active = false;
+      clearStartupDeadline();
       if (animationFrame !== null) window.cancelAnimationFrame(animationFrame);
       pendingCommands.length = 0;
       ledPresentation.reset();
@@ -1363,16 +1390,23 @@ export function useElectronicsWorkbenchHost(
   );
   usePiezoAudio(runtimeDocument, nativeOpticalPresentation, simulationRunning);
 
+  const staticPreflightResult = useMemo(() => {
+    if (!document || simulationRunning) return null;
+    const runningDocument = {
+      ...document,
+      simulation: { ...document.simulation, running: true },
+    };
+    return calculateSimulationPreflight(runningDocument);
+  }, [document, simulationRunning]);
+
   useEffect(() => {
-    if (!document || simulationRunning || status !== 'ready') return;
+    if (!document || !staticPreflightResult || status !== 'ready') return;
     const timer = window.setTimeout(() => {
-      const runningDocument = {
-        ...document,
-        simulation: { ...document.simulation, running: true },
-      };
-      const preview = calculateSimulationPreflight(runningDocument);
       const previewByComponent = new Map(
-        preview.components.map((componentResult) => [componentResult.componentId, componentResult]),
+        staticPreflightResult.components.map((componentResult) => [
+          componentResult.componentId,
+          componentResult,
+        ]),
       );
       for (const component of document.components) {
         if (component.kind !== 'led') continue;
@@ -1391,7 +1425,7 @@ export function useElectronicsWorkbenchHost(
       }
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [document, simulationRunning, status]);
+  }, [document, staticPreflightResult, status]);
 
   async function toggleSimulationWithAudio(): Promise<void> {
     if (!simulationRunning) {
@@ -2115,6 +2149,49 @@ export function useElectronicsWorkbenchHost(
     if (!structuralEditAllowed()) return;
     const next = updateSelectionProperties(document, selection, properties);
     if (next) commitDocument(next, message);
+  }
+
+  function setSelectedL298nJumper(
+    property: 'enaJumperInstalled' | 'enbJumperInstalled' | 'regulatorJumperInstalled',
+    installed: boolean,
+  ): void {
+    if (!document || !structuralEditAllowed() || selection?.kind !== 'component') return;
+    const selected = document.components.find((item) => item.id === selection.id);
+    if (selected?.componentTypeId !== 'l298n-motor-driver') return;
+    const pin =
+      property === 'enaJumperInstalled' ? 'ENA' : property === 'enbJumperInstalled' ? 'ENB' : null;
+    if (pin && installed) {
+      const alreadyWired =
+        document.connections.some(
+          (connection) =>
+            (connection.from.componentId === selected.id && connection.from.terminal === pin) ||
+            (connection.to.componentId === selected.id && connection.to.terminal === pin),
+        ) || Boolean(selected.holeBindings?.[pin]);
+      if (alreadyWired) {
+        setNotice('Перед установкой перемычки ' + pin + ' отключите провод PWM.');
+        return;
+      }
+    }
+    const previousPins = selected.pinIds ?? [];
+    const pinIds = pin
+      ? installed
+        ? previousPins.filter((terminal) => terminal !== pin)
+        : [...new Set([...previousPins, pin])]
+      : previousPins;
+    if (selected.stateProperties?.[property] === installed && pinIds.length === previousPins.length)
+      return;
+    commitDocument({
+      ...document,
+      components: document.components.map((item) =>
+        item.id === selected.id
+          ? {
+              ...item,
+              stateProperties: { ...item.stateProperties, [property]: installed },
+              pinIds,
+            }
+          : item,
+      ),
+    });
   }
 
   function setMultimeterMeasurementMode(
@@ -3499,26 +3576,36 @@ export function useElectronicsWorkbenchHost(
     });
   }
 
+  function fitSceneScaled(scale: number): void {
+    const fitted =
+      !document || (document.components.length === 0 && !document.annotations?.length)
+        ? emptyInitialViewport()
+        : (() => {
+            const bounds = sceneBounds(document, true);
+            const rect = stageRef.current?.getBoundingClientRect();
+            return bounds && rect
+              ? fitViewportToScreen(
+                  bounds,
+                  rect,
+                  STAGE_WIDTH,
+                  STAGE_HEIGHT,
+                  MIN_ZOOM,
+                  MAX_ZOOM,
+                  compactWorkbench() ? { left: 64, right: 28, top: 28, bottom: 28 } : 28,
+                )
+              : DEFAULT_VIEWPORT;
+          })();
+    const factor = Number.isFinite(scale) ? clamp(scale, 0.1, 1) : 1;
+    const zoom = clamp(fitted.zoom * factor, MIN_ZOOM, MAX_ZOOM);
+    // Preserve the fitted scene center while reducing apparent component size.
+    applyViewport({
+      zoom,
+      x: fitted.x + STAGE_WIDTH / (2 * fitted.zoom) - STAGE_WIDTH / (2 * zoom),
+      y: fitted.y + STAGE_HEIGHT / (2 * fitted.zoom) - STAGE_HEIGHT / (2 * zoom),
+    });
+  }
   function fitScene(): void {
-    if (!document || (document.components.length === 0 && !document.annotations?.length)) {
-      applyViewport(emptyInitialViewport());
-      return;
-    }
-    const bounds = sceneBounds(document, true);
-    const rect = stageRef.current?.getBoundingClientRect();
-    applyViewport(
-      bounds && rect
-        ? fitViewportToScreen(
-            bounds,
-            rect,
-            STAGE_WIDTH,
-            STAGE_HEIGHT,
-            MIN_ZOOM,
-            MAX_ZOOM,
-            compactWorkbench() ? { left: 64, right: 28, top: 28, bottom: 28 } : 28,
-          )
-        : DEFAULT_VIEWPORT,
-    );
+    fitSceneScaled(1);
   }
 
   function nudgeSelection(dx: number, dy: number): void {
@@ -3626,13 +3713,6 @@ export function useElectronicsWorkbenchHost(
     for (const item of result?.components ?? []) map.set(item.componentId, item);
     return map;
   }, [result]);
-  const staticPreflightResult = useMemo(() => {
-    if (!document || simulationRunning) return null;
-    return calculateSimulationPreflight({
-      ...document,
-      simulation: { ...document.simulation, running: true },
-    });
-  }, [document, simulationRunning]);
   const diagnosticResult = simulationRunning ? result : (staticPreflightResult ?? result);
   const runtimePresentationResultByComponent = useMemo(
     () => (simulationRunning ? resultByComponent : new Map<string, ComponentResult>()),
@@ -3887,6 +3967,7 @@ export function useElectronicsWorkbenchHost(
     setSelectedWiper,
     setSelectedMotorShaftLocked,
     setSelectedProperties,
+    setSelectedL298nJumper,
     setMultimeterMeasurementMode,
     setRegulatedPowerSupplyControls,
     setSignalGeneratorControls,
@@ -3917,6 +3998,7 @@ export function useElectronicsWorkbenchHost(
     handleWheel,
     zoomBy,
     fitScene,
+    fitSceneScaled,
     placeCatalogComponent,
     saveNow,
     toggleSimulation: toggleSimulationWithAudio,
