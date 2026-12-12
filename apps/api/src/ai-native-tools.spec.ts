@@ -127,6 +127,23 @@ it('advertises only the configured FP8 recipe and rejects an unoffered v1 graph 
   expect(() => parseNativeToolCalls(call('flux2-klein-4b-v1'), offered)).toThrow();
 });
 
+it('binds a data-only SDXL profile version without advertising FLUX or accepting another version', () => {
+  const recipe = 'school-sdxl@12' as const;
+  const offered = nativeTools({
+    imageSizes: [1024],
+    imageRecipe: recipe,
+    search: false,
+    weather: false,
+  });
+  expect(offered[0]!.function.description).not.toContain('FLUX');
+  const call = (model: string) => [
+    { function: { name: 'generate_image', arguments: { prompt: 'Синий лес', size: 1024, model } } },
+  ];
+  expect(parseNativeToolCalls(call(recipe), offered)[0]!.arguments.model).toBe(recipe);
+  for (const unoffered of ['school-sdxl@13', 'sdxl-base-1.0@1', 'flux2-klein-4b-v1'])
+    expect(() => parseNativeToolCalls(call(unoffered), offered)).toThrow('AI_TOOL_CALL_INVALID');
+});
+
 it('admits only a closed unique HTML target when the binding capability is offered', () => {
   const args = {
     prompt: 'Лес',

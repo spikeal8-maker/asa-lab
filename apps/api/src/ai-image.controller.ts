@@ -36,6 +36,7 @@ async function safe<T>(run: () => Promise<T>, publicView = false): Promise<T> {
           error: {
             code: e.code,
             message: publicView ? aiPublicErrorMessage(e.code, e.message) : e.message,
+            ...(!publicView && e instanceof AiImageError && e.issues ? { issues: e.issues } : {}),
           },
         },
         e.status,
@@ -189,6 +190,60 @@ export class AiImageAdminController {
     return safe(async () => {
       requireAiSameOrigin(request);
       return this.images.saveAdmin(await this.actor(request), body);
+    });
+  }
+  @Get('catalog') catalog(@Req() request: FastifyRequest) {
+    return safe(async () => this.images.catalog(await this.actor(request)));
+  }
+  @Post('profiles/import') importProfile(@Req() request: FastifyRequest, @Body() body: unknown) {
+    return safe(async () => {
+      requireAiSameOrigin(request);
+      return this.images.importProfile(await this.actor(request), body);
+    });
+  }
+  @Post('profiles/:recipe/check') checkProfile(
+    @Req() request: FastifyRequest,
+    @Param('recipe') recipe: string,
+    @Body() body: unknown,
+  ) {
+    return safe(async () => {
+      requireAiSameOrigin(request);
+      return this.images.checkProfile(await this.actor(request), recipe, body);
+    });
+  }
+  @Post('profiles/:recipe/probes') probeProfile(
+    @Req() request: FastifyRequest,
+    @Param('recipe') recipe: string,
+    @Body() body: unknown,
+  ) {
+    return safe(async () => {
+      requireAiSameOrigin(request);
+      return this.images.probeProfile(await this.actor(request), recipe, body);
+    });
+  }
+  @Get('profile-probes/:requestId') getProbe(
+    @Req() request: FastifyRequest,
+    @Param('requestId') requestId: string,
+  ) {
+    return safe(async () => this.images.getProfileProbe(await this.actor(request), requestId));
+  }
+  @Post('profile-probes/:requestId/cancel') cancelProbe(
+    @Req() request: FastifyRequest,
+    @Param('requestId') requestId: string,
+  ) {
+    return safe(async () => {
+      requireAiSameOrigin(request);
+      return this.images.cancelProfileProbe(await this.actor(request), requestId);
+    });
+  }
+  @Put('profiles/:recipe/publication') publishProfile(
+    @Req() request: FastifyRequest,
+    @Param('recipe') recipe: string,
+    @Body() body: unknown,
+  ) {
+    return safe(async () => {
+      requireAiSameOrigin(request);
+      return this.images.publishProfile(await this.actor(request), recipe, body);
     });
   }
 }

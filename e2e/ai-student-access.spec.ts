@@ -1,15 +1,27 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
+import { isScratchSaveFailureCode } from '../apps/web/src/blocks/scratch-save-diagnostics';
 import {
   ASSET_SCRIPT,
   DIAGNOSTIC_CODES,
   FAILURE_CATEGORIES,
-  FAILURE_CODES,
+  SIMULATION_FAILURE_CODES,
 } from '../apps/web/src/client-diagnostic-outbox';
 import { exceptionMatchesCode, validClientException } from '../apps/web/src/client-error-details';
 import { validRequestDetails } from '../apps/web/src/request-diagnostic-details';
 import { classId, fixture as classroomFixture } from './fixtures/classroom-owner';
 
+async function expectAiFeedback(page: Page): Promise<void> {
+  const message = /Доступ к ИИ сохранён/;
+  const ribbon = page.locator('.system-feedback-ribbon.system-feedback-success');
+  await expect(ribbon).toHaveCount(1);
+  await expect(ribbon).toBeVisible();
+  await expect(ribbon).toContainText(message);
+  const announcement = page.locator('.system-feedback-announcement[role="status"]');
+  await expect(announcement).toHaveCount(1);
+  await expect(announcement).toContainText(message);
+  await expect(page.locator('.classroom-ai-access').getByText(message)).toHaveCount(0);
+}
 const SEAT = '40000000-0000-4000-8000-000000000001';
 const ACCOUNT = '20000000-0000-4000-8000-000000000001';
 const WORKSPACE = '30000000-0000-4000-8000-000000000001';
@@ -211,13 +223,13 @@ function validDiagnosticPayload(body: unknown, now = Date.now()): boolean {
     (report.category === undefined ||
       FAILURE_CATEGORIES.includes(report.category as (typeof FAILURE_CATEGORIES)[number])) &&
     (report.failureCode === undefined ||
-      FAILURE_CODES.includes(report.failureCode as (typeof FAILURE_CODES)[number])) &&
-    (!['scratch-save-asset', 'scratch-save-draft', 'scratch-save-prepare'].includes(
-      report.failureCode as string,
-    ) ||
-      (report.code === 'autosave_failed' &&
-        report.module === 'scratch' &&
-        report.phase === 'save')) &&
+      (isScratchSaveFailureCode(report.failureCode)
+        ? report.code === 'autosave_failed' &&
+          report.module === 'scratch' &&
+          report.phase === 'save'
+        : SIMULATION_FAILURE_CODES.includes(
+            report.failureCode as (typeof SIMULATION_FAILURE_CODES)[number],
+          ))) &&
     (report.script === undefined ||
       (typeof report.script === 'string' && ASSET_SCRIPT.test(report.script))) &&
     (report.exception === undefined ||
@@ -261,6 +273,25 @@ test('AI fixture rejects untrusted diagnostics rather than hiding product mutati
     httpStatus: 500,
   };
   expect(validDiagnosticPayload(base)).toBe(true);
+  expect(validDiagnosticPayload({ ...base, failureCode: 'worker-timeout' })).toBe(true);
+
+  const scratch = {
+    ...base,
+    code: 'autosave_failed',
+    module: 'scratch',
+    phase: 'save',
+    failureCode: 'scratch-save-asset-missing',
+  };
+  expect(validDiagnosticPayload(scratch)).toBe(true);
+  for (const invalidScope of [
+    { code: 'request_failed' },
+    { module: 'portal' },
+    { phase: 'request' },
+  ]) {
+    expect(validDiagnosticPayload({ ...scratch, ...invalidScope })).toBe(false);
+  }
+  expect(validDiagnosticPayload({ ...scratch, failureCode: 'scratch-save-unknown' })).toBe(false);
+
   for (const invalid of [
     { exception: { message: 'private student data' } },
     { script: 'https://example.invalid/private-student-data.js' },
@@ -444,7 +475,7 @@ for (const width of [1440, 1024, 390, 320]) {
     await access.getByRole('button', { name: 'Сохранить правило класса' }).click();
     await expect(access.getByRole('button', { name: 'Повторить сохранение' })).toBeVisible();
     await access.getByRole('button', { name: 'Повторить сохранение' }).click();
-    await expect(access.getByText(/Доступ к ИИ сохранён/)).toBeVisible();
+    await expectAiFeedback(page);
     expect(writes[1]).toEqual(writes[0]);
     await access.locator('summary').click();
     await access.getByLabel('Доступ для ' + name).selectOption('allow');
@@ -596,7 +627,16 @@ for (const invalid of ['wrong revision', 'non-JSON'] as const) {
     await expect(access.getByRole('alert')).toContainText(
       'Не удалось подтвердить сохранение доступа к ИИ.',
     );
-    await expect(access.getByText(/Доступ к ИИ сохранён/)).toHaveCount(0);
+    await expect(
+      page
+        .locator('.system-feedback-ribbon.system-feedback-success')
+        .filter({ hasText: /Доступ к ИИ сохранён/ }),
+    ).toHaveCount(0);
+    await expect(
+      page
+        .locator('.system-feedback-announcement[role="status"]')
+        .filter({ hasText: /Доступ к ИИ сохранён/ }),
+    ).toHaveCount(0);
     await expect(access.getByLabel('Правило класса')).toBeDisabled();
     expect(writes).toHaveLength(1);
     expect(writes[0]).toMatchObject({ kind: 'classroom', mode: 'allow', expectedRevision: 4 });
@@ -610,11 +650,20 @@ for (const invalid of ['wrong revision', 'non-JSON'] as const) {
     await expect.poll(() => reads).toBe(beforeRefresh + 1);
     await expect(access.getByRole('button', { name: 'Повторить сохранение' })).toBeEnabled();
     await expect(access.getByLabel('Правило класса')).toBeDisabled();
-    await expect(access.getByText(/Доступ к ИИ сохранён/)).toHaveCount(0);
+    await expect(
+      page
+        .locator('.system-feedback-ribbon.system-feedback-success')
+        .filter({ hasText: /Доступ к ИИ сохранён/ }),
+    ).toHaveCount(0);
+    await expect(
+      page
+        .locator('.system-feedback-announcement[role="status"]')
+        .filter({ hasText: /Доступ к ИИ сохранён/ }),
+    ).toHaveCount(0);
     expect(writes).toHaveLength(1);
 
     await access.getByRole('button', { name: 'Повторить сохранение' }).click();
-    await expect(access.getByText(/Доступ к ИИ сохранён/)).toBeVisible();
+    await expectAiFeedback(page);
     await expect(access.getByLabel('Правило класса')).toBeEnabled();
     expect(writes).toHaveLength(2);
     expect(writes[1]).toEqual(writes[0]);

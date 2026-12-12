@@ -10,14 +10,17 @@ import { resolve } from 'node:path';
 import databaseContract from './database-diagnostic-contract.json';
 import {
   queryLogs,
+  errorTrend,
   exportLogs,
   readLogCatalog,
   type LogFilter,
   type LogEntry,
 } from './admin-logs.worker.js';
+import { createHandoffProjector } from './admin-log-handoff.js';
 import { DiagnosticsQualityController } from './diagnostics-quality.controller.js';
 import { QUALITY_COUNTERS } from './analytics-envelope.js';
 import { logFilter } from './admin-logs.controller.js';
+import * as requiredCoverage from './required-log-coverage.js';
 import type { FastifyRequest } from 'fastify';
 const filter: LogFilter = {
   from: '2026-10-01T00:00:00.000Z',
@@ -42,6 +45,369 @@ function zipMembers(zip: Buffer): Map<string, Buffer> {
 }
 
 describe('retained log reader and archive', () => {
+  it('keeps allowlisted Scratch save reasons in a handoff without copying validation text', () => {
+    const project = createHandoffProjector();
+    const row = (detail: Record<string, unknown>) =>
+      project(
+        {
+          id: '1'.repeat(64),
+          time: '2026-11-22T09:22:01.001Z',
+          source: 'api',
+          subsystem: 'scratch',
+          module: 'scratch',
+          level: 'error',
+          message: JSON.stringify(detail),
+        } as LogEntry,
+        true,
+      );
+
+    expect(
+      row({
+        kind: 'client_diagnostic',
+        code: 'autosave_failed',
+        failureCode: 'scratch-save-asset-missing',
+      }),
+    ).toMatchObject({ detail: { failureCode: 'scratch-save-asset-missing' } });
+    expect(
+      row({
+        kind: 'http_response',
+        errorCode: 'validation_error',
+        reasonCode: 'blocks_asset_reference_missing',
+      }),
+    ).toMatchObject({
+      detail: { errorCode: 'validation_error', reasonCode: 'blocks_asset_reference_missing' },
+    });
+    expect(
+      row({ errorCode: 'validation_error', reasonCode: 'arbitrary project content' })?.detail,
+    ).not.toHaveProperty('reasonCode');
+  });
+
+  it('exports one private-safe union of global errors and a module at exact bounds', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'asa-log-handoff-'));
+    try {
+      const from = '2026-11-22T09:22:01.001Z';
+      const to = '2026-11-22T09:22:01.004Z';
+      const requestId = '12345678-0000-4000-8000-000000000001';
+      const privateSource = 'private-catalog-source';
+      const privateToken = 'private-token-without-spaces';
+      const privateBuild = 'deadbeef'.repeat(5);
+      const privateOrigin = 'private-origin-secret';
+      const window = { ...filter, from, to, handoffModule: 'electronics' };
+      const row = (
+        id: number,
+        ms: number,
+        module: string,
+        level: string,
+        message: unknown,
+        source = 'api',
+        related: string | null = null,
+      ) => ({
+        id: id.toString(16).padStart(64, '0'),
+        time: `2026-11-22T09:22:01.00${ms}Z`,
+        source,
+        module,
+        level,
+        message: typeof message === 'string' ? message : JSON.stringify(message),
+        requestId: related,
+        origin: privateOrigin,
+        revision: privateBuild,
+        truncated: false,
+      });
+      const rows = [
+        row(1, 0, 'electronics', 'error', 'before-window'),
+        row(2, 1, 'electronics', 'error', {
+          kind: 'client_diagnostic',
+          code: 'simulation_failed',
+          failureCode: 'worker-timeout',
+          relatedRequestId: requestId,
+          durationMs: 30000,
+          phase: privateToken,
+          email: 'student@private.example',
+          ip: '203.0.113.5',
+          secretProject: 'PRIVATE-PROJECT',
+          requestUrl: '/api/private',
+        }),
+        row(
+          3,
+          2,
+          'portal',
+          'error',
+          {
+            kind: 'http_response',
+            status: 429,
+            errorCode: 'too_many_attempts',
+            path: '/api/class-join/studentseat',
+            admission: {
+              credentialCheck: 'student_rejected',
+              blockedBudgets: ['source_total', privateToken],
+            },
+          },
+          'api',
+          requestId,
+        ),
+        row(4, 2, 'electronics', 'warn', { code: privateToken }, privateSource),
+        row(5, 3, 'electronics', 'info', { code: 'editor_ready' }),
+        row(6, 3, 'portal', 'info', { code: 'editor_ready' }),
+        row(7, 4, 'electronics', 'error', 'excluded-end'),
+        row(8, 3, 'system', 'error', `ERROR: quality stream conflict ${privateToken}`, 'postgres'),
+      ];
+      const data = Buffer.from(rows.map((entry) => JSON.stringify(entry)).join('\n') + '\n');
+      const file = 'seg-0000000000000001-0000000000000008.jsonl.gz';
+      const compressed = gzipSync(data);
+      await writeFile(join(root, file), compressed);
+      await writeFile(
+        join(root, 'catalog.json'),
+        JSON.stringify({
+          version: 1,
+          collectedAt: to,
+          trimmed: true,
+          sources: [{ source: privateSource, detail: privateToken }],
+          segments: [
+            {
+              file,
+              schema: 2,
+              count: rows.length,
+              bytes: compressed.length,
+              rawBytes: data.length,
+              sha256: createHash('sha256').update(data).digest('hex'),
+              first: rows[0]!.time,
+              last: rows[6]!.time,
+              sources: ['api', privateSource, 'postgres'],
+              modules: ['portal', 'system', 'electronics'],
+              levels: ['info', 'warn', 'error'],
+            },
+          ],
+        }),
+      );
+      const readHandoff = async (name: string) => {
+        const output = join(root, name);
+        expect((await exportLogs(root, window, output)).count).toBe(5);
+        const members = zipMembers(await readFile(output));
+        expect(JSON.parse(members.get('manifest.json')!.toString())).toEqual({
+          format: 'asa-log-handoff-v1',
+          fromInclusive: from,
+          toExclusive: to,
+          module: 'electronics',
+          count: 5,
+          errorCount: 3,
+          moduleCount: 3,
+          normalized: false,
+          coverage: {
+            application: 'host-collector',
+            host: 'collector_snapshot',
+            complete: false,
+            trimmed: true,
+          },
+        });
+        for (const member of members.values()) {
+          for (const privateValue of [
+            privateToken,
+            privateOrigin,
+            privateSource,
+            privateBuild,
+            requestId,
+            'student@private.example',
+            '203.0.113.5',
+            'PRIVATE-PROJECT',
+            '/api/private',
+            rows[1]!.id,
+          ])
+            expect(member.toString()).not.toContain(privateValue);
+        }
+        return members
+          .get('records/part-00001.jsonl')!
+          .toString()
+          .trimEnd()
+          .split('\n')
+          .map((line) => JSON.parse(line));
+      };
+      const [simulation, request, warning, ready, postgres] = await readHandoff('detail.zip');
+      expect(simulation).toMatchObject({
+        time: from,
+        error: true,
+        selectedModule: true,
+        detail: { code: 'simulation_failed', failureCode: 'worker-timeout', durationMs: 30000 },
+      });
+      expect(simulation.id).toMatch(/^[a-f0-9]{64}$/);
+      expect(simulation.detail.relatedRequestId).toMatch(/^[a-f0-9]{64}$/);
+      expect(request).toMatchObject({
+        error: true,
+        selectedModule: false,
+        detail: {
+          status: 429,
+          errorCode: 'too_many_attempts',
+          route: 'class-join/studentseat',
+          credentialCheck: 'student_rejected',
+          blockedBudgets: ['source_total'],
+          requestId: simulation.detail.relatedRequestId,
+        },
+      });
+      expect(warning).toMatchObject({
+        source: 'other',
+        level: 'warn',
+        error: false,
+        selectedModule: true,
+        detail: {},
+      });
+      expect(ready).toMatchObject({ level: 'info', error: false, selectedModule: true });
+      expect(postgres).toMatchObject({
+        error: true,
+        selectedModule: false,
+        recognizedMessages: ['quality stream conflict'],
+      });
+      const [secondSimulation] = await readHandoff('different.zip');
+      expect(secondSimulation.id).not.toBe(simulation.id);
+      expect(secondSimulation.detail.relatedRequestId).not.toBe(simulation.detail.relatedRequestId);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+  it('aligns error counts with Moscow hours, groups AI and robotics, and reports partial retention', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'asa-error-trend-'));
+    try {
+      const row = (id: number, time: string, path: string, level = 'error') => ({
+        id: id.toString(16).padStart(64, '0'),
+        time,
+        source: 'api',
+        module: 'portal',
+        level,
+        message: JSON.stringify({ path }),
+        requestId: null,
+        revision: null,
+        origin: 'stdout',
+        truncated: false,
+      });
+      const robotics = row(2, '2026-11-11T17:12:00.000Z', '/api/robotics/projects');
+      const containerExit = {
+        kind: 'container_state',
+        service: 'api',
+        Status: 'exited',
+        ExitCode: 0,
+        OOMKilled: false,
+      };
+      const rows = [
+        row(1, '2026-11-11T16:35:00.000Z', '/api/ai/chat'),
+        robotics,
+        robotics,
+        {
+          ...row(4, '2026-11-11T17:13:00.000Z', '/'),
+          source: 'metrics',
+          origin: 'provider:comfyui',
+        },
+        {
+          ...row(5, '2026-11-11T17:14:00.000Z', '/'),
+          message: JSON.stringify(containerExit),
+        },
+        {
+          ...row(6, '2026-11-11T17:14:01.000Z', '/'),
+          message: JSON.stringify({ ...containerExit, ExitCode: 1 }),
+        },
+        {
+          ...row(7, '2026-11-11T17:14:02.000Z', '/'),
+          message: JSON.stringify({ ...containerExit, OOMKilled: true }),
+        },
+        {
+          ...row(8, '2026-11-11T17:14:03.000Z', '/'),
+          message: JSON.stringify({ ...containerExit, health: 'unhealthy' }),
+        },
+        {
+          ...row(9, '2026-11-11T17:14:04.000Z', '/'),
+          message: JSON.stringify({ ...containerExit, Status: 'running', health: 'unhealthy' }),
+        },
+        {
+          ...row(10, '2026-11-11T17:14:05.000Z', '/api/projects/draft'),
+          message: JSON.stringify({
+            kind: 'http_response',
+            status: 502,
+            path: '/api/projects/draft',
+          }),
+        },
+        row(3, '2026-11-11T17:15:00.000Z', '/api/robotics/projects', 'warn'),
+        {
+          ...row(11, '2026-11-11T17:16:00.000Z', '/'),
+          source: 'postgres',
+          message: '2026-11-11 17:16:00 UTC [15] ERROR:  quality stream conflict',
+        },
+        {
+          ...row(12, '2026-11-11T17:16:01.000Z', '/'),
+          source: 'postgres',
+          message: '2026-11-11 17:16:01 UTC [15] ERROR:  deadlock detected',
+        },
+      ];
+      const raw = rows.map((event) => JSON.stringify(event)).join('\n') + '\n';
+      const file = 'seg-0000000000000001-0000000000000012.jsonl';
+      await writeFile(join(root, file), raw);
+      await writeFile(
+        join(root, 'catalog.json'),
+        JSON.stringify({
+          version: 1,
+          sources: [],
+          collectedAt: '2026-11-11T17:20:00.000Z',
+          segments: [
+            {
+              file,
+              bytes: Buffer.byteLength(raw),
+              count: rows.length,
+              first: rows[0]!.time,
+              last: rows.at(-1)!.time,
+            },
+            {
+              file: 'seg-0000000000000013-0000000000005000.jsonl',
+              schema: 2,
+              sha256: 'a'.repeat(64),
+              bytes: 4 * 1024 * 1024,
+              rawBytes: 4 * 1024 * 1024,
+              count: 4990,
+              first: '2026-11-11T17:17:00.000Z',
+              last: '2026-11-11T17:19:00.000Z',
+              levels: ['info'],
+              sources: ['api'],
+            },
+          ],
+        }),
+      );
+      expect(
+        await errorTrend(root, {
+          from: '2026-11-11T16:15:00.000Z',
+          to: '2026-11-11T18:15:00.000Z',
+          bucketSeconds: 3600,
+        }),
+      ).toEqual({
+        coverage: 'partial',
+        from: rows[0]!.time,
+        to: '2026-11-11T17:20:00.000Z',
+        points: [
+          { at: '2026-11-11T16:00:00.000Z', counts: { ai: 1 } },
+          {
+            at: '2026-11-11T17:00:00.000Z',
+            counts: { robotics: 1, ai: 1, api: 3, projects: 1, diagnostics: 1, database: 1 },
+          },
+        ],
+      });
+      const journal = await queryLogs(
+        root,
+        { ...filter, from: rows[0]!.time, to: rows.at(-1)!.time },
+        20,
+      );
+      expect(journal.items).toContainEqual(
+        expect.objectContaining({ message: JSON.stringify(containerExit) }),
+      );
+      expect(journal.items).toContainEqual(
+        expect.objectContaining({
+          message: JSON.stringify({ ...containerExit, health: 'unhealthy' }),
+        }),
+      );
+      expect(
+        await errorTrend(root, {
+          from: rows[0]!.time,
+          to: '2026-11-11T17:20:00.000Z',
+          bucketSeconds: 3600,
+        }),
+      ).toMatchObject({ coverage: 'partial' });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   it('leaves unknown optional required-coverage metadata unknown without breaking legacy queries', async () => {
     const root = await mkdtemp(join(tmpdir(), 'asa-required-reader-'));
     try {
@@ -60,24 +426,74 @@ describe('retained log reader and archive', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+  it('marks quota losses in the requested history even when connected sources are healthy', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'asa-trend-quota-'));
+    const coverage = vi.spyOn(requiredCoverage, 'hostRequiredCoverage').mockReturnValue({
+      ...requiredCoverage.unknownRequiredCoverage('fixture'),
+      state: 'ok',
+    });
+    try {
+      const window = {
+        from: '2026-10-02T00:00:00.000Z',
+        to: '2026-10-03T00:00:00.000Z',
+        bucketSeconds: 3600,
+      };
+      const catalog = {
+        version: 1,
+        collectedAt: window.to,
+        trimmed: true,
+        sources: [],
+        segments: [
+          {
+            file: 'seg-0000000000000001-0000000000000001.jsonl.gz',
+            schema: 2,
+            sha256: 'a'.repeat(64),
+            first: window.from,
+            last: window.from,
+            levels: ['info'],
+          },
+        ],
+      };
+      const catalogFile = join(root, 'catalog.json');
+      await writeFile(catalogFile, JSON.stringify(catalog));
+      expect(await errorTrend(root, window)).toMatchObject({ coverage: 'partial', points: [] });
+      await writeFile(
+        catalogFile,
+        JSON.stringify({ ...catalog, errorHistoryLostThrough: window.from }),
+      );
+      expect(await errorTrend(root, window)).toMatchObject({ coverage: 'partial', points: [] });
+      await writeFile(
+        catalogFile,
+        JSON.stringify({ ...catalog, errorHistoryLostThrough: '2026-10-01T23:59:59.999Z' }),
+      );
+      expect(await errorTrend(root, window)).toMatchObject({ coverage: 'available', points: [] });
+      await writeFile(catalogFile, JSON.stringify({ ...catalog, errorHistoryLostThrough: null }));
+      expect(await errorTrend(root, window)).toMatchObject({ coverage: 'available', points: [] });
+    } finally {
+      coverage.mockRestore();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   it('preserves previously classified truncated editor JSON without trusting host or database hints', async () => {
     const root = await mkdtemp(join(tmpdir(), 'asa-editor-truncated-'));
     try {
-      const rows = ['scratch', 'electronics', 'three-d', 'chess', 'checkers'].map((module, i) => ({
-        id: String(i + 1).repeat(64),
-        time: filter.from,
-        source: 'api',
-        module,
-        subsystem: module,
-        level: 'warn',
-        message: '{"path":"/api/' + module + '/fixture","msg":"' + 'x'.repeat(16000),
-        requestId: null,
-        revision: null,
-        origin: 'application-stdout',
-        truncated: true,
-      }));
+      const rows = ['scratch', 'electronics', 'robotics', 'three-d', 'chess', 'checkers'].map(
+        (module, i) => ({
+          id: String(i + 1).repeat(64),
+          time: filter.from,
+          source: 'api',
+          module,
+          subsystem: module,
+          level: 'warn',
+          message: '{"path":"/api/' + module + '/fixture","msg":"' + 'x'.repeat(16000),
+          requestId: null,
+          revision: null,
+          origin: 'application-stdout',
+          truncated: true,
+        }),
+      );
       const raw = Buffer.from(rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
-      const file = 'seg-0000000000000001-0000000000000005.jsonl';
+      const file = 'seg-0000000000000001-0000000000000006.jsonl';
       await writeFile(join(root, file), raw);
       await writeFile(
         join(root, 'catalog.json'),
@@ -88,7 +504,7 @@ describe('retained log reader and archive', () => {
             {
               file,
               bytes: raw.length,
-              count: 5,
+              count: 6,
               first: filter.from,
               last: filter.from,
               sources: ['api'],
@@ -111,7 +527,7 @@ describe('retained log reader and archive', () => {
   });
 
   it.each([false, true])(
-    'classifies all five editors and preserves imported levels through query and ZIP (gzip=%s)',
+    'classifies all six editors and preserves imported levels through query and ZIP (gzip=%s)',
     async (compressed) => {
       const temporary = await mkdtemp(join(tmpdir(), 'asa-editor-classification-'));
       try {
@@ -134,9 +550,16 @@ describe('retained log reader and archive', () => {
         for (const segment of catalog.segments)
           originals.set(segment.file, await readFile(join(root, segment.file)));
         const all = await queryLogs(root, logFilter(filter), 100);
-        expect(all.items).toHaveLength(45);
-        expect(new Set(all.items.map((row) => row.id)).size).toBe(45);
-        for (const module of ['scratch', 'electronics', 'three-d', 'chess', 'checkers']) {
+        expect(all.items).toHaveLength(54);
+        expect(new Set(all.items.map((row) => row.id)).size).toBe(54);
+        for (const module of [
+          'scratch',
+          'electronics',
+          'robotics',
+          'three-d',
+          'chess',
+          'checkers',
+        ]) {
           for (const level of ['info', 'warn', 'error']) {
             for (const search of ['', 'OBS015 failure marker']) {
               const selected = logFilter({ ...filter, module, subsystem: module, level, search });

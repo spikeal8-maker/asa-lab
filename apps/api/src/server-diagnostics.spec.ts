@@ -29,6 +29,9 @@ class DiagnosticFixtureModule {}
 describe('structured server error evidence', () => {
   it.each([
     ['electronics_hole_binding_reference', 400, 'validation_error', true],
+    ['robotics_document_version', 400, 'validation_error', true],
+    ['robotics_document_version', 500, 'validation_error', false],
+    ['robotics_document_version', 400, 'permission_denied', false],
     ['private-student-data', 400, 'validation_error', false],
     ['electronics_hole_binding_reference', 500, 'validation_error', false],
     ['electronics_hole_binding_reference', 403, 'permission_denied', false],
@@ -135,6 +138,13 @@ describe('structured server error evidence', () => {
     });
     expect(JSON.stringify(safe)).not.toMatch(/private-value|SELECT/);
   });
+  it.each(['three-d', 'robotics'])('accepts %s only as untrusted request context', (module) => {
+    const request = {
+      headers: { 'x-asa-diagnostic-module': module },
+    } as unknown as FastifyRequest;
+    expect(diagnosticContext(request)).toEqual({ module, untrustedClientContext: true });
+  });
+
   it('logs one correlated 500 and keeps the public error response and expected 4xx semantics', () => {
     const reply = vi.fn();
     const adapter = {

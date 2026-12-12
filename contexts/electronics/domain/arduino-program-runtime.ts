@@ -1,3 +1,8 @@
+import {
+  sameRuntimeEntries,
+  stableOwnedLoop,
+  type StableOwnedLoop,
+} from './arduino-stable-loop.js';
 import { draw, seed, valid } from './arduino-random.js';
 import {
   arduinoSwitchSections,
@@ -16,6 +21,15 @@ import {
   type ObservedArduinoInputs,
 } from './arduino-adc-observation.js';
 import type { Terminal } from './document.js';
+import {
+  ARDUINO_RUNTIME_EVENT_QUEUE_LIMIT,
+  ArduinoRuntimeEventQueue,
+  disposeRuntimeHistory,
+  isArduinoGpioTerminal,
+  registerRuntimeHistory,
+  runtimeHistoryIsValid,
+  verifiedRuntimeHistory,
+} from './arduino-runtime-history.js';
 import {
   advanceArduinoPulseWait,
   beginArduinoPulseWait,
@@ -118,7 +132,7 @@ export type ArduinoProgramAction =
   | ArduinoPinModeAction;
 
 export const ARDUINO_RUNTIME_STATE_VERSION = 7 as const;
-export const ARDUINO_RUNTIME_EVENT_QUEUE_LIMIT = 256 as const;
+export { ARDUINO_RUNTIME_EVENT_QUEUE_LIMIT };
 export type ArduinoClockProfile = 'legacy-ms-v1' | 'instruction-us-v1';
 
 export interface ArduinoRuntimeEvent {
@@ -333,7 +347,7 @@ interface SwitchInstruction {
   defaultTarget: number;
   readonly line: number;
 }
-type CompiledInstruction =
+export type CompiledInstruction =
   | SimpleInstruction
   | BranchInstruction
   | JumpInstruction
@@ -394,10 +408,6 @@ function programFingerprint(source: string): string {
   return `arduino-v1-${source.length}-${(fnv >>> 0).toString(16).padStart(8, '0')}-${(djb >>> 0)
     .toString(16)
     .padStart(8, '0')}`;
-}
-
-function isArduinoGpioTerminal(value: unknown): value is Terminal {
-  return typeof value === 'string' && /^(?:d(?:[0-9]|1[0-3])|a[0-5])$/.test(value);
 }
 
 function toneStateIsValid(tone: ArduinoToneState): boolean {
@@ -505,7 +515,10 @@ function pendingEvaluationIsValid(state: ArduinoRuntimeState): boolean {
   }
 }
 
-function runtimeStateIsValid(state: ArduinoRuntimeState): boolean {
+function runtimeStateIsValid(
+  state: ArduinoRuntimeState,
+  history?: ArduinoRuntimeState['eventQueue'],
+): boolean {
   const pinModeEntries = Object.entries(state.pinModes ?? {});
   const outputVoltageEntries = Object.entries(state.outputVoltages ?? {});
   const toneEntries = Object.entries(state.tones ?? {});
@@ -569,8 +582,8 @@ function runtimeStateIsValid(state: ArduinoRuntimeState): boolean {
     state.loopIterations >= 0 &&
     Number.isSafeInteger(state.nextEventSequence) &&
     state.nextEventSequence >= 0 &&
-    Array.isArray(state.eventQueue) &&
-    state.eventQueue.length <= ARDUINO_RUNTIME_EVENT_QUEUE_LIMIT &&
+    Array.isArray(history ?? state.eventQueue) &&
+    (history ?? state.eventQueue).length <= ARDUINO_RUNTIME_EVENT_QUEUE_LIMIT &&
     (state.pulseWait == null ||
       (isArduinoPulseWaitState(state.pulseWait) &&
         isArduinoGpioTerminal(state.pulseWait.terminal) &&
@@ -584,30 +597,7 @@ function runtimeStateIsValid(state: ArduinoRuntimeState): boolean {
     valid(state.randomState) &&
     (state.serial === undefined || isArduinoSerialState(state.serial)) &&
     (state.servo === undefined || isArduinoServoRuntimeState(state.servo)) &&
-    state.eventQueue.every(
-      (event, index) =>
-        event !== null &&
-        typeof event === 'object' &&
-        Number.isSafeInteger(event.sequence) &&
-        event.sequence >= 0 &&
-        event.sequence < state.nextEventSequence &&
-        (index === 0 || event.sequence > state.eventQueue[index - 1]!.sequence) &&
-        Number.isSafeInteger(event.atMicroseconds) &&
-        event.atMicroseconds >= 0 &&
-        (index === 0 || event.atMicroseconds >= state.eventQueue[index - 1]!.atMicroseconds) &&
-        isArduinoGpioTerminal(event.terminal) &&
-        ['pin-mode-change', 'output-change', 'tone-start', 'tone-stop'].includes(event.kind) &&
-        (event.mode === undefined ||
-          event.mode === 'INPUT' ||
-          event.mode === 'INPUT_PULLUP' ||
-          event.mode === 'OUTPUT') &&
-        (event.voltage === undefined ||
-          (Number.isFinite(event.voltage) && event.voltage >= 0 && event.voltage <= 5)) &&
-        (event.frequencyHz === undefined ||
-          (Number.isFinite(event.frequencyHz) &&
-            event.frequencyHz >= 1 &&
-            event.frequencyHz <= 20_000)),
-    ) &&
+    runtimeHistoryIsValid(state, history) &&
     state.variables !== null &&
     typeof state.variables === 'object' &&
     Object.values(state.variables).every((value) => Number.isFinite(value)) &&
@@ -3101,7 +3091,23 @@ export function arduinoRuntimeStateMatchesProgram(
   source: string,
   state: ArduinoRuntimeState,
 ): boolean {
-  if (!state || !runtimeStateIsValid(state)) return false;
+  return runtimeStateMatchesProgram(source, state);
+}
+
+export function ownedArduinoRuntimeStateMatchesProgram(
+  owner: object,
+  source: string,
+  state: ArduinoRuntimeState,
+): boolean {
+  return runtimeStateMatchesProgram(source, state, verifiedRuntimeHistory(owner, state));
+}
+
+function runtimeStateMatchesProgram(
+  source: string,
+  state: ArduinoRuntimeState,
+  history?: ArduinoRuntimeState['eventQueue'],
+): boolean {
+  if (!state || !runtimeStateIsValid(state, history)) return false;
   const compilation = compileArduinoProgram(source);
   if (!functionFramesMatch(compilation, state)) return false;
   const instructions = runtimeInstructions(compilation, state.phase, state.activeFunction);
@@ -3216,8 +3222,10 @@ export function advanceClockedArduinoRuntime(
 }
 
 interface OwnedRuntimeMemory {
+  history?: ReturnType<typeof registerRuntimeHistory>;
   readonly compilation: ArduinoProgramCompilation;
   readonly inactiveScopes: InactiveScopePool;
+  readonly stableLoop: StableOwnedLoop | undefined;
   scopes?: ArduinoScope[];
   pinModes?: Map<Terminal, ArduinoPinMode>;
   outputVoltages?: Map<Terminal, number>;
@@ -3268,18 +3276,35 @@ function createOwnedInstructionWorkspace(
 }
 
 /** Package internal: only the cloned clock request constructs this working context. */
-export function createOwnedClockedArduinoRuntime(source: string, initial?: ArduinoRuntimeState) {
+export function createOwnedClockedArduinoRuntime(
+  source: string,
+  initial?: ArduinoRuntimeState,
+  options: {
+    readonly accountForStableLoops?: boolean;
+    readonly retainEventHistory?: boolean;
+  } = {},
+) {
   const compilation = compileArduinoProgram(source);
-  const safe = (node: ExpressionSyntax): boolean =>
-    node.kind === 'literal' ||
-    node.kind === 'binding' ||
-    (node.kind === 'unary' && safe(node.operand)) ||
-    (node.kind === 'binary' && safe(node.left) && safe(node.right)) ||
-    (node.kind === 'conditional' &&
-      safe(node.condition) &&
-      safe(node.whenTrue) &&
-      safe(node.whenFalse)) ||
-    (node.kind === 'call' && ['millis', 'micros'].includes(node.name) && node.args.every(safe));
+  let readsMillis = false;
+  let readsMicros = false;
+  const safe = (node: ExpressionSyntax): boolean => {
+    if (node.kind === 'call') {
+      if (node.name === 'millis') readsMillis = true;
+      else if (node.name === 'micros') readsMicros = true;
+      else return false;
+      return node.args.every(safe);
+    }
+    return (
+      node.kind === 'literal' ||
+      node.kind === 'binding' ||
+      (node.kind === 'unary' && safe(node.operand)) ||
+      (node.kind === 'binary' && safe(node.left) && safe(node.right)) ||
+      (node.kind === 'conditional' &&
+        safe(node.condition) &&
+        safe(node.whenTrue) &&
+        safe(node.whenFalse))
+    );
+  };
   // These routes have no reader, member/peripheral effect or importer normalization.
   // Other supported programmes keep the public interpreter's original importer.
   if (
@@ -3312,9 +3337,17 @@ export function createOwnedClockedArduinoRuntime(source: string, initial?: Ardui
     )
   )
     return null;
-  let memory: OwnedRuntimeMemory | undefined = { compilation, inactiveScopes: [] };
+  let memory: OwnedRuntimeMemory | undefined = {
+    compilation,
+    inactiveScopes: [],
+    stableLoop: options.accountForStableLoops
+      ? stableOwnedLoop(compilation.loopInstructions, readsMillis, readsMicros, (instruction) =>
+          literalCommands.get(instruction),
+        )
+      : undefined,
+  };
   let previous = initial;
-  return {
+  const context = {
     advance(time: number, instructionBudget: number, stopAtElectricalBoundary = false) {
       if (!memory) throw new Error('Disposed Arduino request.');
       const advanced = advanceRuntime(
@@ -3333,10 +3366,13 @@ export function createOwnedClockedArduinoRuntime(source: string, initial?: Ardui
       return advanced;
     },
     dispose() {
+      disposeRuntimeHistory(context);
       memory = undefined;
       previous = undefined;
     },
   };
+  if (options.retainEventHistory) memory.history = registerRuntimeHistory(context);
+  return context;
 }
 
 function advanceRuntime(
@@ -3485,7 +3521,10 @@ function advanceRuntime(
   let loopStartedAtMs = compatible ? previous.loopStartedAtMs : resetAtMs;
   let loopIterations = compatible ? previous.loopIterations : 0;
   let nextEventSequence = compatible ? previous.nextEventSequence : 0;
-  const eventQueue = compatible ? [...previous.eventQueue] : [];
+  const eventQueue = new ArduinoRuntimeEventQueue(
+    compatible ? previous : undefined,
+    owned?.history,
+  );
   const events: ArduinoRuntimeEvent[] = [];
   const emit = (
     event: Omit<ArduinoRuntimeEvent, 'sequence' | 'atMicroseconds'>,
@@ -3497,15 +3536,38 @@ function advanceRuntime(
       atMicroseconds: microsecondsFromMilliseconds(atMs),
     };
     nextEventSequence += 1;
-    eventQueue.push(sequenced);
+    eventQueue.append(sequenced, nextEventSequence);
     events.push(sequenced);
-    if (eventQueue.length > ARDUINO_RUNTIME_EVENT_QUEUE_LIMIT) {
-      eventQueue.splice(0, eventQueue.length - ARDUINO_RUNTIME_EVENT_QUEUE_LIMIT);
-    }
   };
   let advanceStatementCount = 0;
   let continuousStatementCount = 0;
   let executedInstructions = 0;
+  let attemptedMillisecond = -1;
+  let loopProof:
+    | {
+        readonly millisecond: number;
+        readonly startMicroseconds: number;
+        readonly instructionCount: number;
+        readonly globals: ArduinoScope;
+        readonly pinModes: Map<Terminal, ArduinoPinMode>;
+        readonly outputVoltages: Map<Terminal, number>;
+      }
+    | undefined;
+  const stableLoop = owned?.stableLoop;
+  const targetMicroseconds = stableLoop ? microsecondsFromMilliseconds(targetTimeMs) : 0;
+  const accountForCompleteLoops = (first: number, end: number, stride: number): boolean => {
+    const loops = Math.floor(
+      Math.min(end - first, instructionBudget - executedInstructions) / stride,
+    );
+    if (loops <= 0 || loopIterations > Number.MAX_SAFE_INTEGER - loops) return false;
+    loopIterations += loops;
+    completedLoops += loops;
+    loopStartedAtMs = (first + (loops - 1) * stride) / 1000;
+    executedInstructions += loops * stride;
+    resumeAtMs = (first + loops * stride) / 1000;
+    continuousStatementCount = 0;
+    return true;
+  };
   const consumeClockInstruction = (): void => {
     if (!clocked) return;
     executedInstructions += 1;
@@ -3643,6 +3705,62 @@ function advanceRuntime(
         (servoDeclarations.length > 0 && servo !== previous?.servo))
     )
       break;
+    if (
+      stableLoop &&
+      stopAtElectricalBoundary &&
+      phase === 'loop' &&
+      !loopIterationActive &&
+      programCounter === 0 &&
+      activeFunction === undefined &&
+      events.length === 0 &&
+      tones.size === 0 &&
+      !pulseWait &&
+      !ultrasonicAdapter &&
+      !serial &&
+      servoDeclarations.length === 0 &&
+      !pendingEvaluation &&
+      scopes.length === 2 &&
+      scopes[1]!.size === 0
+    ) {
+      const first = microsecondsFromMilliseconds(resumeAtMs);
+      if (stableLoop.kind === 'literal-writes') {
+        if (
+          !scopes[0]!.has('digitalWrite') &&
+          stableLoop.writes.every(
+            ({ terminal, targetVoltage }) =>
+              pinModes.get(terminal) === 'OUTPUT' &&
+              Object.is(outputVoltages.get(terminal), targetVoltage),
+          ) &&
+          accountForCompleteLoops(first, targetMicroseconds + 1, stableLoop.writes.length + 1)
+        )
+          continue;
+      } else {
+        // Use the absolute millisecond so proof never crosses the unsigned millis rollover.
+        const millisecond = Math.floor(resumeAtMs);
+        if (loopProof?.millisecond === millisecond) {
+          const stride = executedInstructions - loopProof.instructionCount;
+          const unchanged =
+            stride > 0 &&
+            first - loopProof.startMicroseconds === stride &&
+            sameRuntimeEntries(scopes[0]!, loopProof.globals) &&
+            sameRuntimeEntries(pinModes, loopProof.pinModes) &&
+            sameRuntimeEntries(outputVoltages, loopProof.outputVoltages);
+          loopProof = undefined;
+          const end = Math.min((millisecond + 1) * 1000, targetMicroseconds + 1);
+          if (unchanged && accountForCompleteLoops(first, end, stride)) continue;
+        } else if (attemptedMillisecond !== millisecond) {
+          attemptedMillisecond = millisecond;
+          loopProof = {
+            millisecond,
+            startMicroseconds: first,
+            instructionCount: executedInstructions,
+            globals: new Map(scopes[0]!),
+            pinModes: new Map(pinModes),
+            outputVoltages: new Map(outputVoltages),
+          };
+        }
+      }
+    }
     expireTones(resumeAtMs, tones, emit);
     const instructions =
       activeFunction === undefined
@@ -3910,7 +4028,7 @@ function advanceRuntime(
     setupActions.length = 0;
     loopActions.length = 0;
     events.length = 0;
-    eventQueue.length = 0;
+    eventQueue.clear();
     nextEventSequence = 0;
     pinModes.clear();
     outputVoltages.clear();
@@ -3947,7 +4065,7 @@ function advanceRuntime(
       loopStartedAtMs,
       loopIterations,
       nextEventSequence,
-      eventQueue: owned ? [...eventQueue] : eventQueue,
+      eventQueue: eventQueue.snapshot(owned !== undefined),
       ...(pendingEvaluation ? { pendingEvaluation } : {}),
       ...(rng !== undefined && { randomState: rng }),
       ...(pulseWait ? { pulseWait } : {}),
@@ -3965,6 +4083,7 @@ function advanceRuntime(
     diagnostics,
   };
   if (owned) {
+    eventQueue.retain(advanced.state);
     const projection = (key: 'variables' | 'locals' | 'scopes', materialize: () => unknown) => ({
       enumerable: true,
       configurable: true,

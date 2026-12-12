@@ -21,11 +21,13 @@ import { photoresistorIlluminanceLux, photoresistorResistanceOhm } from '@asa-la
 import {
   catalogEntry,
   componentPointPosition,
+  l298nExternalEnablePad,
   renderedSize,
   terminalPosition,
 } from './component-catalog';
 import { ProductionComponentVisual } from './NativeOpticalComponentVisual';
 import { NativeLedDiagnostic } from './NativeLedDiagnostic';
+import { UltrasonicTargetOverlay } from './UltrasonicDistanceControls';
 import { CanvasAnnotationEditor, CanvasAnnotationLayer } from './CanvasAnnotationLayer';
 import {
   useCommittedWorkbenchPresentation,
@@ -74,7 +76,8 @@ function wiresAboveComponentBody({ kind, componentTypeId }: SchematicComponent):
   return (
     kind === 'breadboard' ||
     componentTypeId === 'arduino-uno' ||
-    componentTypeId === 'regulated-power-supply'
+    componentTypeId === 'regulated-power-supply' ||
+    componentTypeId === 'l298n-motor-driver'
   );
 }
 
@@ -463,6 +466,8 @@ export function WorkbenchComponentBody({
     return JSON.stringify([
       result?.presentationState,
       result?.sourceOperatingMode,
+      result?.illuminanceLux,
+      component.kind === 'photoresistor' ? result?.effectiveResistanceOhm : undefined,
       projection.errorDiagnosticComponentIds.has(component.id),
       (projection.diagnosticsByComponent.get(component.id) ?? []).map((item) => item.code),
     ]);
@@ -483,8 +488,14 @@ export function WorkbenchComponentBody({
   const photoresistorPercent = Math.round(
     Math.min(1, Math.max(0, Number(component.stateProperties?.['illumination'] ?? 0.5))) * 100,
   );
-  const photoresistorLux = photoresistorIlluminanceLux(component);
-  const photoresistorResistance = photoresistorResistanceOhm(component);
+  const photoresistorResult =
+    component.kind === 'photoresistor'
+      ? c.runtimePresentationResultByComponent.get(component.id)
+      : undefined;
+  const photoresistorLux =
+    photoresistorResult?.illuminanceLux ?? photoresistorIlluminanceLux(component);
+  const photoresistorResistance =
+    photoresistorResult?.effectiveResistanceOhm ?? photoresistorResistanceOhm(component);
   const photoresistorLightText = `${photoresistorLightCondition(
     photoresistorLux,
   )}: ${formatIlluminanceLux(photoresistorLux)}`;
@@ -670,9 +681,12 @@ export function WorkbenchComponentBody({
                   max="100"
                   step="1"
                   value={photoresistorPercent}
-                  aria-valuetext={`${photoresistorLightText}; сопротивление ${Math.round(
-                    photoresistorResistance,
-                  )} Ом`}
+                  title="Фоновая освещённость"
+                  aria-valuetext={`${photoresistorLightText}; сопротивление ${
+                    photoresistorResult?.deviceHealth === 'failed_open'
+                      ? 'обрыв цепи'
+                      : `${Math.round(photoresistorResistance)} Ом`
+                  }`}
                   onChange={(event) => {
                     const illumination = Number(event.currentTarget.value) / 100;
                     const preview = {
@@ -711,6 +725,8 @@ export function WorkbenchStage({
   showGrid: boolean;
 }): JSX.Element {
   const document = c.document!;
+  const selectedSensor = c.selectedComponent;
+  const selectedSensorType = selectedSensor?.componentTypeId;
   const [hoveredBreadboardNet, setHoveredBreadboardNet] = useState<BreadboardHover>(null);
   const switchClipId = useId().replace(/:/g, '');
   const [liveSupplySwitches, setLiveSupplySwitches] = useState<ReadonlySet<string>>(
@@ -1163,10 +1179,14 @@ export function WorkbenchStage({
         data-component-id={component.id}
         data-kind={component.kind}
       >
-        {Object.keys(entry.terminals).map((terminal) => {
+        {(component.componentTypeId === 'l298n-motor-driver'
+          ? (component.pinIds ?? Object.keys(entry.terminals))
+          : Object.keys(entry.terminals)
+        ).map((terminal) => {
           if (component.holeBindings?.[terminal]) return null;
-          const terminalSpec = entry.terminals[terminal];
-          if (!terminalSpec) return null;
+          if (!entry.terminals[terminal] && !l298nExternalEnablePad(component, terminal))
+            return null;
+          const terminalSpec = entry.terminals[terminal] ?? { label: terminal };
           const point = terminalPosition(
             component,
             component.position,
@@ -1269,7 +1289,10 @@ export function WorkbenchStage({
         }${c.catalogPlacement ? ' placing' : ''}`}
         viewBox={`${c.viewBox.x} ${c.viewBox.y} ${c.viewBox.width} ${c.viewBox.height}`}
         preserveAspectRatio="xMidYMid slice"
-        onPointerDownCapture={c.beginStagePointer}
+        onPointerDownCapture={(event) => {
+          if ((event.target as Element).closest('[data-testid="ultrasonic-target"]')) return;
+          c.beginStagePointer(event);
+        }}
         onPointerDown={handleStagePointerDown}
         onPointerMove={handleStagePointerMove}
         onPointerUp={handleStagePointerUp}
@@ -1545,6 +1568,23 @@ export function WorkbenchStage({
         ) : null}
         {c.annotations ? (
           <CanvasAnnotationLayer controller={c.annotations} toWorld={c.annotationWorldPoint} />
+        ) : null}
+        {selectedSensor &&
+        (selectedSensorType === 'ultrasonic-hc-sr04' ||
+          selectedSensorType === 'ultrasonic-sensor') ? (
+          <UltrasonicTargetOverlay
+            key={selectedSensor.id + String(c.simulationRunning)}
+            controller={c}
+            component={selectedSensor}
+            componentTypeId={selectedSensorType}
+            isolated={
+              Object.keys(selectedSensor.holeBindings ?? {}).length === 0 &&
+              !document.connections.some(
+                ({ from, to }) =>
+                  from.componentId === selectedSensor.id || to.componentId === selectedSensor.id,
+              )
+            }
+          />
         ) : null}
         <g className="workbench-diagnostic-layer" data-testid="diagnostic-layer">
           <g className="workbench-stage-readout-layer" pointerEvents="none">

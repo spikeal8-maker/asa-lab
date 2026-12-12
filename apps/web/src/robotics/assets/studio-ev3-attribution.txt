@@ -1,0 +1,143 @@
+LEGO Education EV3 Driving Base 45544 — visual model
+==================================================
+
+studio-ev3.glb is an adaptation of third-party geometry. Keep this notice with
+copies of the model. The LEGO Group and the RobotDSL Team do not endorse ASA Lab.
+
+Sources and licenses
+--------------------
+
+The RobotDSL Team modelled the Driving Base from LEGO Education's original
+building instructions and converted LDraw parts into glTF. The following
+source asset IDs are from Aki-Frank/robotdsl-parts, commit
+3a738db5536ddea6f77c1df8d3d2fbcaa478e522:
+
+  lego_45544_driving_base_chassis
+  lego_45544_driving_base_wheel
+  lego_45544_ultrasonic_sensor
+  lego_ev3_large_motor
+
+The RobotDSL Team's EV3 mesh adaptations are offered under CC BY 4.0. The
+pinned source catalog documents the underlying LDraw parts, their authors,
+and the applicable licenses for each asset. The LDraw part files are
+offered under CC BY 4.0, with some also offered under CC BY 2.0.
+
+Catalog and individual asset notices:
+https://huggingface.co/datasets/Aki-Frank/robotdsl-parts/blob/3a738db5536ddea6f77c1df8d3d2fbcaa478e522/README.md#lego_45544_driving_base_chassis
+https://huggingface.co/datasets/Aki-Frank/robotdsl-parts/blob/3a738db5536ddea6f77c1df8d3d2fbcaa478e522/README.md#lego_ev3_large_motor
+
+ASA Lab additionally used files from the official LDraw library: Philippe
+Hurbain's EV3 color sensor 95650.dat and Technic beam 60483.dat, and
+Orion Pobursky's cross block 41678.dat. The powered attachment uses
+parts from the same official LDraw library, notably Philippe Hurbain's EV3
+Medium Motor 99455 constituents (99535c01.dat and 99543.dat), Guy Vivan's
+32072.dat knob wheel, the 32009.dat and 32526.dat Technic liftarms, the 60484.dat T-liftarm, and
+the specified axles, connectors, and fasteners. The drive axles are
+Philippe Hurbain's 55013.dat, and the cable plugs are 933c01.dat. The
+optional file credits report lists the LDraw files and stated licenses.
+
+LDraw contributors credited by the four RobotDSL sources and the additional
+part files are Alex Taylor, Chris Dee, Donald Sutter, Franklin W. Cain,
+Gerald Lasser, Guy Vivan, Ishino Keiichiro, J.C. Tchang, James Jessiman,
+Jeff Boen, Jens Brühl, Jonathan P. Brown, Kevin Clague, Magnus Forsberg,
+Marc Klein, Mark Kennedy, Massimo Maso, Max Martin Richter, Max Murtazin,
+Michael Heidemann, Niels Karsdorp, Orion Pobursky, Owen Burgoyne,
+Paul Easter, Philippe Hurbain, Santeri Piippo, Steffen, Steve Bliss,
+Tim Gould, Tore Eriksson, Travis Cobbs, and Willy Tschager.
+
+https://www.ldraw.org/legal-info
+https://creativecommons.org/licenses/by/4.0/
+https://creativecommons.org/licenses/by/2.0/
+
+Changes and geometry
+--------------------
+
+ASA Lab assembled the Robot Educator Driving Base with a rear ball caster,
+two large drive motors, the official stopped 8L drive axles, and the
+Medium Motor Driving Base attachment. The lift fork is a U-shaped frame
+with a crossbar. Its transverse axle and the longitudinal motor output
+have separate rotation nodes and are shown in the lowered setup pose.
+The two stock four-knob gears represent the right-angle transmission.
+Part placement follows the illustrated assembly steps. A complete
+mechanical sweep under load has not been validated.
+
+This assembly leaves inputs 1 and 2 free. The touch sensor and gyro,
+their dedicated mounts and cables are omitted. The stock outboard 4L
+axle through the left white arm remains part of the Driving Base.
+The right outboard color sensor turns toward the right wheel with its
+optics facing the floor. Its Technic mount uses the existing axle.
+The ultrasonic sits on its two front chassis pegs below the medium
+motor. Motor A raises the fork, B and C drive the wheels, and ports 3
+and 4 serve Color and Ultrasonic, respectively. Cable paths approximate
+the reference routing. Studio programs drive B and C using kinematic
+wheel speeds and sample range from S4 on the field. The manual preview
+moves the wheels and fork and samples field markings below the S3
+optical anchor. No EV3 firmware or electrical drive model is included.
+
+LEGO Education assembly references:
+https://education.lego.com/en-us/product-resources/mindstorms-ev3/downloads/building-instructions/
+https://assets.education.lego.com/v3/assets/blt293eea581807678a/blt9f94cc95ebe17900/5f8801dd69efd81ab4debf02/ev3-medium-motor-driving-base.pdf
+https://education.lego.com/en-au/lessons/ev3-robot-trainer/6-the-factory-robot/
+https://assets.education.lego.com/v3/assets/blt293eea581807678a/blt0d71a6e6cb801837/5f880460feae340396c3b6d1/cuboid.pdf?locale=en-us
+https://assets.education.lego.com/v3/assets/blt293eea581807678a/bltc929cd55244de393/5ec7c07a6ed81c0f8fac5d2a/build-1-3.png
+
+The model uses right-handed glTF world coordinates in meters, with Y up,
++Z forward and +X toward the robot's left. The origin lies at floor level
+below the midpoint of the drive axle. The wheel radius is 0.028 m, the axle
+centers are at (±0.0656, 0.028, 0), and the rear caster center is
+(0, 0.00901, -0.10350). The 'Medium motor A output' node is at
+(0, 0.06891, 0.03083), along local +X (approximately world +Z).
+The 'Medium motor lift fork pivot' node is at (0, 0.05337, 0.04729),
+along local +Y (world +X). The glTF sensor reference node centers are:
+
+  Color sensor reference       port 3   (-0.05900, 0.01520,  0.04179), downward
+  Ultrasonic sensor reference  port 4   ( 0.00000, 0.02975,  0.06061), forward
+
+In the lowered pose, the complete S3 assembly has bounding-box clearances
+of at least 3.76 mm to the right wheel and 8.20 mm to the fork. The optical
+reference point sits 15.20 mm above the floor. The sensor is outside the
+56 mm-wide path of the centered LEGO Cuboid. The two S4 bracket pegs
+share the chassis bore axes, and the lift pins use the upper 32 mm and
+40 mm hole rows in the source coordinates. The lowered pose contains no
+strict triangle crossings between the ultrasonic assembly and the fork,
+the fixed lift supports, or the motor output.
+
+The build consolidates compatible materials into colored geometry, reuses
+the wheel mesh, and simplifies triangles offline using meshoptimizer.
+The GLB stores ordinary glTF buffers with normalized byte normals
+(KHR_mesh_quantization). It loads without a runtime mesh decoder or
+WebAssembly. The asset weighs 5,884,084 bytes. Its mesh instances contain
+197,247 triangles in 21 primitives before styling.
+
+Reproduction
+------------
+
+Use Node.js 22+ and install the repository's locked pnpm dependencies.
+From the repository root, prepare a source directory. At this URL prefix:
+
+https://huggingface.co/datasets/Aki-Frank/robotdsl-parts/resolve/3a738db5536ddea6f77c1df8d3d2fbcaa478e522/parts/
+
+download each <asset ID>/assets/model.glb to these local source names,
+respectively:
+
+  driving_base_chassis_model.glb
+  driving_base_wheel_model.glb
+  ultrasonic_sensor_model.glb
+  large_motor_model.glb
+
+The generator checks the SHA-256 digest of all four input meshes.
+Extract the official LDraw archive so that ldraw/LDConfig.ldr, ldraw/p,
+and ldraw/parts are inside the same source directory. The archive used
+here had this SHA-256 digest:
+
+  5aa29ab0e89f8956922eb3ccee8bdc98b99c1b51f2766ca3419315b9ad210241
+
+https://library.ldraw.org/library/updates/complete.zip
+
+Build from the repository root, optionally passing a third argument to write
+a list of the individual LDraw source file authors and licenses:
+
+  node tools/robotics/build-ev3-45544.mjs <source-directory> <destination.glb> [file-credits.txt]
+
+Output SHA-256:
+  d8ee9373b57e56c94529d43bcb1ca08fbefe458870941ddfd6ea9ad6e2c6e79a

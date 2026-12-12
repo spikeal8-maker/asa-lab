@@ -1,6 +1,7 @@
+import type { ReactNode } from 'react';
+import { InfoHint } from '../components/InfoHint';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AiPromptGuide } from './AiPromptGuide';
-import { AdminAiToolPolicies } from './AdminAiToolPolicies';
 import type { AiGenerationPolicy, AiGenerationPolicyUpdate } from '@asa-lab/contracts';
 import { call } from './admin-api';
 import './ai-generation-policy.css';
@@ -11,9 +12,10 @@ const PROVIDERS = [
   { id: 'polza', label: 'Polza AI' },
   { id: 'ollama-cloud', label: 'Ollama Cloud' },
   { id: 'ollama', label: 'Ollama · локально' },
+  { id: 'llamacpp-local', label: 'llama.cpp · локально' },
 ] as const;
 
-function policyShape(value: unknown): value is AiGenerationPolicy {
+export function policyShape(value: unknown): value is AiGenerationPolicy {
   if (!value || typeof value !== 'object') return false;
   const data = value as Partial<AiGenerationPolicy>;
   return (
@@ -54,13 +56,13 @@ export function AdminAiGenerationPolicy({
   onAccessDenied,
   provider,
   onDirtyChange,
-  onEligibleModels,
   onCatalogSaved,
+  budgetFor,
 }: {
   readonly section: 'prompt' | 'settings' | 'connections';
   readonly provider?: string;
   readonly onDirtyChange?: (dirty: boolean) => void;
-  readonly onEligibleModels?: (ids: readonly string[]) => void;
+  readonly budgetFor?: (model: string) => ReactNode;
   readonly onCatalogSaved?: () => void;
   readonly onAccessDenied: () => void;
 }) {
@@ -248,22 +250,6 @@ export function AdminAiGenerationPolicy({
         config?.models.find((m) => m.id === id)?.adapterCompatible !== false,
       order: 0,
     };
-  useEffect(() => {
-    if (config)
-      onEligibleModels?.(
-        config.models
-          .filter(
-            (m) =>
-              m.connectionSelected !== false &&
-              (section !== 'settings' || (m.ready && m.adapterCompatible !== false)) &&
-              (modelPreferences.find((p) => p.id === m.id)?.eligible ??
-                m.eligible ??
-                m.adapterCompatible !== false),
-          )
-          .map((m) => m.id),
-      );
-    else onEligibleModels?.([]);
-  }, [config, modelPreferences, onEligibleModels, section]);
   const changePreference = (id: string, patch: Partial<{ eligible: boolean; order: number }>) => {
     setModelPreferences((previous) => [
       ...previous.filter((p) => p.id !== id),
@@ -278,7 +264,12 @@ export function AdminAiGenerationPolicy({
           model.provider === id &&
           model.connectionSelected !== false &&
           (section === 'connections' ||
-            (model.ready && model.adapterCompatible !== false && preference(model.id).eligible)),
+            (model.ready &&
+              model.adapterCompatible !== false &&
+              (model.provider === 'ollama' ||
+                model.provider === 'llamacpp-local' ||
+                model.provider === 'ollama-cloud' ||
+                preference(model.id).eligible))),
       )
       .sort(
         (a, b) =>
@@ -531,11 +522,22 @@ export function AdminAiGenerationPolicy({
                 <h2>
                   {section === 'connections' ? 'Модели подключения' : 'Модели для пользователей'}
                 </h2>
-                <p>
-                  {section === 'settings'
-                    ? 'Отметьте модели для пользователей. Список подключений задаётся отдельно.'
-                    : 'Выберите модели подключения. Показ пользователям задаётся в Настройках.'}
-                </p>
+                {section === 'settings' ? (
+                  <InfoHint label="Как настроить модели">
+                    <p>
+                      Галочки определяют доступные пользователям модели. Стрелки меняют порядок
+                      провайдеров и моделей. Подключения определяют исходный список; модель по
+                      умолчанию выбирается выше списка.
+                    </p>
+                  </InfoHint>
+                ) : (
+                  <p>Выберите модели подключения. Показ пользователям задаётся в Настройках.</p>
+                )}
+                {section === 'settings' ? (
+                  <a className="asa-ai-tools-refresh" href="#/admin/ai?section=tools">
+                    Настроить инструменты
+                  </a>
+                ) : null}
               </div>
               {section !== 'connections' ? (
                 <label className="asa-cloud-field asa-ai-policy-default">
@@ -644,8 +646,12 @@ export function AdminAiGenerationPolicy({
                           </button>
                         </details>
                       ) : null}
-                      {section === 'connections' && provider.id === 'ollama' ? (
-                        <p>Локально используется модель, выбранная в подключении Ollama.</p>
+                      {section === 'connections' &&
+                      (provider.id === 'ollama' || provider.id === 'llamacpp-local') ? (
+                        <p>
+                          Локально используется модель, выбранная в подключении{' '}
+                          {provider.id === 'ollama' ? 'Ollama' : 'llama.cpp'}.
+                        </p>
                       ) : null}
                       {models.map((model) => (
                         <div className="asa-ai-policy-model-row" key={model.id}>
@@ -684,17 +690,32 @@ export function AdminAiGenerationPolicy({
                                 <input
                                   type="checkbox"
                                   aria-label={'Показывать пользователям: ' + model.label}
-                                  checked={allowedModels.includes(model.id)}
+                                  checked={
+                                    allowedModels.includes(model.id) &&
+                                    preference(model.id).eligible
+                                  }
                                   disabled={
                                     busy ||
-                                    ((!model.selectable || !preference(model.id).eligible) &&
+                                    ((!model.selectable ||
+                                      (model.provider !== 'ollama' &&
+                                        model.provider !== 'llamacpp-local' &&
+                                        model.provider !== 'ollama-cloud' &&
+                                        !preference(model.id).eligible)) &&
                                       !allowedModels.includes(model.id))
                                   }
                                   onChange={(event) => {
                                     const checked = event.target.checked;
+                                    if (
+                                      checked &&
+                                      (model.provider === 'ollama' ||
+                                        model.provider === 'llamacpp-local' ||
+                                        model.provider === 'ollama-cloud') &&
+                                      !preference(model.id).eligible
+                                    )
+                                      changePreference(model.id, { eligible: true });
                                     setAllowedModels((previous) =>
                                       checked
-                                        ? [...previous, model.id]
+                                        ? [...new Set([...previous, model.id])]
                                         : previous.filter((id) => id !== model.id),
                                     );
                                     if (!checked && defaultModel === model.id)
@@ -704,6 +725,10 @@ export function AdminAiGenerationPolicy({
                                 />
                                 <span>
                                   <strong>{model.label}</strong>
+                                </span>
+                              </label>
+                              <InfoHint label={'Сведения о модели ' + model.label}>
+                                <div className="asa-ai-model-hint">
                                   {model.inputModalities ? (
                                     <span
                                       className="asa-ai-model-vision"
@@ -727,8 +752,9 @@ export function AdminAiGenerationPolicy({
                                           ? 'Подключение готово'
                                           : 'Сначала настройте подключение')}
                                   </small>
-                                </span>
-                              </label>
+                                </div>
+                              </InfoHint>
+                              {budgetFor?.(model.id)}
                             </>
                           ) : null}
                         </div>
@@ -747,10 +773,7 @@ export function AdminAiGenerationPolicy({
               Выберите разрешённую подключённую модель по умолчанию во вкладке «Настройки».
             </p>
           ) : null}
-          <p className="asa-ai-policy-save-note">
-            {dirty ? 'Есть несохранённые изменения. ' : ''}Подключения определяют список моделей;
-            Настройки — их показ пользователям.
-          </p>
+          {dirty ? <p className="asa-ai-policy-save-note">Есть несохранённые изменения.</p> : null}
           <div className="asa-cloud-bottom">
             <button
               type="submit"
@@ -773,7 +796,7 @@ export function AdminAiGenerationPolicy({
           </div>
         </form>
       ) : null}
-      {section === 'prompt' ? <AdminAiToolPolicies onAccessDenied={onAccessDenied} /> : null}
+
       {config && section === 'prompt' ? <AiPromptGuide variables={config.variables} /> : null}
     </section>
   );

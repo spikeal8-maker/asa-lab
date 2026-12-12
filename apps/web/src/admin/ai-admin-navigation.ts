@@ -1,6 +1,6 @@
 import type { AiProvider } from './ai-model-config';
 
-export type AiProviderChoice = AiProvider | 'ollama' | 'polza';
+export type AiProviderChoice = AiProvider | 'ollama' | 'llamacpp-local' | 'polza';
 export type AiSection =
   | 'overview'
   | 'settings'
@@ -9,7 +9,7 @@ export type AiSection =
   | 'video'
   | 'transcription'
   | 'prompt'
-  | 'internet';
+  | 'tools';
 export interface AiAdminNavigation {
   readonly section: AiSection;
   readonly provider: AiProviderChoice;
@@ -20,13 +20,20 @@ export const AI_ADMIN_SECTIONS: readonly { id: AiSection; label: string }[] = [
   { id: 'settings', label: 'Настройки' },
   { id: 'connections', label: 'Подключения' },
   { id: 'prompt', label: 'Системный промпт' },
-  { id: 'internet', label: 'Интернет-поиск' },
+  { id: 'tools', label: 'Инструменты' },
   { id: 'comfyui', label: 'Изображения' },
   { id: 'video', label: 'Видео' },
   { id: 'transcription', label: 'Транскрибация' },
 ];
 
-const PROVIDERS: readonly string[] = ['ollama', 'ollama-cloud', 'deepseek', 'openai', 'polza'];
+const PROVIDERS: readonly string[] = [
+  'ollama',
+  'llamacpp-local',
+  'ollama-cloud',
+  'deepseek',
+  'openai',
+  'polza',
+];
 const DEFAULT: AiAdminNavigation = { section: 'overview', provider: 'ollama' };
 const preferenceKey = (principalId: string) => `asa-ai-admin-navigation:v1:${principalId}`;
 
@@ -44,7 +51,12 @@ export function readAiAdminNavigation(principalId: string): AiAdminNavigation {
     const raw: unknown = JSON.parse(localStorage.getItem(preferenceKey(principalId)) ?? 'null');
     if (raw && typeof raw === 'object' && 'section' in raw && 'provider' in raw) {
       saved = {
-        section: section(raw.section) ? raw.section : DEFAULT.section,
+        section:
+          raw.section === 'internet'
+            ? 'tools'
+            : section(raw.section)
+              ? raw.section
+              : DEFAULT.section,
         provider: provider(raw.provider) ? raw.provider : DEFAULT.provider,
       };
     }
@@ -54,7 +66,8 @@ export function readAiAdminNavigation(principalId: string): AiAdminNavigation {
   const [path, query = ''] = window.location.hash.replace(/^#/, '').split('?');
   if (path?.replace(/\/+$/, '') !== '/admin/ai') return saved;
   const params = new URLSearchParams(query);
-  const explicitSection = params.get('section');
+  const requestedSection = params.get('section');
+  const explicitSection = requestedSection === 'internet' ? 'tools' : requestedSection;
   const explicitProvider = params.get('provider');
   return {
     section: section(explicitSection) ? explicitSection : saved.section,

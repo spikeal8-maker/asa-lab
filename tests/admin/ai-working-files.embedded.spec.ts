@@ -31,13 +31,13 @@ it('persists private files, exact edits, immutable versions, CAS, replay and res
   const f = await aiTextFixture(admin, runtime),
     store = new WorkingFileStore(runtime),
     request = randomUUID();
-  await runtime.query("SELECT ai_generation_begin($1,$2,$3,$4::jsonb,'gpt-5-mini',$5,$6)", [
+  await runtime.query("SELECT ai_generation_begin($1,$2,$3,$4::jsonb,'gpt-6-luna',$5,$6)", [
     f.owner.principal_id,
     f.thread.id,
     request,
     JSON.stringify({
       text: 'Создай змейку',
-      model: 'gpt-5-mini',
+      model: 'gpt-6-luna',
       source: null,
       uploads: [],
       webSearchMode: null,

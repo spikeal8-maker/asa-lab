@@ -19,7 +19,7 @@ function fixture() {
     enabled: true,
     configuration_version: 4,
     provider: 'openai',
-    model: 'gpt-5-mini',
+    model: 'gpt-6-luna',
     api_key_ciphertext: ciphertext.toString('base64url'),
     api_key_iv: iv.toString('base64url'),
     api_key_auth_tag: cipher.getAuthTag().toString('base64url'),
@@ -35,7 +35,7 @@ function fixture() {
   const query = vi.fn(async (sql: string, params: unknown[] = []) => {
     const journal = aiUsageQueryFixture(sql);
     if (journal) return journal;
-    if (sql.includes("to_regprocedure('public.ai_tool_policy_runtime()')"))
+    if (sql.includes("to_regprocedure('public.ai_tool_policy_permit(uuid,uuid,uuid,text)')"))
       return { rows: [{ ready: false }] };
     events.push(sql);
     if (sql.includes('ai_text_regeneration_replay')) {
@@ -90,7 +90,7 @@ function fixture() {
       request,
       delta,
       new AbortController().signal,
-      'gpt-5-mini',
+      'gpt-6-luna',
       source,
     );
   return { config, context, query, fetchImpl, service, run, events };

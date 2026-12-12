@@ -445,7 +445,7 @@
   align-items: center;
   gap: 8px;
 }
-.public-project-card-body h2 {
+.public-project-card-body :is(h2, h3) {
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -492,7 +492,7 @@
     .publication-module,
     .public-project-card-date,
     .public-project-card-marks > span,
-    .public-project-card-body h2,
+    .public-project-card-body :is(h2, h3),
     .public-project-card-meta
   ) {
   text-shadow: none;
@@ -500,7 +500,7 @@
 }
 .public-project-card .public-project-card-identity,
 .public-project-card .public-project-card-topline > .publication-module,
-.public-project-card .public-project-card-body h2,
+.public-project-card .public-project-card-body :is(h2, h3),
 .public-project-card .public-project-card-meta,
 .public-project-card .public-project-card-date,
 .public-project-card .public-project-card-marks > span {
@@ -945,7 +945,7 @@
   .public-projects-heading p {
     font-size: 13px;
   }
-  .public-project-card-body h2 {
+  .public-project-card-body :is(h2, h3) {
     font-size: 9px;
   }
   .publication-module {
@@ -1170,7 +1170,7 @@
   display: block;
   width: 100%;
   height: clamp(300px, calc(100svh - 360px), 620px);
-  touch-action: pan-y;
+  touch-action: none;
   cursor: grab;
   background: radial-gradient(#dce8e1 1px, transparent 1px) 0 0 / 20px 20px;
 }
@@ -2759,7 +2759,7 @@
     max-width: 40%;
     font-size: 9px;
   }
-  .public-project-card .public-project-card-body h2 {
+  .public-project-card .public-project-card-body :is(h2, h3) {
     font-size: 11px;
   }
   .public-project-card .public-project-card-meta {
@@ -2844,6 +2844,20 @@
   padding: 36px 8px 34px;
   background: #fff;
 }
+/* Keep fallback text inside the same reserved area, including the 3D wrapper. */
+.public-project-card-cover .publication-preview-missing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-wrap: normal;
+  word-break: normal;
+}
 .public-project-card-cover .publication-preview img,
 .public-project-card-cover .three-d-hover-preview > img {
   display: block;
@@ -2877,4 +2891,36 @@
 .public-project-card .publication-module .project-module-artwork {
   width: 24px;
   height: 24px;
+}
+
+/* Larger author identity; interaction remains confined to each published viewer. */
+.public-project-card .public-project-avatar {
+  flex-basis: 32px;
+  width: 32px;
+  height: 32px;
+  font-size: 11px;
+}
+.public-project-detail-avatar {
+  flex-basis: 48px;
+  width: 48px;
+  height: 48px;
+}
+.publication-owner-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.publication-owner-actions > .btn-secondary {
+  min-height: 34px;
+  padding: 5px 10px;
+  font-size: 12px;
+}
+@media (max-width: 600px) {
+  .public-project-card .public-project-avatar {
+    flex-basis: 28px;
+    width: 28px;
+    height: 28px;
+    font-size: 10px;
+  }
 }

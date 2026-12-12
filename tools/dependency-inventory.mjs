@@ -33,6 +33,7 @@ const ALLOWED_LICENSES = new Set([
   '(MIT OR CC0-1.0)',
   '(MIT OR Apache-2.0)',
   'Apache-2.0 AND MIT',
+  'Apache-2.0 AND LGPL-3.0-or-later',
   '(BSD-2-Clause OR MIT OR Apache-2.0)',
   'BSD*',
   'MIT*',

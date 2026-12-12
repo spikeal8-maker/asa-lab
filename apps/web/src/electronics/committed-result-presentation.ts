@@ -118,6 +118,7 @@ export type WorkbenchInspectorController = CommittedPresentationController &
     ElectronicsWorkbenchController,
     | 'beginReconnect'
     | 'diagnosticsByComponent'
+    | 'document'
     | 'libraryOpen'
     | 'removeSelection'
     | 'removeWireBends'
@@ -131,6 +132,7 @@ export type WorkbenchInspectorController = CommittedPresentationController &
     | 'setRegulatedPowerSupplyControls'
     | 'setSelectedMotorShaftLocked'
     | 'setSelectedProperties'
+    | 'setSelectedL298nJumper'
     | 'setSelectedState'
     | 'setSelectedVariant'
     | 'setSelectedWiper'

@@ -8,6 +8,8 @@ import {
   ledForwardVoltageAtCurrent,
   ordinaryLedProfile,
   photoresistorIlluminanceLux,
+  photoresistorLightSourceDistanceCm,
+  photoresistorLightSourceId,
   photoresistorResistanceOhm,
   PHOTORESISTOR_PROFILE,
   resolveBrushedMotorProfileSelection,
@@ -734,6 +736,7 @@ export function WorkbenchInspector({
     ? c.resultByComponent.get(c.selectedComponent.id)
     : undefined;
   const selectedIsArduino = c.selectedEntry?.key === 'arduino-uno';
+  const selectedIsL298n = c.selectedEntry?.key === 'l298n-motor-driver';
   const selectedIsPotentiometer = c.selectedComponent?.kind === 'potentiometer';
   const selectedIsAdjustableSource = c.selectedEntry?.key === 'regulated-power-supply';
   const selectedIsDcMotor = c.selectedEntry?.key === 'dc-motor';
@@ -774,10 +777,19 @@ export function WorkbenchInspector({
   const selectedPhotoresistor =
     c.selectedComponent?.kind === 'photoresistor'
       ? {
-          lux: photoresistorIlluminanceLux(c.selectedComponent),
-          resistanceOhm: photoresistorResistanceOhm(c.selectedComponent),
+          lux: measurement?.illuminanceLux ?? photoresistorIlluminanceLux(c.selectedComponent),
+          resistanceOhm:
+            measurement?.effectiveResistanceOhm ?? photoresistorResistanceOhm(c.selectedComponent),
+          lampId: photoresistorLightSourceId(c.selectedComponent),
+          distanceCm: photoresistorLightSourceDistanceCm(c.selectedComponent),
         }
       : null;
+  const photoresistorLamps = selectedPhotoresistor
+    ? (c.document?.components.filter((component) => component.kind === 'lamp') ?? [])
+    : [];
+  const photoresistorLampId = photoresistorLamps.find(
+    (lamp) => lamp.id === selectedPhotoresistor?.lampId,
+  )?.id;
   const selectedSupplyVoltageSetpoint = selectedIsAdjustableSource
     ? Number(
         c.selectedComponent?.stateProperties?.['voltageSetpointVolt'] ??
@@ -1060,6 +1072,46 @@ export function WorkbenchInspector({
                   onChange={(event) => c.updateSelectedName(event.target.value)}
                 />
               </label>
+              {selectedIsL298n ? (
+                <fieldset
+                  className="workbench-state-controls workbench-primary-controls"
+                  data-testid="l298n-jumper-controls"
+                  disabled={c.simulationRunning}
+                >
+                  <legend>Перемычки L298N</legend>
+                  {(
+                    [
+                      ['enaJumperInstalled', 'ENA — разрешение канала A'],
+                      ['enbJumperInstalled', 'ENB — разрешение канала B'],
+                      ['regulatorJumperInstalled', '5V_EN — внутренние 5 В'],
+                    ] as const
+                  ).map(([property, caption]) => (
+                    <label key={property}>
+                      <input
+                        type="checkbox"
+                        data-testid={'l298n-jumper-' + property}
+                        checked={c.selectedComponent?.stateProperties?.[property] !== false}
+                        onChange={(event) =>
+                          c.setSelectedL298nJumper(property, event.target.checked)
+                        }
+                      />
+                      <span>{caption}</span>
+                    </label>
+                  ))}
+                  <p className="workbench-component-note">
+                    Снимите ENA/ENB для внешнего PWM. Установить перемычку обратно можно только
+                    после отключения подключённого PWM-провода. Изменение доступно при остановленном
+                    моделировании и сохраняется вместе с проектом.
+                  </p>
+                  <p className="workbench-component-note" data-testid="l298n-supply-status">
+                    {c.simulationRunning && measurement
+                      ? measurement.lit === true
+                        ? 'Логика 5 В: питание есть'
+                        : 'Логика 5 В: питания нет'
+                      : 'Индикатор показывает питание логики только при моделировании.'}
+                  </p>
+                </fieldset>
+              ) : null}
               {selectedIsPiezo ? (
                 <fieldset
                   className="workbench-state-controls workbench-primary-controls workbench-piezo-controls"
@@ -1570,6 +1622,55 @@ export function WorkbenchInspector({
                     Удерживать кнопку
                   </button>
                 </fieldset>
+              ) : null}
+              {selectedPhotoresistor ? (
+                <>
+                  <label>
+                    <span>Источник света</span>
+                    <select
+                      data-testid="photoresistor-light-source"
+                      value={photoresistorLampId ?? ''}
+                      disabled={c.simulationRunning}
+                      onChange={(event) =>
+                        c.setSelectedProperties({ lightSourceComponentId: event.target.value })
+                      }
+                    >
+                      <option value="">Только фоновый свет</option>
+                      {photoresistorLamps.map((lamp, index) => (
+                        <option key={lamp.id} value={lamp.id}>
+                          {lamp.name ?? 'Лампа накаливания'} ({index + 1})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {photoresistorLampId ? (
+                    <label>
+                      <span>Расстояние до лампы, см</span>
+                      <input
+                        key={`${c.selectedComponent.id}:${selectedPhotoresistor.distanceCm}`}
+                        data-testid="photoresistor-light-distance"
+                        type="number"
+                        min={PHOTORESISTOR_PROFILE.optical.minimumDistanceCm}
+                        max={PHOTORESISTOR_PROFILE.optical.maximumDistanceCm}
+                        step="any"
+                        defaultValue={selectedPhotoresistor.distanceCm}
+                        disabled={c.simulationRunning}
+                        onBlur={(event) => {
+                          const input = event.currentTarget;
+                          const value = input.valueAsNumber;
+                          if (!input.validity.valid || !Number.isFinite(value)) {
+                            input.value = String(selectedPhotoresistor.distanceCm);
+                          } else if (value !== selectedPhotoresistor.distanceCm) {
+                            c.setSelectedProperties({ lightSourceDistanceCm: value });
+                          }
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') event.currentTarget.blur();
+                        }}
+                      />
+                    </label>
+                  ) : null}
+                </>
               ) : null}
               {c.selectedComponent.componentTypeId === 'soil-moisture-sensor' ? (
                 <>
@@ -2423,7 +2524,11 @@ export function WorkbenchInspector({
                   </div>
                   <div>
                     <dt>Сопротивление сейчас</dt>
-                    <dd>{formatPhotoresistorResistance(selectedPhotoresistor.resistanceOhm)}</dd>
+                    <dd>
+                      {measurement?.deviceHealth === 'failed_open'
+                        ? 'Обрыв цепи'
+                        : formatPhotoresistorResistance(selectedPhotoresistor.resistanceOhm)}
+                    </dd>
                   </div>
                   <div>
                     <dt>Опорный профиль</dt>

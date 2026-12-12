@@ -13,6 +13,7 @@ export const LOG_SUBSYSTEMS = [
   'database',
   'scratch',
   'electronics',
+  'robotics',
   'chess',
   'checkers',
   'three-d',
@@ -27,11 +28,17 @@ export const LOG_SUBSYSTEMS = [
 export const LOG_EDITOR_MODULES = [
   'scratch',
   'electronics',
+  'robotics',
   'three-d',
   'chess',
   'checkers',
 ] as const;
 export const LOG_MODULES = ['portal', 'auth', 'system', ...LOG_EDITOR_MODULES] as const;
+export const CLIENT_DIAGNOSTIC_MODULES: ReadonlySet<string> = new Set([
+  'portal',
+  'auth',
+  ...LOG_EDITOR_MODULES,
+]);
 
 export function logEditorModule(value: string): string | undefined {
   if (value === 'blocks') return 'scratch';
@@ -111,6 +118,7 @@ export function logSubsystem(
         'analytics',
         'diagnostics',
         'electronics',
+        'robotics',
         'chess',
         'checkers',
         'three-d',

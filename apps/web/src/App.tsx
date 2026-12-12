@@ -1,3 +1,4 @@
+import { usePortalGameNotifications } from './games/game-notifications';
 import {
   PresentationProvider,
   usePresentationSessionLifetime,
@@ -12,15 +13,31 @@ import {
   useRef,
   useState,
 } from 'react';
-import { setTelemetryContext, telemetryActor, telemetryRoute } from './telemetry-context';
+import {
+  setTelemetryContext,
+  telemetryActor,
+  telemetryContext,
+  telemetryRoute,
+} from './telemetry-context';
 import { api, type ClassroomStudentSession, type SessionPayload } from './api';
-import { LoginPage } from './pages/LoginPage';
+const LoginPage = lazy(() =>
+  import('./pages/LoginPage').then((module) => ({ default: module.LoginPage })),
+);
 import { MaxLinkPage } from './pages/MaxLinkPage';
 import { AccountConfirmationPage } from './pages/AccountConfirmationPage';
-import { RegisterPage } from './pages/RegisterPage';
-import { OrganizationLoginPage } from './pages/OrganizationLoginPage';
-import { JoinClassPage } from './pages/JoinClassPage';
+const RegisterPage = lazy(() =>
+  import('./pages/RegisterPage').then((module) => ({ default: module.RegisterPage })),
+);
+const OrganizationLoginPage = lazy(() =>
+  import('./pages/OrganizationLoginPage').then((module) => ({
+    default: module.OrganizationLoginPage,
+  })),
+);
+const JoinClassPage = lazy(() =>
+  import('./pages/JoinClassPage').then((module) => ({ default: module.JoinClassPage })),
+);
 import { studentSessionPayload } from './creator-portal/student-session';
+import type { OwnProgressActor } from './creator-portal/personal-progress';
 import type { PublicIntent } from './pages/PublicEntryPage';
 const PublicEntryPage = lazy(() =>
   import('./pages/PublicEntryPage').then((module) => ({ default: module.PublicEntryPage })),
@@ -112,7 +129,14 @@ import { AppBootShell } from './components/AppBootShell';
 import { PageDeliveryBoundary } from './components/PageDeliveryBoundary';
 import { isMaxLaunchLocation, leaveMaxLaunch, readMaxInitData } from './max-auth';
 import { onSessionLoggedOut } from './session-fetch';
+import {
+  onPortalMutation,
+  portalAttentionRoute,
+  portalSessionKey,
+  setPortalSessionKey,
+} from './portal-requests';
 import { onAccountVerificationRequired } from './auth-verification';
+import { lifecycleCancellation } from './auth-request';
 import './auth-verification.css';
 import {
   canUseClasses,
@@ -128,6 +152,7 @@ import './electronics/portal.css';
 import './modules/project-hub.css';
 import './modules/classroom-hub.css';
 import './account.css';
+import './games/game-portal.css';
 import { historyEntryIndex, pushSettingsAwareLocation } from './components/settings-navigation';
 import {
   createPortalHistoryGuard,
@@ -135,7 +160,7 @@ import {
 } from './creator-portal/portal-navigation-guard';
 import './creator-portal/creator-portal.css';
 import './creator-portal/portal-workspace.css';
-import './creator-portal/home-workspace.css';
+import './creator-portal/portal-home-shared.css';
 import './creator-portal/portal-header-adaptive.css';
 import './projects-public/public-projects.css';
 
@@ -177,6 +202,7 @@ function publicViewFromHash(): PublicView {
 
 export function App(): JSX.Element {
   const [session, setSession] = useState<SessionState>({ kind: 'checking' });
+  const portalScope = portalSessionKey(session);
   usePresentationSessionLifetime(
     session.kind === 'checking'
       ? undefined
@@ -266,6 +292,15 @@ export function App(): JSX.Element {
   const [view, setViewState] = useState<CreatorPortalView>(() =>
     creatorViewFromLocation(window.location),
   );
+  // Robotics runs locally; polling unrelated game invitations inside its editor
+  // creates needless 5-second requests and wastes shared server capacity.
+  usePortalGameNotifications(
+    (session.kind === 'authenticated' || session.kind === 'student') &&
+      !(view.kind === 'editor' && view.moduleKey === 'robotics')
+      ? portalScope
+      : '',
+    view.kind === 'editor' && view.moduleKey === 'electronics',
+  );
   const actor = telemetryActor(session);
   const actorIdentity =
     actor?.kind === 'account'
@@ -278,6 +313,9 @@ export function App(): JSX.Element {
     ['authenticated', 'student', 'anonymous'].includes(session.kind) &&
     !(session.kind === 'authenticated' && session.session.verification?.required);
   const telemetryEntry = telemetryRoute(view, window.location.pathname.startsWith('/admin'));
+  useLayoutEffect(() => {
+    setPortalSessionKey(portalScope);
+  }, [portalScope]);
   useLayoutEffect(() => {
     setTelemetryContext(telemetryBinding, telemetryReady, telemetryEntry);
     if (telemetryReady && telemetryBinding)
@@ -430,6 +468,7 @@ export function App(): JSX.Element {
    */
   const resolveStudent = useCallback(async (): Promise<void> => {
     const seat = await api.classroomStudentMe();
+    if (!seat.ok && seat.error.code === 'request_cancelled') return;
     setSession(
       seat.ok && seat.data.authenticated
         ? { kind: 'student', session: seat.data }
@@ -438,6 +477,11 @@ export function App(): JSX.Element {
   }, []);
 
   const checkSession = useCallback(async () => {
+    // Retire the previous scope before starting its replacement identity read.
+    // The following React layout effects must observe this same checking epoch,
+    // otherwise an anonymous/error -> checking commit cancels its own /me.
+    setPortalSessionKey(portalSessionKey({ kind: 'checking' }));
+    setTelemetryContext(null, false, telemetryContext().route);
     setSession({ kind: 'checking' });
     const launchData = maxLaunchData.current;
     const isMaxLaunch = isMaxLaunchLocation();
@@ -466,6 +510,11 @@ export function App(): JSX.Element {
       }
     }
     const result = await api.me();
+    if (
+      !result.ok &&
+      (result.error.code === 'request_cancelled' || result.error.code === 'auth_cancelled')
+    )
+      return;
     if (result.ok) {
       if (result.data.authenticated) {
         setSession({ kind: 'authenticated', session: result.data });
@@ -621,38 +670,52 @@ export function App(): JSX.Element {
    */
   /** Work a learner still owes, for the dot on their class. */
   const [unfinished, setUnfinished] = useState(0);
-  const attentionIdentity =
-    session.kind === 'authenticated'
-      ? session.session.user.id
-      : session.kind === 'student'
-        ? session.session.student.seatId
-        : session.kind;
+  const [attentionRevision, setAttentionRevision] = useState(0);
+  const attentionIdentity = portalScope;
+  const attentionRoute = portalAttentionRoute(view);
+  const learnerAttention =
+    session.kind === 'student'
+      ? 'seat'
+      : session.kind === 'authenticated' &&
+          !session.session.verification?.required &&
+          !session.session.navigation.classroomManagement
+        ? 'account'
+        : null;
+  const teacherAttention =
+    session.kind === 'authenticated' &&
+    !session.session.verification?.required &&
+    session.session.navigation.classroomManagement;
+  useEffect(
+    () =>
+      onPortalMutation((path) => {
+        if (
+          /^\/api\/(?:class-join|classrooms|learning|courses)(?:\/|$)/.test(path) &&
+          !path.startsWith('/api/learning/notifications')
+        )
+          setAttentionRevision((revision) => revision + 1);
+      }),
+    [],
+  );
   useEffect(() => {
     setUnfinished(0);
     setAwaitingReview(0);
   }, [attentionIdentity]);
   useEffect(() => {
-    let current = true;
-    if (session.kind === 'student') {
-      void api.seatAssignmentCounts().then((result) => {
-        if (current && result.ok) setUnfinished(result.data.unfinished);
+    const controller = new AbortController();
+    if (learnerAttention === 'seat') {
+      void api.seatAssignmentCounts(controller.signal).then((result) => {
+        if (!controller.signal.aborted && result.ok) setUnfinished(result.data.unfinished);
       });
-    } else if (
-      session.kind === 'authenticated' &&
-      !session.session.verification?.required &&
-      !session.session.navigation.classroomManagement
-    ) {
-      void api.attendedAssignments().then((result) => {
-        if (current && result.ok)
+    } else if (learnerAttention === 'account') {
+      void api.attendedAssignments(controller.signal).then((result) => {
+        if (!controller.signal.aborted && result.ok)
           setUnfinished(
             result.data.items.filter((item) => item.status === 'open' && !item.submittedAt).length,
           );
       });
     }
-    return () => {
-      current = false;
-    };
-  }, [session, view]);
+    return () => controller.abort(lifecycleCancellation());
+  }, [learnerAttention, attentionIdentity, attentionRoute, attentionRevision]);
 
   /**
    * Сколько работ ждёт ответа во всех классах преподавателя.
@@ -662,19 +725,16 @@ export function App(): JSX.Element {
    * хука безусловен, как и требуется.
    */
   useEffect(() => {
-    let current = true;
-    if (session.kind !== 'authenticated' || session.session.verification?.required) return;
-    if (!session.session.navigation.classroomManagement) {
+    if (!teacherAttention) {
       setAwaitingReview(0);
       return;
     }
-    void api.awaitingReviewTotal().then((result) => {
-      if (current && result.ok) setAwaitingReview(result.data.total);
+    const controller = new AbortController();
+    void api.awaitingReviewTotal(controller.signal).then((result) => {
+      if (!controller.signal.aborted && result.ok) setAwaitingReview(result.data.total);
     });
-    return () => {
-      current = false;
-    };
-  }, [session, view]);
+    return () => controller.abort(lifecycleCancellation());
+  }, [teacherAttention, attentionIdentity, attentionRoute, attentionRevision]);
 
   const zoneReported = useRef(false);
   useEffect(() => {
@@ -823,24 +883,32 @@ export function App(): JSX.Element {
       publicView.kind !== 'sign-up' &&
       publicView.kind !== 'organization-sign-in'
     ) {
+      const leaveMaxSignIn = () => {
+        setPendingMaxLink(null);
+        setMaxLaunchMessage(null);
+        maxLaunchData.current = null;
+        leaveMaxLaunch();
+        setPublicViewState({ kind: 'entry' });
+      };
       return (
-        <LoginPage
-          onSignedIn={signedIn}
-          onCreateAccount={() => setPublicView({ kind: 'sign-up' })}
-          onOrganizationLogin={() => setPublicView({ kind: 'organization-sign-in' })}
-          contextMessage={
-            pendingMaxLink
-              ? 'Войдите в существующий аккаунт. Затем вы сможете подтвердить привязку MAX.'
-              : (maxLaunchMessage ?? '')
-          }
-          onBack={() => {
-            setPendingMaxLink(null);
-            setMaxLaunchMessage(null);
-            maxLaunchData.current = null;
-            leaveMaxLaunch();
-            setPublicViewState({ kind: 'entry' });
-          }}
-        />
+        <PageDeliveryBoundary
+          key="auth-max-sign-in"
+          label="Открываем вход"
+          backLabel="На главную"
+          onBack={leaveMaxSignIn}
+        >
+          <LoginPage
+            onSignedIn={signedIn}
+            onCreateAccount={() => setPublicView({ kind: 'sign-up' })}
+            onOrganizationLogin={() => setPublicView({ kind: 'organization-sign-in' })}
+            contextMessage={
+              pendingMaxLink
+                ? 'Войдите в существующий аккаунт. Затем вы сможете подтвердить привязку MAX.'
+                : (maxLaunchMessage ?? '')
+            }
+            onBack={leaveMaxSignIn}
+          />
+        </PageDeliveryBoundary>
       );
     }
 
@@ -879,59 +947,86 @@ export function App(): JSX.Element {
 
     if (publicView.kind === 'sign-up') {
       return (
-        <RegisterPage
-          onRegistered={signedIn}
-          {...(pendingMaxLink
-            ? {
-                maxInitData: pendingMaxLink,
-                onMaxRegistered: (payload: SessionPayload) => {
-                  setPendingMaxLink(null);
-                  setMaxLaunchMessage(null);
-                  maxLaunchData.current = null;
-                  leaveMaxLaunch();
-                  signedIn(payload);
-                },
-              }
-            : {})}
-          onBackToLogin={() => setPublicView({ kind: 'sign-in' })}
-          onHome={goToPublicHome}
-        />
+        <PageDeliveryBoundary
+          key="auth-sign-up"
+          label="Открываем регистрацию"
+          backLabel="На главную"
+          onBack={goToPublicHome}
+        >
+          <RegisterPage
+            onRegistered={signedIn}
+            {...(pendingMaxLink
+              ? {
+                  maxInitData: pendingMaxLink,
+                  onMaxRegistered: (payload: SessionPayload) => {
+                    setPendingMaxLink(null);
+                    setMaxLaunchMessage(null);
+                    maxLaunchData.current = null;
+                    leaveMaxLaunch();
+                    signedIn(payload);
+                  },
+                }
+              : {})}
+            onBackToLogin={() => setPublicView({ kind: 'sign-in' })}
+            onHome={goToPublicHome}
+          />
+        </PageDeliveryBoundary>
       );
     }
     if (publicView.kind === 'join-class') {
       return (
-        <JoinClassPage
+        <PageDeliveryBoundary
           key={window.location.hash}
-          onBack={() => setPublicView({ kind: 'sign-in' })}
-          onHome={goToPublicHome}
-          onSignedIn={() => void checkSession()}
-        />
+          label="Открываем вход в класс"
+          backLabel="На главную"
+          onBack={goToPublicHome}
+        >
+          <JoinClassPage
+            onBack={() => setPublicView({ kind: 'sign-in' })}
+            onHome={goToPublicHome}
+            onSignedIn={() => void checkSession()}
+          />
+        </PageDeliveryBoundary>
       );
     }
     if (publicView.kind === 'organization-sign-in') {
       return (
-        <OrganizationLoginPage
-          onSignedIn={signedIn}
-          onBack={() => setPublicView({ kind: 'sign-in' })}
-          onHome={goToPublicHome}
-        />
+        <PageDeliveryBoundary
+          key="auth-organization-sign-in"
+          label="Открываем вход через организацию"
+          backLabel="На главную"
+          onBack={goToPublicHome}
+        >
+          <OrganizationLoginPage
+            onSignedIn={signedIn}
+            onBack={() => setPublicView({ kind: 'sign-in' })}
+            onHome={goToPublicHome}
+          />
+        </PageDeliveryBoundary>
       );
     }
     if (publicView.kind === 'sign-in') {
       return (
-        <LoginPage
-          onSignedIn={signedIn}
-          onCreateAccount={() => setPublicView({ kind: 'sign-up' })}
-          onClassCodeLogin={() => setPublicView({ kind: 'join-class' })}
-          onOrganizationLogin={() => setPublicView({ kind: 'organization-sign-in' })}
-          onBack={() => {
-            if (isPublicProjectView(view)) {
-              setPublicViewState({ kind: 'entry' });
-              setView(view);
-            } else setPublicView({ kind: 'entry' });
-          }}
-          onHome={goToPublicHome}
-        />
+        <PageDeliveryBoundary
+          key="auth-sign-in"
+          label="Открываем вход"
+          backLabel="На главную"
+          onBack={goToPublicHome}
+        >
+          <LoginPage
+            onSignedIn={signedIn}
+            onCreateAccount={() => setPublicView({ kind: 'sign-up' })}
+            onClassCodeLogin={() => setPublicView({ kind: 'join-class' })}
+            onOrganizationLogin={() => setPublicView({ kind: 'organization-sign-in' })}
+            onBack={() => {
+              if (isPublicProjectView(view)) {
+                setPublicViewState({ kind: 'entry' });
+                setView(view);
+              } else setPublicView({ kind: 'entry' });
+            }}
+            onHome={goToPublicHome}
+          />
+        </PageDeliveryBoundary>
       );
     }
     if (isPublicProjectView(view)) {
@@ -994,13 +1089,19 @@ export function App(): JSX.Element {
       setView({ kind });
     };
     return (
-      <JoinClassPage
+      <PageDeliveryBoundary
         key={window.location.hash}
-        accountDisplayName={session.session.account.displayName}
+        label="Открываем вход в класс"
+        backLabel="На главную"
         onBack={() => leaveJoin('home')}
-        onHome={() => leaveJoin('home')}
-        onSignedIn={() => leaveJoin('attending')}
-      />
+      >
+        <JoinClassPage
+          accountDisplayName={session.session.account.displayName}
+          onBack={() => leaveJoin('home')}
+          onHome={() => leaveJoin('home')}
+          onSignedIn={() => leaveJoin('attending')}
+        />
+      </PageDeliveryBoundary>
     );
   }
 
@@ -1009,6 +1110,20 @@ export function App(): JSX.Element {
   // What a seat cannot do is expressed as capabilities it does not hold, so
   // nothing below this line has to ask which kind of person is signed in.
   const isSeatLearner = session.kind === 'student';
+  const progressActor: OwnProgressActor =
+    session.kind === 'student'
+      ? {
+          kind: 'seat',
+          seatId: session.session.student.seatId,
+          classroomId: session.session.classroom.id,
+          displayName: session.session.student.displayName,
+          avatarKey: session.session.student.avatarKey,
+        }
+      : {
+          kind: 'account',
+          accountId: session.session.account.id,
+          displayName: session.session.account.displayName,
+        };
   const portalSession: SessionPayload =
     session.kind === 'student' ? studentSessionPayload(session.session) : session.session;
 
@@ -1042,6 +1157,7 @@ export function App(): JSX.Element {
   const renderPortalHeader = (active: CreatorPortalSection): JSX.Element => (
     <PortalHeader
       session={portalSession}
+      progressActor={progressActor}
       active={active}
       seatLearner={isSeatLearner}
       classroomBadge={canManageClasses ? awaitingReview : undefined}
@@ -1125,7 +1241,7 @@ export function App(): JSX.Element {
         </EditorErrorBoundary>
       </SchoolTimeProvider>
     );
-    if (view.moduleKey !== 'chess') return editor;
+    if (!game) return editor;
     return (
       <PresentationProvider
         key={
@@ -1236,6 +1352,7 @@ export function App(): JSX.Element {
                   >
                     <CreatorHomePage
                       session={portalSession}
+                      actor={progressActor}
                       onNavigate={navigate}
                       onAllProjects={(module) =>
                         setView({ kind: 'my-projects', ...(module ? { module } : {}) })
@@ -1314,6 +1431,7 @@ export function App(): JSX.Element {
                 {view.kind === 'learning' ? (
                   <LearningPage
                     seat={session.kind === 'student' ? session.session : null}
+                    actor={progressActor}
                     onOpenProject={(projectId, moduleKey) =>
                       setView({
                         kind: 'editor',
@@ -1387,6 +1505,9 @@ export function App(): JSX.Element {
                   <ClassroomPage
                     classroomId={view.classroomId}
                     onBack={() => setView({ kind: 'classrooms' })}
+                    onNavigateClassroom={(classroomId, classroomTitle) =>
+                      setView({ kind: 'classroom', classroomId, classroomTitle })
+                    }
                     onOpenProjects={(classroomTitle) =>
                       setView({
                         kind: 'classroom-projects',

@@ -1,13 +1,20 @@
 import type pg from 'pg';
 import type { ModuleRegistry } from '@asa-lab/module-sdk';
+import type { RoboticsProject } from '@asa-lab/robotics/document';
 import {
   validatePublicProjectDisplayArtifact,
+  validateClassroomElectronicsSimulation,
+  validateClassroomFreeElectronicsSimulation,
+  type ClassroomFreeElectronicsSimulation,
+  type ClassroomElectronicsSimulation,
   publicArduinoBlocks,
   PUBLIC_ELECTRONICS_PROPERTIES,
   PUBLIC_ELECTRONICS_EDITOR_PROPERTIES,
   PUBLIC_THREE_D_NODE_FIELDS,
+  PUBLIC_ROBOTICS_ROBOT_FIELDS,
   type PublicProjectDisplayArtifact,
   type PublicArtifactProvenance,
+  type PublicArtifactViewerFamily,
 } from '@asa-lab/contracts';
 import { publicationError } from './public-projects.errors.js';
 import { validationMessage } from './validation.js';
@@ -35,9 +42,10 @@ const COMPONENT_KEYS = [
   'pinIds',
   'state',
 ] as const;
-function pick(source: Record<string, unknown>, keys: readonly string[]) {
+function pick(source: object, keys: readonly string[]) {
   const result: Record<string, unknown> = {};
-  for (const key of keys) if (Object.hasOwn(source, key)) result[key] = source[key];
+  for (const key of keys)
+    if (Object.hasOwn(source, key)) result[key] = (source as Record<string, unknown>)[key];
   return result;
 }
 function rawWithinBounds(value: unknown): boolean {
@@ -69,6 +77,108 @@ function rawWithinBounds(value: unknown): boolean {
     return false;
   }
 }
+function createElectronicsProjection(registry: ModuleRegistry, document: unknown) {
+  if (!rawWithinBounds(document)) return null;
+  const entry = registry.get('electronics');
+  if (!entry?.provider) return null;
+  const parsed = validationMessage(entry, document);
+  if (!parsed.ok) return null;
+  const source = parsed.document as {
+    components: Record<string, unknown>[];
+    connections: Record<string, unknown>[];
+    simulation: { maxIterations: number };
+  };
+  const display = {
+    capabilities: { readOnly: true, interactive: true, download: false },
+    components: source.components.map((c) => {
+      const component = pick(c, COMPONENT_KEYS);
+      if (c.stateProperties && typeof c.stateProperties === 'object') {
+        const visual = pick(c.stateProperties as Record<string, unknown>, [
+          'mirrorX',
+          'mirrorY',
+          'pinLayout',
+        ]);
+        if (Object.keys(visual).length) component.visualProperties = visual;
+      }
+      return component;
+    }),
+    connections: source.connections.map((w) => pick(w, ['id', 'from', 'to', 'color', 'vertices'])),
+  };
+  const simulation = () => {
+    // Unknown physical configuration fails closed to the inert V2 viewer.
+    // Only explicitly classified editor metadata is omitted from execution.
+    const simulationComponents = source.components.map((c, index) => {
+      const component = {
+        ...display.components[index],
+        ...pick(c, [
+          'electricalModelId',
+          'electricalModelVersion',
+          'modelProfileId',
+          'modelProfileVersion',
+          'wiperPosition',
+          'holeBindings',
+          'internalConnections',
+        ]),
+      };
+      if (c.stateProperties && typeof c.stateProperties === 'object') {
+        const properties = c.stateProperties as Record<string, unknown>;
+        if (
+          Object.keys(properties).some(
+            (key) =>
+              !PUBLIC_ELECTRONICS_PROPERTIES.includes(key) &&
+              !PUBLIC_ELECTRONICS_EDITOR_PROPERTIES.includes(key),
+          )
+        )
+          return null;
+        const projected = pick(properties, PUBLIC_ELECTRONICS_PROPERTIES);
+        // Only the saved sketch may supply the read-only block graph.
+        delete projected.arduinoBlocks;
+        if (['blocks', 'blocks-text'].includes(String(properties.arduinoCodeMode))) {
+          const blocks = publicArduinoBlocks(properties.arduinoWorkspace);
+          if (blocks) projected.arduinoBlocks = blocks;
+        }
+        return { ...component, stateProperties: projected };
+      }
+      return component;
+    });
+    if (simulationComponents.some((component) => component === null)) return null;
+    return {
+      schemaVersion: 3,
+      status: 'simulation',
+      viewerFamily: 'electronics',
+      ...display,
+      solverIterations: source.simulation?.maxIterations,
+      components: simulationComponents,
+    };
+  };
+  return { display, simulation };
+}
+
+export function createClassroomElectronicsSimulation(
+  registry: ModuleRegistry,
+  document: unknown,
+  submissionId: unknown,
+  projectVersionId: unknown,
+): ClassroomElectronicsSimulation | null {
+  const projection = createElectronicsProjection(registry, document);
+  const simulation = projection?.simulation();
+  return simulation
+    ? validateClassroomElectronicsSimulation({ submissionId, projectVersionId, simulation })
+    : null;
+}
+
+export function createClassroomFreeElectronicsSimulation(
+  registry: ModuleRegistry,
+  document: unknown,
+  projectId: string,
+  revision: number,
+): ClassroomFreeElectronicsSimulation | null {
+  const simulation = createElectronicsProjection(registry, document)?.simulation();
+  return simulation
+    ? validateClassroomFreeElectronicsSimulation({ projectId, revision, simulation })
+    : null;
+}
+
 /** Registry contains projection functions, never module execution or copy commands. */
 export function createPublicArtifactAdapters(
   registry: ModuleRegistry,
@@ -77,83 +187,26 @@ export function createPublicArtifactAdapters(
     [
       'electronics',
       (document, provenance) => {
-        if (!rawWithinBounds(document)) return null;
-        const entry = registry.get('electronics');
-        if (!entry?.provider) return null;
-        const parsed = validationMessage(entry, document);
-        if (!parsed.ok) return null;
-        const source = parsed.document as {
-          components: Record<string, unknown>[];
-          connections: Record<string, unknown>[];
-          simulation: { maxIterations: number };
-        };
-        const candidate = {
+        const projection = createElectronicsProjection(registry, document);
+        if (!projection) return null;
+        const validated = validatePublicProjectDisplayArtifact({
           schemaVersion: 2,
           status: 'display',
           viewerFamily: 'electronics',
           provenance,
-          capabilities: { readOnly: true, interactive: true, download: false },
-          components: source.components.map((c) => {
-            const component = pick(c, COMPONENT_KEYS);
-            if (c.stateProperties && typeof c.stateProperties === 'object') {
-              const visual = pick(c.stateProperties as Record<string, unknown>, [
-                'mirrorX',
-                'mirrorY',
-                'pinLayout',
-              ]);
-              if (Object.keys(visual).length) component.visualProperties = visual;
-            }
-            return component;
-          }),
-          connections: source.connections.map((w) =>
-            pick(w, ['id', 'from', 'to', 'color', 'vertices']),
-          ),
-        };
-        const validated = validatePublicProjectDisplayArtifact(candidate);
-        if (!validated.ok) return null;
-        // Unknown physical configuration fails closed to the inert V2 viewer.
-        // Only explicitly classified editor metadata is omitted from execution.
-        const simulationComponents = source.components.map((c, index) => {
-          const component = {
-            ...candidate.components[index],
-            ...pick(c, [
-              'electricalModelId',
-              'electricalModelVersion',
-              'modelProfileId',
-              'modelProfileVersion',
-              'wiperPosition',
-              'holeBindings',
-              'internalConnections',
-            ]),
-          };
-          if (c.stateProperties && typeof c.stateProperties === 'object') {
-            const properties = c.stateProperties as Record<string, unknown>;
-            if (
-              Object.keys(properties).some(
-                (key) =>
-                  !PUBLIC_ELECTRONICS_PROPERTIES.includes(key) &&
-                  !PUBLIC_ELECTRONICS_EDITOR_PROPERTIES.includes(key),
-              )
-            )
-              return null;
-            const projected = pick(properties, PUBLIC_ELECTRONICS_PROPERTIES);
-            // Only the frozen published sketch may supply the public block graph.
-            delete projected.arduinoBlocks;
-            if (['blocks', 'blocks-text'].includes(String(properties.arduinoCodeMode))) {
-              const blocks = publicArduinoBlocks(properties.arduinoWorkspace);
-              if (blocks) projected.arduinoBlocks = blocks;
-            }
-            return { ...component, stateProperties: projected };
-          }
-          return component;
+          ...projection.display,
         });
-        if (simulationComponents.some((c) => c === null)) return validated.artifact;
+        if (!validated.ok) return null;
+        const payload = projection.simulation();
+        if (!payload) return validated.artifact;
+        // Preserve public v3 wire format and provenance validation.
+        const { schemaVersion, status, viewerFamily, ...display } = payload;
         const simulation = validatePublicProjectDisplayArtifact({
-          ...candidate,
-          schemaVersion: 3,
-          status: 'simulation',
-          solverIterations: source.simulation?.maxIterations,
-          components: simulationComponents,
+          schemaVersion,
+          status,
+          viewerFamily,
+          provenance,
+          ...display,
         });
         return simulation.ok ? simulation.artifact : validated.artifact;
       },
@@ -179,10 +232,85 @@ export function createPublicArtifactAdapters(
         return result.ok ? result.artifact : null;
       },
     ],
+    [
+      'robotics',
+      (document, provenance) => {
+        if (!rawWithinBounds(document)) return null;
+        const entry = registry.get('robotics');
+        if (!entry?.provider) return null;
+        const parsed = validationMessage(entry, document);
+        if (!parsed.ok) return null;
+        const source = parsed.document as RoboticsProject;
+        const { world } = source;
+        // The canonical provider validates the whole saved project. Only source geometry
+        // crosses this boundary, never its circuit, programs, bindings or physical state.
+        const result = validatePublicProjectDisplayArtifact({
+          schemaVersion: source.schemaVersion === 3 ? 6 : 5,
+          status: 'display',
+          viewerFamily: 'robotics',
+          provenance,
+          capabilities: { readOnly: true, interactive: true, download: false },
+          world: {
+            field: {
+              ...pick(world.field, ['widthMeters', 'heightMeters', 'gridMeters']),
+              ...(source.schemaVersion === 3
+                ? {
+                    surface: world.field.surface,
+                    tiles: pick(world.field.tiles!, ['enabled', 'sizeMeters']),
+                    bodies: world.field.bodies!.map((body) =>
+                      pick(body, [
+                        'id',
+                        'label',
+                        'kind',
+                        'xMeters',
+                        'yMeters',
+                        'headingRadians',
+                        'heightMeters',
+                        ...(body.kind === 'can'
+                          ? ['radiusMeters']
+                          : ['widthMeters', 'depthMeters']),
+                      ]),
+                    ),
+                  }
+                : {}),
+              obstacles: world.field.obstacles.map((wall) =>
+                pick(wall, [
+                  'id',
+                  'label',
+                  'xMeters',
+                  'yMeters',
+                  'widthMeters',
+                  'heightMeters',
+                  'headingRadians',
+                ]),
+              ),
+              balls: world.field.balls.map((ball) =>
+                pick(ball, ['id', 'label', 'xMeters', 'yMeters', 'radiusMeters']),
+              ),
+              floorMarks: world.field.floorMarks.map((mark) => ({
+                ...pick(mark, ['id', 'label', 'kind', 'color', 'widthMeters']),
+                ...(mark.kind === 'line' || mark.kind === 'curve'
+                  ? {
+                      start: pick(mark.start, ['xMeters', 'yMeters']),
+                      end: pick(mark.end, ['xMeters', 'yMeters']),
+                      ...(mark.kind === 'curve'
+                        ? { control: pick(mark.control, ['xMeters', 'yMeters']) }
+                        : {}),
+                    }
+                  : pick(mark, ['xMeters', 'yMeters', 'heightMeters'])),
+              })),
+            },
+            robot: pick(world.robot, PUBLIC_ROBOTICS_ROBOT_FIELDS),
+            initialPose: pick(world.initialPose, ['xMeters', 'yMeters', 'headingRadians']),
+          },
+        });
+        return result.ok ? result.artifact : null;
+      },
+    ],
   ]);
 }
 function fallback(source: Source): PublicProjectDisplayArtifact {
-  const family = ['electronics', 'three-d', 'blocks'].includes(source.module_key)
+  const family = ['electronics', 'three-d', 'blocks', 'robotics'].includes(source.module_key)
     ? source.module_key
     : null;
   return {
@@ -195,7 +323,7 @@ function fallback(source: Source): PublicProjectDisplayArtifact {
     ...(family
       ? {
           status: 'static-only',
-          viewerFamily: family as 'electronics' | 'three-d' | 'blocks',
+          viewerFamily: family as PublicArtifactViewerFamily,
           reason: 'viewer-not-available',
         }
       : { status: 'unsupported', viewerFamily: null, reason: 'unsupported-module' }),

@@ -3,6 +3,11 @@ import { Body, Controller, HttpCode, HttpException, Post, Req } from '@nestjs/co
 import type { FastifyRequest } from 'fastify';
 import { clientAddress } from './client-address.js';
 import { validClientException } from './client-error-details.js';
+import { CLIENT_DIAGNOSTIC_MODULES } from './log-subsystems.js';
+import {
+  SCRATCH_SAVE_FAILURE_CODES,
+  isScratchSaveFailureCode,
+} from './scratch-save-diagnostics.js';
 
 const CODES = new Set([
   'render_failed',
@@ -22,7 +27,6 @@ const CODES = new Set([
   'editor_unresponsive',
   'editor_recovered',
 ]);
-const MODULES = new Set(['portal', 'scratch', 'electronics', 'auth']);
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const CATEGORIES = [
   'unsupported',
@@ -33,9 +37,7 @@ const CATEGORIES = [
   'technical',
 ];
 const FAILURES = [
-  'scratch-save-asset',
-  'scratch-save-draft',
-  'scratch-save-prepare',
+  ...SCRATCH_SAVE_FAILURE_CODES,
   'worker-start',
   'worker-runtime',
   'worker-message',
@@ -88,6 +90,9 @@ export class ClientDiagnosticsController {
             'method',
             'clientAttemptId',
             'failureKind',
+            'repetitionCount',
+            'firstOccurredAt',
+            'lastOccurredAt',
           ].includes(key),
       ) ||
       (value['operation'] !== undefined &&
@@ -123,13 +128,26 @@ export class ClientDiagnosticsController {
         (!Number.isSafeInteger(value['occurredAt']) ||
           (value['occurredAt'] as number) < 0 ||
           (value['occurredAt'] as number) > 8_640_000_000_000_000)) ||
+      // Optional for legacy clients. An aggregate counts all occurrences, including the first.
+      (['repetitionCount', 'firstOccurredAt', 'lastOccurredAt'].some(
+        (key) => value[key] !== undefined,
+      ) &&
+        (typeof value['eventId'] !== 'string' ||
+          !Number.isSafeInteger(value['repetitionCount']) ||
+          (value['repetitionCount'] as number) < 1 ||
+          (value['repetitionCount'] as number) > 1_000_000 ||
+          !Number.isSafeInteger(value['firstOccurredAt']) ||
+          value['firstOccurredAt'] !== value['occurredAt'] ||
+          !Number.isSafeInteger(value['lastOccurredAt']) ||
+          (value['lastOccurredAt'] as number) < (value['firstOccurredAt'] as number) ||
+          (value['lastOccurredAt'] as number) > 8_640_000_000_000_000 ||
+          (value['lastOccurredAt'] as number) - (value['firstOccurredAt'] as number) >
+            15 * 60_000)) ||
       (value['category'] !== undefined && !CATEGORIES.includes(value['category'] as string)) ||
       (value['exception'] !== undefined &&
         !validClientException(value['exception'], value['code'])) ||
       (value['failureCode'] !== undefined && !FAILURES.includes(value['failureCode'] as string)) ||
-      (['scratch-save-asset', 'scratch-save-draft', 'scratch-save-prepare'].includes(
-        value['failureCode'] as string,
-      ) &&
+      (isScratchSaveFailureCode(value['failureCode']) &&
         (value['code'] !== 'autosave_failed' ||
           value['module'] !== 'scratch' ||
           value['phase'] !== 'save')) ||
@@ -158,7 +176,7 @@ export class ClientDiagnosticsController {
       typeof value['code'] !== 'string' ||
       !CODES.has(value['code']) ||
       typeof value['module'] !== 'string' ||
-      !MODULES.has(value['module']) ||
+      !CLIENT_DIAGNOSTIC_MODULES.has(value['module']) ||
       typeof value['revision'] !== 'string' ||
       !/^(?:[a-f0-9]{7,64}|unknown|development)$/.test(value['revision'])
     ) {

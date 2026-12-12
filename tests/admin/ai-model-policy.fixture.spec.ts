@@ -31,6 +31,16 @@ beforeAll(async () => {
   await applyPlan(admin, planMigrations('migrations'));
 }, 30000);
 afterAll(async () => db?.close());
+it('uses the same retirement boundary for SQL admission and the default OpenAI fixture', async () => {
+  const { rows } = await db.query(
+    `SELECT ai_model_available('openai', 'gpt-5-mini', '2026-12-10 23:59:59+00') AS before_retirement,
+            ai_model_available('openai', 'gpt-5-mini', '2026-12-11 00:00:00+00') AS at_retirement,
+            ai_model_available('openai', 'gpt-6-luna', '2027-01-15 00:00:00+00') AS fixture_available`,
+  );
+  expect(rows).toEqual([
+    { before_retirement: true, at_retirement: false, fixture_available: true },
+  ]);
+});
 it('admits the PG chat fixture through real policy/owner/quota guards and rejects changed-payload replay', async () => {
   const f = await aiTextFixture(admin, runtime),
     request = randomUUID();
