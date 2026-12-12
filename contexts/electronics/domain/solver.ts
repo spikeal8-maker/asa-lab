@@ -30,7 +30,8 @@ import { buildNetlist, terminalKey, type Netlist } from './netlist.js';
 import {
   isL298n,
   L298N_DC_MODEL,
-  l298nLogicLevel,
+  l298nFailureMessage,
+  l298nUnresolvedInputs,
   type L298nObservation,
   type L298nIterationState,
   type L298nOperatingPoint,
@@ -54,6 +55,7 @@ import { solveLinear } from './linear-system.js';
 import { planCapacitorConstraints, recoverCapacitorCurrents } from './capacitor-constraints.js';
 import {
   electricalModelFor,
+  rawDisplayTerminalsAreOriginal,
   unsupportedElectricalComponents,
   validateElectricalTerminalContract,
 } from './model-registry.js';
@@ -62,12 +64,8 @@ import {
   sevenSegmentProfileHasOriginalDefinition,
   type LedJunctionProfile,
 } from './led-model.js';
-import { resolveElectricalModelIdentity } from './model-identity.js';
-import {
-  captureDeviceModelDefinition,
-  type DcStampContext,
-  type IterativeDcStampContext,
-} from './models/device-model.js';
+import { rawDisplayIdentityIsOriginal } from './model-identity.js';
+import { type DcStampContext, type IterativeDcStampContext } from './models/device-model.js';
 import {
   createTmp36DcDevice,
   TMP36_DEVICE_MODEL,
@@ -205,6 +203,7 @@ import {
 export { sourceInternalResistanceOhm } from './models/linear-dc-models.js';
 
 export type DiagnosticCode =
+  | 'l298n_logic_supply'
   | 'temperature_sensor_power'
   | 'temperature_sensor_load'
   | 'temperature_sensor_backfeed'
@@ -513,17 +512,13 @@ interface ArduinoElectricalTemplate {
   readonly rawSevenSegmentDiagnostics?: readonly Diagnostic[];
 }
 
-const sevenSegmentReference: SchematicComponent = {
-  id: 'seven-segment-definition',
-  kind: 'seven-segment',
-  value: 0,
-  position: { x: 0, y: 0 },
-  componentTypeId: 'seven-segment-display',
-};
-const sevenSegmentDefinitionIsOriginal = captureDeviceModelDefinition([
-  resolveElectricalModelIdentity(sevenSegmentReference),
-  electricalModelFor(sevenSegmentReference).requiredTerminals,
-]);
+export function rawDisplayElectricalDefinitionIsOriginal(): boolean {
+  return (
+    sevenSegmentProfileHasOriginalDefinition() &&
+    rawDisplayIdentityIsOriginal() &&
+    rawDisplayTerminalsAreOriginal()
+  );
+}
 
 interface ArduinoOperatingPointSlot {
   readonly key: readonly unknown[];
@@ -646,8 +641,7 @@ export function createArduinoOperatingPointReuse(owner?: ArduinoElectricalTempla
     }
     if (
       !eligible ||
-      (hasSevenSegment &&
-        (!sevenSegmentProfileHasOriginalDefinition() || !sevenSegmentDefinitionIsOriginal())) ||
+      (hasSevenSegment && !rawDisplayElectricalDefinitionIsOriginal()) ||
       [...snapshots.values()].some((snapshot) => snapshot.diagnostics.length > 0)
     ) {
       slots.length = 0;
@@ -964,6 +958,27 @@ function prepareObservationRouting(document: ElectronicsDocument, netlist: Netli
   });
 }
 
+/** Sample current wire connectivity without invoking or retaining device model callbacks. */
+export function circuitTerminalNodes(
+  document: ElectronicsDocument,
+  netlist = buildNetlist(document),
+) {
+  return new Map(
+    document.components.map(
+      (component) =>
+        [
+          component.id,
+          new Map(
+            terminalsForComponent(component).map(
+              (terminal) =>
+                [terminal, netlist.nodeOf.get(terminalKey(component.id, terminal))] as const,
+            ),
+          ),
+        ] as const,
+    ),
+  ) as ReadonlyMap<string, ReadonlyMap<Terminal, number | undefined>>;
+}
+
 /** Read-only document work, scoped to one scheduler advance; never a solved frame. */
 export function prepareCircuitSolve(document: ElectronicsDocument) {
   const ordered = [...document.components].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -972,20 +987,7 @@ export function prepareCircuitSolve(document: ElectronicsDocument) {
     netlist,
     l298nExternalSquareWaves: prepareL298nExternalSquareWaves(document, netlist.nodeOf),
     observationRouting: prepareObservationRouting(document, netlist),
-    terminalNodes: new Map(
-      document.components.map(
-        (component) =>
-          [
-            component.id,
-            new Map(
-              terminalsForComponent(component).map(
-                (terminal) =>
-                  [terminal, netlist.nodeOf.get(terminalKey(component.id, terminal))] as const,
-              ),
-            ),
-          ] as const,
-      ),
-    ) as ReadonlyMap<string, ReadonlyMap<Terminal, number | undefined>>,
+    terminalNodes: circuitTerminalNodes(document, netlist),
     orderedCapacitors: ordered.filter(isElectrolyticCapacitor),
     orderedMotors: ordered.filter(isBrushedMotor),
     orderedLamps: ordered.filter((component) => component.kind === 'lamp'),
@@ -2952,7 +2954,7 @@ export function solveRcCircuitWithHeldArduinoAndExternalShaft(
   hcSr04States: ReadonlyMap<string, HcSr04RuntimeState>,
   pingUltrasonicStates: ReadonlyMap<string, PingUltrasonicRuntimeState>,
   servoStates: ReadonlyMap<string, ServoMotorRuntimeState>,
-  preparation: CircuitSolvePreparation,
+  preparation: CircuitSolvePreparation | undefined,
   l298nPwmSampleTimeMs?: number,
 ) {
   const { winding, toMicroseconds, angularVelocityRadPerSecond } = input;
@@ -3588,19 +3590,27 @@ function solveCircuitStep(
     ...heldCapacitors.filter((component) => capacitorConstraints.independentIds.has(component.id)),
   ];
   const size = nodeVariableCount + stampedVoltageSourceComponents.length;
-  const observationRouting =
-    preparation?.observationRouting ?? prepareObservationRouting(document, netlist);
-  const diodeBranches = observationRouting.nonlinearBranches.filter(
-    (branch) => !failedComponentIds.has(branch.component.id),
-  );
-  const diodeBranchesByComponent =
-    failedComponentIds.size === 0
+  const observationRouting = preparation?.observationRouting;
+  const diodeBranches = observationRouting
+    ? observationRouting.nonlinearBranches.filter(
+        (branch) => !failedComponentIds.has(branch.component.id),
+      )
+    : document.components.flatMap((component) =>
+        failedComponentIds.has(component.id) ? [] : nonlinearDcBranchesForComponent(component),
+      );
+  const diodeBranchesByComponent = observationRouting
+    ? failedComponentIds.size === 0
       ? observationRouting.nonlinearBranchesByComponent
-      : branchesByComponent(diodeBranches);
+      : branchesByComponent(diodeBranches)
+    : undefined;
   // Arduino stamps depend on this solve's snapshot; never put them in preparation.
-  const arduinoBranchesByComponent = branchesByComponent(arduinoBranches);
+  const arduinoBranchesByComponent = observationRouting
+    ? branchesByComponent(arduinoBranches)
+    : undefined;
   const branchKey = (branch: NonlinearDcBranch): string =>
-    observationRouting.nonlinearBranchKeys.get(branch) as string;
+    observationRouting
+      ? (observationRouting.nonlinearBranchKeys.get(branch) as string)
+      : nonlinearBranchKey(branch);
   const diodeStates = new Map<string, boolean>();
   const diodeSegmentIndices = new Map<string, number>();
   const regulatedSupplyModes = new Map<string, RegulatedPowerSupplyMode>(
@@ -3689,6 +3699,24 @@ function solveCircuitStep(
     l298nDevices.length === 0 ? undefined : createL298nInputDriveResolver(l298nDriveContext);
   const resolveL298nLogicSource =
     l298nDevices.length === 0 ? undefined : createL298nLogicSourceResolver(l298nDriveContext);
+  const l298nConnectedTerminals =
+    l298nDevices.length === 0
+      ? undefined
+      : new Map(
+          l298nDevices.map(
+            ({ component }) =>
+              [
+                component.id,
+                new Set(
+                  terminalsForComponent(component).filter(
+                    (pin) =>
+                      (netlist.terminalsByNode.get(physicalNodeIndex(component, pin))?.length ??
+                        0) > 1,
+                  ),
+                ),
+              ] as const,
+          ),
+        );
   const l298nOperatingPoint = (
     component: SchematicComponent,
     values: number[],
@@ -3702,6 +3730,7 @@ function solveCircuitStep(
         ]),
       ),
       drivenTerminals: resolveL298nInputDrive?.(component, terminals) ?? new Set<Terminal>(),
+      connectedTerminals: l298nConnectedTerminals!.get(component.id)!,
       externalLogicSourcePresent:
         resolveL298nLogicSource?.(component, (other, terminal) =>
           voltageFrom(values, physicalNodeIndex(other, terminal)),
@@ -4198,34 +4227,34 @@ function solveCircuitStep(
       ),
     ]),
   );
-  const rejectedL298n = [...l298nObservations.values()].filter((value) => {
-    if (!value.unsupported) return false;
-    if (!options.clockedArduinoInputs || !options.heldArduinoSnapshots || value.overCurrent)
-      return true;
-    const device = l298nDevices.find((item) => item.componentId === value.componentId);
-    const state = l298nStates.get(value.componentId);
-    if (!device || !state || state.inputKnown || state.regulatorConflict || state.voltageOutOfRange)
-      return true;
-    const inputs: Terminal[] = [
-      'IN1',
-      'IN2',
-      'IN3',
-      'IN4',
-      ...(device.parameters.enaJumperInstalled ? [] : ['ENA']),
-      ...(device.parameters.enbJumperInstalled ? [] : ['ENB']),
-    ];
+  let rejectedL298n = false;
+  for (const device of l298nDevices) {
+    const value = l298nObservations.get(device.componentId)!;
+    if (!value.unsupported && (value.logicPowered || !value.motorPowered)) continue;
+    if (!value.unsupported) {
+      diagnostics.push({
+        code: 'l298n_logic_supply',
+        severity: 'warning',
+        componentIds: [device.componentId],
+        message: device.parameters.regulatorJumperInstalled
+          ? 'L298N: логика без питания. Для 5V_EN требуется 7–12 В на +12V. При меньшем напряжении снимите 5V_EN и подайте внешние 5 В на +5V с общим GND.'
+          : 'L298N: логика без питания. Подайте внешние 5 В на +5V и соедините минус источника с GND драйвера.',
+      });
+      continue;
+    }
+    const state = l298nStates.get(device.componentId)!;
     const point = l298nOperatingPoint(device.component, solution!);
-    const missing = inputs.filter((pin) => !point.drivenTerminals.has(pin));
-    const ground = point.terminalVoltages['GND'];
-    const knownValid = inputs.every((pin) => {
-      if (!point.drivenTerminals.has(pin)) return true;
-      return l298nLogicLevel(point.terminalVoltages[pin], ground, true) !== 'unknown';
-    });
-    // No invented LOW: the existing unknown-input branch remains non-conducting.
-    // Only canonical bootstrap/setup GPIO may be unsettled; loop/passive floats fail.
-    return (
-      !knownValid ||
-      !l298nArduinoSetupHighImpedance(
+    const missing = l298nUnresolvedInputs(device.parameters, state.channelA, state.channelB, point);
+    // Only canonical bootstrap/setup GPIO may be temporarily undriven.
+    if (
+      !value.overCurrent &&
+      !state.regulatorConflict &&
+      !state.voltageOutOfRange &&
+      options.clockedArduinoInputs &&
+      options.heldArduinoSnapshots &&
+      missing.length &&
+      missing.every((pin) => !point.drivenTerminals.has(pin)) &&
+      l298nArduinoSetupHighImpedance(
         device.component,
         missing,
         document,
@@ -4234,18 +4263,23 @@ function solveCircuitStep(
         simulationTimeMs,
         failedComponentIds,
       )
-    );
-  });
-  if (rejectedL298n.length > 0) {
+    )
+      continue;
+    rejectedL298n = true;
     diagnostics.push({
       code: 'unsupported_topology',
       severity: 'error',
-      message:
-        'L298N: недостоверный логический вход, недопустимый режим питания или ток более 2 А. Без вымышленных значений.',
-      componentIds: rejectedL298n.map((value) => value.componentId),
+      message: l298nFailureMessage(
+        device.parameters,
+        state,
+        point,
+        value,
+        physicalNodeIndex(device.component, '+5V') === physicalNodeIndex(device.component, '+12V'),
+      ),
+      componentIds: [device.componentId],
     });
-    return empty('unsupported', iterations, numericalResidual, numericalTolerance);
   }
+  if (rejectedL298n) return empty('unsupported', iterations, numericalResidual, numericalTolerance);
   const sourceCurrents = new Map<string, number>();
   for (const [position, source] of stampedVoltageSourceComponents.entries()) {
     sourceCurrents.set(source.id, solution[nodeVariableCount + position] as number);
@@ -4431,14 +4465,36 @@ function solveCircuitStep(
     referenceNodes,
     round,
   );
-  const components: ComponentResult[] = observationRouting.components.map(
-    ({ component, terminals, nodes: terminalNodes }) => {
+  type PreparedComponentObservation = ReturnType<
+    typeof prepareObservationRouting
+  >['components'][number];
+  // Generic callbacks may change the borrowed document while stamping or observing.
+  const componentObservationEntries =
+    observationRouting?.components ??
+    document.components.filter((component) => component.kind !== 'wire');
+  const components: ComponentResult[] = componentObservationEntries.map(
+    (entry: SchematicComponent | PreparedComponentObservation) => {
+      const routed = observationRouting ? (entry as PreparedComponentObservation) : undefined;
+      const component = routed ? routed.component : (entry as SchematicComponent);
+      const terminals = routed ? routed.terminals : terminalsForComponent(component);
       const l298n = l298nObservations.get(component.id);
       const linkedLight = photoresistorLight?.get(component.id);
       const terminalVoltages: Partial<Record<Terminal, number>> = {};
-      for (let index = 0; index < terminals.length; index++) {
-        const node = terminalNodes[index];
-        terminalVoltages[terminals[index]!] = node === undefined ? 0 : nodes[node]!.voltage;
+      let terminalIndex = 0;
+      for (const terminal of terminals) {
+        const node = routed?.nodes[terminalIndex++];
+        if (
+          l298n &&
+          ((l298n.channelA === 'unknown' && (terminal === 'OUT1' || terminal === 'OUT2')) ||
+            (l298n.channelB === 'unknown' && (terminal === 'OUT3' || terminal === 'OUT4'))) &&
+          !l298nConnectedTerminals?.get(component.id)?.has(terminal)
+        )
+          continue;
+        terminalVoltages[terminal] = routed
+          ? node === undefined
+            ? 0
+            : nodes[node]!.voltage
+          : round(physicalVoltageAt(component, terminal));
       }
       if (failedComponentIds.has(component.id)) {
         const voltages = Object.values(terminalVoltages);
@@ -4519,9 +4575,13 @@ function solveCircuitStep(
           brightness: 0,
         };
       }
-      const branches = diodeBranchesByComponent.get(component.id) ?? [];
+      const branches = observationRouting
+        ? (diodeBranchesByComponent!.get(component.id) ?? [])
+        : diodeBranches.filter((branch) => branch.component.id === component.id);
       const branchResults = branches.map((branch) => ({ branch, ...resultForBranch(branch) }));
-      const componentArduinoBranches = arduinoBranchesByComponent.get(component.id) ?? [];
+      const componentArduinoBranches = observationRouting
+        ? (arduinoBranchesByComponent!.get(component.id) ?? [])
+        : arduinoBranches.filter((branch) => branch.component.id === component.id);
       const arduinoBranchResults = componentArduinoBranches.map((branch) => ({
         branch,
         voltageDrop:
@@ -5368,8 +5428,11 @@ function solveCircuitStep(
     }
   }
 
-  for (const component of observationRouting.nonlinearComponents) {
-    const componentBranches = diodeBranchesByComponent.get(component.id) ?? [];
+  for (const component of observationRouting?.nonlinearComponents ??
+    document.components.filter((item) => nonlinearDcBranchesForComponent(item).length > 0)) {
+    const componentBranches = observationRouting
+      ? (diodeBranchesByComponent!.get(component.id) ?? [])
+      : diodeBranches.filter((branch) => branch.component.id === component.id);
     const result = componentResultById.get(component.id);
     const reverseBranches = componentBranches.filter((branch) => {
       const anodeVoltage = result?.terminalVoltages[branch.anode] ?? 0;
@@ -5650,8 +5713,7 @@ function solveCircuitStep(
         diagnostic.code === 'circuit_ok' ||
         (diagnostic.code === 'led_near_limit' &&
           diagnostic.severity === 'warning' &&
-          sevenSegmentProfileHasOriginalDefinition() &&
-          sevenSegmentDefinitionIsOriginal() &&
+          rawDisplayElectricalDefinitionIsOriginal() &&
           !diagnostic.wireIds?.length &&
           !diagnostic.netIds?.length &&
           !!diagnostic.componentIds?.length &&

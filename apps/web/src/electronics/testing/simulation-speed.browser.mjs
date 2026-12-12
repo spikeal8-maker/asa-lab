@@ -54,6 +54,7 @@ import {configureProductionLibrary} from './src/electronics/production-manifest-
 import {rawDisplayCircuit,RAW_DISPLAY_PINS} from '../../contexts/electronics/testing/fixtures/raw-seven-segment';
 import {parseElectronicsDocument,analyseCircuit} from '@asa-lab/electronics';
 configureProductionLibrary(${catalog});window.fixture={requests:[],responses:[]};
+const projectId='speed-project';
 const NativeWorker=window.Worker;
 const workerURL=URL.createObjectURL(new Blob([${JSON.stringify(worker)}],{type:'text/javascript'}));
 window.Worker=class extends NativeWorker {
@@ -75,7 +76,11 @@ window.Worker=class extends NativeWorker {
   }
 };
 window.fixture.replay=async (presented,committed=window.fixture.live.committedHorizonMicroseconds)=>{
-  const {requests,responses}=window.fixture;
+  // Stopped-editor diagnostics use a separate Worker with its own request IDs.
+  // Its cancellation has no reply and must not end the live control replay.
+  const liveSession=message=>message.projectSessionId===projectId;
+  const requests=window.fixture.requests.filter(liveSession);
+  const responses=window.fixture.responses.filter(liveSession);
   const outcomes=new Map(responses.map(reply=>[reply.requestId, reply]));
   const control=new NativeWorker(workerURL);
   const inputs=[];
@@ -88,7 +93,7 @@ window.fixture.replay=async (presented,committed=window.fixture.live.committedHo
   let previous;
   let preflight=0;
   try {
-    for(const req of [...requests]){
+    for(const req of requests){
       const actual=outcomes.get(req.requestId);
       if (!actual || (actual.kind==='advance' && actual.advance.committedHorizonMicroseconds>committed)) break;
       const state=req.kind==='advance'&&previous ? previous : req.state;
@@ -157,7 +162,7 @@ api.me=async()=>({ok:true,status:200,data:{authenticated:true,user:{id:'owner',d
 api.openProject=async id=>({ok:true,status:200,data:{project:{id,moduleKey:'electronics',title:'Скорость моделирования',scope:'personal',classroomId:null,status:'active'},draft:{projectId:id,document:saved,revision,updatedAt:''},versions:[],result:null}});
 api.saveDraft=async(id,document)=>{const parsed=parseElectronicsDocument(JSON.parse(JSON.stringify(document)));if(!parsed.ok)throw Error(parsed.message);saved=parsed.document;return{ok:true,status:200,data:{draft:{projectId:id,document:saved,revision:++revision,updatedAt:''},result:analyseCircuit(parsed.document)}}};
 window.fixture.snapshot=()=>{const wb=window.fixture.wb,live=window.fixture.live,s=wb.nativeOpticalPresentation.getSnapshot().committed;return {pace:wb.simulationPacing.read(),C:live.committedHorizonMicroseconds,P:s?.frame.atMicroseconds,clock:wb.committedSimulationTimeMs,serial:wb.arduinoSerialByBoard,state:live.timedState,generation:live.generationId,requests:window.fixture.requests.length,result:s?.result,frame:s?{atMicroseconds:s.frame.atMicroseconds,led:Object.fromEntries(s.frame.brightness),segments:Object.fromEntries(s.frame.sevenSegmentBrightness??[])}:null,horn:document.querySelector('[data-component-id="servo"] [data-testid="servo-motor-horn"]')?.getAttribute('transform')};};
-createRoot(document.getElementById('app')).render(<SchematicEditor projectId="speed-project" user={{id:'owner',email:'',displayName:'Owner'}} onBack={()=>{}}/>);
+createRoot(document.getElementById('app')).render(<SchematicEditor projectId={projectId} user={{id:'owner',email:'',displayName:'Owner'}} onBack={()=>{}}/>);
 `;
 const ui = (
   await build({

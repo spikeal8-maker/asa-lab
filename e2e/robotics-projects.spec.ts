@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import type { PublicRoboticsArtifactV6 } from '../packages/contracts/src/public-robotics-artifact-v6';
@@ -679,6 +679,122 @@ async function createStudioAccountProject(page: Page, author: string) {
   return { projectId, failures };
 }
 
+test('Studio places M3 on the 3D chassis, moves a screw on mobile and exports the actual parts', async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const directory = 'e2e/artifacts/robotics-studio-workspace';
+  const { projectId, failures } = await createStudioAccountProject(page, 'Автор сборки TT');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const tab = (name: string) => page.getByRole('tab', { name, exact: true }).click();
+  const place = button('Разместить крепёж на модели');
+  const overlay = page.getByRole('group', { name: 'Монтаж крепежа' });
+  const marker = overlay.locator('[data-mount-index="0"]');
+  const kind = page.getByRole('combobox', { name: 'Новый крепёж' });
+  const current = page.getByRole('combobox', { name: 'Экземпляр крепежа' });
+  await tab('Робот');
+  await page.getByRole('combobox', { name: 'Модель робота', exact: true }).selectOption('user');
+  await button('Создать своего робота').click();
+  await page.getByRole('textbox', { name: 'Название робота' }).fill('Ровер TT');
+  await button('Создать').click();
+  await page.locator('.studio-fittings summary').click();
+  await kind.selectOption('washer');
+  await place.click();
+  await expect(overlay.locator('[data-mount-index]')).toHaveCount(23);
+  await expect(button('Установить')).toBeDisabled();
+  await marker.click();
+  await expect(button('Установить')).toBeEnabled();
+  const before = await marker.evaluate((el) => el.style.left);
+  await button('Приблизить модель').click();
+  await expect.poll(() => marker.evaluate((el) => el.style.left)).not.toBe(before);
+  await page.keyboard.press('Escape');
+  await expect(overlay).toHaveCount(0);
+  await expect(current).toHaveCount(0);
+  await place.click();
+  await marker.click();
+  await button('Установить').click();
+  await expect(current).toHaveValue('m3-1');
+  await kind.selectOption('screw12');
+  await place.click();
+  await expect(marker).toBeDisabled();
+  const height = overlay.getByRole('spinbutton', { name: 'Высота крепежа, мм' });
+  await height.fill('0.5');
+  await marker.click();
+  await height.fill('0.4');
+  await expect(button('Установить')).toBeDisabled();
+  await height.fill('0.5');
+  await expect(button('Установить')).toBeEnabled();
+  await page.screenshot({ path: directory + '/lab-mounts.png' });
+  await button('Установить').click();
+  await expect(current).toHaveValue('m3-2');
+  const placed = (await saved(page, projectId)).draft.document;
+  expect(placed.studioAssembly).toMatchObject({
+    garage: {
+      entries: [
+        {
+          settings: {
+            fittings: [
+              { id: 'm3-1', type: 'washer', x: -18.5, y: 0, z: 19.5 },
+              { id: 'm3-2', type: 'screw12', x: -18.5, y: 0.5, z: 19.5 },
+            ],
+          },
+        },
+      ],
+    },
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button('Перенести крепёж на модели').click();
+  const target = overlay.locator('[data-mount-index="1"]');
+  await target.click();
+  await expect(button('Перенести')).toBeInViewport();
+  await page.screenshot({ path: directory + '/lab-mounts-phone.png' });
+  await button('Перенести').click();
+  const moved = (await saved(page, projectId)).draft.document;
+  expect(moved.studioAssembly).toMatchObject({
+    garage: {
+      entries: [
+        {
+          settings: {
+            fittings: [
+              { id: 'm3-1', type: 'washer', x: -18.5, y: 0, z: 19.5 },
+              { id: 'm3-2', type: 'screw12', x: 18.5, y: 0.5, z: 19.5 },
+            ],
+          },
+        },
+      ],
+    },
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.reload();
+  await tab('Робот');
+  await page.locator('.studio-assembly-list summary').click();
+  const table = page.getByRole('table', { name: 'Детали робота «Ровер TT»' });
+  await expect(table).toContainText('screw12');
+  await expect(table).toContainText('washer');
+  await table.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: directory + '/lab-parts-list.png' });
+  const [file] = await Promise.all([page.waitForEvent('download'), button('Скачать CSV').click()]);
+  expect(file.suggestedFilename()).toBe('asa-lab-tt.csv');
+  const csv = readFileSync(await file.path(), 'utf8');
+  expect(csv).toContain('"Ровер TT";"screw12";');
+  expect(csv).toContain('"Ровер TT";"washer";');
+  expect(csv).not.toContain('"screw8"');
+  await page.locator('.studio-fittings summary').click();
+  await current.selectOption('m3-2');
+  await button('Перенести крепёж на модели').click();
+  await overlay.getByRole('combobox').selectOption('0');
+  await button('Отмена').click();
+  await expect(overlay).toHaveCount(0);
+  await expect(page.getByRole('spinbutton', { name: 'X, мм' })).toHaveValue('18.5');
+  await tab('Поле');
+  await expect(
+    page
+      .locator('#robotics-panel-field canvas[data-studio-assembly="user"][data-studio-cad=ready]')
+      .first(),
+  ).toBeVisible({ timeout: 20000 });
+  failures.assertEmpty();
+});
+
 test('Studio custom assembly keeps its field model, fittings and program across account reload', async ({
   page,
 }) => {
@@ -699,6 +815,15 @@ test('Studio custom assembly keeps its field model, fittings and program across 
   await button('Создать').click();
   await expect(model).toHaveValue('custom-1');
   await page.locator('.studio-fittings summary').click();
+  await button('Разместить крепёж на модели').click();
+  const guides = page.getByRole('group', { name: 'Монтаж крепежа' });
+  await expect(guides.locator('[data-mount-index]')).toHaveCount(47);
+  await guides.getByRole('combobox').selectOption('20');
+  await guides.getByRole('button', { name: 'Установить' }).click();
+  await button('Разместить крепёж на модели').click();
+  await expect(guides.locator('[data-mount-index="28"]')).toBeDisabled();
+  await guides.getByRole('button', { name: 'Отмена' }).click();
+  await button('Удалить крепёж').click();
   await button('Добавить крепёж').click();
   await page.getByRole('spinbutton', { name: 'X, мм' }).fill('18.5');
   await button('Применить').click();

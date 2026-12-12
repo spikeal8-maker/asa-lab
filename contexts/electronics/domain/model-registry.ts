@@ -224,6 +224,11 @@ const ARDUINO_UNO_MODEL: ElectricalModelDescriptor = {
   requiredTerminals: ['d13', 'power-5v', 'power-3v3', 'power-gnd-1'],
 };
 
+// Capture before callers can acquire the shared definition through the public registry.
+export const rawDisplayTerminalsAreOriginal = captureDeviceModelDefinition([
+  MODELS['seven-segment'].requiredTerminals,
+]);
+
 const strictTerminalDefinitionsAreOriginal = captureDeviceModelDefinition([
   ARDUINO_UNO_MODEL.requiredTerminals,
   MODELS.resistor.requiredTerminals,
