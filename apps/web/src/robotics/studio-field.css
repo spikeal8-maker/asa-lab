@@ -15,78 +15,199 @@
   color: #293143;
   border-color: #dfe2ea;
 }
+.robotics-lab .robotics-field-editor-body:not([data-mobile-dock]) > .robotics-scene-inspector {
+  padding: 0 6px 6px;
+}
 .robotics-lab .studio-field-summary {
   display: flex;
-  justify-content: space-between;
+  flex: none;
+  align-items: stretch;
+  gap: 5px;
+  margin: 0 -6px;
+  padding: 4px 6px;
+  border-bottom: 1px solid #e6eaf2;
+  background: #f8faff;
+}
+.robotics-lab .studio-field-selector {
+  display: flex;
   align-items: center;
-  gap: 10px;
-  margin: 7px 0 5px;
-  padding: 12px 10px;
-  border: 1px solid #e1e4ec;
-  border-radius: 7px;
-  background: #fbfcfe;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+  min-height: 65px;
+  padding: 3px 6px 3px 3px;
+  text-align: left;
+  border: 1px solid #dde5f4;
+  border-radius: 8px;
+  background: white;
+  color: #293448;
+  cursor: pointer;
 }
-.robotics-lab .studio-field-summary strong {
-  font-size: 13px;
+.robotics-lab .studio-field-thumb {
+  display: grid;
+  place-items: center;
+  flex: 0 0 56px;
+  height: 52px;
+  border-radius: 4px;
+  background: #f3f6fc;
 }
-.robotics-lab .studio-field-summary span {
-  color: #636d7c;
-  font-size: 11px;
+.robotics-lab .studio-field-current {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.25;
+}
+.robotics-lab .studio-field-current strong {
+  font-size: 12px;
+}
+.robotics-lab .studio-field-current small {
+  color: #657187;
+  font-size: 10px;
   font-variant-numeric: tabular-nums;
+}
+.robotics-lab .studio-field-summary .robotics-field-import-section {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.robotics-lab .studio-field-summary :is(h3, .robotics-field-file-actions button > span) {
+  display: none;
+}
+.robotics-lab .studio-field-summary .robotics-field-file-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.robotics-lab .studio-field-summary .robotics-field-file-actions button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  min-height: 21px;
+  padding: 0;
+  grid-template-columns: auto;
+  border: 1px solid #dee5f1;
+  border-radius: 4px;
+  color: #34475f;
+  background: white;
+}
+.robotics-lab .studio-field-summary .robotics-field-file-actions button:first-child {
+  color: #4056be;
+  background: #eef1ff;
+}
+.robotics-lab .studio-field-summary .robotics-field-file-actions svg {
+  width: 13px;
+  height: 13px;
+}
+.robotics-lab .studio-field-selector:hover,
+.robotics-lab .studio-field-summary .robotics-field-file-actions button:hover:not(:disabled),
+.robotics-lab .studio-field-filters button:hover {
+  border-color: #9aafe8;
+  background: #edf1ff;
 }
 .robotics-lab .robotics-scene-inspector .robotics-field-dock-tabs {
   display: flex;
   align-items: center;
-  gap: 3px;
+  flex: 0 0 32px;
+  gap: 2px;
   background: #fff;
-  border-color: #e1e4ec;
-  padding: 5px 7px;
-  margin-bottom: 5px;
+  border-color: #e6eaf2;
+  padding: 2px 5px;
+  margin: 0 -6px;
 }
 .robotics-lab .robotics-scene-inspector .robotics-field-dock-tabs [role='tab'] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   flex: 1 1 0;
-  padding: 4px 2px;
-  min-height: 29px;
-  color: #394455;
+  padding: 0 2px;
+  min-width: 0;
+  min-height: 27px;
+  color: #293448;
+  border: 0;
+}
+.robotics-lab .robotics-field-dock-tabs:has([data-dock-tab='properties']:not([hidden])) svg {
+  display: none;
 }
 .robotics-lab
   .robotics-scene-inspector
   .robotics-field-dock-tabs
   [role='tab'][aria-selected='true'] {
-  background: #eceefe;
-  border-color: #dfe4fa;
-  color: #3c4dba;
+  background: #e9efff;
+  font-weight: 650;
+  color: #3654cb;
 }
 .robotics-lab .robotics-scene-inspector [hidden] {
   display: none;
 }
-.robotics-lab .studio-field-filters {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 4px;
-  margin: 6px 0 8px;
+.robotics-lab .robotics-scene-inspector .robotics-field-dock-catalog {
+  scrollbar-width: none;
 }
-.robotics-lab .studio-field-filters :is(input, select) {
+.robotics-lab .studio-field-filters {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 27px;
+  gap: 4px;
+  background: white;
+  padding: 3px 0;
+  margin-bottom: 3px;
+}
+.robotics-lab .studio-field-filters :is(input, select, button) {
   min-width: 0;
+  height: 28px;
   font: inherit;
-  font-size: 11px;
-  color: #424c61;
-  background: #fff;
-  border: 1px solid #dce1eb;
-  border-radius: 5px;
-  padding: 6px;
+  font-size: 12px;
+  color: #253149;
+  background: #f8faff;
+  border: 1px solid #e0e6ef;
+  border-radius: 7px;
+  padding: 0 8px;
+}
+.robotics-lab .studio-field-search {
+  display: flex;
+  height: 28px;
+  min-width: 0;
+  font-weight: 400;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  background: #f8faff;
+  border: 1px solid #e0e6ef;
+  border-radius: 7px;
+}
+.robotics-lab .studio-field-search input[type='search'] {
+  flex: 1;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 1px;
+}
+.robotics-lab .studio-field-filters button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  background: white;
+  border-color: transparent;
 }
 .robotics-lab .robotics-scene-inspector .robotics-field-palette-heading {
-  margin: 8px 0 4px;
+  margin: 0;
 }
 .robotics-lab .robotics-scene-inspector .robotics-field-palette-heading strong {
+  margin: 8px 0 4px;
   color: #313a4b;
   font-size: 12px;
+}
+.robotics-lab .robotics-field-palette-close {
+  margin-left: auto;
 }
 .robotics-lab .robotics-scene-inspector .robotics-field-palette-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 5px;
+  gap: 7px;
 }
 .robotics-lab .robotics-scene-inspector .robotics-field-palette-grid[data-catalog='tracks'] {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -97,15 +218,15 @@
   justify-content: flex-start;
   align-items: stretch;
   height: auto;
-  min-height: 106px;
+  min-height: 145px;
   min-width: 0;
-  padding: 4px 5px 7px;
-  gap: 3px;
+  padding: 0 0 7px;
+  gap: 0;
   overflow: hidden;
   color: #273142;
   background: #fff;
-  border: 1px solid #dfe3e8;
-  border-radius: 7px;
+  border: 1px solid #e0e5ef;
+  border-radius: 8px;
   box-shadow: none;
   text-align: left;
 }
@@ -119,10 +240,11 @@
 }
 .robotics-lab .robotics-scene-inspector .robotics-field-palette-art {
   width: 100%;
-  flex: auto;
-  min-height: 46px;
-  height: auto;
-  aspect-ratio: 1.5;
+  flex: 0 0 96px;
+  min-height: 0;
+  height: 96px;
+  background: #f6f8fc;
+  overflow: hidden;
   display: grid;
   place-items: center;
   pointer-events: none;
@@ -132,21 +254,32 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
+  filter: drop-shadow(0 3px 2px #202d4621);
 }
 .robotics-lab .robotics-scene-inspector .robotics-field-palette-art svg {
   width: 60%;
   height: 55%;
 }
+.robotics-lab
+  .robotics-scene-inspector
+  .robotics-field-palette-card
+  :is(.robotics-field-palette-name, small) {
+  flex: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 1.29;
+}
 .robotics-lab .robotics-scene-inspector .robotics-field-palette-name {
-  font-size: 11px;
-  color: #293142;
-  font-weight: 650;
+  margin: 7px 7px 2px;
+  font-size: 13px;
+  color: #202a3c;
+  font-weight: 600;
 }
 .robotics-lab .robotics-scene-inspector .robotics-field-palette-card small {
-  font-size: 10px;
-  line-height: 1.15;
-  color: #697487;
-  overflow-wrap: anywhere;
+  font-size: 11px;
+  padding: 0 7px;
+  color: #68758c;
 }
 
 /* The overlay's dimensions initialize all three views, even when orbit opens first. */
@@ -256,21 +389,66 @@
 .studio-v29 .robotics-field-toolbar[data-observation='true'] [hidden] {
   display: none;
 }
-.robotics-lab .robotics-scene-inspector .robotics-field-palette-art {
-  min-height: 64px;
-}
 .robotics-lab .robotics-scene-inspector .robotics-field-palette-art img {
   transform: scale(1.17);
 }
 .robotics-lab .robotics-scene-inspector [data-palette-kind='ball'] .robotics-field-palette-art img {
-  transform: scale(1.6);
+  transform: scale(1.65);
 }
 .robotics-lab .robotics-scene-inspector [data-palette-kind='can'] .robotics-field-palette-art img {
-  transform: scale(1.43);
+  transform: scale(1.66);
+}
+/* Preserve relative specimen sizes within a family in the fixed-size Studio cards. */
+.robotics-lab
+  .robotics-scene-inspector
+  [data-robotics-palette-tool='ball-pool-50']
+  .robotics-field-palette-art
+  img {
+  transform: scale(1.45);
+}
+.robotics-lab
+  .robotics-scene-inspector
+  [data-robotics-palette-tool='ball-table-tennis']
+  .robotics-field-palette-art
+  img {
+  transform: scale(1.32);
+}
+.robotics-lab
+  .robotics-scene-inspector
+  [data-robotics-palette-tool='ball-basketball-7']
+  .robotics-field-palette-art
+  img {
+  transform: scale(2.07);
+}
+.robotics-lab
+  .robotics-scene-inspector
+  [data-robotics-palette-tool='ball-football-5']
+  .robotics-field-palette-art
+  img {
+  transform: scale(1.92);
+}
+.robotics-lab
+  .robotics-scene-inspector
+  [data-robotics-palette-tool='foam-20']
+  .robotics-field-palette-art
+  img {
+  transform: scale(0.61);
+}
+.robotics-lab
+  .robotics-scene-inspector
+  [data-robotics-palette-tool='foam-30']
+  .robotics-field-palette-art
+  img {
+  transform: scale(0.88);
 }
 
 .studio-field-dock-content:not([hidden]) {
   display: contents;
+}
+.studio-v29
+  .studio-field-dock-content:has([data-dock-tab='field'][aria-selected='false'])
+  .robotics-field-settings-sheet:not([open]) {
+  display: none;
 }
 
 /* A tablet in landscape uses the same side-by-side field layout as a desktop. */
@@ -294,6 +472,11 @@
 }
 
 /* Studio Field keeps its catalogue below the live scene on a phone. */
+.studio-v29[data-section='field']
+  .robotics-workspace:has(.robotics-field-editor-body[data-mobile-dock])
+  > .robotics-observation {
+  inset: 8px auto auto 8px;
+}
 .robotics-lab .robotics-field-editor-body[data-mobile-dock] {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) calc(
@@ -337,6 +520,20 @@
   justify-content: flex-start;
   border: 0;
   border-bottom: 1px solid #e1e6f0;
+}
+.robotics-lab [data-mobile-dock] .studio-field-selector {
+  min-height: 42px;
+  border: 0;
+}
+.robotics-lab [data-mobile-dock] .robotics-field-palette-card {
+  min-height: 108px;
+}
+.robotics-lab [data-mobile-dock] .robotics-field-palette-art {
+  flex-basis: 64px;
+  height: 64px;
+}
+.robotics-lab [data-mobile-dock] .robotics-field-palette-close {
+  display: none;
 }
 .robotics-lab [data-mobile-dock] .studio-field-dock-toggle {
   display: inline-flex;
@@ -437,6 +634,13 @@
 }
 
 @media (min-width: 901px) {
+  .studio-v29[data-section='field']
+    .robotics-field-editor-body:not([data-compact-dock='true'])
+    > .robotics-scene-inspector:not([hidden]) {
+    width: auto;
+    margin-left: 8px;
+    border-radius: 8px;
+  }
   .studio-v29[data-section='field'] .robotics-field-stage {
     border-width: 0;
   }

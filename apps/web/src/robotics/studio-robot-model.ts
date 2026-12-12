@@ -223,9 +223,12 @@ function trackDetail(
       maxX = Math.max(maxX, projected.x);
       maxY = Math.max(maxY, projected.y);
     }
+    // Panning a zoomed field should not fetch a higher tier for an off-screen robot.
+    if (maxX < -1 || minX > 1 || maxY < -1 || minY > 1) return;
     const pixels = Math.max((maxX - minX) * viewport.z, (maxY - minY) * viewport.w) / 2;
-    // Hysteresis keeps the same tyres and pivots visible during small zoom/pose changes.
-    if (pixels >= (wanted === 2 ? 100 : 124)) wanted = 2;
+    // The fitted observer spans ~205 CSS px. It shares the field's 29k triangles
+    // until the user zooms in. Hysteresis avoids swapping tiers during small motions.
+    if (pixels >= (wanted === 2 ? 220 : 256)) wanted = 2;
     else if (pixels >= (wanted >= 1 ? 46 : 56)) wanted = 1;
     else wanted = base;
     if (!requested.has(wanted)) loadDetail(wanted);
