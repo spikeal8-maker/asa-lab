@@ -123,8 +123,13 @@ it.each(['open', 'local', 'legacy-local', 'restore'] as const)(
     await act(async () => {
       controller.importDocument(edited);
     });
+    expect(readLocalThreeDDraft(window.localStorage, projectId)?.document).toEqual(edited);
     await act(async () => {
-      vi.advanceTimersByTime(650);
+      vi.advanceTimersByTime(59_999);
+    });
+    expect(requests.saveDraft).not.toHaveBeenCalled();
+    await act(async () => {
+      vi.advanceTimersByTime(1);
     });
     expect(requests.saveDraft).toHaveBeenCalledExactlyOnceWith(
       projectId,
@@ -134,6 +139,59 @@ it.each(['open', 'local', 'legacy-local', 'restore'] as const)(
     expect(controller.document).toEqual(edited);
   },
 );
+
+it('saves the newest revision at one minute, then supports immediate save and retry before submission', async () => {
+  const original = createEmptyThreeDDocument();
+  requests.openProject.mockResolvedValue({
+    ok: true,
+    data: { draft: { document: original, revision: 1 }, project: { title: 'Проба' }, versions: [] },
+  });
+  requests.saveDraft
+    .mockResolvedValueOnce({ ok: true, data: { draft: { revision: 2 } } })
+    .mockResolvedValueOnce({ ok: false, status: 503 })
+    .mockResolvedValueOnce({ ok: true, data: { draft: { revision: 3 } } });
+  let controller!: ThreeDProjectController;
+  function Editor() {
+    controller = useThreeDProject('one-minute');
+    return null;
+  }
+  await act(async () => root.render(createElement(Editor)));
+  const first = { ...original, nodes: [createThreeDNode('box', 'a')] };
+  const last = { ...first, nodes: [...first.nodes, createThreeDNode('sphere', 'b')] };
+  await act(async () => {
+    controller.importDocument(first);
+  });
+  await act(async () => {
+    vi.advanceTimersByTime(59_000);
+  });
+  await act(async () => {
+    controller.importDocument(last);
+  });
+  await act(async () => {
+    vi.advanceTimersByTime(999);
+  });
+  expect(requests.saveDraft).not.toHaveBeenCalled();
+  await act(async () => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(requests.saveDraft).toHaveBeenCalledExactlyOnceWith('one-minute', last, 1);
+  expect(controller.saveState).toBe('saved');
+  await act(async () => {
+    controller.importDocument(first);
+  });
+  await act(async () => controller.saveNow());
+  expect(controller.saveState).toBe('error');
+  expect(readLocalThreeDDraft(window.localStorage, 'one-minute')?.document).toEqual(first);
+  await act(async () => controller.retrySave());
+  expect(requests.saveDraft).toHaveBeenLastCalledWith('one-minute', first, 2);
+  expect(controller.serverRevision).toBe(3);
+  expect(controller.saveState).toBe('saved');
+  await act(async () => {
+    vi.advanceTimersByTime(120_000);
+  });
+  expect(requests.saveDraft).toHaveBeenCalledTimes(3);
+  expect(requests.createCheckpoint).not.toHaveBeenCalled();
+});
 
 it('ignores object key order but preserves node order and geometry in signatures', () => {
   const document = {
@@ -194,14 +252,14 @@ it('keeps newer geometry dirty after an older save and queues it with the confir
     controller.importDocument(firstEdit);
   });
   await act(async () => {
-    vi.advanceTimersByTime(650);
+    vi.advanceTimersByTime(60_000);
   });
   expect(requests.saveDraft).toHaveBeenLastCalledWith('ordered-save', firstEdit, 3);
   await act(async () => {
     controller.importDocument(latestEdit);
   });
   await act(async () => {
-    vi.advanceTimersByTime(650);
+    vi.advanceTimersByTime(60_000);
   });
   expect(requests.saveDraft).toHaveBeenCalledTimes(1);
   await act(async () => olderSave.resolve({ ok: true, data: { draft: { revision: 4 } } }));
@@ -277,7 +335,7 @@ it.each([true, false])(
       edited,
     );
     await act(async () => {
-      vi.advanceTimersByTime(650);
+      vi.advanceTimersByTime(60_000);
     });
     expect(requests.saveDraft).toHaveBeenLastCalledWith('save-evidence-test', edited, 2);
     await act(async () => autosaved.resolve({ ok: true, data: { draft: { revision: 3 } } }));

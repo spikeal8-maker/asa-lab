@@ -104,6 +104,24 @@
   white-space: nowrap;
 }
 
+button.asa3d-save-state.save-dirty {
+  justify-self: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid #a6d8ed;
+  border-radius: 16px;
+  background: #eaf8ff;
+  color: #075a80;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button.asa3d-save-state.save-dirty:hover,
+button.asa3d-save-state.save-dirty:focus-visible {
+  background: #d3f0ff;
+  border-color: #1681ab;
+}
+
 .asa3d-save-state svg {
   width: 14px;
   height: 14px;
@@ -2513,12 +2531,27 @@ button.asa3d-save-recovery {
     font-size: 13px;
   }
 
-  .asa3d-save-state {
+  .asa3d-header:has(button.asa3d-save-state) {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+
+  .asa3d-header span.asa3d-save-state,
+  .asa3d-save-recovery > span {
     display: none;
   }
 
+  .asa3d-header button.asa3d-save-state {
+    padding: 0 8px;
+    min-height: 32px;
+  }
+
+  .asa3d-save-recovery strong {
+    padding-left: 0;
+    border-left: none;
+  }
+
   .asa3d-mode-buttons {
-    grid-column: 2;
+    grid-column: -2;
     justify-self: end;
     padding-right: 4px;
   }

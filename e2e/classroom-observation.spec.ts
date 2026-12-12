@@ -108,6 +108,7 @@ test('teacher finds and opens genuine unassigned pupil work, reads real history 
         new URL(r.url()).pathname === `/api/projects/${project.id}/draft`,
     );
     await student.getByRole('button', { name: 'Параллелепипед', exact: true }).click();
+    await student.getByRole('button', { name: 'Сохранить проект', exact: true }).click();
     const savedDraft = await draftSave;
     expect(savedDraft.ok(), await savedDraft.text()).toBe(true);
     const revision = (await savedDraft.json()).draft.revision as number;

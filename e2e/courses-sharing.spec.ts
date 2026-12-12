@@ -208,6 +208,7 @@ async function saveProject(page: Page, module: 'electronics' | 'three-d') {
     });
     count = Number.parseInt(await page.locator('.asa3d-object-count').innerText(), 10) + 1;
     await page.getByRole('button', { name: 'Параллелепипед', exact: true }).click();
+    await page.getByRole('button', { name: 'Сохранить проект', exact: true }).click();
     await expect(page.locator('.asa3d-object-count')).toContainText(new RegExp(`^${count} `));
     await expect(page.locator('.asa3d-save-state')).toHaveClass(/save-saved/);
   } else {

@@ -239,6 +239,7 @@ test('learner solves an original Russian-64 task, reloads progress and receives 
   await expect(page.locator('.checkers-move-panel, .checkers-board-toolbar')).toContainText(
     'Искра',
   );
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
   await expect(page.locator('.editor-header-status')).toContainText('Сохранено', {
     timeout: 15_000,
   });
@@ -310,6 +311,7 @@ test('two players share one device, reload the local match and finish with a rem
     'data-orientation',
     'dark',
   );
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
   await expect(page.locator('.editor-header-status')).toContainText('Сохранено', {
     timeout: 15_000,
   });

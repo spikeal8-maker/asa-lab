@@ -1191,6 +1191,7 @@ function CheckersExperienceContent(props: CheckersModuleExperienceProps): JSX.El
         setHint(null);
         setSurface(resolveCheckersLandingSurface(project.scope, checkers.canManageClassroom));
       }}
+      {...(!activeClassGame ? { onSave: () => void checkers.saveNow() } : {})}
       onRename={(title) => void checkers.renameProject(title)}
       onModeChange={(mode) => {
         if (activeClassGame) {

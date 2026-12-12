@@ -212,7 +212,8 @@ async function editRealProject(page: Page, module: string) {
     const saveState = page.locator('.asa3d-save-state');
     await page.getByRole('button', { name: 'Параллелепипед', exact: true }).click();
     await expect(objectCount).toContainText(new RegExp(`^${expectedObjectCount} `));
-    await expect(saveState).toHaveClass(/save-(dirty|saving)/);
+    await expect(saveState).toHaveClass(/save-dirty/);
+    await page.getByRole('button', { name: 'Сохранить проект', exact: true }).click();
     await expect(saveState).toHaveClass(/save-saved/);
     await expect(saveState).toContainText('Все изменения сохранены');
   } else {
@@ -305,7 +306,8 @@ async function editCourseActivityProject(
     const saveState = page.locator('.asa3d-save-state');
     await page.getByRole('button', { name: 'Параллелепипед', exact: true }).click();
     await expect(objectCount).toContainText(new RegExp(`^${expectedObjectCount} `));
-    await expect(saveState).toHaveClass(/save-(dirty|saving)/);
+    await expect(saveState).toHaveClass(/save-dirty/);
+    await page.getByRole('button', { name: 'Сохранить проект', exact: true }).click();
     await expect(saveState).toHaveClass(/save-saved/);
     await expect(saveState).toContainText('Все изменения сохранены');
   } else {

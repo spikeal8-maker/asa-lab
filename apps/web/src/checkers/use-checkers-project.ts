@@ -13,6 +13,7 @@ import type {
   CheckersPuzzleAttempt,
 } from '@asa-lab/checkers';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMinuteDraftSave } from '../modules/use-minute-draft-save';
 import {
   api,
   type CheckersClassPlay,
@@ -211,13 +212,10 @@ export function useCheckersProject(projectId: string, user: PublicUser) {
   const [classPlay, setClassPlay] = useState<CheckersClassPlay<CheckersDocument> | null>(null);
   const [teacherFeedback, setTeacherFeedback] = useState<readonly CheckersTeacherFeedback[]>([]);
   const [saveStatus, setSaveStatus] = useState<CheckersSaveStatus>('saved');
-  const saveStatusRef = useRef<CheckersSaveStatus>('saved');
-  saveStatusRef.current = saveStatus;
   const [notice, setNotice] = useState<string | null>(null);
   const [botThinking, setBotThinking] = useState(false);
   const [botPlayerSide, setBotPlayerSide] = useState<'light' | 'dark'>('light');
   const [botPlayerSideKnown, setBotPlayerSideKnown] = useState(false);
-  const saveTimer = useRef<number | null>(null);
   const botTask = useRef(0);
   const documentVersion = useRef(0);
   const saveQueue = useRef<CheckersSaveQueue | null>(null);
@@ -448,30 +446,9 @@ export function useCheckersProject(projectId: string, user: PublicUser) {
     [canManageClassroom, project?.scope, projectId],
   );
 
-  useEffect(() => {
-    if (!document || saveStatus !== 'dirty') return;
-    if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => void persist(document, true), 700);
-    return () => {
-      if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
-    };
-  }, [document, persist, saveStatus]);
-
-  useEffect(() => {
-    const flush = (): void => {
-      const current = documentRef.current;
-      if (current && saveStatusRef.current === 'dirty') void persist(current, true);
-    };
-    const onVisibility = (): void => {
-      if (globalThis.document.visibilityState === 'hidden') flush();
-    };
-    globalThis.document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('pagehide', flush);
-    return () => {
-      globalThis.document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('pagehide', flush);
-    };
-  }, [persist]);
+  useMinuteDraftSave(saveStatus === 'dirty' ? document : null, (latest) => {
+    void persist(latest, true);
+  });
 
   const legalMoves = useMemo(
     () => (document?.game.result === '*' ? generateLegalCheckersMoves(document.game) : []),
@@ -705,22 +682,22 @@ export function useCheckersProject(projectId: string, user: PublicUser) {
         evidence.push(event);
       }
     }
-    commit(
-      {
-        ...document,
-        game: attempt.document,
-        education: {
-          ...document.education,
-          completedPuzzleIds: document.education.completedPuzzleIds.includes(attempt.puzzleId)
-            ? document.education.completedPuzzleIds
-            : [...document.education.completedPuzzleIds, attempt.puzzleId],
-          progress,
-          evidence: [...document.education.evidence, ...evidence],
-          lastActivityAt: nowIso(),
-        },
+    const completed: CheckersProjectDocument = {
+      ...document,
+      game: attempt.document,
+      education: {
+        ...document.education,
+        completedPuzzleIds: document.education.completedPuzzleIds.includes(attempt.puzzleId)
+          ? document.education.completedPuzzleIds
+          : [...document.education.completedPuzzleIds, attempt.puzzleId],
+        progress,
+        evidence: [...document.education.evidence, ...evidence],
+        lastActivityAt: nowIso(),
       },
-      'Задача решена. Доказательство добавлено в учебный прогресс.',
-    );
+    };
+    commit(completed, 'Задача решена. Доказательство добавлено в учебный прогресс.');
+    // A completed practice is a submission. Make it available to the teacher immediately.
+    void persist(completed, true);
   }
 
   function recordPuzzleFailure(
