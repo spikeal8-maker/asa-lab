@@ -25190,6 +25190,129 @@ parallel_lanes:
     - e2e/robotics-field-dock.spec.ts
     task:
       id: TASK-ROBOTICS-FIELD-DOCK-001
+      issue: 1408
+      original_issue: 1138
+      slice: STUDIO-V29-PANELS-AND-RENDERING
+      branch: main
+      base_branch: main
+      pr: null
+      pr_draft: false
+      status: in_progress
+      checkpoint: studio_v29_repair_selected
+      owner_acceptance: pending
+      owner_authorization: >-
+        On 2026-12-12 the owner explicitly approved this single #1408 repair in the
+        clean D:/ASA-Robotics-1212 clone, read-only coordination with D:/ASA-LAB,
+        recording this agreement here and integrating tested changes through GitHub
+        into main. Preserve the existing checkout and its uncommitted changes.
+      scope: >-
+        Follow-up to #1138. Compare with published Studio v29 on desktop and phone. Restore reliable
+        robot and arm rendering across tabs, independent panels, field selection,
+        object properties, tools, labels and catalogue. Verify program motion and
+        contacts against the Lab core and correct confirmed faults within this scope.
+        Keep Lab project and physics authority. No spatial qualification claim,
+        deployment, database action or changes to the earlier ramp assignment.
+      reference_sha: 9d5fdcbb93c1c218506fce6fa7d40175994a6fd5
+      planned_paths:
+        - apps/web/src/robotics/RoboticsLab.tsx
+        - apps/web/src/robotics/RobotAssemblyPanel.tsx
+        - apps/web/src/robotics/RobotFieldEditor.tsx
+        - apps/web/src/robotics/RobotFieldSpatialView.tsx
+        - apps/web/src/robotics/RobotField.tsx
+        - apps/web/src/robotics/StudioAssemblyInspector.tsx
+        - apps/web/src/robotics/StudioRoverCatalog.tsx
+        - apps/web/src/robotics/StudioIcon.tsx
+        - apps/web/src/robotics/studio-assembly-model.ts
+        - apps/web/src/robotics/studio-robot-model.ts
+        - apps/web/src/robotics/studio-field-assembly.ts
+        - apps/web/src/robotics/field-spatial-scene.ts
+        - apps/web/src/robotics/studio-assembly.css
+        - apps/web/src/robotics/studio-shell.css
+        - apps/web/src/robotics/studio-field.css
+        - apps/web/src/robotics/studio-panels.css
+        - apps/web/src/robotics/StudioPanels.tsx
+        - apps/web/src/robotics/RobotObjectInspector.tsx
+        - apps/web/src/robotics/StudioDrivePanel.tsx
+        - apps/web/src/robotics/field-catalog-view.ts
+        - apps/web/src/robotics/StudioFieldThumbnail.tsx
+        - apps/web/src/robotics/testing/studio-parity.browser.mjs
+        - apps/web/src/robotics/testing/field-catalog-view.spec.ts
+        - apps/web/src/robotics/testing/robotics-assembly-viewport.spec.ts
+        - apps/web/src/robotics/testing/robotics-field-spatial.spec.ts
+        - apps/web/src/robotics/testing/robotics-lab.spec.ts
+        - apps/web/src/robotics/testing/robotics-project-host.spec.ts
+        - apps/web/src/robotics/testing/robotics-field-assembly.spec.ts
+        - apps/web/src/robotics/testing/studio-garage.browser.mjs
+        - apps/web/src/robotics/testing/studio-motion.browser.mjs
+        - e2e/robotics-projects.spec.ts
+        - contexts/robotics/domain/studio-motion.ts
+        - tests/robotics/studio-motion.spec.ts
+      shared_path_coordination:
+        status: owner_approved
+        purpose: isolated_development_only
+        repository_origin: https://github.com/spikeal8-maker/asa-lab.git
+        author:
+          worktree: D:/ASA-Robotics-1212
+          branch: codex/robotics-studio-v29-1408
+        peer:
+          worktree: D:/ASA-LAB
+          repository_origin: https://github.com/spikeal8-maker/asa-lab
+          branch: fix/robotics-studio-robot-parity
+          head: 0e9aac13c3a7b8a79a54fee7a24247402f8b31dc
+          path_sha256:
+            apps/web/src/robotics/RoboticsLab.tsx: b13e1495e74a49f4156132f8e5b87ae662d57538fcfba7fc1ba88348172a0cee
+            apps/web/src/robotics/RobotAssemblyPanel.tsx: 0e7fa8391124db21540b0533b6e0a34feb668fa961829023fa952a52e32f6cf4
+            apps/web/src/robotics/RobotFieldEditor.tsx: a724690209741eac291a14f532e7c61e1efbd6efcfabad36a44ae0868fb00f0f
+            apps/web/src/robotics/RobotFieldSpatialView.tsx: d450f1b39537095cc4bddbb830061db7c853eef94dd44ce7239620e4dbc6bbf7
+            apps/web/src/robotics/RobotField.tsx: 4df5182f885c73dd36d43600830005907eb81da2565c20f64482b4502a43a63e
+            apps/web/src/robotics/StudioAssemblyInspector.tsx: 00dea66f866ab26f5c2f2d213d779422a45f5c498b00dd4324cac001777b5b14
+            apps/web/src/robotics/StudioRoverCatalog.tsx: 7ab3fffbba146431f71d03c47f91c62c7c572d877f1fc00f09458abebf628655
+            apps/web/src/robotics/StudioIcon.tsx: 9e59dc4218f49297a5a4b664db557ccb4049610bd2b94b7b2104a5710251d4ab
+            apps/web/src/robotics/studio-assembly-model.ts: 20bb82e0449ad34bedbadb90b4d962fc2e821070b2f86b16cd2042d6aa06a1d9
+            apps/web/src/robotics/studio-robot-model.ts: 118e5c7ba2e650d73f5507cc5fab0d7de748a02eda229e3fb1c532509c06f4f2
+            apps/web/src/robotics/studio-field-assembly.ts: 3093ba8181efce06486d83ca0db5f3a310ad6f3afc7fe01a4f69bb2d1b7ad0e4
+            apps/web/src/robotics/field-spatial-scene.ts: 15745b0d843dee71202ec752aa522c5e0f90e595f1492019df30a6f84ade935f
+            apps/web/src/robotics/studio-assembly.css: 7e548c5961d16050f4428a960e335ef65a80d4b80b569630ccefc03ef22d9357
+            apps/web/src/robotics/studio-shell.css: 7a5b2e194b46d3f089858ab0795d37dc7af57bb2c032df557083119e770ae5fb
+            e2e/robotics-projects.spec.ts: 4d557aa8efe48e885d721101da5387d8c24f2eec71967309272955f4016367d6
+        paths:
+          - apps/web/src/robotics/RoboticsLab.tsx
+          - apps/web/src/robotics/RobotAssemblyPanel.tsx
+          - apps/web/src/robotics/RobotFieldEditor.tsx
+          - apps/web/src/robotics/RobotFieldSpatialView.tsx
+          - apps/web/src/robotics/RobotField.tsx
+          - apps/web/src/robotics/StudioAssemblyInspector.tsx
+          - apps/web/src/robotics/StudioRoverCatalog.tsx
+          - apps/web/src/robotics/StudioIcon.tsx
+          - apps/web/src/robotics/studio-assembly-model.ts
+          - apps/web/src/robotics/studio-robot-model.ts
+          - apps/web/src/robotics/studio-field-assembly.ts
+          - apps/web/src/robotics/field-spatial-scene.ts
+          - apps/web/src/robotics/studio-assembly.css
+          - apps/web/src/robotics/studio-shell.css
+          - e2e/robotics-projects.spec.ts
+    revisions:
+      kind: observed_snapshot
+      convergence_baseline_sha: 08b17a6e50a55dfb51b80ac06c8c3e2abb321dbb
+      head_sha: null
+      observed_at: '2026-12-12T19:14:56Z'
+      main:
+        branch: main
+        sha: 08b17a6e50a55dfb51b80ac06c8c3e2abb321dbb
+      observation_note: >-
+        Separate clones and indexes. Fetch main and recheck both checkouts,
+        file identities, peer hashes and exact candidate checks before integration.
+    gates:
+      focused:
+        workflow: Robotics Studio workspace
+        commands:
+          - pnpm test:robotics
+      general:
+        workflow: ASA Lab Governance and Code Gates
+        commands:
+          - pnpm gate:repository
+    previous_task:
+      id: TASK-ROBOTICS-FIELD-DOCK-001
       owner_task: ROBOTICS-FIELD-DOCK-001
       issue: 1138
       parent_issue: 1071
@@ -25253,7 +25376,7 @@ parallel_lanes:
         independent source and runtime review, mandatory required CI on final SHA; ordinary merge and post-merge check.
       deployment: existing_4630_ui_hmr_only
       database_actions: none
-    revisions:
+    previous_revisions:
       kind: observed_snapshot
       convergence_baseline_sha: ae26ce4fd20a37d16f3c4f52bc5b2854f2107311
       head_sha: null
@@ -25263,7 +25386,7 @@ parallel_lanes:
         sha: ae26ce4fd20a37d16f3c4f52bc5b2854f2107311
       observation_note: Dated registration snapshot; fetch main freshly before any product writes and recheck HEAD, paths, and peer hashes. Not
         physics acceptance.
-    gates:
+    previous_gates:
       focused:
         workflow: ASA Lab Governance and Code Gates
         commands:
