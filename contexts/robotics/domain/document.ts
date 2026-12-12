@@ -1,20 +1,73 @@
+import { studioRobotGeometry } from './studio-geometry.js';
+export { studioRobotGeometry, STUDIO_EV3_ROBOT } from './studio-geometry.js';
 import {
   parseElectronicsEngineDocument,
   type ElectronicsEngineDocument,
 } from '@asa-lab/electronics/engine';
 import { parseRoboticsWorldDocument, type RoboticsWorldDocument } from './world.js';
-import { extendRoboticsWorld, isRoboticsWorldV3 } from './world-document.js';
+import {
+  createRoboticsWorldDocument,
+  decodeRobotCalibration,
+  extendRoboticsWorld,
+  isRoboticsWorldV3,
+} from './world-document.js';
+import { STUDIO_DRIVE_MAX_SOURCE_LENGTH, type StudioDriveProgram } from './studio-drive.js';
+import { parseStudioBlockWorkspace } from './studio-blocks.js';
+import { parseStudioAssembly, type StudioAssemblyDocument } from './studio-assembly.js';
 
-export { createInitialRoboticsProject } from './default-project.js';
+export {
+  parseStudioAssembly,
+  STUDIO_N20_ROBOT,
+  STUDIO_ARM_SENSORS,
+  STUDIO_ARM_TOOLS,
+  STUDIO_ASSEMBLY_PARTS,
+  type StudioArmSensor,
+  type StudioArmTool,
+  type StudioAssemblyDocument,
+} from './studio-assembly.js';
+
+export { createInitialRoboticsProject, createStudioRoboticsProject } from './default-project.js';
+export {
+  STUDIO_DRIVE_EXAMPLES,
+  studioExampleWorkspace,
+  type StudioDriveExample,
+} from './studio-examples.js';
+export {
+  createStudioBlockWorkspace,
+  generateStudioBlockCpp,
+  generateStudioBlockPython,
+  parseStudioBlockWorkspace,
+  type StudioBlockWorkspace,
+} from './studio-blocks.js';
+export {
+  prepareStudioDriveProject,
+  studioHardwareError,
+  studioRoverAssemblyError,
+  STUDIO_DRIVE_EXAMPLE,
+  STUDIO_EV3_MARK_EXAMPLE,
+  STUDIO_SONAR_DRIVE_EXAMPLE,
+  STUDIO_DRIVE_MAX_SOURCE_LENGTH,
+  type StudioDriveProgram,
+} from './studio-drive.js';
+export { createStudioMotion, STUDIO_MOTION_RPM } from './studio-motion.js';
+export {
+  createStudioArmPlayback,
+  parseStudioArmProgram,
+  type StudioArmProgram,
+} from './studio-arm-program.js';
 export type { RoboticsWorldDocument } from './world.js';
 
 /** Authored source only. Project Core owns identity, title, rights and revision. */
 export interface RoboticsProject {
+  readonly studioAssembly?: StudioAssemblyDocument;
+  /** Manual calibration, parked while Studio drives the actual CAD chassis. */
+  readonly arduinoRobot?: RoboticsWorldDocument['robot'];
   readonly schemaVersion: 2 | 3;
   /** Legacy local-document label, independent of the account Project.title. */
   readonly title: string;
   readonly circuit: ElectronicsEngineDocument;
   readonly world: RoboticsWorldDocument;
+  readonly studioDrive?: StudioDriveProgram;
 }
 
 export type RoboticsProjectParseResult =
@@ -50,13 +103,89 @@ export function parseRoboticsProject(value: unknown): RoboticsProjectParseResult
     const electrical = parseElectronicsEngineDocument(source.circuit);
     if (!electrical.ok) return { ok: false, message: `Схема: ${electrical.message}` };
     const circuit = structuredClone(electrical.document);
+    let studioDrive: StudioDriveProgram | undefined;
+    if (source.studioDrive !== undefined) {
+      const drive = source.studioDrive as Partial<StudioDriveProgram> | null;
+      if (
+        !drive ||
+        typeof drive !== 'object' ||
+        Array.isArray(drive) ||
+        typeof drive.active !== 'boolean' ||
+        typeof drive.source !== 'string' ||
+        drive.source.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH ||
+        (drive.pythonEdited !== undefined && typeof drive.pythonEdited !== 'boolean') ||
+        (drive.cppSource !== undefined &&
+          (typeof drive.cppSource !== 'string' ||
+            drive.cppSource.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH)) ||
+        (drive.cppEdited !== undefined && typeof drive.cppEdited !== 'boolean') ||
+        (drive.mode === 'cpp' && typeof drive.cppSource !== 'string') ||
+        (drive.mode !== undefined &&
+          drive.mode !== 'blocks' &&
+          drive.mode !== 'python' &&
+          drive.mode !== 'cpp') ||
+        (drive.mode === 'blocks' && !drive.workspace)
+      )
+        throw new Error('Некорректный документ простой программы.');
+      studioDrive = {
+        active: drive.active,
+        source: drive.source,
+        ...(drive.cppSource === undefined ? {} : { cppSource: drive.cppSource }),
+        ...(drive.cppEdited === undefined ? {} : { cppEdited: drive.cppEdited }),
+        ...(drive.pythonEdited === undefined ? {} : { pythonEdited: drive.pythonEdited }),
+        ...(drive.mode === undefined ? {} : { mode: drive.mode }),
+        ...(drive.workspace === undefined
+          ? {}
+          : { workspace: parseStudioBlockWorkspace(drive.workspace) }),
+      };
+    }
+    const studioAssembly =
+      source.studioAssembly !== undefined
+        ? parseStudioAssembly(source.studioAssembly)
+        : studioDrive?.active
+          ? // Early simple projects ran on four AA cells even though their inspector
+            // showed the newer pack. Materialise that choice before any part edit.
+            parseStudioAssembly({
+              version: 1,
+              selected: 'user',
+              arms: {},
+              rovers: { user: { parts: { battery: 'battery-4aa' } } },
+            })
+          : undefined;
+    // Legacy files could select EV3 or N20 while retaining the TT chassis.
+    const standardTT = createRoboticsWorldDocument().robot;
+    const legacyRound =
+      studioAssembly?.selected === 'round' &&
+      (Object.keys(standardTT) as (keyof typeof standardTT)[]).every(
+        (k) => world.world.robot[k] === standardTT[k],
+      );
+    const normalized =
+      studioAssembly && (studioDrive?.active || legacyRound)
+        ? parseRoboticsWorldDocument({
+            ...world.world,
+            robot: studioRobotGeometry(studioAssembly, world.world.robot),
+          })
+        : world;
+    if (!normalized.ok) return normalized;
+    const arduinoRobot =
+      studioDrive?.active && source.arduinoRobot !== undefined
+        ? decodeRobotCalibration(source.arduinoRobot)
+        : studioDrive?.active &&
+            studioAssembly?.selected === 'user' &&
+            (Object.keys(standardTT) as (keyof typeof standardTT)[]).some(
+              (k) => world.world.robot[k] !== normalized.world.robot[k],
+            )
+          ? world.world.robot
+          : undefined;
     return {
       ok: true,
       project: {
         schemaVersion: source.schemaVersion === 3 ? 3 : 2,
         title: source.title,
         circuit: { ...circuit, simulation: { ...circuit.simulation, running: false } },
-        world: world.world,
+        world: normalized.world,
+        ...(studioAssembly ? { studioAssembly } : {}),
+        ...(arduinoRobot ? { arduinoRobot } : {}),
+        ...(studioDrive ? { studioDrive } : {}),
       },
     };
   } catch (error) {

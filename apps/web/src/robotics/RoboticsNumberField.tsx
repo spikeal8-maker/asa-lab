@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
 const rounded = (value: number) => Math.round(value * 10000) / 10000;
 
@@ -30,6 +30,11 @@ export function RoboticsNumberField({
 }) {
   const [draft, setDraft] = useState(String(rounded(value)));
   const [error, setError] = useState<string | null>(null);
+  const errorId = useId();
+  const errorRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (error) errorRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [error]);
   useEffect(() => {
     setDraft(String(rounded(value)));
     setError(null);
@@ -78,6 +83,7 @@ export function RoboticsNumberField({
         type="number"
         aria-label={label}
         aria-invalid={Boolean(error)}
+        aria-describedby={error ? errorId : undefined}
         value={draft}
         min={min}
         max={max}
@@ -112,7 +118,7 @@ export function RoboticsNumberField({
         }}
       />
       {error ? (
-        <small className="robotics-field-error" role="alert">
+        <small id={errorId} ref={errorRef} className="robotics-field-error" role="alert">
           {error}
         </small>
       ) : null}

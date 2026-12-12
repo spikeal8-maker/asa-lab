@@ -1,0 +1,126 @@
+ASA Robotics Studio — CAD downloads for ready robot assemblies
+Source: spikeal8-maker/asa-robotics-studio@9d5fdcbb93c1c218506fce6fa7d40175994a6fd5
+https://github.com/spikeal8-maker/asa-robotics-studio/tree/9d5fdcbb93c1c218506fce6fa7d40175994a6fd5
+
+ASA fabrication files retain their original terms. Files are reproduced as distributed
+by the Studio component inspector from assets/wheel-v21, assets/round-v9,
+assets/wheels-v6, src/user-chassis.js, src/fabrication.js and
+src/battery-holder-prepared-v7.js. File selection follows src/fabrication-selection-v6.js.
+CAD validation does not establish physical acceptance of the assembled robot.
+
+Original CAD files are unchanged copies from assets/cad:
+- 3777 and 3802 TT gearmotors and named battery holders: Adafruit Industries, MIT.
+  https://github.com/adafruit/Adafruit_CAD_Parts
+- JetBot chassis: NVIDIA CORPORATION, MIT. https://github.com/NVIDIA-AI-IOT/jetbot
+- Arduino Uno CAD archive: Arduino, CC BY-SA 4.0.
+  https://docs.arduino.cc/hardware/uno-rev3/
+- HC-SR04 and L298N: Charles Fox and FreeCAD-library contributors, CC BY 3.0.
+  SG90: Wladimir Garces and FreeCAD-library contributors, CC BY 3.0.
+  https://github.com/FreeCAD/FreeCAD-library
+- N20 and TB6612 models: SparkFun Electronics, CC BY-SA 4.0.
+  https://github.com/sparkfun/3D_Models
+- Holder-2x18650: Ilia O. / Makers Pet, Apache 2.0. ASA prepared the separate
+  countersunk holder CAD model. https://github.com/makerspet/store/tree/b0310d69beb8687a8eecd0ba3dda3a25e93e1d64/BAT-HLD-2X18650
+
+https://creativecommons.org/licenses/by/3.0/
+https://creativecommons.org/licenses/by-sa/4.0/
+https://www.apache.org/licenses/LICENSE-2.0
+MIT License
+
+Copyright (c) 2016 Adafruit Industries
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+Copyright (c) 2019, NVIDIA CORPORATION. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+SparkFun License Information
+============================
+
+SparkFun uses two different licenses for our files — one for hardware and one for code.
+
+Hardware
+---------
+
+**SparkFun hardware (including 3D models) is released under [Creative Commons Share-alike 4.0 International](http://creativecommons.org/licenses/by-sa/4.0/).**
+
+Note: This is a human-readable summary of (and not a substitute for) the [license](http://creativecommons.org/licenses/by-sa/4.0/legalcode).
+
+You are free to:
+
+Share — copy and redistribute the material in any medium or format
+Adapt — remix, transform, and build upon the material
+for any purpose, even commercially.
+The licensor cannot revoke these freedoms as long as you follow the license terms.
+Under the following terms:
+
+Attribution — You must give appropriate credit, provide a link to the license, and indicate if changes were made. You may do so in any reasonable manner, but not in any way that suggests the licensor endorses you or your use.
+ShareAlike — If you remix, transform, or build upon the material, you must distribute your contributions under the same license as the original.
+No additional restrictions — You may not apply legal terms or technological measures that legally restrict others from doing anything the license permits.
+Notices:
+
+You do not have to comply with the license for elements of the material in the public domain or where your use is permitted by an applicable exception or limitation.
+No warranties are given. The license may not give you all of the permissions necessary for your intended use. For example, other rights such as publicity, privacy, or moral rights may limit how you use the material.
+
+
+Code
+--------
+
+**SparkFun code, firmware, and software is released under the MIT License(http://opensource.org/licenses/MIT).**
+
+The MIT License (MIT)
+
+Copyright (c) 2016 SparkFun Electronics
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+L298N motor driver module 3D model (make_l298n.py, L298N.FCStd, L298N.step, L298N.stl, L298N.png)
+
+This work is licensed under the Creative Commons Attribution 3.0 Unported License (CC BY 3.0).
+To view a copy of this license, visit https://creativecommons.org/licenses/by/3.0/
+
+You are free to share and adapt this work for any purpose, including commercially,
+provided you give appropriate credit, link to the license, and indicate if changes were made.
+
+
+This project's hardware is licensed under the Creative Commons Attribution-ShareAlike 4.0 International License. To view a copy of this license, visit https://creativecommons.org/licenses/by-sa/4.0/deed.en

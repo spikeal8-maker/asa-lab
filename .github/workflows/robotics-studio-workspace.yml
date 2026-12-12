@@ -1,0 +1,147 @@
+name: Robotics Studio workspace
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'apps/web/src/robotics/**'
+      - 'contexts/robotics/**'
+      - 'tests/robotics/**'
+      - 'tools/robotics/**'
+      - 'e2e/robotics-projects.spec.ts'
+      - '.github/workflows/robotics-studio-workspace.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: robotics-studio-workspace-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  workspace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: docker.io/library/postgres@sha256:e9243ab06e47223dedeb3c129fa9ece8d37f506bdc6ee943afb9335f98bb4854
+        env:
+          POSTGRES_DB: robotics_workspace_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: workspace-ci-test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d robotics_workspace_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      ASA_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      VITE_ASA_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      NX_DAEMON: 'false'
+      NX_SKIP_NX_CACHE: 'true'
+      TEST_DATABASE_URL: postgresql://postgres:workspace-ci-test@127.0.0.1:5432/robotics_workspace_test
+      APP_TEST_DATABASE_URL: postgresql://asalab_app:workspace-ci-test@127.0.0.1:5432/robotics_workspace_test
+      MIGRATION_DATABASE_URL: postgresql://postgres:workspace-ci-test@127.0.0.1:5432/robotics_workspace_test
+      MIGRATION_EXPECT_DATABASE: robotics_workspace_test
+      MIGRATION_CONFIRM: APPLY:robotics_workspace_test
+      ASA_SEED_DEMO: 'false'
+      NODE_ENV: test
+      ASA_WEB_PORT: '4612'
+      ASA_WEB_ORIGIN: http://127.0.0.1:4612
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Build the exact candidate
+        id: build
+        env:
+          NODE_ENV: production
+        run: |
+          test "$(git rev-parse HEAD)" = "$ASA_BUILD_REVISION"
+          pnpm exec nx run-many -t build --projects=api,web --parallel=2
+          node -e 'if (require("./apps/web/dist/build-metadata.json").revision !== process.env.ASA_BUILD_REVISION) process.exit(1)'
+      - name: Check browser types
+        run: pnpm exec tsc -p apps/web/tsconfig.json --noEmit
+      - name: Check robotics physics, hardware, assemblies, programs and storage
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          mkdir -p reports/robotics
+          pnpm exec vitest run --maxWorkers=2 tests/robotics/ contexts/robotics/testing apps/web/src/robotics/testing \
+            --reporter=default --reporter=junit --outputFile.junit=reports/robotics/vitest.xml
+      - name: Verify on-demand loading, custom assemblies and touch controls in Chromium
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node apps/web/src/robotics/testing/studio-garage.browser.mjs
+      - name: Verify local save, reload, pause, resume and reset for TT, N20 and EV3
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node apps/web/src/robotics/testing/studio-motion.browser.mjs
+      - name: Set up the isolated account database
+        id: database
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          pnpm db:migrate
+          psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -c "ALTER ROLE asalab_app WITH LOGIN PASSWORD 'workspace-ci-test'"
+      - name: Fetch the pinned Studio reference for browser comparison
+        id: reference
+        if: ${{ !cancelled() && steps.database.outcome == 'success' }}
+        run: |
+          reference="$RUNNER_TEMP/studio-v29.html"
+          curl --fail --location --retry 2 --output "$reference" https://raw.githubusercontent.com/spikeal8-maker/asa-robotics-studio/9d5fdcbb93c1c218506fce6fa7d40175994a6fd5/main.html
+          echo "c4c308fa21e1b40e486e52a34b5e011f8d0d228a03564c6dd617cb277f70beba  $reference" | sha256sum --check --strict
+          echo "ASA_STUDIO_REFERENCE_FILE=$reference" >> "$GITHUB_ENV"
+      - name: Test all robotics projects in the built portal and compare with v29
+        if: ${{ !cancelled() && steps.reference.outcome == 'success' }}
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT_FILE: reports/robotics/portal.xml
+        run: >-
+          pnpm exec playwright test e2e/robotics-projects.spec.ts
+          --workers=1 --retries=0 --reporter=list,junit
+      - name: Summarise the tested revision and browser downloads
+        if: always()
+        run: |
+          python3 - <<'PYTHON' >> "$GITHUB_STEP_SUMMARY"
+          import json, os, xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          print("## Робототехника ASA Lab")
+          print(f"\nКоммит `{os.environ['ASA_BUILD_REVISION']}`\n")
+          print("| Проверка | Пройдено | Ошибок | Пропущено |")
+          print("| --- | ---: | ---: | ---: |")
+          for label, name in (("Модульные и интеграционные", "vitest"), ("Портал в Chromium", "portal")):
+              path = Path(f"reports/robotics/{name}.xml")
+              if not path.exists():
+                  print(f"| {label} | Нет отчёта | — | — |")
+                  continue
+              cases = ET.parse(path).findall(".//testcase")
+              failed = sum(c.find("failure") is not None or c.find("error") is not None for c in cases)
+              skipped = sum(c.find("skipped") is not None for c in cases)
+              print(f"| {label} | {len(cases) - failed - skipped} | {failed} | {skipped} |")
+          stats = Path("e2e/artifacts/robotics-studio-workspace/robot-model-transfers.json")
+          if stats.exists():
+              samples = json.loads(stats.read_text())
+              assets = {p.name: p.stat().st_size for p in Path("apps/web/dist/assets").glob("studio-*.glb")}
+              size = sum(assets[f] for f in samples["coldStart"])
+              repeats = sum(f.startswith("studio-ev3-") for f in samples["requestsOnReturn"])
+              print(f"\nПри открытии поля 1440 × 900 запрошено {size:,} байт моделей TT до сжатия.")
+              print(f"Повторных запросов EV3 при переходе из конструктора на поле и обратно — {repeats}.")
+          PYTHON
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: robotics-studio-workspace-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            e2e/artifacts/robotics-studio-workspace
+            e2e/artifacts/robotics-projects
+            reports/robotics
+            reports/playwright
+            apps/web/dist/build-metadata.json
+          retention-days: 14
