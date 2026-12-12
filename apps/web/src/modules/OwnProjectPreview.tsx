@@ -5,6 +5,8 @@ import type { ObservationFreeProjectPreview } from '../classroom-observation-api
 import { PortalLink } from '../components/PortalLink';
 import { ViewIcon } from '../electronics/workbench-icons';
 import { ProjectPreviewDialog } from './ProjectPlaybackStage';
+import { ProjectActionIcon } from './ProjectActionIcon';
+import type { ProjectCardMenuItem } from './ProjectCard';
 
 const SavedViewer = lazy(() =>
   import('../components/ClassroomSubmittedProjectPreview')
@@ -16,6 +18,7 @@ interface CoverProps {
   project: Project;
   className: string;
   editor: { href: string; onNavigate: () => void };
+  publication?: ProjectCardMenuItem | undefined;
   children: ReactNode;
   redundantEditorLink?: boolean;
 }
@@ -24,6 +27,7 @@ export function ProjectCover({
   project,
   className,
   editor,
+  publication,
   children,
   redundantEditorLink,
 }: CoverProps) {
@@ -61,6 +65,14 @@ export function ProjectCover({
           key={project.id}
           project={project}
           editor={editor}
+          publication={
+            project.scope === 'personal' &&
+            project.status === 'active' &&
+            !project.isLearningWork &&
+            !project.privateClassroomCopy
+              ? publication
+              : undefined
+          }
           onClose={() => setOpen(false)}
         />
       )}
@@ -71,10 +83,12 @@ export function ProjectCover({
 function OwnProjectDialog({
   project,
   editor,
+  publication,
   onClose,
 }: {
   project: Project;
   editor: CoverProps['editor'];
+  publication: CoverProps['publication'];
   onClose: () => void;
 }) {
   const [saved, setSaved] = useState<ObservationFreeProjectPreview | null>(null);
@@ -140,10 +154,25 @@ function OwnProjectDialog({
       ) : (
         loading
       )}
-      <div className="work-preview-actions">
-        <PortalLink className="btn-secondary" {...editor}>
+      <div className="work-preview-actions own-preview-actions">
+        <PortalLink className="own-preview-editor" {...editor}>
           Открыть в редакторе
         </PortalLink>
+        {saved && publication && (
+          <button
+            type="button"
+            className="btn-primary"
+            aria-haspopup="dialog"
+            disabled={publication.disabled}
+            onClick={() => {
+              onClose();
+              publication.onSelect();
+            }}
+          >
+            <ProjectActionIcon label="Публикация" />
+            Опубликовать
+          </button>
+        )}
       </div>
     </ProjectPreviewDialog>
   );

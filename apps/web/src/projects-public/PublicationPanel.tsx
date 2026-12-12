@@ -19,6 +19,7 @@ const StudentPublicationAuthor = lazy(() =>
 
 export function PublicationPanel({
   projectId,
+  cover,
   moduleKey,
   sourceRevision = null,
   metadata,
@@ -26,6 +27,7 @@ export function PublicationPanel({
   onBusyChange,
 }: {
   readonly projectId: string;
+  readonly cover?: string | null;
   readonly moduleKey?: string;
   readonly sourceRevision?: number | null;
   readonly metadata: PublicationMetadata;
@@ -240,7 +242,18 @@ export function PublicationPanel({
       aria-labelledby="publication-panel-title"
       data-testid="publication-panel"
     >
-      <h3 id="publication-panel-title">Публикация</h3>
+      {cover && status && !loading && status.reasonCode !== 'preview_required' && (
+        <img
+          key={cover}
+          className="project-publish-cover"
+          src={cover}
+          alt="Обложка сохранённой версии"
+          onError={(event) => {
+            event.currentTarget.hidden = true;
+          }}
+        />
+      )}
+      <h3 id="publication-panel-title">В разделе «Проекты»</h3>
       {loading ? <p role="status">Проверяем состояние публикации…</p> : null}
       {status && !loading ? (
         <>
@@ -265,12 +278,17 @@ export function PublicationPanel({
             <p className="publication-published-at">{time.dateTime(publication.publishedAt)}</p>
           ) : null}
           <p className="publication-help">
-            Название, описание, теги и лицензия из этой формы попадут в публикацию вместе с
-            сохранённой версией проекта. Изменения в редакторе станут публичными только после
-            обновления публикации.{' '}
+            В каталог попадут сохранённая версия и данные из формы. Правки появятся после обновления
+            публикации.{' '}
             {moduleKey === 'robotics'
               ? 'В публичном просмотре будут доступны сохранённое поле и конструкция робота.'
-              : 'Если есть программа Arduino, она также станет доступна для просмотра и запуска.'}
+              : moduleKey === 'three-d'
+                ? 'Модель можно будет вращать и приближать.'
+                : moduleKey === 'blocks'
+                  ? 'Посетители смогут запустить проект Scratch.'
+                  : moduleKey === 'electronics' || !moduleKey
+                    ? 'Если есть программа Arduino, она также станет доступна для просмотра и запуска.'
+                    : null}
           </p>
           {status.moderationReason ? (
             <p
@@ -316,12 +334,10 @@ export function PublicationPanel({
                 disabled={blocked}
                 onChange={(event) => void consent(event.currentTarget.checked)}
               />
-              Разрешить получение проекта
+              <span>Разрешить получение проекта</span>
               <small>
-                {' '}
-                Для поддерживаемых типов и лицензий другие пользователи смогут добавить
-                опубликованную версию в свои проекты с разрешения платформы и класса. Личный
-                черновик останется приватным.
+                Другие пользователи смогут добавить к себе опубликованную версию, если это разрешают
+                лицензия, платформа и класс. Черновик останется приватным.
               </small>
             </label>
           ) : null}

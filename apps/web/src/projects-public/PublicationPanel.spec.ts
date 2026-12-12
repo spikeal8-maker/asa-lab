@@ -238,6 +238,48 @@ it.each([
   expect(publicProjectsApi.publish).not.toHaveBeenCalled();
 });
 
+it('keeps publication separate from saving properties and explains the actual 3D viewer', async () => {
+  const project = {
+    id: projectId,
+    moduleKey: 'three-d',
+    ...metadata,
+    snapshotRevision: 7,
+  } as Project;
+  const onSaved = vi.fn();
+  await act(async () =>
+    root.render(
+      createElement(ProjectProperties, {
+        project,
+        onClose: vi.fn(),
+        onSaved,
+        initialSection: 'publication',
+      }),
+    ),
+  );
+  expect(host.querySelector('.project-publish-cover')?.getAttribute('src')).toBe(
+    `/api/projects/${projectId}/snapshot?rev=7`,
+  );
+  expect(host.querySelector('.publication-help')?.textContent).toContain('вращать и приближать');
+  expect(host.textContent).not.toContain('Arduino');
+  expect(host.textContent).not.toContain('Сохранить свойства');
+  expect(host.querySelector('[data-testid="publication-publish"]')?.textContent).toBe(
+    'Обновить публикацию',
+  );
+  await act(async () => {
+    host.querySelector('form')!.requestSubmit();
+  });
+  expect(publicProjectsApi.publish).not.toHaveBeenCalled();
+  expect(onSaved).not.toHaveBeenCalled();
+  await publish();
+  expect(publicProjectsApi.publish).toHaveBeenCalledExactlyOnceWith(projectId, metadata);
+});
+
+it('describes the Scratch player without promising Arduino code', async () => {
+  await render('blocks');
+  expect(host.querySelector('.publication-help')?.textContent).toContain('Scratch');
+  expect(host.querySelector('.publication-help')?.textContent).not.toContain('Arduino');
+});
+
 it('receives Robotics identity through ProjectProperties and describes only the public view', async () => {
   const project = { id: projectId, moduleKey: 'robotics', ...metadata } as Project;
   await act(async () =>

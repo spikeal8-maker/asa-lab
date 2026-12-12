@@ -1187,8 +1187,14 @@ test('real 3D editor creates the Project and its raster, then UI publication sho
     const toolsBox = (await header.locator('.public-three-d-tools').boundingBox())!;
     expect(titleBox.x + titleBox.width).toBeLessThanOrEqual(toolsBox.x);
     expect(titleBox.y).toBeLessThan(toolsBox.y + toolsBox.height);
-    await page.keyboard.press('Escape');
+    await preview.getByRole('button', { name: 'Опубликовать', exact: true }).click();
     await expect(preview).toHaveCount(0);
+    const settings = page.getByRole('dialog', { name: 'Публикация проекта', exact: true });
+    await expect(settings.getByTestId('publication-publish')).toHaveText('Обновить публикацию');
+    await expect(settings.getByLabel('Имя проекта', { exact: true })).toBeInViewport();
+    await expect(settings.getByRole('button', { name: 'Сохранить свойства' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(settings).toHaveCount(0);
     await expect(open).toBeFocused();
   }
   expect((await (await page.request.get(`/api/projects/${projectId}`)).json()).draft).toEqual(

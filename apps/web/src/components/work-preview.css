@@ -116,6 +116,34 @@
   background: var(--asa-slate-100, #eef4f6);
   color: var(--ink, #273f4d);
 }
+.modal.work-preview .own-preview-actions {
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.modal.work-preview .own-preview-actions :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.own-preview-actions .own-preview-editor {
+  color: var(--asa-blue-700, #0067a1);
+  text-decoration: none;
+}
+.own-preview-actions .own-preview-editor:hover {
+  background: var(--asa-slate-100, #eef4f6);
+  text-decoration: underline;
+}
+@media (max-width: 430px) {
+  .modal.work-preview .own-preview-actions :is(a, button) {
+    flex: 1 1 100%;
+  }
+}
 .work-preview-form,
 .work-preview-task {
   padding-block: 10px;
