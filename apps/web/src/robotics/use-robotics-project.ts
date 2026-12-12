@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
 import { analyseArduinoSourceSupport } from '@asa-lab/electronics';
 import {
+  prepareStudioDriveProject,
+  parseStudioAssembly,
+  STUDIO_DRIVE_MAX_SOURCE_LENGTH,
+  studioRobotGeometry,
+  type StudioAssemblyDocument,
+  type StudioDriveProgram,
+} from '@asa-lab/robotics/document';
+import {
   api,
   type Project,
   type ProjectDraft,
@@ -8,6 +16,8 @@ import {
   type SchematicDocument,
 } from '../api';
 import type { EditorPersistenceIssue } from '../components/editor-chrome/EditorPersistenceIndicator';
+import { reportClientDiagnostic } from '../client-diagnostics';
+import { WorkbenchAutosaveScheduler } from '../electronics/workbench-autosave';
 import { readArduinoProgramState } from '../electronics/arduino-program-state';
 import { cloneJson } from '../electronics/workbench-geometry';
 import { retainAnnotationVersion } from '../electronics/workbench-annotations';
@@ -22,15 +32,16 @@ import {
 import { onSessionLoggedOut } from '../session-fetch';
 import {
   parseRoboticsProject,
+  toRoboticsWebProject,
   validateRoboticsBindings,
   withRoboticsWorld,
   upgradeRoboticsProjectToV3,
   type RoboticsProject,
 } from './robotics-project';
 import type { RoboticsWorldDocument } from './world';
+import { isRoboticsWorldV3, parseRoboticsWorldDocument } from './world';
 
 const HISTORY_LIMIT = 80;
-const AUTOSAVE_DELAY_MS = 700;
 // PostgreSQL JSONB may return object keys in a different order. Only comparisons
 // use canonical keys; the attempted API payload stays byte-for-byte retryable.
 const bytes = (value: unknown): string =>
@@ -47,14 +58,15 @@ const messageOf = (reason: unknown): string =>
   reason instanceof Error ? reason.message : 'Не удалось выполнить действие.';
 
 function programIdentity(project: RoboticsProject): string {
-  return JSON.stringify(
+  return JSON.stringify([
+    project.studioDrive?.active === true,
     project.circuit.components
       .filter(
         (component) =>
           component.componentTypeId === 'arduino-uno' || component.variantId === 'arduino-uno',
       )
       .map((component) => [component.id, readArduinoProgramState(component.stateProperties)]),
-  );
+  ]);
 }
 
 /** One authoring document and history for the field, assembly, circuit and code.
@@ -72,6 +84,10 @@ export function useRoboticsSource(
   const [notice, setNotice] = useState<string | null>(null);
   const [simulationRunning, setSimulationRunning] = useState(false);
   const runningRef = useRef(false);
+  const mechanicalLock = useRef(false);
+  const lockAssembly = useCallback((active: boolean) => {
+    mechanicalLock.current = active;
+  }, []);
   const [simulationStatus, setSimulationStatus] = useState<SimulationRuntimeStatus>('stopped');
   const [openRevision, setOpenRevision] = useState(0);
   const [programRevision, setProgramRevision] = useState(0);
@@ -112,9 +128,89 @@ export function useRoboticsSource(
     setRobotProject(next);
   }, []);
   const getCurrentProject = useCallback(() => sourceRef.current, []);
-  const getCurrentDocument = useCallback(() => sourceRef.current.circuit, []);
+  // The worker and workbench must see the same circuit object for a given authored
+  // revision. Persistence and history always read the original project instead.
+  const preparedProjects = useRef(
+    new WeakMap<RoboticsProject, { circuit: SchematicDocument; error: string | null }>(),
+  );
+  const prepare = useCallback((project: RoboticsProject) => {
+    if (!project.studioDrive?.active) return { circuit: project.circuit, error: null };
+    let cached = preparedProjects.current.get(project);
+    if (!cached) {
+      const result = prepareStudioDriveProject(project);
+      cached = {
+        circuit: toRoboticsWebProject(result.project).circuit,
+        error: result.ok ? null : result.message,
+      };
+      preparedProjects.current.set(project, cached);
+    }
+    return cached;
+  }, []);
+  const prepared = prepare(robotProject);
+  const getCurrentDocument = useCallback(() => prepare(sourceRef.current).circuit, [prepare]);
+  const setStudioAssembly = useCallback(
+    (value: StudioAssemblyDocument): boolean => {
+      if (runningRef.current || mechanicalLock.current) return false;
+      try {
+        const studioAssembly = parseStudioAssembly(value);
+        const project = sourceRef.current;
+        // The Arduino inspector owns its calibrated dimensions. A colour,
+        // fastener or component edit must not reset them to the CAD defaults.
+        const retainCalibration =
+          !project.studioDrive?.active &&
+          (project.studioAssembly?.selected ?? 'user') === studioAssembly.selected;
+        const robot = retainCalibration
+          ? project.world.robot
+          : studioRobotGeometry(studioAssembly, project.world.robot);
+        const changed = (Object.keys(robot) as (keyof typeof robot)[]).some(
+          (k) => robot[k] !== project.world.robot[k],
+        );
+        const checked = changed ? parseRoboticsWorldDocument({ ...project.world, robot }) : null;
+        if (checked && !checked.ok) throw new Error(checked.message);
+        const world = checked?.world ?? project.world;
+        publish({ ...project, studioAssembly, world });
+        return true;
+      } catch (reason) {
+        setNotice(messageOf(reason));
+        return false;
+      }
+    },
+    [publish],
+  );
+  const setStudioDrive = useCallback(
+    (program: StudioDriveProgram): boolean => {
+      if (
+        mechanicalLock.current ||
+        runningRef.current ||
+        program.source.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH ||
+        (program.cppSource?.length ?? 0) > STUDIO_DRIVE_MAX_SOURCE_LENGTH
+      )
+        return false;
+      if (Boolean(sourceRef.current.studioDrive?.active) !== program.active) {
+        flushProgram();
+        const project = sourceRef.current;
+        // Apply the same geometry migration as reopening a saved project. A
+        // different footprint can make the current starting position invalid.
+        const world =
+          !program.active && project.arduinoRobot
+            ? { ...project.world, robot: project.arduinoRobot }
+            : project.world;
+        const parsed = parseRoboticsProject({ ...project, world, studioDrive: program });
+        if (!parsed.ok) {
+          setNotice(parsed.message);
+          return false;
+        }
+        replaceProgram(() => publish(parsed.project));
+      } else {
+        replaceProgram(() => publish({ ...sourceRef.current, studioDrive: { ...program } }));
+      }
+      return true;
+    },
+    [flushProgram, publish, replaceProgram],
+  );
   const commitDocument = useCallback(
     (next: SchematicDocument, message?: string): void => {
+      if (sourceRef.current.studioDrive?.active) return;
       const circuit = next.simulation.running
         ? { ...next, simulation: { ...next.simulation, running: false } }
         : next;
@@ -125,12 +221,23 @@ export function useRoboticsSource(
   );
   const setWorld = useCallback(
     (world: RoboticsWorldDocument): boolean => {
-      if (runningRef.current) {
+      if (runningRef.current || mechanicalLock.current) {
         setNotice('Остановите моделирование, чтобы изменить поле.');
         return false;
       }
       try {
-        publish(withRoboticsWorld(sourceRef.current, world));
+        const authored = sourceRef.current;
+        if (authored.studioDrive?.active) {
+          // Studio derives its preview from the published world. Incomplete builds
+          // and mechanical models can edit the field without an Arduino sensor.
+          const parsed = parseRoboticsWorldDocument(world);
+          if (!parsed.ok) throw new Error(parsed.message);
+          if ((authored.schemaVersion === 3) !== isRoboticsWorldV3(parsed.world))
+            throw new Error('Версия поля не совпадает с версией проекта.');
+          publish({ ...authored, world: parsed.world });
+        } else {
+          publish(withRoboticsWorld(authored, world));
+        }
         return true;
       } catch (reason) {
         setNotice(messageOf(reason));
@@ -140,7 +247,7 @@ export function useRoboticsSource(
     [publish],
   );
   const enableExtendedField = useCallback((): boolean => {
-    if (runningRef.current) {
+    if (runningRef.current || mechanicalLock.current) {
       setNotice('Остановите моделирование, чтобы обновить поле.');
       return false;
     }
@@ -171,8 +278,11 @@ export function useRoboticsSource(
       const current = sourceRef.current;
       if (!target || (allow && !allow(current.circuit, target.circuit))) return false;
       if (
-        runningRef.current &&
-        (!allow || JSON.stringify(current.world) !== JSON.stringify(target.world))
+        (runningRef.current || mechanicalLock.current) &&
+        (!allow ||
+          JSON.stringify(current.world) !== JSON.stringify(target.world) ||
+          bytes(current.studioAssembly) !== bytes(target.studioAssembly) ||
+          JSON.stringify(current.studioDrive) !== JSON.stringify(target.studioDrive))
       )
         return false;
       history.cursor += direction;
@@ -215,6 +325,7 @@ export function useRoboticsSource(
     setSimulationStatus((current) => (current === 'starting' ? 'running' : current));
   }, []);
   const toggleSimulation = useCallback(async (): Promise<void> => {
+    if (mechanicalLock.current) return;
     if (runningRef.current) {
       runningRef.current = false;
       setSimulationRunning(false);
@@ -223,12 +334,15 @@ export function useRoboticsSource(
       return;
     }
     flushProgram();
-    const error = validateRoboticsBindings(sourceRef.current);
+    const effective = prepare(sourceRef.current);
+    const error =
+      effective.error ??
+      validateRoboticsBindings({ ...sourceRef.current, circuit: effective.circuit });
     if (error) {
       setNotice(error);
       return;
     }
-    for (const board of sourceRef.current.circuit.components) {
+    for (const board of effective.circuit.components) {
       if (board.componentTypeId !== 'arduino-uno' && board.variantId !== 'arduino-uno') continue;
       const program = readArduinoProgramState(board.stateProperties);
       const unsupported = analyseArduinoSourceSupport(program.source).find(
@@ -243,7 +357,7 @@ export function useRoboticsSource(
     setSimulationStatus('starting');
     setSimulationRunning(true);
     setNotice(null);
-  }, [flushProgram]);
+  }, [flushProgram, prepare]);
   const resetSimulation = useCallback((): void => {
     runningRef.current = false;
     setSimulationRunning(false);
@@ -255,6 +369,11 @@ export function useRoboticsSource(
     getCurrentProject,
     getCurrentDocument,
     setWorld,
+    setStudioAssembly,
+    lockAssembly,
+    setStudioDrive,
+    studioDriveError: prepared.error,
+    getCurrentStudioDriveError: () => prepare(sourceRef.current).error,
     enableExtendedField,
     publish,
     replaceDocument,
@@ -265,7 +384,7 @@ export function useRoboticsSource(
     getProgramRevision,
     replaceProgram,
     workbench: {
-      document: robotProject.circuit,
+      document: prepared.circuit,
       getCurrentDocument,
       notice,
       setNotice,
@@ -289,6 +408,11 @@ export interface RoboticsProjectController {
   readonly getCurrentProject: () => RoboticsProject;
   readonly hasUnsavedChanges: () => boolean;
   readonly setWorld: (world: RoboticsWorldDocument) => boolean;
+  readonly lockAssembly: (active: boolean) => void;
+  readonly setStudioAssembly: (value: StudioAssemblyDocument) => boolean;
+  readonly setStudioDrive: (program: StudioDriveProgram) => boolean;
+  readonly studioDriveError: string | null;
+  readonly getCurrentStudioDriveError: () => string | null;
   readonly enableExtendedField: () => boolean;
   readonly hasSavedProject: boolean;
   readonly openSavedProject: () => boolean;
@@ -421,7 +545,20 @@ export function useRoboticsProject(
   }).current;
   const [project, setProject] = useState(opened.project);
   const projectRef = useRef(project);
-  const [projectTitle, setTitleState] = useState(project.title);
+  const titleDraftKey = `asa-lab:robotics:pending-title:${identityKind}:${userId}:${projectId}`;
+  const [projectTitle, setTitleState] = useState(() => {
+    try {
+      const raw = storage().getItem(titleDraftKey);
+      if (raw) {
+        const draft = JSON.parse(raw) as { baseTitle?: unknown; title?: unknown };
+        if (draft.baseTitle === project.title && typeof draft.title === 'string')
+          return draft.title;
+      }
+    } catch {
+      // Browsers may disable storage. Keep the editor available in memory.
+    }
+    return project.title;
+  });
   const titleRef = useRef(projectTitle);
   const [saving, setSaving] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -447,6 +584,8 @@ export function useRoboticsProject(
     [storage, projectId, userId, identityKind, scope],
   );
   const source = useRoboticsSource(opening.source, { onChange: persistRecovery });
+  const autosaveSchedulerRef = useRef<WorkbenchAutosaveScheduler<string> | null>(null);
+  const autoPersistRef = useRef<() => void>(() => {});
   const getCurrentProject = source.getCurrentProject;
   const flushProgram = source.flushProgram;
   const setNotice = source.workbench.setNotice;
@@ -488,12 +627,17 @@ export function useRoboticsProject(
   );
 
   const persist = useCallback(
-    (unloading = false): Promise<boolean> => {
+    (unloading = false, automatic = false): Promise<boolean> => {
       flushProgram();
       if (!scope.active) return Promise.resolve(false);
       if (bytes(getCurrentProject()) !== scope.savedBytes) persistRecovery(getCurrentProject());
       if (scope.conflict) return Promise.resolve(false);
-      if (scope.promise) return scope.promise;
+      if (scope.promise) {
+        // A manual Save must still include newer edits made during an automatic request.
+        return automatic
+          ? scope.promise
+          : scope.promise.then((saved) => (saved ? persist(unloading, false) : false));
+      }
       if (!scope.pending && bytes(getCurrentProject()) === scope.savedBytes)
         return Promise.resolve(true);
       setSaving(true);
@@ -511,16 +655,22 @@ export function useRoboticsProject(
               unloading,
             });
           } catch (reason) {
-            if (scope.active)
+            if (scope.active) {
+              reportClientDiagnostic('autosave_failed', 'robotics', { phase: 'save' });
               reportError(
                 `Сохранение не подтверждено. ${messageOf(reason)} Повторите отправку.`,
                 'offline',
               );
+            }
             return false;
           }
           if (!scope.active) return false;
           if (!response.ok) {
             const status = response.status;
+            reportClientDiagnostic('autosave_failed', 'robotics', {
+              phase: 'save',
+              httpStatus: status,
+            });
             // These responses confirm that this payload was rejected. A learner
             // can correct it and send the current source. Ambiguous delivery and
             // conflicts retain their original attempt and base revision.
@@ -554,6 +704,10 @@ export function useRoboticsProject(
             !Number.isSafeInteger(response.data.draft.revision) ||
             response.data.draft.revision <= attempt.baseRevision
           ) {
+            reportClientDiagnostic('autosave_failed', 'robotics', {
+              phase: 'save',
+              httpStatus: response.status,
+            });
             reportError(
               'Сервер не подтвердил корректную версию проекта. Повторите сохранение.',
               'server',
@@ -583,8 +737,9 @@ export function useRoboticsProject(
             return true;
           }
           persistRecovery(getCurrentProject());
-          // Edits made during the request follow it at the newly confirmed base.
-          // The same awaitable Save does not finish while newer source is unsaved.
+          // A timed save sends one snapshot only. New edits wait for the next minute;
+          // explicit Save still drains its current source before returning success.
+          if (automatic) return true;
         }
         return false;
       };
@@ -609,11 +764,24 @@ export function useRoboticsProject(
     ],
   );
 
-  const setProjectTitle = useCallback((update: SetStateAction<string>): void => {
-    const next = typeof update === 'function' ? update(titleRef.current) : update;
-    titleRef.current = next;
-    setTitleState(next);
-  }, []);
+  const setProjectTitle = useCallback(
+    (update: SetStateAction<string>): void => {
+      const next = typeof update === 'function' ? update(titleRef.current) : update;
+      titleRef.current = next;
+      setTitleState(next);
+      try {
+        if (next === projectRef.current.title) storage().removeItem(titleDraftKey);
+        else
+          storage().setItem(
+            titleDraftKey,
+            JSON.stringify({ baseTitle: projectRef.current.title, title: next }),
+          );
+      } catch {
+        // The in-memory draft remains editable if storage is unavailable.
+      }
+    },
+    [storage, titleDraftKey],
+  );
   const rename = useCallback((): Promise<boolean> => {
     if (!scope.active) return Promise.resolve(false);
     if (renamePending.current) return renamePending.current;
@@ -627,6 +795,10 @@ export function useRoboticsProject(
         const response = await api.renameProject(projectId, title);
         if (!scope.active) return false;
         if (!response.ok) {
+          reportClientDiagnostic('autosave_failed', 'robotics', {
+            phase: 'save',
+            httpStatus: response.status,
+          });
           reportError(
             response.error.message || 'Не удалось сохранить название проекта.',
             response.status === 401 ? 'auth' : 'server',
@@ -635,14 +807,20 @@ export function useRoboticsProject(
         }
         projectRef.current = response.data.project;
         setProject(projectRef.current);
-        if (titleRef.current.trim() === title) setProjectTitle(projectRef.current.title);
+        // Preserve the newest in-browser title if it changed during this request.
+        setProjectTitle(
+          titleRef.current.trim() === title ? projectRef.current.title : titleRef.current,
+        );
       }
       return scope.active;
     };
     setRenaming(true);
     const pending = run()
       .catch((reason: unknown) => {
-        reportError(messageOf(reason), 'offline');
+        if (scope.active) {
+          reportClientDiagnostic('autosave_failed', 'robotics', { phase: 'save' });
+          reportError(messageOf(reason), 'offline');
+        }
         return false;
       })
       .finally(() => {
@@ -705,19 +883,39 @@ export function useRoboticsProject(
     else if (opening.invalid)
       setNotice('Локальная копия повреждена. Открыта сохранённая серверная версия.');
   }, [opening, scope, setNotice]);
+  // The same one-minute, first-dirty-edit scheduler used by Electronics.
+  // Constant simulation frames and continued edits never restart the deadline.
+  autoPersistRef.current = () => {
+    void (async () => {
+      if (!(await persist(false, true))) return;
+      if (titleRef.current !== projectRef.current.title) await rename();
+    })();
+  };
   useEffect(() => {
-    if (
-      scope.error ||
-      scope.conflict ||
-      scope.pending ||
-      bytes(source.robotProject) === scope.savedBytes
-    )
-      return;
-    const timer = window.setTimeout(() => {
-      void persist();
-    }, AUTOSAVE_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [source.robotProject, scope, revision, persist]);
+    const scheduler = new WorkbenchAutosaveScheduler<string>(
+      () => {
+        const current = `${bytes(getCurrentProject())}\u0000${titleRef.current}`;
+        const saved = `${scope.savedBytes}\u0000${projectRef.current.title}`;
+        return {
+          document: current,
+          savedDocument: saved,
+          savingDocument: scope.promise || renamePending.current ? current : null,
+          failed: Boolean(scope.error) || scope.conflict,
+          paused: false,
+        };
+      },
+      () => autoPersistRef.current(),
+    );
+    autosaveSchedulerRef.current = scheduler;
+    scheduler.update();
+    return () => {
+      scheduler.dispose();
+      if (autosaveSchedulerRef.current === scheduler) autosaveSchedulerRef.current = null;
+    };
+  }, [scope, getCurrentProject]);
+  useEffect(() => {
+    autosaveSchedulerRef.current?.update();
+  }, [source.robotProject, projectTitle, scope, revision, saving, renaming, saveError]);
   useEffect(() => {
     scope.active = true;
     const recover = (): void => {
@@ -725,8 +923,9 @@ export function useRoboticsProject(
       if (bytes(getCurrentProject()) !== scope.savedBytes) persistRecovery(getCurrentProject());
     };
     const hide = (): void => {
+      // A browser tab becoming hidden is not permission to bypass the minute.
+      // The last edit is already cached locally, so no network write is needed.
       recover();
-      if (!scope.error) void persist(true);
     };
     const visibility = (): void => {
       if (document.visibilityState === 'hidden') hide();
@@ -739,7 +938,10 @@ export function useRoboticsProject(
       }
     };
     const online = (): void => {
-      if (scope.issue === 'offline') void persist();
+      if (scope.issue !== 'offline') return;
+      // Reconnect re-arms the normal minute, never an immediate retry burst.
+      clearError();
+      autosaveSchedulerRef.current?.update();
     };
     const loggedOut = onSessionLoggedOut(() => {
       recover();
@@ -758,7 +960,7 @@ export function useRoboticsProject(
       window.removeEventListener('online', online);
       document.removeEventListener('visibilitychange', visibility);
     };
-  }, [scope, flushProgram, getCurrentProject, persistRecovery, persist, hasUnsavedChanges]);
+  }, [scope, flushProgram, getCurrentProject, persistRecovery, hasUnsavedChanges, clearError]);
 
   const saveStatus: SaveStatus = saveError
     ? 'error'

@@ -1,0 +1,65 @@
+.studio-assembly-list {
+  min-width: 0;
+  margin: 6px 0;
+  padding: 0 7px;
+  border: 1px solid #dfe5ee;
+  border-radius: 6px;
+  background: #fafbfe;
+  color: #34435c;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.studio-assembly-list summary {
+  padding-block: 8px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.studio-assembly-list summary:focus-visible {
+  outline: 2px solid #4263ed;
+}
+.studio-assembly-inspector .studio-assembly-list button {
+  width: 100%;
+  margin-bottom: 6px;
+  color: #3552c4;
+}
+.studio-assembly-list p {
+  margin: 0 0 6px;
+  color: #53627b;
+}
+.studio-assembly-list table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font: inherit;
+  text-align: left;
+}
+.studio-assembly-list :is(th, td) {
+  padding: 5px 0;
+  border-top: 1px solid #dfe5ee;
+  vertical-align: top;
+}
+.studio-assembly-list th {
+  text-align: left;
+  font-weight: 600;
+}
+.studio-assembly-list :is(td, th:last-child) {
+  width: 62px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.studio-assembly-list th[scope='row'] {
+  font-weight: 400;
+}
+.studio-assembly-list small {
+  display: block;
+  color: #53627b;
+  font-size: 11px;
+}
+@media (pointer: coarse), (max-width: 640px) {
+  .studio-assembly-list summary {
+    padding-block: 14px;
+  }
+  .studio-assembly-inspector .studio-assembly-list button {
+    min-height: 44px;
+  }
+}

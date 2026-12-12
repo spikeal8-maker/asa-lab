@@ -68,6 +68,7 @@ function OpenedRoboticsEditor({
   const projectId = opened.project.id;
   const controller = useRoboticsProject(opened, user.id, seatLearner);
   const host = controller.host;
+  const allowDistribution = opened.project.privateClassroomCopy !== true;
   const avatar = useEditorAvatar(user);
   const [publicationProject, setPublicationProject] = useState<Project | null>(null);
   const [actionPending, setActionPending] = useState(false);
@@ -85,12 +86,13 @@ function OpenedRoboticsEditor({
   useReportProjectSaveEvidence(host.serverRevision, controller.getSavedRevision() !== null);
 
   async function finish(destination?: () => void, publishing = false): Promise<void> {
-    if (action.current) return;
+    if (action.current || (publishing && !allowDistribution)) return;
     action.current = true;
     setActionPending(true);
     try {
       if (!(await controller.saveAll()) || !active.current) return;
-      // Commit the just-saved source SVG before capturing its revision receipt.
+      // Manual Save makes exactly one source request when source is dirty.
+      // Explicit actions capture that saved revision without a background timer.
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       if (!active.current) return;
       const sourceRevision = controller.getSavedRevision();
@@ -121,7 +123,9 @@ function OpenedRoboticsEditor({
   };
   const busy = actionPending || host.busy;
   const canPublish =
-    !seatLearner && (host.project?.learningWork?.allowedActions.publishOriginal ?? true);
+    allowDistribution &&
+    !seatLearner &&
+    (host.project?.learningWork?.allowedActions.publishOriginal ?? true);
   const saveLabel =
     host.saveStatus === 'saved'
       ? 'Сохранено в аккаунте'
@@ -139,12 +143,15 @@ function OpenedRoboticsEditor({
       <RoboticsWorkspace
         project={controller}
         projectId={projectId}
-        header={(tabs) => (
+        allowDistribution={allowDistribution}
+        header={(tabs, notices, simulationControls) => (
           <RoboticsHeader
             tabs={tabs}
+            simulationControls={simulationControls}
+            notices={notices}
             title={host.projectTitle}
             onTitleChange={host.setProjectTitle}
-            onTitleCommit={host.renameProject}
+            onTitleCommit={() => undefined}
             onTitleCancel={controller.cancelTitleEdit}
             statusKind={host.saveStatus}
             statusLabel={saveLabel}
@@ -170,7 +177,7 @@ function OpenedRoboticsEditor({
                   }
                 : {}),
             }}
-            avatar={{ label: `Аккаунт: ${user.displayName}`, text: avatar.text }}
+            avatar={avatar}
           />
         )}
       />
@@ -180,7 +187,7 @@ function OpenedRoboticsEditor({
         getCurrentProject={controller.getCurrentProject}
         getSavedRevision={controller.getSavedRevision}
       />
-      {publicationProject ? (
+      {publicationProject && allowDistribution ? (
         <ProjectProperties
           project={publicationProject}
           initialSection="publication"

@@ -66,6 +66,9 @@ __pycache__/
 
 # Playwright output
 reports/playwright/
+/reports/robotics/
+/e2e/artifacts/robotics-projects/
+/e2e/artifacts/robotics-studio-workspace/
 reports/games/
 reports/blocks/
 /reports/interactions/

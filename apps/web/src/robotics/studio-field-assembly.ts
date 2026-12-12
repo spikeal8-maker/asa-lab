@@ -1,0 +1,229 @@
+import { studioRobotGeometry, type StudioAssemblyDocument } from '@asa-lab/robotics/document';
+import { InstancedMesh, Matrix4, Vector3, type Group } from 'three';
+import { disposeStudioModel } from './studio-model-resources';
+
+const studioToField = new Matrix4().makeBasis(
+  new Vector3(0, -1, 0),
+  new Vector3(0, 0, 1),
+  new Vector3(-1, 0, 0),
+);
+const ev3ToField = new Matrix4().makeBasis(
+  new Vector3(0, 1, 0),
+  new Vector3(0, 0, 1),
+  new Vector3(1, 0, 0),
+);
+const ev3Axle = new Vector3(0, 1, 0);
+type Spin = (left: number, right: number) => void;
+interface Template {
+  model: Group;
+  release?: () => void;
+  pose?: (instance: Group, assembly: StudioAssemblyDocument) => void;
+  bind?: (instance: Group) => Spin;
+}
+
+export function studioFieldKey(assembly: StudioAssemblyDocument): string {
+  const { selected } = assembly;
+  if (selected === 'ev3') return selected;
+  if (selected === 'user' || selected === 'round') {
+    // Exploding the inspector never changes the assembled field model.
+    const options = { ...assembly.rovers?.[selected] };
+    delete options.explode;
+    return selected + JSON.stringify(options);
+  }
+  const arm = assembly.arms[selected];
+  return selected + JSON.stringify([arm?.tool, arm?.sensors]);
+}
+
+/** Untouched preset geometry is available as fitted CAD with progressively
+ * loaded detail. A real part edit must use the exact constructor assembly. */
+export function usesPresetCad(assembly: StudioAssemblyDocument): boolean {
+  const { selected } = assembly;
+  return (
+    (selected === 'user' || selected === 'round') &&
+    !Object.keys(assembly.rovers?.[selected] ?? {}).some((key) => key !== 'explode')
+  );
+}
+
+async function buildTemplate(assembly: StudioAssemblyDocument): Promise<Template> {
+  const { selected } = assembly;
+  if (selected === 'ev3') {
+    const { acquireStudioEv3, ev3WheelNames, poseStudioEv3Lift } =
+      await import('./studio-ev3-model');
+    const lease = acquireStudioEv3();
+    let model: Group;
+    try {
+      model = (await lease.ready).clone(true);
+      poseStudioEv3Lift(model, 0);
+      model.applyMatrix4(ev3ToField);
+    } catch (error) {
+      lease.release();
+      throw error;
+    }
+    return {
+      model,
+      release: lease.release,
+      bind(instance) {
+        const wheels = ev3WheelNames.map((name) => {
+          const pivot = instance.getObjectByName(name);
+          if (!pivot) throw new Error('В модели EV3 отсутствует колесо.');
+          return { pivot, rest: pivot.quaternion.clone() };
+        });
+        return (left, right) => {
+          wheels.forEach(({ pivot, rest }, i) => {
+            pivot.quaternion.copy(rest);
+            pivot.rotateOnAxis(ev3Axle, i === 0 ? left : -right);
+          });
+        };
+      },
+    };
+  }
+  if (selected === 'user' || selected === 'round') {
+    const { bakeStudioRover } = await import('./studio-rover');
+    const model = await bakeStudioRover(selected, assembly.rovers?.[selected]);
+    model.applyMatrix4(studioToField);
+    const wheel = (root: Group, slot: string) =>
+      root.children.find((part) => part.userData.slot === slot)?.getObjectByName('spin');
+    const leftWheel = wheel(model, 'wheelLeft');
+    const rightWheel = wheel(model, 'wheelRight');
+    if (leftWheel && rightWheel) {
+      const axle = leftWheel
+        .getWorldPosition(new Vector3())
+        .add(rightWheel.getWorldPosition(new Vector3()))
+        .multiplyScalar(0.5);
+      model.position.x -= axle.x;
+      model.position.y -= axle.y;
+    }
+    return {
+      model,
+      bind(instance) {
+        const leftWheel = wheel(instance, 'wheelLeft');
+        const rightWheel = wheel(instance, 'wheelRight');
+        return (left, right) => {
+          if (leftWheel) leftWheel.rotation.x = -left;
+          if (rightWheel) rightWheel.rotation.x = -right;
+        };
+      },
+    };
+  }
+  const [{ createManipulatorModel }, { studioArmConfig }] = await Promise.all([
+    import('./studio-arm-model.js'),
+    import('./studio-arm-config'),
+  ]);
+  const manipulator = studioArmConfig(selected, assembly.arms[selected]);
+  const arm = createManipulatorModel({ manipulator }, { decorative: false });
+  const model = arm.group;
+  model.applyMatrix4(studioToField);
+  let pose = assembly.arms[selected];
+  let applied = manipulator;
+  return {
+    model,
+    pose(instance, current) {
+      // Only the joint frames move. A different tool or sensor layout has a different key.
+      const next = current.arms[selected];
+      if (next !== pose) {
+        applied = studioArmConfig(selected, next);
+        arm.update({ robot: { manipulator: applied } });
+        pose = next;
+      }
+      for (const [index, frame] of model.children.entries()) {
+        const joint = instance.children[index]!;
+        joint.position.copy(frame.position);
+        joint.quaternion.copy(frame.quaternion);
+      }
+      instance.userData.armAngles = applied.angles;
+    },
+  };
+}
+
+function disposeTemplate({ model, release }: Template) {
+  if (release) release();
+  else disposeStudioModel(model);
+}
+
+type Robot = ReturnType<typeof studioRobotGeometry>;
+
+/** Arduino can override the constructor's calibration. Only transform the clone,
+ * never the cached CAD or the authored assembly. Studio parts still use X across,
+ * Y up and -Z forward inside the root that converts them to field coordinates. */
+function fitRover(instance: Group, assembly: StudioAssemblyDocument, robot: Robot) {
+  const nominal = studioRobotGeometry(assembly);
+  if ((Object.keys(nominal) as (keyof Robot)[]).every((key) => nominal[key] === robot[key])) return;
+  const width = robot.bodyWidthMeters / nominal.bodyWidthMeters;
+  const length = robot.bodyLengthMeters / nominal.bodyLengthMeters;
+  const radius = robot.wheelRadiusMeters / nominal.wheelRadiusMeters;
+  const scale = new Vector3(width, radius, length);
+  instance.position.x *= length;
+  instance.position.y *= width;
+  for (const part of instance.children) {
+    const slot = part.userData.slot;
+    part.position.multiply(scale);
+    if (slot === 'wheelLeft' || slot === 'wheelRight') {
+      const side = slot === 'wheelLeft' ? -1 : 1;
+      part.position.x = instance.position.y + (side * robot.wheelTrackMeters) / 2;
+      part.scale.set(robot.wheelWidthMeters / nominal.wheelWidthMeters, radius, radius);
+    } else if (slot === 'sensor') {
+      // Optical face sits 12.5 mm ahead of the bracket pivot. Preserve the
+      // physical transducer dimensions, even for a non-uniform chassis resize.
+      const yaw = robot.sensorHeadingRadians;
+      part.rotation.y = yaw;
+      part.position.x = instance.position.y - robot.sensorLateralMeters + 0.0125 * Math.sin(yaw);
+      part.position.z = instance.position.x - robot.sensorForwardMeters + 0.0125 * Math.cos(yaw);
+    } else {
+      if (slot === 'motorLeft' || slot === 'motorRight') {
+        const side = slot === 'motorLeft' ? -1 : 1;
+        const inner = (robot.wheelTrackMeters - robot.wheelWidthMeters) / 2;
+        const original = (nominal.wheelTrackMeters - nominal.wheelWidthMeters) / 2;
+        part.position.x += side * (inner - original * width);
+      }
+      part.scale.multiply(scale);
+    }
+  }
+}
+
+type Entry = { template: Promise<Template>; users: number; retired: boolean };
+const templates = new Map<string, Entry>();
+
+/** One build per selected design, independent transforms per view. A synchronous
+ * scene replacement may reacquire the same resources before the microtask runs. */
+export function acquireStudioFieldAssembly(assembly: StudioAssemblyDocument, robot?: Robot) {
+  const key = studioFieldKey(assembly);
+  const entry = templates.get(key) ?? {
+    template: buildTemplate(assembly),
+    users: 0,
+    retired: false,
+  };
+  templates.set(key, entry);
+  entry.users++;
+  let released = false;
+  let instance: Group | undefined;
+  const ready = entry.template
+    .then(({ model, bind, pose }) => {
+      if (released) return;
+      instance = model.clone(true);
+      if (robot && (assembly.selected === 'user' || assembly.selected === 'round'))
+        fitRover(instance, assembly, robot);
+      return { model: instance, spin: bind?.(instance), pose: pose?.bind(null, instance) };
+    })
+    .catch((error: unknown) => {
+      if (templates.get(key) === entry) templates.delete(key);
+      throw error;
+    });
+  return {
+    ready,
+    release() {
+      if (released) return;
+      released = true;
+      instance?.traverse((node) => {
+        if (node instanceof InstancedMesh) node.dispose();
+      });
+      instance = undefined;
+      if (--entry.users !== 0) return;
+      queueMicrotask(() => {
+        if (entry.users || entry.retired) return;
+        entry.retired = true;
+        if (templates.get(key) === entry) templates.delete(key);
+        void entry.template.then(disposeTemplate, () => {});
+      });
+    },
+  };
+}

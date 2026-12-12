@@ -1,5 +1,7 @@
+import { studioRobotGeometry } from './studio-geometry.js';
 import type { RoboticsProject } from './document.js';
-import { extendRoboticsWorld } from './world-document.js';
+import { createRoboticsWorldV3Document } from './world-document.js';
+import { measureRoboticsDistance } from './world.js';
 
 /**
  * Versioned M1 starter data, produced by the existing Electronics catalog and
@@ -488,23 +490,43 @@ const INITIAL_PROJECT: RoboticsProject = {
 };
 
 /** A fresh source document for Project Core, with no browser or account state. */
-export function createInitialRoboticsProject(): RoboticsProject {
+export function createInitialRoboticsProject(
+  world = createRoboticsWorldV3Document('arena', 'dynamic'),
+): RoboticsProject {
   const project = structuredClone(INITIAL_PROJECT);
+  const measurement = measureRoboticsDistance(world, world.initialPose);
+  if (measurement.status !== 'ok') throw new Error('Стартовый датчик робототехники недоступен.');
   return {
     ...project,
     schemaVersion: 3,
-    world: extendRoboticsWorld(project.world, 'dynamic'),
+    world,
     circuit: {
       ...project.circuit,
       components: project.circuit.components.map((component) =>
         component.id === project.world.bindings.distanceSensorId
           ? {
               ...component,
-              modelProfileVersion: 2,
-              stateProperties: { ...component.stateProperties, echoAvailable: true },
+              modelProfileVersion: 3,
+              stateProperties: {
+                ...component.stateProperties,
+                echoAvailable: true,
+                distanceMeters: measurement.distanceMeters,
+              },
             }
           : component,
       ),
     },
+  };
+}
+
+// A new Studio project starts on the actual TT chassis. Legacy manual Arduino
+// projects retain the dimensions and power supply authored in their documents.
+export function createStudioRoboticsProject(
+  world = createRoboticsWorldV3Document('arena', 'dynamic'),
+): RoboticsProject {
+  const studioAssembly = { version: 1, selected: 'user', arms: {} } as const;
+  return {
+    ...createInitialRoboticsProject({ ...world, robot: studioRobotGeometry(studioAssembly) }),
+    studioAssembly,
   };
 }

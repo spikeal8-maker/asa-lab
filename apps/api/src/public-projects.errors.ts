@@ -30,6 +30,12 @@ export function throwPublicationError(cause: unknown): never {
         'Публикация изменилась. Откройте её заново.',
         409,
       );
+    case 'P5S01':
+      throw publicationError(
+        'classroom_safe_mode',
+        'Безопасный режим запрещает публикацию этой работы.',
+        403,
+      );
     case 'P5L01':
       throw publicationError(
         'learning_work_protected',
@@ -46,6 +52,18 @@ export function throwPublicationError(cause: unknown): never {
       throw publicationError(
         'preview_required',
         'Откройте и сохраните проект, чтобы обновить превью перед публикацией.',
+        409,
+      );
+    case 'P5A09':
+      throw publicationError(
+        'publication_review_conflict',
+        'Заявка или сохранённая версия изменилась. Обновите сведения о публикации.',
+        409,
+      );
+    case 'P5A10':
+      throw publicationError(
+        'publication_review_unavailable',
+        'Для сохранённой работы пока нет точного просмотра для проверки.',
         409,
       );
     case 'P5P03':
