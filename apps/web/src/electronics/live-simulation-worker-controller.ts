@@ -1,16 +1,17 @@
-import {
-  resetElectronicsTimedState,
-  type ElectronicsArduinoSerialProjection,
-  type ElectronicsLedTemporalObservation,
-  type ElectronicsTimedInputEvent,
-  type ElectronicsTimedState,
+import { photoresistorIllumination } from '@asa-lab/electronics/rendering';
+import { resetElectronicsTimedState } from '@asa-lab/electronics/timed-state';
+import type {
+  ElectronicsArduinoSerialProjection,
+  ElectronicsLedTemporalObservation,
+  ElectronicsTimedInputEvent,
+  ElectronicsTimedState,
 } from '@asa-lab/electronics/engine';
 import type { ProductionStateValue, SchematicDocument, SolveResult } from '../api';
 import {
   preflightFailure,
+  SimulationFailure,
   timedAdvanceFailure,
   workerFailure,
-  type SimulationFailure,
 } from './simulation-failure';
 import { ElectronicsSimulationWorkerClient } from './simulation-worker-client';
 import type { SimulationTimedAdvancePayload } from './simulation-worker-protocol';
@@ -25,16 +26,48 @@ export interface ElectronicsSimulationWorkerExecutor {
     state: ElectronicsTimedState,
     requestedHorizonMicroseconds: number,
     inputEvents?: readonly ElectronicsTimedInputEvent[],
+    preparedRequestId?: string,
   ): Promise<SimulationTimedAdvancePayload>;
+  prepareAdvance?(
+    generationId: number,
+    document: SchematicDocument,
+    state: ElectronicsTimedState,
+    horizon: number,
+  ): string | null;
+  discardPreparedAdvance?(generationId: number, preparedRequestId: string): void;
   cancelActiveGeneration(): void;
   dispose(): void;
 }
 
+export interface LiveSimulationInputBudget {
+  readonly limit: number;
+  readonly admitted: number;
+  readonly accepted: number;
+  readonly pending: number;
+  readonly inFlight: number;
+  readonly exhausted: boolean;
+}
+
 export interface LiveSimulationWorkerCallbacks {
+  /** Optional host ceiling; the canonical engine retains its own input limit. */
+  readonly inputEventLimit?: number;
+  readonly onInputBudget?: (budget: LiveSimulationInputBudget) => void;
   readonly onGenerationPending?: () => void;
+  /** Allows mounting hidden native resources while the real time-zero request is in flight. */
+  readonly onPreflightAssets?: (
+    result: SolveResult,
+    document: SchematicDocument,
+  ) => void | Promise<void>;
   readonly onInitialReady?: (hostHorizonOffsetMicroseconds: number) => void;
   /** Read current bounded host demand at dispatch; null pauses ordinary host work. */
   readonly readHostHorizonMicroseconds?: () => number | null;
+  /** Defer idle polls only when the host has no active optical averaging to age out. */
+  readonly allowIdlePollCoalescing?: () => boolean;
+  /** Arm an asynchronous real host wake, or return null when this clock cannot schedule it. */
+  readonly scheduleArduinoWake?: (
+    hostDueMicroseconds: number,
+    dispatch: () => void,
+  ) => (() => void) | null;
   readonly onResult: (
     result: SolveResult,
     ledTemporal?: ElectronicsLedTemporalObservation,
@@ -56,6 +89,7 @@ const TIMED_STATE_PROPERTIES = [
   'distanceMeters',
 ] as const;
 const TIMED_CONTROL_PROPERTIES: Readonly<Record<string, readonly string[]>> = {
+  'ultrasonic-hc-sr04': ['echoAvailable'],
   'regulated-power-supply': ['voltageSetpointVolt', 'currentLimitAmp', 'outputEnabled'],
   'signal-generator': ['waveform', 'frequencyHz', 'amplitudeVpp', 'dcOffsetVolt', 'outputEnabled'],
   oscilloscope: ['voltsPerDivision', 'timePerDivisionMs', 'triggerLevelVolt', 'displayEnabled'],
@@ -72,6 +106,85 @@ const RUNTIME_INPUT_OBSERVATION_WINDOW_MICROSECONDS = 100_000;
 // A 100 ms observation grid aliases a 50 ms HIGH / 50 ms LOW sketch.
 // This is a model-time bound, not a wall-time/throughput promise.
 const COMPLETE_OBSERVATION_WINDOW_MICROSECONDS = LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS;
+// Only defer the last ordinary poll before a known wake, within one host tick.
+const ARDUINO_WAKE_RESERVATION_MICROSECONDS = 10_000;
+
+interface ArduinoWakeSnapshot {
+  readonly reachedMicroseconds?: number;
+  readonly inputs?: readonly unknown[];
+  readonly nextInputIndex?: number;
+  readonly thermalEpochs?: readonly { readonly loadRatio: number }[];
+  readonly boards?: readonly {
+    readonly componentId: string;
+    readonly runtime?: {
+      readonly programFingerprint?: string;
+      readonly resumeAtMs?: number;
+      readonly tones?: Readonly<Record<string, unknown>>;
+      readonly outputVoltages?: Readonly<Record<string, number>>;
+      readonly faults?: readonly unknown[];
+      readonly serial?: unknown;
+      readonly servo?: unknown;
+      readonly pulseWait?: unknown;
+      readonly ultrasonicAdapter?: unknown;
+    };
+  }[];
+}
+
+interface ArduinoWake {
+  readonly dueMicroseconds: number;
+  readonly coalesceIdlePolls: boolean;
+}
+
+function acknowledgedArduinoWake(
+  advance: SimulationTimedAdvancePayload,
+  snapshot: ArduinoWakeSnapshot,
+  balancedWakeDeadline: number | null,
+): ArduinoWake | null {
+  const committed = advance.committedHorizonMicroseconds;
+  // This engine profile admits one Uno and only axial resistors/red LEDs. Other
+  // topologies can have independent deadlines not represented by the MCU wake.
+  if (
+    advance.executionStatus !== 'ready' ||
+    !advance.result?.solved ||
+    !advance.result.quality?.passed ||
+    advance.state.continuation?.clockProfileId !== 'electrothermal-events-v2' ||
+    advance.ledTemporal?.toMicroseconds !== committed ||
+    snapshot.reachedMicroseconds !== committed ||
+    snapshot.inputs?.length !== snapshot.nextInputIndex ||
+    !snapshot.inputs ||
+    snapshot.boards?.length !== 1 ||
+    !snapshot.thermalEpochs?.every((epoch) => epoch.loadRatio >= 0 && epoch.loadRatio <= 1)
+  )
+    return null;
+  // A current load at or below rating cannot increase damage or reach failure
+  // temperature under either passive profile before a new output/input event.
+  const runtime = snapshot.boards[0]?.runtime;
+  if (
+    typeof runtime?.resumeAtMs !== 'number' ||
+    !runtime.tones ||
+    Object.keys(runtime.tones).length !== 0 ||
+    runtime.servo ||
+    runtime.pulseWait ||
+    runtime.ultrasonicAdapter
+  )
+    return null;
+  const due = Math.round(runtime.resumeAtMs * 1000);
+  // Only an already balanced sleep can reserve its remaining short tail.
+  const shortTail = due - committed <= 5_000;
+  if (!Number.isSafeInteger(due) || due <= committed || (shortTail && due !== balancedWakeDeadline))
+    return null;
+  const coalesceIdlePolls =
+    snapshot.inputs.length === 0 &&
+    advance.diagnostics.length === 0 &&
+    advance.ledTemporal.components.every((channel) => !channel.truncated) &&
+    (advance.ledTemporal.arduinoIndicators ?? []).every((channel) => !channel.truncated) &&
+    runtime.faults?.length === 0 &&
+    !runtime.serial &&
+    runtime.outputVoltages !== undefined &&
+    Object.values(runtime.outputVoltages).every((voltage) => voltage === 0 || voltage === 5);
+  if (shortTail && !coalesceIdlePolls) return null;
+  return { dueMicroseconds: due, coalesceIdlePolls };
+}
 
 function boundedInputObservationHorizon(
   eventAtMicroseconds: number,
@@ -89,6 +202,8 @@ function boundedInputObservationHorizon(
 function stripTimedRuntimeInputs(document: SchematicDocument): unknown {
   const withoutViewport = { ...document } as Partial<SchematicDocument>;
   delete withoutViewport.viewport;
+  delete withoutViewport.annotations;
+  if (withoutViewport.schemaVersion === 5) withoutViewport.schemaVersion = 4;
   return {
     ...withoutViewport,
     simulation: { ...document.simulation, running: false },
@@ -103,6 +218,7 @@ function stripTimedRuntimeInputs(document: SchematicDocument): unknown {
       if (clone.stateProperties) {
         const stateProperties = { ...clone.stateProperties };
         for (const property of TIMED_STATE_PROPERTIES) delete stateProperties[property];
+        if (component.kind === 'photoresistor') delete stateProperties.illumination;
         for (const property of TIMED_CONTROL_PROPERTIES[component.componentTypeId ?? ''] ?? [])
           delete stateProperties[property];
         for (const property of DISPLAY_ONLY_PROPERTIES[component.componentTypeId ?? ''] ?? [])
@@ -127,7 +243,21 @@ function stripTimedRuntimeInputs(document: SchematicDocument): unknown {
 
 function sameCanonicalStructure(left: SchematicDocument, right: SchematicDocument): boolean {
   return (
+    left === right ||
     JSON.stringify(stripTimedRuntimeInputs(left)) === JSON.stringify(stripTimedRuntimeInputs(right))
+  );
+}
+
+function sameArduinoSources(left: SchematicDocument | null, right: SchematicDocument): boolean {
+  return (
+    left !== null &&
+    left.components.length === right.components.length &&
+    right.components.every(
+      (component, index) =>
+        component.id === left.components[index]?.id &&
+        component.stateProperties?.[ARDUINO_SOURCE_PROPERTY] ===
+          left.components[index]?.stateProperties?.[ARDUINO_SOURCE_PROPERTY],
+    )
   );
 }
 
@@ -182,6 +312,17 @@ function timedRuntimeEvents(
         payload: component.wiperPosition,
       });
     }
+    if (component.kind === 'photoresistor') {
+      const illumination = photoresistorIllumination(component);
+      if (illumination !== photoresistorIllumination(before)) {
+        events.push({
+          atMicroseconds,
+          targetId: component.id,
+          operation: 'illumination',
+          payload: illumination,
+        });
+      }
+    }
     for (const property of TIMED_STATE_PROPERTIES) {
       const value = component.stateProperties?.[property];
       if (
@@ -199,9 +340,17 @@ function timedRuntimeEvents(
       }
     }
     for (const property of TIMED_CONTROL_PROPERTIES[component.componentTypeId ?? ''] ?? []) {
-      const value = component.stateProperties?.[property];
+      const currentValue = component.stateProperties?.[property];
+      // Legacy HC-SR04 documents already mean echoAvailable=true. Materializing
+      // that default must not consume a second input or change their trace.
+      const value =
+        property === 'echoAvailable' && currentValue === undefined ? true : currentValue;
+      const previousValue =
+        property === 'echoAvailable' && before.stateProperties?.[property] === undefined
+          ? true
+          : before.stateProperties?.[property];
       if (
-        value !== before.stateProperties?.[property] &&
+        value !== previousValue &&
         (typeof value === 'boolean' ||
           typeof value === 'string' ||
           (typeof value === 'number' && Number.isFinite(value)))
@@ -224,17 +373,46 @@ export class ElectronicsLiveSimulationWorkerController {
   private callbacks: LiveSimulationWorkerCallbacks | null = null;
   private canonicalDocument: SchematicDocument | null = null;
   private lastRuntimeDocument: SchematicDocument | null = null;
+  private dispatchedDocument: SchematicDocument | null = null;
   private timedState: ElectronicsTimedState = resetElectronicsTimedState();
   private latestTarget: SimulationTarget | null = null;
   private startupTarget: SimulationTarget | null = null;
   private continuationTarget: SimulationTarget | null = null;
   private inputTarget: SimulationTarget | null = null;
   private pendingInputEvents: ElectronicsTimedInputEvent[] = [];
+  private inputEventLimit: number | null = null;
+  private acceptedInputEventCount = 0;
+  private inFlightInputEventCount = 0;
+  private inputBudgetExhausted = false;
+  private publishedInputBudget: LiveSimulationInputBudget | null = null;
   private lastInputEventAtMicroseconds = -1;
   private horizonOffsetMicroseconds = 0;
+  private acknowledgedWake: ArduinoWake | null = null;
+  private balancedWakeDeadline: number | null = null;
+  private hostDemandRevision = 0;
+  private preparedWake: {
+    readonly id: string;
+    readonly document: SchematicDocument;
+    readonly state: ElectronicsTimedState;
+    readonly horizon: number;
+  } | null = null;
+  private wakeReservation: { readonly token: object; readonly cancel: () => void } | null = null;
   private observationWindowMicroseconds = COMPLETE_OBSERVATION_WINDOW_MICROSECONDS;
+  private firstPositiveObservation = false;
   private inFlight = false;
   private inFlightKind: 'preflight' | 'advance' | null = null;
+  private paused = false;
+  private resuming = false;
+  private heldAdvance: {
+    generationId: number;
+    target: SimulationTarget;
+    advance: SimulationTimedAdvancePayload;
+    inputEventCount: number;
+  } | null = null;
+  private readonly serialPrograms = new Map<
+    string,
+    { fingerprint: string | undefined; revision: number }
+  >();
 
   constructor(
     private readonly executor: ElectronicsSimulationWorkerExecutor = new ElectronicsSimulationWorkerClient(),
@@ -246,8 +424,18 @@ export class ElectronicsLiveSimulationWorkerController {
     callbacks: LiveSimulationWorkerCallbacks,
   ): void {
     this.stop();
+    if (
+      callbacks.inputEventLimit !== undefined &&
+      (!Number.isSafeInteger(callbacks.inputEventLimit) || callbacks.inputEventLimit < 1)
+    ) {
+      callbacks.onFailure(
+        new SimulationFailure('runtime', 'input-event-limit-invalid', 'Некорректный лимит входов.'),
+      );
+      return;
+    }
     this.projectSessionId = projectSessionId;
     this.callbacks = callbacks;
+    this.inputEventLimit = callbacks.inputEventLimit ?? null;
     this.beginGeneration(document, 0);
   }
 
@@ -267,6 +455,12 @@ export class ElectronicsLiveSimulationWorkerController {
       return;
     }
 
+    if (
+      this.balancedWakeDeadline !== null &&
+      previousDocument !== document &&
+      !sameArduinoSources(previousDocument, document)
+    )
+      this.balancedWakeDeadline = null;
     this.canonicalDocument = withEditorArduinoSources(
       this.canonicalDocument ?? previousDocument,
       document,
@@ -276,6 +470,7 @@ export class ElectronicsLiveSimulationWorkerController {
     const events = timedRuntimeEvents(previousDocument, document, eventAtMicroseconds);
     this.lastRuntimeDocument = document;
     const requestedHorizonMicroseconds = this.enqueueInputEvents(events, canonicalHorizon);
+    if (requestedHorizonMicroseconds === null) return;
     if (
       this.inFlight &&
       this.inFlightKind === 'preflight' &&
@@ -313,6 +508,7 @@ export class ElectronicsLiveSimulationWorkerController {
       [{ atMicroseconds, targetId: componentId, operation: 'serialRx', payload: text }],
       canonicalHorizon,
     );
+    if (requestedHorizonMicroseconds === null) return;
     this.latestTarget = {
       requestedHorizonMicroseconds: Math.max(
         requestedHorizonMicroseconds,
@@ -326,6 +522,77 @@ export class ElectronicsLiveSimulationWorkerController {
     if (this.generationId === null || !this.projectSessionId) return;
     this.horizonOffsetMicroseconds = 0;
     this.beginGeneration(document, 0);
+  }
+
+  get committedHorizonMicroseconds(): number {
+    return this.timedState.continuation?.committedHorizonMicroseconds ?? 0;
+  }
+
+  get hasPendingAdvance(): boolean {
+    return this.inFlightKind === 'advance';
+  }
+
+  get inputBudget(): LiveSimulationInputBudget | null {
+    if (this.inputEventLimit === null) return null;
+    const pending = this.pendingInputEvents.length;
+    const admitted = this.acceptedInputEventCount + this.inFlightInputEventCount + pending;
+    return {
+      limit: this.inputEventLimit,
+      admitted,
+      accepted: this.acceptedInputEventCount,
+      pending,
+      inFlight: this.inFlightInputEventCount,
+      exhausted: this.inputBudgetExhausted || admitted >= this.inputEventLimit,
+    };
+  }
+
+  private publishInputBudget(): void {
+    const budget = this.inputBudget;
+    if (!budget) return;
+    const previous = this.publishedInputBudget;
+    if (
+      previous?.limit === budget.limit &&
+      previous.accepted === budget.accepted &&
+      previous.pending === budget.pending &&
+      previous.inFlight === budget.inFlight &&
+      previous.exhausted === budget.exhausted
+    )
+      return;
+    this.publishedInputBudget = budget;
+    this.callbacks?.onInputBudget?.(budget);
+  }
+
+  /** A host transition drops obsolete wall demand, never input/continuation work. */
+  reanchorHostDemand(): void {
+    this.hostDemandRevision++;
+    this.balancedWakeDeadline = null;
+    this.releaseWakeReservation();
+    this.latestTarget =
+      this.canonicalDocument && !sameArduinoSources(this.dispatchedDocument, this.canonicalDocument)
+        ? { requestedHorizonMicroseconds: this.committedHorizonMicroseconds }
+        : null;
+  }
+
+  setPaused(paused: boolean, reanchor?: (committedMicroseconds: number) => void): void {
+    this.paused = paused;
+    if (paused) {
+      this.balancedWakeDeadline = null;
+      this.releaseWakeReservation();
+      return;
+    }
+    if (this.resuming) {
+      reanchor?.(this.committedHorizonMicroseconds);
+      return;
+    }
+    this.resuming = true;
+    this.reanchorHostDemand();
+    const held = this.heldAdvance;
+    this.heldAdvance = null;
+    if (held)
+      this.completeAdvance(held.generationId, held.target, held.advance, held.inputEventCount);
+    reanchor?.(this.committedHorizonMicroseconds);
+    this.resuming = false;
+    this.pump();
   }
 
   stop(): void {
@@ -342,8 +609,25 @@ export class ElectronicsLiveSimulationWorkerController {
   private enqueueInputEvents(
     events: readonly ElectronicsTimedInputEvent[],
     canonicalHorizonMicroseconds: number,
-  ): number {
+  ): number | null {
     if (events.length === 0) return canonicalHorizonMicroseconds;
+    const generationId = this.generationId;
+    const budget = this.inputBudget;
+    if (budget && budget.admitted + events.length > budget.limit) {
+      this.inputBudgetExhausted = true;
+      this.publishInputBudget();
+      if (generationId !== null)
+        this.fail(
+          generationId,
+          new SimulationFailure(
+            'runtime',
+            'input-event-limit',
+            `Достигнут лимит ${budget.limit} входных событий. Сбросьте симуляцию для нового запуска.`,
+          ),
+        );
+      return null;
+    }
+    this.balancedWakeDeadline = null;
     this.pendingInputEvents.push(...events);
     const lastAt = events[events.length - 1]!.atMicroseconds;
     this.lastInputEventAtMicroseconds = Math.max(this.lastInputEventAtMicroseconds, lastAt);
@@ -353,50 +637,78 @@ export class ElectronicsLiveSimulationWorkerController {
         canonicalHorizonMicroseconds,
       ),
     };
+    this.publishInputBudget();
+    if (generationId !== this.generationId) return null;
     return Math.max(canonicalHorizonMicroseconds, lastAt);
   }
 
   private beginGeneration(document: SchematicDocument, canonicalHorizonMicroseconds: number): void {
     const projectSessionId = this.projectSessionId;
     if (!projectSessionId) return;
+    this.releaseWakeReservation();
+    this.acknowledgedWake = null;
+    this.balancedWakeDeadline = null;
     this.canonicalDocument = document;
+    this.serialPrograms.clear();
     this.lastRuntimeDocument = document;
     this.timedState = resetElectronicsTimedState();
+    this.dispatchedDocument = null;
+    this.heldAdvance = null;
     this.latestTarget = { requestedHorizonMicroseconds: canonicalHorizonMicroseconds };
     this.startupTarget = { requestedHorizonMicroseconds: 0 };
     this.continuationTarget = null;
     this.inputTarget = null;
     this.pendingInputEvents = [];
+    this.acceptedInputEventCount = 0;
+    this.inFlightInputEventCount = 0;
+    this.inputBudgetExhausted = false;
+    this.publishedInputBudget = null;
     this.lastInputEventAtMicroseconds = -1;
     this.observationWindowMicroseconds = COMPLETE_OBSERVATION_WINDOW_MICROSECONDS;
+    this.firstPositiveObservation = false;
     this.callbacks?.onSerialProjection?.([]);
     const generationId = this.executor.beginGeneration(projectSessionId);
     this.generationId = generationId;
     this.inFlight = true;
     this.inFlightKind = 'preflight';
     this.callbacks?.onGenerationPending?.();
+    this.publishInputBudget();
+    if (generationId !== this.generationId) return;
     void this.executor
       .preflight(generationId, document)
-      .then((result) => this.completePreflight(generationId, result))
+      .then((result) => this.completePreflight(generationId, result, document))
       .catch((error) => this.fail(generationId, error));
   }
 
   private clearGeneration(): void {
+    this.releaseWakeReservation();
+    this.acknowledgedWake = null;
+    this.balancedWakeDeadline = null;
     this.generationId = null;
     this.projectSessionId = null;
     this.callbacks = null;
     this.canonicalDocument = null;
     this.lastRuntimeDocument = null;
+    this.dispatchedDocument = null;
     this.timedState = resetElectronicsTimedState();
     this.latestTarget = null;
     this.startupTarget = null;
     this.continuationTarget = null;
     this.inputTarget = null;
     this.pendingInputEvents = [];
+    this.inputEventLimit = null;
+    this.acceptedInputEventCount = 0;
+    this.inFlightInputEventCount = 0;
+    this.inputBudgetExhausted = false;
+    this.publishedInputBudget = null;
     this.lastInputEventAtMicroseconds = -1;
     this.horizonOffsetMicroseconds = 0;
+    this.firstPositiveObservation = false;
     this.inFlight = false;
     this.inFlightKind = null;
+    this.paused = false;
+    this.resuming = false;
+    this.heldAdvance = null;
   }
 
   private retimePendingInputsAfterCommitted(
@@ -439,21 +751,184 @@ export class ElectronicsLiveSimulationWorkerController {
     }
   }
 
+  private releaseWakeReservation(dispatching = false): void {
+    const prepared = this.preparedWake;
+    this.preparedWake = null;
+    if (prepared && !dispatching && this.generationId !== null)
+      this.executor.discardPreparedAdvance?.(this.generationId, prepared.id);
+    const reservation = this.wakeReservation;
+    this.wakeReservation = null;
+    reservation?.cancel();
+  }
+
+  private shouldBalanceSleep(wake: ArduinoWake): boolean {
+    return (
+      wake.coalesceIdlePolls &&
+      (wake.dueMicroseconds === this.balancedWakeDeadline ||
+        wake.dueMicroseconds - this.committedHorizonMicroseconds >
+          this.observationWindowMicroseconds)
+    );
+  }
+
+  private reserveArduinoWake(
+    horizon: number,
+    generationId: number,
+    isCurrent: () => boolean,
+    proactive = false,
+  ): boolean {
+    const wake = this.acknowledgedWake;
+    const schedule = this.callbacks?.scheduleArduinoWake;
+    if (!schedule || !wake) return false;
+    const ownsIdlePoll = () =>
+      isCurrent() && this.acknowledgedWake === wake && this.pendingInputEvents.length === 0;
+
+    // A quiet held state needs its next complete observation or its actual wake,
+    // whichever comes first. The host still supplies the elapsed demand.
+    const coalesceIdlePolls =
+      wake.coalesceIdlePolls && this.callbacks?.allowIdlePollCoalescing?.() === true;
+    if (!ownsIdlePoll()) return false;
+    const committed = this.committedHorizonMicroseconds;
+    const window = this.observationWindowMicroseconds;
+    const gap = wake.dueMicroseconds - committed;
+    const balanced = coalesceIdlePolls && this.shouldBalanceSleep(wake);
+    // Reserve the physical wake, with just enough earlier refreshes to stay
+    // within the normal observation window. Retain that plan for its last span.
+    const due = balanced
+      ? committed + Math.ceil(gap / Math.ceil(gap / window))
+      : coalesceIdlePolls
+        ? Math.min(wake.dueMicroseconds, committed + window)
+        : wake.dueMicroseconds;
+    // A ready response can arrive just before the next MCU transition. Arm
+    // that known wake now when there is less than one ordinary poll to wait.
+    if (
+      (proactive &&
+        !balanced &&
+        (!coalesceIdlePolls || due - horizon > ARDUINO_WAKE_RESERVATION_MICROSECONDS)) ||
+      horizon >= due ||
+      due > committed + window ||
+      (!coalesceIdlePolls && due - horizon > ARDUINO_WAKE_RESERVATION_MICROSECONDS)
+    )
+      return false;
+    const existingReservation = this.wakeReservation;
+    if (existingReservation) return true;
+    const hostDue = due + this.horizonOffsetMicroseconds;
+    if (!Number.isSafeInteger(hostDue)) return false;
+    const token = {};
+    let fired = false;
+    const cancel = schedule(hostDue, () => {
+      fired = true;
+      if (generationId !== this.generationId || this.wakeReservation?.token !== token) return;
+      this.wakeReservation = null;
+      // Use the same bounded host read as every existing dispatch. A timer
+      // cannot force advancement to a model time that has not elapsed.
+      if (proactive && isCurrent()) this.latestTarget = { requestedHorizonMicroseconds: committed };
+      this.pump();
+    });
+    if (!cancel) return false;
+    if (!ownsIdlePoll() || fired || this.wakeReservation) {
+      // The host may have installed a newer timer during the callback.
+      if (this.wakeReservation?.cancel !== cancel) cancel();
+      return this.wakeReservation !== null;
+    }
+    this.wakeReservation = { token, cancel };
+    this.balancedWakeDeadline = balanced ? wake.dueMicroseconds : null;
+    // Prepare only the confirmed MCU wake, including the next instruction boundary
+    // after returning from loop(). Both endpoints stay inside the normal window.
+    const document = this.canonicalDocument;
+    const runtimeDocument = this.lastRuntimeDocument;
+    if (
+      coalesceIdlePolls &&
+      due === wake.dueMicroseconds &&
+      document &&
+      runtimeDocument &&
+      this.executor.prepareAdvance
+    ) {
+      const state = this.timedState;
+      const target = Math.min(due + 1, committed + window);
+      const id = this.executor.prepareAdvance(generationId, document, state, target);
+      if (
+        id &&
+        this.wakeReservation?.token === token &&
+        this.lastRuntimeDocument === runtimeDocument &&
+        this.timedState === state &&
+        ownsIdlePoll()
+      )
+        this.preparedWake = {
+          id,
+          document: runtimeDocument,
+          state,
+          horizon: target,
+        };
+    }
+    return true;
+  }
+
   private pump(): void {
     const generationId = this.generationId;
     const document = this.canonicalDocument;
     let pendingTarget =
       this.startupTarget ?? this.inputTarget ?? this.continuationTarget ?? this.latestTarget;
-    if (generationId === null || !document || this.inFlight || !pendingTarget) return;
+    if (
+      generationId === null ||
+      !document ||
+      this.inFlight ||
+      this.resuming ||
+      (this.paused && (!pendingTarget || pendingTarget !== this.startupTarget))
+    )
+      return;
+    if (!pendingTarget) {
+      const wake = this.acknowledgedWake;
+      const callbacks = this.callbacks;
+      if (
+        !wake ||
+        !wake.coalesceIdlePolls ||
+        !callbacks?.readHostHorizonMicroseconds ||
+        this.wakeReservation ||
+        this.firstPositiveObservation ||
+        !sameArduinoSources(this.dispatchedDocument, document)
+      )
+        return;
+      const revision = this.hostDemandRevision;
+      const ownsIdle = () =>
+        generationId === this.generationId &&
+        document === this.canonicalDocument &&
+        revision === this.hostDemandRevision &&
+        !this.inFlight &&
+        !this.resuming &&
+        !this.paused &&
+        !this.startupTarget &&
+        !this.inputTarget &&
+        !this.continuationTarget &&
+        !this.latestTarget;
+      const hostHorizon = callbacks.readHostHorizonMicroseconds();
+      if (
+        ownsIdle() &&
+        hostHorizon !== null &&
+        Number.isSafeInteger(hostHorizon) &&
+        hostHorizon >= this.horizonOffsetMicroseconds
+      )
+        this.reserveArduinoWake(
+          hostHorizon - this.horizonOffsetMicroseconds,
+          generationId,
+          ownsIdle,
+          true,
+        );
+      return;
+    }
+    const isCurrent = () =>
+      generationId === this.generationId &&
+      document === this.canonicalDocument &&
+      !this.inFlight &&
+      !this.resuming &&
+      (!this.paused || pendingTarget === this.startupTarget) &&
+      pendingTarget ===
+        (this.startupTarget ?? this.inputTarget ?? this.continuationTarget ?? this.latestTarget);
     if (pendingTarget === this.latestTarget && this.callbacks?.readHostHorizonMicroseconds) {
       // A native RAF may acknowledge new progress between the last host tick
       // and this serial dispatch. Refresh the same bounded demand at its use.
       const hostHorizon = this.callbacks.readHostHorizonMicroseconds();
       if (
-        generationId !== this.generationId ||
-        document !== this.canonicalDocument ||
-        this.inFlight ||
-        pendingTarget !== this.latestTarget ||
+        !isCurrent() ||
         hostHorizon === null ||
         !Number.isSafeInteger(hostHorizon) ||
         hostHorizon < 0
@@ -469,6 +944,31 @@ export class ElectronicsLiveSimulationWorkerController {
     }
     const committed = this.timedState.continuation?.committedHorizonMicroseconds ?? 0;
     const isStartup = pendingTarget === this.startupTarget;
+    // A held presentation cursor is not new electrical work. Preserve equal-time
+    // yielded observations, live inputs and editor source synchronization.
+    if (
+      pendingTarget === this.latestTarget &&
+      this.pendingInputEvents.length === 0 &&
+      pendingTarget.requestedHorizonMicroseconds <= committed &&
+      sameArduinoSources(this.dispatchedDocument, document)
+    ) {
+      this.latestTarget = null;
+      const wake = this.acknowledgedWake;
+      if (wake && this.shouldBalanceSleep(wake)) this.pump();
+      return;
+    }
+    if (
+      pendingTarget === this.latestTarget &&
+      this.pendingInputEvents.length === 0 &&
+      !this.firstPositiveObservation &&
+      sameArduinoSources(this.dispatchedDocument, document) &&
+      this.reserveArduinoWake(pendingTarget.requestedHorizonMicroseconds, generationId, isCurrent)
+    )
+      return;
+    if (!isCurrent()) return;
+    const prepared = this.preparedWake;
+    this.releaseWakeReservation(true);
+    if (!isCurrent()) return;
     // An input can commit beyond the presentation-limited host tick. Older
     // demand may observe the same committed time but must never rewind it.
     const target = isStartup
@@ -478,10 +978,26 @@ export class ElectronicsLiveSimulationWorkerController {
             committed,
             Math.min(
               pendingTarget.requestedHorizonMicroseconds,
-              committed + this.observationWindowMicroseconds,
+              committed +
+                (this.firstPositiveObservation &&
+                pendingTarget === this.latestTarget &&
+                this.pendingInputEvents.length === 0
+                  ? Math.min(1000, this.observationWindowMicroseconds)
+                  : this.observationWindowMicroseconds),
             ),
           ),
         };
+    // The host must independently reach the sleep boundary before any prepared
+    // work can be committed. Input, source and generation changes use normal work.
+    const admitted =
+      prepared &&
+      prepared.document === this.lastRuntimeDocument &&
+      prepared.state === this.timedState &&
+      pendingTarget === this.latestTarget &&
+      !this.pendingInputEvents.length &&
+      target.requestedHorizonMicroseconds >= prepared.horizon
+        ? prepared
+        : null;
     // Complete time zero before pursuing host ticks or inputs queued after Start.
     if (!isStartup) {
       if (this.inputTarget) this.inputTarget = null;
@@ -490,8 +1006,10 @@ export class ElectronicsLiveSimulationWorkerController {
     }
     const inputEvents = isStartup ? [] : this.pendingInputEvents;
     if (!isStartup) this.pendingInputEvents = [];
+    this.inFlightInputEventCount = inputEvents.length;
     this.inFlight = true;
     this.inFlightKind = 'advance';
+    this.dispatchedDocument = document;
     void this.executor
       .advance(
         generationId,
@@ -499,12 +1017,18 @@ export class ElectronicsLiveSimulationWorkerController {
         this.timedState,
         target.requestedHorizonMicroseconds,
         inputEvents,
+        ...(admitted ? [admitted.id] : []),
       )
-      .then((advance) => this.completeAdvance(generationId, target, advance))
+      .then((advance) => this.completeAdvance(generationId, target, advance, inputEvents.length))
       .catch((error) => this.fail(generationId, error));
+    this.publishInputBudget();
   }
 
-  private completePreflight(generationId: number, result: SolveResult): void {
+  private async completePreflight(
+    generationId: number,
+    result: SolveResult,
+    document: SchematicDocument,
+  ): Promise<void> {
     if (generationId !== this.generationId) return;
     this.inFlight = false;
     this.inFlightKind = null;
@@ -514,16 +1038,35 @@ export class ElectronicsLiveSimulationWorkerController {
       return;
     }
     this.pump();
+    if (
+      generationId === this.generationId &&
+      this.lastRuntimeDocument === document &&
+      this.pendingInputEvents.length === 0 &&
+      !this.paused
+    ) {
+      try {
+        await this.callbacks?.onPreflightAssets?.(result, document);
+      } catch {
+        // The timed request already owns the run. Its regular asset request
+        // and diagnostics remain authoritative if optional warming fails.
+      }
+    }
   }
 
   private completeAdvance(
     generationId: number,
     target: SimulationTarget,
     advance: SimulationTimedAdvancePayload,
+    inputEventCount: number,
   ): void {
     if (generationId !== this.generationId) return;
+    if (this.paused && target !== this.startupTarget) {
+      this.heldAdvance = { generationId, target, advance, inputEventCount };
+      return;
+    }
     this.inFlight = false;
     this.inFlightKind = null;
+    this.inFlightInputEventCount = 0;
     if (advance.executionStatus === 'fault') {
       this.fail(generationId, timedAdvanceFailure(advance));
       return;
@@ -539,9 +1082,41 @@ export class ElectronicsLiveSimulationWorkerController {
       );
       return;
     }
+    this.acceptedInputEventCount += inputEventCount;
     const previouslyCommitted = this.timedState.continuation?.committedHorizonMicroseconds ?? 0;
     this.timedState = advance.state;
-    this.callbacks?.onSerialProjection?.(advance.serial);
+    // UI-only identity from the accepted MCU state: source text or TX contents
+    // cannot distinguish a reset with identical output from a retained stream.
+    const fingerprints = new Map<string, string>();
+    this.acknowledgedWake = null;
+    try {
+      const snapshot = JSON.parse(
+        advance.state.continuation?.serializedState ?? '{}',
+      ) as ArduinoWakeSnapshot;
+      for (const board of snapshot.boards ?? [])
+        if (typeof board.runtime?.programFingerprint === 'string')
+          fingerprints.set(board.componentId, board.runtime.programFingerprint);
+      this.acknowledgedWake = acknowledgedArduinoWake(advance, snapshot, this.balancedWakeDeadline);
+    } catch {
+      // An absent/invalid optional continuation supplies no program identity or wake.
+      fingerprints.clear();
+    }
+    if (
+      !this.acknowledgedWake?.coalesceIdlePolls ||
+      this.acknowledgedWake.dueMicroseconds !== this.balancedWakeDeadline
+    )
+      this.balancedWakeDeadline = null;
+    const serial = advance.serial.map((entry) => {
+      const fingerprint = fingerprints.get(entry.componentId);
+      const previous = this.serialPrograms.get(entry.componentId);
+      const revision = (previous?.revision ?? 0) + (previous?.fingerprint !== fingerprint ? 1 : 0);
+      this.serialPrograms.set(entry.componentId, { fingerprint, revision });
+      return {
+        ...entry,
+        streamGeneration: `${this.projectSessionId}:${generationId}:${revision}`,
+      };
+    });
+    this.callbacks?.onSerialProjection?.(serial);
     this.retimePendingInputsAfterCommitted(
       advance.committedHorizonMicroseconds,
       target.requestedHorizonMicroseconds,
@@ -561,12 +1136,15 @@ export class ElectronicsLiveSimulationWorkerController {
           requestedHorizonMicroseconds: advance.committedHorizonMicroseconds,
         };
       }
+      this.publishInputBudget();
       this.pump();
       return;
     }
     if (
       this.latestTarget &&
-      this.latestTarget.requestedHorizonMicroseconds <= advance.committedHorizonMicroseconds
+      this.latestTarget.requestedHorizonMicroseconds <= advance.committedHorizonMicroseconds &&
+      this.canonicalDocument !== null &&
+      sameArduinoSources(this.dispatchedDocument, this.canonicalDocument)
     ) {
       this.latestTarget = null;
     }
@@ -580,8 +1158,11 @@ export class ElectronicsLiveSimulationWorkerController {
       this.fail(generationId, new Error('Ready Electronics timed advance omitted its result.'));
       return;
     }
+    if (advance.committedHorizonMicroseconds > 0) this.firstPositiveObservation = false;
     const isStartup = target === this.startupTarget;
+    const completedDocument = this.dispatchedDocument;
     if (isStartup) {
+      this.firstPositiveObservation = this.callbacks?.readHostHorizonMicroseconds !== undefined;
       this.startupTarget = null;
       this.callbacks?.onInitialReady?.(this.horizonOffsetMicroseconds);
       if (generationId !== this.generationId) return;
@@ -597,6 +1178,41 @@ export class ElectronicsLiveSimulationWorkerController {
         this.callbacks?.onResult(advance.result, undefined, clockProfileId);
       }
     }
+    if (isStartup && completedDocument !== null) {
+      const pull = () => {
+        const current = () =>
+          generationId === this.generationId &&
+          this.canonicalDocument === completedDocument &&
+          this.startupTarget === null &&
+          !this.inFlight;
+        if (!current()) return false;
+        const host = this.callbacks?.readHostHorizonMicroseconds?.();
+        if (
+          !current() ||
+          typeof host !== 'number' ||
+          !Number.isSafeInteger(host) ||
+          host < this.horizonOffsetMicroseconds
+        )
+          return false;
+        const horizon = host - this.horizonOffsetMicroseconds;
+        const committed = this.timedState.continuation?.committedHorizonMicroseconds ?? 0;
+        if (horizon <= committed) return horizon === committed;
+        this.firstPositiveObservation = true;
+        this.latestTarget = {
+          requestedHorizonMicroseconds: Math.max(
+            horizon,
+            this.latestTarget?.requestedHorizonMicroseconds ?? 0,
+          ),
+        };
+        this.pump();
+        return false;
+      };
+      if (pull())
+        queueMicrotask(() => {
+          pull();
+        });
+    }
+    this.publishInputBudget();
     this.pump();
   }
 

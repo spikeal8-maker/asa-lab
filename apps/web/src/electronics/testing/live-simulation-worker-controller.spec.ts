@@ -10,6 +10,8 @@ import type { SchematicDocument, SolveResult } from '../../api';
 import {
   ElectronicsLiveSimulationWorkerController,
   type ElectronicsSimulationWorkerExecutor,
+  type LiveSimulationInputBudget,
+  type LiveSimulationWorkerCallbacks,
 } from '../live-simulation-worker-controller';
 import {
   ELECTRONICS_SIMULATION_ENGINE_REVISION,
@@ -21,7 +23,7 @@ import {
   evaluateSimulationWorkerRequestBatched,
 } from '../simulation-worker-evaluator';
 import { SimulationWorkerError } from '../simulation-failure';
-import { classroomRequestedHorizon } from '../led-temporal-presentation';
+import { LedTemporalPresentation, classroomRequestedHorizon } from '../led-temporal-presentation';
 
 const circuit: SchematicDocument = {
   schemaVersion: 4,
@@ -75,6 +77,27 @@ const ultrasonicCircuit: SchematicDocument = {
     },
   ],
 };
+
+function hcSr04Environment(distanceMeters = 0.5, echoAvailable?: boolean): SchematicDocument {
+  return {
+    ...ultrasonicCircuit,
+    components: ultrasonicCircuit.components.map((component) =>
+      component.id === 'sonar'
+        ? {
+            ...component,
+            componentTypeId: 'ultrasonic-hc-sr04',
+            variantId: 'ultrasonic-hc-sr04',
+            pinIds: ['vcc', 'trigger', 'echo', 'gnd'],
+            stateProperties: {
+              distanceMeters,
+              ...(echoAvailable === undefined ? {} : { echoAvailable }),
+            },
+          }
+        : component,
+    ),
+  };
+}
+const hcSr04Circuit = hcSr04Environment();
 
 const serialCircuit: SchematicDocument = {
   ...circuit,
@@ -164,6 +187,7 @@ interface AdvanceCall {
   readonly state: ElectronicsTimedState;
   readonly requestedHorizonMicroseconds: number;
   readonly inputEvents: readonly ElectronicsTimedInputEvent[];
+  readonly preparedRequestId?: string;
   readonly deferred: Deferred<SimulationTimedAdvancePayload>;
 }
 class FakeExecutor implements ElectronicsSimulationWorkerExecutor {
@@ -190,6 +214,7 @@ class FakeExecutor implements ElectronicsSimulationWorkerExecutor {
     state: ElectronicsTimedState,
     requestedHorizonMicroseconds: number,
     inputEvents: readonly ElectronicsTimedInputEvent[] = [],
+    preparedRequestId?: string,
   ): Promise<SimulationTimedAdvancePayload> {
     const request = deferred<SimulationTimedAdvancePayload>();
     this.advances.push({
@@ -198,6 +223,7 @@ class FakeExecutor implements ElectronicsSimulationWorkerExecutor {
       state,
       requestedHorizonMicroseconds,
       inputEvents,
+      ...(preparedRequestId ? { preparedRequestId } : {}),
       deferred: request,
     });
     return request.promise;
@@ -217,6 +243,291 @@ const flush = async (): Promise<void> => {
   await Promise.resolve();
 };
 
+describe('opt-in runtime input history budget', () => {
+  const fixture: SchematicDocument = {
+    ...serialCircuit,
+    components: [
+      ...serialCircuit.components,
+      ultrasonicCircuit.components.find((component) => component.id === 'sonar')!,
+    ],
+  };
+  function environment(state: boolean, distanceMeters: number): SchematicDocument {
+    return {
+      ...fixture,
+      components: fixture.components.map((component) =>
+        component.id === 'button'
+          ? { ...component, state }
+          : component.id === 'sonar'
+            ? { ...component, stateProperties: { ...component.stateProperties, distanceMeters } }
+            : component,
+      ),
+    };
+  }
+
+  it('counts document and Serial inputs together and rejects an oversized batch atomically', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    const onFailure = vi.fn();
+    const onInputBudget = vi.fn();
+    controller.start('bounded', fixture, {
+      inputEventLimit: 4,
+      onInputBudget,
+      onResult: vi.fn(),
+      onFailure,
+    });
+    await completeCanonicalStart(executor, 1);
+    const changed = environment(true, 0.25);
+    controller.update(changed, 100);
+    controller.sendSerialRx('uno', 'F', 100);
+    expect(controller.inputBudget).toEqual({
+      limit: 4,
+      admitted: 3,
+      accepted: 0,
+      pending: 1,
+      inFlight: 2,
+      exhausted: false,
+    });
+    controller.update(changed, 100);
+    expect(controller.inputBudget?.admitted).toBe(3);
+    expect(executor.advances[1]!.inputEvents.map((event) => event.operation)).toEqual([
+      'state',
+      'distanceMeters',
+    ]);
+    controller.update(environment(false, 0.75), 100);
+    expect(onFailure).toHaveBeenCalledOnce();
+    expect(onFailure.mock.calls[0]![0]).toMatchObject({
+      category: 'runtime',
+      code: 'input-event-limit',
+    });
+    expect(onInputBudget.mock.calls.at(-1)![0]).toEqual({
+      limit: 4,
+      admitted: 3,
+      accepted: 0,
+      pending: 1,
+      inFlight: 2,
+      exhausted: true,
+    });
+    expect(executor.advances).toHaveLength(2);
+    expect(executor.cancelCount).toBe(1);
+    expect(controller.inputBudget).toBeNull();
+    controller.dispose();
+  });
+
+  it('keeps a paused yielded batch in flight and accepts it exactly once on resume', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    const onFailure = vi.fn();
+    controller.start('paused-budget', fixture, {
+      inputEventLimit: 10,
+      onResult: vi.fn(),
+      onFailure,
+    });
+    await completeCanonicalStart(executor, 1);
+    controller.update(environment(true, 0.5), 100);
+    const first = executor.advances[1]!;
+    expect(first.inputEvents).toHaveLength(1);
+    controller.setPaused(true);
+    first.deferred.resolve(timedAdvance('yielded', first.requestedHorizonMicroseconds, 50));
+    await flush();
+    expect(controller.committedHorizonMicroseconds).toBe(0);
+    expect(controller.inputBudget).toMatchObject({ accepted: 0, inFlight: 1, pending: 0 });
+    controller.sendSerialRx('uno', 'R', 100);
+    expect(controller.inputBudget).toMatchObject({
+      admitted: 2,
+      accepted: 0,
+      inFlight: 1,
+      pending: 1,
+    });
+    controller.setPaused(false);
+    expect(controller.committedHorizonMicroseconds).toBe(50);
+    const second = executor.advances[2]!;
+    expect(second.inputEvents).toEqual([
+      { atMicroseconds: 51, targetId: 'uno', operation: 'serialRx', payload: 'R' },
+    ]);
+    expect(controller.inputBudget).toMatchObject({
+      admitted: 2,
+      accepted: 1,
+      inFlight: 1,
+      pending: 0,
+    });
+    second.deferred.resolve(
+      timedAdvance(
+        'ready',
+        second.requestedHorizonMicroseconds,
+        second.requestedHorizonMicroseconds,
+      ),
+    );
+    await flush();
+    controller.setPaused(false);
+    expect(controller.inputBudget).toMatchObject({
+      admitted: 2,
+      accepted: 2,
+      inFlight: 0,
+      pending: 0,
+    });
+    expect(onFailure).not.toHaveBeenCalled();
+    controller.dispose();
+  });
+
+  it('preserves the accepted count across source edits and discards late old-generation input', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    controller.start('source-budget', fixture, {
+      inputEventLimit: 5,
+      onResult: vi.fn(),
+      onFailure: vi.fn(),
+    });
+    await completeCanonicalStart(executor, 1);
+    controller.sendSerialRx('uno', 'F', 1);
+    const first = executor.advances[1]!;
+    first.deferred.resolve(
+      timedAdvance('ready', first.requestedHorizonMicroseconds, first.requestedHorizonMicroseconds),
+    );
+    await flush();
+    expect(controller.inputBudget?.accepted).toBe(1);
+    const edited: SchematicDocument = {
+      ...fixture,
+      components: fixture.components.map((component) =>
+        component.id === 'uno'
+          ? {
+              ...component,
+              stateProperties: {
+                ...component.stateProperties,
+                arduinoSource: 'void setup(){Serial.begin(9600);}void loop(){delay(200);}',
+              },
+            }
+          : component,
+      ),
+    };
+    controller.update(edited, 1);
+    expect(executor.generation).toBe(1);
+    expect(controller.inputBudget?.accepted).toBe(1);
+    const source = executor.advances.at(-1)!;
+    expect(source.inputEvents).toEqual([]);
+    source.deferred.resolve(
+      timedAdvance(
+        'ready',
+        source.requestedHorizonMicroseconds,
+        source.requestedHorizonMicroseconds,
+      ),
+    );
+    await flush();
+    controller.sendSerialRx('uno', 'L', 2);
+    const late = executor.advances.at(-1)!;
+    expect(late.inputEvents).toHaveLength(1);
+    controller.restart(edited);
+    expect(executor.generation).toBe(2);
+    expect(controller.inputBudget).toMatchObject({
+      admitted: 0,
+      accepted: 0,
+      inFlight: 0,
+      pending: 0,
+    });
+    late.deferred.resolve(
+      timedAdvance('ready', late.requestedHorizonMicroseconds, late.requestedHorizonMicroseconds),
+    );
+    await flush();
+    expect(controller.inputBudget).toMatchObject({
+      admitted: 0,
+      accepted: 0,
+      inFlight: 0,
+      pending: 0,
+    });
+    await completeCanonicalStart(executor, 2);
+    expect(controller.inputBudget?.admitted).toBe(0);
+    controller.dispose();
+  });
+
+  it('admits exactly the 1000-event demo ceiling and never submits the next input', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    const onFailure = vi.fn();
+    const onInputBudget = vi.fn();
+    controller.start('demo-budget', fixture, {
+      inputEventLimit: 1000,
+      onInputBudget,
+      onResult: vi.fn(),
+      onFailure,
+    });
+    await completeCanonicalStart(executor, 1);
+    controller.setPaused(true);
+    for (let index = 0; index < 1000; index += 1) controller.sendSerialRx('uno', 'F', 0);
+    expect(controller.inputBudget).toEqual({
+      limit: 1000,
+      admitted: 1000,
+      accepted: 0,
+      inFlight: 0,
+      pending: 1000,
+      exhausted: true,
+    });
+    expect(onFailure).not.toHaveBeenCalled();
+    controller.sendSerialRx('uno', 'F', 0);
+    expect(onFailure.mock.calls[0]![0].code).toBe('input-event-limit');
+    expect(onInputBudget.mock.calls.at(-1)![0].admitted).toBe(1000);
+    expect(executor.advances).toHaveLength(1);
+    controller.dispose();
+  });
+
+  it('never counts a faulted batch as accepted', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    const budgets: LiveSimulationInputBudget[] = [];
+    const onFailure = vi.fn();
+    controller.start('fault-budget', fixture, {
+      inputEventLimit: 5,
+      onInputBudget: (budget) => budgets.push(budget),
+      onResult: vi.fn(),
+      onFailure,
+    });
+    await completeCanonicalStart(executor, 1);
+    controller.sendSerialRx('uno', 'F', 1);
+    const advance = executor.advances[1]!;
+    advance.deferred.resolve(timedAdvance('fault', advance.requestedHorizonMicroseconds, 0));
+    await flush();
+    expect(onFailure.mock.calls[0]![0].code).toBe('fixture-fault');
+    expect(budgets.every((budget) => budget.accepted === 0)).toBe(true);
+    expect(controller.inputBudget).toBeNull();
+    controller.dispose();
+  });
+
+  it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    'rejects invalid configured limit %s before preflight',
+    (inputEventLimit) => {
+      const executor = new FakeExecutor();
+      const controller = new ElectronicsLiveSimulationWorkerController(executor);
+      const onFailure = vi.fn();
+      controller.start('invalid-budget', fixture, {
+        inputEventLimit,
+        onResult: vi.fn(),
+        onFailure,
+      });
+      expect(onFailure.mock.calls[0]![0].code).toBe('input-event-limit-invalid');
+      expect(executor.preflights).toHaveLength(0);
+      expect(controller.inputBudget).toBeNull();
+      controller.dispose();
+    },
+  );
+
+  it('leaves the default controller route unbounded by the optional host ceiling', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    const onInputBudget = vi.fn();
+    controller.start('default-budget', fixture, {
+      onInputBudget,
+      onResult: vi.fn(),
+      onFailure: vi.fn(),
+    });
+    await completeCanonicalStart(executor, 1);
+    controller.sendSerialRx('uno', 'F', 1);
+    expect(controller.inputBudget).toBeNull();
+    expect(onInputBudget).not.toHaveBeenCalled();
+    expect(executor.advances[1]!.inputEvents).toEqual([
+      { atMicroseconds: 1, targetId: 'uno', operation: 'serialRx', payload: 'F' },
+    ]);
+    controller.dispose();
+  });
+});
+
 async function completeCanonicalStart(
   executor: FakeExecutor,
   generationId: number,
@@ -232,7 +543,1296 @@ async function completeCanonicalStart(
   await flush();
 }
 
+describe('Arduino wake reservation', () => {
+  const document: SchematicDocument = {
+    ...serialCircuit,
+    components: [
+      {
+        ...serialCircuit.components.at(-1)!,
+        stateProperties: {
+          arduinoSource:
+            'void setup(){pinMode(13,OUTPUT);Serial.begin(9600);}void loop(){digitalWrite(13,HIGH);delay(30);digitalWrite(13,LOW);delay(30);}',
+        },
+      },
+      {
+        id: 'r',
+        kind: 'resistor',
+        value: 330,
+        position: { x: 20, y: 0 },
+        componentTypeId: 'resistor-axial',
+        pinIds: ['lead-1', 'lead-2'],
+      },
+      {
+        id: 'led',
+        kind: 'led',
+        value: 2,
+        position: { x: 40, y: 0 },
+        componentTypeId: 'led-5mm',
+        pinIds: ['anode', 'cathode'],
+        stateProperties: { ledColour: 'red' },
+      },
+    ],
+    connections: [
+      {
+        id: 'w1',
+        from: { componentId: 'uno', terminal: 'd13' },
+        to: { componentId: 'r', terminal: 'lead-1' },
+      },
+      {
+        id: 'w2',
+        from: { componentId: 'r', terminal: 'lead-2' },
+        to: { componentId: 'led', terminal: 'anode' },
+      },
+      {
+        id: 'w3',
+        from: { componentId: 'led', terminal: 'cathode' },
+        to: { componentId: 'uno', terminal: 'power-gnd-1' },
+      },
+    ],
+  };
+
+  const quietSource =
+    'void setup(){pinMode(13,OUTPUT);}void loop(){digitalWrite(13,HIGH);delay(60);digitalWrite(13,LOW);delay(60);}';
+  const shortSource = quietSource.replaceAll('delay(60)', 'delay(20)');
+
+  function withSketch(source: string, resistance = 330): SchematicDocument {
+    return {
+      ...document,
+      components: document.components.map((component) =>
+        component.id === 'uno'
+          ? { ...component, stateProperties: { arduinoSource: source } }
+          : component.id === 'r'
+            ? { ...component, value: resistance }
+            : component,
+      ),
+    };
+  }
+
+  async function start(
+    canSchedule = true,
+    runtimeDocument = document,
+    settleAtTwentyMilliseconds = true,
+    executor = new FakeExecutor(),
+  ) {
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    let horizon = 0;
+    let opticsIdle = false;
+    const presentation = new LedTemporalPresentation();
+    const allowIdlePollCoalescing = vi.fn(() => opticsIdle && !!presentation.displayedFrame);
+    const onFailure = vi.fn();
+    const scheduleArduinoWake = vi.fn<
+      NonNullable<LiveSimulationWorkerCallbacks['scheduleArduinoWake']>
+    >(() => (canSchedule ? vi.fn() : null));
+    const callbacks = {
+      readHostHorizonMicroseconds: () => horizon,
+      scheduleArduinoWake,
+      allowIdlePollCoalescing,
+      onResult: (result, temporal) => {
+        opticsIdle = presentation.accept(result, temporal, horizon).size === 0;
+      },
+      onFailure,
+    } satisfies LiveSimulationWorkerCallbacks;
+    controller.start('sleeping-arduino', runtimeDocument, callbacks);
+    const complete = async (
+      changeAdvance?: (advance: SimulationTimedAdvancePayload) => SimulationTimedAdvancePayload,
+    ) => {
+      const call = executor.advances.at(-1)!;
+      const response = await evaluateSimulationWorkerRequestBatched(
+        {
+          protocolVersion: ELECTRONICS_SIMULATION_WORKER_PROTOCOL,
+          engineRevision: ELECTRONICS_SIMULATION_ENGINE_REVISION,
+          kind: 'advance',
+          requestId: `wake-${executor.advances.length}`,
+          generationId: call.generationId,
+          projectSessionId: 'sleeping-arduino',
+          document: call.document,
+          state: call.state,
+          requestedHorizonMicroseconds: call.requestedHorizonMicroseconds,
+          inputEvents: call.inputEvents,
+        },
+        () => true,
+      );
+      expect(response?.ok, JSON.stringify(response)).toBe(true);
+      if (!response?.ok || response.kind !== 'advance')
+        throw new Error('Expected ready engine payload');
+      expect(response.advance.executionStatus, JSON.stringify(response.advance.diagnostics)).toBe(
+        'ready',
+      );
+      const advance = changeAdvance?.(response.advance) ?? response.advance;
+      call.deferred.resolve(advance);
+      await flush();
+      expect(onFailure).not.toHaveBeenCalled();
+      return advance;
+    };
+    const tick = (nextHorizon: number) => {
+      horizon = nextHorizon;
+      controller.update(runtimeDocument, horizon);
+    };
+    executor.preflights[0]!.resolve(result(1));
+    await flush();
+    await complete();
+    const initialFrame = presentation.prepareFrame(0)!;
+    expect(presentation.acknowledgeFrame(initialFrame, 0)).toBe(true);
+    tick(1000);
+    const initial = await complete();
+    if (settleAtTwentyMilliseconds) tick(20_000);
+    const sleeping = settleAtTwentyMilliseconds ? await complete() : initial;
+    expect(sleeping.state.continuation?.clockProfileId).toBe('electrothermal-events-v2');
+    expect(sleeping.ledTemporal?.toMicroseconds).toBe(settleAtTwentyMilliseconds ? 20_000 : 1000);
+    return {
+      controller,
+      executor,
+      tick,
+      scheduleArduinoWake,
+      complete,
+      presentation,
+      allowIdlePollCoalescing,
+      setHorizon: (next: number) => {
+        horizon = next;
+      },
+    };
+  }
+
+  it.each(['stop', 'Serial input'] as const)(
+    'leaves the reentrant action in control if the host disallows coalescing after %s',
+    async (action) => {
+      const { controller, executor, tick, scheduleArduinoWake, allowIdlePollCoalescing } =
+        await start(true, withSketch(shortSource), false);
+      expect(scheduleArduinoWake).not.toHaveBeenCalled();
+      allowIdlePollCoalescing.mockImplementationOnce(() => {
+        if (action === 'stop') controller.stop();
+        else controller.sendSerialRx('uno', 'A', 10_000);
+        return false;
+      });
+      tick(10_000);
+
+      expect(scheduleArduinoWake).not.toHaveBeenCalled();
+      expect(executor.advances).toHaveLength(action === 'stop' ? 2 : 3);
+      if (action === 'Serial input')
+        expect(executor.advances[2]?.inputEvents).toEqual([
+          { atMicroseconds: 1001, targetId: 'uno', operation: 'serialRx', payload: 'A' },
+        ]);
+      controller.dispose();
+    },
+  );
+
+  it('discards a wake registered while the host restarts the generation', async () => {
+    const quiet = withSketch(shortSource);
+    const { controller, executor, tick, scheduleArduinoWake, setHorizon } = await start(
+      true,
+      quiet,
+      false,
+    );
+    const cancel = vi.fn();
+    scheduleArduinoWake.mockImplementationOnce(() => {
+      controller.restart(quiet);
+      return cancel;
+    });
+    tick(10_000);
+
+    expect(executor.preflights).toHaveLength(2);
+    expect(cancel).toHaveBeenCalledOnce();
+    setHorizon(20_004);
+    scheduleArduinoWake.mock.calls[0]![1]();
+    expect(executor.advances).toHaveLength(2);
+    controller.dispose();
+  });
+
+  it('leaves a nested reservation active and cancels only the abandoned host timer', async () => {
+    const { controller, executor, tick, scheduleArduinoWake, setHorizon } = await start(
+      true,
+      withSketch(shortSource),
+      false,
+    );
+    const abandoned = vi.fn();
+    scheduleArduinoWake.mockImplementationOnce(() => {
+      tick(11_000);
+      return abandoned;
+    });
+    tick(10_000);
+
+    expect(scheduleArduinoWake).toHaveBeenCalledTimes(2);
+    expect(abandoned).toHaveBeenCalledOnce();
+    expect(scheduleArduinoWake.mock.results[1]?.value).not.toHaveBeenCalled();
+    setHorizon(20_004);
+    scheduleArduinoWake.mock.calls[0]![1]();
+    expect(executor.advances).toHaveLength(2);
+    scheduleArduinoWake.mock.calls[1]![1]();
+    expect(executor.advances[2]?.requestedHorizonMicroseconds).toBe(20_004);
+    controller.dispose();
+  });
+
+  it('abandons dispatch if cancelling the pending timer stops the simulation', async () => {
+    const { controller, executor, tick, scheduleArduinoWake } = await start(
+      true,
+      withSketch(shortSource),
+      false,
+    );
+    const cancel = vi.fn(() => controller.stop());
+    scheduleArduinoWake.mockReturnValueOnce(cancel);
+    tick(10_000);
+    tick(20_004);
+
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(executor.advances).toHaveLength(2);
+    controller.dispose();
+  });
+
+  it('falls back to the actual host demand if a scheduling callback fires synchronously', async () => {
+    const { controller, executor, tick, scheduleArduinoWake } = await start(
+      true,
+      withSketch(shortSource),
+      false,
+    );
+    const cancel = vi.fn();
+    scheduleArduinoWake.mockImplementationOnce((_due, dispatch) => {
+      dispatch();
+      return cancel;
+    });
+    tick(10_000);
+
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(executor.advances[2]?.requestedHorizonMicroseconds).toBe(10_000);
+    controller.dispose();
+  });
+
+  it('authorizes a prepared wake against elapsed host time and revokes it on pause and input', async () => {
+    const quiet = withSketch(quietSource);
+    for (const action of ['wake', 'pause', 'input', 'stop', 'replace'] as const) {
+      const executor = Object.assign(new FakeExecutor(), {
+        prepareAdvance: vi.fn(() => 'prepared'),
+        discardPreparedAdvance: vi.fn(),
+      });
+
+      const { controller, complete, scheduleArduinoWake, setHorizon } = await start(
+        true,
+        quiet,
+        false,
+        executor,
+      );
+      for (const [index, target] of [20_668, 40_336].entries()) {
+        setHorizon(target);
+        scheduleArduinoWake.mock.calls[index]![1]();
+        await complete();
+      }
+      expect(executor.prepareAdvance).toHaveBeenCalledTimes(1);
+      const before = executor.advances.length;
+      const horizon = 60_005;
+      expect(controller.committedHorizonMicroseconds).toBe(40_336);
+      expect(executor.advances).toHaveLength(before);
+      const wake = scheduleArduinoWake.mock.calls[2]![1];
+      if (action === 'pause') controller.setPaused(true);
+      if (action === 'input') controller.sendSerialRx('uno', 'A', 41_000);
+      if (action === 'stop') controller.stop();
+      if (action === 'replace') controller.update(withSketch(shortSource), 41_000);
+      setHorizon(horizon + 10);
+      wake();
+      if (action === 'wake') {
+        expect(executor.advances.at(-1)).toMatchObject({
+          requestedHorizonMicroseconds: horizon + 10,
+          inputEvents: [],
+          preparedRequestId: 'prepared',
+        });
+        expect(controller.committedHorizonMicroseconds).toBe(40_336);
+        expect((await complete()).ledTemporal?.arduinoIndicators?.[0]?.samples).toContainEqual({
+          atMicroseconds: 60_004,
+          voltage: 0,
+        });
+      } else {
+        expect(executor.advances.every((call) => call.preparedRequestId === undefined)).toBe(true);
+        if (action === 'pause' || action === 'stop')
+          expect(executor.discardPreparedAdvance).toHaveBeenCalled();
+      }
+      controller.dispose();
+    }
+  });
+
+  it('timestamps Serial input after the full in-flight horizon of a late Arduino wake', async () => {
+    const executor = Object.assign(new FakeExecutor(), { prepareAdvance: () => 'sleep' });
+    const { controller, scheduleArduinoWake, complete, setHorizon } = await start(
+      true,
+      withSketch(quietSource),
+      false,
+      executor,
+    );
+    for (const [index, time] of [20_668, 40_336].entries()) {
+      setHorizon(time);
+      scheduleArduinoWake.mock.calls[index]![1]();
+      await complete();
+    }
+
+    const [deadline, wake] = scheduleArduinoWake.mock.calls[2]!;
+    expect(deadline).toBe(60_004);
+    setHorizon(61_400);
+    wake();
+    expect(executor.advances.at(-1)?.requestedHorizonMicroseconds).toBe(61_400);
+    controller.sendSerialRx('uno', 'X', 61_401);
+    expect((await complete()).committedHorizonMicroseconds).toBe(61_400);
+    expect(executor.advances.at(-1)?.inputEvents).toEqual([
+      { targetId: 'uno', operation: 'serialRx', atMicroseconds: 61_401, payload: 'X' },
+    ]);
+    controller.dispose();
+  });
+
+  it.each(['wake', 'input'] as const)(
+    'arms an imminent unbalanced MCU wake from its ready response, with priority for %s',
+    async (action) => {
+      const executor = Object.assign(new FakeExecutor(), {
+        prepareAdvance: vi.fn(() => 'imminent-wake'),
+        discardPreparedAdvance: vi.fn(),
+      });
+      const source = withSketch(shortSource);
+      const { controller, tick, complete, setHorizon, scheduleArduinoWake } = await start(
+        true,
+        source,
+        false,
+        executor,
+      );
+      tick(21_500);
+      await complete();
+      tick(41_500);
+      setHorizon(54_000);
+      await complete();
+      const [due, fire] = scheduleArduinoWake.mock.calls.at(-1)!;
+      expect(due).toBe(60_009);
+      expect(executor.prepareAdvance).toHaveBeenCalledOnce();
+      expect(executor.advances.at(-1)?.requestedHorizonMicroseconds).toBe(41_500);
+      if (action === 'input') controller.sendSerialRx('uno', 'X', 55_000);
+      setHorizon(61_400);
+      fire();
+      if (action === 'input') {
+        expect(scheduleArduinoWake.mock.results.at(-1)?.value).toHaveBeenCalledOnce();
+        expect(executor.advances.at(-1)?.inputEvents).toEqual([
+          { atMicroseconds: 41_501, targetId: 'uno', operation: 'serialRx', payload: 'X' },
+        ]);
+        expect(executor.advances.at(-1)?.preparedRequestId).toBeUndefined();
+      } else {
+        expect(executor.advances.at(-1)).toMatchObject({
+          requestedHorizonMicroseconds: 61_400,
+          preparedRequestId: 'imminent-wake',
+          inputEvents: [],
+        });
+        setHorizon(75_000);
+        const actual = await complete();
+        expect(actual.ledTemporal?.arduinoIndicators?.[0]?.samples).toContainEqual({
+          atMicroseconds: due,
+          voltage: 0,
+        });
+        const ordinary = await start(false, source, false);
+        for (const horizon of [21_500, 41_500]) {
+          ordinary.tick(horizon);
+          await ordinary.complete();
+        }
+        ordinary.tick(61_400);
+        expect(actual).toEqual(await ordinary.complete());
+        const [nextDue, fireNext] = scheduleArduinoWake.mock.calls.at(-1)!;
+        expect(nextDue).toBe(80_011);
+        setHorizon(81_400);
+        fireNext();
+        const high = await complete();
+        const rising = high.ledTemporal?.arduinoIndicators?.[0]?.samples.find(
+          (sample) => sample.atMicroseconds === 80_012,
+        );
+        expect(rising?.voltage).toBeGreaterThan(2.5);
+        ordinary.tick(81_400);
+        expect(high).toEqual(await ordinary.complete());
+        ordinary.controller.dispose();
+      }
+      controller.dispose();
+    },
+  );
+
+  it('balances a confirmed long sleep and schedules each next boundary without another poll', async () => {
+    const quiet = withSketch(quietSource);
+    const { controller, executor, tick, scheduleArduinoWake, complete, setHorizon } = await start(
+      true,
+      quiet,
+      false,
+    );
+    const horizons = () => executor.advances.map((call) => call.requestedHorizonMicroseconds);
+    const deadlines = () => scheduleArduinoWake.mock.calls.map(([due]) => due);
+    expect(deadlines()).toEqual([20_668]);
+    tick(10_000);
+    tick(20_000);
+    expect(horizons()).toEqual([0, 1000]);
+
+    setHorizon(20_668);
+    scheduleArduinoWake.mock.calls[0]![1]();
+    expect(horizons()).toEqual([0, 1000, 20_668]);
+    await complete();
+    expect(deadlines()).toEqual([20_668, 40_336]);
+
+    setHorizon(40_336);
+    scheduleArduinoWake.mock.calls[1]![1]();
+    expect(horizons()).toEqual([0, 1000, 20_668, 40_336]);
+    await complete();
+    expect(deadlines()).toEqual([20_668, 40_336, 60_004]);
+
+    setHorizon(60_013);
+    scheduleArduinoWake.mock.calls[2]![1]();
+    expect(horizons()).toEqual([0, 1000, 20_668, 40_336, 60_013]);
+    const edge = await complete();
+    expect(edge.ledTemporal?.arduinoIndicators?.[0]?.samples).toContainEqual({
+      atMicroseconds: 60_004,
+      voltage: 0,
+    });
+
+    const ordinary = await start(false, quiet, false);
+    for (const time of [10_000, 20_000, 26_000, 30_000, 40_000, 51_000, 55_000]) {
+      ordinary.tick(time);
+      await ordinary.complete();
+    }
+    ordinary.tick(60_013);
+    const partitioned = await ordinary.complete();
+    expect(edge.state).toEqual(partitioned.state);
+    expect(edge.result).toEqual(partitioned.result);
+    expect(edge.diagnostics).toEqual(partitioned.diagnostics);
+    ordinary.controller.dispose();
+    controller.dispose();
+  });
+
+  it('keeps the last short tail of the same balanced sleep available for its actual wake', async () => {
+    const quiet = withSketch(quietSource.replaceAll('delay(60)', 'delay(30)'));
+    const { controller, executor, scheduleArduinoWake, complete, setHorizon } = await start(
+      true,
+      quiet,
+      false,
+    );
+    const horizons = () => executor.advances.map((call) => call.requestedHorizonMicroseconds);
+    const deadlines = () => scheduleArduinoWake.mock.calls.map(([due]) => due);
+    expect(deadlines()).toEqual([15_502]);
+
+    // The host was busy when the earlier refresh was due. Its real elapsed
+    // demand leaves a tail shorter than the minimum for a new wake.
+    setHorizon(26_000);
+    scheduleArduinoWake.mock.calls[0]![1]();
+    const hold = await complete();
+    expect(horizons()).toEqual([0, 1000, 26_000]);
+    expect(deadlines()).toEqual([15_502, 30_004]);
+
+    setHorizon(30_002);
+    scheduleArduinoWake.mock.calls[1]![1]();
+    expect(horizons()).toEqual([0, 1000, 26_000]);
+    expect(deadlines()).toEqual([15_502, 30_004, 30_004]);
+
+    setHorizon(30_008);
+    scheduleArduinoWake.mock.calls[2]![1]();
+    const edge = await complete();
+    expect(horizons()).toEqual([0, 1000, 26_000, 30_008]);
+    const samples = (advance: SimulationTimedAdvancePayload) =>
+      advance.ledTemporal?.arduinoIndicators?.[0]?.samples.map(({ atMicroseconds, voltage }) => [
+        atMicroseconds,
+        voltage > 0,
+      ]);
+    expect(samples(hold)).toEqual([
+      [1000, true],
+      [26_000, true],
+    ]);
+    expect(samples(edge)).toEqual([
+      [26_000, true],
+      [30_004, false],
+      [30_008, false],
+    ]);
+
+    const ordinary = await start(false, quiet, false);
+    ordinary.tick(26_000);
+    expect((await ordinary.complete()).ledTemporal).toEqual(hold.ledTemporal);
+    ordinary.tick(30_008);
+    const partitioned = await ordinary.complete();
+    expect(edge.ledTemporal).toEqual(partitioned.ledTemporal);
+    expect(edge.state).toEqual(partitioned.state);
+    expect(edge.result).toEqual(partitioned.result);
+    expect(edge.diagnostics).toEqual(partitioned.diagnostics);
+    ordinary.controller.dispose();
+    controller.dispose();
+  });
+
+  it('discards an idle tail registered while the host changes its clock origin', async () => {
+    const quiet = withSketch(quietSource.replaceAll('delay(60)', 'delay(30)'));
+    const { controller, executor, scheduleArduinoWake, setHorizon, complete } = await start(
+      true,
+      quiet,
+      false,
+    );
+    setHorizon(26_000);
+    scheduleArduinoWake.mock.calls[0]![1]();
+    const cancel = vi.fn();
+    scheduleArduinoWake.mockImplementationOnce(() => {
+      controller.reanchorHostDemand();
+      return cancel;
+    });
+    await complete();
+
+    expect(scheduleArduinoWake.mock.calls.map(([due]) => due)).toEqual([15_502, 30_004]);
+    expect(cancel).toHaveBeenCalledOnce();
+    setHorizon(30_008);
+    scheduleArduinoWake.mock.calls[1]![1]();
+    expect(executor.advances.map((advance) => advance.requestedHorizonMicroseconds)).toEqual([
+      0, 1000, 26_000,
+    ]);
+    controller.dispose();
+  });
+
+  it.each(['ground', 'second output'] as const)(
+    'refreshes an active 1 ms optical mean before coalescing again after a burst with %s',
+    async (returnPin) => {
+      const otherOutput = returnPin === 'second output';
+      const setup = otherOutput
+        ? 'pinMode(13,OUTPUT);pinMode(12,OUTPUT);digitalWrite(13,HIGH);digitalWrite(12,HIGH);'
+        : 'pinMode(13,OUTPUT);';
+      const high = otherOutput ? 'digitalWrite(12,LOW);' : 'digitalWrite(13,HIGH);';
+      const low = otherOutput ? 'digitalWrite(12,HIGH);' : 'digitalWrite(13,LOW);';
+      const burst = withSketch(
+        `void setup(){${setup}}void loop(){for(int i=0;i<6;i++){${high}delay(1);${low}delay(1);}delay(60);}`,
+      );
+      const fixture = otherOutput
+        ? {
+            ...burst,
+            components: [
+              ...burst.components.map((component) =>
+                component.id === 'uno'
+                  ? { ...component, pinIds: [...(component.pinIds ?? []), 'd12'] }
+                  : component,
+              ),
+              {
+                ...burst.components.find((component) => component.id === 'r')!,
+                id: 'pull',
+                value: 10_000,
+              },
+            ],
+            connections: [
+              ...burst.connections.map((wire) =>
+                wire.id === 'w3' ? { ...wire, to: { componentId: 'uno', terminal: 'd12' } } : wire,
+              ),
+              {
+                id: 'w4',
+                from: { componentId: 'led', terminal: 'cathode' },
+                to: { componentId: 'pull', terminal: 'lead-1' },
+              },
+              {
+                id: 'w5',
+                from: { componentId: 'pull', terminal: 'lead-2' },
+                to: { componentId: 'uno', terminal: 'power-gnd-1' },
+              },
+            ],
+          }
+        : burst;
+      const { controller, executor, tick, scheduleArduinoWake, complete, presentation } =
+        await start(true, fixture, false);
+      tick(10_000);
+      await complete();
+      const fast = presentation.prepareFrame(16_700)!;
+      expect(fast.brightness.get('led')).toBeGreaterThan(0);
+      expect(presentation.acknowledgeFrame(fast, 16_700)).toBe(true);
+
+      tick(20_000);
+      await complete();
+      tick(30_000);
+      expect(executor.advances.at(-1)?.requestedHorizonMicroseconds).toBe(30_000);
+      expect(scheduleArduinoWake).not.toHaveBeenCalled();
+      await complete();
+      const quiet = presentation.prepareFrame(33_400)!;
+      expect(quiet.brightness.get('led')).toBe(0);
+      expect(presentation.acknowledgeFrame(quiet, 33_400)).toBe(true);
+      tick(40_000);
+      expect(scheduleArduinoWake).toHaveBeenCalledExactlyOnceWith(
+        returnPin === 'ground' ? 51_031 : 51_032,
+        expect.any(Function),
+      );
+      controller.dispose();
+    },
+  );
+
+  it.each(['invalid', 'truncated'] as const)(
+    'keeps ordinary polls after an %s optical observation',
+    async (kind) => {
+      const {
+        controller,
+        executor,
+        tick,
+        scheduleArduinoWake,
+        complete,
+        setHorizon,
+        presentation,
+      } = await start(true, withSketch(quietSource), false);
+      tick(10_000);
+      setHorizon(26_000);
+      scheduleArduinoWake.mock.calls[0]![1]();
+      await complete((advance) => {
+        const temporal = advance.ledTemporal!;
+        const [led, ...other] = temporal.components;
+        const channel =
+          kind === 'invalid' ? { ...led!, brightnessIntegral: -1 } : { ...led!, truncated: true };
+        return { ...advance, ledTemporal: { ...temporal, components: [channel, ...other] } };
+      });
+      if (kind === 'invalid') expect(presentation.displayedFrame).toBeNull();
+      tick(30_000);
+      expect(scheduleArduinoWake).toHaveBeenCalledTimes(1);
+      expect(executor.advances.at(-1)?.requestedHorizonMicroseconds).toBe(30_000);
+      controller.dispose();
+    },
+  );
+
+  it.each([
+    ['1 ms delay', quietSource.replaceAll('delay(60)', 'delay(1)'), 330],
+    ['PWM', 'void setup(){pinMode(9,OUTPUT);}void loop(){analogWrite(9,128);delay(60);}', 330],
+    ['overload', quietSource, 0.1],
+    [
+      'Serial',
+      quietSource.replace('pinMode(13,OUTPUT);', 'pinMode(13,OUTPUT);Serial.begin(9600);'),
+      330,
+    ],
+  ])('keeps ordinary polling for %s', async (_name, source, resistance) => {
+    const { controller, tick, scheduleArduinoWake, executor } = await start(
+      true,
+      withSketch(source, resistance),
+      false,
+    );
+    tick(10_000);
+    expect(scheduleArduinoWake).not.toHaveBeenCalled();
+    expect(executor.advances.map((call) => call.requestedHorizonMicroseconds)).toEqual([
+      0, 1000, 10_000,
+    ]);
+    controller.dispose();
+  });
+
+  it.each(['input', 'source', 'pause', 'new clock origin', 'restart', 'stop'] as const)(
+    'cancels a coalesced refresh immediately on %s',
+    async (action) => {
+      const quiet = withSketch(quietSource);
+      const { controller, executor, tick, scheduleArduinoWake, setHorizon } = await start(
+        true,
+        quiet,
+        false,
+      );
+      tick(10_000);
+      expect(scheduleArduinoWake).toHaveBeenCalledExactlyOnceWith(20_668, expect.any(Function));
+      if (action === 'input') controller.sendSerialRx('uno', 'A', 10_000);
+      if (action === 'source')
+        controller.update(withSketch(quietSource.replace('60', '50')), 10_000);
+      if (action === 'pause') controller.setPaused(true);
+      if (action === 'new clock origin') controller.reanchorHostDemand();
+      if (action === 'restart') controller.restart(quiet);
+      if (action === 'stop') controller.stop();
+      expect(scheduleArduinoWake.mock.results[0]?.value).toHaveBeenCalledOnce();
+      const dispatched = action === 'input' || action === 'source';
+      expect(executor.advances).toHaveLength(dispatched ? 3 : 2);
+      if (action === 'input')
+        expect(executor.advances[2]?.inputEvents).toEqual([
+          { atMicroseconds: 1001, targetId: 'uno', operation: 'serialRx', payload: 'A' },
+        ]);
+      if (action === 'source')
+        expect(executor.advances[2]?.document.components).toEqual(
+          withSketch(quietSource.replace('60', '50')).components,
+        );
+      setHorizon(20_668);
+      scheduleArduinoWake.mock.calls[0]![1]();
+      expect(executor.advances).toHaveLength(dispatched ? 3 : 2);
+      controller.dispose();
+    },
+  );
+
+  it('leaves the Worker slot available for a real elapsed wake instead of dispatching the pre-wake poll', async () => {
+    const { controller, executor, tick, scheduleArduinoWake, complete, setHorizon } = await start();
+    tick(27_000);
+    tick(29_000);
+    expect(executor.advances.map((call) => call.requestedHorizonMicroseconds)).toEqual([
+      0, 1000, 20_000,
+    ]);
+    expect(scheduleArduinoWake).toHaveBeenCalledExactlyOnceWith(30_005, expect.any(Function));
+    setHorizon(30_006);
+    scheduleArduinoWake.mock.calls[0]![1]();
+    expect(executor.advances.map((call) => call.requestedHorizonMicroseconds)).toEqual([
+      0, 1000, 20_000, 30_006,
+    ]);
+    const edge = await complete();
+    expect(edge.ledTemporal?.arduinoIndicators?.[0]?.samples).toContainEqual({
+      atMicroseconds: 30_005,
+      voltage: 0,
+    });
+    const ordinary = await start(false);
+    ordinary.tick(27_000);
+    expect(ordinary.executor.advances.at(-1)?.requestedHorizonMicroseconds).toBe(27_000);
+    await ordinary.complete();
+    ordinary.tick(30_006);
+    const partitioned = await ordinary.complete();
+    expect(edge.state).toEqual(partitioned.state);
+    expect(edge.result).toEqual(partitioned.result);
+    ordinary.controller.dispose();
+    controller.dispose();
+  });
+
+  it('cancels a reserved slot and sends Serial input immediately in canonical order', async () => {
+    const { controller, executor, tick, scheduleArduinoWake, complete, setHorizon } = await start();
+    tick(27_000);
+    const staleTimer = scheduleArduinoWake.mock.calls[0]![1];
+    const cancel = scheduleArduinoWake.mock.results[0]!.value;
+    controller.sendSerialRx('uno', 'A', 27_000);
+    controller.sendSerialRx('uno', 'B', 27_000);
+    expect(cancel).toHaveBeenCalledOnce();
+    setHorizon(30_006);
+    staleTimer();
+    expect(executor.advances).toHaveLength(4);
+    expect(executor.advances[3]?.inputEvents).toEqual([
+      { atMicroseconds: 20_001, targetId: 'uno', operation: 'serialRx', payload: 'A' },
+    ]);
+    await complete();
+    expect(executor.advances[4]?.inputEvents).toEqual([
+      { atMicroseconds: 27_001, targetId: 'uno', operation: 'serialRx', payload: 'B' },
+    ]);
+    controller.dispose();
+  });
+
+  it('does not advance ahead of the host clock when a pending wake fires early', async () => {
+    const { controller, executor, tick, scheduleArduinoWake, setHorizon } = await start();
+    tick(27_000);
+    setHorizon(30_004);
+    scheduleArduinoWake.mock.calls[0]![1]();
+    expect(executor.advances).toHaveLength(3);
+    expect(scheduleArduinoWake.mock.calls.map(([due]) => due)).toEqual([30_005, 30_005]);
+    setHorizon(30_005);
+    scheduleArduinoWake.mock.calls[1]![1]();
+    expect(executor.advances[3]?.requestedHorizonMicroseconds).toBe(30_005);
+    controller.dispose();
+  });
+
+  it('synchronizes a source edit immediately when an ordinary poll was reserved', async () => {
+    const { controller, executor, tick, scheduleArduinoWake, setHorizon } = await start();
+    tick(27_000);
+    const edited = {
+      ...document,
+      components: document.components.map((component) =>
+        component.id === 'uno'
+          ? {
+              ...component,
+              stateProperties: { arduinoSource: 'void setup(){}void loop(){delay(50);}' },
+            }
+          : component,
+      ),
+    };
+    controller.update(edited, 27_000);
+    expect(executor.advances).toHaveLength(4);
+    expect(executor.advances[3]?.generationId).toBe(1);
+    expect(executor.advances[3]?.document.components).toEqual(edited.components);
+    expect(scheduleArduinoWake.mock.results[0]?.value).toHaveBeenCalledOnce();
+    setHorizon(30_006);
+    scheduleArduinoWake.mock.calls[0]![1]();
+    expect(executor.advances).toHaveLength(4);
+    controller.dispose();
+  });
+
+  it.each(['pause', 'restart', 'stop'] as const)(
+    'ignores a stale timer after %s',
+    async (transition) => {
+      const { controller, executor, tick, scheduleArduinoWake, setHorizon } = await start();
+      tick(27_000);
+      const staleTimer = scheduleArduinoWake.mock.calls[0]![1];
+      const cancel = scheduleArduinoWake.mock.results[0]!.value;
+      if (transition === 'pause') controller.setPaused(true);
+      if (transition === 'restart') controller.restart(document);
+      if (transition === 'stop') controller.stop();
+      setHorizon(30_006);
+      staleTimer();
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(executor.advances.map((call) => call.requestedHorizonMicroseconds)).toEqual([
+        0, 1000, 20_000,
+      ]);
+      controller.dispose();
+    },
+  );
+});
+
 describe('Electronics canonical Worker controller', () => {
+  it('completes H0 at zero rate but blocks positive demand until explicit resume', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    const onResult = vi.fn();
+    controller.start('paused-start', circuit, {
+      onResult,
+      onFailure: vi.fn(),
+      readHostHorizonMicroseconds: () => 90000,
+    });
+    controller.setPaused(true);
+    controller.update(circuit, 90000);
+    await completeCanonicalStart(executor, 1);
+    expect(executor.advances).toHaveLength(1);
+    expect(onResult).toHaveBeenCalledTimes(1);
+    expect(controller.committedHorizonMicroseconds).toBe(0);
+    const reanchor = vi.fn();
+    controller.setPaused(false, reanchor);
+    expect(reanchor).toHaveBeenCalledWith(0);
+    controller.update(circuit, 1000);
+    expect(executor.generation).toBe(1);
+    expect(executor.advances[1]!.requestedHorizonMicroseconds).toBe(1000);
+  });
+
+  it('holds a late response and Serial, then accepts once and retimes paused input after C', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    const onResult = vi.fn(),
+      onSerialProjection = vi.fn();
+    controller.start('held', serialCircuit, { onResult, onSerialProjection, onFailure: vi.fn() });
+    await completeCanonicalStart(executor, 1);
+    controller.update(serialCircuit, 25000);
+    controller.setPaused(true);
+    const pressed = {
+      ...serialCircuit,
+      components: serialCircuit.components.map((c) =>
+        c.id === 'button' ? { ...c, state: true } : c,
+      ),
+    };
+    controller.update(pressed, 90000);
+    controller.sendSerialRx('uno', 'abc', 90000);
+    const response = {
+      ...timedAdvance('ready', 25000, 25000),
+      serial: [
+        {
+          componentId: 'uno',
+          begun: true,
+          tx: [{ sequence: 1, atMicroseconds: 10, text: 'once' }],
+          rxPendingBytes: 0,
+        },
+      ],
+    };
+    const serialCalls = onSerialProjection.mock.calls.length;
+    executor.advances[1]!.deferred.resolve(response);
+    await flush();
+    expect(onResult).toHaveBeenCalledTimes(1);
+    expect(onSerialProjection).toHaveBeenCalledTimes(serialCalls);
+    expect(controller.committedHorizonMicroseconds).toBe(0);
+    expect(executor.advances).toHaveLength(2);
+    const reanchor = vi.fn();
+    onSerialProjection.mockImplementationOnce(() => controller.setPaused(false));
+    controller.setPaused(false, reanchor);
+    expect(reanchor).toHaveBeenCalledWith(25000);
+    expect(onSerialProjection).toHaveBeenCalledTimes(serialCalls + 1);
+    expect(executor.advances).toHaveLength(3);
+    expect(
+      executor.advances[2]!.inputEvents.map((e) => [e.atMicroseconds, e.operation, e.payload]),
+    ).toEqual([
+      [25001, 'state', true],
+      [25002, 'serialRx', 'abc'],
+    ]);
+    expect(executor.generation).toBe(1);
+    controller.setPaused(true);
+    controller.setPaused(false);
+    expect(onSerialProjection).toHaveBeenCalledTimes(serialCalls + 1);
+  });
+
+  it('holds a yielded continuation without dispatching and resumes its observation once', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    controller.start('yield-pause', circuit, { onResult: vi.fn(), onFailure: vi.fn() });
+    await completeCanonicalStart(executor, 1);
+    controller.update(circuit, 20000);
+    controller.setPaused(true);
+    executor.advances[1]!.deferred.resolve(timedAdvance('yielded', 20000, 500));
+    await flush();
+    expect(controller.committedHorizonMicroseconds).toBe(0);
+    expect(executor.advances).toHaveLength(2);
+    controller.setPaused(false);
+    expect(controller.committedHorizonMicroseconds).toBe(500);
+    expect(executor.advances[2]!.requestedHorizonMicroseconds).toBe(500);
+    expect(executor.advances[2]!.state.continuation?.committedHorizonMicroseconds).toBe(500);
+  });
+
+  it.each(['onInitialReady', 'onResult'] as const)(
+    'honours a reentrant pause in %s before any positive pump',
+    async (key) => {
+      const executor = new FakeExecutor();
+      const controller = new ElectronicsLiveSimulationWorkerController(executor);
+      controller.start('reentrant', circuit, {
+        onResult: vi.fn(),
+        onFailure: vi.fn(),
+        readHostHorizonMicroseconds: () => 90000,
+        [key]: () => controller.setPaused(true),
+      });
+      await completeCanonicalStart(executor, 1);
+      await flush();
+      expect(executor.advances).toHaveLength(1);
+    },
+  );
+
+  it.each(['stop', 'restart', 'dispose', 'structure'] as const)(
+    'discards a held old-generation result on %s',
+    async (operation) => {
+      const executor = new FakeExecutor();
+      const controller = new ElectronicsLiveSimulationWorkerController(executor);
+      const onResult = vi.fn();
+      controller.start('discard', circuit, { onResult, onFailure: vi.fn() });
+      await completeCanonicalStart(executor, 1);
+      controller.update(circuit, 20000);
+      controller.setPaused(true);
+      executor.advances[1]!.deferred.resolve(timedAdvance('ready', 20000, 20000));
+      await flush();
+      if (operation === 'stop') controller.stop();
+      else if (operation === 'dispose') controller.dispose();
+      else if (operation === 'structure')
+        controller.update(
+          {
+            ...circuit,
+            components: [
+              ...circuit.components,
+              { id: 'new-r', kind: 'resistor', value: 1000, position: { x: 90, y: 0 } },
+            ],
+          },
+          20000,
+        );
+      else controller.restart(circuit);
+      controller.setPaused(false);
+      expect(onResult).toHaveBeenCalledTimes(1);
+      expect(controller.committedHorizonMicroseconds).toBe(0);
+    },
+  );
+
+  it('preserves an edited source synchronization while discarding obsolete ordinary demand on resume', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    controller.start('source-held', serialCircuit, { onResult: vi.fn(), onFailure: vi.fn() });
+    await completeCanonicalStart(executor, 1);
+    controller.update(serialCircuit, 25000);
+    controller.setPaused(true);
+    const edited = {
+      ...serialCircuit,
+      components: serialCircuit.components.map((c) =>
+        c.id === 'uno'
+          ? { ...c, stateProperties: { arduinoSource: 'void loop(){delay(20);}' } }
+          : c,
+      ),
+    };
+    controller.update(edited, 90000);
+    executor.advances[1]!.deferred.resolve(timedAdvance('ready', 25000, 25000));
+    await flush();
+    controller.setPaused(false);
+    expect(executor.advances).toHaveLength(3);
+    expect(executor.advances[2]!.requestedHorizonMicroseconds).toBe(25000);
+    expect(
+      executor.advances[2]!.document.components.find((c) => c.id === 'uno')!.stateProperties
+        ?.arduinoSource,
+    ).toBe('void loop(){delay(20);}');
+  });
+
+  it('blocks the remaining positive pump when onResult requests pause reentrantly', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    let frames = 0;
+    controller.start('positive-reentrant', circuit, {
+      onResult: () => {
+        if (++frames === 2) controller.setPaused(true);
+      },
+      onFailure: vi.fn(),
+    });
+    await completeCanonicalStart(executor, 1);
+    controller.update(circuit, 90000);
+    executor.advances[1]!.deferred.resolve(timedAdvance('ready', 25000, 25000));
+    await flush();
+    expect(controller.committedHorizonMicroseconds).toBe(25000);
+    expect(executor.advances).toHaveLength(2);
+  });
+
+  it('rechecks a pause requested inside the host-demand callback before dispatch', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    let pauseOnRead = false;
+    controller.start('host-reentrant', circuit, {
+      onResult: vi.fn(),
+      onFailure: vi.fn(),
+      readHostHorizonMicroseconds: () => {
+        if (pauseOnRead) controller.setPaused(true);
+        return pauseOnRead ? 90000 : 0;
+      },
+    });
+    await completeCanonicalStart(executor, 1);
+    pauseOnRead = true;
+    controller.update(circuit, 90000);
+    expect(executor.advances).toHaveLength(1);
+  });
+
+  it('pulls already elapsed positive host demand immediately after H0 without an external tick', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    let horizon = 0;
+    controller.start('bootstrap', circuit, {
+      onInitialReady: () => {
+        horizon = 500;
+      },
+      readHostHorizonMicroseconds: () => horizon,
+      onResult: vi.fn(),
+      onFailure: vi.fn(),
+    });
+    await completeCanonicalStart(executor, 1);
+    expect(executor.advances.map((call) => call.requestedHorizonMicroseconds)).toEqual([0, 500]);
+    controller.dispose();
+  });
+
+  it('caps the first lawful host observation at 1ms and retains the complete remaining demand', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    controller.start('bootstrap', circuit, {
+      onResult: vi.fn(),
+      onFailure: vi.fn(),
+      readHostHorizonMicroseconds: () => 40_000,
+    });
+    await completeCanonicalStart(executor, 1);
+    expect(executor.advances.at(-1)!.requestedHorizonMicroseconds).toBe(1000);
+    for (const [from, to] of [
+      [0, 1000],
+      [1000, 26000],
+      [26000, 40000],
+    ] as const) {
+      const call = executor.advances.at(-1)!;
+      expect(call.requestedHorizonMicroseconds).toBe(to);
+      expect(call.state.continuation?.committedHorizonMicroseconds ?? 0).toBe(from);
+      call.deferred.resolve(timedAdvance('ready', to, to));
+      await flush();
+    }
+    expect(executor.advances.map((call) => call.requestedHorizonMicroseconds)).toEqual([
+      0, 1000, 26000, 40000,
+    ]);
+    controller.dispose();
+  });
+
+  it('retries a zero clock once in a guarded microtask without waiting for RAF or interval', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    const read = vi.fn().mockReturnValueOnce(0).mockReturnValue(300);
+    controller.start('bootstrap', circuit, {
+      onResult: vi.fn(),
+      onFailure: vi.fn(),
+      readHostHorizonMicroseconds: read,
+    });
+    await completeCanonicalStart(executor, 1);
+    expect(executor.advances.map((call) => call.requestedHorizonMicroseconds)).toEqual([0, 300]);
+    controller.dispose();
+  });
+
+  it.each([null, undefined, NaN, Infinity, -1, 0.5, 0])(
+    'does not invent positive demand for invalid/zero host %s',
+    async (host) => {
+      const executor = new FakeExecutor();
+      const controller = new ElectronicsLiveSimulationWorkerController(executor);
+      const read = vi.fn(() => host);
+      controller.start('bootstrap', circuit, {
+        onResult: vi.fn(),
+        onFailure: vi.fn(),
+        readHostHorizonMicroseconds: read as unknown as () => number | null,
+      });
+      await completeCanonicalStart(executor, 1);
+      await flush();
+      expect(executor.advances).toHaveLength(1);
+      expect(read).toHaveBeenCalledTimes(host === 0 ? 2 : 1);
+      controller.dispose();
+    },
+  );
+
+  it.each(['Stop', 'Reset', 'source'] as const)(
+    'rejects H0 bootstrap after a reentrant onResult %s',
+    async (action) => {
+      const executor = new FakeExecutor();
+      const controller = new ElectronicsLiveSimulationWorkerController(executor);
+      const read = vi.fn(() => 40000);
+      controller.start('bootstrap', serialCircuit, {
+        readHostHorizonMicroseconds: read,
+        onFailure: vi.fn(),
+        onResult: () => {
+          if (action === 'Stop') controller.stop();
+          if (action === 'Reset') controller.restart(serialCircuit);
+          if (action === 'source')
+            controller.update(
+              {
+                ...serialCircuit,
+                components: serialCircuit.components.map((c) =>
+                  c.id === 'uno'
+                    ? {
+                        ...c,
+                        stateProperties: { arduinoSource: 'void setup(){}void loop(){delay(77);}' },
+                      }
+                    : c,
+                ),
+              },
+              0,
+            );
+        },
+      });
+      await completeCanonicalStart(executor, 1);
+      if (action === 'source') {
+        // The source update itself owns a fresh host read/dispatch; H0 must not
+        // add a stale bootstrap after that reentrant valid command.
+        expect(read).toHaveBeenCalledTimes(1);
+        expect(executor.advances).toHaveLength(2);
+        expect(executor.advances[1]!.requestedHorizonMicroseconds).toBe(1000);
+        expect(
+          executor.advances[1]!.document.components.find((c) => c.id === 'uno')!.stateProperties!
+            .arduinoSource,
+        ).toContain('delay(77)');
+      } else {
+        expect(read).not.toHaveBeenCalled();
+        expect(
+          executor.advances.filter((call) => call.requestedHorizonMicroseconds > 0),
+        ).toHaveLength(0);
+      }
+      controller.dispose();
+    },
+  );
+
+  it('cancels a zero-clock microtask when Stop is queued by H0 publication', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    const read = vi.fn().mockReturnValueOnce(0).mockReturnValue(40000);
+    controller.start('bootstrap', circuit, {
+      readHostHorizonMicroseconds: read,
+      onFailure: vi.fn(),
+      onResult: () => queueMicrotask(() => controller.stop()),
+    });
+    await completeCanonicalStart(executor, 1);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(executor.advances).toHaveLength(1);
+    controller.dispose();
+  });
+
+  it('retains the first positive slice after both H0 clock reads round to zero', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    let host = 0;
+    controller.start('bootstrap', circuit, {
+      onResult: vi.fn(),
+      onFailure: vi.fn(),
+      readHostHorizonMicroseconds: () => host,
+    });
+    await completeCanonicalStart(executor, 1);
+    expect(executor.advances).toHaveLength(1);
+    host = 40000;
+    controller.update(circuit, host);
+    expect(executor.advances.at(-1)!.requestedHorizonMicroseconds).toBe(1000);
+    for (const to of [1000, 26000, 40000]) {
+      const call = executor.advances.at(-1)!;
+      expect(call.requestedHorizonMicroseconds).toBe(to);
+      call.deferred.resolve(timedAdvance('ready', to, to));
+      await flush();
+    }
+    expect(executor.advances.map((call) => call.requestedHorizonMicroseconds)).toEqual([
+      0, 1000, 26000, 40000,
+    ]);
+    controller.dispose();
+  });
+
+  it.each([null, undefined, NaN, Infinity, -1, 0.5])(
+    'retains the first slice after invalid H0 host %s becomes lawful',
+    async (initial) => {
+      const executor = new FakeExecutor();
+      const controller = new ElectronicsLiveSimulationWorkerController(executor);
+      let host: number | null | undefined = initial;
+      controller.start('bootstrap', circuit, {
+        onResult: vi.fn(),
+        onFailure: vi.fn(),
+        readHostHorizonMicroseconds: (() => host) as unknown as () => number | null,
+      });
+      await completeCanonicalStart(executor, 1);
+      host = 40000;
+      controller.update(circuit, host);
+      expect(executor.advances.at(-1)!.requestedHorizonMicroseconds).toBe(1000);
+      controller.dispose();
+    },
+  );
+
+  it('preserves input priority and its canonical committed-time timestamp with a pending first slice', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    let host = 0;
+    controller.start('bootstrap', circuit, {
+      onResult: vi.fn(),
+      onFailure: vi.fn(),
+      readHostHorizonMicroseconds: () => host,
+    });
+    await completeCanonicalStart(executor, 1);
+    host = 5000;
+    controller.update(
+      {
+        ...circuit,
+        components: circuit.components.map((c) => (c.id === 'button' ? { ...c, state: true } : c)),
+      },
+      host,
+    );
+    const call = executor.advances.at(-1)!;
+    expect(call.requestedHorizonMicroseconds).toBe(5000);
+    expect(call.inputEvents).toEqual([
+      { atMicroseconds: 1, targetId: 'button', operation: 'state', payload: true },
+    ]);
+    controller.dispose();
+  });
+
+  it('does not consume first complete observation on an equal-time yielded checkpoint', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    controller.start('bootstrap', circuit, {
+      onResult: vi.fn(),
+      onFailure: vi.fn(),
+      readHostHorizonMicroseconds: () => 40000,
+    });
+    await completeCanonicalStart(executor, 1);
+    executor.advances.at(-1)!.deferred.resolve(timedAdvance('yielded', 1000, 0));
+    await flush();
+    expect(executor.advances.at(-1)!.requestedHorizonMicroseconds).toBe(0);
+    executor.advances.at(-1)!.deferred.resolve(timedAdvance('ready', 0, 0));
+    await flush();
+    expect(executor.advances.at(-1)!.requestedHorizonMicroseconds).toBe(1000);
+    controller.dispose();
+  });
+
+  it('does not dispatch fulfilled host ticks and resumes only for new demand', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    controller.start('project-a', circuit, { onResult: vi.fn(), onFailure: vi.fn() });
+    await completeCanonicalStart(executor, 1);
+    controller.update(circuit, 6_250);
+    executor.advances[1]!.deferred.resolve(timedAdvance('ready', 6_250, 6_250));
+    await flush();
+    for (const horizon of [6_250, 6_250, 6_249, 0, 6_250]) controller.update(circuit, horizon);
+    expect(executor.advances).toHaveLength(2);
+    controller.update(circuit, 6_251);
+    expect(executor.advances).toHaveLength(3);
+    expect(executor.advances[2]!.requestedHorizonMicroseconds).toBe(6_251);
+    expect(executor.advances[2]!.state.continuation?.committedHorizonMicroseconds).toBe(6_250);
+    controller.dispose();
+  });
+
+  it('retains same-horizon Arduino source edits queued behind an advance', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    controller.start('project-a', serialCircuit, { onResult: vi.fn(), onFailure: vi.fn() });
+    await completeCanonicalStart(executor, 1);
+    controller.update(serialCircuit, 6_250);
+    const edited: SchematicDocument = {
+      ...serialCircuit,
+      components: serialCircuit.components.map((component) =>
+        component.id === 'uno'
+          ? {
+              ...component,
+              stateProperties: { arduinoSource: 'void setup(){}void loop(){delay(50);}' },
+            }
+          : component,
+      ),
+    };
+    controller.update(edited, 6_250);
+    executor.advances[1]!.deferred.resolve(timedAdvance('ready', 6_250, 6_250));
+    await flush();
+    expect(executor.advances).toHaveLength(3);
+    expect(executor.advances[2]!.requestedHorizonMicroseconds).toBe(6_250);
+    expect(
+      executor.advances[2]!.document.components.find((part) => part.id === 'uno')?.stateProperties
+        ?.arduinoSource,
+    ).toBe('void setup(){}void loop(){delay(50);}');
+    executor.advances[2]!.deferred.resolve(timedAdvance('ready', 6_250, 6_250));
+    await flush();
+    controller.update(
+      { ...edited, components: edited.components.map((part) => ({ ...part })) },
+      6_250,
+    );
+    expect(executor.advances).toHaveLength(3);
+    expect(executor.generation).toBe(1);
+    controller.dispose();
+  });
+
   it('forwards the accepted clock profile even when that profile has no temporal history', async () => {
     for (const clockProfileId of [
       'dc-inputs-v1',
@@ -304,6 +1904,99 @@ describe('Electronics canonical Worker controller', () => {
     await flush();
     expect(onResult).not.toHaveBeenCalled();
   });
+
+  it.each(['current', 'stop', 'restart', 'input', 'serial', 'source', 'pause', 'fault'] as const)(
+    'offers private image hints only for the current unmodified preflight (%s)',
+    async (action) => {
+      const executor = new FakeExecutor();
+      const controller = new ElectronicsLiveSimulationWorkerController(executor);
+      const onResult = vi.fn();
+      const onInitialReady = vi.fn();
+      let horizonAtHint: number | undefined;
+      const onPreflightAssets = vi.fn(() => {
+        horizonAtHint = executor.advances.at(-1)?.requestedHorizonMicroseconds;
+      });
+      const callbacks = { onResult, onInitialReady, onPreflightAssets, onFailure: vi.fn() };
+      controller.start('project', serialCircuit, callbacks);
+      if (action === 'stop') controller.stop();
+      if (action === 'restart') controller.restart(serialCircuit);
+      if (action === 'input')
+        controller.update(
+          {
+            ...serialCircuit,
+            components: serialCircuit.components.map((part) =>
+              part.id === 'button' ? { ...part, state: true } : part,
+            ),
+          },
+          1_000,
+        );
+      if (action === 'serial') controller.sendSerialRx('uno', 'A', 1000);
+      if (action === 'source')
+        controller.update(
+          {
+            ...serialCircuit,
+            components: serialCircuit.components.map((part) =>
+              part.id === 'uno'
+                ? {
+                    ...part,
+                    stateProperties: {
+                      ...part.stateProperties,
+                      arduinoSource: 'void setup(){} void loop(){delay(50);}',
+                    },
+                  }
+                : part,
+            ),
+          },
+          1000,
+        );
+      if (action === 'pause') controller.setPaused(true);
+      const preflight =
+        action === 'fault'
+          ? { ...result(1), solved: false, status: 'nonconvergent' as const }
+          : result(1);
+      executor.preflights[0]!.resolve(preflight);
+      await flush();
+      if (action === 'current') {
+        expect(onPreflightAssets).toHaveBeenCalledExactlyOnceWith(preflight, serialCircuit);
+        expect(horizonAtHint).toBe(0);
+      } else expect(onPreflightAssets).not.toHaveBeenCalled();
+      expect(onInitialReady).not.toHaveBeenCalled();
+      expect(onResult).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['throw', 'reject'] as const)(
+    'keeps time zero and later observations after an optional image hint fails (%s)',
+    async (failure) => {
+      const executor = new FakeExecutor();
+      const controller = new ElectronicsLiveSimulationWorkerController(executor);
+      const callbacks = {
+        onResult: vi.fn(),
+        onInitialReady: vi.fn(),
+        onFailure: vi.fn(),
+        onPreflightAssets: vi.fn(() => {
+          const error = new Error('image preparation failed');
+          if (failure === 'throw') throw error;
+          return Promise.reject(error);
+        }),
+      };
+      controller.start('project', circuit, callbacks);
+      executor.preflights[0]!.resolve(result(1));
+      await flush();
+      expect(callbacks.onPreflightAssets).toHaveBeenCalledOnce();
+      expect(executor.advances[0]?.requestedHorizonMicroseconds).toBe(0);
+      executor.advances[0]!.deferred.resolve(timedAdvance('ready', 0, 0, 2));
+      await flush();
+      expect(callbacks.onInitialReady).toHaveBeenCalledExactlyOnceWith(0);
+      expect(callbacks.onResult).toHaveBeenCalledExactlyOnceWith(result(2), undefined, undefined);
+      controller.update(circuit, 25_000);
+      executor.advances[1]!.deferred.resolve(timedAdvance('ready', 25_000, 25_000, 3));
+      await flush();
+      expect(callbacks.onResult).toHaveBeenLastCalledWith(result(3), undefined, 'dc-inputs-v1');
+      expect(callbacks.onFailure).not.toHaveBeenCalled();
+      controller.stop();
+    },
+  );
 
   it('publishes time zero before coalesced preflight horizons and later ready observations', async () => {
     const executor = new FakeExecutor();
@@ -592,6 +2285,140 @@ describe('Electronics canonical Worker controller', () => {
     expect(executor.advances[1]!.inputEvents).toEqual([
       { atMicroseconds: 1, targetId: 'sonar', operation: 'distanceMeters', payload: 1 },
     ]);
+  });
+
+  it('routes HC no-echo and atomic recovery without restarting or replaying default/duplicate inputs', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    const onFailure = vi.fn();
+    controller.start('hc-environment', hcSr04Circuit, {
+      inputEventLimit: 10,
+      onResult: vi.fn(),
+      onFailure,
+    });
+    await completeCanonicalStart(executor, 1);
+    controller.update(hcSr04Environment(0.5, true), 0);
+    expect(executor.advances).toHaveLength(1);
+    expect(controller.inputBudget?.admitted).toBe(0);
+    controller.update(hcSr04Environment(1, true), 0);
+    expect(executor.advances[1]!.inputEvents).toEqual([
+      { atMicroseconds: 1, targetId: 'sonar', operation: 'distanceMeters', payload: 1 },
+    ]);
+    executor.advances[1]!.deferred.resolve(timedAdvance('ready', 1, 1));
+    await flush();
+    controller.update(hcSr04Environment(1, false), 0);
+    expect(executor.advances[2]!.inputEvents).toEqual([
+      { atMicroseconds: 2, targetId: 'sonar', operation: 'echoAvailable', payload: false },
+    ]);
+    executor.advances[2]!.deferred.resolve(timedAdvance('ready', 2, 2));
+    await flush();
+    controller.update(hcSr04Environment(2, true), 0);
+    expect(executor.advances[3]!.inputEvents).toEqual([
+      { atMicroseconds: 3, targetId: 'sonar', operation: 'distanceMeters', payload: 2 },
+      { atMicroseconds: 3, targetId: 'sonar', operation: 'echoAvailable', payload: true },
+    ]);
+    controller.update(hcSr04Environment(2, true), 0);
+    expect(controller.inputBudget?.admitted).toBe(4);
+    expect(executor.advances).toHaveLength(4);
+    expect(executor.generation).toBe(1);
+    expect(onFailure).not.toHaveBeenCalled();
+    controller.dispose();
+  });
+
+  it('rejects both HC recovery inputs when only one budget entry remains', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    const onFailure = vi.fn();
+    const onInputBudget = vi.fn();
+    controller.start('hc-budget', hcSr04Circuit, {
+      inputEventLimit: 2,
+      onInputBudget,
+      onResult: vi.fn(),
+      onFailure,
+    });
+    await completeCanonicalStart(executor, 1);
+    controller.update(hcSr04Environment(0.5, false), 0);
+    executor.advances[1]!.deferred.resolve(timedAdvance('ready', 1, 1));
+    await flush();
+    expect(controller.inputBudget).toMatchObject({ admitted: 1, accepted: 1 });
+    controller.update(hcSr04Environment(1, true), 0);
+    expect(onFailure).toHaveBeenCalledOnce();
+    expect(onFailure.mock.calls[0]![0]).toMatchObject({ code: 'input-event-limit' });
+    expect(onInputBudget.mock.calls.at(-1)![0]).toEqual({
+      limit: 2,
+      admitted: 1,
+      accepted: 1,
+      pending: 0,
+      inFlight: 0,
+      exhausted: true,
+    });
+    expect(executor.advances).toHaveLength(2);
+    expect(executor.advances[1]!.inputEvents).toEqual([
+      { atMicroseconds: 1, targetId: 'sonar', operation: 'echoAvailable', payload: false },
+    ]);
+    controller.dispose();
+  });
+
+  it('restores the legacy default through a timed event when an explicit false flag is removed', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    controller.start('hc-default', hcSr04Environment(0.5, false), {
+      onResult: vi.fn(),
+      onFailure: vi.fn(),
+    });
+    await completeCanonicalStart(executor, 1);
+    controller.update(hcSr04Circuit, 0);
+    expect(executor.generation).toBe(1);
+    expect(executor.advances[1]!.inputEvents).toEqual([
+      { atMicroseconds: 1, targetId: 'sonar', operation: 'echoAvailable', payload: true },
+    ]);
+    controller.dispose();
+  });
+
+  it('discards an old HC recovery response after Stop without publishing it', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    const onResult = vi.fn();
+    controller.start('hc-old', hcSr04Environment(0.5, false), { onResult, onFailure: vi.fn() });
+    await completeCanonicalStart(executor, 1);
+    controller.update(hcSr04Environment(1, true), 0);
+    const pending = executor.advances[1]!;
+    expect(pending.inputEvents).toHaveLength(2);
+    controller.stop();
+    const published = onResult.mock.calls.length;
+    pending.deferred.resolve(timedAdvance('ready', 1, 1));
+    await flush();
+    expect(onResult).toHaveBeenCalledTimes(published);
+    expect(controller.inputBudget).toBeNull();
+    expect(controller.committedHorizonMicroseconds).toBe(0);
+    controller.dispose();
+  });
+
+  it('treats echoAvailable as a timed control only on an actual HC-SR04 component', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    controller.start('ping-structure', ultrasonicCircuit, {
+      onResult: vi.fn(),
+      onFailure: vi.fn(),
+    });
+    await completeCanonicalStart(executor, 1);
+    controller.update(
+      {
+        ...ultrasonicCircuit,
+        components: ultrasonicCircuit.components.map((component) =>
+          component.id === 'sonar'
+            ? {
+                ...component,
+                stateProperties: { ...component.stateProperties, echoAvailable: false },
+              }
+            : component,
+        ),
+      },
+      0,
+    );
+    expect(executor.generation).toBe(2);
+    expect(executor.advances).toHaveLength(1);
+    controller.dispose();
   });
 
   it('keeps a progressed generation when the running supply changes canonical controls', async () => {
@@ -1351,19 +3178,14 @@ describe('Electronics canonical Worker controller', () => {
       ).toBeGreaterThan(0.0049);
 
       controller.update(pressed, 25_000);
-      const held = executor.advances.at(-1)!;
       const count = executor.advances.length;
-      // These inputs and newer demand must survive the one in-flight observation.
+      expect(count).toBe(3);
+      // Holding the same input and an older host cursor needs no Worker call.
       controller.update(base, 25_000);
-      controller.update(base, 50_000);
-      expect(executor.advances).toHaveLength(count);
-      const sameTime = await complete(held);
-      expect(held.requestedHorizonMicroseconds).toBe(25_001);
-      expect(held.state).toBe(closed.state);
-      expect(held.inputEvents).toEqual([]);
-      expect(sameTime.state).toEqual(closed.state);
-
       const released = executor.advances.at(-1)!;
+      controller.update(base, 50_000);
+      expect(executor.advances).toHaveLength(count + 1);
+      expect(released.state).toBe(closed.state);
       expect(released.inputEvents).toEqual([
         { atMicroseconds: 25_002, targetId: 'button', operation: 'state', payload: false },
       ]);
@@ -1385,6 +3207,166 @@ describe('Electronics canonical Worker controller', () => {
       ]);
       expect(canonical.nextInputIndex).toBe(2);
       expect(executor.generation).toBe(1);
+      expect(onFailure).not.toHaveBeenCalled();
+    } finally {
+      controller.dispose();
+    }
+  });
+
+  it('updates a photoresistor and its LED without restarting a parallel LED branch', async () => {
+    const base: SchematicDocument = {
+      ...circuit,
+      components: [
+        {
+          ...circuit.components[0]!,
+          value: 3,
+          componentTypeId: 'battery-holder-aa-2',
+          pinIds: ['BAT-', 'BAT+'],
+          stateProperties: { cells: 2 },
+        },
+        { ...circuit.components[1]!, value: 330 },
+        {
+          id: 'ldr',
+          kind: 'photoresistor',
+          componentTypeId: 'photoresistor',
+          value: 15_000,
+          position: { x: 40, y: 0 },
+          pinIds: ['lead-1', 'lead-2'],
+        },
+        {
+          id: 'controlled',
+          kind: 'led',
+          componentTypeId: 'led-5mm',
+          value: 2,
+          position: { x: 60, y: 0 },
+          pinIds: ['anode', 'cathode'],
+        },
+        {
+          id: 'parallel',
+          kind: 'led',
+          componentTypeId: 'led-5mm',
+          value: 2,
+          position: { x: 80, y: 0 },
+          pinIds: ['anode', 'cathode'],
+        },
+      ],
+      connections: [
+        ['source', 'BAT+', 'ldr', 'lead-1'],
+        ['ldr', 'lead-2', 'controlled', 'anode'],
+        ['controlled', 'cathode', 'source', 'BAT-'],
+        ['source', 'BAT+', 'resistor', 'a'],
+        ['resistor', 'b', 'parallel', 'anode'],
+        ['parallel', 'cathode', 'source', 'BAT-'],
+      ].map(([from, a, to, b], index) => ({
+        id: `photoresistor-${index}`,
+        from: { componentId: from!, terminal: a! },
+        to: { componentId: to!, terminal: b! },
+      })),
+    };
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    const onFailure = vi.fn();
+    const onGenerationPending = vi.fn();
+    const complete = async () => {
+      const call = executor.advances.at(-1)!;
+      const response = evaluateSimulationWorkerRequest({
+        protocolVersion: ELECTRONICS_SIMULATION_WORKER_PROTOCOL,
+        engineRevision: ELECTRONICS_SIMULATION_ENGINE_REVISION,
+        kind: 'advance',
+        requestId: `photoresistor-${executor.advances.length}`,
+        generationId: call.generationId,
+        projectSessionId: 'photoresistor',
+        document: call.document,
+        state: call.state,
+        requestedHorizonMicroseconds: call.requestedHorizonMicroseconds,
+        inputEvents: call.inputEvents,
+      });
+      if (!response.ok || response.kind !== 'advance' || !response.advance.result)
+        throw new Error(JSON.stringify(response));
+      expect(response.advance.executionStatus).toBe('ready');
+      expect(response.advance.result.quality?.passed).toBe(true);
+      call.deferred.resolve(response.advance);
+      await flush();
+      return response.advance;
+    };
+    try {
+      controller.start('photoresistor', base, {
+        onResult: vi.fn(),
+        onGenerationPending,
+        onFailure,
+      });
+      executor.preflights[0]!.resolve(result(0));
+      await flush();
+      await complete();
+      controller.update(base, 20_000);
+      let previous = await complete();
+      const read = (id: string) =>
+        previous.result!.components.find((component) => component.componentId === id)!;
+      const steady = read('parallel').brightness!;
+      expect(steady).toBeGreaterThan(0);
+      const current: number[] = [];
+      const brightness: number[] = [];
+      const resistance: number[] = [];
+      for (const illumination of [0, 0.85, 0.95, 1, 0.95, 0.85, 0]) {
+        controller.update(
+          {
+            ...base,
+            components: base.components.map((component) =>
+              component.id === 'ldr'
+                ? { ...component, stateProperties: { illumination } }
+                : component,
+            ),
+          },
+          previous.committedHorizonMicroseconds,
+        );
+        expect(executor.generation).toBe(1);
+        const call = executor.advances.at(-1)!;
+        expect(call.state).toBe(previous.state);
+        expect(call.inputEvents).toEqual([
+          {
+            atMicroseconds: previous.committedHorizonMicroseconds + 1,
+            targetId: 'ldr',
+            operation: 'illumination',
+            payload: illumination,
+          },
+        ]);
+        previous = await complete();
+        expect(Math.abs(read('parallel').brightness! - steady)).toBeLessThan(1);
+        const ldr = read('ldr');
+        current.push(Math.abs(ldr.current));
+        resistance.push(Math.abs(ldr.voltageDrop / ldr.current));
+        brightness.push(read('controlled').brightness!);
+      }
+      expect(current.slice(0, 4)).toEqual([...current.slice(0, 4)].sort((a, b) => a - b));
+      expect(brightness.slice(0, 4)).toEqual([...brightness.slice(0, 4)].sort((a, b) => a - b));
+      expect(current[3]).toBeGreaterThan(current[0]! * 100);
+      expect(brightness[3]).toBeGreaterThan(brightness[0]!);
+      expect(current[6]).toBeCloseTo(current[0]!, 9);
+      expect(brightness[6]).toBe(brightness[0]);
+      expect(resistance[0]).toBeCloseTo(1_000_000, 0);
+      expect(resistance[3]).toBeCloseTo(119.15, 1);
+      expect(resistance.slice(4)).toEqual([
+        expect.closeTo(resistance[2]!, 3),
+        expect.closeTo(resistance[1]!, 3),
+        expect.closeTo(resistance[0]!, 3),
+      ]);
+      for (const [targetId, payload] of [
+        ['resistor', 0.5],
+        ['ldr', -0.1],
+        ['ldr', 1.1],
+        ['ldr', Number.NaN],
+      ] as const) {
+        const nextTime = previous.committedHorizonMicroseconds + 1;
+        const rejected = advanceElectronicsToHorizon(base, {
+          state: previous.state,
+          requestedHorizonMicroseconds: nextTime,
+          inputEvents: [{ atMicroseconds: nextTime, targetId, operation: 'illumination', payload }],
+        });
+        expect(rejected.executionStatus).toBe('fault');
+        expect(rejected.committedHorizonMicroseconds).toBe(previous.committedHorizonMicroseconds);
+      }
+      expect(onGenerationPending).toHaveBeenCalledTimes(1);
+      expect(executor.preflights).toHaveLength(1);
       expect(onFailure).not.toHaveBeenCalled();
     } finally {
       controller.dispose();
@@ -1500,7 +3482,7 @@ describe('Electronics canonical Worker controller', () => {
   it('refreshes classroom demand after an acknowledged cursor advances between tick and dispatch', async () => {
     const executor = new FakeExecutor();
     const controller = new ElectronicsLiveSimulationWorkerController(executor);
-    let elapsedWallMicroseconds = 80_000;
+    let elapsedWallMicroseconds = 0;
     let presentedMicroseconds = 0;
     const readHostHorizonMicroseconds = vi.fn(() =>
       classroomRequestedHorizon(0, elapsedWallMicroseconds, presentedMicroseconds),
@@ -1511,10 +3493,12 @@ describe('Electronics canonical Worker controller', () => {
       readHostHorizonMicroseconds,
     });
     await completeCanonicalStart(executor, 1);
-    expect(readHostHorizonMicroseconds).not.toHaveBeenCalled();
+    expect(readHostHorizonMicroseconds).toHaveBeenCalledTimes(2);
+    readHostHorizonMicroseconds.mockClear();
+    elapsedWallMicroseconds = 80_000;
 
-    controller.update(circuit, 6_250);
-    expect(executor.advances[1]!.requestedHorizonMicroseconds).toBe(6_250);
+    controller.update(circuit, 25_000);
+    expect(executor.advances[1]!.requestedHorizonMicroseconds).toBe(1_000);
     elapsedWallMicroseconds = 96_000;
     presentedMicroseconds = 2_000;
     controller.update(circuit, 8_250);
@@ -1523,52 +3507,65 @@ describe('Electronics canonical Worker controller', () => {
     // and ACK are covered by the mounted/browser tests; no host tick is sent.
     elapsedWallMicroseconds = 112_000;
     presentedMicroseconds = 4_000;
-    executor.advances[1]!.deferred.resolve(timedAdvance('ready', 6_250, 6_250));
+    executor.advances[1]!.deferred.resolve(timedAdvance('ready', 1_000, 1_000));
     await flush();
     expect(executor.advances).toHaveLength(3);
-    expect(executor.advances[2]!.requestedHorizonMicroseconds).toBe(10_250);
-    expect(executor.advances[2]!.requestedHorizonMicroseconds - presentedMicroseconds).toBe(6_250);
-    expect(executor.advances[2]!.state.continuation?.committedHorizonMicroseconds).toBe(6_250);
+    expect(executor.advances[2]!.requestedHorizonMicroseconds).toBe(26_000);
+    expect(executor.advances[2]!.requestedHorizonMicroseconds - presentedMicroseconds).toBe(22_000);
+    expect(executor.advances[2]!.state.continuation?.committedHorizonMicroseconds).toBe(1_000);
 
     // A long native/RAF hold supplies no new acknowledgement. Fresh wall time
     // cannot expand the cap or dispatch a second request alongside the first.
     elapsedWallMicroseconds = 1_000_000;
-    controller.update(circuit, 10_250);
+    controller.update(circuit, 54_000);
     expect(executor.advances).toHaveLength(3);
-    executor.advances[2]!.deferred.resolve(timedAdvance('ready', 10_250, 10_250));
+    executor.advances[2]!.deferred.resolve(timedAdvance('ready', 26_000, 26_000));
     await flush();
-    expect(executor.advances).toHaveLength(3);
-    expect(readHostHorizonMicroseconds).toHaveBeenCalledTimes(2);
+    expect(executor.advances[3]!.requestedHorizonMicroseconds).toBe(51_000);
+    executor.advances[3]!.deferred.resolve(timedAdvance('ready', 51_000, 51_000));
+    await flush();
+    expect(executor.advances[4]!.requestedHorizonMicroseconds).toBe(54_000);
+    executor.advances[4]!.deferred.resolve(timedAdvance('ready', 54_000, 54_000));
+    await flush();
+    expect(executor.advances).toHaveLength(5);
+    expect(readHostHorizonMicroseconds).toHaveBeenCalledTimes(4);
     controller.stop();
   });
 
   it('retains refreshed host demand through the unchanged 25ms observation ceiling', async () => {
     const executor = new FakeExecutor();
     const controller = new ElectronicsLiveSimulationWorkerController(executor);
+    let host = 0;
     controller.start('project-a', circuit, {
       onResult: vi.fn(),
       onFailure: vi.fn(),
-      readHostHorizonMicroseconds: () => 75_000,
+      readHostHorizonMicroseconds: () => host,
     });
     await completeCanonicalStart(executor, 1);
+    host = 75_000;
     controller.update(circuit, 1_000);
-    for (const horizon of [25_000, 50_000, 75_000]) {
+    for (const horizon of [1_000, 26_000, 51_000, 75_000]) {
       const request = executor.advances.at(-1)!;
       expect(request.requestedHorizonMicroseconds).toBe(horizon);
       expect(horizon - (request.state.continuation?.committedHorizonMicroseconds ?? 0)).toBe(
-        25_000,
+        horizon === 1_000
+          ? 1_000
+          : Math.min(
+              25_000,
+              75_000 - (request.state.continuation?.committedHorizonMicroseconds ?? 0),
+            ),
       );
       request.deferred.resolve(timedAdvance('ready', horizon, horizon));
       await flush();
     }
-    expect(executor.advances).toHaveLength(4);
+    expect(executor.advances).toHaveLength(5);
     controller.stop();
   });
 
   it('leaves startup, yielded checkpoint observations and timed inputs independent of fresh host reads', async () => {
     const executor = new FakeExecutor();
     const controller = new ElectronicsLiveSimulationWorkerController(executor);
-    let hostHorizon: number | null = 6_250;
+    let hostHorizon: number | null = 0;
     const readHostHorizonMicroseconds = vi.fn(() => hostHorizon);
     controller.start('project-a', circuit, {
       onResult: vi.fn(),
@@ -1576,7 +3573,8 @@ describe('Electronics canonical Worker controller', () => {
       readHostHorizonMicroseconds,
     });
     await completeCanonicalStart(executor, 1);
-    expect(readHostHorizonMicroseconds).not.toHaveBeenCalled();
+    expect(readHostHorizonMicroseconds).toHaveBeenCalledTimes(2);
+    hostHorizon = 6_250;
     controller.update(circuit, 6_250);
     readHostHorizonMicroseconds.mockClear();
     hostHorizon = null;
@@ -1613,6 +3611,7 @@ describe('Electronics canonical Worker controller', () => {
       const executor = new FakeExecutor();
       const controller = new ElectronicsLiveSimulationWorkerController(executor);
       let replaceGeneration = false;
+      let host = 0;
       controller.start('project-a', circuit, {
         onResult: vi.fn(),
         onFailure: vi.fn(),
@@ -1621,10 +3620,11 @@ describe('Electronics canonical Worker controller', () => {
             if (action === 'stop') controller.stop();
             else controller.restart(circuit);
           }
-          return 10_250;
+          return host;
         },
       });
       await completeCanonicalStart(executor, 1);
+      host = 10_250;
       controller.update(circuit, 6_250);
       controller.update(circuit, 12_250);
       replaceGeneration = true;
@@ -1634,6 +3634,7 @@ describe('Electronics canonical Worker controller', () => {
       expect(executor.advances).toHaveLength(2);
       if (action === 'restart') {
         replaceGeneration = false;
+        host = 0;
         await completeCanonicalStart(executor, 2);
         expect(executor.advances).toHaveLength(3);
         expect(executor.advances[2]!.generationId).toBe(2);
@@ -1664,6 +3665,9 @@ describe('Electronics canonical Worker controller', () => {
     hostHorizon = 1_006_250;
     controller.update(changed, 1_003_000);
     expect(executor.advances.at(-1)!.generationId).toBe(2);
+    expect(executor.advances.at(-1)!.requestedHorizonMicroseconds).toBe(1_000);
+    executor.advances.at(-1)!.deferred.resolve(timedAdvance('ready', 1_000, 1_000));
+    await flush();
     expect(executor.advances.at(-1)!.requestedHorizonMicroseconds).toBe(6_250);
     expect(
       executor.advances.at(-1)!.document.components.find((item) => item.id === 'resistor')?.value,
@@ -2047,6 +4051,42 @@ describe('Ready cadence preserves the production canonical engine', () => {
     return parsed.document;
   }
 
+  it('preserves exact first20ms electrical edges and complete canonical state through the bootstrap partition', () => {
+    const document = physicalFixture(
+      false,
+      'void setup(){pinMode(13,OUTPUT);}void loop(){digitalWrite(13,HIGH);delay(20);digitalWrite(13,LOW);delay(20);}',
+    );
+    const whole = advanceElectronicsToHorizon(document, {
+      requestedHorizonMicroseconds: 40000,
+      maxEvents: 1024,
+    });
+    let state = resetElectronicsTimedState();
+    let last;
+    for (const horizon of [0, 1000, 26000, 40000]) {
+      last = advanceElectronicsToHorizon(document, {
+        requestedHorizonMicroseconds: horizon,
+        state,
+        maxEvents: 1024,
+      });
+      expect(last.executionStatus).toBe('ready');
+      state = last.state;
+    }
+    expect(state).toEqual(whole.state);
+    expect(last!.observation).toEqual(whole.observation);
+    const canonical = JSON.parse(state.continuation!.serializedState);
+    expect(
+      canonical.boards[0].runtime.eventQueue.filter(
+        (e: { kind: string; terminal: string }) =>
+          e.kind === 'output-change' && e.terminal === 'd13',
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ atMicroseconds: 2, voltage: 5 }),
+        expect.objectContaining({ atMicroseconds: 20004, voltage: 0 }),
+      ]),
+    );
+  });
+
   it.each([50, 100])(
     '25ms completed observations expose both %sms blink phases without changing canonical state',
     (delay) => {
@@ -2191,4 +4231,93 @@ describe('Ready cadence preserves the production canonical engine', () => {
       }
     },
   );
+});
+
+it('tags only accepted board stream resets through source A→B→A and retains comment-only streams', async () => {
+  const executor = new FakeExecutor();
+  const onSerialProjection = vi.fn();
+  const controller = new ElectronicsLiveSimulationWorkerController(executor);
+  const first = serialCircuit.components.find((c) => c.id === 'uno')!;
+  let doc = {
+    ...serialCircuit,
+    components: [...serialCircuit.components, { ...first, id: 'second' }],
+  };
+  controller.start('tag', doc, { onResult: vi.fn(), onSerialProjection, onFailure: vi.fn() });
+  await completeCanonicalStart(executor, 1);
+  let lastTag = '';
+  let secondTag = '';
+
+  for (const [index, source, reset] of [
+    [0, 'void setup(){Serial.begin(9600);}void loop(){Serial.println(1);delay(100);}', true],
+    [1, 'void setup(){Serial.begin(9600);}void loop(){Serial.println(2);delay(100);}', true],
+    [2, 'void setup(){Serial.begin(9600);}void loop(){Serial.println(1);delay(100);}', true],
+    [
+      3,
+      'void setup(){Serial.begin(9600);}void loop(){Serial.println(1);delay(100);}//comment',
+      false,
+    ],
+  ] as const) {
+    doc = {
+      ...doc,
+      components: doc.components.map((c) =>
+        c.id === 'uno'
+          ? { ...c, stateProperties: { ...c.stateProperties, arduinoSource: source } }
+          : c,
+      ),
+    };
+    controller.update(doc, 100 + index * 100);
+
+    const request = executor.advances.at(-1)!;
+    const accepted = timedAdvance(
+      'ready',
+      request.requestedHorizonMicroseconds,
+      request.requestedHorizonMicroseconds,
+    );
+    const snapshot = {
+      boards: [
+        {
+          componentId: 'uno',
+          runtime: { programFingerprint: index === 1 ? 'program-B' : 'program-A' },
+        },
+        { componentId: 'second', runtime: { programFingerprint: 'program-C' } },
+      ],
+    };
+    request.deferred.resolve({
+      ...accepted,
+      state: {
+        ...accepted.state,
+        continuation: {
+          version: 1,
+          clockContractVersion: 1,
+          engineContractVersion: 1,
+          clockProfileId: 'dc-inputs-v1',
+          documentDigest: 'test',
+          modelSetDigest: 'test',
+          committedHorizonMicroseconds: request.requestedHorizonMicroseconds,
+          serializedState: JSON.stringify(snapshot),
+        },
+      },
+      serial: ['uno', 'second'].map((componentId) => ({
+        componentId,
+        begun: true,
+        baudRate: 9600,
+        tx: [{ sequence: 0, atMicroseconds: 4, text: '1\n' }],
+        rxPendingBytes: 0,
+      })),
+    });
+    await flush();
+    const projection = onSerialProjection.mock.calls.at(
+      -1,
+    )![0] as (import('@asa-lab/electronics/engine').ElectronicsArduinoSerialProjection & {
+      streamGeneration: string;
+    })[];
+    const tag = projection.find((p) => p.componentId === 'uno')!.streamGeneration;
+    if (index > 0) {
+      expect(tag === lastTag).toBe(!reset);
+      expect(projection.find((p) => p.componentId === 'second')!.streamGeneration).toBe(secondTag);
+    }
+    lastTag = tag;
+    secondTag = projection.find((p) => p.componentId === 'second')!.streamGeneration;
+  }
+  controller.dispose();
 });

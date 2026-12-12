@@ -2,10 +2,12 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Headers,
   HttpException,
   Inject,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Put,
@@ -47,6 +49,9 @@ import {
 import { learningWorkContextForProject, type WorkRow } from './learning-work-context.js';
 import { checkBodyShape, checkIdempotencyKey, isPlainObject } from './validation.js';
 import { safeValidationReason } from './server-diagnostics.js';
+import { throwPublicationError } from './public-projects.errors.js';
+import { noteAuthoritativeMutationSession } from './mutation-session-proof.js';
+import { createClassroomFreeElectronicsSimulation } from './public-project-artifact.js';
 
 interface ProjectRequestContext {
   readonly tenantId: string;
@@ -136,6 +141,7 @@ export class ProjectsController {
       const seat = await this.seatContext.resolve(token);
       if (!seat || !token)
         throw new HttpException(error('unauthorized', 'no active student session'), 401);
+      noteAuthoritativeMutationSession(request, 'seat-legacy', token);
       return {
         tenantId: seat.tenantId,
         principalId: seat.principalId,
@@ -153,6 +159,7 @@ export class ProjectsController {
     }
     const account = await this.activeContext.resolve(request.cookies[SESSION_COOKIE]);
     if (account) {
+      noteAuthoritativeMutationSession(request, 'account', request.cookies[SESSION_COOKIE]);
       return {
         tenantId: account.tenantId,
         principalId: account.principalId,
@@ -200,6 +207,24 @@ export class ProjectsController {
     const validated = provider.validate(document);
     if (!validated.ok || !provider.analyse) return null;
     return provider.analyse(validated.payload);
+  }
+
+  private async privateClassroomCopies(principalId: string, projectIds: string[]) {
+    if (!this.pool || !projectIds.length) return new Set<string>();
+    const result = await this.pool.query<{ project_id: string }>(
+      'SELECT project_id FROM public.project_private_classroom_copies($1,$2::uuid[])',
+      [principalId, projectIds],
+    );
+    return new Set(result.rows.map((row) => row.project_id));
+  }
+
+  private async withPrivateClassroomCopy<T extends { id: string; scope: string }>(
+    principalId: string,
+    project: T,
+  ) {
+    if (project.scope !== 'personal') return project;
+    const flagged = await this.privateClassroomCopies(principalId, [project.id]);
+    return flagged.has(project.id) ? { ...project, privateClassroomCopy: true } : project;
   }
 
   @Get()
@@ -348,8 +373,16 @@ export class ProjectsController {
         );
       }
     }
+    const privateCopies = await this.privateClassroomCopies(
+      context.principalId,
+      result.value.filter((project) => project.scope === 'personal').map((project) => project.id),
+    );
     return {
-      items,
+      items: items.map((item, index) =>
+        privateCopies.has(result.value[index]!.id)
+          ? Object.assign({}, item, { privateClassroomCopy: true })
+          : item,
+      ),
       ...(limit === undefined
         ? {}
         : {
@@ -451,10 +484,44 @@ export class ProjectsController {
     );
     if (!result.ok) ProjectsController.reject(result.code, result.message);
     return {
-      project: result.value.project,
+      project: await this.withPrivateClassroomCopy(context.principalId, result.value.project),
       draft: result.value.draft,
       versions: result.value.versions,
       result: this.analyse(result.value.project.moduleKey, result.value.draft.document),
+    };
+  }
+
+  @Get(':projectId/preview')
+  @Header('Cache-Control', 'private, no-store')
+  async savedPreview(
+    @Req() request: FastifyRequest,
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+  ) {
+    const context = await this.requireContext(request);
+    const result = await this.openUseCase.execute(
+      context.tenantId,
+      projectId,
+      ProjectsController.actorOf(context),
+      'own-preview',
+    );
+    if (!result.ok) ProjectsController.reject(result.code, result.message);
+    const { project, draft } = result.value;
+    const simulation =
+      project.moduleKey === 'electronics'
+        ? createClassroomFreeElectronicsSimulation(
+            this.moduleRegistry,
+            draft.document,
+            project.id,
+            draft.revision,
+          )
+        : null;
+    return {
+      projectId: project.id,
+      moduleKey: project.moduleKey,
+      document: draft.document,
+      revision: draft.revision,
+      preview: draft.preview?.descriptor ?? null,
+      ...(simulation ? { electronicsSimulation: simulation } : {}),
     };
   }
 
@@ -474,7 +541,7 @@ export class ProjectsController {
       title: shape.body['title'],
     });
     if (!result.ok) ProjectsController.reject(result.code, result.message);
-    return { project: result.value };
+    return { project: await this.withPrivateClassroomCopy(context.principalId, result.value) };
   }
 
   @Post(':projectId/duplicate')
@@ -517,7 +584,7 @@ export class ProjectsController {
       status: shape.body['status'],
     });
     if (!result.ok) ProjectsController.reject(result.code, result.message);
-    return { project: result.value };
+    return { project: await this.withPrivateClassroomCopy(context.principalId, result.value) };
   }
 
   @Post(':projectId/learning-collection')
@@ -762,6 +829,12 @@ export class ProjectsController {
       if (typeof visibility !== 'string' || !['private', 'link', 'public'].includes(visibility)) {
         throw new HttpException(error('validation_error', 'Неизвестная видимость.'), 400);
       }
+      if (context.seatId && visibility !== 'private') {
+        throw new HttpException(
+          error('publication_forbidden', 'Ученическое место не может публиковать работу.'),
+          403,
+        );
+      }
     }
     const client = await pool.connect();
     try {
@@ -809,6 +882,17 @@ export class ProjectsController {
         typeof cause === 'object' &&
         cause !== null &&
         'code' in cause &&
+        cause.code === 'P5S01'
+      ) {
+        throw new HttpException(
+          error('classroom_safe_mode', 'Безопасный режим запрещает публикацию этой работы.'),
+          403,
+        );
+      }
+      if (
+        typeof cause === 'object' &&
+        cause !== null &&
+        'code' in cause &&
         cause.code === 'P5L02'
       ) {
         throw new HttpException(
@@ -830,7 +914,7 @@ export class ProjectsController {
           403,
         );
       }
-      throw cause;
+      throwPublicationError(cause);
     } finally {
       client.release();
     }

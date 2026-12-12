@@ -11,12 +11,18 @@ import {
 } from '../engine';
 
 import * as simulation from '../domain/simulation';
+import * as inputDigest from '../domain/simulation-input-digest';
 import * as solver from '../domain/solver';
 import * as arduinoRuntime from '../domain/arduino-program-runtime';
 import { ARDUINO_GROUND_TERMINALS } from '../domain/arduino-model';
 import { ARDUINO_NUMERIC_TYPES } from '../domain/arduino-values';
 import { electricalModelFor } from '../domain/model-registry';
-import { resolveElectricalModelIdentity } from '../domain/model-identity';
+import {
+  componentModelIdentityIsInstalled,
+  electricalModelIdentityForComponent,
+  resolveElectricalModelIdentity,
+} from '../domain/model-identity';
+import type { SchematicComponent } from '../domain/document';
 import { ORDINARY_LED_PROFILES } from '../domain/led-model';
 import { RESISTOR_DEVICE_MODEL, SOURCE_DEVICE_MODEL } from '../domain/models/linear-dc-models';
 import { thermalProfileFor } from '../domain/models/thermal-transient-model';
@@ -108,6 +114,41 @@ function pirCircuit(): ElectronicsEngineDocument {
 }
 
 describe('Electronics canonical timed engine facade', () => {
+  it('upgrades only the exact installed HC-SR04 v1 profile to the rail-connected output profile', () => {
+    const legacy: SchematicComponent = {
+      id: 'sonar',
+      kind: 'visual',
+      value: 0,
+      position: { x: 0, y: 0 },
+      componentTypeId: 'ultrasonic-hc-sr04',
+      electricalModelId: 'hc-sr04-distance-sensor',
+      electricalModelVersion: 1,
+      modelProfileId: 'hc-sr04-canonical-echo-v1',
+      modelProfileVersion: 1,
+    };
+    const installed = resolveElectricalModelIdentity(legacy);
+    expect(installed).toEqual({
+      electricalModelId: 'hc-sr04-distance-sensor',
+      electricalModelVersion: 1,
+      modelProfileId: 'hc-sr04-canonical-echo-v1',
+      modelProfileVersion: 3,
+    });
+    expect(electricalModelIdentityForComponent(legacy)).toEqual(installed);
+    expect(componentModelIdentityIsInstalled(legacy)).toBe(true);
+    for (const unknown of [
+      { ...legacy, electricalModelVersion: 2 },
+      { ...legacy, modelProfileVersion: 4 },
+      { ...legacy, modelProfileId: 'hc-sr04-foreign-profile' },
+    ]) {
+      expect(componentModelIdentityIsInstalled(unknown)).toBe(false);
+      expect(electricalModelIdentityForComponent(unknown)).toMatchObject({
+        electricalModelVersion: unknown.electricalModelVersion,
+        modelProfileId: unknown.modelProfileId,
+        modelProfileVersion: unknown.modelProfileVersion,
+      });
+    }
+  });
+
   it('preserves complete timed returns with the former analysis-based registry lookup', () => {
     const supported = circuit(
       'void setup(){pinMode(13,OUTPUT);}void loop(){digitalWrite(13,HIGH);delay(1);digitalWrite(13,LOW);delay(1);}',
@@ -212,6 +253,12 @@ describe('Electronics canonical timed engine facade', () => {
         diagnostics: [{ code: 'invalid_timed_continuation' }],
       });
       expect(rejected.state.continuation!.modelSetDigest).toBe('sha256:stale-models');
+      const reset = advanceElectronicsToHorizon(document, {
+        requestedHorizonMicroseconds: 20,
+        state: resetElectronicsTimedState(),
+      });
+      expect(reset.executionStatus).toBe('ready');
+      expect(reset.state.continuation!.modelSetDigest).toBe(simulation.simulationModelSetDigest());
     } finally {
       quality.mockRestore();
       analysis.mockRestore();
@@ -692,6 +739,90 @@ describe('event execution request ownership and physical barriers', () => {
     }
     throw new Error('bounded reference did not finish');
   };
+  it('hashes the immutable owned document once at the original engine validation boundary', () => {
+    const document = eventCircuit(
+      'void setup(){pinMode(13,OUTPUT);}void loop(){digitalWrite(13,HIGH);delay(20);digitalWrite(13,LOW);delay(20);}',
+    );
+    const digest = vi.spyOn(inputDigest, 'simulationInputDigest');
+    try {
+      const actual = finish(document, { requestedHorizonMicroseconds: 1000, maxEvents: 1024 });
+      expect(actual.result.executionStatus).toBe('ready');
+      expect(digest).toHaveBeenCalledTimes(1);
+    } finally {
+      digest.mockRestore();
+    }
+  });
+
+  it('keeps direct public scheduler validation independent of the owned digest', () => {
+    const document = eventCircuit(
+      'void setup(){pinMode(13,OUTPUT);}void loop(){digitalWrite(13,HIGH);delay(20);}',
+    );
+    const digest = vi.spyOn(inputDigest, 'simulationInputDigest');
+    try {
+      const actual = advanceElectronicsToHorizon(document, {
+        requestedHorizonMicroseconds: 1000,
+        maxEvents: 1024,
+      });
+      expect(actual.executionStatus).toBe('ready');
+      expect(digest).toHaveBeenCalledTimes(2);
+    } finally {
+      digest.mockRestore();
+    }
+  });
+
+  it('does not reuse the validation digest for a request with live inputs', () => {
+    const document = eventCircuit('void setup(){Serial.begin(9600);}void loop(){delay(1);}');
+    const request = {
+      requestedHorizonMicroseconds: 1000,
+      maxEvents: 1024,
+      inputEvents: [
+        { atMicroseconds: 500, targetId: 'uno', operation: 'serialRx' as const, payload: 'A' },
+      ],
+    };
+    const expected = advanceElectronicsToHorizon(document, request);
+    const digest = vi.spyOn(inputDigest, 'simulationInputDigest');
+    try {
+      expect(finish(document, request).result).toEqual(expected);
+      expect(digest).toHaveBeenCalledTimes(2);
+    } finally {
+      digest.mockRestore();
+    }
+  });
+
+  it('revalidates edited source and inputs for every independently owned request', () => {
+    const document = eventCircuit(
+      'void setup(){pinMode(13,OUTPUT);}void loop(){digitalWrite(13,HIGH);delay(20);}',
+    );
+    const digest = vi.spyOn(inputDigest, 'simulationInputDigest');
+    try {
+      const first = finish(document, {
+        requestedHorizonMicroseconds: 1000,
+        maxEvents: 1024,
+      }).result;
+      (document.components[0]!.stateProperties as Record<string, unknown>).arduinoSource =
+        'void setup(){pinMode(13,OUTPUT);}void loop(){digitalWrite(13,LOW);delay(20);}';
+      Object.assign(document.components[1]!, { value: 220 });
+      const second = finish(document, {
+        requestedHorizonMicroseconds: 1000,
+        maxEvents: 1024,
+      }).result;
+      expect(digest).toHaveBeenCalledTimes(2);
+      expect(digest.mock.results[0]!.value).not.toBe(digest.mock.results[1]!.value);
+      expect(second.state.continuation!.documentDigest).not.toBe(
+        first.state.continuation!.documentDigest,
+      );
+      digest.mockClear();
+      expect(second).toEqual(
+        advanceElectronicsToHorizon(document, {
+          requestedHorizonMicroseconds: 1000,
+          maxEvents: 1024,
+        }),
+      );
+    } finally {
+      digest.mockRestore();
+    }
+  });
+
   it.each([7, 256])(
     'retains owned execution across public requests with committed GPIO history, budget %i',
     (budget) => {

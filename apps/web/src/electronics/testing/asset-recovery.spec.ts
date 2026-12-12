@@ -466,7 +466,6 @@ describe('ordinary image mount lifecycle', () => {
         ),
       ),
     );
-    const entry = catalogEntry('battery-holder-aa-2')!;
     const probes: { href: string; error: () => void; load: () => void }[] = [];
     class ProbeImage {
       naturalWidth = 10;
@@ -482,7 +481,18 @@ describe('ordinary image mount lifecycle', () => {
     vi.stubGlobal('Image', ProbeImage);
     const host = document.body.appendChild(document.createElement('div'));
     const root = createRoot(host);
-    function Consumer({ asset, events }: { asset: string; events: readonly string[] }) {
+    function Consumer({
+      asset,
+      events,
+      componentTypeId,
+      selected,
+    }: {
+      asset: string;
+      events: readonly string[];
+      componentTypeId: string;
+      selected: boolean;
+    }) {
+      const entry = catalogEntry(componentTypeId)!;
       useLayoutEffect(() => {
         const image = host.querySelector('image')!;
         for (const kind of events) image.dispatchEvent(new Event(kind));
@@ -504,6 +514,7 @@ describe('ordinary image mount lifecycle', () => {
           width: 100,
           height: 100,
           visualState: 'default',
+          selected,
         }),
       );
     }
@@ -520,14 +531,74 @@ describe('ordinary image mount lifecycle', () => {
       host,
       probes,
       unmount,
-      render: async (asset: string, events: readonly string[]) => {
-        await act(async () => root.render(createElement(Consumer, { asset, events })));
+      render: async (
+        asset: string,
+        events: readonly string[],
+        componentTypeId = 'battery-holder-aa-2',
+        selected = false,
+      ) => {
+        await act(async () =>
+          root.render(createElement(Consumer, { asset, events, componentTypeId, selected })),
+        );
       },
       advance: async (ms: number) => {
         await act(async () => vi.advanceTimersByTimeAsync(ms));
       },
     };
   }
+  it('unmounts both ultrasonic images before loading the replacement variant', async () => {
+    const fixture = mount();
+    const ping = catalogEntry('ultrasonic-sensor')!;
+    const hc = catalogEntry('ultrasonic-hc-sr04')!;
+    expect(hc.asset).not.toBe(ping.asset);
+    const selectedImages = () => [
+      fixture.host.querySelector('image[pointer-events="none"]')!,
+      fixture.host.querySelector('.workbench-selection-silhouette image')!,
+    ];
+
+    await fixture.render(ping.asset, [], ping.key, true);
+    const previous = selectedImages();
+    expect(previous.map((image) => image.getAttribute('href'))).toEqual([ping.asset, ping.asset]);
+
+    await fixture.render(hc.asset, [], hc.key, true);
+    const replacement = selectedImages();
+    expect(previous.map((image) => image.isConnected)).toEqual([false, false]);
+    expect(replacement.map((image) => image.getAttribute('href'))).toEqual([hc.asset, hc.asset]);
+
+    await fixture.render(ping.asset, [], ping.key, true);
+    expect(replacement.map((image) => image.isConnected)).toEqual([false, false]);
+    expect(selectedImages().map((image) => image.getAttribute('href'))).toEqual([
+      ping.asset,
+      ping.asset,
+    ]);
+  });
+
+  it('starts ordinary image requests only after the SVG image is connected', async () => {
+    const fixture = mount();
+    const initial = '/assets/electronics/connected-initial.svg';
+    const replacement = '/assets/electronics/connected-replacement.svg';
+    const requests: Array<{ href: string; connected: boolean }> = [];
+    const setAttribute = Element.prototype.setAttribute;
+    vi.spyOn(Element.prototype, 'setAttribute').mockImplementation(function (
+      this: Element,
+      name,
+      value,
+    ) {
+      if (this.localName === 'image' && name === 'href' && [initial, replacement].includes(value)) {
+        requests.push({ href: value, connected: this.isConnected });
+      }
+      setAttribute.call(this, name, value);
+    });
+
+    await fixture.render(initial, []);
+    await fixture.render(replacement, []);
+
+    expect(requests).toEqual([
+      { href: initial, connected: true },
+      { href: replacement, connected: true },
+    ]);
+  });
+
   it('replays an error delivered before passive setup once through the finite shared recovery', async () => {
     const fixture = mount();
     await fixture.render('/assets/electronics/early-mount-test.svg', ['error']);
@@ -570,6 +641,230 @@ describe('ordinary image mount lifecycle', () => {
     expect(fixture.probes).toHaveLength(3);
     expect(fixture.host.childNodes).toHaveLength(0);
   });
+  it('delivers the existing finite failure to a late consumer without its own error or requests', async () => {
+    const asset = '/assets/electronics/pending-late-observer.svg';
+    const stage = mount();
+    await stage.render(asset, ['error']);
+    const catalog = mount();
+    await catalog.render(asset, []);
+    const image = catalog.host.querySelector('image');
+    expect(stage.probes).toHaveLength(1);
+    expect(catalog.probes).toHaveLength(0);
+    await act(async () => stage.probes[0]!.error());
+    await catalog.advance(200);
+    await act(async () => catalog.probes[0]!.error());
+    await catalog.advance(400);
+    await act(async () => catalog.probes[1]!.error());
+    for (const consumer of [stage, catalog]) {
+      expect(consumer.host.querySelector('[data-owner-image-status="failed"]')).not.toBeNull();
+      expect(consumer.host.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe(
+        'Изображение детали не загрузилось',
+      );
+    }
+    expect(catalog.host.querySelector('image')).toBe(image);
+    expect(image!.getAttribute('href')).toBe(asset);
+    expect(stage.probes).toHaveLength(1);
+    expect(catalog.probes).toHaveLength(2);
+    stage.unmount();
+    catalog.unmount();
+    await catalog.advance(40_000);
+    expect(catalog.probes).toHaveLength(2);
+  });
+  it('delivers a completed failure on mount without starting another finite cycle', async () => {
+    const asset = '/assets/electronics/failed-before-late-observer.svg';
+    const stage = mount();
+    await stage.render(asset, ['error']);
+    await stage.advance(1_500);
+    const catalog = mount();
+    await catalog.render(asset, []);
+    expect(catalog.host.querySelector('[data-owner-image-status="failed"]')).not.toBeNull();
+    expect(catalog.host.querySelector('image')!.getAttribute('href')).toBe(asset);
+    expect(stage.probes).toHaveLength(3);
+    expect(catalog.probes).toHaveLength(0);
+  });
+  it('keeps a pre-passive native load ahead of an already completed failed cache', async () => {
+    const asset = '/assets/electronics/failed-cache-early-load.svg';
+    const stage = mount();
+    await stage.render(asset, ['error']);
+    await stage.advance(1_500);
+    const catalog = mount();
+    await catalog.render(asset, ['load']);
+    expect(catalog.host.querySelector('[role="status"]')).toBeNull();
+    expect(catalog.host.querySelector('image')!.getAttribute('href')).toBe(asset);
+    expect(stage.probes).toHaveLength(3);
+    expect(catalog.probes).toHaveLength(0);
+  });
+  it('clears only the delivered failure when a late consumer subsequently loads natively', async () => {
+    const asset = '/assets/electronics/failed-cache-later-load.svg';
+    const stage = mount();
+    await stage.render(asset, ['error']);
+    await stage.advance(1_500);
+    const catalog = mount();
+    await catalog.render(asset, []);
+    const image = catalog.host.querySelector('image')!;
+    expect(catalog.host.querySelector('[data-owner-image-status="failed"]')).not.toBeNull();
+    await act(async () => image.dispatchEvent(new Event('load')));
+    expect(catalog.host.querySelector('[role="status"]') === null).toBe(true);
+    expect(stage.host.querySelector('[data-owner-image-status="failed"]')).not.toBeNull();
+    expect(catalog.host.querySelector('image')).toBe(image);
+    expect(image.getAttribute('href')).toBe(asset);
+    expect(stage.probes).toHaveLength(3);
+    expect(catalog.probes).toHaveLength(0);
+  });
+  it('preserves the own native error recovery after delivering a cached failure', async () => {
+    const asset = '/assets/electronics/failed-cache-later-error.svg';
+    const stage = mount();
+    await stage.render(asset, ['error']);
+    await stage.advance(1_500);
+    const catalog = mount();
+    await catalog.render(asset, []);
+    const image = catalog.host.querySelector('image')!;
+    expect(catalog.host.querySelector('[data-owner-image-status="failed"]')).not.toBeNull();
+    await act(async () => image.dispatchEvent(new Event('error')));
+    expect(catalog.probes).toHaveLength(1);
+    await catalog.advance(1_500);
+    expect(catalog.probes).toHaveLength(3);
+    expect(stage.probes).toHaveLength(3);
+    expect(catalog.host.querySelector('image')).toBe(image);
+    expect(image.getAttribute('href')).toBe(asset);
+    expect(catalog.host.querySelector('[data-owner-image-status="failed"]')).not.toBeNull();
+  });
+  it.each(['before passive setup', 'after passive setup', 'unmount', 'asset change', 'success'])(
+    'ignores an existing failure after the late consumer %s',
+    async (outcome) => {
+      const asset = `/assets/electronics/pending-late-${outcome.replaceAll(' ', '-')}.svg`;
+      const stage = mount();
+      await stage.render(asset, ['error']);
+      const catalog = mount();
+      await catalog.render(asset, outcome === 'before passive setup' ? ['load'] : []);
+      const image = catalog.host.querySelector('image')!;
+      if (outcome === 'after passive setup')
+        await act(async () => image.dispatchEvent(new Event('load')));
+      if (outcome === 'unmount') catalog.unmount();
+      if (outcome === 'asset change')
+        await catalog.render('/assets/electronics/late-new-resource.svg', []);
+      await act(async () =>
+        outcome === 'success' ? stage.probes[0]!.load() : stage.probes[0]!.error(),
+      );
+      if (outcome !== 'success') {
+        await catalog.advance(200);
+        await act(async () => catalog.probes[0]!.error());
+        await catalog.advance(400);
+        await act(async () => catalog.probes[1]!.error());
+      }
+      expect(catalog.host.querySelector('[role="status"]')).toBeNull();
+      if (outcome !== 'unmount') {
+        expect(catalog.host.querySelector('image')).toBe(image);
+        expect(image.getAttribute('href')).toBe(
+          outcome === 'asset change' ? '/assets/electronics/late-new-resource.svg' : asset,
+        );
+      }
+      expect(stage.probes).toHaveLength(1);
+      expect(catalog.probes).toHaveLength(outcome === 'success' ? 0 : 2);
+      stage.unmount();
+      catalog.unmount();
+      await catalog.advance(40_000);
+      expect(catalog.probes).toHaveLength(outcome === 'success' ? 0 : 2);
+    },
+  );
+  it('publishes both consumers after B errors between finite cycle one and the quiet retry', async () => {
+    const asset = '/assets/electronics/two-consumer-before-quiet.svg';
+    const first = mount();
+    await first.render(asset, ['error']);
+    await first.advance(1_500);
+    expect(first.probes).toHaveLength(3);
+    expect(first.host.querySelector('[data-owner-image-status="failed"]')).not.toBeNull();
+
+    const late = mount();
+    await late.render(asset, ['error']);
+    expect(late.probes).toHaveLength(1);
+    await late.advance(1_500);
+    for (const consumer of [first, late]) {
+      expect(consumer.host.querySelector('image')!.getAttribute('href')).toBe(asset);
+      expect(consumer.host.querySelector('[data-owner-image-status="failed"]')).not.toBeNull();
+      expect(consumer.host.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe(
+        'Изображение детали не загрузилось',
+      );
+    }
+    expect(late.probes).toHaveLength(3);
+    expect(
+      [...first.probes, ...late.probes].map(({ href }) => {
+        const url = new URL(href);
+        expect(url.pathname).toBe(asset);
+        return [url.searchParams.get('asa-image-cycle'), url.searchParams.get('asa-image-retry')];
+      }),
+    ).toEqual([
+      ['1', '0'],
+      ['1', '1'],
+      ['1', '2'],
+      ['2', '0'],
+      ['2', '1'],
+      ['2', '2'],
+    ]);
+    // Both finite cycles settled before A's first quiet retry (at 3600 ms).
+    // Unmounting both consumers must cancel that retry, not start a third cycle.
+    first.unmount();
+    late.unmount();
+    await late.advance(40_000);
+    expect(first.probes).toHaveLength(3);
+    expect(late.probes).toHaveLength(3);
+  });
+
+  it('publishes B own error while it joins A pending quiet cycle two without another cycle', async () => {
+    const asset = '/assets/electronics/pending-two-consumer-quiet.svg';
+    const first = mount();
+    await first.render(asset, ['error']);
+    await act(async () => first.probes[0]!.error());
+    await first.advance(200);
+    await act(async () => first.probes[1]!.error());
+    await first.advance(400);
+    await act(async () => first.probes[2]!.error());
+    expect(first.probes).toHaveLength(3);
+    expect(first.host.querySelector('[data-owner-image-status="failed"]')).not.toBeNull();
+    await first.advance(3_000);
+    expect(first.probes).toHaveLength(4);
+    const pending = new URL(first.probes[3]!.href);
+    expect(pending.pathname).toBe(asset);
+    expect(pending.searchParams.get('asa-image-cycle')).toBe('2');
+    expect(pending.searchParams.get('asa-image-retry')).toBe('0');
+
+    const late = mount();
+    await late.render(asset, ['error']);
+    expect(late.probes).toHaveLength(0);
+    expect(late.host.querySelector('image')!.getAttribute('href')).toBe(asset);
+    // B's mounted error has joined the still-pending shared promise, before it settles.
+    await act(async () => first.probes[3]!.error());
+    await late.advance(200);
+    await act(async () => late.probes[0]!.error());
+    await late.advance(400);
+    await act(async () => late.probes[1]!.error());
+    for (const consumer of [first, late]) {
+      expect(consumer.host.querySelector('image')!.getAttribute('href')).toBe(asset);
+      expect(consumer.host.querySelector('[data-owner-image-status="failed"]')).not.toBeNull();
+      expect(consumer.host.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe(
+        'Изображение детали не загрузилось',
+      );
+    }
+    expect(
+      [...first.probes, ...late.probes].map(({ href }) => {
+        const url = new URL(href);
+        expect(url.pathname).toBe(asset);
+        return [url.searchParams.get('asa-image-cycle'), url.searchParams.get('asa-image-retry')];
+      }),
+    ).toEqual([
+      ['1', '0'],
+      ['1', '1'],
+      ['1', '2'],
+      ['2', '0'],
+      ['2', '1'],
+      ['2', '2'],
+    ]);
+    first.unmount();
+    late.unmount();
+    await late.advance(40_000);
+    expect(first.probes).toHaveLength(4);
+    expect(late.probes).toHaveLength(2);
+  });
   it.each(['before passive setup', 'after passive setup'])(
     'publishes a late consumer error %s after shared recovery permanently stops without restarting requests',
     async (delivery) => {
@@ -592,7 +887,7 @@ describe('ordinary image mount lifecycle', () => {
       const late = mount();
       await late.render(asset, delivery === 'before passive setup' ? ['error'] : []);
       if (delivery === 'after passive setup') {
-        expect(late.host.querySelector('[role="status"]')).toBeNull();
+        expect(late.host.querySelector('[data-owner-image-status="failed"]')).not.toBeNull();
         await act(async () => late.host.querySelector('image')!.dispatchEvent(new Event('error')));
       }
       expect(late.host.querySelector('image')!.getAttribute('href')).toBe(asset);
@@ -937,9 +1232,9 @@ describe('resident LED body preparation and joint DOM commit', () => {
     const offAsset = f.asset(0);
     const off = f.imageFor(offAsset);
     await f.load(off);
-    await f.render({ fault: 'reverse', brightness: 70 });
+    await f.render({ fault: 'burned', brightness: 70 });
     const faultAsset = f.asset(0);
-    expect(faultAsset).toMatch(/led_red_reverse_polarity\.svg$/);
+    expect(faultAsset).toMatch(/led_red_burned\.svg$/);
     const preview = f.imageFor(faultAsset);
     expect(f.images()[0]).toBe(preview);
     expect(f.images()).toHaveLength(2);
@@ -1004,6 +1299,36 @@ describe('resident LED body preparation and joint DOM commit', () => {
     expect(lease.isCurrent()).toBe(false);
     expect(f.images()[0]).toBe(off);
     expect(f.lActive()).toBe('0');
+  });
+
+  it('shows a failed warm image only when the circuit actually requests its asset', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      'Image',
+      class {
+        onerror: (() => void) | null = null;
+        set src(_href: string) {
+          queueMicrotask(() => this.onerror?.());
+        }
+      },
+    );
+    const f = fixture();
+    const asset = f.asset(33);
+    await f.render({ prepared: { token: 'preflight:1', asset } });
+    await f.load(f.imageFor(f.asset(0)));
+    const hidden = f.imageFor(asset);
+    await act(async () => nativeCallback(hidden, 'error')());
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    const badge = () => f.host.querySelector('[data-testid="owner-image-error"]');
+    expect(hidden.getAttribute('data-owner-image-status')).toBe('failed');
+    expect(hidden.getAttribute('data-led-asset-active')).toBe('false');
+    expect(badge()).toBeNull();
+    await f.render({ running: false, prepared: undefined });
+    expect(badge()).toBeNull();
+    await f.render({ running: true, prepared: { token: 'g2:high', asset } });
+    expect(f.imageFor(asset)).toBe(hidden);
+    expect(badge()).not.toBeNull();
+    expect(f.events).toContainEqual(expect.objectContaining({ token: 'g2:high', status: 'error' }));
   });
 
   it('waits for native OFF and HIGH, then moves the loaded keyed node with the same href in a joint LED/L commit', async () => {

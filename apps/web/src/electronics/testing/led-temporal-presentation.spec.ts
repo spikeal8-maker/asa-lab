@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { createReadStream, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import {
@@ -18,6 +21,12 @@ import {
   LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS,
   classroomRequestedHorizon,
 } from '../led-temporal-presentation';
+import {
+  matchingOpticalValues,
+  opticalAssetLeasesReady,
+  recordOpticalAssetReadiness,
+  restorableOpticalObservation,
+} from '../native-optical-presentation';
 
 function channel(
   componentId: string,
@@ -306,7 +315,460 @@ describe('actual browser joint provenance oracle counterexamples', () => {
   });
 });
 
+describe('one early elapsed optical phase', () => {
+  function accepted(from: number, to: number, samples: ElectronicsLedTemporalSample[]) {
+    return {
+      ...window(from, to, [channel('led', samples)]),
+      arduinoIndicators: [
+        {
+          componentId: 'uno',
+          truncated: false,
+          samples: samples.map(({ atMicroseconds, brightness }) => ({
+            atMicroseconds,
+            voltage: brightness ? 5 : 0,
+          })),
+        },
+      ],
+    };
+  }
+
+  function solved(observation: ReturnType<typeof accepted>) {
+    const result = electrical(observation);
+    result.components.push({
+      componentId: 'uno',
+      current: 0,
+      voltageDrop: 5,
+      terminalVoltages: { d13: observation.arduinoIndicators[0]!.samples.at(-1)!.voltage },
+    });
+    return result;
+  }
+
+  function withDarkFrame() {
+    const presenter = new LedTemporalPresentation();
+    const initial = accepted(0, 0, [point(0, 0)]);
+    presenter.accept(solved(initial), initial, 0);
+    const dark = presenter.prepareFrame(0)!;
+    expect(presenter.acknowledgeFrame(dark, 0, true)).toBe(true);
+    return presenter;
+  }
+
+  it('defers an early LED/L offer after a late native commit until the next paint', () => {
+    const presenter = withDarkFrame();
+    const observation = accepted(0, 85_000, [
+      point(0, 0),
+      point(10_000, 80),
+      point(60_000, 0),
+      point(85_000, 0),
+    ]);
+    presenter.accept(solved(observation), observation, 0);
+    const high = presenter.prepareFrame(45_000)!;
+    expect(high.brightness.get('led')).toBe(80);
+    expect(presenter.acknowledgeFrame(high, 55_000, true)).toBe(true);
+    expect(presenter.prepareElapsedFrame(60_000)).toBeNull();
+    expect(presenter.presentedMicroseconds).toBe(45_000);
+    expect(presenter.arduinoLStates().get('uno')).toBe(true);
+    const low = presenter.prepareFrame(70_000)!;
+    expect(low.atMicroseconds).toBe(70_000);
+    expect(low.brightness.get('led')).toBe(0);
+    expect(low.arduinoLStates.get('uno')).toBe(false);
+    expect(presenter.acknowledgeFrame(low, 70_000)).toBe(true);
+    expect(presenter.prepareFrame(91_000)?.atMicroseconds).toBe(85_000);
+    expect(presenter.reanchorCount).toBe(0);
+  });
+
+  it.each([119000, 124000])(
+    'keeps one render opportunity for LOW when its unknown successor arrives at %i µs',
+    (successor) => {
+      const p = withDarkFrame();
+      const edges = [10000, 40000, 69000, 104000, successor, 138000];
+      const packets = [
+        [11000, 10000],
+        [55000, 45000],
+        [90000, 80000],
+        [114000, 110000],
+        [125000, successor],
+        [145000, 140000],
+      ] as const;
+      const draw = Array.from({ length: 11 }, (_, index) =>
+        Math.round(((index + 1) * 1000000) / 60),
+      );
+      let from = 0;
+      let witnessed = false;
+      const levelAt = (at: number) => (edges.filter((t) => t <= at).length % 2 ? 80 : 0);
+      const shown: number[] = [];
+      for (const wall of [...packets.map((packet) => packet[0]), ...draw].sort((a, b) => a - b)) {
+        const packet = packets.find((entry) => entry[0] === wall);
+        if (packet) {
+          const to = packet[1];
+          const times = [...new Set([from, ...edges.filter((t) => t > from && t <= to), to])];
+          const data = accepted(
+            from,
+            to,
+            times.map((time) => point(time, levelAt(time))),
+          );
+          p.accept(solved(data), data, wall);
+          const offer = witnessed && p.prepareElapsedFrame(wall);
+          if (offer) {
+            expect(p.acknowledgeFrame(offer, wall)).toBe(true);
+            witnessed = false;
+          }
+          from = to;
+          continue;
+        }
+        const frame = p.prepareFrame(wall);
+        if (frame) expect(p.acknowledgeFrame(frame, wall)).toBe(true);
+        witnessed = true;
+        const level = p.sample().get('led')!;
+        if (shown.at(-1) !== level) shown.push(level);
+      }
+      // HIGH at 69 ms, LOW at 104, the new HIGH, and then LOW at 138 each
+      // received distinct refresh opportunities. New history never erases one.
+      expect(shown).toEqual([80, 0, 80, 0, 80, 0]);
+    },
+  );
+
+  it('offers an already confirmed short pulse after two long mounted phases', () => {
+    const presenter = withDarkFrame();
+    let from = 0;
+    let level = 0;
+    for (const [edge, refresh] of [
+      [10000, 16000],
+      [40000, 48000],
+      [70000, 76000],
+    ] as const) {
+      const nextLevel = level ? 0 : 80;
+      const observation = accepted(from, edge, [point(from, level), point(edge, nextLevel)]);
+      presenter.accept(solved(observation), observation, edge);
+      const frame = presenter.prepareFrame(refresh)!;
+      expect(presenter.acknowledgeFrame(frame, refresh)).toBe(true);
+      from = edge;
+      level = nextLevel;
+    }
+    // The 4 ms dark pulse is already complete in electrical history. Holding
+    // its predecessor to correct the display integral would miss this opportunity.
+    const future = accepted(70000, 140000, [
+      point(70000, 80),
+      point(100000, 0),
+      point(104000, 80),
+      point(140000, 0),
+    ]);
+    presenter.accept(solved(future), future, 101000);
+    expect(presenter.prepareElapsedFrame(101000)?.brightness.get('led')).toBe(0);
+  });
+
+  it.each([false, true])(
+    'shows a short successor at both paints after a late ACK (streamed %s)',
+    (streamed) => {
+      const presenter = withDarkFrame();
+      const start = [point(0, 0), point(10_000, 80)];
+      const end = [point(100_000, 0), point(132_000, 80), point(145_000, 80)];
+      const first = streamed
+        ? accepted(0, 99_000, [...start, point(99_000, 80)])
+        : accepted(0, 145_000, [...start, ...end]);
+      presenter.accept(solved(first), first, 0);
+      const high = presenter.prepareFrame(90_000)!;
+      expect(presenter.acknowledgeFrame(high, 95_000, true)).toBe(true);
+      if (streamed) {
+        const next = accepted(99_000, 108_000, [point(99_000, 80), end[0]!, point(108_000, 0)]);
+        presenter.accept(solved(next), next, 107_000);
+      }
+      expect(presenter.prepareElapsedFrame(107_000)).toBeNull();
+      for (const [wall, level] of [
+        [108_000, 0],
+        [124_000, 0],
+        [140_000, 80],
+      ] as const) {
+        if (streamed && wall === 124_000) {
+          const last = accepted(108_000, 145_000, [point(108_000, 0), ...end.slice(1)]);
+          presenter.accept(solved(last), last, wall);
+        }
+        const frame = presenter.prepareFrame(wall)!;
+        expect(frame.brightness.get('led')).toBe(level);
+        expect(frame.arduinoLStates.get('uno')).toBe(level > 0);
+        expect(presenter.acknowledgeFrame(frame, wall)).toBe(true);
+      }
+    },
+  );
+
+  it('uses an early offer when the confirmed successor ends before the next paint', () => {
+    const presenter = withDarkFrame();
+    const observation = accepted(0, 145_000, [
+      point(0, 0),
+      point(10_000, 80),
+      point(100_000, 0),
+      point(132_000, 80),
+      point(145_000, 80),
+    ]);
+    presenter.accept(solved(observation), observation, 0);
+    expect(presenter.acknowledgeFrame(presenter.prepareFrame(90_000)!, 95_000, true)).toBe(true);
+    const low = presenter.prepareElapsedFrame(120_000)!;
+    expect(low.brightness.get('led')).toBe(0);
+    expect(presenter.acknowledgeFrame(low, 120_000)).toBe(true);
+    expect(presenter.prepareFrame(135_000)).toBeNull();
+    expect(presenter.prepareFrame(150_000)?.brightness.get('led')).toBe(80);
+  });
+
+  it('times a fresh transition from its due edge after a late first HIGH', () => {
+    const presenter = withDarkFrame();
+    const sameDark = presenter.prepareFrame(0)!;
+    expect(presenter.acknowledgeFrame(sameDark, 0, true)).toBe(true);
+    const observation = accepted(0, 105_000, [
+      point(0, 0),
+      point(21, 80),
+      point(100_023, 0),
+      point(105_000, 0),
+    ]);
+    presenter.accept(solved(observation), observation, 0);
+    const high = presenter.prepareFrame(35_000)!;
+    expect(high.brightness.get('led')).toBe(80);
+    expect(presenter.acknowledgeFrame(high, 38_000)).toBe(true);
+    expect(presenter.acknowledgeFrame(presenter.prepareFrame(66_000)!, 66_000)).toBe(true);
+    expect(presenter.prepareElapsedFrame(106_700)).toBeNull();
+    const low = presenter.prepareFrame(110_600)!;
+    expect(low.brightness.get('led')).toBe(0);
+    expect(low.arduinoLStates.get('uno')).toBe(false);
+    expect(low.atMicroseconds).toBe(105_000);
+  });
+
+  it('offers an already overdue startup edge immediately', () => {
+    const presenter = withDarkFrame();
+    const observation = accepted(0, 105_000, [
+      point(0, 0),
+      point(21, 80),
+      point(100_023, 0),
+      point(105_000, 0),
+    ]);
+    presenter.accept(solved(observation), observation, 0);
+    const high = presenter.prepareFrame(35_000)!;
+    expect(presenter.acknowledgeFrame(high, 90_000)).toBe(true);
+    expect(presenter.prepareElapsedFrame(166_700)?.brightness.get('led')).toBe(0);
+  });
+
+  it('keeps the usual early offer once steady cycling has begun', () => {
+    const presenter = withDarkFrame();
+    const observation = accepted(0, 310_000, [
+      point(0, 0),
+      point(21, 80),
+      point(100_023, 0),
+      point(200_026, 80),
+      point(300_028, 0),
+      point(310_000, 0),
+    ]);
+    presenter.accept(solved(observation), observation, 0);
+    for (const [wall, ack] of [
+      [35_000, 38_000],
+      [120_000, 120_000],
+      [235_000, 238_000],
+    ] as const) {
+      const phase = presenter.prepareFrame(wall)!;
+      expect(presenter.acknowledgeFrame(phase, ack)).toBe(true);
+    }
+    expect(presenter.prepareElapsedFrame(306_700)?.brightness.get('led')).toBe(0);
+  });
+
+  it.each([
+    { firstPaint: 208_000, expectsEarly: true },
+    { firstPaint: 221_000, expectsEarly: false },
+  ])(
+    'respects a steady phase first sampled at $firstPaint after the same commit',
+    ({ firstPaint, expectsEarly }) => {
+      const presenter = withDarkFrame();
+      const observation = accepted(0, 305_000, [
+        point(0, 0),
+        point(21, 80),
+        point(100_023, 0),
+        point(200_026, 80),
+        point(300_028, 0),
+        point(305_000, 0),
+      ]);
+      presenter.accept(solved(observation), observation, 0);
+      for (const [wall, ack] of [
+        [35_000, 38_000],
+        [120_000, 120_000],
+        [205_000, 207_000],
+      ] as const) {
+        expect(presenter.acknowledgeFrame(presenter.prepareFrame(wall)!, ack)).toBe(true);
+      }
+      for (const wall of [firstPaint, 240_000, 260_000, 280_000]) {
+        const high = presenter.prepareFrame(wall)!;
+        expect(high.brightness.get('led')).toBe(80);
+        expect(presenter.acknowledgeFrame(high, wall)).toBe(true);
+      }
+      const early = presenter.prepareElapsedFrame(301_500);
+      expect(early !== null).toBe(expectsEarly);
+      const low = early ?? presenter.prepareFrame(305_000)!;
+      expect(low.brightness.get('led')).toBe(0);
+      expect(low.arduinoLStates.get('uno')).toBe(false);
+      expect(presenter.acknowledgeFrame(low, early ? 301_500 : 305_000)).toBe(true);
+    },
+  );
+
+  it('does not extend a short pulse or queue missed opportunities after a stall', () => {
+    for (const [off, secondRaf] of [
+      [22_000, 23_000],
+      [60_000, 1_000_000],
+    ] as const) {
+      const presenter = withDarkFrame();
+      const observation = accepted(0, 80_000, [
+        point(0, 0),
+        point(10_000, 80),
+        point(off, 0),
+        point(80_000, 0),
+      ]);
+      presenter.accept(solved(observation), observation, 0);
+      const high = presenter.prepareFrame(15_000)!;
+      expect(presenter.acknowledgeFrame(high, 15_000, true)).toBe(true);
+      const low = presenter.prepareFrame(secondRaf)!;
+      expect(low.brightness.get('led')).toBe(0);
+      expect(low.atMicroseconds).toBe(Math.min(secondRaf, 80_000));
+    }
+  });
+
+  it('samples only elapsed accepted time and reserves the following actual RAF for exactly one ACK', () => {
+    const presenter = withDarkFrame();
+    const high = accepted(0, 23_000, [point(0, 0), point(20_000, 80), point(23_000, 80)]);
+    presenter.accept(solved(high), high, 18_000);
+    expect(presenter.prepareElapsedFrame(19_999)).toBeNull();
+    const candidate = presenter.prepareElapsedFrame(21_000)!;
+    expect(candidate.atMicroseconds).toBe(21_000);
+    expect(candidate.brightness.get('led')).toBe(80);
+    expect(candidate.arduinoLStates.get('uno')).toBe(true);
+    expect(presenter.presentedMicroseconds).toBe(0);
+    expect(presenter.acknowledgeFrame(candidate, 21_000, true)).toBe(true);
+    expect(presenter.acknowledgeFrame(candidate, 21_000, true)).toBe(false);
+    expect(presenter.prepareFrame(22_000)).toBeNull();
+    expect(presenter.presentedMicroseconds).toBe(21_000);
+    const next = presenter.prepareFrame(30_000)!;
+    expect(next.atMicroseconds).toBe(23_000);
+  });
+
+  it('releases a declined native proposal for the ordinary RAF and clears its ownership on reset', () => {
+    const presenter = withDarkFrame();
+    const high = accepted(0, 23_000, [point(0, 0), point(20_000, 80), point(23_000, 80)]);
+    presenter.accept(solved(high), high, 18_000);
+    const candidate = presenter.prepareElapsedFrame(21_000)!;
+    presenter.cancelElapsedFrame(candidate);
+    expect(presenter.acknowledgeFrame(candidate, 21_000, true)).toBe(false);
+    const normal = presenter.prepareFrame(22_000)!;
+    expect(normal.atMicroseconds).toBe(22_000);
+    expect(normal.brightness.get('led')).toBe(80);
+    presenter.reset();
+    expect(presenter.acknowledgeFrame(normal, 23_000, true)).toBe(false);
+    expect(presenter.prepareElapsedFrame(23_000)).toBeNull();
+  });
+
+  it('leaves multiple due optical transitions to the ordinary RAF path without ACK', () => {
+    const presenter = withDarkFrame();
+    const pulse = accepted(0, 25_000, [
+      point(0, 0),
+      point(2_000, 80),
+      point(20_000, 0),
+      point(25_000, 0),
+    ]);
+    presenter.accept(solved(pulse), pulse, 25_000);
+    expect(presenter.prepareElapsedFrame(25_000)).toBeNull();
+    expect(presenter.presentedMicroseconds).toBe(0);
+    expect(presenter.prepareFrame(10_000)?.brightness.get('led')).toBe(80);
+  });
+
+  it('leaves fast-cycle integration with the ordinary RAF path', () => {
+    const presenter = withDarkFrame();
+    const samples = [point(0, 0)];
+    for (let index = 0; index < 16; index++)
+      samples.push(point(index * 1_000 + 100, index % 2 === 0 ? 80 : 0));
+    samples.push(point(16_000, 0));
+    const pulse = accepted(0, 16_000, samples);
+    presenter.accept(solved(pulse), pulse, 16_000);
+    expect(presenter.prepareElapsedFrame(16_000)).toBeNull();
+    expect(presenter.presentedMicroseconds).toBe(0);
+    expect(presenter.prepareFrame(16_000)?.brightness.get('led')).toBeCloseTo(40);
+  });
+});
 describe('accepted per-LED temporal presentation', () => {
+  it.each([0.1, 0.5, 1, 2, 10])('presents actual accepted history at requested rate %s', (rate) => {
+    const presentation = new LedTemporalPresentation();
+    const observation = window(0, 125000, [square(0, 125000, 20000)]);
+    presentation.accept(electrical(observation), observation, 0);
+    drawFrame(presentation, 0);
+    presentation.setPlaybackRate(rate, 1000);
+    const frame = presentation.prepareFrame(11000)!;
+    expect(frame.atMicroseconds).toBe(10000 * rate);
+    expect(presentation.acknowledgeFrame(frame, 11000)).toBe(true);
+    expect(presentation.presentedMicroseconds).toBe(10000 * rate);
+  });
+
+  it('settles an old proposed frame once at the latest rate without rewinding after a slow change', () => {
+    const presentation = new LedTemporalPresentation();
+    const observation = window(0, 125000, [square(0, 125000, 20000)]);
+    presentation.accept(electrical(observation), observation, 0);
+    drawFrame(presentation, 0);
+    const old = presentation.prepareFrame(10000)!;
+    presentation.setPlaybackRate(10, 11000);
+    presentation.setPlaybackRate(0.1, 12000);
+    expect(presentation.prepareFrame(50000)).toBe(old);
+    expect(presentation.acknowledgeFrame(old, 50000)).toBe(true);
+    expect(presentation.prepareFrame(51000)!.atMicroseconds).toBe(10100);
+  });
+
+  it('pauses a pending frame through its existing ACK, then holds the cursor across wall time', () => {
+    const presentation = new LedTemporalPresentation();
+    const observation = window(0, 125000, [square(0, 125000, 20000)]);
+    presentation.accept(electrical(observation), observation, 0);
+    drawFrame(presentation, 0);
+    const proposed = presentation.prepareFrame(10000)!;
+    presentation.setPlaybackRate(0, 11000);
+    expect(presentation.prepareFrame(999999)).toBe(proposed);
+    expect(presentation.acknowledgeFrame(proposed, 999999)).toBe(true);
+    expect(presentation.prepareFrame(99999999)).toBeNull();
+    expect(presentation.presentedMicroseconds).toBe(10000);
+    presentation.setPlaybackRate(0.5, 99999999);
+    expect(presentation.prepareFrame(100001999)!.atMicroseconds).toBe(11000);
+  });
+
+  it('allows only the complete initial endpoint while paused, including generic profiles', () => {
+    const presentation = new LedTemporalPresentation();
+    const observation = window(0, 0);
+    presentation.setPlaybackRate(0, 0);
+    presentation.acceptSnapshot(electrical(observation), 0);
+    const initial = presentation.prepareFrame(50000)!;
+    expect(initial.atMicroseconds).toBe(0);
+    expect(presentation.acknowledgeFrame(initial, 50000)).toBe(true);
+    expect(presentation.prepareFrame(100000)).toBeNull();
+    presentation.setPlaybackRate(2, 100000);
+    presentation.acceptSnapshot(electrical(observation), 12345);
+    expect(presentation.prepareFrame(100001)!.atMicroseconds).toBe(12345);
+  });
+
+  it('publishes a ready joint HIGH on the next 40 ms RAF after native H0 ACK', () => {
+    const presentation = new LedTemporalPresentation();
+    const initial = window(
+      0,
+      0,
+      ['d2', 'd3', 'd4'].map((id) => channel(id, [point(0, 0)])),
+    );
+    presentation.accept(electrical(initial), initial, 0);
+    const h0 = presentation.prepareFrame(0)!;
+    expect([...h0.brightness.values()]).toEqual([0, 0, 0]);
+    // Only the real native/layout ACK permits progress, never preparation alone.
+    expect(presentation.sample().size).toBe(0);
+    expect(presentation.acknowledgeFrame(h0, 0, true)).toBe(true);
+    expect(presentation.canPublishDistinctFrame).toBe(false);
+    const observation = window(0, 6_250, [
+      channel('d2', [point(0, 0), point(537, 70), point(6_250, 70)]),
+      channel('d3', [point(0, 0), point(6_250, 0)]),
+      channel('d4', [point(0, 0), point(6_250, 0)]),
+    ]);
+    presentation.accept(electrical(observation), observation, 1_000);
+    expect(presentation.canPublishDistinctFrame).toBe(false);
+    expect([...presentation.sample().values()]).toEqual([0, 0, 0]);
+    const high = presentation.prepareFrame(40_000);
+    expect(high).not.toBeNull();
+    expect([...high!.brightness.values()]).toEqual([70, 0, 0]);
+    expect(presentation.acknowledgeFrame(high!, 40_000, true)).toBe(true);
+    expect(presentation.canPublishDistinctFrame).toBe(false);
+    expect(40_000 - 1_000).toBeLessThanOrEqual(50_000);
+  });
+
   it('ingests complete windows without publishing a frame or moving the acknowledged cursor', () => {
     const presentation = new LedTemporalPresentation();
     const first = window(0, 25_000, [square(0, 25_000, 100_000)]);
@@ -325,11 +787,11 @@ describe('accepted per-LED temporal presentation', () => {
     expect(presentation.acknowledgeFrame(initial, 500_000)).toBe(true);
     expect(presentation.sample().get('led')).toBe(80);
     const after = presentation.prepareFrame(510_000)!;
-    expect(after.atMicroseconds).toBe(1_250);
+    expect(after.atMicroseconds).toBe(50_000);
     expect(presentation.presentedMicroseconds).toBe(0);
   });
 
-  it('discards stalled wall time instead of recovering it after crossing a later phase', () => {
+  it('recovers wall time only through complete accepted data after an underrun', () => {
     const presentation = new LedTemporalPresentation();
     const receive = (from: number, to: number, wall: number) => {
       const observation = window(from, to, [square(from, to, 100_000)]);
@@ -339,21 +801,104 @@ describe('accepted per-LED temporal presentation', () => {
     drawFrame(presentation, 0);
     for (const wall of [40_000, 80_000, 120_000, 160_000, 200_000]) drawFrame(presentation, wall);
     expect(presentation.presentedMicroseconds).toBe(25_000);
-    // The visible HIGH end was held for almost a second. New physical data
-    // cannot convert that old wait into extra progress in the subsequent LOW.
+    // Waiting for complete data does not permanently slow the physical clock.
     drawFrame(presentation, 1_000_000);
     receive(25_000, 50_000, 1_000_001);
     expect(presentation.presentedMicroseconds).toBe(25_000);
     drawFrame(presentation, 1_020_000);
-    expect(presentation.presentedMicroseconds).toBe(27_500);
+    expect(presentation.presentedMicroseconds).toBe(50_000);
     for (let from = 50_000; from < 125_000; from += 25_000)
       receive(from, from + 25_000, 1_020_001 + from);
     for (let wall = 1_040_000; wall <= 1_600_000; wall += 20_000) drawFrame(presentation, wall);
-    expect(presentation.presentedMicroseconds).toBe(100_000);
+    expect(presentation.presentedMicroseconds).toBe(125_000);
     expect(presentation.sample().get('led')).toBe(0);
     drawFrame(presentation, 1_620_000);
-    expect(presentation.presentedMicroseconds).toBe(102_500);
+    expect(presentation.presentedMicroseconds).toBe(125_000);
     expect(presentation.reanchorCount).toBe(0);
+  });
+
+  it('prepares the first accepted native vector without publishing or skipping an intermediate phase', () => {
+    const presentation = new LedTemporalPresentation();
+    const observation: ElectronicsLedTemporalObservation = {
+      ...window(0, 6_250, [
+        channel('d2', [point(0, 0), point(7, 70), point(2_000, 0), point(6_250, 0)]),
+        channel('d3', [point(0, 0), point(3_000, 70), point(6_250, 70)]),
+        channel('d4', [point(0, 0), point(6_250, 0)]),
+      ]),
+      arduinoIndicators: [
+        {
+          componentId: 'uno',
+          truncated: false,
+          samples: [
+            { atMicroseconds: 0, voltage: 0 },
+            { atMicroseconds: 1_000, voltage: 5 },
+            { atMicroseconds: 6_250, voltage: 0 },
+          ],
+        },
+      ],
+    };
+    const result: SolveResult = {
+      ...electrical(observation),
+      components: [
+        ...electrical(observation).components,
+        { componentId: 'uno', current: 0, voltageDrop: 5, terminalVoltages: { d13: 0 } },
+      ],
+    };
+    presentation.accept(result, observation, 0);
+    drawFrame(presentation, 0);
+    const next = presentation.nextNativeAssetFrame!;
+    expect(next.atMicroseconds).toBe(7);
+    expect([...next.brightness]).toEqual([
+      ['d2', 70],
+      ['d3', 0],
+      ['d4', 0],
+    ]);
+    expect(next.arduinoLStates.get('uno')).toBe(false);
+    // The endpoint is 010; the first future native need is the real 100 phase.
+    expect(result.components[0]!.brightness).toBe(0);
+    expect(result.components[1]!.brightness).toBe(70);
+    expect(presentation.preparedFrame).toBeNull();
+    expect(presentation.acknowledgeFrame({ ...next, token: 'native-preparation' }, 500)).toBe(
+      false,
+    );
+    expect(presentation.presentedMicroseconds).toBe(0);
+    expect([...presentation.sample().values()]).toEqual([0, 0, 0]);
+    expect(classroomRequestedHorizon(0, 100_000, presentation.presentedMicroseconds)).toBe(50_000);
+    // Repeated native preparation reads cannot count as shared RAFs.
+    for (let read = 0; read < 10; read++) expect(presentation.nextNativeAssetFrame).toEqual(next);
+    expect(presentation.canPublishDistinctFrame).toBe(false);
+    const display = presentation.prepareFrame(1_000)!;
+    expect(display.brightness.get('d2')).toBe(70);
+    expect(presentation.acknowledgeFrame(display, 1_000)).toBe(true);
+  });
+
+  it('includes the accepted fast-cycle expiry when finding the next native asset', () => {
+    const presentation = new LedTemporalPresentation();
+    const fast = window(0, 25_000);
+    presentation.accept(electrical(fast), fast, 0);
+    drawUntil(presentation, 200_000);
+    expect(presentation.sample().get('led')).toBe(40);
+    const held = window(25_000, 50_000, [channel('led', [point(25_000, 0), point(50_000, 0)])]);
+    presentation.accept(electrical(held), held, 200_000);
+    expect(presentation.nextNativeAssetFrame?.atMicroseconds).toBe(41_667);
+    expect(presentation.nextNativeAssetFrame?.brightness.get('led')).toBe(0);
+    expect(presentation.sample().get('led')).toBe(40);
+  });
+
+  it('invalidates native preparation identity on Reset and rejected history', () => {
+    const presentation = new LedTemporalPresentation();
+    const observation = window(0, 0, [channel('led', [point(0, 80)])]);
+    presentation.accept(electrical(observation), observation, 0);
+    const first = presentation.nextNativeAssetFrame!;
+    presentation.reset();
+    expect(presentation.nextNativeAssetFrame).toBeNull();
+    presentation.accept(electrical(observation), observation, 10_000);
+    expect(presentation.nextNativeAssetFrame?.generation).not.toBe(first.generation);
+    expect(presentation.presentedMicroseconds).toBe(0);
+    expect(presentation.sample().size).toBe(0);
+    presentation.accept({ ...electrical(observation), solved: false }, observation, 10_001);
+    expect(presentation.nextNativeAssetFrame).toBeNull();
+    expect(presentation.preparedFrame).toBeNull();
   });
 
   it('holds one immutable pending native frame while real ready data arrives', () => {
@@ -363,9 +908,7 @@ describe('accepted per-LED temporal presentation', () => {
     ]);
     presentation.accept(electrical(first), first, 0);
     drawFrame(presentation, 0);
-    expect(presentation.prepareFrame(10_000)).toBeNull();
-    expect(presentation.prepareFrame(20_000)).toBeNull();
-    const high = presentation.prepareFrame(30_000)!;
+    const high = presentation.prepareFrame(10_000)!;
     expect(high.brightness.get('led')).toBe(80);
     const next = window(25_000, 25_000, [channel('led', [point(25_000, 80)])]);
     presentation.accept(electrical(next), next, 50_000);
@@ -375,16 +918,16 @@ describe('accepted per-LED temporal presentation', () => {
       expect(presentation.presentedMicroseconds).toBe(0);
       expect(
         classroomRequestedHorizon(0, wall, presentation.presentedMicroseconds),
-      ).toBeLessThanOrEqual(6_250);
+      ).toBeLessThanOrEqual(50_000);
     }
     expect(presentation.acknowledgeFrame({ ...high }, 500_000)).toBe(false);
     expect(presentation.acknowledgeFrame(high, 500_000)).toBe(true);
     expect(presentation.sample().get('led')).toBe(80);
     const after = presentation.prepareFrame(510_000)!;
-    expect(after.atMicroseconds - high.atMicroseconds).toBe(1_250);
+    expect(after.atMicroseconds).toBe(25_000);
   });
 
-  it('requires two complete shared RAF turns after an actual distinct DOM commit', () => {
+  it('requires the next shared RAF after an actual distinct DOM commit', () => {
     const presentation = new LedTemporalPresentation();
     const observation = window(0, 25_000, [
       channel('led', [point(0, 0), point(1, 80), point(25_000, 80)]),
@@ -392,33 +935,75 @@ describe('accepted per-LED temporal presentation', () => {
     presentation.accept(electrical(observation), observation, 0);
     const low = presentation.prepareFrame(0)!;
     expect(presentation.acknowledgeFrame(low, 1_000)).toBe(true);
-    expect(presentation.prepareFrame(17_000)).toBeNull();
-    expect(presentation.prepareFrame(34_000)).toBeNull();
-    const high = presentation.prepareFrame(51_000)!;
+    expect(presentation.canPublishDistinctFrame).toBe(false);
+    const high = presentation.prepareFrame(17_000)!;
     expect(high.brightness.get('led')).toBe(80);
     expect(presentation.sample().get('led')).toBe(0);
-    expect(presentation.acknowledgeFrame(high, 53_000)).toBe(true);
+    expect(presentation.acknowledgeFrame(high, 18_000)).toBe(true);
     expect(presentation.canPublishDistinctFrame).toBe(false);
-    drawFrame(presentation, 68_000);
-    expect(presentation.canPublishDistinctFrame).toBe(false);
-    drawFrame(presentation, 85_000);
-    expect(presentation.canPublishDistinctFrame).toBe(false);
-    drawFrame(presentation, 102_000);
+    drawFrame(presentation, 34_000);
     expect(presentation.canPublishDistinctFrame).toBe(true);
+  });
+
+  it('keeps a single physical wall epoch across repeated delayed native ACKs', () => {
+    const presentation = new LedTemporalPresentation();
+    let from = 0;
+    for (let wall = 0; wall <= 20_100_000; wall += 16_667) {
+      const to = wall + 50_000;
+      const observation = window(from, to, [square(from, to, 30_000)]);
+      presentation.accept(electrical(observation), observation, wall);
+      const frame = presentation.prepareFrame(wall)!;
+      expect(frame.atMicroseconds).toBe(wall);
+      // A 2ms React/native ACK cost on every frame must not accumulate drift.
+      expect(presentation.acknowledgeFrame(frame, wall + 2_000)).toBe(true);
+      expect(presentation.presentedMicroseconds).toBe(wall);
+      from = to;
+    }
+  });
+
+  it('samples independent staggered 30ms outputs at wall time without replay backlog', () => {
+    const presentation = new LedTemporalPresentation();
+    let from = 0;
+    for (let wall = 0; wall <= 2_000_000; wall += 16_667) {
+      const to = wall + 50_000;
+      const offsets = [0, 10_000, 20_000];
+      const components = offsets.map((offset, index) => {
+        const at = (time: number) => point(time, Math.floor((time + offset) / 30_000) % 2 ? 0 : 80);
+        const samples = [at(from)];
+        for (
+          let time = (Math.floor((from + offset) / 30_000) + 1) * 30_000 - offset;
+          time < to;
+          time += 30_000
+        )
+          samples.push(at(time));
+        samples.push(at(to));
+        return channel(`led${index}`, samples);
+      });
+      const observation = window(from, to, components);
+      presentation.accept(electrical(observation), observation, wall);
+      const frame = presentation.prepareFrame(wall)!;
+      expect(frame.atMicroseconds).toBe(wall);
+      for (const [index, offset] of offsets.entries())
+        expect(frame.brightness.get(`led${index}`)).toBe(
+          Math.floor((wall + offset) / 30_000) % 2 ? 0 : 80,
+        );
+      expect(presentation.acknowledgeFrame(frame, wall + 2_000)).toBe(true);
+      from = to;
+    }
   });
 
   it.each([0, 17_000, 1_000_000])(
     'bounds future model demand after a %i us host stall without a second clock',
     (stall) => {
-      expect(ELECTRONICS_CLASSROOM_PACE).toBe(0.125);
-      expect(ELECTRONICS_CLASSROOM_LOOKAHEAD_MICROSECONDS).toBe(6_250);
+      expect(ELECTRONICS_CLASSROOM_PACE).toBe(1);
+      expect(ELECTRONICS_CLASSROOM_LOOKAHEAD_MICROSECONDS).toBe(50_000);
       expect(ELECTRONICS_CLASSROOM_LOOKAHEAD_MICROSECONDS / ELECTRONICS_CLASSROOM_PACE).toBe(
         50_000,
       );
       expect(LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS).toBe(25_000);
-      expect(classroomRequestedHorizon(70_000, 10_000, 0)).toBe(71_250);
-      expect(classroomRequestedHorizon(70_000, 100_000 + stall, 0)).toBe(76_250);
-      expect(classroomRequestedHorizon(70_000, 1_000_000 + stall, 100_000)).toBe(176_250);
+      expect(classroomRequestedHorizon(70_000, 10_000, 0)).toBe(80_000);
+      expect(classroomRequestedHorizon(70_000, 100_000 + stall, 0)).toBe(120_000);
+      expect(classroomRequestedHorizon(70_000, 1_000_000 + stall, 100_000)).toBe(220_000);
       expect(classroomRequestedHorizon(70_000, -1, 0)).toBe(70_000);
     },
   );
@@ -468,7 +1053,7 @@ describe('accepted per-LED temporal presentation', () => {
     ]);
     presentation.accept(electrical(first), first, 0);
     drawFrame(presentation, 0);
-    drawFrame(presentation, 50_000);
+    drawFrame(presentation, 5_000);
     let other = channel('other', [
       point(5_000, 80),
       ...(reason === 'neighbour edge' ? [point(20_000, 0)] : []),
@@ -488,14 +1073,14 @@ describe('accepted per-LED temporal presentation', () => {
       channel('first', [point(5_000, 60), point(25_000, 60)]),
       other,
     ]);
-    presentation.accept(electrical(next), next, 60_000);
-    const frame = presentation.prepareFrame(60_000);
+    presentation.accept(electrical(next), next, 6_000);
+    const frame = presentation.prepareFrame(6_000);
     if (reason === 'truncated' || reason === 'missing prefix') {
       expect(frame).toBeNull();
       expect(presentation.sample().size).toBe(0);
       expect(presentation.reanchorCount).toBe(1);
     } else {
-      expect(frame!.atMicroseconds).toBe(6_250);
+      expect(frame!.atMicroseconds).toBe(6_000);
       expect([...frame!.brightness.values()]).toEqual([60, 80]);
       expect(presentation.reanchorCount).toBe(0);
     }
@@ -532,7 +1117,7 @@ describe('accepted per-LED temporal presentation', () => {
         );
         const lit = frame.brightness.get('first')! > 0;
         if (!edges.length || edges.at(-1)!.lit !== lit) edges.push({ at: wall, lit });
-        expect(committed - presentation.presentedMicroseconds).toBeLessThanOrEqual(6_250);
+        expect(committed - presentation.presentedMicroseconds).toBeLessThanOrEqual(50_000);
       }
       expect(edges.length).toBeGreaterThanOrEqual(9);
       for (let index = 1; index < edges.length; index++) {
@@ -554,7 +1139,7 @@ describe('accepted per-LED temporal presentation', () => {
       expect(presentation.reanchorCount).toBe(0);
     }
     expect(presentation.acknowledgeFrame(prepared, 500_000)).toBe(true);
-    expect(presentation.prepareFrame(510_000)!.atMicroseconds).toBe(1_250);
+    expect(presentation.prepareFrame(510_000)!.atMicroseconds).toBe(25_000);
   });
 
   it('holds actual complete data on underrun and never advances a future edge', () => {
@@ -569,10 +1154,10 @@ describe('accepted per-LED temporal presentation', () => {
     ]);
     presentation.accept(electrical(next), next, 100_001);
     drawFrame(presentation, 120_000);
-    expect(presentation.presentedMicroseconds).toBe(5_900);
-    expect(presentation.sample().get('led')).toBe(80);
+    expect(presentation.presentedMicroseconds).toBe(25_000);
+    expect(presentation.sample().get('led')).toBe(0);
     drawFrame(presentation, 140_000);
-    expect(presentation.sample().get('led')).toBe(80);
+    expect(presentation.sample().get('led')).toBe(0);
     drawFrame(presentation, 160_000);
     expect(presentation.sample().get('led')).toBe(0);
   });
@@ -585,9 +1170,8 @@ describe('accepted per-LED temporal presentation', () => {
     expect(presentation.sample().get('led')).toBe(80);
     for (const wall of [16_667, 33_334, 50_001]) drawFrame(presentation, wall);
     expect(presentation.sample().get('led')).toBe(40);
-    // At eighth pace the first two short held prefixes are still instantaneous;
-    // three floor(16_667 * 0.125) advances precede the acknowledged cycle mean.
-    expect(presentation.displayedFrame!.atMicroseconds).toBe(6_249);
+    // The actual fast-cycle mean is sampled on the real wall clock.
+    expect(presentation.displayedFrame!.atMicroseconds).toBe(25_000);
     expect(presentation.reanchorCount).toBe(0);
   });
 
@@ -946,7 +1530,7 @@ describe('accepted per-LED temporal presentation', () => {
     },
   );
 
-  it.each([1000, 16_666, 24_999])(
+  it.each([1000, 16_666])(
     'shows a steady measured cycle mean at %i us phases without a window beat',
     (half) => {
       const presentation = new LedTemporalPresentation();
@@ -1054,9 +1638,9 @@ describe('accepted per-LED temporal presentation', () => {
   });
 
   it.each([0, 80])(
-    'expires a former fast cycle exactly 25,000 us after the last edge, held %i',
+    'expires a former fast cycle exactly 16,667 us after the last edge, held %i',
     (level) => {
-      for (const age of [24_999, 25_000]) {
+      for (const age of [16_666, 16_667]) {
         const presentation = new LedTemporalPresentation();
         // End at the existing edge into the requested held state, so no programme
         // change or structural reset is invented at an already committed time.
@@ -1067,7 +1651,7 @@ describe('accepted per-LED temporal presentation', () => {
           channel('led', [point(lastEdge, level), point(lastEdge + age, level)]),
         ]);
         const mean = presentation.accept(electrical(held), held).get('led');
-        if (age === 24_999) expect(mean).toBe(40);
+        if (age === 16_666) expect(mean).toBe(40);
         else expect(mean).toBeUndefined();
       }
     },
@@ -1131,20 +1715,26 @@ describe('Arduino L and ordinary LED share one presentation cursor', () => {
     );
     const declarations: string[] = [];
     const visit = (node: ts.Node): void => {
-      if (ts.isFunctionDeclaration(node) && node.name?.text === 'componentArduinoLActive')
+      if (
+        ts.isFunctionDeclaration(node) &&
+        (node.name?.text === 'componentArduinoLActive' || node.name?.text === 'isArduinoUno')
+      )
         declarations.push(node.getText(source));
       ts.forEachChild(node, visit);
     };
     visit(source);
-    expect(declarations).toHaveLength(1);
+    expect(declarations).toHaveLength(2);
     const state = {
       simulationRunning: true,
-      liveObservation: { arduinoLStates: new Map([['uno', true]]) } as {
-        arduinoLStates: ReadonlyMap<string, boolean>;
+      liveObservation: { frame: { arduinoLStates: new Map([['uno', true]]) } } as {
+        frame: { arduinoLStates: ReadonlyMap<string, boolean> };
       } | null,
     };
+    Object.assign(state, {
+      nativeOpticalPresentation: { getSnapshot: () => ({ committed: state.liveObservation }) },
+    });
     const active = runInNewContext(
-      ts.transpileModule(`${declarations[0]}\ncomponentArduinoLActive;`, {
+      ts.transpileModule(`${declarations.join('\n')}\ncomponentArduinoLActive;`, {
         compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
       }).outputText,
       state,
@@ -1155,7 +1745,7 @@ describe('Arduino L and ordinary LED share one presentation cursor', () => {
     expect(active(legacy)).toBe(true);
     expect(active({ id: 'uno', componentTypeId: 'led-5mm' })).toBeUndefined();
     expect(active({ id: 'other-uno', variantId: 'arduino-uno' })).toBeUndefined();
-    state.liveObservation = { arduinoLStates: new Map([['uno', false]]) };
+    state.liveObservation = { frame: { arduinoLStates: new Map([['uno', false]]) } };
     expect(active(canonical)).toBe(false);
     expect(active(legacy)).toBe(false);
     state.simulationRunning = false;
@@ -1225,9 +1815,9 @@ describe('Arduino L and ordinary LED share one presentation cursor', () => {
       const canonical = solved(first);
       const before = JSON.stringify(canonical);
       presenter.accept(canonical, first, 0);
-      drawUntil(presenter, 80_000);
+      drawUntil(presenter, 10_000);
       expect(presenter.arduinoLStates().get('uno')).toBe(false);
-      const high = drawUntil(presenter, 168_000);
+      const high = drawUntil(presenter, 21_000);
       expect(presenter.arduinoLStates().get('uno')).toBe(true);
       expect(high.get('led')).toBe(
         external === 'absent' ? undefined : external === 'connected' ? 80 : 0,
@@ -1242,9 +1832,9 @@ describe('Arduino L and ordinary LED share one presentation cursor', () => {
         ],
         external,
       );
-      presenter.accept(solved(second), second, 200_000);
+      presenter.accept(solved(second), second, 25_000);
       expect(presenter.arduinoLStates().get('uno')).toBe(true);
-      const low = drawUntil(presenter, 328_000);
+      const low = drawUntil(presenter, 41_000);
       expect(presenter.arduinoLStates().get('uno')).toBe(false);
       expect(low.get('led')).toBe(external === 'absent' ? undefined : 0);
       expect(JSON.stringify(canonical)).toBe(before);
@@ -1275,7 +1865,7 @@ describe('Arduino L and ordinary LED share one presentation cursor', () => {
     );
     const originalReverse = JSON.stringify(reverse);
     presenter.accept(reverse, first, 0);
-    drawUntil(presenter, 120_000);
+    drawUntil(presenter, 15_000);
     expect(presenter.arduinoLStates().get('uno')).toBe(true);
 
     const second = indicatorWindow(
@@ -1299,14 +1889,14 @@ describe('Arduino L and ordinary LED share one presentation cursor', () => {
     // This complete LOW-ending window arrives while the joint cursor is still
     // before its from25ms boundary. The LED stayed physically dark in both windows;
     // its junction label cannot erase the earlier coverage or shorten D13 HIGH.
-    presenter.accept(forward, second, 128_000);
+    presenter.accept(forward, second, 16_000);
     expect(presenter.presentedMicroseconds).toBe(15_000);
     expect(presenter.sample().get('led')).toBe(0);
     expect(presenter.arduinoLStates().get('uno')).toBe(true);
     expect(presenter.reanchorCount).toBe(0);
-    expect(drawUntil(presenter, 319_992).get('led')).toBe(0);
+    expect(drawUntil(presenter, 39_999).get('led')).toBe(0);
     expect(presenter.arduinoLStates().get('uno')).toBe(true);
-    expect(drawUntil(presenter, 320_000).get('led')).toBe(0);
+    expect(drawUntil(presenter, 40_000).get('led')).toBe(0);
     expect(presenter.arduinoLStates().get('uno')).toBe(false);
     expect(JSON.stringify(reverse)).toBe(originalReverse);
     expect(JSON.stringify(forward)).toBe(originalForward);
@@ -1354,7 +1944,7 @@ describe('Arduino L and ordinary LED share one presentation cursor', () => {
         },
       );
       presenter.accept(result, changed, 0);
-      expect(drawUntil(presenter, 120_000).has('led')).toBe(false);
+      expect(drawUntil(presenter, 15_000).has('led')).toBe(false);
       // Rejecting that LED must not invent a dependency for the independent board.
       expect(presenter.arduinoLStates().get('uno')).toBe(true);
     },
@@ -1372,7 +1962,7 @@ describe('Arduino L and ordinary LED share one presentation cursor', () => {
       'dark',
     );
     presenter.accept(solved(first), first, 0);
-    drawUntil(presenter, 200_000);
+    drawUntil(presenter, 25_000);
     const second = indicatorWindow(
       10_000,
       60_000,
@@ -1384,9 +1974,9 @@ describe('Arduino L and ordinary LED share one presentation cursor', () => {
       ],
       'dark',
     );
-    presenter.accept(solved(second), second, 200_000);
+    presenter.accept(solved(second), second, 25_000);
     expect(presenter.arduinoLStates().get('uno')).toBe(false);
-    expect(drawUntil(presenter, 280_000).get('led')).toBe(0);
+    expect(drawUntil(presenter, 35_000).get('led')).toBe(0);
     expect(presenter.arduinoLStates().get('uno')).toBe(true);
   });
 
@@ -1419,25 +2009,12 @@ describe('ordinary LED native readiness and the shared host publication barrier'
     ts.ScriptTarget.Latest,
     true,
   );
-  const names = new Set([
-    'recordOpticalAssetReadiness',
-    'opticalAssetLeasesReady',
-    'matchingOpticalValues',
-    'restorableOpticalObservation',
-  ]);
-  const functions = host.statements.filter(
-    (statement) =>
-      ts.isFunctionDeclaration(statement) && statement.name && names.has(statement.name.text),
-  );
-  if (functions.length !== names.size)
-    throw new Error('actual host optical barrier declarations not found');
-  const barrier = runInNewContext(
-    ts.transpileModule(
-      functions.map((fn) => fn.getText(host)).join('\n') +
-        '\n({ record: recordOpticalAssetReadiness, ready: opticalAssetLeasesReady, same: matchingOpticalValues, rollback: restorableOpticalObservation });',
-      { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } },
-    ).outputText,
-  ) as {
+  const barrier = {
+    record: recordOpticalAssetReadiness,
+    ready: opticalAssetLeasesReady,
+    same: matchingOpticalValues,
+    rollback: restorableOpticalObservation,
+  } as unknown as {
     record: (pending: unknown, event: unknown) => boolean;
     ready: (pending: unknown, active?: boolean) => boolean;
     same: (previous: unknown, frame: unknown, assets: unknown) => boolean;
@@ -1456,21 +2033,16 @@ describe('ordinary LED native readiness and the shared host publication barrier'
       ts.isArrowFunction(node.initializer)
     )
       hostClosures.set('raf', node.initializer.getText(host));
-    if (
-      ts.isCallExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === 'useLayoutEffect' &&
-      node.arguments[0] &&
-      ts.isArrowFunction(node.arguments[0]) &&
-      node.arguments[0].getText(host).includes('const publication = opticalPublicationRef.current;')
-    )
-      hostClosures.set('layout', node.arguments[0].getText(host));
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'finishNativeLayout' && node.body)
+      hostClosures.set('layout', `() => ${node.body.getText(host)}`);
     if (ts.isFunctionDeclaration(node) && node.name?.text === 'rollbackComponentLedAsset')
       hostClosures.set('rollbackSelector', node.getText(host));
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'clearDisplayedObservation')
+      hostClosures.set('clearDisplay', node.getText(host));
     ts.forEachChild(node, visitHost);
   };
   visitHost(host);
-  if (hostClosures.size !== 3)
+  if (hostClosures.size !== 4)
     throw new Error('actual host rollback/RAF closure declarations not found');
 
   function fixture() {
@@ -1559,8 +2131,7 @@ describe('ordinary LED native readiness and the shared host publication barrier'
     red.state.active = true;
     green.state.active = true;
     const previous = {
-      ledBrightness: frame.brightness,
-      arduinoLStates: frame.arduinoLStates,
+      frame,
       ledAssets: new Map([
         ['red', red],
         ['green', green],
@@ -1599,7 +2170,24 @@ describe('ordinary LED native readiness and the shared host publication barrier'
     expect(barrier.same(previous, frame, assets)).toBe(false);
   });
   function executeHostClosure(name: 'raf' | 'layout', state: Record<string, unknown>): void {
-    const text = `const presentLeds = ${hostClosures.get(name)!}; presentLeds();`;
+    state.nativeOpticalPresentation = {
+      commit: () => {},
+      witnessAfterAnimationFrame: () => {},
+    };
+    state.settleSimulationPauseRef = { current: null };
+    if (name === 'raf') {
+      // Bind the real RAF's new display-only metric dependencies. The actual
+      // mounted suite separately verifies source mismatch and lifecycle cancellation;
+      // these closure cases continue to challenge native cleanup and rollback.
+      const source = Object.freeze({ identity: 'closure-source' });
+      state.nativePreparationSource = source;
+      state.nativePreparationSourceRef = { current: source };
+      state.latestCommittedHorizon = 0;
+      state.setCommittedHorizonMicroseconds = () => {};
+      state.publishElapsedFrame = () => {};
+      state.elapsedWaitingForWitness = false;
+    }
+    const text = `${hostClosures.get('clearDisplay')!}\nconst presentLeds = ${hostClosures.get(name)!}; presentLeds();`;
     runInNewContext(
       ts.transpileModule(text, {
         compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
@@ -1616,8 +2204,7 @@ describe('ordinary LED native readiness and the shared host publication barrier'
       barrier.record(pending, red);
       barrier.record(pending, green);
       const previous = {
-        ledBrightness: frame.brightness,
-        arduinoLStates: frame.arduinoLStates,
+        frame,
         ledAssets: new Map([
           ['red', red],
           ['green', green],
@@ -1674,6 +2261,14 @@ describe('ordinary LED native readiness and the shared host publication barrier'
       opticalPublicationRef: { current: publication as typeof publication | null },
       rollbackLedAssets: assets,
     };
+    Object.assign(state, {
+      nativeOpticalPresentation: {
+        getSnapshot: () => ({
+          observation: state.liveObservation,
+          rollback: state.rollbackLedAssets,
+        }),
+      },
+    });
     const select = runInNewContext(
       ts.transpileModule(`${hostClosures.get('rollbackSelector')!}; rollbackComponentLedAsset;`, {
         compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
@@ -1725,7 +2320,7 @@ describe('ordinary LED native readiness and the shared host publication barrier'
         animationFrame: null,
         session: { active: true },
         window: { requestAnimationFrame: () => 1, performance: { now: () => 30 } },
-        ledTemporalPresentationRef: { current: presenter },
+        ledPresentation: presenter,
         observeReanchor: () => {},
         pending: null,
         displayed: { frame: oldFrame },
@@ -1746,7 +2341,7 @@ describe('ordinary LED native readiness and the shared host publication barrier'
     },
   );
 
-  it('keeps a valid committed vector during the ordinary two-RAF hold', () => {
+  it('keeps a valid committed vector until the host can publish the next frame', () => {
     const presenter = new LedTemporalPresentation();
     const initial = window(0, 25_000, [
       channel('led', [point(0, 0), point(1, 80), point(25_000, 80)]),
@@ -1761,7 +2356,7 @@ describe('ordinary LED native readiness and the shared host publication barrier'
       animationFrame: null,
       session: { active: true },
       window: { requestAnimationFrame: () => 1, performance: { now: () => 17 } },
-      ledTemporalPresentationRef: { current: presenter },
+      ledPresentation: presenter,
       observeReanchor: () => {},
       pending: null,
       displayed: previous,
@@ -1776,5 +2371,785 @@ describe('ordinary LED native readiness and the shared host publication barrier'
     expect(presenter.displayedFrame).toBe(previous.frame);
     expect(live).toEqual([]);
     expect(rollback).toEqual([]);
+  });
+});
+
+describe('owner repeated short optical phases', () => {
+  it.each([16_667, 20_000, 24_999, 30_000, 50_000, 100_000])(
+    'keeps every complete %i us phase binary over twelve cycles',
+    (phase) => {
+      const presenter = new LedTemporalPresentation();
+      // Complete windows retain every physical edge even when a window spans phases.
+      for (let from = 0; from < phase * 24; from += 25_000) {
+        const to = Math.min(from + 25_000, phase * 24);
+        const observation = window(from, to, [square(from, to, phase)]);
+        presenter.accept(electrical(observation), observation, from);
+        if (from === 0) drawFrame(presenter, 0);
+        for (let at = from + 1000; at <= to; at += 1000) {
+          const values = drawFrame(presenter, at);
+          expect(values.get('led')).toBe(Math.floor(at / phase) % 2 === 0 ? 80 : 0);
+        }
+      }
+      expect(presenter.reanchorCount).toBe(0);
+    },
+  );
+
+  it('requests the current complete phase instead of an obsolete fast-cycle transient without advancing state', () => {
+    const presenter = new LedTemporalPresentation();
+    const observation = window(0, 25_000);
+    presenter.accept(electrical(observation), observation, 0);
+    drawFrame(presenter, 0);
+    const before = {
+      frame: presenter.displayedFrame,
+      cursor: presenter.presentedMicroseconds,
+      pending: presenter.preparedFrame,
+      distinct: presenter.canPublishDistinctFrame,
+    };
+    const demand = presenter.nextNativeAssetFrameAt(24_000)!;
+    expect(demand.atMicroseconds).toBe(24_000);
+    expect(demand.brightness.get('led')).toBe(40);
+    expect({
+      frame: presenter.displayedFrame,
+      cursor: presenter.presentedMicroseconds,
+      pending: presenter.preparedFrame,
+      distinct: presenter.canPublishDistinctFrame,
+    }).toEqual(before);
+  });
+
+  it('still prepares the nearest upcoming slow edge when the current native vector is resident', () => {
+    const presenter = new LedTemporalPresentation();
+    const observation = window(0, 25_000, [
+      channel('led', [point(0, 0), point(20_000, 80), point(25_000, 80)]),
+    ]);
+    presenter.accept(electrical(observation), observation, 0);
+    drawFrame(presenter, 0);
+    expect(presenter.nextNativeAssetFrameAt(10_000)?.atMicroseconds).toBe(20_000);
+    expect(presenter.nextNativeAssetFrameAt(10_000)?.brightness.get('led')).toBe(80);
+  });
+});
+
+describe('native repeated-phase oracle with prospective instruction timing', () => {
+  const text = readFileSync(
+    new URL('../../../../../e2e/electronics-interactions.spec.ts', import.meta.url),
+    'utf8',
+  );
+  const parsed = ts.createSourceFile(
+    'native.ts',
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  const declaration = parsed.statements.find(
+    (row) => ts.isFunctionDeclaration(row) && row.name?.text === 'realtime682ShortCycleAudit',
+  )!;
+  const javascript = ts.transpileModule(declaration.getText(parsed), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  type Edge = { at: number; high: boolean };
+  type Raf = { at: number; epoch: number };
+  const audit = runInNewContext(`${javascript}; realtime682ShortCycleAudit`) as (
+    ms: number,
+    h0: number,
+    electrical: Edge[],
+    native: Edge[],
+    cycles: number,
+    render: { opportunities: Raf[]; samples: Raf[] },
+  ) => { errors: string[]; phaseErrors: number[] };
+  const h0 = 1000;
+  const frameMs = 1000 / 60;
+  const frames = Array.from({ length: 140 }, (_, index) => {
+    const epoch = Math.ceil(h0 / frameMs) + index;
+    return { at: epoch * frameMs, epoch };
+  });
+  const render = { opportunities: frames, samples: frames };
+  const physical = (ms: number) =>
+    Array.from({ length: 21 }, (_, index) => ({
+      at: 2 + Math.floor(index / 2) * (2 * ms * 1000 + 5) + (index % 2) * (ms * 1000 + 2),
+      high: index % 2 === 0,
+    }));
+  const native = (ms: number) =>
+    physical(ms).map((edge) => ({
+      ...edge,
+      at: Math.ceil((h0 + edge.at / 1000) / frameMs) * frameMs,
+    }));
+
+  it.each([20, 30, 50, 100])(
+    'accepts exactly ten actual %i ms cycles quantized to 60 Hz, with no widened tolerance',
+    (ms) => {
+      expect(audit(ms, h0, physical(ms), native(ms), 10, render).errors).toEqual([]);
+    },
+  );
+
+  it.each([
+    ['cold65ms', 'phase-duration-1'],
+    ['lost-front', 'missing-front'],
+    ['extra-front', 'phase-duration-1'],
+    ['late-worker', 'edge-lateness-0'],
+    ['drift', 'cumulative-drift'],
+    ['wrong-duty', 'integrated-duty'],
+    ['wrong-electrical-time', 'electrical-front-1'],
+  ] as const)(
+    'rejects %s rather than reanchoring or hiding first phases',
+    (fault, expectedError) => {
+      const electrical = physical(30),
+        shown = native(30);
+      if (fault === 'cold65ms') shown[1]!.at = shown[0]!.at + 65.3;
+      if (fault === 'lost-front') shown.splice(1, 2);
+      if (fault === 'extra-front')
+        shown.splice(
+          1,
+          0,
+          { at: shown[0]!.at + 5, high: false },
+          { at: shown[0]!.at + 10, high: true },
+        );
+      if (fault === 'late-worker') for (const edge of shown) edge.at += 100;
+      if (fault === 'drift') for (const [index, edge] of shown.entries()) edge.at += index * 3;
+      if (fault === 'wrong-duty') {
+        for (let index = 1; index < shown.length - 1; index += 2) {
+          const low = shown[index]!;
+          const laterFrame = frames.find((frame) => frame.at > low.at);
+          if (laterFrame && laterFrame.at < shown[index + 1]!.at) low.at = laterFrame.at;
+        }
+      }
+      if (fault === 'wrong-electrical-time') electrical[1]!.at++;
+      expect(audit(30, h0, electrical, shown, 10, render).errors).toContain(expectedError);
+    },
+  );
+});
+
+describe('dark H0 bootstrap remains an unacknowledged native candidate', () => {
+  it('does not count a fictitious RAF or reset the wall epoch', () => {
+    const presenter = new LedTemporalPresentation();
+    const h0 = window(0, 0, [channel('led', [point(0, 0)])]);
+    presenter.accept(electrical(h0), h0, 100_000);
+    const initial = presenter.prepareInitialFrame()!;
+    expect(initial.atMicroseconds).toBe(0);
+    expect(presenter.displayedFrame).toBeNull();
+    expect(presenter.prepareInitialFrame()).toBeNull();
+    expect(presenter.acknowledgeFrame(initial, 100_000)).toBe(true);
+    expect(presenter.canPublishDistinctFrame).toBe(false);
+    const high = window(0, 16_000, [
+      channel('led', [point(0, 0), point(2, 80), point(16_000, 80)]),
+    ]);
+    presenter.accept(electrical(high), high, 116_000);
+    const first = presenter.prepareFrame(116_000)!;
+    expect(first.atMicroseconds).toBe(16_000);
+    expect(first.brightness.get('led')).toBe(80);
+    expect(presenter.canPublishDistinctFrame).toBe(true);
+  });
+  it.each(['nonzero', 'partial', 'rejected', 'board-L'] as const)(
+    'rejects %s H0 rather than bypassing the normal RAF',
+    (state) => {
+      const presenter = new LedTemporalPresentation();
+      let observation = window(0, state === 'partial' ? 1 : 0, [
+        channel(
+          'led',
+          state === 'partial'
+            ? [point(0, 0), point(1, 0)]
+            : [point(0, state === 'nonzero' ? 80 : 0)],
+        ),
+      ]);
+      let result = electrical(observation);
+      if (state === 'rejected') result = { ...result, solved: false };
+      if (state === 'board-L') {
+        observation = {
+          ...observation,
+          arduinoIndicators: [
+            { componentId: 'uno', truncated: false, samples: [{ atMicroseconds: 0, voltage: 5 }] },
+          ],
+        };
+        result = {
+          ...result,
+          components: [
+            ...result.components,
+            {
+              componentId: 'uno',
+              current: 0,
+              voltageDrop: 5,
+              terminalVoltages: { d13: 5 },
+            },
+          ],
+        };
+      }
+      presenter.accept(result, observation, 0);
+      expect(presenter.prepareInitialFrame()).toBeNull();
+      expect(presenter.preparedFrame).toBeNull();
+    },
+  );
+});
+
+describe('actual native observer render-opportunity callback ordering', () => {
+  const text = readFileSync(
+    new URL('../../../../../e2e/electronics-interactions.spec.ts', import.meta.url),
+    'utf8',
+  );
+  const start = text.indexOf('    let capturingShortCycles = false;');
+  const end =
+    text.indexOf('\n    requestAnimationFrame(paint);', start) +
+    '\n    requestAnimationFrame(paint);'.length;
+  const javascript = ts.transpileModule(text.slice(start, end), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  function observer() {
+    let now = 0,
+      high = true;
+    const frames: Array<() => void> = [],
+      tasks: Array<() => void> = [];
+    const rows: Array<{
+      kind: string;
+      at: number;
+      witnessAt?: number;
+      witnessKind?: string;
+      leds?: Array<{ brightness: number }>;
+    }> = [];
+    const box = { left: 0, top: 0, right: 10, bottom: 10 };
+    const image = { getBoundingClientRect: () => box };
+    const visual = { getAttribute: () => (high ? '80' : '0') };
+    const root = {
+      querySelector: (selector: string) => (selector === '[data-led-brightness]' ? visual : image),
+    };
+    const host = {} as { __realtime682ShortCapture: () => void };
+    runInNewContext(javascript, {
+      host,
+      document: {
+        querySelector: (selector: string) =>
+          selector === '.arduino-serial-output'
+            ? null
+            : selector === '.workbench-stage'
+              ? image
+              : root,
+      },
+      performance: { now: () => now },
+      loaded: new Map([[image, { href: 'real-native.svg', at: 0 }]]),
+      href: () => 'real-native.svg',
+      visible: Boolean,
+      invalidate: () => {},
+      mutations: { takeRecords: () => [] },
+      requestAnimationFrame: (callback: () => void) => frames.push(callback),
+      setTimeout: (callback: () => void) => tasks.push(callback),
+      push: (kind: string, data: object) => rows.push({ kind, at: now, ...data }),
+    });
+    return {
+      rows,
+      arm: () => host.__realtime682ShortCapture(),
+      high: (value: boolean) => {
+        high = value;
+      },
+      raf: (at: number) => {
+        now = at;
+        const callback = frames.shift();
+        if (!callback) throw new Error('Observer RAF missing');
+        callback();
+      },
+      task: (at: number) => {
+        now = at;
+        const callback = tasks.shift();
+        if (!callback) throw new Error('Observer task missing');
+        callback();
+      },
+    };
+  }
+
+  it('rejects phantom HIGH seen by an early observer RAF but replaced LOW by the product in the same RAF batch', () => {
+    const actual = observer();
+    actual.arm();
+    actual.raf(16);
+    // The product RAF follows the observer and removes HIGH before render.
+    actual.high(false);
+    actual.task(16.8);
+    actual.raf(33);
+    expect(actual.rows.find((row) => row.kind === 'raf-snapshot')!.leds).toBeUndefined();
+    const witnessed = actual.rows.filter((row) => row.kind === 'paint');
+    expect(witnessed).toHaveLength(1);
+    expect(witnessed[0]!.leds![0]!.brightness).toBe(0);
+    expect(witnessed[0]!.witnessAt).toBe(16.8);
+    expect(witnessed[0]!.witnessKind).toBe('render-opportunity-task');
+  });
+
+  it('retains a legitimate single-frame HIGH without requiring two identical RAF samples', () => {
+    const actual = observer();
+    actual.arm();
+    actual.raf(16);
+    actual.task(16.8);
+    actual.raf(33);
+    actual.high(false);
+    actual.task(33.8);
+    actual.raf(50);
+    expect(
+      actual.rows.filter((row) => row.kind === 'paint').map((row) => row.leds![0]!.brightness),
+    ).toEqual([80, 0]);
+    expect(actual.rows.filter((row) => row.kind.startsWith('render-opportunity-'))).toEqual([]);
+  });
+
+  it('marks an unobserved short-cycle frame when its task misses the next RAF, and does not promote a stale task', () => {
+    const actual = observer();
+    actual.arm();
+    actual.raf(16);
+    actual.raf(33);
+    actual.task(33.8);
+    expect(actual.rows.some((row) => row.kind === 'render-opportunity-missed')).toBe(true);
+    expect(actual.rows.some((row) => row.kind === 'render-opportunity-late')).toBe(true);
+    expect(actual.rows.filter((row) => row.kind === 'paint')).toEqual([]);
+  });
+
+  it('does not raise workload gap failures for idle unarmed background sampling', () => {
+    const actual = observer();
+    actual.raf(16);
+    actual.raf(33);
+    actual.task(33.8);
+    expect(actual.rows.filter((row) => row.kind.startsWith('render-opportunity-'))).toEqual([]);
+  });
+});
+
+describe('prospective repeated long-cycle stream and timing oracle', () => {
+  const text = readFileSync(
+    new URL('../../../../../e2e/electronics-interactions.spec.ts', import.meta.url),
+    'utf8',
+  );
+  const parsed = ts.createSourceFile(
+    'native.ts',
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  const names = [
+    'realtime682ShortCycleAudit',
+    'createRealtime682LongAudit',
+    'readRealtime682LongAudit',
+  ];
+  const declarations = names.map((name) =>
+    parsed.statements
+      .find((row) => ts.isFunctionDeclaration(row) && row.name?.text === name)!
+      .getText(parsed),
+  );
+  const javascript = ts.transpileModule(declarations.join('\n'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  type Envelope = { kind: string; data: Record<string, unknown> };
+  type Result = {
+    errors: string[];
+    errorCount: number;
+    sequence: number;
+    readyCount: number;
+    report: { expected: unknown[]; shown: unknown[] };
+  };
+  const functions = runInNewContext(
+    `${javascript}; ({createRealtime682LongAudit,readRealtime682LongAudit});`,
+    { createReadStream, createInterface },
+  ) as {
+    createRealtime682LongAudit: (
+      phase: number,
+      source: string,
+    ) => {
+      envelope: (row: Envelope) => void;
+      state: () => { retainedEdges: number };
+      finish: () => Result;
+    };
+    readRealtime682LongAudit: (path: string, phase: number, source: string) => Promise<Result>;
+  };
+  const source = 'prospective-long-cycle-fixture';
+  function fixture(phase: number) {
+    const envelopes: Envelope[] = [{ kind: 'start-action', data: { at: 990, source } }];
+    let sequence = 0,
+      from = 0,
+      previous = false;
+    const push = (kind: string, at: number, extra: Record<string, unknown>) =>
+      envelopes.push({ kind: 'browser', data: { sequence: ++sequence, kind, at, ...extra } });
+    const ready = (to: number, high: boolean, at: number) => {
+      const sample = (time: number, level: boolean) => ({
+        atMicroseconds: time,
+        brightness: level ? 70 : 0,
+        current: level ? 0.01 : 0,
+      });
+      push('response', at, {
+        source,
+        ok: true,
+        generation: 1,
+        requestGeneration: 1,
+        computeMs: 0.5,
+        advance: {
+          executionStatus: 'ready',
+          requestedHorizonMicroseconds: to,
+          committedHorizonMicroseconds: to,
+          diagnostics: [],
+          result: { solved: true, quality: { passed: true } },
+          ledTemporal: {
+            fromMicroseconds: from,
+            toMicroseconds: to,
+            components: [0, 1, 2].map((index) => ({
+              componentId: `led${index}`,
+              truncated: false,
+              samples:
+                from === to
+                  ? [sample(to, high && index === 0)]
+                  : [sample(from, previous && index === 0), sample(to, high && index === 0)],
+            })),
+          },
+        },
+      });
+      from = to;
+      previous = high;
+    };
+    const paint = (at: number, high: boolean) =>
+      push('paint', at + 1000 / 60, {
+        witnessAt: at,
+        witnessKind: 'render-opportunity-task',
+        leds: [0, 1, 2].map((index) => ({
+          brightness: high && index === 0 ? 70 : 0,
+          loadedAt: 980,
+          visible: true,
+        })),
+      });
+    ready(0, false, 1000);
+    for (let index = 0; index < 7; index++) {
+      const time =
+        2 + Math.floor(index / 2) * (2 * phase * 1000 + 5) + (index % 2) * (phase * 1000 + 2);
+      ready(time, index % 2 === 0, 1000 + time / 1000 + 1);
+      paint(Math.ceil((1000 + time / 1000) / (1000 / 60)) * (1000 / 60), index % 2 === 0);
+    }
+    const stop = Number(envelopes.at(-1)!.data.at) + 5;
+    envelopes.push({ kind: 'long-stop-action', data: { at: stop } });
+    push('input', stop + 1, {
+      type: 'click',
+      trusted: true,
+      controlLabel: 'Остановить моделирование',
+    });
+    envelopes.push({ kind: 'long-stop-ui', data: { visible: true } });
+    envelopes.push({
+      kind: 'ack-barrier',
+      data: { sent: sequence, acknowledged: sequence, dropped: 0, errors: [] },
+    });
+    return envelopes;
+  }
+  const audit = (phase: number, rows: Envelope[]) => {
+    const state = functions.createRealtime682LongAudit(phase, source);
+    for (const row of rows) state.envelope(row);
+    return { result: state.finish(), retainedEdges: state.state().retainedEdges };
+  };
+
+  it.each([1000, 5000, 10000, 20000])(
+    'accepts three complete real-length %i ms cycles with the same absolute phase bounds',
+    (phase) => {
+      const { result, retainedEdges } = audit(phase, fixture(phase));
+      expect(result.errors).toEqual([]);
+      expect(result.errorCount).toBe(0);
+      expect(result.report.expected).toHaveLength(7);
+      expect(result.report.shown).toHaveLength(7);
+      expect(retainedEdges).toBeLessThanOrEqual(18);
+    },
+  );
+
+  it.each([
+    'lost-middle',
+    'mid-bad-ready',
+    'wrong-order',
+    'scaled-clock',
+    'drift',
+    'wrong-duty',
+    'cold-late',
+    'lost-ACK',
+    'missing-native',
+    'forged-Stop',
+    'reanchored-H0',
+    'extra-front',
+  ] as const)(
+    'rejects %s in the full original stream rather than the retained RAM tail',
+    (fault) => {
+      const rows = fixture(20_000);
+      const browser = rows.filter((row) => row.kind === 'browser');
+      if (fault === 'lost-middle') rows.splice(rows.indexOf(browser[4]!), 1);
+      if (fault === 'mid-bad-ready') {
+        const middle = browser.filter((row) => row.data.kind === 'response')[3]!;
+        (
+          (middle.data.advance as Record<string, unknown>).result as Record<string, unknown>
+        ).quality = { passed: false };
+      }
+      const paints = browser.filter((row) => row.data.kind === 'paint');
+      if (fault === 'wrong-order')
+        (paints[2]!.data.leds as Array<Record<string, unknown>>)[0]!.brightness = 0;
+      if (fault === 'scaled-clock')
+        for (const row of paints)
+          row.data.witnessAt = 1000 + (Number(row.data.witnessAt) - 1000) * 8;
+      if (fault === 'drift')
+        for (const [index, row] of paints.entries())
+          row.data.witnessAt = Number(row.data.witnessAt) + index * 10;
+      if (fault === 'wrong-duty')
+        for (const [index, row] of paints.entries())
+          if (index % 2) row.data.witnessAt = Number(row.data.witnessAt) + 100;
+      if (fault === 'cold-late')
+        paints[0]!.data.witnessAt = Number(paints[0]!.data.witnessAt) + 100;
+      if (fault === 'reanchored-H0') {
+        const middle = browser.filter((row) => row.data.kind === 'response')[3]!;
+        const advance = middle.data.advance as Record<string, unknown>;
+        advance.committedHorizonMicroseconds = 0;
+        advance.requestedHorizonMicroseconds = 0;
+      }
+      if (fault === 'extra-front') {
+        const first = paints[0]!;
+        const low = structuredClone(first),
+          high = structuredClone(first);
+        low.data.at = 1166.667;
+        low.data.witnessAt = 1150;
+        (low.data.leds as Array<Record<string, unknown>>)[0]!.brightness = 0;
+        high.data.at = 1183.334;
+        high.data.witnessAt = 1166.667;
+        rows.splice(rows.indexOf(first) + 1, 0, low, high);
+        let sequence = 0;
+        for (const row of rows) if (row.kind === 'browser') row.data.sequence = ++sequence;
+        rows.at(-1)!.data.sent = sequence;
+        rows.at(-1)!.data.acknowledged = sequence;
+      }
+      if (fault === 'lost-ACK') rows.at(-1)!.data.acknowledged = 1;
+      if (fault === 'missing-native')
+        (paints[2]!.data.leds as Array<Record<string, unknown>>)[0]!.loadedAt = null;
+      if (fault === 'forged-Stop') browser.at(-1)!.data.trusted = false;
+      expect(audit(20_000, rows).result.errorCount).toBeGreaterThan(0);
+    },
+  );
+
+  it.each([
+    'absent-generation',
+    'zero-generation',
+    'fractional-generation',
+    'mismatched-generation',
+    'switched-generation',
+    'foreign-fault',
+    'sample-before-window',
+    'sample-after-window',
+    'sample-out-of-order',
+    'missing-start',
+    'missing-end',
+  ] as const)('rejects independently demonstrated integrity fault %s', (fault) => {
+    const rows = fixture(1000);
+    const responses = rows.filter((row) => row.kind === 'browser' && row.data.kind === 'response');
+    const middle = responses[3]!;
+    if (fault === 'absent-generation') {
+      delete middle.data.generation;
+      delete middle.data.requestGeneration;
+    }
+    if (fault === 'zero-generation') middle.data.generation = middle.data.requestGeneration = 0;
+    if (fault === 'fractional-generation')
+      middle.data.generation = middle.data.requestGeneration = 1.5;
+    if (fault === 'mismatched-generation') middle.data.requestGeneration = 2;
+    if (fault === 'switched-generation')
+      for (const row of responses.slice(3)) row.data.generation = row.data.requestGeneration = 2;
+    if (fault === 'foreign-fault') {
+      const foreign = structuredClone(middle);
+      foreign.data.source = 'foreign-program';
+      foreign.data.ok = false;
+      foreign.data.advance = null;
+      rows.splice(rows.indexOf(middle), 0, foreign);
+      let sequence = 0;
+      for (const row of rows) if (row.kind === 'browser') row.data.sequence = ++sequence;
+      rows.at(-1)!.data.sent = rows.at(-1)!.data.acknowledged = sequence;
+    }
+    const observation = (
+      middle.data.advance as {
+        ledTemporal: {
+          fromMicroseconds: number;
+          toMicroseconds: number;
+          components: Array<{
+            samples: Array<{ atMicroseconds: number; brightness: number; current: number }>;
+          }>;
+        };
+      }
+    ).ledTemporal;
+    const samples = observation.components[0]!.samples;
+    if (fault === 'sample-before-window') samples.unshift({ ...samples[0]!, atMicroseconds: -1 });
+    if (fault === 'sample-after-window')
+      samples.push({ ...samples.at(-1)!, atMicroseconds: observation.toMicroseconds + 1 });
+    if (fault === 'sample-out-of-order') samples.splice(1, 0, { ...samples[0]! });
+    if (fault === 'missing-start') samples.shift();
+    if (fault === 'missing-end') samples.pop();
+    expect(audit(1000, rows).result.errorCount).toBeGreaterThan(0);
+  });
+
+  it.each([
+    'before',
+    'after',
+    'fractional',
+    'order',
+    'nonfinite',
+    'missing-id',
+    'duplicate-id',
+  ] as const)('rejects corrupt inactive LED electrical evidence: %s', (fault) => {
+    const rows = fixture(1000);
+    const middle = rows.filter((row) => row.kind === 'browser' && row.data.kind === 'response')[3]!;
+    const observation = (
+      middle.data.advance as {
+        ledTemporal: {
+          fromMicroseconds: number;
+          toMicroseconds: number;
+          components: Array<{
+            componentId: string;
+            samples: Array<{ atMicroseconds: number; brightness: number }>;
+          }>;
+        };
+      }
+    ).ledTemporal;
+    const led = observation.components[1]!;
+    if (fault === 'before') led.samples[0]!.atMicroseconds = observation.fromMicroseconds - 1;
+    if (fault === 'after') led.samples.at(-1)!.atMicroseconds = observation.toMicroseconds + 1;
+    if (fault === 'fractional') led.samples[0]!.atMicroseconds += 0.5;
+    if (fault === 'order') led.samples.splice(1, 0, { ...led.samples[0]! });
+    if (fault === 'nonfinite') led.samples[0]!.brightness = NaN;
+    if (fault === 'missing-id') observation.components.splice(1, 1);
+    if (fault === 'duplicate-id') led.componentId = 'led0';
+    expect(audit(1000, rows).result.errorCount).toBeGreaterThan(0);
+  });
+
+  it('streams every durable original, including a midstream bad result, without keeping full ready payloads in RAM', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'asa-long-stream-'));
+    const path = join(directory, 'raw.jsonl');
+    try {
+      const rows = fixture(1000);
+      writeFileSync(path, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+      const clean = await functions.readRealtime682LongAudit(path, 1000, source);
+      expect(clean.errors).toEqual([]);
+      const middle = rows.find(
+        (row) =>
+          row.kind === 'browser' &&
+          row.data.kind === 'response' &&
+          Number((row.data.advance as Record<string, unknown>).committedHorizonMicroseconds) > 2,
+      )!;
+      ((middle.data.advance as Record<string, unknown>).result as Record<string, unknown>).solved =
+        false;
+      writeFileSync(path, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+      expect(
+        (await functions.readRealtime682LongAudit(path, 1000, source)).errorCount,
+      ).toBeGreaterThan(0);
+      writeFileSync(path, '{corrupted original}\n');
+      await expect(functions.readRealtime682LongAudit(path, 1000, source)).rejects.toThrow();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('bounds only long-case Node retention at2048 while persisting and acknowledging all4096 originals', async () => {
+    const declaration = parsed.statements.find(
+      (row) => ts.isFunctionDeclaration(row) && row.name?.text === 'realtime682Journal',
+    )!;
+    const code = ts.transpileModule(declaration.getText(parsed), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    for (const phase of [null, 20_000]) {
+      const durable: Array<{ kind: string; data: { sequence?: number } }> = [];
+      let binding: ((sender: unknown, batch: Array<Record<string, unknown>>) => number) | undefined;
+      let limit: number | undefined;
+      let observed = 0;
+      const make = runInNewContext(`${code}; realtime682Journal`, {
+        writeFileSync: () => {},
+        appendFileSync: (_path: string, line: string, options: { flush: boolean }) => {
+          expect(options.flush).toBe(true);
+          expect(line.endsWith('\n')).toBe(true);
+          durable.push(
+            ...line
+              .slice(0, -1)
+              .split('\n')
+              .map((row) => JSON.parse(row)),
+          );
+        },
+      }) as (
+        page: unknown,
+        path: string,
+        long?: { phaseMs: number; observe: () => void },
+      ) => Promise<{ records: Array<{ sequence: number }>; errors: string[] }>;
+      const page = {
+        exposeBinding: async (_name: string, callback: typeof binding) => {
+          binding = callback;
+        },
+        addInitScript: async (_callback: unknown, recordLimit: number) => {
+          limit = recordLimit;
+        },
+      };
+      const journal = await make(
+        page,
+        '/test/raw.jsonl',
+        phase === null
+          ? undefined
+          : {
+              phaseMs: phase,
+              observe: () => {
+                observed++;
+              },
+            },
+      );
+      for (let first = 1; first <= 4096; first += 256) {
+        const batch = Array.from({ length: 256 }, (_, index) => ({
+          sequence: first + index,
+          kind: 'diagnostic',
+          at: first + index,
+        }));
+        const ack = binding!({}, batch);
+        expect(ack).toBe(first + 255);
+        expect(durable.filter((row) => row.kind === 'browser').length).toBe(ack);
+      }
+      expect(
+        durable.filter((row) => row.kind === 'browser').map((row) => row.data.sequence),
+      ).toEqual(Array.from({ length: 4096 }, (_, index) => index + 1));
+      expect(journal.records.length).toBe(phase === null ? 4096 : 2048);
+      expect(journal.records[0]!.sequence).toBe(phase === null ? 1 : 2049);
+      expect(observed).toBe(phase === null ? 0 : 4096);
+      expect(limit).toBe(phase === null ? 30_000 : 76_000);
+      expect(journal.errors).toEqual([]);
+      expect(() => binding!({}, [{ sequence: 4098, kind: 'diagnostic', at: 4098 }])).toThrow(
+        'sequence gap',
+      );
+      expect(journal.errors).toEqual(['Error: Baseline journal sequence gap']);
+    }
+  });
+});
+
+describe('confirmed optical delivery at real refresh opportunities', () => {
+  // Wall times in microseconds. The second trace stalls the next native refresh.
+  it.each([
+    {
+      name: '50 ms phases after a delayed first asset',
+      arrivals: [15_000, 54_800, 104_400],
+      edges: [2, 50_004, 100_007],
+      refresh: [30_300, 46_800, 63_800, 80_100, 96_500, 112_600, 129_700],
+      shown: [30_300, 63_800, 112_600],
+    },
+    {
+      name: '30 ms phases before a 26 ms refresh gap',
+      arrivals: [8_000, 56_000, 83_900, 95_000],
+      edges: [2, 30_004, 60_007, 90_009],
+      refresh: [16_667, 33_333, 42_000, 57_800, 67_700, 84_500, 100_000, 126_000],
+      shown: [16_667, 57_800, 84_500, 100_000],
+    },
+  ])('shows every accepted change on its first available refresh: $name', (trace) => {
+    const presenter = new LedTemporalPresentation();
+    const initial = window(0, 0, [channel('led', [point(0, 0)])]);
+    presenter.accept(electrical(initial), initial, 0);
+    expect(presenter.acknowledgeFrame(presenter.prepareInitialFrame()!, 0)).toBe(true);
+    let committed = 0;
+    let previousLevel = 0;
+    let shownLevel = 0;
+    const shown: number[] = [];
+    for (const wall of [...trace.arrivals, ...trace.refresh].sort((a, b) => a - b)) {
+      const index = trace.arrivals.indexOf(wall);
+      if (index >= 0) {
+        const edge = trace.edges[index]!;
+        const nextLevel = previousLevel ? 0 : 70;
+        const observation = window(committed, edge, [
+          channel('led', [point(committed, previousLevel), point(edge, nextLevel)]),
+        ]);
+        presenter.accept(electrical(observation), observation, wall);
+        previousLevel = nextLevel;
+        committed = edge;
+        continue;
+      }
+      const frame = presenter.prepareFrame(wall);
+      if (frame) {
+        expect(frame.atMicroseconds).toBeLessThanOrEqual(committed);
+        expect(presenter.acknowledgeFrame(frame, wall)).toBe(true);
+      }
+      const value = presenter.sample().get('led') ?? 0;
+      if (value !== shownLevel) shown.push(wall);
+      shownLevel = value;
+    }
+    expect(shown).toEqual(trace.shown);
   });
 });

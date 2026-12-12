@@ -19,6 +19,7 @@ import type {
   ProjectActor,
   ProjectListFilter,
   ProjectRepositoryPort,
+  PreparedDraftSave,
   SaveDraftInput,
   SaveSnapshotInput,
 } from '../application/ports.js';
@@ -141,6 +142,22 @@ const ACCESS_SQL = `(
   OR (p.project_scope = 'classroom' AND learning_legacy_classroom_work_access($3, p.id))
 )`;
 
+// The teacher's authority to open a pupil's personal draft belongs to the
+// classroom flow. A personal card may only read its owner's work (including
+// linked accounts), or a class project managed by the caller.
+const OWN_PREVIEW_FILTER = `AND p.status <> 'trashed'
+  AND p.module_key IN ('electronics','three-d','robotics')
+  AND (
+    p.owner_principal_id = $3
+    OR (p.owner_principal_id IS NULL AND p.created_by = $4)
+    OR learning_linked_project_access($3, p.id)
+    OR learning_legacy_classroom_work_access($3, p.id)
+    OR (p.project_scope = 'classroom' AND NOT learning_seat_owned_classroom_assignment_work_project(p.id) AND EXISTS (
+      SELECT 1 FROM classroom_memberships m
+       WHERE m.tenant_id = p.tenant_id AND m.classroom_id = p.classroom_id
+         AND m.user_id = $4 AND m.member_role IN ('owner', 'co_teacher')))
+  )`;
+
 const EDIT_ACCESS_SQL = `(
   (p.project_scope = 'personal'
      AND ((p.owner_principal_id IS NOT NULL AND p.owner_principal_id = $3)
@@ -234,10 +251,42 @@ export class PgProjectRepository implements ProjectRepositoryPort {
 
   private async withEditorWriteContext<T>(
     tenantId: string,
+    projectId: string,
     operation: (client: pg.PoolClient) => Promise<T>,
   ): Promise<T> {
     try {
-      return await withTenantContext(this.pool, tenantId, operation);
+      return await withTenantContext(this.pool, tenantId, async (client) => {
+        const hasImmutableOrigin = async () => {
+          const result = await client.query<{ has_origin: boolean }>(
+            'SELECT project_editor_has_immutable_learning_origin($1) AS has_origin',
+            [projectId],
+          );
+          return result.rows[0].has_origin;
+        };
+        // A committed immutable origin stays protected even after its Work is
+        // withdrawn. Publication rejects it before Draft, so retain the existing
+        // School writer order instead of introducing Project -> Draft there.
+        if (!(await hasImmutableOrigin())) {
+          // Nothing has been written or row-locked in this transaction yet.
+          // Origin INSERT guards also lock Project. READ COMMITTED needs a new
+          // statement after the wait: the initial absence may no longer hold.
+          await client.query('SAVEPOINT project_publication_order');
+          await client.query('SELECT id FROM projects WHERE tenant_id=$1 AND id=$2 FOR UPDATE', [
+            tenantId,
+            projectId,
+          ]);
+          if (await hasImmutableOrigin()) {
+            // Roll back only the classification lock, before any operation SQL.
+            // Keeping it would invert a concurrent legacy submission's order.
+            await client.query('ROLLBACK TO SAVEPOINT project_publication_order');
+          }
+          await client.query('RELEASE SAVEPOINT project_publication_order');
+        }
+        // An ordinary Project keeps its early lock through commit; concurrent
+        // publication and origin attachment cannot cross its Draft/Snapshot.
+        // The operation's actor/access predicates and Learning guards still run.
+        return operation(client);
+      });
     } catch (error) {
       if (
         typeof error === 'object' &&
@@ -352,6 +401,28 @@ export class PgProjectRepository implements ProjectRepositoryPort {
   }
 
   async createWithDraft(input: CreateProjectInput): Promise<CreateProjectResult> {
+    return this.createWithDraftInternal(input, null);
+  }
+
+  // The origin of an ordinary duplicate is resolved only from its locked
+  // source Project. No controller/HTTP port can provide this internal branch.
+  private async createWithDraftInternal(
+    input: CreateProjectInput,
+    inheritedProjectId: string | null,
+  ): Promise<CreateProjectResult> {
+    const privateClassroomCopy = input.privateClassroomCopyOrigin;
+    if (
+      privateClassroomCopy &&
+      (input.scope !== 'personal' ||
+        input.classroomId !== null ||
+        inheritedProjectId !== null ||
+        input.publicationCopyOrigin)
+    ) {
+      throw new Error('invalid private classroom copy destination');
+    }
+    if (inheritedProjectId !== null && input.publicationCopyOrigin) {
+      throw new Error('ordinary duplicate cannot create a new public acquisition');
+    }
     const { principalId, userId } = input.actor;
     let projectTenantId = input.tenantId;
     let projectUserId = userId;
@@ -414,10 +485,27 @@ export class PgProjectRepository implements ProjectRepositoryPort {
       const inserted = await client.query(
         `INSERT INTO projects
            (tenant_id, project_scope, classroom_id, module_key, title,
-            created_by, owner_principal_id, idempotency_key, request_fingerprint)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+            created_by, owner_principal_id, idempotency_key, request_fingerprint,
+            copied_from_project_id, copied_from_author, copied_from_title, copied_at,
+            copied_from_publication_id, copied_from_revision_id, copied_from_version_id,
+            copied_from_license, license)
+         SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,
+                CASE WHEN $17::uuid IS NOT NULL THEN source.copied_from_project_id ELSE $10::uuid END,
+                CASE WHEN $17::uuid IS NOT NULL THEN source.copied_from_author ELSE $11::varchar END,
+                CASE WHEN $17::uuid IS NOT NULL THEN source.copied_from_title ELSE $12::varchar END,
+                CASE WHEN $17::uuid IS NOT NULL THEN source.copied_at
+                     WHEN $10::uuid IS NULL THEN NULL ELSE now() END,
+                CASE WHEN $17::uuid IS NOT NULL THEN source.copied_from_publication_id ELSE $13::uuid END,
+                CASE WHEN $17::uuid IS NOT NULL THEN source.copied_from_revision_id ELSE $14::uuid END,
+                CASE WHEN $17::uuid IS NOT NULL THEN source.copied_from_version_id ELSE $15::uuid END,
+                CASE WHEN $17::uuid IS NOT NULL THEN source.copied_from_license ELSE $16::varchar END,
+                COALESCE($16::varchar,'reserved'::varchar)
+           FROM (SELECT 1) AS one_insert
+           LEFT JOIN projects source ON source.tenant_id=$1::uuid AND source.id=$17::uuid
+          WHERE $17::uuid IS NULL OR source.id IS NOT NULL
          ON CONFLICT ${conflictTarget} DO NOTHING
-         RETURNING id, project_scope, classroom_id, module_key, title, status, created_at`,
+         RETURNING id, project_scope, classroom_id, module_key, title, status, created_at,
+                   copied_from_project_id, copied_from_author, copied_from_title, copied_at, license`,
         [
           projectTenantId,
           input.scope,
@@ -428,6 +516,14 @@ export class PgProjectRepository implements ProjectRepositoryPort {
           principalId,
           input.idempotencyKey,
           input.requestFingerprint,
+          input.publicationCopyOrigin?.projectId ?? null,
+          input.publicationCopyOrigin?.author ?? null,
+          input.publicationCopyOrigin?.title ?? null,
+          input.publicationCopyOrigin?.publicationId ?? null,
+          input.publicationCopyOrigin?.revisionId ?? null,
+          input.publicationCopyOrigin?.versionId ?? null,
+          input.publicationCopyOrigin?.license ?? null,
+          inheritedProjectId,
         ],
       );
       if (inserted.rows.length === 0) {
@@ -451,6 +547,20 @@ export class PgProjectRepository implements ProjectRepositoryPort {
         return { kind: 'existing', project: toProject(row) };
       }
       const project = toProject(inserted.rows[0] as ProjectRow, input.initialPreview);
+      // Mark the trusted internal writer path within this INSERT transaction.
+      // Old/direct-SQL writers without a marker remain unknown.
+      const writerOperation =
+        inheritedProjectId !== null
+          ? 'ordinary_duplicate'
+          : input.publicationCopyOrigin
+            ? 'public_acquisition'
+            : 'native';
+      if (!privateClassroomCopy) {
+        await client.query(
+          'SELECT public.record_project_writer_evidence($1::uuid,$2::uuid,$3::varchar,$4::uuid)',
+          [principalId, project.id, writerOperation, inheritedProjectId],
+        );
+      }
       await client.query(
         `INSERT INTO project_drafts
            (project_id, tenant_id, document_json, updated_by, updated_by_principal_id,
@@ -466,6 +576,36 @@ export class PgProjectRepository implements ProjectRepositoryPort {
           input.initialPreview?.digest ?? null,
         ],
       );
+      if (privateClassroomCopy) {
+        const { source } = privateClassroomCopy;
+        await client.query(
+          'SELECT public.record_classroom_private_project_copy($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+          [
+            principalId,
+            project.id,
+            privateClassroomCopy.classroomId,
+            privateClassroomCopy.seatId,
+            privateClassroomCopy.projectId,
+            source.kind === 'free' ? source.revision : null,
+            source.kind === 'submission' ? source.attemptId : null,
+            source.kind === 'submission' ? source.submissionId : null,
+            source.kind === 'submission' ? source.projectVersionId : null,
+          ],
+        );
+      }
+      // Only this newly created public acquisition issues a durable receipt.
+      // Inherited ordinary duplicates and idempotent replays never reach it.
+      if (input.publicationCopyOrigin) {
+        await client.query(
+          'SELECT public.record_publication_copy_acquisition($1::uuid,$2::uuid,$3::uuid,$4::uuid)',
+          [
+            principalId,
+            project.id,
+            input.publicationCopyOrigin.publicationId,
+            input.publicationCopyOrigin.revisionId,
+          ],
+        );
+      }
       await client.query(
         `INSERT INTO audit_events
            (tenant_id, actor_user_id, entity_type, entity_id, action, payload_json)
@@ -524,19 +664,22 @@ export class PgProjectRepository implements ProjectRepositoryPort {
         [input.actor.principalId, input.projectId],
       );
       if (!policy.rows[0]?.allowed) return { kind: 'learning_work_protected' };
-      return this.inTransaction(client).createWithDraft({
-        tenantId: access.tenantId,
-        scope: source.project_scope,
-        classroomId: source.classroom_id,
-        actor: input.actor,
-        moduleKey: source.module_key,
-        title: input.title,
-        idempotencyKey: input.idempotencyKey,
-        requestFingerprint: input.requestFingerprint,
-        initialDocument: source.document_json,
-        // A copy of the same document is the same picture.
-        initialPreview: toPreview(source),
-      });
+      return this.inTransaction(client).createWithDraftInternal(
+        {
+          tenantId: access.tenantId,
+          scope: source.project_scope,
+          classroomId: source.classroom_id,
+          actor: input.actor,
+          moduleKey: source.module_key,
+          title: input.title,
+          idempotencyKey: input.idempotencyKey,
+          requestFingerprint: input.requestFingerprint,
+          initialDocument: source.document_json,
+          // A copy of the same document is the same picture.
+          initialPreview: toPreview(source),
+        },
+        source.id,
+      );
     });
   }
 
@@ -632,6 +775,52 @@ export class PgProjectRepository implements ProjectRepositoryPort {
         (filter.sort === 'title' ? filter.after?.title : filter.after?.updatedAt) ?? null,
       ];
     };
+    const finishPersonalPage = async (own: Project[]) => {
+      let personalProjects = own;
+      if (
+        filter.scope === 'personal' &&
+        kind !== 'learning' &&
+        (filter.collection === undefined || filter.collection === 'active')
+      ) {
+        const other = await this.pool.query<{ tenant_id: string | null }>(
+          'SELECT public.project_private_classroom_copy_tenant($1,$2) AS tenant_id',
+          [actor.principalId, tenantId],
+        );
+        const personalTenant = other.rows[0]?.tenant_id;
+        if (personalTenant) {
+          const copies = await withTenantContext(this.pool, personalTenant, async (client) => {
+            const result = await client.query<ProjectRow>(
+              `SELECT p.id,p.project_scope,p.classroom_id,p.module_key,p.title,p.status,p.created_at,
+                      p.description,p.tags,p.license,d.updated_at,d.preview_json,d.preview_digest,
+                      s.source_revision AS snapshot_revision
+                 FROM projects p
+                 JOIN public.project_private_classroom_copies($2,NULL) copy ON copy.project_id=p.id
+                 JOIN project_drafts d ON d.tenant_id=p.tenant_id AND d.project_id=p.id
+                 LEFT JOIN project_snapshots s ON s.tenant_id=p.tenant_id AND s.project_id=p.id
+                WHERE p.tenant_id=$1 AND p.owner_principal_id=$2
+                  AND p.project_scope='personal' AND p.status=$3
+                ${tail(4)}`,
+              [
+                personalTenant,
+                actor.principalId,
+                status,
+                ...(await pageValuesFor(client, personalTenant)),
+              ],
+            );
+            return result.rows.map((row) => toProject(row));
+          });
+          personalProjects = [...own, ...copies]
+            .sort((left, right) => compareProjectPageRows(left, right, filter.sort))
+            .slice(0, filter.limit);
+        }
+      }
+      return this.mergeLinkedPersonalProjects(
+        actor,
+        status,
+        { ...filter, excludeGames },
+        personalProjects,
+      );
+    };
     if (filter.scope === 'classroom' && filter.classroomId) {
       const access = await this.pool.query(
         `SELECT tenant_id, user_id
@@ -686,7 +875,7 @@ export class PgProjectRepository implements ProjectRepositoryPort {
           result.rows as ProjectRow[],
         );
       });
-      return this.mergeLinkedPersonalProjects(actor, status, { ...filter, excludeGames }, own);
+      return finishPersonalPage(own);
     }
     if (filter.scope === 'personal') {
       const own = await withTenantContext(this.pool, tenantId, async (client) => {
@@ -726,7 +915,7 @@ export class PgProjectRepository implements ProjectRepositoryPort {
           result.rows as ProjectRow[],
         );
       });
-      return this.mergeLinkedPersonalProjects(actor, status, { ...filter, excludeGames }, own);
+      return finishPersonalPage(own);
     }
     return withTenantContext(this.pool, tenantId, async (client) => {
       const pageValues = await pageValuesFor(client, tenantId);
@@ -759,7 +948,7 @@ export class PgProjectRepository implements ProjectRepositoryPort {
     tenantId: string,
     projectId: string,
     actor: ProjectActor,
-    options?: { readonly includeVersions: false },
+    options?: { readonly includeVersions: false; readonly ownPreview?: true },
   ): Promise<{ project: Project; draft: ProjectDraft; versions: ProjectVersion[] } | null> {
     const access = await this.projectContext(tenantId, projectId, actor);
     if (access === null) return null;
@@ -771,10 +960,11 @@ export class PgProjectRepository implements ProjectRepositoryPort {
       });
       const found = await client.query(
         `SELECT p.id,p.project_scope,p.classroom_id,p.module_key,p.title,p.status,p.created_at,
+                p.copied_from_project_id,p.copied_from_author,p.copied_from_title,p.copied_at,
                 d.document_json,d.revision,d.updated_at,d.preview_json,d.preview_digest
            FROM projects p
            JOIN project_drafts d ON d.tenant_id=p.tenant_id AND d.project_id=p.id
-          WHERE p.tenant_id=$1 AND p.id=$2 AND ${ACCESS_SQL}`,
+          WHERE p.tenant_id=$1 AND p.id=$2 AND ${ACCESS_SQL} ${options?.ownPreview ? OWN_PREVIEW_FILTER : ''}`,
         [access.tenantId, projectId, actor.principalId, access.userId],
       );
       const row = found.rows[0];
@@ -825,7 +1015,7 @@ export class PgProjectRepository implements ProjectRepositoryPort {
   ): Promise<Project | null> {
     const access = await this.projectContext(tenantId, projectId, actor);
     if (access === null) return null;
-    return this.withEditorWriteContext(access.tenantId, async (client) => {
+    return this.withEditorWriteContext(access.tenantId, projectId, async (client) => {
       await this.transactionGuard?.(client, {
         tenantId: access.tenantId,
         actor: actor,
@@ -866,17 +1056,78 @@ export class PgProjectRepository implements ProjectRepositoryPort {
     });
   }
 
+  async prepareDraftSave(
+    tenantId: string,
+    projectId: string,
+    actor: ProjectActor,
+  ): Promise<PreparedDraftSave | null> {
+    // Capture identity before awaiting; the returned writer accepts no identity.
+    const boundActor = structuredClone(actor);
+    const access = await this.projectContext(tenantId, projectId, boundActor);
+    if (!access) return null;
+    const moduleKey = await withTenantContext(this.pool, access.tenantId, async (client) => {
+      await this.transactionGuard?.(client, {
+        tenantId: access.tenantId,
+        actor: boundActor,
+        projectId,
+      });
+      const result = await client.query<{ module_key: string }>(
+        `SELECT p.module_key FROM projects p
+           JOIN project_drafts d ON d.tenant_id=p.tenant_id AND d.project_id=p.id
+          WHERE p.tenant_id=$1 AND p.id=$2 AND ${ACCESS_SQL}`,
+        [access.tenantId, projectId, boundActor.principalId, access.userId],
+      );
+      return result.rows[0]?.module_key;
+    });
+    if (moduleKey === undefined) return null;
+    return {
+      moduleKey,
+      save: (draft) =>
+        this.saveDraftInContext(
+          {
+            document: draft.document,
+            preview: draft.preview,
+            baseRevision: draft.baseRevision,
+            mutationId: draft.mutationId,
+            tenantId: access.tenantId,
+            projectId,
+            actor: boundActor,
+          },
+          access,
+          true,
+        ),
+    };
+  }
+
   async saveDraft(input: SaveDraftInput): Promise<ProjectDraft | null> {
     const access = await this.projectContext(input.tenantId, input.projectId, input.actor);
     if (access === null) return null;
-    return this.withEditorWriteContext(access.tenantId, async (client) => {
+    return this.saveDraftInContext(input, access);
+  }
+
+  private async saveDraftInContext(
+    input: SaveDraftInput,
+    access: ResolvedProjectContext,
+    recheckContext = false,
+  ): Promise<ProjectDraft | null> {
+    // Prepared metadata is not authority: mutable classroom/legacy links must
+    // still resolve to this context in the statement performing CAS or replay.
+    const currentContextCte = recheckContext
+      ? `current_access AS MATERIALIZED (
+          SELECT 1 FROM project_context_for_principal($3,$2) current_context
+           WHERE current_context.tenant_id=$1
+             AND current_context.user_id IS NOT DISTINCT FROM $4::uuid
+        ),`
+      : '';
+    const currentContextSql = recheckContext ? 'AND EXISTS (SELECT 1 FROM current_access)' : '';
+    return this.withEditorWriteContext(access.tenantId, input.projectId, async (client) => {
       await this.transactionGuard?.(client, {
         tenantId: access.tenantId,
         actor: input.actor,
         projectId: input.projectId,
       });
       const updated = await client.query(
-        `WITH updated AS (
+        `WITH ${currentContextCte} updated AS (
           UPDATE project_drafts d
             SET document_json=$5, revision=revision+1, updated_at=now(),
                 updated_by=$4, updated_by_principal_id=$3,
@@ -888,6 +1139,7 @@ export class PgProjectRepository implements ProjectRepositoryPort {
             AND p.status <> 'trashed'
             AND d.revision=$8
             AND ${EDIT_ACCESS_SQL}
+            ${currentContextSql}
           RETURNING d.project_id,d.document_json,d.revision,d.updated_at,
                     d.preview_json,d.preview_digest,false AS was_replayed
         ), replayed AS (
@@ -897,6 +1149,7 @@ export class PgProjectRepository implements ProjectRepositoryPort {
             JOIN projects p ON p.tenant_id=d.tenant_id AND p.id=d.project_id
            WHERE d.tenant_id=$1 AND d.project_id=$2
              AND p.status <> 'trashed' AND ${EDIT_ACCESS_SQL}
+             ${currentContextSql}
              AND d.revision=$8+1 AND d.last_mutation_id=$9::uuid
              AND d.document_json=$5::jsonb
              AND NOT EXISTS (SELECT 1 FROM updated)
@@ -1010,7 +1263,7 @@ export class PgProjectRepository implements ProjectRepositoryPort {
   ): Promise<ProjectVersion | null> {
     const access = await this.projectContext(tenantId, projectId, actor);
     if (access === null) return null;
-    return this.withEditorWriteContext(access.tenantId, async (client) => {
+    return this.withEditorWriteContext(access.tenantId, projectId, async (client) => {
       await this.transactionGuard?.(client, {
         tenantId: access.tenantId,
         actor: actor,
@@ -1114,7 +1367,7 @@ export class PgProjectRepository implements ProjectRepositoryPort {
   ): Promise<{ draft: ProjectDraft; versions: readonly ProjectVersion[] } | null> {
     const access = await this.projectContext(tenantId, projectId, actor);
     if (access === null) return null;
-    return this.withEditorWriteContext(access.tenantId, async (client) => {
+    return this.withEditorWriteContext(access.tenantId, projectId, async (client) => {
       await this.transactionGuard?.(client, {
         tenantId: access.tenantId,
         actor: actor,
@@ -1230,7 +1483,7 @@ export class PgProjectRepository implements ProjectRepositoryPort {
   async saveSnapshot(input: SaveSnapshotInput): Promise<ProjectSnapshot | null> {
     const access = await this.projectContext(input.tenantId, input.projectId, input.actor);
     if (access === null) return null;
-    return this.withEditorWriteContext(access.tenantId, async (client) => {
+    return this.withEditorWriteContext(access.tenantId, input.projectId, async (client) => {
       await this.transactionGuard?.(client, {
         tenantId: access.tenantId,
         actor: input.actor,

@@ -6,9 +6,9 @@ surface — entry point, policy, delivery manifest, project map, active test
 registry, Git, and the GitHub pull request — must either agree with it or stay
 silent about state entirely. Any disagreement is a FAIL, never a judgement call.
 
-GitHub checks are skipped (not failed) when `gh` is unavailable or unauthenticated,
-so the same command runs locally, in CI and offline. Pass --require-github to turn
-a skipped remote check into a failure.
+Legacy GitHub checks are skipped when `gh` is unavailable or unauthenticated.
+Program authorization and program-state transitions always require verifiable
+fresh GitHub evidence and fail closed offline, even without --require-github.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+import program_authorization
 
 ROOT = Path(__file__).resolve().parents[1]
 CURRENT_PATH = ROOT / "docs/execution/current.yaml"
@@ -80,7 +81,7 @@ ISO_TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 LANE_ID = re.compile(r"^[a-z][a-z0-9-]*$")
 PORTABLE_SEGMENT = re.compile(r"^[A-Za-z0-9._-]+$")
-SUPPORTED_SCHEMA_VERSIONS = {"1.0.0", "1.1.0", "1.2.0"}
+SUPPORTED_SCHEMA_VERSIONS = {"1.0.0", "1.1.0", "1.2.0", "2.0.0"}
 DIRECT_MAIN_MODE = "direct_main"
 ALLOWED_BLOCKER_KINDS = {"execution_blocker", "acceptance_blocker", "deployment_blocker"}
 
@@ -249,11 +250,200 @@ def check_current(current: Any, errors: list[str]) -> dict[str, Any]:
         errors.append(f"current.yaml schema_version unsupported: {version!r}")
     mode = check_development_policy(current, errors)
     task = check_task_record(current.get("task"), errors, optional_pr=mode == DIRECT_MAIN_MODE)
+    if version == "2.0.0":
+        check_program_selection_shape(current, task, errors)
     if mode != DIRECT_MAIN_MODE:
         check_lease(current.get("execution_lease"), errors)
     check_gate_shape(current.get("gates"), errors)
     check_blocking(current.get("blocking"), errors)
     return task
+
+
+def check_program_selection_shape(current: dict[str, Any], task: dict[str, Any], errors: list[str]) -> None:
+    """Schema 2 never treats a missing selection as legacy owner authorization."""
+    if task.get("selection_type") != "program_continuation":
+        errors.append("schema 2.0.0 task.selection_type must be program_continuation")
+    authorization_id = task.get("program_authorization_id")
+    if not isinstance(authorization_id, str) or not program_authorization.PROGRAM_ID.fullmatch(authorization_id):
+        errors.append("schema 2.0.0 requires an exact program_authorization_id")
+        return
+    if not isinstance(task.get("selection_reason"), str) or not task["selection_reason"].strip():
+        errors.append("schema 2.0.0 requires a nonempty selection_reason")
+    if task.get("selection_action") not in program_authorization.ALLOWED_ACTIONS:
+        errors.append("schema 2.0.0 requires an allowed selection_action")
+    action = task.get("selection_action")
+    programs = current.get("program_authorizations")
+    matches = [
+        item for item in programs
+        if isinstance(item, dict) and item.get("id") == authorization_id
+    ] if isinstance(programs, list) else []
+    if len(matches) != 1 or matches[0].get("status") != "active":
+        errors.append("schema 2.0.0 selected authorization must exist once and be active")
+        return
+    program = matches[0]
+    if not isinstance(program.get("tasks"), dict) or task.get("id") not in program["tasks"]:
+        errors.append("schema 2.0.0 selected task must belong to the approved program")
+        selected_contract = None
+    else:
+        selected_contract = program["tasks"][task["id"]]
+        if not isinstance(selected_contract, dict):
+            errors.append("schema 2.0.0 selected task contract must be a mapping")
+            selected_contract = None
+    if selected_contract is not None:
+        if selected_contract.get("issue") != task.get("issue"):
+            errors.append("schema 2.0.0 selected issue must match the signed task issue")
+        primary = current.get("primary_lane")
+        if not isinstance(primary, dict) or primary.get("id") != selected_contract.get("lane"):
+            errors.append("schema 2.0.0 selected lane must match the signed task lane")
+        try:
+            program_authorization.scope_registry(current, program["tasks"])
+        except (ValueError, TypeError) as exc:
+            errors.append(f"schema 2.0.0 task lane registry: {exc}")
+        try:
+            paths = program_authorization._strings(task.get("planned_paths", []), "planned_paths")
+            if action in program_authorization.MUTATING_ACTIONS and not paths:
+                raise ValueError("mutating selection requires planned_paths")
+            if action == "select_task" and paths != ["docs/execution/current.yaml"]:
+                raise ValueError("task selection must change only docs/execution/current.yaml")
+            allowed = program_authorization._strings(selected_contract.get("allowed_paths"), "allowed_paths")
+            for scope in allowed:
+                program_authorization._scope_path(scope, pattern=True)
+            for path in paths:
+                path = program_authorization._scope_path(path, pattern=False)
+                if not any(path == scope or (scope.endswith("/**") and path.startswith(scope[:-2])) for scope in allowed):
+                    raise ValueError(f"planned path is outside signed task bounds: {path}")
+        except ValueError as exc:
+            errors.append(f"schema 2.0.0 planned_paths: {exc}")
+    excluded = program.get("excluded_task_ids")
+    if not isinstance(excluded, list) or task.get("id") in excluded:
+        errors.append("schema 2.0.0 selected task must not be excluded")
+    progress = current.get("program_progress")
+    if not isinstance(progress, dict) or not isinstance(progress.get(authorization_id), dict):
+        errors.append("schema 2.0.0 requires canonical program progress")
+    elif isinstance(program.get("tasks"), dict):
+        entries = progress[authorization_id]
+        if set(entries) != set(program["tasks"]):
+            errors.append("schema 2.0.0 program progress must cover the exact approved task graph")
+        for key, entry in entries.items():
+            if not isinstance(entry, dict) or entry.get("status") not in program_authorization.STATUSES:
+                errors.append(f"schema 2.0.0 program progress {key} has an invalid status")
+            elif entry["status"] == "accepted":
+                if not isinstance(entry.get("candidate_sha"), str) or not program_authorization.SHA.fullmatch(entry["candidate_sha"]):
+                    errors.append(f"schema 2.0.0 accepted task {key} requires an exact SHA")
+                if not isinstance(entry.get("evidence_url"), str) or not program_authorization.PULL_URL.fullmatch(entry["evidence_url"]):
+                    errors.append(f"schema 2.0.0 accepted task {key} requires a repository PR")
+        selected_progress = entries.get(task.get("id"))
+        if isinstance(selected_progress, dict):
+            expected = {
+                "ready": {"pending"},
+                "in_progress": {"in_progress"},
+                "in_review": {"in_progress"},
+                "blocked": {"blocked", "deferred"},
+                "done": {"accepted"},
+            }.get(task.get("status"), set())
+            if selected_progress.get("status") not in expected:
+                errors.append("schema 2.0.0 selected task status must match canonical program progress")
+
+
+def check_program_provenance(
+    current: dict[str, Any], errors: list[str], notes: list[str], *, require_remote: bool
+) -> None:
+    """Compare program transitions against accepted main, never the feature branch."""
+    try:
+        program_authorization.reject_unsafe_git_environment()
+    except ValueError as exc:
+        errors.append(f"program provenance: {exc}")
+        return
+    code, main_sha = run(["git", "rev-parse", "refs/remotes/origin/main"])
+    if code or not FULL_SHA.fullmatch(main_sha):
+        if current.get("schema_version") == "2.0.0" or current.get("program_authorizations") or require_remote:
+            errors.append("program provenance requires exact origin/main")
+        else:
+            notes.append("legacy state: program provenance unavailable without origin/main")
+        return
+    code, raw = run(["git", "show", f"{main_sha}:docs/execution/current.yaml"])
+    try:
+        base = yaml.safe_load(raw) if not code else None
+    except yaml.YAMLError:
+        base = None
+    if not isinstance(base, dict):
+        errors.append("program provenance cannot read accepted origin/main state")
+        return
+    try:
+        base_registry, _ = program_authorization.canonical_task_registry(base)
+        current_registry, _ = program_authorization.canonical_task_registry(current)
+    except ValueError as exc:
+        errors.append(f"program provenance: {exc}")
+        return
+    relevant = (
+        base.get("schema_version") == "2.0.0"
+        or current.get("schema_version") == "2.0.0"
+        or base.get("program_authorizations")
+        or current.get("program_authorizations")
+        or base.get("program_progress")
+        or current.get("program_progress")
+        or base.get("closed_program_blockers")
+        or current.get("closed_program_blockers")
+        or base_registry != current_registry
+        or base.get("blocking") != current.get("blocking")
+    )
+    if not relevant:
+        return
+    try:
+        # Fix the base before any authorization call: unrelated movement of main
+        # must not turn an unchanged control state into a phantom transition.
+        fixed_base = program_authorization.merge_base(ROOT, main_sha)
+        paths = program_authorization.candidate_diff_paths(ROOT, fixed_base)
+        if program_authorization.STATE_PATH in paths:
+            mechanism = paths & (
+                program_authorization.AUTHORIZATION_MECHANISM_PATHS
+                - {program_authorization.STATE_PATH}
+            )
+            if mechanism:
+                raise ValueError(
+                    "a state transition cannot change the authorization mechanism: "
+                    + ", ".join(sorted(mechanism))
+                )
+        remote_url = program_authorization._run(ROOT, ["git", "remote", "get-url", "origin"])
+        if remote_url not in (
+            f"https://github.com/{program_authorization.REPOSITORY}",
+            f"https://github.com/{program_authorization.REPOSITORY}.git",
+            f"git@github.com:{program_authorization.REPOSITORY}.git",
+        ):
+            raise ValueError("origin does not identify the canonical ASA Lab repository")
+        advertised = program_authorization._run(
+            ROOT, ["git", "ls-remote", "--exit-code", "origin", "refs/heads/main"]
+        ).split()
+        if advertised != [main_sha, "refs/heads/main"]:
+            raise ValueError("origin/main is stale")
+        state_changed = program_authorization.verify_program_candidate_diff(
+            ROOT, fixed_base, base, current, paths=paths
+        )
+        if not state_changed:
+            return
+        if not program_authorization.state_base_is_current(ROOT, main_sha, fixed_base):
+            raise ValueError(
+                "control-state transition must be based on current origin/main; "
+                "converge with main before proposing a new canonical state"
+            )
+
+        def verify_selection(program_id: str, task_id: str, action: str, paths: list[str]) -> dict[str, str]:
+            if action == "select_task":
+                program_authorization.verify_selection_diff(ROOT, fixed_base)
+            return program_authorization.authorize_from_origin_main(
+                ROOT, program_id, task_id, action, planned_paths=paths
+            )
+
+        program_authorization.check_candidate_transition(
+            base, current, base_sha=main_sha,
+            verify_owner=lambda program: program_authorization.verify_program_owner(ROOT, program),
+            verify_selection=verify_selection,
+            verify_progress=lambda task_id, entry, program: program_authorization.verify_accepted_dependency(
+                ROOT, main_sha, task_id, entry, program
+            ),
+        )
+    except (ValueError, TypeError) as exc:
+        errors.append(f"program provenance: {exc}")
 
 
 def check_blocking(blocking: Any, errors: list[str]) -> None:
@@ -430,7 +620,7 @@ def check_split_revisions(current: dict[str, Any], task: dict[str, Any],
                           revisions: dict[str, Any], errors: list[str], label: str) -> None:
     """Versioned observations are not a single task HEAD or execution authority."""
     prefix = f"{label}.revisions"
-    if str(current.get("schema_version")) != "1.2.0" or development_mode(current) != DIRECT_MAIN_MODE:
+    if str(current.get("schema_version")) not in {"1.2.0", "2.0.0"} or development_mode(current) != DIRECT_MAIN_MODE:
         errors.append(f"{prefix}: split_history requires schema 1.2.0 direct_main")
     if task.get("branch") != "main" or revisions.get("head_sha") is not None:
         errors.append(f"{prefix}: split_history requires task.branch main and head_sha null")
@@ -466,7 +656,7 @@ def check_observed_snapshot(current: dict[str, Any], task: dict[str, Any],
                             revisions: dict[str, Any], errors: list[str], label: str) -> None:
     """A dated main observation is historical metadata, never a live HEAD claim."""
     prefix = f"{label}.revisions"
-    if str(current.get("schema_version")) != "1.2.0" or development_mode(current) != DIRECT_MAIN_MODE:
+    if str(current.get("schema_version")) not in {"1.2.0", "2.0.0"} or development_mode(current) != DIRECT_MAIN_MODE:
         errors.append(f"{prefix}: observed_snapshot requires schema 1.2.0 direct_main")
     if task.get("branch") != "main" or revisions.get("head_sha") is not None:
         errors.append(f"{prefix}: observed_snapshot requires task.branch main and head_sha null")
@@ -638,7 +828,11 @@ def collect_lanes(
         ("PR", [lane.get("task", {}).get("pr") for lane in lanes]),
         (
             "executor_id",
-            [lane.get("execution_lease", {}).get("executor_id") for lane in lanes],
+            [
+                lease.get("executor_id") if isinstance(lease, dict) else None
+                for lane in lanes
+                for lease in (lane.get("execution_lease"),)
+            ],
         ),
     ):
         populated = [value for value in values if value not in (None, "")]
@@ -1433,6 +1627,7 @@ def main() -> int:
 
     check_no_duplicate_keys(errors)
     task = check_current(current, errors)
+    check_program_provenance(current, errors, notes, require_remote=args.require_github)
     if task:
         direct_main = development_mode(current) == DIRECT_MAIN_MODE
         lanes = collect_lanes(current, task, errors)
