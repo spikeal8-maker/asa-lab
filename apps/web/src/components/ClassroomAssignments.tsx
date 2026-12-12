@@ -74,12 +74,14 @@ export function ClassroomAssignments({
   archived,
   onChanged,
   onReview,
+  focusAssignmentId,
   onOpenProject,
 }: {
   readonly classroomId: string;
   readonly archived: boolean;
   readonly onChanged: () => void;
   readonly onReview: (assignmentId: string, seatId: string) => void;
+  readonly focusAssignmentId?: string | null;
   readonly onOpenProject: (projectId: string, moduleKey: string) => void;
 }): JSX.Element {
   const [items, setItems] = useState<ClassroomAssignment[] | null>(null);
@@ -88,6 +90,24 @@ export function ClassroomAssignments({
   /** Какое задание правим той же формой. null — пишем новое. */
   const [editing, setEditing] = useState<LibraryAssignment | null>(null);
   const [open, setOpen] = useState<ClassroomAssignment | null>(null);
+  const focusedAssignment = useRef<string | null>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!focusAssignmentId) {
+      focusedAssignment.current = null;
+      return;
+    }
+    if (!items || focusedAssignment.current === focusAssignmentId) return;
+    const match = items.find((item) => item.id === focusAssignmentId);
+    if (match) {
+      focusedAssignment.current = focusAssignmentId;
+      setOpen(match);
+    }
+  }, [focusAssignmentId, items]);
+  const openId = open?.id;
+  useEffect(() => {
+    if (openId && openId === focusAssignmentId) back.current?.focus();
+  }, [openId, focusAssignmentId]);
   const { progress, progressError, retryProgress } = useAssignmentProgress(
     classroomId,
     open?.id ?? null,
@@ -184,7 +204,16 @@ export function ClassroomAssignments({
   if (open) {
     return (
       <section className="classroom-tab-panel">
-        <button type="button" className="classroom-back" onClick={() => setOpen(null)}>
+        <button
+          type="button"
+          ref={back}
+          className="classroom-back"
+          onClick={() => {
+            setOpen(null);
+            if (focusAssignmentId)
+              window.location.hash = `/classrooms/${encodeURIComponent(classroomId)}`;
+          }}
+        >
           ← Все задания
         </button>
         <div className="assignment-detail-heading">

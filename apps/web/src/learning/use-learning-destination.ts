@@ -11,6 +11,7 @@ export function useLearningDestination() {
   const params = new URLSearchParams(query);
   return {
     assignment: params.get('assignment'),
+    classwork: params.get('classwork'),
     seat: params.get('learner'),
     attempt: params.get('attempt'),
     courseRun: params.get('courseRun'),

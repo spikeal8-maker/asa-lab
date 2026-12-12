@@ -76,6 +76,7 @@ export function ReviewDetail({
         : null),
   );
   const [loadedSubmission, setFrozen] = useState<Frozen | null>(null);
+  const [submissionRevision, setSubmissionRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [points, setPoints] = useState('');
@@ -87,6 +88,7 @@ export function ReviewDetail({
     if (pinned) backToProject.current?.focus();
   }, [pinned]);
   const load = useCallback(async () => {
+    setError(null);
     const result = await api.learningReviewContext(
       classroomId,
       item.assignmentId,
@@ -166,6 +168,7 @@ export function ReviewDetail({
     latest?.id,
     latest?.feedback,
     latest?.points,
+    submissionRevision,
     pinned,
   ]);
   async function review(decision: 'accepted' | 'changes_requested' | 'incomplete' | 'excused') {
@@ -186,13 +189,14 @@ export function ReviewDetail({
       ...input,
       requestId: request.current.id,
     });
-    setBusy(false);
     if (!result.ok) {
+      setBusy(false);
       setError(result.error.message);
       return;
     }
     await load();
     await onChanged?.();
+    setBusy(false);
   }
   const terminal =
     attempt?.state === 'closed' && latest !== null && latest.decision !== 'changes_requested';
@@ -218,7 +222,24 @@ export function ReviewDetail({
           {pinned ? 'К работе' : 'Закрыть проверку'}
         </button>
       </header>
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? (
+        <p role="alert">
+          {error}{' '}
+          {!context || (attempt?.submissionId && !frozen) ? (
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={busy}
+              onClick={() => {
+                if (!context) void load();
+                else setSubmissionRevision((value) => value + 1);
+              }}
+            >
+              Повторить
+            </button>
+          ) : null}
+        </p>
+      ) : null}
       {!context && !error ? <p>Загружаем историю…</p> : null}
       {context ? (
         <>
@@ -273,6 +294,8 @@ export function ReviewDetail({
           {!attempt &&
             (pinned ? (
               <p role="alert">Сохранённая сдача недоступна для проверки.</p>
+            ) : attemptId ? (
+              <p role="alert">Выбранная попытка недоступна. Выберите другую попытку.</p>
             ) : (
               <p>Ученик ещё не начал работу.</p>
             ))}
@@ -636,17 +659,31 @@ function AssignedClassroomGradebook({
   const destination = useLearningDestination();
   const openedDestination = useRef('');
   useEffect(() => {
-    const key = `${destination.assignment}:${destination.seat}:${destination.attempt}`;
+    const key = JSON.stringify([
+      destination.assignment,
+      destination.seat,
+      destination.attempt,
+      destination.courseRun,
+      destination.lesson,
+    ]);
     if (openedDestination.current === key || !destination.assignment || !items) return;
     const match = items.find(
       (item) => item.assignmentId === destination.assignment && item.seatId === destination.seat,
     );
     if (match) {
       setOpened(match);
+      setCourse(match.courseRunId ?? 'direct');
       setDetailEpoch((value) => value + 1);
       openedDestination.current = key;
     }
-  }, [items, destination.assignment, destination.seat, destination.attempt]);
+  }, [
+    items,
+    destination.assignment,
+    destination.seat,
+    destination.attempt,
+    destination.courseRun,
+    destination.lesson,
+  ]);
   const reload = useCallback(async () => {
     const revision = ++loadRevision.current;
     const result = await api.classroomGradebook(classroomId);
@@ -751,6 +788,22 @@ function AssignedClassroomGradebook({
     void reload();
   }
 
+  // A URL is a focus hint. Only a row returned by the journal can supply
+  // a class assignment or course identifier for the return link.
+  const source =
+    opened && destination.assignment === opened.assignmentId && destination.seat === opened.seatId
+      ? opened
+      : null;
+  const returnParams = source?.courseRunId
+    ? new URLSearchParams({
+        courseRun: source.courseRunId,
+        ...(destination.courseRun === source.courseRunId && destination.lesson
+          ? { lesson: destination.lesson }
+          : {}),
+      })
+    : source
+      ? new URLSearchParams({ classwork: source.assignmentId })
+      : null;
   function closeWork() {
     setOpened(null);
     if (openedFrom.current?.isConnected) openedFrom.current.focus();
@@ -845,7 +898,9 @@ function AssignedClassroomGradebook({
         </details>
       ) : null}
       {!items ? (
-        <p>Загружаем журнал…</p>
+        error ? null : (
+          <p>Загружаем журнал…</p>
+        )
       ) : showQueue ? (
         <section aria-label="Работы на проверку">
           {queue.length ? (
@@ -964,6 +1019,18 @@ function AssignedClassroomGradebook({
       )}
       {opened ? (
         <div ref={detailRef} className="gradebook-detail-target" tabIndex={-1}>
+          {returnParams ? (
+            <a
+              className="classroom-back"
+              href={`#/classrooms/${encodeURIComponent(classroomId)}?${returnParams}`}
+            >
+              {returnParams.has('lesson')
+                ? '← К уроку'
+                : source?.courseRunId
+                  ? '← К курсу'
+                  : '← К заданию'}
+            </a>
+          ) : null}
           {opened.canonicalState?.activityRunId ? (
             <ReviewDetail
               key={`${opened.seatId}:${opened.assignmentId}:${detailEpoch}`}

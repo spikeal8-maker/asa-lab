@@ -518,11 +518,16 @@ function ClassroomPageContent({
     } else if (destination.joinRequest) {
       setTab('requests');
       setOpenStudent(null);
-    } else if (destination.courseRun) {
+    } else if (destination.courseRun || destination.classwork) {
       setTab('activities');
       setOpenStudent(null);
     }
-  }, [destination.assignment, destination.joinRequest, destination.courseRun]);
+  }, [
+    destination.assignment,
+    destination.joinRequest,
+    destination.courseRun,
+    destination.classwork,
+  ]);
   const summary = useClassroomMetrics(classroomId, page);
   useEffect(() => {
     if (summary.forbidden && page.kind !== 'error') {

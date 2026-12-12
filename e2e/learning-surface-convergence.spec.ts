@@ -119,6 +119,14 @@ test('teacher issues the first assignment from the class on a small screen and f
   );
   await review.getByRole('button', { name: 'Принять выполнение', exact: true }).click();
   await expect(review.getByText(/Ревизия 1 · Принято/)).toBeVisible();
+  await page.getByRole('button', { name: 'Обучение', exact: true }).click();
+  await page.getByRole('button', { name: 'Отдельные задания', exact: true }).click();
+  await page.getByRole('button', { name: title, exact: true }).click();
+  await page.getByRole('button', { name: 'Посмотреть работу', exact: true }).click();
+  await expect(review.getByText(/Ревизия 1 · Принято/)).toBeVisible();
+  await page.getByRole('link', { name: '← К заданию', exact: true }).click();
+  await expect(page.locator('.assignment-detail-heading h2')).toHaveText(title);
+  await expect(page.getByTestId('assignment-progress')).toContainText('Анна');
 });
 
 test('legacy, revision and selected-result semantics stay equal across learner and teacher surfaces', async ({

@@ -177,6 +177,23 @@ describe('classroom delivery', () => {
     await click('Повторить');
     await click('Посмотреть работу');
     expect(props.onReview).toHaveBeenCalledWith('task', 'seat');
+    await act(async () =>
+      root!.render(
+        createElement(ClassroomAssignments, { ...props, key: 'return', focusAssignmentId: 'task' }),
+      ),
+    );
+    expect(host.querySelector('.assignment-detail-heading h2')?.textContent).toBe('Расчёт');
+    expect(api.classroomAssignmentProgress).toHaveBeenLastCalledWith('class', 'task');
+    await act(async () =>
+      root!.render(
+        createElement(ClassroomAssignments, {
+          ...props,
+          key: 'other',
+          focusAssignmentId: 'foreign',
+        }),
+      ),
+    );
+    expect(host.querySelector('.assignment-detail-heading')).toBeNull();
     expect(props.onOpenProject).not.toHaveBeenCalled();
   });
   it('does not tell a teacher to publish a course when the library failed', async () => {

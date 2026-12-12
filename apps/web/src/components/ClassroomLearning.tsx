@@ -25,11 +25,18 @@ export function ClassroomLearning({
   readonly onReview?: () => void;
   readonly onOpenProject: (projectId: string, moduleKey: string) => void;
 }): JSX.Element {
-  const [tab, setTab] = useState<'courses' | 'assignments' | 'quizzes'>('courses');
-  const [assignmentRefresh, setAssignmentRefresh] = useState(0);
   const destination = useLearningDestination();
-  function openReview(assignmentId: string, seatId: string) {
-    window.location.hash = `/classrooms/${classroomId}?assignment=${encodeURIComponent(assignmentId)}&learner=${encodeURIComponent(seatId)}`;
+  const [tab, setTab] = useState<'courses' | 'assignments' | 'quizzes'>(
+    destination.classwork && !destination.courseRun ? 'assignments' : 'courses',
+  );
+  const [assignmentRefresh, setAssignmentRefresh] = useState(0);
+  function openReview(
+    assignmentId: string,
+    seatId: string,
+    lesson?: { courseRun: string; lesson: string },
+  ) {
+    const params = new URLSearchParams({ assignment: assignmentId, learner: seatId, ...lesson });
+    window.location.hash = `/classrooms/${encodeURIComponent(classroomId)}?${params}`;
     onReview?.();
   }
   function refreshClass() {
@@ -37,8 +44,10 @@ export function ClassroomLearning({
   }
 
   useEffect(() => {
-    if (destination.courseRun && !destination.assignment) setTab('courses');
-  }, [destination.courseRun, destination.assignment]);
+    if (destination.assignment) return;
+    if (destination.courseRun) setTab('courses');
+    else if (destination.classwork) setTab('assignments');
+  }, [destination.courseRun, destination.assignment, destination.classwork]);
 
   return (
     <section className="classroom-tab-panel classroom-learning-panel">
@@ -69,6 +78,7 @@ export function ClassroomLearning({
       ) : tab === 'assignments' ? (
         <ClassroomAssignments
           key={assignmentRefresh}
+          focusAssignmentId={destination.classwork}
           classroomId={classroomId}
           archived={archived}
           onChanged={refreshClass}

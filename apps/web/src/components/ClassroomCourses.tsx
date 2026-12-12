@@ -56,7 +56,11 @@ export function ClassroomCourses({
   readonly classroomId: string;
   readonly archived: boolean;
   readonly onChanged: () => void;
-  readonly onReview: (assignmentId: string, seatId: string) => void;
+  readonly onReview: (
+    assignmentId: string,
+    seatId: string,
+    lesson: { courseRun: string; lesson: string },
+  ) => void;
   readonly onOpenProject: (projectId: string, moduleKey: string) => void;
 }): JSX.Element {
   const [runs, setRuns] = useState<ClassroomCourseRun[] | null>(null);
@@ -142,6 +146,14 @@ export function ClassroomCourses({
   }, [classroomId, optionsRevision]);
 
   const openRun = runs?.find((run) => run.id === openRunId) ?? null;
+  const returnLesson = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (!openRunId || openRunId !== destination.courseRun || !destination.lesson || reviewId)
+      return;
+    const target = returnLesson.current;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: 'center' });
+  }, [destination.courseRun, destination.lesson, openRunId, openRun?.id, reviewId]);
   const review = useMemo(() => {
     if (!openRun || !reviewId) return null;
     for (const section of openRun.sections) {
@@ -293,7 +305,11 @@ export function ClassroomCourses({
                     type="button"
                     className="btn-secondary"
                     onClick={() => {
-                      if (reviewTarget(row) === 'journal') onReview(assignment.id, row.seatId);
+                      if (reviewTarget(row) === 'journal')
+                        onReview(assignment.id, row.seatId, {
+                          courseRun: openRun.id,
+                          lesson: review.lesson.id,
+                        });
                       else setPreviewing(row);
                     }}
                   >
@@ -349,7 +365,15 @@ export function ClassroomCourses({
           onChanged={refreshAfterChange}
         />
         <div className="classroom-course-detail-head">
-          <button type="button" className="classroom-back" onClick={() => setOpenRunId(null)}>
+          <button
+            type="button"
+            className="classroom-back"
+            onClick={() => {
+              setOpenRunId(null);
+              if (destination.courseRun)
+                window.location.hash = `/classrooms/${encodeURIComponent(classroomId)}`;
+            }}
+          >
             ← Все курсы
           </button>
           <div>
@@ -398,7 +422,12 @@ export function ClassroomCourses({
             </div>
             <ol>
               {section.lessons.map((lesson) => (
-                <li key={lesson.id} className="classroom-course-lesson">
+                <li
+                  key={lesson.id}
+                  className="classroom-course-lesson"
+                  ref={lesson.id === destination.lesson ? returnLesson : undefined}
+                  tabIndex={-1}
+                >
                   <span className="classroom-course-lesson-kind">
                     {lesson.kind === 'assignment' ? 'Практика' : 'Материал'}
                   </span>
