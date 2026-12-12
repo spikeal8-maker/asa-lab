@@ -105,6 +105,15 @@ jobs:
     name: Governance contracts
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The program authorization guard verifies owner issue comments and
+    # exact-SHA check runs. These extra permissions are read-only and are
+    # limited to this job; no other job inherits them.
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      checks: read
+      issues: read
 
     steps:
       - name: Checkout repository

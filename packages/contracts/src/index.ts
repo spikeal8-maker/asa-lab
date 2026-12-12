@@ -19,6 +19,28 @@ export type {
   AiImageGenerationJob,
   AiImageGenerationAdminConfig,
   AiImageGenerationAdminUpdate,
+  AiLegacyImageRecipe,
+  AiComfyWorkflowInput,
+  AiComfyWorkflowNode,
+  AiComfyWorkflow,
+  AiImageProfileSlot,
+  AiImageProfileSlots,
+  AiImageProfileDefaults,
+  AiImageProfileModelBinding,
+  AiImageProfileManifest,
+  AiImageProfileSnapshot,
+  AiImageProfileIssue,
+  AiImageProfileParameter,
+  AiImageProfileCompatibility,
+  AiImagePublishedProfile,
+  AiImageProfileAdminEntry,
+  AiImageProfileCatalog,
+  AiImageProfileImportRequest,
+  AiImageProfileCheckRequest,
+  AiImageProfileCheckResult,
+  AiImageProfileProbeRequest,
+  AiImageProfilePublicationRequest,
+  AiImageProfileProbe,
 } from './ai-image-generation.js';
 export type {
   AiPromptVariable,
@@ -57,10 +79,15 @@ export {
   PUBLIC_ELECTRONICS_PROPERTIES,
   PUBLIC_ELECTRONICS_EDITOR_PROPERTIES,
   validatePublicProjectDisplayArtifact,
+  validateClassroomElectronicsSimulation,
+  validateClassroomFreeElectronicsSimulation,
 } from './public-project-display-artifact.js';
 export type {
   ElectronicsDisplayArtifact,
   ElectronicsSimulationArtifact,
+  ElectronicsSimulationPayload,
+  ClassroomElectronicsSimulation,
+  ClassroomFreeElectronicsSimulation,
   PublicSimulationComponent,
   PublicProjectDisplayArtifact,
   PublicDisplayComponent,
@@ -69,7 +96,10 @@ export type {
   PublicDisplayComponentKind,
   PublicDisplayVisualProperties,
 } from './public-project-display-artifact.js';
-export type { PublicScratchPlayerBootstrap } from './public-scratch-player';
+export type {
+  PublicScratchPlayerBootstrap,
+  StudentScratchReviewBootstrap,
+} from './public-scratch-player';
 export {
   validatePublicThreeDArtifact,
   PUBLIC_THREE_D_NODE_FIELDS,
@@ -129,7 +159,7 @@ export {
 } from './ai-image-generation.js';
 export type { AiImageStoredSize } from './ai-image-generation.js';
 
-export { AI_IMAGE_RECIPES } from './ai-image-generation.js';
+export { AI_IMAGE_RECIPES, AI_IMAGE_LEGACY_RECIPES } from './ai-image-generation.js';
 export type { AiImageRecipe } from './ai-image-generation.js';
 export {
   AI_TEXT_UNAVAILABLE,
@@ -142,7 +172,13 @@ export {
 } from './ai-chat-feedback.js';
 export type { AiChatTool, AiToolActivity } from './ai-chat-feedback.js';
 
-export { publicArduinoBlocks } from './public-arduino-blocks.js';
+export { publicArduinoBlocks, classroomArduinoBlocks } from './public-arduino-blocks.js';
+export {
+  validateStudentPublicationReviewArtifact,
+  type RoboticsPublicationReviewArtifact,
+  type ScratchPublicationReviewArtifact,
+  type StudentPublicationReviewArtifact,
+} from './student-publication-review-artifact.js';
 
 export type {
   ChessNetworkScope,

@@ -110,6 +110,16 @@ const expectedPending = [
   '0329', // Dated journal corrections can omit a reason.
   '0330', // Aggregate AI usage and new registrations over the dashboard window.
   '0331', // Limit session revocation to the removed classroom seat.
+  '0332', // Additive dashboard site activity and scoped aggregate.
+  '0333', // Freeze new grading for removed classroom seats.
+  '0334', // Independent local llama.cpp settings, admission and bounded history.
+  '0335', // Resolve a visible classroom project to its exact submission.
+  '0336', // Open one saved revision of a visible free project.
+  '0337', // Effective Safe Mode in the learner's class list.
+  '0338', // Exact private classroom copy provenance and distribution guards.
+  '0339', // Private, exact StudentSeat publication review.
+  '0340', // Project card dates, activity and scoped CRM previews.
+  '0341', // Immutable ComfyUI profiles, frozen image jobs and guarded publication.
 ];
 
 interface Identity {

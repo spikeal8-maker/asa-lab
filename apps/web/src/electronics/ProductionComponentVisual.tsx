@@ -12,6 +12,7 @@ import type { ComponentResult, SchematicComponent } from '../api';
 import type { CatalogEntry, ComponentVisualState } from './component-catalog';
 import { visualAsset, SPST_COMPONENT_TYPE } from './component-catalog';
 import { OwnerServoVisual } from './OwnerServoVisual';
+import { L298nLedOverlay } from './L298nLedOverlay';
 import {
   subscribeSharedQuietAssetRecovery,
   dcMotorRuntimeMarkup,
@@ -707,6 +708,7 @@ function OwnerLedAssetSlot({
   slot,
   asset,
   active,
+  reportFailure,
   token,
   register,
   ...geometry
@@ -714,6 +716,7 @@ function OwnerLedAssetSlot({
   readonly slot: number;
   readonly asset: string;
   readonly active: boolean;
+  readonly reportFailure: boolean;
   readonly token: string | undefined;
   readonly register: (slot: number, binding: MountedLedAssetBinding) => void;
 }) {
@@ -747,7 +750,7 @@ function OwnerLedAssetSlot({
         }}
         pointerEvents="none"
       />
-      {ownerImage.failed && (
+      {ownerImage.failed && reportFailure && (
         <OwnerAssetErrorBadge
           width={geometry.width}
           height={geometry.height}
@@ -863,6 +866,13 @@ function OwnerPreparedLedImage({
       ? 0
       : (targetSlot ?? lastActive.current);
   const activeToken = running && targetSlot !== undefined ? committed?.token : undefined;
+  // A preflight guess has no timed observation behind it. Keep its native
+  // failure for recovery, and report it if a confirmed frame needs that asset.
+  const requiredAsset = running
+    ? prepared?.token.startsWith('preflight:')
+      ? undefined
+      : prepared?.asset
+    : asset;
 
   useLayoutEffect(() => {
     current.current = { prepared, committed, rollback, running, componentId, onReadiness };
@@ -1016,6 +1026,12 @@ function OwnerPreparedLedImage({
             slot={slot.id}
             asset={slot.asset}
             active={slot.id === active}
+            reportFailure={
+              slot.id === 0 ||
+              slot.id === active ||
+              slot.asset === requiredAsset ||
+              (running && (slot.asset === committed?.asset || slot.asset === rollback?.asset))
+            }
             token={activeToken}
             register={register}
             {...geometry}
@@ -1937,6 +1953,7 @@ export function ProductionComponentVisual({
           }
         : component;
   const asset = visualAsset(entry, visualComponent, visualState);
+  const ultrasonicImageKey = entry.familyId === 'ultrasonic-sensor' ? asset : undefined;
   const offAsset =
     entry.key === 'led-5mm'
       ? visualAsset(
@@ -2092,6 +2109,7 @@ export function ProductionComponentVisual({
             </g>
           ) : (
             <image
+              key={ultrasonicImageKey}
               ref={ownerImage.mountHref}
               onError={ownerImage.onError}
               onLoad={ownerImage.onLoad}
@@ -2402,6 +2420,7 @@ export function ProductionComponentVisual({
           ) : (
             <>
               <image
+                key={ultrasonicImageKey}
                 className={entry.key === 'led-5mm' ? 'workbench-led-asset' : undefined}
                 ref={ownerImage.mountHref}
                 onError={ownerImage.onError}
@@ -2435,6 +2454,13 @@ export function ProductionComponentVisual({
           ) : null}
         </>
       )}
+
+      {entry.key === 'l298n-motor-driver' ? (
+        <L298nLedOverlay
+          componentId={component.id}
+          powered={simulationRunning && result?.lit === true}
+        />
+      ) : null}
 
       {entry.key === 'piezo-passive-buzzer' ? (
         <g

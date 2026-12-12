@@ -72,7 +72,12 @@ it('saves a private remote origin with CAS and audit, preserving unrelated image
   await expect(settings.config(owner)).rejects.toMatchObject({ code: '42501' });
   const before = await settings.config(admin),
     requestId = randomUUID();
-  const imageBefore = (await pool.query('SELECT ai_image_config($1) AS value', [admin])).rows;
+  const imageBefore = (
+    await pool.query<{ value: Record<string, unknown> }>('SELECT ai_image_config($1) AS value', [
+      admin,
+    ])
+  ).rows[0]!.value;
+  expect(imageBefore.endpointRevision).toBe(before.configurationVersion);
   const input = {
     configurationVersion: before.configurationVersion,
     baseUrl: 'http://192.168.12.20:8188',
@@ -89,14 +94,27 @@ it('saves a private remote origin with CAS and audit, preserving unrelated image
   expect(
     probeFetch.mock.calls.every(([, init]) => init?.method === 'GET' && init.redirect === 'error'),
   ).toBe(true);
-  expect((await pool.query('SELECT ai_image_config($1) AS value', [admin])).rows).toEqual(
-    imageBefore,
-  );
+  const imageAfter = (
+    await pool.query<{ value: Record<string, unknown> }>('SELECT ai_image_config($1) AS value', [
+      admin,
+    ])
+  ).rows[0]!.value;
+  expect(imageAfter).toEqual({
+    ...imageBefore,
+    endpointRevision: saved.config.configurationVersion,
+  });
   expect(await comfyUiRuntimeOrigin(pool, { ASA_COMFYUI_BASE_URL: 'http://127.0.0.1:9999' })).toBe(
     input.baseUrl,
   );
-  await settings.save(admin, input);
+  expect((await settings.save(admin, input)).config).toEqual(saved.config);
   expect((await settings.config(admin)).configurationVersion).toBe(2);
+  expect(
+    (
+      await pool.query<{ value: Record<string, unknown> }>('SELECT ai_image_config($1) AS value', [
+        admin,
+      ])
+    ).rows[0]!.value,
+  ).toEqual(imageAfter);
   await expect(settings.save(admin, { ...input, requestId: randomUUID() })).rejects.toMatchObject({
     status: 409,
   });

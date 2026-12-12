@@ -3,12 +3,65 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AI_TOOL_IDS } from '@asa-lab/contracts';
+import { readFileSync } from 'node:fs';
 import { AdminAiTools } from '../AdminAiTools';
 import { call } from '../admin-api';
 
 vi.mock('../admin-api', () => ({ call: vi.fn() }));
 vi.mock('../AdminAiToolProbe', () => ({ AdminAiToolProbe: () => null }));
-vi.mock('../AdminAiImages', () => ({ AdminAiImages: () => null }));
+const imageManifest = JSON.parse(
+  [
+    ...readFileSync('migrations/0341_ai_image_profiles.sql', 'utf8').matchAll(
+      /\$asa_profile\$(.*?)\$asa_profile\$/gs,
+    ),
+  ][1]![1]!,
+);
+const imageConfig = {
+  configurationVersion: 2,
+  enabled: true,
+  ready: true,
+  reason: null,
+  dailyLimit: 10,
+  globalConcurrency: 1,
+  recipe: 'flux2-klein-4b-fp8-izo-v1',
+  sizes: [768],
+};
+const imageCatalog = {
+  registryVersion: 1,
+  endpointRevision: 1,
+  endpointFingerprint: 'a'.repeat(64),
+  activeRecipe: imageConfig.recipe,
+  probeDailyLimit: 10,
+  probeRemainingToday: 10,
+  profiles: [
+    {
+      recipe: imageConfig.recipe,
+      name: imageManifest.name,
+      architecture: imageManifest.architecture,
+      sizes: imageManifest.sizes,
+      ready: true,
+      reason: null,
+      manifest: imageManifest,
+      digest: 'b'.repeat(64),
+      availableToUsers: true,
+      publishedSizes: [768],
+      approvedSizes: [],
+      legacyEnabled: true,
+      issues: [],
+      parameters: [],
+    },
+  ],
+  discovery: {
+    connected: true,
+    version: '0.46.0',
+    reason: null,
+    diffusionModels: [],
+    textEncoders: [],
+    vaeModels: [],
+    checkpoints: [],
+    nodes: [],
+  },
+};
 const policy = {
   schemaVersion: 1,
   configurationVersion: 7,
@@ -51,7 +104,13 @@ beforeEach(async () => {
     .mockImplementation(async (path) => ({
       ok: true,
       status: 200,
-      data: path.endsWith('tool-policy') ? policy : network,
+      data: path.endsWith('/images/catalog')
+        ? imageCatalog
+        : path.endsWith('/images')
+          ? imageConfig
+          : path.endsWith('tool-policy')
+            ? policy
+            : network,
     }));
   host = document.createElement('div');
   document.body.append(host);
@@ -69,6 +128,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 async function select(id: string) {
@@ -153,4 +213,34 @@ it('supports keyboard selection without dropping the current draft', async () =>
   expect(host.querySelector<HTMLInputElement>('[aria-label="Результатов поиска"]')!.value).toBe(
     '4',
   );
+});
+
+it('keeps the real compact image settings draft across tool tabs and saves only the image configuration', async () => {
+  await select('generate_image');
+  expect(host.querySelector('[aria-label="Профиль по умолчанию"]')).not.toBeNull();
+  expect(host.querySelector('[aria-label="Каталог профилей"]')).toBeNull();
+  expect(host.querySelector('[aria-label="Workflow JSON"]')).toBeNull();
+  await enter('.asa-image-settings-panel input[type=number]', '17');
+  await select('weather');
+  expect(host.querySelector('.asa-image-settings-panel')!.parentElement!.hidden).toBe(true);
+  await select('generate_image');
+  expect(
+    host.querySelector<HTMLInputElement>('.asa-image-settings-panel input[type=number]')!.value,
+  ).toBe('17');
+  expect(dirty).toHaveBeenLastCalledWith(true);
+  await act(async () =>
+    host
+      .querySelector('.asa-image-settings-panel form')!
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
+  );
+  const writes = vi.mocked(call).mock.calls.filter(([, init]) => init?.method === 'PUT');
+  expect(writes).toHaveLength(1);
+  expect(writes[0]![0]).toBe('/api/admin/v1/ai/images');
+  expect(JSON.parse(String(writes[0]![1]!.body))).toMatchObject({
+    configurationVersion: 2,
+    recipe: imageConfig.recipe,
+    dailyLimit: 17,
+    sizes: [768],
+  });
+  expect(vi.mocked(call).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
 });

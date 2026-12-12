@@ -1,5 +1,9 @@
-export const AI_IMAGE_RECIPES = ['flux2-klein-4b-v1', 'flux2-klein-4b-fp8-izo-v1'] as const;
-export type AiImageRecipe = (typeof AI_IMAGE_RECIPES)[number];
+export const AI_IMAGE_LEGACY_RECIPES = ['flux2-klein-4b-v1', 'flux2-klein-4b-fp8-izo-v1'] as const;
+export type AiLegacyImageRecipe = (typeof AI_IMAGE_LEGACY_RECIPES)[number];
+/** Registered versions have bounded, server-validated identifiers. */
+export type AiImageRecipe = AiLegacyImageRecipe | `${string}@${number}`;
+/** Compatibility list for older clients, not the extensible profile registry. */
+export const AI_IMAGE_RECIPES: readonly AiImageRecipe[] = AI_IMAGE_LEGACY_RECIPES;
 /** Local GPU images are independent of text-provider credentials and token budgets. */
 /** Stable preset IDs, not a square side length. Existing square IDs remain unchanged. */
 export const AI_IMAGE_PRESETS = [
@@ -35,6 +39,172 @@ export function aiImageSizeLabel(size: AiImageSize): string {
   return aiImagePreset(size)?.label ?? 'Неизвестный размер';
 }
 
+export type AiComfyWorkflowInput = string | number | boolean | readonly [string, number];
+export interface AiComfyWorkflowNode {
+  readonly class_type: string;
+  readonly inputs: Readonly<Record<string, AiComfyWorkflowInput>>;
+}
+export type AiComfyWorkflow = Readonly<Record<string, AiComfyWorkflowNode>>;
+export interface AiImageProfileSlot {
+  readonly nodeId: string;
+  readonly input: string;
+}
+export interface AiImageProfileSlots {
+  readonly prompt: readonly AiImageProfileSlot[];
+  readonly seed: readonly AiImageProfileSlot[];
+  readonly width: readonly AiImageProfileSlot[];
+  readonly height: readonly AiImageProfileSlot[];
+  readonly filenamePrefix: readonly AiImageProfileSlot[];
+  readonly negativePrompt?: readonly AiImageProfileSlot[];
+  readonly steps?: readonly AiImageProfileSlot[];
+  readonly cfg?: readonly AiImageProfileSlot[];
+  readonly sampler?: readonly AiImageProfileSlot[];
+  readonly scheduler?: readonly AiImageProfileSlot[];
+}
+export interface AiImageProfileDefaults {
+  readonly steps?: number;
+  readonly cfg?: number;
+  readonly sampler?: string;
+  readonly scheduler?: string;
+  readonly negativePrompt?: string;
+}
+export interface AiImageProfileModelBinding extends AiImageProfileSlot {
+  readonly role: 'checkpoint' | 'diffusion' | 'text_encoder' | 'vae';
+  readonly filename: string;
+}
+/** Templates never contain a user's runtime prompt, seed or output prefix. */
+export interface AiImageProfileManifest {
+  readonly schemaVersion: 1;
+  readonly id: string;
+  readonly version: number;
+  readonly name: string;
+  readonly architecture: string;
+  readonly workflow: AiComfyWorkflow;
+  readonly slots: AiImageProfileSlots;
+  readonly models: readonly AiImageProfileModelBinding[];
+  readonly defaults: AiImageProfileDefaults;
+  readonly sizes: readonly AiImageSize[];
+  readonly outputNode: string;
+}
+export interface AiImageProfileSnapshot {
+  readonly recipeKey: AiImageRecipe;
+  /** SHA-256 of the canonical definition's UTF-8 bytes, not jsonb::text. */
+  readonly digest: string;
+  readonly manifest: AiImageProfileManifest;
+}
+export interface AiImageProfileIssue {
+  readonly code: string;
+  readonly message: string;
+  readonly remedy: string;
+  readonly nodeId?: string;
+  readonly input?: string;
+}
+export type AiImageProfileParameter =
+  | {
+      readonly key: 'steps' | 'cfg';
+      readonly kind: 'integer' | 'number';
+      readonly min: number;
+      readonly max: number;
+      readonly step: number;
+      readonly value: number;
+    }
+  | {
+      readonly key: 'sampler' | 'scheduler';
+      readonly kind: 'enum';
+      readonly values: readonly string[];
+      readonly value: string;
+    }
+  | {
+      readonly key: 'negativePrompt';
+      readonly kind: 'text';
+      readonly maxLength: number;
+      readonly value: string;
+    };
+export interface AiImageProfileCompatibility {
+  readonly ready: boolean;
+  readonly reason: string | null;
+  readonly issues: readonly AiImageProfileIssue[];
+  readonly parameters: readonly AiImageProfileParameter[];
+  readonly checkedSizes: readonly AiImageSize[];
+}
+export interface AiImagePublishedProfile {
+  readonly recipe: AiImageRecipe;
+  readonly name: string;
+  readonly architecture: string;
+  readonly sizes: readonly AiImageSize[];
+  readonly ready: boolean;
+  readonly reason: string | null;
+}
+export interface AiImageProfileAdminEntry extends AiImagePublishedProfile {
+  readonly digest: string;
+  readonly manifest: AiImageProfileManifest;
+  readonly availableToUsers: boolean;
+  readonly publishedSizes: readonly AiImageSize[];
+  readonly approvedSizes: readonly AiImageSize[];
+  /** Preserved pre-registry availability is not a successful probe receipt. */
+  readonly legacyEnabled: boolean;
+  readonly issues: readonly AiImageProfileIssue[];
+  readonly parameters: readonly AiImageProfileParameter[];
+}
+export interface AiImageProfileCatalog {
+  readonly registryVersion: number;
+  readonly endpointRevision: number;
+  readonly endpointFingerprint: string;
+  readonly activeRecipe: AiImageRecipe;
+  readonly probeDailyLimit: number;
+  readonly probeRemainingToday: number;
+  readonly profiles: readonly AiImageProfileAdminEntry[];
+  readonly discovery: {
+    readonly connected: boolean;
+    readonly version: string | null;
+    readonly reason: string | null;
+    readonly diffusionModels: readonly string[];
+    readonly textEncoders: readonly string[];
+    readonly vaeModels: readonly string[];
+    readonly checkpoints: readonly string[];
+    readonly nodes: readonly string[];
+  };
+}
+/** Raw ComfyUI API-workflow JSON plus explicit, validated bindings. */
+export interface AiImageProfileImportRequest extends Omit<AiImageProfileManifest, 'workflow'> {
+  readonly workflow: unknown;
+  readonly requestId: string;
+  readonly registryVersion: number;
+}
+export interface AiImageProfileCheckRequest {
+  readonly profileDigest: string;
+  readonly endpointRevision: number;
+  readonly endpointFingerprint: string;
+}
+export interface AiImageProfileCheckResult extends AiImageProfileCompatibility {
+  readonly recipe: AiImageRecipe;
+  readonly profileDigest: string;
+  readonly endpointRevision: number;
+  readonly endpointFingerprint: string;
+}
+export interface AiImageProfileProbeRequest extends AiImageProfileCheckRequest {
+  readonly requestId: string;
+  readonly prompt: string;
+  readonly size: AiImageSize;
+}
+export interface AiImageProfilePublicationRequest extends AiImageProfileCheckRequest {
+  readonly requestId: string;
+  readonly registryVersion: number;
+  readonly availableToUsers: boolean;
+  readonly sizes: readonly AiImageSize[];
+}
+export interface AiImageProfileProbe {
+  readonly recipe: AiImageRecipe;
+  readonly profileDigest: string;
+  readonly endpointRevision: number;
+  readonly endpointFingerprint: string;
+  readonly size: AiImageSize;
+  readonly job: AiImageGenerationJob;
+  /** Measured dispatch-to-completion time, excluding waiting in the ASA queue. */
+  readonly elapsedMs: number | null;
+  readonly imageSha256: string | null;
+}
+
 export type AiImageJobState =
   | 'admitted'
   | 'submitting'
@@ -47,6 +217,8 @@ export type AiImageJobState =
 
 export interface AiGeneratedImage {
   readonly requestId: string;
+  readonly recipe?: AiImageRecipe;
+  readonly profileName?: string;
   readonly width: number;
   readonly height: number;
   readonly mimeType: 'image/png';
@@ -58,6 +230,8 @@ export interface AiGeneratedImage {
 export interface AiImageGenerationStatus {
   /** Optional for compatibility with an older API response. */
   readonly recipe?: AiImageRecipe;
+  readonly profileName?: string;
+  readonly profiles?: readonly AiImagePublishedProfile[];
   readonly enabled: boolean;
   readonly ready: boolean;
   readonly reason: string | null;
@@ -71,10 +245,14 @@ export interface AiImageGenerationRequest {
   readonly requestId: string;
   readonly prompt: string;
   readonly size: AiImageSize;
+  /** Omitted clients retain the default choice in their original request receipt. */
+  readonly recipe?: AiImageRecipe;
 }
 
 export interface AiImageGenerationJob {
   readonly recipe?: AiImageRecipe;
+  readonly profileName?: string;
+  readonly purpose?: 'generation' | 'profile_test';
   readonly size?: AiImageStoredSize;
   readonly requestId: string;
   readonly threadId: string;

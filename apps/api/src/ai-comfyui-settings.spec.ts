@@ -2,6 +2,12 @@ import type pg from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 import { ComfyUiSettings } from './ai-comfyui-settings';
 import { ComfyImageTransport } from './ai-image-comfyui';
+import type { AiImageProfileSnapshot } from '@asa-lab/contracts';
+import {
+  builtinImageProfile,
+  profileDefinitionDigest,
+  validateImportedManifest,
+} from './ai-image-profiles';
 
 vi.mock('./ai-comfyui', async (importOriginal) => {
   const original = await importOriginal<typeof import('./ai-comfyui')>();
@@ -21,7 +27,7 @@ vi.mock('./ai-comfyui', async (importOriginal) => {
   };
 });
 
-function poolWithRecipe(recipe: string) {
+function poolWithRecipe(recipe: string, profileSnapshot?: AiImageProfileSnapshot) {
   const queries: string[] = [];
   const pool = {
     query: vi.fn(async (sql: string) => {
@@ -30,7 +36,8 @@ function poolWithRecipe(recipe: string) {
         return {
           rows: [{ value: { configurationVersion: 4, baseUrl: 'http://192.168.1.112:8188' } }],
         };
-      if (sql.includes('ai_image_config()')) return { rows: [{ value: { recipe } }] };
+      if (sql.includes('ai_image_config()'))
+        return { rows: [{ value: { recipe, ...(profileSnapshot ? { profileSnapshot } : {}) } }] };
       throw new Error('Unexpected query: ' + sql);
     }),
   };
@@ -91,6 +98,41 @@ describe('ComfyUI admin diagnostics use the saved recipe, never a hardcoded FP4 
       await expect(
         new ComfyUiSettings(pool).probe('admin-principal', 'http://192.168.1.112:8188'),
       ).rejects.toMatchObject({ code: 'ai_comfy_recipe_unknown', status: 503 });
+      expect(readiness).not.toHaveBeenCalled();
+    } finally {
+      readiness.mockRestore();
+    }
+  });
+
+  it('uses a registered immutable SDXL snapshot instead of assuming FLUX loader requirements', async () => {
+    const base = builtinImageProfile('sdxl-base-1.0@1')!;
+    const manifest = validateImportedManifest({ ...base.manifest, id: 'another-sdxl', version: 2 });
+    const snapshot: AiImageProfileSnapshot = {
+      recipeKey: 'another-sdxl@2',
+      digest: profileDefinitionDigest(manifest),
+      manifest,
+    };
+    const { pool } = poolWithRecipe(snapshot.recipeKey, snapshot);
+    const readiness = vi
+      .spyOn(ComfyImageTransport.prototype, 'readiness')
+      .mockResolvedValueOnce({ ready: true, reason: null });
+    try {
+      const result = await new ComfyUiSettings(pool).status('admin-principal');
+      expect(readiness).toHaveBeenCalledWith(snapshot.recipeKey, snapshot);
+      expect(result).toMatchObject({ recipe: snapshot.recipeKey, recipeReady: true });
+    } finally {
+      readiness.mockRestore();
+    }
+  });
+
+  it('does not replace a damaged saved snapshot with a builtin definition or current settings', async () => {
+    const snapshot = { ...builtinImageProfile('sdxl-base-1.0@1')!, digest: '0'.repeat(64) };
+    const { pool } = poolWithRecipe(snapshot.recipeKey, snapshot);
+    const readiness = vi.spyOn(ComfyImageTransport.prototype, 'readiness');
+    try {
+      await expect(new ComfyUiSettings(pool).status('admin-principal')).rejects.toMatchObject({
+        code: 'ai_comfy_recipe_unknown',
+      });
       expect(readiness).not.toHaveBeenCalled();
     } finally {
       readiness.mockRestore();

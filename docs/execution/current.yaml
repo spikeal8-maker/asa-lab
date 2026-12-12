@@ -91,14 +91,14 @@ parallel_lanes:
       - contexts/electronics/testing/ping-ultrasonic-runtime.spec.ts
     revisions:
       kind: observed_snapshot
-      convergence_baseline_sha: e792998fc418e2210a116051848d76571155efe1
+      convergence_baseline_sha: 04d12ecad8fb96c25453eff492149a8414ff6073
       head_sha: null
-      observed_at: '2026-11-18T15:31:48Z'
+      observed_at: '2026-11-23T10:14:11Z'
       main:
         branch: main
-        sha: e792998fc418e2210a116051848d76571155efe1
-      observation_note: Dated controller source observation only. Fresh fetch main, candidate, CI and peer
-        bytes before authoring/publication; this field is not live acceptance evidence.
+        sha: c52c11acd2fd03e8023858eeadf12bd4a9189742
+      observation_note: The protected squash merge had the exact reviewed tree. Fresh fetch main and
+        verify exact GitHub results before any new action.
     task:
       id: TASK-ELECTRONICS-ULTRASONIC-U01-001
       issue: 1241
@@ -107,10 +107,23 @@ parallel_lanes:
       working_branch: feature/electronics-ultrasonic-u01-1241
       base_branch: main
       pr: null
-      status: in_progress
+      status: done
       kind: repair
-      checkpoint: controller_selected_u01_after_independently_reviewed_full_checkpoint008
+      checkpoint: u01_source_integrated_main
       owner_acceptance: pending
+      source_delivery:
+        pull_request: 1264
+        reviewed_head_sha: ccc29bf3d9b5ceaba3a106bb744cabfa28162e89
+        integrated_main_sha: c52c11acd2fd03e8023858eeadf12bd4a9189742
+        identical_source_tree: 7a68afcf0216ff48fcda8ad88621ddf9c1b513e7
+        required_general_run: 45136861765
+        publication_run: 45136861331
+        r4_workflow_run: 45136861304
+        focused_solver_and_benchmark: passed_on_reviewed_head
+        native_sensor_evidence: Chromium 140 real DedicatedWorker; 12 cases, 24 requests, zero browser errors.
+        native_sensor_receipt_sha256: d799288eb4d440f298e2fdefddc7d3e12903d61111304344875a9c793d971551
+        full_strict_r4: 269 passed, 3 failed (short30, long5000, D2–D4 native captures); still open.
+        post_merge_general_run: 45154225012
       owner_authorization: 'Owner on 2026-11-18 explicitly assigned U01 implementation and its separate controller
         preparation: update this card/issue, handle a due hygiene checkpoint, verify shared solver/model identities
         and select this isolated child lane before product authoring. One product author and an independent reviewer;
@@ -142,10 +155,9 @@ parallel_lanes:
         - 1131
         - 1196
         - 1163
-        production_slices_since_accepted_checkpoint: 0
-        counter_semantics: Zero applies only once this full source-endpoint checkpoint is technically accepted
-          on main. U01 is not yet a counted production slice. Increment once after its technical integration;
-          docs/U00 do not count. Preserve historical counters elsewhere.
+        production_slices_since_accepted_checkpoint: 1
+        counter_semantics: Count U01 once on verified technical integration. U00 and documentation do not count.
+          Historical counters in other lanes remain unchanged.
       scope: 'Only UL-E01 physical output stamping/observation, PING response phases and required compatibility:
         six product files, five test files and one generated-only coverage file. Preserve thresholds, scheduler
         ordering, ground topology, ranges, UI, L298N behavior and protected assets.'
@@ -199,25 +211,10 @@ parallel_lanes:
         purpose: isolated_development_only
         repository_origin: https://github.com/spikeal8-maker/asa-lab.git
         author:
-          worktree: /workspace/scratch/94732fd38a6d/asa-u01-product
-          branch: feature/electronics-ultrasonic-u01-1241
+          worktree: C:/Users/spike/asa-ultrasonic-u01-repair-20261118
+          branch: repair/ultrasonic-u01-1264-20261118
         peer:
           device: D2-R2
-          worktree: C:/Users/spike/asa-l298n-p1-20261116
-          branch: feature/electronics-l298n-p1-domain-1199
-          head: 1963c25ebddac301b8d3fc0db71229dcd8c18e53
-          repository_origin: https://github.com/spikeal8-maker/asa-lab.git
-          path_sha256:
-            contexts/electronics/domain/solver.ts: 49bd8fa156598b1be3cd0fb65968e304c9089086ec3c181f5e28877620cd8ce5
-            contexts/electronics/domain/model-identity.ts: 6497b10c5ff6c8f76adf34bb6cc0592124ca47c8b3262e483efbd6c81fd3ea03
-            contexts/electronics/testing/model-set-golden-compatibility.spec.ts: a55d50a76982459c72183c0ed3fc0ca1213802fbb057dbce2e143dbe4de08736
-            contexts/electronics/testing/fixtures/model-set-golden-compatibility.ts: 8fd1eeb813304bf644987bffefa61d7801a3702e151ddc7b1fa71b8dc6d5150d
-            docs/product/electronics/generated/component-coverage.json: 7ae26cadf793e157d1693fad18f959d365d09e241a15cf5f8757f2910753097a
-          physical_snapshot: Read directly on D2-R2 with git status/rev-parse and Get-FileHash; inspected directories
-            are Directory and files Archive, without reparse-point attributes. Foreign files and Git metadata
-            were read only.
-        additional_peer_snapshots:
-        - device: D2-R2
           worktree: C:/Users/spike/asa-l298n-p3-20261116
           branch: feature/electronics-l298n-p3-qualification-1199
           head: 6ae5b38c1c13b6eee40020c0bc67c14359dd1210
@@ -231,18 +228,35 @@ parallel_lanes:
           physical_snapshot: Read directly on D2-R2 with git status/rev-parse and Get-FileHash; inspected directories
             are Directory and files Archive, without reparse-point attributes. Foreign files and Git metadata
             were read only.
+        additional_peer_snapshots:
+        - device: D2-R2
+          worktree: C:/Users/spike/asa-l298n-p1-20261116
+          branch: feature/electronics-l298n-p1-domain-1199
+          head: 4cd010291517ba246e45269497e9baddb6338f28
+          repository_origin: https://github.com/spikeal8-maker/asa-lab.git
+          path_sha256:
+            contexts/electronics/domain/solver.ts: 154b968bce40d83e23a21acf1e9d55115823b1364c6cbafa782428b94441c14d
+            contexts/electronics/domain/model-identity.ts: 6497b10c5ff6c8f76adf34bb6cc0592124ca47c8b3262e483efbd6c81fd3ea03
+            contexts/electronics/testing/model-set-golden-compatibility.spec.ts: a55d50a76982459c72183c0ed3fc0ca1213802fbb057dbce2e143dbe4de08736
+            contexts/electronics/testing/fixtures/model-set-golden-compatibility.ts: 8fd1eeb813304bf644987bffefa61d7801a3702e151ddc7b1fa71b8dc6d5150d
+            docs/product/electronics/generated/component-coverage.json: b034042db89b8584a8438d0925e3bd8aaa3f268cce8c7c798997798b52db3ec0
+          physical_snapshot: Read directly on D2-R2 with git status/rev-parse and Get-FileHash; inspected directories
+            are Directory and files Archive, without reparse-point attributes. Foreign files and Git metadata
+            were read only.
         paths:
         - contexts/electronics/domain/solver.ts
         - contexts/electronics/domain/model-identity.ts
         - contexts/electronics/testing/model-set-golden-compatibility.spec.ts
         - contexts/electronics/testing/fixtures/model-set-golden-compatibility.ts
         - docs/product/electronics/generated/component-coverage.json
-        boundary: Bounded coordination for the owner-requested U01 only. Cloud Linux author and D2-R2 peer worktrees
-          have separate physical files, indexes and Git directories; no foreign mutation, ownership transfer
-          or automatic conflict resolution. Existing P1/P3 coordination is unchanged. The local preflight checks
-          its own registered worktrees; direct D2 snapshots supply external-peer evidence, not a claim that local
-          preflight inspected Windows. Refresh head and exact shared-path hashes before starting/publishing.
-          Any change requires new controller reconciliation before the affected action.
+        boundary: >-
+          The owner approved continuation in the separate Windows repair worktree. The named
+          author and both D2-R2 peers have distinct physical source files, Git worktree indexes,
+          and checkout roots. L298N P3 is the primary peer because it has the dirty solver.
+          The P3 worktree and existing L298N P1/P3 coordination remain untouched.
+          The prepared repair stays on its exact twelve-path scope. Refresh peer HEAD and the
+          shared-path hashes before starting and before publishing to the existing PR 1264.
+          This record does not authorize editing peers or merging or deploying U01 without gates.
         integration_ready: false
         release_ready: false
       joint_verification:
@@ -255,8 +269,9 @@ parallel_lanes:
         future_main_overlap: If main accepts L298N or other shared-source work before final convergence, controller
           re-evaluates exact diff/identities, adds its existing accepted regression suites to joint verification
           and obtains new final-source review/CI. No automatic resolution or stale digest.
-      next_action: After this controller transition is accepted on main and fresh scoped preflight passes, the
-        single product author implements and verifies U01, then stops. U02 remains unselected.
+      next_action: >-
+        U01 is integrated. Review U02 power and common-return qualification in a separate controller
+        selection. U02 is unselected and U08 built-editor/owner qualification remains open.
       deployment: not_run
       database_actions: none
     gates:
@@ -542,7 +557,86 @@ parallel_lanes:
         post_merge_required_conclusion: success
         strict_r4_run: 43922911118
         strict_r4_conclusion: failure_existing_arduino_baseline_not_waived
+      - task_id: TASK-ELECTRONICS-L298N-P1-001
+        issue: 1199
+        pull_request: 1209
+        candidate_sha: eb8f4b7c49a533316e1b6f77a3b5a5c56107f0c7
+        integrated_main_sha: 989d2827d0f7b8a96478eb449d06ba23df1a6f49
+        source_status: merged_tree_identical_to_reviewed_candidate
+        required_run: 45170550987
+        publication_run: 45170550733
+        worker_evidence: Chromium 140; 4 scenarios and 235 requests with Arduino and standalone external PWM.
+        strict_r4_run: 45170550773
+        strict_r4_conclusion: 270 passed and 2 failed; previously observed short30 and D2–D4 without L298N.
+        independent_learning_run: 45170550729
+        independent_learning_conclusion: failure
+        post_merge_general_run: 45177662522
+        post_merge_required_conclusion: success
+        power_supply_followup:
+          pull_request: 1324
+          candidate_sha: 21fd7734d83efd13881e044108d7b343e31a881f
+          integrated_main_sha: 01ffb95d8922ab88f1ab5c482ec5c62b192786ff
+          required_run: 45181768051
+          publication_run: 45181767901
+          worker_evidence: Chromium, 6 scenarios and 250 requests, including a bench supply and switched 4×AA circuit.
+          strict_r4_run: 45181768078
+          strict_r4_conclusion: 262 passed and 10 failed in previously observed scenarios without L298N.
+          post_merge_general_run: 45187556030
+        owner_acceptance: pending
     task:
+      id: TASK-ELECTRONICS-L298N-P2-001
+      issue: 1199
+      programme_issue: 1199
+      branch: main
+      base_branch: main
+      pr: null
+      status: in_progress
+      kind: implementation
+      risk: high
+      semantic_change: 'yes'
+      checkpoint: p2_existing_editor_candidate_and_real_saved_projects_selected
+      owner_acceptance: pending
+      owner_authorization: >-
+        Owner directed completion of the existing L298N driver in main, with real Arduino and
+        standalone operation. Continue the existing editor PR 1210 on the accepted P1 model.
+      activation_condition: >-
+        This registry and P2 card must be integrated on main. Observe exact post-merge
+        required General success for the accepted P1 source and its power supply repair.
+        Run fresh seventeen-path preflight from the clean P2 checkout.
+      existing_candidate_pr: 1210
+      existing_candidate_head_at_selection: d54137606988b608908a88f4b49adcfea7c98489
+      scope: >-
+        Complete the existing catalog/editor, jumper and power LED changes. Preserve wired ENA/ENB
+        during real save/load via the normalizer fix in 4a6e705a9. Qualify an autonomous circuit and
+        an Arduino circuit in the existing real browser suite with normal API persistence. No P1
+        solver, workers, protected assets, foreign P3 work, workflow, server or deployment changes.
+      planned_paths:
+        - apps/web/public/assets/electronics/component-database/catalog.json
+        - apps/web/src/electronics/L298nLedOverlay.tsx
+        - apps/web/src/electronics/ProductionComponentVisual.tsx
+        - apps/web/src/electronics/WorkbenchSidebars.tsx
+        - apps/web/src/electronics/WorkbenchStage.tsx
+        - apps/web/src/electronics/committed-result-presentation.ts
+        - apps/web/src/electronics/component-catalog.ts
+        - apps/web/src/electronics/production-manifest-adapter.ts
+        - apps/web/src/electronics/testing/committed-ancillary-consumers.spec.ts
+        - apps/web/src/electronics/testing/l298n-owner-art.spec.ts
+        - apps/web/src/electronics/testing/l298n-top-wires.spec.ts
+        - apps/web/src/electronics/testing/l298n-ui-state.spec.ts
+        - apps/web/src/electronics/testing/production-editor-integration.spec.ts
+        - apps/web/src/electronics/use-electronics-workbench.ts
+        - apps/web/src/electronics/use-workbench-project-state.ts
+        - docs/product/electronics/generated/component-coverage.json
+        - e2e/electronics-simulation.spec.ts
+      context_hints:
+        - docs/product/electronics/tasks/TASK-ELECTRONICS-L298N-P2-001.md
+        - docs/product/electronics/tasks/TASK-ELECTRONICS-L298N-P1-001.md
+      next_action: >-
+        Converge the existing P2 branch once with accepted P1, preserve the P2 editor diff, and
+        add the focused normalization and browser scenarios. Require exact focused, General and
+        Public Projects Publication gates, real browser evidence and independent source review.
+        Record outstanding strict R4 failures separately. P3 and deployment remain separate.
+    previous_task:
       id: TASK-ELECTRONICS-L298N-P1-001
       issue: 1199
       programme_issue: 1199
@@ -550,11 +644,11 @@ parallel_lanes:
       base_branch: main
       pr: null
       pr_draft: true
-      status: in_progress
+      status: done
       kind: implementation
       risk: high
       semantic_change: 'yes'
-      checkpoint: p1_public_worker_closure_repair_required
+      checkpoint: p1_source_integrated_main
       owner_acceptance: pending
       owner_authorization: >-
         Owner directed complete, quality-gated L298N implementation through
@@ -670,7 +764,7 @@ parallel_lanes:
       focused:
         workflow: Electronics R4-M1 Focused
         commands:
-          - pnpm validate:electronics-agent-docs --task TASK-ELECTRONICS-L298N-P1-001
+          - pnpm validate:electronics-agent-docs --task TASK-ELECTRONICS-L298N-P2-001
           - pnpm gate:electronics-m1
       browser:
         workflow: Electronics R4-M1 Focused
@@ -684,15 +778,12 @@ parallel_lanes:
       kind: observed_snapshot
       main:
         branch: main
-        sha: df78069c44271609615707b6e38767f276188c4b
-      convergence_baseline_sha: df78069c44271609615707b6e38767f276188c4b
+        sha: 989d2827d0f7b8a96478eb449d06ba23df1a6f49
+      convergence_baseline_sha: 989d2827d0f7b8a96478eb449d06ba23df1a6f49
       head_sha: null
-      observed_at: '2026-11-16T18:39:59Z'
-      observation_note: >-
-        Proposed P1 task handoff after source-only P0B merge; exact P0B
-        post-merge General 43928812420/ASA required SUCCESS. Full P1 runtime/owner acceptance
-        remains pending; require fresh fetch main and exact remote heads,
-        checked CI conclusions and peer worktree status before any writes.
+      observed_at: '2026-11-23T12:47:36Z'
+      observation_note: The exact reviewed P1 source tree is in main. Fresh fetch main and verify
+        the exact required CI and clean author checkout before writes and integration.
   - id: electronics-recovery-hygiene
     parent_lane: electronics
     worktree_id: electronics-recovery-hygiene-1111
@@ -1689,6 +1780,386 @@ parallel_lanes:
         - docs/product/ai/FIRST_TASK_ASAI-01.md
         - docs/agent/contracts/identity.yaml
       selected_slices:
+        - id: ASAI-COMFY-1386
+          issue: 1386
+          scope: capability-based ComfyUI profiles, safe workflow import and real test-installation generation
+          status: in_progress
+          selected_at: '2026-12-01'
+          owner_acceptance: pending
+          change_class: L3_CRITICAL
+          owner_authorization: >-
+            Owner explicitly commissions the complete programme in issue1386: first review,
+            integrate and release existing SaveImage PR1385 without reimplementing it, then
+            deliver versioned image profiles, capability discovery, safe workflow import,
+            architecture-specific administration and authenticated image generation.
+            Ordinary source integration, required independent audits and the guarded update
+            of the existing asa-test installation are authorized. Production requires its
+            established separate deployment authorization. Do not reconfigure ComfyUI, AI
+            servers, GPUs, weights, Tailscale, 1Panel or school servers; no manual live SQL.
+          coordination: >-
+            One programme controller selects dependent bounded authors; independent reviewers
+            do not author product code. Preserve concurrent AI and other lanes. Existing
+            PR1385 is the only SaveImage implementation. Each next slice requires a fresh
+            canonical snapshot, exact planned paths, preflight and independent final-SHA review.
+          current_slice: ASAI-COMFY-ACCEPTANCE-1386
+          urgent_release: >-
+            SaveImage source is integrated at c95a1afb86c0eabc470caf241e1930ed2b28cb4e.
+            Exact-source release46531558886 and the guarded asa-test update completed
+            successfully with verified backup and unchanged schema340. Installed UI
+            generation is still unverified because the originating authenticated browser
+            context is unavailable; a separate browser reaches the sign-in page. Do not
+            replace this acceptance with earlier direct-adapter generation evidence.
+          delivery_sequence:
+            - ASAI-COMFY-SAVEIMAGE-1385
+            - ASAI-COMFY-PROFILES-1386
+            - ASAI-COMFY-ADMIN-1386
+            - ASAI-COMFY-ACCEPTANCE-1386
+          acceptance: >-
+            Completion requires actual FLUX FP8 and SDXL generation, display, private storage
+            and download through the updated ASA UI; shared queue/isolation, durable settings,
+            immutable historical recipes, no uncertain POST replay, safe profile admission,
+            compatible API additions and measured generation time/VRAM. CI or PR alone is
+            not installed acceptance. Preserve pending owner acceptance as a separate decision.
+          deployment: not_performed
+        - id: ASAI-COMFY-SAVEIMAGE-1385
+          issue: 1386
+          source_pr: 1385
+          candidate_sha: 6dd3f3a0e97191dc806216e16abc5c99db48e54f
+          scope: review and release the existing two-file SaveImage compatibility repair
+          status: in_progress
+          selected_at: '2026-12-01'
+          implementation_started: true
+          implementation_complete: true
+          owner_acceptance: pending
+          deployment:
+            target: asa-test
+            status: updated_ui_acceptance_pending
+            source_sha: c95a1afb86c0eabc470caf241e1930ed2b28cb4e
+            release_run: 46531558886
+            deployment_digest: sha256:e7b3b77aa3e0d1335ae5c5d2cb5f61595ebea2523e6e1f35fd8895fe5ab55ce8
+            schema: 340
+            update_operation: 82c42db685a840d4a899b1878e1734e4
+            completed_at: '2026-11-30T23:18:48Z'
+            duration_seconds: 75.684
+            full_backup: verified
+            pending_migrations: 0
+            readiness: passed
+            collector: running_with_fresh_successful_cycle
+            installed_ui_generation: not_run
+            evidence: https://github.com/spikeal8-maker/asa-lab/issues/1386#issuecomment-7295106456
+            collector_evidence: https://github.com/spikeal8-maker/asa-lab/issues/1386#issuecomment-7295122473
+          source_delivery:
+            integrated_main_sha: c95a1afb86c0eabc470caf241e1930ed2b28cb4e
+            reviewed_tree: f9c3ddab7d1d342af58187e604f6673ec224ae5a
+            independent_source_review: passed
+            independent_challenge_review: passed
+            candidate_general_run: 46518832442
+            candidate_image_queue_run: 46518832286
+            post_merge_general_run: 46526762571
+            installed_acceptance: not_run
+          selection: >-
+            Preserve the exact existing source and regression tests. Require independent
+            source/challenge review, exact-source gates and the ordinary guarded release.
+            No profile registry scope is added to this urgent repair.
+        - id: ASAI-COMFY-PROFILES-1386
+          issue: 1386
+          scope: immutable validated image profiles, capability discovery and durable profile admission
+          status: completed
+          selected_at: '2026-12-01'
+          change_class: L3_CRITICAL
+          implementation_started: true
+          implementation_complete: true
+          owner_acceptance: pending
+          deployment: not_performed
+          source_delivery:
+            source_pr: 1389
+            candidate_sha: bbf1d834b30dd27e029a941d62ac9528e79280f0
+            integrated_main_sha: f7c626fb846141740806346ca721c6cf5475500f
+            reviewed_tree: 7715be81e71b57b3c54d7c76028159aa652c6787
+            independent_critical_review: passed
+            independent_challenge_review: passed
+            candidate_general_run: 46544679651
+            candidate_required_job: 142307608139
+            candidate_ai_chat_run: 46544679615
+            candidate_image_queue_run: 46544679619
+            candidate_applicable_workflows: all_nine_passed
+            focused_unit_tests_passed: 288
+            real_postgresql_queue_tests_passed: 15
+            installed_ui_acceptance: not_run
+            integration_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1389#issuecomment-7296927366
+            critical_review_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1389#issuecomment-7296299026
+            challenge_review_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1389#issuecomment-7296311711
+            live_metadata_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1389#issuecomment-7296552738
+            necessary_shared_regression_companions:
+              - tests/admin/ai-comfyui-endpoint.embedded.spec.ts
+              - tests/migration/course-structure-forward-upgrade.pg.spec.ts
+              - tests/migration/ai-main-prefix-upgrade.pg.spec.ts
+              - tests/migration/learning-main-prefix-history-upgrade.pg.spec.ts
+          activation_condition: >-
+            Effective only after this controller proposal is accepted on main. Inherit
+            canonical state, refresh Git/CI and obtain exact-path SAFE_TO_START before
+            authoring. Existing SaveImage PR1385 is the only hotfix implementation; its
+            guarded test release proceeds independently and must not wait for profiles.
+          author_coordination: >-
+            One controller-owned checkout and index with two disjoint bounded author
+            packages. The persistence author owns shared contracts and first supplies
+            the agreed additive interface; thereafter both packages may run in parallel.
+            Authors do not change execution state, Git index, branches or each other's
+            files. Controller consolidates one coherent candidate; each author provides
+            POST_STEP_REVIEW and stops. A separate reviewer challenges the final combined
+            SHA before ordinary integration. These are internal packages of one slice,
+            not authority to start the dependent administration slice early.
+          implementation_contract: >-
+            Retain both legacy FLUX recipe identifiers, rendered graphs, digests,
+            historical receipts and erase-on-delete prompt behavior. Add immutable
+            versioned validated templates, explicit typed input slots and output
+            ownership bindings, a native operation allowlist and bounded safe API
+            workflow import. object_info class names are not an execution allowlist.
+            Discover system_stats, required object_info ports and available models
+            routes including checkpoints; additive unused outputs and optional inputs
+            do not reject compatible workflows. Ship FLUX FP4, FLUX FP8 IZO four-step
+            and SDXL Base profiles. Model bindings and generation-default changes create
+            new immutable versions. Store templates, slots and resolved defaults without
+            duplicating private user prompts in job snapshots. SQL admission binds exact
+            profile digest, configuration revision and endpoint revision; explicit profile
+            intent participates in replay identity while historical request compatibility
+            is retained. Administrator tests use the existing owner-bound durable queue,
+            single GPU slot, stable UUID, quotas, private storage and uncertain-outcome
+            recovery. Test completion never automatically publishes a profile. Publication
+            uses revision CAS and durable proof for exact profile, defaults, endpoint
+            revision and each actually passed size. Migration never invents smoke success;
+            preserve legacy enablement separately from new probe evidence. Unavailable or
+            incompatible profiles cannot disable other ready profiles. Preserve endpoint
+            change barriers while admitted or uncertain jobs exist, owner cancellation,
+            erasure, usage, file binding, fair waiting and no dispatch replay.
+          author_packages:
+            - id: ASAI-COMFY-PROFILES-KERNEL-1386
+              scope: validated template compiler, used-port compatibility and bounded discovery
+              planned_paths:
+                - apps/api/src/ai-image-profiles.ts
+                - apps/api/src/ai-image-profiles.spec.ts
+                - apps/api/src/ai-image-comfyui.ts
+                - apps/api/src/ai-image-comfyui.spec.ts
+                - apps/api/src/ai-comfyui.ts
+                - apps/api/src/ai-comfyui.spec.ts
+                - apps/api/src/ai-comfyui-settings.ts
+                - apps/api/src/ai-comfyui-settings.spec.ts
+                - docs/deployment/COMFYUI_LOCAL_IMAGES.md
+                - docs/agent/contracts/ai-assistant.yaml
+                - docs/product/ASA_AI_ASSISTANT_SPEC.md
+                - docs/product/ai/spec/07-history-compute-and-preservation.md
+                - docs/agent/surfaces/ai-assistant.yaml
+                - docs/testing/test-catalog.yaml
+            - id: ASAI-COMFY-PROFILES-PERSISTENCE-1386
+              scope: immutable registry, admission, same-queue administrator tests and publication API
+              planned_paths:
+                - packages/contracts/src/ai-image-generation.ts
+                - packages/contracts/src/index.ts
+                - apps/api/src/ai-image.service.ts
+                - apps/api/src/ai-image.controller.ts
+                - apps/api/src/ai-image.controller.spec.ts
+                - apps/api/src/ai-native-tools.ts
+                - apps/api/src/ai-native-tools.spec.ts
+                - apps/api/src/ai-chat.service.ts
+                - apps/api/src/ai-chat.service.spec.ts
+                - migrations/0341_ai_image_profiles.sql
+                - tests/admin/ai-image-generation.embedded.spec.ts
+                - tests/admin/ai-image-file-binding.embedded.spec.ts
+                - tests/admin/ai-image-queue.pg.spec.ts
+                - tools/ai-image-queue-gate.mjs
+          validation: >-
+            Uncached API build and Web types, expanded image queue focused tests, real
+            disposable PostgreSQL upgrade/admission/replay/RLS/queue tests, legacy digest
+            golden checks and hostile workflow tests. Exact-source General, AI Chat and
+            AI Image Durable Queue plus other applicable required gates must pass.
+            Independent L3 challenge covers old/new client rollout, snapshot erasure,
+            import safety, probe/publication races and uncertain submission. API
+            completeness alone is not programme acceptance.
+          unrelated_ci_observation: >-
+            Learning run46518832519 job142201977443 exposes an independent transient
+            save-state assertion race (category C). It is not a required merge/release
+            gate for the SaveImage surface. No Learning implementation is selected by
+            this programme; preserve the observation without expanding this slice.
+        - id: ASAI-COMFY-ADMIN-1386
+          issue: 1386
+          scope: architecture-specific image administration and approved-profile generation
+          status: completed
+          selected_at: '2026-12-01'
+          change_class: L3_CRITICAL
+          implementation_started: true
+          implementation_complete: true
+          owner_acceptance: pending
+          deployment: not_performed
+          source_delivery:
+            source_pr: 1391
+            candidate_sha: 28826bce992994265abb521149c3536d4ea1fbb8
+            integrated_main_sha: d5bf36ea36cbabc13f42806c8bf4e065b3a6ec8a
+            reviewed_tree: 9214e02888d649eaf2ead19547037813044753a3
+            integrated_tree_matches_reviewed: true
+            independent_critical_review: passed
+            independent_challenge_review: passed
+            independent_administrative_visual_review: passed
+            independent_public_compact_visual_review: passed
+            candidate_general_run: 46562244127
+            candidate_required_job: 142366872367
+            candidate_ai_chat_run: 46562244078
+            candidate_image_queue_run: 46562244049
+            candidate_applicable_workflows: all_six_and_four_cla_runs_passed
+            focused_unit_tests_passed: 148
+            queue_focused_tests_passed: 302
+            real_postgresql_queue_tests_passed: 15
+            actual_browser_tests_passed: 219
+            actual_image_browser_tests_passed: 33
+            actual_catalog_browser_tests_passed: 21
+            browser_retries: 0
+            browser_artifact: 15445509815
+            browser_artifact_sha256: 2e549e7218b8cfb8a4fb4e38ba64f500126846076514164d79fd392200207d5e
+            installed_ui_acceptance: not_run
+            integration_evidence: https://github.com/spikeal8-maker/asa-lab/issues/1386#issuecomment-7299491352
+            final_gate_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1391#issuecomment-7299448749
+            source_review_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1391#issuecomment-7298806508
+            administrative_visual_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1391#issuecomment-7299151753
+            public_compact_visual_evidence: https://github.com/spikeal8-maker/asa-lab/pull/1391#issuecomment-7299121233
+            evidence_boundary: >-
+              Source and tested browser UI are accepted; post-main release and installed
+              GPU/UI acceptance remain separate. Fixture PNG 1x1 and elapsed 12600ms are
+              synthetic. Admin light/dark captures are mostly identical; terminal empty
+              catalog and public history after reload have functional evidence but no
+              separate PNG in the inspected groups. Historical failed candidates remain
+              recorded in PR1391 and are not relabelled as passes.
+          depends_on: [ASAI-COMFY-PROFILES-1386]
+          activation_evidence: https://github.com/spikeal8-maker/asa-lab/issues/1386#issuecomment-7296947225
+          activation_condition: >-
+            Canonically selected dependent slice; no product authoring before profiles
+            contracts and backend are independently accepted and integrated. Controller
+            refreshes main/CI, records predecessor evidence and hands this bounded slice
+            to a fresh author with exact-path SAFE_TO_START.
+          preparation: >-
+            Backend PR1389 is independently accepted and integrated at f7c626fb. The
+            controller and both fresh UI author entry checks returned SAFE_TO_START on
+            that clean main with the exact accepted 21 paths and no execution blocker or
+            overlap. Preserve workspace navigation guards, compact settings consumers and
+            old administrator-preview uncertain receipts before any new probe POST.
+            Profile readiness and sizes remain independent of default readiness. Catalogue
+            refresh must not overwrite unsaved settings or imported workflow drafts.
+          author_coordination: >-
+            One controller-owned checkout and index; two disjoint packages of this one
+            selected slice. Author A owns the eleven administrative paths below and sends
+            stable semantic labels and API payloads to author B. Author B owns the ten
+            user/history paths including the entire image-generation e2e file for both
+            administration and user scenarios. Preserve existing shared image props and
+            headless controller callbacks. Authors do not change execution state, backend,
+            contracts, branches, index or each other's files. Each finishes focused checks
+            and self-review, then stops. Controller performs one final convergence,
+            combined gates and independent final-SHA review before ordinary integration.
+          selection: >-
+            Preserve ASA design. Add catalog refresh, concrete compatibility reasons,
+            immutable safe API workflow import with explicit bindings, architecture
+            parameters and sizes, administrator test and separate checked publication.
+            Only actually approved sizes are enabled for users. Saving, refreshing and
+            checking never hide GPU dispatch. Public UI selects published profiles and
+            retains request identity across lost responses. Historical labels come from
+            immutable receipts; unsupported profiles stay isolated.
+          planned_paths:
+            - apps/web/src/admin/AdminAiImages.tsx
+            - apps/web/src/admin/AdminComfyUiPage.tsx
+            - apps/web/src/admin/AdminComfyImageTest.tsx
+            - apps/web/src/admin/AiAdminWorkspace.tsx
+            - apps/web/src/admin/ai-image-workbench.css
+            - apps/web/src/admin/testing/ai-images.spec.ts
+            - apps/web/src/admin/testing/ai-comfyui-connection.spec.ts
+            - apps/web/src/admin/testing/ai-image-workbench.spec.ts
+            - apps/web/src/admin/testing/ai-comfy-image-thread.spec.ts
+            - apps/web/src/admin/testing/ai-admin-connections.spec.ts
+            - apps/web/src/admin/testing/ai-tools-workspace.spec.ts
+            - apps/web/src/ai/AiImageGeneration.tsx
+            - apps/web/src/ai/AiChatPage.tsx
+            - apps/web/src/ai/AiGeneratedImage.tsx
+            - apps/web/src/ai/image-model-label.ts
+            - apps/web/src/ai/image-generation-intent.ts
+            - apps/web/src/ai/image-generation-intent.spec.ts
+            - apps/web/src/ai/ai-image-generation.spec.ts
+            - apps/web/src/ai/ai-generated-image.spec.ts
+            - apps/web/src/ai/ai-image-generation.css
+            - e2e/ai-image-generation.spec.ts
+            - e2e/ai-model-catalog.spec.ts
+            - playwright.ai-chat.config.ts
+          validation: >-
+            Focused admin/user tests, lost-response and owner isolation regressions,
+            uncached Web typecheck/build and browser scenarios for import, architecture
+            controls, probe/publication, historical display/download and shared queue.
+            Apply UI layout acceptance at 1440/1024/390/320 with populated, empty, loading,
+            error, disabled and long-content states. Independent final-SHA review,
+            exact applicable required CI and programme acceptance follow.
+        - id: ASAI-COMFY-ACCEPTANCE-1386
+          issue: 1386
+          scope: guarded asa-test update and real authenticated FLUX and SDXL acceptance
+          status: ready
+          selected_at: '2026-12-01'
+          change_class: L3_CRITICAL
+          implementation_started: false
+          owner_acceptance: pending
+          deployment: not_performed
+          depends_on: [ASAI-COMFY-PROFILES-1386, ASAI-COMFY-ADMIN-1386]
+          preparation: >-
+            Both source predecessors are independently reviewed and integrated. UI merge
+            d5bf36ea has the identical reviewed tree 9214e028; all exact candidate 288 gates
+            and actual 219 browser tests passed. Exact post-main CI and immutable release are
+            still pending at this controller receipt. Keep this slice ready and not
+            started until its activation condition is met; source acceptance alone does
+            not authorize bypassing release checks. The existing asa-test runs the urgent
+            c95a1afb SaveImage release. Authenticated installed UI, multi-owner queue,
+            actual restart persistence and generation time/VRAM remain NOT_RUN. Use
+            ordinary application UI/API and bounded read-only provider observations;
+            no manual live SQL or AI/school configuration changes are selected.
+          preparation_evidence: https://github.com/spikeal8-maker/asa-lab/issues/1386#issuecomment-7299252979
+          activation_condition: >-
+            Begin from final accepted combined source, independent security review,
+            repository gates and immutable release evidence. Use the canonical test
+            installation guarded updater and backup procedure. Do not change school or
+            AI server configuration or manually mutate the working database. Production
+            remains governed separately.
+          planned_paths:
+            - docs/deployment/COMFYUI_LOCAL_IMAGES.md
+            - docs/product/ai/evidence/ASAI_COMFY_1386.md
+          acceptance: >-
+            Record deployed source/image identities and real ASA UI FLUX FP8 and SDXL
+            generation with private display, save and download. Verify two-owner fair
+            queue/isolation, restart-persistent settings, data-only profile import and
+            catalog refresh, incompatible profile isolation, additive API compatibility
+            and immutable old-job recovery without uncertain resubmission. Record actual
+            generation elapsed time separately from queue time and observed VRAM samples;
+            unavailable peak metrics remain unknown. Store redacted evidence and audits
+            in GitHub. A PR, mocks or unit tests do not complete this slice.
+        - id: AI-LOCAL-LLAMACPP-001
+          issue: 1333
+          scope: independent llama.cpp provider, atomic administration and canonical chat integration
+          status: in_progress
+          selected_at: '2026-11-24'
+          source_branch: codex/ai-local-llamacpp-001
+          implementation_started: false
+          owner_acceptance: pending
+          deployment: not_performed
+          demo_status: NOT_RUN
+          change_class: L3_CRITICAL
+          selection: >-
+            Owner explicitly commissions Issue1333: independent llamacpp-local
+            adapter, a separate existing-style page beside local Ollama, automatic
+            authenticated discovery, verified context and tools, atomic checked
+            settings, canonical catalog/access/history/usage/budgets/cancellation
+            and real chat responses. Preserve all other providers and personal
+            defaults. Run focused, browser, regression and exact-source CI plus
+            independent final-candidate review. Existing authorized llama-server
+            inference and test/school network checks are in scope. Private network
+            addresses and secrets remain outside GitHub and browser projections.
+            Deployment uses only the canonical procedure after confirmed
+            acceptance; no automatic merge, acceptance claim, working database
+            mutation or server reconfiguration is authorized by source work.
+          author_coordination: >-
+            One task checkout with three explicitly coordinated disjoint authors:
+            transport/settings, service/SQL/contracts and UI/tests. Controller owns
+            governance, convergence and CI; a new independent reviewer evaluates
+            the final source. Each author confirms exact paths before editing.
         - id: ASAI-LOCAL-CLEAN-TRANSITION-001
           issue: 373
           scope: guarded clean database and bucket transition of existing local review installation
@@ -14981,10 +15452,34 @@ parallel_lanes:
         baseline_evidence: GitHub run 45054878547, job 137309100945 and artifact 14767501827. Full-viewport PNG 3 captured 100 after the live 000 phase ended.
         prior_candidate_evidence: GitHub run 44997923367, artifact 14745276183, records all seven native PNGs and the complete D2–D4 scenario on its own SHA.
         scope: Apply only the prepared D2–D4 test orchestration and keep all native pixels, loaded-image geometry, same-generation electrical witnesses, Save, Reset, reopen, phase order, pace, timeouts and thresholds.
+      d2_worker_composition_selection:
+        accepted_main_at_selection: 7ba020057a2650731df6df5ef0ad0e9136b7df65
+        d2_candidate: 3c84cd9884d2a95467bf08b24cb0830c5eb83d38
+        worker_candidate: 18fd0fd3eaad0a9ee2d22995746d707d1c4aadeb
+        diagnostic_remote_ref: codex/electronics-d2-worker-composition-649
+        source_paths:
+        - e2e/electronics-ready-cadence.spec.ts
+        - contexts/electronics/domain/arduino-circuit-scheduler.ts
+        scope: >-
+          In the existing approved D2 Windows checkout with its recorded author branch, run
+          preflight for these two paths. Compose exactly the candidate acquisition and scheduler
+          file blobs on accepted main and verify the exact two-path diff. Preserve the peer and
+          both existing PR remote refs. After independent source review publish only the diagnostic
+          ref for CI. The reviewed scheduler blob is permitted here solely for composition.
+        evidence: >-
+          The original D2 candidate corrected the seven native PNGs while visible phase duration
+          still failed. The Worker candidate passed delay(1) and millis in strict run 45077985438
+          but retained the original PNG capture failure and two visible cadence failures.
+        qualification: >-
+          Run the existing Classroom d13-v3 browser profile once on the exact composition and
+          require all seven native PNGs, timing, Reset, five saves and the cookies-only reopen.
+          If focused qualification passes, run the unchanged strict-real-time profile on the
+          same SHA and record the complete result. Preserve all physics, checks and thresholds.
+          This diagnostic does not grant merge, owner acceptance, workflow edits or deployment.
       next_action: >-
-        Publish this registry-only coordination in main, then run exact-path preflight from the approved isolated author
-        worktree before applying the prepared D2–D4 acquisition repair. Require independent review and exact source browser
-        verification under the existing qualification rules.
+        After the registry selection is in main, verify the approved isolated checkout and peer,
+        freeze and review the exact composition, then obtain browser evidence on its diagnostic ref.
+        Review that evidence separately before any change to either product PR.
     previous_task:
       id: TASK-ELECTRONICS-CLASSROOM-D13-001
       issue: 638
@@ -18848,6 +19343,1570 @@ parallel_lanes:
       - docs/product/electronics/tasks/TASK-ELECTRONICS-ROBOTICS-PORTAL-001.md
       - docs/product/electronics/tasks/TASK-ELECTRONICS-ROBOTICS-FIELD-002.md
     task:
+      id: TASK-ELECTRONICS-ROBOTICS-EDITABLE-RAMP-NATIVE-STATIC-001
+      issue: 1071
+      branch: main
+      base_branch: main
+      pr: null
+      pr_draft: false
+      status: ready
+      program: ROBOTICS-FIELD-CORE-001
+      slice: E1-EDITABLE-RAMP-NATIVE-STATIC
+      profile: TEST_ONLY
+      checkpoint: e1_test_only_editable_ramp_native_static_selected
+      owner_acceptance: pending
+      owner_authorization: The owner requested a real configurable ramp in the ordinary Field and an Arduino-driven
+        climb. Select one prerequisite to determine whether the accepted metric ramp geometry compiles to the same
+        native contact surface before a separately selected motion experiment. Source implementation begins after
+        protected canonical integration and fresh exact source preflight.
+      registration_baseline:
+        main: d802293e00dfcddf7c701cc7eeb6ca1a4fbd19e4
+        tree: ccc83548b9933a675151e2fd037b6b06062fa66e
+        preserved_task: parallel_lanes.robotics.historical_editable_ramp_portable_passive_task
+        passive_result: parallel_lanes.robotics.editable_ramp_portable_passive_result
+      specification:
+        path: docs/product/robotics/FIELD_CORE_SPEC.md
+        sha256: 0724664b31fd6ae6934aab31ce531fbfac06e2aaa08e0661dd2fb2daaf728cc3
+        requirements:
+        - REQ-ENG-01
+        - REQ-TERR-01
+        - REQ-TERR-02
+        - REQ-DEL-05
+      scope: Compare the compiled shape and zero-time setup of two finite ramp geometries on the pinned MuJoCo AOT
+        engine. This is a Node-only position and contact readback with mj_forward. The ordinary project, live
+        circuit and physical clock are outside this slice.
+      planned_paths:
+      - tests/robotics/field-core-qualification/editable-ramp-native-static.fixture.json
+      - tests/robotics/field-core-qualification/editable-ramp-native-static.spec.ts
+      immutable_sources:
+        geometry: tests/robotics/field-core-qualification/editable-ramp-geometry.ts
+        geometry_sha256: 80d21f82acc576990b825b588adb539bcdd9aef7a784e45dab332eec177ff848
+        experimental_source: 1bc8d27869fbada6a1740dc9e4e5996e68c8d322
+        experimental_fixture: apps/web/src/robotics/testing/editable-ramp-live/scene.fixture.json
+        experimental_fixture_sha256: 8f3d168218bba0cffc81f570abc3fdd692dbeab863237c5f60a3daabea18f142
+        full_xml_reference:
+          baseline5: acc67614d9a64117311867895679719ac1c9bd5031ee2e2718e7ad41d94673c0
+          edited6: 1ee655c8017d4663535826baab43af8e9fdbe5fc26db72b28c5bb06f139a69b2
+        artifact_origin: parallel_lanes.robotics.historical_e1_task.aot_worker_csp_result
+      engine_admission:
+        version: 4.0.0
+        upstream: ac60eae30fa7e0d31315c38d9476752fb81be67e
+        glue: {file: mujoco.js, bytes: 331846, sha256: 9507aabcc8d80deea66e7f93053092a98857381f087ff0a7e19cefe412ccc1d8}
+        wasm: {file: mujoco.wasm, bytes: 11229000, sha256: d2caf28d73afa997a2534ef0aa940587757c16797653bf476c22994bd2405241}
+        declarations: {file: mujoco.d.ts, bytes: 151568, sha256: 779287fbb2f116717d533055c737ecf3453e9007e9fea26453ff0464c2cb69ff}
+        license: {file: LICENSE, bytes: 11358, sha256: cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30}
+        build_receipt: {file: build-receipt.json, bytes: 15869, sha256: c065ffc9b16ccaa5ed4c9798f5f962fbfe2476526de016d158abdc2c669ea4e9}
+        browser_receipt: {file: browser-receipt.json, bytes: 449526, sha256: 70262f08f232705bbacf5050c095c6d35cf3f2a6bb0edb5bfc7ca12285b6b3b5}
+        precondition: Verify exact bytes, licence, same-object manifest linkage and exact source, fixture and XML
+          pins before native import. Require independent HIGH on actual selected source and HIGH on the artifact
+          set. Only then may the controller explicitly admit one new counted native program using a fresh guard
+          and exclusive external receipt. Default and protected source CI remain pure with native unexecuted.
+      geometry:
+        common: {run_m: 0.8, base_thickness_m: 0.05, y_m: 0, z_m: 0, heading_rad: 0}
+        baseline5: {angle_deg: 5, width_m: 1.0, rise_m: 0.0699909308207392, x_m: 0}
+        edited6: {angle_deg: 6, width_m: 0.8, rise_m: 0.08408338821254119, x_m: 0.02}
+        origin: Lower-end centre. Derive authored vertices, indexed faces and profile from the unchanged pure helper.
+          Verify fixed horizontal run, Y/depth and floor datum, with the selected X, width and rise deltas.
+        fixture_boundary: Reuse the reviewed pure scene geometry specification, without importing its stand, coupled
+          model builder or Worker. Focused static XML may use a floor and purpose-built support and positive-clearance
+          witnesses instead of the full rover scene. Pin both actual XMLs and their independent analytical oracles
+          before acquisition. Only use the full XML reference digests when those exact bytes are compiled.
+      native_limits:
+        order: [baseline5, edited6]
+        module_initializations: 1
+        models_total: 2
+        data_total: 2
+        max_concurrent_worlds: 1
+        forward_calls_per_world: 1
+        native_time_advances: 0
+        native_step_calls: 0
+        execution: Isolated local Node process with reviewed local inputs and an external bounded receipt. No
+          browser, listener, socket, service, fetch, Worker, 4630 startup or mount. Capture first failing stage with
+          attempted and returned counters and cleanup before assertion failure. Do not rerun a dispatched program
+          under this selection or revive an earlier consumed opt-in.
+      verification:
+        pure: Verify finite cases, prescribed changes and angle consistency, exact file and XML pins, the native
+          transform and order-independent vertex oracle, signed support and positive-clearance witnesses, and
+          fail-closed missing or foreign inputs. Default tests perform no native import or initialization.
+        native: Read actual compiled Float32 mesh vertices, indices and Float64 world geom pose. Reconstruct
+          vertices with the actual geom rotation/translation and compare one-to-one to authored corners with
+          reindexing. Verify finite rigid transform, center, top normal, footprint and slope. Use the existing
+          2e-6 m compiled-vertex allowance and freeze other quantitative tolerances in the fixture before running.
+          Use actual native finite face/contact observations with a deliberate interior support witness and an
+          analytically separated control in each case. Read model, contacts, warnings and resource ownership.
+          Prove unchanged zero time, qpos and qvel around mj_forward with zero integration calls. Record source,
+          tree, runtime and exact admitted inputs, transformed geometry, pair and clearance measurements,
+          deltas and resource ledger. Independently recompute the resulting local receipt and file digests.
+        gates: 'Registration: sole-path PLAN/control, YAML formatting, full byte and semantic inverse, actual
+          pnpm validate:electronics-agent-docs and pnpm gate:governance. Source: exact two-path PLAN,
+          focused pure/style/type/regression gates and protected exact-SHA CI. A separate counted native receipt
+          and independent source/artifact and raw-evidence review are required for static native acceptance.'
+      constraints:
+      - Only the two listed tests are selected. Preserve previous source, results and original
+        ROBOTICS-FIELD-CORE-D01-D02 binding. Keep all legacy code and admission guards unchanged. No new
+        engine builds, dependency changes, native time integration or load paths, compiled binary commits,
+        product schema, persistence, normal palette, production viewer, runtime, Worker, API, database,
+        deployment or new workflows. Existing 4630 and all historical acquisitions remain separate.
+      - Static parity only supports a later separately selected dynamic trial. It records no wheel movement,
+        Arduino drive, can tip, quantitative hardware result, E2/E6/E7 delivery or D01/D02 closure. No owner
+        acceptance, release claim or deployment is selected.
+      context_hints:
+      - docs/product/robotics/FIELD_CORE_SPEC.md
+      - docs/product/robotics/FIELD_CORE_START.md
+      - docs/product/electronics/tasks/TASK-ELECTRONICS-ROBOTICS-FIELD-CORE-E1-001.md
+      deployment: not_authorized
+      database_actions: not_authorized
+    historical_editable_ramp_portable_passive_task:
+      id: TASK-ELECTRONICS-ROBOTICS-EDITABLE-RAMP-PORTABLE-PASSIVE-001
+      issue: 1071
+      branch: main
+      base_branch: main
+      pr: null
+      pr_draft: false
+      status: ready
+      program: ROBOTICS-FIELD-CORE-001
+      slice: E1-EDITABLE-RAMP-PORTABLE-PASSIVE
+      profile: TEST_ONLY
+      checkpoint: e1_test_only_editable_ramp_portable_passive_selected
+      owner_acceptance: pending
+      owner_authorization: The owner asked for a ramp in the normal Field catalogue, editable by width, height and
+        slope and placeable from all Field views. This selects one independent, portable TEST_ONLY geometry and
+        placement proof before the dependent E2/E6 product work. Implementation begins after protected canonical
+        integration and fresh exact source preflight.
+      registration_baseline:
+        main: a98d0e30f07c4315edb2e2b0926cc7a241e3a886
+        tree: 2246e17217fb7b360eb9472778711fab62afea69
+        preserved_task: parallel_lanes.robotics.historical_electronics_observer_task
+        observer_result: parallel_lanes.robotics.electronics_observer_result
+      specification:
+        path: docs/product/robotics/FIELD_CORE_SPEC.md
+        sha256: 0724664b31fd6ae6934aab31ce531fbfac06e2aaa08e0661dd2fb2daaf728cc3
+        requirements:
+        - REQ-TERR-01
+        - REQ-TERR-02
+        - REQ-DEL-02
+        - REQ-DEL-05
+      scope: In a test-only browser surface, place and configure a single finite ramp from the actual palette using
+        trusted browser gestures. Prove the Top, Perspective and Side projections from one engine-independent metric
+        geometry. Exercise the flow with an in-process Playwright route and local audited resources.
+      planned_paths:
+      - apps/web/src/robotics/testing/editable-ramp-live/passive.html
+      - apps/web/src/robotics/testing/editable-ramp-live/passive.ts
+      - apps/web/src/robotics/testing/editable-ramp-live/passive.browser.mjs
+      - apps/web/src/robotics/testing/editable-ramp-live/passive.spec.ts
+      immutable_sources:
+        geometry: tests/robotics/field-core-qualification/editable-ramp-geometry.ts
+        geometry_sha256: 80d21f82acc576990b825b588adb539bcdd9aef7a784e45dab332eec177ff848
+        experimental_reviewed_source: 1bc8d27869fbada6a1740dc9e4e5996e68c8d322
+        experimental_reviewed_tree: 243cbd9fd6c2dbdd3d75002696da8f0006e20005
+        experimental_pr: https://github.com/spikeal8-maker/asa-lab/pull/1340
+        historical_task: parallel_lanes.robotics.historical_editable_ramp_live_task
+        historical_checkpoint: parallel_lanes.robotics.editable_ramp_live_priority_checkpoint
+      disk_replay_receipt:
+        source: 1bc8d27869fbada6a1740dc9e4e5996e68c8d322
+        mode: Read-only replay of preserved R5 binary and JSONL on disk.
+        binary: {file: qualification.bin, bytes: 159423000, sha256: b791e3fe84a6ed043ff55a7a6b84466fbd22d22cba2d29b1fc40fb4280c63318}
+        jsonl: {file: qualification.jsonl, bytes: 279148, sha256: 3ade031c727a327ab9d82de4f09bd43ec51ea49600ded8cb3374dc7b4baa8735}
+        historical_intervals: 40180
+        replay_tests: {passed: 24, skipped: 1, total: 25}
+        new_native_steps: 0
+        limit: Recorded replay evidence only. The earlier R5 interpretation and all archived physical and causal
+          outcomes keep their original scope and status. The passive browser proof is pending.
+      ux_acceptance:
+      - Show a continuously present metric field with a visibly distinct finite ramp, true slope and solid profile.
+        Reuse the immutable pure geometry for plan, profile and the 3D wedge. Placement changes only the ramp
+        anchor; the field and any fixed reference geometry stay fixed.
+      - Use a real palette control with transient placement feedback that reflects the actual pointer and rendered
+        bounds. Place in Top and Perspective using the live camera projection to the floor. Side preserves an
+        explicit, displayed Y depth and derives horizontal X from its live X/Z camera; the vertical cursor cannot
+        change the floor height. Use the same ramp and editing state across view changes.
+      - Show width and rise in metres and angle in degrees. Derive the angle with atan2(H,L), keep the horizontal
+        run L fixed during angle edits and recompute rise with H=L*tan(theta). Reject invalid geometry and
+        out-of-footprint placement atomically. Clear transient drag state on cancellation or viewport exit.
+      constraints:
+      - Only the four listed TEST_ONLY files may be added. Read the existing pure geometry helper without changing
+        its bytes. Use the reviewed experimental source for reference. The historical seven stand files and guard
+        semantics remain preserved at their exact source. Do not import stand.ts, scene.ts or ramp.worker.ts into
+        the passive surface or weaken the legacy 4630 runner.
+      - The passive entry uses a reserved .invalid origin fulfilled entirely by a bounded in-process Playwright
+        route. Admit only its exact local test resources and record or reject other requests. No listening port,
+        service, API, account, database, Docker, 4630 startup, native assets, native module or Worker creation,
+        model initialization, native steps, or physical command route.
+      - No application routes, normal editor/catalogue, project/schema/persistence, runtime, platform/bridge,
+        dependency, deployment or test workflow changes. Preserve ROBOTICS-FIELD-CORE-D01-D02 at its original E1
+        binding and all historical evidence. Future normal persisted and physically traversable ramp work remains
+        subject to E2/E6/E7 dependencies and separate protected selection. This slice grants no owner acceptance,
+        deployment or release claim.
+      verification:
+        pure: Check finite geometry, dimensions and transformed footprint, fixed-run round trips and valid or
+          rejected edit and placement cases against the same immutable geometry contract.
+        browser: Run the new test-only Playwright entry by an in-process route. Record exact source/tree,
+          capabilities, Chromium revision, delivered request and resource counts, pane/canvas bounds, genuine
+          pointer events, camera and independent coordinate readback, one shared anchor and derived mesh,
+          before/after measurements, screenshots for all three views, and result hashes/sizes. Require width,
+          height and angle edits, Top/Perspective/Side native placement, invalid footprint and input, cancel and
+          viewport-exit cases with no hidden change. Prove no external connections, Worker or native resource
+          admissions, model initialization or steps. Preserve the legacy runner, its guarded tests and receipts.
+        gates: 'Registration: sole-path PLAN, control-plane, YAML format, full byte and semantic inverse,
+          pnpm validate:electronics-agent-docs and pnpm gate:governance. Source: scoped PLAN, focused pure gates,
+          exact portable browser receipts, and independent review on the exact candidate. Native verification and
+          owner installation remain pending.'
+      context_hints:
+      - docs/product/robotics/FIELD_CORE_SPEC.md
+      - docs/product/robotics/FIELD_CORE_START.md
+      - docs/product/electronics/tasks/TASK-ELECTRONICS-ROBOTICS-FIELD-CORE-E1-001.md
+      deployment: not_authorized
+      database_actions: not_authorized
+    editable_ramp_portable_passive_result:
+      scope: TEST_ONLY
+      source: 2ea214a08a46ae6e2aa4f565f934f16140b218a4
+      source_tree: ccc83548b9933a675151e2fd037b6b06062fa66e
+      source_pr: https://github.com/spikeal8-maker/asa-lab/pull/1381
+      protected_merge: d802293e00dfcddf7c701cc7eeb6ca1a4fbd19e4
+      required_job: https://github.com/spikeal8-maker/asa-lab/actions/runs/46138889395/job/140967661937
+      required_conclusion: SUCCESS
+      general_run: https://github.com/spikeal8-maker/asa-lab/actions/runs/46138889395
+      publication_regression_job: https://github.com/spikeal8-maker/asa-lab/actions/runs/46138889438/job/140960287388
+      publication_regression_conclusion: SUCCESS
+      local_exact_source:
+        robotics_tests: {passed: 521, total: 521}
+        nx_typecheck_tasks_fresh: 8
+        nx_build_tasks_fresh: 8
+        browser_receipt: {file: passive-browser-receipt.json, bytes: 65142, sha256: b6551fb4a1b0c0cc7ee2eed2d821baa9c026a18e4fa894f47fc20eb521f54698}
+        result: PASS
+      scope_limit: Exact browser evidence covers the isolated ramp placement and editing surface with zero native
+        initialization or steps. The Publication job is the existing ordinary product regression. No application
+        ramp, persisted terrain, physical motion or deployment was accepted.
+    historical_electronics_observer_task:
+      id: TASK-ELECTRONICS-ROBOTICS-ELECTRONICS-OBSERVER-001
+      issue: 1071
+      branch: main
+      base_branch: main
+      pr: null
+      pr_draft: false
+      status: ready
+      program: ROBOTICS-FIELD-CORE-001
+      slice: E3-ELECTRONICS-OBSERVER
+      profile: UI_ONLY
+      checkpoint: ui_only_e3_electronics_observer_selected
+      owner_acceptance: pending
+      owner_authorization: The owner clarified that the Electronics tab must show the full working schematic on
+        the right, with an adjustable narrow panel on the left for the real Field cameras and a rotatable Robot.
+        This selects the Electronics layout and its observation interactions after protected Perspective palette
+        delivery. Implementation begins after protected canonical integration and fresh exact source preflight.
+      registration_baseline:
+        main: 00276d061d0aa56e3bedb00189f23ec114d400b6
+        perspective_source: 3a959c5f0c6a3daff1023ad7c97bf87af31a3d1a
+        perspective_pr: https://github.com/spikeal8-maker/asa-lab/pull/1375
+        preserved_task: parallel_lanes.robotics.historical_perspective_place_task
+        perspective_result: parallel_lanes.robotics.perspective_place_result
+      specification:
+        path: docs/product/robotics/FIELD_CORE_SPEC.md
+        sha256: 0724664b31fd6ae6934aab31ce531fbfac06e2aaa08e0661dd2fb2daaf728cc3
+        requirements:
+        - REQ-UI-02
+        - REQ-UI-04
+        - REQ-UI-05
+        - REQ-UI-08
+        - REQ-CAM-05
+        - REQ-LAYOUT-01
+        - REQ-DEL-02
+      scope: On Electronics, give the existing full live schematic and its tooling the flexible main area on the
+        right. Place an adjustable compact observation panel on the left with Field and Robot choices. Reflow the
+        existing Field and Robot viewports without duplicating scenes, controllers or project/runtime state.
+        Preserve the separate Code layout and the full Field and Robot workspaces.
+      planned_paths:
+      - apps/web/src/robotics/RoboticsLab.tsx
+      - apps/web/src/robotics/RobotAssemblyPanel.tsx
+      - apps/web/src/robotics/RobotFieldEditor.tsx
+      - apps/web/src/robotics/robotics.css
+      - apps/web/src/robotics/testing/robotics-lab.spec.ts
+      - e2e/robotics-projects.spec.ts
+      conditional_paths:
+        apps/web/src/robotics/RobotFieldEditor.tsx: Only narrow observer camera controls or observation behavior.
+        apps/web/src/robotics/testing/robotics-lab.spec.ts: Only focused layout, width, visibility and focus regressions.
+      ux_acceptance:
+      - Keep the real production WorkbenchStage, component library, schematic tools, keyboard and pointer editing
+        in the right main area. Anchor the existing Electronics Code drawer to that area and preserve its document,
+        read/write ownership and runtime. Keep Serial observation and status accessible with either left selection.
+      - The left panel starts narrow and resizes by pointer and keyboard with accessible limits. Persist its width
+        independently of the Code split width and preserve a usable primary schematic area. Compact workspace shows
+        one accessible pane at a time, with schematic and observation choices and remembered Field or Robot
+        selection. A compact width clamp cannot overwrite an explicit wide preference.
+      - Field uses the existing active Field with Top, Perspective and Side, navigable pan and zoom, and the
+        calibrated ruler. The real primary camera and scale controls remain reachable at the actual panel width,
+        including beside the wide schematic. Robot uses the existing genuine 3D view with pointer orbit and camera
+        controls. Hide assembly forms only in observation. Preserve full Robot construction on its own tab.
+      - Switch left selection and resize without remounting viewports or resetting camera, pause time, live pose,
+        project, undo or schematic selection. Suspend hidden rendering and clear transient drag or shortcut
+        ownership so the hidden pane cannot take a mutation. Focus goes to a usable control when opening either
+        compact pane. Preserve main navigation, project reload/save and the existing Code-to-Field workspace.
+      constraints:
+      - Only the listed existing paths may change. Preserve current route, access/publication conditions,
+        circuit/grid and Arduino behavior, project/schema, physics, engines and scaling math. The full Field
+        keeps its current authoring, including native palette gestures in Perspective. Shared grid independence,
+        direct Code-on-Field and its mode-specific widths, terrain and native physics are separate.
+      - All earlier tasks, results and physical FAIL/GAP evidence remain immutable. ROBOTICS-FIELD-CORE-D01-D02
+        keeps its original E1 binding and blocks. No new service or address, stand startup, production update,
+        deployment, database mutation, release claim, owner acceptance or physics acceptance is selected.
+      verification:
+        pure: Preserve existing Robotics regression checks and cover separate width constraints and persistence
+          behavior, layout routing, visible-pane focus, and activation/ownership handoff where pure checks apply.
+        product: Use the normal account project and prove layout bounds with Electronics left/right in the
+          intended order, the full functional schematic, Code drawer and Serial access, in-pane camera targets,
+          calibrated Scale/Side, real pointer Robot orbit, and no hidden focus or shortcut mutation. Validate
+          actual instance/camera continuity, paired unchanged paused clock/pose/source, and schematic/project state.
+        browser: Extend the existing exact-source built ordinary project journey. Measure narrow observer and main
+          Stage bounds at1440px and camera hit targets at the actual left width. Choose all three Field cameras,
+          exercise pan and independent zoom, and rotate the real Robot WebGL camera using ordinary pointer input.
+          Compare camera readbacks before and after left-tab and workspace transitions. Exercise pointer and
+          keyboard resize, compact switches at320px followed by return to wide and saved-project reload. Preserve
+          prior Field, Circuit, Code, Perspective palette and publication assertions.
+        gates: 'Registration: sole-path PLAN/control, YAML formatting and full byte/semantic inverse, actual pnpm
+          validate:electronics-agent-docs and pnpm gate:governance. Candidate: fresh focused types/build and pnpm
+          test:robotics, changed-file lint/format, independent review and protected General and
+          pnpm gate:projects-publication:browser proofs at exact source SHA.'
+      context_hints:
+      - docs/product/robotics/FIELD_CORE_SPEC.md
+      - docs/product/robotics/FIELD_CORE_START.md
+      - docs/product/robotics/README.md
+      deployment: not_authorized
+      database_actions: isolated_ci_tests_only
+    electronics_observer_result:
+      scope: UI_ONLY
+      source: 2c21dedd8cea2188dd45433a186e88696d1501c6
+      source_tree: 2246e17217fb7b360eb9472778711fab62afea69
+      source_pr: https://github.com/spikeal8-maker/asa-lab/pull/1377
+      protected_merge: a98d0e30f07c4315edb2e2b0926cc7a241e3a886
+      required_job: https://github.com/spikeal8-maker/asa-lab/actions/runs/46071709936/job/140760075148
+      required_conclusion: SUCCESS
+      built_browser_job: https://github.com/spikeal8-maker/asa-lab/actions/runs/46071709933/job/140750070990
+      built_browser_conclusion: SUCCESS
+      built_robotics_journeys: {passed: 6, total: 6}
+      artifact:
+        url: https://github.com/spikeal8-maker/asa-lab/actions/runs/46071709933/artifacts/15233264278
+        bytes: 46162569
+        sha256: 896ea883d6ed100ecee0f39303fd0abb8c2a8a2589614e278fa900ffb6e12d83
+      scope_limit: Protected Electronics observer and existing Field, Robot, Circuit and publication browser
+        evidence. Owner stand and physical terrain/runtime acceptance remain open.
+    historical_perspective_place_task:
+      id: TASK-ELECTRONICS-ROBOTICS-PERSPECTIVE-PLACE-001
+      issue: 1071
+      branch: main
+      base_branch: main
+      pr: null
+      pr_draft: false
+      status: ready
+      program: ROBOTICS-FIELD-CORE-001
+      slice: E3-PERSPECTIVE-PLACE
+      profile: UI_ONLY
+      checkpoint: ui_only_e3_perspective_palette_placement_selected
+      owner_acceptance: pending
+      owner_authorization: The owner requested dragging objects from the palette directly onto the field while
+        working in 3D and asked to finish unmet editor interactions. This selects native palette placement for four
+        existing object kinds in the same Perspective field after protected compact camera and Side ruler delivery.
+        Implementation begins after protected canonical integration and fresh exact source preflight.
+      registration_baseline:
+        main: 60964cc4b2fe6aee131249567ac354b153fb8f02
+        zoom_source: 533bb795b093451bf975057e844f70b6972a2a5b
+        zoom_pr: https://github.com/spikeal8-maker/asa-lab/pull/1368
+        preserved_task: parallel_lanes.robotics.historical_compact_field_zoom_task
+        zoom_result: parallel_lanes.robotics.compact_field_zoom_result
+      specification:
+        path: docs/product/robotics/FIELD_CORE_SPEC.md
+        sha256: 0724664b31fd6ae6934aab31ce531fbfac06e2aaa08e0661dd2fb2daaf728cc3
+        requirements:
+        - REQ-CAT-01
+        - REQ-CAT-02
+        - REQ-CAM-02
+        - REQ-DEL-02
+      scope: Support native placement of the existing wall, ball, can and block from the existing Field palette
+        into the same active interactive Perspective viewport. Project real viewport pointer coordinates through
+        the live camera onto z=0 and reuse canonical bounds, snapping, footprint, validation and authoring. Draw
+        one temporary non-pickable candidate in that viewport from the existing mesh builders.
+      planned_paths:
+      - apps/web/src/robotics/RobotFieldEditor.tsx
+      - apps/web/src/robotics/RobotFieldSpatialView.tsx
+      - apps/web/src/robotics/field-spatial-scene.ts
+      - apps/web/src/robotics/testing/robotics-field-spatial.spec.ts
+      - e2e/robotics-projects.spec.ts
+      - apps/web/src/robotics/testing/robotics-field-dock.spec.ts
+      - apps/web/src/robotics/robotics.css
+      conditional_paths:
+        apps/web/src/robotics/testing/robotics-field-dock.spec.ts: Only focused native palette and mode ownership regressions.
+        apps/web/src/robotics/robotics.css: Only scoped drag cursor, feedback status or existing viewport interaction styling.
+      ux_acceptance:
+      - Drag wall, ball, can or block from its existing real palette item into Perspective and stay in the same view
+        and camera. Suppress the browser card screenshot with the existing empty drag image technique, and show the
+        actual-size translucent geometry with a clear validity cue. Build one transient render-only candidate from
+        the existing mesh shapes. Its visibility is independent of saved source, runtime, undo history and picking.
+        Update or dispose it with the real viewport lifecycle without replacing the world or starting another renderer.
+      - A valid drop commits exactly one validated real object at the demonstrated canonical anchor and keeps the
+        Perspective camera. Off-field, off-viewport, invalid footprint, no valid intersection, foreign drag, canceled
+        drag, hidden/inactive view, unavailable WebGL and running or paused edit locks cannot commit. Leaving, Escape,
+        drag end, view changes and context loss clear candidate, transient feedback and ownership without a hidden edit.
+      - Preserve the existing Top drag/edit and select-then-place path, perspective motion of existing items, dock,
+        common header and compact primary camera controls. Freehand and stamp retain their current Top authoring
+        route. Side remains a view for inspection, with its calibrated borderless ruler and a truthful placement cue.
+        Select-then-place continues to be available for keyboard and touch through the existing Top workflow.
+      constraints:
+      - Only the listed existing paths may change. Keep existing camera math and interactions, stored world
+        format/schema and ids, source/mutation ownership, user data/save, circuit/Arduino/runtime/Worker behavior,
+        and lesson/publication gates. Preserve the existing lazy WebGL boundary and guarded browser initialization.
+      - Do not introduce ramp, platform, bridge, additional terrain, collider or model changes, native engine or
+        acquisition, production installation, stand startup, deployment or database mutation. All earlier results
+        and physical FAIL/GAP evidence remain immutable history. ROBOTICS-FIELD-CORE-D01-D02 keeps its original E1
+        binding and blocks. No owner acceptance, release claim or full physics acceptance is selected.
+      verification:
+        pure: Exercise the actual ground-plane projection and native lifecycle boundary, supported kinds, geometry
+          parity, unpickable preview and exactly one canonical commit on a valid drop. Preserve existing focused
+          camera, DOM ownership, Top and Side regression checks.
+        browser: Extend the existing exact-source built ordinary project proof. Use real native palette drag/drop
+          into the saved account Perspective viewport. Independently compare the actual canvas rect/projection and
+          camera readback to final native event coordinates, and verify temporary geometry before drop, no source
+          write during hover or cancellation, one validated placement, geometry and camera continuity, Undo/Redo,
+          save and reopen. Exercise all four kinds and invalid or out-of-viewport/canceled drags with no history
+          mutation. Keep existing Top, Side, compact toolbar, split, Arduino and immutable publication assertions.
+          Record actual browser evidence, without fabricated events or a synthetic physics/render fixture.
+        gates: 'Registration: sole-path PLAN/control, YAML formatting and full byte/semantic inverse, actual pnpm
+          validate:electronics-agent-docs and pnpm gate:governance. Candidate: fresh focused types/build and pnpm
+          test:robotics, changed-file lint/format, independent review and protected General and
+          pnpm gate:projects-publication:browser proofs at exact source SHA. No new service, port or database.'
+      context_hints:
+      - docs/product/robotics/FIELD_CORE_SPEC.md
+      - docs/product/robotics/FIELD_CORE_START.md
+      - docs/product/robotics/README.md
+      deployment: not_authorized
+      database_actions: isolated_ci_tests_only
+    perspective_place_result:
+      observed_on: '2026-11-27'
+      status: PROTECTED_SOURCE_AND_BUILT_BROWSER_VERIFIED_UI_ONLY
+      source: 3a959c5f0c6a3daff1023ad7c97bf87af31a3d1a
+      source_tree: 929a3e9953a4075af51d6603634f0afdc34e8ded
+      merge: 00276d061d0aa56e3bedb00189f23ec114d400b6
+      merge_tree: 929a3e9953a4075af51d6603634f0afdc34e8ded
+      pr:
+        number: 1375
+        url: https://github.com/spikeal8-maker/asa-lab/pull/1375
+        state: MERGED
+      required:
+        head: 3a959c5f0c6a3daff1023ad7c97bf87af31a3d1a
+        attempt: 1
+        conclusion: SUCCESS
+        url: https://github.com/spikeal8-maker/asa-lab/actions/runs/46057360907/job/140714724390
+      browser:
+        head: 3a959c5f0c6a3daff1023ad7c97bf87af31a3d1a
+        conclusion: SUCCESS
+        url: https://github.com/spikeal8-maker/asa-lab/actions/runs/46057360801/job/140703110677
+        journeys_passed: 6
+        artifact_id: 15227194835
+        artifact_name: public-projects-3a959c5f0c6a3daff1023ad7c97bf87af31a3d1a
+        artifact_url: https://github.com/spikeal8-maker/asa-lab/actions/runs/46057360801/artifacts/15227194835
+        artifact_bytes: 45607397
+        artifact_sha256: 2e99d22728eca90c8f86fa17f273ec7c75ea476c937d6701b83bcfd9051635b4
+      local_exact_source:
+        robotics_tests_passed: 516
+        robotics_tests_total: 516
+        nx_typecheck_tasks_fresh: 8
+        nx_build_tasks_fresh: 8
+      scope: Native placement of wall, ball, can and block into the existing Perspective Field using canonical
+        ground projection and a transient unpickable mesh. Exact built proof covers actual palette drags,
+        committed and canceled paths and the preserved project journeys.
+      owner_acceptance: pending
+      physical_acceptance: unchanged
+      deployment: not_run
+    historical_compact_field_zoom_task:
+      id: TASK-ELECTRONICS-ROBOTICS-COMPACT-FIELD-ZOOM-001
+      issue: 1071
+      branch: main
+      base_branch: main
+      pr: null
+      pr_draft: false
+      status: ready
+      program: ROBOTICS-FIELD-CORE-001
+      slice: E3-COMPACT-FIELD-ZOOM
+      profile: UI_ONLY
+      checkpoint: ui_only_e3_compact_field_zoom_selected
+      owner_acceptance: pending
+      owner_authorization: The owner requested rechecking the still-incomplete ordinary Robotics interface and continuing
+        the visual programme. This selects the compact Field camera controls and the Side ruler appearance after the
+        protected split workspace delivery. Implementation begins after protected canonical integration and fresh exact
+        source preflight.
+      registration_baseline:
+        main: 5fcfe2ed373141e715f3eeccb0bf543f8b5e07d2
+        split_source: c7b72092bc85c4decd1de11cee49cf00e1af847a
+        split_pr: https://github.com/spikeal8-maker/asa-lab/pull/1366
+        preserved_task: parallel_lanes.robotics.historical_split_workspace_task
+        split_result: parallel_lanes.robotics.split_workspace_result
+      specification:
+        path: docs/product/robotics/FIELD_CORE_SPEC.md
+        sha256: 0724664b31fd6ae6934aab31ce531fbfac06e2aaa08e0661dd2fb2daaf728cc3
+        requirements:
+        - REQ-UI-04
+        - REQ-CAM-05
+        - REQ-LAYOUT-01
+        - REQ-DEL-02
+      scope: Keep the existing Field camera choices, zoom decrease/increase and current scale in the same toolbar
+        and immediately reachable on narrow screens in the actual Field editor. Restyle only the Side ruler to show
+        its calibrated line and value without the filled frame. This is a presentation slice.
+      planned_paths:
+      - apps/web/src/robotics/RobotFieldEditor.tsx
+      - apps/web/src/robotics/robotics.css
+      - apps/web/src/robotics/testing/robotics-field-dock.spec.ts
+      - e2e/robotics-projects.spec.ts
+      conditional_paths:
+        apps/web/src/robotics/testing/robotics-field-dock.spec.ts: Only focused control, reachability and ruler
+          presentation regressions.
+      ux_acceptance:
+      - At320px the user can choose Top, Perspective or Side and immediately reach the existing zoom decrease/increase
+        controls and current zoom value without horizontal scrolling. Use one existing Field toolbar with one set of
+        camera and zoom actions. A responsive arrangement may wrap inside that toolbar and keep secondary actions
+        in its existing scrolling area. Keep focus order meaningful and actions reachable by pointer and keyboard.
+      - Apply to the actual full Field editor for standalone and normal account, and the same Field in the open
+        compact split pane. Wide split keeps independent editor and field zoom. Resize and layout changes retain the
+        same viewport and chosen camera, zoom, selection, focused project and live paused pose/time; do not reinitialize
+        the controller or renderer.
+      - Place the Side ruler along the bottom with its existing calibrated line and value, readable without its filled
+        pill or frame. Preserve metric geometry, grid, hit regions, standalone and split Serial clearance and the
+        existing Top ruler, field dimensions and camera keyboard navigation. Preserve Fit and other secondary actions.
+      constraints:
+      - Only the listed existing paths may change. Keep the current camera and field math, grid behavior, palette and
+        object gestures, common header, Robot construction, Circuit and Arduino editors, engine, world and document
+        schema, route, API, storage protocol, and saved project format.
+      - All earlier tasks, results and native/physical evidence remain immutable history. ROBOTICS-FIELD-CORE-D01-D02
+        keeps its original E1 binding and blocks. No adjustable terrain, native acquisition, full physics acceptance,
+        owner acceptance, release claim, stand startup, deployment or working DB operation is selected.
+      verification:
+        pure: Run the existing focused robotics checks and preserve camera/gesture/dock/layout regressions.
+        browser: Extend the existing built ordinary publication and saved account proof. At320px and1440px measure
+          initial reachability in the real viewport with client rects and hit-testing before any test-driven scrolling.
+          Exercise actual camera choices and zoom decrease/increase across Top, Perspective and Side, and verify the
+          unclipped Side ruler remains calibrated. Prove usability in Field-only and compact split plus independent
+          editor zoom at wide split. Verify the same paused pose/time/source, persistent Field, focus and camera state
+          through resize. Preserve other journeys and record browser screenshots and measurements.
+        gates: 'Registration: sole-path PLAN/control, YAML formatting and full byte/semantic inverse, actual pnpm
+          validate:electronics-agent-docs and pnpm gate:governance. Candidate: fresh focused types/build and pnpm
+          test:robotics, changed-file lint/format, independent review and existing protected General and
+          pnpm gate:projects-publication:browser proofs at exact source SHA. No new service, port or database.'
+      context_hints:
+      - docs/product/robotics/FIELD_CORE_SPEC.md
+      - docs/product/robotics/FIELD_CORE_START.md
+      - docs/product/robotics/README.md
+      deployment: not_authorized
+      database_actions: isolated_ci_tests_only
+    compact_field_zoom_result:
+      observed_on: '2026-11-27'
+      status: PROTECTED_SOURCE_AND_BUILT_BROWSER_VERIFIED_UI_ONLY
+      source: 533bb795b093451bf975057e844f70b6972a2a5b
+      source_tree: 64d74e7f995e0d7b2d15660814de48326b1baaed
+      merge: 60964cc4b2fe6aee131249567ac354b153fb8f02
+      merge_tree: 64d74e7f995e0d7b2d15660814de48326b1baaed
+      pr:
+        number: 1368
+        url: https://github.com/spikeal8-maker/asa-lab/pull/1368
+        state: MERGED
+      required:
+        head: 533bb795b093451bf975057e844f70b6972a2a5b
+        attempt: 2
+        conclusion: SUCCESS
+        url: https://github.com/spikeal8-maker/asa-lab/actions/runs/46021492546/job/140606470390
+      browser:
+        head: 533bb795b093451bf975057e844f70b6972a2a5b
+        conclusion: SUCCESS
+        url: https://github.com/spikeal8-maker/asa-lab/actions/runs/46021492637/job/140583120221
+        journeys_passed: 5
+        artifact_id: 15211576229
+        artifact_name: public-projects-533bb795b093451bf975057e844f70b6972a2a5b
+        artifact_url: https://github.com/spikeal8-maker/asa-lab/actions/runs/46021492637/artifacts/15211576229
+        artifact_bytes: 44563578
+        artifact_sha256: 432963dd14ffd598d5c4025e72160b51a8afdd3817d11664a73d3c44cd4030d3
+        controller_verified_receipt:
+          file: side-scale.json
+          widths_css_px:
+          - 320
+          - 1440
+          device_pixel_ratios:
+          - 1
+          - 2
+          primary_buttons_same_row_offset_css_px: 0
+          compact_minimum_touch_target_css_px: 44
+          current_side_scale_verified: true
+      focused_controller_receipt:
+        robotics_tests_passed: 503
+        fresh_nx_typecheck_tasks: 8
+        fresh_nx_build_tasks: 8
+      delivered: The existing Field toolbar keeps all three camera choices and both zoom buttons reachable without
+        horizontal scroll. The real Side camera displays its metric line and value without a background plate.
+        Browser proof retained camera, focus, paused world/time/source and independent editor zoom.
+      owner_acceptance: pending
+      deployment: not_authorized
+      physical_qualification: NOT_CLAIMED
+    historical_split_workspace_task:
+      id: TASK-ELECTRONICS-ROBOTICS-SPLIT-WORKSPACE-001
+      issue: 1071
+      branch: main
+      base_branch: main
+      pr: null
+      pr_draft: false
+      status: ready
+      program: ROBOTICS-FIELD-CORE-001
+      slice: E3-SPLIT-WORKSPACE
+      profile: UI_ONLY
+      checkpoint: ui_only_e3_real_editor_field_split_selected
+      owner_acceptance: pending
+      owner_authorization: The owner's explicit ordinary Robotics visual programme now selects the dependent real
+        split workspace after protected Field, Robot and common-header delivery. Reuse the actual circuit and text/Blockly
+        Arduino editors on the left with one persistent interactive Field on the right. This is a bounded UI_ONLY
+        presentation slice; implementation begins only after protected canonical integration and fresh exact preflight.
+      registration_baseline:
+        main: fbe2768b45c61fabd9910504fc02d13e025c20d1
+        header_source: 362a0535275362bcd0a48115aac4d8073f0d5782
+        header_pr: https://github.com/spikeal8-maker/asa-lab/pull/1364
+        preserved_task: parallel_lanes.robotics.historical_header_controls_task
+        header_result: parallel_lanes.robotics.header_controls_result
+        robot_result: parallel_lanes.robotics.robot_visual_result
+        field_result: parallel_lanes.robotics.field_visual_result
+      specification:
+        path: docs/product/robotics/FIELD_CORE_SPEC.md
+        sha256: 0724664b31fd6ae6934aab31ce531fbfac06e2aaa08e0661dd2fb2daaf728cc3
+        requirements:
+        - REQ-DEL-02
+        - REQ-DEL-05
+        - REQ-UI-06
+        - REQ-UI-07
+        - REQ-UI-08
+        - REQ-LAYOUT-01
+      scope: Make the existing actual Circuit or Arduino text/Blockly editor a resizable left pane alongside the
+        same persistent interactive Field editor on the right. Reuse the current project, controller, world, clock,
+        viewport and editor instances; a miniature read-only drawing is not the requested Field. The Robot construction
+        tab keeps its current desktop turntable/settings placement. This changes presentation, focus and transient
+        gesture ownership, not simulation or data models.
+      planned_paths:
+      - apps/web/src/robotics/RoboticsLab.tsx
+      - apps/web/src/robotics/robotics.css
+      - apps/web/src/robotics/testing/robotics-lab.spec.ts
+      - e2e/robotics-projects.spec.ts
+      - apps/web/src/robotics/RobotFieldEditor.tsx
+      - apps/web/src/robotics/RoboticsEditor.tsx
+      - apps/web/src/robotics/testing/robotics.browser.mjs
+      conditional_paths:
+        apps/web/src/robotics/RobotFieldEditor.tsx: Only presentation props, split-mode drawer/focus and cancellation
+          of transient gestures when panes hide/resize; preserve scene/document and accepted camera/gesture behavior.
+        apps/web/src/robotics/RoboticsEditor.tsx: Only presentation/focus/prop seam required for the same normal
+          account workspace; preserve save/publication/controller ownership.
+        apps/web/src/robotics/testing/robotics.browser.mjs: Only adapt actual changed layout/selector assumptions;
+          retain existing editor, save and Blockly checks. Primary real browser proof remains the existing publication
+          journey.
+      ux_acceptance:
+      - At desktop sizes, Electronics shows the existing interactive WorkbenchStage on the left and Code shows the
+        existing ArduinoCodePanel in its selected text/Blockly mode on the left, with the same actual interactive
+        Field editor on the right. Keep the Field-only view usable at full available width. Retain one Field component/viewport
+        through section changes rather than conditional copies or re-created worlds; do not add a second live miniature
+        Field in split mode. Robot retains its current desktop construction view/settings, with the same preserved
+        Field instance inactive if hidden.
+      - Provide a reachable desktop separator with pointer drag and keyboard operation, bounded minimum usable pane
+        sizes, pointer capture/cancel/lost-capture cleanup and accessible orientation/current width. Persist only
+        the user's desktop UI width preference. Narrow viewport clamps or temporary pane hiding must not overwrite
+        that desktop preference; restoring desktop restores the user's intended width within the new desktop bounds.
+        Resize cannot dirty the project or reset its camera, code, time or pose.
+      - Keep the Field's existing catalog/inspector as a closable controlled drawer in split mode, including at1440px,
+        rather than adding another fixed300px rail beside editor and Field. Field-only keeps the accepted dock behavior.
+        Preserve selection/properties, palette/tools, validation/undo, metric rulers, active grid and all Top/Side/oblique
+        camera Fit/zoom/pan/picking/drag functionality. Field navigation/zoom and circuit or code navigation/zoom
+        remain independent; changing a pane cannot masquerade as a document or runtime edit.
+      - At320px use an accessible choice of the real editor pane or Field pane instead of unreadable simultaneous
+        columns. A compact visible control hands focus to the selected editor/Field without remounting it, losing
+        pending text/Blockly/circuit selection, duplicating DOM IDs/renderers or exposing hidden controls in keyboard
+        order. Suspend hidden rendering/gestures and release captures; on return retain the same Field camera/view
+        and editor contents. Existing Robot responsive turntable and one common header remain usable.
+      - Make shortcut/focus ownership explicit now that Field and an editor coexist. Electronics must not consume
+        Delete/Undo intended for Field, nor may Field consume circuit/code/text editing shortcuts. Route an event
+        at most once to its current editable/focused owner while respecting text inputs, Blockly and existing shortcut
+        semantics. Preserve the single canonical history and existing flush/publication handlers; do not implement
+        a second history, controller or new state model. Switching focus/panes or resizing cancels stale transient
+        drags without committing unseen edits.
+      - Retain one authoritative world/document/controller/model clock and the accepted header time/Run-Pause-Reset
+        group. Section/pane/view changes, drawer opening and resize never pause/restart/reset an experiment by themselves.
+        Preserve running edit locks, errors/halt/disabled states, saved identity, undo/redo, existing telemetry/Serial
+        access without another fixed rail, actual code/sketch/Blockly sources and board bindings, pending-code flush,
+        autosave/manual save/reopen and publication. No fake poses, duplicate simulation, new time loops or calculation
+        changes.
+      constraints:
+      - Only the seven listed existing paths are planned, with the three conditional paths limited above. No new
+        source files, assets/artwork/SVG, packages/lockfile/configuration, engine/Worker/native/Arduino calculations,
+        schema/world/runtime implementation, API/database, service/route, stand startup/mount or deployment. Do not
+        change parser, model dimensions or drive behavior to satisfy layout tests.
+      - 'All earlier tasks/results and physical FAIL/GAP/raw/source evidence remain immutable history. ROBOTICS-FIELD-CORE-D01-D02
+        keeps its original E1 binding and blocks: this slice grants no spatial_product_integration, full_physics_acceptance,
+        owner acceptance, release_claim, deployment or working-DB operation. A protected UI merge is not installation
+        evidence.'
+      - Adjustable physical ramp/platform/bridge tools remain separately gated; existing geometry helper/fixtures
+        and live prototype are TEST_ONLY. Do not introduce a terrain schema, flat fake physical-ramp drawing, new
+        native acquisition or rerun an old consumed opt-in.
+      - Preserve the accepted Field and Robot renderers, common header and normal account/standalone entry semantics.
+        Any extra implementation path or materially different pane behavior requires a checked scope decision before
+        edits; this selection does not authorize adjacent editor/runtime refactors.
+      verification:
+        pure: Extend existing robotics-lab integration tests for one persistent Field/WorkbenchStage/ArduinoCodePanel
+          and no duplicate IDs/controllers; same source/time/pose/view/camera after section/pane/resize changes;
+          independent zoom, running locks, saved/pending text and Blockly contents. Test keyboard/pointer separator
+          bounds and cancel, desktop preference surviving narrow clamping, split-only inspector drawer, focus handoff
+          and one-owner Delete/Undo without duplicate history. Preserve actual existing handlers and Field/Robot/header
+          regressions; do not mock a new physical result.
+        browser: Use the existing ordinary publication built Web/API/isolated PostgreSQL saved-account scenario at
+          the exact candidate SHA. At1440px prove actual editable circuit or text/Blockly left, actual interactive
+          Field right, pointer+keyboard resizing with real geometry/bounds and drawer/no-extra-rail; edit both models
+          and verify focus-owned shortcuts. At320px exercise reachable pane switching and focus, hidden renderer/capture
+          suspension, restored desktop preference and retained text versus blocks. Retain a continuity receipt for
+          paused clock/pose/document/camera and persistent editor/Field DOM through all tabs, independent zoom, running
+          locks, save/reopen/publication, existing Robot turntable and header. Capture screenshots and objective
+          state/bounds/identity measurements; no fallback-only or synthetic DOM/time/pose substitute for real built-browser
+          proof.
+        gates: 'Registration: sole-path PLAN/control, YAML formatting and full byte/semantic inverse, actual pnpm
+          validate:electronics-agent-docs and pnpm gate:governance. Source after canonical integration: fresh no-cache
+          focused types/build and pnpm test:robotics with NX_SKIP_NX_CACHE=true where Nx is used, changed-file lint/format,
+          exact independent source review and ordinary protected required General. Real browser evidence uses existing
+          pnpm gate:projects-publication:browser and .github/workflows/projects-publication.yml, not a new local
+          service, port, working DB or deployment.'
+      context_hints:
+      - docs/product/robotics/FIELD_CORE_SPEC.md
+      - docs/product/robotics/FIELD_CORE_START.md
+      - docs/product/robotics/README.md
+      deployment: not_authorized
+      database_actions: isolated_ci_tests_only
+    split_workspace_result:
+      observed_on: '2026-11-27'
+      status: PROTECTED_SOURCE_AND_BUILT_BROWSER_VERIFIED_UI_ONLY
+      source: c7b72092bc85c4decd1de11cee49cf00e1af847a
+      source_tree: 7c61ffb67b9689fab03c1d4a3843b48dbe01bd56
+      merge: 5fcfe2ed373141e715f3eeccb0bf543f8b5e07d2
+      merge_tree: 7c61ffb67b9689fab03c1d4a3843b48dbe01bd56
+      pr:
+        number: 1366
+        url: https://github.com/spikeal8-maker/asa-lab/pull/1366
+        state: MERGED
+      required:
+        head: c7b72092bc85c4decd1de11cee49cf00e1af847a
+        conclusion: SUCCESS
+        url: https://github.com/spikeal8-maker/asa-lab/actions/runs/45956435994/job/140376698733
+      browser:
+        head: c7b72092bc85c4decd1de11cee49cf00e1af847a
+        conclusion: SUCCESS
+        url: https://github.com/spikeal8-maker/asa-lab/actions/runs/45956435892/job/140363983501
+        journeys_passed: 5
+        artifact_id: 15179826855
+        artifact_name: public-projects-c7b72092bc85c4decd1de11cee49cf00e1af847a
+        artifact_url: https://github.com/spikeal8-maker/asa-lab/actions/runs/45956435892/artifacts/15179826855
+        artifact_bytes: 44420952
+        artifact_sha256: 481ea13b492ed1f6f1978834563343c0651781394a2d8fed98710d60ae6fd13d
+      post_merge:
+        head: 5fcfe2ed373141e715f3eeccb0bf543f8b5e07d2
+        general:
+          conclusion: SUCCESS
+          url: https://github.com/spikeal8-maker/asa-lab/actions/runs/45960529607
+        publication:
+          conclusion: SUCCESS
+          url: https://github.com/spikeal8-maker/asa-lab/actions/runs/45960529482
+      delivered: Actual editable Circuit or Arduino text/Blockly on the left and the same persistent interactive Field
+        on the right at desktop width. A compact pane choice, retained desktop width and independent zoom, one shared
+        paused pose/time/source, save and reopen, and unobstructed Field scale/dimensions with Serial open were verified.
+      owner_acceptance: pending
+      deployment: not_authorized
+      physical_qualification: NOT_CLAIMED
+    historical_header_controls_task:
+      id: TASK-ELECTRONICS-ROBOTICS-HEADER-CONTROLS-001
+      issue: 1071
+      branch: main
+      base_branch: main
+      pr: null
+      pr_draft: false
+      status: ready
+      program: ROBOTICS-FIELD-CORE-001
+      slice: E3-HEADER-CONTROLS
+      profile: UI_ONLY
+      checkpoint: ui_only_e3_single_header_controls_selected
+      owner_acceptance: pending
+      owner_authorization: 'The owner''s 2026-11-27 ordinary Robotics workspace visual direction selects the next
+        bounded presentation dependency after accepted Field and Robot previews: one common time/Run-Pause-Reset
+        group in the actual top RoboticsHeader on every tab. This specific placement direction supersedes the prior
+        per-tab toolbar location only; it changes no runtime or broader workspace layout. Implementation begins only
+        after protected canonical selection and fresh exact source preflight.'
+      registration_baseline:
+        main: 5bdf7951f2435e765c6284cc8a95aeb0602f32f5
+        robot_source: b9644d69a8bc6a89643b026e2461190016a07d72
+        robot_pr: https://github.com/spikeal8-maker/asa-lab/pull/1362
+        preserved_task: parallel_lanes.robotics.historical_robot_visual_task
+        robot_result: parallel_lanes.robotics.robot_visual_result
+        field_result: parallel_lanes.robotics.field_visual_result
+      specification:
+        path: docs/product/robotics/FIELD_CORE_SPEC.md
+        sha256: 0724664b31fd6ae6934aab31ce531fbfac06e2aaa08e0661dd2fb2daaf728cc3
+        requirements:
+        - REQ-DEL-02
+        - REQ-DEL-05
+        - REQ-UI-04
+        - REQ-LAYOUT-01
+      scope: Relocate the existing sole simulationControls element and its existing model-time readout from conditional
+        Field/Robot/Electronics/Code toolbar slots into the actual shared RoboticsHeader, in both standalone and
+        normal account editor entry. Keep one live control group and the same controller, handlers and source. This
+        is UI_ONLY presentation, not additional runtime, time ownership, numerical or hardware work.
+      planned_paths:
+      - apps/web/src/robotics/RoboticsLab.tsx
+      - apps/web/src/robotics/RoboticsEditor.tsx
+      - apps/web/src/robotics/robotics.css
+      - apps/web/src/robotics/RobotFieldEditor.tsx
+      - apps/web/src/robotics/RobotAssemblyPanel.tsx
+      - apps/web/src/robotics/testing/robotics-lab.spec.ts
+      - e2e/robotics-projects.spec.ts
+      - apps/web/src/robotics/testing/robotics.browser.mjs
+      conditional_paths:
+        apps/web/src/robotics/RobotFieldEditor.tsx: Only remove the now-dead simulationControls prop/slot and genuinely
+          unused ReactNode usage if necessary; preserve the accepted Field toolbar/camera/gestures.
+        apps/web/src/robotics/RobotAssemblyPanel.tsx: Only remove the now-dead simulationControls prop/slot and genuinely
+          unused ReactNode usage if necessary; preserve assembly renderer/settings lifecycle.
+        apps/web/src/robotics/testing/robotics.browser.mjs: Only adapt actual changed header geometry/selector expectations
+          if relocation requires it; no replacement of the ordinary publication browser proof.
+      ux_acceptance:
+      - Render exactly one accessible live time/Run-Pause-Reset group inside the actual top RoboticsHeader for Field,
+        Robot, Electronics and Code, in standalone and normal account editor. Pass the existing controls through
+        the header contract as needed; remove former per-tab duplicate/empty action slots rather than hiding extra
+        live controls. Switching tabs must preserve the same live control element/controller ownership and not remount
+        or reset the simulation, code editor, circuit stage or preview.
+      - Keep the existing control names, status/disabled states, Start-Pause-Continue/Reset behavior, speed/pace
+        controls and keyboard shortcuts. Retain model time from the current canonical state; never introduce wall-clock
+        timers, another clock/controller/Worker or fake time. Clicks invoke existing handlers once; halted/error/budget
+        states and running edit locks keep their current semantics. This relocation changes no solver, Arduino generation,
+        physics step or pacing rules.
+      - Keep the group visible, usable and keyboard reachable on all four tabs at1440px and320px without overlap,
+        clipping, horizontal overflow or duplicated controls. Responsive wrapping stays within the actual header
+        if needed. Preserve project title/save/status/notices/navigation/avatar access and the existing camera toolbar,
+        grid/rulers and Robot turntable controls; no second fixed run bar or overlay covering editor tools.
+      - Preserve paused model time/pose and saved document identity when switching tabs, resizing, opening/closing
+        existing code modes or saving/reopening. Preserve circuit/code editor instances, unsaved sketch/Blockly contents
+        and current board bindings. No changes to program source, validation, publication/save protocol, schema or
+        runtime state are permitted to make the UI pass.
+      - The accepted Field E3 drag/ghost/picking/keyboard/fallback and Robot shared mesh/camera/inactive-render lifecycle
+        remain regressions. Header relocation cannot start hidden renderer loops, lose pointer ownership, alter object
+        dimensions/origins or add a physical ramp/drive behavior.
+      constraints:
+      - Only listed existing paths may change. Conditional paths are limited to dead-slot cleanup or the exact harness
+        adaptation above; do not perform adjacent refactors. No new source files, assets/artwork/SVG, packages/lockfile/configuration,
+        schema, runtime/Worker/solver/electronics/Arduino implementation, numerical profile, API/database, deployment/service/route
+        or native acquisition/build.
+      - All prior tasks/results, E1 source/raw records and physical FAIL/GAP are immutable history. ROBOTICS-FIELD-CORE-D01-D02
+        keeps its original binding/blocks; no spatial_product_integration, full_physics_acceptance, owner acceptance,
+        release_claim, deployment or working-DB action follows from this UI_ONLY task. No old consumed opt-in or
+        stand start/mount/retry is authorized.
+      - The experimental editable ramp remains historical TEST_ONLY; no ordinary terrain/ramp/platform/bridge schema
+        or new physics is introduced. Current saved product/circuit/code and actual controls remain the source of
+        truth.
+      - Resizable real left Arduino/electronics/code panels beside the shared field remain a separate later intended
+        slice, not part of this header relocation. Do not change the workspace layout or create new editor/controller
+        instances here.
+      verification:
+        pure: Extend existing robotics-lab specs to prove one actual header control group on all tabs/entries, same
+          element/controller and handler calls through switching, unchanged time/pose/source/editor instances, running/paused/halted
+          disabled rules and reset semantics. Preserve Field/Robot tests and current code/circuit state. No mocked
+          new simulation result or modified numerical expectations.
+        browser: Use the existing ordinary projects-publication built Web/API/isolated PostgreSQL journey at the
+          exact candidate SHA. At1440px and320px verify the real top header contains exactly one visible reachable
+          group on every tab with no overflow/overlap; exercise actual Start/Pause/Continue/Reset through the existing
+          runtime and check time/pose/state behavior. Retain code/sketch/Blockly and circuit state while switching,
+          paused clock/pose, save/reopen and publication. Preserve Field visual/gesture/ruler and Robot turntable/lifecycle
+          regressions. Capture objective header/control counts/bounds/state plus screenshots; applicability-only
+          checks or synthetic DOM/time/poses are not browser PASS.
+        gates: 'Registration: sole-path PLAN/control, YAML format and full byte/semantic history inverse, actual
+          pnpm validate:electronics-agent-docs and pnpm gate:governance. Source after protected selection: pnpm test:robotics,
+          changed-file format/lint/strict typing, independent exact-source review and ordinary required General.
+          Real browser evidence uses existing pnpm gate:projects-publication:browser and .github/workflows/projects-publication.yml;
+          legacy test:robotics:browser only if the selected relocation requires adaptation. No local service, new
+          port/stand, working database or deployment.'
+      dependent_intent:
+        not_selected_now: Resizable real left code/electronics editing and shared Field workspace using the same
+          existing editors, project and controller; select and verify separately after header delivery.
+      context_hints:
+      - docs/product/robotics/FIELD_CORE_SPEC.md
+      - docs/product/robotics/FIELD_CORE_START.md
+      - docs/product/robotics/README.md
+      deployment: not_authorized
+      database_actions: isolated_ci_tests_only
+    header_controls_result:
+      observed_on: '2026-11-27'
+      status: PROTECTED_SOURCE_AND_BUILT_BROWSER_VERIFIED_UI_ONLY
+      source: 362a0535275362bcd0a48115aac4d8073f0d5782
+      source_tree: c9cc83cc3c48de5c19560bf607ee72ac73894839
+      merge: fbe2768b45c61fabd9910504fc02d13e025c20d1
+      merge_tree: c9cc83cc3c48de5c19560bf607ee72ac73894839
+      pr:
+        number: 1364
+        url: https://github.com/spikeal8-maker/asa-lab/pull/1364
+        state: MERGED
+      required:
+        head: 362a0535275362bcd0a48115aac4d8073f0d5782
+        conclusion: SUCCESS
+        url: https://github.com/spikeal8-maker/asa-lab/actions/runs/45939956957/job/140321318827
+      browser:
+        head: 362a0535275362bcd0a48115aac4d8073f0d5782
+        conclusion: SUCCESS
+        url: https://github.com/spikeal8-maker/asa-lab/actions/runs/45939956861/job/140311822746
+        artifact_id: 15172976294
+        artifact_name: public-projects-362a0535275362bcd0a48115aac4d8073f0d5782
+        artifact_url: https://github.com/spikeal8-maker/asa-lab/actions/runs/45939956861/artifacts/15172976294
+        artifact_bytes: 43938221
+        artifact_sha256: 68ab308794e9f1ed4756a8cdee1e535b438b31b11610f0983a3190ae34c1311b
+        controller_verified_receipt:
+          file: header-controls.json
+          widths_css_px:
+          - 1440
+          - 320
+          all_four_tabs_contained_and_reachable: true
+          paused_microseconds_both: 300100
+          resumed_microseconds_in_report_order:
+          - 425100
+          - 400100
+          reset_microseconds_both: 0
+          screenshots: 8
+      focused_controller_receipt:
+        robotics_tests_passed: 448
+        fresh_nx_tasks: 8
+        exact_final_review: HIGH; final E2E-only delta independently reviewed
+      merged_source_parity: All8 changed source/test paths are byte-identical between exact tested source and actual
+        protected merge.
+      delivered: One existing authoritative simulationControls/time group is inside the actual common RoboticsHeader
+        for standalone and normal account, reachable across all4 tabs at1440/320; original controller/handlers/flush/time/source/editor
+        ownership retained.
+      owner_acceptance: pending
+      deployment: not_authorized
+      physical_qualification: NOT_CLAIMED; existing D01/D02 and historical physical FAIL/GAP remain unchanged.
+    historical_robot_visual_task:
+      id: TASK-ELECTRONICS-ROBOTICS-ROBOT-VISUAL-001
+      issue: 1071
+      branch: main
+      base_branch: main
+      pr: null
+      pr_draft: false
+      status: ready
+      program: ROBOTICS-FIELD-CORE-001
+      slice: E3-ROBOT-VISUAL
+      profile: UI_ONLY
+      checkpoint: ui_only_e3_robot_assembly_visual_selected
+      owner_acceptance: pending
+      owner_authorization: The owner's explicit 2026-11-27 ordinary-editor visual priority continues after accepted
+        Field visual delivery. Select only the dependent Robot assembly preview using the same accepted box/Uno/caster
+        appearance; do not start future header/layout or physical-ramp work. This documentation selection becomes
+        implementation authority only after protected main integration and fresh exact source preflight.
+      registration_baseline:
+        main: 1e475bb19ad8771f8bf3efb3e67c116c10770a4f
+        field_source: e8c54fea458ac69cc119b48c865d495b9fe5294c
+        field_pr: https://github.com/spikeal8-maker/asa-lab/pull/1360
+        preserved_task: parallel_lanes.robotics.historical_field_visual_task
+        field_result: parallel_lanes.robotics.field_visual_result
+      specification:
+        path: docs/product/robotics/FIELD_CORE_SPEC.md
+        sha256: 0724664b31fd6ae6934aab31ce531fbfac06e2aaa08e0661dd2fb2daaf728cc3
+        requirements:
+        - REQ-DEL-02
+        - REQ-DEL-05
+        - REQ-VIEW-03
+        - REQ-LAYOUT-01
+      scope: Replace the ordinary Robot tab's old top-only visual preview with an isolated, rotatable construction
+        preview sharing the already accepted Field robot mesh factory and existing saved robot dimensions. Keep the
+        current assembly/bindings/settings controls and shared project/controller. This is a UI_ONLY view of the
+        same construction, not another simulation, electrical model, drive or new kit/schema.
+      planned_paths:
+      - apps/web/src/robotics/RobotAssemblyPanel.tsx
+      - apps/web/src/robotics/RobotFieldSpatialView.tsx
+      - apps/web/src/robotics/field-spatial-scene.ts
+      - apps/web/src/robotics/RoboticsLab.tsx
+      - apps/web/src/robotics/robotics.css
+      - apps/web/src/robotics/testing/robotics-field-spatial.spec.ts
+      - apps/web/src/robotics/testing/robotics-lab.spec.ts
+      - e2e/robotics-projects.spec.ts
+      ux_acceptance:
+      - 'Reuse one shared accepted robot geometry/material factory for Field and Robot assembly: existing-dimension
+        chassis/Uno-like shell, two wheels, sensor and attached visual rear caster. Do not duplicate an approximate
+        second mesh recipe or load new artwork/assets. Isolate the turntable to the robot rather than showing the
+        entire field, unrelated obstacles, rims or other field content. Existing Field rendering, dimensions and
+        appearance remain unchanged by default.'
+      - Offer reachable labelled Perspective/oblique, Front, Top and Side views plus genuine pointer orbit and camera
+        zoom/Fit around actual robot bounds. Top is real orthographic and Front follows the robot's existing forward
+        axis. Derive camera/frustum/target from the same bounded robot geometry, not the Field's whole-scene fit
+        or a hardcoded large minimum span. Preserve mouse/touch/keyboard access, responsive1440px/320px reachability
+        and an understandable current-view indication.
+      - Use metres internally and the existing millimetre-based assembly controls. A validated dimension/sensor setting
+        updates both previews from the same saved world values; existing concrete circuit component bindings, validation/error
+        messages, undo/redo, disabled/running locks, save/reopen and board/program ownership remain unchanged. Camera
+        interactions must not write any dimension, pose, circuit, code or document revision.
+      - Show an honest construction preview, never fabricate runtime movement or start a robot/electrical/Arduino
+        simulation to animate it. Do not create another controller, clock, Worker or kinematic/physical state. The
+        preview's local framing/orbit cannot alter the saved robot origin/initial pose, wheel track, sensor mount,
+        body mass/contact or drive behavior. Keep existing actual simulation controls passed to the Robot tab as
+        they are; header-wide relocation is not selected.
+      - Pass explicit Robot-tab activity from the existing workspace. Do not initialize hidden preview rendering
+        unnecessarily; stop scheduled RAF and gestures while inactive/hidden and resume at most one coalesced redraw
+        when active. Keep one preview scene/canvas across its view changes where appropriate; cleanup observers,
+        event listeners, OrbitControls, geometries/materials/textures and renderer on replacement/unmount. No hidden
+        continuous loop, leaked context or simultaneous duplicate preview.
+      - Keep the existing accessible Top SVG assembly fallback when WebGL is unavailable, fails or loses context.
+        Preserve useful labels and all assembly settings without requiring GPU success; identify fallback honestly
+        and do not count it as real WebGL browser evidence. Context restoration must not lose settings, spawn a second
+        renderer or commit a stale gesture.
+      - Switch between Robot, Field, Electronics and Code without recreating the existing circuit/code editor instances,
+        losing unsaved sketch/Blockly selection or changing paused model time/pose. Preserve the newly accepted Field
+        Top/Side/oblique geometry, rulers, grid, one-toolbar camera controls and E3 placement/drag/fallback behavior.
+      constraints:
+      - Only the eight listed existing paths are planned. No new source files, assets/SVG/generated runtime artwork
+        or dependency/configuration changes. Field defaults and its accepted visual interactions are regressions
+        to preserve, not a new redesign. Any additional file needed requires a separately checked scope decision
+        before edits.
+      - No world/document schema, contexts/robotics physics/runtime, Worker, solver, electronics/Arduino implementation,
+        program, API/database, Docker/service/route, native build/acquisition, stand startup/mount or old consumed
+        experiment dispatch. Existing code/electronics instances and data remain shared.
+      - ROBOTICS-FIELD-CORE-D01-D02 keeps its exact binding and blocks. No spatial_product_integration, full_physics_acceptance,
+        owner acceptance, release_claim, deployment or working-DB action follows from this preview. Physical FAIL/GAP
+        and all archived source/raw/selection records remain immutable.
+      - The experimental editable ramp remains preserved history. No physical ramp/platform/bridge tool or terrain
+        schema is added to the ordinary product, and no flat picture is labelled as working spatial mechanics. Earlier
+        readiness/history records never authorize a retry.
+      - Common top-header run/pause/reset/time and resizable left Arduino/electronics/code layout remain separate
+        future dependent selections. Do not expand this turntable slice into workspace relocation or a new simulation.
+      verification:
+        pure: 'Extend the existing spatial/lab specs with real Three scene/camera geometry: shared Field/Robot mesh
+          dimensions/materials and caster attachment across supported settings; subject-only framing and correct
+          Front/Top/Side projections; one scene and active/inactive/tab-switch RAF behavior; context-loss/fallback
+          and complete disposal. Verify actual accepted document bindings/controls, immutable camera-only state,
+          undo/save values and no duplicate controller/editor initialization. Existing Field tests must remain intact;
+          no mocked physical outcome.'
+        browser: Extend the existing normal projects-publication built Web/API/isolated PostgreSQL journey at the
+          exact candidate SHA. At1440px and320px open Robot, prove actual WebGL turntable orbit and each view, change
+          real assembly settings and compare the same saved model/Field geometry, verify running locks and switch
+          through Field/Electronics/Code with sketch/Blockly and paused time/pose retained. Check inactive rendering
+          stops and settings survive save/reopen. Capture screenshots and objective camera/geometry/document/lifecycle
+          evidence; fallback is separately tested and never substituted for real WebGL PASS.
+        gates: 'Registration: sole-path PLAN/control, YAML formatting and full text/semantic inverse, actual pnpm
+          validate:electronics-agent-docs and pnpm gate:governance. Source only after canonical selection: pnpm test:robotics,
+          changed-file lint/strict types/format, independent exact-source HIGH and required General. Real browser
+          proof uses existing pnpm gate:projects-publication:browser and .github/workflows/projects-publication.yml,
+          not a new local port/stand or working database.'
+      dependent_intent:
+        not_selected_now:
+        - One common header for run/pause/reset/time without new controller ownership.
+        - Resizable left Arduino/electronics/code panels alongside the shared field using the same editor/document
+          instances.
+      context_hints:
+      - docs/product/robotics/FIELD_CORE_SPEC.md
+      - docs/product/robotics/FIELD_CORE_START.md
+      - docs/product/robotics/README.md
+      deployment: not_authorized
+      database_actions: isolated_ci_tests_only
+    robot_visual_result:
+      observed_on: '2026-11-27'
+      status: PROTECTED_SOURCE_AND_BUILT_BROWSER_VERIFIED_UI_ONLY
+      source: b9644d69a8bc6a89643b026e2461190016a07d72
+      source_tree: 78446e0667054563bcb2505c951aa6b0af35fe49
+      merge: 5bdf7951f2435e765c6284cc8a95aeb0602f32f5
+      pr:
+        number: 1362
+        url: https://github.com/spikeal8-maker/asa-lab/pull/1362
+        state: MERGED
+      required:
+        head: b9644d69a8bc6a89643b026e2461190016a07d72
+        conclusion: SUCCESS
+        url: https://github.com/spikeal8-maker/asa-lab/actions/runs/45926321688/job/140277689344
+      browser:
+        head: b9644d69a8bc6a89643b026e2461190016a07d72
+        conclusion: SUCCESS
+        url: https://github.com/spikeal8-maker/asa-lab/actions/runs/45926321692/job/140268425405
+        artifact_id: 15167177592
+        artifact_name: public-projects-b9644d69a8bc6a89643b026e2461190016a07d72
+        artifact_url: https://github.com/spikeal8-maker/asa-lab/actions/runs/45926321692/artifacts/15167177592
+        artifact_bytes: 43268206
+        artifact_sha256: 9d3c95a950a9fe474ad9e93c12a65356af3228e1006019c9314baada822e6d62
+        scope: Actual normal publication built-browser Robot and Field journeys at1440/320; verification is distinct
+          from deployment or owner acceptance.
+      merged_source_parity: All8 changed source/test paths are byte-identical between exact tested source and actual
+        protected merge.
+      delivered: The ordinary Robot tab uses the same accepted Field box/Uno/caster mesh, isolated construction-local
+        turntable with Top/Front/Side/Perspective, geometry-bounded camera zoom/Fit, explicit inactive/lazy renderer
+        lifecycle and accessible Top SVG fallback. Existing settings/bindings/shared editors remain.
+      owner_acceptance: pending
+      deployment: not_authorized
+      physical_qualification: NOT_CLAIMED; D01/D02 and historical physical FAIL/GAP remain unchanged.
+    historical_field_visual_task:
+      id: TASK-ELECTRONICS-ROBOTICS-FIELD-VISUAL-001
+      issue: 1071
+      branch: main
+      base_branch: main
+      pr: null
+      pr_draft: false
+      status: ready
+      program: ROBOTICS-FIELD-CORE-001
+      slice: E3-FIELD-VISUAL
+      profile: UI_ONLY
+      checkpoint: ui_only_e3_normal_field_visual_selected
+      owner_acceptance: pending
+      owner_authorization: The owner's explicit 2026-11-27 correction makes ordinary Field visual quality the first
+        priority ahead of the experimental physical-ramp programme. Select one bounded existing-editor visual slice;
+        source implementation starts only after protected canonical selection and fresh scoped preflight. This is
+        neither acceptance of old experiments nor authorization to start, rebuild, mount or deploy a stand.
+      registration_baseline:
+        main: ed3ff23c7e44df7b4feb2f0e489c0cf2379942b5
+        preserved_task: parallel_lanes.robotics.historical_editable_ramp_live_task
+        prior_e3: parallel_lanes.robotics.historical_field_edit_gestures_task
+        prior_side_scale: parallel_lanes.robotics.historical_side_scale_task
+      specification:
+        path: docs/product/robotics/FIELD_CORE_SPEC.md
+        sha256: 0724664b31fd6ae6934aab31ce531fbfac06e2aaa08e0661dd2fb2daaf728cc3
+        requirements:
+        - REQ-DEL-02
+        - REQ-DEL-05
+        - REQ-VIEW-03
+        - REQ-UI-01
+        - REQ-UI-04
+        - REQ-LAYOUT-01
+      scope: Improve the normal saved-project Field editor with coherent existing object geometry/materials across
+        Top orthographic, oblique/Perspective and Side views, an understandable initial visual scale, calibrated
+        rulers and one compact control row. Reuse the same committed document/world snapshot; preserve the existing
+        Top SVG hit/render fallback and all supported editing. Only presentational robot geometry changes; no physical
+        drive, caster contact or spatial terrain is introduced.
+      planned_paths:
+      - apps/web/src/robotics/RobotField.tsx
+      - apps/web/src/robotics/RobotFieldEditor.tsx
+      - apps/web/src/robotics/RobotFieldSpatialView.tsx
+      - apps/web/src/robotics/field-spatial-scene.ts
+      - apps/web/src/robotics/field-camera.ts
+      - apps/web/src/robotics/use-field-camera.ts
+      - apps/web/src/robotics/robotics.css
+      - apps/web/src/robotics/testing/robotics-field-camera.spec.ts
+      - apps/web/src/robotics/testing/robotics-field-spatial.spec.ts
+      - apps/web/src/robotics/testing/robotics.browser.mjs
+      - e2e/robotics-projects.spec.ts
+      ux_acceptance:
+      - Use coherent existing-dimension object geometry/materials in the normal Field views, including current cans/balls/obstacles
+        and robot. Keep the working Top SVG renderer/hit fallback, selection labels, accessible names, keyboard focus
+        and picking; fallback must remain identifiable and must not count as real WebGL evidence. Keep world axes,
+        object identity and current dimensional bounds authoritative across views.
+      - Make normal displayed100% approximately the previous200% initial visual size without changing metres, schema,
+        body dimensions, initial poses or runtime state. Unify +/- and percentage display with the same camera state;
+        provide a separate explicit whole-field Fit action. Preserve pan, wheel/pinch zoom, focus/fit, resize and
+        supported touch/keyboard controls, clamp valid camera state, and do not reset the document or model time
+        when changing view/zoom.
+      - Provide real metric measurement directly adjacent to the field in Top and Side using actual projection/frustum/zoom
+        and CSS viewport size, with neutral field-size information. Retain calibrated existing Side ruler behavior
+        through zoom/pan/resize/fit/focus/mode/inactive changes. A Perspective display must not invent a constant
+        pixel-to-metre scale; any world-referenced measure must come from its real projection. Avoid decorative oversized
+        numbers, a separate stage plinth/footer or ornamental framing that displaces the useful field.
+      - Render only visually low perimeter rims without adding colliders, walls or new semantic objects. Keep functional
+        grid available in all supported views, with coherent scale and visibility. Merge duplicated camera/view/grid/edit/zoom
+        controls into one understandable Field toolbar while retaining actual capabilities, keyboard access, mobile
+        reachability and labels. Existing simulationControls already passed into RobotFieldEditor may be relocated
+        within this one toolbar; no new run controller, no duplicate launch actions and no header-wide workspace
+        redesign in this slice.
+      - 'Show the same existing-dimension chassis with a recognizable box/Uno shell and visible rear caster in the
+        Field scene. Reuse approved existing assets unchanged where appropriate; no generated runtime artwork, new
+        SVG, traced owner assets, new image/model dependencies or substituted owner artwork. Rear caster/shell changes
+        are visual only: no collider, inertia, motor binding, wheel track, robot origin, sensor mount or physical
+        motion change. Do not present this appearance as calibrated hardware or a newly working drive.'
+      - 'Preserve the accepted E3 placement and object drag behavior: one real ghost, ray-to-existing-XY coordinates
+        and grabbed offset, camera/edit gesture separation, finite invalid/outside rejection and cancellation. Preserve
+        undo/redo, validation/snapping, running locks, save/reopen, project identity and paused clock/pose; no hidden
+        pose writes or renderer-only fake motion. Existing document geometry and simulation semantics remain unchanged.'
+      constraints:
+      - 'Only the listed existing files may change after this selection. testing/robotics.browser.mjs is conditional:
+        adapt its expectations only if the selected control relocation changes the existing harness. e2e/robotics-projects.spec.ts
+        is primary actual publication/Field journey coverage, including existing FIELD-EDIT-GESTURES and SIDE-SCALE
+        regressions; do not weaken them to match a broken renderer.'
+      - No contexts/robotics world/schema/runtime, Worker, solver, electronics, Arduino program, API, database, dependency/lockfile,
+        asset, Docker/service/route or new-source-file changes. No native acquisition, old consumed opt-in, source-artifact
+        rebuild or physical-ramp integration is authorized by this UI_ONLY task.
+      - ROBOTICS-FIELD-CORE-D01-D02 retains its exact original binding and blocks. No spatial_product_integration,
+        full_physics_acceptance, owner acceptance, release_claim, deployment or working-DB operation follows from
+        visual delivery. Prior physical FAIL/GAP, raw/source hashes, E3 histories and all blockers remain unchanged.
+      - The ordinary product still has no physical adjustable-ramp terrain type. The existing editable-ramp helper,
+        acquired fixtures and separate live prototype remain TEST_ONLY. Do not add a flat picture/box labelled as
+        a physical ramp/platform/bridge. True adjustable terrain, finite platform joins and volumetric bridge/underpass
+        remain downstream requirements.
+      - Other robotics camera/dock READY records are not authority to start additional work or overwrite unfinished
+        changes. Coordinate exact overlapping CSS/camera/field tests during fresh preflight. The experimental-ramp
+        selection is preserved as history, not restarted or declared merged/accepted by this priority change.
+      dependent_intent:
+        not_selected_now:
+        - Share the accepted robot appearance with the ordinary Robot assembly tab after this Field slice; no new
+          mechanical kit contract is implied.
+        - Relocate common run/pause/reset/time into the main header in a separately selected workspace slice without
+          duplicating controller/time ownership.
+        - Provide resizable left Arduino/electronics/code editing beside the shared field using the same existing
+          documents and editor instances, with separate responsive/lifecycle verification. This owner direction changes
+          presentation, not motor/drive behavior.
+      verification:
+        pure: 'Extend the listed camera/spatial specs using real Three camera/projection and existing document helpers:
+          initial100% calibration, unified zoom/explicit Fit, metric ruler CSS/DPR correctness, view switching and
+          geometry/material parity, grid/rim dimensions, pick/ghost/offset/cancel and lifecycle disposal. Preserve
+          current invariants and existing tests; no mocked physics PASS.'
+        browser: Use normal saved project -> Field in the existing built Web/API/isolated PostgreSQL projects-publication
+          journey. Verify real WebGL Top/oblique/Side, coherent robot/can objects, low rims, working grid, one toolbar,
+          all zoom/Fit and measurement updates, original E3 drag/keyboard/undo/running locks and unchanged paused
+          time/pose/document; save/reopen identity. Capture actual1440px and320px visual evidence, including existing
+          DPR1/2 ruler/gesture cases. Retain screenshots and objective measurement/state receipts at the exact source
+          SHA; fallback or test-only synthetic DOM/poses are not browser PASS.
+        gates: 'Docs: sole-path PLAN/control-plane, YAML and full byte/semantic history inverse, actual pnpm validate:electronics-agent-docs
+          and full pnpm gate:governance. Source after protected selection: pnpm test:robotics, changed-file format/lint/strict
+          typing, independent exact-source review and ordinary required General. Actual built browser evidence uses
+          the existing pnpm gate:projects-publication:browser and .github/workflows/projects-publication.yml; adapt
+          legacy pnpm test:robotics:browser only when selected control moves require it. No new local service, stand
+          startup/address, deployment or working database.'
+      context_hints:
+      - docs/product/robotics/FIELD_CORE_SPEC.md
+      - docs/product/robotics/FIELD_CORE_START.md
+      - docs/product/robotics/README.md
+      deployment: not_authorized
+      database_actions: isolated_ci_tests_only
+    field_visual_result:
+      observed_on: '2026-11-27'
+      status: PROTECTED_SOURCE_AND_BUILT_BROWSER_VERIFIED_UI_ONLY
+      source: e8c54fea458ac69cc119b48c865d495b9fe5294c
+      source_tree: da4703c899248b073313214fcc05d7279cb15bc1
+      merge: 1e475bb19ad8771f8bf3efb3e67c116c10770a4f
+      pr:
+        number: 1360
+        url: https://github.com/spikeal8-maker/asa-lab/pull/1360
+        state: MERGED
+      required:
+        head: e8c54fea458ac69cc119b48c865d495b9fe5294c
+        conclusion: SUCCESS
+        url: https://github.com/spikeal8-maker/asa-lab/actions/runs/45916009072/job/140244782422
+      browser:
+        head: e8c54fea458ac69cc119b48c865d495b9fe5294c
+        conclusion: SUCCESS
+        url: https://github.com/spikeal8-maker/asa-lab/actions/runs/45916008784/job/140235391799
+        artifact_id: 15161799814
+        artifact_name: public-projects-e8c54fea458ac69cc119b48c865d495b9fe5294c
+        artifact_url: https://github.com/spikeal8-maker/asa-lab/actions/runs/45916008784/artifacts/15161799814
+        artifact_bytes: 42570063
+        artifact_sha256: 397593c7fe850ebd9ef2ac03b1214c58a1599eb3efa149a9fbeb7819994a9f91
+        scope: Actual normal publication built-browser Field visual/gesture/side-scale journeys at1440/320; source/browser
+          verification is distinct from installation or owner acceptance.
+      merged_source_parity: All10 changed source/test paths from the reviewed/tested source are byte-identical at
+        the actual merge. Existing source tests and source/browser evidence remain bound to their exact tested SHA.
+      delivered: Shared Three Top/oblique/Side Field presentation, original SVG interaction/fallback, calibrated
+        zoom/Fit/rulers/grid, compact toolbar and same-dimension visual box/Uno/caster with attached bracket. Existing
+        saved model/runtime retained.
+      owner_acceptance: pending
+      deployment: not_authorized
+      physical_qualification: NOT_CLAIMED; D01/D02 and all historical physical FAIL/GAP remain unchanged.
+    historical_editable_ramp_live_task:
+      id: TASK-ELECTRONICS-ROBOTICS-EDITABLE-RAMP-LIVE-001
+      issue: 1071
+      branch: main
+      base_branch: main
+      pr: null
+      pr_draft: false
+      status: ready
+      program: ROBOTICS-FIELD-CORE-001
+      slice: E1-EDITABLE-RAMP-LIVE
+      profile: TEST_ONLY
+      checkpoint: e1_test_only_editable_ramp_live_selected
+      owner_acceptance: pending
+      owner_authorization: The owner's explicit 2026-11-25 request is to drag/place a real ramp, edit height/width/angle,
+        run the real rover and see it at the existing4630 address. Select one isolated TEST_ONLY interactive
+        prerequisite, not ordinary saved-product terrain. This docs-only slice authorizes no source or runtime
+        before protected canonical integration. Exact source HIGH, inherited artifact HIGH, preserved-data
+        replay and frozen controller admission precede ONE bounded verification programme. Later owner-manually-started
+        exploratory generations are separately bounded below; no automatic replay or permission to rerun historical
+        consumed opt-ins.
+      registration_baseline:
+        main: 954eae8f5b772fd4afabc086b01df36caf2b09e9
+        historical_ui_task: parallel_lanes.robotics.historical_field_edit_gestures_task
+        e3_source: 99c71bd3cc51da4464595a2cfbdee0049a587e85
+        e3_merge: 7ba020057a2650731df6df5ef0ad0e9136b7df65
+      specification:
+        path: docs/product/robotics/FIELD_CORE_SPEC.md
+        sha256: 0724664b31fd6ae6934aab31ce531fbfac06e2aaa08e0661dd2fb2daaf728cc3
+        requirements:
+        - REQ-DEL-02
+        - REQ-DEL-05
+      scope: An isolated experimental HTML/Worker route has a visible ramp item in its sidebar, drag/place
+        preview and H/width/angle controls, with a real native rover. It reuses the accepted R5 Uno/electrical/native
+        boundary and pure metric ramp construction. Renderer and collider come from one validated geometry,
+        checked against actual compiled readbacks. It never adds a ramp type to the normal project schema
+        or pretends a drawing/animation is spatial mechanics.
+      planned_paths:
+      - apps/web/src/robotics/testing/editable-ramp-live/index.html
+      - apps/web/src/robotics/testing/editable-ramp-live/stand.ts
+      - apps/web/src/robotics/testing/editable-ramp-live/ramp.worker.ts
+      - apps/web/src/robotics/testing/editable-ramp-live/stand.browser.mjs
+      - apps/web/src/robotics/testing/editable-ramp-live/scene.ts
+      - apps/web/src/robotics/testing/editable-ramp-live/scene.fixture.json
+      - apps/web/src/robotics/testing/editable-ramp-live/scene.spec.ts
+      borrowed_source_admission:
+        policy: AGENTS.md section2.3; read-only GitHub API author.login checked for the selected incoming
+          package, not unrelated history.
+        repository_owner: spikeal8-maker
+        commits:
+        - sha: acf2fbbff6f682a5a148732ab878fcd5f6d82fd9
+          author_login: spikeal8-maker
+          role: four frozen TEST_ONLY R5 UI/Worker/runner files; original branch remains immutable
+        - sha: cb068c9baa9ff5ce2208ec3cbd7968962e8e3f42
+          author_login: spikeal8-maker
+          role: immutable R5 fixture, programs/circuit and physical/native evidence reference
+        result: OWNER_LOGIN_MATCH; no foreign-author approval inferred or required for this selected package
+        pure_helper:
+          path: tests/robotics/field-core-qualification/editable-ramp-geometry.ts
+          bytes: 4549
+          sha256: 80d21f82acc576990b825b588adb539bcdd9aef7a784e45dab332eec177ff848
+          use: unchanged direct TEST_ONLY pure import; not copied old harness/AST and never product-integrated
+      prototype_geometry:
+        unit: metres/radians internally, clearly labelled metric UI
+        draggable_item: Ramp with connected approach and deck assembly; label this honestly. All three authored
+          solids move together in XY with heading fixed0, preserving finite shared edges and no gaps, hidden
+          foundation or interior overlapping volumes. Independent deck/bridge editing is not included.
+        fixed_horizontal_length_m: 0.8
+        base_and_deck_thickness_m: 0.05
+        assembly_local_x:
+          lower:
+          - -0.8
+          - 0.0
+          ramp:
+          - 0.0
+          - 0.8
+          upper:
+          - 0.8
+          - 3.0
+        parameter_equations: For fixed L=.8, angle edit uses H=L*tan(theta), height edit uses theta=atan2(H,L);
+          width changes all three solids. Use the shared helper, positive finite dimensions and actual model
+          readback, not independently rounded render and collider formulas.
+        trial_envelope:
+          width_m:
+          - 0.4
+          - 1.2
+          height_m:
+          - 0.0
+          - 0.2
+          origin_x_m:
+          - -0.05
+          - 0.1
+          origin_y_m:
+          - -0.05
+          - 0.05
+          heading_rad: 0
+          angle_rule: 0 <= theta <= atan2(.2,.8); no independent angle/height inconsistency. L remains .8.
+          validation: Prospective bounded exploratory geometry, not a claim all settings climb. Pre-build
+            whole initial rover/support/bumper/can clearance and continuous approach/deck validation must
+            reject unsupported placement without moving the rover to fake success.
+        factory_only_can_placement: Preserve original .0122kg/.033m radius/.1152m height and inertia. Can
+          factory local x=L+.55, body-origin z=H+.0576 and COM=H+.0689311475409836; XY follows the assembly.
+          This is initial XML construction before time starts, never runtime pose writes. Rover initial pose,
+          mass, axle/armature, bumper, joints and drivetrain remain exact R5.
+        baseline:
+          id: baseline5
+          length_m: 0.8
+          width_m: 1.0
+          height_m: 0.0699909308207392
+          angle_deg: 5
+          origin_m:
+          - 0
+          - 0
+          - 0
+          heading_rad: 0
+          xml_sha256: acc67614d9a64117311867895679719ac1c9bd5031ee2e2718e7ad41d94673c0
+          parity: Baseline XML byte-exact to frozen R5. Native/program/raw comparison must distinguish any
+            integration mismatch before claiming reproduced baseline.
+        edited_case:
+          id: edited6
+          length_m: 0.8
+          width_m: 0.8
+          height_m: 0.08408338821254119
+          height_expression: .8*tan(6*pi/180) through the frozen shared helper
+          angle_deg: 6
+          origin_m:
+          - 0.02
+          - 0
+          - 0
+          heading_rad: 0
+          can_factory_world_x_m: 1.37
+          can_factory_body_z_m: 0.14168338821254117
+          status: Prospectively selected valid geometry; physical ascent/impact outcomes not guaranteed. Freeze
+            exact XML and compiled expected readbacks in scene.fixture before any native acquisition; no retuning
+            after data.
+      ui_lifecycle:
+      - Sidebar drag/place shows exactly one real geometric preview and no default card screenshot. Mouse
+        and supported touch input do not fight camera controls. Height/width/angle fields visibly agree with
+        the geometric equation and units.
+      - Parameter/placement edit is stopped and rebuilds only through explicit Apply/Reset with increasing
+        generation. A started or paused nonzero-time world cannot have its colliders teleported or spliced.
+        Pure preview may be updated without native allocation; apply creates a fresh Model/Data from validated
+        factory XML, reinitializes the real session and resets time. No post-build rover/can qpos/qvel writes.
+      - Reset disposes old model/data/session/listeners, rejects stale messages/tokens and old-generation
+        replies and presents the new parameters/time0. Play/Pause/Reset preserve coherent public native/electrical
+        time; no replay of stored poses as live motion.
+      - Worker ready returns actual compiled native mesh vertices/transforms, floor/upper extents, geom identities
+        and source digest. Stand uses these actual values; both plan and3D consume the same committed native
+        pose snapshot. Camera controls and picking remain separate from physical state.
+      electromechanical_contract:
+        session: Existing public createElectronicsTtNativeDriveTestSession on accepted main with one TT output
+          shaft, canonical Uno D5 and real common MNA/winding. No scheduler/solver/API changes, fabricated
+          motor speed, direct commanded chassis velocity or test-only force substitute.
+        phase: Preserve R5 actual PRE / mj_step1 / applied output torque / mj_step2 / measured shaft response
+          / accepted commit ordering, exact runId/generation/token and actual electrical clock. No public
+          scene time ahead of the accepted native reply.
+        programs: Original powered/control circuit and compiled Uno programs, diverge250003us and actual finalLOW4340082us,
+          byte/digest pins from R5. Keep original lower-loss diagnostic mechanical branch and signed work/energy
+          accounting, including legacy startup/common prefix; do not silently repair or recalibrate the motor.
+        limits: Known R5 late/startup reciprocal/left-held causal GAP remains explicit. Motion and real contact
+          evidence do not imply calibrated TT torque, completed D02/TIME or product readiness.
+        engine:
+          version: MuJoCo4.0.0 current inherited AOT finite-cap artifact
+          upstream: ac60eae30fa7e0d31315c38d9476752fb81be67e
+          wasm_sha256: d2caf28d73afa997a2534ef0aa940587757c16797653bf476c22994bd2405241
+          glue_sha256: 9507aabcc8d80deea66e7f93053092a98857381f087ff0a7e19cefe412ccc1d8
+          declarations_sha256: 779287fbb2f116717d533055c737ecf3453e9007e9fea26453ff0464c2cb69ff
+          profile: Exact R5 actual500us/implicitfast/Newton/dense/elliptic, gravity9.81, iterations100/50/20,
+            CCD100/tolerance1e-8 and flags65536/32. R5 fixture also contains historical stock51ae fields;
+            these do not override the actual AOT stand pins. No V1/V2 logging artifact or new engine build.
+      verification_programme:
+        qualification: Exactly four fresh worlds, in fixed order baseline powered, baseline LOW, edited powered,
+          edited LOW. One module, sequential one concurrent Model/Data/session. Each10s, <=500us native intervals,
+          <=22000 intervals and <=24000 session calls, <=256 events. Source/fixture freeze and independent
+          HIGH precede controller-only one opt-in; no import/factory/native default test.
+        physical_gates: Keep original R5 positive solved per-wheel finite top support and normal/point/slip
+          guards, transition order, at least100ms ramp and upper support, minimum .06m rise, actual native
+          bumper/can causal sign and side-support gates, matchedLOW/control and full signed energy thresholds.
+          Edited H>.06 preserves applicability; unchanged thresholds may yield FAIL/NOT_REACHED. Complete
+          valid acquisition is distinct from physical PASS and causal GAP. Preserve first failure and full
+          safe horizon; runtime/capacity failure stops safely, no blind retry.
+        clock_and_control: Both cases retain actual D5 pulse timeline/finalLOW, full native/electrical10s
+          and503-record common prehistory per powered/LOW pair, with explicit metadata identity normalization
+          only. Preserve full raw force/contact census, signed-zero PRE/POST/pose/clock identities, native/apply
+          torque and electrical samples, warnings, resource and cleanup ledgers.
+        capture: 'Reuse actual R5 live variable little-endian F64 ABI and unchanged force/J_PRE work methods:
+          one leading F64 payload-length word,209 fixed payload words,ncon packed native identity words and24
+          words per active contact. Record bytes=8*(210+ncon+24*nactive), with nactive<=ncon. Charge ALL ncon,
+          including inactive/excluded contacts, BEFORE each advance using the conservative pre-step capacity bound
+          up to the declared local maximum; never budget loaded/active rows alone. Each world remains max132 contacts/396
+          EFC rows and450000 cumulative all-native contacts. At<=44000 paired intervals and<=900000 cumulative
+          all-native contacts, raw<=8*(210*44000+25*900000)=253920000B; unchanged metadata/footer/error reserves9437184B
+          give263357184B (<256MiB). Four qualification worlds =2 exclusive paired receipts <=526714368B (<512MiB);
+          no local-contact maximum assumed for every step.'
+        operator_window: 'Only after a completed valid qualification acquisition with actual physical verdict retained, exact reviews and separately frozen controller
+          mount admission: up to4 remaining owner-manually-started exploratory generations, stopped -> Reset
+          -> new generation. Max8 fresh Model/Data/session generations TOTAL including four qualification
+          worlds and any failed/cancelled construction attempts; one module, one concurrent world, each<=10s/22000
+          intervals and same per-world ceilings. No auto replay or background restarts. Exploratory parameter
+          values/results are displayed as EXPLORATORY, not accepted physical cases; retain their failures
+          and capture under same per-pair bound. At most4 pair-equivalent receipts total <=1053428736B (<1GiB),
+          no overwrite of qualification or old data.'
+        previous_live_raw:
+          source: acf2fbbff6f682a5a148732ab878fcd5f6d82fd9
+          binary:
+            file: qualification.bin
+            bytes: 159423000
+            sha256: b791e3fe84a6ed043ff55a7a6b84466fbd22d22cba2d29b1fc40fb4280c63318
+          metadata:
+            file: qualification.jsonl
+            bytes: 279148
+            sha256: 3ade031c727a327ab9d82de4f09bd43ec51ea49600ded8cb3374dc7b4baa8735
+          admission: Mandatory immutable disk-only replay input, no imported old harness or native call. Verify
+            source/fixture/assets and actual old baseline/electrical/common-prefix/complete pair/capture evidence;
+            absent/mismatched input is an admission failure, never fake replay or re-acquisition. Historical
+            consumed old tokens remain disabled.
+      stand_admission:
+        requested_address: http://127.0.0.1:4630
+        current_observation: No4630 listener/HTTP service at read-only2026-11-25 check; existing frozen R5
+          bundle is an archive, not a running preview. No mounted/live claim by this document.
+        boundary: Separate actual check must prove existing stand startup/mount provenance, source and assets
+          fit AGENTS/portable contract and explicit owner experimental-address authorization. No Docker/API/DB/service/reverse-proxy/product-route/installation
+          changes, alternate address or hidden start. Existing4632 Docker services and all other projects
+          stay untouched. If actual policy/global blocker match forbids mount, retain BLOCKED/NOT_RUN and
+          use isolated CI for verification; never fabricate a mount.
+        operation: Only root/controller after protected selection + source/artifact HIGH can admit once-only
+          qualification and later bounded owner-started operator window. Retain exact source/manifest digest,
+          displayed parameters/generation/classification and receipt. Stop only this owned temporary stand
+          at the end of the authorized window; preserve archives and never stop another service. No product
+          deployment or working-DB operation.
+      verification:
+        pure: New scene.spec default runs pure parameter/angle inverse, finite bounds, common render/collider
+          geometry, exact baselineXML/digests, fixed edited XML/readback expectations, initial support/clearance,
+          stale generation/reset and negative/ambiguous old opt-in admissions. No Worker/glue/WASM initialization.
+          Test fake render-only edits and stale fixed-original matcher rejection.
+        source_gates: Seven-path exact preflight; pure/default-skip, format/lint/strict TS and focused scope/self-review;
+          independent source HIGH; immutable inherited asset/declaration/license/build-receipt admission +
+          independent artifact HIGH; then one separately frozen controller/browser/native programme, not an
+          old unconditional CLI.
+        browser: Actual isolated page realWebGL with actual UI sidebar drag, H/W/angle edit, Apply/Reset/Play/Pause
+          and native poses. Save screenshots/video/structured receipt on exact source, baseline plus the one
+          fixed edit and matched LOW. Native observations/labels must derive from real physical/electrical
+          trace; screenshots or successful packaging are not physics evidence. Startup stays blocked until
+          stand_admission passes; isolated CI is allowed if local live cannot be safely mounted.
+        registration: Sole current.yaml PLAN/control-plane, strict YAML and whole text/semantic inverse for
+          accepted priorE3/histories/blockers, actual Electronics docs validator, full governance on exact
+          bytes.
+      constraints:
+      - Preserve historical_field_edit_gestures_task byte/semantic exact, every EPA/R5/five-mesh/union failure/GAP/history
+        and downstream normal saved-product ramp/platform/bridge outcome. This prototype is one prerequisite,
+        not substitute for ordinary saved editor integration.
+      - No normal RobotFieldEditor/product world/schema/physics-runtime/API/database or production asset/dependency/config/workflow
+        changes. Seven new isolated paths only; helper and existing engine/session remain unchanged. No new
+        unreviewed engine build, numerical tolerance/coefficient/material tuning or old acquisition rerun.
+      - ROBOTICS-FIELD-CORE-D01-D02 and every global blocker retain exact original identity/binding/blocks.
+        No full physics acceptance, D01/D02/E2 closure, calibrated hardware claim, owner acceptance, release,
+        deployment or bridge/underpass claim. Selection does not override a separate applicable execution/deployment
+        blocker.
+      deployment: not_authorized
+      database_actions: isolated_ci_tests_only
+      context_hints:
+      - docs/product/robotics/FIELD_CORE_SPEC.md
+      - docs/product/robotics/FIELD_CORE_START.md
+      - docs/agent/contracts/deployment.yaml
+      - docs/architecture/PORTABLE_SELF_HOSTED_DEPLOYMENT_STANDARD.md
+    editable_ramp_live_priority_checkpoint:
+      observed_on: '2026-11-27'
+      priority: Owner selects ordinary visual editor first; experimental-ramp work is paused in this execution projection,
+        not abandoned or accepted.
+      pr:
+        number: 1340
+        url: https://github.com/spikeal8-maker/asa-lab/pull/1340
+        state: OPEN
+        published_head: 31d9be088fdd4751f0e752ae5f1ad665345cc3da
+        required: SUCCESS
+        required_job: https://github.com/spikeal8-maker/asa-lab/actions/runs/45575736704/job/139088664160
+        merge: null
+      local_recovery_source:
+        sha: 1bc8d27869fbada6a1740dc9e4e5996e68c8d322
+        tree: 243cbd9fd6c2dbdd3d75002696da8f0006e20005
+        independent_source_review: HIGH_GO
+        publication: local_only
+        runtime: NOT_RUN; source review is not artifact/native evidence
+      actual_prior_attempt:
+        source: 1d5795f5d1de9cedae640b3abd1d40d03e16e383
+        runtime: ERROR
+        acquisition: PRE_DISPATCH
+        first_error: REAL_SIDEBAR_PLACEMENT
+        native_step2: 0
+        attempts: 0
+        summary_bytes: 884
+        summary_sha256: 1b3aacbcd8e0505cbcf984d80aa0ab5838795969facbe804147312f972b90db1
+      limit: This is a factual dated pause snapshot, not permission to retry, restart qualification, build/mount
+        a bundle or claim the protected PR merged. Later evidence, if any, needs its own exact receipt binding.
+    field_edit_gestures_result:
+      scope: UI_ONLY_source_preservation_not_owner_acceptance
+      source: 99c71bd3cc51da4464595a2cfbdee0049a587e85
+      source_pr: https://github.com/spikeal8-maker/asa-lab/pull/1319
+      protected_merge: 7ba020057a2650731df6df5ef0ad0e9136b7df65
+      required_job: https://github.com/spikeal8-maker/asa-lab/actions/runs/45082810974/job/137403546860
+      required_conclusion: SUCCESS
+      scope_limit: Existing palette/3D XY gesture source accepted; no physical ramp/schema/native, owner/deployment
+        or D01/D02 closure. Preserve accepted task exactly below.
+      epa_source_snapshot:
+        observed_on: '2026-11-25'
+        pr: https://github.com/spikeal8-maker/asa-lab/pull/1314
+        head: 189f1a4a275a52c8f6ccbd9ccfbb82e5c40cc3b5
+        state: OPEN
+        required: SUCCESS
+        merge: null
+        archive: https://github.com/spikeal8-maker/asa-lab/tree/0a9dad7c0a9a7a5acd93a5449c9d2ff293320aaa/docs/evidence/robotics/epa-1071
+        limit: Factual observation only; earlier pending snapshot and immutable raw remain historical. Green
+          required is not merge, physical repair, owner acceptance or authorization to rerun.
+    historical_field_edit_gestures_task:
       id: TASK-ELECTRONICS-ROBOTICS-FIELD-EDIT-GESTURES-001
       issue: 1071
       branch: main
@@ -26142,6 +28201,46 @@ parallel_lanes:
 
 integration:
   owner_lane: visual-programming
+  integration_dependencies:
+    - id: SHARED-DEPENDENCY-BASELINE-1400
+      issue: 1400
+      status: selected
+      classification: C
+      owner_area: shared-dependency-security
+      blocked_pr: 1398
+      evidence_run: 46836024667
+      evidence_job: 143305988957
+      base_sha: 50ba580652d08ef442408571dee607d2ad886aa5
+      owner_authorization: >-
+        On 2026-12-02 the owner authorized registration and repair together in one
+        independently reviewed PR with normal protected integration after the required
+        checks. A01 registration and authoring are separate.
+        On 2026-12-03 the owner also approved the exact Apache-2.0 AND LGPL-3.0-or-later
+        license expression and its regression test after the Windows inventory rejected
+        that expression for @img/sharp-win32-x64. All advisory thresholds still apply.
+        The owner approved cross-spawn 7.1.2 after 7.1.0 failed to launch npm and
+        pnpm by name on Windows. The 7.1.2 release restores PATH-based batch launches
+        and includes the fix for GHSA-w3gc-668g-rf8f introduced in 7.1.1.
+      selected_scope:
+        - docs/execution/current.yaml
+        - package.json
+        - pnpm-lock.yaml
+        - tools/dependency-inventory.mjs
+        - tools/blocks/dependency-license-choice.test.mjs
+      resolutions:
+        - package: cross-spawn
+          from: 7.0.6
+          to: 7.1.2
+          advisory: GHSA-ghv9-86vm-4v8m
+        - package: ws
+          from: 8.21.3
+          to: 8.23.0
+          advisory: GHSA-37g9-w4hg-h9qr
+      acceptance: >-
+        Generate the targeted lockfile using pnpm 9.15.9. Verify the frozen install,
+        dependency audit and license checks, governance, Windows command invocation
+        and consuming packages. Require independent final-SHA review and green
+        required CI before merging. Track A01 and its dependent tasks separately.
   shared_paths:
     - docs/execution/current.yaml
     - apps/web/src/electronics/workbench.css

@@ -1,0 +1,189 @@
+/* Studio v29 example folders and the program-only opening panel. */
+.studio-v29 .studio-block-categories > button[data-category='Датчики']::before {
+  background: #9966ff;
+}
+.studio-v29 .studio-block-categories > button[data-category='Управление']::before {
+  background: #ffab19;
+}
+.studio-v29 .studio-block-categories > button[data-category='Комментарии']::before {
+  background: #8b93a1;
+}
+.studio-example-content details details {
+  margin-left: 12px;
+}
+.studio-v29 .studio-examples-trigger {
+  flex: none;
+  width: 29px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: #354969;
+  font: 20px/1 system-ui;
+  cursor: pointer;
+}
+.studio-examples-trigger:hover,
+.studio-examples-trigger:focus-visible {
+  background: #eaf0fd;
+}
+.studio-v29 .studio-example-dialog {
+  box-sizing: border-box;
+  inset: 70px auto auto 8px;
+  margin: 0;
+  width: min(305px, calc(100% - 16px));
+  max-width: none;
+  max-height: calc(100dvh - 82px);
+  padding: 0;
+  border: 1px solid #d9e3f2;
+  border-radius: 10px;
+  background: white;
+  box-shadow: 0 8px 28px #24395829;
+  color: #354966;
+  font:
+    12px/1.5 system-ui,
+    sans-serif;
+}
+.studio-v29 .studio-example-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.studio-example-dialog::backdrop {
+  background: transparent;
+}
+.studio-v29 .studio-example-detail {
+  inset: 70px 8px auto auto;
+  width: min(620px, calc(100% - 16px));
+}
+.studio-example-dialog header,
+.studio-example-dialog footer,
+.studio-example-library-actions,
+.studio-example-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.studio-example-dialog header,
+.studio-example-dialog footer {
+  flex: none;
+  padding: 8px 10px;
+  background: #f8faff;
+}
+.studio-example-dialog header {
+  border-bottom: 1px solid #e4e9f2;
+}
+.studio-example-dialog header strong,
+.studio-example-library-actions span {
+  flex: 1;
+  min-width: 0;
+}
+.studio-example-dialog button {
+  width: auto;
+  min-width: 0;
+  min-height: 26px;
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.studio-example-dialog header button {
+  width: 28px;
+  height: 28px;
+  font-size: 20px;
+  line-height: 1;
+}
+.studio-example-dialog button:hover,
+.studio-example-dialog button:focus-visible,
+.studio-example-dialog summary:hover,
+.studio-example-dialog summary:focus-visible,
+.studio-example-tabs [aria-pressed='true'] {
+  background: #eaf0fd;
+  color: #3651c8;
+}
+.studio-example-content {
+  padding: 8px 10px;
+  overflow: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.studio-example-library-actions {
+  padding: 0 0 5px;
+  color: #6b778a;
+}
+.studio-example-dialog summary {
+  padding: 5px 4px;
+  border-radius: 5px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.studio-example-dialog details > button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding-left: 18px;
+}
+.studio-example-dialog dl {
+  margin: 0;
+}
+.studio-example-dialog dt {
+  margin-top: 7px;
+  color: #243b60;
+  font-weight: 650;
+}
+.studio-example-dialog dd {
+  margin: 2px 0;
+}
+.studio-example-tabs {
+  margin-top: 12px;
+  border-top: 1px solid #e4e9f2;
+  padding: 6px 0;
+}
+.studio-example-graph {
+  display: flex;
+  position: relative;
+  height: 220px;
+}
+.studio-example-graph .studio-code-monitor-body {
+  flex: 1;
+  height: 100%;
+}
+.studio-example-source {
+  white-space: pre;
+  overflow: auto;
+  background: #f8faff;
+  border: 1px solid #e4e9f2;
+  border-radius: 5px;
+  padding: 7px;
+}
+.studio-example-dialog footer {
+  justify-content: flex-end;
+  border-top: 1px solid #e4e9f2;
+}
+.studio-example-dialog footer .studio-example-apply {
+  background: #4263ed;
+  color: white;
+  padding: 4px 12px;
+}
+.studio-example-serial pre {
+  white-space: pre-wrap;
+  max-height: 11em;
+  overflow: auto;
+  margin: 4px 8px;
+}
+@media (max-width: 760px) {
+  .studio-v29 .studio-example-dialog {
+    inset: 68px 6px auto auto;
+    max-height: calc(100dvh - 76px);
+    width: min(620px, calc(100% - 12px));
+  }
+  .studio-example-dialog button,
+  .studio-example-dialog summary {
+    min-height: 40px;
+  }
+  .studio-example-dialog details > button {
+    padding: 8px 16px;
+  }
+}

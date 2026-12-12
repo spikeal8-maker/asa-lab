@@ -198,6 +198,7 @@ export function aiAttachmentsContract(database: () => { admin: pg.Pool; runtime:
         'ai_attachment_source_deleted',
         'ai_attachment_claim_row',
         'ai_attachment_bound_items',
+        'ai_attachment_begin_message_llamacpp',
       ];
       for (const fn of functions) {
         expect(fn.public_execute, fn.proname).toBe(false);
@@ -651,7 +652,7 @@ export function aiAttachmentsContract(database: () => { admin: pg.Pool; runtime:
       await f.finish(future.request);
       const regeneration = randomUUID();
       await f.runtime.query(
-        "SELECT ai_generation_begin($1,$2,$3,jsonb_build_object('text','','model','gpt-5-mini','source',$4::text,'uploads','[]'::jsonb,'webSearchMode',NULL,'weatherCity',NULL),'gpt-5-mini',(ai_generation_policy_runtime()->>'revision')::bigint,$5)",
+        "SELECT ai_generation_begin($1,$2,$3,jsonb_build_object('text','','model','gpt-6-luna','source',$4::text,'uploads','[]'::jsonb,'webSearchMode',NULL,'weatherCity',NULL),'gpt-6-luna',(ai_generation_policy_runtime()->>'revision')::bigint,$5)",
         [f.ownerId, f.thread.id, regeneration, first.source.sourceUserMessageId, await f.version()],
       );
       const selected = await f.store.requestSource(

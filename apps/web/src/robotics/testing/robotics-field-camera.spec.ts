@@ -145,6 +145,13 @@ describe('FIELD-CAMERA-001 actual field editor integration', () => {
   beforeEach(async () => {
     dimensions = viewport;
     commit.mockClear();
+    // This integration suite deliberately exercises the SVG fallback in jsdom.
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const reportError = console.error;
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      if (String(args[0]).startsWith('THREE.WebGLRenderer:')) return;
+      reportError(...args);
+    });
     vi.stubGlobal(
       'ResizeObserver',
       class {
@@ -202,6 +209,7 @@ describe('FIELD-CAMERA-001 actual field editor integration', () => {
         }),
       );
     });
+    await act(async () => button('Сверху').click());
     const svg = field();
     svg.setPointerCapture = vi.fn();
     svg.hasPointerCapture = () => false;
@@ -270,9 +278,46 @@ describe('FIELD-CAMERA-001 actual field editor integration', () => {
     };
   };
 
-  it('restores legacy zoom levels for buttons and keyboard without committing the project', async () => {
+  it('identifies the no-GPU SVG fallback without losing its real edit surface or calibrated ruler', () => {
+    expect(field().getAttribute('data-render-layer')).toBe('full');
+    expect(
+      container.querySelector('[data-testid="robotics-field-fallback"]')?.textContent,
+    ).toContain('SVG');
+    expect(container.querySelector('[data-testid="robotics-top-fallback-scale"]')).not.toBeNull();
+    expect(field().querySelector('[data-scene-key="ball:camera-test"]')).not.toBeNull();
+    expect(container.querySelectorAll('.robotics-field-toolbar')).toHaveLength(1);
+  });
+
+  it('shares one atlas without WebGL and keeps the selected preset usable on an image error', async () => {
+    const images = Array.from(
+      container.querySelectorAll<HTMLImageElement>('.studio-field-atlas img'),
+    );
+    expect(images.length).toBeGreaterThan(1);
+    expect(new Set(images.map((image) => image.src)).size).toBe(1);
+    const card = button('Настольный теннис · 40 мм');
+    expect(card.querySelector('img')?.src).toContain('studio-field-catalog.webp');
+    await act(async () => {
+      images[0]!.dispatchEvent(new Event('error'));
+    });
+    expect(container.querySelectorAll('.studio-field-atlas img')).toHaveLength(0);
+    expect(card.querySelector('.robotics-field-palette-art svg')).not.toBeNull();
+    await act(async () => card.click());
+    expect(card.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('calibrates normal100% at twice old fit and preserves button/keyboard levels without a commit', async () => {
     const original = cameraMetrics();
     expect(zoomLabel()).toBe('100%');
+    const fit = fitFieldCamera(
+      { minX: 0, minY: 0, maxX: world.field.widthMeters, maxY: world.field.heightMeters },
+      dimensions,
+    );
+    expect(original.pixelsPerMeter).toBeCloseTo(fit.pixelsPerMeter * 2, 10);
+    expect(original.centerX / 1000).toBeCloseTo(world.initialPose.xMeters, 10);
+    expect(original.centerY / 1000).toBeCloseTo(
+      world.field.heightMeters - world.initialPose.yMeters,
+      10,
+    );
     for (const label of ['125%', '150%', '200%', '300%']) {
       await act(async () => button('Приблизить поле').click());
       expect(zoomLabel()).toBe(label);
@@ -312,16 +357,32 @@ describe('FIELD-CAMERA-001 actual field editor integration', () => {
     expect(commit).not.toHaveBeenCalled();
   });
 
-  it('keeps fit at 100% through the responsive resize and zoom sequence', async () => {
+  it('keeps the initial overhead zoom calibrated after the workspace layout changes', async () => {
+    const original = cameraMetrics();
+    dimensions = { width: 420, height: 600 };
+    await act(async () => window.dispatchEvent(new Event('resize')));
+
+    expect(zoomLabel()).toBe('100%');
+    const fit = fitFieldCamera(
+      { minX: 0, minY: 0, maxX: world.field.widthMeters, maxY: world.field.heightMeters },
+      dimensions,
+    );
+    expect(cameraMetrics().pixelsPerMeter).toBeCloseTo(fit.pixelsPerMeter * 2, 10);
+    expect(cameraMetrics().centerX).toBeCloseTo(original.centerX, 8);
+    expect(cameraMetrics().centerY).toBeCloseTo(original.centerY, 8);
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it('keeps explicit whole-field fit at50% through responsive resize and zoom', async () => {
     await act(async () => button('Показать поле целиком').click());
     for (const width of [390, 320, 700, 900]) {
       dimensions = { width, height: 600 };
       await act(async () => window.dispatchEvent(new Event('resize')));
-      expect(zoomLabel()).toBe('100%');
+      expect(zoomLabel()).toBe('50%');
       await act(async () => button('Приблизить поле').click());
-      expect(zoomLabel()).toBe('125%');
+      expect(zoomLabel()).toBe('63%');
       await act(async () => button('Показать поле целиком').click());
-      expect(zoomLabel()).toBe('100%');
+      expect(zoomLabel()).toBe('50%');
     }
     expect(commit).not.toHaveBeenCalled();
   });
@@ -341,6 +402,7 @@ describe('FIELD-CAMERA-001 actual field editor integration', () => {
   });
 
   it('pans blank space and navigates/zooms without any project commit or field DOM enlargement', async () => {
+    await act(async () => button('Показать поле целиком').click());
     const original = box();
     await pointer(field(), 'pointerdown', 270, 220);
     await pointer(field(), 'pointermove', 350, 240);
@@ -423,6 +485,9 @@ describe('FIELD-CAMERA-001 actual field editor integration', () => {
   });
 
   it('defers drawing on first touch, takes over for pinch, and does not place on either finger release', async () => {
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[data-dock-tab="tracks"]')!.click(),
+    );
     await act(async () => button('Линия').click());
     const original = box();
     await pointer(field(), 'pointerdown', 250, 200, { id: 11, type: 'touch' });
@@ -498,5 +563,50 @@ describe('FIELD-CAMERA-001 actual field editor integration', () => {
     );
     expect(canvas().dataset.pan).toBe('false');
     expect(commit).not.toHaveBeenCalled();
+  });
+  it('suppresses the native palette card image and uses only one real geometry candidate until drop/cancel', async () => {
+    const values = new Map<string, string>();
+    const transfer = {
+      types: ['application/x-asa-robotics-field-tool'],
+      setData: (key: string, value: string) => values.set(key, value),
+      getData: (key: string) => values.get(key) ?? '',
+      setDragImage: vi.fn(),
+      effectAllowed: '',
+      dropEffect: '',
+    };
+    async function dragEvent(target: Element, type: string, x = 0, y = 0) {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.assign(event, { dataTransfer: transfer, clientX: x, clientY: y, relatedTarget: null });
+      await act(async () => {
+        target.dispatchEvent(event);
+      });
+    }
+    const ballTool = button('Мяч');
+    const original = JSON.stringify(world);
+    await dragEvent(ballTool, 'dragstart');
+    expect(transfer.setDragImage).toHaveBeenCalledTimes(1);
+    const feedback = transfer.setDragImage.mock.calls[0]![0] as HTMLCanvasElement;
+    expect(feedback).toBeInstanceOf(HTMLCanvasElement);
+    expect([feedback.width, feedback.height]).toEqual([1, 1]);
+    expect(feedback.isConnected).toBe(true);
+    const first = atWorld(2, 2);
+    await dragEvent(canvas(), 'dragover', first.x, first.y);
+    expect(field().querySelectorAll('[data-field-ghost]')).toHaveLength(1);
+    const next = atWorld(2, 3);
+    await dragEvent(canvas(), 'dragover', next.x, next.y);
+    expect(field().querySelectorAll('[data-field-ghost]')).toHaveLength(1);
+    expect(commit).not.toHaveBeenCalled();
+    await dragEvent(canvas(), 'dragleave');
+    expect(field().querySelectorAll('[data-field-ghost]')).toHaveLength(0);
+    await dragEvent(ballTool, 'dragend');
+    expect(feedback.isConnected).toBe(false);
+    expect(JSON.stringify(world)).toBe(original);
+    await dragEvent(ballTool, 'dragstart');
+    await dragEvent(canvas(), 'dragover', next.x, next.y);
+    await dragEvent(canvas(), 'drop', next.x, next.y);
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(commit.mock.calls[0]![0].field.balls).toHaveLength(world.field.balls.length + 1);
+    expect(field().querySelectorAll('[data-field-ghost]')).toHaveLength(0);
+    expect((transfer.setDragImage.mock.calls[1]![0] as HTMLCanvasElement).isConnected).toBe(false);
   });
 });

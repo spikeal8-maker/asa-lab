@@ -161,13 +161,31 @@ def expand_profiles(task: dict[str, Any], profiles: dict[str, list[str]], errors
     return result
 
 
+def validate_program_semantics(semantics: Any, errors: list[str]) -> None:
+    if not isinstance(semantics, dict):
+        errors.append("Program semantics must be a mapping")
+        return
+    if semantics.get("no_automatic_future_activation") is not True:
+        errors.append("Automatic future activation must be forbidden")
+    continuation = semantics.get("program_continuation")
+    expected_continuation = {
+        "authorization": "owner_approved_canonical_main",
+        "selection": "canonical_current_yaml_on_main",
+        "dependencies": "accepted_on_canonical_main",
+        "scope": "owner_approved_task_graph_actions_and_paths",
+        "deferred_or_unlisted": "forbidden",
+        "implicit_readiness_activation": "forbidden",
+    }
+    if continuation != expected_continuation:
+        errors.append("Program continuation must preserve exact owner, main, dependency and scope guards")
+
+
 def validate_manifest(manifest: dict[str, Any], catalog: dict[str, Any], errors: list[str]) -> list[dict[str, Any]]:
     if manifest.get("schema_version") != "1.0.0":
         errors.append("Unsupported execution manifest schema_version")
     if manifest.get("program_id") != "PROGRAM-ALPHA-001":
         errors.append("program_id must be PROGRAM-ALPHA-001")
-    if manifest.get("semantics", {}).get("no_automatic_future_activation") is not True:
-        errors.append("Automatic future activation must be forbidden")
+    validate_program_semantics(manifest.get("semantics"), errors)
 
     state = manifest.get("canonical_state")
     if not isinstance(state, dict):

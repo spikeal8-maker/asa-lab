@@ -1,5 +1,6 @@
 import { parseElectronicsEngineDocument } from '@asa-lab/electronics/engine';
 import {
+  studioHardwareError,
   parseRoboticsProject as parseSharedRoboticsProject,
   upgradeRoboticsProjectToV3 as upgradeSharedProject,
   type RoboticsProject as SharedRoboticsProject,
@@ -159,14 +160,28 @@ export function createDefaultRoboticsProject(program?: RoboticsPresetProgram): R
 
 /** Bindings constrain assembly only; the shared engine owns electrical validity and program support. */
 export function validateRoboticsBindings(project: RoboticsProject): string | null {
+  const hardwareError = studioHardwareError(project);
+  if (hardwareError) return hardwareError;
   const bindings = project.world.bindings;
   if (new Set(Object.values(bindings)).size !== 4)
     return 'Arduino, два мотора и датчик должны быть разными компонентами.';
+  const ping = project.circuit.components.some(
+    (part) => part.id === bindings.distanceSensorId && part.componentTypeId === 'ultrasonic-sensor',
+  );
+  if (ping) {
+    const initial = measureRoboticsDistance(project.world, project.world.initialPose);
+    if (initial.status !== 'ok' || initial.distanceMeters > 3 || initial.distanceMeters < 0.02)
+      return 'PING))) работает в диапазоне 2–300 см. Переместите робот или препятствие.';
+  }
   const expected = [
     [bindings.boardId, 'arduino-uno', 'Arduino Uno'],
     [bindings.leftMotorId, 'gearmotor', 'Левый мотор'],
     [bindings.rightMotorId, 'gearmotor', 'Правый мотор'],
-    [bindings.distanceSensorId, 'ultrasonic-hc-sr04', 'Датчик HC-SR04'],
+    [
+      bindings.distanceSensorId,
+      ping ? 'ultrasonic-sensor' : 'ultrasonic-hc-sr04',
+      ping ? 'Датчик PING)))' : 'Датчик HC-SR04',
+    ],
   ] as const;
   for (const [id, componentTypeId, label] of expected) {
     const component = project.circuit.components.find((candidate) => candidate.id === id);
@@ -193,8 +208,11 @@ export function withRoboticsWorld(
   const sonar = project.circuit.components.find(
     (component) => component.id === world.bindings.distanceSensorId,
   );
-  if (sonar?.componentTypeId !== 'ultrasonic-hc-sr04')
-    throw new Error('Для поля нужен связанный датчик HC-SR04 на схеме.');
+  if (
+    sonar?.componentTypeId !== 'ultrasonic-hc-sr04' &&
+    sonar?.componentTypeId !== 'ultrasonic-sensor'
+  )
+    throw new Error('Для поля нужен связанный датчик HC-SR04 или PING))) на схеме.');
   const measurement = measureRoboticsDistance(world, world.initialPose);
   if (measurement.status !== 'ok' && measurement.status !== 'no-echo')
     throw new Error(measurement.message);
@@ -209,12 +227,16 @@ export function withRoboticsWorld(
               ...component,
               stateProperties: {
                 ...component.stateProperties,
-                ...(measurement.status === 'ok'
-                  ? {
-                      distanceMeters: measurement.distanceMeters,
-                      ...(project.schemaVersion === 3 ? { echoAvailable: true } : {}),
-                    }
-                  : { echoAvailable: false }),
+                ...(sonar.componentTypeId === 'ultrasonic-sensor'
+                  ? measurement.status === 'ok' && measurement.distanceMeters <= 3
+                    ? { distanceMeters: measurement.distanceMeters }
+                    : {}
+                  : measurement.status === 'ok'
+                    ? {
+                        distanceMeters: measurement.distanceMeters,
+                        ...(project.schemaVersion === 3 ? { echoAvailable: true } : {}),
+                      }
+                    : { echoAvailable: false }),
               },
             }
           : component,

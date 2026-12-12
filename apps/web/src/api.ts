@@ -136,12 +136,14 @@ export type ExactLearningSubmission =
       /** Missing only on historical Project responses. */
       kind?: 'project';
       submissionId: string;
+      projectId?: string;
       projectVersionId: string;
       sourceRevision: number | null;
       digest: string;
       moduleKey: string;
       document: unknown;
       preview: import('@asa-lab/module-sdk').ModulePreviewDescriptor | null;
+      electronicsSimulation?: import('@asa-lab/contracts').ClassroomElectronicsSimulation;
     };
 
 export interface AuthoredActivityLearnerPreview {
@@ -859,6 +861,7 @@ export interface AttendedClass {
   classroomId: string;
   classroomTitle: string;
   teacherDisplayName: string;
+  safeMode?: boolean;
   openCount: number;
   unfinishedCount: number;
 }
@@ -1456,7 +1459,13 @@ export interface ProjectFeedback {
   author: string;
 }
 
+export interface ProjectCardUsage {
+  openCount: number | null;
+  activeSeconds: number | null;
+}
+
 export interface ClassroomStudentWork {
+  usage?: ProjectCardUsage;
   /** Когда работа сдана и ждёт ли она ещё ответа преподавателя. */
   submittedAt?: string | null;
   awaitingReview?: boolean;
@@ -1515,6 +1524,8 @@ export interface Project {
   moduleKey: string;
   title: string;
   status: ProjectStatus;
+  /** A personal teaching copy with platform distribution disabled. */
+  privateClassroomCopy?: true;
   /** Present on personal list rows; derived from protected Learning provenance. */
   isLearningWork?: boolean;
   learningWork?: {
@@ -2664,9 +2675,10 @@ export const api = {
     call<LearningReviewContext>(
       `/api/classrooms/${encodeURIComponent(classroomId)}/assignments/${encodeURIComponent(assignmentId)}/students/${encodeURIComponent(seatId)}/review-context${activityRunId === undefined ? '' : `?activityRunId=${encodeURIComponent(activityRunId)}`}`,
     ),
-  exactLearningSubmission: (classroomId: string, attemptId: string) =>
+  exactLearningSubmission: (classroomId: string, attemptId: string, signal?: AbortSignal) =>
     call<ExactLearningSubmission>(
       `/api/classrooms/${encodeURIComponent(classroomId)}/attempts/${encodeURIComponent(attemptId)}/submission`,
+      { ...(signal ? { signal } : {}) },
     ),
   selectLearningAttempt: (
     classroomId: string,

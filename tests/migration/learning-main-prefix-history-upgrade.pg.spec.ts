@@ -534,6 +534,56 @@ const upgradeArtifacts = [
     '0331_classroom_seat_scoped_session_revoke.sql',
     '37244b5a7bbaca3535e37695e6fb216b9d78058b00bb2c0de22defd9bb9d3114',
   ],
+  [
+    '0332',
+    '0332_admin_site_activity.sql',
+    '9cd6fcac8b83e12ca82151e310d827ccced774f8f4115c38441b8a90a184ea19',
+  ],
+  [
+    '0333',
+    '0333_classroom_removed_assessment_read_only.sql',
+    '0267f24afc0126f8101ff7b15f178064244606e67c18af3d9428a8c0f8f796fa',
+  ],
+  [
+    '0334',
+    '0334_ai_llamacpp_local.sql',
+    '25b478efea2a05a0fb682dc05605a4863f066ad6412b6b1af333690dfac4ffb7',
+  ],
+  [
+    '0335',
+    '0335_classroom_project_review_target.sql',
+    '5d5a87000fce9a0dd440193d22814b420b070f3f52f771074ae2ddd0067ac57f',
+  ],
+  [
+    '0336',
+    '0336_classroom_free_project_preview.sql',
+    'bfc1b047e9f89bb129b59c06897c44b9a5f3212bf7d737c17636367ceb3f85d7',
+  ],
+  [
+    '0337',
+    '0337_classroom_account_protection_status.sql',
+    '04bac6e1df19121b8045c423e338a600b08dd73f47ff900f3b95deb5963990e3',
+  ],
+  [
+    '0338',
+    '0338_classroom_teacher_private_copy.sql',
+    'ecaa310963a4c176a54a183cd5db0beb0b291ca814019c67e6fdc0b0a51bdb52',
+  ],
+  [
+    '0339',
+    '0339_student_project_publication_approval.sql',
+    'eda372937d0b404f9e84b079c9bbc06edffcbf824b27c2fbf325cd471967780f',
+  ],
+  [
+    '0340',
+    '0340_project_card_metadata.sql',
+    'db27803c26e85ada65be3af1aadad4b2ec3d84d72a75852171f68f2ef45cdc02',
+  ],
+  [
+    '0341',
+    '0341_ai_image_profiles.sql',
+    '8ae9b86338662bfff2a87648442b683a0c641f323a29bfb6f24581e4617b314a',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;

@@ -1,5 +1,5 @@
 import { PGlite } from '@electric-sql/pglite';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { applyPlan, planMigrations } from '../../tools/migrate.mjs';
@@ -257,6 +257,81 @@ it('keeps a valid completed image when the file history quota fills meanwhile', 
   ).toBe('complete');
   expect((await f.store.read(f.owner, f.thread, 'index.html')).version).toBe(1);
 });
+
+it('composes frozen offered profiles with file CAS and replays an existing binding after publication is disabled', async () => {
+  const f = await prepare(),
+    waiting = await prepare();
+  const fingerprint = createHash('sha256').update('http://127.0.0.1:8188').digest('hex');
+  const state = (
+    await runtime.query('SELECT ai_image_profiles_state(NULL,$1,$2::varchar) AS value', [
+      f.owner,
+      fingerprint,
+    ])
+  ).rows[0].value;
+  const selection = (
+    await runtime.query('SELECT ai_tool_image_selection($1,$2,$3) AS value', [
+      f.owner,
+      f.thread,
+      f.parent,
+    ])
+  ).rows[0].value;
+  expect(selection.recipe).toBe('flux2-klein-4b-v1');
+  const context = {
+    configurationVersion: state.configurationVersion,
+    endpointRevision: state.endpointRevision,
+    endpointFingerprint: fingerprint,
+    requestedRecipe: selection.recipe,
+    definitionDigest: selection.profileDigest,
+  };
+  const sql =
+    'SELECT ai_tool_image_begin_profile($1,$2,$3,$4,$5::varchar,$6::integer,$7,$8::bigint,$9::boolean,$10::varchar,$11::varchar,$12::jsonb,$13::jsonb) AS value';
+  const args = [...f.args.slice(0, 11), JSON.stringify(context), f.args[11]];
+  const job = (await runtime.query(sql, args)).rows[0].value;
+  expect(job).toMatchObject({
+    recipe: selection.recipe,
+    request_schema: 2,
+    profile_name: 'FLUX.2 Klein 4B — FP4 encoder',
+  });
+  expect(job.profile_snapshot.digest).toBe(selection.profileDigest);
+  const before = await f.ledgers();
+  await admin.query(
+    "UPDATE ai_image_profile_visibility SET available=false,legacy_allowance=false WHERE recipe_key='flux2-klein-4b-v1'",
+  );
+  try {
+    const retry = [...args];
+    retry[3] = randomUUID();
+    retry[11] = null;
+    expect((await runtime.query(sql, retry)).rows[0].value.request_id).toBe(f.child);
+    expect(await f.ledgers()).toEqual(before);
+    const changedTarget = [...retry];
+    changedTarget[12] = JSON.stringify({ name: 'index.html', expectedVersion: 2, placeholder });
+    await expect(runtime.query(sql, changedTarget)).rejects.toThrow();
+    const changedRecipe = [...retry];
+    changedRecipe[10] = 'flux2-klein-4b-fp8-izo-v1';
+    await expect(runtime.query(sql, changedRecipe)).rejects.toThrow(/AI_REQUEST_ID_REUSED/);
+    const fresh = [...waiting.args.slice(0, 11), JSON.stringify(context), waiting.args[11]];
+    await expect(runtime.query(sql, fresh)).rejects.toThrow(/AI_IMAGE_PROFILE_UNAVAILABLE/);
+    const foreign = [...retry];
+    foreign[0] = f.stranger.principal_id;
+    await expect(runtime.query(sql, foreign)).rejects.toThrow();
+    await f.finish();
+    expect((await f.state()).state).toBe('applied');
+    expect((await f.store.read(f.owner, f.thread, 'index.html')).version).toBe(2);
+    const history = (
+      await runtime.query('SELECT ai_image_history($1,$2,$3) AS value', [
+        f.owner,
+        f.thread,
+        f.parent,
+      ])
+    ).rows[0].value;
+    expect(history[0]).toMatchObject({ recipe: selection.recipe, profileName: job.profile_name });
+  } finally {
+    await admin.query(
+      "UPDATE ai_image_profile_visibility SET available=true,legacy_allowance=true WHERE recipe_key='flux2-klein-4b-v1'",
+    );
+  }
+});
+
 it.each(['generate_image', 'edit_working_file', 'read_working_file'])(
   'refuses a fresh image and binding after %s is disabled following initial admission',
   async (tool) => {

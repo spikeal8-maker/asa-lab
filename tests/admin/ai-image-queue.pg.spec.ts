@@ -7,10 +7,16 @@ import type { ComfyImageRecovery, ComfyImageTransport } from '../../apps/api/src
 import { WorkingFileStore } from '../../apps/api/src/ai-working-files';
 import { aiTextFixture } from './ai-text-history.contract';
 import { fixtureGenerationSql } from './ai-model-policy.fixture';
+import {
+  builtinImageProfile,
+  canonicalProfileDefinition,
+} from '../../apps/api/src/ai-image-profiles';
 
 let admin: pg.Pool, runtime: pg.Pool;
 let legacyBefore: unknown, legacyAfter: unknown;
 let installedLedgerBefore: unknown[], installedLedgerAfter: unknown[];
+let profileUpgradeBefore: unknown, profileUpgradeAfter: unknown;
+let profileLedgerBefore: unknown[], profileLedgerAfter: unknown[];
 const schoolPendingFiles = [
   '0287_publication_copy_counts.sql',
   '0288_learning_course_academic_result_access.sql',
@@ -57,6 +63,16 @@ const schoolPendingFiles = [
   '0329_classroom_journal_optional_correction_reason.sql',
   '0330_admin_ai_dashboard_usage.sql',
   '0331_classroom_seat_scoped_session_revoke.sql',
+  '0332_admin_site_activity.sql',
+  '0333_classroom_removed_assessment_read_only.sql',
+  '0334_ai_llamacpp_local.sql',
+  '0335_classroom_project_review_target.sql',
+  '0336_classroom_free_project_preview.sql',
+  '0337_classroom_account_protection_status.sql',
+  '0338_classroom_teacher_private_copy.sql',
+  '0339_student_project_publication_approval.sql',
+  '0340_project_card_metadata.sql',
+  '0341_ai_image_profiles.sql',
 ];
 // Published canonical SQL and the unchanged, renumbered unreleased queue SQL.
 // Normalize checkout line endings only; never permit an alternate DB checksum.
@@ -93,6 +109,12 @@ const canonicalSqlDigests = {
   '0329': 'ddc0cc6d86bac18082e8454fd37975dbc6528c3878aebeedc02fb714614c3e9d',
   '0330': '3199e0635ac4b9a71260e3f5db86f399c84ef6a1039e0cf758951447090107d2',
   '0331': '37244b5a7bbaca3535e37695e6fb216b9d78058b00bb2c0de22defd9bb9d3114',
+  '0332': '9cd6fcac8b83e12ca82151e310d827ccced774f8f4115c38441b8a90a184ea19',
+  '0333': '0267f24afc0126f8101ff7b15f178064244606e67c18af3d9428a8c0f8f796fa',
+  '0334': '25b478efea2a05a0fb682dc05605a4863f066ad6412b6b1af333690dfac4ffb7',
+  '0335': '5d5a87000fce9a0dd440193d22814b420b070f3f52f771074ae2ddd0067ac57f',
+  '0336': 'bfc1b047e9f89bb129b59c06897c44b9a5f3212bf7d737c17636367ceb3f85d7',
+  '0337': '04bac6e1df19121b8045c423e338a600b08dd73f47ff900f3b95deb5963990e3',
 };
 const beginSql = 'SELECT ai_image_begin($1,$2,$3,$4,768,$5,42,$6,$7,$8) AS value';
 const transport = {
@@ -171,6 +193,123 @@ async function failKnown(actor: Awaited<ReturnType<typeof owner>>, request: stri
     ).rows[0].value,
   ).toBe(true);
 }
+async function upgradeProfileSnapshot(client: pg.PoolClient, upgraded: boolean) {
+  const jobFields = upgraded
+    ? "-ARRAY['profile_snapshot','profile_name','endpoint_revision','endpoint_fingerprint','purpose','request_profile','request_schema']"
+    : '';
+  const intentFields = upgraded
+    ? "-ARRAY['image_recipe','image_profile_digest','image_admission_context']"
+    : '';
+  const settingFields = upgraded ? "-'profile_registry_revision'" : '';
+  return (
+    await client.query(`SELECT jsonb_build_object(
+    'jobs',(SELECT jsonb_agg(to_jsonb(j)${jobFields} ORDER BY j.request_id) FROM ai_image_jobs j),
+    'native',(SELECT jsonb_agg(to_jsonb(r) ORDER BY r.parent_request_id) FROM ai_tool_image_receipts r),
+    'intents',(SELECT jsonb_agg(to_jsonb(r)${intentFields} ORDER BY r.request_id) FROM ai_tool_request_receipts r),
+    'settings',(SELECT to_jsonb(c)${settingFields} FROM ai_image_settings c),
+    'quota',(SELECT jsonb_agg(to_jsonb(q) ORDER BY q.request_id) FROM ai_assistant_request_quota q),
+    'usage',(SELECT jsonb_agg(to_jsonb(u) ORDER BY u.request_id) FROM ai_usage_journal u)) AS value`)
+  ).rows[0].value;
+}
+
+async function platformOwner() {
+  const actor = await owner();
+  await admin.query(
+    "INSERT INTO capability_grants(account_id,capability,state,policy_version,granted_by) SELECT account_id,'platform_admin','verified','admin-stage-a-2026-08','admin' FROM principals WHERE id=$1",
+    [actor.id],
+  );
+  return actor;
+}
+async function profileContext(
+  actor: string,
+  recipe = 'sdxl-base-1.0@1',
+  origin = 'http://127.0.0.1:18188',
+) {
+  const fingerprint = createHash('sha256').update(origin).digest('hex');
+  const state = (
+    await runtime.query('SELECT ai_image_profiles_state($1,NULL,$2::varchar) AS value', [
+      actor,
+      fingerprint,
+    ])
+  ).rows[0].value;
+  const profile = state.profiles.find(
+    (entry: { snapshot: { recipeKey: string } }) => entry.snapshot.recipeKey === recipe,
+  ).snapshot;
+  return {
+    state,
+    profile,
+    context: {
+      configurationVersion: state.configurationVersion,
+      endpointRevision: state.endpointRevision,
+      endpointFingerprint: fingerprint,
+      definitionDigest: profile.digest,
+      requestedRecipe: recipe,
+    },
+  };
+}
+async function admitProfileProbe(actor: string, request: string, size = 768) {
+  const selected = await profileContext(actor);
+  const job = (
+    await runtime.query(
+      'SELECT ai_image_begin_profile($1,NULL,$2,$3, $4::integer,$5,42,true,$6,$7,$8::jsonb,$9) AS value',
+      [
+        actor,
+        request,
+        'Synthetic shared queue profile probe',
+        size,
+        randomUUID(),
+        'a'.repeat(64),
+        selected.profile.recipeKey,
+        JSON.stringify(selected.context),
+        'profile_test',
+      ],
+    )
+  ).rows[0].value;
+  return { ...selected, job };
+}
+async function publishProbe(
+  actor: string,
+  sizes: number[],
+  expected?: Awaited<ReturnType<typeof profileContext>>,
+) {
+  const selected = expected ?? (await profileContext(actor));
+  const input = {
+    requestId: randomUUID(),
+    registryVersion: selected.state.registryVersion,
+    profileDigest: selected.profile.digest,
+    endpointRevision: selected.context.endpointRevision,
+    endpointFingerprint: selected.context.endpointFingerprint,
+    availableToUsers: true,
+    sizes,
+  };
+  return runtime.query('SELECT ai_image_profile_publish($1,$2,$3::jsonb)', [
+    actor,
+    selected.profile.recipeKey,
+    JSON.stringify(input),
+  ]);
+}
+async function completeProbe(actor: string) {
+  const probe = await admitProfileProbe(actor, randomUUID());
+  const s = service();
+  await s.sweep();
+  transport.recover.mockResolvedValueOnce({
+    state: 'complete',
+    png: Buffer.from('transport-validated-private-png-fixture'),
+  });
+  await admin.query('UPDATE ai_image_jobs SET lease_until=NULL WHERE request_id=$1', [
+    probe.job.request_id,
+  ]);
+  await s.sweep();
+  expect(
+    (
+      await runtime.query('SELECT ai_image_profile_probe_get($1,$2) AS value', [
+        actor,
+        probe.job.request_id,
+      ])
+    ).rows[0].value.job.state,
+  ).toBe('complete');
+  return probe;
+}
 
 describe('canonical school forward migration plan', () => {
   it('retains every published suffix migration before the renumbered queue', () => {
@@ -244,7 +383,55 @@ describe.skipIf(process.env.ASA_IMAGE_QUEUE_TEST !== '1')(
             [j.request_id],
           )
         ).rows[0].value;
-        expect(await applyPlan(client, migrations)).toBe(schoolPendingFiles.length);
+        expect(
+          await applyPlan(
+            client,
+            migrations.filter((m: { version: string }) => m.version <= '0340'),
+          ),
+        ).toBe(schoolPendingFiles.length - 1);
+        const waitingActor = await owner();
+        await begin(waitingActor);
+        const native = await aiTextFixture(admin, runtime);
+        const parent = randomUUID();
+        await runtime.query(fixtureGenerationSql, [
+          native.owner.principal_id,
+          native.thread.id,
+          parent,
+          'Legacy native profile before migration',
+          await native.version(),
+        ]);
+        await runtime.query('SELECT ai_tool_request_options($1,$2,$3,$4::jsonb,true)', [
+          native.owner.principal_id,
+          native.thread.id,
+          parent,
+          JSON.stringify({ nativeImage: { mode: 'auto', size: 768 } }),
+        ]);
+        await runtime.query('SELECT ai_tool_image_begin($1,$2,$3,$4,$5,768,$6,42,true,$7,$8)', [
+          native.owner.principal_id,
+          native.thread.id,
+          parent,
+          randomUUID(),
+          'Legacy native image',
+          randomUUID(),
+          'b'.repeat(64),
+          'flux2-klein-4b-v1',
+        ]);
+        await client.query(
+          "UPDATE ai_image_settings SET comfy_base_url='http://127.0.0.1:18188',comfy_revision=7",
+        );
+        profileUpgradeBefore = await upgradeProfileSnapshot(client, false);
+        profileLedgerBefore = (
+          await client.query(
+            'SELECT to_jsonb(m) AS value FROM schema_migrations m ORDER BY version',
+          )
+        ).rows.map((row) => row.value);
+        expect(await applyPlan(client, migrations)).toBe(1);
+        profileUpgradeAfter = await upgradeProfileSnapshot(client, true);
+        profileLedgerAfter = (
+          await client.query(
+            "SELECT to_jsonb(m) AS value FROM schema_migrations m WHERE version<='0340' ORDER BY version",
+          )
+        ).rows.map((row) => row.value);
         installedLedgerAfter = (
           await client.query(
             "SELECT to_jsonb(m) AS value FROM schema_migrations m WHERE version <= '0286' ORDER BY version",
@@ -263,7 +450,7 @@ describe.skipIf(process.env.ASA_IMAGE_QUEUE_TEST !== '1')(
         );
         legacyAfter = (
           await client.query(
-            'SELECT to_jsonb(j) AS value FROM ai_image_jobs j WHERE request_id=$1',
+            "SELECT to_jsonb(j)-ARRAY['profile_snapshot','profile_name','endpoint_revision','endpoint_fingerprint','purpose','request_profile','request_schema'] AS value FROM ai_image_jobs j WHERE request_id=$1",
             [j.request_id],
           )
         ).rows[0].value;
@@ -274,8 +461,15 @@ describe.skipIf(process.env.ASA_IMAGE_QUEUE_TEST !== '1')(
     }, 120000);
     beforeEach(async () => {
       // This workflow owns a fresh synthetic DB. Never enabled against a live install.
+      await admin.query('DELETE FROM ai_image_profile_tests');
       await admin.query('DELETE FROM ai_image_jobs');
-      await admin.query("UPDATE ai_image_settings SET enabled=true,daily_limit=100,sizes='[768]'");
+      await admin.query('DELETE FROM ai_image_profile_approvals');
+      await admin.query(
+        "UPDATE ai_image_settings SET enabled=true,daily_limit=100,sizes='[768]',recipe='flux2-klein-4b-v1',comfy_base_url='http://127.0.0.1:18188',comfy_revision=7",
+      );
+      await admin.query(
+        "UPDATE ai_image_profile_visibility SET available=recipe_key='flux2-klein-4b-v1',sizes=CASE WHEN recipe_key='flux2-klein-4b-v1' THEN '[768]'::jsonb ELSE '[]'::jsonb END,legacy_allowance=recipe_key IN('flux2-klein-4b-v1','flux2-klein-4b-fp8-izo-v1')",
+      );
       vi.clearAllMocks();
       transport.recover.mockResolvedValue({ state: 'missing' });
     });
@@ -303,6 +497,37 @@ describe.skipIf(process.env.ASA_IMAGE_QUEUE_TEST !== '1')(
       );
     });
 
+    it('upgrades exact 0340 to 0341 preserving admitted and unknown jobs, native intent, quotas, endpoint and every published checksum', async () => {
+      expect(profileUpgradeAfter).toEqual(profileUpgradeBefore);
+      expect(profileLedgerAfter).toEqual(profileLedgerBefore);
+      expect(
+        (profileUpgradeBefore as { jobs: { state: string }[] }).jobs.map((job) => job.state),
+      ).toEqual(expect.arrayContaining(['admitted', 'unknown']));
+      expect((profileUpgradeBefore as { native: unknown[] }).native.length).toBeGreaterThan(0);
+      expect(
+        (profileUpgradeBefore as { settings: { comfy_revision: number; comfy_base_url: string } })
+          .settings,
+      ).toMatchObject({ comfy_revision: 7, comfy_base_url: 'http://127.0.0.1:18188' });
+      await expect(runtime.query('SELECT * FROM ai_image_profile_versions')).rejects.toThrow(
+        /permission denied/,
+      );
+      await expect(runtime.query('SELECT * FROM ai_image_profile_tests')).rejects.toThrow(
+        /permission denied/,
+      );
+      await expect(runtime.query('SELECT * FROM ai_image_profile_approvals')).rejects.toThrow(
+        /permission denied/,
+      );
+      const seeded = (
+        await admin.query(
+          "SELECT definition_digest,canonical_definition FROM ai_image_profile_versions WHERE recipe_key='sdxl-base-1.0@1'",
+        )
+      ).rows[0];
+      const profile = builtinImageProfile('sdxl-base-1.0@1')!;
+      expect(seeded.canonical_definition).toBe(canonicalProfileDefinition(profile.manifest));
+      expect(seeded.definition_digest).toBe(profile.digest);
+      expect((await admin.query('SELECT * FROM ai_image_profile_approvals')).rows).toHaveLength(0);
+    });
+
     it('admits 100 independent pupils while GPU active count stays exactly one', async () => {
       const actors = await Promise.all(Array.from({ length: 100 }, () => owner()));
       const jobs = await Promise.all(actors.map((a) => begin(a)));
@@ -318,6 +543,259 @@ describe.skipIf(process.env.ASA_IMAGE_QUEUE_TEST !== '1')(
           .rows[0].n,
       ).toBe(1);
     }, 30000);
+
+    it('serializes administrative probes and pupil jobs on one GPU while an unknown probe keeps its permit', async () => {
+      const administrator = await platformOwner(),
+        pupil = await owner(),
+        otherAdmin = await platformOwner();
+      const first = await admitProfileProbe(administrator.id, randomUUID());
+      const [userJob, second] = await Promise.all([
+        begin(pupil),
+        admitProfileProbe(otherAdmin.id, randomUUID()),
+      ]);
+      const probeActor = { id: administrator.id, thread: first.job.thread_id };
+      const results = await Promise.all([
+        dispatch(probeActor, first.job.request_id),
+        dispatch(pupil, userJob.request_id),
+        dispatch({ id: otherAdmin.id, thread: second.job.thread_id }, second.job.request_id),
+      ]);
+      expect(results).toEqual([true, false, false]);
+      await service().sweep();
+      expect(
+        (
+          await admin.query('SELECT state FROM ai_image_jobs WHERE request_id=$1', [
+            first.job.request_id,
+          ])
+        ).rows[0].state,
+      ).toBe('unknown');
+      expect((await service().get(pupil.id, pupil.thread, userJob.request_id)).queuePaused).toBe(
+        true,
+      );
+      await expect(
+        runtime.query('SELECT ai_image_cancel($1,$2,$3)', [
+          otherAdmin.id,
+          first.job.thread_id,
+          first.job.request_id,
+        ]),
+      ).rejects.toThrow(/AI_SCOPE_DENIED/);
+      expect(
+        (
+          await runtime.query('SELECT ai_image_submission_rejected($1,$2,$3) AS value', [
+            administrator.id,
+            first.job.request_id,
+            randomUUID(),
+          ])
+        ).rows[0].value,
+      ).toBe(false);
+      await expect(
+        runtime.query('SELECT ai_comfyui_config_set($1,7,$2,$3)', [
+          administrator.id,
+          'http://127.0.0.1:18189',
+          randomUUID(),
+        ]),
+      ).rejects.toThrow(/AI_COMFY_JOBS_ACTIVE/);
+      await service().sweep();
+      expect(transport.dispatch).not.toHaveBeenCalled();
+      expect(transport.cancelPending).not.toHaveBeenCalled();
+      expect(
+        (
+          await admin.query(
+            "SELECT count(*)::int AS n FROM ai_image_jobs WHERE state IN('submitting','unknown','running','storing')",
+          )
+        ).rows[0].n,
+      ).toBe(1);
+      expect(
+        (
+          await admin.query(
+            'SELECT count(*)::int AS n FROM ai_assistant_request_quota WHERE request_id=ANY($1::uuid[])',
+            [[first.job.request_id, userJob.request_id, second.job.request_id]],
+          )
+        ).rows[0].n,
+      ).toBe(3);
+    });
+
+    it('publishes only an owned complete probe at its exact size and immutable version, preserving admitted snapshots after another version is imported', async () => {
+      const administrator = await platformOwner(),
+        otherAdmin = await platformOwner(),
+        pupil = await owner();
+      const completed = await completeProbe(administrator.id);
+      await expect(publishProbe(administrator.id, [768, 1024])).rejects.toThrow(
+        /AI_IMAGE_PROFILE_TEST_REQUIRED/,
+      );
+      await expect(publishProbe(otherAdmin.id, [768])).rejects.toThrow(
+        /AI_IMAGE_PROFILE_TEST_REQUIRED/,
+      );
+      await publishProbe(administrator.id, [768]);
+      const selected = await profileContext(administrator.id),
+        request = randomUUID();
+      const intent = [
+        pupil.id,
+        pupil.thread,
+        request,
+        'Frozen SDXL intent',
+        randomUUID(),
+        'b'.repeat(64),
+        selected.profile.recipeKey,
+        JSON.stringify(selected.context),
+      ];
+      const beginProfileSql =
+        "SELECT ai_image_begin_profile($1,$2,$3,$4,768,$5,42,true,$6,$7,$8::jsonb,'generation') AS value";
+      const admissions = await Promise.all(
+        Array.from({ length: 8 }, () => runtime.query(beginProfileSql, intent)),
+      );
+      expect(admissions.every((result) => result.rows[0].value.request_id === request)).toBe(true);
+      expect(
+        (
+          await admin.query(
+            'SELECT count(*)::int AS n FROM ai_assistant_request_quota WHERE request_id=$1',
+            [request],
+          )
+        ).rows[0].n,
+      ).toBe(1);
+      const frozen = (
+        await admin.query(
+          'SELECT profile_snapshot,settings_snapshot,graph_digest,profile_name FROM ai_image_jobs WHERE request_id=$1',
+          [request],
+        )
+      ).rows[0];
+      const manifest = {
+        ...selected.profile.manifest,
+        version: 2,
+        defaults: { ...selected.profile.manifest.defaults, steps: 23 },
+      };
+      await runtime.query('SELECT ai_image_profile_import($1,$2,$3,$4)', [
+        administrator.id,
+        randomUUID(),
+        selected.state.registryVersion,
+        canonicalProfileDefinition(manifest),
+      ]);
+      const next = await profileContext(administrator.id, 'sdxl-base-1.0@2');
+      await expect(publishProbe(administrator.id, [768], next)).rejects.toThrow(
+        /AI_IMAGE_PROFILE_TEST_REQUIRED/,
+      );
+      await runtime.query('SELECT ai_image_profile_publish($1,$2,$3::jsonb)', [
+        administrator.id,
+        selected.profile.recipeKey,
+        JSON.stringify({
+          requestId: randomUUID(),
+          registryVersion: next.state.registryVersion,
+          profileDigest: selected.profile.digest,
+          endpointRevision: selected.context.endpointRevision,
+          endpointFingerprint: selected.context.endpointFingerprint,
+          availableToUsers: false,
+          sizes: [],
+        }),
+      ]);
+      expect((await runtime.query(beginProfileSql, intent)).rows[0].value.request_id).toBe(request);
+      const changed = [...intent];
+      changed[6] = next.profile.recipeKey;
+      changed[7] = JSON.stringify(next.context);
+      await expect(runtime.query(beginProfileSql, changed)).rejects.toThrow(/AI_REQUEST_ID_REUSED/);
+      expect(
+        (
+          await admin.query(
+            'SELECT profile_snapshot,settings_snapshot,graph_digest,profile_name FROM ai_image_jobs WHERE request_id=$1',
+            [request],
+          )
+        ).rows[0],
+      ).toEqual(frozen);
+      await expect(
+        admin.query("UPDATE ai_image_jobs SET profile_snapshot='{}' WHERE request_id=$1", [
+          request,
+        ]),
+      ).rejects.toThrow(/AI_IMAGE_PROFILE_IMMUTABLE/);
+      expect(
+        (
+          await runtime.query('SELECT ai_image_profile_probe_get($1,$2) AS value', [
+            administrator.id,
+            completed.job.request_id,
+          ])
+        ).rows[0].value.job.state,
+      ).toBe('complete');
+      expect(transport.dispatch).toHaveBeenCalledTimes(1);
+      expect(blobs.putImmutable).toHaveBeenCalledTimes(1);
+    });
+
+    it('serializes publication against endpoint updates and invalidates the proof before any fresh admission on the new origin', async () => {
+      const administrator = await platformOwner();
+      await completeProbe(administrator.id);
+      const selected = await profileContext(administrator.id);
+      const publication = {
+        requestId: randomUUID(),
+        registryVersion: selected.state.registryVersion,
+        profileDigest: selected.profile.digest,
+        endpointRevision: selected.context.endpointRevision,
+        endpointFingerprint: selected.context.endpointFingerprint,
+        availableToUsers: true,
+        sizes: [768],
+      };
+      const client = await runtime.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('SELECT ai_image_profile_publish($1,$2,$3::jsonb)', [
+          administrator.id,
+          selected.profile.recipeKey,
+          JSON.stringify(publication),
+        ]);
+        const endpointUpdate = runtime.query('SELECT ai_comfyui_config_set($1,$2,$3,$4)', [
+          administrator.id,
+          selected.context.endpointRevision,
+          'http://127.0.0.1:18189',
+          randomUUID(),
+        ]);
+        await client.query('COMMIT');
+        await endpointUpdate;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
+      }
+      const current = await profileContext(
+        administrator.id,
+        selected.profile.recipeKey,
+        'http://127.0.0.1:18189',
+      );
+      const visible = current.state.profiles.find(
+        (entry: { snapshot: { recipeKey: string } }) =>
+          entry.snapshot.recipeKey === selected.profile.recipeKey,
+      );
+      expect(visible).toMatchObject({ endpointCurrent: false, approvedSizes: [] });
+      expect(current.state.endpointRevision).toBe(selected.state.endpointRevision + 1);
+      await expect(publishProbe(administrator.id, [768], current)).rejects.toThrow(
+        /AI_IMAGE_PROFILE_TEST_REQUIRED/,
+      );
+      const pupil = await owner();
+      await expect(
+        runtime.query(
+          "SELECT ai_image_begin_profile($1,$2,$3,'Stale origin',768,$4,42,true,$5,$6,$7::jsonb,'generation')",
+          [
+            pupil.id,
+            pupil.thread,
+            randomUUID(),
+            randomUUID(),
+            'c'.repeat(64),
+            selected.profile.recipeKey,
+            JSON.stringify(selected.context),
+          ],
+        ),
+      ).rejects.toThrow(/AI_CONFIG_CHANGED/);
+      await runtime.query('SELECT ai_image_profile_publish($1,$2,$3::jsonb)', [
+        administrator.id,
+        selected.profile.recipeKey,
+        JSON.stringify(publication),
+      ]);
+      expect(
+        (
+          await profileContext(
+            administrator.id,
+            selected.profile.recipeKey,
+            'http://127.0.0.1:18189',
+          )
+        ).state.registryVersion,
+      ).toBe(current.state.registryVersion);
+      expect(transport.dispatch).toHaveBeenCalledTimes(1);
+    });
 
     it('composes the canonical native HTML binding with the durable worker, single GPU and replay fence', async () => {
       const f = await aiTextFixture(admin, runtime);

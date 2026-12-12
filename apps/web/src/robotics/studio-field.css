@@ -1,0 +1,965 @@
+/* Studio field palette and position-independent surroundings. */
+.robotics-lab .robotics-field-stage,
+.robotics-lab .robotics-field-viewport,
+.robotics-lab .robotics-field-viewport[data-top-artwork='svg'] .robotics-field-camera-surface {
+  background: #eceff4;
+}
+.robotics-lab .robotics-field-stage {
+  border: 1px solid #dce1e9;
+  border-radius: 9px;
+  overflow: hidden;
+}
+.robotics-lab .robotics-field-editor-body .robotics-scene-inspector {
+  box-sizing: border-box;
+  background: #fff;
+  color: #293143;
+  border-color: #dfe2ea;
+}
+.robotics-lab .robotics-field-editor-body:not([data-mobile-dock]) > .robotics-scene-inspector {
+  padding: 0 6px 6px;
+}
+.robotics-lab .studio-field-summary {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  gap: 5px;
+  margin: 0 -6px;
+  padding: 4px 6px;
+  border-bottom: 1px solid #e6eaf2;
+  background: #f8faff;
+}
+.robotics-lab .studio-field-selector {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+  min-height: 65px;
+  padding: 3px 6px 3px 3px;
+  text-align: left;
+  border: 1px solid #dde5f4;
+  border-radius: 8px;
+  background: white;
+  color: #293448;
+  cursor: pointer;
+}
+.robotics-lab .studio-field-thumb {
+  display: grid;
+  place-items: center;
+  flex: 0 0 56px;
+  height: 52px;
+  border-radius: 4px;
+  background: #f3f6fc;
+}
+.robotics-lab .studio-field-current {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.25;
+}
+.robotics-lab .studio-field-current strong {
+  font-size: 12px;
+}
+.robotics-lab .studio-field-current small {
+  color: #657187;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.robotics-lab .studio-field-summary .robotics-field-import-section {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.robotics-lab .studio-field-summary :is(h3, .robotics-field-file-actions button > span) {
+  display: none;
+}
+.robotics-lab .studio-field-summary .robotics-field-file-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.robotics-lab .studio-field-summary .robotics-field-file-actions button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  min-height: 21px;
+  padding: 0;
+  grid-template-columns: auto;
+  border: 1px solid #dee5f1;
+  border-radius: 4px;
+  color: #34475f;
+  background: white;
+}
+.robotics-lab .studio-field-summary .robotics-field-file-actions button:first-child {
+  color: #4056be;
+  background: #eef1ff;
+}
+.robotics-lab .studio-field-summary .robotics-field-file-actions svg {
+  width: 13px;
+  height: 13px;
+}
+.robotics-lab .studio-field-selector:hover,
+.robotics-lab .studio-field-summary .robotics-field-file-actions button:hover:not(:disabled),
+.robotics-lab .studio-field-filters button:hover {
+  border-color: #9aafe8;
+  background: #edf1ff;
+}
+.robotics-lab .robotics-scene-inspector .robotics-field-dock-tabs {
+  display: flex;
+  align-items: center;
+  flex: 0 0 32px;
+  gap: 2px;
+  background: #fff;
+  border-color: #e6eaf2;
+  padding: 2px 5px;
+  margin: 0 -6px;
+}
+.robotics-lab .robotics-scene-inspector .robotics-field-dock-tabs [role='tab'] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: 1 1 0;
+  padding: 0 2px;
+  min-width: 0;
+  min-height: 27px;
+  color: #293448;
+  border: 0;
+}
+.robotics-lab .robotics-field-dock-tabs:has([data-dock-tab='properties']:not([hidden])) svg {
+  display: none;
+}
+.robotics-lab
+  .robotics-scene-inspector
+  .robotics-field-dock-tabs
+  [role='tab'][aria-selected='true'] {
+  background: #e9efff;
+  font-weight: 650;
+  color: #3654cb;
+}
+.robotics-lab .robotics-scene-inspector [hidden] {
+  display: none;
+}
+.robotics-lab .robotics-scene-inspector .robotics-field-dock-catalog {
+  scrollbar-width: none;
+}
+.robotics-lab .studio-field-filters {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 27px;
+  gap: 4px;
+  background: white;
+  padding: 3px 0;
+  margin-bottom: 3px;
+}
+.robotics-lab .studio-field-filters :is(input, select, button) {
+  min-width: 0;
+  height: 28px;
+  font: inherit;
+  font-size: 12px;
+  color: #253149;
+  background: #f8faff;
+  border: 1px solid #e0e6ef;
+  border-radius: 7px;
+  padding: 0 8px;
+}
+.robotics-lab .studio-field-search {
+  display: flex;
+  height: 28px;
+  min-width: 0;
+  font-weight: 400;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  background: #f8faff;
+  border: 1px solid #e0e6ef;
+  border-radius: 7px;
+}
+.robotics-lab .studio-field-search input[type='search'] {
+  flex: 1;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 1px;
+}
+.robotics-lab .studio-field-filters button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  background: white;
+  border-color: transparent;
+}
+.robotics-lab .robotics-scene-inspector .robotics-field-palette-heading {
+  margin: 0;
+}
+.robotics-lab .robotics-scene-inspector .robotics-field-palette-heading strong {
+  margin: 8px 0 4px;
+  color: #313a4b;
+  font-size: 12px;
+}
+.robotics-lab .robotics-field-palette-close {
+  margin-left: auto;
+}
+.robotics-lab .robotics-scene-inspector .robotics-field-palette-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+.robotics-lab .robotics-scene-inspector .robotics-field-palette-grid[data-catalog='tracks'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.robotics-lab .robotics-scene-inspector .robotics-field-palette-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
+  height: auto;
+  min-height: 145px;
+  min-width: 0;
+  padding: 0 0 7px;
+  gap: 0;
+  overflow: hidden;
+  color: #273142;
+  background: #fff;
+  border: 1px solid #e0e5ef;
+  border-radius: 8px;
+  box-shadow: none;
+  text-align: left;
+}
+.robotics-lab .robotics-scene-inspector .robotics-field-palette-card:hover:not(:disabled),
+.robotics-lab .robotics-scene-inspector .robotics-field-palette-card[aria-pressed='true'] {
+  background: #f5f6ff;
+  border-color: #909fe3;
+}
+.robotics-lab .robotics-scene-inspector .robotics-field-palette-card:disabled {
+  opacity: 0.66;
+}
+.robotics-lab .robotics-scene-inspector .robotics-field-palette-art {
+  width: 100%;
+  flex: 0 0 96px;
+  min-height: 0;
+  height: 96px;
+  background: #f6f8fc;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.robotics-lab .studio-field-atlas {
+  display: block;
+  position: relative;
+  width: min(100%, 90px);
+  aspect-ratio: 90 / 96;
+  overflow: hidden;
+}
+.robotics-lab .studio-field-atlas img {
+  display: block;
+  position: absolute;
+  max-width: none;
+  max-height: none;
+}
+.robotics-lab .robotics-scene-inspector [data-palette-kind='stamp'] .robotics-field-palette-art {
+  background: white;
+}
+.robotics-lab [data-mobile-dock] .studio-field-atlas {
+  width: min(100%, 60px);
+}
+.robotics-lab .robotics-scene-inspector .robotics-field-palette-art svg {
+  width: 60%;
+  height: 55%;
+}
+.robotics-lab
+  .robotics-scene-inspector
+  .robotics-field-palette-card
+  :is(.robotics-field-palette-name, small) {
+  flex: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 1.29;
+}
+.robotics-lab .robotics-scene-inspector .robotics-field-palette-name {
+  margin: 7px 7px 2px;
+  font-size: 13px;
+  color: #202a3c;
+  font-weight: 600;
+}
+.robotics-lab .robotics-scene-inspector .robotics-field-palette-card small {
+  font-size: 11px;
+  padding: 0 7px;
+  color: #68758c;
+}
+
+/* The overlay's dimensions initialize all three views, even when orbit opens first. */
+.robotics-lab .robotics-field-viewport > .robotics-field-canvas[aria-hidden='true'] {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.studio-v29.robotics-lab .robotics-workspace > .robotics-observation-switch {
+  align-items: center;
+  height: 24px;
+}
+.studio-v29.robotics-lab .robotics-workspace > .robotics-observation-switch button {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 7px;
+  white-space: nowrap;
+}
+.studio-v29.robotics-lab .robotics-field-panel .robotics-field-toolbar[data-observation='true'] {
+  display: flex;
+  flex-direction: column;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: 5px;
+  box-sizing: border-box;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  padding: 1px 5px;
+  overflow: visible;
+  scrollbar-width: thin;
+  background: #fff;
+  border-bottom: 1px solid #e1e5ef;
+}
+.studio-v29
+  .robotics-field-toolbar[data-observation='true']
+  :is(
+    .robotics-field-toolbar-primary,
+    .robotics-field-toolbar-scroll,
+    .robotics-field-view-tools,
+    .robotics-field-view-switch,
+    .robotics-field-zoom
+  ) {
+  display: inline-flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: center;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  gap: 2px;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: 0;
+}
+.studio-v29.robotics-lab
+  .robotics-field-panel
+  .robotics-field-toolbar[data-observation='true']
+  button {
+  box-sizing: border-box;
+  width: auto;
+  min-width: 28px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #455267;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.studio-v29.robotics-lab
+  .robotics-field-panel
+  .robotics-field-toolbar[data-observation='true']
+  button:hover:not(:disabled),
+.studio-v29.robotics-lab
+  .robotics-field-panel
+  .robotics-field-toolbar[data-observation='true']
+  button[aria-pressed='true'] {
+  background: #e9edff;
+  border-color: #dde3f9;
+  color: #3e51ba;
+}
+.studio-v29 .robotics-field-toolbar[data-observation='true'] .robotics-field-zoom output {
+  min-width: 30px;
+  color: #59657b;
+  font-size: 10px;
+}
+@media (max-width: 620px) {
+  .studio-v29.robotics-lab
+    .robotics-field-panel
+    .robotics-field-toolbar[data-observation='true']
+    button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+.studio-v29 .robotics-field-toolbar[data-observation='true'] [hidden] {
+  display: none;
+}
+.studio-field-dock-content:not([hidden]) {
+  display: contents;
+}
+.studio-v29
+  .studio-field-dock-content:has([data-dock-tab='field'][aria-selected='false'])
+  .robotics-field-settings-sheet:not([open]) {
+  display: none;
+}
+
+/* A tablet in landscape uses the same side-by-side field layout as a desktop. */
+@media (901px <= width < 1280px) {
+  .studio-v29[data-section='field'] .robotics-field-editor-body[data-properties-open='true'] {
+    grid-template-columns: minmax(0, 1fr) 311px;
+  }
+
+  .studio-v29[data-section='field']
+    .robotics-field-editor-body[data-properties-open='true']
+    > .robotics-scene-inspector:not([hidden]) {
+    grid-column: 2;
+    grid-row: 1;
+    position: static;
+    width: auto;
+    max-height: none;
+    border-radius: 7px;
+    box-shadow: none;
+    z-index: auto;
+  }
+}
+
+/* Studio Field keeps its catalogue below the live scene on a phone. */
+.studio-v29[data-section='field']
+  .robotics-workspace:has(.robotics-field-editor-body[data-mobile-dock])
+  > .robotics-observation {
+  inset: 8px auto auto 8px;
+}
+.robotics-lab .robotics-field-editor-body[data-mobile-dock] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) calc(
+      clamp(220px, 31dvh, 264px) + env(safe-area-inset-bottom, 0px)
+    );
+}
+.robotics-lab
+  .robotics-field-editor-body[data-mobile-dock='open']:has(
+    [data-dock-tab='tracks'][aria-selected='true']
+  ) {
+  grid-template-rows: minmax(0, 1fr) calc(
+      clamp(264px, 37dvh, 306px) + env(safe-area-inset-bottom, 0px)
+    );
+}
+.robotics-lab .robotics-field-editor-body[data-mobile-dock='folded'] {
+  grid-template-rows: minmax(0, 1fr) calc(46px + env(safe-area-inset-bottom, 0px));
+}
+.robotics-lab .robotics-field-editor-body[data-mobile-dock] > .robotics-scene-inspector {
+  display: flex;
+  position: relative;
+  inset: auto;
+  grid-row: 2;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  padding: 0 0 env(safe-area-inset-bottom, 0px);
+  overflow: hidden;
+  border: 1px solid #dce1eb;
+  border-radius: 7px;
+  background: white;
+  box-shadow: none;
+  z-index: auto;
+}
+.robotics-lab [data-mobile-dock] .studio-field-summary {
+  flex: 0 0 46px;
+  min-height: 46px;
+  margin: 0;
+  padding: 1px 5px;
+  gap: 5px;
+  justify-content: flex-start;
+  border: 0;
+  border-bottom: 1px solid #e1e6f0;
+}
+.robotics-lab [data-mobile-dock] .studio-field-selector {
+  min-height: 42px;
+  border: 0;
+}
+.robotics-lab [data-mobile-dock] .robotics-field-palette-card {
+  min-height: 108px;
+}
+.robotics-lab [data-mobile-dock] .robotics-field-palette-art {
+  flex-basis: 64px;
+  height: 64px;
+}
+.robotics-lab [data-mobile-dock] .robotics-field-palette-close {
+  display: none;
+}
+.robotics-lab [data-mobile-dock] .studio-field-dock-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  margin-left: auto;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  color: #48628b;
+  background: transparent;
+}
+.robotics-lab [data-mobile-dock] .studio-field-dock-content:not([hidden]) {
+  display: block;
+  flex: 1;
+  min-height: 0;
+  padding: 0 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.robotics-lab [data-mobile-dock] .robotics-field-dock-tabs {
+  position: static;
+  margin: 0;
+}
+.robotics-lab [data-mobile-dock] :is(.robotics-field-dock-close, .robotics-field-palette-heading) {
+  display: none;
+}
+.robotics-lab [data-mobile-dock] .studio-field-filters {
+  margin: 4px 0;
+}
+.robotics-lab .robotics-field-editor-body[data-mobile-dock] .robotics-field-palette-grid {
+  grid-template-columns: none;
+  grid-template-rows: auto;
+  grid-auto-flow: column;
+  grid-auto-columns: 100px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y;
+}
+@media (max-height: 520px) {
+  .robotics-lab .robotics-field-editor-body[data-mobile-dock='open'] {
+    grid-template-rows: minmax(0, 1fr) min(132px, 45dvh);
+  }
+  .robotics-lab
+    .robotics-field-editor-body[data-mobile-dock='open']:has(
+      [data-dock-tab='tracks'][aria-selected='true']
+    ) {
+    grid-template-rows: minmax(0, 1fr) min(174px, 45dvh);
+  }
+}
+
+/* Studio's editing toolbar is independent from the camera controls inside a monitor. */
+.studio-v29[data-section='field']
+  .studio-toolbar-slot
+  :is(.robotics-field-toolbar-scroll, .robotics-field-view-tools, .robotics-field-toolbar-primary) {
+  height: 32px;
+  min-height: 32px;
+  max-height: 32px;
+  padding-block: 0;
+  scrollbar-width: none;
+}
+.studio-v29[data-section='field']
+  .studio-toolbar-slot
+  :is(.robotics-field-view-switch, .robotics-field-zoom) {
+  min-height: 30px;
+  height: 30px;
+  gap: 2px;
+  padding: 1px;
+  border: 0;
+  background: #f0f3f9;
+}
+.studio-v29[data-section='field']
+  .studio-toolbar-slot
+  .robotics-field-toolbar
+  :is(button, .robotics-grid-toggle) {
+  min-height: 28px;
+  height: 28px;
+  min-width: 28px;
+  font-size: 12px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+.studio-v29[data-section='field'] .studio-toolbar-slot .robotics-field-view-switch button {
+  background: transparent;
+  color: #36445c;
+}
+.studio-v29[data-section='field']
+  .studio-toolbar-slot
+  .robotics-field-view-switch
+  button[aria-pressed='true'] {
+  background: #dfe6ff;
+  color: #2d48b4;
+}
+
+@media (min-width: 901px) {
+  .studio-v29[data-section='field']
+    .robotics-field-editor-body:not([data-compact-dock='true'])
+    > .robotics-scene-inspector:not([hidden]) {
+    width: auto;
+    margin-left: 8px;
+    border-radius: 8px;
+  }
+  .studio-v29[data-section='field'] .robotics-field-stage {
+    border-width: 0;
+  }
+}
+@media (min-width: 1280px) {
+  .studio-v29[data-section='field'] .robotics-field-editor-body {
+    grid-template-columns: minmax(0, 1fr) 311px;
+  }
+  .studio-v29[data-section='field'] .robotics-field-editor-body > .robotics-scene-inspector {
+    width: 100%;
+  }
+}
+
+@media (max-width: 760px) {
+  .studio-v29[data-section='field'] .robotics-workspace {
+    padding: 0;
+  }
+  .studio-v29[data-section='field'] .robotics-workspace > .robotics-field-panel,
+  .studio-v29[data-section='field'] .robotics-field-stage {
+    border: 0;
+    border-radius: 0;
+  }
+  .studio-v29[data-section='field'] .studio-context-toolbar {
+    position: relative;
+  }
+  .studio-v29[data-section='field'] .studio-context-toolbar > .studio-observer-toggle {
+    position: absolute;
+    top: 3px;
+    left: 0;
+    width: 30px;
+    height: 28px;
+    z-index: 1;
+  }
+  .studio-v29[data-section='field'] .studio-toolbar-slot > .robotics-field-toolbar {
+    flex-direction: column;
+    height: auto;
+    max-height: none;
+    gap: 0;
+  }
+  .studio-v29[data-section='field'] .studio-toolbar-slot .robotics-field-toolbar-primary {
+    width: 100%;
+    padding-inline: 33px 0;
+    justify-content: space-between;
+    gap: 1px;
+  }
+  .studio-v29[data-section='field'] .studio-toolbar-slot .robotics-field-toolbar-scroll {
+    width: 100%;
+    overflow-x: auto;
+  }
+  .studio-v29[data-section='field'] .studio-toolbar-slot .robotics-field-view-tools {
+    gap: 2px;
+    padding: 0;
+  }
+  .studio-v29[data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-toolbar
+    :is(button, .robotics-grid-toggle) {
+    font-size: clamp(11px, 3vw, 12px);
+    padding-inline: 2px;
+  }
+  .studio-v29[data-section='field'] .robotics-field-toolbar-primary .robotics-field-zoom output {
+    min-width: 32px;
+    font-size: 11px;
+  }
+  .studio-v29[data-section='field'] .studio-toolbar-slot .robotics-field-history {
+    padding-left: 1px;
+  }
+  .studio-v29[data-section='field'] .robotics-field-history button span:last-child {
+    display: none;
+  }
+}
+
+/* Keep the cameras and zoom on the first row. The second row can scroll
+   independently, so every control keeps its full touch target. */
+@media (max-width: 620px) {
+  .studio-v29[data-section='field'] {
+    --studio-camera-rows: 90px;
+  }
+  .studio-v29[data-section='field'] .studio-context-toolbar > .studio-observer-toggle {
+    top: 44px;
+    width: 44px;
+    height: 44px;
+  }
+  .studio-v29[data-section='field'] .studio-toolbar-slot .robotics-field-toolbar-scroll {
+    margin-left: 46px;
+    width: calc(100% - 46px);
+  }
+  .studio-v29[data-section='field']
+    .studio-toolbar-slot
+    :is(
+      .robotics-field-toolbar-primary,
+      .robotics-field-view-switch,
+      .robotics-field-zoom,
+      .robotics-field-toolbar-scroll,
+      .robotics-field-view-tools
+    ) {
+    height: 44px;
+    min-height: 44px;
+    max-height: 44px;
+    padding: 0;
+    gap: 1px;
+  }
+  .studio-v29[data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-toolbar
+    :is(button, .robotics-grid-toggle) {
+    min-width: 44px;
+    min-height: 44px;
+    height: 44px;
+    padding-inline: 1px;
+  }
+  .studio-v29[data-section='field'] .studio-toolbar-slot .robotics-field-view-tools {
+    gap: 0;
+  }
+  .studio-v29[data-section='field'] .studio-toolbar-slot .robotics-field-view-switch {
+    gap: 4px;
+  }
+  .studio-v29[data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-view-tools
+    :is(button:not(.studio-field-shortcut), .robotics-grid-toggle) {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+  }
+}
+
+@media (761px <= width <= 1100px) {
+  .studio-v29[data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-toolbar
+    .robotics-field-view-tools {
+    gap: 2px;
+    padding-inline: 2px;
+  }
+  .studio-v29[data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-toolbar
+    :is(button, .robotics-grid-toggle) {
+    padding-inline: 3px;
+  }
+  .studio-v29[data-section='field'] .robotics-field-history button span:last-child {
+    display: none;
+  }
+}
+
+/* Preserve the compact text controls in the electronics pane and tablet layouts. */
+.robotics-field-toolbar :is(.studio-field-shortcut, .studio-field-pan-caption),
+.robotics-field-toolbar :is(.robotics-field-view-switch, .robotics-field-view-tools) > button > svg,
+.robotics-field-toolbar .robotics-grid-toggle svg {
+  display: none;
+}
+
+@media (min-width: 1280px) {
+  .studio-v29[data-section='field'] .studio-toolbar-slot .robotics-field-toolbar {
+    justify-content: flex-start;
+    gap: 2px;
+    reading-flow: flex-visual;
+  }
+  .studio-v29[data-section='field']
+    .studio-toolbar-slot
+    :is(.robotics-field-toolbar-scroll, .robotics-field-view-tools) {
+    display: contents;
+  }
+  .studio-v29[data-section='field'] .robotics-field-toolbar .robotics-field-history {
+    order: -6;
+    gap: 2px;
+    padding: 0 4px;
+    margin-inline: 1px 5px;
+    border-inline: 1px solid var(--studio-line);
+    align-self: center;
+  }
+  .studio-v29[data-section='field'] .studio-field-select {
+    order: -5;
+  }
+  .studio-v29[data-section='field'] .studio-field-pan {
+    order: -4;
+  }
+  .studio-v29[data-section='field'] .robotics-field-toolbar .studio-field-actions {
+    display: flex;
+    order: -3;
+    align-items: center;
+    gap: 2px;
+  }
+  .studio-v29[data-section='field'] .studio-toolbar-slot .robotics-field-toolbar-primary {
+    order: -1;
+    margin-left: 4px;
+    padding: 0 4px;
+    border-left: 1px solid var(--studio-line);
+  }
+  .studio-v29[data-section='field'] .studio-toolbar-slot .robotics-field-view-switch {
+    background: transparent;
+  }
+  .studio-v29[data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-toolbar
+    :is(button, .robotics-grid-toggle) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    align-self: center;
+    gap: 4px;
+    width: 28px;
+    padding: 0;
+    color: #4f6079;
+    border-radius: 7px;
+    cursor: pointer;
+  }
+  .studio-v29[data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-toolbar
+    :is(.studio-field-pan, .studio-field-select) {
+    width: auto;
+    padding: 0 6px;
+  }
+  .studio-v29[data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-toolbar
+    .robotics-field-catalog-toggle {
+    display: none;
+  }
+  .studio-v29[data-section='field'] .robotics-field-view-switch button > span {
+    display: none;
+  }
+  .studio-v29[data-section='field'] .robotics-field-toolbar .robotics-grid-toggle {
+    order: -2;
+  }
+  .studio-v29[data-section='field'] .robotics-field-view-switch svg {
+    display: block;
+    width: 18px;
+    height: 18px;
+    pointer-events: none;
+  }
+}
+@media (max-width: 620px), (min-width: 1280px) {
+  .studio-v29[data-section='field'] .robotics-field-view-tools button > span {
+    display: none;
+  }
+  .studio-v29[data-section='field'] .robotics-field-view-tools svg {
+    display: block;
+    width: 18px;
+    height: 18px;
+    pointer-events: none;
+  }
+  .studio-v29[data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-toolbar
+    .robotics-grid-toggle {
+    position: relative;
+    font-size: 0;
+    gap: 0;
+  }
+  .studio-v29[data-section='field'] .robotics-field-toolbar .robotics-grid-toggle input {
+    position: absolute;
+    inset: -1px;
+    width: calc(100% + 2px);
+    height: calc(100% + 2px);
+    opacity: 0;
+    cursor: inherit;
+  }
+  .studio-v29[data-section='field']
+    .robotics-field-toolbar
+    .robotics-grid-toggle:has(:focus-visible) {
+    outline: 2px solid var(--studio-accent);
+  }
+  .studio-v29[data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-toolbar
+    :is(button, .robotics-grid-toggle):hover {
+    background: #edf1fa;
+    border-color: #dfe6f3;
+    color: #334eb2;
+  }
+  .studio-v29[data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-toolbar
+    :is(button[aria-pressed='true'], .robotics-grid-toggle:has(:checked)) {
+    background: #e8edff;
+    border-color: #ccd7fe;
+    color: #3e56c8;
+  }
+  .studio-v29[data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-toolbar
+    :is(button:disabled, .robotics-grid-toggle:has(:disabled)) {
+    cursor: default;
+    opacity: 0.38;
+  }
+}
+@media (min-width: 1280px) {
+  .studio-v29[data-section='field'] .robotics-field-toolbar button > .studio-field-pan-caption {
+    display: inline;
+  }
+}
+
+/* The program monitor owns one persistent camera toolbar. Switch only its
+   layout as the user drags the height divider, never the canvas or controls. */
+@media (min-width: 901px) {
+  .studio-v29[data-section='program'][data-wide-workspace='true'] .robotics-field-panel {
+    container: studio-preview / size;
+    position: relative;
+  }
+}
+@container studio-preview (min-height: 340px) {
+  .studio-v29.robotics-lab .robotics-field-panel .robotics-field-toolbar[data-observation='true'] {
+    position: absolute;
+    inset: 36px auto auto 2px;
+    z-index: 4;
+    width: 32px;
+    padding: 0;
+    gap: 3px;
+    border: 0;
+    background: transparent;
+    align-items: center;
+  }
+  .studio-v29.robotics-lab
+    .robotics-field-toolbar[data-observation='true']
+    :is(
+      .robotics-field-toolbar-primary,
+      .robotics-field-toolbar-scroll,
+      .robotics-field-view-tools
+    ) {
+    display: contents;
+  }
+  .studio-v29.robotics-lab
+    .robotics-field-toolbar[data-observation='true']
+    :is(.robotics-field-view-switch, .robotics-field-zoom) {
+    flex-direction: column;
+    gap: 3px;
+  }
+  .studio-v29.robotics-lab .robotics-field-toolbar[data-observation='true'] .robotics-field-zoom {
+    order: 1;
+  }
+  .studio-v29.robotics-lab
+    .robotics-field-panel
+    .robotics-field-toolbar[data-observation='true']
+    button:not([hidden]) {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    background: rgb(255 255 255 / 72%);
+    color: #596989;
+    font-size: 16px;
+  }
+  .studio-v29.robotics-lab
+    .robotics-field-panel
+    .robotics-field-toolbar[data-observation='true']
+    button:is(:hover, [aria-pressed='true']) {
+    color: #284dc0;
+    background: #e9efffe6;
+  }
+  .studio-v29 .robotics-field-toolbar[data-observation='true'] button > span {
+    display: none;
+  }
+  .studio-v29 .robotics-field-toolbar[data-observation='true'] button > svg {
+    display: block;
+    width: 17px;
+    height: 17px;
+  }
+}
