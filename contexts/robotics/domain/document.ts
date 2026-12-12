@@ -1,5 +1,11 @@
+export { usesStudioPing, pingRangeError, studioRangeReading } from './studio-range.js';
 import { studioRobotGeometry } from './studio-geometry.js';
-export { studioRobotGeometry, STUDIO_EV3_ROBOT } from './studio-geometry.js';
+export {
+  studioAxleError,
+  alignStudioAxle,
+  studioRobotGeometry,
+  STUDIO_EV3_ROBOT,
+} from './studio-geometry.js';
 import {
   parseElectronicsEngineDocument,
   type ElectronicsEngineDocument,

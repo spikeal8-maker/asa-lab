@@ -57,6 +57,13 @@ try {
         .locator('canvas[data-assembly-ready="true"][data-assembly-preset="' + id + '"]')
         .first()
         .waitFor();
+      if (id === 'round' || id === 'ev3') {
+        await nav('Электроника');
+        const reading = p.locator('output[aria-label="Показание дальномера на поле"]');
+        await reading.waitFor();
+        assert.match(await reading.innerText(), /\d см/);
+        console.log('PASS', id, 'live distance on electronics panel', await reading.innerText());
+      }
       await nav('Поле');
       await p
         .locator('#robotics-panel-field canvas[data-studio-assembly="' + id + '"]')
@@ -104,6 +111,26 @@ try {
     await nav('Робот');
     console.log('models', await model.locator('option').allTextContents());
     await model.selectOption('round');
+    await button('Переместить деталь').click();
+    await p
+      .locator('.studio-rover-slot-list')
+      .getByRole('button', { name: /^Левый мотор/ })
+      .click();
+    await p.locator('.studio-part-position summary').click();
+    const motorHeight = p
+      .locator('.studio-part-position')
+      .getByRole('spinbutton', { name: 'Y, мм' });
+    await motorHeight.fill('5');
+    await motorHeight.press('Enter');
+    const align = button('Выровнять приводы');
+    await align.waitFor();
+    assert.equal(await start.isDisabled(), true);
+    await align.click();
+    await align.waitFor({ state: 'hidden' });
+    assert.equal(await motorHeight.inputValue(), '0');
+    assert.equal(await start.isEnabled(), true);
+    console.log('PASS N20 suspended wheel blocks motion until both drives are realigned');
+    await button('Каталог').click();
     await button('Создать своего робота').click();
     await p.getByRole('textbox', { name: 'Название робота' }).fill('Марсоход');
     await button('Копия сборки').click();

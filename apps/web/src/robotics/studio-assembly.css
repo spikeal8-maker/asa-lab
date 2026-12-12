@@ -1338,3 +1338,15 @@
     height: 12px;
   }
 }
+
+.studio-axle-notice {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid #efd7ac;
+  color: #7f4405;
+  background: #fff8e9;
+  font-size: 12px;
+  line-height: 1.45;
+}

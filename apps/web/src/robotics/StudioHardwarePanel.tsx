@@ -1,3 +1,4 @@
+import type { RoboticsDistanceMeasurement } from './world';
 import { STUDIO_MOTION_RPM, type StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import type { RoboticsPose, RoboticsWorldDocument } from '@asa-lab/robotics/world-document';
 import { ev3SensorPoint, sampleEv3Floor } from './studio-ev3-preview';
@@ -24,12 +25,14 @@ export function StudioHardwarePanel({
   field,
   pose,
   error,
+  distance,
   onEdit,
 }: {
   assembly: StudioAssemblyDocument;
   field: RoboticsWorldDocument['field'];
   pose: RoboticsPose;
   error: string | null;
+  distance?: RoboticsDistanceMeasurement;
   onEdit: () => void;
 }) {
   const id = assembly.selected;
@@ -97,6 +100,18 @@ export function StudioHardwarePanel({
             <dt>{key}</dt>
             <dd>
               {label}
+              {(key === 'S4' || key === 'S') && label !== 'Снят' && distance && (
+                <output aria-label="Показание дальномера на поле">
+                  {' · '}
+                  {distance.status === 'ok'
+                    ? (distance.distanceMeters * 100).toLocaleString('ru-RU', {
+                        maximumFractionDigits: 1,
+                      }) + ' см'
+                    : distance.status === 'no-echo'
+                      ? 'Нет эха'
+                      : 'Вне диапазона'}
+                </output>
+              )}
               {key === 'S3' && surface && (
                 <output aria-label="Цвет S3 на поле">
                   {surface.kind === 'outside' ? (
