@@ -209,6 +209,7 @@ describe('FIELD-CAMERA-001 actual field editor integration', () => {
         }),
       );
     });
+    await act(async () => button('Сверху').click());
     const svg = field();
     svg.setPointerCapture = vi.fn();
     svg.hasPointerCapture = () => false;
@@ -287,6 +288,23 @@ describe('FIELD-CAMERA-001 actual field editor integration', () => {
     expect(container.querySelectorAll('.robotics-field-toolbar')).toHaveLength(1);
   });
 
+  it('shares one atlas without WebGL and keeps the selected preset usable on an image error', async () => {
+    const images = Array.from(
+      container.querySelectorAll<HTMLImageElement>('.studio-field-atlas img'),
+    );
+    expect(images.length).toBeGreaterThan(1);
+    expect(new Set(images.map((image) => image.src)).size).toBe(1);
+    const card = button('Настольный теннис · 40 мм');
+    expect(card.querySelector('img')?.src).toContain('studio-field-catalog.webp');
+    await act(async () => {
+      images[0]!.dispatchEvent(new Event('error'));
+    });
+    expect(container.querySelectorAll('.studio-field-atlas img')).toHaveLength(0);
+    expect(card.querySelector('.robotics-field-palette-art svg')).not.toBeNull();
+    await act(async () => card.click());
+    expect(card.getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('calibrates normal100% at twice old fit and preserves button/keyboard levels without a commit', async () => {
     const original = cameraMetrics();
     expect(zoomLabel()).toBe('100%');
@@ -336,6 +354,22 @@ describe('FIELD-CAMERA-001 actual field editor integration', () => {
       expect(cameraMetrics().pixelsPerMeter).toBeLessThan(nearer);
       expect(Number.isFinite(cameraMetrics().pixelsPerMeter)).toBe(true);
     }
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it('keeps the initial overhead zoom calibrated after the workspace layout changes', async () => {
+    const original = cameraMetrics();
+    dimensions = { width: 420, height: 600 };
+    await act(async () => window.dispatchEvent(new Event('resize')));
+
+    expect(zoomLabel()).toBe('100%');
+    const fit = fitFieldCamera(
+      { minX: 0, minY: 0, maxX: world.field.widthMeters, maxY: world.field.heightMeters },
+      dimensions,
+    );
+    expect(cameraMetrics().pixelsPerMeter).toBeCloseTo(fit.pixelsPerMeter * 2, 10);
+    expect(cameraMetrics().centerX).toBeCloseTo(original.centerX, 8);
+    expect(cameraMetrics().centerY).toBeCloseTo(original.centerY, 8);
     expect(commit).not.toHaveBeenCalled();
   });
 
@@ -451,6 +485,9 @@ describe('FIELD-CAMERA-001 actual field editor integration', () => {
   });
 
   it('defers drawing on first touch, takes over for pinch, and does not place on either finger release', async () => {
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[data-dock-tab="tracks"]')!.click(),
+    );
     await act(async () => button('Линия').click());
     const original = box();
     await pointer(field(), 'pointerdown', 250, 200, { id: 11, type: 'touch' });

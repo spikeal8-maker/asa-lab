@@ -295,6 +295,61 @@ function solveHeldFlyback(pair: readonly [string, string], heldCurrentAmp: numbe
 }
 
 describe('L298N passive flyback in the shared MNA matrix', () => {
+  it('settles an active clamp at the zero-current knee of a floating output', () => {
+    const component = board({ enaJumperInstalled: false });
+    const { instance, point, state } = step(component, { ENA: 0 });
+    const knee = L298N_FLYBACK_PROFILE.forwardVoltageVolt;
+    const withOutput = (OUT1: number): L298nOperatingPoint => ({
+      ...point,
+      terminalVoltages: { ...point.terminalVoltages, OUT1 },
+    });
+
+    const forwardBiased = L298N_DC_MODEL.evaluateIteration(instance, state, withOutput(-0.701));
+    expect(forwardBiased.state.flybackMask).not.toBe(0);
+    // The branch can fix the winding's common-mode voltage without carrying current.
+    for (const drop of [knee, knee - Number.EPSILON]) {
+      const clampedPoint = withOutput(-drop);
+      const clamped = L298N_DC_MODEL.evaluateIteration(instance, forwardBiased.state, clampedPoint);
+      expect(clamped.changed).toBe(false);
+      expect(clamped.state.flybackMask).toBe(forwardBiased.state.flybackMask);
+      const observed = L298N_DC_MODEL.observe(instance, clamped.state, clampedPoint);
+      expect(observed.terminalCurrents['OUT1']).toBeCloseTo(0, 12);
+      expect(L298N_DC_MODEL.evaluateIteration(instance, state, clampedPoint).changed).toBe(false);
+    }
+
+    const released = L298N_DC_MODEL.evaluateIteration(
+      instance,
+      forwardBiased.state,
+      withOutput(-0.699),
+    );
+    expect(released.state.flybackMask).toBe(0);
+  });
+
+  it('releases a clamp below the knee at a large common-mode voltage', () => {
+    const component = board({ enaJumperInstalled: false });
+    const { instance, point, state } = step(component, { ENA: 0, OUT1: -0.701 });
+    expect(state.flybackMask).not.toBe(0);
+    const commonMode = 1e14;
+    const translatedPoint: L298nOperatingPoint = {
+      ...point,
+      terminalVoltages: {
+        ...Object.fromEntries(
+          Object.entries(point.terminalVoltages).map(([pin, voltage]) => [
+            pin,
+            voltage + commonMode,
+          ]),
+        ),
+        OUT1: commonMode - 0.125,
+      },
+    };
+
+    const evaluated = L298N_DC_MODEL.evaluateIteration(instance, state, translatedPoint);
+    expect(evaluated.changed).toBe(true);
+    expect(evaluated.state.flybackMask).toBe(0);
+    const observed = L298N_DC_MODEL.observe(instance, evaluated.state, translatedPoint);
+    expect(observed.terminalCurrents['OUT1']).toBe(0);
+  });
+
   it.each([
     ['OUT1', 'OUT2', 0.25],
     ['OUT1', 'OUT2', -0.25],

@@ -103,6 +103,48 @@ function readyAdvance(
 }
 
 describe('Robotics project built from the real Electronics catalogue', () => {
+  it('preserves source arm poses, independent tools and legacy long-reach profiles without editing TT', () => {
+    const project = createDefaultRoboticsProject();
+    const serial = {
+      angles: [35, 22, -10, 90, 20],
+      tool: 'suction',
+      toolActive: true,
+      gripper: 0.4,
+    };
+    const parallel = { angles: [-35, 45, 12, -10], tool: 'pen', toolActive: false, gripper: 0.9 };
+    const long = { ...serial, angles: [0, 10, 15, -5, 74], tool: 'gripper' };
+    const arms = {
+      'arm-articulated': serial,
+      'arm-parallel': parallel,
+      'arm-articulated-long': long,
+    };
+    const assembly = { version: 1, selected: 'arm-articulated-long', arms };
+    const roundTripped = parseRoboticsProject(
+      JSON.parse(JSON.stringify({ ...project, studioAssembly: assembly })),
+    );
+    expect(roundTripped.ok).toBe(true);
+    if (!roundTripped.ok) throw new Error(roundTripped.message);
+    expect(roundTripped.project.studioAssembly).toEqual(assembly);
+    expect(roundTripped.project.circuit).toEqual(project.circuit);
+    expect(roundTripped.project.world).toEqual(project.world);
+    const legacy = parseRoboticsProject(project);
+    expect(legacy.ok && legacy.project.studioAssembly === undefined).toBe(true);
+
+    for (const invalid of [
+      { ...assembly, version: 2 },
+      { ...assembly, selected: 'unknown' },
+      { ...assembly, camera: { x: 1 } },
+      { ...assembly, arms: { round: parallel } },
+      { ...assembly, arms: { 'arm-parallel': serial } },
+      { ...assembly, arms: { 'arm-articulated': { ...serial, angles: [0, 86, 0, 0, 0] } } },
+      { ...assembly, arms: { 'arm-articulated': { ...serial, gripper: Infinity } } },
+      { ...assembly, arms: { 'arm-articulated': { ...serial, tool: 'unknown' } } },
+      { ...assembly, arms: { 'arm-articulated': { ...serial, toolActive: 1 } } },
+      { ...assembly, arms: { 'arm-articulated': { ...serial, targets: [0, 0, 0, 0, 0] } } },
+    ])
+      expect(parseRoboticsProject({ ...project, studioAssembly: invalid }).ok).toBe(false);
+  });
+
   it('feeds canonical motor observations into v3 dynamics and returns actual HC samples without source edits', () => {
     const project = createDefaultRoboticsProject();
     const source = JSON.stringify(project);

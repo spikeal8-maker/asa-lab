@@ -310,6 +310,7 @@ def check_pace_proof(mode, proof):
            and timeline[0] == 0 and timeline[-1] == horizon and timeline == sorted(timeline)
            and all(nature(replay.get(key)) and replay[key] >= minimum for key, minimum in
                    (("positiveWindows", 2), ("ledEdges", 2), ("thermalEntries", 1)))
+           and replay["positiveWindows"] == sum(b > a for a, b in zip(timeline, timeline[1:]))
            and isinstance(inputs, list) and len(inputs) == 2
            and all(isinstance(item, dict) and nature(item.get("atMicroseconds"))
                    and item["atMicroseconds"] <= horizon for item in inputs),
@@ -536,11 +537,16 @@ def safe_evidence_reason(error):
 
 
 def qualification_summary(data):
+    # Report validated observations even in an interrupted journal. Only
+    # completed slots contribute to universalIds and the qualification gate.
+    observed_universal = {
+        test_id for slot in data["slots"].values() for test_id in slot.get("universal", {}).get("ids", ())
+    }
     observed_reference = {
         test_id for slot in data["slots"].values() for test_id in slot.get("reference", {}).get("ids", ())
     }
     yield (f"{data['head']} run={data['run']}/{data['attempt']} {data['failure_kind']} "
-           f"(checked {len(data['universalIds'])}/252 universal, {len(observed_reference)}/25 strict reference)")
+           f"(checked {len(observed_universal)}/252 universal, {len(observed_reference)}/25 strict reference)")
     for slot, files in data["missing_slots"].items():
         yield f"missing {slot}: {', '.join(files)}"
     for slot, entries in data["invalid_evidence"].items():

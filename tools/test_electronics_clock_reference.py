@@ -177,6 +177,25 @@ class QualificationTests(unittest.TestCase):
                 self.assertNotIn(mode, data["paceProofs"])
                 original.write_bytes(real_bytes)
 
+    def test_pace_proofs_count_only_strictly_increasing_windows(self):
+        for mode in ("slow-cpu", "overload"):
+            with self.subTest(mode=mode):
+                proof = pace_fixture(mode)
+                replay = proof[0] if mode == "overload" else proof[0]["replay"]
+                name = f"{mode}-receipt.json"
+                replay["horizons"] = [0, 0, 4000]
+                self.write("s4", name, proof)
+                data = self.result()
+                self.assertEqual(data["failure_kind"], "EVIDENCE_INVALID")
+                self.assertNotIn(mode, data["paceProofs"])
+                replay["horizons"] = [0, 2000, 2000, 4000]
+                self.write("s4", name, proof)
+                self.assertEqual(self.result()["failure_kind"], "PASS")
+                replay["positiveWindows"] = 3
+                self.write("s4", name, proof)
+                self.assertEqual(self.result()["failure_kind"], "EVIDENCE_INVALID")
+                self.write("s4", name, pace_fixture(mode))
+
     def test_overload_accepts_a_lagging_presented_frame_from_producer(self):
         proof = pace_fixture("overload")
         proof[0]["recoveredPresentedMicroseconds"] = 1750
@@ -221,6 +240,9 @@ class QualificationTests(unittest.TestCase):
         data = self.result("cancelled")
         self.assertEqual(data["failure_kind"], "RUN_INCOMPLETE")
         self.assertTrue(any("validated universal journal stopped" in reason for reason in data["incomplete_reasons"]))
+        complete_count = 252 - len(self.universal["s1"])
+        self.assertEqual(len(data["universalIds"]), complete_count)
+        self.assertIn(f"checked {complete_count + 1}/252 universal", next(MODULE["qualification_summary"](data)))
         self.assertEqual(data["failed_test_ids"], [])
         self.write("s1", "universal-exit.json", "success")
         self.assertEqual(self.result()["failure_kind"], "EVIDENCE_INVALID")

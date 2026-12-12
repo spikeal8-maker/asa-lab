@@ -13,6 +13,9 @@ import {
 import { translateRoboticsObject } from '@asa-lab/robotics/world-authoring';
 import { RoboticsNumberField } from './RoboticsNumberField';
 import {
+  FIELD_CATALOG,
+  buildCatalogBall,
+  buildCatalogBody,
   BALL_PRESETS,
   CAN_PRESETS,
   CAN_FILL_PRESETS,
@@ -27,6 +30,17 @@ import {
 } from './field-object-presets';
 
 const degrees = (radians: number) => (radians * 180) / Math.PI;
+const format = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });
+const materialNames = {
+  plastic: 'Пластик',
+  felt: 'Войлок',
+  rubber: 'Резина',
+  foam: 'Вспененный полимер',
+  wood: 'Дерево',
+  aluminium: 'Алюминий',
+  clay: 'Керамический кирпич',
+  paper: 'Картон',
+};
 const radians = (degrees: number) => (degrees * Math.PI) / 180;
 
 export function RobotObjectInspector({
@@ -60,6 +74,12 @@ export function RobotObjectInspector({
   const decoration = world.field.visuals?.find((item) => selection === `decoration:${item.id}`);
   const grouped = !!mark?.groupId;
   const selected = wall ?? ball ?? body ?? mark ?? decoration;
+  const sample = (wall ?? body ?? ball)?.appearance;
+  // Studio supplies measured, fixed-size specimens. Only the wooden block and
+  // board expose dimensional edits in its original catalog.
+  const fixedSampleSize = Boolean(
+    sample && !['block-wood', 'wall-board'].includes(sample.variantId),
+  );
   const patchWall = (patch: Partial<RoboticsRectObstacle>) =>
     onCommit({
       ...world,
@@ -122,6 +142,7 @@ export function RobotObjectInspector({
     update: (value: number) => boolean,
     step = 0.01,
     unit = 'м',
+    readOnly = false,
   ) => (
     <RoboticsNumberField
       key={`${selection}:${label}`}
@@ -131,7 +152,7 @@ export function RobotObjectInspector({
       max={max}
       step={step}
       unit={unit}
-      disabled={running}
+      disabled={running || readOnly}
       onCommit={update}
       onValidationReset={() => onError('')}
     />
@@ -233,15 +254,46 @@ export function RobotObjectInspector({
       {ball || body ? (
         <p className="robotics-object-dimensions">
           {ball
-            ? `Мяч · Ø ${Math.round(ball.radiusMeters * 2000)} мм · ${Math.round(ball.massKg * 1000)} г`
+            ? `Мяч · Ø ${format.format(ball.radiusMeters * 2000)} мм · ${format.format(ball.massKg * 1000)} г`
             : body?.kind === 'can'
-              ? `Банка · Ø ${Math.round(body.radiusMeters * 2000)} × ${Math.round(body.heightMeters * 1000)} мм · ${Math.round(body.massKg * 1000)} г`
+              ? `Банка · Ø ${format.format(body.radiusMeters * 2000)} × ${format.format(body.heightMeters * 1000)} мм · ${format.format(body.massKg * 1000)} г`
               : body?.kind === 'box'
-                ? `Брусок · ${Math.round(body.widthMeters * 1000)} × ${Math.round(body.depthMeters * 1000)} × ${Math.round(body.heightMeters * 1000)} мм · ${Math.round(body.massKg * 1000)} г`
+                ? `Брусок · ${format.format(body.widthMeters * 1000)} × ${format.format(body.depthMeters * 1000)} × ${format.format(body.heightMeters * 1000)} мм · ${format.format(body.massKg * 1000)} г`
                 : ''}
         </p>
       ) : null}
-      {ball ? (
+      {sample ? (
+        <p className="robotics-object-dimensions">Материал · {materialNames[sample.material]}</p>
+      ) : null}
+      {sample && (ball || body) ? (
+        <label className="robotics-select-field robotics-object-preset">
+          Образец Studio
+          <select
+            aria-label="Образец Studio"
+            value={sample.variantId}
+            disabled={running}
+            onChange={(event) => {
+              const item = FIELD_CATALOG.find((candidate) => candidate.id === event.target.value);
+              if (!item?.studio) return;
+              if (ball && item.kind === 'ball') patchBall(buildCatalogBall(ball.id, ball, item));
+              if (body && item.kind === body.kind)
+                patchBody({
+                  ...buildCatalogBody(body.kind, body.id, body, item),
+                  headingRadians: body.headingRadians,
+                });
+            }}
+          >
+            {FIELD_CATALOG.filter(
+              (item) => item.studio && item.kind === (ball ? 'ball' : body?.kind),
+            ).map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {ball && !sample ? (
         <label className="robotics-select-field robotics-object-preset">
           Размер мяча
           <select
@@ -262,7 +314,7 @@ export function RobotObjectInspector({
           </select>
         </label>
       ) : null}
-      {body?.kind === 'can' ? (
+      {body?.kind === 'can' && !sample ? (
         <div className="robotics-object-preset-row">
           <label className="robotics-select-field">
             Размер банки
@@ -312,7 +364,7 @@ export function RobotObjectInspector({
           </label>
         </div>
       ) : null}
-      {body?.kind === 'box' ? (
+      {body?.kind === 'box' && !sample ? (
         <label className="robotics-select-field robotics-object-preset">
           Размер кубика
           <select
@@ -471,10 +523,29 @@ export function RobotObjectInspector({
             {numeric(
               'Толщина стены',
               wall.heightMeters,
-              0.02,
+              0.01,
               Math.hypot(world.field.widthMeters, world.field.heightMeters),
               (value) => patchWall({ heightMeters: value }),
             )}
+            {wall.verticalHeightMeters !== undefined &&
+              numeric(
+                'Высота стены',
+                wall.verticalHeightMeters,
+                0.01,
+                1,
+                (value) => patchWall({ verticalHeightMeters: value }),
+                0.001,
+              )}
+            {wall.massKg !== undefined &&
+              numeric(
+                'Масса доски',
+                wall.massKg * 1000,
+                0.1,
+                5000,
+                (value) => patchWall({ massKg: value / 1000 }),
+                0.001,
+                'г',
+              )}
             {numeric(
               'Угол стены',
               degrees(wall.headingRadians ?? 0),
@@ -500,6 +571,9 @@ export function RobotObjectInspector({
               ROBOTICS_BALL_LIMITS.radiusMeters.min * 2,
               ROBOTICS_BALL_LIMITS.radiusMeters.max * 2,
               (value) => patchBall({ radiusMeters: value / 2 }),
+              0.0001,
+              'м',
+              fixedSampleSize,
             )}
           </>
         ) : null}
@@ -526,6 +600,9 @@ export function RobotObjectInspector({
                 ROBOTICS_BODY_LIMITS.radiusMeters.min * 2,
                 ROBOTICS_BODY_LIMITS.radiusMeters.max * 2,
                 (value) => patchBody({ ...body, radiusMeters: value / 2 }),
+                0.0001,
+                'м',
+                fixedSampleSize,
               )
             ) : (
               <>
@@ -535,6 +612,9 @@ export function RobotObjectInspector({
                   ROBOTICS_BODY_LIMITS.widthMeters.min,
                   ROBOTICS_BODY_LIMITS.widthMeters.max,
                   (value) => patchBody({ ...body, widthMeters: value }),
+                  0.0001,
+                  'м',
+                  fixedSampleSize,
                 )}
                 {numeric(
                   'Ширина бруска',
@@ -542,6 +622,9 @@ export function RobotObjectInspector({
                   ROBOTICS_BODY_LIMITS.depthMeters.min,
                   ROBOTICS_BODY_LIMITS.depthMeters.max,
                   (value) => patchBody({ ...body, depthMeters: value }),
+                  0.0001,
+                  'м',
+                  fixedSampleSize,
                 )}
               </>
             )}
@@ -551,6 +634,9 @@ export function RobotObjectInspector({
               ROBOTICS_BODY_LIMITS.heightMeters.min,
               ROBOTICS_BODY_LIMITS.heightMeters.max,
               (value) => patchBody({ ...body, heightMeters: value }),
+              0.0001,
+              'м',
+              fixedSampleSize,
             )}
             {numeric(
               'Угол предмета',
@@ -652,12 +738,12 @@ export function RobotObjectInspector({
           <div className="robotics-form-grid">
             {numeric(
               'Масса мяча',
-              ball.massKg,
-              ROBOTICS_BALL_LIMITS.massKg.min,
-              ROBOTICS_BALL_LIMITS.massKg.max,
-              (value) => patchBall({ massKg: value }),
-              0.01,
-              'кг',
+              ball.massKg * (sample ? 1000 : 1),
+              ROBOTICS_BALL_LIMITS.massKg.min * (sample ? 1000 : 1),
+              ROBOTICS_BALL_LIMITS.massKg.max * (sample ? 1000 : 1),
+              (value) => patchBall({ massKg: value / (sample ? 1000 : 1) }),
+              sample ? 0.001 : 0.01,
+              sample ? 'г' : 'кг',
             )}
             {isRoboticsWorldV3(world) ? (
               <>
@@ -714,12 +800,12 @@ export function RobotObjectInspector({
           <div className="robotics-form-grid">
             {numeric(
               body.kind === 'can' ? 'Масса банки' : 'Масса бруска',
-              body.massKg,
-              ROBOTICS_BODY_LIMITS.massKg.min,
-              ROBOTICS_BODY_LIMITS.massKg.max,
-              (value) => patchBody({ ...body, massKg: value }),
-              0.01,
-              'кг',
+              body.massKg * (sample ? 1000 : 1),
+              ROBOTICS_BODY_LIMITS.massKg.min * (sample ? 1000 : 1),
+              ROBOTICS_BODY_LIMITS.massKg.max * (sample ? 1000 : 1),
+              (value) => patchBody({ ...body, massKg: value / (sample ? 1000 : 1) }),
+              sample ? 0.001 : 0.01,
+              sample ? 'г' : 'кг',
             )}
             {numeric(
               'Трение скольжения предмета',
@@ -759,7 +845,7 @@ export function RobotObjectInspector({
       ) : null}
       {mark ? (
         <p className="robotics-help">
-          Разметка лежит на полу: без столкновений и сигнала датчика цвета.
+          Разметка не мешает движению. Датчик S3 робота EV3 считывает её цвет.
         </p>
       ) : null}
       <div className="robotics-object-actions">

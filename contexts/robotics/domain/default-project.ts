@@ -1,3 +1,4 @@
+import { studioRobotGeometry } from './studio-geometry.js';
 import type { RoboticsProject } from './document.js';
 import { createRoboticsWorldV3Document } from './world-document.js';
 import { measureRoboticsDistance } from './world.js';
@@ -489,16 +490,15 @@ const INITIAL_PROJECT: RoboticsProject = {
 };
 
 /** A fresh source document for Project Core, with no browser or account state. */
-export function createInitialRoboticsProject(): RoboticsProject {
+export function createInitialRoboticsProject(
+  world = createRoboticsWorldV3Document('arena', 'dynamic'),
+): RoboticsProject {
   const project = structuredClone(INITIAL_PROJECT);
-  const world = createRoboticsWorldV3Document('arena', 'dynamic');
   const measurement = measureRoboticsDistance(world, world.initialPose);
   if (measurement.status !== 'ok') throw new Error('Стартовый датчик робототехники недоступен.');
   return {
     ...project,
     schemaVersion: 3,
-    // Project Core and Web use the same 5 x 5-metre factory, with the robot
-    // centered at (2.5, 2.5). Never mutate already stored project documents.
     world,
     circuit: {
       ...project.circuit,
@@ -516,5 +516,17 @@ export function createInitialRoboticsProject(): RoboticsProject {
           : component,
       ),
     },
+  };
+}
+
+// A new Studio project starts on the actual TT chassis. Legacy manual Arduino
+// projects retain the dimensions and power supply authored in their documents.
+export function createStudioRoboticsProject(
+  world = createRoboticsWorldV3Document('arena', 'dynamic'),
+): RoboticsProject {
+  const studioAssembly = { version: 1, selected: 'user', arms: {} } as const;
+  return {
+    ...createInitialRoboticsProject({ ...world, robot: studioRobotGeometry(studioAssembly) }),
+    studioAssembly,
   };
 }
