@@ -46,6 +46,8 @@ fi
 # only because something went red at an awkward moment; a third turned up while
 # these cases were being written.
 run "$PYTHON" tools/test_validate_control_plane.py
+run "$PYTHON" tools/test_program_authorization.py
+run "$PYTHON" tools/test_validate_delivery_program.py
 run "$PYTHON" tools/test_agent_context.py
 run "$PYTHON" tools/test_agent_targeted_context.py
 run "$PYTHON" tools/test_validate_document_registry.py

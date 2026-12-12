@@ -49,7 +49,7 @@ const begin = (owner: string, thread: string, request: string) =>
     'chat',
     'json',
     'openai',
-    'gpt-5-mini',
+    'gpt-6-luna',
   ]);
 const finish = (
   owner: string,
@@ -178,7 +178,7 @@ it('records regeneration terminal usage and failed partial response without prom
   f.upstream.mockImplementationOnce(
     async () =>
       new Response(
-        'event: response.output_text.delta\ndata: {"delta":"partial-answer"}\n\nevent: response.failed\ndata: {"response":{"model":"gpt-5-mini","usage":{"input_tokens":15,"output_tokens":4}},"error":"private-secret-body"}\n\n',
+        'event: response.output_text.delta\ndata: {"delta":"partial-answer"}\n\nevent: response.failed\ndata: {"response":{"model":"gpt-6-luna","usage":{"input_tokens":15,"output_tokens":4}},"error":"private-secret-body"}\n\n',
       ),
   );
   await expect(f.regenerate(question.sourceId, request)).rejects.toMatchObject({
@@ -192,7 +192,7 @@ it('records regeneration terminal usage and failed partial response without prom
     error_code: 'ai_provider_error',
     input_tokens: 15,
     output_tokens: 4,
-    actual_model: 'gpt-5-mini',
+    actual_model: 'gpt-6-luna',
   });
   expect(JSON.stringify(row)).not.toMatch(/private-source|partial-answer|private-secret-body/);
   expect(await f.service.requestMessages(f.owner.principal_id, f.thread.id, request)).toEqual(

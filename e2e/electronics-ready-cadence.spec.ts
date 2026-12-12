@@ -1761,6 +1761,7 @@ type StartupPaintEvidence = {
   l: { activeAttribute: string | null; opacity: number | null; visible: boolean } | null;
 };
 type PaintReceipt = {
+  rafSequence: number;
   at: number;
   previousFrameAt: number | null;
   brightness: number[];
@@ -1774,7 +1775,12 @@ type PaintReceipt = {
     hitTargets: string[];
     lit: boolean;
   }>;
-  imageDiagnostics: Array<{ href: string; resourceDecoded: boolean; mountedLoadAt: number | null }>;
+  imageDiagnostics: Array<{
+    href: string;
+    resourceDecoded: boolean;
+    mountedLoadAt: number | null;
+    mountedLoadId: number | null;
+  }>;
   stablePreviousFrame: boolean;
   startupEvidence?: StartupPaintEvidence;
 };
@@ -1986,11 +1992,16 @@ async function observeRealWorkerAndUi(page: Page, ledCount = 8): Promise<void> {
       // The detached decoder below is a resource diagnostic. Readiness must
       // instead belong to this mounted SVG image and its current href.
       function createOwnerMountedImageWitness<T extends object>() {
-        const loaded = new WeakMap<T, { href: string; at: number }>();
+        const loaded = new WeakMap<T, { href: string; at: number; id: number }>();
+        let nextId = 1;
+        const currentLoad = (element: T, href: string, connected: boolean) => {
+          const witness = loaded.get(element);
+          return connected && witness?.href === href ? witness : null;
+        };
         return {
           nativeLoad(element: T, href: string, at: number, trusted: boolean, connected: boolean) {
             if (!trusted || !connected || !href || !Number.isFinite(at) || at < 0) return;
-            loaded.set(element, { href, at });
+            loaded.set(element, { href, at, id: nextId++ });
           },
           nativeError(element: T, trusted: boolean) {
             if (trusted) loaded.delete(element);
@@ -1999,9 +2010,9 @@ async function observeRealWorkerAndUi(page: Page, ledCount = 8): Promise<void> {
             if (previousHref !== href) loaded.delete(element);
           },
           current(element: T, href: string, connected: boolean): number | null {
-            const witness = loaded.get(element);
-            return connected && witness?.href === href ? witness.at : null;
+            return currentLoad(element, href, connected)?.at ?? null;
           },
+          currentLoad,
         };
       }
       const mounted = createOwnerMountedImageWitness<SVGImageElement>();
@@ -2133,7 +2144,10 @@ async function observeRealWorkerAndUi(page: Page, ledCount = 8): Promise<void> {
       };
       let previous = '';
       let previousFrameAt: number | null = null;
+      // Count the callback even if a missing native component prevents a receipt.
+      let rafSequence = 0;
       const paint = () => {
+        rafSequence++;
         const elements = Array.from({ length: ledCount }, (_, index) =>
           document.querySelector<SVGSVGElement>(
             `[data-component-id="led${index}"] .workbench-production-visual`,
@@ -2157,11 +2171,13 @@ async function observeRealWorkerAndUi(page: Page, ledCount = 8): Promise<void> {
               );
             }
             observeHrefChanges(hrefChanges.takeRecords());
-            const mountedLoadAt = image ? mounted.current(image, href, image.isConnected) : null;
+            const load = image ? mounted.currentLoad(image, href, image.isConnected) : null;
+            const mountedLoadAt = load?.at ?? null;
             imageDiagnostics.push({
               href,
               resourceDecoded: decoded.get(href) === true,
               mountedLoadAt,
+              mountedLoadId: load?.id ?? null,
             });
             let opacity = 1;
             let visible = !!image;
@@ -2239,6 +2255,7 @@ async function observeRealWorkerAndUi(page: Page, ledCount = 8): Promise<void> {
           const startupEvidence = readStartupEvidence(images.map((image) => image.href));
           const at = performance.now();
           paints.push({
+            rafSequence,
             at,
             previousFrameAt,
             brightness,
@@ -3655,6 +3672,7 @@ type TemporalFrame = {
   requestedHorizonMicroseconds: number;
   committedHorizonMicroseconds: number;
   continuationHorizonMicroseconds: number | null;
+  validYield: boolean;
   computeMs: number | null;
   solved: boolean;
   qualityPassed: boolean;
@@ -3697,6 +3715,20 @@ async function observeOwnerTemporal(page: Page): Promise<void> {
       reanchors: probe.__ledPlayoutReanchors!,
     };
     probe.__ownerTemporal = captured;
+    function validTemporalYield(advance: SimulationTimedAdvancePayload): boolean {
+      const committed = advance.committedHorizonMicroseconds;
+      return (
+        advance.executionStatus === 'yielded' &&
+        advance.result === null &&
+        advance.ledTemporal === undefined &&
+        advance.diagnostics.length === 0 &&
+        Number.isSafeInteger(committed) &&
+        committed >= 0 &&
+        Number.isSafeInteger(advance.requestedHorizonMicroseconds) &&
+        committed <= advance.requestedHorizonMicroseconds &&
+        advance.state.continuation?.committedHorizonMicroseconds === committed
+      );
+    }
     // Capture the complete compact response stream on delivery, independently
     // of the canonical-state history consumed by the generic journeys.
     // No canonical matrix/state is copied or polled for each intermediate frame.
@@ -3753,8 +3785,21 @@ async function observeOwnerTemporal(page: Page): Promise<void> {
             });
             return;
           }
-          if (response.kind !== 'advance' || !response.advance) return;
           const advance = response.advance;
+          if (
+            response.kind !== 'advance' ||
+            !advance?.state ||
+            !Array.isArray(advance.diagnostics) ||
+            (advance.result != null && !Array.isArray(advance.result.components))
+          ) {
+            if (request || response.kind === 'advance')
+              captured.errors.push({
+                at: performance.now(),
+                requestId: response.requestId,
+                code: 'invalid_advance',
+              });
+            return;
+          }
           captured.frames.push({
             at: performance.now(),
             requestAt: request?.at ?? null,
@@ -3766,6 +3811,7 @@ async function observeOwnerTemporal(page: Page): Promise<void> {
             engineRevision: request?.engineRevision ?? null,
             projectSessionId: response.projectSessionId,
             executionStatus: advance.executionStatus,
+            validYield: validTemporalYield(advance),
             requestedHorizonMicroseconds: advance.requestedHorizonMicroseconds,
             committedHorizonMicroseconds: advance.committedHorizonMicroseconds,
             continuationHorizonMicroseconds:
@@ -4316,8 +4362,11 @@ function assertTemporalFrames(raw: TemporalProbe, source: string, generationId?:
     );
     if (frame.executionStatus === 'yielded') {
       check(
-        frame.components.length === 0 && !frame.solved && frame.ledTemporal === null,
-        `${id}: yielded optical publication`,
+        frame.validYield &&
+          frame.components.length === 0 &&
+          !frame.solved &&
+          frame.ledTemporal === null,
+        `${id}: invalid yielded checkpoint`,
       );
       continue;
     }
@@ -4466,6 +4515,68 @@ function paintEdges(runs: readonly TemporalPaintRun[], index: number) {
   for (const run of runs) {
     const level = Number(run.first.brightness[index]! > 0);
     if (edges.at(-1)?.level !== level) edges.push({ at: run.first.previousFrameAt!, level });
+  }
+  return edges;
+}
+
+/** Time each pin from its own unchanged mounted image across two consecutive RAF callbacks. */
+function individualMillisPaintEdges(rows: readonly PaintReceipt[], index: number, from: number) {
+  const edges: Array<{
+    at: number;
+    level: number;
+    first: { at: number; brightness: number[] };
+    confirming: { at: number; brightness: number[] };
+  }> = [];
+  const signature = (row: PaintReceipt) => {
+    const lamp = row.images[index];
+    const load = row.imageDiagnostics[index];
+    const brightness = row.brightness[index];
+    if (
+      brightness === undefined ||
+      !Number.isFinite(brightness) ||
+      !lamp?.href ||
+      !lamp.decoded ||
+      !lamp.visible ||
+      !lamp.unoccluded ||
+      lamp.opacity !== 1 ||
+      lamp.lit !== brightness > 0 ||
+      load?.href !== lamp.href ||
+      load.mountedLoadId === null ||
+      !Number.isSafeInteger(load.mountedLoadId) ||
+      load.mountedLoadId <= 0 ||
+      load.mountedLoadAt === null ||
+      !Number.isFinite(load.mountedLoadAt) ||
+      load.mountedLoadAt < 0 ||
+      load.mountedLoadAt > row.at
+    )
+      return null;
+    return JSON.stringify([brightness, lamp, load.mountedLoadAt, load.mountedLoadId]);
+  };
+  let previous: PaintReceipt | undefined;
+  let previousSignature: string | null = null;
+  for (const row of rows) {
+    const currentSignature = signature(row);
+    if (
+      previous &&
+      previous.at >= from &&
+      row.at > previous.at &&
+      Number.isSafeInteger(previous.rafSequence) &&
+      row.rafSequence === previous.rafSequence + 1 &&
+      row.previousFrameAt === previous.at &&
+      currentSignature !== null &&
+      currentSignature === previousSignature
+    ) {
+      const level = Number(previous.brightness[index]! > 0);
+      if (edges.at(-1)?.level !== level)
+        edges.push({
+          at: previous.at,
+          level,
+          first: { at: previous.at, brightness: previous.brightness },
+          confirming: { at: row.at, brightness: row.brightness },
+        });
+    }
+    previous = row;
+    previousSignature = currentSignature;
   }
   return edges;
 }
@@ -4679,6 +4790,7 @@ function temporalPaintCausality(
   generationId: number,
   from: number,
   to = Infinity,
+  individualFrames?: ReadonlyArray<{ at: number; brightness: number[] }>,
 ) {
   const ready = raw.frames.filter(
     (row) =>
@@ -4705,7 +4817,10 @@ function temporalPaintCausality(
   const violations: Array<{ at: number; brightness: number[]; reason: string }> = [
     ...startup.violations,
   ];
-  for (const run of validTemporalPaint(raw, from, to)) {
+  const observations =
+    individualFrames?.map((first) => ({ first, witnessAt: [first.at] })) ??
+    validTemporalPaint(raw, from, to);
+  for (const run of observations) {
     for (const at of run.witnessAt.filter((at) => at >= from && at <= to)) {
       const brightness = run.first.brightness;
       if (startup.h0ReadyAt !== null && at < startup.h0ReadyAt) {
@@ -5034,7 +5149,17 @@ test('Owner Arduino temporal: independent millis 500/200/100 ms outputs with dif
     if (ownerV3Ledger)
       await waitForOwnerV3Horizon(page, session.source, 'millis-ready-horizon-2250000');
     else await waitForOwnerMillisHorizon(page, session.source);
-    const raw = await temporalObservation(page);
+    const { raw, paints } = JSON.parse(
+      await page.evaluate(() => {
+        const probe = window as TemporalWindow;
+        return JSON.stringify({ raw: probe.__ownerTemporal, paints: probe.__ownerPaint });
+      }),
+    ) as { raw: TemporalProbe; paints: PaintReceipt[] };
+    const acquisition = {
+      lastPaintRaf: paints.at(-1)?.rafSequence,
+      lastWorkerRequest: raw.frames.at(-1)?.requestId,
+    };
+    metrics = { acquisition };
     const ready = assertTemporalFrames(raw, session.source);
     const clock = ownerV3Ledger
       ? assertOwnerV3TemporalClock(
@@ -5047,6 +5172,9 @@ test('Owner Arduino temporal: independent millis 500/200/100 ms outputs with dif
         )
       : assertTemporalWallClock(ready, 2250);
     const paint = validTemporalPaint(raw, session.startAt);
+    const individualEdges = [0, 1, 2].map((index) =>
+      individualMillisPaintEdges(paints, index, ready[0]!.at),
+    );
     const causal = temporalPaintCausality(
       raw,
       session.source,
@@ -5055,6 +5183,19 @@ test('Owner Arduino temporal: independent millis 500/200/100 ms outputs with dif
     );
     expect(causal.witnesses.length).toBeGreaterThan(0);
     expect(causal.violations).toEqual([]);
+    const individualFrames = individualEdges.flatMap((edges) =>
+      edges.flatMap((edge) => [edge.first, edge.confirming]),
+    );
+    const individualCausal = temporalPaintCausality(
+      raw,
+      session.source,
+      ready[0]!.generationId!,
+      ready[0]!.at,
+      Infinity,
+      individualFrames,
+    );
+    expect(individualCausal.violations).toEqual([]);
+    expect(individualCausal.witnesses).toHaveLength(individualFrames.length);
     const firstRunning = ready.find((row) => row.committedHorizonMicroseconds >= 10_000)!;
     expect(firstRunning.components.map((row) => Number((row.brightness ?? 0) > 0))).toEqual([
       1, 0, 1,
@@ -5062,7 +5203,7 @@ test('Owner Arduino temporal: independent millis 500/200/100 ms outputs with dif
     const perLed = [500, 200, 100].map((halfMs, index) => {
       const id = `led${index}`;
       const model = opticalEdges(ready, id);
-      const visible = paintEdges(paint, index);
+      const visible = individualEdges[index]!;
       // LED2 begins halfway through its first HIGH. Exclude only that stated
       // initial partial phase; all regular halves and complete cycles remain.
       const modelStart =
@@ -5118,7 +5259,7 @@ test('Owner Arduino temporal: independent millis 500/200/100 ms outputs with dif
     );
     for (const vector of ['101', '100', '110', '111', '000'])
       expect(vectors.has(vector)).toBe(true);
-    metrics = { clock, perLed, vectors: [...vectors], causal };
+    metrics = { acquisition, clock, perLed, vectors: [...vectors], causal, individualCausal };
     session.failures.assertEmpty();
   } finally {
     await retainOwnerTemporalEvidence(page, session, metrics);
@@ -5283,6 +5424,39 @@ type D2LReceipt = {
   boardHref: string;
 };
 type D2Raw = Awaited<ReturnType<typeof observation>> & { temporal: TemporalProbe; l: D2LReceipt[] };
+type D2CaptureFrame = Pick<
+  TemporalFrame,
+  | 'at'
+  | 'requestId'
+  | 'generationId'
+  | 'responseGenerationId'
+  | 'executionStatus'
+  | 'validYield'
+  | 'committedHorizonMicroseconds'
+> & {
+  sourceMatches: boolean;
+  brightness: Array<number | null>;
+};
+
+function d2NativeWorkerWindowValid(
+  frames: D2CaptureFrame[],
+  errors: TemporalProbe['errors'],
+  generationId: number,
+): boolean {
+  // An unpublished checkpoint can occur between two paints. Only an electrical
+  // ready receipt can witness a PNG in d2CheckNative's full causal timeline.
+  return (
+    errors.length === 0 &&
+    frames.every(
+      (row) =>
+        row.sourceMatches &&
+        row.generationId === generationId &&
+        row.responseGenerationId === generationId &&
+        (row.executionStatus === 'ready' || (row.executionStatus === 'yielded' && row.validYield)),
+    )
+  );
+}
+
 type D2Boundary = {
   stage: D2Stage;
   actionAt: number;
@@ -5910,33 +6084,45 @@ function d2Median(values: readonly number[]): number {
   return ordered.length % 2 ? ordered[middle]! : (ordered[middle - 1]! + ordered[middle]!) / 2;
 }
 
-function d2PhaseMetrics(ordered: readonly D2PaintEdge[], stage: D2Stage) {
+function d2AdjacentPhaseSamples<T extends D2PaintEdge>(
+  ordered: readonly T[],
+  branch: number,
+  timeOf: (edge: T) => number = (edge) => edge.at,
+) {
+  const high: number[] = [];
+  const off: number[] = [];
+  for (let cycle = 0; cycle < D2_CYCLES; cycle++) {
+    const index = cycle * 6 + branch * 2;
+    const falling = timeOf(ordered[index + 1]!);
+    high.push(falling - timeOf(ordered[index]!));
+    // OFF is the immediately following joint all-dark phase. An LED's entire
+    // off interval also contains the other branches and is not this delay().
+    off.push(timeOf(ordered[index + 2]!) - falling);
+  }
+  return { high, off };
+}
+
+function d2PhaseMetrics(
+  ordered: readonly D2PaintEdge[],
+  stage: D2Stage,
+  measurement: 'model front' | 'browser observation',
+  phaseEvidence: (branch: number) => string,
+) {
   const cycles = Array.from(
     { length: D2_CYCLES },
     (_, cycle) => ordered[(cycle + 1) * 6]!.at - ordered[cycle * 6]!.at,
   );
   const phases = D2_PINS.map((pin, branch) => {
-    const high = d2Median(
-      Array.from({ length: D2_CYCLES }, (_, cycle) => {
-        const index = cycle * 6 + branch * 2;
-        return ordered[index + 1]!.at - ordered[index]!.at;
-      }),
-    );
-    // OFF is the immediately following joint all-dark phase. An LED's entire
-    // off interval also contains the other branches and is not this delay().
-    const off = d2Median(
-      Array.from({ length: D2_CYCLES }, (_, cycle) => {
-        const index = cycle * 6 + branch * 2;
-        return ordered[index + 2]!.at - ordered[index + 1]!.at;
-      }),
-    );
+    const samples = d2AdjacentPhaseSamples(ordered, branch);
+    const high = d2Median(samples.high);
+    const off = d2Median(samples.off);
     const ratio = off / high;
-    expect(ratio, stage.name + ' ' + pin + ' adjacent OFF/HIGH').toBeGreaterThanOrEqual(
-      stage.highMs === stage.offMs ? 0.8 : 2.4,
-    );
-    expect(ratio, stage.name + ' ' + pin + ' adjacent OFF/HIGH').toBeLessThanOrEqual(
-      stage.highMs === stage.offMs ? 1.25 : 3.6,
-    );
+    const [minimum, maximum] = stage.highMs === stage.offMs ? [0.8, 1.25] : [2.4, 3.6];
+    const label = `${stage.name} ${pin} ${measurement} adjacent OFF/HIGH ratio must be in [${minimum}, ${maximum}]`;
+    const message =
+      ratio >= minimum && ratio <= maximum ? label : label + '\n' + phaseEvidence(branch);
+    expect(ratio, message).toBeGreaterThanOrEqual(minimum);
+    expect(ratio, message).toBeLessThanOrEqual(maximum);
     return { pin, high, off, ratio };
   });
   return { medianCycleMs: d2Median(cycles), phaseMediansMs: phases, cycles };
@@ -6147,8 +6333,24 @@ function d2Analyze(
   expect(paintOrdered[0]!.at - actionAt, 'first visible D2 phase deadline').toBeLessThanOrEqual(
     5_000,
   );
-  const physicalPhases = d2PhaseMetrics(modelOrdered, stage);
-  const phases = d2PhaseMetrics(paintOrdered, stage);
+  const phaseEvidence = (branch: number) => {
+    const sources = [
+      ['Model fronts', d2AdjacentPhaseSamples(modelOrdered, branch)],
+      [
+        'Worker receipts of those fronts',
+        d2AdjacentPhaseSamples(modelOrdered, branch, (edge) => edge.receivedAt),
+      ],
+      ['Browser observations', d2AdjacentPhaseSamples(paintOrdered, branch)],
+    ] as const;
+    const ms = (value: number) => Number(value.toFixed(3));
+    const series = (values: readonly number[]) =>
+      `[${values.map(ms).join(', ')}] median ${ms(d2Median(values))}`;
+    return sources
+      .map(([clock, { high, off }]) => `${clock} (ms) HIGH ${series(high)}, OFF ${series(off)}`)
+      .join('\n');
+  };
+  const physicalPhases = d2PhaseMetrics(modelOrdered, stage, 'model front', phaseEvidence);
+  const phases = d2PhaseMetrics(paintOrdered, stage, 'browser observation', phaseEvidence);
   const causal = temporalPaintCausality(raw, stage.source, generationId, actionAt, terminalAt);
   expect(causal.startup.h0ReadyAt).not.toBeNull();
   expect(
@@ -6930,6 +7132,7 @@ async function d2NativeSamples(page: Page, stage: D2Stage, actionAt: number): Pr
                 sourceMatches: row.source === source,
                 generationId: row.generationId,
                 responseGenerationId: row.responseGenerationId,
+                validYield: row.validYield,
                 committedHorizonMicroseconds: row.committedHorizonMicroseconds,
                 executionStatus: row.executionStatus,
                 brightness: ['led0', 'led1', 'led2'].map(
@@ -6938,6 +7141,9 @@ async function d2NativeSamples(page: Page, stage: D2Stage, actionAt: number): Pr
                     null,
                 ),
               })),
+            errors: probe.__ownerTemporal!.errors.filter(
+              (row) => row.at >= from - 50 && row.at <= at,
+            ),
             at,
           });
         },
@@ -6946,16 +7152,8 @@ async function d2NativeSamples(page: Page, stage: D2Stage, actionAt: number): Pr
     ) as {
       paint: PaintReceipt[];
       l: D2LReceipt[];
-      frames: Array<{
-        at: number;
-        requestId: string;
-        sourceMatches: boolean;
-        generationId: number | null;
-        responseGenerationId: number;
-        committedHorizonMicroseconds: number;
-        executionStatus: TemporalFrame['executionStatus'];
-        brightness: Array<number | null>;
-      }>;
+      frames: D2CaptureFrame[];
+      errors: TemporalProbe['errors'];
       at: number;
     };
     const png = PNG.sync.read(bytes);
@@ -7018,13 +7216,7 @@ async function d2NativeSamples(page: Page, stage: D2Stage, actionAt: number): Pr
       d2Vector(beforeShot.paint.brightness) === vector &&
       capturePaint.some((row) => row.at >= captureFrom && row.stablePreviousFrame) &&
       capturePaint.every((row) => d2Vector(row.brightness) === vector) &&
-      during.frames.every(
-        (row) =>
-          row.sourceMatches &&
-          row.generationId === generationId &&
-          row.responseGenerationId === generationId &&
-          row.executionStatus === 'ready',
-      ) &&
+      d2NativeWorkerWindowValid(during.frames, during.errors, generationId) &&
       captureL.some((row) => row.at >= captureFrom) &&
       captureL.every((row) => row.activeAttribute === 'false' && row.opacity === 0 && row.visible);
     const coherentWitness =

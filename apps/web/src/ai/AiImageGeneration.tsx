@@ -1,14 +1,20 @@
 import { AI_IMAGE_UNAVAILABLE, aiPublicErrorMessage } from '@asa-lab/contracts';
 import { aiImageSizeLabel, isAiImageSize } from '@asa-lab/contracts';
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
 import type {
   AiImageGenerationJob,
   AiImageGenerationStatus,
+  AiImageRecipe,
   AiImageSize,
 } from '@asa-lab/contracts';
 import { createAiScopeCall } from './ai-scope-api';
 import './ai-image-generation.css';
 import type { ImageGenerationMode } from './image-generation-intent';
+import {
+  isImageRecipe,
+  publishedImageProfiles,
+  selectedImageProfile,
+} from './image-generation-intent';
 
 export interface ImageComposerController {
   follow: (job: AiImageGenerationJob) => void;
@@ -25,15 +31,35 @@ export interface ImageComposerState {
 
 const terminal = (job: AiImageGenerationJob) =>
   ['complete', 'failed', 'cancelled'].includes(job.state);
+const NO_SIZES: readonly AiImageSize[] = [];
 export function imageGenerationStatusShape(value: unknown): value is AiImageGenerationStatus {
   if (!value || typeof value !== 'object') return false;
   const status = value as Partial<AiImageGenerationStatus>;
+  const profilesValid =
+    Array.isArray(status.profiles) &&
+    status.profiles.length <= 100 &&
+    new Set(status.profiles.map((profile) => profile?.recipe)).size === status.profiles.length &&
+    status.profiles.every(
+      (profile) =>
+        profile &&
+        typeof profile === 'object' &&
+        isImageRecipe(profile.recipe) &&
+        typeof profile.name === 'string' &&
+        profile.name.trim().length > 0 &&
+        typeof profile.architecture === 'string' &&
+        typeof profile.ready === 'boolean' &&
+        (profile.reason === null || typeof profile.reason === 'string') &&
+        Array.isArray(profile.sizes) &&
+        profile.sizes.every(isAiImageSize) &&
+        (!profile.ready || profile.sizes.length > 0),
+    );
   return (
     typeof status.enabled === 'boolean' &&
     typeof status.ready === 'boolean' &&
     Array.isArray(status.sizes) &&
-    status.sizes.length > 0 &&
+    (status.sizes.length > 0 || profilesValid) &&
     status.sizes.every(isAiImageSize) &&
+    (status.profiles === undefined || profilesValid) &&
     Number.isSafeInteger(status.dailyLimit) &&
     Number.isSafeInteger(status.remainingToday)
   );
@@ -72,6 +98,7 @@ export function AiImageGeneration({
   onJobChange,
   onDefiniteThreadDenial,
   providedStatus,
+  selectedRecipe,
 }: {
   threadId: string | null;
   seatId?: string | undefined;
@@ -93,11 +120,26 @@ export function AiImageGeneration({
   /** Called only after a 403 preadmission receipt clears the fresh request ID. */
   onDefiniteThreadDenial?: (threadId: string) => void;
   providedStatus?: AiImageGenerationStatus | null;
+  /** Explicit public profile. Changing it never replaces a pending job receipt. */
+  selectedRecipe?: AiImageRecipe | undefined;
 }) {
   const call = useRef(createAiScopeCall(seatId)).current;
   const [status, setStatus] = useState<AiImageGenerationStatus | null>(null);
   const [prompt, setPrompt] = useState(initialPrompt);
   const [size, setSize] = useState<AiImageSize>(1024);
+  const [localRecipe, setLocalRecipe] = useState<AiImageRecipe>();
+  const recipe = selectedRecipe ?? localRecipe;
+  const profiles = useMemo(() => publishedImageProfiles(status), [status]);
+  const profile = useMemo(() => selectedImageProfile(status, recipe), [status, recipe]);
+  const sizes = profile?.sizes ?? NO_SIZES;
+  const ready = !!profile?.ready && sizes.length > 0;
+  const unavailable =
+    status?.profiles !== undefined
+      ? profile?.reason ||
+        (recipe && !profile
+          ? 'Выбранный профиль больше недоступен. Выберите другую модель.'
+          : AI_IMAGE_UNAVAILABLE)
+      : AI_IMAGE_UNAVAILABLE;
   const [job, setJob] = useState<AiImageGenerationJob | null>(null);
   const [notice, setNotice] = useState('');
   useEffect(() => onJobChange?.(job), [job, onJobChange]);
@@ -114,23 +156,26 @@ export function AiImageGeneration({
   completion.current = onComplete;
   const key = (id: string) => 'asa-ai-image:' + (seatId || 'personal') + ':' + id;
   useEffect(() => {
+    if (sizes.length) setSize((previous) => (sizes.includes(previous) ? previous : sizes[0]!));
+  }, [sizes]);
+  useEffect(() => {
     mounted.current = true;
+    let active = true;
     if (headless) {
       setStatus(providedStatus ?? null);
       return () => {
+        active = false;
         mounted.current = false;
       };
     }
     void call<AiImageGenerationStatus>('/api/ai/image-generation/status').then((result) => {
-      if (!mounted.current) return;
+      if (!active || !mounted.current) return;
       if (result.ok && imageGenerationStatusShape(result.data)) {
         setStatus(result.data);
-        setSize((previous) =>
-          result.data.sizes.includes(previous) ? previous : result.data.sizes[0]!,
-        );
       } else setNotice(AI_IMAGE_UNAVAILABLE);
     });
     return () => {
+      active = false;
       mounted.current = false;
     };
   }, [call, headless, providedStatus]);
@@ -231,7 +276,8 @@ export function AiImageGeneration({
       disabled ||
       !submittedPrompt.trim() ||
       !status?.enabled ||
-      !status.ready ||
+      !ready ||
+      !sizes.includes(submittedSize) ||
       status.remainingToday < 1
     )
       return;
@@ -261,7 +307,13 @@ export function AiImageGeneration({
         '/api/ai/threads/' + encodeURIComponent(id) + '/image-generations',
         {
           method: 'POST',
-          body: JSON.stringify({ requestId, prompt: submittedPrompt.trim(), size: submittedSize }),
+          body: JSON.stringify({
+            requestId,
+            prompt: submittedPrompt.trim(),
+            size: submittedSize,
+            // Old APIs advertised one default only; keep their original request shape.
+            ...(status.profiles !== undefined && profile ? { recipe: profile.recipe } : {}),
+          }),
         },
       );
       // Only this ASA admission-boundary receipt proves the fresh POST never
@@ -269,7 +321,7 @@ export function AiImageGeneration({
       if (
         !result.ok &&
         result.error.code === 'ai_image_not_admitted' &&
-        [400, 403, 429, 503].includes(result.status)
+        [400, 403, 409, 429, 503].includes(result.status)
       ) {
         let receiptCleared = false;
         try {
@@ -296,9 +348,6 @@ export function AiImageGeneration({
           imageGenerationStatusShape(latest.data)
         ) {
           setStatus(latest.data);
-          setSize((previous) =>
-            latest.data.sizes.includes(previous) ? previous : latest.data.sizes[0]!,
-          );
         }
         return;
       }
@@ -347,14 +396,15 @@ export function AiImageGeneration({
       !automaticStarted.current &&
       !disabled &&
       status?.enabled &&
-      status.ready &&
+      ready &&
+      sizes.includes(size) &&
       status.remainingToday > 0 &&
       !unresolved
     ) {
       automaticStarted.current = true;
       submitLatest.current();
     }
-  }, [autoSubmit, disabled, status, unresolved]);
+  }, [autoSubmit, disabled, status, ready, sizes, size, unresolved]);
   useImperativeHandle(controllerRef, () => ({ submit: send, cancel, follow }));
   useEffect(() => {
     onStateChange?.({
@@ -366,22 +416,34 @@ export function AiImageGeneration({
         !pending &&
         !unresolved &&
         !!status?.enabled &&
-        status.ready &&
+        ready &&
         status.remainingToday > 0,
-      sizes: status?.sizes || [1024],
+      sizes,
       notice:
         notice ||
         (job
           ? job.cancelRequested && !terminal(job)
             ? 'Отмена запрошена. Проверяем состояние задания…'
             : jobLabel(job)
-          : status && (!status.enabled || !status.ready)
-            ? AI_IMAGE_UNAVAILABLE
+          : status && (!status.enabled || !ready)
+            ? unavailable
             : status && status.remainingToday < 1
               ? AI_IMAGE_UNAVAILABLE
               : ''),
     });
-  }, [disabled, sending, pending, job, unresolved, status, notice, onStateChange]);
+  }, [
+    disabled,
+    sending,
+    pending,
+    job,
+    unresolved,
+    status,
+    ready,
+    sizes,
+    unavailable,
+    notice,
+    onStateChange,
+  ]);
   if (headless) return null;
   return (
     <section className="ai-image-mode" aria-label="Создать изображение">
@@ -426,17 +488,28 @@ export function AiImageGeneration({
                 <span>Создать изображение</span>
                 <select
                   aria-label="Режим создания изображений"
-                  value={modeChoice}
+                  value={recipe ?? profile?.recipe ?? modeChoice}
                   disabled={sending || !!pending || unresolved}
                   onChange={(event) => {
                     const choice = event.target.value as ImageGenerationMode;
+                    if (isImageRecipe(choice)) setLocalRecipe(choice);
                     if (onModeChange) onModeChange(choice);
-                    else if (choice !== 'flux2-klein-4b-v1') onClose();
+                    else if (!isImageRecipe(choice)) onClose();
                   }}
                 >
                   <option value="off">Выключено</option>
                   <option value="auto">Авто</option>
-                  <option value="flux2-klein-4b-v1">FLUX.2 Klein 4B</option>
+                  {recipe && !profiles.some((entry) => entry.recipe === recipe) ? (
+                    <option value={recipe} disabled>
+                      Выбранный профиль недоступен
+                    </option>
+                  ) : null}
+                  {profiles.map((entry) => (
+                    <option key={entry.recipe} value={entry.recipe} disabled={!entry.ready}>
+                      {entry.name}
+                      {entry.ready ? '' : ' · недоступен'}
+                    </option>
+                  ))}
                 </select>
               </label>
               <label>
@@ -445,9 +518,9 @@ export function AiImageGeneration({
                   aria-label="Размер изображения"
                   value={size}
                   onChange={(event) => setSize(Number(event.target.value) as AiImageSize)}
-                  disabled={sending || !!pending}
+                  disabled={sending || !!pending || unresolved || !sizes.length}
                 >
-                  {(status?.sizes || [1024]).map((value) => (
+                  {sizes.map((value) => (
                     <option key={value} value={value}>
                       {aiImageSizeLabel(value as AiImageSize)}
                     </option>
@@ -457,7 +530,7 @@ export function AiImageGeneration({
             </div>
           </details>
           <div className="chat-composer-end">
-            <span className="chat-tools-model-caption">FLUX.2 Klein 4B</span>
+            <span className="chat-tools-model-caption">{profile?.name || 'Модель не выбрана'}</span>
             <button
               className="ai-image-exit"
               type="button"
@@ -479,7 +552,7 @@ export function AiImageGeneration({
                     sending ||
                     unresolved ||
                     !status?.enabled ||
-                    !status.ready ||
+                    !ready ||
                     status.remainingToday < 1 ||
                     !prompt.trim()
               }
@@ -519,7 +592,7 @@ export function AiImageGeneration({
           Проверить статус задания
         </button>
       ) : null}
-      <p role="status" className={notice || job || !status?.ready ? 'ai-image-status' : 'sr-only'}>
+      <p role="status" className={notice || job || !ready ? 'ai-image-status' : 'sr-only'}>
         {notice ||
           (job
             ? job.cancelRequested && !terminal(job)
@@ -528,8 +601,8 @@ export function AiImageGeneration({
             : status
               ? !status.enabled
                 ? AI_IMAGE_UNAVAILABLE
-                : !status.ready
-                  ? AI_IMAGE_UNAVAILABLE
+                : !ready
+                  ? unavailable
                   : 'Доступно до 00:00 UTC: ' + status.remainingToday
               : 'Проверяем доступность…')}
       </p>

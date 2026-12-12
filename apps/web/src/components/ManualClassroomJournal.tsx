@@ -5,8 +5,10 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react';
+import { api } from '../api';
 import {
   journalApi,
   journalAccessibleLabel,
@@ -22,7 +24,11 @@ import {
 } from '../classroom-journal-api';
 import './manual-classroom-journal.css';
 import { JournalMonthNavigation } from './JournalMonthNavigation';
+import { useJournalMatrix } from './use-journal-matrix';
+import './classroom-journal-matrix.css';
 import { useJournalDestination } from '../learning/journal-destination';
+import { portalSessionBinding, subscribePortalSession } from '../portal-requests';
+import { onSessionLoggedOut } from '../session-fetch';
 import { schoolTimeFormats } from './school-time';
 import {
   journalRoster,
@@ -89,7 +95,7 @@ function GradeHistory({
           <li key={r.id}>
             <strong>{journalRevisionLabel(column.preset, r.value)}</strong> · {r.authorName} ·{' '}
             {schoolTimeFormats(timeZone).dateTime(r.publishedAt)}
-            <p>{r.reason}</p>
+            {r.reason ? <p>{r.reason}</p> : null}
           </li>
         ))}
       </ol>
@@ -257,7 +263,9 @@ function CellEditor({
     mounted.current = true;
     panel.current
       ?.querySelector<HTMLElement>(
-        archived ? 'button:not(:disabled), summary' : 'input, button[data-level]:not(:disabled)',
+        archived
+          ? 'button:not(:disabled), summary'
+          : 'input:not(:disabled), button[data-level]:not(:disabled)',
       )
       ?.focus({ preventScroll: true });
     return () => {
@@ -269,8 +277,8 @@ function CellEditor({
   }, [grade?.revision, column.headerRevision, scaleVersion]);
   async function save(next: number | null) {
     if (saving.current || archived || conflict) return;
-    if (!mutation.current?.uncertain && grade && !reason.trim()) {
-      setError('Укажите причину исправления или очистки оценки.');
+    if (!mutation.current?.uncertain && next === null && grade && !reason.trim()) {
+      setError('Укажите причину очистки оценки.');
       return;
     }
     if (
@@ -336,6 +344,7 @@ function CellEditor({
         }
         if (
           e.key === 'Tab' &&
+          !grade &&
           !busy &&
           !history &&
           (e.target as HTMLElement).hasAttribute('data-level')
@@ -382,10 +391,9 @@ function CellEditor({
         {grade ? <small>Сейчас: {journalRevisionLabel(column.preset, grade.value)}</small> : null}
         {grade && !archived && !uncertain ? (
           <label>
-            Причина изменения{' '}
+            Причина изменения (обязательна при очистке){' '}
             <input
               autoComplete="off"
-              required
               maxLength={500}
               value={reason}
               disabled={busy}
@@ -426,9 +434,7 @@ function CellEditor({
                 key={v}
                 data-level={v}
                 aria-label={journalAccessibleLabel(column.preset, v)}
-                disabled={
-                  busy || archived || conflict || uncertain || Boolean(grade && !reason.trim())
-                }
+                disabled={busy || archived || conflict || uncertain}
                 onClick={() => void save(v)}
               >
                 {journalGradeLabel(column.preset, v)}
@@ -634,6 +640,17 @@ type ManualClassroomJournalProps = {
   onOpenStudent?: ((seatId: string) => void) | undefined;
 };
 
+type ColumnsPreference = { binding: object; key: string; hidden: string[] };
+
+function readHiddenColumns(key: string): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+    return Array.isArray(saved) ? saved.filter((id) => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 export function ManualClassroomJournal({
   classroomId,
   modeControl,
@@ -650,6 +667,13 @@ export function ManualClassroomJournal({
 }
 function Journal({ classroomId, modeControl, onOpenStudent }: ManualClassroomJournalProps) {
   const destination = useJournalDestination();
+  const binding = useSyncExternalStore(
+    subscribePortalSession,
+    portalSessionBinding,
+    portalSessionBinding,
+  );
+  const [columnsPreference, setColumnsPreference] = useState<ColumnsPreference | null>(null);
+  const preference = columnsPreference?.binding === binding ? columnsPreference : null;
   const [month, setMonth] = useState(destination.month),
     [offset, setOffset] = useState(0),
     [data, setData] = useState<JournalSnapshot | null>(null),
@@ -667,14 +691,47 @@ function Journal({ classroomId, modeControl, onOpenStudent }: ManualClassroomJou
     [header, setHeader] = useState<JournalSlot | null>(null);
   const active = useRef(false),
     generation = useRef(0),
+    scopedReadRevision = useRef(0),
     receipts = useRef(new Map<string, Receipt>()),
     cells = useRef(new Map<string, HTMLButtonElement>()),
     origin = useRef<HTMLElement | null>(null);
   const headerButtons = useRef(new Map<string, HTMLButtonElement>());
   const journalRoot = useRef<HTMLElement>(null);
+  const matrixRef = useJournalMatrix();
+  const searchInput = useRef<HTMLInputElement>(null);
+  const columnPickerSummary = useRef<HTMLElement>(null);
   const headerEditorKey = useRef('');
   const contextRevision = useRef(0);
   const contextVersion = contextRevision.current;
+  useEffect(() => {
+    const controller = new AbortController();
+    const unsubscribe = onSessionLoggedOut(() => {
+      controller.abort();
+      setColumnsPreference(null);
+    });
+    void api.me(controller.signal).then((result) => {
+      if (controller.signal.aborted || binding !== portalSessionBinding()) return;
+      if (!result.ok || !result.data.authenticated) return;
+      const key = `asa-manual-journal-columns:v1:${result.data.account.id}:${classroomId}`;
+      setColumnsPreference({ binding, key, hidden: readHiddenColumns(key) });
+    });
+    return () => {
+      controller.abort();
+      unsubscribe();
+    };
+  }, [binding, classroomId]);
+
+  function updateHiddenColumns(hidden: string[]) {
+    if (!preference || preference.binding !== portalSessionBinding()) return;
+    setColumnsPreference({ ...preference, hidden });
+    try {
+      if (hidden.length) localStorage.setItem(preference.key, JSON.stringify(hidden));
+      else localStorage.removeItem(preference.key);
+    } catch {
+      // The current view still works if the browser blocks persistence.
+    }
+  }
+
   const load = useCallback(async () => {
     const current = ++generation.current;
     setLoadBusy(true);
@@ -742,8 +799,31 @@ function Journal({ classroomId, modeControl, onOpenStudent }: ManualClassroomJou
     () => (data ? journalSlots(classroomId, data, minimum) : []),
     [classroomId, data, minimum],
   );
-  const columns = allColumns.filter((c) => !categoryFilter || c.category === categoryFilter),
-    roster = useMemo(() => journalRoster(data?.students ?? []), [data?.students]);
+  const filteredColumns = allColumns.filter(
+    (c) => !categoryFilter || c.category === categoryFilter,
+  );
+  const selectableColumns = filteredColumns.filter((c) => !c.virtual);
+  const hiddenColumns = new Set(preference?.hidden);
+  const hiddenOnPage = selectableColumns.filter((c) => hiddenColumns.has(c.id));
+  const columns = filteredColumns.filter((c) => c.virtual || !hiddenColumns.has(c.id));
+  const roster = useMemo(
+    () => journalRoster(data?.students ?? [], data?.status === 'archived'),
+    [data?.students, data?.status],
+  );
+  const removedEditor =
+    data?.status === 'active' &&
+    opened !== null &&
+    data.students.some(
+      (student) => student.id === opened.student.id && student.status === 'removed',
+    );
+  useLayoutEffect(() => {
+    if (!removedEditor) return;
+    contextRevision.current += 1;
+    setOpened(null);
+    setNotice('');
+    origin.current = null;
+    if (document.activeElement === document.body) searchInput.current?.focus();
+  }, [removedEditor]);
   const students = roster.filter((s) =>
       s.name.toLocaleLowerCase('ru').includes(search.toLocaleLowerCase('ru')),
     ),
@@ -819,15 +899,26 @@ function Journal({ classroomId, modeControl, onOpenStudent }: ManualClassroomJou
     },
     [accessLost, contextVersion],
   );
+  function beginScopedRead() {
+    const generationAtStart = generation.current;
+    const revision = ++scopedReadRevision.current;
+    // Newer full refreshes and writes also supersede earlier scoped reads.
+    return () =>
+      active.current &&
+      contextRevision.current === contextVersion &&
+      generation.current === generationAtStart &&
+      scopedReadRevision.current === revision;
+  }
   async function refreshHeader() {
     if (!headerColumn) return;
+    const isCurrent = beginScopedRead();
     const r = await journalApi.read(classroomId, {
       ...(month ? journalMonthRange(month) : {}),
       ...(headerColumn.virtual
         ? { slotKey: headerColumn.slotKey! }
         : { columnId: headerColumn.id }),
     });
-    if (!active.current || contextRevision.current !== contextVersion) return;
+    if (!isCurrent()) return;
     if (!r.ok) {
       if ([401, 403, 409].includes(r.status)) accessLostForContext(r.error.message);
       else setError(r.error.message);
@@ -849,13 +940,14 @@ function Journal({ classroomId, modeControl, onOpenStudent }: ManualClassroomJou
   }
   async function refreshCell(): Promise<boolean> {
     if (!opened || !openedColumn) return false;
+    const isCurrent = beginScopedRead();
     const r = await journalApi.read(classroomId, {
       ...(month ? journalMonthRange(month) : {}),
       ...(openedColumn.virtual
         ? { slotKey: openedColumn.slotKey! }
         : { columnId: openedColumn.id }),
     });
-    if (!active.current || contextRevision.current !== contextVersion) return false;
+    if (!isCurrent()) return false;
     if (!r.ok) {
       if ([401, 403, 409].includes(r.status)) accessLostForContext(r.error.message);
       else setError(r.error.message);
@@ -863,6 +955,9 @@ function Journal({ classroomId, modeControl, onOpenStudent }: ManualClassroomJou
     }
     generation.current += 1;
     setLoadBusy(false);
+    setData((old) =>
+      old ? { ...old, scale: r.data.scale, status: r.data.status, students: r.data.students } : old,
+    );
     const latest = r.data.columns[0];
     if (!latest && !openedColumn.virtual) {
       setError('Столбец недоступен. Введённые данные сохранены в форме.');
@@ -878,7 +973,6 @@ function Journal({ classroomId, modeControl, onOpenStudent }: ManualClassroomJou
         scale: r.data.scale,
       });
     }
-    setData((old) => (old ? { ...old, scale: r.data.scale, status: r.data.status } : old));
     setError('');
     return true;
   }
@@ -901,6 +995,7 @@ function Journal({ classroomId, modeControl, onOpenStudent }: ManualClassroomJou
           onChange={changeMonth}
         />
         <input
+          ref={searchInput}
           aria-label="Поиск ученика"
           placeholder="Поиск ученика"
           type="search"
@@ -967,8 +1062,56 @@ function Journal({ classroomId, modeControl, onOpenStudent }: ManualClassroomJou
       {data ? (
         <>
           {archived ? <p>Архивный класс: только просмотр.</p> : null}
+          {preference && selectableColumns.length ? (
+            <details className="manual-journal-column-picker">
+              <summary ref={columnPickerSummary}>
+                Столбцы журнала{hiddenOnPage.length ? ` · скрыто: ${hiddenOnPage.length}` : ''}
+              </summary>
+              <fieldset disabled={loadBusy || !!opened || !!header}>
+                <legend>Видны в моей таблице</legend>
+                <div className="manual-journal-column-options">
+                  {selectableColumns.map((column) => (
+                    <label key={column.id}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Показывать столбец: ${column.category}, ${column.date}`}
+                        checked={!hiddenColumns.has(column.id)}
+                        onChange={(event) => {
+                          const next = new Set(hiddenColumns);
+                          if (event.currentTarget.checked) next.delete(column.id);
+                          else next.add(column.id);
+                          updateHiddenColumns([...next]);
+                        }}
+                      />
+                      <span>
+                        {column.category} ·{' '}
+                        <time dateTime={column.date}>
+                          {column.date.slice(8)}.{column.date.slice(5, 7)}
+                        </time>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                {hiddenOnPage.length ? (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => {
+                      const next = new Set(hiddenColumns);
+                      for (const column of hiddenOnPage) next.delete(column.id);
+                      columnPickerSummary.current?.focus();
+                      updateHiddenColumns([...next]);
+                    }}
+                  >
+                    Показать все столбцы в этом списке
+                  </button>
+                ) : null}
+              </fieldset>
+            </details>
+          ) : null}
           <div
-            className="manual-journal-scroll"
+            ref={matrixRef}
+            className="manual-journal-scroll journal-matrix-scroll"
             tabIndex={0}
             role="region"
             aria-label="Таблица оценок по датам"
@@ -1129,12 +1272,12 @@ function Journal({ classroomId, modeControl, onOpenStudent }: ManualClassroomJou
           <details className="manual-journal-hint">
             <summary>Справка по журналу</summary>
             <p>
-              Нажмите ячейку и выберите оценку. «—» — нет оценки, 0 — отдельная оценка. Исправление
-              требует причины. История доступна в ячейке. Даты класса: {data.timeZone}. Пустые
+              Нажмите ячейку и выберите оценку. «—» — нет оценки, 0 — отдельная оценка. Для очистки
+              оценки нужна причина. История доступна в ячейке. Даты класса: {data.timeZone}. Пустые
               работы сохраняются только при подтверждении заголовка или первой оценке.
             </p>
           </details>
-          {opened ? (
+          {opened && !removedEditor ? (
             <CellEditor
               key={opened.editorKey}
               classroomId={classroomId}

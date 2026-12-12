@@ -10,7 +10,8 @@ import {
   catalogUserFixture,
   catalogPageFixture,
 } from '../apps/web/src/admin/testing/admin-user-catalog.fixture';
-import type { AdminDashboardRange } from '../apps/web/src/admin/admin-api';
+import type { AdminProductDashboard } from '../apps/web/src/admin/admin-api';
+import { adminDashboardDateBounds } from '../packages/contracts/src/admin-dashboard-period';
 
 const ACCOUNT = '20000000-0000-4000-8000-000000000001';
 const OTHER = '20000000-0000-4000-8000-000000000002';
@@ -177,12 +178,23 @@ async function fixture(page: Page) {
                       module: 'electronics',
                       status: 'active',
                       occurredAt: '2026-10-25T10:00:00Z',
+                      updatedAt: '2026-10-26T10:00:00Z',
+                      snapshotRevision: 3,
+                      usage: { openCount: 7, activeSeconds: 180 },
                     },
                   ]
                 : [],
           next: category === 'messages' && !next ? 'crm-next' : null,
         });
       }
+      if (path.endsWith('/projects/20000000-0000-4000-8000-000000000003/snapshot'))
+        return route.fulfill({
+          contentType: 'image/png',
+          body: Buffer.from(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAnsAAAAASUVORK5CYII=',
+            'base64',
+          ),
+        });
       if (path.includes('/projects/'))
         return reply({
           projectId: '20000000-0000-4000-8000-000000000003',
@@ -284,10 +296,39 @@ async function fixture(page: Page) {
       return reply(profile);
     }
     if (path === '/api/admin/v1/dashboard') {
-      const range = (url.searchParams.get('range') ?? '24h') as AdminDashboardRange;
+      const range = (url.searchParams.get('range') ?? '24h') as AdminProductDashboard['range'];
       const marker =
         account === ACCOUNT && url.searchParams.get('scopeKind') === 'platform' ? 8 : 42;
-      const dashboard = adminDashboardFixture(range, marker, empty);
+      const baseFixture = adminDashboardFixture(range, marker, empty);
+      const custom =
+        range === 'custom'
+          ? adminDashboardDateBounds(
+              url.searchParams.get('fromDate'),
+              url.searchParams.get('toDate'),
+              Date.parse('2026-11-01T01:00:00Z'),
+            )
+          : null;
+      const fixture = custom
+        ? {
+            ...baseFixture,
+            from: custom.from.toISOString(),
+            to: custom.to.toISOString(),
+            bucketSeconds: custom.bucketSeconds,
+          }
+        : baseFixture;
+      const dashboard =
+        marker === 8
+          ? {
+              ...fixture,
+              aiUsage: {
+                journalFrom: fixture.from,
+                requests: empty ? 0 : 11,
+                completed: empty ? 0 : 9,
+                people: empty ? 0 : 4,
+                points: empty ? [] : [{ at: fixture.from, requests: 11, completed: 9, people: 4 }],
+              },
+            }
+          : fixture;
       if (holdDashboard)
         return new Promise<void>((done) =>
           dashboardQueue.push(async () => {
@@ -569,9 +610,12 @@ for (const width of [1440, 1024, 390, 320]) {
     await page.goto('/#/admin');
     await expect(learning(page)).toBeVisible();
     await noPageOverflow(page);
-    const attendance = page.getByRole('region', { name: 'Посещаемость сегодня' });
+    const attendance = page.getByRole('region', { name: 'Посещаемость за выбранный период' });
     await expect(attendance).toBeInViewport();
-    await expect(attendance).toContainText('00:00 — 02:10 МСК');
+    await expect(page.getByText('Посещаемость сегодня', { exact: true })).toHaveCount(0);
+    const overviewHeader = page.locator('.admin-dashboard-heading');
+    await expect(overviewHeader.getByRole('heading', { level: 1 })).toContainText('Обзор');
+    await expect(overviewHeader.getByRole('combobox', { name: 'Период дашборда' })).toBeVisible();
     await expect(
       attendance.getByRole('article').filter({ hasText: 'Входы по коду класса' }),
     ).toContainText('24');
@@ -582,8 +626,13 @@ for (const width of [1440, 1024, 390, 320]) {
       'Активные пользователи',
     );
     await expect(page.getByRole('heading', { name: 'Активные пользователи' })).toBeInViewport();
-    await expect(page.getByRole('heading', { name: 'Созданные ученические места' })).toBeVisible();
-    await expect(page.getByRole('combobox', { name: 'Период дашборда' })).toHaveValue('24h');
+    await expect(page.getByRole('heading', { name: 'Новые пользователи и места' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Использование ИИ' })).toBeVisible();
+    const usage = page.getByLabel('Использование ИИ за период');
+    await expect(usage).toContainText('Запросы 11');
+    await expect(usage).toContainText('Ответы 9');
+    await expect(usage).toContainText('Пользователи 4');
+    await expect(page.getByRole('combobox', { name: 'Период дашборда' })).toHaveValue('today');
     await expect(page.locator('.admin-range-interval')).toHaveText(
       '25.10.2026, 03:00 — 26.10.2026, 02:10 МСК',
     );
@@ -695,7 +744,7 @@ for (const width of [1440, 1024, 390, 320]) {
       if (box.top < readoutBox.y + readoutBox.height && box.bottom > readoutBox.y)
         expect(box.right).toBeLessThanOrEqual(readoutBox.x);
     }
-    await expect(page.getByText('Доступная часть журнала:', { exact: false })).toBeVisible();
+    await expect(page.getByText('Подсчёт по доступным записям', { exact: false })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'IP-адреса пользователей' })).toBeVisible();
     await expect(
       page.locator('.admin-dashboard-network article').filter({ hasText: 'Разные IP' }),
@@ -711,10 +760,11 @@ for (const width of [1440, 1024, 390, 320]) {
       await expect(users.locator('.admin-chart-readout')).toContainText('Аккаунты 2');
       await games.getByRole('combobox', { name: 'Показатель «Игры»' }).selectOption('both');
       await expect(games.locator('svg path[stroke-dasharray]')).toHaveCount(2);
-      await page.getByRole('combobox', { name: 'Система в журнале ошибок' }).selectOption('ai');
-      await expect(page.getByRole('combobox', { name: 'Система в журнале ошибок' })).toHaveValue(
-        'ai',
-      );
+      const systemPicker = errors.getByLabel('Система в журнале ошибок');
+      await systemPicker.click();
+      await errors.getByRole('button', { name: 'ИИ', exact: true }).click();
+      await expect(systemPicker).toContainText('ИИ');
+      await expect(errors.locator('svg rect[fill]')).toHaveCount(1);
     }
     if (width === 390 || width === 320) {
       await page.getByRole('button', { name: 'Открыть меню', exact: true }).click();
@@ -878,7 +928,17 @@ for (const width of [1440, 1024, 390, 320]) {
     if (width === 1440 || width === 390)
       await page.screenshot({ path: `${evidence}/crm-transcript-${width}.png`, fullPage: true });
     await account.getByRole('tab', { name: 'Проекты', exact: true }).click();
-    await account.getByRole('button', { name: 'Просмотр проекта', exact: true }).click();
+    const project = account.locator('.classroom-work-card');
+    await expect(project.getByRole('img', { name: 'Электроника' })).toBeVisible();
+    await expect(project.getByText('Открытий 7')).toBeVisible();
+    await expect(project.getByText('Время 3 мин')).toBeVisible();
+    await expect(project.locator('img')).toBeVisible();
+    await expect
+      .poll(() => project.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth))
+      .toBeGreaterThan(0);
+    await noPageOverflow(page);
+    await project.screenshot({ path: `${evidence}/crm-project-card-${width}.png` });
+    await project.getByRole('button', { name: /^Предпросмотр работы / }).click();
     await account.getByText('Полные данные проекта — только просмотр', { exact: true }).click();
     await expect(account.locator('pre')).toContainText('Полное сохранённое содержимое');
     await account.getByRole('tab', { name: 'Входы и действия', exact: true }).click();
@@ -934,6 +994,38 @@ for (const width of [1440, 1024, 390, 320]) {
     await noPageOverflow(page);
   });
 }
+
+test('admin overview applies calendar dates to both analytics and errors', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  await fixture(page);
+  await page.goto('/#/admin');
+  await expect(learning(page)).toBeVisible();
+  const header = page.locator('.admin-dashboard-heading');
+  await header.getByRole('button', { name: 'Даты', exact: true }).click();
+  const form = header.getByRole('form', { name: 'Диапазон дат по Москве' });
+  await form.getByLabel('С даты').fill('2026-10-25');
+  await form.getByLabel('По дату включительно').fill('2026-10-26');
+  const trend = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return (
+      url.pathname.endsWith('/logs/trend') &&
+      url.searchParams.get('from') === '2026-10-24T21:00:00.000Z'
+    );
+  });
+  const bounds = await form.boundingBox();
+  expect(bounds!.x).toBeGreaterThanOrEqual(0);
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(320);
+  await form.getByRole('button', { name: 'Показать' }).click();
+  const params = new URL((await trend).url()).searchParams;
+  expect(params.get('to')).toBe('2026-10-26T21:00:00.000Z');
+  expect(params.get('bucketSeconds')).toBe('21600');
+  await expect(header.locator('.admin-range-interval')).toHaveText('25.10.2026 — 26.10.2026 МСК');
+  await expect(page.getByRole('heading', { name: 'Ошибки по системам' })).toBeVisible();
+  await expect(
+    page.getByText('Журнал за этот период может быть неполным.', { exact: false }),
+  ).toBeVisible();
+  await noPageOverflow(page);
+});
 
 test('admin overview keeps matching refresh charts, then shows clear error/retry/empty states', async ({
   page,

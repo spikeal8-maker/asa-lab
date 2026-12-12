@@ -9,6 +9,7 @@ import { useCopyFeedback } from './use-copy-feedback';
 import { AiChatIcon } from './AiChatIcon';
 import { createAiScopeCall } from './ai-scope-api';
 import type { AiImageGenerationJob } from '@asa-lab/contracts';
+import './ai-image-generation.css';
 export { generatedImagePath } from './read-generated-image';
 
 export function AiGeneratedImage({
@@ -24,6 +25,7 @@ export function AiGeneratedImage({
   const [url, setUrl] = useState('');
   const [prompt, setPrompt] = useState('');
   const [recipe, setRecipe] = useState<AiImageRecipe>();
+  const [profileName, setProfileName] = useState<string>();
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
   const { copied, confirmCopy, resetCopy } = useCopyFeedback(image.requestId);
@@ -35,6 +37,7 @@ export function AiGeneratedImage({
     setUrl('');
     setPrompt('');
     setRecipe(undefined);
+    setProfileName(undefined);
     setError('');
     setActionError('');
     resetCopy();
@@ -53,6 +56,7 @@ export function AiGeneratedImage({
           if (!controller.signal.aborted && reply.ok) {
             setPrompt(reply.data.prompt);
             setRecipe(reply.data.recipe);
+            setProfileName(reply.data.profileName);
           }
         })
         .catch(() => undefined);
@@ -104,13 +108,16 @@ export function AiGeneratedImage({
     }
   }
   const imageDetails = `${image.width}×${image.height} · PNG · ${image.sizeBytes.toLocaleString('ru-RU')} байт`;
+  const modelLabel = imageModelLabel(image.recipe ?? recipe, image.profileName ?? profileName);
   return (
     <figure ref={card} className="ai-generated-image">
       {prompt ? (
         <AiImagePrompt
           prompt={prompt}
-          label={`Промпт · ${image.width} × ${image.height} · ${imageModelLabel(recipe)}`}
+          label={`Промпт · ${image.width} × ${image.height} · ${modelLabel}`}
         />
+      ) : image.profileName || image.recipe ? (
+        <p className="ai-generated-image-profile">{modelLabel}</p>
       ) : null}
       {url ? (
         <>

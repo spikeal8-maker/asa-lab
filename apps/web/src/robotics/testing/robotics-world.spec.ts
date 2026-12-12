@@ -1,3 +1,6 @@
+import { createRoboticsRuntime } from '@asa-lab/robotics/runtime';
+import { createStudioEmptyField } from '@asa-lab/robotics/world-document';
+import { FIELD_CATALOG, buildCatalogBall, buildCatalogBody } from '../field-object-presets';
 import { describe, expect, it } from 'vitest';
 import {
   advanceRoboticsWorld,
@@ -540,4 +543,42 @@ describe('Robotics field validation and HC-SR04 geometric environment', () => {
       if (!result.ok) expect(result.message.length).toBeGreaterThan(0);
     }
   });
+});
+
+describe('Studio small masses in the native Lab rigid-body runtime', () => {
+  it.each(['foam-20', 'foam-30', 'foam-50', 'ball-table-tennis', 'ball-pool-50', 'ball-pool-70'])(
+    'pushes %s at its unrounded source mass and stays finite on every tick',
+    (id) => {
+      const item = FIELD_CATALOG.find((entry) => entry.id === id)!;
+      const world = createStudioEmptyField();
+      const position = { xMeters: world.initialPose.xMeters, yMeters: 0.35 };
+      const field = {
+        ...world.field,
+        balls: item.kind === 'ball' ? [buildCatalogBall(id, position, item)] : [],
+        bodies: item.kind === 'box' ? [buildCatalogBody('box', id, position, item)] : [],
+      };
+      const runtime = createRoboticsRuntime({ ...world, field });
+      const frame = (atMicroseconds: number) => ({ atMicroseconds, leftRpm: 70, rightRpm: 70 });
+      runtime.advance(frame(0));
+      for (let i = 1; i <= 80; i++) {
+        const state = runtime.advance(frame(i * 10000));
+        expect(state.haltReason).toBeNull();
+        const object = state.balls[0] ?? state.bodies?.[0];
+        if (!object) throw new Error('Предмет отсутствует в физическом ядре');
+        expect(
+          [
+            object.xMeters,
+            object.yMeters,
+            object.velocityXMetersPerSecond,
+            object.velocityYMetersPerSecond,
+            ...Object.values(state.pose),
+          ].every(Number.isFinite),
+        ).toBe(true);
+      }
+      const result = runtime.read();
+      expect((result.balls[0] ?? result.bodies![0])!.yMeters).toBeGreaterThan(
+        position.yMeters + 0.02,
+      );
+    },
+  );
 });

@@ -10,6 +10,7 @@ import {
 } from './request-diagnostic-details';
 import { diagnosticQuality } from './telemetry-quality';
 import { isTelemetryPath } from './telemetry-contract';
+import { isScratchSaveFailureCode } from './blocks/scratch-save-diagnostics';
 import {
   clientException,
   validClientException,
@@ -21,8 +22,11 @@ import {
   criticalDiagnostic,
   DiagnosticOutbox,
   FAILURE_CATEGORIES,
-  FAILURE_CODES,
+  SIMULATION_FAILURE_CODES,
+  type DiagnosticModule,
 } from './client-diagnostic-outbox';
+
+export type { DiagnosticModule } from './client-diagnostic-outbox';
 
 export type DiagnosticCode =
   | 'render_failed'
@@ -41,7 +45,6 @@ export type DiagnosticCode =
   | 'editor_heartbeat'
   | 'editor_unresponsive'
   | 'editor_recovered';
-export type DiagnosticModule = 'portal' | 'scratch' | 'electronics' | 'auth' | 'chess' | 'checkers';
 export interface DiagnosticDetail {
   readonly operation?: string;
   readonly method?: string;
@@ -76,17 +79,28 @@ function diagnosticOutbox(): DiagnosticOutbox {
   }
   return outbox;
 }
-let context = { module: 'portal' as DiagnosticModule, instanceId: newClientId() };
+interface DiagnosticContext {
+  readonly module: DiagnosticModule;
+  readonly instanceId: string;
+}
+const editorContexts: DiagnosticContext[] = [];
+let context: DiagnosticContext = { module: 'portal', instanceId: newClientId() };
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
 export function beginDiagnosticContext(
   module: DiagnosticModule,
   instanceId = newClientId(),
 ): () => void {
-  context = { module, instanceId };
+  const active = { module, instanceId };
+  editorContexts.push(active);
+  context = active;
   return () => {
-    if (context.instanceId === instanceId)
-      context = { module: 'portal', instanceId: newClientId() };
+    const index = editorContexts.indexOf(active);
+    if (index < 0) return;
+    editorContexts.splice(index, 1);
+    if (context === active) {
+      context = editorContexts.at(-1) ?? { module: 'portal', instanceId: newClientId() };
+    }
   };
 }
 
@@ -108,14 +122,12 @@ export function reportClientDiagnostic(
     const scratchSave =
       code === 'autosave_failed' &&
       module === 'scratch' &&
-      ['scratch-save-asset', 'scratch-save-draft', 'scratch-save-prepare'].includes(
-        detail.failureCode ?? '',
-      );
+      isScratchSaveFailureCode(detail.failureCode);
     const exception =
       validClientException(detail.exception) && exceptionMatchesCode(detail.exception, code)
         ? detail.exception
         : undefined;
-    // The controlled-exit wrapper can report the same precise Scratch save failure a second time.
+    // Keep precise Scratch failures on the critical path. The outbox merges repeat reports.
     if (!scratchSave && now - (recent.get(baseKey) ?? -Infinity) < 10_000) {
       quality.increment('deduplicated');
       return;
@@ -159,7 +171,10 @@ export function reportClientDiagnostic(
       ...(FAILURE_CATEGORIES.includes(detail.category as (typeof FAILURE_CATEGORIES)[number])
         ? { category: detail.category }
         : {}),
-      ...(FAILURE_CODES.includes(detail.failureCode as (typeof FAILURE_CODES)[number])
+      ...(scratchSave ||
+      SIMULATION_FAILURE_CODES.includes(
+        detail.failureCode as (typeof SIMULATION_FAILURE_CODES)[number],
+      )
         ? { failureCode: detail.failureCode }
         : {}),
       ...(detail.script && ASSET_SCRIPT.test(detail.script) ? { script: detail.script } : {}),
@@ -321,7 +336,7 @@ export function installClientDiagnostics(): void {
       const durationMs = performance.now() - started;
       const failed = response.status === 429 || response.status >= 500;
       // Late responses from a closed editor cannot belong to its successor.
-      if (active.instanceId === context.instanceId && (failed || durationMs >= 10_000))
+      if (active === context && (failed || durationMs >= 10_000))
         reportClientDiagnostic(failed ? 'request_failed' : 'request_slow', module, {
           ...requestDetail,
           ...(failed ? { failureKind: 'http' } : {}),
@@ -337,7 +352,7 @@ export function installClientDiagnostics(): void {
         failureKind === 'cancelled' &&
         ['GET', 'HEAD'].includes(method) &&
         isLifecycleCancellation(signal?.reason);
-      if (active.instanceId === context.instanceId && !lifecycleRead)
+      if (active === context && !lifecycleRead)
         reportClientDiagnostic(
           failureKind === 'cancelled' && ['GET', 'HEAD'].includes(method)
             ? 'request_cancelled'

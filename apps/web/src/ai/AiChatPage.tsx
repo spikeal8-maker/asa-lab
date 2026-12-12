@@ -38,6 +38,12 @@ import {
   type ImageComposerState,
 } from './AiImageGeneration';
 import type { ImageGenerationMode } from './image-generation-intent';
+import {
+  initialImageRecipe,
+  isImageRecipe,
+  publishedImageProfiles,
+  selectedImageProfile,
+} from './image-generation-intent';
 import { AiGeneratedImage } from './AiGeneratedImage';
 import type {
   AiGeneratedImage as ImageReceipt,
@@ -120,7 +126,7 @@ interface AiStatus {
   readonly canGenerate?: boolean;
   readonly providerEnabled?: boolean;
   readonly enabled: boolean;
-  readonly provider: 'openai' | 'deepseek' | 'ollama' | 'ollama-cloud';
+  readonly provider: 'openai' | 'deepseek' | 'ollama' | 'ollama-cloud' | 'llamacpp-local';
   readonly ollamaModel?: string | null;
   readonly model: string;
   readonly availableModels?: readonly string[];
@@ -200,9 +206,32 @@ export function AiChatPage({
   const onImageState = useCallback((state: ImageComposerState) => {
     if (state.busy) imageHandoffPending.current = false;
     setImageUi(state);
-    setImageSize((previous) => (state.sizes.includes(previous) ? previous : state.sizes[0]!));
+    if (state.sizes.length)
+      setImageSize((previous) => (state.sizes.includes(previous) ? previous : state.sizes[0]!));
   }, []);
   const [imageStatus, setImageStatus] = useState<AiImageGenerationStatus | null>(null);
+  const imageStatusVersion = useRef(0);
+  const imageProfiles = useMemo(() => publishedImageProfiles(imageStatus), [imageStatus]);
+  const explicitImageRecipe = isImageRecipe(imageSelection) ? imageSelection : undefined;
+  const imageProfile = useMemo(
+    () => selectedImageProfile(imageStatus, explicitImageRecipe),
+    [imageStatus, explicitImageRecipe],
+  );
+  const imageEntryRecipe = explicitImageRecipe
+    ? imageProfile?.ready
+      ? explicitImageRecipe
+      : null
+    : initialImageRecipe(imageStatus);
+  const imageProfileOptions = [
+    ...(explicitImageRecipe && !imageProfiles.some((entry) => entry.recipe === explicitImageRecipe)
+      ? [{ value: explicitImageRecipe, label: 'Выбранный профиль недоступен', disabled: true }]
+      : []),
+    ...imageProfiles.map((entry) => ({
+      value: entry.recipe,
+      label: entry.name + (entry.ready ? '' : ' · недоступен'),
+      disabled: !entry.ready || !entry.sizes.length,
+    })),
+  ];
   const [status, setStatus] = useState<AiStatus | null>(null);
   const [tokenBudgets, setTokenBudgets] = useState<AiTokenBudgetsOwn | null>(null);
   const [selectedModel, setSelectedModel] = useState('');
@@ -754,14 +783,20 @@ export function AiChatPage({
 
   useEffect(() => {
     let active = true;
+    const imageVersion = ++imageStatusVersion.current;
     setWebSearchStatus(null);
     void call<AiImageGenerationStatus>('/api/ai/image-generation/status')
       .then((reply) => {
-        if (active && reply.ok && imageGenerationStatusShape(reply.data))
+        if (
+          active &&
+          imageVersion === imageStatusVersion.current &&
+          reply.ok &&
+          imageGenerationStatusShape(reply.data)
+        )
           setImageStatus(reply.data);
       })
       .catch(() => {
-        if (active) setImageStatus(null);
+        if (active && imageVersion === imageStatusVersion.current) setImageStatus(null);
       });
     void call<AiWebSearchStatus>('/api/ai/web-search/status')
       .then((reply) => {
@@ -796,9 +831,21 @@ export function AiChatPage({
       });
     return () => {
       active = false;
+      imageStatusVersion.current += 1;
       selectedVersion.current += 1;
       activeStream.current?.controller.abort();
     };
+  }, [call]);
+
+  const refreshImageChoices = useCallback(async () => {
+    const version = ++imageStatusVersion.current;
+    const reply = await call<AiImageGenerationStatus>('/api/ai/image-generation/status').catch(
+      () => null,
+    );
+    if (version !== imageStatusVersion.current) return;
+    if (reply?.ok && imageGenerationStatusShape(reply.data)) setImageStatus(reply.data);
+    // Retain the explicit choice and any pending receipt even if discovery fails.
+    else setImageStatus(null);
   }, [call]);
 
   useLayoutEffect(() => {
@@ -1100,7 +1147,15 @@ export function AiChatPage({
     const text = draft.trim();
     const nativeReady = status?.nativeImageTools?.includes(selectedModel || status.model) === true;
     if (imageMode) {
-      if (!text || interactionBusy || archived || !historyReady || schoolPolicyDenied) return;
+      if (
+        !text ||
+        interactionBusy ||
+        !imageUi.canSubmit ||
+        archived ||
+        !historyReady ||
+        schoolPolicyDenied
+      )
+        return;
       if (attachments.length) {
         setError(
           'Создание изображения работает по текстовому описанию. Уберите вложения или удалите метку изображения.',
@@ -2100,7 +2155,7 @@ export function AiChatPage({
                   {imageUi.busy && imageJob?.threadId === currentId && imageJob.prompt ? (
                     <AiImagePrompt
                       prompt={imageJob.prompt}
-                      label={`Генерирую изображение${imageJob.size ? ` · ${aiImageDimensions(imageJob.size).width} × ${aiImageDimensions(imageJob.size).height}` : ''} · ${imageModelLabel(imageJob.recipe)}`}
+                      label={`Генерирую изображение${imageJob.size ? ` · ${aiImageDimensions(imageJob.size).width} × ${aiImageDimensions(imageJob.size).height}` : ''} · ${imageModelLabel(imageJob.recipe, imageJob.profileName)}`}
                     />
                   ) : null}
                   {currentId ? (
@@ -2256,7 +2311,7 @@ export function AiChatPage({
                     <select
                       aria-label="Размер изображения"
                       value={imageSize}
-                      disabled={interactionBusy}
+                      disabled={interactionBusy || !imageUi.sizes.length}
                       onChange={(event) => setImageSize(Number(event.target.value) as AiImageSize)}
                     >
                       {imageUi.sizes.map((value) => (
@@ -2467,15 +2522,16 @@ export function AiChatPage({
                             archived ||
                             schoolPolicyDenied ||
                             !imageStatus?.enabled ||
-                            !imageStatus.ready
+                            !imageEntryRecipe
                           }
                           data-ai-tooltip={
-                            imageStatus?.enabled && imageStatus.ready
-                              ? 'Создать моделью FLUX.2 Klein 4B'
+                            imageStatus?.enabled && imageEntryRecipe
+                              ? 'Создать изображение выбранной моделью'
                               : 'Генерация изображений сейчас недоступна'
                           }
                           onClick={() => {
-                            setImageSelection('flux2-klein-4b-v1');
+                            if (!imageEntryRecipe) return;
+                            setImageSelection(imageEntryRecipe);
                             setImageMode(true);
                             toolsMenu.current?.removeAttribute('open');
                           }}
@@ -2486,15 +2542,16 @@ export function AiChatPage({
                           label="Генерация изображений"
                           value={imageSelection}
                           disabled={interactionBusy}
+                          onOpen={() => void refreshImageChoices()}
                           options={[
                             { value: 'off', label: 'Выключено' },
                             { value: 'auto', label: 'Авто' },
-                            { value: 'flux2-klein-4b-v1', label: 'FLUX.2 Klein 4B' },
+                            ...imageProfileOptions,
                           ]}
                           onChange={(value) => {
                             const mode = value as ImageGenerationMode;
                             setImageSelection(mode);
-                            setImageMode(mode === 'flux2-klein-4b-v1');
+                            setImageMode(isImageRecipe(mode));
                           }}
                           onSelect={() => composer.current?.focus()}
                         />
@@ -2511,7 +2568,19 @@ export function AiChatPage({
                     {scopeControl}
                     <div className="asa-ai-provider-label">
                       {imageMode ? (
-                        <span className="asa-ai-model-single">FLUX.2 Klein 4B</span>
+                        <AiCompactSelect
+                          className="asa-ai-model-picker ai-image-profile-picker"
+                          label="Модель изображения"
+                          value={explicitImageRecipe ?? imageProfile?.recipe ?? ''}
+                          displayLabel={imageProfile?.name ?? 'Выбранный профиль недоступен'}
+                          options={imageProfileOptions}
+                          disabled={interactionBusy || !imageStatus?.enabled}
+                          onOpen={() => void refreshImageChoices()}
+                          onChange={(value) => {
+                            if (isImageRecipe(value)) setImageSelection(value);
+                          }}
+                          onSelect={() => composer.current?.focus()}
+                        />
                       ) : (status?.availableModels?.length ?? 0) > 1 ||
                         (status?.enabled &&
                           !status.availableModels?.includes(selectedModel || status.model)) ? (
@@ -2529,7 +2598,9 @@ export function AiChatPage({
                                 )?.label ??
                                 ((selectedModel || status?.model) === 'ollama-local'
                                   ? status?.ollamaModel || 'Локальная модель'
-                                  : selectedModel || status?.model))
+                                  : (selectedModel || status?.model) === 'llamacpp-local'
+                                    ? 'llama.cpp'
+                                    : selectedModel || status?.model))
                           }
                           onChange={(model) => {
                             setSelectedModel(model);
@@ -2556,7 +2627,9 @@ export function AiChatPage({
                                 (status.modelChoices?.find((m) => m.id === name)?.label ??
                                   (name === 'ollama-local'
                                     ? status.ollamaModel || 'Локальная модель'
-                                    : name)) +
+                                    : name === 'llamacpp-local'
+                                      ? 'llama.cpp'
+                                      : name)) +
                                 (tokenBudgets?.models?.find((row) => row.model === name)?.reason ===
                                 'ai_budget_pending'
                                   ? ' · расход ожидает подтверждения'
@@ -2573,7 +2646,7 @@ export function AiChatPage({
                             ? status.model === 'ollama-local'
                               ? status.ollamaModel || 'Локальная модель'
                               : (status.modelChoices?.find((m) => m.id === status.model)?.label ??
-                                status.model)
+                                (status.model === 'llamacpp-local' ? 'llama.cpp' : status.model))
                             : schoolPolicyDenied
                               ? 'Доступ закрыт'
                               : 'Модель'}
@@ -2724,6 +2797,7 @@ export function AiChatPage({
               <AiImageGeneration
                 headless
                 providedStatus={imageStatus}
+                selectedRecipe={explicitImageRecipe}
                 controllerRef={imageController}
                 onStateChange={onImageState}
                 onNotAdmitted={(prompt) => setDraft((value) => value || prompt)}

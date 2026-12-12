@@ -94,6 +94,21 @@
   border-radius: 12px;
   margin-bottom: 8px;
 }
+.ai-generated-image-profile {
+  max-width: 512px;
+  margin: 0 0 8px;
+  color: var(--ai-text, #16344b);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ai-compact-popup:is([aria-label='Модель изображения'], [aria-label='Генерация изображений'])
+  > button
+  > span:first-child {
+  min-width: 0;
+  white-space: normal;
+}
 .ai-generated-image-footer {
   display: flex;
   align-items: center;

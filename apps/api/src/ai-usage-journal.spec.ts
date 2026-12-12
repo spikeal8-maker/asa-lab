@@ -14,7 +14,7 @@ const ROOT = '5c'.repeat(32);
 const context = [{ role: 'user' as const, content: 'private-prompt-never-log' }];
 const input = {
   provider: 'openai' as const,
-  model: 'gpt-5-mini',
+  model: 'gpt-6-luna',
   apiKey: 'private-key',
   context,
   instructions: 'private-instruction',
@@ -45,7 +45,7 @@ function fixture(
           {
             enabled: !options.local,
             provider: 'openai',
-            model: 'gpt-5-mini',
+            model: 'gpt-6-luna',
             configuration_version: 3,
             api_key_ciphertext: ciphertext.toString('base64url'),
             api_key_iv: iv.toString('base64url'),
@@ -168,7 +168,7 @@ describe('provider usage is never estimated from content', () => {
                 type: `response.${state}`,
                 response: {
                   status: state,
-                  model: 'gpt-5-mini-2026',
+                  model: 'gpt-6-luna-2026',
                   usage: { input_tokens: 9, output_tokens: 21 },
                 },
               }) +
@@ -176,7 +176,7 @@ describe('provider usage is never estimated from content', () => {
           ),
       );
       const promise = streamProviderText({ ...input, fetchImpl });
-      const usage = { inputTokens: 9, outputTokens: 21, actualModel: 'gpt-5-mini-2026' };
+      const usage = { inputTokens: 9, outputTokens: 21, actualModel: 'gpt-6-luna-2026' };
       if (state === 'completed') expect((await promise).usage).toEqual(usage);
       else await expect(promise).rejects.toMatchObject({ partialText: 'partial', usage });
     }
@@ -239,8 +239,8 @@ describe('durable usage surrounds each accepted generation', () => {
             local
               ? '{"model":"fixture:8b","done":true,"message":{"content":"OK"},"prompt_eval_count":8,"eval_count":3}\n'
               : transport === 'json'
-                ? '{"status":"completed","model":"gpt-5-mini","output_text":"OK","usage":{"input_tokens":8,"output_tokens":3}}'
-                : 'event: response.output_text.delta\ndata: {"delta":"OK"}\n\nevent: response.completed\ndata: {"response":{"model":"gpt-5-mini","usage":{"input_tokens":8,"output_tokens":3}}}\n\n',
+                ? '{"status":"completed","model":"gpt-6-luna","output_text":"OK","usage":{"input_tokens":8,"output_tokens":3}}'
+                : 'event: response.output_text.delta\ndata: {"delta":"OK"}\n\nevent: response.completed\ndata: {"response":{"model":"gpt-6-luna","usage":{"input_tokens":8,"output_tokens":3}}}\n\n',
           ),
         { local },
       );
@@ -253,14 +253,14 @@ describe('durable usage surrounds each accepted generation', () => {
           REQUEST,
           vi.fn(),
           input.signal,
-          local ? 'ollama-local' : 'gpt-5-mini',
+          local ? 'ollama-local' : 'gpt-6-luna',
           transport === 'regeneration' ? OWNER : undefined,
         );
       expect(f.order.findIndex((sql) => sql.includes('ai_usage_begin'))).toBeLessThan(
         f.order.indexOf('provider'),
       );
       expect(f.finishes()).toEqual([
-        [OWNER, REQUEST, 'succeeded', null, 8, 3, local ? 'fixture:8b' : 'gpt-5-mini'],
+        [OWNER, REQUEST, 'succeeded', null, 8, 3, local ? 'fixture:8b' : 'gpt-6-luna'],
       ]);
       expect(f.query.mock.calls.find(([sql]) => sql.includes('ai_usage_begin'))?.[1]?.[3]).toBe(
         transport === 'regeneration' ? 'regeneration' : 'chat',
@@ -279,7 +279,7 @@ describe('durable usage surrounds each accepted generation', () => {
       REQUEST,
       vi.fn(),
       input.signal,
-      'gpt-5-mini',
+      'gpt-6-luna',
       OWNER,
     );
     expect(f.query.mock.calls.some(([sql]) => sql.includes('ai_usage_'))).toBe(false);
@@ -332,7 +332,7 @@ describe('durable usage surrounds each accepted generation', () => {
     const f = fixture(
       async () =>
         new Response(
-          '{"status":"completed","model":"gpt-5-mini","output_text":"private-answer","usage":{"input_tokens":20,"output_tokens":6}}',
+          '{"status":"completed","model":"gpt-6-luna","output_text":"private-answer","usage":{"input_tokens":20,"output_tokens":6}}',
         ),
       { historyFailure: true },
     );
@@ -340,7 +340,7 @@ describe('durable usage surrounds each accepted generation', () => {
       code: 'ai_provider_unavailable',
     });
     expect(f.finishes()).toEqual([
-      [OWNER, REQUEST, 'failed', 'ai_generation_failed', 20, 6, 'gpt-5-mini'],
+      [OWNER, REQUEST, 'failed', 'ai_generation_failed', 20, 6, 'gpt-6-luna'],
     ]);
     const event = JSON.parse(String(log.mock.calls[0]![0]));
     expect(event).toMatchObject({
@@ -382,7 +382,7 @@ describe('durable usage surrounds each accepted generation', () => {
     } as unknown as pg.Pool);
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     await expect(
-      journal.begin(OWNER, THREAD, REQUEST, 'chat', 'json', 'openai', 'gpt-5-mini'),
+      journal.begin(OWNER, THREAD, REQUEST, 'chat', 'json', 'openai', 'gpt-6-luna'),
     ).rejects.toBeInstanceOf(AiUsageUnavailable);
   });
 
