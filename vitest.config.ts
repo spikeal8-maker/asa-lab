@@ -86,7 +86,10 @@ const allSpecs = [
   'tests/**/*.spec.ts',
 ];
 const excludedSpecs = ['**/node_modules/**', '**/dist/**', 'e2e/**'];
-const timedOwnershipSpecs = ['contexts/electronics/testing/engine-timed-api.spec.ts'];
+const timedOwnershipSpecs = [
+  'contexts/electronics/testing/engine-timed-api.spec.ts',
+  'contexts/electronics/testing/seven-segment-optical.spec.ts',
+];
 // The synchronous owner geometry regressions keep their original deadlines.
 // Give them a separate group so other test files do not compete for CPU.
 const ownerGeometrySpecs = ['apps/web/src/three-d/testing/owner-geometry-regressions.spec.ts'];
@@ -108,8 +111,8 @@ export default defineConfig({
     // The original three shared-lock suites retain their advisory locks,
     // exact limits and failure-trigger assertions. Journal trigger DDL also
     // locks a shared table, so it must not overlap ordinary learner writes.
-    // The CPU-heavy ownership oracle below runs
-    // afterwards so unrelated parallel files cannot consume its five-second budget.
+    // Run the CPU-heavy electronics checks after the parallel files so the
+    // engine and four-display replay each retain their five-second test budget.
     projects: [
       {
         resolve: { alias: sharedAliases },
