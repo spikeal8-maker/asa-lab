@@ -51,6 +51,7 @@ export interface AiWebSearchEvidence {
   readonly sources: readonly AiWebSource[];
   readonly images: readonly AiWebImage[];
   readonly retrievalOptions?: {
+    readonly visionResults?: number;
     readonly resultsLimit: number;
     readonly pagesLimit: number;
     readonly pageCharLimit: number;
@@ -77,6 +78,8 @@ export interface AiWebSearchStatus {
 }
 
 export interface AiWebSearchAdminConfig extends AiWebSearchStatus {
+  readonly readSearchPages?: boolean;
+  readonly visionResults?: number;
   readonly resultsLimit?: number;
   readonly pagesLimit?: number;
   readonly pageCharLimit?: number;
@@ -89,6 +92,8 @@ export interface AiWebSearchAdminConfig extends AiWebSearchStatus {
 }
 
 export interface AiWebSearchAdminUpdate {
+  readonly readSearchPages?: boolean;
+  readonly visionResults?: number;
   readonly resultsLimit?: number;
   readonly pagesLimit?: number;
   readonly pageCharLimit?: number;

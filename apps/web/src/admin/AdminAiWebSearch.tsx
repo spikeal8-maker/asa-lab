@@ -44,6 +44,8 @@ export function AdminAiWebSearch({
   const [allowedDomains, setAllowedDomains] = useState('');
   const [blockedDomains, setBlockedDomains] = useState('');
   const [searchInstructions, setSearchInstructions] = useState('');
+  const [readPages, setReadPages] = useState(false);
+  const [vision, setVision] = useState(0);
   const [resultsLimit, setResultsLimit] = useState('8');
   const [pagesLimit, setPagesLimit] = useState('2');
   const [pageCharLimit, setPageCharLimit] = useState('4500');
@@ -61,6 +63,8 @@ export function AdminAiWebSearch({
     setAllowedDomains((data.allowedDomains ?? []).join('\n'));
     setBlockedDomains((data.blockedDomains ?? []).join('\n'));
     setSearchInstructions(data.searchInstructions ?? '');
+    setReadPages(data.readSearchPages ?? false);
+    setVision(data.visionResults ?? 0);
     setResultsLimit(String(data.resultsLimit ?? 8));
     setPagesLimit(String(data.pagesLimit ?? 2));
     setPageCharLimit(String(data.pageCharLimit ?? 4500));
@@ -103,6 +107,9 @@ export function AdminAiWebSearch({
       weatherEnabled,
       operationsPerHour: Number(limit),
       configurationVersion: config.configurationVersion,
+      ...(config.readSearchPages !== undefined
+        ? { readSearchPages: readPages, visionResults: vision }
+        : {}),
       ...(retrievalSupported
         ? {
             resultsLimit: Number(resultsLimit),
@@ -140,7 +147,10 @@ export function AdminAiWebSearch({
     }
   }
   const validLimit =
-    /^\d+$/.test(limit) && Number.isSafeInteger(Number(limit)) && Number(limit) <= 100000;
+    /^\d+$/.test(limit) &&
+    Number.isSafeInteger(Number(limit)) &&
+    Number(limit) >= 1 &&
+    Number(limit) <= 10000;
   const retrievalSupported =
     config?.resultsLimit !== undefined &&
     config.pagesLimit !== undefined &&
@@ -195,6 +205,8 @@ export function AdminAiWebSearch({
     config !== null &&
     (enabled !== config.enabled ||
       weatherEnabled !== config.weatherEnabled ||
+      readPages !== (config.readSearchPages ?? false) ||
+      vision !== (config.visionResults ?? 0) ||
       limit !== String(config.operationsPerHour) ||
       allowedDomains !== (config.allowedDomains ?? []).join('\n') ||
       blockedDomains !== (config.blockedDomains ?? []).join('\n') ||
@@ -260,16 +272,17 @@ export function AdminAiWebSearch({
                 Операций в час{' '}
                 <InfoHint label="Как работает часовой лимит">
                   <p>
-                    Общий действующий лимит сетевых операций для сервиса. Ноль запрещает новые
-                    операции; сохранение не отправляет поисковый запрос.
+                    Общий действующий лимит сетевых операций для сервиса. От 1 до 10 000. На поиск
+                    резервируется одна операция и дополнительно по одной на каждую разрешённую
+                    страницу или картинку. Для отключения снимите флажок доступа в интернет.
                   </p>
                 </InfoHint>
               </span>
               <input
                 aria-label="Лимит поисковых операций за час"
                 type="number"
-                min="0"
-                max="100000"
+                min="1"
+                max="10000"
                 step="1"
                 value={limit}
                 disabled={busy}
@@ -288,6 +301,44 @@ export function AdminAiWebSearch({
               Не настроен адрес SearxNG на сервере. Проверьте конфигурацию поискового сервиса.
             </p>
           ) : null}
+          {presentation !== 'switches' && config.readSearchPages !== undefined && (
+            <>
+              {show('web_search', 'read_page') && (
+                <label className="asa-cloud-field">
+                  <span>
+                    <input
+                      type="checkbox"
+                      checked={readPages}
+                      disabled={busy}
+                      onChange={(event) => setReadPages(event.target.checked)}
+                    />{' '}
+                    Читать первые страницы при явном поиске и при поиске без вызова модели
+                  </span>
+                  <small>
+                    Действуют разрешение «Чтение страниц», фильтры сайтов и лимит страниц.
+                  </small>
+                </label>
+              )}
+              {show('image_search') && (
+                <label className="asa-cloud-field">
+                  <span>Картинок из поиска для анализа моделью</span>
+                  <select
+                    disabled={busy}
+                    value={vision}
+                    onChange={(event) => setVision(Number(event.target.value))}
+                  >
+                    <option value="0">Только ссылки и описания</option>
+                    <option value="1">Одна картинка</option>
+                    <option value="2">До двух картинок</option>
+                  </select>
+                  <small>
+                    Только для моделей с поддержкой изображений. Учитываются фильтры сайтов и лимиты
+                    вложений.
+                  </small>
+                </label>
+              )}
+            </>
+          )}
           <fieldset
             className="asa-ai-web-retrieval"
             disabled={busy || !retrievalSupported}
@@ -476,7 +527,7 @@ export function AdminAiWebSearch({
               <p role="status">Не настроен источник прогноза или поиска городов на сервере.</p>
             ) : null}
           </section>
-          {enabled && Number(limit) === 0 ? <p>Для поиска задайте лимит больше нуля.</p> : null}
+          {!validLimit ? <p role="alert">Укажите от 1 до 10 000 операций в час.</p> : null}
           <div className="asa-cloud-bottom">
             <button
               type="submit"
