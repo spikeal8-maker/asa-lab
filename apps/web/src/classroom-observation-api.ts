@@ -1,3 +1,6 @@
+import type { ProjectCardUsage } from './api';
+import type { ClassroomFreeElectronicsSimulation } from '@asa-lab/contracts';
+import type { ModulePreviewDescriptor } from '@asa-lab/module-sdk';
 import { call, type ApiResult } from './api-call';
 
 /** Works: distinct supported projects (active + archived); assigned/submitted/
@@ -27,9 +30,40 @@ export interface ObservationProject {
   seatId: string;
   student: string;
   avatarKey: string | null;
+  createdAt?: string;
+  usage?: ProjectCardUsage;
   updatedAt: string;
   status: string;
   assigned: boolean;
+}
+export interface ObservationProjectReview {
+  assignmentId: string;
+  activityRunId: string;
+  attemptId: string;
+  submissionId: string;
+  projectVersionId: string;
+  canReview: boolean;
+}
+export interface ObservationFreeProjectPreview {
+  projectId: string;
+  moduleKey: 'three-d' | 'electronics' | 'robotics';
+  revision: number;
+  document: unknown;
+  preview: ModulePreviewDescriptor | null;
+  electronicsSimulation?: ClassroomFreeElectronicsSimulation;
+}
+export type ClassroomCopySource =
+  | { readonly kind: 'free'; readonly revision: number }
+  | {
+      readonly kind: 'submission';
+      readonly attemptId: string;
+      readonly submissionId: string;
+      readonly projectVersionId: string;
+    };
+export interface ClassroomCopyReceipt {
+  projectId: string;
+  moduleKey: string;
+  created: boolean;
 }
 export interface ObservationEvent {
   id: string;
@@ -61,6 +95,9 @@ function query(filters: Record<string, string | number | undefined>) {
   }
   return params.toString();
 }
+function privateCopyPath(classroomId: string, seatId: string, projectId: string) {
+  return `/api/classrooms/${encodeURIComponent(classroomId)}/observation/learners/${encodeURIComponent(seatId)}/projects/${encodeURIComponent(projectId)}/private-copy`;
+}
 export const observationApi = {
   prepare: (classroomIds: string[]) =>
     call<{ ok: true }>('/api/classrooms/observation/prepare', {
@@ -79,6 +116,48 @@ export const observationApi = {
     call<ObservationProjectsPage>(
       `/api/classrooms/${classroomId}/observation/projects?${query(filters)}`,
     ),
+  projectReview: (classroomId: string, seatId: string, projectId: string, signal: AbortSignal) =>
+    call<ObservationProjectReview>(
+      `/api/classrooms/${encodeURIComponent(classroomId)}/observation/learners/${encodeURIComponent(seatId)}/projects/${encodeURIComponent(projectId)}/review`,
+      { signal },
+    ),
+  freeProjectPreview: (
+    classroomId: string,
+    seatId: string,
+    projectId: string,
+    signal: AbortSignal,
+  ) =>
+    call<ObservationFreeProjectPreview>(
+      `/api/classrooms/${encodeURIComponent(classroomId)}/observation/learners/${encodeURIComponent(seatId)}/projects/${encodeURIComponent(projectId)}/free-preview`,
+      { signal },
+    ),
+  privateCopyCapability: (
+    classroomId: string,
+    seatId: string,
+    projectId: string,
+    source: ClassroomCopySource,
+    signal: AbortSignal,
+  ) =>
+    call<{ canCopy: boolean }>(
+      `${privateCopyPath(classroomId, seatId, projectId)}?${query(source)}`,
+      {
+        signal,
+      },
+    ),
+  copyPrivateProject: (
+    classroomId: string,
+    seatId: string,
+    projectId: string,
+    source: ClassroomCopySource,
+    idempotencyKey: string,
+    signal: AbortSignal,
+  ) =>
+    call<ClassroomCopyReceipt>(privateCopyPath(classroomId, seatId, projectId), {
+      method: 'POST',
+      body: JSON.stringify(source),
+      headers: { 'idempotency-key': idempotencyKey },
+      signal,
+    }),
   history: (classroomId: string, filters: Record<string, string | number | undefined> = {}) =>
     call<ObservationHistoryPage>(
       `/api/classrooms/${classroomId}/observation/history?${query(filters)}`,

@@ -1,3 +1,5 @@
+import { onSessionLoggedOut } from '../session-fetch';
+import { ClassroomAssignmentIssuer } from './ClassroomAssignmentIssuer';
 import { QuizQuestionFields } from './QuizQuestionFields';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -6,12 +8,17 @@ import {
   type GradebookEntry,
   type LearningReviewContext,
 } from '../api';
-import { ProjectPreviewFigure } from '../modules/ProjectPreviewFigure';
 import { LearningConditions } from './LearningConditions';
+import type { ObservationProjectReview } from '../classroom-observation-api';
+import { FrozenProjectPreview } from './ClassroomSubmittedProjectPreview';
+import { ClassroomPrivateCopyAction } from './ClassroomPrivateCopyAction';
 import { LegacyLearningReview } from './LegacyLearningReview';
 import { useLearningDestination } from '../learning/use-learning-destination';
 import './classroom-gradebook.css';
 import { ManualClassroomJournal } from './ManualClassroomJournal';
+import { useJournalMatrix } from './use-journal-matrix';
+import './classroom-assignments.css';
+import './classroom-journal-matrix.css';
 
 const LABELS: Record<string, string> = {
   not_applicable: 'Не назначено',
@@ -45,23 +52,28 @@ function score(item: GradebookEntry) {
 }
 type Frozen = ExactLearningSubmission;
 
-function ReviewDetail({
+export function ReviewDetail({
   classroomId,
   item,
+  readOnly,
+  pinned,
   onChanged,
   onClose,
 }: {
   classroomId: string;
-  item: GradebookEntry;
-  onChanged: () => Promise<void>;
+  item: Pick<GradebookEntry, 'assignmentId' | 'seatId' | 'displayLabel' | 'assignmentTitle'>;
+  readOnly: boolean;
+  pinned?: ObservationProjectReview;
+  onChanged?: (() => Promise<void>) | undefined;
   onClose: () => void;
 }) {
   const [context, setContext] = useState<LearningReviewContext | null>(null);
   const destination = useLearningDestination();
   const [attemptId, setAttemptId] = useState<string | null>(
-    destination.assignment === item.assignmentId && destination.seat === item.seatId
-      ? destination.attempt
-      : null,
+    pinned?.attemptId ??
+      (destination.assignment === item.assignmentId && destination.seat === item.seatId
+        ? destination.attempt
+        : null),
   );
   const [loadedSubmission, setFrozen] = useState<Frozen | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -69,22 +81,58 @@ function ReviewDetail({
   const [points, setPoints] = useState('');
   const [feedback, setFeedback] = useState('');
   const [reason, setReason] = useState('');
+  const backToProject = useRef<HTMLButtonElement>(null);
   const request = useRef<{ payload: string; id: string } | null>(null);
+  useEffect(() => {
+    if (pinned) backToProject.current?.focus();
+  }, [pinned]);
   const load = useCallback(async () => {
-    const result = await api.learningReviewContext(classroomId, item.assignmentId, item.seatId);
+    const result = await api.learningReviewContext(
+      classroomId,
+      item.assignmentId,
+      item.seatId,
+      pinned?.activityRunId,
+    );
     if (!result.ok) {
       setError(result.error.message);
       return;
     }
     setContext(result.data);
     setAttemptId((current) => current ?? result.data.attempts[0]?.id ?? null);
-  }, [classroomId, item.assignmentId, item.seatId]);
+  }, [classroomId, item.assignmentId, item.seatId, pinned?.activityRunId]);
   useEffect(() => {
     void load();
   }, [load]);
-  const attempt = context?.attempts.find((entry) => entry.id === attemptId);
+  const attempt = context?.attempts.find(
+    (entry) =>
+      entry.id === attemptId &&
+      (!pinned ||
+        (context.activityRunId === pinned.activityRunId &&
+          entry.submissionId === pinned.submissionId &&
+          entry.projectVersionId === pinned.projectVersionId)),
+  );
   const latest = attempt?.results[0] ?? null;
   const frozen = loadedSubmission?.submissionId === attempt?.submissionId ? loadedSubmission : null;
+  const submittedProject = frozen && 'projectVersionId' in frozen ? frozen : null;
+  const copyProjectId = submittedProject?.projectId;
+  const copyVersionId = submittedProject?.projectVersionId;
+  const copySubmissionId = submittedProject?.submissionId;
+  const copyAttemptId =
+    !readOnly && !pinned && attempt && attempt.projectVersionId === copyVersionId
+      ? attempt.id
+      : null;
+  const copySource = useMemo(
+    () =>
+      copyAttemptId && copySubmissionId && copyVersionId
+        ? {
+            kind: 'submission' as const,
+            attemptId: copyAttemptId,
+            submissionId: copySubmissionId,
+            projectVersionId: copyVersionId,
+          }
+        : null,
+    [copyAttemptId, copySubmissionId, copyVersionId],
+  );
   useEffect(() => {
     setFrozen(null);
     setError(null);
@@ -95,15 +143,33 @@ function ReviewDetail({
     let active = true;
     void api.exactLearningSubmission(classroomId, attemptId).then((result) => {
       if (!active) return;
-      if (result.ok) setFrozen(result.data);
-      else setError(result.error.message);
+      if (!result.ok) {
+        setError(result.error.message);
+      } else if (
+        !pinned ||
+        ('projectVersionId' in result.data &&
+          result.data.submissionId === pinned.submissionId &&
+          result.data.projectVersionId === pinned.projectVersionId)
+      ) {
+        setFrozen(result.data);
+      } else {
+        setError('Сохранённая сдача не совпадает с выбранной работой.');
+      }
     });
     return () => {
       active = false;
     };
-  }, [classroomId, attemptId, attempt?.submissionId, latest?.id, latest?.feedback, latest?.points]);
+  }, [
+    classroomId,
+    attemptId,
+    attempt?.submissionId,
+    latest?.id,
+    latest?.feedback,
+    latest?.points,
+    pinned,
+  ]);
   async function review(decision: 'accepted' | 'changes_requested' | 'incomplete' | 'excused') {
-    if (!attempt || !context || !frozen || busy) return;
+    if (readOnly || !attempt || !context || !frozen || busy) return;
     const input = {
       decision,
       points: decision === 'accepted' && context.resultMode === 'graded' ? Number(points) : null,
@@ -126,7 +192,7 @@ function ReviewDetail({
       return;
     }
     await load();
-    await onChanged();
+    await onChanged?.();
   }
   const terminal =
     attempt?.state === 'closed' && latest !== null && latest.decision !== 'changes_requested';
@@ -137,12 +203,19 @@ function ReviewDetail({
       <header>
         <div>
           <h3>
-            {item.displayLabel} · {item.assignmentTitle}
+            {item.displayLabel} ·{' '}
+            {pinned ? (context?.title ?? item.assignmentTitle) : item.assignmentTitle}
           </h3>
-          <p>Проверяется зафиксированная сдача.</p>
+          {!pinned && (
+            <p>
+              {readOnly
+                ? 'Ученик удалён из класса. Сдача доступна для просмотра.'
+                : 'Проверяется зафиксированная сдача.'}
+            </p>
+          )}
         </div>
-        <button className="btn-secondary" onClick={onClose}>
-          Закрыть проверку
+        <button ref={backToProject} className="btn-secondary" onClick={onClose}>
+          {pinned ? 'К работе' : 'Закрыть проверку'}
         </button>
       </header>
       {error ? <p role="alert">{error}</p> : null}
@@ -150,17 +223,21 @@ function ReviewDetail({
       {context ? (
         <>
           <p>{context.instructions}</p>
-          <LearningConditions
-            classroomId={classroomId}
-            assignmentId={item.assignmentId}
-            onChanged={() => void onChanged()}
-          />
-          <LearningConditions
-            classroomId={classroomId}
-            assignmentId={item.assignmentId}
-            seatId={item.seatId}
-            onChanged={() => void onChanged()}
-          />
+          {!readOnly && !pinned ? (
+            <>
+              <LearningConditions
+                classroomId={classroomId}
+                assignmentId={item.assignmentId}
+                onChanged={() => void onChanged?.()}
+              />
+              <LearningConditions
+                classroomId={classroomId}
+                assignmentId={item.assignmentId}
+                seatId={item.seatId}
+                onChanged={() => void onChanged?.()}
+              />
+            </>
+          ) : null}
           <p>
             {context.resultMode === 'graded'
               ? `Баллы: максимум ${context.maxPoints}`
@@ -176,22 +253,29 @@ function ReviewDetail({
                 : 'Шкала не задана: в журнале будут исходные баллы, без скрытого перевода в оценки.'}
             </p>
           ) : null}
-          <label>
-            Попытка{' '}
-            <select
-              aria-label="Попытка"
-              value={attemptId ?? ''}
-              onChange={(event) => setAttemptId(event.target.value)}
-            >
-              {context.attempts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.number} · {LABELS[a.state] ?? a.state}
-                  {a.revisionOfAttemptId ? ' · доработка' : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          {!attempt ? <p>Ученик ещё не начал работу.</p> : null}
+          {!pinned && (
+            <label>
+              Попытка{' '}
+              <select
+                aria-label="Попытка"
+                value={attemptId ?? ''}
+                onChange={(event) => setAttemptId(event.target.value)}
+              >
+                {context.attempts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.number} · {LABELS[a.state] ?? a.state}
+                    {a.revisionOfAttemptId ? ' · доработка' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {!attempt &&
+            (pinned ? (
+              <p role="alert">Сохранённая сдача недоступна для проверки.</p>
+            ) : (
+              <p>Ученик ещё не начал работу.</p>
+            ))}
           {attempt && !attempt.submissionId ? (
             <p>Попытка в работе. Оценивать несданный черновик нельзя.</p>
           ) : null}
@@ -244,19 +328,30 @@ function ReviewDetail({
                 </p>
               ) : (
                 <>
-                  <code data-testid="submission-version-id">{frozen.projectVersionId}</code>
-                  {frozen.preview?.figure ? (
-                    <ProjectPreviewFigure
-                      figure={frozen.preview.figure}
-                      label="Точный снимок сданной работы"
-                    />
-                  ) : (
-                    <p>Визуальный предпросмотр для этого снимка недоступен.</p>
+                  {!pinned && (
+                    <code data-testid="submission-version-id">{frozen.projectVersionId}</code>
                   )}
+                  <FrozenProjectPreview
+                    key={[attempt.id, frozen.submissionId, frozen.projectVersionId].join(':')}
+                    submission={frozen}
+                    initiallyOpen={Boolean(pinned)}
+                  />
+                  {copySource && copyProjectId ? (
+                    <ClassroomPrivateCopyAction
+                      key={`${copyProjectId}:${copySource.attemptId}:${copySource.projectVersionId}`}
+                      classroomId={classroomId}
+                      seatId={item.seatId}
+                      projectId={copyProjectId}
+                      source={copySource}
+                    />
+                  ) : null}
                 </>
               )}
               <details>
                 <summary>Содержимое и контрольная сумма сдачи</summary>
+                {pinned && 'projectVersionId' in frozen && (
+                  <code data-testid="submission-version-id">{frozen.projectVersionId}</code>
+                )}
                 <p>{frozen.digest}</p>
                 {frozen.kind !== 'essay' && frozen.kind !== 'quiz' && frozen.kind !== 'file' ? (
                   <pre>{JSON.stringify(frozen.document, null, 2)}</pre>
@@ -264,7 +359,7 @@ function ReviewDetail({
               </details>
             </div>
           ) : null}
-          {canReview && frozen ? (
+          {!readOnly && canReview && frozen ? (
             <div className="gradebook-review">
               {context.resultMode === 'graded' ? (
                 <label>
@@ -332,7 +427,7 @@ function ReviewDetail({
               </div>
             </div>
           ) : null}
-          {attempt && terminal && context.selectionPolicy === 'teacher_selected' ? (
+          {!readOnly && attempt && terminal && context.selectionPolicy === 'teacher_selected' ? (
             <button
               className="btn-secondary"
               disabled={busy || !reason.trim()}
@@ -352,7 +447,7 @@ function ReviewDetail({
                 if (!result.ok) setError(result.error.message);
                 else {
                   await load();
-                  await onChanged();
+                  await onChanged?.();
                 }
               }}
             >
@@ -443,16 +538,79 @@ function JournalModes({ classroomId, onOpenStudent }: GradebookStudentNavigation
   );
 }
 
+function readHiddenColumns(key: string): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+    return Array.isArray(saved) ? saved.filter((id) => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 function AssignedClassroomGradebook({
   classroomId,
   onOpenStudent,
 }: GradebookStudentNavigation): JSX.Element {
+  const [canAssign, setCanAssign] = useState(false);
   const [items, setItems] = useState<GradebookEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [opened, setOpened] = useState<GradebookEntry | null>(null);
   const [detailEpoch, setDetailEpoch] = useState(0);
   const [search, setSearch] = useState('');
   const [course, setCourse] = useState('');
+  const [showQueue, setShowQueue] = useState(false);
+  const [columnsPreference, setColumnsPreference] = useState<{
+    key: string | null;
+    hidden: string[];
+  } | null>(null);
+  const hiddenColumns = columnsPreference?.hidden ?? [];
+  const openedFrom = useRef<HTMLButtonElement | null>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+  const matrixRef = useJournalMatrix();
+  const loadRevision = useRef(0);
+  useEffect(() => {
+    const detail = detailRef.current;
+    if (!detail) return;
+    detail.focus({ preventScroll: true });
+    const portalBottom =
+      detail.closest('.portal-shell')?.querySelector('.portal-header')?.getBoundingClientRect()
+        .bottom ?? 0;
+    const top = detail.getBoundingClientRect().top;
+    if (top < portalBottom || top > window.innerHeight - 80) {
+      detail.scrollIntoView({ block: 'start' });
+    }
+  }, [detailEpoch]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const unsubscribe = onSessionLoggedOut(() => {
+      controller.abort();
+      setColumnsPreference(null);
+    });
+    void api.me(controller.signal).then((result) => {
+      if (controller.signal.aborted) return;
+      const accountId = result.ok && result.data.authenticated ? result.data.account.id : null;
+      const key = accountId ? `asa-journal-columns:v1:${accountId}:${classroomId}` : null;
+      setColumnsPreference({ key, hidden: key ? readHiddenColumns(key) : [] });
+    });
+    return () => {
+      controller.abort();
+      unsubscribe();
+    };
+  }, [classroomId]);
+
+  function updateHiddenColumns(hidden: string[]) {
+    if (!columnsPreference) return;
+    const { key } = columnsPreference;
+    setColumnsPreference({ key, hidden });
+    if (!key) return;
+    try {
+      if (hidden.length) localStorage.setItem(key, JSON.stringify(hidden));
+      else localStorage.removeItem(key);
+    } catch {
+      // The current view still works if the browser blocks persistence.
+    }
+  }
+
   const destination = useLearningDestination();
   const openedDestination = useRef('');
   useEffect(() => {
@@ -468,11 +626,34 @@ function AssignedClassroomGradebook({
     }
   }, [items, destination.assignment, destination.seat, destination.attempt]);
   const reload = useCallback(async () => {
+    const revision = ++loadRevision.current;
     const result = await api.classroomGradebook(classroomId);
+    if (revision !== loadRevision.current) return;
     if (result.ok) {
-      setItems(result.data.items);
+      const nextItems = result.data.items;
+      setItems(nextItems);
       setError(null);
+      setOpened((current) =>
+        current &&
+        nextItems.some(
+          (item) =>
+            item.seatId === current.seatId &&
+            item.assignmentId === current.assignmentId &&
+            Boolean(item.removedFromClass) === Boolean(current.removedFromClass),
+        )
+          ? current
+          : null,
+      );
     } else setError(result.error.message);
+  }, [classroomId]);
+  useEffect(() => {
+    let mounted = true;
+    void api.getClassroom(classroomId).then((result) => {
+      if (mounted && result.ok) setCanAssign(result.data.classroom.status === 'active');
+    });
+    return () => {
+      mounted = false;
+    };
   }, [classroomId]);
   useEffect(() => {
     void reload();
@@ -480,6 +661,7 @@ function AssignedClassroomGradebook({
     const focus = () => void reload();
     window.addEventListener('focus', focus);
     return () => {
+      loadRevision.current += 1;
       window.clearInterval(timer);
       window.removeEventListener('focus', focus);
     };
@@ -507,31 +689,84 @@ function AssignedClassroomGradebook({
     ],
     [items, course],
   );
-  const rows = useMemo(
-    () =>
-      [...new Map((items ?? []).map((item) => [item.seatId, item.displayLabel])).entries()].filter(
-        ([, label]) => label.toLowerCase().includes(search.toLowerCase()),
-      ),
-    [items, search],
-  );
-  const cells = useMemo(
-    () => new Map((items ?? []).map((item) => [`${item.seatId}:${item.assignmentId}`, item])),
+  const activeItems = useMemo(
+    () => (items ?? []).filter((item) => !item.removedFromClass),
     [items],
   );
-  const awaiting = (items ?? []).filter(
+  const rows = useMemo(
+    () =>
+      [...new Map(activeItems.map((item) => [item.seatId, item.displayLabel])).entries()].filter(
+        ([, label]) => label.toLowerCase().includes(search.toLowerCase()),
+      ),
+    [activeItems, search],
+  );
+  const visibleColumns = columns.filter(([id]) => !hiddenColumns.includes(id));
+  const cells = useMemo(
+    () => new Map(activeItems.map((item) => [`${item.seatId}:${item.assignmentId}`, item])),
+    [activeItems],
+  );
+  const awaiting = activeItems.filter(
     (item) =>
       !item.canonicalState?.flags.includes('legacy_unresolved') &&
       ['submitted', 'waiting_review', 'evaluating'].includes(item.state),
-  ).length;
+  );
+  const queue = awaiting
+    .filter(
+      (item) =>
+        item.displayLabel.toLowerCase().includes(search.toLowerCase()) &&
+        (!course || (course === 'direct' ? !item.courseRunId : item.courseRunId === course)),
+    )
+    .sort((left, right) => {
+      if (!left.submittedAt) return right.submittedAt ? 1 : 0;
+      if (!right.submittedAt) return -1;
+      return left.submittedAt.localeCompare(right.submittedAt);
+    });
+
+  function openWork(item: GradebookEntry, trigger: HTMLButtonElement) {
+    openedFrom.current = trigger;
+    setOpened(item);
+    setDetailEpoch((value) => value + 1);
+    void reload();
+  }
+
+  function closeWork() {
+    setOpened(null);
+    if (openedFrom.current?.isConnected) openedFrom.current.focus();
+    openedFrom.current = null;
+  }
   return (
     <section className="classroom-tab-panel gradebook-panel">
       <header className="gradebook-heading">
         <div>
           <h2>Журнал</h2>
-          <p>Строки — ученики, столбцы — назначенные работы.</p>
+          <p>
+            {showQueue
+              ? 'Сданные работы, ожидающие проверки.'
+              : 'Строки — ученики, столбцы — назначенные работы.'}
+          </p>
         </div>
-        <span>Ждут проверки: {awaiting}</span>
+        <button
+          type="button"
+          className="btn-secondary"
+          aria-pressed={showQueue}
+          disabled={items === null}
+          onClick={() => setShowQueue((value) => !value)}
+        >
+          {showQueue ? 'К таблице оценок' : `Ждут проверки: ${awaiting.length}`}
+        </button>
       </header>
+      {canAssign ? (
+        <ClassroomAssignmentIssuer
+          classroomId={classroomId}
+          archived={false}
+          onAssigned={() => {
+            setShowQueue(false);
+            setCourse('');
+            setSearch('');
+            void reload();
+          }}
+        />
+      ) : null}
       {error ? (
         <p role="alert">
           {error}
@@ -554,28 +789,100 @@ function AssignedClassroomGradebook({
           ))}
         </select>
       </label>
+      {!showQueue && columnsPreference && columns.length ? (
+        <details className="gradebook-column-picker">
+          <summary>
+            Столбцы журнала{hiddenColumns.length > 0 ? ` · скрыто: ${hiddenColumns.length}` : ''}
+          </summary>
+          <fieldset className="learning-learner-picker">
+            <legend>Видны в моей таблице</legend>
+            {columns.map(([id, title]) => (
+              <label key={id}>
+                <input
+                  type="checkbox"
+                  aria-label={`Показывать столбец: ${title}`}
+                  checked={!hiddenColumns.includes(id)}
+                  onChange={(event) => {
+                    const visible = event.currentTarget.checked;
+                    updateHiddenColumns(
+                      visible
+                        ? hiddenColumns.filter((value) => value !== id)
+                        : [...hiddenColumns, id],
+                    );
+                  }}
+                />
+                {title}
+              </label>
+            ))}
+          </fieldset>
+          {hiddenColumns.length > 0 ? (
+            <button type="button" className="btn-secondary" onClick={() => updateHiddenColumns([])}>
+              Показать все столбцы
+            </button>
+          ) : null}
+        </details>
+      ) : null}
       {!items ? (
         <p>Загружаем журнал…</p>
+      ) : showQueue ? (
+        <section aria-label="Работы на проверку">
+          {queue.length ? (
+            <ul className="gradebook-review-queue">
+              {queue.map((item) => (
+                <li key={`${item.seatId}:${item.assignmentId}`}>
+                  <div>
+                    <strong>{item.assignmentTitle}</strong>
+                    <span>
+                      {item.displayLabel}
+                      {item.courseTitle ? ` · ${item.courseTitle}` : ''}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    aria-label={`Проверить: ${item.assignmentTitle} · ${item.displayLabel}`}
+                    onClick={(event) => openWork(item, event.currentTarget)}
+                  >
+                    Проверить
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>{awaiting.length ? 'По выбранным фильтрам работ нет.' : 'Работ на проверку нет.'}</p>
+          )}
+        </section>
       ) : !items.length ? (
-        <p>
-          Здесь появятся работы и оценки. Чтобы дать первое задание, откройте «Обучение» и нажмите
-          «Выдать задание».
-        </p>
+        <p>Здесь появятся работы и оценки.</p>
       ) : (
         <div
-          className="gradebook-matrix-scroll"
+          ref={matrixRef}
+          className="gradebook-matrix-scroll journal-matrix-scroll"
           tabIndex={0}
           role="region"
           aria-label="Прокрутка журнала"
         >
-          <table className="gradebook-matrix">
+          <table
+            className="gradebook-matrix"
+            style={{
+              width: `calc(var(--gradebook-name-width) + ${visibleColumns.length} * var(--gradebook-work-width))`,
+            }}
+          >
             <caption>Журнал работ класса</caption>
+            <colgroup>
+              <col className="gradebook-name-column" />
+              {visibleColumns.map(([id]) => (
+                <col key={id} />
+              ))}
+            </colgroup>
             <thead>
               <tr>
                 <th scope="col">Ученик</th>
-                {columns.map(([id, title]) => (
+                {visibleColumns.map(([id, title]) => (
                   <th scope="col" key={id}>
-                    {title}
+                    <span className="gradebook-column-title" title={title}>
+                      {title}
+                    </span>
                   </th>
                 ))}
               </tr>
@@ -597,7 +904,7 @@ function AssignedClassroomGradebook({
                       label
                     )}
                   </th>
-                  {columns.map(([assignment, title]) => {
+                  {visibleColumns.map(([assignment, title]) => {
                     const item = cells.get(`${seat}:${assignment}`);
                     return (
                       <td key={assignment}>
@@ -606,11 +913,7 @@ function AssignedClassroomGradebook({
                             className="gradebook-cell"
                             aria-label={`${label} · ${title} · ${stateLabel(item)}`}
                             disabled={item.state === 'not_applicable'}
-                            onClick={() => {
-                              setOpened(item);
-                              setDetailEpoch((value) => value + 1);
-                              void reload();
-                            }}
+                            onClick={(event) => openWork(item, event.currentTarget)}
                           >
                             <strong>
                               {score(item) ?? (item.state === 'completed' ? 'Без оценки' : '—')}
@@ -638,23 +941,27 @@ function AssignedClassroomGradebook({
         </div>
       )}
       {opened ? (
-        opened.canonicalState?.activityRunId ? (
-          <ReviewDetail
-            key={`${opened.seatId}:${opened.assignmentId}:${detailEpoch}`}
-            classroomId={classroomId}
-            item={opened}
-            onChanged={reload}
-            onClose={() => setOpened(null)}
-          />
-        ) : (
-          <LegacyLearningReview
-            key={`${opened.seatId}:${opened.assignmentId}:${detailEpoch}`}
-            classroomId={classroomId}
-            item={opened}
-            onChanged={reload}
-            onClose={() => setOpened(null)}
-          />
-        )
+        <div ref={detailRef} className="gradebook-detail-target" tabIndex={-1}>
+          {opened.canonicalState?.activityRunId ? (
+            <ReviewDetail
+              key={`${opened.seatId}:${opened.assignmentId}:${detailEpoch}`}
+              classroomId={classroomId}
+              item={opened}
+              readOnly={opened.removedFromClass === true}
+              onChanged={reload}
+              onClose={closeWork}
+            />
+          ) : (
+            <LegacyLearningReview
+              key={`${opened.seatId}:${opened.assignmentId}:${detailEpoch}`}
+              classroomId={classroomId}
+              item={opened}
+              readOnly={opened.removedFromClass === true}
+              onChanged={reload}
+              onClose={closeWork}
+            />
+          )}
+        </div>
       ) : null}
     </section>
   );

@@ -1,5 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { AiOllamaCloudPool, AiOllamaCloudKeyUpdate } from '@asa-lab/contracts';
+import type {
+  AiOllamaCloudPool,
+  AiOllamaCloudKeyUpdate,
+  AiImageProfileCatalog,
+} from '@asa-lab/contracts';
+import { builtinImageProfiles } from '../apps/api/src/ai-image-profiles';
 import type { AiAdminConfig, AiProvider } from '../apps/web/src/admin/ai-model-config';
 import { generationPolicyFixture } from '../apps/web/src/admin/testing/ai-generation-policy.fixture';
 import { aiAdminFixture } from '../apps/web/src/admin/testing/ai-admin-config.fixture';
@@ -10,6 +15,49 @@ const NOW = '2026-10-19T12:00:00.000Z';
 
 async function adminFixture(page: Page, initial = aiAdminFixture()) {
   let config = structuredClone(initial);
+  const imageProfiles = builtinImageProfiles();
+  const imageCatalog: AiImageProfileCatalog = {
+    registryVersion: 3,
+    endpointRevision: 1,
+    endpointFingerprint: 'a'.repeat(64),
+    activeRecipe: 'flux2-klein-4b-v1',
+    probeDailyLimit: 10,
+    probeRemainingToday: 10,
+    profiles: imageProfiles.map(({ recipeKey, digest, manifest }, index) => ({
+      recipe: recipeKey,
+      digest,
+      manifest,
+      name: manifest.name,
+      architecture: manifest.architecture,
+      sizes: manifest.sizes,
+      ready: true,
+      reason: null,
+      issues: [],
+      parameters: [],
+      legacyEnabled: index < 2,
+      availableToUsers: index < 2,
+      publishedSizes: index < 2 ? [768] : [],
+      approvedSizes: [],
+    })),
+    discovery: {
+      connected: true,
+      version: '0.46.0',
+      reason: null,
+      diffusionModels: ['flux-2-klein-4b-fp8.safetensors'],
+      textEncoders: ['qwen_3_4b_fp4_flux2.safetensors', 'qwen_3_4b.safetensors'],
+      vaeModels: ['flux2-vae.safetensors'],
+      checkpoints: ['sd_xl_base_1.0.safetensors'],
+      nodes: [
+        ...new Set(
+          imageProfiles.flatMap(({ manifest }) =>
+            Object.values(manifest.workflow).map((node) => node.class_type),
+          ),
+        ),
+      ],
+    },
+  };
+  let imageCatalogReads = 0;
+  const imageMutations: string[] = [];
   const writes: Record<string, unknown>[] = [];
   const paidTests: unknown[] = [];
   const deepSeekCatalogChecks: boolean[] = [];
@@ -54,6 +102,8 @@ async function adminFixture(page: Page, initial = aiAdminFixture()) {
   await page.route('**/api/**', async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
+    if (path.startsWith('/api/admin/v1/ai/images') && request.method() !== 'GET')
+      imageMutations.push(path);
     if (path === '/api/auth/me')
       return route.fulfill({
         json: {
@@ -135,21 +185,25 @@ async function adminFixture(page: Page, initial = aiAdminFixture()) {
           enabled: false,
           dailyLimit: 10,
           globalConcurrency: 1,
-          sizes: [512],
-          ready: false,
-          reason: 'disabled',
+          sizes: [768],
+          ready: true,
+          reason: null,
           recipe: 'flux2-klein-4b-v1',
         },
       });
+    if (path === '/api/admin/v1/ai/images/catalog' && request.method() === 'GET') {
+      imageCatalogReads += 1;
+      return route.fulfill({ json: imageCatalog });
+    }
     if (path === '/api/admin/v1/ai/comfyui/status') {
       return route.fulfill({
         json: {
           connected: true,
           baseUrl: 'http://host.docker.internal:8188',
-          version: '0.42.1',
-          diffusionModels: ['flux-2-klein-4b-fp8.safetensors'],
-          textEncoders: ['qwen_3_4b_fp4_flux2.safetensors'],
-          vaeModels: ['flux2-vae.safetensors'],
+          version: imageCatalog.discovery.version,
+          diffusionModels: imageCatalog.discovery.diffusionModels,
+          textEncoders: imageCatalog.discovery.textEncoders,
+          vaeModels: imageCatalog.discovery.vaeModels,
           fluxKlein4bFound: true,
           devices: [],
           checkedAt: NOW,
@@ -478,6 +532,8 @@ async function adminFixture(page: Page, initial = aiAdminFixture()) {
     ollamaWrites,
     ollamaDiscoveries,
     ollamaTests,
+    imageCatalogReads: () => imageCatalogReads,
+    imageMutations,
     currentOllama: () => ollama,
     pageErrors,
     current: () => config,
@@ -839,8 +895,26 @@ for (const width of [1440, 390]) {
     });
     const technicalState = page.locator('.asa-image-diagnostics');
     await technicalState.locator(':scope > summary').click();
-    await expect(technicalState).toContainText('flux-2-klein-4b');
-    await expect(technicalState).toContainText('Проверка файлов выполнена.');
+    for (const filename of [
+      'flux-2-klein-4b-fp8.safetensors',
+      'qwen_3_4b_fp4_flux2.safetensors',
+      'flux2-vae.safetensors',
+      'sd_xl_base_1.0.safetensors',
+    ])
+      await expect(
+        technicalState.getByRole('listitem').filter({ hasText: filename }),
+      ).toBeVisible();
+    await expect(technicalState).toContainText('Наличие файла не подтверждает совместимость.');
+    await expect(technicalState).toContainText('Для новых весов создайте версию профиля');
+    expect(fake.imageCatalogReads()).toBeGreaterThan(0);
+    expect(fake.imageMutations).toHaveLength(0);
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      .toBe(true);
+    await page.screenshot({
+      path: test.info().outputPath('image-workbench-diagnostics-' + width + '.png'),
+      fullPage: true,
+    });
     await page.getByRole('tab', { name: 'Подключения' }).click();
     await selectProvider(page, 'ollama');
     await expect(page.getByLabel('Адрес Ollama')).toHaveValue('http://192.168.1.20:11434');

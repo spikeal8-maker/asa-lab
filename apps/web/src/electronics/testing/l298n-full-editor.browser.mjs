@@ -317,7 +317,44 @@ try {
         document: window.fixture.wb.document,
       }));
       assert.ok(before.markers >= 11, 'real terminal marker overlays');
-      await page.evaluate(() => window.fixture.wb.toggleSimulation());
+      // A stopped preflight can already light the indicator. Require a new
+      // time-advancing Worker result with the wired ENA high after this Run.
+      const firstLiveReply = await page.evaluate(() => {
+        const offset = window.fixture.workerResponses.length;
+        window.fixture.wb.toggleSimulation();
+        return offset;
+      });
+      const poweredFrame = await page.waitForFunction(
+        (offset) => {
+          if (!window.fixture.wb.simulationRunning) return false;
+          for (const response of window.fixture.workerResponses.slice(offset)) {
+            if (!response.ok || response.kind !== 'advance') continue;
+            const step = response.advance;
+            if (step.executionStatus !== 'ready' || !(step.committedHorizonMicroseconds > 0))
+              continue;
+            const driver = step.result?.components.find((item) => item.componentId === 'driver');
+            if (!(driver?.terminalVoltages?.ENA > 4)) continue;
+            return {
+              at: step.committedHorizonMicroseconds,
+              quality: step.result.quality.passed,
+              lit: driver.lit,
+              volts: driver.terminalVoltages,
+              currents: driver.terminalCurrents,
+            };
+          }
+          return false;
+        },
+        firstLiveReply,
+        { timeout: 30000 },
+      );
+      const frame = await poweredFrame.jsonValue();
+      await poweredFrame.dispose();
+      assert.equal(frame.quality, true);
+      assert.equal(frame.lit, true);
+      assert.ok(frame.volts['+5V'] - frame.volts.GND > 4.5);
+      assert.ok(frame.volts.OUT1 > frame.volts.OUT2 && frame.volts.OUT3 < frame.volts.OUT4);
+      assert.ok(frame.currents.OUT1 < 0 && frame.currents.OUT2 > 0);
+      assert.ok(frame.currents.OUT3 > 0 && frame.currents.OUT4 < 0);
       await page.waitForFunction(
         () =>
           window.fixture.wb.simulationRunning === true &&
@@ -350,6 +387,7 @@ try {
         markers: before.markers,
         ledOn: live.led,
         workerRequests: live.workerRequests,
+        poweredAtMicroseconds: frame.at,
         status: live.status,
         pageErrors: errors,
       };

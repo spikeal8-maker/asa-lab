@@ -27,14 +27,28 @@ import {
 } from './photoresistor-model.js';
 import { switchSelectedTerminal, switchContactClosed } from './switch-topology.js';
 import { buildNetlist, terminalKey } from './netlist.js';
-import { l298nControlNetIndices, sampleL298nArduinoPwmVoltage } from './models/l298n-pwm-model.js';
 import {
   isL298n,
   L298N_DC_MODEL,
+  l298nLogicLevel,
   type L298nObservation,
   type L298nIterationState,
   type L298nOperatingPoint,
 } from './models/l298n-dc-model.js';
+import {
+  createL298nInputDriveResolver,
+  createL298nLogicSourceResolver,
+  l298nArduinoSetupHighImpedance,
+  l298nControlNetIndices,
+} from './models/l298n-input-network.js';
+import {
+  l298nExternalTimeMicroseconds,
+  nextL298nExternalSquareEdgeMicroseconds,
+  prepareL298nExternalSquareWaves,
+  sampleL298nArduinoPwmVoltage,
+  sampleL298nExternalSquareVoltage,
+  type L298nExternalSquareWaves,
+} from './models/l298n-pwm-model.js';
 import { GMIN, emitNumericalNodes, copyNumericalNode } from './numerical-shunt-power.js';
 import { solveLinear } from './linear-system.js';
 import { planCapacitorConstraints, recoverCapacitorCurrents } from './capacitor-constraints.js';
@@ -95,6 +109,8 @@ import {
   isOscilloscopeDevice,
   isRegulatedPowerSupplyDevice,
   isResistorDevice,
+  RESISTOR_DEVICE_MODEL,
+  resistorDeviceModelHasOriginalDefinition,
   nextRegulatedPowerSupplyMode,
   observeRegulatedPowerSupply,
   regulatedPowerSupplyStampForMode,
@@ -509,23 +525,101 @@ const sevenSegmentDefinitionIsOriginal = captureDeviceModelDefinition([
   electricalModelFor(sevenSegmentReference).requiredTerminals,
 ]);
 
-/** Pure electrical work only. Owned by one advance, never persisted or shared. */
-export function createArduinoOperatingPointReuse() {
+interface ArduinoOperatingPointSlot {
+  readonly key: readonly unknown[];
+  point?: ArduinoAlgebraicPoint;
+}
+
+/** Both graphs are private structured clones of already admitted circuit documents. */
+function sameOrderedElectricalDocument(left: ElectronicsDocument, right: ElectronicsDocument) {
+  const leftToRight = new Map<object, object>();
+  const seenRight = new Set<object>();
+  const matches = (a: unknown, b: unknown): boolean => {
+    if (Object.is(a, b)) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+    if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
+    if (leftToRight.has(a)) return leftToRight.get(a) === b;
+    if (seenRight.has(b)) return false;
+    leftToRight.set(a, b);
+    seenRight.add(b);
+    const keys = Reflect.ownKeys(a);
+    const otherKeys = Reflect.ownKeys(b);
+    if (keys.length !== otherKeys.length) return false;
+    const aRecord = a as Readonly<Record<PropertyKey, unknown>>;
+    const bRecord = b as Readonly<Record<PropertyKey, unknown>>;
+    return keys.every(
+      (key, index) => key === otherKeys[index] && matches(aRecord[key], bRecord[key]),
+    );
+  };
+  return matches(left, right);
+}
+
+interface ArduinoElectricalTemplateRetention {
+  load(document: ElectronicsDocument): readonly ArduinoOperatingPointSlot[];
+  save(document: ElectronicsDocument, slots: readonly ArduinoOperatingPointSlot[]): void;
+  clear(): void;
+}
+
+const electricalTemplateOwnerBrand = Symbol('electrical-template-owner');
+export interface ArduinoElectricalTemplateOwner {
+  readonly [electricalTemplateOwnerBrand]: true;
+  dispose(): void;
+}
+const electricalTemplateOwners = new WeakMap<
+  ArduinoElectricalTemplateOwner,
+  ArduinoElectricalTemplateRetention
+>();
+
+/** The owner exposes revocation only. Solves and retained slots remain private to this module. */
+export function createArduinoElectricalTemplateOwner(): ArduinoElectricalTemplateOwner {
+  let previous:
+    { document: ElectronicsDocument; slots: readonly ArduinoOperatingPointSlot[] } | undefined;
+  let disposed = false;
+  const owner: ArduinoElectricalTemplateOwner = Object.freeze({
+    [electricalTemplateOwnerBrand]: true as const,
+    dispose() {
+      previous = undefined;
+      disposed = true;
+      electricalTemplateOwners.delete(owner);
+    },
+  });
+  electricalTemplateOwners.set(owner, {
+    load(document) {
+      if (previous && sameOrderedElectricalDocument(previous.document, document))
+        return previous.slots;
+      previous = undefined;
+      return [];
+    },
+    save(document, slots) {
+      if (!disposed) previous = slots.length > 0 ? { document, slots } : undefined;
+    },
+    clear() {
+      previous = undefined;
+    },
+  });
+  return owner;
+}
+
+/** Only a completed electrical template can leave a request's local algebra slots. */
+export function createArduinoOperatingPointReuse(owner?: ArduinoElectricalTemplateOwner) {
+  let retention = owner && electricalTemplateOwners.get(owner);
   let previousDocument: ElectronicsDocument | undefined;
   let eligible = false;
   let hasSevenSegment = false;
-  const slots: { readonly key: readonly unknown[]; point?: ArduinoAlgebraicPoint }[] = [];
-  return (
+  const slots: ArduinoOperatingPointSlot[] = [];
+  const lookup = (
     document: ElectronicsDocument,
     branches: readonly (ReturnType<typeof arduinoOutputBranchesFromSnapshot>[number] & {
       readonly component: SchematicComponent;
     })[],
     snapshots: ReadonlyMap<string, ArduinoRuntimeSnapshot>,
     failedIds: ReadonlySet<string>,
-  ): { point?: ArduinoAlgebraicPoint } | undefined => {
+  ): ArduinoOperatingPointSlot | undefined => {
     if (previousDocument !== document) {
       previousDocument = document;
       slots.length = 0;
+      // Slot wrappers and quality owners are per request.
+      if (retention) slots.push(...retention.load(document).map((slot) => ({ ...slot })));
       hasSevenSegment = document.components.some((component) => component.kind === 'seven-segment');
       eligible = document.components.every((component) => {
         const model = electricalModelFor(component);
@@ -589,6 +683,22 @@ export function createArduinoOperatingPointReuse() {
     if (slots.length > 32) slots.pop();
     return slot;
   };
+  return Object.assign(lookup, {
+    retainTemplates() {
+      if (previousDocument)
+        retention?.save(
+          previousDocument,
+          slots.filter((slot) => slot.point?.template),
+        );
+    },
+    revokeTemplates() {
+      if (!retention) return;
+      retention.clear();
+      retention = undefined;
+      slots.length = 0;
+      previousDocument = undefined;
+    },
+  });
 }
 
 type ArduinoOperatingPointReuse = ReturnType<typeof createArduinoOperatingPointReuse>;
@@ -631,9 +741,13 @@ function clearArduinoQualityCapture(state: ArduinoQualityLayoutState): void {
 }
 
 /** Package internal. The owned scheduler alone enables this after AST admission. */
-export function createArduinoQualityLayoutOwner(operatingPoint: ArduinoOperatingPointReuse) {
+export function createArduinoQualityLayoutOwner(
+  operatingPoint: ArduinoOperatingPointReuse,
+  checkpoint?: { readonly document: ElectronicsDocument; readonly compiled: object },
+) {
   const owner = {};
   arduinoQualityOwners.set(operatingPoint, owner);
+  if (checkpoint) checkpointBindings.set(owner, checkpoint);
   arduinoQualityLayouts.set(owner, { layouts: new WeakMap(), components: [], records: [] });
   return {
     owner,
@@ -642,6 +756,7 @@ export function createArduinoQualityLayoutOwner(operatingPoint: ArduinoOperating
       if (state?.receipt) arduinoQualityReceipts.delete(state.receipt);
       if (state) clearArduinoQualityCapture(state);
       arduinoQualityLayouts.delete(owner);
+      checkpointBindings.delete(owner);
       if (arduinoQualityOwners.get(operatingPoint) === owner)
         arduinoQualityOwners.delete(operatingPoint);
     },
@@ -791,6 +906,11 @@ interface InternalSolveOptions extends SolveOptions {
   readonly servoRuntimeStateById?: ReadonlyMap<string, ServoMotorRuntimeState> | undefined;
   /** RC clock only: honour t=0/sub-ms horizons and allow zero-duration observation. */
   readonly clockedRcTransient?: boolean;
+  readonly clockedArduinoInputs?: boolean | undefined;
+  /** Held PWM input instant of the current canonical physical interval. */
+  readonly l298nPwmSampleTimeMs?: number | undefined;
+  readonly l298nExternalSquareSampleTimeMs?: number | undefined;
+  readonly l298nExternalSquareWaves?: L298nExternalSquareWaves | undefined;
   readonly thermalEpochs?: ReadonlyMap<string, ArduinoThermalEpoch> | undefined;
   /** Algebraic event frame: preserve capacitor voltage, solve its instantaneous current. */
   readonly holdCapacitorVoltages?: boolean | undefined;
@@ -846,6 +966,7 @@ export function prepareCircuitSolve(document: ElectronicsDocument) {
   const netlist = buildNetlist(document);
   const preparation = Object.freeze({
     netlist,
+    l298nExternalSquareWaves: prepareL298nExternalSquareWaves(document, netlist.nodeOf),
     observationRouting: prepareObservationRouting(document),
     terminalNodes: new Map(
       document.components.map(
@@ -989,18 +1110,23 @@ function electricalNumericalQuality(
   matrix: readonly (readonly number[])[] | null,
   rhs: readonly number[] | null,
 ) {
-  const numericalResidual = Math.max(
-    0,
-    ...(matrix ?? []).map((row, rowIndex) =>
-      Math.abs(
-        row.reduce(
-          (sum, coefficient, columnIndex) => sum + coefficient * (solution[columnIndex] ?? 0),
-          0,
-        ) - ((rhs ?? [])[rowIndex] ?? 0),
-      ),
-    ),
-  );
-  const numericalScale = Math.max(1, ...(rhs ?? []).map(Math.abs), ...solution.map(Math.abs));
+  // MNA creates dense rows and RHS entries, and solveLinear returns a dense solution.
+  let numericalResidual = 0;
+  if (matrix !== null) {
+    for (let rowIndex = 0; rowIndex < matrix.length; rowIndex += 1) {
+      const row = matrix[rowIndex]!;
+      let product = 0;
+      for (let columnIndex = 0; columnIndex < row.length; columnIndex += 1) {
+        product += row[columnIndex]! * (solution[columnIndex] ?? 0);
+      }
+      numericalResidual = Math.max(numericalResidual, Math.abs(product - (rhs?.[rowIndex] ?? 0)));
+    }
+  }
+  let numericalScale = 1;
+  if (rhs !== null) {
+    for (const value of rhs) numericalScale = Math.max(numericalScale, Math.abs(value));
+  }
+  for (const value of solution) numericalScale = Math.max(numericalScale, Math.abs(value));
   return { numericalResidual, numericalTolerance: 1e-9 * numericalScale };
 }
 
@@ -1792,6 +1918,18 @@ function solveCircuitBase(
   options: InternalSolveOptions = {},
 ): SolveResult {
   const preparation = options.preparation?.(document);
+  const l298nExternalSquareWaves =
+    preparation?.l298nExternalSquareWaves ??
+    (document.components.some(isL298n) &&
+    document.components.some((component) => component.componentTypeId === 'signal-generator')
+      ? prepareL298nExternalSquareWaves(document, buildNetlist(document).nodeOf)
+      : undefined);
+  // The canonical scheduler already brackets each physical interval. The
+  // direct solver must also respect external edges when called on its own.
+  const directExternalWaves =
+    options.l298nPwmSampleTimeMs === undefined && l298nExternalSquareWaves?.waves.size
+      ? l298nExternalSquareWaves.waves
+      : undefined;
   const orderedCapacitors =
     preparation?.orderedCapacitors ??
     document.components
@@ -1996,12 +2134,16 @@ function solveCircuitBase(
     motors: orderedMotors.map((component) => motorStateById[component.id]!),
     multimeterFuses: orderedMultimeters.map((component) => multimeterFuseById.get(component.id)!),
   });
-  if (options.clockedRcTransient && startTimeMs === targetTimeMs) {
+  const observeHeldState = () => {
     const frame = solveCircuitStep(document, {
       preparation: options.preparation,
       operatingPointReuse: options.operatingPointReuse,
       simulationTimeMs: targetTimeMs,
       heldArduinoSnapshots: options.heldArduinoSnapshots,
+      clockedArduinoInputs: options.clockedArduinoInputs,
+      l298nPwmSampleTimeMs: options.l298nPwmSampleTimeMs,
+      l298nExternalSquareWaves,
+      ...(directExternalWaves ? { arduinoRuntimeStateById } : {}),
       ...peripheralRuntimeStates,
       holdCapacitorVoltages: true,
       holdMotorStates: true,
@@ -2022,8 +2164,11 @@ function solveCircuitBase(
       failedComponentIds,
       suppressOscilloscopeTrace: true,
     });
+    return applyThermalObservations(document, frame, thermalById, failedComponentIds);
+  };
+  if (options.clockedRcTransient && startTimeMs === targetTimeMs) {
     return {
-      ...applyThermalObservations(document, frame, thermalById, failedComponentIds),
+      ...observeHeldState(),
       transientState: physicalState(),
       transientAnalysis: { acceptedSteps: 0, rejectedSteps: 0, minStepMs: 0, maxStepMs: 0 },
     };
@@ -2043,9 +2188,10 @@ function solveCircuitBase(
   let rejectedSteps = 0;
   let minStepMs = Number.POSITIVE_INFINITY;
   let maxStepMs = 0;
-  const minimumStepMs = options.clockedRcTransient
-    ? Math.max(1e-6, Number.EPSILON * Math.max(1, targetTimeMs) * 4)
-    : TRANSIENT_MIN_STEP_MS;
+  const minimumStepMs =
+    options.clockedRcTransient || directExternalWaves
+      ? Math.max(1e-6, Number.EPSILON * Math.max(1, targetTimeMs) * 4)
+      : TRANSIENT_MIN_STEP_MS;
 
   const voltageFromResult = (result: SolveResult, componentId: string, fallback: number): number =>
     result.components.find((component) => component.componentId === componentId)?.voltageDrop ??
@@ -2056,9 +2202,18 @@ function solveCircuitBase(
     const endpointToleranceMs = options.clockedRcTransient
       ? Number.EPSILON * Math.max(1, targetTimeMs) * 8
       : 0;
-    const stepMs =
+    const nominalStepMs =
       remainingMs <= candidateStepMs + endpointToleranceMs ? remainingMs : candidateStepMs;
-    const stepEndTimeMs = stepMs === remainingMs ? targetTimeMs : currentTimeMs + stepMs;
+    const nextExternalEdgeMs = directExternalWaves
+      ? nextL298nExternalSquareEdgeMicroseconds(
+          directExternalWaves,
+          l298nExternalTimeMicroseconds(currentTimeMs),
+        ) / 1000
+      : Number.POSITIVE_INFINITY;
+    const nominalEndTimeMs =
+      nominalStepMs === remainingMs ? targetTimeMs : currentTimeMs + nominalStepMs;
+    const stepEndTimeMs = Math.min(nominalEndTimeMs, nextExternalEdgeMs);
+    const stepMs = stepEndTimeMs < nominalEndTimeMs ? stepEndTimeMs - currentTimeMs : nominalStepMs;
     const common = {
       capacitorPreviousVoltageById: previousVoltageById,
       bjtPreviousRegionById: bjtRegionById,
@@ -2079,6 +2234,10 @@ function solveCircuitBase(
       ),
       arduinoRuntimeStateById,
       heldArduinoSnapshots: options.heldArduinoSnapshots,
+      clockedArduinoInputs: options.clockedArduinoInputs,
+      l298nPwmSampleTimeMs: options.l298nPwmSampleTimeMs,
+      l298nExternalSquareSampleTimeMs: directExternalWaves ? currentTimeMs : undefined,
+      l298nExternalSquareWaves,
       ...peripheralRuntimeStates,
     } as const;
     let acceptedResult: SolveResult;
@@ -2174,6 +2333,10 @@ function solveCircuitBase(
         meterFuseBlownById: common.meterFuseBlownById,
         arduinoRuntimeStateById: arduinoRuntimeStatesFromController(firstHalf.controllerState),
         heldArduinoSnapshots: options.heldArduinoSnapshots,
+        clockedArduinoInputs: options.clockedArduinoInputs,
+        l298nPwmSampleTimeMs: common.l298nPwmSampleTimeMs,
+        l298nExternalSquareSampleTimeMs: common.l298nExternalSquareSampleTimeMs,
+        l298nExternalSquareWaves,
         ...peripheralRuntimeStates,
       });
       accumulatedIterations += full.iterations + firstHalf.iterations + secondHalf.iterations;
@@ -2343,15 +2506,7 @@ function solveCircuitBase(
                 : stepMs / 1_000,
             );
       const failureMode = observation.failed ? ('open' as const) : ('none' as const);
-      thermalById.set(component.id, {
-        ...previous,
-        temperatureCelsius: observation.temperatureCelsius,
-        loadRatio: observation.loadRatio,
-        accumulatedDamage: observation.failed
-          ? Math.max(1, observation.accumulatedDamage)
-          : observation.accumulatedDamage,
-        failureMode,
-      });
+      thermalById.set(component.id, nextThermalEntry(previous, observation));
       if (failureMode === 'open') {
         failedComponentIds.add(component.id);
         failureOccurred = true;
@@ -2378,6 +2533,10 @@ function solveCircuitBase(
         preparation: options.preparation,
         operatingPointReuse: options.operatingPointReuse,
         heldArduinoSnapshots: options.heldArduinoSnapshots,
+        clockedArduinoInputs: options.clockedArduinoInputs,
+        l298nPwmSampleTimeMs: common.l298nPwmSampleTimeMs,
+        l298nExternalSquareSampleTimeMs: common.l298nExternalSquareSampleTimeMs,
+        l298nExternalSquareWaves,
         ...peripheralRuntimeStates,
         holdCapacitorVoltages: options.clockedRcTransient,
         simulationTimeMs: stepEndTimeMs,
@@ -2422,6 +2581,10 @@ function solveCircuitBase(
       thermalById,
       failedComponentIds,
     );
+    if (stepEndTimeMs === targetTimeMs && nextExternalEdgeMs === targetTimeMs) {
+      finalResult = observeHeldState();
+      accumulatedIterations += finalResult.iterations;
+    }
     currentTimeMs = stepEndTimeMs;
     acceptedSteps += 1;
     minStepMs = Math.min(minStepMs, stepMs);
@@ -2448,6 +2611,8 @@ function solveCircuitBase(
         preparation: options.preparation,
         operatingPointReuse: options.operatingPointReuse,
         heldArduinoSnapshots: options.heldArduinoSnapshots,
+        clockedArduinoInputs: options.clockedArduinoInputs,
+        l298nPwmSampleTimeMs: options.l298nPwmSampleTimeMs,
         ...peripheralRuntimeStates,
         failedComponentIds,
         motorPreviousStateById: motorStateById,
@@ -2662,6 +2827,7 @@ export function solveCircuitWithHeldArduino(
       operatingPointReuse,
       simulationTimeMs,
       heldArduinoSnapshots: snapshots,
+      clockedArduinoInputs: true,
       ...(hcSr04States ? { hcSr04RuntimeStateById: hcSr04States } : {}),
       ...(pingUltrasonicStates ? { pingUltrasonicRuntimeStateById: pingUltrasonicStates } : {}),
       ...(servoStates ? { servoRuntimeStateById: servoStates } : {}),
@@ -2749,6 +2915,7 @@ export function solveRcCircuitWithHeldArduino(
   operatingPointReuse?: ArduinoOperatingPointReuse,
   thermalEpochs?: ReadonlyMap<string, ArduinoThermalEpoch>,
   externalShaft?: ExternalShaftStep,
+  l298nPwmSampleTimeMs?: number,
 ): SolveResult {
   return issueArduinoQualityReceipt(
     solveCircuitBase(document, {
@@ -2759,10 +2926,12 @@ export function solveRcCircuitWithHeldArduino(
       simulationTimeMs,
       ...(transientState ? { transientState } : {}),
       heldArduinoSnapshots: snapshots,
+      clockedArduinoInputs: true,
       ...(hcSr04States ? { hcSr04RuntimeStateById: hcSr04States } : {}),
       ...(pingUltrasonicStates ? { pingUltrasonicRuntimeStateById: pingUltrasonicStates } : {}),
       ...(servoStates ? { servoRuntimeStateById: servoStates } : {}),
       clockedRcTransient: true,
+      l298nPwmSampleTimeMs,
       suppressOscilloscopeTrace: true,
     }),
     externalShaft ? undefined : operatingPointReuse,
@@ -2780,6 +2949,7 @@ export function solveRcCircuitWithHeldArduinoAndExternalShaft(
   pingUltrasonicStates: ReadonlyMap<string, PingUltrasonicRuntimeState>,
   servoStates: ReadonlyMap<string, ServoMotorRuntimeState>,
   preparation: CircuitSolvePreparation,
+  l298nPwmSampleTimeMs?: number,
 ) {
   const { winding, toMicroseconds, angularVelocityRadPerSecond } = input;
   const component = document.components.find((entry) => entry.id === winding.componentId);
@@ -2826,6 +2996,7 @@ export function solveRcCircuitWithHeldArduinoAndExternalShaft(
         accepted = { voltageVolt, transition };
       },
     },
+    l298nPwmSampleTimeMs,
   );
   if (frame.solved && !held && !accepted) throw new Error('Missing solved TT winding branch.');
   return { frame, accepted };
@@ -2862,33 +3033,44 @@ function solveCircuitStep(
   // Only L298N logic/enable nets need actual 0/5 V switching: sample the
   // physical PWM phase using the existing canonical simulation timestamp.
   // Other Arduino consumers retain their established behavior.
-  const l298nInputNodes = l298nControlNetIndices(document, netlist.nodeOf);
+  const hasL298n = document.components.some(isL298n);
+  const l298nInputNodes = hasL298n ? l298nControlNetIndices(document, netlist.nodeOf) : undefined;
+  const externalWaves =
+    options.l298nExternalSquareWaves ??
+    preparation?.l298nExternalSquareWaves ??
+    (hasL298n ? prepareL298nExternalSquareWaves(document, netlist.nodeOf) : undefined);
   const branchesForSnapshots = (snapshots: ReadonlyMap<string, ArduinoRuntimeSnapshot>) =>
     document.components.flatMap((component) =>
       failedComponentIds.has(component.id)
         ? []
         : (() => {
             const snapshot = snapshots.get(component.id);
-            return snapshot
-              ? arduinoOutputBranchesFromSnapshot(component, snapshot, simulationTimeMs).map(
-                  (branch) => {
-                    const node = netlist.nodeOf.get(terminalKey(component.id, branch.terminal));
-                    return {
-                      component,
-                      ...branch,
-                      ...(node !== undefined && l298nInputNodes.has(node)
-                        ? {
-                            targetVoltage: sampleL298nArduinoPwmVoltage(
-                              branch.terminal,
-                              branch.targetVoltage,
-                              simulationTimeMs,
-                            ),
-                          }
-                        : {}),
-                    };
-                  },
-                )
-              : [];
+            if (!snapshot) return [];
+            const branches = arduinoOutputBranchesFromSnapshot(
+              component,
+              snapshot,
+              simulationTimeMs,
+            );
+            if (!l298nInputNodes || l298nInputNodes.size === 0)
+              return branches.map((branch) => ({ component, ...branch }));
+            return branches.map((branch) => {
+              const node = netlist.nodeOf.get(terminalKey(component.id, branch.terminal));
+              return {
+                component,
+                ...branch,
+                ...(!branch.id.startsWith('servo-') &&
+                node !== undefined &&
+                l298nInputNodes.has(node)
+                  ? {
+                      targetVoltage: sampleL298nArduinoPwmVoltage(
+                        branch.terminal,
+                        branch.targetVoltage,
+                        options.l298nPwmSampleTimeMs ?? simulationTimeMs,
+                      ),
+                    }
+                  : {}),
+              };
+            });
           })(),
     );
   const earlyBranches =
@@ -2915,18 +3097,28 @@ function solveCircuitStep(
     if (result) return result;
   }
   // L298N devices stamp their resistive H-bridge arms into this same KCL matrix.
-  const l298nDevices = document.components
-    .filter((component) => isL298n(component) && !failedComponentIds.has(component.id))
-    .map((component) => L298N_DC_MODEL.normalize(component));
+  const l298nDevices = hasL298n
+    ? document.components
+        .filter((component) => isL298n(component) && !failedComponentIds.has(component.id))
+        .map((component) => L298N_DC_MODEL.normalize(component))
+    : [];
   const linearDcDevices = document.components.flatMap((component) => {
     if (failedComponentIds.has(component.id)) return [];
+    const externalWave = externalWaves?.waves.get(component.id);
     const device = preparation?.linearDevices.has(component.id)
       ? preparation.linearDevices.get(component.id)
       : createLinearDcDevice(
           component.componentTypeId === 'signal-generator'
             ? {
                 ...component,
-                value: signalGeneratorVoltageAt(component, options.simulationTimeMs ?? 0),
+                value: externalWave
+                  ? sampleL298nExternalSquareVoltage(
+                      externalWave,
+                      options.l298nExternalSquareSampleTimeMs ??
+                        options.l298nPwmSampleTimeMs ??
+                        simulationTimeMs,
+                    )
+                  : signalGeneratorVoltageAt(component, simulationTimeMs),
               }
             : component.componentTypeId === 'multimeter'
               ? {
@@ -3062,6 +3254,10 @@ function solveCircuitStep(
     const branch = state ? pingUltrasonicElectricalBranch(state) : null;
     return branch ? [{ component, ...branch }] : [];
   });
+  const ultrasonicBranches = [...hcSr04Branches, ...pingUltrasonicBranches];
+  const ultrasonicBranchByComponent = new Map(
+    ultrasonicBranches.map((branch) => [branch.component.id, branch]),
+  );
   const empty = (
     status: Exclude<SimulationSolveStatus, 'solved'>,
     iterations = 0,
@@ -3174,6 +3370,16 @@ function solveCircuitStep(
     });
   }
   if (invalid.length > 0) return empty('invalid');
+  if (externalWaves?.unresolvedSourceIds.length) {
+    diagnostics.push({
+      code: 'unsupported_topology',
+      severity: 'error',
+      message: 'Полупериод прямоугольного сигнала на входе L298N короче 1 мкс.',
+      componentIds: externalWaves.unresolvedSourceIds,
+      suggestedAction: 'Уменьшите частоту генератора до 500 кГц или ниже.',
+    });
+    return empty('unsupported');
+  }
   const invalidTerminalContracts =
     preparation?.invalidTerminalContracts ??
     document.components.flatMap((component) => {
@@ -3465,6 +3671,19 @@ function solveCircuitStep(
       : netlist.nodeOf.get(terminalKey(component.id, terminal))) as number;
   const voltageFrom = (values: number[], node: number): number =>
     referenceNodes.has(node) ? 0 : (values[nodeVariables.get(node) as number] as number);
+  const l298nDriveContext = {
+    document,
+    nodeOf: netlist.nodeOf,
+    sources,
+    arduinoBranches,
+    failedComponentIds,
+    logicalNode: nodeIndex,
+    physicalNode: physicalNodeIndex,
+  };
+  const resolveL298nInputDrive =
+    l298nDevices.length === 0 ? undefined : createL298nInputDriveResolver(l298nDriveContext);
+  const resolveL298nLogicSource =
+    l298nDevices.length === 0 ? undefined : createL298nLogicSourceResolver(l298nDriveContext);
   const l298nOperatingPoint = (
     component: SchematicComponent,
     values: number[],
@@ -3477,34 +3696,11 @@ function solveCircuitStep(
           voltageFrom(values, physicalNodeIndex(component, terminal)),
         ]),
       ),
-      drivenTerminals: new Set(
-        terminals.filter((terminal) => {
-          const node = physicalNodeIndex(component, terminal);
-          const others = netlist.terminalsByNode.get(node) ?? [];
-          return others.some(
-            (key) =>
-              !key.startsWith(component.id + ':') ||
-              key === terminalKey(component.id, '+5V') ||
-              key === terminalKey(component.id, 'GND'),
-          );
-        }),
-      ),
-      externalLogicSourcePresent: document.components.some((other) => {
-        if (other.id === component.id) return false;
-        if (other.kind === 'source') {
-          return (
-            netlist.nodeOf.get(terminalKey(other.id, logicalTerminal(other, 'a'))) ===
-            physicalNodeIndex(component, '+5V')
-          );
-        }
-        if (isArduinoUno(other)) {
-          return (
-            netlist.nodeOf.get(terminalKey(other.id, 'power-5v')) ===
-            physicalNodeIndex(component, '+5V')
-          );
-        }
-        return false;
-      }),
+      drivenTerminals: resolveL298nInputDrive?.(component, terminals) ?? new Set<Terminal>(),
+      externalLogicSourcePresent:
+        resolveL298nLogicSource?.(component, (other, terminal) =>
+          voltageFrom(values, physicalNodeIndex(other, terminal)),
+        ) ?? false,
     };
   };
 
@@ -3597,12 +3793,21 @@ function solveCircuitStep(
     };
 
     for (const variable of nodeVariables.values()) matrix[variable]![variable] += GMIN;
-    for (const branch of [...arduinoBranches, ...hcSr04Branches, ...pingUltrasonicBranches]) {
+    for (const branch of arduinoBranches) {
       const positive = physicalNodeIndex(branch.component, branch.terminal);
       const ground = physicalNodeIndex(branch.component, branch.ground);
       const conductance = 1 / branch.resistanceOhm;
       stampConductance(positive, ground, conductance);
       stampOffset(positive, ground, conductance * branch.targetVoltage);
+    }
+    // An ultrasonic output is a passive switch to the actual supply/ground
+    // rail. The same branch below supplies its signed terminal observation.
+    for (const branch of ultrasonicBranches) {
+      stampConductance(
+        physicalNodeIndex(branch.component, branch.terminal),
+        physicalNodeIndex(branch.component, branch.rail),
+        1 / branch.resistanceOhm,
+      );
     }
     for (const component of document.components) {
       if (failedComponentIds.has(component.id)) continue;
@@ -3988,7 +4193,44 @@ function solveCircuitStep(
       ),
     ]),
   );
-  const rejectedL298n = [...l298nObservations.values()].filter((value) => value.unsupported);
+  const rejectedL298n = [...l298nObservations.values()].filter((value) => {
+    if (!value.unsupported) return false;
+    if (!options.clockedArduinoInputs || !options.heldArduinoSnapshots || value.overCurrent)
+      return true;
+    const device = l298nDevices.find((item) => item.componentId === value.componentId);
+    const state = l298nStates.get(value.componentId);
+    if (!device || !state || state.inputKnown || state.regulatorConflict || state.voltageOutOfRange)
+      return true;
+    const inputs: Terminal[] = [
+      'IN1',
+      'IN2',
+      'IN3',
+      'IN4',
+      ...(device.parameters.enaJumperInstalled ? [] : ['ENA']),
+      ...(device.parameters.enbJumperInstalled ? [] : ['ENB']),
+    ];
+    const point = l298nOperatingPoint(device.component, solution!);
+    const missing = inputs.filter((pin) => !point.drivenTerminals.has(pin));
+    const ground = point.terminalVoltages['GND'];
+    const knownValid = inputs.every((pin) => {
+      if (!point.drivenTerminals.has(pin)) return true;
+      return l298nLogicLevel(point.terminalVoltages[pin], ground, true) !== 'unknown';
+    });
+    // No invented LOW: the existing unknown-input branch remains non-conducting.
+    // Only canonical bootstrap/setup GPIO may be unsettled; loop/passive floats fail.
+    return (
+      !knownValid ||
+      !l298nArduinoSetupHighImpedance(
+        device.component,
+        missing,
+        document,
+        netlist.nodeOf,
+        options.heldArduinoSnapshots,
+        simulationTimeMs,
+        failedComponentIds,
+      )
+    );
+  });
   if (rejectedL298n.length > 0) {
     diagnostics.push({
       code: 'unsupported_topology',
@@ -4236,6 +4478,33 @@ function solveCircuitStep(
           ...(failedMotorTransition
             ? motorComponentObservation(component, failedMotorTransition)
             : {}),
+        };
+      }
+      if (isHcSr04(component) || isPingUltrasonic(component)) {
+        const branch = ultrasonicBranchByComponent.get(component.id);
+        const signal = isHcSr04(component) ? 'echo' : 'signal';
+        const branchCurrent = branch
+          ? (physicalVoltageAt(component, branch.terminal) -
+              physicalVoltageAt(component, branch.rail)) /
+            branch.resistanceOhm
+          : 0;
+        const terminalCurrents: Partial<Record<Terminal, number>> = Object.fromEntries(
+          terminals.map((terminal) => [terminal, 0]),
+        );
+        if (branch) {
+          terminalCurrents[branch.terminal] = roundCurrent(branchCurrent);
+          terminalCurrents[branch.rail] = roundCurrent(-branchCurrent);
+        }
+        return {
+          componentId: component.id,
+          voltageDrop: round(
+            physicalVoltageAt(component, signal) - physicalVoltageAt(component, 'gnd'),
+          ),
+          current: roundCurrent(Math.abs(branchCurrent)),
+          terminalVoltages,
+          terminalCurrents,
+          power: round(branch ? branchCurrent * branchCurrent * branch.resistanceOhm : 0),
+          brightness: 0,
         };
       }
       const branches = diodeBranchesByComponent.get(component.id) ?? [];
@@ -5215,6 +5484,63 @@ function solveCircuitStep(
     ...sources.map((source) => Math.abs(sourceCurrents.get(source.id) ?? 0)),
     ...arduinoBranches.map((branch) => Math.abs(currentDeliveredByArduinoBranch(branch))),
   );
+  const drivenOutputs = [
+    ...arduinoBranches
+      .filter((branch) => {
+        const snapshot = arduinoSnapshots.get(branch.component.id);
+        return (
+          snapshot?.pinModes.get(branch.terminal) === 'OUTPUT' ||
+          snapshot?.tones.has(branch.terminal) ||
+          branch.id.startsWith('servo-')
+        );
+      })
+      .map((branch) => ({ ...branch, high: branch.targetVoltage > 0 })),
+    ...ultrasonicBranches.map((branch) => ({
+      ...branch,
+      ground: 'gnd' as const,
+      high: branch.rail === 'vcc',
+    })),
+  ];
+  const diagnosedOutputConflicts = new Set<string>();
+  for (const branch of ultrasonicBranches) {
+    const signalNode = physicalNodeIndex(branch.component, branch.terminal);
+    const groundNode = physicalNodeIndex(branch.component, 'gnd');
+    if (signalNode === undefined || groundNode === undefined) continue;
+    const netIds = [`net-${signalNode}`];
+    if (branch.rail === 'vcc' && signalNode === groundNode) {
+      diagnostics.push({
+        code: 'short_circuit',
+        severity: 'error',
+        message: `${branch.component.name ?? branch.component.id}: активный HIGH-выход замкнут на GND.`,
+        componentIds: [branch.component.id],
+        netIds,
+        suggestedAction: 'Уберите прямое соединение сигнального выхода с GND.',
+      });
+    }
+    const opposing = drivenOutputs.filter(
+      (driver) =>
+        driver.component.id !== branch.component.id &&
+        driver.high !== (branch.rail === 'vcc') &&
+        physicalNodeIndex(driver.component, driver.terminal) === signalNode &&
+        physicalNodeIndex(driver.component, driver.ground) === groundNode,
+    );
+    if (opposing.length === 0) continue;
+    const componentIds = [
+      ...new Set([branch.component.id, ...opposing.map((driver) => driver.component.id)]),
+    ].sort();
+    const key = JSON.stringify([signalNode, componentIds]);
+    if (diagnosedOutputConflicts.has(key)) continue;
+    diagnosedOutputConflicts.add(key);
+    diagnostics.push({
+      code: 'conflicting_sources',
+      severity: 'error',
+      message:
+        'Ультразвуковой выход и другой активный выход задают противоположные уровни одной сети.',
+      componentIds,
+      netIds,
+      suggestedAction: 'Переведите принимающий GPIO в INPUT и проверьте сигнальные соединения.',
+    });
+  }
   const sourcesByIsland = new Map<number, SchematicComponent[]>();
   for (const source of sources) {
     const positiveNode = netlist.nodeOf.get(terminalKey(source.id, logicalTerminal(source, 'a')));
@@ -5398,5 +5724,261 @@ function solveCircuitStep(
     numericalResidual,
     numericalTolerance,
     ...(controllerState ? { controllerState } : {}),
+  };
+}
+
+function nextThermalEntry(
+  previous: ThermalTransientStateEntry,
+  observation: Pick<
+    ReturnType<typeof advanceThermalState>,
+    'temperatureCelsius' | 'loadRatio' | 'accumulatedDamage' | 'failed'
+  >,
+): ThermalTransientStateEntry {
+  return {
+    ...previous,
+    temperatureCelsius: observation.temperatureCelsius,
+    loadRatio: observation.loadRatio,
+    accumulatedDamage: observation.failed
+      ? Math.max(1, observation.accumulatedDamage)
+      : observation.accumulatedDamage,
+    failureMode: observation.failed ? 'open' : 'none',
+  };
+}
+
+/** A synchronous, request-local observation for the clock and its independent quality check. */
+export interface ArduinoElectricalCheckpoint {
+  readonly components: readonly ComponentResult[];
+  readonly nodes: readonly NodeResult[];
+  readonly current: number;
+  readonly iterations: number;
+  readonly numericalResidual: number;
+  readonly numericalTolerance: number;
+  readonly transientState: CapacitorTransientState;
+  readonly transientAnalysis: NonNullable<SolveResult['transientAnalysis']>;
+  readonly controllerState: ArduinoControllerState;
+}
+
+const checkpointHandleBrand = Symbol('private electrical checkpoint');
+export interface ArduinoElectricalCheckpointHandle {
+  readonly [checkpointHandleBrand]: true;
+}
+const checkpointFrames = new WeakMap<
+  ArduinoElectricalCheckpointHandle,
+  {
+    readonly owner: object;
+    readonly document: ElectronicsDocument;
+    readonly compiled: object;
+    readonly frame: ArduinoElectricalCheckpoint;
+  }
+>();
+const checkpointBindings = new WeakMap<
+  object,
+  { readonly document: ElectronicsDocument; readonly compiled: object }
+>();
+/** Read only the private slot after matching all identities. Never inspect properties of a caller's handle. */
+export function takeArduinoElectricalCheckpoint(
+  handle: ArduinoElectricalCheckpointHandle,
+  owner: object,
+  document: ElectronicsDocument,
+  compiled: object,
+): ArduinoElectricalCheckpoint | undefined {
+  const entry = checkpointFrames.get(handle);
+  if (
+    !entry ||
+    entry.owner !== owner ||
+    entry.document !== document ||
+    entry.compiled !== compiled ||
+    !arduinoQualityLayouts.has(owner)
+  )
+    return undefined;
+  checkpointFrames.delete(handle);
+  return entry.frame;
+}
+interface ArduinoThermalColumn {
+  readonly componentId: string;
+  readonly profile: NonNullable<ReturnType<typeof thermalProfileFor>>;
+  readonly profileKey: string;
+  readonly observation: ComponentResult;
+}
+
+interface ArduinoElectricalColumns {
+  readonly components: readonly ComponentResult[];
+  readonly thermal: readonly ArduinoThermalColumn[];
+}
+
+function compileArduinoElectricalColumns(
+  template: ArduinoElectricalTemplate,
+  preparation: NonNullable<ReturnType<CircuitSolvePreparation>>,
+): ArduinoElectricalColumns | undefined {
+  if (!resistorDeviceModelHasOriginalDefinition()) return undefined;
+  const components = Object.freeze(
+    template.components.map(({ fields, indicators }) =>
+      Object.freeze({ ...fields, ...indicators }),
+    ),
+  );
+  const byId = new Map(components.map((component) => [component.componentId, component]));
+  const thermal: ArduinoThermalColumn[] = [];
+  for (const component of preparation.orderedThermalComponents) {
+    const profile = thermalProfileFor(component);
+    const observation = byId.get(component.id);
+    if (!profile || !observation) return undefined;
+    thermal.push({
+      componentId: component.id,
+      profile,
+      profileKey: thermalProfileKey(component, profile),
+      observation,
+    });
+  }
+  return { components, thermal };
+}
+
+// Only this canonical pure observer may run speculatively. A changed model, accessor, or
+// new device takes the existing solve before calling its observer.
+const originalCheckpointResistorObservation = RESISTOR_DEVICE_MODEL.observe;
+function checkpointHasOrdinaryStress(template: ArduinoElectricalTemplate): boolean {
+  for (const { input } of template.components) {
+    const { device, branches, voltageDrop } = input;
+    if (
+      device &&
+      (!isResistorDevice(device) ||
+        device.model !== RESISTOR_DEVICE_MODEL ||
+        !originalCheckpointResistorObservation ||
+        Object.getOwnPropertyDescriptor(device.model, 'observe')?.value !==
+          originalCheckpointResistorObservation)
+    )
+      return false;
+    const observation =
+      device &&
+      originalCheckpointResistorObservation?.(device.instance, { voltageDrop, current: 0 });
+    if (observation?.diagnostics.length) return false;
+    const reverseBreakdown = branches.some(
+      (entry) => entry.voltageDrop < -entry.branch.repetitivePeakReverseVoltage,
+    );
+    const stress = observation?.stressState ?? nonlinearBranchStress(branches, reverseBreakdown);
+    if (reverseBreakdown || (stress !== undefined && stress !== 'normal')) return false;
+  }
+  return true;
+}
+
+/** The generic solver owns topology changes, rejected steps and all public frames. */
+export function createArduinoElectricalCheckpointSolver(
+  document: ElectronicsDocument,
+  reuse: ArduinoOperatingPointReuse,
+) {
+  const columnsByTemplate = new WeakMap<ArduinoElectricalTemplate, ArduinoElectricalColumns>();
+  return (
+    preparation: CircuitSolvePreparation,
+    held: ReadonlyMap<string, ArduinoRuntimeSnapshot>,
+    timeMs: number,
+    previous: CapacitorTransientState,
+    epochs: ReadonlyMap<string, ArduinoThermalEpoch>,
+  ): ArduinoElectricalCheckpointHandle | undefined => {
+    const owner = arduinoQualityOwners.get(reuse);
+    const binding = owner && checkpointBindings.get(owner);
+    if (!owner || !binding || binding.document !== document) return undefined;
+    const prepared = preparation(document);
+    if (
+      !prepared ||
+      !Number.isFinite(timeMs) ||
+      !capacitorTransientStateIsCompatible(previous, [], [], [], timeMs, true)
+    )
+      return undefined;
+    const stepMs = timeMs - previous.simulationTimeMs;
+    if (
+      stepMs < 0 ||
+      stepMs > TRANSIENT_TARGET_STEP_MS ||
+      previous.capacitors.length ||
+      previous.bjtRegions?.length ||
+      previous.motors?.length ||
+      previous.multimeterFuses?.length ||
+      previous.thermal.some((entry) => entry.failureMode !== 'none') ||
+      previous.thermal.length !== prepared.orderedThermalComponents.length
+    )
+      return undefined;
+    const branches = document.components.flatMap((component) => {
+      const snapshot = held.get(component.id);
+      return snapshot
+        ? arduinoOutputBranchesFromSnapshot(component, snapshot, timeMs).map((branch) => ({
+            component,
+            ...branch,
+          }))
+        : [];
+    });
+    const point = reuse(document, branches, held, new Set())?.point;
+    const template = point?.template;
+    if (!point || !template || template.rawSevenSegmentDiagnostics || point.iterations <= 0)
+      return undefined;
+    const numerical = electricalNumericalQuality(point.solution, point.matrix, point.rhs);
+    if (
+      !Number.isFinite(numerical.numericalResidual) ||
+      !Number.isFinite(numerical.numericalTolerance) ||
+      numerical.numericalResidual > numerical.numericalTolerance ||
+      template.sourceCurrents.some(
+        (i) => !Number.isFinite(i) || Math.abs(i) > SHORT_CIRCUIT_CURRENT_A,
+      )
+    )
+      return undefined;
+    let columns = columnsByTemplate.get(template);
+    if (!columns) {
+      columns = compileArduinoElectricalColumns(template, prepared);
+      if (!columns) return undefined;
+      columnsByTemplate.set(template, columns);
+    }
+    if (!checkpointHasOrdinaryStress(template)) return undefined;
+    const thermal: ThermalTransientStateEntry[] = [];
+    for (const [index, column] of columns.thermal.entries()) {
+      const prior = previous.thermal[index];
+      if (
+        !prior ||
+        prior.componentId !== column.componentId ||
+        prior.profileKey !== column.profileKey ||
+        prior.failureMode !== 'none' ||
+        prior.temperatureCelsius >= column.profile.warningTemperatureCelsius ||
+        prior.accumulatedDamage >= 0.35
+      )
+        return undefined;
+      if (stepMs === 0) {
+        thermal.push(prior);
+        continue;
+      }
+      const epoch = epochs.get(column.componentId);
+      const observation = advanceThermalState(
+        column.profile,
+        column.observation,
+        epoch?.temperatureCelsius ?? prior.temperatureCelsius,
+        epoch?.accumulatedDamage ?? prior.accumulatedDamage,
+        epoch ? (Math.round(timeMs * 1000) - epoch.atMicroseconds) / 1_000_000 : stepMs / 1000,
+      );
+      if (observation.state !== 'normal' || observation.failed) return undefined;
+      thermal.push(nextThermalEntry(prior, observation));
+    }
+    const controllerState = controllerObservation(held, timeMs);
+    if (!controllerState) return undefined;
+    const result: ArduinoElectricalCheckpoint = {
+      components: columns.components,
+      nodes: template.nodes,
+      current: roundCurrent(Math.max(0, ...template.sourceCurrents.map(Math.abs))),
+      iterations: point.iterations,
+      ...numerical,
+      controllerState,
+      transientAnalysis: {
+        acceptedSteps: stepMs ? 1 : 0,
+        rejectedSteps: 0,
+        minStepMs: stepMs,
+        maxStepMs: stepMs,
+      },
+      transientState: {
+        version: 2,
+        simulationTimeMs: timeMs,
+        capacitors: [],
+        thermal,
+        bjtRegions: [],
+        motors: [],
+        multimeterFuses: [],
+      },
+    };
+    const handle = Object.freeze({ [checkpointHandleBrand]: true as const });
+    checkpointFrames.set(handle, { owner, document, compiled: binding.compiled, frame: result });
+    return handle;
   };
 }

@@ -1,0 +1,6 @@
+# Preserve the original CAD bytes, including text-format STEP, DXF and JSON.
+*.asset binary
+*.dxf binary
+*.step binary
+*.stl binary
+*.zip binary

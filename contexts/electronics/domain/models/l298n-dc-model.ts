@@ -43,6 +43,9 @@ export interface L298nIterationState {
   readonly inputKnown: boolean;
   readonly regulatorOn: boolean;
   readonly regulatorConflict: boolean;
+  readonly voltageOutOfRange: boolean;
+  /** Active external flyback diodes; immutable within one MNA iteration. */
+  readonly flybackMask: number;
 }
 export interface L298nOperatingPoint {
   readonly terminalVoltages: Readonly<Record<Terminal, number>>;
@@ -80,12 +83,77 @@ const INITIAL: L298nIterationState = Object.freeze({
   inputKnown: true,
   regulatorOn: false,
   regulatorConflict: false,
+  voltageOutOfRange: false,
+  flybackMask: 0,
 });
-const OUTPUT_ON_RESISTANCE_OHM = 1.2;
-const LOGIC_LOAD_RESISTANCE_OHM = 1250;
-const MAX_CHANNEL_CURRENT_AMP = 2;
-const REGULATOR_GAIN_SIEMENS = 10;
-const REGULATOR_MAX_CURRENT_AMP = 0.5;
+/**
+ * Generic-board educational diode assumptions, not an identified owner part.
+ * ST L298 DS0218 Rev 5, Figure 8/9, requires external fast flyback diodes for
+ * inductive/PWM loads. A piecewise-linear Vf + I*R branch remains in the SAME
+ * MNA matrix and observation ledger; it neither resets winding current nor
+ * supplies energy. At Vf the existing active set is retained.
+ */
+export const L298N_FLYBACK_PROFILE = Object.freeze({
+  forwardVoltageVolt: 0.7,
+  dynamicResistanceOhm: 0.1,
+});
+// Bounds the branch-current error at the knee to 10 pA for the 0.1 Ω stamp.
+const FLYBACK_KNEE_ROUNDOFF_VOLT = 1e-12;
+/**
+ * Bounded 43 mm module profile, not the IC's absolute maximum rating.
+ * TTL thresholds follow ST DS0218 Rev 5 table 4. Output resistance, logic
+ * load and diode values are explicit educational approximations.
+ */
+export const L298N_INPUT_PROFILE = Object.freeze({
+  minimumVoltageVolt: -0.3,
+  lowMaximumVoltageVolt: 1.5,
+  highMinimumVoltageVolt: 2.3,
+  maximumVoltageVolt: 5.5,
+});
+export const L298N_BOARD_PROFILE = Object.freeze({
+  profileId: 'l298n-red-43mm-v1',
+  version: 1,
+  outputOnResistanceOhm: 1.2,
+  logicLoadResistanceOhm: 1250,
+  maxChannelCurrentAmp: 2,
+  minimumSupplyVoltageVolt: -0.3,
+  logicOperatingMinimumVolt: 4.5,
+  logicMaximumVolt: 5.5,
+  motorOperatingMinimumVolt: 4.5,
+  motorMaximumVolt: 35,
+  input: L298N_INPUT_PROFILE,
+  flyback: L298N_FLYBACK_PROFILE,
+  regulator: Object.freeze({
+    minimumInputVolt: 7,
+    maximumInputVolt: 12,
+    // Switching comparisons only; MNA stamps and energy use unrounded voltages.
+    inputVoltageDecimalPlaces: 12,
+    outputVolt: 5,
+    gainSiemens: 10,
+    maxCurrentAmp: 0.5,
+    reverseCurrentToleranceAmp: 0.001,
+  }),
+});
+const OUTPUT_ON_RESISTANCE_OHM = L298N_BOARD_PROFILE.outputOnResistanceOhm;
+const LOGIC_LOAD_RESISTANCE_OHM = L298N_BOARD_PROFILE.logicLoadResistanceOhm;
+const MAX_CHANNEL_CURRENT_AMP = L298N_BOARD_PROFILE.maxChannelCurrentAmp;
+const REGULATOR_GAIN_SIEMENS = L298N_BOARD_PROFILE.regulator.gainSiemens;
+const REGULATOR_MAX_CURRENT_AMP = L298N_BOARD_PROFILE.regulator.maxCurrentAmp;
+
+const FLYBACK_EDGES = [
+  ['OUT1', '+12V', 'A'],
+  ['OUT2', '+12V', 'A'],
+  ['OUT3', '+12V', 'B'],
+  ['OUT4', '+12V', 'B'],
+  ['GND', 'OUT1', 'A'],
+  ['GND', 'OUT2', 'A'],
+  ['GND', 'OUT3', 'B'],
+  ['GND', 'OUT4', 'B'],
+] as const;
+
+function sameBridgeRails(previous: L298nChannelState, next: L298nChannelState): boolean {
+  return previous.firstRail === next.firstRail && previous.secondRail === next.secondRail;
+}
 
 export function isL298n(component: SchematicComponent): boolean {
   return component.componentTypeId === L298N_TYPE;
@@ -98,11 +166,25 @@ export function l298nConfiguration(component: SchematicComponent) {
     regulatorJumperInstalled: props['regulatorJumperInstalled'] !== false,
   };
 }
-function logicLevel(value: number, reference: number, driven: boolean): L298nLogic {
+/** Prevent matrix roundoff from toggling the pass element at exactly 7 or 12 V. */
+export function l298nRegulatorInputVoltage(value: number): number {
+  return Number.isFinite(value)
+    ? Number(value.toFixed(L298N_BOARD_PROFILE.regulator.inputVoltageDecimalPlaces))
+    : value;
+}
+export function l298nLogicLevel(value: number, reference: number, driven: boolean): L298nLogic {
   if (!driven || !Number.isFinite(value) || !Number.isFinite(reference)) return 'unknown';
   const relative = value - reference;
-  if (relative >= -0.3 && relative <= 0.8) return 'low';
-  if (relative >= 2 && relative <= 5.5) return 'high';
+  if (
+    relative >= L298N_INPUT_PROFILE.minimumVoltageVolt &&
+    relative <= L298N_INPUT_PROFILE.lowMaximumVoltageVolt
+  )
+    return 'low';
+  if (
+    relative >= L298N_INPUT_PROFILE.highMinimumVoltageVolt &&
+    relative <= L298N_INPUT_PROFILE.maximumVoltageVolt
+  )
+    return 'high';
   return 'unknown';
 }
 function channelState(
@@ -205,7 +287,20 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
       const motorSupply = context.node(component, '+12V');
       const ground = context.node(component, 'GND');
       context.stampVccs(logic, motorSupply, logic, ground, REGULATOR_GAIN_SIEMENS);
-      context.stampOffset(logic, motorSupply, REGULATOR_GAIN_SIEMENS * 5);
+      context.stampOffset(
+        logic,
+        motorSupply,
+        REGULATOR_GAIN_SIEMENS * L298N_BOARD_PROFILE.regulator.outputVolt,
+      );
+    }
+    // External protection is passive: EN/logic power cannot disconnect it.
+    for (const [index, [anode, cathode]] of FLYBACK_EDGES.entries()) {
+      if ((state.flybackMask & (1 << index)) === 0) continue;
+      const a = context.node(component, anode);
+      const c = context.node(component, cathode);
+      const conductance = 1 / L298N_FLYBACK_PROFILE.dynamicResistanceOhm;
+      context.stampConductance(a, c, conductance);
+      context.stampOffset(a, c, conductance * L298N_FLYBACK_PROFILE.forwardVoltageVolt);
     }
     if (!state.motorPowered || !state.logicPowered) return;
     for (const [terminal, rail] of [
@@ -227,17 +322,22 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
     const ground = v('GND');
     const logicVolt = v('+5V') - ground;
     const motorVolt = v('+12V') - ground;
-    const logicPowered = logicVolt >= 4.5 && logicVolt <= 5.5;
-    const motorPowered = motorVolt >= 4.5 && motorVolt <= 35;
+    const regulatorInputVolt = l298nRegulatorInputVoltage(motorVolt);
+    const logicPowered =
+      logicVolt >= L298N_BOARD_PROFILE.logicOperatingMinimumVolt &&
+      logicVolt <= L298N_BOARD_PROFILE.logicMaximumVolt;
+    const motorPowered =
+      motorVolt >= L298N_BOARD_PROFILE.motorOperatingMinimumVolt &&
+      motorVolt <= L298N_BOARD_PROFILE.motorMaximumVolt;
     const regulatorConflict =
       instance.parameters.regulatorJumperInstalled && point.externalLogicSourcePresent === true;
     const regulatorOn =
       instance.parameters.regulatorJumperInstalled &&
       !regulatorConflict &&
-      motorVolt >= 7 &&
-      motorVolt <= 12;
+      regulatorInputVolt >= L298N_BOARD_PROFILE.regulator.minimumInputVolt &&
+      regulatorInputVolt <= L298N_BOARD_PROFILE.regulator.maximumInputVolt;
     const input = (terminal: string) =>
-      logicLevel(v(terminal), ground, point.drivenTerminals.has(terminal));
+      l298nLogicLevel(v(terminal), ground, point.drivenTerminals.has(terminal));
     const config = instance.parameters;
     const ena: L298nLogic = config.enaJumperInstalled ? 'high' : input('ENA');
     const enb: L298nLogic = config.enbJumperInstalled ? 'high' : input('ENB');
@@ -245,6 +345,49 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
       logicPowered && motorPowered ? channelState(ena, input('IN1'), input('IN2')) : COAST;
     const channelB =
       logicPowered && motorPowered ? channelState(enb, input('IN3'), input('IN4')) : COAST;
+    const controls = [
+      'IN1',
+      'IN2',
+      'IN3',
+      'IN4',
+      ...(config.enaJumperInstalled ? [] : ['ENA']),
+      ...(config.enbJumperInstalled ? [] : ['ENB']),
+    ];
+    const voltageOutOfRange =
+      !Number.isFinite(logicVolt) ||
+      !Number.isFinite(motorVolt) ||
+      logicVolt < L298N_BOARD_PROFILE.minimumSupplyVoltageVolt ||
+      logicVolt > L298N_BOARD_PROFILE.logicMaximumVolt ||
+      motorVolt < L298N_BOARD_PROFILE.minimumSupplyVoltageVolt ||
+      motorVolt > L298N_BOARD_PROFILE.motorMaximumVolt ||
+      (config.regulatorJumperInstalled &&
+        regulatorInputVolt > L298N_BOARD_PROFILE.regulator.maximumInputVolt) ||
+      controls.some(
+        (pin) =>
+          !Number.isFinite(v(pin) - ground) ||
+          v(pin) - ground < L298N_INPUT_PROFILE.minimumVoltageVolt ||
+          v(pin) - ground > L298N_INPUT_PROFILE.maximumVoltageVolt,
+      );
+    // A change of bridge arms invalidates voltages measured with the old stamp.
+    // Evaluate that channel's diodes on the next matrix, including during coast.
+    const matchingRails = {
+      A: sameBridgeRails(state.channelA, channelA),
+      B: sameBridgeRails(state.channelB, channelB),
+    };
+    const flybackMask = FLYBACK_EDGES.reduce((mask, [anode, cathode, channel], index) => {
+      if (!matchingRails[channel]) return mask;
+      const anodeVolt = v(anode);
+      const cathodeVolt = v(cathode);
+      const overdrive = anodeVolt - cathodeVolt - L298N_FLYBACK_PROFILE.forwardVoltageVolt;
+      if (!Number.isFinite(overdrive)) return mask;
+      const bit = 1 << index;
+      // An active clamp can set a floating winding's common-mode voltage at Vf
+      // without current. Removing its stamp at that tie can make it turn on again.
+      // Allow roundoff in the voltage comparison only. The stamp and ledger agree.
+      const keepActive =
+        (state.flybackMask & bit) !== 0 && overdrive >= -FLYBACK_KNEE_ROUNDOFF_VOLT;
+      return overdrive > 0 || keepActive ? mask | bit : mask;
+    }, 0);
     const next: L298nIterationState = {
       channelA,
       channelB,
@@ -253,6 +396,8 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
       inputKnown: channelA.mode !== 'unknown' && channelB.mode !== 'unknown',
       regulatorOn,
       regulatorConflict,
+      voltageOutOfRange,
+      flybackMask,
     };
     return {
       state: next,
@@ -263,7 +408,9 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
         next.motorPowered !== state.motorPowered ||
         next.inputKnown !== state.inputKnown ||
         next.regulatorOn !== state.regulatorOn ||
-        next.regulatorConflict !== state.regulatorConflict,
+        next.regulatorConflict !== state.regulatorConflict ||
+        next.voltageOutOfRange !== state.voltageOutOfRange ||
+        next.flybackMask !== state.flybackMask,
     };
   },
   observe(instance, state, point) {
@@ -276,12 +423,14 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
     currents['GND'] -= iLogic;
     let powerWatt = iLogic * (v('+5V') - v('GND'));
     const regulatorCurrent = state.regulatorOn
-      ? REGULATOR_GAIN_SIEMENS * (5 - (v('+5V') - v('GND')))
+      ? REGULATOR_GAIN_SIEMENS * (L298N_BOARD_PROFILE.regulator.outputVolt - (v('+5V') - v('GND')))
       : 0;
     currents['+12V'] += regulatorCurrent;
     currents['+5V'] -= regulatorCurrent;
     powerWatt += regulatorCurrent * (v('+12V') - v('+5V'));
-    let overCurrent = regulatorCurrent < -0.001 || regulatorCurrent > REGULATOR_MAX_CURRENT_AMP;
+    let overCurrent =
+      regulatorCurrent < -L298N_BOARD_PROFILE.regulator.reverseCurrentToleranceAmp ||
+      regulatorCurrent > REGULATOR_MAX_CURRENT_AMP;
     const edges = [
       ['OUT1', state.channelA.firstRail],
       ['OUT2', state.channelA.secondRail],
@@ -296,6 +445,22 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
       powerWatt += current * current * instance.parameters.outputOnResistanceOhm;
       if (Math.abs(current) > MAX_CHANNEL_CURRENT_AMP) overCurrent = true;
     }
+    for (const [index, [anode, cathode]] of FLYBACK_EDGES.entries()) {
+      if ((state.flybackMask & (1 << index)) === 0) continue;
+      const dropVolt = v(anode) - v(cathode);
+      const current =
+        (dropVolt - L298N_FLYBACK_PROFILE.forwardVoltageVolt) /
+        L298N_FLYBACK_PROFILE.dynamicResistanceOhm;
+      // No clipping: the accepted active set must agree with the stamped branch.
+      currents[anode] += current;
+      currents[cathode] -= current;
+      powerWatt += current * dropVolt;
+      if (Math.abs(current) > MAX_CHANNEL_CURRENT_AMP) overCurrent = true;
+    }
+    // A regenerative output can share current between a stage and a diode.
+    // The module's channel limit applies to their summed terminal current too.
+    for (const terminal of ['OUT1', 'OUT2', 'OUT3', 'OUT4'])
+      if (Math.abs(currents[terminal]!) > MAX_CHANNEL_CURRENT_AMP) overCurrent = true;
     return {
       componentId: instance.componentId,
       channelA: state.channelA.mode,
@@ -307,7 +472,8 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
       supplyCurrentAmp: currents['+12V'],
       powerWatt,
       overCurrent,
-      unsupported: !state.inputKnown || overCurrent || state.regulatorConflict,
+      unsupported:
+        !state.inputKnown || overCurrent || state.regulatorConflict || state.voltageOutOfRange,
     };
   },
 };

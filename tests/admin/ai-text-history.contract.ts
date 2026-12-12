@@ -40,11 +40,11 @@ export async function aiTextFixture(admin: pg.Pool, runtime: pg.Pool, historical
       cipher.getAuthTag().toString('base64url'),
     ];
     await admin.query(
-      "UPDATE ai_assistant_config SET enabled=true,provider='openai',model='gpt-5-mini',api_key_ciphertext=$1,api_key_iv=$2,api_key_auth_tag=$3,key_fingerprint='historical',paid_operations_per_hour=10000",
+      "UPDATE ai_assistant_config SET enabled=true,provider='openai',model='gpt-6-luna',api_key_ciphertext=$1,api_key_iv=$2,api_key_auth_tag=$3,key_fingerprint='historical',paid_operations_per_hour=10000",
       parameters,
     );
     await admin.query(
-      "UPDATE ai_provider_settings SET model='gpt-5-mini',api_key_ciphertext=$1,api_key_iv=$2,api_key_auth_tag=$3,key_fingerprint='historical' WHERE provider='openai'",
+      "UPDATE ai_provider_settings SET model='gpt-6-luna',api_key_ciphertext=$1,api_key_iv=$2,api_key_auth_tag=$3,key_fingerprint='historical' WHERE provider='openai'",
       parameters,
     );
   } else {
@@ -53,13 +53,13 @@ export async function aiTextFixture(admin: pg.Pool, runtime: pg.Pool, historical
       {
         enabled: true,
         provider: 'openai',
-        model: 'gpt-5-mini',
+        model: 'gpt-6-luna',
         apiKey: 'sk-text-tests-only-0000000',
         paidOperationsPerHour: 10000,
       },
       randomUUID(),
     );
-    await publishFixtureModels(service, platform.principal_id, ['gpt-5-mini']);
+    await publishFixtureModels(service, platform.principal_id, ['gpt-6-luna']);
   }
   const thread = await service.createThread(owner.principal_id);
   const version = async () =>
@@ -112,7 +112,7 @@ export async function aiTextFixture(admin: pg.Pool, runtime: pg.Pool, historical
       requestId,
       vi.fn(),
       new AbortController().signal,
-      'gpt-5-mini',
+      'gpt-6-luna',
       sourceId,
     );
   return {
@@ -339,7 +339,7 @@ export function aiTextHistoryContract(database: () => { admin: pg.Pool; runtime:
         question = await f.seedQuestion('Исходный вопрос'),
         request = randomUUID();
       await f.runtime.query(
-        "SELECT ai_generation_begin($1,$2,$3,jsonb_build_object('text','','model','gpt-5-mini','source',$4::text,'uploads','[]'::jsonb,'webSearchMode',NULL,'weatherCity',NULL),'gpt-5-mini',(ai_generation_policy_runtime()->>'revision')::bigint,$5)",
+        "SELECT ai_generation_begin($1,$2,$3,jsonb_build_object('text','','model','gpt-6-luna','source',$4::text,'uploads','[]'::jsonb,'webSearchMode',NULL,'weatherCity',NULL),'gpt-6-luna',(ai_generation_policy_runtime()->>'revision')::bigint,$5)",
         [f.owner.principal_id, f.thread.id, request, question.sourceId, await f.version()],
       );
       await expect(

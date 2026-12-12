@@ -101,7 +101,7 @@ it('creates canonical Seat ownership at insertion and serves its first AI chat a
     {
       enabled: true,
       provider: 'openai',
-      model: 'gpt-5-mini',
+      model: 'gpt-6-luna',
       apiKey: 'sk-new-seat-fixture-0000000000',
       paidOperationsPerHour: 1000,
     },
@@ -370,7 +370,7 @@ it('serves real Seat-only HTTP and distinguishes invalid sessions, foreign scope
     {
       enabled: true,
       provider: 'openai',
-      model: 'gpt-5-mini',
+      model: 'gpt-6-luna',
       apiKey: 'sk-access-http-fixture-0000000',
       paidOperationsPerHour: 1000,
     },

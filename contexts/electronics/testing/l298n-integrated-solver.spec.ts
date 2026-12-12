@@ -5,7 +5,10 @@ import type {
   SchematicConnection,
 } from '../domain/document.js';
 import { solveCircuit } from '../domain/solver.js';
+import { analyseCircuit } from '../domain/simulation.js';
 import { L298N_TERMINALS } from '../domain/models/l298n-dc-model.js';
+import { l298nControlNetIndices } from '../domain/models/l298n-input-network.js';
+import { buildNetlist } from '../domain/netlist.js';
 
 type Line = 'high' | 'low' | 'floating';
 type Channel = 'forward' | 'reverse' | 'brake-low' | 'brake-high' | 'coast';
@@ -124,8 +127,13 @@ function solve(options: Harness = {}) {
 }
 
 describe('L298N real ASA Lab netlist -> shared DC solver', () => {
-  it('drives two separately loaded physical outputs with polarity-aware currents', () => {
-    const { result, driver, motorA, motorB } = solve();
+  it('drives both shunted bridges with rail-wired inputs and no PWM control nets', () => {
+    const document = harness();
+    expect(l298nControlNetIndices(document, buildNetlist(document).nodeOf).size).toBe(0);
+    const result = solveCircuit(document);
+    const driver = result.components.find((component) => component.componentId === 'driver');
+    const motorA = result.components.find((component) => component.componentId === 'motor-a');
+    const motorB = result.components.find((component) => component.componentId === 'motor-b');
     expect(result.status, JSON.stringify(result.diagnostics)).toBe('solved');
     expect(driver?.lit).toBe(true);
     const va = (driver?.terminalVoltages.OUT1 ?? 0) - (driver?.terminalVoltages.OUT2 ?? 0);
@@ -389,4 +397,409 @@ describe('L298N real ASA Lab netlist -> shared DC solver', () => {
     const original = solve();
     expect(JSON.stringify(original.result)).toBe(JSON.stringify(solve().result));
   });
+});
+
+describe('L298N reviewed physical supply conflicts and voltage boundaries', () => {
+  function regulatorFixture(): ElectronicsDocument {
+    return harness({
+      regulatorJumperInstalled: true,
+      resistanceA: 1_000,
+      resistanceB: 1_000,
+    });
+  }
+
+  function withExternalLogic(options: {
+    path: 'direct' | 'resistor' | 'closed-switch' | 'open-switch';
+    enabled?: boolean;
+    reverse?: boolean;
+  }): ElectronicsDocument {
+    const fixture = regulatorFixture();
+    const enabled = options.enabled !== false;
+    const external: SchematicComponent = enabled
+      ? base('external-logic', 'source', 5)
+      : {
+          ...base('external-logic', 'source', 5),
+          componentTypeId: 'regulated-power-supply',
+          pinIds: ['positive', 'negative'],
+          stateProperties: {
+            outputEnabled: false,
+            voltageSetpointVolt: 5,
+            currentLimitAmp: 1,
+            outputResistanceOhm: 0.05,
+          },
+        };
+    const positive = enabled ? 'a' : 'positive';
+    const negative = enabled ? 'b' : 'negative';
+    const signal = options.reverse ? negative : positive;
+    const reference = options.reverse ? positive : negative;
+    const intermediate: SchematicComponent[] =
+      options.path === 'direct'
+        ? []
+        : [
+            options.path === 'resistor'
+              ? base('external-path', 'resistor', 100)
+              : {
+                  ...base('external-path', 'switch', 0),
+                  state: options.path === 'closed-switch',
+                },
+          ];
+    return {
+      ...fixture,
+      components: [...fixture.components, external, ...intermediate],
+      connections: [
+        ...fixture.connections,
+        wire('external-reference', 'external-logic', reference, 'driver', 'GND'),
+        ...(options.path === 'direct'
+          ? [wire('external-direct', 'external-logic', signal, 'driver', '+5V')]
+          : [
+              wire('external-series', 'external-logic', signal, 'external-path', 'a'),
+              wire('external-to-logic', 'external-path', 'b', 'driver', '+5V'),
+            ]),
+      ],
+    };
+  }
+
+  it.each([
+    { path: 'resistor' as const, reverse: false },
+    { path: 'closed-switch' as const, reverse: false },
+    { path: 'resistor' as const, reverse: true },
+  ])('rejects an active external source through $path (reverse=$reverse)', (options) => {
+    const result = solveCircuit(withExternalLogic(options));
+    expect(result.status, JSON.stringify(result.diagnostics)).toBe('unsupported');
+    expect(
+      result.diagnostics.some(
+        (diagnostic) =>
+          diagnostic.code === 'unsupported_topology' && diagnostic.componentIds?.includes('driver'),
+      ),
+    ).toBe(true);
+  });
+
+  it('does not report a source beyond an open switch as a competing logic supply', () => {
+    const result = solveCircuit(withExternalLogic({ path: 'open-switch' }));
+    expect(result.status, JSON.stringify(result.diagnostics)).toBe('solved');
+    const driverResult = result.components.find((component) => component.componentId === 'driver');
+    expect(driverResult?.lit).toBe(true);
+    expect(driverResult?.terminalVoltages['+5V']).toBeCloseTo(5, 2);
+  });
+
+  it('does not disable the onboard regulator merely because an OFF bench source is connected', () => {
+    const result = solveCircuit(withExternalLogic({ path: 'direct', enabled: false }));
+    expect(result.status, JSON.stringify(result.diagnostics)).toBe('solved');
+    const driverResult = result.components.find((component) => component.componentId === 'driver');
+    expect(driverResult?.lit).toBe(true);
+    expect(driverResult?.terminalVoltages['+5V']).toBeCloseTo(5, 2);
+    expect(driverResult?.terminalCurrents?.['+12V']).toBeGreaterThan(0);
+  });
+
+  function twoDrivers(peerRegulatorInstalled: boolean): ElectronicsDocument {
+    const fixture = regulatorFixture();
+    const original = fixture.components.find((component) => component.id === 'driver')!;
+    const peer: SchematicComponent = {
+      ...original,
+      id: 'driver-peer',
+      stateProperties: {
+        ...original.stateProperties,
+        regulatorJumperInstalled: peerRegulatorInstalled,
+      },
+    };
+    return {
+      ...fixture,
+      components: [...fixture.components, peer],
+      connections: [
+        ...fixture.connections,
+        wire('peer-vs', 'driver-peer', '+12V', 'driver', '+12V'),
+        wire('peer-ground', 'driver-peer', 'GND', 'driver', 'GND'),
+        wire('peer-logic', 'driver-peer', '+5V', 'driver', '+5V'),
+        ...['IN1', 'IN2', 'IN3', 'IN4'].map((pin) =>
+          wire('peer-' + pin, 'driver-peer', pin, 'driver-peer', 'GND'),
+        ),
+      ],
+    };
+  }
+
+  it('rejects two enabled onboard regulators tied to the same physical logic rail', () => {
+    const result = solveCircuit(twoDrivers(true));
+    expect(result.status, JSON.stringify(result.diagnostics)).toBe('unsupported');
+    const affected = result.diagnostics.flatMap((diagnostic) =>
+      diagnostic.code === 'unsupported_topology' ? (diagnostic.componentIds ?? []) : [],
+    );
+    expect(affected).toEqual(expect.arrayContaining(['driver', 'driver-peer']));
+  });
+
+  it('can power a second board from one regulator when the second regulator shunt is removed', () => {
+    const result = solveCircuit(twoDrivers(false));
+    expect(result.status, JSON.stringify(result.diagnostics)).toBe('solved');
+    for (const id of ['driver', 'driver-peer']) {
+      const driverResult = result.components.find((component) => component.componentId === id);
+      expect(driverResult?.lit).toBe(true);
+      expect(driverResult?.terminalVoltages['+5V']).toBeCloseTo(5, 2);
+    }
+  });
+
+  function gpioBoard(high: boolean): SchematicComponent {
+    return {
+      ...base('uno-pullup', 'visual', 5),
+      componentTypeId: 'arduino-uno',
+      pinIds: ['d2', 'd13', 'power-5v', 'power-3v3', 'power-gnd-1'],
+      stateProperties: {
+        arduinoSource:
+          'void setup(){pinMode(2,OUTPUT);digitalWrite(2,' +
+          (high ? 'HIGH' : 'LOW') +
+          ');}void loop(){delay(1000);}',
+      },
+    };
+  }
+
+  it.each([false, true])(
+    'accepts a normal input pull-up with a real GPIO HIGH=%s and the onboard regulator',
+    (high) => {
+      const fixture = regulatorFixture();
+      const document: ElectronicsDocument = {
+        ...fixture,
+        components: [
+          ...fixture.components,
+          gpioBoard(high),
+          base('input-pullup', 'resistor', 10_000),
+        ],
+        connections: [
+          ...fixture.connections.filter(
+            (edge) => !(edge.from.componentId === 'driver' && edge.from.terminal === 'IN1'),
+          ),
+          wire('gpio-ground', 'uno-pullup', 'power-gnd-1', 'driver', 'GND'),
+          wire('gpio-input', 'uno-pullup', 'd2', 'driver', 'IN1'),
+          wire('pullup-input', 'input-pullup', 'a', 'driver', 'IN1'),
+          wire('pullup-rail', 'input-pullup', 'b', 'driver', '+5V'),
+        ],
+      };
+      const result = analyseCircuit(document, { simulationTimeMs: 1 });
+      expect(result.status, JSON.stringify(result.diagnostics)).toBe('solved');
+      expect(result.quality.passed, JSON.stringify(result.quality)).toBe(true);
+      const observed = result.components.find((entry) => entry.componentId === 'driver');
+      expect(observed?.lit).toBe(true);
+      expect(observed?.terminalVoltages.IN1).toBeCloseTo(high ? 5 : 0, 2);
+      const pullup = result.components.find((entry) => entry.componentId === 'input-pullup');
+      expect(Math.abs(pullup?.current ?? Number.NaN)).toBeLessThanOrEqual(0.00051);
+    },
+  );
+
+  it.each([
+    { motorVolt: 0.001, valid: false },
+    { motorVolt: 6, valid: false },
+    { motorVolt: 6.99, valid: false },
+    { motorVolt: 6.9999999, valid: false },
+    { motorVolt: 7, valid: true },
+    { motorVolt: 9, valid: true },
+    { motorVolt: 12, valid: true },
+    { motorVolt: 12.0000001, valid: false },
+  ])(
+    'permits a GPIO pull-up only with an operating regulator at VS=$motorVolt V',
+    ({ motorVolt, valid }) => {
+      const fixture = harness({
+        regulatorJumperInstalled: true,
+        motorVolt,
+        resistanceA: 1_000,
+        resistanceB: 1_000,
+      });
+      const document: ElectronicsDocument = {
+        ...fixture,
+        components: [...fixture.components, gpioBoard(true), base('input-pullup', 'resistor', 100)],
+        connections: [
+          ...fixture.connections.filter(
+            (edge) => !(edge.from.componentId === 'driver' && edge.from.terminal === 'IN1'),
+          ),
+          wire('gpio-ground', 'uno-pullup', 'power-gnd-1', 'driver', 'GND'),
+          wire('gpio-input', 'uno-pullup', 'd2', 'driver', 'IN1'),
+          wire('pullup-input', 'input-pullup', 'a', 'driver', 'IN1'),
+          wire('pullup-rail', 'input-pullup', 'b', 'driver', '+5V'),
+        ],
+      };
+      const result = analyseCircuit(document, { simulationTimeMs: 1 });
+      if (valid) {
+        expect(result.status, JSON.stringify(result.diagnostics)).toBe('solved');
+        expect(result.quality.passed, JSON.stringify(result.quality)).toBe(true);
+      } else {
+        expect(result.solved).toBe(false);
+        expect(result.status).toBe('invalid');
+        expect(
+          result.diagnostics.some(
+            (entry) =>
+              entry.code === 'unsupported_topology' && entry.componentIds?.includes('driver'),
+          ),
+        ).toBe(true);
+      }
+    },
+  );
+
+  it('still rejects a positive GPIO used as a parallel logic supply through a resistor', () => {
+    const fixture = regulatorFixture();
+    const document: ElectronicsDocument = {
+      ...fixture,
+      components: [...fixture.components, gpioBoard(true), base('gpio-feed', 'resistor', 10_000)],
+      connections: [
+        ...fixture.connections,
+        wire('gpio-ground', 'uno-pullup', 'power-gnd-1', 'driver', 'GND'),
+        wire('gpio-feed-from', 'uno-pullup', 'd2', 'gpio-feed', 'a'),
+        wire('gpio-feed-to', 'gpio-feed', 'b', 'driver', '+5V'),
+      ],
+    };
+    const result = solveCircuit(document, { simulationTimeMs: 1 });
+    expect(result.status, JSON.stringify(result.diagnostics)).toBe('unsupported');
+    expect(
+      result.diagnostics.some(
+        (entry) => entry.code === 'unsupported_topology' && entry.componentIds?.includes('driver'),
+      ),
+    ).toBe(true);
+  });
+
+  it('does not let a signal on board B exempt a parallel GPIO supply to board A', () => {
+    const fixture = twoDrivers(false);
+    const document: ElectronicsDocument = {
+      ...fixture,
+      components: [...fixture.components, gpioBoard(true)],
+      connections: [
+        ...fixture.connections.filter((edge) => edge.id !== 'peer-IN1'),
+        wire('gpio-ground', 'uno-pullup', 'power-gnd-1', 'driver', 'GND'),
+        wire('gpio-peer-input', 'uno-pullup', 'd2', 'driver-peer', 'IN1'),
+      ],
+    };
+    const control = solveCircuit(document, { simulationTimeMs: 1 });
+    expect(control.status, JSON.stringify(control.diagnostics)).toBe('solved');
+    const crossFed: ElectronicsDocument = {
+      ...document,
+      components: [...document.components, base('cross-feed', 'resistor', 10_000)],
+      connections: [
+        ...document.connections,
+        wire('cross-from', 'uno-pullup', 'd2', 'cross-feed', 'a'),
+        wire('cross-to', 'cross-feed', 'b', 'driver', '+5V'),
+      ],
+    };
+    const result = solveCircuit(crossFed, { simulationTimeMs: 1 });
+    expect(result.status, JSON.stringify(result.diagnostics)).toBe('unsupported');
+    expect(
+      result.diagnostics.some(
+        (entry) => entry.code === 'unsupported_topology' && entry.componentIds?.includes('driver'),
+      ),
+    ).toBe(true);
+  });
+
+  it.each([7, 12])(
+    'converges without GPIO assistance at the exact %s V regulator boundary',
+    (motorVolt) => {
+      const result = analyseCircuit(
+        harness({
+          regulatorJumperInstalled: true,
+          motorVolt,
+          resistanceA: 1_000,
+          resistanceB: 1_000,
+        }),
+      );
+      expect(result.status, JSON.stringify(result.diagnostics)).toBe('solved');
+      expect(result.quality.passed, JSON.stringify(result.quality)).toBe(true);
+      expect(result.components.find((entry) => entry.componentId === 'driver')?.lit).toBe(true);
+    },
+  );
+
+  function withInputVoltage(voltage: number, disabled = false): ElectronicsDocument {
+    const fixture = harness({
+      resistanceA: 1_000,
+      resistanceB: 1_000,
+      ...(disabled ? { channelA: 'coast' as const, enaJumperInstalled: false } : {}),
+    });
+    return {
+      ...fixture,
+      components: [...fixture.components, base('input-source', 'source', voltage)],
+      connections: [
+        ...fixture.connections.filter(
+          (connection) =>
+            !(connection.from.componentId === 'driver' && connection.from.terminal === 'IN1'),
+        ),
+        wire('external-input', 'input-source', 'a', 'driver', 'IN1'),
+        wire('input-reference', 'input-source', 'b', 'driver', 'GND'),
+      ],
+    };
+  }
+
+  it.each([
+    { label: '6 V logic', options: { logicVolt: 6 } },
+    { label: '36 V motor supply', options: { motorVolt: 36 } },
+  ])('rejects $label through the actual MNA solver', ({ options }) => {
+    const result = solveCircuit(harness({ ...options, resistanceA: 1_000, resistanceB: 1_000 }));
+    expect(result.status, JSON.stringify(result.diagnostics)).toBe('unsupported');
+  });
+
+  it('rejects a driven 8 V input even when ENA is grounded', () => {
+    const result = solveCircuit(withInputVoltage(8, true));
+    expect(result.status, JSON.stringify(result.diagnostics)).toBe('unsupported');
+  });
+
+  it.each([
+    { voltage: 1.5, status: 'solved', moving: false },
+    { voltage: 2.1, status: 'unsupported', moving: false },
+    { voltage: 2.3, status: 'solved', moving: true },
+  ])(
+    'uses the guaranteed input boundary at $voltage V in the physical netlist',
+    ({ voltage, status, moving }) => {
+      const result = solveCircuit(withInputVoltage(voltage));
+      expect(result.status, JSON.stringify(result.diagnostics)).toBe(status);
+      if (status === 'solved') {
+        const motorA = result.components.find((component) => component.componentId === 'motor-a');
+        if (moving) expect(motorA?.current).toBeGreaterThan(0);
+        else expect(motorA?.current).toBeCloseTo(0, 8);
+      }
+    },
+  );
+});
+
+describe('L298N voltage ratings from stored energy without a recognised input driver', () => {
+  it.each([
+    { voltage: 5, valid: true },
+    { voltage: 8, valid: false },
+    { voltage: -1, valid: false },
+  ])(
+    'checks a capacitor holding IN1 at $voltage V while both enables are LOW',
+    ({ voltage, valid }) => {
+      const fixture = harness({
+        channelA: 'coast',
+        channelB: 'coast',
+        enaJumperInstalled: false,
+        enbJumperInstalled: false,
+        in1: 'floating',
+        resistanceA: 1_000,
+        resistanceB: 1_000,
+      });
+      const document: ElectronicsDocument = {
+        ...fixture,
+        components: [
+          ...fixture.components,
+          {
+            ...base('stored-input', 'visual', 100),
+            componentTypeId: 'electrolytic-capacitor',
+            pinIds: ['positive', 'negative'],
+            stateProperties: { initialVoltageVolt: voltage, voltageRatingVolt: 25 },
+          },
+        ],
+        connections: [
+          ...fixture.connections,
+          wire('stored-input-positive', 'stored-input', 'positive', 'driver', 'IN1'),
+          wire('stored-input-negative', 'stored-input', 'negative', 'driver', 'GND'),
+        ],
+      };
+      const result = analyseCircuit(document, { simulationTimeMs: 1 });
+      if (valid) {
+        expect(result.status, JSON.stringify(result.diagnostics)).toBe('solved');
+        expect(result.quality.passed, JSON.stringify(result.quality)).toBe(true);
+        const observed = result.components.find((entry) => entry.componentId === 'driver');
+        expect(observed?.terminalVoltages.IN1).toBeCloseTo(voltage, 6);
+      } else {
+        expect(result.solved).toBe(false);
+        expect(result.status).toBe('invalid');
+        expect(
+          result.diagnostics.some(
+            (entry) =>
+              entry.code === 'unsupported_topology' && entry.componentIds?.includes('driver'),
+          ),
+        ).toBe(true);
+      }
+    },
+  );
 });

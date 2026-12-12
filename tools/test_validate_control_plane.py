@@ -25,6 +25,7 @@ import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("cp", HERE / "validate_control_plane.py")
@@ -65,6 +66,292 @@ def case(name: str, expect: str = ""):
         CASES.append((name, fn, expect))
         return fn
     return decorate
+
+
+def program_selection_fixture() -> tuple[dict, dict]:
+    task = {
+        "id": "TASK-TEST-PROGRAM-001",
+        "issue": 1,
+        "status": "ready",
+        "selection_type": "program_continuation",
+        "program_authorization_id": "PROGRAM-AUTH-TEST",
+        "selection_reason": "Previously approved dependency accepted",
+        "selection_action": "implement",
+        "planned_paths": ["src/file.ts"],
+    }
+    current = {
+        "task": task,
+        "primary_lane": {"id": "electronics"},
+        "parallel_lanes": [],
+        "program_authorizations": [{
+            "id": "PROGRAM-AUTH-TEST",
+            "status": "active",
+            "tasks": {task["id"]: {
+                "lane": "electronics", "issue": 1, "depends_on": [], "allowed_paths": ["src/**"],
+                "required_checks": ["ASA / required"], "resolves_blockers": [], "reopen_requires": [],
+                "reviewer_logins": ["reviewer"],
+            }},
+            "excluded_task_ids": [],
+        }],
+        "program_progress": {"PROGRAM-AUTH-TEST": {task["id"]: {"status": "pending"}}},
+    }
+    return current, task
+
+
+@case("schema 2 requires an explicit selected program", expect="")
+def schema2_program_selection(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("schema 2 cannot omit selection type", expect="selection_type")
+def schema2_no_legacy_fallback(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    del task["selection_type"]
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("schema 2 rejects unknown program", expect="must exist once and be active")
+def schema2_missing_program(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    current["program_authorizations"] = []
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("schema 2 rejects outside program task", expect="must belong")
+def schema2_outside_task(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    task["id"] = "TASK-TEST-OUTSIDE-001"
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("schema 2 rejects explicitly excluded task", expect="must not be excluded")
+def schema2_excluded_task(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    current["program_authorizations"][0]["excluded_task_ids"] = [task["id"]]
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("schema 2 rejects path traversal before canonical selection", expect="planned_paths")
+def schema2_unsafe_path(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    task["planned_paths"] = ["../../escape"]
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("schema 2 rejects paths outside the signed task scope", expect="outside signed task bounds")
+def schema2_outside_path(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    task["planned_paths"] = ["unapproved/file.ts"]
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("schema 2 selects a task only through canonical current.yaml", expect="task selection must change only")
+def schema2_selection_path(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    task["selection_action"] = "select_task"
+    task["planned_paths"] = ["src/file.ts"]
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("schema 2 accepts selection of canonical current.yaml within signed bounds", expect="")
+def schema2_selection_path_allowed(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    current["program_authorizations"][0]["tasks"][task["id"]]["allowed_paths"].append(
+        "docs/execution/current.yaml"
+    )
+    task["selection_action"] = "select_task"
+    task["planned_paths"] = ["docs/execution/current.yaml"]
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("schema 2 rejects a selected lane not in the canonical registry", expect="selected lane")
+def schema2_unknown_lane(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    current["program_authorizations"][0]["tasks"][task["id"]]["lane"] = "unknown-lane"
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("schema 2 rejects task status that disagrees with progress", expect="must match canonical program progress")
+def schema2_status_mismatch(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    task["status"] = "in_progress"
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("schema 2 rejects a selected issue outside signed task bounds", expect="selected issue")
+def schema2_issue_mismatch(_):
+    errors: list[str] = []
+    current, task = program_selection_fixture()
+    task["issue"] = 999
+    cp.check_program_selection_shape(current, task, errors)
+    return errors
+
+
+@case("program provenance prevents schema downgrade", expect="cannot be downgraded")
+def program_provenance_downgrade(_):
+    errors: list[str] = []
+    notes: list[str] = []
+    sha = "a" * 40
+    base = {"schema_version": "2.0.0", "task": {"id": "TASK-TEST-PROGRAM-001"}}
+    candidate = {"schema_version": "1.2.0", "task": {"id": "TASK-TEST-PROGRAM-001"}}
+    def git_run(args, cwd=None):
+        return (0, sha) if args[1] == "rev-parse" else (0, cp.yaml.safe_dump(base))
+    def external(_root, args):
+        if args[1] == "remote":
+            return "https://github.com/spikeal8-maker/asa-lab.git"
+        return f"{sha}\trefs/heads/main"
+    with patch.object(cp, "run", side_effect=git_run), \
+            patch.object(cp.program_authorization, "_run", side_effect=external), \
+            patch.object(cp.program_authorization, "merge_base", return_value=sha), \
+            patch.object(cp.program_authorization, "candidate_diff_paths",
+                         return_value={cp.program_authorization.STATE_PATH}), \
+            patch.object(cp.program_authorization, "state_base_is_current", return_value=True), \
+            patch.object(cp.program_authorization, "verify_program_candidate_diff", return_value=True):
+        cp.check_program_provenance(candidate, errors, notes, require_remote=True)
+    return errors
+
+
+@case("schema 2 missing canonical main fails closed", expect="requires exact origin/main")
+def program_provenance_missing_main(_):
+    errors: list[str] = []
+    with patch.object(cp, "run", return_value=(1, "")):
+        cp.check_program_provenance({"schema_version": "2.0.0"}, errors, [], require_remote=True)
+    return errors
+
+
+@case("legacy blocker removal requires closure evidence", expect="require matching closure evidence")
+def program_provenance_legacy_blocker(_):
+    errors: list[str] = []
+    sha = "a" * 40
+    base = {
+        "schema_version": "1.2.0", "task": {"id": "TASK-TEST-PROGRAM-001"},
+        "blocking": [{"id": "TEST", "kind": "execution_blocker"}],
+    }
+    candidate = {"schema_version": "1.2.0", "task": base["task"], "blocking": []}
+    def git_run(args, cwd=None):
+        return (0, sha) if args[1] == "rev-parse" else (0, cp.yaml.safe_dump(base))
+    def external(_root, args):
+        if args[1] == "remote":
+            return "https://github.com/spikeal8-maker/asa-lab.git"
+        return f"{sha}\trefs/heads/main"
+    with patch.object(cp, "run", side_effect=git_run), \
+            patch.object(cp.program_authorization, "_run", side_effect=external), \
+            patch.object(cp.program_authorization, "merge_base", return_value=sha), \
+            patch.object(cp.program_authorization, "candidate_diff_paths",
+                         return_value={cp.program_authorization.STATE_PATH}), \
+            patch.object(cp.program_authorization, "state_base_is_current", return_value=True), \
+            patch.object(cp.program_authorization, "verify_program_candidate_diff", return_value=True):
+        cp.check_program_provenance(candidate, errors, [], require_remote=True)
+    return errors
+
+
+@case("main moving without a state edit is not a phantom transition", expect="")
+def program_provenance_code_only_when_main_moved(_):
+    errors: list[str] = []
+    sha = "a" * 40
+    base = {
+        "schema_version": "2.0.0", "task": {"id": "TASK-TEST-PROGRAM-001"},
+        "program_authorizations": [{"id": "PROGRAM-AUTH-TEST", "status": "active", "tasks": {}}],
+    }
+    candidate = {"schema_version": "1.2.0", "task": {"id": "TASK-TEST-PROGRAM-001"}}
+    def git_run(args, cwd=None):
+        return (0, sha) if args[1] == "rev-parse" else (0, cp.yaml.safe_dump(base))
+    def external(_root, args):
+        if args[1] == "remote":
+            return "https://github.com/spikeal8-maker/asa-lab.git"
+        return f"{sha}\trefs/heads/main"
+    with patch.object(cp, "run", side_effect=git_run), \
+            patch.object(cp.program_authorization, "_run", side_effect=external), \
+            patch.object(cp.program_authorization, "merge_base", return_value="b" * 40), \
+            patch.object(cp.program_authorization, "candidate_diff_paths",
+                         return_value={"src/file.ts"}), \
+            patch.object(cp.program_authorization, "verify_program_candidate_diff", return_value=False):
+        cp.check_program_provenance(candidate, errors, [], require_remote=True)
+    return errors
+
+
+@case("a state transition cannot ship its own verifier", expect="cannot change the authorization mechanism")
+def program_provenance_mechanism_with_state(_):
+    errors: list[str] = []
+    sha = "a" * 40
+    base = {"schema_version": "2.0.0", "task": {"id": "TASK-TEST-PROGRAM-001"}}
+    candidate = {"schema_version": "2.0.0", "task": {"id": "TASK-TEST-PROGRAM-001", "status": "ready"}}
+    def git_run(args, cwd=None):
+        return (0, sha) if args[1] == "rev-parse" else (0, cp.yaml.safe_dump(base))
+    def external(_root, args):
+        if args[1] == "remote":
+            return "https://github.com/spikeal8-maker/asa-lab.git"
+        return f"{sha}\trefs/heads/main"
+    with patch.object(cp, "run", side_effect=git_run), \
+            patch.object(cp.program_authorization, "_run", side_effect=external), \
+            patch.object(cp.program_authorization, "merge_base", return_value="b" * 40), \
+            patch.object(cp.program_authorization, "candidate_diff_paths", return_value={
+                cp.program_authorization.STATE_PATH, "tools/program_authorization.py",
+            }):
+        cp.check_program_provenance(candidate, errors, [], require_remote=True)
+    return errors
+
+
+@case("a stale control-state transition waits for current main", expect="must be based on current origin/main")
+def program_provenance_stale_state_rejected(_):
+    errors: list[str] = []
+    sha = "a" * 40
+    base = {"schema_version": "2.0.0", "task": {"id": "TASK-TEST-PROGRAM-001"}}
+    candidate = {"schema_version": "2.0.0", "task": {"id": "TASK-TEST-PROGRAM-001", "status": "ready"}}
+    def git_run(args, cwd=None):
+        return (0, sha) if args[1] == "rev-parse" else (0, cp.yaml.safe_dump(base))
+    def external(_root, args):
+        if args[1] == "remote":
+            return "https://github.com/spikeal8-maker/asa-lab.git"
+        return f"{sha}\trefs/heads/main"
+    with patch.object(cp, "run", side_effect=git_run), \
+            patch.object(cp.program_authorization, "_run", side_effect=external), \
+            patch.object(cp.program_authorization, "merge_base", return_value="b" * 40), \
+            patch.object(cp.program_authorization, "candidate_diff_paths",
+                         return_value={cp.program_authorization.STATE_PATH}), \
+            patch.object(cp.program_authorization, "verify_program_candidate_diff", return_value=True), \
+            patch.object(cp.program_authorization, "state_base_is_current", return_value=False):
+        cp.check_program_provenance(candidate, errors, [], require_remote=True)
+    return errors
+
+
+@case("program provenance fails closed offline even without --require-github", expect="program provenance:")
+def program_provenance_offline(_):
+    errors: list[str] = []
+    sha = "a" * 40
+    base = {
+        "schema_version": "2.0.0", "task": {"id": "TASK-TEST-PROGRAM-001"},
+        "program_authorizations": [{"id": "PROGRAM-AUTH-TEST", "status": "active"}],
+    }
+    def git_run(args, cwd=None):
+        return (0, sha) if args[1] == "rev-parse" else (0, cp.yaml.safe_dump(base))
+    with patch.object(cp, "run", side_effect=git_run), \
+            patch.object(cp.program_authorization, "_run", side_effect=ValueError("github unavailable")):
+        cp.check_program_provenance(base, errors, [], require_remote=False)
+    return errors
 
 
 # ── the lease: who may write ─────────────────────────────────────────────────

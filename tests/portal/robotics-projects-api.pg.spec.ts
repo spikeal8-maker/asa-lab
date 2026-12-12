@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type pg from 'pg';
+import { ROBOTICS_MODULE } from '@asa-lab/robotics';
 import { createInitialRoboticsProject, type RoboticsProject } from '@asa-lab/robotics/document';
 import {
   createRoboticsBall,
@@ -163,17 +164,15 @@ describe('Robotics account projects through the real API and RLS role', () => {
     expect(opened.statusCode, opened.body).toBe(200);
     expect(opened.json().draft).toMatchObject({
       revision: 1,
-      document: createInitialRoboticsProject(),
+      document: ROBOTICS_MODULE.provider!.createEmptyProject(),
     });
-    // The new project factory uses a 5 × 5 m arena, with the robot precisely
-    // at the centre of its 30 × 30 cm starting zone.
     expect(opened.json().draft.document.world).toMatchObject({
-      field: { widthMeters: 5, heightMeters: 5 },
-      initialPose: { xMeters: 2.5, yMeters: 2.5, headingRadians: 0 },
+      field: { widthMeters: 1.2, heightMeters: 2.4, gridMeters: 0.3 },
+      initialPose: { xMeters: 0.6, yMeters: 0.2, headingRadians: Math.PI / 2 },
     });
     expect(opened.json().project.preview.descriptor).toMatchObject({
       kind: 'scene',
-      figure: { viewBox: { width: 500, height: 500 } },
+      figure: { viewBox: { width: 120, height: 240 } },
     });
     const document = editedProject();
     const saved = await inject(app, {

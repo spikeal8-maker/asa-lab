@@ -34,6 +34,40 @@ function secureRuntime() {
 }
 
 describe('ASA native AI Chat', () => {
+  it('returns immutable generated-image profile labels without consulting the current model catalog', async () => {
+    const generated = {
+      requestId: REQUEST,
+      recipe: 'school-sdxl@1',
+      profileName: 'First approved SDXL',
+      width: 768,
+      height: 768,
+      mimeType: 'image/png',
+      sizeBytes: 123,
+      downloadUrl: `/api/ai/threads/${THREAD}/image-generations/${REQUEST}/image`,
+    };
+    const query = vi.fn(async (sql: string) => {
+      if (!sql.includes('ai_text_messages_page'))
+        throw new Error('History must not resolve current profile settings');
+      return {
+        rows: [
+          {
+            id: REQUEST,
+            role: 'assistant',
+            content: 'Изображение создано.',
+            state: 'complete',
+            created_at: new Date('2026-11-30T00:00:00Z'),
+            request_id: REQUEST,
+            generation_kind: 'image',
+            generated_images: [generated],
+          },
+        ],
+      };
+    });
+    const service = new AiChatService(prePolzaPool(query));
+    const history = await service.messages(PRINCIPAL, THREAD);
+    expect(history[0]!.generatedImages).toEqual([generated]);
+    expect(query).toHaveBeenCalledTimes(1);
+  });
   for (const outcome of [
     'complete',
     'stopped',
