@@ -1,8 +1,9 @@
 import type pg from 'pg';
-import type { AiImageRecipe } from '@asa-lab/contracts';
+import type { AiImageRecipe, AiImageProfileSnapshot } from '@asa-lab/contracts';
 import { ollamaBaseUrl } from './ai-ollama.js';
 import { ComfyUiError, discoverComfyUi } from './ai-comfyui.js';
 import { ComfyImageTransport } from './ai-image-comfyui.js';
+import { builtinImageProfile, validateProfileSnapshot } from './ai-image-profiles.js';
 
 export function comfyUiOrigin(value: unknown): string {
   try {
@@ -49,21 +50,35 @@ export class ComfyUiSettings {
     const baseUrl = comfyUiOrigin(raw);
     // The endpoint and the actual saved image recipe are separate settings.
     // Never report the legacy FP4 recipe as the readiness of a saved FP8 profile.
-    const selected = await this.pool.query<{ value: { recipe: AiImageRecipe } }>(
-      'SELECT ai_image_config() AS value',
-    );
+    const selected = await this.pool.query<{
+      value: { recipe: AiImageRecipe; profileSnapshot?: AiImageProfileSnapshot | null };
+    }>('SELECT ai_image_config() AS value');
     const recipe = selected.rows[0]?.value?.recipe;
-    if (recipe !== 'flux2-klein-4b-v1' && recipe !== 'flux2-klein-4b-fp8-izo-v1')
+    const snapshot = selected.rows[0]?.value?.profileSnapshot;
+    let known = false;
+    try {
+      known =
+        !!recipe &&
+        (snapshot
+          ? validateProfileSnapshot(snapshot).recipeKey === recipe
+          : !!builtinImageProfile(recipe));
+    } catch {
+      /* A damaged receipt cannot be replaced with current mutable settings. */
+    }
+    if (!known || !recipe)
       throw new ComfyUiError(
         'ai_comfy_recipe_unknown',
         503,
         'Не удалось проверить выбранный профиль генерации.',
       );
     const status = await discoverComfyUi(baseUrl, this.fetchImpl);
-    const readiness = await new ComfyImageTransport({
+    const transport = new ComfyImageTransport({
       baseUrl,
       fetchImpl: this.fetchImpl,
-    }).readiness(recipe);
+    });
+    const readiness = snapshot
+      ? await transport.readiness(recipe, snapshot)
+      : await transport.readiness(recipe);
     return { ...status, recipe, recipeReady: readiness.ready, recipeReason: readiness.reason };
   }
   async status(actor: string) {

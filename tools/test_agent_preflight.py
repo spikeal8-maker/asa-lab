@@ -92,6 +92,40 @@ def build_repo(root: Path) -> None:
 
 
 class AgentPreflightTests(unittest.TestCase):
+    def test_control_plane_skip_cannot_authorize_a_github_checkout(self):
+        with patch.object(MODULE, "_git_bytes", return_value=b"https://github.com/spikeal8-maker/asa-lab.git\n"):
+            result = MODULE._control_plane(Path("fixture"), skip=True)
+        self.assertEqual(result["status"], "FAIL")
+        self.assertIn("forbidden", result["output"])
+        with tempfile.TemporaryDirectory() as raw:
+            with patch.object(MODULE, "_git_bytes", return_value=b"git@gh:spikeal8-maker/asa-lab.git\n"):
+                alias = MODULE._control_plane(Path(raw), skip=True)
+            with patch.object(MODULE, "_git_bytes", return_value=b".\n"):
+                fixture = MODULE._control_plane(Path(raw), skip=True)
+        self.assertEqual(alias["status"], "FAIL")
+        self.assertEqual(fixture["status"], "SKIPPED_FOR_FIXTURE")
+
+    def test_legacy_or_unknown_blocker_is_fail_closed(self):
+        legacy = {"id": "legacy-without-kind"}
+        unknown = {"kind": "unrecognized"}
+        self.assertEqual(MODULE._execution_blockers([legacy, unknown]), [legacy, unknown])
+        self.assertEqual(MODULE._execution_blockers([
+            {"kind": "acceptance_blocker"}, {"kind": "deployment_blocker"}
+        ]), [])
+
+    def test_program_preflight_respects_scoped_execution_action(self):
+        blocker = {"kind": "execution_blocker", "blocks": ["deployment"]}
+        self.assertEqual(MODULE._execution_blockers([blocker], program_action="implement"), [])
+        self.assertEqual(MODULE._execution_blockers([blocker]), [blocker])
+        blocker["blocks"] = ["implementation"]
+        blocker["allows"] = ["implement"]
+        self.assertEqual(MODULE._execution_blockers([blocker], program_action="implement"), [blocker])
+        blocker["blocks"] = ["mutation"]
+        self.assertEqual(MODULE._execution_blockers([blocker], program_action="select_task"), [blocker])
+        self.assertEqual(MODULE._execution_blockers([blocker], program_action="source_integration"), [blocker])
+        blocker["blocks"] = ["unknown-action"]
+        self.assertEqual(MODULE._execution_blockers([blocker], program_action="implement"), [blocker])
+
     def build(self, root: Path, **options):
         with patch.object(MODULE.agent_recover, "_process_snapshot", return_value=[]):
             return MODULE.build_preflight(
@@ -115,6 +149,51 @@ class AgentPreflightTests(unittest.TestCase):
         self.assertEqual(result["git"]["dirty_paths"], [])
         self.assertEqual(result["gates"]["focused"], ["pnpm test:electronics"])
         self.assertEqual(before, after)
+
+    def test_selected_program_requires_explicit_action_and_verified_main(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            build_repo(root)
+            path = root / "docs/execution/current.yaml"
+            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+            doc["schema_version"] = "2.0.0"
+            doc["task"]["selection_type"] = "program_continuation"
+            doc["task"]["program_authorization_id"] = "PROGRAM-AUTH-TEST"
+            path.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+            git(root, "add", "docs/execution/current.yaml")
+            git(root, "commit", "-q", "-m", "select program task")
+            missing = self.build(root)
+            with patch.object(MODULE.program_authorization, "authorize_from_origin_main", return_value={"main_sha": "a" * 40}) as check:
+                valid = self.build(root, program_action="implement")
+            with patch.object(MODULE.program_authorization, "authorize_from_origin_main", side_effect=ValueError("stale")):
+                stale = self.build(root, program_action="implement")
+
+        self.assertEqual(missing["mode"], "BLOCKED_PROGRAM_AUTHORIZATION")
+        self.assertEqual(valid["mode"], "SAFE_TO_START")
+        self.assertEqual(valid["program_authorization"]["status"], "PASS")
+        self.assertTrue(check.call_args.kwargs["require_selected"])
+        self.assertEqual(stale["mode"], "BLOCKED_PROGRAM_AUTHORIZATION")
+
+    def test_program_schema_cannot_be_downgraded_on_a_branch(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            build_repo(root)
+            path = root / "docs/execution/current.yaml"
+            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+            doc["schema_version"] = "2.0.0"
+            doc["task"]["selection_type"] = "program_continuation"
+            doc["task"]["program_authorization_id"] = "PROGRAM-AUTH-TEST"
+            path.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+            git(root, "add", "docs/execution/current.yaml")
+            git(root, "commit", "-q", "-m", "canonical program")
+            git(root, "switch", "-q", "-c", "candidate")
+            doc["schema_version"] = "1.2.0"
+            del doc["task"]["selection_type"]
+            path.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+            result = self.build(root)
+
+        self.assertEqual(result["mode"], "BLOCKED_PROGRAM_AUTHORIZATION")
+        self.assertIn("downgraded", result["program_authorization"]["error"])
 
     def test_missing_origin_blocks_freshness_instead_of_guessing(self):
         with tempfile.TemporaryDirectory() as raw:
@@ -223,6 +302,21 @@ class AgentPreflightTests(unittest.TestCase):
 
         self.assertEqual(result["mode"], "BLOCKED_EXECUTION")
         self.assertEqual(len(result["execution_blocking"]), 1)
+
+    def test_legacy_blocker_reaches_preflight_as_execution_blocker(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            build_repo(root)
+            path = root / "docs/execution/current.yaml"
+            current = yaml.safe_load(path.read_text(encoding="utf-8"))
+            current["blocking"] = [{
+                "id": "LEGACY", "lane": "electronics",
+                "task_id": "TASK-ELECTRONICS-PREFLIGHT-001",
+                "reason": "legacy blocker", "evidence": "docs/evidence.md",
+            }]
+            path.write_text(yaml.safe_dump(current, sort_keys=False), encoding="utf-8")
+            result = self.build(root)
+        self.assertEqual(result["mode"], "BLOCKED_EXECUTION")
 
     def test_text_contains_context_and_preflight_summary(self):
         with tempfile.TemporaryDirectory() as raw:

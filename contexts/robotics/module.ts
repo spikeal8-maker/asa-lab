@@ -1,3 +1,4 @@
+import { createStudioEmptyField } from './domain/world-document.js';
 import { ELECTRONICS_MODULE } from '@asa-lab/electronics';
 import {
   defineModule,
@@ -7,7 +8,9 @@ import {
   type ModulePreviewShape,
 } from '@asa-lab/module-sdk';
 import {
-  createInitialRoboticsProject,
+  createStudioRoboticsProject,
+  createStudioBlockWorkspace,
+  generateStudioBlockPython,
   parseRoboticsProject,
   type RoboticsProject,
 } from './domain/document.js';
@@ -26,7 +29,7 @@ function roboticsPreviewFigure(payload: RoboticsProject): ModulePreviewFigure {
       y: 0,
       width: x(field.widthMeters),
       height: x(field.heightMeters),
-      fill: '#f8fbfd',
+      fill: field.floorColor ?? '#f8fbfd',
       stroke: '#94a3b8',
     },
   ];
@@ -54,6 +57,9 @@ function roboticsPreviewFigure(payload: RoboticsProject): ModulePreviewFigure {
       width: 0.3,
     });
 
+  // Decorative grid lines are lowest priority. Authored objects must not vanish
+  // from thumbnails merely because a 5-metre field needs more grid lines.
+  const gridShapeCount = shapes.length;
   for (const mark of field.floorMarks) {
     if (mark.kind === 'curve') {
       const point = (t: number) => ({
@@ -144,7 +150,7 @@ function roboticsPreviewFigure(payload: RoboticsProject): ModulePreviewFigure {
         wall.widthMeters,
         wall.heightMeters,
         wall.headingRadians ?? 0,
-        '#64748b',
+        wall.appearance?.color ?? '#64748b',
         1.2,
       ),
     );
@@ -154,7 +160,7 @@ function roboticsPreviewFigure(payload: RoboticsProject): ModulePreviewFigure {
       cx: x(ball.xMeters),
       cy: y(ball.yMeters),
       r: x(ball.radiusMeters),
-      fill: '#f59e0b',
+      fill: ball.appearance?.color ?? '#f59e0b',
       stroke: '#b45309',
     });
   for (const body of field.bodies ?? []) {
@@ -164,7 +170,7 @@ function roboticsPreviewFigure(payload: RoboticsProject): ModulePreviewFigure {
         cx: x(body.xMeters),
         cy: y(body.yMeters),
         r: x(body.radiusMeters),
-        fill: '#cbd5e1',
+        fill: body.appearance?.color ?? '#cbd5e1',
         stroke: '#475569',
       });
     else
@@ -175,62 +181,137 @@ function roboticsPreviewFigure(payload: RoboticsProject): ModulePreviewFigure {
           body.widthMeters,
           body.depthMeters,
           body.headingRadians,
-          '#a16207',
+          body.appearance?.color ?? '#a16207',
           1.4,
         ),
       );
   }
 
-  const robotShapes = outline(
-    pose.xMeters,
-    pose.yMeters,
-    robot.bodyLengthMeters,
-    robot.bodyWidthMeters,
-    pose.headingRadians,
-    '#087d9b',
-    1.6,
-  );
-  const cosine = Math.cos(pose.headingRadians);
-  const sine = Math.sin(pose.headingRadians);
-  for (const side of [-1, 1])
+  const assembly = payload.studioAssembly;
+  const id = assembly?.selected;
+  const robotShapes: ModulePreviewShape[] = [];
+  const cx = x(pose.xMeters);
+  const cy = y(pose.yMeters);
+  if (id && id !== 'round' && id !== 'user' && id !== 'ev3') {
+    // Match the saved plan's schematic footprint and J1 angle, not a rover chassis.
+    const yaw = pose.headingRadians + ((assembly.arms[id]?.angles[0] ?? 0) * Math.PI) / 180;
+    const span = x(id === 'arm-articulated-long' ? 0.183 : 0.138);
+    const link = {
+      shape: 'line' as const,
+      x1: cx,
+      y1: cy,
+      x2: cx + Math.cos(yaw) * span,
+      y2: cy - Math.sin(yaw) * span,
+      stroke: '#db8e13',
+      width: x(0.034),
+    };
     robotShapes.push(
-      ...outline(
-        pose.xMeters - (sine * side * robot.wheelTrackMeters) / 2,
-        pose.yMeters + (cosine * side * robot.wheelTrackMeters) / 2,
-        robot.wheelRadiusMeters * 2,
-        robot.wheelWidthMeters,
-        pose.headingRadians,
-        '#334155',
-        1.6,
-      ),
+      ...outline(pose.xMeters, pose.yMeters, 0.144, 0.144, pose.headingRadians, '#25394e', 1.6),
+      { shape: 'circle', cx, cy, r: x(0.053), fill: '#b0c7ca' },
+      link,
     );
-  robotShapes.push({
-    shape: 'line',
-    x1: x(pose.xMeters),
-    y1: y(pose.yMeters),
-    x2: x(pose.xMeters + (cosine * robot.bodyLengthMeters) / 2),
-    y2: y(pose.yMeters + (sine * robot.bodyLengthMeters) / 2),
-    stroke: '#087d9b',
-    width: 2.2,
-  });
-  const sensorX =
-    pose.xMeters + cosine * robot.sensorForwardMeters - sine * robot.sensorLateralMeters;
-  const sensorY =
-    pose.yMeters + sine * robot.sensorForwardMeters + cosine * robot.sensorLateralMeters;
-  robotShapes.push({
-    shape: 'line',
-    x1: x(sensorX),
-    y1: y(sensorY),
-    x2: x(sensorX + Math.cos(pose.headingRadians + robot.sensorHeadingRadians) * 0.08),
-    y2: y(sensorY + Math.sin(pose.headingRadians + robot.sensorHeadingRadians) * 0.08),
-    stroke: '#0d9488',
-    width: 1.2,
-  });
+    if (id === 'arm-parallel') robotShapes.push({ ...link, stroke: '#ffffff', width: x(0.007) });
+    robotShapes.push(
+      { shape: 'circle', cx, cy, r: x(0.024), fill: '#25394e' },
+      { shape: 'circle', cx: link.x2, cy: link.y2, r: x(0.018), fill: '#25394e' },
+    );
+  } else {
+    // Missing slot overrides retain the preset. An explicit null removes the part.
+    const parts = id === 'round' || id === 'user' ? assembly?.rovers?.[id]?.parts : undefined;
+    const cosine = Math.cos(pose.headingRadians);
+    const sine = Math.sin(pose.headingRadians);
+    if (parts?.chassis !== null) {
+      if (id === 'round')
+        robotShapes.push({
+          shape: 'circle',
+          cx,
+          cy,
+          r: x(robot.bodyLengthMeters / 2),
+          fill: '#bcdce9',
+          stroke: '#14638c',
+        });
+      else
+        robotShapes.push(
+          ...outline(
+            pose.xMeters,
+            pose.yMeters,
+            robot.bodyLengthMeters,
+            robot.bodyWidthMeters,
+            pose.headingRadians,
+            id === 'ev3' ? '#274554' : '#087d9b',
+            1.6,
+          ),
+        );
+    }
+    for (const [side, part] of [
+      [-1, parts?.wheelRight],
+      [1, parts?.wheelLeft],
+    ] as const) {
+      if (part === null) continue;
+      robotShapes.push(
+        ...outline(
+          pose.xMeters - (sine * side * robot.wheelTrackMeters) / 2,
+          pose.yMeters + (cosine * side * robot.wheelTrackMeters) / 2,
+          robot.wheelRadiusMeters * 2,
+          robot.wheelWidthMeters,
+          pose.headingRadians,
+          '#334155',
+          1.6,
+        ),
+      );
+    }
+    if (!assembly) {
+      // Preserve the exact legacy ordering and heading marker for stored preview digests.
+      robotShapes.push({
+        shape: 'line',
+        x1: cx,
+        y1: cy,
+        x2: x(pose.xMeters + (cosine * robot.bodyLengthMeters) / 2),
+        y2: y(pose.yMeters + (sine * robot.bodyLengthMeters) / 2),
+        stroke: '#087d9b',
+        width: 2.2,
+      });
+    } else if (parts?.controller !== null) {
+      const offset = robot.bodyLengthMeters * 0.08;
+      robotShapes.push(
+        ...outline(
+          pose.xMeters - cosine * offset,
+          pose.yMeters - sine * offset,
+          robot.bodyLengthMeters * 0.44,
+          robot.bodyWidthMeters * 0.46,
+          pose.headingRadians,
+          id === 'ev3' ? '#adb5b8' : '#00738a',
+          1.4,
+        ),
+      );
+      if (id === 'ev3') robotShapes.push({ shape: 'circle', cx, cy, r: x(0.016), fill: '#bf3027' });
+    }
+    if (parts?.sensor !== null) {
+      const sensorX =
+        pose.xMeters + cosine * robot.sensorForwardMeters - sine * robot.sensorLateralMeters;
+      const sensorY =
+        pose.yMeters + sine * robot.sensorForwardMeters + cosine * robot.sensorLateralMeters;
+      robotShapes.push({
+        shape: 'line',
+        x1: x(sensorX),
+        y1: y(sensorY),
+        x2: x(sensorX + Math.cos(pose.headingRadians + robot.sensorHeadingRadians) * 0.08),
+        y2: y(sensorY + Math.sin(pose.headingRadians + robot.sensorHeadingRadians) * 0.08),
+        stroke: '#0d9488',
+        width: 1.2,
+      });
+    }
+  }
 
   return {
     viewBox: { width: x(field.widthMeters), height: x(field.heightMeters) },
     background: '#f8fbfd',
-    shapes: [...shapes.slice(0, MODULE_PREVIEW_SHAPE_LIMIT - robotShapes.length), ...robotShapes],
+    shapes: (() => {
+      const available = Math.max(0, MODULE_PREVIEW_SHAPE_LIMIT - robotShapes.length);
+      const authored = [shapes[0]!, ...shapes.slice(gridShapeCount)].slice(0, available);
+      const gridBudget = Math.max(0, available - authored.length);
+      return [...authored, ...shapes.slice(1, gridShapeCount).slice(0, gridBudget), ...robotShapes];
+    })(),
   };
 }
 
@@ -266,7 +347,19 @@ export const ROBOTICS_MODULE = defineModule<RoboticsProject>(
     },
   },
   {
-    createEmptyProject: createInitialRoboticsProject,
+    createEmptyProject: () => {
+      const workspace = createStudioBlockWorkspace();
+      return {
+        ...createStudioRoboticsProject(createStudioEmptyField()),
+        studioDrive: {
+          active: true,
+          mode: 'blocks',
+          pythonEdited: false,
+          source: generateStudioBlockPython(workspace),
+          workspace,
+        },
+      };
+    },
     validate: (payload) => {
       const parsed = parseRoboticsProject(payload);
       return parsed.ok

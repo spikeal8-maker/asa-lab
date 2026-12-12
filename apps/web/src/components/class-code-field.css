@@ -1,0 +1,66 @@
+.visibility-field {
+  position: relative;
+  min-width: 0;
+}
+
+.visibility-field > input {
+  min-width: 0;
+  min-height: 44px;
+  padding-inline-end: 48px;
+}
+
+.visibility-field > input::-ms-reveal {
+  display: none;
+}
+
+.visibility-field > .visibility-field-toggle {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  position: absolute;
+  inset-inline-end: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ink-muted);
+  border-radius: 8px;
+}
+
+.visibility-field > .visibility-field-toggle:hover,
+.visibility-field > .visibility-field-toggle:focus-visible {
+  color: var(--primary);
+}
+
+.visibility-field > .visibility-field-toggle:focus-visible {
+  outline-offset: -4px;
+}
+
+.visibility-field-eye {
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 12px;
+  border: 1.6px solid currentColor;
+  border-radius: 50%;
+}
+
+.visibility-field-eye::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.visibility-field > input[type='password'] + button::after {
+  content: '';
+  position: absolute;
+  width: 23px;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+  box-shadow: 0 1px var(--surface);
+  transform: rotate(-45deg);
+}

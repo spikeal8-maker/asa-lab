@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SchematicDocument } from '../../api';
 import { configureProductionLibrary } from '../../electronics/production-manifest-adapter';
 import { createDefaultRoboticsProject } from '../robotics-project';
+import { bareChassis } from '../studio-garage';
 import { createRoboticsWorldV3Document, createRoboticsWorldDocument } from '../world';
 import { ROBOTICS_LOCAL_PROJECT_KEY, useLocalRoboticsProject } from '../use-local-robotics-project';
 
@@ -82,6 +83,127 @@ afterEach(() => {
 });
 
 describe('robotics local project host', () => {
+  it.each(['user', 'round', 'ev3'] as const)(
+    'edits and reopens the %s Studio field without a bound Arduino sensor',
+    async (selected) => {
+      mount();
+      const { world, circuit } = local.getCurrentProject();
+      const sensor = world.bindings.distanceSensorId;
+      if (selected !== 'user') {
+        act(() => {
+          local.host.commitDocument({
+            ...circuit,
+            components: circuit.components.filter((part) => part.id !== sensor),
+            connections: circuit.connections.filter(
+              ({ from, to }) => from.componentId !== sensor && to.componentId !== sensor,
+            ),
+          });
+          expect(local.setWorld(world)).toBe(false);
+        });
+      }
+      const authoredCircuit = local.getCurrentProject().circuit;
+      act(() => {
+        expect(local.setStudioDrive({ active: true, source: 'motors.stop()' })).toBe(true);
+        expect(
+          local.setStudioAssembly({
+            version: 1,
+            selected,
+            arms: {},
+            ...(selected === 'user' ? { rovers: { user: bareChassis('user') } } : {}),
+          }),
+        ).toBe(true);
+      });
+      expect(currentDocument().components.some((part) => part.id === sensor)).toBe(false);
+      const before = local.getCurrentProject();
+      const field = { ...before.world.field, gridMeters: 0.2 };
+      act(() => {
+        expect(local.setWorld({ ...before.world, field })).toBe(true);
+      });
+      expect(local.getCurrentProject().world.field).toEqual(field);
+      expect(local.getCurrentProject().circuit).toBe(before.circuit);
+      act(() => {
+        expect(local.host.undo()).toBe(true);
+        expect(local.getCurrentProject()).toEqual(before);
+        expect(local.host.redo()).toBe(true);
+      });
+      await act(async () => local.host.saveNow());
+      act(() => {
+        expect(local.openSavedProject()).toBe(true);
+      });
+      expect(local.getCurrentProject().world.field).toEqual(field);
+      expect(local.getCurrentProject().circuit).toEqual(authoredCircuit);
+    },
+  );
+
+  it('rejects invalid geometry and implicit field version changes in Studio', () => {
+    mount();
+    act(() => {
+      expect(local.setStudioDrive({ active: true, source: 'motors.stop()' })).toBe(true);
+    });
+    const project = local.getCurrentProject();
+    const { world } = project;
+    act(() => {
+      expect(local.setWorld(createRoboticsWorldDocument())).toBe(false);
+      const outside = { ...world.initialPose, xMeters: -1 };
+      expect(local.setWorld({ ...world, initialPose: outside })).toBe(false);
+    });
+    expect(local.getCurrentProject()).toBe(project);
+  });
+
+  it('keeps Arduino calibration across cosmetic edits and a saved Studio session', async () => {
+    mount();
+    const world = local.getCurrentProject().world;
+    const manual = { ...world.robot, wheelTrackMeters: 0.18, sensorHeadingRadians: 0.2 };
+    act(() => {
+      expect(local.setWorld({ ...world, robot: manual })).toBe(true);
+      expect(local.setStudioAssembly({ version: 1, selected: 'user', arms: {} })).toBe(true);
+    });
+    expect(local.getCurrentProject().world.robot).toEqual(manual);
+    const program = { active: true, source: 'motors.stop()' };
+    act(() => expect(local.setStudioDrive(program)).toBe(true));
+    const active = local.getCurrentProject();
+    expect(active.world.robot.wheelTrackMeters).toBeCloseTo(0.1252, 8);
+    expect(active.arduinoRobot).toEqual(manual);
+    await act(async () => local.host.saveNow());
+    act(() => expect(local.openSavedProject()).toBe(true));
+    expect(local.getCurrentProject()).toEqual(active);
+    act(() => expect(local.setStudioDrive({ ...program, active: false })).toBe(true));
+    expect(local.getCurrentProject().world.robot).toEqual(manual);
+    expect(local.getCurrentProject().arduinoRobot).toBeUndefined();
+  });
+
+  it('materialises the legacy four-cell TT and preserves it when editing and reopening', async () => {
+    const project = createDefaultRoboticsProject();
+    localStorage.setItem(
+      ROBOTICS_LOCAL_PROJECT_KEY,
+      JSON.stringify({
+        ...project,
+        studioDrive: { active: true, source: 'motors.stop()' },
+      }),
+    );
+    mount();
+    const initial = local.getCurrentProject();
+    expect(initial.studioAssembly?.rovers?.user?.parts?.battery).toBe('battery-4aa');
+    expect(initial.world.robot.wheelTrackMeters).toBeCloseTo(0.1252, 8);
+    const supply = () => currentDocument().components.find((item) => item.id === 'battery');
+    expect(supply()?.componentTypeId).toBe('battery-holder-aa-4');
+    const before = supply();
+    const assembly = initial.studioAssembly!;
+    act(() =>
+      expect(
+        local.setStudioAssembly({
+          ...assembly,
+          rovers: { user: { ...assembly.rovers?.user, explode: 0.5 } },
+        }),
+      ).toBe(true),
+    );
+    await act(async () => local.host.saveNow());
+    act(() => expect(local.openSavedProject()).toBe(true));
+    expect(supply()).toEqual(before);
+    expect(local.getCurrentProject().world.robot).toEqual(initial.world.robot);
+    expect(local.getCurrentProject().arduinoRobot).toEqual(project.world.robot);
+  });
+
   it('opens historical v2 unchanged and upgrades only explicitly without Undo restoring v2', async () => {
     const legacy = {
       ...createDefaultRoboticsProject(),

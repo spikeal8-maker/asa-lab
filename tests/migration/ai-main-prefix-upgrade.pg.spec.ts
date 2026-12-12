@@ -99,6 +99,27 @@ const expectedPending = [
   '0318', // Operational overview with aligned Moscow intervals and measured activity.
   '0319', // Function-local JIT at the measured canonical read boundaries.
   '0320', // Authorized own progress summary; no identity or score writes.
+  '0321', // Qualified ordinary Account admission identity, preserving retained history.
+  '0322', // Authorized learner-safe group rank and avatar pages, no scoring rewrite.
+  '0323', // Project duplicate origin and copy receipt boundary (canonical main).
+  '0324', // Classroom merit history and revocation read (canonical main).
+  '0325', // Direct written assignments reuse the academic submission chain.
+  '0326', // Allow large PDF task attachments.
+  '0327', // Expand supported task attachment formats.
+  '0328', // Safe Mode blocks new publications and retroactive public reads.
+  '0329', // Dated journal corrections can omit a reason.
+  '0330', // Aggregate AI usage and new registrations over the dashboard window.
+  '0331', // Limit session revocation to the removed classroom seat.
+  '0332', // Additive dashboard site activity and scoped aggregate.
+  '0333', // Freeze new grading for removed classroom seats.
+  '0334', // Independent local llama.cpp settings, admission and bounded history.
+  '0335', // Resolve a visible classroom project to its exact submission.
+  '0336', // Open one saved revision of a visible free project.
+  '0337', // Effective Safe Mode in the learner's class list.
+  '0338', // Exact private classroom copy provenance and distribution guards.
+  '0339', // Private, exact StudentSeat publication review.
+  '0340', // Project card dates, activity and scoped CRM previews.
+  '0341', // Immutable ComfyUI profiles, frozen image jobs and guarded publication.
 ];
 
 interface Identity {

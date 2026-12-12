@@ -1,3 +1,13 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createStudioEmptyField } from '@asa-lab/robotics/world-document';
+import { RobotObjectInspector } from '../RobotObjectInspector';
+import {
+  FIELD_CATALOG,
+  buildCatalogBall,
+  buildCatalogBody,
+  buildCatalogWall,
+} from '../field-object-presets';
 import { describe, expect, it } from 'vitest';
 import {
   createRoboticsBall,
@@ -23,7 +33,8 @@ function document(): RoboticsWorldDocument {
           headingRadians: Math.PI / 6,
         },
       ],
-      balls: [createRoboticsBall('ball-1', { xMeters: 0.8, yMeters: 0.9 })],
+      // Keep the authored sample clear of the now-centered robot (0.9, 0.9).
+      balls: [createRoboticsBall('ball-1', { xMeters: 0.8, yMeters: 1.2 })],
       floorMarks: [
         createRoboticsFloorMark('line', 'line-1', { xMeters: 0.2, yMeters: 0.25 }),
         createRoboticsFloorMark('area', 'area-1', { xMeters: 0.6, yMeters: 1.2 }),
@@ -304,5 +315,76 @@ describe('Atomic scene validation including complete extents', () => {
       field: { ...world.field, balls: [{ ...world.field.balls[0], id: '__proto__' }] },
     };
     expect(parseRoboticsWorldDocument(named)).toEqual({ ok: true, world: named });
+  });
+});
+
+describe('Studio v29 physical catalogue in the Lab world document', () => {
+  const position = { xMeters: 0.4, yMeters: 0.9 };
+  it.each(FIELD_CATALOG.filter((item) => item.studio))(
+    'creates, saves and reopens $id with source dimensions, finish and mass',
+    (item) => {
+      const world = createStudioEmptyField();
+      const spec = item.studio!;
+      const field = { ...world.field };
+      if (item.kind === 'ball') {
+        const ball = buildCatalogBall('sample', position, item);
+        field.balls = [ball];
+        if (spec.kind !== 'ball') throw new Error('Несогласованный тип предмета');
+        expect(ball.radiusMeters).toBe(spec.diameterMm / 2000);
+      } else if (item.kind === 'wall') {
+        const wall = buildCatalogWall('sample', position, item);
+        field.obstacles = [wall];
+        expect(wall).toMatchObject({
+          widthMeters: 0.3,
+          heightMeters: 0.018,
+          verticalHeightMeters: 0.12,
+        });
+        expect(wall.massKg).toBeCloseTo(0.3888, 12);
+      } else {
+        const body = buildCatalogBody(item.kind, 'sample', position, item);
+        field.bodies = [body];
+        if (spec.kind !== 'box' && spec.kind !== 'can')
+          throw new Error('Несогласованный тип предмета');
+        expect(body.heightMeters).toBe(spec.heightMm / 1000);
+        if (spec.kind === 'box')
+          expect(body).toMatchObject({
+            widthMeters: spec.widthMm / 1000,
+            depthMeters: spec.depthMm / 1000,
+          });
+        else if (spec.kind === 'can')
+          expect(body).toMatchObject({ radiusMeters: spec.diameterMm / 2000 });
+      }
+      const source = { ...world, field };
+      expect(parseRoboticsWorldDocument(JSON.parse(JSON.stringify(source)))).toEqual({
+        ok: true,
+        world: source,
+      });
+      expect([...field.balls, ...field.bodies, ...field.obstacles][0]).toMatchObject({
+        label: item.label,
+        massKg: spec.massKg,
+        appearance: spec.appearance,
+      });
+    },
+  );
+  it('keeps fractional grams visible and editable without changing a specimen on blur', () => {
+    const item = FIELD_CATALOG.find((entry) => entry.id === 'foam-30')!;
+    const body = buildCatalogBody('box', 'foam', position, item);
+    const world = createStudioEmptyField();
+    const markup = renderToStaticMarkup(
+      createElement(RobotObjectInspector, {
+        world: { ...world, field: { ...world.field, bodies: [body] } },
+        selection: 'body:foam',
+        running: false,
+        onCommit: () => true,
+        onError: () => {},
+        onRotate: () => {},
+        onDuplicate: () => {},
+        onRemove: () => {},
+      }),
+    );
+    expect(markup).toContain('0,945 г');
+    expect(markup).toContain('value="0.945"');
+    expect(markup).toContain('Вспененный полимер');
+    expect(markup).toContain('step="0.001"');
   });
 });

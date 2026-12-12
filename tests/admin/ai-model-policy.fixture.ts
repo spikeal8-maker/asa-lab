@@ -39,7 +39,7 @@ export async function publishFixturePolicy(runtime: pg.Pool, actor: string, mode
 /** Current SQL boundaries for the older PG race fixtures; no synthetic receipts. */
 export const fixtureChatSql = `SELECT ai_generation_begin($1,$2,$3,jsonb_build_object('text',$4::text,'model',NULL,'source',NULL,'uploads','[]'::jsonb,'webSearchMode',NULL,'weatherCity',NULL),(ai_generation_policy_runtime()->>'defaultModel')::varchar,(ai_generation_policy_runtime()->>'revision')::bigint,(SELECT configuration_version FROM ai_runtime_config())) AS admitted`;
 export const fixtureAttachmentSql = `SELECT ai_generation_begin($1,$2,$3,jsonb_build_object('text',$4::text,'model',NULL,'source',NULL,'uploads',to_jsonb($6::uuid[]),'webSearchMode',NULL,'weatherCity',NULL),(ai_generation_policy_runtime()->>'defaultModel')::varchar,(ai_generation_policy_runtime()->>'revision')::bigint,$5::bigint) AS admitted`;
-export const fixtureRegenerationSql = `SELECT ai_generation_begin($1,$2,$3,jsonb_build_object('text','','model','gpt-5-mini','source',$4::text,'uploads','[]'::jsonb,'webSearchMode',NULL,'weatherCity',NULL),'gpt-5-mini',(ai_generation_policy_runtime()->>'revision')::bigint,$5::bigint) AS admitted`;
+export const fixtureRegenerationSql = `SELECT ai_generation_begin($1,$2,$3,jsonb_build_object('text','','model','gpt-6-luna','source',$4::text,'uploads','[]'::jsonb,'webSearchMode',NULL,'weatherCity',NULL),'gpt-6-luna',(ai_generation_policy_runtime()->>'revision')::bigint,$5::bigint) AS admitted`;
 
 /** History probes need retained pre-journal shapes, but must admit with today's real guards.
  * All temporary global settings and these test rows roll back together after the assertions.

@@ -1,0 +1,73 @@
+.studio-hardware {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  max-height: 100%;
+  overflow: auto;
+  padding: clamp(12px, 2vw, 26px);
+  background: #f6fafc;
+  color: #17384b;
+  font: 14px/1.5 system-ui;
+}
+.studio-hardware strong {
+  font-size: 17px;
+}
+.studio-hardware dl {
+  max-width: 560px;
+  background: white;
+  border: 1px solid #d5e0e7;
+  border-radius: 10px;
+  padding: 0 12px;
+}
+.studio-hardware dl div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 0;
+}
+.studio-hardware dl div + div {
+  border-top: 1px solid #e6edf2;
+}
+.studio-hardware dt {
+  min-width: 30px;
+  text-align: center;
+  background: #e1f3ef;
+  color: #116e5d;
+  border-radius: 6px;
+  padding: 3px;
+  font-weight: 700;
+}
+.studio-hardware dd {
+  margin: 0;
+}
+.studio-s3-color {
+  display: inline-block;
+  vertical-align: middle;
+  width: 1em;
+  height: 1em;
+  margin: 0 0.4em;
+  border: 1px solid #678194;
+  border-radius: 3px;
+}
+.studio-joint-label {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.studio-part-facts {
+  display: grid;
+  gap: 4px;
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.35;
+  color: #274b63;
+}
+.studio-part-facts a {
+  display: block;
+  color: #07668d;
+  text-underline-offset: 2px;
+}

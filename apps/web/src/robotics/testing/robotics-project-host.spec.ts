@@ -2,8 +2,13 @@
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createInitialRoboticsProject } from '@asa-lab/robotics/document';
+import {
+  createInitialRoboticsProject,
+  STUDIO_DRIVE_MAX_SOURCE_LENGTH,
+  type StudioAssemblyDocument,
+} from '@asa-lab/robotics/document';
 import { api, type ApiResult, type Project, type ProjectDraft } from '../../api';
+import * as diagnostics from '../../client-diagnostics';
 import {
   localProjectDraftKey,
   readLocalProjectDraft,
@@ -11,6 +16,7 @@ import {
 } from '../../modules/project-local-draft';
 import { projectDraftMutationIdSync } from '../../modules/project-draft-mutation';
 import { toRoboticsWebProject, type RoboticsProject } from '../robotics-project';
+import { StudioAssemblyInspector } from '../StudioAssemblyInspector';
 import {
   useOpenRoboticsProject,
   useRoboticsProject,
@@ -71,12 +77,18 @@ let host: ReturnType<typeof useRoboticsProject>;
 const spyOnSaveDraft = () => vi.spyOn(api, 'saveDraft');
 let saves: ReturnType<typeof spyOnSaveDraft>;
 
-function mount(opened = opening(), userId = owner, seat = false): void {
+function mount(opened = opening(), userId = owner, seat = false, inspector = false): void {
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
   function Harness() {
     host = useRoboticsProject(opened, userId, seat);
+    if (inspector)
+      return createElement(StudioAssemblyInspector, {
+        active: false,
+        value: host.robotProject.studioAssembly,
+        onCommit: host.setStudioAssembly,
+      });
     return createElement('output', null, host.host.saveStatus);
   }
   act(() => root!.render(createElement(Harness)));
@@ -104,6 +116,7 @@ function editField(): void {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.spyOn(diagnostics, 'reportClientDiagnostic').mockImplementation(() => {});
   localStorage.clear();
   sessionStorage.clear();
   saves = spyOnSaveDraft().mockImplementation(async (projectId, document, baseRevision) => ({
@@ -130,6 +143,239 @@ afterEach(() => {
 });
 
 describe('account robotics whole-document project host', () => {
+  it('rejects oversize C++ and Python buffers before recording or saving the authored program', () => {
+    mount();
+    const before = host.getCurrentProject();
+    const oversized = 'x'.repeat(STUDIO_DRIVE_MAX_SOURCE_LENGTH + 1);
+    for (const draft of [
+      { active: true, mode: 'cpp' as const, source: '', cppSource: oversized },
+      { active: true, mode: 'python' as const, source: oversized },
+    ])
+      expect(host.setStudioDrive(draft)).toBe(false);
+    expect(host.getCurrentProject()).toBe(before);
+    expect(host.hasUnsavedChanges()).toBe(false);
+    expect(saves).not.toHaveBeenCalled();
+  });
+
+  it('groups intermediate joint inputs into one undoable pose and retains the imported long-reach profile', () => {
+    const opened = opening();
+    const selected: StudioAssemblyDocument = {
+      version: 1,
+      selected: 'arm-articulated-long',
+      arms: {},
+    };
+    mount(
+      {
+        ...opened,
+        draft: {
+          ...opened.draft,
+          document: { ...opened.draft.document, studioAssembly: selected },
+        },
+      },
+      owner,
+      false,
+      true,
+    );
+    const joint = container.querySelector<HTMLInputElement>('input[aria-label="Основание"]')!;
+    const setRange = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    act(() => {
+      joint.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    });
+    for (const degrees of ['17', '31', '48']) {
+      act(() => {
+        setRange.call(joint, degrees);
+        joint.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(host.getCurrentProject().studioAssembly).toEqual(selected);
+    }
+    act(() => {
+      joint.dispatchEvent(new Event('pointerup', { bubbles: true }));
+    });
+    expect(host.getCurrentProject().studioAssembly?.arms['arm-articulated-long']?.angles[0]).toBe(
+      48,
+    );
+    act(() => host.host.undo());
+    expect(host.getCurrentProject().studioAssembly).toEqual(selected);
+    const choice = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Модель робота"]',
+    )!;
+    act(() => {
+      choice.value = 'round';
+      choice.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(host.getCurrentProject().studioAssembly?.selected).toBe('round');
+    expect([...choice.options].some((option) => option.value === 'arm-articulated-long')).toBe(
+      true,
+    );
+  });
+
+  it('saves explored assemblies as one project revision and restores their authored configuration on reopen', async () => {
+    const opened = opening();
+    mount(opened);
+    const selected: StudioAssemblyDocument = {
+      version: 1,
+      selected: 'arm-articulated-long',
+      arms: {},
+    };
+    const posed: StudioAssemblyDocument = {
+      ...selected,
+      arms: {
+        'arm-articulated-long': {
+          angles: [30, 10, -10, 20, 35],
+          tool: 'pen',
+          gripper: 0.5,
+          toolActive: true,
+        },
+      },
+    };
+    act(() => {
+      expect(host.setStudioAssembly(selected)).toBe(true);
+      expect(host.setStudioAssembly(posed)).toBe(true);
+      expect(host.setStudioAssembly({ ...posed, selected: 'round' })).toBe(true);
+    });
+    act(() => host.host.undo());
+    expect(host.getCurrentProject().studioAssembly).toEqual(posed);
+    expect(host.getCurrentProject().world).toEqual(opened.draft.document.world);
+    act(() => host.host.undo());
+    expect(host.getCurrentProject().studioAssembly).toEqual(selected);
+    act(() => host.host.redo());
+    expect(host.getCurrentProject().studioAssembly).toEqual(posed);
+    expect(host.getCurrentProject().world).toEqual(opened.draft.document.world);
+    act(() => host.host.redo());
+    const authored = host.getCurrentProject();
+    expect(authored.studioAssembly).toEqual({ ...posed, selected: 'round' });
+    expect(authored.world).toEqual({
+      ...opened.draft.document.world,
+      robot: {
+        bodyLengthMeters: 0.16,
+        bodyWidthMeters: 0.16,
+        wheelRadiusMeters: 0.021,
+        wheelWidthMeters: 0.019,
+        wheelTrackMeters: 0.114,
+        sensorForwardMeters: 0.069,
+        sensorLateralMeters: 0,
+        sensorHeadingRadians: 0,
+      },
+    });
+    expect(authored.circuit).toEqual(opened.draft.document.circuit);
+    expect(saves).not.toHaveBeenCalled();
+    await act(async () => {
+      expect(await host.saveAll()).toBe(true);
+    });
+    expect(saves).toHaveBeenCalledTimes(1);
+    expect(saves.mock.calls[0]!.slice(0, 3)).toEqual([id, authored, 1]);
+    expect(host.getSavedRevision()).toBe(2);
+    unmount();
+    mount({
+      ...opened,
+      draft: { ...opened.draft, document: structuredClone(authored), revision: 2 },
+    });
+    expect(host.getCurrentProject().studioAssembly).toEqual(authored.studioAssembly);
+    expect(host.getCurrentProject().world).toEqual(authored.world);
+    expect(host.getSavedRevision()).toBe(2);
+    expect(host.hasUnsavedChanges()).toBe(false);
+    expect(saves).toHaveBeenCalledTimes(1);
+  });
+
+  it('saves a renamed project on the minute without an early PATCH or redundant draft PUT', async () => {
+    mount();
+    act(() => host.host.setProjectTitle('Название без лишних запросов'));
+    expect(host.host.saveStatus).toBe('dirty');
+    expect(
+      localStorage.getItem(`asa-lab:robotics:pending-title:account:${owner}:${id}`),
+    ).not.toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(59_999));
+    expect(api.renameProject).not.toHaveBeenCalled();
+    expect(saves).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(api.renameProject).toHaveBeenCalledTimes(1);
+    expect(saves).not.toHaveBeenCalled();
+    expect(host.host.saveStatus).toBe('saved');
+    expect(
+      localStorage.getItem(`asa-lab:robotics:pending-title:account:${owner}:${id}`),
+    ).toBeNull();
+  });
+
+  it('restores a title edited only in the browser cache without contacting the server', () => {
+    mount();
+    act(() => host.host.setProjectTitle('Восстановленное локальное название'));
+    unmount();
+    mount();
+    expect(host.host.projectTitle).toBe('Восстановленное локальное название');
+    expect(host.host.saveStatus).toBe('dirty');
+    expect(api.renameProject).not.toHaveBeenCalled();
+    expect(saves).not.toHaveBeenCalled();
+  });
+  it('waits a full minute from the first edit, even during continuous editing', async () => {
+    mount();
+    act(() => editField());
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(saves).not.toHaveBeenCalled();
+
+    act(() => editCode('void setup(){} void loop(){delay(1001);}'));
+    await act(async () => vi.advanceTimersByTimeAsync(29_999));
+    expect(saves).not.toHaveBeenCalled();
+    expect(host.host.saveStatus).toBe('dirty');
+
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(saves).toHaveBeenCalledTimes(1);
+    expect(saves.mock.calls[0]![1]).toEqual(host.getCurrentProject());
+    expect(host.host.saveStatus).toBe('saved');
+
+    act(() => editCode('void setup(){} void loop(){delay(1003);}'));
+    await act(async () => vi.advanceTimersByTimeAsync(59_999));
+    expect(saves).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(saves).toHaveBeenCalledTimes(2);
+  });
+
+  it('saves only one snapshot per automatic tick while more edits arrive in flight', async () => {
+    mount();
+    const first = deferred<SaveReply>();
+    saves.mockImplementationOnce(() => first.promise);
+    act(() => editCode('void setup(){} void loop(){delay(1002);}'));
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(saves).toHaveBeenCalledTimes(1);
+    const sent = structuredClone(host.getCurrentProject());
+
+    act(() => editField());
+    await act(async () => {
+      first.resolve(acknowledged(sent, 2));
+      await Promise.resolve();
+    });
+    expect(saves).toHaveBeenCalledTimes(1);
+    expect(host.host.saveStatus).toBe('dirty');
+    await act(async () => vi.advanceTimersByTimeAsync(59_999));
+    expect(saves).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(saves).toHaveBeenCalledTimes(2);
+    expect(saves.mock.calls[1]![1]).toEqual(host.getCurrentProject());
+  });
+
+  it('caches dirty edits locally without sending extra writes when hidden or unloaded', async () => {
+    mount();
+    act(() => editField());
+    expect(readLocalProjectDraft(localStorage, id, 'robotics', owner, 'account')).not.toBeNull();
+
+    act(() => window.dispatchEvent(new Event('pagehide')));
+    expect(saves).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(59_999));
+    expect(saves).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(saves).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows an explicit Save immediately and cancels the pending minute', async () => {
+    mount();
+    act(() => editField());
+    await act(async () => {
+      expect(await host.saveAll()).toBe(true);
+    });
+    expect(saves).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(120_000));
+    expect(saves).toHaveBeenCalledTimes(1);
+  });
+
   it('accepts a semantically equal JSONB acknowledgement with reordered nested object keys', async () => {
     const reverseKeys = (value: unknown): unknown =>
       Array.isArray(value)
@@ -325,6 +571,11 @@ describe('account robotics whole-document project host', () => {
       editCode('void setup(){} void loop(){delay(71);}');
       expect(await host.saveAll()).toBe(false);
     });
+    expect(diagnostics.reportClientDiagnostic).toHaveBeenCalledExactlyOnceWith(
+      'autosave_failed',
+      'robotics',
+      { phase: 'save', httpStatus: 409 },
+    );
     const authored = structuredClone(host.getCurrentProject());
     const remote = {
       ...opened,

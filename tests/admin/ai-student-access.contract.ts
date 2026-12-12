@@ -102,13 +102,13 @@ export function aiStudentAccessContract(database: () => { admin: pg.Pool; runtim
       {
         enabled: true,
         provider: 'openai',
-        model: 'gpt-5-mini',
+        model: 'gpt-6-luna',
         apiKey: 'sk-access-tests-only-0000000',
         paidOperationsPerHour: 1000,
       },
       randomUUID(),
     );
-    await publishFixtureModels(service, f.teacher.principal_id, ['gpt-5-mini']);
+    await publishFixtureModels(service, f.teacher.principal_id, ['gpt-6-luna']);
     async function policy(update: Record<string, unknown>) {
       const current = await access.classroom(f.teacher.principal_id, f.classroomId);
       return access.saveClassroom(f.teacher.principal_id, f.classroomId, {
@@ -374,7 +374,7 @@ export function aiStudentAccessContract(database: () => { admin: pg.Pool; runtim
         f.seatId,
       ]);
       await expect(f.access.owner(f.principalId, null)).rejects.toMatchObject({ status: 403 });
-    });
+    }, 20_000); // Real PostgreSQL rating projections can exceed Vitest's 5s default on CI.
 
     it('keeps the same school owner after canonical Account link and rechecks unlink on every request', async () => {
       const f = await fixture();

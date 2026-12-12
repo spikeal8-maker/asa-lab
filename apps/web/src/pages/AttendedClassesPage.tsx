@@ -1,9 +1,12 @@
+import { EssayResponseEditor } from '../components/EssayResponseEditor';
 import { FileResponseEditor } from '../components/FileResponseEditor';
+import { QuizResponsePlayer } from '../components/QuizResponsePlayer';
 import { openAssignmentWork, submitSavedAssignment } from '../learning/submit-saved-assignment';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type AttendedClass, type SeatAssignment } from '../api';
 import { AssignmentView } from '../components/AssignmentView';
 import { SeatCourses } from '../components/SeatCourses';
+import { ClassCodeField } from '../components/ClassCodeField';
 import { ClassroomJoinRequests } from '../components/ClassroomJoinRequests';
 import { LearningNotificationPreferences } from '../components/LearningNotificationPreferences';
 import { StudentJournalResults } from '../components/StudentJournalResults';
@@ -45,6 +48,7 @@ export function AttendedClassesPage({
     readonly (SeatAssignment & { classroomTitle: string })[]
   >([]);
   const [code, setCode] = useState('');
+  const [showCode, setShowCode] = useState(true);
   const [busy, setBusy] = useState(false);
   const starter = useRef(new AtomicLearningStarter());
   const [error, setError] = useState<string | null>(null);
@@ -98,6 +102,7 @@ export function AttendedClassesPage({
       return;
     }
     setCode('');
+    setShowCode(true);
     setNotice(
       result.data.alreadyMember
         ? `Вы уже учитесь в классе «${result.data.classroom.title}».`
@@ -168,13 +173,14 @@ export function AttendedClassesPage({
               <form className="attended-join" onSubmit={(event) => void join(event)}>
                 <label htmlFor="attend-code">Код класса</label>
                 <div>
-                  <input
+                  <ClassCodeField
                     id="attend-code"
                     value={code}
+                    visible={showCode}
                     maxLength={11}
                     disabled={busy}
-                    placeholder="ABC DEF 234"
-                    onChange={(event) => setCode(event.target.value.toUpperCase())}
+                    onChange={setCode}
+                    onVisibilityChange={setShowCode}
                   />
                   <button
                     type="submit"
@@ -218,6 +224,15 @@ export function AttendedClassesPage({
                   <div>
                     <strong>{entry.classroomTitle}</strong>
                     <span>Преподаватель: {entry.teacherDisplayName}</span>
+                    {typeof entry.safeMode === 'boolean' ? (
+                      <div>
+                        <small>
+                          {entry.safeMode
+                            ? 'Безопасный режим включён'
+                            : 'Безопасный режим выключен'}
+                        </small>
+                      </div>
+                    ) : null}
                     <button
                       type="button"
                       className="btn-secondary"
@@ -291,7 +306,12 @@ export function AttendedClassesPage({
                 className={openId === assignment.id ? 'is-open' : undefined}
                 onClick={(event) => {
                   const target = event.target as HTMLElement;
-                  if (target.closest('button, a, input, label, .file-response')) return;
+                  if (
+                    target.closest(
+                      'button, a, input, label, textarea, .essay-response, .file-response, .quiz-player',
+                    )
+                  )
+                    return;
                   openAssignment(openId === assignment.id ? null : assignment.id);
                 }}
               >
@@ -359,9 +379,29 @@ export function AttendedClassesPage({
                           ) : null
                         }
                       />
+                      {assignment.activityKind === 'essay' &&
+                      assignment.activityRunId &&
+                      assignment.activityVersionId ? (
+                        <EssayResponseEditor
+                          key={assignment.activityRunId}
+                          activityRunId={assignment.activityRunId}
+                          activityVersionId={assignment.activityVersionId}
+                          onChanged={load}
+                          onRegisterLeaveGuard={registerFileGuard}
+                        />
+                      ) : null}
                       {assignment.activityKind === 'file' && assignment.activityRunId ? (
                         <FileResponseEditor
                           activityRunId={assignment.activityRunId}
+                          onChanged={load}
+                          onRegisterLeaveGuard={registerFileGuard}
+                        />
+                      ) : null}
+                      {assignment.activityKind === 'quiz' && assignment.activityRunId ? (
+                        <QuizResponsePlayer
+                          key={assignment.activityRunId}
+                          activityRunId={assignment.activityRunId}
+                          renderedTaskBlocks={assignment.blocks ?? null}
                           onChanged={load}
                           onRegisterLeaveGuard={registerFileGuard}
                         />
@@ -414,14 +454,27 @@ export function AttendedClassesPage({
                             : 'Сдать'}
                       </button>
                     </>
-                  ) : assignment.activityKind === 'file' && assignment.activityRunId ? (
+                  ) : assignment.activityKind === 'quiz' && assignment.activityRunId ? (
                     openId !== assignment.id ? (
                       <button
                         type="button"
                         className="portal-create-button"
                         onClick={() => openAssignment(assignment.id)}
                       >
-                        Открыть файловый ответ
+                        Открыть тест
+                      </button>
+                    ) : null
+                  ) : (assignment.activityKind === 'file' || assignment.activityKind === 'essay') &&
+                    assignment.activityRunId ? (
+                    openId !== assignment.id ? (
+                      <button
+                        type="button"
+                        className="portal-create-button"
+                        onClick={() => openAssignment(assignment.id)}
+                      >
+                        {assignment.activityKind === 'essay'
+                          ? 'Открыть письменный ответ'
+                          : 'Открыть файловый ответ'}
                       </button>
                     ) : null
                   ) : assignment.activityRunId ? (

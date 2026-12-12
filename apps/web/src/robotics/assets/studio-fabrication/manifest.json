@@ -1,0 +1,415 @@
+{
+  "chassis-user-platform": [
+    {
+      "filename": "user-platform-200x138x4-v21.stl",
+      "label": "Пластина v21 · STL",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "user-platform-200x138x4-v21.dxf",
+      "label": "Контуры v21 · DXF",
+      "kind": "fabrication"
+    }
+  ],
+  "chassis-user-platform-wide": [
+    {
+      "filename": "user-platform-200x148x4-v21.stl",
+      "label": "Пластина v21 · STL",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "user-platform-200x148x4-v21.dxf",
+      "label": "Контуры v21 · DXF",
+      "kind": "fabrication"
+    }
+  ],
+  "range-eye-holder-hcsr04-v7": [
+    {
+      "filename": "range-eye-holder-hcsr04-v7.stl",
+      "label": "STL · целая деталь",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "range-eye-holder-hcsr04-v7.step",
+      "label": "STEP · редактируемая деталь",
+      "kind": "fabrication"
+    }
+  ],
+  "range-eye-holder-ping-v7": [
+    {
+      "filename": "range-eye-holder-ping-v7.stl",
+      "label": "STL · целая деталь",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "range-eye-holder-ping-v7.step",
+      "label": "STEP · редактируемая деталь",
+      "kind": "fabrication"
+    }
+  ],
+  "board-spacer-4-v7": [
+    {
+      "filename": "board-spacer-4-v7.stl",
+      "label": "STL · целая деталь",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "board-spacer-4-v7.step",
+      "label": "STEP · редактируемая деталь",
+      "kind": "fabrication"
+    }
+  ],
+  "chassis-user-oval": [
+    {
+      "filename": "oval-platform-212x152x3.stl",
+      "label": "STL · целая деталь",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "oval-platform-212x152x3.dxf",
+      "label": "DXF · акрил 1:1",
+      "kind": "fabrication"
+    }
+  ],
+  "mount-user-tt": [
+    {
+      "filename": "user-tt-bracket.stl",
+      "label": "STL · целая деталь",
+      "kind": "fabrication"
+    }
+  ],
+  "caster-riser-user": [
+    {
+      "filename": "user-caster-spacer-10.stl",
+      "label": "STL · целая деталь",
+      "kind": "fabrication"
+    }
+  ],
+  "topPlate-user": [
+    {
+      "filename": "mounting-deck-110x130x3.stl",
+      "label": "STL · целая деталь",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "mounting-deck-110x130x3.dxf",
+      "label": "DXF · акрил 1:1",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "mounting-deck-110x130x3.step",
+      "label": "STEP · редактируемая деталь",
+      "kind": "fabrication"
+    }
+  ],
+  "caster-adapter-v5": [
+    {
+      "filename": "caster-adapter-45x40x2.stl",
+      "label": "STL · целая деталь",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "caster-adapter-45x40x2.dxf",
+      "label": "DXF · акрил 1:1",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "caster-adapter-45x40x2.step",
+      "label": "STEP · редактируемая деталь",
+      "kind": "fabrication"
+    }
+  ],
+  "servo-adapter-oval-v5": [
+    {
+      "filename": "servo-adapter-oval-60x50x2.stl",
+      "label": "STL · целая деталь",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "servo-adapter-oval-60x50x2.dxf",
+      "label": "DXF · акрил 1:1",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "servo-adapter-oval-60x50x2.step",
+      "label": "STEP · редактируемая деталь",
+      "kind": "fabrication"
+    }
+  ],
+  "pusher-arm-v6": [
+    {
+      "filename": "pusher-arm-70-v6.stl",
+      "label": "STL · целая деталь",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "pusher-arm-70-v6.step",
+      "label": "STEP · редактируемая деталь",
+      "kind": "fabrication"
+    }
+  ],
+  "chassis-round-160": [
+    {
+      "filename": "round-160-plate-v21.stl",
+      "label": "Пластина v21 · STL",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "round-160-plate-v21.dxf",
+      "label": "Контуры v21 · DXF",
+      "kind": "fabrication"
+    }
+  ],
+  "topPlate-round-160": [
+    {
+      "filename": "round-160-plate-v21.stl",
+      "label": "Пластина v21 · STL",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "round-160-plate-v21.dxf",
+      "label": "Контуры v21 · DXF",
+      "kind": "fabrication"
+    }
+  ],
+  "mount-n20-round": [
+    {
+      "filename": "round-n20-clamp-v9.stl",
+      "label": "Замыкающий кронштейн N20 · 1 шт.",
+      "kind": "fabrication"
+    }
+  ],
+  "caster-riser-round": [
+    {
+      "filename": "round-caster-riser-v9.stl",
+      "label": "Проставка опоры · 12,7 мм",
+      "kind": "fabrication"
+    }
+  ],
+  "wheel-n20-42": [
+    {
+      "filename": "round-wheel-42-solid-v9.stl",
+      "label": "Колесо Ø42 × 19 мм · целиком",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "round-wheel-42-hub-v9.stl",
+      "label": "Диск колеса · D3",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "round-wheel-42-tyre-v9.stl",
+      "label": "Шина Ø42 мм · гибкий материал",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "round-d3-fit-coupon-v9.stl",
+      "label": "Пробник D3 · 3,0 / 3,1 / 3,2 мм",
+      "kind": "fabrication"
+    }
+  ],
+  "topPlate-user-copy": [
+    {
+      "filename": "user-platform-200x138x4-v21.stl",
+      "label": "Пластина v21 · STL",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "user-platform-200x138x4-v21.dxf",
+      "label": "Контуры v21 · DXF",
+      "kind": "fabrication"
+    }
+  ],
+  "topPlate-user-wide-copy": [
+    {
+      "filename": "user-platform-200x148x4-v21.stl",
+      "label": "Пластина v21 · STL",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "user-platform-200x148x4-v21.dxf",
+      "label": "Контуры v21 · DXF",
+      "kind": "fabrication"
+    }
+  ],
+  "battery-2x18650": [
+    {
+      "filename": "Holder-2x18650-prepared-v7.step",
+      "label": "STEP · подготовленный держатель",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "Holder-2x18650.step",
+      "label": "Исходный CAD",
+      "kind": "original"
+    }
+  ],
+  "wheel-tt65": [
+    {
+      "filename": "TT65-whole-wheel.stl",
+      "label": "Цельное колесо · STL",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "TT65-hub.stl",
+      "label": "Диск и втулка · STL",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "TT65-TPU-tyre.stl",
+      "label": "Гибкая шина · STL",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "TT-shaft-fit-coupon.stl",
+      "label": "Образец посадки TT · STL",
+      "kind": "fabrication"
+    }
+  ],
+  "wheel-tt60": [
+    {
+      "filename": "TT60-whole-wheel.stl",
+      "label": "Цельное колесо · STL",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "TT60-hub.stl",
+      "label": "Диск и втулка · STL",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "TT60-TPU-tyre.stl",
+      "label": "Гибкая шина · STL",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "TT-shaft-fit-coupon.stl",
+      "label": "Образец посадки TT · STL",
+      "kind": "fabrication"
+    }
+  ],
+  "chassis-asa-plate": [
+    {
+      "filename": "ASA-base-130x180x3.stl",
+      "label": "STL для печати",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "ASA-base-130x180x3.dxf",
+      "label": "DXF для резки",
+      "kind": "fabrication"
+    }
+  ],
+  "topPlate-asa": [
+    {
+      "filename": "ASA-top-110x120x3.stl",
+      "label": "STL для печати",
+      "kind": "fabrication"
+    },
+    {
+      "filename": "ASA-top-110x120x3.dxf",
+      "label": "DXF для резки",
+      "kind": "fabrication"
+    }
+  ],
+  "mount-tt-saddle": [
+    {
+      "filename": "ASA-TT-saddle.stl",
+      "label": "STL для печати",
+      "kind": "fabrication"
+    }
+  ],
+  "standoffs-asa-42": [
+    {
+      "filename": "ASA-spacer-M3-42.stl",
+      "label": "STL для печати",
+      "kind": "fabrication"
+    }
+  ],
+  "motor-tt": [
+    {
+      "filename": "3777_TT_Motor.step",
+      "label": "Исходный CAD",
+      "kind": "original"
+    }
+  ],
+  "motor-tt-metal": [
+    {
+      "filename": "3802_TT_Motor_Metal_Gear.step",
+      "label": "Исходный CAD",
+      "kind": "original"
+    }
+  ],
+  "sensor-hcsr04": [
+    {
+      "filename": "HC-SR04.step",
+      "label": "Исходный CAD",
+      "kind": "original"
+    }
+  ],
+  "controller-uno": [
+    {
+      "filename": "Arduino-official-CAD.zip",
+      "label": "Исходный CAD",
+      "kind": "original"
+    }
+  ],
+  "driver-l298n": [
+    {
+      "filename": "L298N.step",
+      "label": "Исходный CAD",
+      "kind": "original"
+    }
+  ],
+  "servo-sg90": [
+    {
+      "filename": "Servo-SG90.step",
+      "label": "Исходный CAD",
+      "kind": "original"
+    }
+  ],
+  "battery-3aa": [
+    {
+      "filename": "3842_3xAA_Battery.step",
+      "label": "Исходный CAD",
+      "kind": "original"
+    }
+  ],
+  "battery-4aa": [
+    {
+      "filename": "830_Battery_Holder_4xAA.step",
+      "label": "Исходный CAD",
+      "kind": "original"
+    }
+  ],
+  "battery-8aa": [
+    {
+      "filename": "875_8xAA_Battery_Holder.step",
+      "label": "Исходный CAD",
+      "kind": "original"
+    }
+  ],
+  "chassis-jetbot": [
+    {
+      "filename": "jetbot-chassis.stl",
+      "label": "Исходный CAD",
+      "kind": "original"
+    }
+  ],
+  "motor-n20": [
+    {
+      "filename": "N20.json",
+      "label": "Исходный CAD · SparkFun · CC BY-SA 4.0",
+      "kind": "original",
+      "asset": "N20.json.asset"
+    }
+  ],
+  "driver-tb6612": [
+    {
+      "filename": "TB6612.json",
+      "label": "Исходный CAD · SparkFun · CC BY-SA 4.0",
+      "kind": "original",
+      "asset": "TB6612.json.asset"
+    }
+  ]
+}
