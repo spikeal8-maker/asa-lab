@@ -994,15 +994,18 @@ def check_active_tests(errors: list[str]) -> None:
         )
 
 
-def check_agent_context(errors: list[str]) -> None:
+def check_agent_context(errors: list[str], notes: list[str], *, startup_scope: str | None = None) -> None:
     if not AGENT_CONTEXT_PATH.is_file():
         errors.append("Missing tools/agent_context.py")
         return
-    code, output = run(
-        [sys.executable, str(AGENT_CONTEXT_PATH), "--check", "--root", str(ROOT)]
-    )
+    command = [sys.executable, str(AGENT_CONTEXT_PATH), "--check", "--root", str(ROOT)]
+    if startup_scope is not None:
+        command.extend(["--startup-scope", startup_scope])
+    code, output = run(command)
     if code != 0:
         errors.append(f"agent context validation failed: {output}")
+    else:
+        notes.extend(line.removeprefix("warning: ") for line in output.splitlines() if line.startswith("warning: "))
     try:
         scripts = json.loads(PACKAGE_JSON_PATH.read_text(encoding="utf-8")).get("scripts", {})
     except Exception:  # noqa: BLE001 - package parsing is reported elsewhere too
@@ -1605,6 +1608,7 @@ def bind_root(root: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--require-github", action="store_true")
+    parser.add_argument("--startup-scope", help=argparse.SUPPRESS)
     parser.add_argument(
         "--root",
         help="repository to validate; defaults to the one this file lives in. "
@@ -1612,6 +1616,8 @@ def main() -> int:
         "broken on purpose.",
     )
     args = parser.parse_args()
+    if args.startup_scope is not None and args.require_github:
+        parser.error("--startup-scope cannot be used for integration checks")
     if args.root:
         bind_root(Path(args.root))
 
@@ -1649,7 +1655,7 @@ def main() -> int:
         check_manifest(errors)
         check_project_map(errors)
         check_active_tests(errors)
-        check_agent_context(errors)
+        check_agent_context(errors, notes, startup_scope=args.startup_scope)
         check_execution_branch_policy(
             direct_main, lane_tasks, lanes, errors, notes, args.require_github
         )
