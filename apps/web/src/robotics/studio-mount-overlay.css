@@ -1,0 +1,154 @@
+.studio-assembly-inspector button.studio-fit-place {
+  color: #344eb2;
+  background: #eef2ff;
+  border-color: #ccd5fb;
+  font-weight: 600;
+}
+.studio-mount-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  font-size: 12px;
+  container-type: inline-size;
+}
+.studio-assembly-stage:has(.studio-mount-overlay)
+  :is(.studio-part-card-host, .studio-balance-readout) {
+  display: none;
+}
+.studio-mount-title,
+.studio-mount-controls {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  box-sizing: border-box;
+  max-width: calc(100% - 16px);
+  z-index: 3;
+  border: 1px solid #dce1ef;
+  background: #fffffff5;
+  color: #34435c;
+  padding: 7px 10px;
+  border-radius: 9px;
+  box-shadow: 0 3px 12px #1d324d14;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.studio-mount-title {
+  top: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+  row-gap: 3px;
+}
+.studio-mount-title span {
+  color: #455985;
+}
+.studio-mount-controls {
+  bottom: 10px;
+  pointer-events: auto;
+}
+.studio-mount-controls label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.studio-mount-controls input {
+  border: 1px solid #dde3ef;
+  border-radius: 5px;
+  height: 30px;
+  box-sizing: border-box;
+  width: 68px;
+  color: inherit;
+  background: white;
+  font: inherit;
+  padding: 4px;
+}
+.studio-assembly-inspector .studio-mount-controls :is(select, button) {
+  min-height: 32px;
+}
+.studio-assembly-inspector .studio-mount-controls select {
+  width: 224px;
+  text-overflow: ellipsis;
+}
+.studio-assembly-inspector .studio-mount-controls .studio-mount-confirm {
+  background: #3552c4;
+  color: white;
+  border-color: #3552c4;
+  font-weight: 600;
+}
+.studio-mount-controls button:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+.studio-assembly-inspector .studio-mount-overlay button.studio-mount-dot {
+  position: absolute;
+  pointer-events: auto;
+  visibility: hidden;
+  transform: translate(-50%, -50%);
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  padding: 0;
+}
+.studio-mount-dot::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid white;
+  background: #3d62eb;
+  box-shadow:
+    0 0 0 1px #2648af,
+    0 1px 4px #12204188;
+}
+.studio-mount-dot:disabled {
+  cursor: default;
+  z-index: 0;
+}
+.studio-mount-dot:enabled {
+  z-index: 1;
+}
+.studio-mount-dot:disabled::before {
+  background: #ad4944;
+  box-shadow: 0 0 0 1px #963e3e;
+}
+.studio-mount-dot:enabled:hover::before {
+  transform: scale(1.25);
+}
+.studio-mount-dot[aria-pressed='true']:enabled::before {
+  background: transparent;
+  border-color: #fff;
+  width: 17px;
+  height: 17px;
+  flex: none;
+  box-shadow:
+    0 0 0 3px #068d7a,
+    inset 0 0 0 1px #068d7a;
+}
+@container (max-width:565px) {
+  .studio-mount-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 5px;
+    padding: 6px;
+  }
+  .studio-assembly-inspector .studio-mount-controls select {
+    width: 100%;
+  }
+  .studio-assembly-inspector .studio-mount-controls :is(select, input, button) {
+    min-height: 36px;
+  }
+}
+@media (max-width: 900px) {
+  .studio-assembly-content:has(.studio-mount-overlay) {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .studio-assembly-content:has(.studio-mount-overlay) .studio-assembly-library {
+    display: none;
+  }
+}
