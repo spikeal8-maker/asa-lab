@@ -61,8 +61,40 @@ export function fittingMounts(
   return mounts;
 }
 
-// A screw can enter a nut or spacer bore. Two screw shafts cannot
-// occupy the same interval. Touching faces are valid for stacked parts.
+const tolerance = 1e-9; // millimetres, to allow touching faces
+const cos30 = Math.sqrt(3) / 2;
+type Profile = (typeof fittingDimensions)[Fitting['type']];
+type Section = Pick<Profile, 'shape' | 'radius' | 'bore'>;
+
+function sectionAtTop(part: Profile, topAboveMount: number): Section {
+  if (part.shaft && topAboveMount <= tolerance)
+    return { shape: 'circle', radius: part.shaftRadius, bore: 0 };
+  return part;
+}
+
+// The rendered hexagons share an orientation, with a corner along X. In the
+// first quadrant the closest face normal is either vertical or at 30 degrees.
+function intersects(a: Section, b: Section, x: number, z: number) {
+  const distance = Math.hypot(x, z);
+  const span = a.radius + b.radius;
+  if (distance >= span - tolerance) return false;
+  // Only a shaft can fit inside one of the standard M3 bores.
+  if (distance + a.radius <= b.bore + tolerance || distance + b.radius <= a.bore + tolerance)
+    return false;
+  if (a.shape === 'circle' && b.shape === 'circle') return true;
+  const slope = cos30 * x + z / 2;
+  const normal = Math.max(slope, z);
+  if (a.shape === 'hex' && b.shape === 'hex') return normal < cos30 * span - tolerance;
+
+  // Circle against a hexagon. Beyond a face's endpoint, measure to its corner.
+  const hex = a.shape === 'hex' ? a : b;
+  const circle = a.shape === 'circle' ? a : b;
+  const tangent = slope > z ? Math.abs(cos30 * z - x / 2) : x;
+  const outside = Math.max(0, normal - cos30 * hex.radius);
+  const overhang = Math.max(0, tangent - hex.radius / 2);
+  return Math.hypot(outside, overhang) < circle.radius - tolerance;
+}
+
 export function fittingConflict(
   fittings: readonly Fitting[],
   { x, y, z, type }: Omit<Fitting, 'id'>,
@@ -70,15 +102,20 @@ export function fittingConflict(
 ): Fitting | undefined {
   const current = fittingDimensions[type];
   return fittings.find((item) => {
-    if (item.id === exceptId || item.x !== x || item.z !== z) return false;
+    if (item.id === exceptId) return false;
     const other = fittingDimensions[item.type];
-    const bothScrews = current.shaft && other.shaft;
-    const bottom = Math.max(
-      y - (bothScrews ? current.shaft : 0),
-      item.y - (bothScrews ? other.shaft : 0),
-    );
+    const bottom = Math.max(y - current.shaft, item.y - other.shaft);
     const top = Math.min(y + current.height, item.y + other.height);
-    return top - bottom > 1e-9;
+    if (top - bottom <= tolerance) return false;
+    // All parts are vertical. Nuts, spacers and washers have a constant
+    // cross-section, and screws only widen towards the head. The highest
+    // shared slice therefore covers all possible interference below it.
+    return intersects(
+      sectionAtTop(current, top - y),
+      sectionAtTop(other, top - item.y),
+      Math.abs(item.x - x),
+      Math.abs(item.z - z),
+    );
   });
 }
 
@@ -98,7 +135,10 @@ export function nextMount(
   type: Fitting['type'],
 ): FittingMount | undefined {
   const available = availableMounts(mounts, fittings, type, 0);
-  return (type === 'spacer30' && available.find((mount) => mount.spacer)) || available[0];
+  return (
+    (fittingDimensions[type].kind === 'spacer' && available.find((mount) => mount.spacer)) ||
+    available[0]
+  );
 }
 
 export function nearestMount(mounts: readonly FittingMount[], x: number, z: number) {
