@@ -25,6 +25,9 @@ export function startRoboticsPreview(
   const physics = createRoboticsRuntime(project.world);
   const { bindings } = project.world;
   let circuit = project.circuit;
+  const ping = circuit.components.some(
+    (c) => c.id === bindings.distanceSensorId && c.componentTypeId === 'ultrasonic-sensor',
+  );
   let active = true;
   let started = performance.now();
   let ready = false;
@@ -113,9 +116,16 @@ export function startRoboticsPreview(
         finish(measurement.message);
         return;
       }
+      if (ping && (measurement.status !== 'ok' || measurement.distanceMeters > 3)) {
+        finish('PING))) работает в диапазоне 2–300 см. Переместите робот или препятствие.');
+        return;
+      }
       const echo =
         measurement.status === 'ok'
-          ? { distanceMeters: measurement.distanceMeters, echoAvailable: true }
+          ? {
+              distanceMeters: measurement.distanceMeters,
+              ...(!ping ? { echoAvailable: true } : {}),
+            }
           : { echoAvailable: false };
       circuit = {
         ...circuit,

@@ -69,7 +69,7 @@ const studioPreamble = [
   '_vars = defaultdict(float)',
 ];
 
-function lowerCommand(text: string): string[] {
+export function lowerCommand(text: string): string[] {
   if (text === 'pass') return [];
   const print =
     /^print\(\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\s*(,\s*end\s*=\s*(?:""|''))?\s*\)$/.exec(
@@ -168,6 +168,11 @@ function renderDriveSketch(setup: string[], loop: string[]): string {
 // Lower only the supported motor vocabulary; user input never becomes arbitrary C++.
 export function compileStudioDrive(
   source: string,
+  ping = false,
+  motion?: {
+    command: (text: string) => string[];
+    receive: (setup: string[], loop: string[], repeat: boolean) => void;
+  },
 ): { ok: true; sketch: string } | { ok: false; message: string } {
   if (source.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH)
     return { ok: false, message: 'Программа слишком длинная.' };
@@ -218,19 +223,24 @@ export function compileStudioDrive(
       if (!Number.isFinite(threshold) || threshold > 999)
         throw new Error('Расстояние задаётся в сантиметрах от 0 до 999.');
       // The Studio API uses 999 cm when no echo arrives in 30 ms.
-      destination.push(
-        'digitalWrite(13, LOW);',
-        'delayMicroseconds(2);',
-        'digitalWrite(13, HIGH);',
-        'delayMicroseconds(10);',
-        'digitalWrite(13, LOW);',
-        'studioEchoUs = pulseIn(2, HIGH, 30000);',
-        'studioDistanceCm = studioEchoUs / 58.0;',
-        'if (studioEchoUs == 0) {',
-        'studioDistanceCm = 999;',
-        '}',
-        `if (studioDistanceCm ${range[1]} ${threshold}) {`,
-      );
+      if (!motion) {
+        if (ping) destination.push('pinMode(13, OUTPUT);');
+        destination.push(
+          'digitalWrite(13, LOW);',
+          'delayMicroseconds(2);',
+          'digitalWrite(13, HIGH);',
+          'delayMicroseconds(10);',
+          'digitalWrite(13, LOW);',
+          ...(ping
+            ? ['pinMode(13, INPUT);', 'studioEchoUs = pulseIn(13, HIGH, 30000);']
+            : ['studioEchoUs = pulseIn(2, HIGH, 30000);']),
+          'studioDistanceCm = studioEchoUs / 58.0;',
+          'if (studioEchoUs == 0) {',
+          'studioDistanceCm = 999;',
+          '}',
+        );
+      }
+      destination.push(`if (studioDistanceCm ${range[1]} ${threshold}) {`);
       suite(destination, line.indent, depth + 1);
       const alternate = lines[cursor];
       if (alternate?.indent === line.indent && alternate.text === 'else:') {
@@ -246,7 +256,7 @@ export function compileStudioDrive(
       /^for (?:_|repeat_\d+) in range\(\s*(\d{1,4})\s*\):$/.exec(line.text) ??
       /^for repeat_\d+ in range\(max\(0, min\(1000, int\((\d{1,4})\)\)\)\):$/.exec(line.text);
     if (!repeat) {
-      const commands = lowerCommand(line.text);
+      const commands = motion ? motion.command(line.text) : lowerCommand(line.text);
       if (commands.some((command) => command.startsWith('Serial.'))) serial = true;
       destination.push(...commands);
       return;
@@ -309,12 +319,14 @@ export function compileStudioDrive(
       statement(section === 'loop' ? loop : setup, 0);
     }
     if (section && !bodyIndent) throw new Error('В теле функции нужна команда или pass.');
+    motion?.receive(setup.slice(), loop.slice(), functions.has('loop'));
     if (!functions.has('loop')) setup.push(...stoppedOutputs);
     if (serial) setup.unshift('Serial.begin(9600);');
-    if (usesSonar) setup.unshift('pinMode(13, OUTPUT);', 'pinMode(2, INPUT);');
-    const declarations = usesSonar
-      ? 'unsigned long studioEchoUs = 0;\nfloat studioDistanceCm = 999;\n'
-      : '';
+    if (usesSonar && !ping && !motion) setup.unshift('pinMode(13, OUTPUT);', 'pinMode(2, INPUT);');
+    const declarations =
+      usesSonar && !motion
+        ? 'unsigned long studioEchoUs = 0;\nfloat studioDistanceCm = 999;\n'
+        : '';
     return { ok: true, sketch: declarations + renderDriveSketch(setup, loop) };
   } catch (error) {
     return {
@@ -324,8 +336,9 @@ export function compileStudioDrive(
   }
 }
 
-function compileSelectedProgram(
+export function compileSelectedProgram(
   program: StudioDriveProgram,
+  ping = false,
 ): ReturnType<typeof compileStudioDrive> {
   if (program.mode === 'cpp') {
     if (
@@ -343,10 +356,10 @@ function compileSelectedProgram(
       };
     }
   }
-  if (program.mode !== 'blocks') return compileStudioDrive(program.source);
+  if (program.mode !== 'blocks') return compileStudioDrive(program.source, ping);
   if (!program.workspace) return { ok: false, message: 'Не найдена схема блоков.' };
   try {
-    return compileStudioDrive(generateStudioBlockPython(program.workspace));
+    return compileStudioDrive(generateStudioBlockPython(program.workspace), ping);
   } catch (error) {
     return {
       ok: false,
@@ -355,19 +368,129 @@ function compileSelectedProgram(
   }
 }
 
+const driveSlots = {
+  chassis: 'основание',
+  controller: 'контроллер Arduino Uno',
+  driver: 'драйвер L298N',
+  motorLeft: 'левый мотор',
+  motorRight: 'правый мотор',
+  wheelLeft: 'левое колесо',
+  wheelRight: 'правое колесо',
+  battery: 'источник питания',
+  sensor: 'дальномер',
+} as const;
+
+/** A missing override inherits the preset. An explicit null means that the part was removed. */
+export function studioRoverAssemblyError(project: RoboticsProject): string | null {
+  const assembly = project.studioAssembly;
+  const id = assembly?.selected;
+  if (id !== 'user' && id !== 'round') return null;
+  const rover = assembly?.rovers?.[id];
+  for (const [slot, label] of Object.entries(driveSlots))
+    if (rover?.parts?.[slot] === null) return 'Установите ' + label + ' в разделе «Робот».';
+  if (rover?.parts?.powerSwitch !== null && rover?.powerSwitchOn === false)
+    return 'Включите питание в разделе «Робот».';
+  return null;
+}
+
+function usesPing(project: RoboticsProject) {
+  return (
+    project.studioAssembly?.selected === 'user' &&
+    project.studioAssembly.rovers?.user?.parts?.sensor === 'sensor-ping3'
+  );
+}
+
+/** The electrical solver may only run a supported assembly, including from the Arduino editor. */
+export function studioHardwareError(project: RoboticsProject): string | null {
+  const assembly = project.studioAssembly;
+  if (!assembly) return null;
+  const error = studioRoverAssemblyError(project);
+  if (error) return error;
+  if (assembly.selected === 'round')
+    return 'Для N20 доступна кинематика. Электрический профиль этого мотора ещё не подключён.';
+  if (assembly.selected === 'ev3')
+    return 'Для EV3 используйте кинематику. Программа Arduino не управляет блоком EV3.';
+  if (assembly.selected !== 'user')
+    return 'Управляйте суставами манипулятора в разделе «Робот». Его основание неподвижно.';
+  if (!project.studioDrive?.active) {
+    const sonar = project.circuit.components.find(
+      (part) => part.id === project.world.bindings.distanceSensorId,
+    );
+    if (usesPing(project) && sonar?.componentTypeId !== 'ultrasonic-sensor')
+      return 'Установите PING))) на схеме Arduino и назначьте его дальномером.';
+    if (!usesPing(project) && sonar?.componentTypeId === 'ultrasonic-sensor')
+      return 'Выберите PING))) в сборке или замените дальномер на схеме на HC-SR04.';
+  }
+  if (usesPing(project)) {
+    const sample = measureRoboticsDistance(project.world, project.world.initialPose);
+    if (sample.status !== 'ok' || sample.distanceMeters < 0.02 || sample.distanceMeters > 3)
+      return 'PING))) работает в диапазоне 2–300 см. Переместите робот или препятствие.';
+  }
+  return null;
+}
+
+type DriveComponent = RoboticsProject['circuit']['components'][number];
+function powerSource(component: DriveComponent, pack: string): DriveComponent {
+  if (pack === 'battery-2x18650') {
+    // The catalog has no discharge curve for Li-ion. Model the Studio 2S nominal
+    // voltage with the existing bench supply; never substitute a four-AA holder.
+    return {
+      ...component,
+      componentTypeId: 'regulated-power-supply',
+      variantId: 'regulated-power-supply',
+      electricalModelId: 'regulated-dc-supply',
+      modelProfileId: 'asa-bench-supply-30v-5a',
+      name: 'Источник 7,4 В · эквивалент 2 × 18650',
+      value: 7.4,
+      pinIds: ['positive', 'negative'],
+      stateProperties: { outputEnabled: true, voltageSetpointVolt: 7.4, currentLimitAmp: 5 },
+    };
+  }
+  const cells = Number(/^battery-([3468])aa$/.exec(pack)?.[1]);
+  if (!cells) throw new Error('Для этой батареи нет профиля питания.');
+  return {
+    ...component,
+    componentTypeId: 'battery-holder-aa-' + cells,
+    variantId: 'battery-holder-aa-' + cells,
+    modelProfileId: 'generic-battery-pack-aa-' + cells,
+    name: 'Батарейный отсек ' + cells + '×AA',
+    value: 1.5 * cells,
+    stateProperties: { cells },
+  };
+}
+
 export function prepareStudioDriveProject(
   project: RoboticsProject,
 ):
   | { ok: true; project: RoboticsProject }
   | { ok: false; project: RoboticsProject; message: string } {
   if (!project.studioDrive?.active) return { ok: true, project };
+  const hardwareError = studioHardwareError(project);
+  if (hardwareError && project.studioAssembly?.selected !== 'user')
+    return { ok: false, project, message: hardwareError };
+  const ping = usesPing(project);
+  const pack =
+    project.studioAssembly?.rovers?.user?.parts?.battery ??
+    (project.studioAssembly ? 'battery-2x18650' : 'battery-4aa');
+  const bench = pack === 'battery-2x18650';
   const preset = createInitialRoboticsProject();
   const bindings = preset.world.bindings;
   const compatible = Object.entries(bindings).every(
     ([key, id]) => project.world.bindings[key as keyof typeof bindings] === id,
   );
-  const compiled = compileSelectedProgram(project.studioDrive);
+  const compiled = compileSelectedProgram(project.studioDrive, ping);
   const measurement = measureRoboticsDistance(project.world, project.world.initialPose);
+  if (
+    ping &&
+    (measurement.status !== 'ok' ||
+      measurement.distanceMeters > 3 ||
+      measurement.distanceMeters < 0.02)
+  )
+    return {
+      ok: false,
+      project,
+      message: hardwareError ?? 'PING))) работает в диапазоне 2–300 см.',
+    };
   type Circuit = RoboticsProject['circuit'];
   const driverId = 'studio-l298n';
   const retained = new Set([...Object.values(bindings), 'battery']);
@@ -381,8 +504,19 @@ export function prepareStudioDriveProject(
     from: { componentId, terminal },
     to: { componentId: driverId, terminal: driverTerminal },
   });
-  // Replace only the preset's two low-side switches. The battery, HC-SR04,
-  // Uno, TT profiles and field bindings keep their canonical component IDs.
+  type End = Circuit['connections'][number]['from'];
+  function pin(endpoint: End): End {
+    if (bench && endpoint.componentId === 'battery')
+      return { ...endpoint, terminal: endpoint.terminal === 'BAT+' ? 'positive' : 'negative' };
+    if (
+      ping &&
+      endpoint.componentId === bindings.distanceSensorId &&
+      endpoint.terminal === 'trigger'
+    )
+      return { ...endpoint, terminal: 'signal' };
+    return endpoint;
+  }
+  // Keep the canonical component IDs so the field and the Worker bind to the same devices.
   const driver: Circuit['components'][number] = {
     id: driverId,
     kind: 'visual',
@@ -419,13 +553,18 @@ export function prepareStudioDriveProject(
   const circuit: Circuit = {
     ...preset.circuit,
     connections: [
-      ...preset.circuit.connections.filter(({ from, to }) =>
-        [from, to].every(
-          ({ componentId }) => retained.has(componentId) && !motorIds.has(componentId),
-        ),
-      ),
-      connect('battery', 'BAT+', '+12V'),
-      connect('battery', 'BAT-', 'GND'),
+      ...preset.circuit.connections
+        .filter(({ from, to }) =>
+          [from, to].every(
+            ({ componentId, terminal }) =>
+              retained.has(componentId) &&
+              !motorIds.has(componentId) &&
+              !(ping && componentId === bindings.distanceSensorId && terminal === 'echo'),
+          ),
+        )
+        .map((wire) => ({ ...wire, from: pin(wire.from), to: pin(wire.to) })),
+      connect('battery', bench ? 'positive' : 'BAT+', '+12V'),
+      connect('battery', bench ? 'negative' : 'BAT-', 'GND'),
       connect(bindings.boardId, 'power-5v', '+5V'),
       connect(bindings.leftMotorId, 'positive', 'OUT1'),
       connect(bindings.leftMotorId, 'negative', 'OUT2'),
@@ -449,11 +588,25 @@ export function prepareStudioDriveProject(
               ...component,
               stateProperties: {
                 arduinoCodeMode: 'text',
-                arduinoSource: compiled.ok && compatible ? compiled.sketch : stoppedSketch,
+                arduinoSource:
+                  compiled.ok && compatible && !hardwareError ? compiled.sketch : stoppedSketch,
                 arduinoInputPins: [],
                 arduinoSerialOpen: false,
                 arduinoBaudRate: 9600,
               },
+            };
+          if (component.id === 'battery') return powerSource(component, pack);
+          if (component.id === bindings.distanceSensorId && ping && measurement.status === 'ok')
+            return {
+              ...component,
+              componentTypeId: 'ultrasonic-sensor',
+              variantId: 'ultrasonic-sensor',
+              electricalModelId: 'ping-ultrasonic-distance-sensor',
+              modelProfileId: 'ping-3pin-canonical-echo-v1',
+              modelProfileVersion: 2,
+              name: 'Дальномер PING)))',
+              pinIds: ['gnd', 'vcc', 'signal'],
+              stateProperties: { distanceMeters: measurement.distanceMeters },
             };
           if (component.id === bindings.distanceSensorId)
             return {
@@ -471,6 +624,32 @@ export function prepareStudioDriveProject(
       driver,
     ],
   };
+  if (hardwareError) {
+    // The disabled preview must not redraw a deleted motor or leave a dangling wire.
+    // Keep the authored Arduino circuit untouched so switching editors is reversible.
+    const parts = project.studioAssembly?.rovers?.user?.parts;
+    const ids: Record<string, string> = {
+      controller: bindings.boardId,
+      driver: driverId,
+      battery: 'battery',
+      motorLeft: bindings.leftMotorId,
+      motorRight: bindings.rightMotorId,
+      sensor: bindings.distanceSensorId,
+    };
+    const absent = new Set(
+      Object.entries(ids)
+        .filter(([slot]) => parts?.[slot] === null)
+        .map(([, id]) => id),
+    );
+    const display = {
+      ...circuit,
+      components: circuit.components.filter((part) => !absent.has(part.id)),
+      connections: circuit.connections.filter(
+        ({ from, to }) => !absent.has(from.componentId) && !absent.has(to.componentId),
+      ),
+    };
+    return { ok: false, project: { ...project, circuit: display }, message: hardwareError };
+  }
   const prepared = { ...project, circuit };
   if (!compatible)
     return {

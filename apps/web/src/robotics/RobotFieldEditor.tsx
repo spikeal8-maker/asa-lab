@@ -1,3 +1,4 @@
+import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import { createPortal } from 'react-dom';
 import './studio-field.css';
 import {
@@ -459,6 +460,7 @@ export function moveFieldObject(
 export function RobotFieldEditor({
   world,
   roundRobot = false,
+  studioAssembly,
   allowExport = true,
   state,
   distance,
@@ -483,6 +485,7 @@ export function RobotFieldEditor({
 }: {
   world: RoboticsWorldDocument;
   roundRobot?: boolean;
+  studioAssembly?: StudioAssemblyDocument | undefined;
   allowExport?: boolean;
   state: RoboticsWorldState;
   distance: RoboticsDistanceMeasurement;
@@ -545,7 +548,9 @@ export function RobotFieldEditor({
   const [traceCursor, setTraceCursor] = useState<RoboticsPoint | null>(null);
   const [draft, setDraft] = useState<RoboticsWorldDocument | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [propertiesOpen, setPropertiesOpen] = useState(false);
+  const [propertiesOpen, setPropertiesOpen] = useState(
+    () => Boolean(studioAssembly) && !observation && window.innerWidth > 900,
+  );
   const [snap, setSnap] = useState(false);
   const [pan, setPan] = useState(false);
   const [dropHover, setDropHover] = useState(false);
@@ -1816,6 +1821,7 @@ export function RobotFieldEditor({
               <div className="robotics-field-camera-surface">
                 <RobotField
                   world={scene}
+                  showRobotArtwork={!studioAssembly}
                   renderLayer={spatialReady && !editingPreview ? 'interaction' : 'full'}
                   projection={projection}
                   state={previewState}
@@ -1874,6 +1880,7 @@ export function RobotFieldEditor({
                   <RobotFieldSpatialView
                     world={world}
                     roundRobot={roundRobot}
+                    studioAssembly={studioAssembly}
                     state={state}
                     distance={distance}
                     showGrid={showGrid}

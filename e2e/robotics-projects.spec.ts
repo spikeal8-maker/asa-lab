@@ -679,6 +679,76 @@ async function createStudioAccountProject(page: Page, author: string) {
   return { projectId, failures };
 }
 
+test('Studio custom assembly keeps its field model, fittings and program across account reload', async ({
+  page,
+}) => {
+  test.setTimeout(150000);
+  const { projectId, failures } = await createStudioAccountProject(page, 'Автор сборки N20');
+  const tab = (name: string) => page.getByRole('tab', { name, exact: true }).click();
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const model = page.getByRole('combobox', { name: 'Модель робота', exact: true });
+  const canvas = page
+    .locator('#robotics-panel-field canvas[data-studio-assembly="round"][data-studio-cad=ready]')
+    .first();
+  const original = (await readProject(page, projectId)).draft.document;
+  await tab('Робот');
+  await model.selectOption('round');
+  await button('Создать своего робота').click();
+  await page.getByRole('textbox', { name: 'Название робота' }).fill('Лунный вездеход');
+  await button('Копия сборки').click();
+  await button('Создать').click();
+  await expect(model).toHaveValue('custom-1');
+  await page.locator('.studio-fittings summary').click();
+  await button('Добавить крепёж').click();
+  await page.getByRole('spinbutton', { name: 'X, мм' }).fill('18.5');
+  await button('Применить').click();
+  await tab('Код');
+  await page.getByRole('combobox', { name: 'Режим программирования' }).selectOption('python');
+  const source = 'motors.wheels(40,40)\nwait(0.7)\nmotors.stop()';
+  await page.getByRole('textbox', { name: 'Простой код робота' }).fill(source);
+  const stored = (await saved(page, projectId)).draft.document;
+  expect(stored.circuit).toEqual(original.circuit);
+  expect(stored.studioAssembly).toMatchObject({
+    selected: 'round',
+    garage: {
+      active: 'custom-1',
+      entries: [{ name: 'Лунный вездеход', settings: { fittings: [{ id: 'm3-1', x: 18.5 }] } }],
+    },
+  });
+  expect(stored.studioDrive).toMatchObject({ active: true, source, mode: 'python' });
+  expect(stored.world.robot.wheelRadiusMeters).toBe(0.021);
+  await page.reload();
+  await tab('Поле');
+  await expect(canvas).toBeVisible({ timeout: 20000 });
+  const state = page.getByTestId('robotics-field-spatial').first();
+  const origin = stored.world.initialPose;
+  const displacement = async () => {
+    const [x, y] = await state.evaluate(
+      (el) => [Number(el.dataset.xMeters), Number(el.dataset.yMeters)] as const,
+    );
+    const dx = x - origin.xMeters,
+      dy = y - origin.yMeters;
+    return {
+      forward: dx * Math.cos(origin.headingRadians) + dy * Math.sin(origin.headingRadians),
+      sideways: dy * Math.cos(origin.headingRadians) - dx * Math.sin(origin.headingRadians),
+    };
+  };
+  await button('Запустить').click();
+  await expect.poll(async () => (await displacement()).forward).toBeGreaterThan(0.01);
+  await expect(button('Запустить')).toBeEnabled({ timeout: 10000 });
+  expect((await displacement()).sideways).toBeCloseTo(0, 5);
+  await button('Сбросить').click();
+  await expect.poll(displacement).toEqual({ forward: 0, sideways: 0 });
+  await tab('Робот');
+  await expect(model).toHaveValue('custom-1');
+  await expect(model.locator('option:checked')).toContainText('Лунный вездеход');
+  await page.getByRole('checkbox', { name: 'Питание', exact: true }).uncheck();
+  await expect(button('Запустить')).toBeDisabled();
+  await model.selectOption('round');
+  await expect(button('Запустить')).toBeEnabled();
+  failures.assertEmpty();
+});
+
 test('Studio workspace visual matches the field and code layout on desktop and remains usable on a phone', async ({
   page,
   browser,
@@ -803,8 +873,8 @@ test('Studio workspace visual matches the field and code layout on desktop and r
     });
   }
   const robotCanvas = robot.locator('canvas[data-studio-cad="ready"]');
-  const defaultOffsets = await cadDriveOffsets(robotCanvas, 0.15);
-  expect(await cadDriveOffsets(field.locator('canvas[data-studio-cad="ready"]'), 0.15)).toEqual(
+  const defaultOffsets = await cadDriveOffsets(robotCanvas, 0.1252);
+  expect(await cadDriveOffsets(field.locator('canvas[data-studio-cad="ready"]'), 0.1252)).toEqual(
     defaultOffsets,
   );
 
@@ -921,14 +991,17 @@ test('Studio workspace visual keeps common navigation and simulation controls re
         bounds(time),
         bounds(resume),
       ]);
-      expect(logo.x + logo.width).toBeLessThanOrEqual(actions.x + 1);
-      expect(actions.x + actions.width).toBeLessThanOrEqual(saveButton.x + 1);
-      expect(Math.abs(centerY(logo) - centerY(actions))).toBeLessThan(5);
       expect(Math.abs(centerY(logo) - centerY(saveButton))).toBeLessThan(5);
       if (name === 'desktop') {
+        expect(logo.x + logo.width).toBeLessThanOrEqual(nav.x + 1);
+        expect(nav.x + nav.width).toBeLessThanOrEqual(actions.x + 1);
+        expect(actions.x + actions.width).toBeLessThanOrEqual(saveButton.x + 1);
+        expect(Math.abs(centerY(logo) - centerY(actions))).toBeLessThan(5);
         expect(Math.abs(centerY(logo) - centerY(nav))).toBeLessThan(5);
       } else {
         expect(nav.y).toBeGreaterThanOrEqual(logo.y + logo.height - 1);
+        expect(Math.abs(centerY(logo) - centerY(actions))).toBeLessThan(5);
+        expect(actions.x + actions.width).toBeLessThanOrEqual(saveButton.x + 1);
       }
       await page.screenshot({
         path: `${directory}/shared-controls-${name}-${section}.png`,
@@ -1023,15 +1096,23 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
     .locator('.robotics-unified-header')
     .getByRole('group', { name: 'Инструменты раздела', exact: true });
   const model = toolbar.getByRole('combobox', { name: 'Модель робота', exact: true });
-  const assemblies = inspector.getByRole('button', { name: 'Сборки', exact: true });
+  const assemblies = toolbar.getByRole('button', {
+    name: 'Показать или скрыть компоненты',
+    exact: true,
+  });
   const canvas = inspector.locator('canvas[data-assembly-ready="true"]');
   const ev3 = inspector.getByRole('region', { name: 'Ручная проверка колёс EV3' });
   const sensor = ev3.getByLabel('Цвет под датчиком S3', { exact: true });
   await model.selectOption('ev3');
   await expect(canvas).toHaveAttribute('data-assembly-preset', 'ev3', { timeout: 20_000 });
   const baseline = (await saved(page, projectId)).draft;
-  const plan = ev3.getByRole('img', { name: 'Ход EV3 по разметке поля проекта' });
-  await expect(plan).toBeVisible();
+  await expect(ev3.getByRole('img', { name: 'Ход EV3 по разметке поля проекта' })).toHaveCount(0);
+  const lift = ev3.getByRole('slider', { name: 'Угол захвата EV3' });
+  await expect(lift).toHaveValue('0');
+  await lift.press('End');
+  await expect(canvas).toHaveAttribute('data-ev3-lift-degrees', '90');
+  await lift.press('Home');
+  await expect(canvas).toHaveAttribute('data-ev3-lift-degrees', '0');
   await expect(sensor).toHaveAttribute('data-surface', 'floor');
   const forward = ev3.getByRole('button', { name: 'Вперёд', exact: true });
   await forward.focus();
@@ -1047,14 +1128,31 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
   await ev3.getByRole('button', { name: 'Повернуть влево' }).click();
   await expect(canvas).toHaveAttribute('data-ev3-wheel-b-degrees', '-45');
   await expect(canvas).toHaveAttribute('data-ev3-wheel-c-degrees', '45');
-  await ev3.getByRole('button', { name: 'Сбросить ход' }).click();
+  await ev3.getByRole('button', { name: 'Повернуть вправо' }).click();
   await expect(canvas).toHaveAttribute('data-ev3-wheel-b-degrees', '0');
   await expect(canvas).toHaveAttribute('data-ev3-wheel-c-degrees', '0');
   await expect(sensor).toHaveAttribute('data-surface', 'floor');
   await ev3.getByRole('button', { name: 'Повернуть вправо' }).click();
   await expect(canvas).toHaveAttribute('data-ev3-wheel-b-degrees', '45');
   await expect(canvas).toHaveAttribute('data-ev3-wheel-c-degrees', '-45');
-  await ev3.getByRole('button', { name: 'Сбросить ход' }).click();
+  await ev3.getByRole('button', { name: 'Повернуть влево' }).click();
+  const forwardBox = await forward.boundingBox();
+  if (!forwardBox) throw new Error('Кнопка ручного хода недоступна.');
+  await page.mouse.move(forwardBox.x + forwardBox.width / 2, forwardBox.y + forwardBox.height / 2);
+  await page.mouse.down();
+  try {
+    await expect
+      .poll(async () => Number(await canvas.getAttribute('data-ev3-wheel-b-degrees')))
+      .toBeGreaterThan(45);
+  } finally {
+    await page.mouse.up();
+  }
+  const stoppedWheel = await canvas.getAttribute('data-ev3-wheel-b-degrees');
+  await page.waitForTimeout(220);
+  expect(await canvas.getAttribute('data-ev3-wheel-b-degrees')).toBe(stoppedWheel);
+  await ev3.getByRole('button', { name: 'Сбросить ход', exact: true }).click();
+  await expect(canvas).toHaveAttribute('data-ev3-wheel-b-degrees', '0');
+  await expect(sensor).toHaveAttribute('data-surface', 'floor');
   const desktopViewport = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });
   await assemblies.scrollIntoViewIfNeeded();
@@ -1087,7 +1185,8 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
   await expect(model).toHaveValue('ev3');
   await expect(canvas).toHaveAttribute('data-ev3-wheel-b-degrees', '0');
   await expect(canvas).toHaveAttribute('data-ev3-wheel-c-degrees', '0');
-  await expect(plan).toBeVisible();
+  await expect(canvas).toHaveAttribute('data-assembly-preset', 'ev3');
+  await expect(lift).toHaveValue('0');
   await expect(sensor).toHaveAttribute('data-surface', 'floor');
   await page.setViewportSize(desktopViewport);
 

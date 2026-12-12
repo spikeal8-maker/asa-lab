@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { SavedRobotScene } from './SavedRobotScene';
+import { isMechanical, mechanicalError, useMechanicalPlayback } from './use-mechanical-playback';
+import { SimulationPacing } from '../electronics/simulation-pacing';
 import { prepareStudioDriveProject } from '@asa-lab/robotics/document';
 import {
   classroomArduinoPrograms,
@@ -33,7 +36,8 @@ export default function RoboticsProjectViewer({
 }) {
   const parsed = useMemo(() => {
     const source = parseRoboticsProject(document);
-    if (!source.ok || !source.project.studioDrive?.active) return source;
+    if (!source.ok || !source.project.studioDrive?.active || isMechanical(source.project))
+      return source;
     const result = prepareStudioDriveProject(source.project);
     return result.ok
       ? { ok: true as const, project: toRoboticsWebProject(result.project) }
@@ -51,8 +55,98 @@ export default function RoboticsProjectViewer({
         {fallback}
       </>
     );
+  if (isMechanical(parsed.project))
+    return <MechanicalViewer key={sessionId} project={parsed.project} events={events} />;
   return (
     <SavedRobot key={sessionId} project={parsed.project} sessionId={sessionId} events={events} />
+  );
+}
+
+// The viewer cannot mutate the source. It needs no editor lock.
+const readOnly = () => {};
+function MechanicalViewer({
+  project,
+  events,
+}: {
+  project: RoboticsProject;
+  events: {
+    current: { onReady: (() => void) | undefined; onUnavailable: (() => void) | undefined };
+  };
+}) {
+  const [pacing] = useState(() => new SimulationPacing());
+  const [frame, setFrame] = useState<RoboticsWorldState | null>(null);
+  const [notice, setNotice] = useState('');
+  const error = useMemo(() => mechanicalError(project), [project]);
+  const { active, start, stop, pose } = useMechanicalPlayback(
+    pacing,
+    readOnly,
+    setFrame,
+    setNotice,
+    project,
+  );
+  useEffect(() => {
+    if (error) events.current.onUnavailable?.();
+    else events.current.onReady?.();
+  }, [events, error, project]);
+  useEffect(() => {
+    if (!active) return;
+    function blur() {
+      stop();
+      setNotice('Просмотр остановлен при потере фокуса.');
+    }
+    function hide() {
+      if (document.hidden) blur();
+    }
+    window.addEventListener('blur', blur);
+    document.addEventListener('visibilitychange', hide);
+    return () => {
+      window.removeEventListener('blur', blur);
+      document.removeEventListener('visibilitychange', hide);
+    };
+  }, [active, stop]);
+  function toggle() {
+    if (active) {
+      stop();
+      return;
+    }
+    setFrame(null);
+    setNotice('');
+    try {
+      start(project, 1);
+    } catch (reason) {
+      setNotice(reason instanceof Error ? reason.message : 'Не удалось запустить программу.');
+    }
+  }
+  return (
+    <>
+      <SavedRobotScene
+        project={project}
+        pose={pose}
+        state={frame}
+        controls={
+          <>
+            <button
+              type="button"
+              data-testid="classroom-robotics-start"
+              disabled={!!error}
+              onClick={toggle}
+            >
+              {active ? 'Остановить' : 'Запустить'}
+            </button>
+            <span>Кинематика</span>
+            {frame && (
+              <output aria-label="Время моделирования" data-microseconds={frame.atMicroseconds}>
+                {(frame.atMicroseconds / 1_000_000).toLocaleString('ru-RU', {
+                  maximumFractionDigits: 1,
+                })}{' '}
+                с
+              </output>
+            )}
+          </>
+        }
+      />
+      {(notice || error) && <p role="status">{error ?? notice}</p>}
+    </>
   );
 }
 
@@ -125,51 +219,62 @@ function SavedRobot({
   }, [project, running, sessionId]);
   const feedback =
     bindingError ?? (catalog === 'error' ? 'Не удалось загрузить компоненты робота.' : message);
+  const controls = (
+    <>
+      <button
+        type="button"
+        data-testid="classroom-robotics-start"
+        disabled={catalog !== 'ready' || Boolean(bindingError)}
+        onClick={() => {
+          setMessage('');
+          if (!running) setFrame(null);
+          setRunning(!running);
+        }}
+      >
+        {running ? 'Остановить' : 'Запустить'}
+      </button>
+      {!project.studioAssembly || !project.studioDrive?.active ? program.button : null}
+      {frame && (
+        <output aria-label="Время моделирования" data-microseconds={frame.atMicroseconds}>
+          {(frame.atMicroseconds / 1_000_000).toLocaleString('ru-RU', {
+            maximumFractionDigits: 1,
+          })}{' '}
+          с
+        </output>
+      )}
+    </>
+  );
   return (
     <>
-      <RoboticsFieldViewer
-        world={project.world}
-        label="Просмотр сохранённого робота"
-        testIdPrefix="classroom-robotics"
-        {...(frame
-          ? {
-              state: frame,
-              distance: measureRoboticsDistance(
-                project.world,
-                frame.pose,
-                frame.balls,
-                frame.bodies,
-              ),
-            }
-          : {})}
-        onKeyDown={program.onKeyDown}
-        controls={
-          <>
-            <button
-              type="button"
-              data-testid="classroom-robotics-start"
-              disabled={catalog !== 'ready' || Boolean(bindingError)}
-              onClick={() => {
-                setMessage('');
-                if (!running) setFrame(null);
-                setRunning(!running);
-              }}
-            >
-              {running ? 'Остановить' : 'Запустить'}
-            </button>
-            {program.button}
-            {frame && (
-              <output aria-label="Время моделирования" data-microseconds={frame.atMicroseconds}>
-                {(frame.atMicroseconds / 1_000_000).toLocaleString('ru-RU', {
-                  maximumFractionDigits: 1,
-                })}{' '}
-                с
-              </output>
-            )}
-          </>
-        }
-        program={program.panel}
-      />
+      {project.studioAssembly ? (
+        <SavedRobotScene
+          project={project}
+          state={frame}
+          controls={controls}
+          program={program.panel}
+          onKeyDown={program.onKeyDown}
+        />
+      ) : (
+        <RoboticsFieldViewer
+          world={project.world}
+          label="Просмотр сохранённого робота"
+          testIdPrefix="classroom-robotics"
+          {...(frame
+            ? {
+                state: frame,
+                distance: measureRoboticsDistance(
+                  project.world,
+                  frame.pose,
+                  frame.balls,
+                  frame.bodies,
+                ),
+              }
+            : {})}
+          onKeyDown={program.onKeyDown}
+          controls={controls}
+          program={program.panel}
+        />
+      )}
       {running && frame && !project.studioDrive?.active && (
         <div
           className="robotics-preview-commands"

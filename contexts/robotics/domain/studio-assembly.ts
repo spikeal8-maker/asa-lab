@@ -1,3 +1,4 @@
+import { parseStudioArmProgram, type StudioArmProgram } from './studio-arm-program.js';
 import { roverSlots } from './studio-rover-slots.js';
 
 /** Authored configurations explored in Studio's assembly inspector. Runtime positions,
@@ -87,7 +88,6 @@ export const STUDIO_ASSEMBLY_PARTS: Readonly<Record<StudioAssemblyPreset, readon
     '2 больших мотора B/C с ведущими колёсами',
     'Задняя опора',
     'Средний мотор A с П-образной вилкой',
-    'Гироскоп S2',
     'Датчик цвета S3',
     'Ультразвуковой датчик S4',
     'Кабели моторов и датчиков',
@@ -118,7 +118,16 @@ export interface StudioRoverPlacement {
   readonly rotation?: number;
   readonly deck?: string;
 }
+interface StudioFastener {
+  readonly id: string;
+  readonly type: 'screw8' | 'screw30' | 'nut' | 'spacer30';
+  /** Millimetres, relative to the upper face of the chassis. +Y up, -Z forward. */
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
 export interface StudioRoverSettings {
+  readonly fittings?: readonly StudioFastener[];
   readonly parts?: Readonly<Record<string, string | null>>;
   readonly placements?: Readonly<Record<string, StudioRoverPlacement>>;
   readonly explode?: number;
@@ -131,7 +140,22 @@ export interface StudioRoverSettings {
   readonly powerSwitchOn?: boolean;
   readonly accessoryPowerOn?: boolean;
 }
+interface CustomRover {
+  readonly id: string;
+  readonly name: string;
+  readonly model: StudioRoverPreset;
+  readonly settings: StudioRoverSettings;
+}
+interface StudioGarage {
+  readonly entries: readonly CustomRover[];
+  readonly active?: string;
+  /** Settings of the built-in rover temporarily displaced by the active copy. */
+  readonly original?: StudioRoverSettings;
+}
+
 export interface StudioAssemblyDocument {
+  readonly garage?: StudioGarage;
+  readonly armProgram?: StudioArmProgram;
   readonly rovers?: Readonly<Partial<Record<StudioRoverPreset, StudioRoverSettings>>>;
   readonly version: 1;
   readonly selected: StudioAssemblyPreset;
@@ -168,8 +192,58 @@ function numberIn(value: unknown, min: number, max: number): number {
   }
   return value;
 }
+function parseGarage(
+  raw: unknown,
+  selected: unknown,
+  rovers: StudioAssemblyDocument['rovers'],
+): StudioGarage {
+  const value = record(raw, ['entries', 'active', 'original']);
+  const invalid = () => new Error('Проверьте список своих роботов и выбранную сборку.');
+  if (!Array.isArray(value.entries) || !value.entries.length || value.entries.length > 32)
+    throw invalid();
+  const ids = new Set<string>();
+  const names = new Set<string>();
+  const entries = Array.from(value.entries, (item): CustomRover => {
+    const { id, name, model, settings } = record(item, ['id', 'name', 'model', 'settings']);
+    if (
+      typeof id !== 'string' ||
+      !/^custom-[a-z0-9-]{1,48}$/.test(id) ||
+      ids.has(id) ||
+      typeof name !== 'string' ||
+      !name.trim() ||
+      name.length > 48 ||
+      name.trim() !== name ||
+      Array.from(name).some((char) => char.charCodeAt(0) < 32) ||
+      names.has(name.toLowerCase()) ||
+      (model !== 'user' && model !== 'round')
+    )
+      throw invalid();
+    ids.add(id);
+    names.add(name.toLowerCase());
+    const parsed = parseStudioRover(model, settings);
+    // The active settings are already materialized for the renderer and engine.
+    return {
+      id,
+      name,
+      model,
+      settings: id === value.active ? (rovers?.[model] ?? parsed) : parsed,
+    };
+  });
+  if (!('active' in value)) {
+    if ('original' in value) throw invalid();
+    return { entries };
+  }
+  const active = entries.find((entry) => entry.id === value.active);
+  if (!active || active.model !== selected || !rovers?.[active.model]) throw invalid();
+  return {
+    entries,
+    active: active.id,
+    ...('original' in value ? { original: parseStudioRover(active.model, value.original) } : {}),
+  };
+}
+
 export function parseStudioAssembly(value: unknown): StudioAssemblyDocument {
-  const source = record(value, ['version', 'selected', 'arms', 'rovers']);
+  const source = record(value, ['version', 'selected', 'arms', 'rovers', 'garage', 'armProgram']);
   const { selected, version } = source;
   if (
     version !== 1 ||
@@ -229,9 +303,31 @@ export function parseStudioAssembly(value: unknown): StudioAssemblyDocument {
     selected: selected as StudioAssemblyPreset,
     arms,
     ...(Object.keys(rovers).length ? { rovers } : {}),
+    ...('armProgram' in source ? { armProgram: parseStudioArmProgram(source.armProgram) } : {}),
+    ...('garage' in source ? { garage: parseGarage(source.garage, selected, rovers) } : {}),
   };
 }
 
+function parseFasteners(id: StudioRoverPreset, value: unknown): StudioFastener[] {
+  if (!Array.isArray(value) || value.length > 64)
+    throw new Error('В сборке допускается до 64 элементов крепежа.');
+  const ids = new Set<string>();
+  return Array.from(value, (item) => {
+    const source = record(item, ['id', 'type', 'x', 'y', 'z']);
+    const { id: partId, type } = source;
+    if (typeof partId !== 'string' || !/^m3-[1-9][0-9]{0,2}$/.test(partId) || ids.has(partId))
+      throw new Error('Некорректный номер крепежа.');
+    if (type !== 'screw8' && type !== 'screw30' && type !== 'nut' && type !== 'spacer30')
+      throw new Error('Неизвестный тип крепежа.');
+    ids.add(partId);
+    const x = numberIn(source.x, -100, 100);
+    const y = numberIn(source.y, -100, 200);
+    const z = numberIn(source.z, -100, 100);
+    if (id === 'round' ? Math.hypot(x, z) > 76 : Math.abs(x) > 70 || Math.abs(z) > 96)
+      throw new Error('Крепёж выходит за границы шасси.');
+    return { id: partId, type, x, y, z };
+  });
+}
 function parseStudioRover(id: StudioRoverPreset, value: unknown): StudioRoverSettings {
   const layouts = {
     servoLevel: ['upper', 'lower'],
@@ -243,6 +339,7 @@ function parseStudioRover(id: StudioRoverPreset, value: unknown): StudioRoverSet
   const source = record(value, [
     'parts',
     'placements',
+    'fittings',
     'explode',
     'lineSensorCount',
     'servoAngle',
@@ -288,5 +385,6 @@ function parseStudioRover(id: StudioRoverPreset, value: unknown): StudioRoverSet
     ...source,
     ...('parts' in source ? { parts } : {}),
     ...('placements' in source ? { placements } : {}),
+    ...('fittings' in source ? { fittings: parseFasteners(id, source.fittings) } : {}),
   } as StudioRoverSettings;
 }

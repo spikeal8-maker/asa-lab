@@ -1,0 +1,73 @@
+.studio-fittings {
+  border: 1px solid #dfe5ee;
+  border-radius: 6px;
+  margin: 6px 0;
+  background: #fafbfe;
+  padding: 0 7px;
+  font-size: 12px;
+}
+.studio-fittings summary {
+  padding-block: 8px;
+  color: #34435c;
+  cursor: pointer;
+  font-weight: 600;
+}
+.studio-fittings fieldset,
+.studio-fitting-editor {
+  border: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+.studio-fittings fieldset {
+  padding-bottom: 7px;
+}
+.studio-fitting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+.studio-fitting-axes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.studio-fitting-axes label {
+  font-size: 11px;
+  font-weight: 600;
+}
+.studio-fitting-axes input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  background: white;
+  padding: 4px;
+  color: #1b243b;
+  border: 1px solid #d4ddea;
+  border-radius: 5px;
+  height: 32px;
+  font: inherit;
+  font-size: 13px;
+}
+.studio-fittings small {
+  color: #526180;
+  font-size: 11px;
+}
+.studio-fittings [role='alert'] {
+  color: #a03326;
+}
+.studio-fitting-row button[type='submit']:enabled {
+  color: white;
+  background: #3552c4;
+}
+.studio-fittings button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+@media (max-width: 760px) {
+  .studio-assembly-inspector .studio-fittings :is(input, select, button) {
+    min-height: 36px;
+  }
+}

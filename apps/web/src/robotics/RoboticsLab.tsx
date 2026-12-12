@@ -1,3 +1,8 @@
+import { useMechanicalPlayback, mechanicalError, isMechanical } from './use-mechanical-playback';
+import { StudioArmProgramPanel } from './StudioArmProgram';
+import { StudioHardwarePanel, armSequenceSummary } from './StudioHardwarePanel';
+import './studio-hardware.css';
+import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import {
   useCallback,
   useEffect,
@@ -43,7 +48,8 @@ import {
 } from '@asa-lab/robotics/document';
 import { useLocalRoboticsProject } from './use-local-robotics-project';
 import type { RoboticsProjectController } from './use-robotics-project';
-import { RobotField } from './RobotField';
+import { lazy, Suspense } from 'react';
+import { StudioIcon } from './StudioIcon';
 import { RobotFieldEditor } from './RobotFieldEditor';
 import { RoboticsElectronicsToolbar } from './RoboticsElectronicsToolbar';
 import { RobotAssemblyPanel } from './RobotAssemblyPanel';
@@ -58,6 +64,10 @@ import {
 
 import './robotics.css';
 import './studio-shell.css';
+
+const RobotFieldSpatialView = lazy(() => import('./RobotFieldSpatialView'));
+
+const DEFAULT_STUDIO_ASSEMBLY: StudioAssemblyDocument = { version: 1, selected: 'user', arms: {} };
 
 const WORKBENCH_OPTIONS = {
   runtimeInputEventLimit: 1000,
@@ -75,7 +85,10 @@ const ROBOTICS_FIELD_MIN = 260;
 const ROBOTICS_SIDE_MIN = 180;
 const ROBOTICS_SIDE_MAX = 960;
 function roboticsSideWidth(value: number, available: number): number {
-  const max = Math.max(ROBOTICS_SIDE_MIN, Math.min(ROBOTICS_SIDE_MAX, Math.floor(available / 2)));
+  const max = Math.max(
+    ROBOTICS_SIDE_MIN,
+    Math.min(ROBOTICS_SIDE_MAX, Math.floor(Math.max(901, available) / 2)),
+  );
   return Math.max(ROBOTICS_SIDE_MIN, Math.min(max, Math.round(value)));
 }
 const SECTIONS = [
@@ -261,22 +274,33 @@ export function RoboticsHeader({
       </div>
       <div className="robotics-header-controls">
         {tabs}
-        {onOpenSaved ? (
-          <button
-            type="button"
-            className="robotics-header-open"
-            disabled={!canOpenSaved}
-            onClick={onOpenSaved}
-          >
-            Открыть
-          </button>
-        ) : null}
-        {avatar ? (
+        {avatar || onOpenSaved ? (
           <details className="robotics-header-menu robotics-header-profile">
-            <summary aria-label="Профиль и действия" title={avatar.title}>
-              <EditorAvatar avatar={avatar} className="workbench-avatar robotics-header-avatar" />
+            <summary
+              aria-label="Настройки пользователя"
+              title={avatar?.title ?? 'Локальный профиль'}
+            >
+              {avatar ? (
+                <EditorAvatar avatar={avatar} className="workbench-avatar robotics-header-avatar" />
+              ) : (
+                <span className="robotics-header-avatar robotics-header-guest" aria-hidden="true">
+                  <StudioIcon name="user" width={18} height={18} />
+                </span>
+              )}
             </summary>
             <div className="robotics-header-menu-panel" role="group" aria-label="Действия проекта">
+              {onOpenSaved && (
+                <button
+                  type="button"
+                  disabled={!canOpenSaved}
+                  onClick={(event) => {
+                    event.currentTarget.closest('details')?.removeAttribute('open');
+                    onOpenSaved();
+                  }}
+                >
+                  Открыть сохранённый проект
+                </button>
+              )}
               {navItems.map((item) => (
                 <button
                   key={item.id}
@@ -299,7 +323,11 @@ export function RoboticsHeader({
               ) : null}
             </div>
           </details>
-        ) : null}
+        ) : (
+          <span className="robotics-header-guest" role="img" aria-label="Локальный профиль">
+            <StudioIcon name="user" width={21} height={21} />
+          </span>
+        )}
       </div>
     </header>
   );
@@ -398,12 +426,9 @@ export function RoboticsWorkspace({
   const [sideWidth, setSideWidth] = useState(() => {
     try {
       const saved = Number(window.localStorage.getItem(ROBOTICS_SIDE_STORAGE_KEY));
-      return roboticsSideWidth(
-        saved > 0 ? saved : Math.min(300, window.innerWidth * 0.185),
-        window.innerWidth,
-      );
+      return roboticsSideWidth(saved > 0 ? saved : 264, window.innerWidth);
     } catch {
-      return roboticsSideWidth(Math.min(300, window.innerWidth * 0.185), window.innerWidth);
+      return roboticsSideWidth(264, window.innerWidth);
     }
   });
   const [editorPreference, setEditorPreference] = useState(() => {
@@ -457,7 +482,7 @@ export function RoboticsWorkspace({
   const observationVisible = mobileProgram
     ? previewOpen
     : split && (compactSplit ? pane === 'field' : observerOpen);
-  const narrowObserver = simpleProgram ? studioCompact : workspaceWidth < 1024;
+  const narrowObserver = simple ? studioCompact : workspaceWidth < 1024;
   const sideVisible = split ? observationVisible : narrowObserver ? mobileMonitor : observerOpen;
   const fieldVisible =
     section === 'field' ||
@@ -632,6 +657,12 @@ export function RoboticsWorkspace({
     controller.simulationPacing.read,
   );
   const sourceWorld = local.robotProject.world;
+  const mechanical = isMechanical(local.robotProject);
+  const selected = local.robotProject.studioAssembly?.selected;
+  const arm = mechanical && selected?.startsWith('arm-');
+  const ping =
+    local.host.document?.components.find((c) => c.id === sourceWorld.bindings.distanceSensorId)
+      ?.componentTypeId === 'ultrasonic-sensor';
   const [worldState, setWorldState] = useState(() => createRoboticsWorldState(sourceWorld));
   const worldRef = useRef(worldState);
   const runtimeRef = useRef<RoboticsRuntime | null>(null);
@@ -719,10 +750,39 @@ export function RoboticsWorkspace({
     if (compactLayout) controllerRef.current.setLibraryOpen(false);
   }, [compactLayout]);
 
+  const showCircuitPreview =
+    simple &&
+    !mechanical &&
+    sideVisible &&
+    (section === 'robot' || (section === 'field' && fieldMonitor === 'circuit'));
+  useLayoutEffect(() => {
+    // Fit the read-only miniature independently from the full-size electronics tab.
+    // The user's Arduino viewport is untouched.
+    const host = stageHostRef.current;
+    if (!showCircuitPreview || !host) return;
+    let frame = 0;
+    const fit = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        if (!host.clientWidth || !host.clientHeight) return;
+        fittedCircuitRevision.current = null;
+        controllerRef.current.fitSceneScaled(1);
+      });
+    };
+    fit();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit);
+    observer?.observe(host);
+    return () => {
+      observer?.disconnect();
+      window.cancelAnimationFrame(frame);
+    };
+  }, [showCircuitPreview, local.openRevision, local.robotProject.studioAssembly]);
+
   useEffect(() => {
     const circuitKey = `${local.openRevision}:${simple}`;
     if (
       section !== 'electronics' ||
+      mechanical ||
       !editorVisible ||
       codeDrawerVisible ||
       fittedCircuitRevision.current === circuitKey
@@ -733,7 +793,7 @@ export function RoboticsWorkspace({
       fittedCircuitRevision.current = circuitKey;
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [local.openRevision, simple, section, editorVisible, codeDrawerVisible]);
+  }, [local.openRevision, simple, mechanical, section, editorVisible, codeDrawerVisible]);
 
   const halt = useCallback((message: string) => {
     if (haltedRef.current) return;
@@ -802,8 +862,15 @@ export function RoboticsWorkspace({
       halt(measured.message);
       return;
     }
+    if (
+      ping &&
+      (measured.status !== 'ok' || measured.distanceMeters < 0.02 || measured.distanceMeters > 3)
+    ) {
+      halt('PING))) работает в диапазоне 2–300 см. Переместите робот или препятствие.');
+      return;
+    }
     const accepted =
-      local.robotProject.schemaVersion === 3
+      !ping && local.robotProject.schemaVersion === 3
         ? current.setRuntimeHcSr04EnvironmentSample(
             bindings.distanceSensorId,
             measured.status === 'ok'
@@ -826,6 +893,7 @@ export function RoboticsWorkspace({
     halt,
     resetWorld,
     local.robotProject.schemaVersion,
+    ping,
   ]);
 
   const budget = controller.runtimeInputBudget;
@@ -852,8 +920,25 @@ export function RoboticsWorkspace({
         : local.robotProject,
     [simple, local.robotProject, local.host.document],
   );
-  const bindingError = local.studioDriveError ?? validateRoboticsBindings(displayedProject);
-  const running = controller.simulationRunning;
+  const mechanicalRun = useMechanicalPlayback(
+    controller.simulationPacing,
+    local.lockAssembly,
+    setWorldState,
+    halt,
+    local.robotProject,
+  );
+  const fieldAssembly =
+    mechanicalRun.pose ??
+    displayedProject.studioAssembly ??
+    (simple ? DEFAULT_STUDIO_ASSEMBLY : undefined);
+  const motionError = useMemo(
+    () => (mechanical ? mechanicalError(local.robotProject) : null),
+    [mechanical, local.robotProject],
+  );
+  const bindingError = mechanical
+    ? motionError
+    : (local.studioDriveError ?? validateRoboticsBindings(displayedProject));
+  const running = controller.simulationRunning || mechanicalRun.active;
   const starting = running && controller.simulationStatus === 'starting';
   const paused = running && pace.phase === 'paused';
   const pausing = running && pace.phase === 'pausing';
@@ -870,6 +955,16 @@ export function RoboticsWorkspace({
       flushProgram();
       controller.cancelFamilyPlacement();
       const project = local.getCurrentProject();
+      if (isMechanical(project)) {
+        try {
+          resetWorld();
+          controller.setNotice(null);
+          mechanicalRun.start(project, selectedRateRef.current);
+        } catch (reason) {
+          controller.setNotice(reason instanceof Error ? reason.message : 'Выберите программу.');
+        }
+        return;
+      }
       const error = project.studioDrive?.active
         ? local.getCurrentStudioDriveError()
         : validateRoboticsBindings(project);
@@ -879,20 +974,26 @@ export function RoboticsWorkspace({
       }
       controller.setSimulationRate(selectedRateRef.current);
       void controller.toggleSimulation();
+    } else if (mechanicalRun.active) {
+      mechanicalRun.stop();
     } else void controller.toggleSimulation();
   }
   function togglePause() {
     if (!running || starting || pausing || haltReason) return;
-    controller.setSimulationRate(paused ? pace.lastNonZero : 0);
+    changeRate(paused ? pace.lastNonZero : 0);
   }
   function changeRate(rate: number) {
     // A terminal halt freezes robot physics and Arduino execution together.
     // Never let the speed menu resume Arduino while the robot is still halted.
     if (haltedRef.current || haltReason) return;
     if (rate > 0) selectedRateRef.current = rate;
-    controller.setSimulationRate(rate);
+    if (mechanical) {
+      controller.simulationPacing.request(rate);
+      if (!rate) controller.simulationPacing.settlePause();
+    } else controller.setSimulationRate(rate);
   }
   function reset() {
+    mechanicalRun.reset();
     controller.resetSimulation();
     resetWorld();
   }
@@ -911,13 +1012,17 @@ export function RoboticsWorkspace({
     void controller.saveNow();
   }
   function openSaved() {
+    if (running) return;
     flushProgram();
     if (
       local.hasUnsavedChanges() &&
       !window.confirm('Открыть сохранённый проект? Несохранённые изменения будут заменены.')
     )
       return;
-    if (local.openSavedProject()) setChosenProgramPreset(null);
+    if (local.openSavedProject()) {
+      mechanicalRun.reset();
+      setChosenProgramPreset(null);
+    }
   }
   function navigate(next: Section) {
     cancelCircuitGesture();
@@ -1196,22 +1301,28 @@ export function RoboticsWorkspace({
   const editorActions = (
     <>
       {section === 'program' ? (
-        <select
-          className="studio-language-select"
-          aria-label="Режим программирования"
-          disabled={running}
-          value={simple ? (studioDrive?.mode ?? 'python') : 'arduino'}
-          onChange={(event) => {
-            const mode = event.target.value;
-            if (mode === 'blocks' || mode === 'python' || mode === 'cpp' || mode === 'arduino')
-              selectProgramLanguage(mode);
-          }}
-        >
-          <option value="blocks">Блоки · простое</option>
-          <option value="python">Python · простое</option>
-          <option value="cpp">C++ · простое</option>
-          <option value="arduino">Arduino</option>
-        </select>
+        arm ? (
+          <span className="studio-joint-label">Программа поз</span>
+        ) : (
+          <select
+            className="studio-language-select"
+            aria-label="Режим программирования"
+            disabled={running}
+            value={simple ? (studioDrive?.mode ?? 'python') : 'arduino'}
+            onChange={(event) => {
+              const mode = event.target.value;
+              if (mode === 'blocks' || mode === 'python' || mode === 'cpp' || mode === 'arduino')
+                selectProgramLanguage(mode);
+            }}
+          >
+            <option value="blocks">Блоки · простое</option>
+            <option value="python">Python · простое</option>
+            <option value="cpp">C++ · простое</option>
+            <option value="arduino" disabled={mechanical}>
+              Arduino
+            </option>
+          </select>
+        )
       ) : null}
       {section !== 'field' ? (
         <div className="studio-history">
@@ -1258,14 +1369,14 @@ export function RoboticsWorkspace({
             ? 'studio-observer-toggle studio-program-preview-toggle'
             : 'studio-observer-toggle'
         }
-        aria-label={mobileProgram ? previewLabel : 'Панель наблюдения'}
-        title={mobileProgram ? previewLabel : 'Панель наблюдения'}
+        aria-label={mobileProgram ? previewLabel : 'Показать или скрыть связанные виды'}
+        title={mobileProgram ? previewLabel : 'Показать или скрыть связанные виды'}
         aria-expanded={mobileProgram ? previewOpen : undefined}
         aria-controls={mobileProgram ? 'robotics-panel-field' : undefined}
         aria-pressed={mobileProgram ? undefined : observerToggle}
         onClick={toggleObserver}
       >
-        <span aria-hidden="true" className="studio-sidebar-icon" />
+        <StudioIcon name="panel" />
         {mobileProgram && <span>Поле</span>}
       </button>
       {editorActions}
@@ -1290,6 +1401,7 @@ export function RoboticsWorkspace({
           type="button"
           className={'robotics-button primary' + (running ? ' is-running' : '')}
           aria-label={primaryLabel}
+          title={bindingError ?? primaryLabel}
           onClick={primaryAction}
           disabled={starting || (!running && Boolean(bindingError))}
         >
@@ -1373,7 +1485,8 @@ export function RoboticsWorkspace({
       className="robotics-lab studio-v29"
       data-testid="robotics-lab"
       data-section={section}
-      data-wide-workspace={workspaceWidth >= 1024 || (simpleProgram && !studioCompact)}
+      data-studio-profile={mechanical ? selected : undefined}
+      data-wide-workspace={workspaceWidth >= 1024 || (simple && !studioCompact)}
       data-mobile-program={mobileProgram}
       onFocusCapture={(event) => {
         if (!(event.target as Element).closest('[data-editing-pane]')) {
@@ -1532,7 +1645,7 @@ export function RoboticsWorkspace({
             </div>
           )}
           <RobotFieldEditor
-            roundRobot={displayedProject.studioAssembly?.selected === 'round'}
+            studioAssembly={fieldAssembly}
             mobileDock={
               mobileField ? { collapsed: dockCollapsed, setCollapsed: setDockCollapsed } : undefined
             }
@@ -1577,6 +1690,7 @@ export function RoboticsWorkspace({
           hidden={!robotVisible}
         >
           <RobotAssemblyPanel
+            studioAssembly={fieldAssembly}
             viewportRef={setRobotViewport}
             toolbarHost={section === 'robot' ? toolsHost : null}
             studioInspector={section === 'robot' && simple}
@@ -1608,7 +1722,11 @@ export function RoboticsWorkspace({
           <div className="robotics-panel-toolbar robotics-electronics-toolbar">
             {simple ? (
               <div className="robotics-studio-wiring">
-                <span>Готовая схема · только просмотр</span>
+                <span>
+                  {mechanical
+                    ? 'Устройства и порты · кинематика'
+                    : 'Готовая схема · только просмотр'}
+                </span>
                 <button
                   type="button"
                   className="robotics-button"
@@ -1652,14 +1770,22 @@ export function RoboticsWorkspace({
             className="workbench-shell robotics-program-shell"
             style={{ '--arduino-code-panel-width': `${codeWidth}px` } as CSSProperties}
           >
-            {simple && studioDrive ? (
+            {arm && displayedProject.studioAssembly ? (
+              <StudioArmProgramPanel
+                elapsedSeconds={worldState.atMicroseconds / 1_000_000}
+                key={selected}
+                assembly={displayedProject.studioAssembly}
+                running={running}
+                onCommit={local.setStudioAssembly}
+              />
+            ) : simple && studioDrive ? (
               <StudioDrivePanel
                 ref={simpleHandle}
                 toolsHost={section === 'program' ? toolsHost : null}
                 serial={controller.arduinoSerialByBoard[displayedProject.world.bindings.boardId]}
                 program={studioDrive}
                 running={running}
-                error={local.studioDriveError}
+                error={mechanical ? motionError : local.studioDriveError}
                 onChange={local.setStudioDrive}
               />
             ) : codeMounted ? (
@@ -1695,42 +1821,51 @@ export function RoboticsWorkspace({
                     ↗
                   </button>
                 </div>
-                <RobotField
-                  world={sourceWorld}
-                  state={worldState}
-                  distance={distance}
-                  showGrid={showGrid}
-                  testIdPrefix="robotics-preview"
-                />
+                <Suspense fallback={null}>
+                  <RobotFieldSpatialView
+                    world={sourceWorld}
+                    studioAssembly={fieldAssembly}
+                    state={worldState}
+                    distance={distance}
+                    showGrid={showGrid}
+                    view="top"
+                    preview
+                    active={sideVisible}
+                  />
+                </Suspense>
               </div>
             ) : null}
             <details className="robotics-status-popover">
               <summary>{simple ? 'Состояние робота' : 'Состояние и Serial'}</summary>
-              <dl className="robotics-metrics">
-                <div>
-                  <dt>До препятствия</dt>
-                  <dd
-                    data-testid="robotics-distance"
-                    data-distance-meters={distance.status === 'ok' ? distance.distanceMeters : ''}
-                  >
-                    {distance.status === 'ok'
-                      ? `${number(distance.distanceMeters * 100)} см`
-                      : 'Вне диапазона'}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Левый мотор</dt>
-                  <dd data-testid="robotics-left-rpm" data-rpm={worldState.leftRpm}>
-                    {number(worldState.leftRpm, 0)} об/мин
-                  </dd>
-                </div>
-                <div>
-                  <dt>Правый мотор</dt>
-                  <dd data-testid="robotics-right-rpm" data-rpm={worldState.rightRpm}>
-                    {number(worldState.rightRpm, 0)} об/мин
-                  </dd>
-                </div>
-              </dl>
+              {arm ? (
+                <p>Основание закреплено</p>
+              ) : (
+                <dl className="robotics-metrics">
+                  <div>
+                    <dt>До препятствия</dt>
+                    <dd
+                      data-testid="robotics-distance"
+                      data-distance-meters={distance.status === 'ok' ? distance.distanceMeters : ''}
+                    >
+                      {distance.status === 'ok'
+                        ? `${number(distance.distanceMeters * 100)} см`
+                        : 'Вне диапазона'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Левый мотор</dt>
+                    <dd data-testid="robotics-left-rpm" data-rpm={worldState.leftRpm}>
+                      {number(worldState.leftRpm, 0)} об/мин
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Правый мотор</dt>
+                    <dd data-testid="robotics-right-rpm" data-rpm={worldState.rightRpm}>
+                      {number(worldState.rightRpm, 0)} об/мин
+                    </dd>
+                  </div>
+                </dl>
+              )}
               {!simple && (
                 <details className="robotics-drive" open={section === 'field'}>
                   <summary>Команды Serial</summary>
@@ -1795,25 +1930,33 @@ export function RoboticsWorkspace({
           }
         >
           <div className="robotics-preview-heading">
-            <h2>Схема</h2>
+            <h2>{mechanical ? 'Устройства' : 'Схема'}</h2>
             <button type="button" onClick={() => navigate('electronics')}>
-              Открыть схему ↗
+              {mechanical ? 'Порты ↗' : 'Открыть схему ↗'}
             </button>
           </div>
-          <div
-            ref={stageHostRef}
-            tabIndex={-1}
-            className={`workbench-shell robotics-workbench${!simple && controller.libraryOpen && section === 'electronics' ? '' : ' library-collapsed'}`}
-          >
-            <NativeOpticalProvider port={controller.nativeOpticalPresentation}>
-              <div className="workbench-main">
-                <WorkbenchStage controller={controller} showGrid={showGrid} />
-                {!simple && section === 'electronics' ? (
-                  <WorkbenchSidebars controller={controller} />
-                ) : null}
-              </div>
-            </NativeOpticalProvider>
-          </div>
+          {simple && mechanical && fieldAssembly ? (
+            <StudioHardwarePanel
+              assembly={fieldAssembly}
+              error={motionError}
+              onEdit={() => navigate('robot')}
+            />
+          ) : (
+            <div
+              ref={stageHostRef}
+              tabIndex={-1}
+              className={`workbench-shell robotics-workbench${!simple && controller.libraryOpen && section === 'electronics' ? '' : ' library-collapsed'}`}
+            >
+              <NativeOpticalProvider port={controller.nativeOpticalPresentation}>
+                <div className="workbench-main">
+                  <WorkbenchStage controller={controller} showGrid={showGrid} />
+                  {!simple && section === 'electronics' ? (
+                    <WorkbenchSidebars controller={controller} />
+                  ) : null}
+                </div>
+              </NativeOpticalProvider>
+            </div>
+          )}
         </section>
         {section === 'field' && sideVisible ? (
           <section className="studio-code-monitor" aria-label="Наблюдение за программой">
@@ -1828,7 +1971,7 @@ export function RoboticsWorkspace({
                 <option value="program">Код</option>
                 <option value="circuit">Схема</option>
               </select>
-              <span>{running ? 'Выполняется' : 'Готово'}</span>
+              <span>{running ? 'Выполняется' : mechanical ? 'Кинематика' : 'Готово'}</span>
               <button
                 type="button"
                 title="Открыть редактор"
@@ -1841,17 +1984,21 @@ export function RoboticsWorkspace({
             {fieldMonitor === 'program' ? (
               <StudioProgramMonitor
                 workspace={
-                  simple && studioDrive?.mode === 'blocks' ? studioDrive.workspace : undefined
+                  simple && !arm && studioDrive?.mode === 'blocks'
+                    ? studioDrive.workspace
+                    : undefined
                 }
                 arduinoWorkspace={
                   !simple && programState.mode !== 'text' ? programState.workspaceJson : ''
                 }
                 source={
-                  simple && studioDrive
-                    ? studioDrive.mode === 'cpp'
-                      ? (studioDrive.cppSource ?? '')
-                      : studioDrive.source
-                    : programState.source
+                  arm && displayedProject.studioAssembly
+                    ? armSequenceSummary(displayedProject.studioAssembly)
+                    : simple && studioDrive
+                      ? studioDrive.mode === 'cpp'
+                        ? (studioDrive.cppSource ?? '')
+                        : studioDrive.source
+                      : programState.source
                 }
               />
             ) : null}

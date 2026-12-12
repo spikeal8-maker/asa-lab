@@ -52,9 +52,11 @@ export function RobotField({
   draftStroke,
   projection,
   renderLayer = 'full',
+  showRobotArtwork = true,
 }: {
   world: RoboticsFieldGeometry;
   renderLayer?: 'full' | 'interaction';
+  showRobotArtwork?: boolean;
   projection?: { camera: FieldCamera; viewport: FieldViewport } | undefined;
   state?: RoboticsWorldState;
   distance?: RoboticsDistanceMeasurement;
@@ -842,135 +844,147 @@ export function RobotField({
         data-heading-radians={pose.headingRadians}
         transform={`translate(${pose.xMeters * 1000} ${height - pose.yMeters * 1000}) rotate(${(-pose.headingRadians * 180) / Math.PI})`}
       >
-        <rect
-          x={-length / 2 + 6}
-          y={-bodyWidth / 2 + 9}
-          width={length}
-          height={bodyWidth}
-          rx={bodyWidth * 0.16}
-          fill="#172b36"
-          opacity=".31"
-          pointerEvents="none"
-        />
-        <path d={`M0 ${-halfTrack}V${halfTrack}`} stroke="#526677" strokeWidth="8" />
-        {[-halfTrack, halfTrack].map((center, index) => (
-          <g key={center}>
+        {!showRobotArtwork ? (
+          <rect
+            x={-length / 2}
+            y={-bodyWidth / 2}
+            width={length}
+            height={bodyWidth}
+            fill="transparent"
+          />
+        ) : (
+          <g data-robot-artwork="schematic">
             <rect
-              x={-radius}
-              y={center - wheelWidth / 2}
-              width={radius * 2}
-              height={wheelWidth}
-              rx={wheelWidth * 0.2}
-              fill={`url(#robotics-tire-${id})`}
-              stroke="#172830"
-              strokeWidth="3"
+              x={-length / 2 + 6}
+              y={-bodyWidth / 2 + 9}
+              width={length}
+              height={bodyWidth}
+              rx={bodyWidth * 0.16}
+              fill="#172b36"
+              opacity=".31"
+              pointerEvents="none"
             />
-            {[-0.72, -0.36, 0, 0.36, 0.72].map((part) => (
-              <path
-                key={part}
-                d={`M${part * radius - 2} ${center - wheelWidth * 0.34}l4 ${wheelWidth * 0.68}`}
-                stroke="#71808a"
-                strokeOpacity=".74"
-                strokeWidth={wheelWidth * 0.07}
+            <path d={`M0 ${-halfTrack}V${halfTrack}`} stroke="#526677" strokeWidth="8" />
+            {[-halfTrack, halfTrack].map((center, index) => (
+              <g key={center}>
+                <rect
+                  x={-radius}
+                  y={center - wheelWidth / 2}
+                  width={radius * 2}
+                  height={wheelWidth}
+                  rx={wheelWidth * 0.2}
+                  fill={`url(#robotics-tire-${id})`}
+                  stroke="#172830"
+                  strokeWidth="3"
+                />
+                {[-0.72, -0.36, 0, 0.36, 0.72].map((part) => (
+                  <path
+                    key={part}
+                    d={`M${part * radius - 2} ${center - wheelWidth * 0.34}l4 ${wheelWidth * 0.68}`}
+                    stroke="#71808a"
+                    strokeOpacity=".74"
+                    strokeWidth={wheelWidth * 0.07}
+                  />
+                ))}
+                {view === 'robot' ? (
+                  <text
+                    x="0"
+                    y={center + (index ? wheelWidth / 2 + 20 : -wheelWidth / 2 - 10)}
+                    textAnchor="middle"
+                    className="robotics-wheel-label"
+                  >
+                    {index ? 'R' : 'L'}
+                  </text>
+                ) : null}
+              </g>
+            ))}
+            <rect
+              x={-length / 2}
+              y={-bodyWidth / 2}
+              width={length}
+              height={bodyWidth}
+              rx={bodyWidth * 0.16}
+              fill={`url(#robotics-chassis-${id})`}
+              stroke={selection === 'robot' ? '#148d84' : '#142932'}
+              strokeWidth={selection === 'robot' ? viewStroke * 1.8 : 4}
+            />
+            <rect
+              x={-length * 0.4}
+              y={-boardWidth / 2}
+              width={boardLength}
+              height={boardWidth}
+              rx={bodyWidth * 0.045}
+              fill="#17797c"
+              stroke="#6aa4a3"
+              strokeWidth={2}
+            />
+            {[-1, 1].map((side) => (
+              <rect
+                key={side}
+                x={-length * 0.36}
+                y={side * boardWidth * 0.35 - 3}
+                width={boardLength * 0.7}
+                height={6}
+                rx="2"
+                fill="#182c35"
               />
             ))}
-            {view === 'robot' ? (
-              <text
-                x="0"
-                y={center + (index ? wheelWidth / 2 + 20 : -wheelWidth / 2 - 10)}
-                textAnchor="middle"
-                className="robotics-wheel-label"
-              >
-                {index ? 'R' : 'L'}
-              </text>
-            ) : null}
-          </g>
-        ))}
-        <rect
-          x={-length / 2}
-          y={-bodyWidth / 2}
-          width={length}
-          height={bodyWidth}
-          rx={bodyWidth * 0.16}
-          fill={`url(#robotics-chassis-${id})`}
-          stroke={selection === 'robot' ? '#148d84' : '#142932'}
-          strokeWidth={selection === 'robot' ? viewStroke * 1.8 : 4}
-        />
-        <rect
-          x={-length * 0.4}
-          y={-boardWidth / 2}
-          width={boardLength}
-          height={boardWidth}
-          rx={bodyWidth * 0.045}
-          fill="#17797c"
-          stroke="#6aa4a3"
-          strokeWidth={2}
-        />
-        {[-1, 1].map((side) => (
-          <rect
-            key={side}
-            x={-length * 0.36}
-            y={side * boardWidth * 0.35 - 3}
-            width={boardLength * 0.7}
-            height={6}
-            rx="2"
-            fill="#182c35"
-          />
-        ))}
-        <rect
-          x={-length * 0.25}
-          y={-boardWidth * 0.16}
-          width={boardLength * 0.36}
-          height={boardWidth * 0.32}
-          rx="2"
-          fill="#22313a"
-        />
-        <rect
-          x={-length * 0.43}
-          y={-boardWidth * 0.18}
-          width={boardLength * 0.2}
-          height={boardWidth * 0.31}
-          rx="2"
-          fill={`url(#robotics-metal-${id})`}
-        />
-        <circle cx={length * 0.06} cy={-boardWidth * 0.25} r={3.2} fill="#88e49c" />
-        <path
-          d={`M${length * 0.23} ${-bodyWidth * 0.16}l${length * 0.1} ${bodyWidth * 0.16}-${length * 0.1} ${bodyWidth * 0.16}`}
-          fill="none"
-          stroke="#75cfbd"
-          strokeWidth={bodyWidth * 0.05}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <g
-          transform={`translate(${sensorX} ${sensorY}) rotate(${(-robot.sensorHeadingRadians * 180) / Math.PI})`}
-        >
-          {view === 'robot' ? (
+            <rect
+              x={-length * 0.25}
+              y={-boardWidth * 0.16}
+              width={boardLength * 0.36}
+              height={boardWidth * 0.32}
+              rx="2"
+              fill="#22313a"
+            />
+            <rect
+              x={-length * 0.43}
+              y={-boardWidth * 0.18}
+              width={boardLength * 0.2}
+              height={boardWidth * 0.31}
+              rx="2"
+              fill={`url(#robotics-metal-${id})`}
+            />
+            <circle cx={length * 0.06} cy={-boardWidth * 0.25} r={3.2} fill="#88e49c" />
             <path
-              d="M14 0H78M64 -10L78 0 64 10"
+              d={`M${length * 0.23} ${-bodyWidth * 0.16}l${length * 0.1} ${bodyWidth * 0.16}-${length * 0.1} ${bodyWidth * 0.16}`}
               fill="none"
-              stroke="#0a91b2"
-              strokeWidth="4"
+              stroke="#75cfbd"
+              strokeWidth={bodyWidth * 0.05}
               strokeLinecap="round"
               strokeLinejoin="round"
-              aria-hidden="true"
             />
-          ) : null}
-          <rect x="-9" y="-25" width="17" height="50" rx="3" fill="#318da1" />
-          {[-13, 13].map((center) => (
-            <g key={center}>
-              <circle cx="1" cy={center} r="9" fill={`url(#robotics-metal-${id})`} />
-              <circle
-                cx="1"
-                cy={center}
-                r="5.6"
-                fill="#566a76"
-                stroke="#bed0d8"
-                strokeWidth="1.6"
-              />
+            <g
+              transform={`translate(${sensorX} ${sensorY}) rotate(${(-robot.sensorHeadingRadians * 180) / Math.PI})`}
+            >
+              {view === 'robot' ? (
+                <path
+                  d="M14 0H78M64 -10L78 0 64 10"
+                  fill="none"
+                  stroke="#0a91b2"
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                />
+              ) : null}
+              <rect x="-9" y="-25" width="17" height="50" rx="3" fill="#318da1" />
+              {[-13, 13].map((center) => (
+                <g key={center}>
+                  <circle cx="1" cy={center} r="9" fill={`url(#robotics-metal-${id})`} />
+                  <circle
+                    cx="1"
+                    cy={center}
+                    r="5.6"
+                    fill="#566a76"
+                    stroke="#bed0d8"
+                    strokeWidth="1.6"
+                  />
+                </g>
+              ))}
             </g>
-          ))}
-        </g>
+          </g>
+        )}
       </g>
     </svg>
   );

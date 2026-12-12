@@ -1,0 +1,112 @@
+import { describe, expect, it } from 'vitest';
+import {
+  createStudioMotion,
+  generateStudioBlockCpp,
+  generateStudioBlockPython,
+  STUDIO_DRIVE_EXAMPLES,
+  STUDIO_SONAR_DRIVE_EXAMPLE,
+  studioExampleWorkspace,
+} from '@asa-lab/robotics/document';
+
+const python = (source: string) => ({ active: true, source });
+
+describe('Studio kinematic wheel drive', () => {
+  it.each([
+    ['ev3', 160],
+    ['round', 140],
+  ] as const)('uses the %s limit and re-samples the field at the end of wait()', (model, limit) => {
+    const run = createStudioMotion(python(STUDIO_SONAR_DRIVE_EXAMPLE), model);
+    const moving = { leftRpm: limit / 4, rightRpm: limit / 4, finished: false };
+    expect(run.step(0, 999)).toEqual(moving);
+    expect(run.step(0.059999, 34)).toEqual(moving);
+    expect(run.step(0.000001, 60)).toEqual({ leftRpm: 0, rightRpm: 0, finished: false });
+    expect(run.step(0.06, 61)).toEqual(moving);
+  });
+
+  it('handles signed wheels, independent stops, setup and top-level implicit stop', () => {
+    const run = createStudioMotion(
+      python('motors.wheels(-75,40)\nwait(.5)\nmotors.stop("right")\nwait(.5)'),
+      'round',
+    );
+    expect(run.step(0, 15)).toEqual({ leftRpm: -105, rightRpm: 56, finished: false });
+    expect(run.step(0.5, 15)).toEqual({ leftRpm: -105, rightRpm: 0, finished: false });
+    expect(run.step(0.5, 15)).toEqual({ leftRpm: 0, rightRpm: 0, finished: true });
+    const idle = createStudioMotion(
+      python('def setup():\n  motors.set("left","backward",50)\ndef loop():\n  pass'),
+      'ev3',
+    );
+    expect(idle.step(1, 15)).toEqual({ leftRpm: -80, rightRpm: 0, finished: false });
+  });
+
+  it('runs bounded nested repeats and branches without flattening print strings into commands', () => {
+    const run = createStudioMotion(
+      python(
+        [
+          'for _ in range(2):',
+          '    if sensors.distance_cm() <= 20:',
+          '        motors.turn("left", 60)',
+          '    else:',
+          '        motors.turn("right", 60)',
+          '    print("} else {")',
+          '    wait(0.3)',
+        ].join('\n'),
+      ),
+      'round',
+    );
+    expect(run.step(0, 20)).toEqual({ leftRpm: -84, rightRpm: 84, finished: false });
+    expect(run.step(0.3, 21)).toEqual({ leftRpm: 84, rightRpm: -84, finished: false });
+    expect(run.step(0.3, 21).finished).toBe(true);
+  });
+
+  it.each(STUDIO_DRIVE_EXAMPLES)('agrees across blocks, Python and C++ for $id', (example) => {
+    const workspace = studioExampleWorkspace(example);
+    const a = createStudioMotion({ ...python(''), mode: 'blocks', workspace }, 'ev3');
+    const b = createStudioMotion(python(generateStudioBlockPython(workspace)), 'ev3');
+    const c = createStudioMotion(
+      { ...python(''), mode: 'cpp', cppSource: generateStudioBlockCpp(workspace) },
+      'ev3',
+    );
+    let moved = false;
+    for (let i = 0; i < 80; i++) {
+      const dt = i === 0 ? 0 : 0.4;
+      const frame = a.step(dt, 999);
+      if (frame.leftRpm || frame.rightRpm) moved = true;
+      expect(b.step(dt, 999)).toEqual(frame);
+      expect(c.step(dt, 999)).toEqual(frame);
+    }
+    expect(moved).toBe(true);
+    expect(a.step(0, 999).leftRpm).toBe(0);
+  });
+
+  it('validates unsupported commands, powers, intervals, and input values', () => {
+    for (const text of [
+      'motors.wheels(101,0)',
+      'wait(-1)',
+      'do_something()',
+      'motors.turn("left", NaN)',
+    ]) {
+      expect(() => createStudioMotion(python(text), 'round')).toThrow();
+    }
+    expect(() =>
+      createStudioMotion(
+        { ...python(''), mode: 'cpp', cppSource: 'void loop(){ unrecognised(); }' },
+        'ev3',
+      ),
+    ).toThrow();
+    expect(() => createStudioMotion({ ...python(''), mode: 'blocks' }, 'ev3')).toThrow();
+    const run = createStudioMotion(python('wait(1)'), 'round');
+    expect(() => run.step(-1, 15)).toThrow();
+    expect(() => run.step(0.1, Number.NaN)).toThrow();
+    expect(() => run.step(Number.POSITIVE_INFINITY, 15)).toThrow();
+    expect(run.step(1, 15).finished).toBe(true);
+  });
+
+  it('halts excessive zero-delay command nests instead of blocking the main thread', () => {
+    const run = createStudioMotion(
+      python('for _ in range(1000):\n  for _ in range(1000):\n    motors.wheels(99,99)'),
+      'round',
+    );
+    expect(() => run.step(0, 999)).toThrow(/Добавьте ожидание/);
+    expect(run.step(0, 999)).toEqual({ leftRpm: 0, rightRpm: 0, finished: true });
+  });
+});

@@ -2,9 +2,11 @@ import {
   attachStudioRobotModel,
   disposeStudioRobotModel,
   readStudioRobotFit,
+  updateStudioRobotPose,
   updateStudioRobotWheels,
 } from './studio-robot-model';
 import * as THREE from 'three';
+import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import {
   type RoboticsObjectAppearance,
   createRoboticsWorldDocument,
@@ -230,9 +232,14 @@ export function createRobotVisual(
   robot: RoboticsFieldGeometry['robot'],
   invalidate: () => void = () => {},
   roundRobot = false,
+  assembly?: StudioAssemblyDocument,
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = 'robot';
+  if (assembly) {
+    attachStudioRobotModel(group, robot, invalidate, roundRobot, assembly);
+    return group;
+  }
   const length = robot.bodyLengthMeters;
   const width = robot.bodyWidthMeters;
   const wheelRadius = robot.wheelRadiusMeters;
@@ -724,6 +731,7 @@ export function createFieldSpatialScene(
   world: RoboticsFieldGeometry,
   invalidate: () => void,
   roundRobot = false,
+  assembly?: StudioAssemblyDocument,
 ) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(SPATIAL_FIELD_BACKGROUND);
@@ -934,7 +942,7 @@ export function createFieldSpatialScene(
     bodyMeshes.set(body.id, item);
   }
 
-  const robot = createRobotVisual(world.robot, invalidate, roundRobot);
+  const robot = createRobotVisual(world.robot, invalidate, roundRobot, assembly);
   addShadow(
     robot,
     world.robot.bodyLengthMeters / 2,
@@ -996,9 +1004,22 @@ export function createFieldSpatialScene(
     }
     pathPositions.needsUpdate = true;
     pathGeometry.setDrawRange(0, trail.length - offset);
-    range.visible = Boolean(distance?.origin && distance.hit);
-    if (distance?.origin && distance.hit) {
-      const height = world.robot.wheelRadiusMeters * 1.55 + 0.012;
+    const selectedModel = assembly?.selected;
+    const supportsRange =
+      !selectedModel ||
+      selectedModel === 'ev3' ||
+      ((selectedModel === 'user' || selectedModel === 'round') &&
+        assembly?.rovers?.[selectedModel]?.parts?.['sensor'] !== null);
+    range.visible = supportsRange && Boolean(distance?.origin && distance.hit);
+    if (range.visible && distance?.origin && distance.hit) {
+      const height =
+        selectedModel === 'ev3'
+          ? 0.029749
+          : selectedModel === 'round'
+            ? 0.0652
+            : selectedModel === 'user'
+              ? 0.081
+              : world.robot.wheelRadiusMeters * 1.55 + 0.012;
       rangePositions.setXYZ(0, distance.origin.xMeters, distance.origin.yMeters, height);
       rangePositions.setXYZ(1, distance.hit.xMeters, distance.hit.yMeters, height);
       rangePositions.needsUpdate = true;
@@ -1169,6 +1190,7 @@ export function createFieldSpatialScene(
 
   return {
     scene,
+    poseAssembly: (value: StudioAssemblyDocument) => updateStudioRobotPose(robot, value),
     applySnapshot,
     setPlacementPreview,
     readPlacementPreview: () => placementPreview,
@@ -1177,7 +1199,7 @@ export function createFieldSpatialScene(
     pickHit,
     dispose,
     get robotGeometry() {
-      return readRobotVisualGeometry(robot);
+      return assembly ? readStudioRobotFit(robot)?.geometry : readRobotVisualGeometry(robot);
     },
     get studioAxles() {
       return readStudioRobotFit(robot)?.axles;
@@ -1228,10 +1250,11 @@ export function createRobotSpatialScene(
   world: RoboticsFieldGeometry,
   invalidate: () => void = () => {},
   roundRobot = false,
+  assembly?: StudioAssemblyDocument,
 ): ReturnType<typeof createFieldSpatialScene> {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(SPATIAL_FIELD_BACKGROUND);
-  const robot = createRobotVisual(world.robot, invalidate, roundRobot);
+  const robot = createRobotVisual(world.robot, invalidate, roundRobot, assembly);
   robot.name = 'robot';
   scene.add(robot);
   const contact = addMesh(
@@ -1261,8 +1284,9 @@ export function createRobotSpatialScene(
   const bounds = new THREE.Box3().setFromObject(robot);
   return {
     scene,
+    poseAssembly: (value: StudioAssemblyDocument) => updateStudioRobotPose(robot, value),
     get robotGeometry() {
-      return readRobotVisualGeometry(robot);
+      return assembly ? readStudioRobotFit(robot)?.geometry : readRobotVisualGeometry(robot);
     },
     get studioAxles() {
       return readStudioRobotFit(robot)?.axles;
@@ -1271,8 +1295,9 @@ export function createRobotSpatialScene(
     setPlacementPreview: () => {},
     readPlacementPreview: () => null,
     readFocus: (_key: RoboticsObjectKey, target: THREE.Vector3) => {
+      bounds.setFromObject(robot);
       bounds.getCenter(target);
-      return bounds.min.distanceTo(bounds.max);
+      return bounds.isEmpty() ? world.robot.bodyLengthMeters : bounds.min.distanceTo(bounds.max);
     },
     pick: () => undefined,
     pickHit: () => undefined,

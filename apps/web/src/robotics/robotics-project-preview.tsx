@@ -1,8 +1,12 @@
 import { useLayoutEffect, useRef } from 'react';
 import { registerProjectSnapshotSource, SNAPSHOT_WIDTH } from '../modules/project-snapshot';
 import { rasteriseSvgStage } from '../modules/svg-snapshot';
-import { RobotField } from './RobotField';
+import { SavedRobotPlan } from './SavedRobotPlan';
 import type { RoboticsProject } from './robotics-project';
+
+function geometry(project: RoboticsProject) {
+  return JSON.stringify([project.world, project.studioAssembly]);
+}
 
 const SNAPSHOT_HEIGHT = (SNAPSHOT_WIDTH * 3) / 4;
 
@@ -46,13 +50,11 @@ export function RoboticsProjectPreview({
   const root = useRef<HTMLDivElement>(null);
   const committedWorld = useRef<string | null>(null);
   useLayoutEffect(() => {
-    committedWorld.current = JSON.stringify(project.world);
-  }, [project.world]);
+    committedWorld.current = geometry(project);
+  }, [project.world, project.studioAssembly]);
   useLayoutEffect(() => {
     const revision = (): number | null =>
-      committedWorld.current === JSON.stringify(getCurrentProject().world)
-        ? getSavedRevision()
-        : null;
+      committedWorld.current === geometry(getCurrentProject()) ? getSavedRevision() : null;
     const release = registerProjectSnapshotSource(
       projectId,
       () => {
@@ -72,7 +74,7 @@ export function RoboticsProjectPreview({
       aria-hidden="true"
       data-testid="robotics-source-preview"
     >
-      <RobotField world={project.world} showGrid testIdPrefix="robotics-source-preview" />
+      <SavedRobotPlan project={project} prefix="robotics-source-preview" />
     </div>
   );
 }

@@ -21,6 +21,9 @@ vi.mock('../studio-assembly-model', async (original) => ({
     display = display;
     dispose() {}
     fit() {}
+    observeWheels() {}
+    setOrbitTool() {}
+    setActive() {}
   },
 }));
 
@@ -121,7 +124,7 @@ it('installs real arm options and restores their composition from a validated pr
   }
   async function click(selector: string, label: string) {
     const control = [...container.querySelectorAll<HTMLElement>(selector)].find(
-      (element) => element.textContent?.trim() === label,
+      (element) => (element.getAttribute('aria-label') ?? element.textContent?.trim()) === label,
     )!;
     await act(async () => control.click());
   }
@@ -181,13 +184,13 @@ it('installs real arm options and restores their composition from a validated pr
       }).ok,
     ).toBe(false);
 
-    await click('button', 'Сборки');
+    await click('button', 'Показать или скрыть компоненты');
     expect(container.querySelector('#studio-assembly-library')).toHaveProperty('hidden', true);
     expect(container.querySelector('.studio-assembly-content')).toHaveProperty(
       'dataset.dock',
       'false',
     );
-    await click('button', 'Сборки');
+    await click('button', 'Показать или скрыть компоненты');
     expect(inventory()).toContain('Датчик расстояния');
 
     const reopened = provider.validate(

@@ -1,0 +1,181 @@
+import { describe, expect, it } from 'vitest';
+import {
+  advanceElectronicsToHorizon,
+  parseElectronicsEngineDocument,
+  resetElectronicsTimedState,
+} from '@asa-lab/electronics/engine';
+import {
+  studioHardwareError,
+  studioRoverAssemblyError,
+  createInitialRoboticsProject,
+  parseRoboticsProject,
+  prepareStudioDriveProject,
+  STUDIO_SONAR_DRIVE_EXAMPLE,
+  type RoboticsProject,
+  type StudioAssemblyDocument,
+} from '@asa-lab/robotics/document';
+
+type Rover = NonNullable<StudioAssemblyDocument['rovers']>['user'];
+
+function project(
+  settings: Rover = {},
+  selected: StudioAssemblyDocument['selected'] = 'user',
+): RoboticsProject {
+  const result = parseRoboticsProject({
+    ...createInitialRoboticsProject(),
+    studioDrive: { active: true, source: STUDIO_SONAR_DRIVE_EXAMPLE, mode: 'python' },
+    studioAssembly: {
+      version: 1,
+      selected,
+      arms: {},
+      rovers: { [selected === 'round' ? 'round' : 'user']: settings },
+    },
+  });
+  if (!result.ok) throw new Error(result.message);
+  return result.project;
+}
+function prepare(settings: Rover = {}) {
+  const result = prepareStudioDriveProject(project(settings));
+  if (!result.ok) throw new Error(result.message);
+  const parsed = parseElectronicsEngineDocument(result.project.circuit);
+  if (!parsed.ok) throw new Error(parsed.message);
+  return result.project;
+}
+
+describe('Studio assembly and native drive', () => {
+  it.each([
+    'motorLeft',
+    'motorRight',
+    'wheelLeft',
+    'wheelRight',
+    'driver',
+    'controller',
+    'sensor',
+    'battery',
+    'chassis',
+  ])('does not reinsert removed %s', (slot) => {
+    const input = project({ parts: { [slot]: null } });
+    const result = prepareStudioDriveProject(input);
+    expect(result.ok).toBe(false);
+    const removed: Record<string, string> = {
+      controller: 'uno',
+      driver: 'studio-l298n',
+      battery: 'battery',
+      motorLeft: 'left-motor',
+      motorRight: 'right-motor',
+      sensor: 'sonar',
+    };
+    if (removed[slot]) {
+      const { components, connections } = result.project.circuit;
+      expect(components.some((c) => c.id === removed[slot])).toBe(false);
+      expect(
+        connections.some(
+          (c) => c.from.componentId === removed[slot] || c.to.componentId === removed[slot],
+        ),
+      ).toBe(false);
+    }
+    expect(input.circuit.components.some((c) => c.id === 'left-motor')).toBe(true);
+    expect(studioHardwareError({ ...input, studioDrive: { active: false, source: '' } })).toMatch(
+      /Установите/,
+    );
+  });
+  it('honours the main switch, independent of the accessory switch', () => {
+    expect(studioHardwareError(project({ powerSwitchOn: false }))).toMatch(/питание/);
+    expect(studioHardwareError(project({ accessoryPowerOn: false }))).toBeNull();
+    expect(studioRoverAssemblyError(project({ powerSwitchOn: false }, 'round'))).toMatch(/питание/);
+  });
+  it.each(['round', 'ev3', 'arm-articulated', 'arm-parallel', 'arm-articulated-long'] as const)(
+    'never substitutes TT electronics for %s',
+    (selected) => {
+      const input = project({}, selected);
+      const result = prepareStudioDriveProject(input);
+      expect(result.ok).toBe(false);
+      expect(result.project).toBe(input);
+    },
+  );
+  it.each([3, 4, 6, 8])('uses a matching %i-cell AA source', (cells) => {
+    const { circuit } = prepare({ parts: { battery: 'battery-' + cells + 'aa' } });
+    expect(circuit.components.find((c) => c.id === 'battery')).toMatchObject({
+      componentTypeId: 'battery-holder-aa-' + cells,
+      value: 1.5 * cells,
+      stateProperties: { cells },
+    });
+  });
+  it('stops both motor channels when the PING obstacle moves nearer', () => {
+    const { circuit } = prepare({ parts: { sensor: 'sensor-ping3' } });
+    let state = resetElectronicsTimedState();
+    for (const [time, expected] of [
+      [25000, 5],
+      [140000, 0],
+    ] as const) {
+      const step = advanceElectronicsToHorizon(circuit, {
+        state,
+        requestedHorizonMicroseconds: time,
+        maxEvents: 1024,
+        inputEvents:
+          time === 25000
+            ? []
+            : [
+                {
+                  atMicroseconds: 25001,
+                  targetId: 'sonar',
+                  operation: 'distanceMeters',
+                  payload: 0.3,
+                },
+              ],
+      });
+      expect(step.executionStatus, JSON.stringify(step.diagnostics)).toBe('ready');
+      expect(step.observation.quality?.passed).toBe(true);
+      const board = step.observation.components.find((c) => c.componentId === 'uno')!;
+      for (const pin of ['d4', 'd8']) expect(board.terminalVoltages[pin]).toBeCloseTo(expected, 2);
+      state = step.state;
+    }
+  });
+  it('uses the single PING signal for trigger and echo, and preserves authored wiring', () => {
+    const input = project({ parts: { sensor: 'sensor-ping3' } });
+    const before = JSON.stringify(input);
+    const { circuit } = prepare({ parts: { sensor: 'sensor-ping3' } });
+    const result = prepareStudioDriveProject(input);
+    expect(result.ok).toBe(true);
+    expect(JSON.stringify(input)).toBe(before);
+    expect(circuit.components.find((c) => c.id === 'sonar')).toMatchObject({
+      componentTypeId: 'ultrasonic-sensor',
+      pinIds: ['gnd', 'vcc', 'signal'],
+      modelProfileVersion: 2,
+    });
+    const sonarPins = circuit.connections
+      .flatMap((wire) => [wire.from, wire.to])
+      .filter((p) => p.componentId === 'sonar')
+      .map((p) => p.terminal)
+      .sort();
+    expect(sonarPins).toEqual(['gnd', 'signal', 'vcc']);
+    const sketch = circuit.components.find((c) => c.id === 'uno')?.stateProperties?.arduinoSource;
+    expect(sketch).toContain('pinMode(13, INPUT);');
+    expect(sketch).toContain('pulseIn(13, HIGH, 30000)');
+    expect(sketch).not.toContain('pulseIn(2,');
+    expect(studioHardwareError({ ...input, studioDrive: { active: false, source: '' } })).toMatch(
+      /PING/,
+    );
+  });
+  it.each(['sensor-ping3', 'sensor-hcsr04'])(
+    'runs a two-cell nominal supply and %s on the native clock',
+    (sensor) => {
+      const { circuit } = prepare({ parts: { sensor } });
+      expect(circuit.components.find((c) => c.id === 'battery')).toMatchObject({ value: 7.4 });
+      const request = { requestedHorizonMicroseconds: 65_000, inputEvents: [], maxEvents: 1024 };
+      let step = advanceElectronicsToHorizon(circuit, {
+        ...request,
+        state: resetElectronicsTimedState(),
+      });
+      while (step.executionStatus === 'yielded')
+        step = advanceElectronicsToHorizon(circuit, { ...request, state: step.state });
+      expect(step.executionStatus, JSON.stringify(step.diagnostics)).toBe('ready');
+      expect(step.observation.solved).toBe(true);
+      expect(step.observation.quality?.passed).toBe(true);
+      for (const id of ['left-motor', 'right-motor'])
+        expect(
+          step.observation.components.find((c) => c.componentId === id)?.outputRpm,
+        ).toBeGreaterThan(0);
+    },
+  );
+});

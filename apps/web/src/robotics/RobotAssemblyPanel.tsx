@@ -42,6 +42,7 @@ const DIMENSIONS = [
 
 interface RobotAssemblyPanelProps {
   project: RoboticsProject;
+  studioAssembly?: StudioAssemblyDocument | undefined;
   active?: boolean;
   observation?: boolean;
   studioInspector?: boolean;
@@ -60,7 +61,7 @@ export function RobotAssemblyPanel({
   toolbarHost = null,
   ...props
 }: RobotAssemblyPanelProps) {
-  const showInspector = studioInspector && !props.running;
+  const showInspector = studioInspector;
   const [visited, setVisited] = useState(showInspector);
   useEffect(() => {
     if (showInspector) setVisited(true);
@@ -72,8 +73,10 @@ export function RobotAssemblyPanel({
           <StudioAssemblyInspector
             active={Boolean(showInspector && props.active)}
             toolbarHost={toolbarHost}
-            value={props.project.studioAssembly}
+            value={props.studioAssembly ?? props.project.studioAssembly}
             world={props.project.world}
+            liveState={props.liveState}
+            running={props.running}
             onCommit={props.onStudioAssemblyChange}
           />
         </Suspense>
@@ -85,6 +88,7 @@ export function RobotAssemblyPanel({
 
 function LabRobotAssemblyPanel({
   project,
+  studioAssembly = project.studioAssembly,
   viewportRef,
   active = false,
   observation = false,
@@ -117,7 +121,7 @@ function LabRobotAssemblyPanel({
     }
     if (!onCommit(parsed.world)) {
       setError(
-        'Назначение не принято. Выберите существующий HC-SR04 и проверьте положение датчика.',
+        'Назначение не принято. Выберите HC-SR04 или PING))) и проверьте положение датчика.',
       );
       return false;
     }
@@ -245,7 +249,7 @@ function LabRobotAssemblyPanel({
               <Suspense fallback={null}>
                 <RobotFieldSpatialView
                   world={world}
-                  roundRobot={project.studioAssembly?.selected === 'round'}
+                  studioAssembly={studioAssembly}
                   state={state}
                   distance={distance}
                   subject="robot"
@@ -261,6 +265,7 @@ function LabRobotAssemblyPanel({
             <div className="robotics-assembly-fallback" hidden={ready}>
               <RobotField
                 world={world}
+                showRobotArtwork={!studioAssembly}
                 state={state}
                 distance={distance}
                 showGrid={false}
@@ -286,16 +291,24 @@ function LabRobotAssemblyPanel({
             </p>
             {ROLES.map((role) => {
               const candidates = project.circuit.components.filter(
-                (component) => component.componentTypeId === role.type,
+                (component) =>
+                  component.componentTypeId === role.type ||
+                  (role.key === 'distanceSensorId' &&
+                    component.componentTypeId === 'ultrasonic-sensor'),
               );
               const selected = candidates.find(
                 (component) => component.id === world.bindings[role.key],
               );
+              const label =
+                role.key === 'distanceSensorId' &&
+                candidates.some((c) => c.componentTypeId === 'ultrasonic-sensor')
+                  ? 'Дальномер HC-SR04 или PING)))'
+                  : role.label;
               return (
                 <label className="robotics-select-field" key={role.key}>
-                  {role.label}
+                  {label}
                   <select
-                    aria-label={role.label}
+                    aria-label={label}
                     aria-invalid={!selected}
                     disabled={running}
                     value={world.bindings[role.key]}
@@ -359,7 +372,16 @@ function LabRobotAssemblyPanel({
             </div>
           </section>
           <section className="robotics-settings-group">
-            <h3>Крепление HC-SR04</h3>
+            <h3>
+              Крепление{' '}
+              {project.circuit.components.some(
+                (c) =>
+                  c.id === world.bindings.distanceSensorId &&
+                  c.componentTypeId === 'ultrasonic-sensor',
+              )
+                ? 'PING)))'
+                : 'HC-SR04'}
+            </h3>
             <div className="robotics-form-grid">
               <RoboticsNumberField
                 label="Датчик: вперёд от центра"

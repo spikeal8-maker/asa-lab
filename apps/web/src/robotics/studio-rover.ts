@@ -1,6 +1,7 @@
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { attachFittings } from './studio-fittings';
 import * as studio from './assets/studio-constructor/native.js';
 import geometryUrl from './assets/studio-constructor/geometry.bin.gz?url';
 
@@ -43,6 +44,8 @@ export function roverInspector(id: StudioRoverPreset, settings?: StudioRoverSett
     massKg: stability.totalMass,
     center: stability.center,
     stability,
+    pusher: studio.getRobotPusherPose(config),
+    pusherExtended: studio.getRobotPusherPose(config, 90),
     issues: [...studio.getAssemblyIssues(config), ...studio.getStandardCompatibilityIssues(config)],
     placement(slot: string) {
       if (!config.parts[slot]) return null;
@@ -60,8 +63,18 @@ async function loadGeometry() {
   const response = await fetch(geometryUrl);
   if (!response.ok || !response.body)
     throw new Error('Не удалось загрузить геометрию конструктора.');
-  const stream = response.body.pipeThrough(new DecompressionStream('gzip'));
-  studio.setGeometryBuffer(await new Response(stream).arrayBuffer());
+  const data = await response.arrayBuffer();
+  const header = new Uint8Array(data, 0, Math.min(2, data.byteLength));
+  // Vite may serve the asset as HTTP gzip, which fetch already decompresses.
+  let bytes = data;
+  if (header[0] === 0x1f && header[1] === 0x8b) {
+    const stream = new Response(data).body!.pipeThrough(new DecompressionStream('gzip'));
+    bytes = await new Response(stream).arrayBuffer();
+  }
+  // The byte offsets baked into native.js refer to this exact pack. A captive
+  // portal's HTML response or truncated pack must not poison subsequent retries.
+  if (bytes.byteLength !== 14_197_332) throw new Error('Повреждены данные деталей робота.');
+  studio.setGeometryBuffer(bytes);
 }
 function ready() {
   return (geometryReady ??= loadGeometry().catch((error: unknown) => {
@@ -192,16 +205,65 @@ async function assembled(id: StudioRoverPreset, settings?: StudioRoverSettings) 
   model.update({ robot: config }, false);
   model.group.updateMatrixWorld(true);
   for (const [slot, part] of model.parts) batchPart(part, slot);
+  attachFittings(model.group, model.parts, settings?.fittings ?? []);
   return { model, config };
 }
 
 export async function createStudioRover(id: StudioRoverPreset, settings?: StudioRoverSettings) {
   const { model, config } = await assembled(id, settings);
   for (const part of model.parts.values()) studio.addModelEdges(part);
+  const stability = studio.getRobotStability(config);
+  const contacts = stability.contacts.map(({ x, z }) => new THREE.Vector3(x, 0.0025, z));
+  const balance = new THREE.Group();
+  balance.name = 'studio-support-triangle';
+  balance.visible = false;
+  if (contacts.length === 3) {
+    const triangleGeometry = new THREE.BufferGeometry().setFromPoints(contacts);
+    const triangle = new THREE.LineLoop(
+      triangleGeometry,
+      new THREE.LineBasicMaterial({
+        color: '#237c6d',
+        depthTest: false,
+        transparent: true,
+        opacity: 0.85,
+      }),
+    );
+    triangle.renderOrder = 49;
+    const contactMarkers = new THREE.Points(
+      triangleGeometry,
+      new THREE.PointsMaterial({
+        color: '#237c6d',
+        size: 5,
+        sizeAttenuation: false,
+        depthTest: false,
+      }),
+    );
+    contactMarkers.renderOrder = 50;
+    balance.add(triangle, contactMarkers);
+    const { x, y, z } = stability.center;
+    const gravity = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(x, 0.0025, z),
+        new THREE.Vector3(x, y, z),
+      ]),
+      new THREE.LineDashedMaterial({
+        color: '#ed9b3c',
+        dashSize: 0.003,
+        gapSize: 0.002,
+        depthTest: false,
+      }),
+    );
+    gravity.computeLineDistances();
+    gravity.renderOrder = 49;
+    balance.add(gravity);
+  }
+  model.group.add(balance);
   return {
     group: model.group,
     parts: model.parts,
+    hasSupportTriangle: contacts.length === 3,
     update(explode: number, selected: string | undefined, centerMass: boolean) {
+      balance.visible = centerMass && explode < 0.01 && contacts.length === 3;
       model.update(
         {
           robot: { ...config, explode },
@@ -210,6 +272,12 @@ export async function createStudioRover(id: StudioRoverPreset, settings?: Studio
         },
         true,
       );
+    },
+    spinWheels(left: number, right: number) {
+      const leftWheel = model.parts.get('wheelLeft')?.getObjectByName('spin');
+      const rightWheel = model.parts.get('wheelRight')?.getObjectByName('spin');
+      if (leftWheel) leftWheel.rotation.x = -left;
+      if (rightWheel) rightWheel.rotation.x = -right;
     },
     outline(camera: THREE.Camera) {
       for (const part of model.parts.values()) studio.updateModelEdges(part, camera);

@@ -4,7 +4,7 @@ import {
   prepareStudioDriveProject,
   parseStudioAssembly,
   STUDIO_DRIVE_MAX_SOURCE_LENGTH,
-  STUDIO_N20_ROBOT,
+  studioRobotGeometry,
   type StudioAssemblyDocument,
   type StudioDriveProgram,
 } from '@asa-lab/robotics/document';
@@ -39,7 +39,7 @@ import {
   type RoboticsProject,
 } from './robotics-project';
 import type { RoboticsWorldDocument } from './world';
-import { createRoboticsWorldDocument } from './world-document';
+import { parseRoboticsWorldDocument } from './world';
 
 const HISTORY_LIMIT = 80;
 // PostgreSQL JSONB may return object keys in a different order. Only comparisons
@@ -84,6 +84,10 @@ export function useRoboticsSource(
   const [notice, setNotice] = useState<string | null>(null);
   const [simulationRunning, setSimulationRunning] = useState(false);
   const runningRef = useRef(false);
+  const mechanicalLock = useRef(false);
+  const lockAssembly = useCallback((active: boolean) => {
+    mechanicalLock.current = active;
+  }, []);
   const [simulationStatus, setSimulationStatus] = useState<SimulationRuntimeStatus>('stopped');
   const [openRevision, setOpenRevision] = useState(0);
   const [programRevision, setProgramRevision] = useState(0);
@@ -146,19 +150,17 @@ export function useRoboticsSource(
   const getCurrentDocument = useCallback(() => prepare(sourceRef.current).circuit, [prepare]);
   const setStudioAssembly = useCallback(
     (value: StudioAssemblyDocument): boolean => {
-      if (runningRef.current) return false;
+      if (runningRef.current || mechanicalLock.current) return false;
       try {
         const studioAssembly = parseStudioAssembly(value);
         const project = sourceRef.current;
-        const wasRound = project.studioAssembly?.selected === 'round';
-        const isRound = studioAssembly.selected === 'round';
-        const world =
-          wasRound === isRound
-            ? project.world
-            : {
-                ...project.world,
-                robot: isRound ? STUDIO_N20_ROBOT : createRoboticsWorldDocument().robot,
-              };
+        const robot = studioRobotGeometry(studioAssembly, project.world.robot);
+        const changed = (Object.keys(robot) as (keyof typeof robot)[]).some(
+          (k) => robot[k] !== project.world.robot[k],
+        );
+        const checked = changed ? parseRoboticsWorldDocument({ ...project.world, robot }) : null;
+        if (checked && !checked.ok) throw new Error(checked.message);
+        const world = checked?.world ?? project.world;
         publish({ ...project, studioAssembly, world });
         return true;
       } catch (reason) {
@@ -171,6 +173,7 @@ export function useRoboticsSource(
   const setStudioDrive = useCallback(
     (program: StudioDriveProgram): boolean => {
       if (
+        mechanicalLock.current ||
         runningRef.current ||
         program.source.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH ||
         (program.cppSource?.length ?? 0) > STUDIO_DRIVE_MAX_SOURCE_LENGTH
@@ -195,7 +198,7 @@ export function useRoboticsSource(
   );
   const setWorld = useCallback(
     (world: RoboticsWorldDocument): boolean => {
-      if (runningRef.current) {
+      if (runningRef.current || mechanicalLock.current) {
         setNotice('Остановите моделирование, чтобы изменить поле.');
         return false;
       }
@@ -219,7 +222,7 @@ export function useRoboticsSource(
     [prepare, publish],
   );
   const enableExtendedField = useCallback((): boolean => {
-    if (runningRef.current) {
+    if (runningRef.current || mechanicalLock.current) {
       setNotice('Остановите моделирование, чтобы обновить поле.');
       return false;
     }
@@ -250,7 +253,7 @@ export function useRoboticsSource(
       const current = sourceRef.current;
       if (!target || (allow && !allow(current.circuit, target.circuit))) return false;
       if (
-        runningRef.current &&
+        (runningRef.current || mechanicalLock.current) &&
         (!allow ||
           JSON.stringify(current.world) !== JSON.stringify(target.world) ||
           bytes(current.studioAssembly) !== bytes(target.studioAssembly) ||
@@ -297,6 +300,7 @@ export function useRoboticsSource(
     setSimulationStatus((current) => (current === 'starting' ? 'running' : current));
   }, []);
   const toggleSimulation = useCallback(async (): Promise<void> => {
+    if (mechanicalLock.current) return;
     if (runningRef.current) {
       runningRef.current = false;
       setSimulationRunning(false);
@@ -341,6 +345,7 @@ export function useRoboticsSource(
     getCurrentDocument,
     setWorld,
     setStudioAssembly,
+    lockAssembly,
     setStudioDrive,
     studioDriveError: prepared.error,
     getCurrentStudioDriveError: () => prepare(sourceRef.current).error,
@@ -378,6 +383,7 @@ export interface RoboticsProjectController {
   readonly getCurrentProject: () => RoboticsProject;
   readonly hasUnsavedChanges: () => boolean;
   readonly setWorld: (world: RoboticsWorldDocument) => boolean;
+  readonly lockAssembly: (active: boolean) => void;
   readonly setStudioAssembly: (value: StudioAssemblyDocument) => boolean;
   readonly setStudioDrive: (program: StudioDriveProgram) => boolean;
   readonly studioDriveError: string | null;

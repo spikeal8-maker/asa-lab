@@ -15,6 +15,13 @@ export interface Part {
   legacyOnly?: boolean;
   visible?: boolean;
   description?: string;
+  manufacturer?: string;
+  sourceUrl?: string | null;
+  productUrl?: string | null;
+  mass?: number;
+  width?: number;
+  depth?: number;
+  height?: number;
 }
 export interface RoverConfig extends StudioRoverSettings {
   parts: Record<string, string | null>;
@@ -30,6 +37,12 @@ export type Options = {
   bounds: { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number };
 };
 export type Issue = { severity: string; slot: string; text: string };
+export const studioRobotColors: Readonly<{
+  black: string;
+  rubber: string;
+  outline: string;
+  metal: string;
+}>;
 export const PART_CATALOG: Record<string, Part>;
 export const SLOT_LABELS: Record<string, string>;
 export function robotPresetConfig(id: StudioRoverPreset): RoverConfig;
@@ -44,9 +57,18 @@ export function getStandardCompatibilityIssues(config: RoverConfig): Issue[];
 export function getRobotStability(config: RoverConfig): {
   totalMass: number;
   center: Point;
+  contacts: ReadonlyArray<{ x: number; z: number }>;
   inside: boolean;
   minimumMargin: number;
   criticalSlope: { front: number; rear: number; left: number; right: number };
+};
+export function getRobotPusherPose(
+  config: RoverConfig,
+  angle?: number,
+): {
+  active: boolean;
+  pivot: Point;
+  arm: { center: Point };
 };
 export function getRobotPlacementOptions(config: RoverConfig, slot: string): Options | null;
 export function resolvedPlacement(

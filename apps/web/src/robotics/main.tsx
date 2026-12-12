@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { AppErrorBoundary } from '../AppErrorBoundary';
 import { loadProductionLibrary } from '../electronics/production-manifest-adapter';
 import {
-  createInitialRoboticsProject,
+  createStudioRoboticsProject,
   STUDIO_SONAR_DRIVE_EXAMPLE,
 } from '@asa-lab/robotics/document';
 import { toRoboticsWebProject } from './robotics-project';
@@ -31,7 +31,7 @@ root.render(
 void loadProductionLibrary().then(
   () => {
     const initialProject = toRoboticsWebProject({
-      ...createInitialRoboticsProject(),
+      ...createStudioRoboticsProject(),
       title: 'TT-робот · остановка перед препятствием',
       studioDrive: {
         active: true,
