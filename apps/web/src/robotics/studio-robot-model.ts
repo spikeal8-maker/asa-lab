@@ -191,6 +191,7 @@ function trackDetail(
   });
   const requested = new Set<Detail>([base]);
   const ready = new Set<Detail>([base]);
+  const failed = new Set<Detail>();
   let wanted = base;
   let displayed = base;
 
@@ -205,7 +206,9 @@ function trackDetail(
         invalidate();
       })
       .catch(() => {
-        // A failed download leaves the already available CAD usable.
+        // Keep the available model. Only another visit to this zoom tier
+        // can retry a failed request, never each simulation frame.
+        if (!ready.has(detail)) failed.add(detail);
       });
   }
   const update: Scene['onBeforeRender'] = function (this: Scene, ...args) {
@@ -228,9 +231,11 @@ function trackDetail(
     const pixels = Math.max((maxX - minX) * viewport.z, (maxY - minY) * viewport.w) / 2;
     // The fitted observer spans ~205 CSS px. It shares the field's 29k triangles
     // until the user zooms in. Hysteresis avoids swapping tiers during small motions.
+    const previousTier = wanted;
     if (pixels >= (wanted === 2 ? 220 : 256)) wanted = 2;
     else if (pixels >= (wanted >= 1 ? 46 : 56)) wanted = 1;
     else wanted = base;
+    if (wanted !== previousTier && failed.delete(wanted)) requested.delete(wanted);
     if (!requested.has(wanted)) loadDetail(wanted);
     const next = ready.has(wanted) ? wanted : wanted === 2 && ready.has(1) ? 1 : base;
     if (next === displayed) return;
@@ -260,7 +265,7 @@ export function attachStudioRobotModel(
   }
   if (assembly && !usesPresetCad(assembly)) {
     local.assembly = assembly;
-    const handle = acquireStudioFieldAssembly(assembly);
+    const handle = acquireStudioFieldAssembly(assembly, robot);
     local.release = handle.release;
     void handle.ready
       .then((result) => {

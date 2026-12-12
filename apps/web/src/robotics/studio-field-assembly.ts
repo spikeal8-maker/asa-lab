@@ -1,4 +1,4 @@
-import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
+import { studioRobotGeometry, type StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import { InstancedMesh, Matrix4, Vector3, type Group } from 'three';
 import { disposeStudioModel } from './studio-model-resources';
 
@@ -140,12 +140,52 @@ function disposeTemplate({ model, release }: Template) {
   else disposeStudioModel(model);
 }
 
+type Robot = ReturnType<typeof studioRobotGeometry>;
+
+/** Arduino can override the constructor's calibration. Only transform the clone,
+ * never the cached CAD or the authored assembly. Studio parts still use X across,
+ * Y up and -Z forward inside the root that converts them to field coordinates. */
+function fitRover(instance: Group, assembly: StudioAssemblyDocument, robot: Robot) {
+  const nominal = studioRobotGeometry(assembly);
+  if ((Object.keys(nominal) as (keyof Robot)[]).every((key) => nominal[key] === robot[key])) return;
+  const width = robot.bodyWidthMeters / nominal.bodyWidthMeters;
+  const length = robot.bodyLengthMeters / nominal.bodyLengthMeters;
+  const radius = robot.wheelRadiusMeters / nominal.wheelRadiusMeters;
+  const scale = new Vector3(width, radius, length);
+  instance.position.x *= length;
+  instance.position.y *= width;
+  for (const part of instance.children) {
+    const slot = part.userData.slot;
+    part.position.multiply(scale);
+    if (slot === 'wheelLeft' || slot === 'wheelRight') {
+      const side = slot === 'wheelLeft' ? -1 : 1;
+      part.position.x = instance.position.y + (side * robot.wheelTrackMeters) / 2;
+      part.scale.set(robot.wheelWidthMeters / nominal.wheelWidthMeters, radius, radius);
+    } else if (slot === 'sensor') {
+      // Optical face sits 12.5 mm ahead of the bracket pivot. Preserve the
+      // physical transducer dimensions, even for a non-uniform chassis resize.
+      const yaw = robot.sensorHeadingRadians;
+      part.rotation.y = yaw;
+      part.position.x = instance.position.y - robot.sensorLateralMeters + 0.0125 * Math.sin(yaw);
+      part.position.z = instance.position.x - robot.sensorForwardMeters + 0.0125 * Math.cos(yaw);
+    } else {
+      if (slot === 'motorLeft' || slot === 'motorRight') {
+        const side = slot === 'motorLeft' ? -1 : 1;
+        const inner = (robot.wheelTrackMeters - robot.wheelWidthMeters) / 2;
+        const original = (nominal.wheelTrackMeters - nominal.wheelWidthMeters) / 2;
+        part.position.x += side * (inner - original * width);
+      }
+      part.scale.multiply(scale);
+    }
+  }
+}
+
 type Entry = { template: Promise<Template>; users: number; retired: boolean };
 const templates = new Map<string, Entry>();
 
 /** One build per selected design, independent transforms per view. A synchronous
  * scene replacement may reacquire the same resources before the microtask runs. */
-export function acquireStudioFieldAssembly(assembly: StudioAssemblyDocument) {
+export function acquireStudioFieldAssembly(assembly: StudioAssemblyDocument, robot?: Robot) {
   const key = studioFieldKey(assembly);
   const entry = templates.get(key) ?? {
     template: buildTemplate(assembly),
@@ -160,6 +200,8 @@ export function acquireStudioFieldAssembly(assembly: StudioAssemblyDocument) {
     .then(({ model, bind, pose }) => {
       if (released) return;
       instance = model.clone(true);
+      if (robot && (assembly.selected === 'user' || assembly.selected === 'round'))
+        fitRover(instance, assembly, robot);
       return { model: instance, spin: bind?.(instance), pose: pose?.bind(null, instance) };
     })
     .catch((error: unknown) => {

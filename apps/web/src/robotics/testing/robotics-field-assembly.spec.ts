@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { Group, Vector3, Mesh, type Object3D } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { expect, it, vi } from 'vitest';
-import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
+import { studioRobotGeometry, type StudioAssemblyDocument } from '@asa-lab/robotics/document';
+import { attachStudioRobotModel, disposeStudioRobotModel } from '../studio-robot-model';
 import {
   acquireStudioFieldAssembly,
   studioFieldKey,
@@ -67,6 +68,71 @@ it('shares constructor geometry across observers, keeps independent wheel pivots
     vi.unstubAllGlobals();
   }
 });
+
+it.each(['user', 'round'] as const)(
+  'fits edited %s to Arduino calibration without mutating the simultaneous Studio instance',
+  async (selected) => {
+    const data = readFileSync('apps/web/src/robotics/assets/studio-constructor/geometry.bin.gz');
+    vi.stubGlobal('fetch', async () => new Response(Uint8Array.from(data)));
+    vi.stubGlobal('WebGL2RenderingContext', class {});
+    const design: StudioAssemblyDocument = {
+      version: 1,
+      selected,
+      arms: {},
+      rovers: { [selected]: { parts: { battery: 'battery-4aa' } } },
+    };
+    const nominal = studioRobotGeometry(design);
+    const robot = {
+      ...nominal,
+      bodyWidthMeters: 0.13,
+      wheelTrackMeters: 0.18,
+      wheelRadiusMeters: 0.04,
+      wheelWidthMeters: 0.03,
+      sensorForwardMeters: 0.105,
+      sensorLateralMeters: -0.02,
+      sensorHeadingRadians: Math.PI / 3,
+    };
+    const original = acquireStudioFieldAssembly(design, nominal);
+    const field = new Group();
+    try {
+      await new Promise<void>((ready) =>
+        attachStudioRobotModel(field, robot, ready, false, design),
+      );
+      expect(field.userData.studioCad).toBe('ready');
+      const standard = (await original.ready)!.model;
+      const calibrated = field.children[0] as Group;
+      expect(meshOf(calibrated).geometry).toBe(meshOf(standard).geometry);
+      for (const [model, expected] of [
+        [calibrated, robot],
+        [standard, nominal],
+      ] as const) {
+        model.updateMatrixWorld(true);
+        for (const side of ['Left', 'Right']) {
+          const wheel = model.getObjectByName('wheel' + side)!;
+          const pivot = wheel.getObjectByName('spin')!.getWorldPosition(new Vector3());
+          expect(pivot.y).toBeCloseTo(
+            ((side === 'Left' ? 1 : -1) * expected.wheelTrackMeters) / 2,
+            8,
+          );
+          expect(pivot.z).toBeCloseTo(expected.wheelRadiusMeters, 8);
+          expect(wheel.scale.x * nominal.wheelWidthMeters).toBeCloseTo(
+            expected.wheelWidthMeters,
+            8,
+          );
+        }
+        const sensor = model.getObjectByName('sensor')!;
+        const face = sensor.localToWorld(new Vector3(0, 0, -0.0125));
+        expect(face.x).toBeCloseTo(expected.sensorForwardMeters, 8);
+        expect(face.y).toBeCloseTo(expected.sensorLateralMeters, 8);
+        expect(sensor.rotation.y).toBeCloseTo(expected.sensorHeadingRadians, 8);
+      }
+    } finally {
+      disposeStudioRobotModel(field);
+      original.release();
+      vi.unstubAllGlobals();
+    }
+  },
+);
 
 it('keeps mirrored B/C pivots in the field frame and cancels stale EV3 recipients', async () => {
   const bytes = readFileSync('apps/web/src/robotics/assets/studio-ev3.glb');

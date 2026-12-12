@@ -101,68 +101,79 @@ it('keeps the original Studio CAD pivots and painted parts within field detail b
   }
 });
 
-it('shares the field tier at observer size and only requests full TT CAD on visible zoom', async () => {
-  const scene = new Scene();
-  const group = new Group();
-  scene.add(group);
-  const [distant, medium, full] = await Promise.all([
-    loadGltf('studio-tt-distant.glb'),
-    loadGltf('studio-tt-lod.glb'),
-    loadGltf('studio-tt.glb'),
-  ]);
-  const loadAsync = vi
-    .spyOn(GLTFLoader.prototype, 'loadAsync')
-    .mockResolvedValueOnce(distant.gltf)
-    .mockResolvedValueOnce(medium.gltf)
-    .mockResolvedValueOnce(full.gltf);
-  vi.stubGlobal('WebGL2RenderingContext', class {});
-  const previous = scene.onBeforeRender;
-  try {
-    const invalidated = vi.fn();
-    attachStudioRobotModel(group, createStudioRoboticsProject().world.robot, invalidated);
-    await vi.waitFor(() => expect(invalidated).toHaveBeenCalledTimes(1));
-    const deck = group.getObjectByName('chassis') as Mesh<BufferGeometry, MeshStandardMaterial>;
-    const camera = new OrthographicCamera(-0.5, 0.5, 0.5, -0.5, 0.01, 8);
-    camera.position.z = 2;
-    camera.updateMatrixWorld();
-    const renderer = {
-      getViewport: (viewport: Vector4) => viewport.set(0, 0, 262, 262),
-    } as WebGLRenderer;
-    const size = new Box3().setFromObject(group).getSize(new Vector3());
-    function render(pixels: number, x = 0) {
-      group.position.x = x;
-      scene.updateMatrixWorld();
-      camera.zoom = pixels / (262 * Math.max(size.x, size.y));
-      camera.updateProjectionMatrix();
-      scene.onBeforeRender(renderer, scene, camera, deck.geometry, deck.material, group);
-      return deck.geometry;
-    }
+it.each([false, true])(
+  'shares the field tier and loads full TT CAD on visible zoom (first request fails: %s)',
+  async (failOnce) => {
+    const scene = new Scene();
+    const group = new Group();
+    scene.add(group);
+    const [distant, medium, full] = await Promise.all([
+      loadGltf('studio-tt-distant.glb'),
+      loadGltf('studio-tt-lod.glb'),
+      loadGltf('studio-tt.glb'),
+    ]);
+    const loadAsync = vi
+      .spyOn(GLTFLoader.prototype, 'loadAsync')
+      .mockResolvedValueOnce(distant.gltf)
+      .mockResolvedValueOnce(medium.gltf);
+    if (failOnce) loadAsync.mockRejectedValueOnce(new Error('offline'));
+    loadAsync.mockResolvedValueOnce(full.gltf);
+    vi.stubGlobal('WebGL2RenderingContext', class {});
+    const previous = scene.onBeforeRender;
+    try {
+      const invalidated = vi.fn();
+      attachStudioRobotModel(group, createStudioRoboticsProject().world.robot, invalidated);
+      await vi.waitFor(() => expect(invalidated).toHaveBeenCalledTimes(1));
+      const deck = group.getObjectByName('chassis') as Mesh<BufferGeometry, MeshStandardMaterial>;
+      const camera = new OrthographicCamera(-0.5, 0.5, 0.5, -0.5, 0.01, 8);
+      camera.position.z = 2;
+      camera.updateMatrixWorld();
+      const renderer = {
+        getViewport: (viewport: Vector4) => viewport.set(0, 0, 262, 262),
+      } as WebGLRenderer;
+      const size = new Box3().setFromObject(group).getSize(new Vector3());
+      function render(pixels: number, x = 0) {
+        group.position.x = x;
+        scene.updateMatrixWorld();
+        camera.zoom = pixels / (262 * Math.max(size.x, size.y));
+        camera.updateProjectionMatrix();
+        scene.onBeforeRender(renderer, scene, camera, deck.geometry, deck.material, group);
+        return deck.geometry;
+      }
 
-    const initial = render(40);
-    expect(loadAsync).toHaveBeenCalledTimes(1);
-    render(88);
-    await vi.waitFor(() => expect(invalidated).toHaveBeenCalledTimes(2));
-    expect(loadAsync.mock.calls[1]![0]).toContain('studio-tt-lod.glb');
-    const fitted = render(205);
-    expect(fitted).not.toBe(initial);
-    render(354, 10);
-    expect(loadAsync).toHaveBeenCalledTimes(2);
-    render(354);
-    await vi.waitFor(() => expect(invalidated).toHaveBeenCalledTimes(3));
-    expect(loadAsync.mock.calls[2]![0]).toContain('studio-tt.glb');
-    const close = render(354);
-    expect(close).not.toBe(fitted);
-    expect(render(240)).toBe(close);
-    expect(render(205)).toBe(fitted);
-    expect(render(354)).toBe(close);
-    expect(loadAsync).toHaveBeenCalledTimes(3);
-  } finally {
-    disposeStudioRobotModel(group);
-    loadAsync.mockRestore();
-    vi.unstubAllGlobals();
-  }
-  expect(scene.onBeforeRender).toBe(previous);
-});
+      const initial = render(40);
+      expect(loadAsync).toHaveBeenCalledTimes(1);
+      render(88);
+      await vi.waitFor(() => expect(invalidated).toHaveBeenCalledTimes(2));
+      expect(loadAsync.mock.calls[1]![0]).toContain('studio-tt-lod.glb');
+      const fitted = render(205);
+      expect(fitted).not.toBe(initial);
+      render(354, 10);
+      expect(loadAsync).toHaveBeenCalledTimes(2);
+      render(354);
+      if (failOnce) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        for (let frame = 0; frame < 60; frame++) expect(render(354)).toBe(fitted);
+        expect(loadAsync).toHaveBeenCalledTimes(3);
+        expect(render(205)).toBe(fitted);
+        render(354);
+      }
+      await vi.waitFor(() => expect(invalidated).toHaveBeenCalledTimes(3));
+      expect(loadAsync.mock.calls[2]![0]).toContain('studio-tt.glb');
+      const close = render(354);
+      expect(close).not.toBe(fitted);
+      expect(render(240)).toBe(close);
+      expect(render(205)).toBe(fitted);
+      expect(render(354)).toBe(close);
+      expect(loadAsync).toHaveBeenCalledTimes(failOnce ? 4 : 3);
+    } finally {
+      disposeStudioRobotModel(group);
+      loadAsync.mockRestore();
+      vi.unstubAllGlobals();
+    }
+    expect(scene.onBeforeRender).toBe(previous);
+  },
+);
 
 it('fits the Studio transducer face, including sensor yaw and chassis scale, to the field ray', async () => {
   const group = new Group();
