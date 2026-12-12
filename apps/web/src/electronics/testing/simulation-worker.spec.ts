@@ -2,7 +2,11 @@ import {
   advanceElectronicsToHorizon,
   analyseElectronicsSnapshot,
   createElectronicsAdvanceSession,
+  createElectronicsWorkerElectricalTemplateOwner,
+  openDedicatedElectronicsAdvanceSession,
   resetElectronicsTimedState,
+  pauseElectronicsTimedState,
+  resumeElectronicsTimedState,
 } from '@asa-lab/electronics/engine';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as electronicsEngine from '@asa-lab/electronics/engine';
@@ -20,8 +24,11 @@ import {
   ELECTRONICS_SIMULATION_ENGINE_REVISION,
   ELECTRONICS_SIMULATION_WORKER_PROTOCOL,
   type ElectronicsSimulationWorkerRequest,
+  type ElectronicsSimulationWorkerMessage,
   type ElectronicsSimulationWorkerResponse,
   type SimulationPreflightRequest,
+  type SimulationAdvanceRequest,
+  type SimulationTimedAdvancePayload,
 } from '../simulation-worker-protocol';
 
 const circuit: SchematicDocument = {
@@ -643,9 +650,76 @@ describe('ASA Electronics Worker module message loop', () => {
       generationId: 3,
     });
   });
+
+  it('isolates retained algebra by live generation and project and revokes it on a fault', async () => {
+    const open = vi.spyOn(electronicsEngine, 'createElectronicsAdvanceSession');
+    // Module resets isolate the Worker; its reimport must see the same real engine with this spy.
+    vi.doMock('@asa-lab/electronics/engine', () => electronicsEngine);
+    let receive: (response: ElectronicsSimulationWorkerResponse) => void;
+    const scope = {
+      onmessage: null as ((event: MessageEvent<ElectronicsSimulationWorkerRequest>) => void) | null,
+      postMessage: (message: ElectronicsSimulationWorkerResponse) => receive(message),
+    };
+    vi.stubGlobal('self', scope);
+    try {
+      await import('../simulation.worker');
+      const first = {
+        ...preflightRequest('first', 3),
+        kind: 'advance' as const,
+        document: arduinoCircuit,
+        state: resetElectronicsTimedState(),
+        requestedHorizonMicroseconds: 500,
+      };
+      const send = (request: typeof first) =>
+        new Promise<SimulationTimedAdvancePayload>((resolve, reject) => {
+          receive = (message) => {
+            if (message.ok && message.kind === 'advance') resolve(message.advance);
+            else reject(new Error('Expected an advance response'));
+          };
+          scope.onmessage?.({ data: request } as MessageEvent<ElectronicsSimulationWorkerRequest>);
+        });
+      const lastOwner = () => open.mock.lastCall?.[2]?.electricalTemplateOwner;
+      const cold = await send(first);
+      expect(cold.executionStatus).toBe('ready');
+      const originalOwner = lastOwner();
+      expect(originalOwner).toBeDefined();
+      const continued = { ...first, state: cold.state, requestedHorizonMicroseconds: 600 };
+      await send(continued);
+      expect(lastOwner()).toBe(originalOwner);
+
+      const newProject = { ...continued, projectSessionId: 'different-project' };
+      await send(newProject);
+      const projectOwner = lastOwner();
+      expect(projectOwner).not.toBe(originalOwner);
+      const rejected = await send({ ...newProject, requestedHorizonMicroseconds: 400 });
+      expect(rejected.executionStatus).toBe('fault');
+      await send(newProject);
+      const recoveredOwner = lastOwner();
+      expect(recoveredOwner).not.toBe(projectOwner);
+
+      scope.onmessage?.(
+        new MessageEvent<ElectronicsSimulationWorkerRequest>('message', {
+          data: { ...preflightRequest('cancel', 3), kind: 'cancel-generation' },
+        }),
+      );
+      await send({ ...newProject, generationId: 4 });
+      expect(lastOwner()).not.toBe(recoveredOwner);
+    } finally {
+      vi.doUnmock('@asa-lab/electronics/engine');
+      open.mockRestore();
+    }
+  });
 });
 
 describe('bounded private Worker execution', () => {
+  it('does not grant a native dedicated slice to an ordinary module session', () => {
+    const request = { requestedHorizonMicroseconds: 100, state: resetElectronicsTimedState() };
+    expect(openDedicatedElectronicsAdvanceSession(arduinoCircuit, request, {})).toBeNull();
+    expect(createElectronicsAdvanceSession(arduinoCircuit, request)).not.toHaveProperty(
+      'stepThroughOwnedPauses',
+    );
+  });
+
   const request = () => ({
     ...preflightRequest('batched'),
     kind: 'advance' as const,
@@ -816,6 +890,105 @@ describe('Worker owned-session disposal', () => {
 });
 
 describe('actual LED optical observation through the production Worker evaluator', () => {
+  it('ignores optional wake preparations outside a dedicated Worker and preserves canonical responses', async () => {
+    type AdvanceReply = Extract<ElectronicsSimulationWorkerResponse, { ok: true; kind: 'advance' }>;
+    const posted: ElectronicsSimulationWorkerResponse[] = [];
+    const scope = {
+      onmessage: null as ((event: MessageEvent<ElectronicsSimulationWorkerMessage>) => void) | null,
+      postMessage: (reply: ElectronicsSimulationWorkerResponse) => posted.push(reply),
+    };
+    vi.stubGlobal('self', scope);
+    const createOwner = vi.spyOn(
+      electronicsEngine,
+      'createElectronicsWorkerElectricalTemplateOwner',
+    );
+    const prepareWake = vi.spyOn(electronicsEngine, 'prepareDedicatedElectronicsSleepingWake');
+    vi.doMock('@asa-lab/electronics/engine', () => electronicsEngine);
+    try {
+      await import('../simulation.worker');
+      const send = (request: ElectronicsSimulationWorkerMessage) =>
+        scope.onmessage!({
+          data: structuredClone(request),
+        } as MessageEvent<ElectronicsSimulationWorkerMessage>);
+      const advance = async (request: SimulationAdvanceRequest): Promise<AdvanceReply> => {
+        send(request);
+        await vi.waitFor(() => expect(posted.at(-1)?.requestId).toBe(request.requestId));
+        const reply = posted.pop()!;
+        if (!reply.ok || reply.kind !== 'advance') throw Error('Expected a canonical advance');
+        return reply;
+      };
+      const first = {
+        ...ledRequest(
+          'void setup(){pinMode(13,OUTPUT);}void loop(){digitalWrite(13,HIGH);delay(30);digitalWrite(13,LOW);delay(30);}',
+        ),
+        requestedHorizonMicroseconds: 20_000,
+      };
+      const base = await advance(first);
+      expect(base.advance.state.continuation?.clockProfileId).toBe('electrothermal-events-v2');
+      const next = {
+        ...first,
+        state: base.advance.state,
+        requestedHorizonMicroseconds: 30_005,
+        requestId: 'canonical',
+      };
+      const direct = await advance(next);
+      const prepare = () => send({ ...next, kind: 'prepare-advance', requestId: 'expected-wake' });
+      const id = { preparedRequestId: 'expected-wake' };
+      prepare();
+      await Promise.resolve();
+      expect(posted).toEqual([]);
+      const owner = createOwner.mock.results.at(-1)?.value;
+      expect(owner).toBeDefined();
+      expect(prepareWake.mock.lastCall?.[2].electricalTemplateOwner).toBe(owner);
+      const granted = await advance({ ...next, ...id });
+      expect(granted.metrics.preparedComputeMs).toBeUndefined();
+      expect(granted.advance).toEqual(direct.advance);
+      for (const changed of [
+        { requestedHorizonMicroseconds: 30_004 },
+        { state: first.state },
+        { document: { ...next.document, annotations: [] } },
+        {
+          inputEvents: [
+            {
+              atMicroseconds: 20_001,
+              targetId: 'uno',
+              operation: 'serialRx' as const,
+              payload: 'A',
+            },
+          ],
+        },
+        { ...id, preparedRequestId: 'stale-grant' },
+      ]) {
+        prepare();
+        const request = { ...next, ...id, ...changed };
+        const fallback = await advance(request);
+        expect(fallback.metrics.preparedComputeMs).toBeUndefined();
+        const { preparedRequestId, ...ordinary } = request;
+        expect(preparedRequestId).toBeTruthy();
+        expect(fallback.advance).toEqual((await advance(ordinary)).advance);
+      }
+      prepare();
+      send({ ...next, kind: 'discard-preparation', ...id });
+      expect((await advance({ ...next, ...id })).metrics.preparedComputeMs).toBeUndefined();
+      prepare();
+      send({ ...next, kind: 'cancel-generation' });
+      prepareWake.mockClear();
+      prepare();
+      expect(prepareWake).not.toHaveBeenCalled();
+      expect(
+        (await advance({ ...next, ...id, generationId: next.generationId + 1 })).metrics
+          .preparedComputeMs,
+      ).toBeUndefined();
+      expect(posted).toEqual([]);
+    } finally {
+      vi.doUnmock('@asa-lab/electronics/engine');
+      prepareWake.mockRestore();
+      createOwner.mockRestore();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   function ledRequest(source: string) {
     const document: SchematicDocument = {
       ...arduinoCircuit,
@@ -925,4 +1098,208 @@ describe('actual LED optical observation through the production Worker evaluator
       timer.mockRestore();
     }
   });
+
+  it('matches an isolated run after a circuit keeps its IDs and changes the resistance', async () => {
+    const request = {
+      ...ledRequest(
+        'void setup(){pinMode(13,OUTPUT);digitalWrite(13,HIGH);}void loop(){delay(1);}',
+      ),
+      requestedHorizonMicroseconds: 20_000,
+    };
+    const owner = createElectronicsWorkerElectricalTemplateOwner();
+    const electrical = async (input: typeof request, reusableOwner?: typeof owner) => {
+      const response = await evaluateSimulationWorkerRequestBatched(
+        input,
+        () => true,
+        undefined,
+        reusableOwner,
+      );
+      if (!response?.ok || response.kind !== 'advance') throw new Error('Missing advance response');
+      expect(response.advance.executionStatus).toBe('ready');
+      return response.advance;
+    };
+    const original = await electrical(request, owner);
+    const continued = { ...request, state: original.state, requestedHorizonMicroseconds: 40_000 };
+    expect(await electrical(continued, owner)).toStrictEqual(await electrical(continued));
+    const openRequest = vi.fn(() => {
+      throw new Error('Untrusted slot provider');
+    });
+    const forgedOwner = { ...owner, openRequest };
+    expect(await electrical(continued, forgedOwner)).toStrictEqual(await electrical(continued));
+    expect(openRequest).not.toHaveBeenCalled();
+
+    const changed = {
+      ...request,
+      document: {
+        ...request.document,
+        components: request.document.components.map((component) =>
+          component.id === 'r' ? { ...component, value: 680 } : component,
+        ),
+      },
+    };
+    const updated = await electrical(changed, owner);
+    expect(updated).toStrictEqual(await electrical(changed));
+    expect(
+      updated.result?.components.find((component) => component.componentId === 'led')?.current,
+    ).toBeLessThan(
+      original.result!.components.find((component) => component.componentId === 'led')!.current,
+    );
+  });
 });
+
+describe('increment expressions through the production Worker evaluator', () => {
+  const source = `int checks=0;int total=0;int pin=12;
+    void setup(){pinMode(12,OUTPUT);pinMode(13,OUTPUT);Serial.begin(9600);
+      while(++checks<3 && total<3){Serial.println(total++);digitalWrite(pin++,HIGH);delayMicroseconds(3);}
+      Serial.println(checks);Serial.println(pin);int skipped=false && ++pin;
+      Serial.println(pin--);Serial.println(++pin);delay(1);}
+    void loop(){delay(100);}`;
+  function request(code = source) {
+    return {
+      ...preflightRequest('increment-expression'),
+      kind: 'advance' as const,
+      document: {
+        ...arduinoCircuit,
+        components: [
+          { ...arduinoCircuit.components[0]!, stateProperties: { arduinoSource: code } },
+        ],
+      },
+      state: resetElectronicsTimedState(),
+      requestedHorizonMicroseconds: 2000,
+    };
+  }
+  it('matches full direct JSON budget-one continuation, Serial values and GPIO for executable source', async () => {
+    const input = request();
+    const response = await evaluateSimulationWorkerRequestBatched(input, () => true);
+    if (!response?.ok || response.kind !== 'advance') throw new Error('Missing increment advance');
+    expect(response.advance.executionStatus).toBe('ready');
+    expect(response.advance.serial[0]?.tx.map((entry) => entry.text)).toEqual([
+      '0\n',
+      '1\n',
+      '3\n',
+      '14\n',
+      '14\n',
+      '14\n',
+    ]);
+    let state = input.state;
+    let direct;
+    for (let slice = 0; slice < 10000; slice++) {
+      direct = advanceElectronicsToHorizon(input.document, {
+        state,
+        requestedHorizonMicroseconds: 2000,
+        maxEvents: 1,
+      });
+      if (direct.executionStatus !== 'yielded') break;
+      state = JSON.parse(JSON.stringify(direct.state));
+    }
+    expect(direct?.executionStatus).toBe('ready');
+    expect(response.advance.state).toStrictEqual(direct?.state);
+    expect(response.advance.result?.components).toStrictEqual(direct?.observation?.components);
+    const clock = JSON.parse(response.advance.state.continuation!.serializedState);
+    expect(clock.boards[0].runtime.variables).toMatchObject({ checks: 3, total: 2, pin: 14 });
+    expect(clock.boards[0].runtime.outputVoltages).toMatchObject({ d12: 5, d13: 5 });
+    const paused = pauseElectronicsTimedState(response.advance.state);
+    const stopped = evaluateSimulationWorkerRequest({
+      ...input,
+      state: paused,
+      requestedHorizonMicroseconds: 3000,
+    });
+    expect(stopped).toMatchObject({ ok: true, advance: { state: paused } });
+    const resumed = await evaluateSimulationWorkerRequestBatched(
+      { ...input, state: resumeElectronicsTimedState(paused), requestedHorizonMicroseconds: 3000 },
+      () => true,
+    );
+    expect(resumed).toMatchObject({ ok: true, advance: { executionStatus: 'ready' } });
+    const reset = await evaluateSimulationWorkerRequestBatched(
+      { ...input, state: resetElectronicsTimedState() },
+      () => true,
+    );
+    if (!reset?.ok || reset.kind !== 'advance') throw new Error('Missing reset advance');
+    expect(reset.advance).toStrictEqual(response.advance);
+    const edited = request(source.replace('checks<3', 'checks<2'));
+    const changed = await evaluateSimulationWorkerRequestBatched(
+      { ...edited, generationId: 2, state: resetElectronicsTimedState() },
+      () => true,
+    );
+    if (!changed?.ok || changed.kind !== 'advance') throw new Error('Missing edited advance');
+    expect(changed.advance.serial[0]?.tx.map((entry) => entry.text)).toEqual([
+      '0\n',
+      '2\n',
+      '13\n',
+      '13\n',
+      '13\n',
+    ]);
+  });
+  it('discards increment work when a Stop or source edit supersedes a private batch', async () => {
+    const input = request(
+      'int n=0;void setup(){Serial.begin(9600);}void loop(){Serial.println(n++);digitalWrite(13,++n%2);}',
+    );
+    let current = true,
+      clock = 0;
+    const timer = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 4));
+    try {
+      const result = await evaluateSimulationWorkerRequestBatched(
+        input,
+        () => current,
+        async () => {
+          current = false;
+        },
+      );
+      expect(result).toBeNull();
+      expect(input.state).toEqual(resetElectronicsTimedState());
+    } finally {
+      timer.mockRestore();
+    }
+  });
+});
+
+it.each([
+  ['value=pulseIn(n++,HIGH,5);', 3, 0, 2000],
+  ['value=n++ +pulseIn(4,HIGH,5);', 3, 2, 2000],
+  ['digitalWrite(n++,pulseIn(4,HIGH,5));', 3, -1, 2000],
+  ['value=pulseIn(n++,HIGH,5)+pulseIn(n++,HIGH,7);', 4, 0, 2000],
+  ['value=readUltrasonicCm(n++,4);', 3, 0, 1100000],
+])(
+  'resumes increment-containing blocking calls through production Worker: %s',
+  async (body, n, value, horizon) => {
+    const source = `int n=2;long value=-1;void setup(){pinMode(2,OUTPUT);Serial.begin(9600);${body}Serial.println(n);Serial.println(value);}void loop(){delay(100);}`;
+    const document = {
+      ...arduinoCircuit,
+      components: [
+        { ...arduinoCircuit.components[0]!, stateProperties: { arduinoSource: source } },
+      ],
+    };
+    const request = {
+      ...preflightRequest('waiting-increment'),
+      kind: 'advance' as const,
+      document,
+      state: resetElectronicsTimedState(),
+      requestedHorizonMicroseconds: horizon,
+    };
+    const response = await evaluateSimulationWorkerRequestBatched(request, () => true);
+    if (!response?.ok || response.kind !== 'advance') throw new Error('No waiting response');
+    expect(response.advance.executionStatus).toBe('ready');
+    expect(response.advance.diagnostics).toEqual([]);
+    expect(response.advance.serial[0]?.tx.map((entry) => entry.text)).toEqual([
+      `${n}\n`,
+      `${value}\n`,
+    ]);
+    let state = request.state;
+    let direct;
+    for (let slice = 0; slice < 10000; slice++) {
+      direct = advanceElectronicsToHorizon(document, {
+        state,
+        requestedHorizonMicroseconds: horizon,
+        maxEvents: 1,
+      });
+      if (direct.executionStatus !== 'yielded') break;
+      state = JSON.parse(JSON.stringify(direct.state));
+    }
+    expect(direct?.executionStatus).toBe('ready');
+    expect(response.advance.state).toStrictEqual(direct?.state);
+    const runtime = JSON.parse(response.advance.state.continuation!.serializedState).boards[0]
+      .runtime;
+    expect(runtime.variables).toMatchObject({ n, value });
+    expect(runtime.pendingEvaluation).toBeUndefined();
+  },
+);

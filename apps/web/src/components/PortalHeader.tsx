@@ -1,7 +1,9 @@
+import { useGameInvitations } from '../games/game-notifications';
+import { GameInvitationBadge } from '../games/GameInvitationBadge';
 import { usePresentation } from './PresentationPreferences';
 import './portal-ai-navigation.css';
 import { hasSettingsDraft } from './settings-navigation';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { requestSettingsNavigation } from './settings-navigation';
 import { api, type ClassroomStudentSession, type SessionPayload } from '../api';
 import { AvatarDialog } from './AvatarDialog';
@@ -9,14 +11,17 @@ import { useAvatarSave } from './use-avatar-save';
 import { OPEN_AVATAR_CHOOSER_EVENT, type AvatarActor } from './avatar-chooser-events';
 import type { AdminNavigationItem, AdminSection } from '../admin/admin-navigation';
 import { AsaLabWordmark } from '../brand/AsaLabBrand';
-import {
-  defaultAvatarForAccount,
-  PROFILE_AVATAR_CHANGED_EVENT,
-} from '../creator-portal/default-avatars';
+import { defaultAvatarForAccount } from '../creator-portal/default-avatars';
 import { portalNavigation, type CreatorPortalSection } from '../creator-portal/navigation';
 import { QuickCreateMenu } from '../creator-portal/QuickProjectCreation';
 import { classAttention } from '../creator-portal/attention';
 import { PortalLink } from './PortalLink';
+import { portalSessionBinding, subscribePortalSession } from '../portal-requests';
+import {
+  useAccountAvatar,
+  useProgressLifetime,
+  type OwnProgressActor,
+} from '../creator-portal/personal-progress-core';
 import {
   ChevronIcon,
   CloseIcon,
@@ -32,6 +37,7 @@ import {
   GalleryGlyph,
   HelpGlyph,
   HomeGlyph,
+  BrainGlyph,
   LearningGlyph,
   ProjectsGlyph,
   SchoolGlyph,
@@ -41,6 +47,25 @@ import {
 export type PortalSection = CreatorPortalSection;
 const sectionHref = (section: PortalSection): string =>
   `/#/${section === 'classes' ? 'classrooms' : section === 'gallery' ? 'explore' : section}`;
+const publicSections = [
+  ['gallery', 'Проекты'],
+  ['knowledge', 'Знания'],
+  ['ai', 'ИИ'],
+] as const;
+
+// Compact VK mark: original path from Simple Icons (CC0, simpleicons.org/icons/vk).
+// One community destination shared by the sidebar and the account dropdown.
+const ASA_LAB_VK_COMMUNITY = 'https://vk.ru/asalabru';
+const VK_COMPACT_LOGO_PATH =
+  'm9.489.004.729-.003h3.564l.73.003.914.01.433.007.418.011.403.014.388.016.374.021.36.025.345.03.333.033c1.74.196 2.933.616 3.833 1.516.9.9 1.32 2.092 1.516 3.833l.034.333.029.346.025.36.02.373.025.588.012.41.013.644.009.915.004.98-.001 3.313-.003.73-.01.914-.007.433-.011.418-.014.403-.016.388-.021.374-.025.36-.03.345-.033.333c-.196 1.74-.616 2.933-1.516 3.833-.9.9-2.092 1.32-3.833 1.516l-.333.034-.346.029-.36.025-.373.02-.588.025-.41.012-.644.013-.915.009-.98.004-3.313-.001-.73-.003-.914-.01-.433-.007-.418-.011-.403-.014-.388-.016-.374-.021-.36-.025-.345-.03-.333-.033c-1.74-.196-2.933-.616-3.833-1.516-.9-.9-1.32-2.092-1.516-3.833l-.034-.333-.029-.346-.025-.36-.02-.373-.025-.588-.012-.41-.013-.644-.009-.915-.004-.98.001-3.313.003-.73.01-.914.007-.433.011-.418.014-.403.016-.388.021-.374.025-.36.03-.345.033-.333c.196-1.74.616-2.933 1.516-3.833.9-.9 2.092-1.32 3.833-1.516l.333-.034.346-.029.36-.025.373-.02.588-.025.41-.012.644-.013.915-.009ZM6.79 7.3H4.05c.13 6.24 3.25 9.99 8.72 9.99h.31v-3.57c2.01.2 3.53 1.67 4.14 3.57h2.84c-.78-2.84-2.83-4.41-4.11-5.01 1.28-.74 3.08-2.54 3.51-4.98h-2.58c-.56 1.98-2.22 3.78-3.8 3.95V7.3H10.5v6.92c-1.6-.4-3.62-2.34-3.71-6.92Z';
+
+function VkBrandGlyph(): JSX.Element {
+  return (
+    <svg className="portal-vk-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d={VK_COMPACT_LOGO_PATH} />
+    </svg>
+  );
+}
 
 /** Guest state of the common ASA header; it does not fabricate an account. */
 export function PortalGuestHeader({
@@ -90,7 +115,7 @@ function sectionIcon(section: PortalSection): JSX.Element {
   if (section === 'classes') return <ClassesGlyph />;
   if (section === 'projects') return <ProjectsGlyph />;
   if (section === 'games') return <span className="portal-games-glyph">♟</span>;
-  if (section === 'ai') return <span className="portal-games-glyph">✦</span>;
+  if (section === 'ai') return <BrainGlyph />;
   if (section === 'collections') return <CollectionsGlyph />;
   if (section === 'gallery') return <GalleryGlyph />;
   if (section === 'learning') return <LearningGlyph />;
@@ -109,8 +134,15 @@ function AvatarVisual({
   return avatarDataUrl ? <img src={avatarDataUrl} alt="" /> : <span>{initials}</span>;
 }
 
+const SidebarProfileMetrics = lazy(() =>
+  import('../creator-portal/PersonalProgress').then((module) => ({
+    default: module.SidebarProfileMetrics,
+  })),
+);
+
 export function PortalHeader({
   session,
+  progressActor,
   active,
   canTeach,
   seatLearner = false,
@@ -127,6 +159,7 @@ export function PortalHeader({
   onLoggedOut,
 }: {
   session: SessionPayload;
+  progressActor?: OwnProgressActor;
   active: PortalSection;
   canTeach: boolean;
   /** The picture a class seat chose; an account has none and uploads instead. */
@@ -162,22 +195,39 @@ export function PortalHeader({
 }): JSX.Element {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [avatarDataUrl, setAvatarDataUrl] = useState<string | null>(null);
-  const [avatarLoaded, setAvatarLoaded] = useState(false);
+  const binding = useSyncExternalStore(
+    subscribePortalSession,
+    portalSessionBinding,
+    portalSessionBinding,
+  );
+  useEffect(() => {
+    setBusy((value) => (value === 'logout' ? null : value));
+  }, [binding]);
+  const avatarLifetime = useProgressLifetime(
+    seatLearner || progressActor?.kind === 'seat'
+      ? null
+      : (progressActor ?? {
+          kind: 'account',
+          accountId: session.user.id,
+          displayName: session.user.displayName,
+        }),
+  );
+  const avatar = useAccountAvatar(avatarLifetime);
+  const avatarDataUrl = avatar.data?.avatarDataUrl ?? null;
+  const avatarLoaded = avatar.data !== null;
   const [avatarOpen, setAvatarOpen] = useState(false);
   const avatarOpenRef = useRef(false);
   const avatarReturnFocus = useRef<HTMLElement | null>(null);
-  const avatarVersion = useRef(0);
   const avatarActor: AvatarActor = { kind: seatLearner ? 'seat' : 'account', id: session.user.id };
   const avatarActorKey = `${avatarActor.kind}:${avatarActor.id}`;
+  const gameInvitations = useGameInvitations();
+  const gameCount = gameInvitations.incoming.length;
   const currentActorKey = useRef(avatarActorKey);
   currentActorKey.current = avatarActorKey;
   const avatarSave = useAvatarSave({
     actor: avatarActor,
     onAccountSaved: (url) => {
-      avatarVersion.current += 1;
-      setAvatarDataUrl(url);
-      setAvatarLoaded(true);
+      avatar.replace({ avatarDataUrl: url });
     },
     onSeatSaved: onSeatChanged,
   });
@@ -224,7 +274,9 @@ export function PortalHeader({
     if (!mobileOpen) return;
     const previousOverflow = document.body.style.overflow;
     const background = [
-      ...document.querySelectorAll<HTMLElement>('.portal-shell > main, .portal-header'),
+      ...document.querySelectorAll<HTMLElement>(
+        '.portal-shell > main, .portal-shell > .asa-chess-portal-content, .portal-header',
+      ),
     ];
     const previousInert = background.map((element) => element.inert);
     background.forEach((element) => {
@@ -302,41 +354,6 @@ export function PortalHeader({
   }, [session.activeWorkspace.workspaceId]);
 
   useEffect(() => {
-    // A seat has no account and therefore no uploaded picture; asking for one
-    // is a guaranteed 401. The generated avatar below covers it.
-    if (seatLearner) return;
-    let cancelled = false;
-    const version = avatarVersion.current;
-    setAvatarLoaded(false);
-    void api
-      .accountAvatar()
-      .then((result) => {
-        if (!cancelled && version === avatarVersion.current && result.ok) {
-          setAvatarDataUrl(result.data.avatarDataUrl);
-          setAvatarLoaded(true);
-        }
-      })
-      .catch(() => {
-        /* The chooser offers an explicit retry. */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [seatLearner, session.user.id]);
-
-  useEffect(() => {
-    function updateAvatarFromPage(event: Event): void {
-      if (seatLearner) return;
-      avatarVersion.current += 1;
-      setAvatarDataUrl((event as CustomEvent<string | null>).detail);
-      setAvatarLoaded(true);
-    }
-
-    window.addEventListener(PROFILE_AVATAR_CHANGED_EVENT, updateAvatarFromPage);
-    return () => window.removeEventListener(PROFILE_AVATAR_CHANGED_EVENT, updateAvatarFromPage);
-  }, [seatLearner]);
-
-  useEffect(() => {
     function openRequested(event: Event): void {
       const actor = (event as CustomEvent<AvatarActor>).detail;
       if (actor?.kind === avatarActor.kind && actor.id === avatarActor.id) openAvatar();
@@ -408,6 +425,7 @@ export function PortalHeader({
     // A seat's session is a different cookie with a different lifetime; ending
     // it is the same act for the learner and a different call here.
     const result = seatLearner ? await api.classroomStudentLogout() : await api.logout();
+    if (!result.ok && result.error.code === 'request_cancelled') return;
     setBusy(null);
     if (result.ok) {
       closeAccountMenu();
@@ -450,19 +468,33 @@ export function PortalHeader({
 
   return (
     <>
+      <span className="portal-game-announcement" aria-live="polite">
+        {gameCount ? `Вас приглашают играть. Приглашений: ${gameCount}. Откройте Игры.` : ''}
+      </span>
       <header className="portal-header portal-header-ai-navigation">
         <button
           ref={menuButton}
           type="button"
           className="portal-menu-toggle"
           aria-label="Открыть меню"
-          aria-description={attention ? `Классы — ${attention}` : undefined}
+          aria-description={
+            [
+              attention ? `Классы — ${attention}` : null,
+              gameCount ? `Приглашений в игры: ${gameCount}` : null,
+            ]
+              .filter(Boolean)
+              .join('. ') || undefined
+          }
           aria-expanded={mobileOpen}
           aria-controls="portal-sidebar"
           onClick={() => setMobileOpen(true)}
         >
           <span aria-hidden="true">☰</span>
-          {attention ? <span className="portal-attention-dot" aria-hidden="true" /> : null}
+          {gameCount ? (
+            <GameInvitationBadge count={gameCount} pulse={gameInvitations.pulse} />
+          ) : attention ? (
+            <span className="portal-attention-dot" aria-hidden="true" />
+          ) : null}
         </button>
         <button
           type="button"
@@ -476,35 +508,24 @@ export function PortalHeader({
           ) : null}
         </button>
         <nav className="portal-global-nav" aria-label="Разделы ASA Lab">
-          <PortalLink
-            href={sectionHref('gallery')}
-            aria-label="Проекты"
-            aria-current={active === 'gallery' ? 'page' : undefined}
-            onNavigate={() => onNavigate('gallery')}
-          >
-            <GalleryGlyph />
-            <span>Проекты</span>
-          </PortalLink>
-          <PortalLink
-            href={sectionHref('knowledge')}
-            aria-label="Знания"
-            aria-current={active === 'knowledge' ? 'page' : undefined}
-            onNavigate={() => onNavigate('knowledge')}
-          >
-            <LearningGlyph />
-            <span>Знания</span>
-          </PortalLink>
-          <PortalLink
-            href={sectionHref('ai')}
-            aria-label="ИИ"
-            aria-current={aiLayout ? 'page' : undefined}
-            onNavigate={() => go('ai')}
-          >
-            <b className="portal-ai-glyph" aria-hidden="true">
-              ✦
-            </b>
-            <span>ИИ</span>
-          </PortalLink>
+          {publicSections.map(([section, label]) => (
+            <PortalLink
+              key={section}
+              href={sectionHref(section)}
+              aria-label={label}
+              aria-current={(section === 'ai' ? aiLayout : active === section) ? 'page' : undefined}
+              onNavigate={() => (section === 'ai' ? go(section) : onNavigate(section))}
+            >
+              {section === 'ai' ? (
+                <b className="portal-ai-glyph" aria-hidden="true">
+                  <BrainGlyph width={20} height={20} />
+                </b>
+              ) : (
+                sectionIcon(section)
+              )}
+              <span>{label}</span>
+            </PortalLink>
+          ))}
         </nav>
         <QuickCreateMenu />
         <details
@@ -564,39 +585,41 @@ export function PortalHeader({
                   <span>Подтвердить аккаунт через MAX</span>
                 </button>
               ) : null}
-              <button
-                type="button"
-                className="portal-account-item"
-                onClick={() => navigateFromAccount('projects')}
+              {/* Seat settings include the learner's own avatar. */}
+              {(
+                [
+                  ['projects', 'Мои проекты', ProjectsGlyph],
+                  ['account', 'Настройки', SettingsGlyph],
+                  ['help', 'Помощь и сообщество', HelpGlyph],
+                ] as const
+              ).map(([section, label, Icon]) => (
+                <button
+                  key={section}
+                  type="button"
+                  className="portal-account-item"
+                  onClick={() => navigateFromAccount(section)}
+                >
+                  <span className="portal-account-item-icon" aria-hidden="true">
+                    <Icon />
+                  </span>
+                  <span>{label}</span>
+                </button>
+              ))}
+              <a
+                href={ASA_LAB_VK_COMMUNITY}
+                className="portal-account-item portal-account-vk"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={closeAccountMenu}
               >
                 <span className="portal-account-item-icon" aria-hidden="true">
-                  <ProjectsGlyph />
+                  <VkBrandGlyph />
                 </span>
-                <span>Мои проекты</span>
-              </button>
-              {/* A seat has settings too — fewer of them. It owns its picture,
-                  which is the one thing about themselves a learner should not
-                  have to ask a teacher for. */}
-              <button
-                type="button"
-                className="portal-account-item"
-                onClick={() => navigateFromAccount('account')}
-              >
-                <span className="portal-account-item-icon" aria-hidden="true">
-                  <SettingsGlyph />
+                <span>ASA Lab ВКонтакте</span>
+                <span className="portal-account-vk-external" aria-hidden="true">
+                  ↗
                 </span>
-                <span>Настройки</span>
-              </button>
-              <button
-                type="button"
-                className="portal-account-item"
-                onClick={() => navigateFromAccount('help')}
-              >
-                <span className="portal-account-item-icon" aria-hidden="true">
-                  <HelpGlyph />
-                </span>
-                <span>Помощь и сообщество</span>
-              </button>
+              </a>
             </div>
 
             {seatLearner || !session.navigation.classes ? null : (
@@ -705,15 +728,28 @@ export function PortalHeader({
           Закрыть <span aria-hidden="true">×</span>
         </button>
         <div className="portal-sidebar-profile">
-          <button
-            type="button"
-            className="portal-sidebar-avatar"
-            aria-label="Выбрать аватар в меню"
-            title={seatLearner ? 'Выбрать аватар' : 'Выбрать или загрузить аватар'}
-            onClick={openAvatar}
-          >
-            <AvatarVisual avatarDataUrl={effectiveAvatarUrl} initials={initials} />
-          </button>
+          <div className="portal-sidebar-profile-top">
+            {progressActor ? (
+              <Suspense
+                fallback={
+                  <span className="portal-sidebar-metric-help" role="status">
+                    …
+                  </span>
+                }
+              >
+                <SidebarProfileMetrics actor={progressActor} active={active} />
+              </Suspense>
+            ) : null}
+            <button
+              type="button"
+              className="portal-sidebar-avatar"
+              aria-label="Выбрать аватар в меню"
+              title={seatLearner ? 'Выбрать аватар' : 'Выбрать или загрузить аватар'}
+              onClick={openAvatar}
+            >
+              <AvatarVisual avatarDataUrl={effectiveAvatarUrl} initials={initials} />
+            </button>
+          </div>
           <span className="portal-sidebar-profile-copy">
             <strong>{session.user.displayName}</strong>
             <small>{activeWorkspace?.title ?? 'Личные проекты'}</small>
@@ -733,6 +769,9 @@ export function PortalHeader({
                 {sectionIcon(item.section)}
               </span>
               <span className="portal-nav-label">{item.label}</span>
+              {item.section === 'games' ? (
+                <GameInvitationBadge count={gameCount} pulse={gameInvitations.pulse} />
+              ) : null}
               {/* Одна и та же отметка о невыполненном: учащемуся — сколько он
                   не сдал, преподавателю — сколько работ ждёт его ответа. */}
               {item.section === 'classes' && classAttention(0, classroomBadge ?? 0) ? (
@@ -748,7 +787,7 @@ export function PortalHeader({
             </PortalLink>
           ))}
           <div className="portal-mobile-public">
-            {(['gallery', 'knowledge', 'ai'] as const).map((section) => (
+            {publicSections.map(([section, label]) => (
               <PortalLink
                 key={section}
                 href={sectionHref(section)}
@@ -759,9 +798,7 @@ export function PortalHeader({
                 <span className="portal-nav-glyph" aria-hidden="true">
                   {sectionIcon(section)}
                 </span>
-                <span className="portal-nav-label">
-                  {section === 'gallery' ? 'Проекты' : section === 'knowledge' ? 'Знания' : 'ИИ'}
-                </span>
+                <span className="portal-nav-label">{label}</span>
               </PortalLink>
             ))}
           </div>
@@ -822,20 +859,32 @@ export function PortalHeader({
               <span className="portal-nav-label">{settingsNavigation.label}</span>
             </PortalLink>
           ) : null}
-          {helpNavigation ? (
-            <PortalLink
-              href={sectionHref('help')}
-              className={active === 'help' ? 'portal-nav-item active' : 'portal-nav-item'}
-              aria-label={helpNavigation.label}
-              aria-current={active === 'help' ? 'page' : undefined}
-              onNavigate={() => go('help')}
+          <div className="portal-sidebar-help-row">
+            {helpNavigation ? (
+              <PortalLink
+                href={sectionHref('help')}
+                className={active === 'help' ? 'portal-nav-item active' : 'portal-nav-item'}
+                aria-label={helpNavigation.label}
+                aria-current={active === 'help' ? 'page' : undefined}
+                onNavigate={() => go('help')}
+              >
+                <span className="portal-nav-glyph" aria-hidden="true">
+                  {sectionIcon('help')}
+                </span>
+                <span className="portal-nav-label">{helpNavigation.label}</span>
+              </PortalLink>
+            ) : null}
+            <a
+              className="portal-sidebar-vk"
+              href={ASA_LAB_VK_COMMUNITY}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Сообщество ASA Lab ВКонтакте"
+              title="Сообщество ASA Lab ВКонтакте — новая вкладка"
             >
-              <span className="portal-nav-glyph" aria-hidden="true">
-                {sectionIcon('help')}
-              </span>
-              <span className="portal-nav-label">{helpNavigation.label}</span>
-            </PortalLink>
-          ) : null}
+              <VkBrandGlyph />
+            </a>
+          </div>
           <button
             type="button"
             className="portal-nav-item portal-mobile-logout"
@@ -899,9 +948,7 @@ export function PortalHeader({
           onClearSaveError={avatarSave.clearError}
           isCurrent={() => avatarOpenRef.current && currentActorKey.current === avatarActorKey}
           onAccountLoaded={(url) => {
-            avatarVersion.current += 1;
-            setAvatarDataUrl(url);
-            setAvatarLoaded(true);
+            avatar.replace({ avatarDataUrl: url });
           }}
           onClose={closeAvatar}
           returnFocus={avatarReturnFocus.current}

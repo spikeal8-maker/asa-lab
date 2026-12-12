@@ -1,21 +1,15 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import {
-  api,
-  type ClassroomStudentSeat,
-  type ClassroomStudentWork,
-  type ModuleSummary,
-  type Project,
-  type ProjectFeedback,
-} from '../api';
+import { api, type ClassroomStudentSeat, type ModuleSummary, type ProjectFeedback } from '../api';
 import {
   participantsApi,
   type ParticipantProfile,
   type ParticipantWorks,
 } from '../classroom-participants-api';
-import { ProjectCard } from '../modules/ProjectCard';
-import { WorkPreview } from '../components/WorkPreview';
-import { Dropdown } from '../components/Dropdown';
+import { ClassroomWorkCard } from '../components/ClassroomWorkCard';
+import { isDrawableFigure, ProjectPreviewFigure } from '../modules/ProjectPreviewFigure';
+import { classroomWorkScope, WorkPreview } from '../components/WorkPreview';
 import { ClassroomActivityList } from '../components/ClassroomActivityList';
+import { SystemTabs } from '../components/SystemTabs';
 import { useSchoolTime } from '../components/school-time';
 import { seatAvatar } from '../creator-portal/default-avatars';
 import { SeatAwardPanel, SeatAwardRow } from '../components/SeatAwards';
@@ -29,8 +23,13 @@ import { onSessionLoggedOut } from '../session-fetch';
 import { ParticipantAssignmentsList } from '../components/ParticipantAssignmentsList';
 import type { ClassroomStudentNavigation } from '../components/classroom-student-navigation';
 import { canonicalLearningLabel } from '../learning/canonical-learning-presentation';
+import '../modules/project-card.css';
 import './classroom-student.css';
+import { ClassroomProjectSettings } from '../components/ClassroomProjectSettings';
+import { SAFE_MODE_PUBLICATION_HELP } from '../components/ClassroomFields';
 import { ClassroomGamesSettings } from '../components/ClassroomGamesSettings';
+import { CrmUserCard } from '../admin/CrmUserCard';
+import { registerAuxiliarySettingsDraft } from '../components/settings-navigation';
 import '../modules/classroom-mobile.css';
 
 export const BADGE_LABELS: Readonly<Record<string, string>> = {
@@ -48,21 +47,13 @@ function markTone(
     return badge;
   return edited ? 'teacher' : undefined;
 }
-function asProject(work: ClassroomStudentWork): Project {
-  return {
-    id: work.id,
-    scope: 'personal',
-    classroomId: null,
-    moduleKey: work.moduleKey,
-    title: work.title,
-    status: work.status,
-    createdAt: work.createdAt,
-    updatedAt: work.updatedAt,
-    preview: work.preview,
-    copiedFrom: null,
-    snapshotRevision: work.snapshotRevision,
-  };
+const WORKS_PAGE_SIZE = 30;
+
+function workAwaitsReview(work: ParticipantWorks['items'][number]): boolean {
+  if (!work.canonicalState) return work.awaitingReview === true;
+  return ['submitted', 'waiting_review'].includes(work.canonicalState.workflowState);
 }
+
 const TABS = [
   { key: 'all', label: 'Все работы', module: null },
   { key: 'grades', label: 'Оценки', module: null },
@@ -72,13 +63,16 @@ const TABS = [
   { key: 'blocks', label: 'Scratch', module: 'blocks' },
   { key: 'merits', label: 'Заслуги', module: null },
   { key: 'activity', label: 'Активность', module: null },
+  { key: 'crm', label: 'Карточка и ИИ', module: null },
   { key: 'settings', label: 'Настройки', module: null },
 ] as const;
 type Tab = (typeof TABS)[number]['key'];
+type SettingsCategory = 'identity' | 'access' | 'safety' | 'games' | 'projects';
 
 export function ClassroomStudentPage({
   classroomId,
   classroomTitle,
+  classSafeMode,
   seatId,
   navigation,
   onNavigateStudent,
@@ -89,6 +83,7 @@ export function ClassroomStudentPage({
 }: {
   readonly classroomId: string;
   readonly classroomTitle: string;
+  readonly classSafeMode?: boolean;
   readonly seatId: string;
   readonly navigation: ClassroomStudentNavigation | null;
   readonly onNavigateStudent: (seatId: string) => void;
@@ -112,13 +107,18 @@ export function ClassroomStudentPage({
   const [loadedScope, setLoadedScope] = useState('');
   const [profileError, setProfileError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('all');
+  const [settingsCategory, setSettingsCategory] = useState<SettingsCategory | null>(null);
+  const gamesDirtyRef = useRef(false);
+  const [gamesDirty, setGamesDirty] = useState(false);
   const [archive, setArchive] = useState(false);
   const [works, setWorks] = useState<ParticipantWorks | null>(null);
   const [worksError, setWorksError] = useState<string | null>(null);
   const [workLoading, setWorkLoading] = useState(false);
   const workRequest = useRef(0);
   const [modules, setModules] = useState<readonly ModuleSummary[]>([]);
-  const [responding, setResponding] = useState<ClassroomStudentWork | null>(null);
+  const [respondingId, setRespondingId] = useState<string | null>(null);
+  const respondingIndex = works?.items.findIndex((work) => work.id === respondingId) ?? -1;
+  const responding = works?.items[respondingIndex];
   const [onlyAwaiting, setOnlyAwaiting] = useState(false);
   const [awardKeys, setAwardKeys] = useState<readonly string[]>([]);
   const [roleBusy, setRoleBusy] = useState(false);
@@ -143,6 +143,8 @@ export function ClassroomStudentPage({
   const learnerSearchInput = useRef<HTMLInputElement>(null);
   const focusAfterNavigation = useRef<string | null>(null);
   const learnerPickerId = useId();
+  const protectionDescriptionId = useId();
+  const protectionHelpId = useId();
   const generation = useRef(0);
   const profileGeneration = useRef(0);
   const sessionEnded = useRef(false);
@@ -151,7 +153,34 @@ export function ClassroomStudentPage({
   scope.current = `${classroomId}:${seatId}`;
   const time = useSchoolTime();
   const module = TABS.find((t) => t.key === tab)?.module ?? null;
-  const showsWorks = !['assignments', 'merits', 'grades', 'activity', 'settings'].includes(tab);
+  const showsWorks = !['assignments', 'merits', 'grades', 'activity', 'settings', 'crm'].includes(
+    tab,
+  );
+  const gamesChanged = useCallback((dirty: boolean) => {
+    gamesDirtyRef.current = dirty;
+    setGamesDirty(dirty);
+  }, []);
+  const confirmDiscard = useCallback(
+    () =>
+      !gamesDirtyRef.current ||
+      window.confirm('Изменения игровых разрешений не сохранены. Закрыть без сохранения?'),
+    [],
+  );
+  const changeTab = (nextTab: Tab) => {
+    if (nextTab === tab || !confirmDiscard()) return;
+    setTab(nextTab);
+    setSettingsCategory(null);
+  };
+  useEffect(() => registerAuxiliarySettingsDraft(() => gamesDirtyRef.current), []);
+  useEffect(() => {
+    if (!gamesDirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [gamesDirty]);
   const closeLearnerPicker = useCallback((restoreFocus = true) => {
     setLearnerPickerOpen(false);
     if (restoreFocus) learnerOpener.current?.focus();
@@ -162,6 +191,9 @@ export function ClassroomStudentPage({
     setSafeBusy(false);
     safeRequest.current++;
     setFocusAvatar(false);
+    setSettingsCategory(null);
+    gamesDirtyRef.current = false;
+    setGamesDirty(false);
   }, [classroomId, seatId]);
   useEffect(() => {
     if (tab !== 'merits' || !focusAvatar) return;
@@ -216,6 +248,19 @@ export function ClassroomStudentPage({
       document.removeEventListener('keydown', escape);
     };
   }, [classroomId, learnerPickerOpen, learnerRosterRetry, closeLearnerPicker]);
+  useEffect(() => {
+    if (!learnerPickerOpen || learnerSearch.trim()) return;
+    const current = learnerPicker.current?.querySelector<HTMLButtonElement>(
+      'button[aria-current="page"]',
+    );
+    const list = current?.closest('ul');
+    if (!current || !list) return;
+    const itemBounds = current.getBoundingClientRect();
+    const listBounds = list.getBoundingClientRect();
+    if (itemBounds.top < listBounds.top) list.scrollTop += itemBounds.top - listBounds.top;
+    else if (itemBounds.bottom > listBounds.bottom)
+      list.scrollTop += itemBounds.bottom - listBounds.bottom;
+  }, [learnerPickerOpen, learnerRoster, learnerSearch, seatId]);
   const load = useCallback(async () => {
     if (sessionEnded.current || scope.current !== `${classroomId}:${seatId}`) return;
     const token = ++profileGeneration.current;
@@ -258,7 +303,7 @@ export function ClassroomStudentPage({
       setArchive(false);
       setOnlyAwaiting(false);
     }
-    setResponding(null);
+    setRespondingId(null);
     setAwardKeys([]);
     setRoleBusy(false);
     void load();
@@ -273,7 +318,7 @@ export function ClassroomStudentPage({
       generation.current++;
       setProfile(null);
       setWorks(null);
-      setResponding(null);
+      setRespondingId(null);
       setAwardKeys([]);
       setLearnerPickerOpen(false);
       setLearnerRoster(null);
@@ -297,16 +342,36 @@ export function ClassroomStudentPage({
     };
   }, []);
   const loadWorks = useCallback(
-    async (offset = 0) => {
+    async (offset = 0, previewProjectId?: string) => {
       if (sessionEnded.current || scope.current !== `${classroomId}:${seatId}`) return;
       const token = ++generation.current;
-      setWorkLoading(true);
-      workRequest.current = offset;
+      if (!previewProjectId) {
+        setWorkLoading(true);
+        workRequest.current = offset;
+      }
       setWorksError(null);
       const result = await participantsApi.works(classroomId, seatId, module, archive, offset);
       if (generation.current !== token || scope.current !== `${classroomId}:${seatId}`) return;
       setWorkLoading(false);
-      if (result.ok)
+      if (result.ok) {
+        if (previewProjectId) {
+          const refreshed = result.data.items.find((work) => work.id === previewProjectId);
+          if (refreshed)
+            setWorks((old) =>
+              old
+                ? {
+                    ...old,
+                    items: old.items.map((work) =>
+                      work.id === previewProjectId ? refreshed : work,
+                    ),
+                  }
+                : old,
+            );
+          else setRespondingId((id) => (id === previewProjectId ? null : id));
+          return;
+        }
+        if (offset === 0)
+          setRespondingId((id) => (result.data.items.some((work) => work.id === id) ? id : null));
         setWorks((old) =>
           offset && old
             ? {
@@ -317,9 +382,10 @@ export function ClassroomStudentPage({
               }
             : result.data,
         );
-      else {
+      } else {
         if ([401, 403, 404].includes(result.status)) {
           setWorks(null);
+          setRespondingId(null);
           workRequest.current = 0;
         }
         setWorksError(result.error.message);
@@ -334,11 +400,25 @@ export function ClassroomStudentPage({
       generation.current++;
     };
   }, [loadWorks, showsWorks]);
+  useEffect(() => {
+    if (!respondingId || respondingIndex < 0) return;
+    const offset = Math.floor(respondingIndex / WORKS_PAGE_SIZE) * WORKS_PAGE_SIZE;
+    const refresh = () => void loadWorks(offset, respondingId);
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [loadWorks, respondingId, respondingIndex]);
 
   const activeStudent =
     profile?.student.id === seatId && loadedScope === `${classroomId}:${seatId}`
       ? profile.student
       : null;
+  const protectionEnabled = classSafeMode || activeStudent?.safeMode;
+  const accessSuspended = activeStudent?.status === 'suspended';
+  const protectionStatus = accessSuspended
+    ? 'Доступ приостановлен'
+    : protectionEnabled
+      ? 'Защита включена'
+      : 'Защита выключена';
   const matchingLearners = (
     learnerRoster?.classroomId === classroomId ? learnerRoster.items : []
   ).filter((entry) =>
@@ -351,16 +431,34 @@ export function ClassroomStudentPage({
       role="group"
       aria-label="Ученик и навигация"
     >
-      <button
-        type="button"
-        className="classroom-student-back"
-        aria-label="← К классу"
-        title={classroomTitle}
-        onClick={onBack}
-      >
-        <span aria-hidden="true">←</span>
-        <span className="classroom-student-back-label">К классу</span>
-      </button>
+      <div className="classroom-student-class-context">
+        <button
+          type="button"
+          className="classroom-student-back"
+          aria-label="← К классу"
+          title={classroomTitle}
+          onClick={() => {
+            if (confirmDiscard()) onBack();
+          }}
+        >
+          <span aria-hidden="true">←</span>
+          <span className="classroom-student-back-label">К классу</span>
+        </button>
+        <div className="classroom-student-class-title">
+          <span className="classroom-student-class-name" title={classroomTitle}>
+            {classroomTitle}
+          </span>
+          {activeStudent ? (
+            <span
+              className="classroom-student-mobile-protection"
+              aria-hidden="true"
+              title={protectionStatus}
+            >
+              {accessSuspended ? 'Нет доступа' : protectionEnabled ? 'Защита вкл.' : 'Защита выкл.'}
+            </span>
+          ) : null}
+        </div>
+      </div>
       <nav className="classroom-student-navigation" aria-label="Переход по ученикам">
         <button
           type="button"
@@ -373,7 +471,7 @@ export function ClassroomStudentPage({
           title={navigation?.previous.displayLabel}
           disabled={!navigation || navigation.total < 2}
           onClick={() => {
-            if (navigation) onNavigateStudent(navigation.previous.id);
+            if (navigation && confirmDiscard()) onNavigateStudent(navigation.previous.id);
           }}
         >
           <span aria-hidden="true">‹</span>
@@ -404,6 +502,7 @@ export function ClassroomStudentPage({
                     }
                   }}
                   aria-label={`Выбрать ученика: ${activeStudent.displayLabel}`}
+                  aria-describedby={protectionDescriptionId}
                   aria-haspopup="dialog"
                   aria-expanded={learnerPickerOpen}
                   aria-controls={learnerPickerId}
@@ -446,17 +545,11 @@ export function ClassroomStudentPage({
                         </span>
                       ) : null}
                       <span
-                        className={
-                          activeStudent.status === 'suspended'
-                            ? 'classroom-student-suspended'
-                            : undefined
-                        }
+                        id={protectionDescriptionId}
+                        title={protectionStatus}
+                        className={`classroom-student-rail-protection${accessSuspended ? ' classroom-student-suspended' : ''}`}
                       >
-                        {activeStudent.status === 'suspended'
-                          ? 'Доступ приостановлен'
-                          : activeStudent.safeMode
-                            ? 'Защита включена'
-                            : 'Защита выключена'}
+                        {protectionStatus}
                       </span>
                     </span>
                   </span>
@@ -525,6 +618,7 @@ export function ClassroomStudentPage({
                               type="button"
                               aria-current={entry.id === seatId ? 'page' : undefined}
                               onClick={() => {
+                                if (!confirmDiscard()) return;
                                 closeLearnerPicker();
                                 focusAfterNavigation.current =
                                   entry.id !== seatId ? entry.id : null;
@@ -573,7 +667,7 @@ export function ClassroomStudentPage({
           title={navigation?.next.displayLabel}
           disabled={!navigation || navigation.total < 2}
           onClick={() => {
-            if (navigation) onNavigateStudent(navigation.next.id);
+            if (navigation && confirmDiscard()) onNavigateStudent(navigation.next.id);
           }}
         >
           {navigation ? (
@@ -589,14 +683,19 @@ export function ClassroomStudentPage({
   const profileReady =
     profile?.student.id === seatId && loadedScope === [classroomId, seatId].join(':');
   const sectionRail = (
-    <div className="classroom-student-section-rail" role="group" aria-label="Разделы ученика">
+    <div
+      className="classroom-student-section-rail"
+      data-has-action={tab === 'merits' ? 'true' : 'false'}
+      role="group"
+      aria-label="Разделы ученика"
+    >
       <label className="classroom-student-section-select">
         <span className="classroom-student-visually-hidden">Раздел профиля</span>
         <select
           aria-label="Раздел профиля"
           value={tab}
           disabled={!profileReady}
-          onChange={(event) => setTab(event.target.value as Tab)}
+          onChange={(event) => changeTab(event.target.value as Tab)}
         >
           {TABS.map((item) => (
             <option key={item.key} value={item.key}>
@@ -605,19 +704,7 @@ export function ClassroomStudentPage({
           ))}
         </select>
       </label>
-      {showsWorks ? (
-        <button
-          className="classroom-student-section-action"
-          type="button"
-          aria-label={archive ? 'Исключить архив работ' : 'Включить архив работ'}
-          title={archive ? 'Исключить архив' : 'Включить архив'}
-          aria-pressed={archive}
-          disabled={!profileReady}
-          onClick={() => setArchive((current) => !current)}
-        >
-          <span aria-hidden="true">▤</span>
-        </button>
-      ) : tab === 'merits' ? (
+      {tab === 'merits' ? (
         <button
           className="classroom-student-section-action"
           type="button"
@@ -628,24 +715,7 @@ export function ClassroomStudentPage({
         >
           <span aria-hidden="true">◉</span>
         </button>
-      ) : (
-        <button
-          className="classroom-student-section-action"
-          type="button"
-          aria-label="Открыть настройки текущего ученика"
-          title="Настройки ученика"
-          disabled={
-            !profileReady ||
-            !seatActions ||
-            seatActions.readOnly ||
-            seatActions.busy ||
-            profile?.student.status === 'suspended'
-          }
-          onClick={() => seatActions?.onSettings()}
-        >
-          <span aria-hidden="true">⚙</span>
-        </button>
-      )}
+      ) : null}
     </div>
   );
   if (!profileReady)
@@ -676,267 +746,99 @@ export function ClassroomStudentPage({
     );
   const { student, metrics, settings } = profile;
   const readOnly = profile.status !== 'active' || Boolean(seatActions?.readOnly);
+  const previewReadOnly = readOnly || responding?.status === 'archived';
   const settingsLocked = readOnly || student.status === 'suspended';
   const controlsBusy = roleBusy || safeBusy || Boolean(seatActions?.busy);
-  const visible = (works?.items ?? []).filter(
-    (work) =>
-      !onlyAwaiting ||
-      work.canonicalState?.workflowState === 'waiting_review' ||
-      (!work.canonicalState && work.awaitingReview),
-  );
+  const updateRole = (role: string): void => {
+    if (settingsLocked || controlsBusy) return;
+    const token = profileGeneration.current;
+    setRoleBusy(true);
+    setProfileError(null);
+    void participantsApi
+      .mutate(classroomId, 'role', { seatId, role }, newClientId())
+      .then(async (result) => {
+        if (token !== profileGeneration.current) return;
+        if (result.ok) await load();
+        else setProfileError(result.error.message);
+      })
+      .catch(() => {
+        if (token === profileGeneration.current && !sessionEnded.current)
+          setProfileError('Не удалось сохранить роль ученика.');
+      })
+      .finally(() => {
+        if (scope.current === `${classroomId}:${seatId}`) setRoleBusy(false);
+      });
+  };
+  const updateSafeMode = (value: boolean): void => {
+    if (!seatActions || settingsLocked || controlsBusy) return;
+    const currentScope = scope.current;
+    const token = ++safeRequest.current;
+    setSafeBusy(true);
+    setProfileError(null);
+    void (async () => {
+      try {
+        const error = await seatActions.onSafeMode(value);
+        if (scope.current !== currentScope || sessionEnded.current || safeRequest.current !== token)
+          return;
+        if (error) setProfileError(error);
+        else await load();
+      } catch {
+        if (
+          scope.current === currentScope &&
+          !sessionEnded.current &&
+          safeRequest.current === token
+        )
+          setProfileError('Не удалось сохранить защиту ученика.');
+      } finally {
+        if (
+          scope.current === currentScope &&
+          !sessionEnded.current &&
+          safeRequest.current === token
+        )
+          setSafeBusy(false);
+      }
+    })();
+  };
+  const visible = (works?.items ?? []).filter((work) => !onlyAwaiting || workAwaitsReview(work));
   return (
-    <main className="portal-content classroom-student" id="main-content" tabIndex={-1}>
+    <main
+      className="portal-content classroom-student"
+      id="main-content"
+      tabIndex={-1}
+      data-student-section={tab}
+      data-settings-category={settingsCategory ?? 'none'}
+    >
       {navigationRow}
-      {sectionRail}
-      <section className="classroom-student-hero participant-hero" aria-label="Профиль ученика">
-        <div className="classroom-student-meta-row">
-          <div className="participant-main-stats" aria-label="Показатели ученика">
-            <span className="classroom-student-stat">
-              <strong>{metrics.totalWorks}</strong>
-              <small>Работы</small>
-            </span>
-            <span className="classroom-student-stat">
-              <strong>{profile.submittedCount}</strong>
-              <small>Сдано</small>
-            </span>
-            <span className="classroom-student-stat">
-              <strong>{profile.awaitingReview}</strong>
-              <small>Ждут</small>
-            </span>
-            <ParticipantRating metrics={metrics} settings={settings} />
-          </div>
-          <div className="classroom-student-meta-actions">
-            <label className="participant-role">
-              <select
-                aria-label="Роль в классе"
-                value={metrics.role}
-                disabled={settingsLocked || controlsBusy}
-                onChange={(e) => {
-                  const token = profileGeneration.current;
-                  setRoleBusy(true);
-                  setProfileError(null);
-                  void participantsApi
-                    .mutate(classroomId, 'role', { seatId, role: e.target.value }, newClientId())
-                    .then(async (r) => {
-                      if (token !== profileGeneration.current) return;
-                      if (r.ok) await load();
-                      else setProfileError(r.error.message);
-                    })
-                    .finally(() => {
-                      if (scope.current === `${classroomId}:${seatId}`) setRoleBusy(false);
-                    });
-                }}
-              >
-                <option value="student">Учащийся</option>
-                <option value="helper">Помощник</option>
-              </select>
-            </label>
-            <div className="classroom-student-badges">
-              <SeatAwardRow keys={awardKeys} size="small" />
-              <label className="classroom-student-safety">
-                <input
-                  type="checkbox"
-                  checked={student.safeMode}
-                  aria-label={`Защита: ${student.displayLabel}`}
-                  disabled={settingsLocked || controlsBusy || !seatActions}
-                  onChange={(event) => {
-                    if (!seatActions || settingsLocked || controlsBusy) return;
-                    const value = event.target.checked;
-                    const currentScope = scope.current;
-                    const token = ++safeRequest.current;
-                    setSafeBusy(true);
-                    setProfileError(null);
-                    void (async () => {
-                      try {
-                        const error = await seatActions.onSafeMode(value);
-                        if (
-                          scope.current !== currentScope ||
-                          sessionEnded.current ||
-                          safeRequest.current !== token
-                        )
-                          return;
-                        if (error) setProfileError(error);
-                        else await load();
-                      } catch {
-                        if (
-                          scope.current === currentScope &&
-                          !sessionEnded.current &&
-                          safeRequest.current === token
-                        )
-                          setProfileError('Не удалось сохранить защиту ученика.');
-                      } finally {
-                        if (
-                          scope.current === currentScope &&
-                          !sessionEnded.current &&
-                          safeRequest.current === token
-                        )
-                          setSafeBusy(false);
-                      }
-                    })();
-                  }}
-                />
-                Защита
-              </label>
-              {seatActions ? (
-                <>
-                  <button
-                    type="button"
-                    className="classroom-student-settings"
-                    aria-label={`Настройки ученика: ${student.displayLabel}`}
-                    title="Настройки ученика"
-                    disabled={settingsLocked || controlsBusy}
-                    onClick={seatActions.onSettings}
-                  >
-                    <span aria-hidden="true">⚙</span>
-                  </button>
-                  <Dropdown
-                    key={`${classroomId}:${seatId}`}
-                    className="classroom-row-menu classroom-student-actions"
-                    ariaLabel={`Действия: ${student.displayLabel}`}
-                    label="•••"
-                    disabled={controlsBusy}
-                  >
-                    {(close) => (
-                      <>
-                        <button
-                          type="button"
-                          disabled={settingsLocked || controlsBusy}
-                          onClick={() => {
-                            close();
-                            seatActions.onSettings();
-                          }}
-                        >
-                          Имя и аватар
-                        </button>
-                        {seatActions.studentCode ? (
-                          <button
-                            type="button"
-                            disabled={settingsLocked || controlsBusy}
-                            onClick={() => {
-                              close();
-                              seatActions.onCode();
-                            }}
-                          >
-                            Изменить код
-                          </button>
-                        ) : null}
-                        <button
-                          type="button"
-                          disabled={settingsLocked || controlsBusy || !seatActions.canOpenCard}
-                          onClick={() => {
-                            close();
-                            seatActions.onAccessCard();
-                          }}
-                        >
-                          Карточка доступа
-                        </button>
-                        <button
-                          type="button"
-                          disabled={readOnly || controlsBusy}
-                          onClick={() => {
-                            close();
-                            seatActions.onSuspend();
-                          }}
-                        >
-                          {student.status === 'suspended'
-                            ? 'Вернуть доступ'
-                            : 'Приостановить доступ'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={settingsLocked || controlsBusy}
-                          onClick={() => {
-                            close();
-                            setTab('merits');
-                            setFocusAvatar(true);
-                          }}
-                        >
-                          Аватары класса
-                        </button>
-                      </>
-                    )}
-                  </Dropdown>
-                </>
-              ) : null}
-            </div>
-          </div>
-        </div>
-      </section>
-      <ParticipantGradeHistory
-        key={`${classroomId}:${seatId}:summary`}
-        classroomId={classroomId}
-        seatId={seatId}
-        compact
-        variant="teacherProfile"
-      />
-      {metrics.role === 'helper' ? (
-        <section className="participant-helper-classes" aria-label="Классы помощника">
-          <h2>Классы помощника</h2>
-          {(profile.helperClasses ?? []).length === 0 ? (
-            <p>Нет действующих классов помощника, доступных вам обоим.</p>
-          ) : (
-            <ul>
-              {profile.helperClasses.map((entry) => (
-                <li key={entry.id}>
-                  <a href={`#/classrooms/${entry.id}`}>{entry.title}</a> · Помощник
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      ) : null}
-      {readOnly ? <p role="status">Класс в архиве. Изменения недоступны.</p> : null}
-      <ClassroomGamesSettings
-        key={`${classroomId}:${seatId}:games`}
-        classroomId={classroomId}
-        seatId={seatId}
-        readOnly={settingsLocked || controlsBusy}
-      />
-      {seatActions?.error && seatActions.error !== profileError ? (
-        <p role="alert">{seatActions.error}</p>
-      ) : null}
-      {profileError ? (
-        <p role="alert">
-          {profileError}{' '}
-          <button type="button" onClick={() => void load()}>
-            Обновить
-          </button>
-        </p>
-      ) : null}
-      <nav
-        className="participant-tabs"
-        aria-label="Разделы профиля"
-        onFocus={(event) => {
-          // Native focus may leave a partly visible button clipped in a local
-          // scroller. Reveal its full label for Tab and arrow/Home/End users.
-          if (event.target instanceof HTMLButtonElement)
-            event.target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-        }}
-        onKeyDown={(event) => {
-          const buttons = Array.from(event.currentTarget.querySelectorAll('button'));
-          const index = buttons.indexOf(event.target as HTMLButtonElement);
-          if (index < 0 || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-          event.preventDefault();
-          const next =
-            event.key === 'Home'
-              ? 0
-              : event.key === 'End'
-                ? buttons.length - 1
-                : (index + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length;
-          buttons[next]?.focus();
-        }}
+      <div
+        className="classroom-student-work-summary"
+        role="group"
+        aria-label="Сводка ученика"
+        tabIndex={0}
       >
-        {TABS.map((item) => (
-          <button
-            type="button"
-            key={item.key}
-            aria-pressed={tab === item.key}
-            onClick={() => setTab(item.key)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </nav>
+        <span>{metrics.role === 'helper' ? 'Помощник' : 'Учащийся'}</span>
+        <span title={metrics.score === null ? 'Рейтинг выключен' : undefined}>
+          Рейтинг <strong>{metrics.score ?? '—'}</strong>
+          {metrics.rank !== null ? ` №${metrics.rank}` : null}
+        </span>
+        <span>
+          Работ <strong>{metrics.totalWorks}</strong>
+        </span>
+        <span>
+          Сдано <strong>{profile.submittedCount}</strong>
+        </span>
+        <span>
+          Ждут <strong>{profile.awaitingReview}</strong>
+        </span>
+      </div>
+      {sectionRail}
+      <SystemTabs
+        items={TABS.map((item) => ({ id: item.key, label: item.label }))}
+        active={tab}
+        onChange={changeTab}
+        label="Разделы профиля"
+        className="participant-tabs"
+        selectedState="pressed"
+      />
       {tab === 'settings' ? (
         <section
           className="classroom-student-settings-entry"
@@ -944,15 +846,210 @@ export function ClassroomStudentPage({
           aria-label="Настройки ученика"
         >
           <h2>Настройки ученика</h2>
-          <button
-            type="button"
-            disabled={!seatActions || settingsLocked || controlsBusy}
-            onClick={() => seatActions?.onSettings()}
+          <div
+            className="classroom-student-settings-categories"
+            role="group"
+            aria-label="Категории настроек ученика"
           >
-            Изменить имя и аватар
-          </button>
+            {(
+              [
+                ['identity', 'Данные и роль'],
+                ['access', 'Коды и доступ'],
+                ['safety', 'Защита ученика'],
+                ['games', 'Игровые разрешения'],
+                ['projects', 'Публикация и скачивание'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                type="button"
+                key={key}
+                className="classroom-student-settings-category"
+                aria-expanded={settingsCategory === key}
+                onClick={() => {
+                  if (!confirmDiscard()) return;
+                  setSettingsCategory((current) => (current === key ? null : key));
+                }}
+              >
+                <span>{label}</span>
+                <span className="classroom-student-settings-category-state">
+                  {key === 'identity'
+                    ? metrics.role === 'helper'
+                      ? 'Помощник'
+                      : 'Учащийся'
+                    : key === 'access'
+                      ? student.status === 'suspended'
+                        ? 'Приостановлен'
+                        : 'Активен'
+                      : key === 'safety'
+                        ? student.safeMode
+                          ? 'Включена'
+                          : 'Выключена'
+                        : 'Правило класса / ученика'}
+                </span>
+                <span className="classroom-student-settings-chevron" aria-hidden="true">
+                  {settingsCategory === key ? '⌃' : '⌄'}
+                </span>
+              </button>
+            ))}
+          </div>
+          {settingsCategory !== null ? (
+            <div
+              className="classroom-student-settings-editor"
+              role="group"
+              aria-label="Активный редактор ученика"
+            >
+              {settingsCategory === 'identity' ? (
+                <>
+                  <dl className="classroom-student-settings-facts">
+                    <div>
+                      <dt>Ученик</dt>
+                      <dd>{student.displayLabel}</dd>
+                    </div>
+                  </dl>
+                  <div className="classroom-student-settings-actions">
+                    <button
+                      type="button"
+                      disabled={!seatActions || settingsLocked || controlsBusy}
+                      onClick={() => seatActions?.onSettings()}
+                    >
+                      Изменить имя и аватар
+                    </button>
+                    <label className="classroom-student-settings-select">
+                      Роль ученика
+                      <select
+                        aria-label="Роль ученика в настройках"
+                        value={metrics.role}
+                        disabled={settingsLocked || controlsBusy}
+                        onChange={(event) => updateRole(event.target.value)}
+                      >
+                        <option value="student">Учащийся</option>
+                        <option value="helper">Помощник</option>
+                      </select>
+                    </label>
+                    <button
+                      type="button"
+                      disabled={settingsLocked || controlsBusy}
+                      onClick={() => {
+                        changeTab('merits');
+                        setFocusAvatar(true);
+                      }}
+                    >
+                      Аватары и заслуги класса
+                    </button>
+                  </div>
+                  {metrics.role === 'helper' ? (
+                    <div className="classroom-student-settings-helper-classes">
+                      <strong>Классы помощника</strong>
+                      {(profile.helperClasses ?? []).length === 0 ? (
+                        <p>Нет доступных общих классов.</p>
+                      ) : (
+                        <ul>
+                          {profile.helperClasses.map((entry) => (
+                            <li key={entry.id}>
+                              <a href={`#/classrooms/${entry.id}`}>{entry.title}</a>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
+              {settingsCategory === 'access' ? (
+                <>
+                  <p className="classroom-student-settings-fact">
+                    Доступ: {student.status === 'suspended' ? 'приостановлен' : 'активен'}
+                  </p>
+                  <div className="classroom-student-settings-actions">
+                    {seatActions?.studentCode ? (
+                      <button
+                        type="button"
+                        disabled={settingsLocked || controlsBusy}
+                        onClick={() => seatActions.onCode()}
+                      >
+                        Изменить Student Code
+                      </button>
+                    ) : (
+                      <p className="classroom-student-settings-note">
+                        {seatActions
+                          ? 'Вход через аккаунт — Student Code не используется.'
+                          : 'Управление Student Code недоступно.'}
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      disabled={
+                        !seatActions || settingsLocked || controlsBusy || !seatActions.canOpenCard
+                      }
+                      onClick={() => seatActions?.onAccessCard()}
+                    >
+                      Карточка доступа
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!seatActions || readOnly || controlsBusy}
+                      onClick={() => seatActions?.onSuspend()}
+                    >
+                      {student.status === 'suspended' ? 'Вернуть доступ' : 'Приостановить доступ'}
+                    </button>
+                  </div>
+                </>
+              ) : null}
+              {settingsCategory === 'safety' ? (
+                <>
+                  <label className="classroom-student-settings-safety">
+                    <input
+                      type="checkbox"
+                      aria-label={`Защита ученика в настройках: ${student.displayLabel}`}
+                      aria-describedby={protectionHelpId}
+                      checked={student.safeMode}
+                      disabled={!seatActions || settingsLocked || controlsBusy}
+                      onChange={(event) => updateSafeMode(event.target.checked)}
+                    />
+                    Защита ученика {student.safeMode ? 'включена' : 'выключена'}
+                  </label>
+                  <p id={protectionHelpId} className="classroom-student-settings-note">
+                    Защита действует, если включена здесь или для всего класса.{' '}
+                    {SAFE_MODE_PUBLICATION_HELP}
+                  </p>
+                </>
+              ) : null}
+              {settingsCategory === 'projects' ? (
+                <ClassroomProjectSettings
+                  classroomId={classroomId}
+                  seatId={seatId}
+                  readOnly={settingsLocked || controlsBusy}
+                  onDirtyChange={gamesChanged}
+                />
+              ) : null}
+              {settingsCategory === 'games' ? (
+                <ClassroomGamesSettings
+                  key={`${classroomId}:${seatId}:games`}
+                  classroomId={classroomId}
+                  seatId={seatId}
+                  readOnly={settingsLocked || controlsBusy}
+                  onDirtyChange={gamesChanged}
+                />
+              ) : null}
+            </div>
+          ) : null}
           {!seatActions || settingsLocked ? (
-            <small role="status">Изменения недоступны для этого ученика.</small>
+            <small role="status">
+              {readOnly
+                ? 'Класс в архиве. Изменения недоступны.'
+                : 'Изменения недоступны для этого ученика.'}
+            </small>
+          ) : null}
+          {seatActions?.error && seatActions.error !== profileError ? (
+            <p role="alert">{seatActions.error}</p>
+          ) : null}
+          {profileError ? (
+            <p role="alert">
+              {profileError}{' '}
+              <button type="button" onClick={() => void load()}>
+                Обновить
+              </button>
+            </p>
           ) : null}
         </section>
       ) : null}
@@ -960,32 +1057,75 @@ export function ClassroomStudentPage({
         <section className="classroom-student-section" aria-labelledby="student-works">
           <div className="classroom-student-works-head">
             <h2 id="student-works">{TABS.find((t) => t.key === tab)?.label}</h2>
-            <label>
-              <input
-                type="checkbox"
-                checked={archive}
-                onChange={(e) => setArchive(e.target.checked)}
-              />
-              Включая архив
-            </label>
-            <label className="classroom-student-filter">
-              <span>Статус</span>
-              <select
-                aria-label="Статус работ"
-                aria-describedby="student-filter-scope"
-                value={onlyAwaiting ? 'awaiting' : 'all'}
-                onChange={(e) => setOnlyAwaiting(e.target.value === 'awaiting')}
-              >
-                <option value="all">Все</option>
-                <option value="awaiting">Ждут проверки</option>
-              </select>
-              <small id="student-filter-scope">по загруженным</small>
-            </label>
+            <div
+              className="classroom-student-works-toolbar"
+              role="group"
+              aria-label="Фильтры работ"
+            >
+              <details className="classroom-student-visibility-details">
+                <summary
+                  aria-label="Информация о доступных преподавателю работах"
+                  title="Что видит преподаватель"
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                      event.currentTarget.parentElement?.removeAttribute('open');
+                      event.stopPropagation();
+                    }
+                  }}
+                >
+                  <span className="classroom-student-visibility-icon" aria-hidden="true">
+                    i
+                  </span>
+                </summary>
+                <div className="classroom-student-visibility-popover" role="note">
+                  <strong>Что видит преподаватель</strong>
+                  {works ? (
+                    <p>
+                      {works.visibleWorks < works.totalWorks
+                        ? `Доступно ${works.visibleWorks} из ${works.totalWorks} работ. Остальные личные работы закрыты для преподавателя.`
+                        : `Доступны все ${works.totalWorks} работ ученика.`}
+                    </p>
+                  ) : (
+                    <p>Сведения о доступных работах загружаются.</p>
+                  )}
+                  <p>
+                    На странице показаны только загруженные работы, которые разрешено просматривать.
+                    Фильтр «Ждут» не проверяет ещё не загруженные страницы.
+                  </p>
+                </div>
+              </details>
+              <label className="classroom-student-archive-filter">
+                <input
+                  type="checkbox"
+                  aria-label="Включая архив"
+                  checked={archive}
+                  onChange={(event) => setArchive(event.target.checked)}
+                />
+                <span>Архив</span>
+              </label>
+              <label className="classroom-student-filter">
+                <span className="classroom-student-visually-hidden">Статус работ</span>
+                <select
+                  aria-label="Статус работ"
+                  aria-describedby="student-filter-scope"
+                  title="Отбор по загруженным работам"
+                  value={onlyAwaiting ? 'awaiting' : 'all'}
+                  onChange={(event) => setOnlyAwaiting(event.target.value === 'awaiting')}
+                >
+                  <option value="all">Все</option>
+                  <option value="awaiting" aria-label="Ждут проверки">
+                    Ждут
+                  </option>
+                </select>
+                <small id="student-filter-scope" className="classroom-student-visually-hidden">
+                  Только среди загруженных работ
+                </small>
+              </label>
+            </div>
           </div>
-          {works && works.visibleWorks < works.totalWorks ? (
-            <p className="participant-visibility-note">
-              Часть личных работ закрыта для преподавателя ({works.visibleWorks} из{' '}
-              {works.totalWorks}).
+          {onlyAwaiting && works?.hasMore && visible.length > 0 ? (
+            <p className="classroom-student-filter-scope" role="note">
+              «Ждут»: только загруженные работы. Есть ещё страницы.
             </p>
           ) : null}
           {worksError ? (
@@ -1004,57 +1144,77 @@ export function ClassroomStudentPage({
                 : 'Нет доступных работ по этому фильтру.'}
             </p>
           ) : null}
-          <ul className="project-card-grid">
-            {visible.map((work) => (
-              <ProjectCard
-                key={work.id}
-                project={asProject(work)}
-                module={modules.find((entry) => entry.moduleKey === work.moduleKey)}
-                timeLabel={`Изменён ${time.shortDate(work.updatedAt)}`}
-                footerLabel={
-                  canonicalLearningLabel(work.canonicalState) ??
-                  (work.awaitingReview
-                    ? 'Ждёт ответа'
-                    : work.feedback?.badge
-                      ? (BADGE_LABELS[work.feedback.badge] ?? 'Отклик есть')
-                      : work.lastEditedByTeacher
-                        ? 'Правил педагог'
-                        : 'Работа')
-                }
-                footerTone={
-                  work.canonicalState?.workflowState === 'waiting_review' ||
-                  (!work.canonicalState && work.awaitingReview)
-                    ? 'redo'
-                    : markTone(work.feedback, work.lastEditedByTeacher)
-                }
-                primaryLabel="Открыть"
-                open={{
-                  href: `#/projects/${work.id}`,
-                  onNavigate: () => onOpenProject(work.id, work.moduleKey),
-                }}
-                menuItems={
-                  readOnly || work.status === 'archived'
-                    ? []
-                    : [
-                        {
-                          label: work.feedback ? 'Изменить отклик' : 'Оценить работу',
-                          onSelect: () => setResponding(work),
-                        },
-                      ]
-                }
-              />
-            ))}
+          <ul className="classroom-work-card-list">
+            {visible.map((work) => {
+              const awaiting = workAwaitsReview(work);
+              const label =
+                (awaiting && work.canonicalState
+                  ? 'Ждёт проверки'
+                  : canonicalLearningLabel(work.canonicalState)) ??
+                (awaiting
+                  ? 'Ждёт ответа'
+                  : work.feedback?.badge
+                    ? (BADGE_LABELS[work.feedback.badge] ?? 'Отклик есть')
+                    : work.lastEditedByTeacher
+                      ? 'Правил педагог'
+                      : 'Работа');
+              const tone = awaiting ? 'redo' : markTone(work.feedback, work.lastEditedByTeacher);
+              const figure = work.preview?.descriptor.figure;
+              return (
+                <ClassroomWorkCard
+                  key={work.id}
+                  projectId={work.id}
+                  title={work.title}
+                  learner={student.displayLabel}
+                  moduleKey={work.moduleKey}
+                  moduleLabel={
+                    modules.find((entry) => entry.moduleKey === work.moduleKey)?.displayName ??
+                    work.moduleKey
+                  }
+                  status={
+                    <span className={tone ? `project-card-mark tone-${tone}` : undefined}>
+                      {label}
+                    </span>
+                  }
+                  archived={work.status === 'archived'}
+                  updatedAt={work.updatedAt}
+                  createdAt={work.createdAt}
+                  usage={work.usage}
+                  revision={work.snapshotRevision}
+                  fallback={
+                    figure && isDrawableFigure(figure) ? (
+                      <ProjectPreviewFigure figure={figure} label={work.title} />
+                    ) : null
+                  }
+                  onPreview={() => setRespondingId(work.id)}
+                  editor={{
+                    href: `#/projects/${work.id}`,
+                    onOpen: () => onOpenProject(work.id, work.moduleKey),
+                  }}
+                />
+              );
+            })}
           </ul>
           {works?.hasMore ? (
             <button
               type="button"
+              className="classroom-student-more"
               disabled={workLoading}
-              onClick={() => void loadWorks(works.offset + 30)}
+              onClick={() => void loadWorks(works.offset + WORKS_PAGE_SIZE)}
             >
               Ещё работы
             </button>
           ) : null}
         </section>
+      ) : null}
+      {tab === 'crm' ? (
+        <CrmUserCard
+          key={`${classroomId}:${seatId}`}
+          kind="student"
+          targetId={seatId}
+          classroomId={classroomId}
+          onAccessDenied={onBack}
+        />
       ) : null}
       {tab === 'assignments' ? (
         <ParticipantAssignmentsList
@@ -1067,6 +1227,7 @@ export function ClassroomStudentPage({
       ) : null}
       {tab === 'merits' ? (
         <>
+          <SeatAwardRow keys={awardKeys} size="small" />
           <SeatAwardPanel
             classroomId={classroomId}
             seatId={seatId}
@@ -1095,11 +1256,13 @@ export function ClassroomStudentPage({
           classroomId={classroomId}
           seatId={seatId}
           variant="teacherProfile"
+          compact
         />
       ) : null}
       {tab === 'activity' ? (
         <section className="classroom-student-section">
           <h2>Активность</h2>
+          <ParticipantRating metrics={metrics} settings={settings} />
           <p>
             Последний вход:{' '}
             {student.lastActiveAt ? time.longDateTime(student.lastActiveAt) : 'ещё не входил'}
@@ -1109,6 +1272,27 @@ export function ClassroomStudentPage({
       ) : null}
       {responding ? (
         <WorkPreview
+          key={`${classroomId}:${seatId}:${responding.id}:${previewReadOnly}`}
+          previewScope={classroomWorkScope(
+            responding.moduleKey,
+            classroomId,
+            seatId,
+            Boolean(
+              responding.originActivityRunId || responding.canonicalState || responding.assignment,
+            ),
+            !previewReadOnly,
+          )}
+          allowGallerySharing={
+            !previewReadOnly &&
+            classSafeMode === false &&
+            student.safeMode === false &&
+            responding.status === 'active' &&
+            responding.assignment === null &&
+            !responding.originActivityRunId &&
+            !responding.canonicalState &&
+            !responding.submittedAt &&
+            !responding.awaitingReview
+          }
           projectId={responding.id}
           snapshotRevision={responding.snapshotRevision}
           moduleKey={responding.moduleKey}
@@ -1116,17 +1300,24 @@ export function ClassroomStudentPage({
           workTitle={responding.title}
           submittedAt={responding.submittedAt ?? null}
           assignment={responding.assignment}
-          onClose={() => setResponding(null)}
+          onReviewed={async () => {
+            await Promise.all([loadWorks(), load()]);
+          }}
+          onClose={() => setRespondingId(null)}
           onOpenEditor={() => {
             const work = responding;
-            setResponding(null);
+            setRespondingId(null);
             onOpenProject(work.id, work.moduleKey);
           }}
-          onGraded={() => {
-            setResponding(null);
-            void loadWorks();
-            void load();
-          }}
+          {...(previewReadOnly
+            ? { readOnly: true as const }
+            : {
+                onGraded: () => {
+                  setRespondingId(null);
+                  void loadWorks();
+                  void load();
+                },
+              })}
         />
       ) : null}
     </main>

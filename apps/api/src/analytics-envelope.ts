@@ -1,6 +1,13 @@
 import { HttpException } from '@nestjs/common';
 
-export const ANALYTICS_MODULES = ['electronics', 'three-d', 'chess', 'checkers', 'blocks'] as const;
+export const ANALYTICS_MODULES = [
+  'electronics',
+  'three-d',
+  'chess',
+  'checkers',
+  'blocks',
+  'robotics',
+] as const;
 export const QUALITY_COUNTERS = [
   'attempted',
   'enqueued',
@@ -24,6 +31,7 @@ const ROUTES = [
   'editor.chess',
   'editor.checkers',
   'editor.blocks',
+  'editor.robotics',
   'games',
   'classes',
   'learning',
@@ -89,6 +97,46 @@ export function referrerOrigin(value: unknown): string | null {
   } catch {
     return invalid();
   }
+}
+export function parseSiteActivityEnvelope(raw: unknown, receivedAt: string) {
+  const value = object(raw);
+  exact(value, ['schemaVersion', 'eventId', 'actorExpectation', 'intervals']);
+  const intervals = value['intervals'];
+  if (
+    value['schemaVersion'] !== 2 ||
+    !Array.isArray(intervals) ||
+    !intervals.length ||
+    intervals.length > 16
+  )
+    invalid();
+  const received = Date.parse(receivedAt);
+  let previousEndAge = Infinity;
+  const spans = intervals.map((item) => {
+    const interval = object(item);
+    exact(interval, ['fromAgoMs', 'toAgoMs']);
+    const { fromAgoMs, toAgoMs } = interval;
+    if (
+      typeof fromAgoMs !== 'number' ||
+      typeof toAgoMs !== 'number' ||
+      !Number.isSafeInteger(fromAgoMs) ||
+      !Number.isSafeInteger(toAgoMs) ||
+      fromAgoMs > 90_000 ||
+      fromAgoMs > previousEndAge ||
+      toAgoMs < 0 ||
+      fromAgoMs - toAgoMs < 1000
+    )
+      invalid();
+    previousEndAge = toAgoMs;
+    return {
+      from: new Date(received - fromAgoMs).toISOString(),
+      to: new Date(received - toAgoMs).toISOString(),
+    };
+  });
+  return {
+    eventId: uuid(value['eventId']),
+    actorExpectation: expectation(value['actorExpectation']),
+    semantic: spans,
+  };
 }
 export function qualitySemantic(v: Record<string, unknown>) {
   if (

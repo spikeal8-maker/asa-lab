@@ -1,0 +1,98 @@
+name: ASA Program Authorization (trusted)
+
+# pull_request_target reads this workflow from the base branch, never from the
+# pull request head. The candidate therefore cannot redefine the judge that
+# decides whether its own control-state transition is authorized.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  checks: read
+  actions: read
+  statuses: write
+
+concurrency:
+  group: asa-trusted-authorization-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  trusted-authorization:
+    name: ASA / trusted-authorization
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: read
+      actions: read
+      statuses: write
+    steps:
+      - name: Checkout trusted base revision
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Checked out for reading only. No step executes code from this directory.
+      - name: Checkout candidate head (read-only evidence)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}
+          # The pull request head ref exists in the base repository even for
+          # forks, so the trusted checkout never needs the fork as a remote.
+          ref: refs/pull/${{ github.event.pull_request.number }}/head
+          path: candidate
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Bind the trusted base to main history
+        run: |
+          git -C trusted fetch --no-tags origin \
+            "+refs/heads/main:refs/remotes/origin/main"
+          git -C candidate fetch --no-tags origin \
+            "+refs/heads/main:refs/remotes/origin/main"
+          test "$(git -C candidate rev-parse HEAD)" = \
+            "${{ github.event.pull_request.head.sha }}"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install trusted validator dependencies
+        run: python -m pip install --disable-pip-version-check -r trusted/tools/requirements.txt
+
+      - name: Judge candidate state with the base revision validator
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python trusted/tools/program_authorization.py \
+            --verify-candidate \
+            --trusted-root trusted \
+            --candidate-root candidate \
+            --base-sha "${{ github.event.pull_request.base.sha }}" \
+            --head-sha "${{ github.event.pull_request.head.sha }}" \
+            --pull-number "${{ github.event.pull_request.number }}"
+
+      - name: Publish trusted status on the exact candidate head
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          JOB_STATUS: ${{ job.status }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          state=failure
+          if [ "$JOB_STATUS" = success ]; then state=success; fi
+          gh api -X POST "repos/${{ github.repository }}/statuses/$HEAD_SHA" \
+            -f state="$state" \
+            -f context="asa/trusted-authorization" \
+            -f description="trusted authorization from base $BASE_SHA"

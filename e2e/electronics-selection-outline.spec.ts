@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { PNG } from 'pngjs';
+import { measureRasterProfile, type RasterProfile } from './electronics-selection-raster';
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import type pg from 'pg';
 import type { SchematicDocument } from '../apps/web/src/api';
@@ -11,6 +12,8 @@ import { configureProductionLibrary } from '../apps/web/src/electronics/producti
 import { addComponentToDocument } from '../apps/web/src/electronics/workbench-document';
 import type { ElectronicsSimulationWorkerResponse } from '../apps/web/src/electronics/simulation-worker-protocol';
 import { collectBrowserFailures } from './browser-failures';
+import { selectionStrokeDimensions } from '../tests/electronics/native-oracle-contracts';
+import { scanFiniteNumbers } from '../tests/electronics/finite-evidence';
 import { loginWithOrganization } from './organization-login';
 import { e2eAdminPool, seedTeacher } from './seed';
 
@@ -111,7 +114,7 @@ type ProbeWindow = Window & {
   outlineNativeFailure?: (record: unknown) => Promise<void>;
 };
 type Matrix = { a: number; b: number; c: number; d: number; e: number; f: number };
-type Profile = { kind: string; boundary: Point; normal: Point; expectedPx: number };
+type Profile = RasterProfile;
 
 async function installObserver(
   page: Page,
@@ -696,14 +699,45 @@ async function geometry(page: Page, id: string) {
         id === 'resistor'
           ? { x: 1, y: -18 }
           : id === 'switch'
-            ? { x: 11, y: -2.5 }
+            ? { x: 11, y: 0 }
             : { x: 11, y: -14 };
       for (const [kind, local] of [
         ['body', body],
         ['pin', pin],
       ] as const) {
         const point = new DOMPoint(local.x, local.y).matrixTransform(transform);
-        profiles.push({ kind, boundary: { x: point.x, y: point.y }, normal, expectedPx });
+        let excludedBody: Point[] | undefined;
+        let excludedBodyRadius: number | undefined;
+        if (id === 'switch' && kind === 'pin' && selection) {
+          const body = measured.querySelector<SVGRectElement>(
+            '[data-testid="spdt-actuator"] > rect',
+          );
+          const ctm = body?.getScreenCTM();
+          if (!body || !ctm) throw new Error('Missing actual switch body geometry');
+          const outlineBody = selection.querySelector<SVGRectElement>('rect');
+          const stroke = Number(outlineBody?.getAttribute('stroke-width'));
+          const outlineCtm = outlineBody?.getScreenCTM();
+          if (!outlineBody || !outlineCtm || !Number.isFinite(stroke) || stroke <= 0)
+            throw new Error('Missing actual switch body paint radius');
+          excludedBodyRadius = (stroke * Math.hypot(outlineCtm.a, outlineCtm.b)) / 2;
+          const box = body.getBBox();
+          excludedBody = [
+            [box.x, box.y],
+            [box.x + box.width, box.y],
+            [box.x + box.width, box.y + box.height],
+            [box.x, box.y + box.height],
+          ].map(([x, y]) => {
+            const p = new DOMPoint(x, y).matrixTransform(ctm);
+            return { x: p.x, y: p.y };
+          });
+        }
+        profiles.push({
+          kind,
+          boundary: { x: point.x, y: point.y },
+          normal,
+          expectedPx,
+          ...(excludedBody ? { excludedBody, excludedBodyRadius } : {}),
+        });
       }
     }
     return {
@@ -718,6 +752,9 @@ async function geometry(page: Page, id: string) {
       },
       visualMatrix: matrix(visual.getScreenCTM()),
       measuredMatrix: matrix(measured?.getScreenCTM() ?? null),
+      ordinaryPinWidth: measured
+        ? Number(measured.querySelector(':scope > line')?.getAttribute('stroke-width') ?? NaN)
+        : null,
       bounds: { x: box.x, y: box.y, width: box.width, height: box.height },
       transform: root.querySelector('.workbench-part')?.getAttribute('transform'),
       outline: selection?.outerHTML ?? null,
@@ -738,32 +775,7 @@ function rasterProfiles(before: Buffer, after: Buffer, profiles: Profile[]) {
   const a = PNG.sync.read(before);
   const b = PNG.sync.read(after);
   expect([a.width, a.height]).toEqual([b.width, b.height]);
-  return profiles.map((profile) => {
-    const samples = [];
-    for (let distance = -2; distance <= profile.expectedPx + 3; distance += 0.25) {
-      const x = Math.floor(profile.boundary.x + profile.normal.x * distance);
-      const y = Math.floor(profile.boundary.y + profile.normal.y * distance);
-      if (x < 0 || y < 0 || x >= a.width || y >= a.height)
-        throw new Error('Raster profile is clipped');
-      const offset = (y * a.width + x) * 4;
-      const original = Array.from(a.data.subarray(offset, offset + 4));
-      const selected = Array.from(b.data.subarray(offset, offset + 4));
-      // Classify a change toward the established selection blue, allowing
-      // subpixel antialias. This is colour evidence, not a new art threshold.
-      const addedBlue =
-        original[0]! - selected[0]! > 8 &&
-        selected[2]! - selected[0]! > original[2]! - original[0]! + 12 &&
-        selected[1]! > selected[0]!;
-      samples.push({ distance, x, y, original, selected, addedBlue });
-    }
-    const exterior = samples.filter((sample) => sample.distance > 0 && sample.addedBlue);
-    return {
-      ...profile,
-      samples,
-      exteriorBlue: exterior.length,
-      lastBlueDistance: exterior.at(-1)?.distance ?? null,
-    };
-  });
+  return profiles.map((profile) => measureRasterProfile(a, b, profile));
 }
 
 async function ownerAlphaEvidence(
@@ -918,18 +930,10 @@ async function pair(page: Page, id: string, phase: string, info: TestInfo, outpu
   }
   const measured = afterGeometry.measuredMatrix;
   if (measured) {
-    const dimensions = await part(page, id).evaluate((root) => {
-      const selection = root.querySelector('.workbench-tinkercad-selection')!;
-      const pin = selection.querySelector('line')!;
-      const ordinary = Array.from(selection.parentElement!.children).find(
-        (node) => node.tagName === 'line',
-      )!;
-      return {
-        body: Number(selection.querySelector('path, rect')!.getAttribute('stroke-width')),
-        pin: Number(pin.getAttribute('stroke-width')),
-        ordinary: Number(ordinary.getAttribute('stroke-width')),
-      };
-    });
+    const dimensions = await part(page, id).evaluate(
+      selectionStrokeDimensions,
+      beforeGeometry.ordinaryPinWidth,
+    );
     const scale = Math.hypot(measured.a, measured.b);
     expect
       .soft((dimensions.body / 2) * scale, `${id} measured body versus actual common screen radius`)
@@ -1034,10 +1038,11 @@ async function localDocument(page: Page, user: string, project: string, requireD
 }
 
 function assertFinite(value: unknown) {
-  if (typeof value === 'number') expect(Number.isFinite(value)).toBe(true);
-  else if (Array.isArray(value)) for (const item of value) assertFinite(item);
-  else if (value && typeof value === 'object')
-    for (const item of Object.values(value)) assertFinite(item);
+  const { nonFiniteLeaves } = scanFiniteNumbers(value);
+  expect(
+    nonFiniteLeaves,
+    `Every original numeric result leaf must be finite: ${nonFiniteLeaves.map(({ path }) => path).join(', ')}`,
+  ).toEqual([]);
 }
 
 let admin: pg.Pool;
@@ -1300,9 +1305,15 @@ for (const width of [1440, 1024, 390, 320])
         await page.setViewportSize({ width: 1440, height: 900 });
         lastCheckpoint = 'before-home';
         writeRaw(lastCheckpoint);
-        await page.goto('/#/home');
+        // The optional MAX SDK can hold the page load event after the portal is usable.
+        await page.goto('/#/home', { waitUntil: 'commit' });
         const session = await page.context().request.get('/api/auth/me');
         expect(session.status()).toBe(200);
+        await expect(
+          page
+            .getByRole('region', { name: 'Электроника', exact: true })
+            .getByRole('button', { name: 'Создать цепь', exact: true }),
+        ).toBeEnabled();
         const user = ((await session.json()) as { user: { id: string } }).user.id;
         const created = await page.context().request.post('/api/projects', {
           headers: { origin: new URL(page.url()).origin, 'idempotency-key': crypto.randomUUID() },
@@ -1341,7 +1352,7 @@ for (const width of [1440, 1024, 390, 320])
             response.request().method() === 'GET' &&
             new URL(response.url()).pathname === `/api/projects/${projectId}`,
         );
-        await page.goto(`/#/home/${projectId}`);
+        await page.goto(`/#/home/${projectId}`, { waitUntil: 'commit' });
         const delivered = (await (await delivery).json()) as {
           draft: { revision: number; document: SchematicDocument };
         };
@@ -1723,14 +1734,16 @@ for (const width of [1440, 1024, 390, 320])
               response.request().method() === 'GET' &&
               new URL(response.url()).pathname === `/api/projects/${projectId}`,
           );
-          await reopened.goto(`/#/home/${projectId}`);
+          // The real project response, rather than unrelated page resources, owns readiness.
+          await reopened.goto(`/#/home/${projectId}`, { waitUntil: 'commit' });
+          const projectResponse = await delivery;
           const preAppStorage = await reopened.evaluate(
             () => (window as unknown as { outlinePreAppStorage?: unknown }).outlinePreAppStorage,
           );
           output.push({ phase: 'pre-app-storage', storage: preAppStorage });
           writeRaw('pre-app-storage');
           expect(preAppStorage).toEqual({ local: [], session: [] });
-          const delivered = (await (await delivery).json()) as {
+          const delivered = (await projectResponse.json()) as {
             draft: { revision: number; document: SchematicDocument };
           };
           expect(delivered.draft).toEqual(saved.draft);
@@ -1859,16 +1872,18 @@ for (const width of [1440, 1024, 390, 320])
           ),
         ).toBe(true);
         expect(puts).toHaveLength(1);
-        expect((await server(page, projectId)).draft).toEqual(saved.draft);
+        const finalServer = await server(page, projectId);
+        lastServer = finalServer;
+        expect(finalServer.draft).toEqual(saved.draft);
         failures.assertEmpty();
         await checkpoint('complete');
       } catch (error) {
         retainPrimary(error);
         throw error;
       } finally {
-        // Node evidence is already available even when the page was closed by timeout.
-        writeCleanupRaw(lastCheckpoint);
-        for (const [name, capture] of [
+        // The complete checkpoint already persisted the checked server, observer and storage.
+        const completed = lastCheckpoint === 'complete' && !establishedFailure();
+        const diagnosticCaptures = [
           [
             'observer',
             async () => {
@@ -1900,9 +1915,14 @@ for (const width of [1440, 1024, 390, 320])
               await page.screenshot({ path: info.outputPath('finally.png') });
             },
           ],
-        ] as const) {
-          await supplemental(name, capture);
+        ] as const;
+        if (!completed) {
+          // Node evidence is already available even when the page was closed by timeout.
           writeCleanupRaw(lastCheckpoint);
+          for (const [name, capture] of diagnosticCaptures) {
+            await supplemental(name, capture);
+            writeCleanupRaw(lastCheckpoint);
+          }
         }
         await supplemental(
           'worker-journal-attachment',
@@ -1913,7 +1933,7 @@ for (const width of [1440, 1024, 390, 320])
             }),
           true,
         );
-        writeCleanupRaw(lastCheckpoint);
+        if (!completed || establishedFailure()) writeCleanupRaw(lastCheckpoint);
         await supplemental(
           'raw-attachment',
           () =>
@@ -1923,7 +1943,7 @@ for (const width of [1440, 1024, 390, 320])
             }),
           true,
         );
-        writeCleanupRaw(lastCheckpoint);
+        if (!completed || establishedFailure()) writeCleanupRaw(lastCheckpoint);
       }
       requireMandatoryEvidence();
     });

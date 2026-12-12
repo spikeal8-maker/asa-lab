@@ -15,10 +15,17 @@ semantics:
   execution_order: Historical delivery order only; live task selection comes from current.yaml.
   task_branch_fields: Historical receipts only; they never select or restrict current work.
   architecture_horizon: Informational grouping; it is not execution order.
-  issue_scope: The linked GitHub Issue is the executable scope.
-  current_release_rule: Only owner-activated tasks are executable.
-  next_task_rule: A future task becomes executable only through a separate owner transition.
+  issue_scope: The linked GitHub Issue defines the selected task; an owner-authorized program defines its bounded task graph.
+  current_release_rule: Only a task selected in current.yaml on main under owner authorization is executable.
+  next_task_rule: A continuation requires prior owner-approved program bounds on main, satisfied dependencies, and a separate canonical task selection on main.
   no_automatic_future_activation: true
+  program_continuation:
+    authorization: owner_approved_canonical_main
+    selection: canonical_current_yaml_on_main
+    dependencies: accepted_on_canonical_main
+    scope: owner_approved_task_graph_actions_and_paths
+    deferred_or_unlisted: forbidden
+    implicit_readiness_activation: forbidden
 
 # Historical facts about main. Active-task fields deliberately absent — see
 # execution_state_source above.
@@ -76,8 +83,8 @@ execution_protocol:
     - the real product route must consume the integrated contracts before review
   after_merge:
     - accepted lane task becomes done in docs/execution/current.yaml
-    - another task starts only through a separate owner transition
-    - coding agent stops
+    - another task starts only after a separate canonical selection on main and verification of its existing owner authorization
+    - agent continues only within the owner-approved program and its satisfied dependencies
 
 report_contract:
   required_fields: [MILESTONE, TASK, ISSUE, STATUS, VISIBLE_RESULT, USER_FLOW, PORTS, DEMO_URLS, SCREENSHOTS, TESTS_RUN, MAP_NODES_CHANGED, WORKING_TREE, NEXT_ALLOWED_TASK]

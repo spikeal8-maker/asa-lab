@@ -16,6 +16,7 @@ import type { ModuleRegistry } from '@asa-lab/module-sdk';
 import type { AccountDirectoryPort, ActiveContext, ActiveContextUseCase } from '@asa-lab/identity';
 import { SESSION_COOKIE, TOKENS } from './tokens.js';
 import { checkBodyShape } from './validation.js';
+import { createClassroomElectronicsSimulation } from './public-project-artifact.js';
 import {
   LearningCanonicalProjectionService,
   canonicalProjectionKey,
@@ -33,6 +34,16 @@ const QUESTION_TYPES = [
 
 function error(code: string, message: string) {
   return { error: { code, message } };
+}
+
+function rethrowAssessmentWriteError(cause: unknown): never {
+  if (cause && typeof cause === 'object' && 'code' in cause && cause.code === 'P5L03') {
+    throw new HttpException(
+      error('learner_removed', 'Ученик удалён из класса. История доступна для просмотра.'),
+      409,
+    );
+  }
+  throw cause;
 }
 
 function iso(value: Date | string): string {
@@ -437,18 +448,35 @@ export class LearningAssessmentsController {
           bands: Array<{ minBasisPoints: number; label: string }>;
         }
       | undefined;
+    const projectionFor = (row: Record<string, unknown>) =>
+      projections.get(canonicalProjectionKey(String(row['seat_id']), String(row['assignment_id'])));
+    // The legacy read switch skips projections. Check the existing scoped roster
+    // only for gradebook rows that have no canonical seat status.
+    const compatibilityRoster = result.rows.some((row) => !projectionFor(row)?.seatStatus)
+      ? new Set(
+          (
+            await this.requirePool().query<{ id: string }>(
+              'SELECT id FROM classroom_management_roster($1,$2)',
+              [context.accountId, classroomId],
+            )
+          ).rows.map((row) => row.id),
+        )
+      : null;
     const bands = schemeRow?.bands ?? [];
     return {
       scheme: schemeRow
         ? { title: schemeRow.title, version: Number(schemeRow.version_number), bands }
         : null,
       items: result.rows.map((row) => {
-        const canonical = projections.get(
-          canonicalProjectionKey(String(row['seat_id']), String(row['assignment_id'])),
-        )?.surface;
+        const projection = projectionFor(row);
+        const canonical = projection?.surface;
         const selected = canonical?.selectedResult ?? null;
+        const status = projection?.seatStatus;
         return {
           seatId: String(row['seat_id']),
+          removedFromClass: status
+            ? status === 'removed'
+            : compatibilityRoster?.has(String(row['seat_id'])) === false,
           displayLabel: String(row['display_label']),
           assignmentId: String(row['assignment_id']),
           assignmentTitle: String(row['assignment_title']),
@@ -775,16 +803,33 @@ export class LearningAssessmentsController {
     @Param('classroomId') classroomId: string,
     @Param('assignmentId') assignmentId: string,
     @Param('seatId') seatId: string,
+    @Query('activityRunId') activityRunId?: string,
   ) {
     const context = await this.requireEducator(request);
     for (const id of [classroomId, assignmentId, seatId]) this.requireUuid(id, 'id');
+    if (activityRunId !== undefined) {
+      if (typeof activityRunId !== 'string')
+        throw new HttpException(error('validation_error', 'activityRunId is invalid'), 400);
+      this.requireUuid(activityRunId, 'activityRunId');
+    }
     const result = await this.requirePool().query(
       'SELECT detail FROM learning_teacher_review_context($1,$2,$3,$4)',
       [context.accountId, classroomId, seatId, assignmentId],
     );
-    if (!result.rows[0])
+    // The authorized SQL read may contain sibling runs sharing one handout.
+    // A discriminator narrows that set; it never grants access to another run.
+    const matches =
+      activityRunId === undefined
+        ? result.rows
+        : result.rows.filter((row) => row['detail']?.activityRunId === activityRunId.toLowerCase());
+    if (matches.length === 0)
       throw new HttpException(error('review_not_found', 'Каноническая работа не найдена.'), 404);
-    return result.rows[0]['detail'];
+    if (matches.length !== 1)
+      throw new HttpException(
+        error('review_context_ambiguous', 'Укажите точную практику для проверки.'),
+        409,
+      );
+    return matches[0]['detail'];
   }
 
   @Get(':classroomId/attempts/:attemptId/submission')
@@ -797,21 +842,68 @@ export class LearningAssessmentsController {
     this.requireUuid(classroomId, 'classroom');
     this.requireUuid(attemptId, 'attempt');
     const result = await this.requirePool().query(
-      'SELECT * FROM learning_teacher_exact_submission($1,$2,$3)',
+      'SELECT * FROM learning_teacher_exact_submission_with_project($1,$2,$3)',
       [context.accountId, classroomId, attemptId],
     );
     const row = result.rows[0];
-    if (!row) throw new HttpException(error('submission_not_found', 'Сдача не найдена.'), 404);
+    if (!row) {
+      const quiz = await this.requirePool().query(
+        'SELECT learning_teacher_exact_quiz_submission($1,$2,$3) AS submission',
+        [context.accountId, classroomId, attemptId],
+      );
+      if (quiz.rows[0]?.['submission']) return quiz.rows[0]['submission'];
+      const essay = await this.requirePool().query(
+        'SELECT * FROM learning_teacher_exact_essay_submission($1,$2,$3)',
+        [context.accountId, classroomId, attemptId],
+      );
+      const response = essay.rows[0];
+      if (!response || typeof response['response_text'] !== 'string') {
+        const file = await this.requirePool().query(
+          'SELECT * FROM learning_teacher_exact_file_submission($1,$2,$3)',
+          [context.accountId, classroomId, attemptId],
+        );
+        const answer = file.rows[0];
+        if (answer) {
+          return {
+            kind: 'file' as const,
+            submissionId: String(answer['submission_id']),
+            digest: String(answer['payload_digest']),
+            sourceRevision: Number(answer['draft_revision']),
+            file: answer['file_descriptor'],
+          };
+        }
+        throw new HttpException(error('submission_not_found', 'Сдача не найдена.'), 404);
+      }
+      return {
+        kind: 'essay' as const,
+        submissionId: String(response['submission_id']),
+        digest: String(response['payload_digest']),
+        text: response['response_text'],
+        sourceRevision: Number(response['draft_revision']),
+      };
+    }
     const provider = this.modules.get(String(row['module_key']))?.provider;
     const validated = provider?.validate(row['document_json']);
+    const electronicsSimulation =
+      row['module_key'] === 'electronics'
+        ? createClassroomElectronicsSimulation(
+            this.modules,
+            row['document_json'],
+            row['submission_id'],
+            row['project_version_id'],
+          )
+        : null;
     return {
+      kind: 'project' as const,
       submissionId: row['submission_id'],
+      projectId: row['project_id'],
       projectVersionId: row['project_version_id'],
       digest: row['payload_digest'],
       sourceRevision: row['source_revision'],
       moduleKey: row['module_key'],
       document: row['document_json'],
       preview: validated?.ok ? (provider?.createPreview(validated.payload) ?? null) : null,
+      ...(electronicsSimulation ? { electronicsSimulation } : {}),
     };
   }
 
@@ -835,9 +927,8 @@ export class LearningAssessmentsController {
     this.requireUuid(String(shape.body['attemptId']), 'attempt');
     if (shape.body['expectedAttemptId'] != null)
       this.requireUuid(String(shape.body['expectedAttemptId']), 'expectedAttempt');
-    const result = await this.requirePool().query(
-      'SELECT learning_teacher_select_attempt($1,$2,$3,$4,$5,$6,$7,$8) AS code',
-      [
+    const result = await this.requirePool()
+      .query('SELECT learning_teacher_select_attempt($1,$2,$3,$4,$5,$6,$7,$8) AS code', [
         context.accountId,
         context.principalId,
         classroomId,
@@ -846,8 +937,8 @@ export class LearningAssessmentsController {
         shape.body['expectedAttemptId'] ?? null,
         shape.body['reason'],
         shape.body['requestId'],
-      ],
-    );
+      ])
+      .catch(rethrowAssessmentWriteError);
     if (result.rows[0]?.['code'] !== 'ok')
       throw new HttpException(
         error(String(result.rows[0]?.['code']), 'Не удалось выбрать попытку. Обновите историю.'),
@@ -908,22 +999,24 @@ export class LearningAssessmentsController {
     if (reason !== null && (typeof reason !== 'string' || reason.length > 1000)) {
       throw new HttpException(error('validation_error', 'Причина слишком длинная.'), 400);
     }
-    const result = await this.requirePool().query(
-      `SELECT result_code, assessment_result_id, gradebook_entry_id,
+    const result = await this.requirePool()
+      .query(
+        `SELECT result_code, assessment_result_id, gradebook_entry_id,
               attempt_state, percentage_basis_points
          FROM ${requestId ? 'learning_attempt_review_v2($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)' : 'learning_attempt_review($1,$2,$3,$4,$5,$6,$7,$8)'}`,
-      [
-        context.accountId,
-        context.principalId,
-        classroomId,
-        attemptId,
-        decision,
-        points,
-        feedback,
-        reason,
-        ...(requestId ? [expected, requestId] : []),
-      ],
-    );
+        [
+          context.accountId,
+          context.principalId,
+          classroomId,
+          attemptId,
+          decision,
+          points,
+          feedback,
+          reason,
+          ...(requestId ? [expected, requestId] : []),
+        ],
+      )
+      .catch(rethrowAssessmentWriteError);
     const row = result.rows[0] as
       | {
           result_code: string;

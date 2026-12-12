@@ -152,6 +152,37 @@ async function openProfile(page: Page, classId: string, name: string) {
   await page.getByRole('row').filter({ hasText: name }).locator('.classroom-student-name').click();
   await expect(page.locator('.classroom-student-picker-name')).toHaveText(name);
 }
+async function selectTeacherProfileTab(
+  page: Page,
+  section: 'all' | 'grades' | 'assignments' | 'merits' | 'settings',
+) {
+  const mobile = page.getByRole('combobox', { name: 'Раздел профиля' });
+  if (await mobile.isVisible()) {
+    await mobile.selectOption(section);
+    return;
+  }
+  const names = {
+    all: 'Все работы',
+    grades: 'Оценки',
+    assignments: 'Задания',
+    merits: 'Заслуги',
+    settings: 'Настройки',
+  };
+  await page
+    .getByRole('navigation', { name: 'Разделы профиля' })
+    .getByRole('button', { name: names[section], exact: true })
+    .click();
+}
+async function openTeacherProfileCategory(
+  page: Page,
+  name: 'Данные и роль' | 'Коды и доступ' | 'Защита ученика' | 'Игровые разрешения',
+) {
+  await selectTeacherProfileTab(page, 'settings');
+  const settings = page.getByRole('region', { name: 'Настройки ученика', exact: true });
+  const category = settings.getByRole('button', { name: new RegExp('^' + name) });
+  if ((await category.getAttribute('aria-expanded')) !== 'true') await category.click();
+  return settings;
+}
 async function assertLayout(page: Page, width: number, file: string) {
   await page.setViewportSize({ width, height: 900 });
   await page.locator('#main-content').evaluate((element) => {
@@ -188,20 +219,40 @@ async function assertLayout(page: Page, width: number, file: string) {
   expect(backBox.height).toBeGreaterThanOrEqual(44);
   expect(backBox.x + backBox.width).toBeLessThanOrEqual(previousRect.x);
   expect(Math.abs(backBox.y - previousRect.y)).toBeLessThanOrEqual(1);
-  const hero = (await page.locator('.participant-hero').boundingBox())!;
-  expect(navBox.y + navBox.height).toBeLessThanOrEqual(hero.y);
+  await expect(
+    page.locator(
+      '.classroom-student-hero, .participant-hero, .teacher-profile-grades, .participant-helper-classes, .classroom-student-games-region',
+    ),
+  ).toHaveCount(0);
   const mobileSectionRail = page.getByRole('group', { name: 'Разделы ученика' });
+  const summary = page.getByRole('group', { name: 'Сводка ученика', exact: true });
+  await expect(summary).toBeVisible();
+  const summaryBox = (await summary.boundingBox())!;
+  expect(summaryBox.height, 'one compact summary row').toBeLessThanOrEqual(20);
+  expect(summaryBox.y - navBox.y - navBox.height).toBeGreaterThanOrEqual(0);
+  expect(summaryBox.y - navBox.y - navBox.height).toBeLessThanOrEqual(4);
+  const tabs = page.getByRole('navigation', { name: 'Разделы профиля' });
   if (await mobileSectionRail.isVisible()) {
     const railBox = (await mobileSectionRail.boundingBox())!;
     expect(railBox.height, 'one 44px section row').toBe(44);
-    expect(railBox.y - navBox.y - navBox.height).toBeLessThanOrEqual(6);
-    expect(hero.y - railBox.y - railBox.height).toBeLessThanOrEqual(12);
+    expect(railBox.y - summaryBox.y - summaryBox.height).toBeGreaterThanOrEqual(0);
+    expect(railBox.y - summaryBox.y - summaryBox.height).toBeLessThanOrEqual(6);
   } else {
-    expect(hero.y - navBox.y - navBox.height).toBeLessThanOrEqual(12);
+    await expect(tabs).toBeVisible();
   }
-  await expect(page.getByRole('region', { name: 'Оценки этого класса' })).toBeVisible();
-  // On desktop nine sections remain keyboard-reachable in the original scroller.
-  // On narrow content the same nine sections use one native accessible selector.
+  const content = page
+    .locator(
+      'main.classroom-student .classroom-student-section, main.classroom-student .participant-grades, main.classroom-student .participant-assignments, main.classroom-student .classroom-student-settings-entry',
+    )
+    .first();
+  if (await content.count()) {
+    const current = (await content.boundingBox())!;
+    const activeRail = (await mobileSectionRail.isVisible()) ? mobileSectionRail : tabs;
+    const rail = (await activeRail.boundingBox())!;
+    expect(current.y).toBeGreaterThanOrEqual(rail.y + rail.height - 2);
+  }
+  // On desktop ten sections remain keyboard-reachable in the original scroller.
+  // On narrow content the same ten sections use one native accessible selector.
   {
     const sections = page.getByRole('navigation', { name: 'Разделы профиля' });
     if (await sections.isVisible()) {
@@ -214,6 +265,7 @@ async function assertLayout(page: Page, width: number, file: string) {
         'Scratch',
         'Заслуги',
         'Активность',
+        'Карточка и ИИ',
         'Настройки',
       ]);
       expect((await sections.boundingBox())!.height).toBeLessThanOrEqual(70);
@@ -264,7 +316,7 @@ async function assertLayout(page: Page, width: number, file: string) {
         }
         return broken;
       });
-      expect(layout.buttons).toHaveLength(9);
+      expect(layout.buttons).toHaveLength(10);
       expect(splitWords, 'Every full Russian tab label must remain readable').toEqual([]);
       for (const button of await sections.locator('button').all()) {
         await button.focus();
@@ -292,7 +344,7 @@ async function assertLayout(page: Page, width: number, file: string) {
           await button.evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
         ).toBe(true);
       }
-      // All nine hit targets must be disjoint, not just fully inside the viewport.
+      // All ten hit targets must be disjoint, not just fully inside the viewport.
       for (const [index, first] of layout.buttons.entries()) {
         for (const second of layout.buttons.slice(index + 1)) {
           const xOverlap = Math.min(first.right, second.right) - Math.max(first.left, second.left);
@@ -320,6 +372,7 @@ async function assertLayout(page: Page, width: number, file: string) {
         'Scratch',
         'Заслуги',
         'Активность',
+        'Карточка и ИИ',
         'Настройки',
       ]);
       const sectionBox = (await mobile.boundingBox())!;
@@ -328,9 +381,16 @@ async function assertLayout(page: Page, width: number, file: string) {
       const contextual = page.locator(
         '.classroom-student-section-rail .classroom-student-section-action',
       );
-      const actionBox = (await contextual.boundingBox())!;
-      expect(actionBox.width).toBeGreaterThanOrEqual(44);
-      expect(actionBox.height).toBeGreaterThanOrEqual(44);
+      const tab = await page.locator('main.classroom-student').getAttribute('data-student-section');
+      // The only contextual mobile action is Merits → class avatars.
+      // Archive and status live once in the compact works toolbar, not in SectionRail.
+      const supportsAction = tab === 'merits';
+      await expect(contextual).toHaveCount(supportsAction ? 1 : 0);
+      if (supportsAction) {
+        const actionBox = (await contextual.boundingBox())!;
+        expect(actionBox.width).toBeGreaterThanOrEqual(44);
+        expect(actionBox.height).toBeGreaterThanOrEqual(44);
+      }
       const selectedBeforeLayoutCheck = await mobile.inputValue();
       await mobile.selectOption('grades');
       await expect(mobile).toHaveValue('grades');
@@ -342,7 +402,7 @@ async function assertLayout(page: Page, width: number, file: string) {
   }
 
   const controls = page.locator(
-    '.participant-tabs button, .participant-assignments button, .participant-assignments a, .participant-role select, .participant-grades button',
+    '.participant-tabs button, .participant-assignments button, .participant-assignments a, .participant-grades button',
   );
   for (const control of await controls.all()) {
     if (!(await control.isVisible())) continue;
@@ -366,14 +426,11 @@ async function assertLayout(page: Page, width: number, file: string) {
       expect(rect!.height).toBeGreaterThanOrEqual(44);
     }
     const compactNavigation = await control.evaluate((element) =>
-      element.matches('.participant-tabs button, .participant-role select'),
+      element.matches('.participant-tabs button'),
     );
     // Approved compact cards use 12px labels with full 44px targets. Expanded
     // grades/assignments retain 16px; every action must fit its rendered label.
-    const compactGrade = await control.evaluate((element) =>
-      Boolean(element.closest('.teacher-profile-grades')),
-    );
-    const minFontSize = compactNavigation ? 13 : compactGrade ? 12 : 16;
+    const minFontSize = compactNavigation ? 13 : 16;
     expect(
       await control.evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
     ).toBe(true);
@@ -447,7 +504,11 @@ test('teacher saves real pupil settings from the profile and keeps the learner s
   await openProfile(page, classroom.id, pupil.name);
   const main = page.locator('main.classroom-student');
   const profilePath = `/api/classrooms/${classroom.id}/participants/${pupil.id}/profile`;
-  const protection = main.getByRole('checkbox', { name: `Защита: ${pupil.name}`, exact: true });
+  let settings = await openTeacherProfileCategory(page, 'Защита ученика');
+  const protection = settings.getByRole('checkbox', {
+    name: `Защита ученика в настройках: ${pupil.name}`,
+    exact: true,
+  });
   await expect(protection).toBeChecked();
   const saved = page.waitForResponse(
     (response) =>
@@ -461,7 +522,8 @@ test('teacher saves real pupil settings from the profile and keeps the learner s
   const newName = 'Сохранённый профиль ученика';
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
-    await main.getByRole('button', { name: /^Настройки ученика:/ }).click();
+    settings = await openTeacherProfileCategory(page, 'Данные и роль');
+    await settings.getByRole('button', { name: 'Изменить имя и аватар' }).click();
     const dialog = page.getByRole('dialog', { name: /^Настройки ученика:/ });
     await expect(dialog).toBeVisible();
     await expect(page.locator('main.classroom-owner-workspace')).toBeHidden();
@@ -480,8 +542,12 @@ test('teacher saves real pupil settings from the profile and keeps the learner s
   );
   await main.getByRole('button', { name: /^Предыдущий ученик:/ }).click();
   await expect(main.locator('.classroom-student-picker-name')).toHaveText(newName);
+  settings = await openTeacherProfileCategory(page, 'Защита ученика');
   await expect(
-    main.getByRole('checkbox', { name: `Защита: ${newName}`, exact: true }),
+    settings.getByRole('checkbox', {
+      name: `Защита ученика в настройках: ${newName}`,
+      exact: true,
+    }),
   ).not.toBeChecked();
 });
 
@@ -566,8 +632,9 @@ test('assigned without a project stays one row through start, submission and rev
       .getByRole('button', { name: 'Задания', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true');
   // Work/grade tab selection survives switching pupils; return to works explicitly.
-  await page.getByRole('button', { name: 'Все работы', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'Оценки этого класса' })).toBeVisible();
+  await selectTeacherProfileTab(page, 'all');
+  await expect(page.locator('.teacher-profile-grades')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Оценки', exact: true })).toHaveCount(0);
   for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
     await assertLayout(page, width, 'student-review-navigation');
   }
@@ -672,18 +739,78 @@ test('assigned without a project stays one row through start, submission and rev
     await page.getByRole('button', { name: 'Обновить задания' }).click();
     await expect(row).toHaveCount(1);
     await expect(row).toContainText('Ждёт проверки');
-    const review = await post(
-      page,
-      `/api/classrooms/${classroom.id}/attempts/${submitted.attemptId}/review`,
-      {
-        decision: 'changes_requested',
-        points: null,
-        feedback: 'Добавь деталь',
-        reason: 'Нужна деталь',
-        requestId: randomUUID(),
-        expectedResultId: null,
-      },
+    // A project card in each teacher surface resolves the same immutable attempt.
+    const exactPath = `/api/classrooms/${classroom.id}/attempts/${submitted.attemptId}/submission`;
+    const exactSubmission = await get<{ projectVersionId: string }>(page, exactPath);
+    const projectCard = page.locator(`li[data-project-id="${started.projectId}"]`);
+    async function openSavedModel() {
+      const reads = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'GET' && new URL(response.url()).pathname === exactPath,
+      );
+      await projectCard.getByRole('button', { name: /^Предпросмотр работы/ }).click();
+      expect((await reads).ok()).toBe(true);
+      const modal = page.getByRole('dialog', { name: /^Работа:/ });
+      await expect(modal.getByRole('region', { name: 'Сданная 3D-модель' })).toHaveAttribute(
+        'data-ready',
+        'true',
+        { timeout: 15_000 },
+      );
+      const model = modal.getByTestId('three-d-presentation');
+      const camera = await model.getAttribute('data-camera-state');
+      expect(camera).toBeTruthy();
+      const canvas = model.locator('canvas');
+      await canvas.scrollIntoViewIfNeeded();
+      const box = (await canvas.boundingBox())!;
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 36, y - 18, { steps: 5 });
+      await page.mouse.up();
+      await expect(model).not.toHaveAttribute('data-camera-state', camera!);
+      await expect(modal.getByRole('button', { name: 'Открыть в редакторе' })).toBeVisible();
+      expect(
+        await modal.evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
+      ).toBe(true);
+      return modal;
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole('button', { name: '← К классу', exact: true }).click();
+    await page
+      .getByRole('navigation', { name: 'Разделы класса' })
+      .getByRole('button', { name: 'Проекты', exact: true })
+      .click();
+    const classroomPreview = await openSavedModel();
+    await classroomPreview.screenshot({ path: `${screenshots}/exact-work-classroom-1440.png` });
+    await classroomPreview.getByRole('button', { name: 'Закрыть', exact: true }).click();
+
+    await openProfile(page, classroom.id, a.name);
+    await selectTeacherProfileTab(page, 'all');
+    await page.setViewportSize({ width: 390, height: 900 });
+    const profilePreview = await openSavedModel();
+    await profilePreview.screenshot({ path: `${screenshots}/exact-work-profile-390.png` });
+    await profilePreview.getByRole('button', { name: 'Оценить сдачу', exact: true }).click();
+    const pinnedReview = profilePreview.getByRole('region', { name: 'Проверка сдачи' });
+    await expect(pinnedReview.getByTestId('submission-version-id')).toHaveText(
+      exactSubmission.projectVersionId,
     );
+    await expect(pinnedReview.getByTestId('submission-version-id')).toBeHidden();
+    await expect(pinnedReview.getByLabel('Попытка')).toHaveCount(0);
+    await pinnedReview.getByLabel('Отзыв', { exact: true }).fill('Добавь деталь');
+    await pinnedReview.getByLabel('Причина возврата или исправления').fill('Нужна деталь');
+    const returned = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname ===
+          `/api/classrooms/${classroom.id}/attempts/${submitted.attemptId}/review`,
+    );
+    await pinnedReview.getByRole('button', { name: 'Вернуть на доработку' }).click();
+    const reviewResponse = await returned;
+    expect(reviewResponse.ok(), await reviewResponse.text()).toBe(true);
+    const review = await reviewResponse.json();
+    await profilePreview.getByRole('button', { name: 'Закрыть', exact: true }).click();
+    await selectTeacherProfileTab(page, 'assignments');
     await page.getByRole('button', { name: 'Обновить задания' }).click();
     await expect(row).toContainText('На доработке');
     await post(page, `/api/classrooms/${classroom.id}/attempts/${submitted.attemptId}/review`, {
@@ -698,7 +825,8 @@ test('assigned without a project stays one row through start, submission and rev
     await expect(row).toHaveCount(1);
     await expect(row).toContainText('Принято');
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    const summary = page.getByRole('region', { name: 'Оценки этого класса', exact: true });
+    await selectTeacherProfileTab(page, 'grades');
+    const summary = page.getByRole('region', { name: 'Оценки', exact: true });
     const result = summary.locator('[data-grade-source="results"]').filter({ hasText: title });
     await expect(result).toHaveCount(1);
     await expect(summary.getByRole('button', { name: /История/ })).toHaveCount(0);
@@ -717,12 +845,16 @@ test('assigned without a project stays one row through start, submission and rev
     ).toBe('completed');
     expect((await counts()).projects).toBe(before.projects + 1);
 
-    await page.getByLabel('Роль в классе').selectOption('helper');
-    await expect(page.getByRole('region', { name: 'Классы помощника' })).toContainText(
+    const settings = await openTeacherProfileCategory(page, 'Данные и роль');
+    const role = settings.getByRole('combobox', { name: 'Роль ученика в настройках' });
+    await role.selectOption('helper');
+    await expect(role).toHaveValue('helper');
+    await expect(settings.locator('.classroom-student-settings-helper-classes')).toContainText(
       classroom.title,
     );
-    // A helper is still a pupil, and the teacher must see their marks as well.
-    await expect(page.getByRole('region', { name: 'Оценки этого класса' })).toBeVisible();
+    // A helper is still a pupil; grades stay accessible only under Оценки.
+    await selectTeacherProfileTab(page, 'grades');
+    await expect(page.getByRole('region', { name: 'Оценки', exact: true })).toBeVisible();
     expect((await pupil.request.get(`/api/classrooms/${classroom.id}/participants`)).status()).toBe(
       401,
     );
@@ -753,6 +885,7 @@ test('assigned without a project stays one row through start, submission and rev
     await expect(pupil.getByRole('heading', { name: 'Мои заслуги', exact: true })).toBeVisible();
     await expect(pupil.getByRole('heading', { name: 'Заслуги преподавателя' })).toHaveCount(0);
     await expect(pupil.getByRole('region', { name: 'Мои показатели' })).not.toContainText('API');
+    await selectTeacherProfileTab(page, 'assignments');
     for (const width of [390, 1440]) await assertLayout(page, width, 'helper-profile');
     await post(
       page,
@@ -972,7 +1105,9 @@ test('real full Account and Seat manual history preserves zero and all five leve
       }
     }
     await openProfile(page, classroom.id, a.name);
-    const teacherSummary = page.getByRole('region', { name: 'Оценки этого класса', exact: true });
+    await expect(page.locator('.teacher-profile-grades')).toHaveCount(0);
+    await selectTeacherProfileTab(page, 'grades');
+    const teacherSummary = page.getByRole('region', { name: 'Оценки', exact: true });
     const currentGrade = teacherSummary
       .locator('[data-grade-source="journal"]')
       .filter({ hasText: 'Отзыв оценки' });
@@ -1008,10 +1143,9 @@ test('real full Account and Seat manual history preserves zero and all five leve
     expect(
       authoritative.journal.grades.filter((grade) => grade.columnId === retractionColumn.id),
     ).toEqual([expect.objectContaining({ revision: 2, value: null })]);
-    await page.getByRole('button', { name: 'Оценки', exact: true }).click();
-    // The summary strip separately exposes the same current grades under
-    // "Оценки этого класса"; inspect only the full panel, including after focus.
+    // The full teacher grade panel preserves server revisions after focus refresh.
     const gradesRegion = page.getByRole('region', { name: 'Оценки', exact: true });
+    await gradesRegion.getByRole('button', { name: 'Подробнее', exact: true }).click();
     const manualGrades = gradesRegion.getByRole('list', { name: 'Ручные оценки', exact: true });
     await expect(manualGrades.getByRole('listitem')).toHaveCount(4);
     await expect(

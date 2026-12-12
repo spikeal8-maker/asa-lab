@@ -1,4 +1,11 @@
 import type pg from 'pg';
+import {
+  adminDashboardDateBounds,
+  type AdminDashboardPeriod,
+  type AdminDashboardRange,
+  type AiDashboardUsage,
+} from '@asa-lab/contracts';
+import type { AdminHistoryPage, HistoryCategory } from './admin-user-history.js';
 import type { RuntimeMetrics, RuntimeMetricsSnapshot } from '@asa-lab/observability';
 import { runtimeBuildMetadata } from './build-metadata.js';
 import {
@@ -10,6 +17,7 @@ import {
   type AdminSubject,
 } from '@asa-lab/authz';
 import type { AccountDirectoryPort, ActiveContext } from '@asa-lab/identity';
+import { catalogCsv, type AdminCatalogQuery, type AdminCatalogPage } from './admin-user-catalog.js';
 
 export interface ResolvedAdminAccess {
   readonly subject: AdminSubject;
@@ -48,7 +56,7 @@ export interface AdminListCursor {
 export interface AdminAccountView {
   readonly accountId: string;
   readonly principalId: string;
-  readonly email: string;
+  readonly email: string | null;
   readonly displayName: string;
   readonly username: string;
   readonly status: string;
@@ -197,7 +205,7 @@ export interface AdminOperationsStatusView {
   readonly runtime: RuntimeMetricsSnapshot | null;
 }
 
-export type AdminDashboardRange = '1h' | '6h' | '12h' | '24h' | '7d' | '30d' | '90d' | '1y';
+export type { AdminDashboardPeriod, AdminDashboardRange } from '@asa-lab/contracts';
 
 export interface AdminProductDashboardView {
   readonly generatedAt: string;
@@ -205,7 +213,15 @@ export interface AdminProductDashboardView {
   readonly from: string;
   readonly to: string;
   readonly bucketSeconds: number;
-  readonly range: AdminDashboardRange;
+  readonly range: AdminDashboardPeriod['range'];
+  readonly todayMsk: {
+    readonly from: string;
+    readonly to: string;
+    readonly activeAccounts: number;
+    readonly activeStudents: number;
+    readonly studentLogins: number;
+    readonly newStudents: number;
+  };
   readonly summary: {
     readonly newAccounts: number;
     readonly activeAccounts: number;
@@ -216,15 +232,40 @@ export interface AdminProductDashboardView {
     readonly rejectedAuthAttempts: number;
     readonly newStudents: number;
     readonly activeStudents: number;
+    readonly studentLogins: number;
     readonly distinctIpAddresses: number;
     readonly accountsWithMultipleIps: number;
     readonly localNetworkAccounts: number;
     readonly unclassifiedNetworkEvents: number;
   };
+  readonly aiUsage: AiDashboardUsage | null;
+  readonly accountRegistrations: readonly { readonly at: string; readonly count: number }[];
+  readonly siteActivity: {
+    readonly measuredFrom: string | null;
+    readonly points: readonly {
+      readonly at: string;
+      readonly accountSeconds: number | null;
+      readonly studentSeconds: number | null;
+    }[];
+  } | null;
   readonly timeline: readonly Record<string, unknown>[];
   readonly modules: readonly Record<string, unknown>[];
   readonly loginMethods: readonly Record<string, unknown>[];
   readonly actions: readonly Record<string, unknown>[];
+  readonly overview: {
+    readonly points: readonly Record<string, unknown>[];
+    readonly modules: readonly Record<string, unknown>[];
+    readonly loginMethods: readonly Record<string, unknown>[];
+    readonly actions: readonly Record<string, unknown>[];
+    readonly recentAccounts: number;
+    readonly recentStudents: number;
+    readonly network: {
+      readonly addresses: number;
+      readonly resolvedEvents: number;
+      readonly unresolvedEvents: number;
+      readonly peopleWithMultipleAddresses: number;
+    };
+  };
   readonly max: {
     readonly configured: boolean;
     readonly featureEnabled: boolean;
@@ -352,7 +393,10 @@ function countValue(value: unknown): number {
 }
 
 const DASHBOARD_WINDOWS: Readonly<
-  Record<AdminDashboardRange, { readonly durationSeconds: number; readonly bucketSeconds: number }>
+  Record<
+    Exclude<AdminDashboardRange, 'today' | 'yesterday'>,
+    { readonly durationSeconds: number; readonly bucketSeconds: number }
+  >
 > = {
   '1h': { durationSeconds: 60 * 60, bucketSeconds: 5 * 60 },
   '6h': { durationSeconds: 6 * 60 * 60, bucketSeconds: 15 * 60 },
@@ -369,8 +413,20 @@ function dashboardWindow(range: AdminDashboardRange): {
   readonly to: Date;
   readonly bucketSeconds: number;
 } {
-  const config = DASHBOARD_WINDOWS[range];
   const to = new Date();
+  if (range === 'today' || range === 'yesterday') {
+    const day = 86_400_000;
+    const offset = 3 * 3_600_000;
+    const midnight = Math.floor((to.getTime() + offset) / day) * day - offset;
+    return range === 'today'
+      ? {
+          from: new Date(midnight),
+          to: new Date(Math.max(midnight + 1, to.getTime())),
+          bucketSeconds: 3600,
+        }
+      : { from: new Date(midnight - day), to: new Date(midnight), bucketSeconds: 3600 };
+  }
+  const config = DASHBOARD_WINDOWS[range];
   return {
     from: new Date(to.getTime() - config.durationSeconds * 1000),
     to,
@@ -551,6 +607,238 @@ export class AdminControlPlaneService {
       before: item.createdAt,
       id: item.accountId,
     }));
+  }
+
+  private catalogExports = new Set<string>();
+
+  async listUsers(
+    access: ResolvedAdminAccess,
+    input: AdminCatalogQuery & {
+      scope: { kind: AdminScopeKind; id: string | null };
+      search: string | null;
+      requestId: string;
+      mode?: 'page' | 'export';
+    },
+  ): Promise<AdminCatalogPage> {
+    this.requirePermission(access, 'administration.accounts.read', input.scope);
+    await this.auditRead(access, input, 'administration.accounts.read', 'users');
+    const client = await this.pool.connect();
+    let discardClient = false;
+    try {
+      await client.query('BEGIN READ ONLY');
+      await client.query("SET LOCAL statement_timeout = '8s'");
+      const result = await client.query<{
+        value: Omit<AdminCatalogPage, 'next'> & { next: Record<string, unknown> | null };
+      }>(
+        'SELECT admin_user_catalog_v2($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12) AS value',
+        [
+          access.subject.principalId,
+          input.scope.kind,
+          input.scope.id,
+          input.search,
+          input.kind,
+          input.status,
+          input.sort,
+          input.direction,
+          input.mode === 'export' ? 10001 : input.limit,
+          input.cursor === null ? null : JSON.stringify(input.cursor),
+          JSON.stringify(input.filters ?? {}),
+          input.mode ?? 'page',
+        ],
+      );
+      const value = result.rows[0]?.value;
+      if (!value) throw new Error('ADMIN_CATALOG_UNAVAILABLE');
+      await client.query('COMMIT');
+      return {
+        ...value,
+        next:
+          value.next === null
+            ? null
+            : Buffer.from(JSON.stringify(value.next), 'utf8').toString('base64url'),
+      };
+    } catch (problem) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        discardClient = true;
+      }
+      throw problem;
+    } finally {
+      client.release(discardClient ? true : undefined);
+    }
+  }
+
+  private async directoryStatement<T extends pg.QueryResultRow = pg.QueryResultRow>(
+    sql: string,
+    args: unknown[],
+  ): Promise<pg.QueryResult<T>> {
+    const client = await this.pool.connect();
+    let discard = false;
+    try {
+      await client.query('BEGIN');
+      await client.query("SET LOCAL statement_timeout = '8s'");
+      await client.query("SET LOCAL lock_timeout = '2s'");
+      const result = await client.query<T>(sql, args);
+      await client.query('COMMIT');
+      return result;
+    } catch (problem) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        discard = true;
+      }
+      throw problem;
+    } finally {
+      client.release(discard ? true : undefined);
+    }
+  }
+  async exportUsers(
+    access: ResolvedAdminAccess,
+    input: Parameters<AdminControlPlaneService['listUsers']>[1],
+  ): Promise<{ csv: string; count: number }> {
+    const actor = access.subject.principalId;
+    this.requirePermission(access, 'administration.accounts.read', input.scope);
+    if (this.catalogExports.has(actor) || this.catalogExports.size >= 2)
+      throw new Error('CRM_EXPORT_BUSY');
+    this.catalogExports.add(actor);
+    try {
+      const page = await this.listUsers(access, { ...input, cursor: null, mode: 'export' });
+      if (page.next !== null || page.items.length > 10000) throw new Error('CRM_EXPORT_TOO_LARGE');
+      const csv = catalogCsv(page.items);
+      if (Buffer.byteLength(csv, 'utf8') > 16 * 1024 * 1024)
+        throw new Error('CRM_EXPORT_TOO_LARGE');
+      // Fresh statement after buffering; no held read client while writing the audit.
+      const fresh = await this.directoryStatement<{ allowed: boolean }>(
+        'SELECT crm_export_prepared($1,$2,$3,$4,$5::jsonb,$6,$7::jsonb) AS allowed',
+        [
+          actor,
+          input.scope.kind,
+          input.scope.id,
+          page.items.length,
+          JSON.stringify({
+            filters: input.filters,
+            search: input.search,
+            kind: input.kind,
+            status: input.status,
+            sort: input.sort,
+            direction: input.direction,
+          }),
+          input.requestId,
+          JSON.stringify(page.items.map(({ kind, id }) => ({ kind, id }))),
+        ],
+      );
+      if (!fresh.rows[0]?.allowed)
+        throw Object.assign(new Error('ADMIN_SCOPE_DENIED'), { code: '42501' });
+      return { csv, count: page.items.length };
+    } finally {
+      this.catalogExports.delete(actor);
+    }
+  }
+  async catalogFilterOptions(
+    access: ResolvedAdminAccess,
+    input: {
+      scope: { kind: AdminScopeKind; id: string | null };
+      search: string | null;
+      requestId: string;
+    },
+  ) {
+    this.requirePermission(access, 'administration.accounts.read', input.scope);
+    await this.auditRead(access, input, 'administration.accounts.read', 'crm_filter_options');
+    const result = await this.directoryStatement<{ value: unknown }>(
+      'SELECT crm_catalog_filter_options($1,$2,$3,$4) AS value',
+      [access.subject.principalId, input.scope.kind, input.scope.id, input.search],
+    );
+    return result.rows[0]?.value;
+  }
+  async classBindings(access: ResolvedAdminAccess, search: string | null) {
+    const result = await this.directoryStatement<{ value: unknown }>(
+      'SELECT crm_class_bindings($1,$2) AS value',
+      [access.subject.principalId, search],
+    );
+    return result.rows[0]?.value;
+  }
+  async bindClass(
+    access: ResolvedAdminAccess,
+    input: {
+      classId: string;
+      workspaceId: string | null;
+      expectedWorkspaceId: string | null;
+      reason: string;
+      requestId: string;
+    },
+  ) {
+    await this.directoryStatement('SELECT crm_bind_class($1,$2,$3,$4,$5,$6)', [
+      access.subject.principalId,
+      input.classId,
+      input.workspaceId,
+      input.expectedWorkspaceId,
+      input.reason,
+      input.requestId,
+    ]);
+    return { ok: true };
+  }
+
+  async userHistory(
+    access: ResolvedAdminAccess,
+    input: {
+      scope: { kind: AdminScopeKind; id: string | null };
+      kind: 'account' | 'student';
+      targetId: string;
+      category: HistoryCategory;
+      limit: number;
+      cursor: Record<string, unknown> | null;
+      requestId: string;
+    },
+  ): Promise<AdminHistoryPage> {
+    this.requirePermission(access, 'administration.accounts.read', input.scope);
+    const client = await this.pool.connect();
+    let discard = false;
+    let page: AdminHistoryPage;
+    try {
+      await client.query('BEGIN READ ONLY');
+      await client.query("SET LOCAL statement_timeout = '8s'");
+      const result = await client.query<{
+        value: Omit<AdminHistoryPage, 'next'> & { next: Record<string, unknown> | null };
+      }>('SELECT admin_user_history($1,$2,$3,$4,$5,$6,$7,$8::jsonb) AS value', [
+        access.subject.principalId,
+        input.scope.kind,
+        input.scope.id,
+        input.kind,
+        input.targetId,
+        input.category,
+        input.limit,
+        input.cursor === null ? null : JSON.stringify(input.cursor),
+      ]);
+      const value = result.rows[0]?.value;
+      if (!value) throw new Error('ADMIN_HISTORY_UNAVAILABLE');
+      await client.query('COMMIT');
+      page = {
+        ...value,
+        next:
+          value.next === null
+            ? null
+            : Buffer.from(JSON.stringify(value.next), 'utf8').toString('base64url'),
+      };
+    } catch (failure) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        discard = true;
+      }
+      throw failure;
+    } finally {
+      client.release(discard ? true : undefined);
+    }
+    // Audit only an authorized successful read. Release first: auditing uses
+    // the pool too, and must not deadlock when all read clients are occupied.
+    await this.auditRead(
+      access,
+      input,
+      'administration.accounts.read',
+      `user_history_${input.kind}_${input.category}`,
+      input.targetId,
+    );
+    return page;
   }
 
   async accountCrm(
@@ -778,13 +1066,25 @@ export class AdminControlPlaneService {
     access: ResolvedAdminAccess,
     input: {
       readonly scope: { readonly kind: AdminScopeKind; readonly id: string | null };
-      readonly range: AdminDashboardRange;
-    },
+    } & AdminDashboardPeriod,
   ): Promise<AdminProductDashboardView> {
     this.requirePermission(access, 'administration.open', input.scope);
-    const range = dashboardWindow(input.range);
-    const result = await this.pool.query<{ payload: Record<string, unknown> }>(
-      `SELECT admin_get_product_dashboard_v2($1,$2,$3,$4,$5,$6) AS payload`,
+    const range =
+      input.range === 'custom'
+        ? adminDashboardDateBounds(input.fromDate, input.toDate)
+        : dashboardWindow(input.range);
+    if (!range) throw Object.assign(new Error('Invalid dashboard date range'), { code: '22023' });
+    const result = await this.pool.query<{
+      payload: Record<string, unknown>;
+      ai_usage: AiDashboardUsage | null;
+      registrations: AdminProductDashboardView['accountRegistrations'];
+      site_activity: AdminProductDashboardView['siteActivity'];
+    }>(
+      `SELECT admin_get_operational_overview($1,$2,$3,$4,$5,$6) AS payload,
+              admin_get_dashboard_registrations($1,$2,$3,$4,$5,$6) AS registrations,
+              admin_get_site_activity_overview($1,$2,$3,$4,$5,$6) AS site_activity,
+              CASE WHEN $2::varchar = 'platform' AND $3::uuid IS NULL
+                   THEN admin_get_ai_dashboard_usage($1,$4,$5,$6) END AS ai_usage`,
       [
         access.subject.principalId,
         input.scope.kind,
@@ -801,6 +1101,9 @@ export class AdminControlPlaneService {
     return {
       ...(payload as unknown as Omit<AdminProductDashboardView, 'range' | 'max'>),
       range: input.range,
+      aiUsage: result.rows[0]?.ai_usage ?? null,
+      accountRegistrations: result.rows[0]?.registrations ?? [],
+      siteActivity: result.rows[0]?.site_activity ?? null,
       max: {
         configured: config.enabled,
         featureEnabled: config.featureEnabled,
@@ -1010,11 +1313,12 @@ export class AdminControlPlaneService {
     },
     action: AdminPermission,
     targetType: string,
+    targetId: string | null = null,
   ): Promise<void> {
     await this.pool.query(
       `SELECT admin_append_audit_event(
          $1, $2, $3, $4,
-         $5, NULL, 'admin_console', NULL, NULL, $6, $6, 'succeeded', NULL, NULL
+         $5, $7, 'admin_console', NULL, NULL, $6, $6, 'succeeded', NULL, NULL
        )`,
       [
         access.subject.principalId,
@@ -1023,6 +1327,7 @@ export class AdminControlPlaneService {
         action,
         targetType,
         input.requestId,
+        targetId,
       ],
     );
   }

@@ -362,7 +362,14 @@ async function legacyOriginal(label: string, writer: SubmissionWriter) {
       });
     });
   }
-  return { ...original, writer, seatId, assignmentId };
+  return {
+    ...original,
+    writer,
+    seatId,
+    assignmentId,
+    classroomId,
+    teacherPrincipal: source.principalId,
+  };
 }
 
 type LegacyOriginal = Awaited<ReturnType<typeof legacyOriginal>>;
@@ -533,6 +540,58 @@ async function assertSubmittedVersion(
 }
 
 describe('explicit Public Projects on real PostgreSQL', () => {
+  it('leaves a legacy submitted version readable and rejects new review after classroom removal', async () => {
+    const source = await legacyOriginal('removed-legacy-review', 'legacy');
+    const submitted = (
+      await inTenant(source.teacher.tenantId, (client) => submitOriginal(client, source))
+    ).rows[0];
+    expect(submitted).toMatchObject({ result_code: 'ok', attempt_state: 'evaluating' });
+    const submissionScope = [source.accountId, source.classroomId, submitted.attempt_id];
+    const exactSubmission = () =>
+      runtime.query('SELECT * FROM learning_teacher_exact_submission($1,$2,$3)', submissionScope);
+    const frozen = (await exactSubmission()).rows;
+    expect(frozen).toHaveLength(1);
+    const readAssessmentState = async () =>
+      (
+        await admin.query(
+          `SELECT attempt.state,
+             (SELECT jsonb_agg(to_jsonb(evaluation) ORDER BY evaluation.id)
+                FROM learning_evaluations evaluation WHERE evaluation.attempt_id=attempt.id) AS evaluations,
+             (SELECT count(*)::int FROM assessment_results WHERE attempt_id=attempt.id) AS results,
+             (SELECT count(*)::int FROM gradebook_entries
+                WHERE classroom_assignment_id=attempt.classroom_assignment_id AND seat_id=attempt.seat_id)
+                AS official_results
+           FROM learning_attempts attempt WHERE attempt.id=$1`,
+          [submitted.attempt_id],
+        )
+      ).rows[0];
+    const beforeRemoval = await readAssessmentState();
+    expect(beforeRemoval).toMatchObject({
+      state: 'evaluating',
+      evaluations: [{ evaluator_kind: 'automatic', status: 'needs_review' }],
+      results: 0,
+      official_results: 0,
+    });
+    expect(
+      (
+        await runtime.query('SELECT classroom_management_remove_seat($1,$2,$3) AS removed', [
+          source.accountId,
+          source.classroomId,
+          source.seatId,
+        ])
+      ).rows[0].removed,
+    ).toBe(true);
+
+    await expect(
+      runtime.query(
+        "SELECT * FROM learning_attempt_review($1,$2,$3,$4,'changes_requested',NULL,NULL,'Уточнение')",
+        [source.accountId, source.teacherPrincipal, source.classroomId, submitted.attempt_id],
+      ),
+    ).rejects.toMatchObject({ code: 'P5L03' });
+    expect((await exactSubmission()).rows).toEqual(frozen);
+    expect(await readAssessmentState()).toEqual(beforeRemoval);
+  }, 30_000);
+
   it('freezes an exact version, metadata and raster until explicit republish, then deduplicates retries', async () => {
     const source = await fixture('frozen');
     const metadata = {
@@ -549,7 +608,7 @@ describe('explicit Public Projects on real PostgreSQL', () => {
       description: metadata.description,
       tags: ['circuit', 'robot'],
       license: 'cc-by',
-      author_label: 'Автор проекта',
+      author_label: 'Педагог public-frozen',
       revision_id: first.revisionId,
       revision_no: 1,
       version_no: 1,
@@ -1564,19 +1623,55 @@ describe('explicit Public Projects on real PostgreSQL', () => {
     expect(await counts(teacher)).toEqual({ versions: 0, revisions: 0, states: 0 });
   });
 
-  it('freezes only a public profile label and never uses a private display name or login fallback', async () => {
+  it('uses the existing public display name independently of whole-profile visibility without rewriting attribution history', async () => {
     const source = await fixture('safe-label');
     await admin.query(
       "UPDATE profiles SET display_name=$2,visibility='private' WHERE account_id=$1",
-      [source.accountId, source.teacher.email],
+      [source.accountId, 'Мастер Север'],
     );
     const first = await publish(source);
-    expect((await publicRead(first.publicationId)).rows[0].author_label).toBe('Автор проекта');
+    expect((await publicRead(first.publicationId)).rows[0].author_label).toBe('Мастер Север');
+    const frozen = await admin.query(
+      'SELECT to_jsonb(revision) AS value FROM project_publication_revisions revision WHERE id=$1',
+      [first.revisionId],
+    );
     await admin.query(
-      "UPDATE profiles SET display_name='Public maker',visibility='public' WHERE account_id=$1",
+      "UPDATE profiles SET display_name='Public maker',visibility='restricted' WHERE account_id=$1",
       [source.accountId],
     );
-    expect((await publicRead(first.publicationId)).rows[0].author_label).toBe('Автор проекта');
+    const current = (await publicRead(first.publicationId)).rows[0];
+    expect(current.author_label).toBe('Public maker');
+    expect(JSON.stringify(current)).not.toContain(source.teacher.email);
+    expect(
+      await admin.query(
+        'SELECT to_jsonb(revision) AS value FROM project_publication_revisions revision WHERE id=$1',
+        [first.revisionId],
+      ),
+    ).toMatchObject({ rows: frozen.rows });
+    await expect(
+      runtime.query('SELECT project_publication_author_label($1,$2)', [
+        source.principalId,
+        'other',
+      ]),
+    ).rejects.toMatchObject({ code: '42501' });
+    // Retired Gallery projections deliberately stay empty: fixing the current
+    // author name must not resurrect legacy detail/document or project-ID lists.
+    expect(
+      (await runtime.query('SELECT * FROM gallery_work(NULL,$1)', [source.projectId])).rows,
+    ).toEqual([]);
+    expect(
+      (await runtime.query("SELECT * FROM gallery_list(NULL,'recent',NULL,60,0)")).rows,
+    ).toEqual([]);
+    const reader = await fixture('different-author');
+    const saved = await collection(reader, source);
+    expect(
+      (
+        await runtime.query('SELECT * FROM collection_items_list($1,$2)', [
+          reader.principalId,
+          saved,
+        ])
+      ).rows[0].author_label,
+    ).toBe('Public maker');
     const second = await publish(source);
     expect(second).toMatchObject({
       publicationId: first.publicationId,

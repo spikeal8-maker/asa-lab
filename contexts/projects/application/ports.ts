@@ -43,6 +43,19 @@ export interface PublicationCopyOrigin {
 
 export interface CreateProjectInput {
   readonly publicationCopyOrigin?: PublicationCopyOrigin;
+  readonly privateClassroomCopyOrigin?: {
+    readonly classroomId: string;
+    readonly seatId: string;
+    readonly projectId: string;
+    readonly source:
+      | { readonly kind: 'free'; readonly revision: number }
+      | {
+          readonly kind: 'submission';
+          readonly attemptId: string;
+          readonly submissionId: string;
+          readonly projectVersionId: string;
+        };
+  };
   readonly tenantId: string;
   readonly scope: ProjectScope;
   readonly classroomId: string | null;
@@ -131,6 +144,12 @@ export interface ProjectModule {
   readonly moduleKey: string;
   readonly defaultProjectTitlePrefix: string;
   validateDocument(value: unknown): ProjectDocumentValidation;
+  validateReplacement?(
+    previous: unknown,
+    next: unknown,
+  ):
+    | { readonly ok: true }
+    | { readonly ok: false; readonly message: string; readonly reasonCode?: string };
   /**
    * The card picture for an already-validated document. Null means the module
    * has nothing to draw yet, which is not an error — the card shows its title
@@ -180,7 +199,7 @@ export interface ProjectRepositoryPort {
     projectId: string,
     actor: ProjectActor,
     /** Internal projection: return versions:[] without querying history; default is full history. */
-    options?: { readonly includeVersions: false },
+    options?: { readonly includeVersions: false; readonly ownPreview?: true },
   ): Promise<{ project: Project; draft: ProjectDraft; versions: ProjectVersion[] } | null>;
   rename(
     tenantId: string,
