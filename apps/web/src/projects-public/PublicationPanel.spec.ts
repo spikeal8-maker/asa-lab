@@ -6,7 +6,12 @@ import type { Project } from '../api';
 import type { ApiResult } from '../api-call';
 import { ProjectProperties } from '../components/ProjectProperties';
 import { PublicationPanel } from './PublicationPanel';
-import { publicProjectsApi, type ProjectPublicationStatus, type PublicationMetadata } from './api';
+import {
+  publicProjectsApi,
+  type ProjectPublicationStatus,
+  type PublicationMetadata,
+  type PublicProject,
+} from './api';
 import { studentPublicationAuthorApi, type ReviewRequest } from './student-publication-review-api';
 
 let host: HTMLDivElement;
@@ -297,6 +302,111 @@ it('keeps publication separate from saving properties and explains the actual 3D
   expect(publicProjectsApi.publish).toHaveBeenCalledExactlyOnceWith(projectId, metadata);
 });
 
+it('edits the published article while keeping the saved project as the source for explicit update', async () => {
+  const project = {
+    id: projectId,
+    title: 'Частное имя',
+    moduleKey: 'three-d',
+    snapshotRevision: 9,
+    description: 'Частный текст',
+  } as Project;
+  const published = {
+    ...metadata,
+    description: '## Сборка\n\n**Шаги**',
+    revisionId,
+    publicationId,
+  } as PublicProject;
+  await act(async () =>
+    root.render(
+      createElement(ProjectProperties, {
+        project,
+        published,
+        initialSection: 'publication',
+        onSaved: vi.fn(),
+        onClose: vi.fn(),
+      }),
+    ),
+  );
+  expect(host.querySelector<HTMLInputElement>('#properties-title')?.value).toBe(metadata.title);
+  expect(host.querySelector<HTMLTextAreaElement>('#properties-description')?.value).toBe(
+    published.description,
+  );
+  expect(host.querySelector('.project-publish-cover')?.getAttribute('src')).toContain('rev=9');
+  expect(publicProjectsApi.publish).not.toHaveBeenCalled();
+  await publish();
+  expect(publicProjectsApi.publish).toHaveBeenCalledExactlyOnceWith(projectId, {
+    ...metadata,
+    description: published.description,
+  });
+});
+it('blocks an edit opened from an obsolete publication revision', async () => {
+  const project = {
+    id: projectId,
+    title: 'Частное имя',
+    moduleKey: 'three-d',
+    snapshotRevision: 9,
+  } as Project;
+  const published = { ...metadata, revisionId: 'stale', publicationId } as PublicProject;
+  await act(async () =>
+    root.render(
+      createElement(ProjectProperties, {
+        project,
+        published,
+        initialSection: 'publication',
+        onSaved: vi.fn(),
+        onClose: vi.fn(),
+      }),
+    ),
+  );
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('изменилась');
+  expect(host.querySelector('[data-testid="publication-publish"]')).toBeNull();
+  expect(publicProjectsApi.publish).not.toHaveBeenCalled();
+});
+it.each(['', 'Мой черновик'])(
+  'lets an author restore the published description and undo without publishing (%#)',
+  async (description) => {
+    const project = {
+      id: projectId,
+      title: 'Обновлённая модель',
+      description,
+      moduleKey: 'three-d',
+      snapshotRevision: 9,
+    } as Project;
+    vi.spyOn(publicProjectsApi, 'get').mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { publication: { ...metadata, publicationId, revisionId } as PublicProject },
+    });
+    await act(async () =>
+      root.render(
+        createElement(ProjectProperties, {
+          project,
+          initialSection: 'publication',
+          onSaved: vi.fn(),
+          onClose: vi.fn(),
+        }),
+      ),
+    );
+    await act(async () =>
+      [...host.querySelectorAll('button')]
+        .find((item) => item.textContent === 'Взять описание из публикации')!
+        .click(),
+    );
+    expect(host.querySelector<HTMLInputElement>('#properties-title')?.value).toBe(project.title);
+    expect(host.querySelector<HTMLTextAreaElement>('#properties-description')?.value).toBe(
+      metadata.description,
+    );
+    await act(async () =>
+      [...host.querySelectorAll('button')]
+        .find((item) => item.textContent === 'Вернуть прежний текст')!
+        .click(),
+    );
+    expect(host.querySelector<HTMLTextAreaElement>('#properties-description')?.value).toBe(
+      description,
+    );
+    expect(publicProjectsApi.publish).not.toHaveBeenCalled();
+  },
+);
 it('describes the Scratch player without promising Arduino code', async () => {
   await render('blocks');
   expect(host.querySelector('.publication-help')?.textContent).toContain('Scratch');

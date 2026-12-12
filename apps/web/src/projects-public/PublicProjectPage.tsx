@@ -10,6 +10,7 @@ import { PublicProjectTitle } from './PublicProjectTitle';
 import { SharePublicationLink } from './SharePublicationLink';
 import { PublicAuthorAvatar } from './PublicAuthorAvatar';
 import { PublicationOwnerActions } from './PublicationOwnerActions';
+import { ProjectArticle, isArticle } from './ProjectArticle';
 import { PUBLIC_PROJECT_LICENSES, publicModuleName } from './presentation';
 import './public-projects.css';
 
@@ -150,8 +151,9 @@ export function PublicProjectPage({
             <div className="public-project-commandbar" aria-label="Действия с проектом">
               {authenticated ? (
                 <PublicationOwnerActions
-                  key={publication.publicationId}
+                  key={publication.revisionId}
                   publicationId={publication.publicationId}
+                  publication={publication}
                   onUpdated={() => void reload()}
                 />
               ) : null}
@@ -234,29 +236,6 @@ export function PublicProjectPage({
               </div>
               <section className="public-project-about" aria-label="О проекте">
                 <div className="public-project-description-block">
-                  {publication.description ? (
-                    <>
-                      <h2>О проекте</h2>
-                      <p
-                        id={descriptionId}
-                        className={`public-project-description${publication.description.length > 600 && !descriptionExpanded ? ' is-collapsed' : ''}`}
-                        data-testid="public-project-description"
-                      >
-                        {publication.description}
-                      </p>
-                      {publication.description.length > 600 ? (
-                        <button
-                          type="button"
-                          className="public-project-description-toggle"
-                          aria-controls={descriptionId}
-                          aria-expanded={descriptionExpanded}
-                          onClick={() => setDescriptionExpanded((value) => !value)}
-                        >
-                          {descriptionExpanded ? 'Свернуть описание' : 'Читать полностью'}
-                        </button>
-                      ) : null}
-                    </>
-                  ) : null}
                   {publication.tags.length ? (
                     <ul className="public-project-tags" aria-label="Теги">
                       {publication.tags.map((tag) => (
@@ -282,6 +261,29 @@ export function PublicProjectPage({
                 </details>
               </section>
             </aside>
+            {publication.description && (
+              <section className="project-story" aria-label="Описание проекта">
+                <h2>О проекте</h2>
+                <div
+                  id={descriptionId}
+                  className={`public-project-description${publication.description.length > 600 && !isArticle(publication.description) && !descriptionExpanded ? ' is-collapsed' : ''}`}
+                  data-testid="public-project-description"
+                >
+                  <ProjectArticle text={publication.description} />
+                </div>
+                {publication.description.length > 600 && !isArticle(publication.description) && (
+                  <button
+                    type="button"
+                    className="public-project-description-toggle"
+                    aria-controls={descriptionId}
+                    aria-expanded={descriptionExpanded}
+                    onClick={() => setDescriptionExpanded((value) => !value)}
+                  >
+                    {descriptionExpanded ? 'Свернуть описание' : 'Читать полностью'}
+                  </button>
+                )}
+              </section>
+            )}
           </div>
           <PublicationComments
             key={publication.publicationId}

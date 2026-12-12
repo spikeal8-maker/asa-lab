@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { api, projectSnapshotUrl, type Project } from '../api';
 import { PublicationPanel } from '../projects-public/PublicationPanel';
+import type { PublicProject } from '../projects-public/api';
+import { ProjectArticleEditor } from '../projects-public/ProjectArticleEditor';
 import { PUBLIC_PROJECT_LICENSES as LICENCES } from '../projects-public/presentation';
 import './project-properties.css';
 
@@ -8,20 +10,23 @@ import './project-properties.css';
 
 export function ProjectProperties({
   project,
+  published,
   onClose,
   onSaved,
   initialSection = 'properties',
 }: {
   readonly project: Project;
+  readonly published?: PublicProject | undefined;
   readonly onClose: () => void;
   readonly onSaved: () => void;
   readonly initialSection?: 'properties' | 'publication';
 }): JSX.Element {
-  const [title, setTitle] = useState(project.title);
-  const [description, setDescription] = useState(project.description ?? '');
-  const [tags, setTags] = useState<readonly string[]>(project.tags ?? []);
+  const initial = initialSection === 'publication' && published ? published : project;
+  const [title, setTitle] = useState(initial.title);
+  const [description, setDescription] = useState(initial.description ?? '');
+  const [tags, setTags] = useState<readonly string[]>(initial.tags ?? []);
   const [tagDraft, setTagDraft] = useState('');
-  const [license, setLicense] = useState(project.license ?? 'reserved');
+  const [license, setLicense] = useState(initial.license ?? 'reserved');
   const [saving, setSaving] = useState(false);
   const [publicationBusy, setPublicationBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -158,15 +163,19 @@ export function ProjectProperties({
               <label htmlFor="properties-description">Описание проекта</label>
               {publishing && <span aria-hidden="true">{description.length} / 2000</span>}
             </div>
-            <textarea
-              id="properties-description"
-              rows={publishing ? 6 : 3}
-              maxLength={2000}
-              value={description}
-              disabled={busy}
-              placeholder="Расскажите, что вы сделали и как попробовать проект."
-              onChange={(event) => setDescription(event.target.value)}
-            />
+            {publishing ? (
+              <ProjectArticleEditor value={description} disabled={busy} onChange={setDescription} />
+            ) : (
+              <textarea
+                id="properties-description"
+                rows={3}
+                maxLength={2000}
+                value={description}
+                disabled={busy}
+                placeholder="Расскажите, что вы сделали и как попробовать проект."
+                onChange={(event) => setDescription(event.target.value)}
+              />
+            )}
 
             <label htmlFor="properties-tags">Теги</label>
             <div className="project-properties-tags">
@@ -222,6 +231,8 @@ export function ProjectProperties({
             <div className="project-publish-access">
               <PublicationPanel
                 projectId={project.id}
+                editingRevisionId={published?.revisionId}
+                onUsePublishedDescription={publishing && !published ? setDescription : undefined}
                 cover={cover}
                 moduleKey={project.moduleKey}
                 sourceRevision={project.snapshotRevision ?? null}

@@ -20,6 +20,8 @@ const StudentPublicationAuthor = lazy(() =>
 export function PublicationPanel({
   projectId,
   cover,
+  editingRevisionId,
+  onUsePublishedDescription,
   moduleKey,
   sourceRevision = null,
   metadata,
@@ -28,6 +30,8 @@ export function PublicationPanel({
 }: {
   readonly projectId: string;
   readonly cover?: string | null;
+  readonly editingRevisionId?: string | undefined;
+  readonly onUsePublishedDescription?: ((text: string) => void) | undefined;
   readonly moduleKey?: string;
   readonly sourceRevision?: number | null;
   readonly metadata: PublicationMetadata;
@@ -36,10 +40,15 @@ export function PublicationPanel({
 }): JSX.Element {
   const [status, setStatus] = useState<ProjectPublicationStatus | null>(null);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState<'publish' | 'revoke' | 'consent' | null>(null);
+  const [busy, setBusy] = useState<'publish' | 'revoke' | 'consent' | 'description' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmRevoke, setConfirmRevoke] = useState(false);
+  const [copiedDescription, setCopiedDescription] = useState<{
+    revision: string;
+    before: string;
+    after: string;
+  } | null>(null);
   const request = useRef(0);
   const inFlight = useRef(false);
   const revokeTrigger = useRef<HTMLButtonElement>(null);
@@ -72,8 +81,17 @@ export function PublicationPanel({
       setError('Не удалось прочитать состояние публикации.');
       return;
     }
+    if (
+      editingRevisionId &&
+      (result.data.publication?.revisionId !== editingRevisionId ||
+        !result.data.publication.publicPath)
+    ) {
+      setStatus(null);
+      setError('Публикация изменилась или недоступна. Закройте окно и откройте её заново.');
+      return;
+    }
     setStatus(result.data);
-  }, [projectId]);
+  }, [projectId, editingRevisionId]);
   useEffect(() => {
     void reload();
     return () => {
@@ -250,6 +268,49 @@ export function PublicationPanel({
   const publicAccess = live && Boolean(publication.publicPath);
   const blocked = disabled || busy !== null || loading;
   const requiresApproval = status?.requiresApproval === true;
+  const canUndoCopy =
+    copiedDescription &&
+    copiedDescription.revision === publication?.revisionId &&
+    copiedDescription.after === metadata.description;
+  async function usePublishedDescription() {
+    if (!publication || !publicAccess || !onUsePublishedDescription || blocked || inFlight.current)
+      return;
+    const current = ++request.current;
+    inFlight.current = true;
+    setBusy('description');
+    onBusyChange(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await publicProjectsApi.get(publication.publicationId);
+      if (current !== request.current) return;
+      const item = result.ok ? result.data?.publication : null;
+      if (
+        item?.publicationId !== publication.publicationId ||
+        item.revisionId !== publication.revisionId
+      ) {
+        setError('Не удалось получить эту версию. Проверьте состояние публикации.');
+      } else if (item.description && item.description === metadata.description) {
+        setNotice('В форме уже используется описание из публикации.');
+      } else if (item.description) {
+        setCopiedDescription({
+          revision: item.revisionId,
+          before: metadata.description ?? '',
+          after: item.description.trim(),
+        });
+        onUsePublishedDescription(item.description);
+        setNotice('Описание взято из публикации. Проверьте текст перед обновлением.');
+      } else setNotice('В публикации нет описания.');
+    } catch {
+      if (current === request.current) setError('Не удалось загрузить описание.');
+    } finally {
+      inFlight.current = false;
+      if (current === request.current) {
+        setBusy(null);
+        onBusyChange(false);
+      }
+    }
+  }
   const reason =
     status?.reasonCode === 'preview_required'
       ? 'Для публикации нужно актуальное изображение. Откройте проект в редакторе, дождитесь сохранения и проверьте состояние снова.'
@@ -304,8 +365,9 @@ export function PublicationPanel({
           ) : null}
           <div hidden={confirmRevoke}>
             <p className="publication-help">
-              В каталог попадут сохранённая версия и данные из формы. Правки появятся после
-              обновления публикации.{' '}
+              {live
+                ? 'Обновление заменит и описание, и сам проект в каталоге. В него попадёт последняя сохранённая версия из редактора.'
+                : 'В каталог попадут сохранённая версия и данные из формы. Правки появятся после обновления публикации.'}{' '}
               {moduleKey === 'robotics'
                 ? 'В публичном просмотре будут доступны сохранённое поле и конструкция робота.'
                 : moduleKey === 'three-d'
@@ -316,6 +378,26 @@ export function PublicationPanel({
                       ? 'Если есть программа Arduino, она также станет доступна для просмотра и запуска.'
                       : null}
             </p>
+            {onUsePublishedDescription && publicAccess && status.canPublish && (
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={blocked}
+                onClick={() => {
+                  if (canUndoCopy) {
+                    onUsePublishedDescription(copiedDescription.before);
+                    setCopiedDescription(null);
+                    setNotice('Прежний текст возвращён.');
+                  } else void usePublishedDescription();
+                }}
+              >
+                {busy === 'description'
+                  ? 'Загружаем…'
+                  : canUndoCopy
+                    ? 'Вернуть прежний текст'
+                    : 'Взять описание из публикации'}
+              </button>
+            )}
             {status.moderationReason ? (
               <p
                 className="publication-permission"

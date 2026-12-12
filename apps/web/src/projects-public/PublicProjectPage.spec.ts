@@ -257,6 +257,28 @@ it('groups the single back link and title, public author/date, and actual copy m
   expect(container.querySelector('.public-project-about time')).toBeNull();
   expect(container.textContent).not.toMatch(/Включить комментарии|Все комментарии/);
 });
+it('shows a build article beneath the scene before comments and keeps links out of collapsed text', async () => {
+  const description =
+    '## Как собрать\n\n**Шаг**\n\n1. Подготовьте детали\n2. Соберите корпус\n\n' +
+    'Подробности. '.repeat(60);
+  await import('react-markdown');
+  vi.spyOn(publicProjectsApi, 'get').mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: { publication: { ...publication, description } },
+  });
+  await render();
+  expect(container.querySelector('aside .public-project-description')).toBeNull();
+  expect(container.querySelector('.project-story h3')?.textContent).toBe('Как собрать');
+  expect(container.querySelectorAll('.project-story ol li')).toHaveLength(2);
+  expect(container.querySelector('.public-project-description-toggle')).toBeNull();
+  const story = container.querySelector('.project-story')!;
+  expect(
+    story.compareDocumentPosition(
+      container.querySelector('[data-testid="publication-comments"]')!,
+    ) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
 it('expands long descriptions with a linked accessible control', async () => {
   vi.spyOn(publicProjectsApi, 'get').mockResolvedValue({
     ok: true,
