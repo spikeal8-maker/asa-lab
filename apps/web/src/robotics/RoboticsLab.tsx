@@ -1759,6 +1759,7 @@ export function RoboticsWorkspace({
           hidden={!robotVisible}
         >
           <RobotAssemblyPanel
+            allowExport={allowDistribution}
             studioAssembly={fieldAssembly}
             viewportRef={setRobotViewport}
             toolbarHost={section === 'robot' ? toolsHost : null}

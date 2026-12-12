@@ -369,7 +369,7 @@ export class LedTemporalPresentation {
     );
   }
 
-  reset(): void {
+  reset(rate = this.playbackRate): void {
     this.a = null;
     this.b.clear();
     this.c.clear();
@@ -377,8 +377,9 @@ export class LedTemporalPresentation {
     this.displayFailures.clear();
     this.d = null;
     this.e = null;
-    // Match SimulationPacing.reset(): keep a pause or custom rate, but a
-    // restart at normal speed resumes the classroom phase selection.
+    // History resets retain the active pace. A new generation can supply a
+    // different rate selected while the stopped presenter had no listener.
+    this.playbackRate = rate;
     this.pacingChanged = this.playbackRate !== ELECTRONICS_CLASSROOM_PACE;
     this.paceFrame = null;
     this.elapsedFrame = null;

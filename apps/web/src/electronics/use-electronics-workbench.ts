@@ -1188,9 +1188,9 @@ export function useElectronicsWorkbenchHost(
           lastCircuitMessage = null;
           setGenerationPending(true);
           setCommittedHorizonMicroseconds(0);
-          ledPresentation.reset();
+          const rate = simulationPacing.read().rate;
+          ledPresentation.reset(rate);
           if (simulationPacing.explicit) {
-            const rate = simulationPacing.read().rate;
             ledPresentation.setPlaybackRate(rate, Math.round(window.performance.now() * 1000));
             if (rate === 0) {
               simulationPacing.request(0);
