@@ -118,9 +118,21 @@ export interface StudioRoverPlacement {
   readonly rotation?: number;
   readonly deck?: string;
 }
+const fastenerTypes = [
+  'screw8',
+  'screw12',
+  'screw16',
+  'screw20',
+  'screw30',
+  'nut',
+  'washer',
+  'spacer10',
+  'spacer20',
+  'spacer30',
+] as const;
 interface StudioFastener {
   readonly id: string;
-  readonly type: 'screw8' | 'screw30' | 'nut' | 'spacer30';
+  readonly type: (typeof fastenerTypes)[number];
   /** Millimetres, relative to the upper face of the chassis. +Y up, -Z forward. */
   readonly x: number;
   readonly y: number;
@@ -314,11 +326,11 @@ function parseFasteners(id: StudioRoverPreset, value: unknown): StudioFastener[]
   const ids = new Set<string>();
   return Array.from(value, (item) => {
     const source = record(item, ['id', 'type', 'x', 'y', 'z']);
-    const { id: partId, type } = source;
+    const { id: partId } = source;
     if (typeof partId !== 'string' || !/^m3-[1-9][0-9]{0,2}$/.test(partId) || ids.has(partId))
       throw new Error('Некорректный номер крепежа.');
-    if (type !== 'screw8' && type !== 'screw30' && type !== 'nut' && type !== 'spacer30')
-      throw new Error('Неизвестный тип крепежа.');
+    const type = fastenerTypes.find((name) => name === source.type);
+    if (!type) throw new Error('Неизвестный тип крепежа.');
     ids.add(partId);
     const x = numberIn(source.x, -100, 100);
     const y = numberIn(source.y, -100, 200);

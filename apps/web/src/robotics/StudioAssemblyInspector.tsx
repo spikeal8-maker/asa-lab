@@ -34,6 +34,10 @@ import './studio-assembly.css';
 import { currentCopy, openCopy, standardAssembly, updateRover } from './studio-garage';
 import { StudioGarageDialog, type GarageAction } from './StudioGarageDialog';
 import { StudioEv3Preview, StudioWheelControls } from './StudioEv3Preview';
+import { StudioAssemblyList } from './StudioAssemblyList';
+import { StudioMountOverlay } from './StudioMountOverlay';
+import { fittingMounts, fittingConflict } from './studio-fitting-mounts';
+import type { Fitting } from './studio-fittings';
 import { StudioFittings } from './StudioFittings';
 import { StudioRoverCatalog } from './StudioRoverCatalog';
 import {
@@ -126,6 +130,7 @@ export function StudioAssemblyInspector({
   world,
   liveState,
   running = false,
+  allowExport = false,
   onCommit,
 }: {
   active: boolean;
@@ -134,6 +139,7 @@ export function StudioAssemblyInspector({
   world?: RoboticsWorldDocument;
   liveState?: RoboticsWorldState | undefined;
   running?: boolean;
+  allowExport?: boolean;
   onCommit: (value: StudioAssemblyDocument) => boolean;
 }) {
   const id = value.selected;
@@ -187,6 +193,26 @@ export function StudioAssemblyInspector({
   const previews = useRef(new Map<StudioAssemblyId, HTMLCanvasElement>());
   const visiblePreviews = useRef(new Set<HTMLCanvasElement>());
   const viewport = useRef<StudioAssemblyViewport | null>(null);
+  const [placing, setPlacing] = useState<{
+    copyId: string;
+    base: StudioRoverSettings | undefined;
+    item: Fitting;
+    viewer: StudioAssemblyViewport;
+  } | null>(null);
+  const placement =
+    placing &&
+    active &&
+    !running &&
+    !status &&
+    !dialog &&
+    copy?.id === placing.copyId &&
+    roverSettings === placing.base &&
+    !roverSettings?.explode
+      ? placing
+      : null;
+  useEffect(() => {
+    if (placing && !placement) setPlacing(null);
+  }, [placement, placing]);
   const partThumbnail = useCallback(
     (
       part: string,
@@ -284,8 +310,8 @@ export function StudioAssemblyInspector({
   }, [active, rendererAttempt]);
 
   useEffect(() => {
-    viewport.current?.setOrbitTool(!rover || roverMode === 'orbit');
-  }, [rover, roverMode, active, rendererAttempt]);
+    viewport.current?.setOrbitTool(!!placement || !rover || roverMode === 'orbit');
+  }, [rover, roverMode, active, rendererAttempt, placement]);
 
   useEffect(() => {
     viewport.current?.observeWheels(liveState, running);
@@ -451,7 +477,7 @@ export function StudioAssemblyInspector({
     selectView('perspective');
   }
   function saveRover(next: StudioRoverSettings) {
-    if (rover && !running) onCommit(updateRover(value, rover, next));
+    return !!rover && !running && onCommit(updateRover(value, rover, next));
   }
   function saveArm(next: ArmConfig) {
     if (!isArm(id)) return;
@@ -567,7 +593,7 @@ export function StudioAssemblyInspector({
   }
 
   function pickRover(clientX: number, clientY: number) {
-    if (roverMode === 'orbit') return;
+    if (placement || roverMode === 'orbit') return;
     if (roverMode === 'measure') {
       if (rulerMode !== 'points') return;
       const point = viewport.current?.pickPoint(clientX, clientY);
@@ -648,6 +674,7 @@ export function StudioAssemblyInspector({
                 title={label}
                 aria-pressed={roverMode === mode}
                 onClick={() => {
+                  setPlacing(null);
                   setRoverMode(mode);
                   setMeasurementMode(mode === 'measure' && pusher?.active ? 'reach' : 'points');
                   if (mode === 'move') {
@@ -809,6 +836,26 @@ export function StudioAssemblyInspector({
               pickRover(event.clientX, event.clientY);
             }}
           />
+          {rover && placement && (
+            <StudioMountOverlay
+              viewer={placement.viewer}
+              item={placement.item}
+              mounts={fittingMounts(rover, roverSettings)}
+              fittings={roverSettings?.fittings ?? []}
+              onCancel={() => setPlacing(null)}
+              onConfirm={(item) => {
+                const fittings = roverSettings?.fittings ?? [];
+                if (fittingConflict(fittings, item, item.id)) return;
+                const next = fittings.some((current) => current.id === item.id)
+                  ? fittings.map((current) => (current.id === item.id ? item : current))
+                  : [...fittings, item];
+                if (next.length <= 64 && saveRover({ ...roverSettings, fittings: next })) {
+                  setRoverSlot(item.id);
+                  setPlacing(null);
+                }
+              }}
+            />
+          )}
           {rover && roverMode === 'measure' && (
             <div className="studio-rover-measurement">
               <div>
@@ -1074,10 +1121,31 @@ export function StudioAssemblyInspector({
               key={'fittings-' + copy.id}
               model={rover}
               settings={roverSettings}
-              disabled={running}
+              disabled={running || !!placement}
               selected={roverSlot}
               onSelect={setRoverSlot}
+              onPlace={
+                status || roverSettings?.explode
+                  ? undefined
+                  : (item) => {
+                      const viewer = viewport.current;
+                      if (!viewer || running) return;
+                      setRoverMode('select');
+                      setMeasurementMode('points');
+                      setPlacing({ copyId: copy.id, base: roverSettings, item, viewer });
+                      selectView('top');
+                    }
+              }
               onChange={saveRover}
+            />
+          )}
+          {rover && copy && (
+            <StudioAssemblyList
+              key={'list-' + copy.id}
+              model={rover}
+              settings={roverSettings}
+              name={copy.name}
+              allowExport={allowExport}
             />
           )}
           {rover && (

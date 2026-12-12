@@ -30,6 +30,7 @@ function FittingEditor({
   fittings,
   creating,
   disabled,
+  onPlace,
   onSave,
   onRemove,
 }: {
@@ -39,6 +40,7 @@ function FittingEditor({
   fittings: readonly Fitting[];
   creating: boolean;
   disabled: boolean;
+  onPlace?: ((item: Fitting) => void) | undefined;
   onSave: (next: Fitting) => void;
   onRemove: () => void;
 }) {
@@ -115,6 +117,16 @@ function FittingEditor({
           </small>
         </div>
       )}
+      {onPlace && !creating && mounts.length > 0 && (
+        <button
+          type="button"
+          aria-label="Перенести крепёж на модели"
+          disabled={disabled || !values.y || !Number.isFinite(y) || y < -100 || y > 200}
+          onClick={() => onPlace({ ...item, type, y })}
+        >
+          Перенести в 3D
+        </button>
+      )}
       <div className="studio-fitting-axes">
         {axes.map((axis) => (
           <label key={axis}>
@@ -163,6 +175,7 @@ export function StudioFittings({
   settings,
   selected,
   disabled,
+  onPlace,
   onSelect,
   onChange,
 }: {
@@ -170,6 +183,7 @@ export function StudioFittings({
   settings: StudioRoverSettings | undefined;
   selected: string | null;
   disabled: boolean;
+  onPlace?: ((item: Fitting) => void) | undefined;
   onSelect: (slot: string | null) => void;
   onChange: (next: StudioRoverSettings) => void;
 }) {
@@ -226,6 +240,20 @@ export function StudioFittings({
             + Добавить
           </button>
         </div>
+        {onPlace && !draft && mounts.length > 0 && (
+          <button
+            type="button"
+            aria-label="Разместить крепёж на модели"
+            className="studio-fit-place"
+            disabled={fittings.length >= 64}
+            onClick={() => onPlace(nextFitting(fittings, kind, suggested))}
+          >
+            Выбрать место в 3D
+          </button>
+        )}
+        {settings?.explode && !noChassis ? (
+          <small>Для установки в 3D выключите «Разнести сборку».</small>
+        ) : null}
         {noChassis && <small>Установите шасси для крепежа.</small>}
         {!noChassis && !draft && !suggested && fittings.length < 64 && (
           <small>
@@ -255,6 +283,7 @@ export function StudioFittings({
             fittings={fittings}
             creating={!!draft}
             disabled={disabled}
+            onPlace={onPlace}
             onSave={
               draft
                 ? add

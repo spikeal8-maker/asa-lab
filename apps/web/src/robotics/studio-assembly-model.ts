@@ -16,6 +16,9 @@ import {
   type ArmConfig,
   type ArmPresetId,
 } from './studio-arm-model.js';
+import { mountPreview, type ProjectMount } from './studio-mount-preview';
+import type { FittingMount } from './studio-fitting-mounts';
+import type { Fitting } from './studio-fittings';
 import { disposeStudioModel as disposeObject } from './studio-model-resources';
 import userUrl from './assets/studio-tt.glb?url';
 import roundUrl from './assets/studio-round.glb?url';
@@ -300,12 +303,27 @@ export class StudioAssemblyViewport {
     }
   }
 
+  private guide: ReturnType<typeof mountPreview> | undefined;
+  watchMounts(mounts: readonly FittingMount[], item: Fitting | undefined, project: ProjectMount) {
+    this.guide?.dispose();
+    const guide = mountPreview(mounts, item, project);
+    this.guide = guide;
+    this.render();
+    return () => {
+      if (this.guide !== guide) return;
+      guide.dispose();
+      this.guide = undefined;
+      this.render();
+    };
+  }
+
   private render = () => {
     if (this.disposed || !this.active || this.frame) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
       this.floor.group.visible = this.camera.position.y > this.floor.group.position.y + 0.002;
       this.nativeRover?.outline(this.camera);
+      this.guide?.draw(this.nativeRover, this.camera, this.scene);
       this.renderer.render(this.scene, this.camera);
       this.canvas.dataset.orbit = this.camera.position
         .toArray()
@@ -854,6 +872,8 @@ export class StudioAssemblyViewport {
     cancelAnimationFrame(this.frame);
     this.resizeObserver.disconnect();
     this.controls.removeEventListener('change', this.cameraChanged);
+    this.guide?.dispose();
+    this.guide = undefined;
     this.controls.dispose();
     this.dropCurrent();
     for (const [id, model] of this.thumbnails) if (isArm(id)) disposeObject(model);
