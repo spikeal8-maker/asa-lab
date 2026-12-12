@@ -1,8 +1,9 @@
 import { generateStudioBlockPython } from './studio-blocks.js';
-import { lowerStudioCpp } from './studio-cpp.js';
+import { lowerStudioCpp, type SensorComparison } from './studio-cpp.js';
 import {
   compileStudioDrive,
   lowerCommand,
+  studioSensors,
   STUDIO_DRIVE_MAX_SOURCE_LENGTH,
   type StudioDriveProgram,
 } from './studio-drive.js';
@@ -10,16 +11,15 @@ import {
 // Ideal classroom limits, not calibrated motor data. No current or torque is inferred.
 export const STUDIO_MOTION_RPM = { ev3: 160, round: 140 } as const;
 
-type Comparison = '<' | '>' | '<=' | '>=' | '==';
 type OpticalSample = { kind: 'outside' } | { kind: 'floor' | 'mark'; color: string };
 type Action =
   | { kind: 'drive'; left?: number; right?: number }
   | { kind: 'wait'; us: number }
   | { kind: 'repeat'; count: number; body: Action[] }
   | { kind: 'optical'; color?: string; negate: boolean; yes: Action[]; no: Action[] }
-  | { kind: 'sense'; op: Comparison; cm: number; yes: Action[]; no: Action[] };
+  | { kind: 'sense'; op: SensorComparison; cm: number; yes: Action[]; no: Action[] };
 
-function compare(value: number, op: Comparison, limit: number) {
+function compare(value: number, op: SensorComparison, limit: number) {
   switch (op) {
     case '<':
       return value < limit;
@@ -83,7 +83,7 @@ function sequence(lines: string[]) {
         if (branch)
           actions.push({
             kind: 'sense',
-            op: branch[1] as Comparison,
+            op: branch[1] as SensorComparison,
             cm: Number(branch[2]),
             yes,
             no,
@@ -124,7 +124,8 @@ function compile(program: StudioDriveProgram, model: 'ev3' | 'round') {
       program.cppSource.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH
     )
       throw new Error('Проверьте текст простой программы C++.');
-    const { setup, loop } = lowerStudioCpp(program.cppSource, command);
+    const sensors = studioSensors(false, { ev3: model === 'ev3' });
+    const { setup, loop } = lowerStudioCpp(program.cppSource, command, sensors.condition);
     // Studio C++ holds setup outputs if loop() is empty.
     return { setup: sequence(setup), loop: sequence(loop), repeat: true };
   }
@@ -137,7 +138,7 @@ function compile(program: StudioDriveProgram, model: 'ev3' | 'round') {
     loop: Action[] = [],
     repeat = false;
   const result = compileStudioDrive(source, false, {
-    ev3: model === 'ev3' && program.mode !== 'blocks',
+    ev3: model === 'ev3',
     command,
     receive(start, cycle, hasLoop) {
       setup = sequence(start);

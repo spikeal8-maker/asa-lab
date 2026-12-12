@@ -9,7 +9,7 @@ import { StudioDrivePanel } from '../StudioDrivePanel';
 import { StudioHardwarePanel } from '../StudioHardwarePanel';
 import { ev3SensorPoint } from '../studio-ev3-preview';
 
-it('offers the S3 example only for EV3 Python and protects edited drafts', async () => {
+it('protects edited Python drafts and adapts the commands to the selected controller', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
   const onChange = vi.fn();
@@ -22,6 +22,8 @@ it('offers the S3 example only for EV3 Python and protects edited drafts', async
         createElement(StudioDrivePanel, {
           program: { ...program, mode },
           ev3,
+          hasSerial: !ev3,
+          onHistory: vi.fn(),
           running,
           error: null,
           onChange,
@@ -33,7 +35,13 @@ it('offers the S3 example only for EV3 Python and protects edited drafts', async
   try {
     await render(false, 'python');
     expect(example()).toBeUndefined();
+    await render(false, 'cpp');
+    expect(host.textContent).toContain('Serial.println');
+    expect(host.textContent).not.toContain('sensors.on_mark()');
     await render(true, 'cpp');
+    expect(host.textContent).toContain('sensors.on_mark()');
+    expect(host.textContent).not.toContain('Serial.println');
+    expect(host.querySelector('button[aria-label="Последовательный монитор"]')).toBeNull();
     expect(example()).toBeUndefined();
     await render(true, 'python');
     expect(host.textContent).toContain('if sensors.color() == "#ff0000":');

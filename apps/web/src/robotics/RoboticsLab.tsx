@@ -53,7 +53,7 @@ import { StudioIcon } from './StudioIcon';
 import { RobotFieldEditor } from './RobotFieldEditor';
 import { RoboticsElectronicsToolbar } from './RoboticsElectronicsToolbar';
 import { RobotAssemblyPanel } from './RobotAssemblyPanel';
-import { StudioDrivePanel } from './StudioDrivePanel';
+import { StudioDrivePanel, type StudioDrivePanelHandle } from './StudioDrivePanel';
 import { StudioProgramMonitor } from './StudioDriveBlocks';
 import {
   createRoboticsProgramPreset,
@@ -75,6 +75,14 @@ const WORKBENCH_OPTIONS = {
 } as const;
 const number = (value: number, digits = 1) =>
   value.toLocaleString('ru-RU', { maximumFractionDigits: digits, minimumFractionDigits: digits });
+function studioTime(microseconds: number) {
+  const tenths = Math.floor(microseconds / 100_000);
+  const minutes = Math.floor(tenths / 600);
+  const seconds = Math.floor(tenths / 10) % 60;
+  return (
+    String(minutes).padStart(2, '0') + ':' + String(seconds).padStart(2, '0') + '.' + (tenths % 10)
+  );
+}
 const ROBOTICS_SIDE_STORAGE_KEY = 'asa-lab:robotics:side-width:v1';
 const ROBOTICS_EDITOR_STORAGE_KEY = 'asa-lab:robotics:editor-width:v1';
 const ROBOTICS_OBSERVATION_STORAGE_KEY = 'asa-lab:robotics:electronics-observation-width:v1';
@@ -177,10 +185,13 @@ export function RoboticsHeader({
   canOpenSaved = false,
 }: RoboticsHeaderProps): JSX.Element {
   const skipNextTitleBlur = useRef(false);
+  const help = useRef<HTMLDialogElement>(null);
   const brand = (
     <>
-      <img className="workbench-brand-mark" src="/asa-lab-mark.svg" alt="" />
-      <span className="workbench-brand-name">ASA Lab</span>
+      <StudioIcon className="workbench-brand-mark" name="cube" />
+      <span className="workbench-brand-name">
+        <span>ASA</span> LAB
+      </span>
     </>
   );
   const navItems = navigation
@@ -234,9 +245,51 @@ export function RoboticsHeader({
         />
       </div>
       {simulationControls}
-      <span className={'robotics-header-status is-' + statusKind} role="status" aria-live="polite">
+      <span
+        className={'robotics-header-status is-' + statusKind}
+        role="status"
+        aria-live="polite"
+        title={statusDetail ?? statusLabel}
+      >
+        {statusKind === 'saved' && (
+          <StudioIcon name="check" width={14} height={14} className="studio-save-check" />
+        )}
         {statusLabel}
       </span>
+      <button
+        type="button"
+        className="studio-project-help"
+        aria-label="Справка по робототехнике"
+        title="Справка по робототехнике"
+        aria-haspopup="dialog"
+        onClick={() => help.current?.showModal()}
+      >
+        <StudioIcon name="help" />
+      </button>
+      <dialog ref={help} className="studio-project-guide" aria-label="Справка по робототехнике">
+        <form method="dialog">
+          <strong>Первый запуск робота</strong>
+          <button type="submit" aria-label="Закрыть справку">
+            ×
+          </button>
+        </form>
+        <ol>
+          <li>В разделе «Робот» выберите готовую модель или создайте свою на шасси TT или N20.</li>
+          <li>
+            Проверьте моторы и датчики в разделе «Электроника». На поле установите робота и добавьте
+            препятствия или разметку.
+          </li>
+          <li>
+            Откройте «Код». Для колёсного робота выберите блоки, Python или C++. Для манипулятора
+            задайте последовательность поз.
+          </li>
+          <li>
+            Нажмите «Запуск». Кнопка паузы останавливает время, а «Сброс» возвращает робота и
+            предметы в исходное положение.
+          </li>
+        </ol>
+        <p>Чтобы изменить скорость моделирования, нажмите на часы рядом со сбросом.</p>
+      </dialog>
       <button
         type="button"
         className={'robotics-header-save is-' + statusKind}
@@ -280,6 +333,7 @@ export function RoboticsHeader({
               aria-label="Настройки пользователя"
               title={avatar?.title ?? 'Локальный профиль'}
             >
+              <StudioIcon name="more" className="studio-menu-mark" />
               {avatar ? (
                 <EditorAvatar avatar={avatar} className="workbench-avatar robotics-header-avatar" />
               ) : (
@@ -493,7 +547,10 @@ export function RoboticsWorkspace({
   const editorMaximum = Math.max(ROBOTICS_EDITOR_MIN, workspaceWidth - ROBOTICS_FIELD_MIN);
   const editorWidth = Math.max(
     ROBOTICS_EDITOR_MIN,
-    Math.min(editorMaximum, editorPreference || Math.round(workspaceWidth * 0.615)),
+    Math.min(
+      editorMaximum,
+      editorPreference || Math.round((workspaceWidth - (simpleProgram ? 16 : 0)) * 0.615),
+    ),
   );
   const observationMaximum = Math.max(
     ROBOTICS_OBSERVATION_MIN,
@@ -681,7 +738,13 @@ export function RoboticsWorkspace({
   );
   const [codeHeight, setCodeHeight] = useState(70);
   const programHandle = useRef<ArduinoCodePanelHandle | null>(null);
-  const simpleHandle = useRef<{ flush: () => void } | null>(null);
+  const simpleHandle = useRef<StudioDrivePanelHandle | null>(null);
+  const [blockEdits, setBlockEdits] = useState({ canUndo: false, canRedo: false });
+  const updateBlockHistory = useCallback((canUndo: boolean, canRedo: boolean) => {
+    setBlockEdits((prev) =>
+      prev.canUndo === canUndo && prev.canRedo === canRedo ? prev : { canUndo, canRedo },
+    );
+  }, []);
   const flushRef = useRef(flushProgram);
   flushRef.current = flushProgram;
   useLayoutEffect(() => {
@@ -1298,6 +1361,7 @@ export function RoboticsWorkspace({
     else setObserverOpen((open) => !open);
   };
   const previewLabel = previewOpen ? 'Свернуть поле' : 'Показать поле';
+  const blockHistory = simpleProgram && !arm && studioDrive?.mode === 'blocks';
   const editorActions = (
     <>
       {section === 'program' ? (
@@ -1330,25 +1394,27 @@ export function RoboticsWorkspace({
             type="button"
             title="Отменить"
             aria-label="Отменить последнее изменение"
-            disabled={running || !controller.canUndo}
+            disabled={running || !(blockHistory ? blockEdits.canUndo : controller.canUndo)}
             onClick={() => {
+              if (blockHistory) return simpleHandle.current?.undo();
               flushProgram();
               controller.undo();
             }}
           >
-            ↶
+            <StudioIcon name="undo" />
           </button>
           <button
             type="button"
             title="Повторить"
             aria-label="Повторить последнее изменение"
-            disabled={running || !controller.canRedo}
+            disabled={running || !(blockHistory ? blockEdits.canRedo : controller.canRedo)}
             onClick={() => {
+              if (blockHistory) return simpleHandle.current?.redo();
               flushProgram();
               controller.redo();
             }}
           >
-            ↷
+            <StudioIcon name="redo" />
           </button>
         </div>
       ) : null}
@@ -1392,7 +1458,10 @@ export function RoboticsWorkspace({
             data-microseconds={worldState.atMicroseconds}
             aria-label="Время моделирования"
           >
-            {number(worldState.atMicroseconds / 1_000_000)} с
+            <span className="studio-clock-wide">{studioTime(worldState.atMicroseconds)}</span>
+            <span className="studio-clock-compact">
+              {number(worldState.atMicroseconds / 1_000_000)} с
+            </span>
           </output>
         </SimulationSpeedControl>
       </div>
@@ -1781,7 +1850,9 @@ export function RoboticsWorkspace({
             ) : simple && studioDrive ? (
               <StudioDrivePanel
                 ref={simpleHandle}
+                onHistory={updateBlockHistory}
                 ev3={selected === 'ev3'}
+                hasSerial={!mechanical}
                 toolsHost={section === 'program' ? toolsHost : null}
                 serial={controller.arduinoSerialByBoard[displayedProject.world.bindings.boardId]}
                 program={studioDrive}
@@ -1819,7 +1890,7 @@ export function RoboticsWorkspace({
                 <div className="robotics-panel-toolbar">
                   <h2>Поле</h2>
                   <button type="button" onClick={() => navigate('field')} aria-label="Открыть поле">
-                    ↗
+                    <StudioIcon name="expand" width={15} height={15} />
                   </button>
                 </div>
                 <Suspense fallback={null}>
@@ -1964,6 +2035,11 @@ export function RoboticsWorkspace({
         {section === 'field' && sideVisible ? (
           <section className="studio-code-monitor" aria-label="Наблюдение за программой">
             <div className="studio-monitor-header">
+              <StudioIcon
+                name={fieldMonitor === 'circuit' ? 'electronics' : 'code'}
+                width={17}
+                height={17}
+              />
               <select
                 aria-label="Верхний вид наблюдения"
                 value={fieldMonitor}
@@ -1971,7 +2047,17 @@ export function RoboticsWorkspace({
                   setFieldMonitor(e.target.value === 'circuit' ? 'circuit' : 'program')
                 }
               >
-                <option value="program">Код</option>
+                <option value="program">
+                  {arm
+                    ? 'Позы'
+                    : !simple
+                      ? 'Arduino'
+                      : studioDrive?.mode === 'blocks'
+                        ? 'Блоки'
+                        : studioDrive?.mode === 'cpp'
+                          ? 'C++'
+                          : 'Python'}
+                </option>
                 <option value="circuit">Схема</option>
               </select>
               <span>{running ? 'Выполняется' : mechanical ? 'Кинематика' : 'Готово'}</span>
@@ -1981,7 +2067,7 @@ export function RoboticsWorkspace({
                 aria-label="Открыть наблюдаемый редактор"
                 onClick={() => navigate(fieldMonitor === 'circuit' ? 'electronics' : 'program')}
               >
-                ↗
+                <StudioIcon name="expand" width={15} height={15} />
               </button>
             </div>
             {fieldMonitor === 'program' ? (

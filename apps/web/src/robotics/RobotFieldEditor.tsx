@@ -1641,6 +1641,23 @@ export function RobotFieldEditor({
       />
     </section>
   );
+  function chooseDrawingTool(kind: Tool, variant?: FieldCatalogItem, tile?: RoboticsTileStampKind) {
+    setCatalogVariant(variant);
+    if (tile) setStamp(tile);
+    releaseDrag();
+    clearTrace();
+    setPlacement(null);
+    setFieldView('top');
+    setTool(kind);
+    setSelection(null);
+    // Keep the floating inspector out of the way of the drawing gesture.
+    setObjectEditorOpen(false);
+    setPan(false);
+    setError(null);
+    if (window.matchMedia('(max-width: 760px)').matches) setPropertiesOpen(false);
+  }
+  const canEditSelection =
+    !running && selection !== 'robot' && objects.some((object) => object.key === selection);
   const toolbar = (
     <div
       className="robotics-field-toolbar"
@@ -1659,7 +1676,12 @@ export function RobotFieldEditor({
               aria-pressed={fieldView === id}
               onClick={() => changeFieldView(id)}
             >
-              {observation && id === 'orbit' ? '3D' : label}
+              {id === 'orbit' ? (
+                <FieldPanelIcon name="perspective" />
+              ) : (
+                <StudioIcon name={id === 'top' ? 'top' : 'front'} />
+              )}
+              <span>{observation && id === 'orbit' ? '3D' : label}</span>
             </button>
           ))}
         </div>
@@ -1667,6 +1689,7 @@ export function RobotFieldEditor({
           <button
             type="button"
             aria-label="Отдалить поле"
+            title="Отдалить поле"
             disabled={
               topView
                 ? (cameraControl.camera?.pixelsPerMeter ?? 1) <= FIELD_CAMERA_MIN_SCALE
@@ -1680,6 +1703,7 @@ export function RobotFieldEditor({
           <button
             type="button"
             aria-label="Приблизить поле"
+            title="Приблизить поле"
             disabled={
               topView
                 ? (cameraControl.camera?.pixelsPerMeter ?? 1) >= FIELD_CAMERA_MAX_SCALE
@@ -1720,7 +1744,8 @@ export function RobotFieldEditor({
             disabled={!topView && !spatialReady}
             onClick={fit}
           >
-            Всё поле
+            <StudioIcon name="fit" />
+            <span>Всё поле</span>
           </button>
           <button
             type="button"
@@ -1729,7 +1754,8 @@ export function RobotFieldEditor({
             disabled={!topView && !spatialReady}
             onClick={focusRobot}
           >
-            Робот
+            <FieldPanelIcon name="robot" />
+            <span>Робот</span>
           </button>
           <button
             type="button"
@@ -1739,43 +1765,103 @@ export function RobotFieldEditor({
             disabled={!selection || (!topView && !spatialReady)}
             onClick={focusSelection}
           >
-            Выбор
+            <StudioIcon name="balance" />
+            <span>Выбор</span>
           </button>
-          <label className="robotics-grid-toggle" hidden={observation}>
+          <label className="robotics-grid-toggle" hidden={observation} title="Сетка">
             <input
               type="checkbox"
+              aria-label="Сетка"
               checked={showGrid}
               onChange={(event) => onShowGridChange(event.target.checked)}
             />
+            <StudioIcon name="catalog" />
             Сетка
           </label>
           <label
             className="robotics-grid-toggle"
             hidden={observation}
-            title="Предметы — к сетке; штампы трассы — к плиткам"
+            title="Привязка предметов к сетке и фрагментов трассы к плиткам"
           >
             <input
               type="checkbox"
+              aria-label="Привязка"
               checked={snap}
               disabled={running || !topView}
               onChange={(event) => setSnap(event.target.checked)}
             />
+            <FieldPanelIcon name="snap" />
             Привязка
           </label>
           <button
             type="button"
-            aria-label="Перемещать вид поля"
+            className="studio-field-shortcut studio-field-select"
             hidden={observation}
-            aria-pressed={pan}
-            disabled={!topView}
+            title="Выбирать и перемещать предметы"
+            aria-label="Выбирать предметы"
+            aria-pressed={tool === 'select' && !pan}
+            disabled={running}
             onClick={() => {
               releaseDrag();
+              clearTrace();
+              setPlacement(null);
+              setPan(false);
+              setTool('select');
+            }}
+          >
+            <StudioIcon name="select" />
+            Предметы
+          </button>
+          <button
+            type="button"
+            className="studio-field-pan"
+            aria-label="Перемещать вид поля"
+            title={topView ? 'Перемещать вид поля' : 'Управлять камерой без выбора предметов'}
+            hidden={observation}
+            aria-pressed={pan}
+            disabled={!topView && !spatialReady}
+            onClick={() => {
+              releaseDrag();
+              clearTrace();
+              setPlacement(null);
               setPan((value) => !value);
               setTool('select');
             }}
           >
-            Рука
+            <StudioIcon name="orbit" />
+            <span>Рука</span>
+            <span className="studio-field-pan-caption">Камера</span>
           </button>
+          <div className="studio-field-shortcut studio-field-actions" hidden={observation}>
+            <button
+              type="button"
+              title="Начертить линию на виде сверху"
+              aria-label="Начертить линию"
+              aria-pressed={tool === 'line'}
+              disabled={running || isMaxed('line')}
+              onClick={() => chooseDrawingTool('line')}
+            >
+              <FieldPanelIcon name="trace" />
+            </button>
+            <button
+              type="button"
+              title="Дублировать выделенное"
+              aria-label="Дублировать выделенное"
+              disabled={!canEditSelection}
+              onClick={duplicate}
+            >
+              <FieldPanelIcon name="duplicate" />
+            </button>
+            <button
+              type="button"
+              title="Удалить выделенное"
+              aria-label="Удалить выделенное"
+              disabled={!canEditSelection}
+              onClick={remove}
+            >
+              <FieldPanelIcon name="remove" />
+            </button>
+          </div>
           <div
             className="robotics-field-history"
             role="group"
@@ -1789,7 +1875,7 @@ export function RobotFieldEditor({
               disabled={observation || running || !canUndo}
               onClick={onUndo}
             >
-              <span aria-hidden="true">↶</span>
+              <FieldPanelIcon name="undo" />
               <span>Назад</span>
             </button>
             <button
@@ -1799,7 +1885,7 @@ export function RobotFieldEditor({
               disabled={observation || running || !canRedo}
               onClick={onRedo}
             >
-              <span aria-hidden="true">↷</span>
+              <FieldPanelIcon name="redo" />
               <span>Вперёд</span>
             </button>
           </div>
@@ -1993,7 +2079,7 @@ export function RobotFieldEditor({
                     onControls={registerSpatialControls}
                     onZoom={setSpatialZoom}
                     edit={
-                      active && !observation && !running && fieldView === 'orbit'
+                      active && !observation && !running && !pan && fieldView === 'orbit'
                         ? {
                             begin: (key, start) => {
                               if (
@@ -2030,7 +2116,7 @@ export function RobotFieldEditor({
                         : undefined
                     }
                     onSelect={
-                      observation
+                      observation || pan
                         ? undefined
                         : (key) => {
                             setSelection(canonicalRoboticsObjectKey(world, key));
@@ -2423,23 +2509,7 @@ export function RobotFieldEditor({
                             event.dataTransfer.effectAllowed = 'copy';
                           }}
                           onDragEnd={clearPaletteDrag}
-                          onClick={() => {
-                            setCatalogVariant(variant);
-                            if (card.stamp) setStamp(card.stamp);
-                            releaseDrag();
-                            clearTrace();
-                            setPlacement(null);
-                            setFieldView('top');
-                            setTool(kind);
-                            setSelection(null);
-                            // A selected object's floating inspector must not cover
-                            // pointer gestures when the user starts drawing a new item.
-                            setObjectEditorOpen(false);
-                            setPan(false);
-                            setError(null);
-                            if (window.matchMedia('(max-width: 760px)').matches)
-                              setPropertiesOpen(false);
-                          }}
+                          onClick={() => chooseDrawingTool(kind, variant, card.stamp)}
                         >
                           <span className="robotics-field-palette-art">
                             {frame ? (

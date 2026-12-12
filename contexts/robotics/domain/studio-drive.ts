@@ -2,7 +2,7 @@ import type { RoboticsProject } from './document.js';
 import { createInitialRoboticsProject } from './default-project.js';
 import { measureRoboticsDistance } from './world.js';
 import { generateStudioBlockPython, type StudioBlockWorkspace } from './studio-blocks.js';
-import { lowerStudioCpp } from './studio-cpp.js';
+import { lowerStudioCpp, type SensorComparison, type SensorCondition } from './studio-cpp.js';
 
 export interface StudioDriveProgram {
   readonly active: boolean;
@@ -170,9 +170,55 @@ export function lowerCommand(text: string): string[] {
   }
 }
 
-function renderDriveSketch(setup: string[], loop: string[]): string {
-  const body = (lines: string[]) => lines.map((line) => '  ' + line).join('\n');
-  return `void setup()\n{\n${body([...configure, ...setup])}\n}\n\nvoid loop()\n{\n${body(loop.length ? loop : ['delay(20);'])}\n}\n`;
+// Each compilation owns its pin configuration. Both simple languages use the same
+// distance sampling sequence on the TT and the same branch markers in the simulator.
+export function studioSensors(ping: boolean, motion?: { ev3: boolean }) {
+  let usesSonar = false;
+  function condition(test: SensorCondition): string[] {
+    if (test.kind === 'mark') {
+      if (!motion?.ev3) throw new Error('Датчик цвета S3 доступен только на EV3.');
+      return ['if (studioMark) {'];
+    }
+    if (!Number.isFinite(test.cm) || test.cm < 0 || test.cm > 999)
+      throw new Error('Расстояние задаётся в сантиметрах от 0 до 999.');
+    usesSonar = true;
+    const branch = 'if (studioDistanceCm ' + test.comparison + ' ' + test.cm + ') {';
+    if (motion) return [branch];
+    // Studio returns 999 cm when no echo arrives in 30 ms.
+    return [
+      ...(ping ? ['pinMode(13, OUTPUT);'] : []),
+      'digitalWrite(13, LOW);',
+      'delayMicroseconds(2);',
+      'digitalWrite(13, HIGH);',
+      'delayMicroseconds(10);',
+      'digitalWrite(13, LOW);',
+      ...(ping
+        ? ['pinMode(13, INPUT);', 'studioEchoUs = pulseIn(13, HIGH, 30000);']
+        : ['studioEchoUs = pulseIn(2, HIGH, 30000);']),
+      'studioDistanceCm = studioEchoUs / 58.0;',
+      'if (studioEchoUs == 0) {',
+      'studioDistanceCm = 999;',
+      '}',
+      branch,
+    ];
+  }
+  function sketch(setup: string[], loop: string[]): string {
+    const sonar = usesSonar && !motion;
+    const pins = sonar && !ping ? ['pinMode(13, OUTPUT);', 'pinMode(2, INPUT);'] : [];
+    const declarations = sonar
+      ? 'unsigned long studioEchoUs = 0;\nfloat studioDistanceCm = 999;\n'
+      : '';
+    const body = (lines: string[]) => lines.map((line) => '  ' + line).join('\n');
+    return (
+      declarations +
+      'void setup()\n{\n' +
+      body([...configure, ...pins, ...setup]) +
+      '\n}\n\nvoid loop()\n{\n' +
+      body(loop.length ? loop : ['delay(20);']) +
+      '\n}\n'
+    );
+  }
+  return { condition, sketch };
 }
 
 // Studio v17 executes top-level statements once, and setup/loop on the model clock.
@@ -210,7 +256,7 @@ export function compileStudioDrive(
   let serial = false;
   let loopIndex = 0;
   let cursor = 0;
-  let usesSonar = false;
+  const sensors = studioSensors(ping, motion);
   function suite(destination: string[], indent: number, depth: number) {
     const next = lines[cursor];
     if (!next || next.indent <= indent) throw new Error('Добавьте команды с отступом.');
@@ -226,47 +272,32 @@ export function compileStudioDrive(
     const line = lines[cursor++]!;
     lineNumber = line.line;
     if (depth > 8) throw new Error('Превышен предел вложенности.');
-    const range = /^if +sensors\.distance_cm\(\)\s*(<=|>=|==|<|>)\s*(\d+(?:\.\d+)?)\s*:$/.exec(
-      line.text,
-    );
+    const range =
+      /^if +sensors\.distance_cm\(\)\s*(<=|>=|==|<|>)\s*(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*:$/.exec(
+        line.text,
+      );
     const optical = /^if +sensors\.(?:on_mark|color)\b/.test(line.text);
     if (optical) {
-      if (!motion?.ev3) throw new Error('Датчик цвета S3 доступен только на EV3 в режиме Python.');
+      if (!motion?.ev3) throw new Error('Датчик цвета S3 доступен только на EV3.');
       const color = /^if +sensors\.color\(\)\s*(==|!=)\s*(["'])(#[0-9a-fA-F]{6})\2\s*:$/.exec(
         line.text,
       );
       if (color) destination.push(`if (studioColor ${color[1]} ${color[3].toLowerCase()}) {`);
       else if (/^if +sensors\.on_mark\(\)\s*:$/.test(line.text))
-        destination.push('if (studioMark) {');
+        destination.push(...sensors.condition({ kind: 'mark' }));
       else
         throw new Error(
           'Для S3 используйте if sensors.on_mark(): или if sensors.color() == "#ff0000":',
         );
     }
     if (range) {
-      usesSonar = true;
-      const threshold = Number(range[2]);
-      if (!Number.isFinite(threshold) || threshold > 999)
-        throw new Error('Расстояние задаётся в сантиметрах от 0 до 999.');
-      // The Studio API uses 999 cm when no echo arrives in 30 ms.
-      if (!motion) {
-        if (ping) destination.push('pinMode(13, OUTPUT);');
-        destination.push(
-          'digitalWrite(13, LOW);',
-          'delayMicroseconds(2);',
-          'digitalWrite(13, HIGH);',
-          'delayMicroseconds(10);',
-          'digitalWrite(13, LOW);',
-          ...(ping
-            ? ['pinMode(13, INPUT);', 'studioEchoUs = pulseIn(13, HIGH, 30000);']
-            : ['studioEchoUs = pulseIn(2, HIGH, 30000);']),
-          'studioDistanceCm = studioEchoUs / 58.0;',
-          'if (studioEchoUs == 0) {',
-          'studioDistanceCm = 999;',
-          '}',
-        );
-      }
-      destination.push(`if (studioDistanceCm ${range[1]} ${threshold}) {`);
+      destination.push(
+        ...sensors.condition({
+          kind: 'distance',
+          comparison: range[1] as SensorComparison,
+          cm: Number(range[2]),
+        }),
+      );
     }
     if (range || optical) {
       suite(destination, line.indent, depth + 1);
@@ -350,12 +381,7 @@ export function compileStudioDrive(
     motion?.receive(setup.slice(), loop.slice(), functions.has('loop'));
     if (!functions.has('loop')) setup.push(...stoppedOutputs);
     if (serial) setup.unshift('Serial.begin(9600);');
-    if (usesSonar && !ping && !motion) setup.unshift('pinMode(13, OUTPUT);', 'pinMode(2, INPUT);');
-    const declarations =
-      usesSonar && !motion
-        ? 'unsigned long studioEchoUs = 0;\nfloat studioDistanceCm = 999;\n'
-        : '';
-    return { ok: true, sketch: declarations + renderDriveSketch(setup, loop) };
+    return { ok: true, sketch: sensors.sketch(setup, loop) };
   } catch (error) {
     return {
       ok: false,
@@ -375,8 +401,9 @@ export function compileSelectedProgram(
     )
       return { ok: false, message: 'Некорректный текст простой программы C++.' };
     try {
-      const { setup, loop } = lowerStudioCpp(program.cppSource, lowerCommand);
-      return { ok: true, sketch: renderDriveSketch(setup, loop) };
+      const sensors = studioSensors(ping);
+      const { setup, loop } = lowerStudioCpp(program.cppSource, lowerCommand, sensors.condition);
+      return { ok: true, sketch: sensors.sketch(setup, loop) };
     } catch (error) {
       return {
         ok: false,

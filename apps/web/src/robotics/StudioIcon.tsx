@@ -2,6 +2,35 @@ import type { SVGProps } from 'react';
 
 // Toolbar geometry from the published Studio v29 interface.
 const paths = {
+  check: <path d="m4 12 5 5L20 6" />,
+  more: <path strokeWidth={3} d="M12 5h.01M12 12h.01M12 19h.01" />,
+  fontSize: <path d="M2 19 8 5l6 14m-9-5h6M16 7h6m-3 0v12m-3 0h6" />,
+  expand: <path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6" />,
+  preview: <path d="M3 4h18v16H3ZM11 4v16m3-11 3 3-3 3M5 8h3m-3 4h3" />,
+  cube: <path d="m12 2 9 5v10l-9 5-9-5V7Zm-9 5 9 5 9-5m-9 5v10" />,
+  help: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M9.3 9a2.7 2.7 0 1 1 4.2 2.3c-1 .6-1.5 1-1.5 2.2m0 3h.01" />
+    </>
+  ),
+  undo: <path d="m7 5-5 5 5 5m-5-5h12a6 6 0 0 1 6 6v2" />,
+  redo: <path d="m17 5 5 5-5 5m5-5H10a6 6 0 0 0-6 6v2" />,
+  code: <path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 4l-4 16" />,
+  terminal: (
+    <>
+      <rect x="3" y="4" width="18" height="13" rx="2" />
+      <path d="m6 8 3 2-3 2m6 0h4m-4 5v3m-4 0h8" />
+    </>
+  ),
+  examples: (
+    <>
+      <rect x="3" y="3" width="8" height="8" rx="1" />
+      <rect x="13" y="3" width="8" height="8" rx="1" />
+      <rect x="3" y="13" width="8" height="8" rx="1" />
+      <rect x="13" y="13" width="8" height="8" rx="1" />
+    </>
+  ),
   catalog: (
     <>
       <rect x="3" y="3" width="18" height="18" rx="2" />

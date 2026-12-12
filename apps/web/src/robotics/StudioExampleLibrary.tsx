@@ -1,5 +1,4 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   STUDIO_DRIVE_EXAMPLES,
   generateStudioBlockCpp,
@@ -10,19 +9,19 @@ import {
   type StudioDriveProgram,
 } from '@asa-lab/robotics/document';
 import { StudioProgramMonitor } from './StudioDriveBlocks';
+import { StudioIcon } from './StudioIcon';
 import './studio-examples.css';
 
 const categories = Array.from(new Set(STUDIO_DRIVE_EXAMPLES.map((example) => example.category)));
 
 interface Props {
-  readonly toolsHost?: HTMLElement | null;
   readonly running: boolean;
   readonly mode: NonNullable<StudioDriveProgram['mode']>;
   readonly onApply: (workspace: StudioBlockWorkspace, source: string) => boolean;
 }
 
 /** Program-only opening preserves the project field, assembly and inactive text/blocks. */
-export function StudioExampleLibrary({ toolsHost, running, mode, onApply }: Props) {
+export function StudioExampleLibrary({ running, mode, onApply }: Props) {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<StudioDriveExample | null>(null);
   const [view, setView] = useState<Props['mode']>(mode);
@@ -47,11 +46,11 @@ export function StudioExampleLibrary({ toolsHost, running, mode, onApply }: Prop
     return () => element.close();
   }, [open]);
   useEffect(() => {
-    if (running || !toolsHost) {
+    if (running) {
       setOpen(false);
       setSelected(null);
     }
-  }, [running, toolsHost]);
+  }, [running]);
   useEffect(() => {
     if (!open) return;
     if (selected) dialog.current?.querySelector<HTMLButtonElement>('header button')?.focus();
@@ -84,12 +83,12 @@ export function StudioExampleLibrary({ toolsHost, running, mode, onApply }: Prop
         setOpen(true);
       }}
     >
-      ▦
+      <StudioIcon name="examples" />
     </button>
   );
   return (
     <>
-      {toolsHost ? createPortal(button, toolsHost) : button}
+      {button}
       {open && (
         <dialog
           ref={dialog}

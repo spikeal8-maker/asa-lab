@@ -781,6 +781,14 @@ test('Studio workspace visual matches the field and code layout on desktop and r
   mkdirSync(directory, { recursive: true });
   const viewport = { width: 1440, height: 900 };
   let referenceCard: { x: number; y: number; width: number; height: number } | null = null;
+  type Box = NonNullable<Awaited<ReturnType<Locator['boundingBox']>>>;
+  const expected: Record<string, Box> = {};
+  const capture = async (locator: Locator) => {
+    await expect(locator).toBeVisible();
+    const box = await locator.boundingBox();
+    if (!box) throw new Error('Видимый элемент Studio не получил размеров.');
+    return box;
+  };
   const referenceFile = process.env['ASA_STUDIO_REFERENCE_FILE'];
   if (referenceFile) {
     const referenceContext = await browser.newContext({ viewport });
@@ -813,6 +821,19 @@ test('Studio workspace visual matches the field and code layout on desktop and r
             requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
           );
         });
+        if (section === 'program') {
+          expected.navigation = await capture(reference.locator('.topnav'));
+          expected.play = await capture(reference.locator('.run-control'));
+          expected.language = await capture(reference.locator('select[data-representation]'));
+          expected.categories = await capture(reference.locator('.ps-categories'));
+          const hats = reference.locator('#main-host .blocklyBlockCanvas > g[data-id]:visible');
+          await expect(hats).toHaveCount(2);
+          const positions = [await capture(hats.nth(0)), await capture(hats.nth(1))].sort(
+            (a, b) => a.x - b.x,
+          );
+          expected.start = positions[0]!;
+          expected.loop = positions[1]!;
+        }
         await reference.screenshot({ path: `${directory}/studio-${section}.png` });
       }
     } finally {
@@ -948,7 +969,27 @@ test('Studio workspace visual matches the field and code layout on desktop and r
   );
   expect(geometry.program.width).toBeGreaterThan(viewport.width * 0.5);
   await expect(robot.locator('canvas[data-studio-cad="ready"]')).toBeVisible();
+  geometry.navigation = navigation;
+  geometry.play = await requireBox(shell.getByRole('button', { name: 'Запустить', exact: true }));
+  geometry.language = await requireBox(form);
+  geometry.categories = await requireBox(blocks.getByRole('group', { name: 'Категории блоков' }));
+  geometry.start = await requireBox(blocks.locator('[data-id="studio-start"]'));
+  geometry.loop = await requireBox(blocks.locator('[data-id="studio-forever"]'));
+  await expect(blocks.locator('.studio-block-categories > button')).toHaveText([
+    'Движение',
+    'Датчики',
+    'Управление',
+    'Операторы',
+    'Переменные',
+    'Комментарии',
+  ]);
   await page.screenshot({ path: `${directory}/lab-program.png` });
+  for (const [key, box] of Object.entries(expected)) {
+    geometry['reference-' + key] = box;
+    for (const axis of ['x', 'y', 'width', 'height'] as const) {
+      expect(Math.abs(geometry[key]![axis] - box[axis]), key + ' ' + axis).toBeLessThanOrEqual(2);
+    }
+  }
 
   await shell.getByRole('tab', { name: 'Электроника', exact: true }).click();
   geometry.electronics = await requireBox(shell.locator('#robotics-panel-electronics'));
@@ -1041,8 +1082,14 @@ test('Studio workspace visual keeps common navigation and simulation controls re
       if (name === 'desktop') {
         expect(logo.x + logo.width).toBeLessThanOrEqual(nav.x + 1);
         expect(nav.x + nav.width).toBeLessThanOrEqual(actions.x + 1);
-        expect(actions.x + actions.width).toBeLessThanOrEqual(saveButton.x + 1);
-        expect(Math.abs(centerY(logo) - centerY(actions))).toBeLessThan(5);
+        const row = await bounds(header.locator('.studio-context-toolbar'));
+        const status = await bounds(header.locator('.robotics-header-status'));
+        expect(nav.x + nav.width).toBeLessThanOrEqual(status.x + 1);
+        expect(status.x + status.width).toBeLessThanOrEqual(saveButton.x + 1);
+        expect(actions.y).toBeGreaterThanOrEqual(nav.y + nav.height);
+        expect(row.x + row.width).toBeLessThanOrEqual(actions.x + 1);
+        expect(Math.abs(centerY(row) - centerY(actions))).toBeLessThan(2);
+        expect(actions.x + actions.width).toBeLessThanOrEqual(width);
         expect(Math.abs(centerY(logo) - centerY(nav))).toBeLessThan(5);
       } else {
         expect(nav.y).toBeGreaterThanOrEqual(logo.y + logo.height - 1);
@@ -1136,65 +1183,125 @@ async function drawEv3Stripe(page: Page, original: RoboticsProject, travel: numb
   await expect(field.locator('[data-object-kind="line"]')).toHaveCount(1);
 }
 
-test('Studio simple EV3 Python stops at the actual S3 stripe after account reload', async ({
-  page,
-}) => {
-  test.setTimeout(120000);
-  const { projectId, failures } = await createStudioAccountProject(page, 'Автор задания S3');
-  const original = (await readProject(page, projectId)).draft.document;
-  const tab = (name: string) => page.getByRole('tab', { name, exact: true }).click();
-  const button = (name: string) => page.getByRole('button', { name, exact: true });
-  await tab('Поле');
-  await drawEv3Stripe(page, original, 0.12);
-  await tab('Робот');
-  await page.getByRole('combobox', { name: 'Модель робота', exact: true }).selectOption('ev3');
-  await tab('Код');
-  await page
-    .getByRole('combobox', { name: 'Режим программирования', exact: true })
-    .selectOption('python');
-  await page
-    .locator('.robotics-studio-commands summary')
-    .filter({ hasText: 'Справочник команд' })
-    .click();
-  await button('Остановиться на разметке по S3').click();
-  const savedProject = (await saved(page, projectId)).draft.document;
-  expect(savedProject.studioDrive?.source).toContain('if sensors.on_mark():');
-  expect(savedProject.studioAssembly?.selected).toBe('ev3');
-  const stripe = savedProject.world.field.floorMarks[0];
-  if (stripe?.kind !== 'line') throw Error('В сохранённом поле отсутствует линия S3.');
-  await page.reload();
-  await tab('Поле');
-  await fieldPrimaryButton(page, 'Перспектива').click();
-  const field = page.locator('#robotics-panel-field').getByTestId('robotics-field-spatial').first();
-  await expect(
-    field.locator('canvas[data-studio-assembly="ev3"][data-studio-cad=ready]'),
-  ).toBeVisible({ timeout: 20000 });
-  const sample = () =>
-    field.evaluate((el) => ({
-      time: Number(el.dataset.microseconds),
-      x: Number(el.dataset.xMeters),
-      y: Number(el.dataset.yMeters),
-    }));
-  const origin = await sample();
-  await button('Запустить').click();
-  await expect.poll(async () => (await sample()).time, { timeout: 40000 }).toBeGreaterThan(2400000);
-  const stopped = await sample();
-  expect(stopped.y - origin.y).toBeGreaterThan(0.08);
-  expect(stopped.x).toBeCloseTo(origin.x, 5);
-  expect(Math.abs(stopped.y + 0.04179 - stripe.start.yMeters)).toBeLessThanOrEqual(
-    stripe.widthMeters / 2,
+for (const mode of ['python', 'blocks', 'cpp'] as const) {
+  const title = mode === 'cpp' ? 'C++' : mode === 'python' ? 'Python' : 'blocks';
+  test(
+    'Studio simple EV3 ' + title + ' stops at the actual S3 stripe after account reload',
+    async ({ page }) => {
+      test.setTimeout(120000);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const { projectId, failures } = await createStudioAccountProject(page, 'Автор задания S3');
+      const original = (await readProject(page, projectId)).draft.document;
+      const tab = (name: string) => page.getByRole('tab', { name, exact: true }).click();
+      const button = (name: string) => page.getByRole('button', { name, exact: true });
+      await tab('Поле');
+      await drawEv3Stripe(page, original, 0.12);
+      await tab('Робот');
+      await page.getByRole('combobox', { name: 'Модель робота', exact: true }).selectOption('ev3');
+      await tab('Код');
+      const language = page.getByRole('combobox', { name: 'Режим программирования', exact: true });
+      await language.selectOption(mode === 'cpp' ? 'blocks' : mode);
+      if (mode === 'blocks') {
+        const palette = page.getByRole('region', { name: 'Блоки робота', exact: true });
+        await palette.getByRole('button', { name: 'Датчики', exact: true }).click();
+        await expect(palette.locator('[data-studio-command="studio_if_mark"]')).toBeVisible();
+        await expect(palette.locator('[data-studio-command="asa_serial_print"]')).toHaveCount(0);
+        await palette.getByRole('button', { name: 'Датчики', exact: true }).click();
+      }
+      await button('Справочник команд').click();
+      await button('Остановиться на разметке по S3').click();
+      if (mode !== 'python') {
+        await button('Код из блоков').click();
+        const python = page.getByRole('textbox', { name: 'Python из блоков', exact: true });
+        await expect(python).toHaveValue(/# SPEED = 15/);
+        await expect(python).toHaveValue(/if sensors[.]on_mark[(][)]:/);
+        await page.getByRole('combobox', { name: 'Язык кода рядом с блоками' }).selectOption('cpp');
+        await expect(page.getByRole('textbox', { name: 'C++ из блоков', exact: true })).toHaveValue(
+          /sensors[.]on_mark[(][)]/,
+        );
+        await button('Код из блоков').click();
+        if (mode === 'cpp') await language.selectOption(mode);
+      }
+      const savedProject = (await saved(page, projectId)).draft.document;
+      expect(savedProject.studioDrive?.mode).toBe(mode);
+      if (mode === 'python')
+        expect(savedProject.studioDrive?.source).toContain('if sensors.on_mark():');
+      else if (mode === 'cpp')
+        expect(savedProject.studioDrive?.cppSource).toContain('sensors.on_mark()');
+      else {
+        for (const type of ['studio_if_mark', 'studio_math', 'studio_get', 'studio_set']) {
+          expect(JSON.stringify(savedProject.studioDrive?.workspace)).toContain(type);
+        }
+        const canvas = page.locator(
+          '.robotics-studio-blocks svg.blocklySvg > .blocklyWorkspace > .blocklyBlockCanvas',
+        );
+        await expect
+          .poll(async () => {
+            const first = await canvas.locator('[data-id="studio-start"]').boundingBox();
+            const loop = await canvas.locator('[data-id="studio-forever"]').boundingBox();
+            return Boolean(
+              first &&
+              loop &&
+              (loop.x >= first.x + first.width + 8 || loop.y >= first.y + first.height + 8),
+            );
+          })
+          .toBe(true);
+        await page.screenshot({
+          path: 'e2e/artifacts/robotics-studio-workspace/lab-s3-program.png',
+        });
+      }
+      expect(savedProject.studioAssembly?.selected).toBe('ev3');
+      const stripe = savedProject.world.field.floorMarks[0];
+      if (stripe?.kind !== 'line') throw Error('В сохранённом поле отсутствует линия S3.');
+      await page.reload();
+      await tab('Поле');
+      await fieldPrimaryButton(page, 'Перспектива').click();
+      const field = page
+        .locator('#robotics-panel-field')
+        .getByTestId('robotics-field-spatial')
+        .first();
+      await expect(
+        field.locator('canvas[data-studio-assembly="ev3"][data-studio-cad=ready]'),
+      ).toBeVisible({ timeout: 20000 });
+      const sample = () =>
+        field.evaluate((el) => ({
+          time: Number(el.dataset.microseconds),
+          x: Number(el.dataset.xMeters),
+          y: Number(el.dataset.yMeters),
+        }));
+      const s3 = page.locator(
+        '#robotics-panel-robot .studio-robot-readout output[aria-label="Датчик S3"]',
+      );
+      await expect(s3).toHaveAttribute('data-surface', 'floor');
+      const origin = await sample();
+      await button('Запустить').click();
+      await expect
+        .poll(async () => (await sample()).time, { timeout: 40000 })
+        .toBeGreaterThan(2400000);
+      const stopped = await sample();
+      expect(stopped.y - origin.y).toBeGreaterThan(0.08);
+      expect(stopped.x).toBeCloseTo(origin.x, 5);
+      expect(Math.abs(stopped.y + 0.04179 - stripe.start.yMeters)).toBeLessThanOrEqual(
+        stripe.widthMeters / 2,
+      );
+      await expect
+        .poll(async () => (await sample()).time, { timeout: 10000 })
+        .toBeGreaterThan(stopped.time + 400000);
+      expect((await sample()).y).toBeCloseTo(stopped.y, 5);
+      await expect(s3).toHaveAttribute('data-surface', 'mark');
+      await button('Остановить').click();
+      await page.screenshot({
+        path:
+          EVIDENCE + (mode === 'python' ? '/ev3-s3-stripe.png' : '/ev3-s3-stripe-' + mode + '.png'),
+      });
+      await button('Сбросить').click();
+      await expect.poll(sample).toEqual(origin);
+      await expect(s3).toHaveAttribute('data-surface', 'floor');
+      expect((await readProject(page, projectId)).draft.document).toEqual(savedProject);
+      failures.assertEmpty();
+    },
   );
-  await expect
-    .poll(async () => (await sample()).time, { timeout: 10000 })
-    .toBeGreaterThan(stopped.time + 400000);
-  expect((await sample()).y).toBeCloseTo(stopped.y, 5);
-  await button('Остановить').click();
-  await page.screenshot({ path: EVIDENCE + '/ev3-s3-stripe.png' });
-  await button('Сбросить').click();
-  await expect.poll(sample).toEqual(origin);
-  expect((await readProject(page, projectId)).draft.document).toEqual(savedProject);
-  failures.assertEmpty();
-});
+}
 
 test('Studio workspace visual inspects real robot assemblies and articulates a stationary arm', async ({
   page,
@@ -1707,6 +1814,73 @@ async function runStudioDriveOnField(
   return { before, driving, stopped, settled };
 }
 
+test('Studio simple blocks expose six palettes and keep arithmetic through undo, redo and reload', async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { projectId, failures } = await createStudioAccountProject(page, 'Автор вычислений');
+  const code = page.getByRole('tab', { name: 'Код', exact: true });
+  await code.click();
+  await page
+    .getByRole('combobox', { name: 'Режим программирования', exact: true })
+    .selectOption('blocks');
+  const workspace = page.getByRole('region', { name: 'Блоки робота', exact: true });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  for (const [name, type] of Object.entries({
+    Движение: 'robot_motors',
+    Датчики: 'studio_if_distance',
+    Управление: 'asa_wait',
+    Операторы: 'studio_math',
+    Комментарии: 'asa_comment',
+    Переменные: 'studio_set',
+  })) {
+    const category = workspace.getByRole('button', { name, exact: true });
+    await category.click();
+    await expect(category).toHaveAttribute('aria-expanded', 'true');
+    await expect(workspace.locator('[data-studio-command="' + type + '"]')).toBeVisible();
+    if (name === 'Датчики')
+      await expect(workspace.locator('[data-studio-command="studio_if_mark"]')).toHaveCount(0);
+  }
+  await workspace.locator('[data-studio-command="studio_set"]').press('Enter');
+  const preview = page.getByRole('textbox', { name: 'Python из блоков', exact: true });
+  await button('Код из блоков').click();
+  await expect(preview).toHaveValue(/# SPEED = 40/);
+  await button('Отменить последнее изменение').click();
+  await expect(preview).not.toHaveValue(/# SPEED/);
+  await button('Повторить последнее изменение').click();
+  await expect(preview).toHaveValue(/# SPEED = 40/);
+  await button('Код из блоков').click();
+  await workspace.locator('summary[aria-label="Вставить блок в стек"]').click();
+  const command = workspace.getByRole('combobox', { name: 'Команда', exact: true });
+  await command.selectOption('studio_math');
+  await expect(
+    workspace.getByRole('combobox', { name: 'Числовой вход', exact: true }),
+  ).toBeEnabled();
+  await workspace.getByRole('button', { name: 'Добавить блок', exact: true }).click();
+  await workspace.getByRole('button', { name: 'Закрыть', exact: true }).click();
+  const savedProgram = (await saved(page, projectId)).draft.document.studioDrive;
+  expect(JSON.stringify(savedProgram?.workspace)).toContain('studio_math');
+  await expect(button('Отменить последнее изменение')).toBeEnabled();
+  await page.reload();
+  await code.click();
+  await button('Код из блоков').click();
+  await expect(preview).toHaveValue(/# SPEED = 40/);
+  expect((await readProject(page, projectId)).draft.document.studioDrive).toEqual(savedProgram);
+  await button('Код из блоков').click();
+  await workspace.getByRole('button', { name: 'Переменные', exact: true }).click();
+  await workspace.locator('[data-studio-command="studio_change"]').press('Enter');
+  await expect(button('Отменить последнее изменение')).toBeEnabled();
+  await button('Справочник команд').click();
+  page.once('dialog', (dialog) => dialog.accept());
+  await button('Остановиться перед препятствием').click();
+  await expect(button('Отменить последнее изменение')).toBeDisabled();
+  await expect(button('Повторить последнее изменение')).toBeDisabled();
+  await button('Код из блоков').click();
+  await expect(preview).toHaveValue(/sensors[.]distance_cm[(][)] <= 60/);
+  failures.assertEmpty();
+});
+
 test('Studio simple blocks save their connected program and drive the account robot', async ({
   page,
 }) => {
@@ -1722,7 +1896,7 @@ test('Studio simple blocks save their connected program and drive the account ro
   const preview = page.getByRole('textbox', { name: 'Python из блоков', exact: true });
   async function showGenerated() {
     if (!(await preview.isVisible())) {
-      await page.locator('summary').filter({ hasText: 'Python из блоков' }).click();
+      await page.getByRole('button', { name: 'Код из блоков', exact: true }).click();
     }
   }
   const empty = 'def setup():\n    pass\n\ndef loop():\n    pass';
