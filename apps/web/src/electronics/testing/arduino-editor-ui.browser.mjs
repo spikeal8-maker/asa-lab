@@ -284,6 +284,9 @@ try {
     await page.waitForFunction(() =>
       window.fixture.S.common.getMainWorkspace()?.getBlockById('loop'),
     );
+    // Keep one touch session until the context closes. Detaching mid-test
+    // resets Chromium's coarse-pointer emulation on this page.
+    const native = mobile ? await context.newCDPSession(page) : null;
     for (const category of ['data', 'variables', 'input', 'control', 'output']) {
       await page.getByRole('tab', { name: category, exact: true })[mobile ? 'tap' : 'click']();
       await page.waitForFunction(
@@ -309,7 +312,7 @@ try {
         await page.mouse.move(80, 350);
         await page.mouse.wheel(0, 30000);
       } else {
-        const native = await context.newCDPSession(page);
+        let priorY = before.y;
         for (let swipe = 0; swipe < 18; swipe++) {
           await native.send('Input.dispatchTouchEvent', {
             type: 'touchStart',
@@ -320,7 +323,15 @@ try {
               type: 'touchMove',
               touchPoints: [{ x: 2, y: 440 - step * 35 }],
             });
+          // End the drag with a stationary finger. Chromium can consume the
+          // next tap to cancel a fling when the last move ends at full speed.
+          await page.waitForTimeout(140);
           await native.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          const currentY = await page.evaluate(
+            () => window.fixture.S.common.getMainWorkspace().getFlyout().getWorkspace().scrollY,
+          );
+          if (currentY === priorY) break;
+          priorY = currentY;
         }
       }
       await page.waitForTimeout(80);
@@ -551,8 +562,8 @@ try {
         const w = window.fixture.S.common.getMainWorkspace().getFlyout().getWorkspace();
         w.scroll(w.scrollX, 0);
       });
-      if (mobile && true) {
-        const touch = await context.newCDPSession(page);
+      {
+        const touch = native;
         await touch.send('Input.dispatchTouchEvent', {
           type: 'touchStart',
           touchPoints: [{ x: 2, y: 450 }],
@@ -594,6 +605,16 @@ try {
       if (mobile) await page.touchscreen.tap(point.x, point.y);
       else await page.mouse.click(point.x, point.y);
       await page.waitForSelector('.blocklyMenuItem');
+      // Measure the final hit boxes after Blockly slides the menu into place.
+      await page.locator('.blocklyDropDownDiv:visible').evaluate(async (menu) => {
+        await Promise.all(
+          menu.getAnimations({ subtree: true }).map((animation) => animation.finished),
+        );
+      });
+      assert.equal(
+        await page.evaluate(() => window.matchMedia('(pointer: coarse)').matches),
+        mobile,
+      );
       const menu = await page
         .locator('.blocklyMenuItem')
         .evaluateAll((nodes) =>
