@@ -1060,9 +1060,22 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
   test.setTimeout(150_000);
   const directory = 'e2e/artifacts/robotics-studio-workspace';
   mkdirSync(directory, { recursive: true });
+  const modelRequests: string[] = [];
+  page.on('request', (request) => {
+    const file = new URL(request.url()).pathname.split('/').pop()!;
+    if (/^studio-.*\.glb$/.test(file)) modelRequests.push(file);
+  });
   const { projectId, failures } = await createStudioAccountProject(page, 'Автор сборки робота');
   const original = (await readProject(page, projectId)).draft.document;
   await page.getByRole('tab', { name: 'Поле', exact: true }).click();
+  await expect(
+    page.locator('#robotics-panel-field canvas[data-studio-cad=ready]').first(),
+  ).toBeVisible({ timeout: 20000 });
+  await expect
+    .poll(() => modelRequests.some((file) => file.startsWith('studio-tt-lod-')))
+    .toBe(true);
+  const coldStart = [...modelRequests];
+  expect(coldStart.filter((file) => !/^studio-tt-(?:distant|lod)-/.test(file))).toEqual([]);
   await fieldPrimaryButton(page, 'Сверху').click();
   await page.getByRole('button', { name: 'Показать поле целиком', exact: true }).click();
   await showObjectCatalog(page, 'Трасса');
@@ -1103,6 +1116,7 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
   const canvas = inspector.locator('canvas[data-assembly-ready="true"]');
   const ev3 = inspector.getByRole('region', { name: 'Ручная проверка колёс EV3' });
   const sensor = ev3.getByLabel('Цвет под датчиком S3', { exact: true });
+  expect(modelRequests.filter((file) => /^studio-(ev3|round)-/.test(file))).toEqual([]);
   await model.selectOption('ev3');
   await expect(canvas).toHaveAttribute('data-assembly-preset', 'ev3', { timeout: 20_000 });
   const baseline = (await saved(page, projectId)).draft;
@@ -1189,6 +1203,42 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
   await expect(lift).toHaveValue('0');
   await expect(sensor).toHaveAttribute('data-surface', 'floor');
   await page.setViewportSize(desktopViewport);
+
+  // A fresh document may download EV3 again. In the same document the
+  // inspector and the field must share one decoded asset, even with HTTP cache off.
+  const beforeField = modelRequests.length;
+  await page.getByRole('tab', { name: 'Поле', exact: true }).click();
+  await fieldPrimaryButton(page, 'Перспектива').click();
+  await expect(
+    page
+      .locator('#robotics-panel-field canvas[data-studio-assembly="ev3"][data-studio-cad=ready]')
+      .first(),
+  ).toBeVisible({ timeout: 20000 });
+  await page.getByRole('tab', { name: 'Робот', exact: true }).click();
+  await expect(canvas).toHaveAttribute('data-assembly-preset', 'ev3', { timeout: 20000 });
+  const requestsOnReturn = modelRequests.slice(beforeField);
+  const transfers = await page.evaluate(() =>
+    performance
+      .getEntriesByType('resource')
+      .filter((entry) => entry.name.endsWith('.glb'))
+      .map((entry) => {
+        const r = entry as PerformanceResourceTiming;
+        return {
+          file: new URL(r.name).pathname.split('/').pop(),
+          bytes: r.encodedBodySize,
+          transfer: r.transferSize,
+          ms: Math.round(r.duration),
+        };
+      }),
+  );
+  writeFileSync(
+    directory + '/robot-model-transfers.json',
+    JSON.stringify({ coldStart, modelRequests, requestsOnReturn, transfers }, null, 2),
+  );
+  expect(
+    modelRequests.slice(0, beforeField).filter((file) => /^studio-ev3-/.test(file)),
+  ).toHaveLength(2);
+  expect(requestsOnReturn.filter((file) => /^studio-ev3-/.test(file))).toEqual([]);
 
   for (const preset of ['user', 'round', 'arm-parallel', 'arm-articulated']) {
     await model.selectOption(preset);
