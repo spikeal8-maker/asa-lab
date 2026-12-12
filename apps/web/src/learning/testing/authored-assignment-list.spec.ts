@@ -174,6 +174,15 @@ describe('V-UX2A authored assignment list', () => {
       await flush();
     });
     await act(async () => findButton('Новое задание')?.click());
+    const kind = container.querySelector<HTMLSelectElement>('[aria-label="Тип задания"]');
+    expect(kind?.value).toBe('project');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(
+        kind,
+        'manual',
+      );
+      kind?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
     const title = container.querySelector<HTMLTextAreaElement>('[aria-label="Название задания"]');
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
@@ -549,7 +558,44 @@ describe('V-UX2A authored assignment list', () => {
     vi.spyOn(api, 'listClassrooms').mockResolvedValue({
       ok: true,
       status: 200,
-      data: { items: [], meta: { total: 0 } },
+      data: { items: [classroom()], meta: { total: 1 } },
+    });
+    const seat = {
+      id: 'pupil-1',
+      displayLabel: 'Аня',
+      status: 'active' as const,
+      studentCode: null,
+      loginHandle: null,
+      loginMethod: 'account' as const,
+      safeMode: false,
+      avatarKey: null,
+      lastActiveAt: null,
+      createdAt: classroom().createdAt,
+    };
+    const roster = vi
+      .spyOn(api, 'listClassroomRoster')
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        error: { code: 'unavailable', message: 'Список временно недоступен' },
+      })
+      .mockResolvedValue({
+        ok: true,
+        status: 200,
+        data: {
+          items: [seat, { ...seat, id: 'pupil-2', displayLabel: 'Иван', status: 'suspended' }],
+        },
+      });
+    const assign = vi.spyOn(api, 'assignLearningActivity').mockResolvedValue({
+      ok: true,
+      status: 201,
+      data: {
+        assignmentId: 'a',
+        activityRunId: 'b',
+        audienceId: 'c',
+        assignedCount: 1,
+        reused: false,
+      },
     });
 
     container = document.createElement('div');
@@ -592,7 +638,7 @@ describe('V-UX2A authored assignment list', () => {
     expect(container.textContent).toContain('task.pdf · ожидает сохранения');
     expect(findButton('Назначить')?.disabled).toBe(true);
 
-    vi.mocked(window.confirm).mockReturnValueOnce(false);
+    expect(findButton('Создать задание')?.disabled).toBe(true);
     await act(async () => {
       findButton('Создать задание')?.click();
       await flush();
@@ -600,15 +646,14 @@ describe('V-UX2A authored assignment list', () => {
     expect(create).not.toHaveBeenCalled();
     expect(container.textContent).toContain('task.pdf · ожидает сохранения');
 
-    await act(async () => findButton('Настройки')?.click());
-    const medium = container.querySelector<HTMLSelectElement>('[aria-label="Среда проекта"]');
+    const medium = container.querySelector<HTMLSelectElement>('[aria-label="Среда задания"]');
+    expect(medium).not.toBeNull();
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(
         medium,
         'electronics',
       );
       medium?.dispatchEvent(new Event('change', { bubbles: true }));
-      findButton('Закрыть настройки')?.click();
     });
     await act(async () => {
       findButton('Назначить')?.click();
@@ -627,8 +672,50 @@ describe('V-UX2A authored assignment list', () => {
       'task.pdf',
       expect.stringMatching(/^data:application\/pdf;base64,/),
     );
-    expect(publish).toHaveBeenCalledWith(draftId, 3, expect.any(String));
-    expect(container.querySelector('.teacher-assign-dialog')).not.toBeNull();
+    expect(publish).not.toHaveBeenCalled();
+    await act(async () => findButton('Отмена')?.click());
+    expect(container.querySelector('.teacher-assign-dialog')).toBeNull();
+    expect(publish).not.toHaveBeenCalled();
+    await act(async () => {
+      findButton('Назначить')?.click();
+      await flush();
+    });
+    const modal = container.querySelector<HTMLElement>('.teacher-assign-dialog')!;
+    await act(async () => modal.querySelector<HTMLInputElement>('input[type=checkbox]')?.click());
+    expect(roster).not.toHaveBeenCalled();
+    await act(async () => {
+      modal.querySelectorAll<HTMLInputElement>('input[type=radio]')[1]?.click();
+      await flush();
+    });
+    expect(modal.textContent).toContain('Список временно недоступен');
+    expect(findButton('Опубликовать и назначить')?.disabled).toBe(true);
+    await act(async () => {
+      findButton('Повторить')?.click();
+      await flush();
+    });
+    expect(modal.textContent).toContain('Аня');
+    expect(modal.textContent).not.toContain('Иван');
+    expect(publish).not.toHaveBeenCalled();
+    expect(findButton('Опубликовать и назначить')?.disabled).toBe(true);
+    await act(async () =>
+      modal.querySelector<HTMLInputElement>('.teacher-recipient-list input')?.click(),
+    );
+    await act(async () => {
+      findButton('Опубликовать и назначить')?.click();
+      await flush();
+    });
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(publish).toHaveBeenCalledWith(draftId, 3, `publish:${draftId}:3`);
+    expect(assign).toHaveBeenCalledWith(
+      classroom().id,
+      expect.objectContaining({
+        activityVersionId: publishedId,
+        seatIds: ['pupil-1'],
+        audienceType: 'named_learners',
+        dueAt: null,
+      }),
+    );
+    expect(container.querySelector('.teacher-assign-dialog')).toBeNull();
   });
 
   it('retries only the failed classroom after partial assignment', async () => {
@@ -682,6 +769,16 @@ describe('V-UX2A authored assignment list', () => {
         meta: { total: 2 },
       },
     });
+    const publish = vi.spyOn(api, 'publishAuthoredActivity').mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        id: activityVersionId,
+        versionNumber: 1,
+        contentDigest: 'c'.repeat(64),
+        reused: true,
+      },
+    });
     const success = {
       ok: true,
       status: 201,
@@ -731,10 +828,10 @@ describe('V-UX2A authored assignment list', () => {
     const classroomCheckboxes = modal?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
     expect(classroomCheckboxes?.length).toBe(2);
     await act(async () => {
-      const date = modal?.querySelector<HTMLInputElement>('input[type="date"]');
+      const date = modal?.querySelector<HTMLInputElement>('input[type="datetime-local"]');
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
         date,
-        '2026-10-15',
+        '2026-10-15T18:00',
       );
       date?.dispatchEvent(new Event('input', { bubbles: true }));
       date?.dispatchEvent(new Event('change', { bubbles: true }));
@@ -744,7 +841,7 @@ describe('V-UX2A authored assignment list', () => {
     });
 
     const modalAssign = [...(modal?.querySelectorAll('button') ?? [])].find(
-      (button) => button.textContent?.trim() === 'Назначить',
+      (button) => button.textContent?.trim() === 'Опубликовать и назначить',
     );
     expect(modalAssign).toBeDefined();
     await act(async () => {
@@ -759,14 +856,17 @@ describe('V-UX2A authored assignment list', () => {
         activityVersionId,
         audienceType: 'whole_class',
         seatIds: [],
-        dueAt: expect.any(String),
+        dueAt: new Date('2026-10-15T18:00').toISOString(),
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         requestId: expect.any(String),
       }),
     );
     expect(container.querySelector('.teacher-assign-dialog')).not.toBeNull();
     expect(modal?.textContent).toContain('Назначено в 1 из 2 классов');
     expect(classroomCheckboxes?.[0]?.disabled).toBe(true);
-    expect(modal?.querySelector<HTMLInputElement>('input[type="date"]')?.disabled).toBe(true);
+    expect(modal?.querySelector<HTMLInputElement>('input[type="datetime-local"]')?.disabled).toBe(
+      true,
+    );
     await act(async () => {
       modal?.querySelector<HTMLButtonElement>('[aria-label="Закрыть"]')?.click();
       findButton('Назначить')?.click();
@@ -777,15 +877,19 @@ describe('V-UX2A authored assignment list', () => {
     expect(
       reopened?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[0]?.disabled,
     ).toBe(true);
-    expect(reopened?.querySelector<HTMLInputElement>('input[type="date"]')?.disabled).toBe(true);
+    expect(
+      reopened?.querySelector<HTMLInputElement>('input[type="datetime-local"]')?.disabled,
+    ).toBe(true);
     await act(async () => {
       [...(reopened?.querySelectorAll('button') ?? [])]
-        .find((button) => button.textContent?.trim() === 'Назначить')
+        .find((button) => button.textContent?.trim() === 'Повторить выдачу')
         ?.click();
       await flush();
       await flush();
     });
+    expect(publish).toHaveBeenCalledTimes(1);
     expect(assign).toHaveBeenCalledTimes(3);
+    expect(assign.mock.calls[2]).toEqual(assign.mock.calls[1]);
     expect(assign.mock.calls[2]?.[0]).toBe('88888888-8888-4888-8888-888888888888');
     expect(assign.mock.calls[2]?.[1].requestId).toBe(assign.mock.calls[1]?.[1].requestId);
     expect(assign.mock.calls[2]?.[1].dueAt).toBe(assign.mock.calls[1]?.[1].dueAt);

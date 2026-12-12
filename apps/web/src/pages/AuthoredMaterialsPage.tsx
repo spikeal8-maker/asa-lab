@@ -6,11 +6,15 @@ import {
   type AuthoredActivityDraft,
   type AuthoredActivityLearnerPreview,
   type Classroom,
+  type ClassroomStudentSeat,
   type ModuleSummary,
 } from '../api';
 import { GrowingTextarea } from '../components/GrowingTextarea';
 import { AssignmentView } from '../components/AssignmentView';
 import { AuthoredTaskBlocksEditor } from '../components/AuthoredTaskBlocksEditor';
+import { publishForAssignment, type AssignmentDraft } from '../learning/prepare-assignment';
+import { assignmentDateTime } from '../learning/assignment-date-time';
+import { newClientId } from '../client-id';
 import './assignment-library.css';
 
 async function readDraftImage(file: File): Promise<string> {
@@ -157,6 +161,9 @@ function LearnerPreviewPanel({
 
 interface AssignmentAttempt {
   selected: Set<string>;
+  seats: Map<string, string[]>;
+  versionId?: string;
+  timeZone?: string;
   dueDate: string;
   submittedDueAt: string | null | undefined;
   completed: Map<string, number>;
@@ -185,6 +192,7 @@ async function saveTaskPdf(id: string, revision: number, file: File, dataUrl?: s
 function newAssignmentAttempt(): AssignmentAttempt {
   return {
     selected: new Set(),
+    seats: new Map(),
     dueDate: '',
     submittedDueAt: undefined,
     completed: new Map(),
@@ -192,72 +200,201 @@ function newAssignmentAttempt(): AssignmentAttempt {
   };
 }
 
+function AssignmentRecipients({
+  classroom,
+  seats,
+  onChange,
+}: {
+  readonly classroom: Classroom;
+  readonly seats: string[] | undefined;
+  readonly onChange: (seats: string[] | undefined) => void;
+}): JSX.Element {
+  const [roster, setRoster] = useState<ClassroomStudentSeat[] | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [error, setError] = useState('');
+  const named = seats !== undefined;
+  useEffect(() => {
+    if (!named) return;
+    let active = true;
+    setError('');
+    setRoster(null);
+    void api.listClassroomRoster(classroom.id).then((result) => {
+      if (!active) return;
+      if (result.ok)
+        setRoster(
+          result.data.items.filter(
+            (student) => student.status === 'active' || student.status === 'issued',
+          ),
+        );
+      else setError(result.error.message || 'Не удалось загрузить учеников.');
+    });
+    return () => {
+      active = false;
+    };
+  }, [classroom.id, named, retry]);
+
+  return (
+    <div
+      className="teacher-class-recipients"
+      role="group"
+      aria-label={`Получатели в классе ${classroom.title}`}
+    >
+      <label>
+        <input
+          type="radio"
+          name={classroom.id}
+          checked={!named}
+          onChange={() => onChange(undefined)}
+        />
+        Весь класс
+      </label>
+      <label>
+        <input type="radio" name={classroom.id} checked={named} onChange={() => onChange([])} />
+        Выбранные ученики
+      </label>
+      {seats && (
+        <div className="teacher-recipient-list">
+          {error ? (
+            <p role="alert">
+              {error}{' '}
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setRetry((current) => current + 1)}
+              >
+                Повторить
+              </button>
+            </p>
+          ) : roster === null ? (
+            <p role="status">Загружаем учеников…</p>
+          ) : !roster.length ? (
+            <p>В классе нет доступных учеников.</p>
+          ) : (
+            roster.map((student) => (
+              <label key={student.id}>
+                <input
+                  type="checkbox"
+                  checked={seats.includes(student.id)}
+                  onChange={(event) =>
+                    onChange(
+                      event.target.checked
+                        ? [...seats, student.id].sort()
+                        : seats.filter((id) => id !== student.id),
+                    )
+                  }
+                />
+                {student.displayLabel}
+              </label>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AssignmentAssignDialog({
-  title,
-  versionId,
+  draft,
   attempt,
   onClose,
   onAssigned,
+  onPublished,
+  onBusyChange,
 }: {
-  readonly title: string;
-  readonly versionId: string;
+  readonly draft: AssignmentDraft;
   readonly attempt: AssignmentAttempt;
   readonly onClose: () => void;
   readonly onAssigned: (message: string) => void;
+  readonly onPublished: (versionId: string) => void;
+  readonly onBusyChange: (busy: boolean) => void;
 }): JSX.Element {
   const [classrooms, setClassrooms] = useState<Classroom[] | null>(null);
   const [selected, setSelected] = useState<Set<string>>(attempt.selected);
+  const [seats, setSeats] = useState(attempt.seats);
   const [dueDate, setDueDate] = useState(attempt.dueDate);
-  const [submittedDueAt, setSubmittedDueAt] = useState<string | null | undefined>(
-    attempt.submittedDueAt,
-  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
+  const mounted = useRef(false);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const locked = attempt.submittedDueAt !== undefined;
+  const valid =
+    selected.size > 0 &&
+    [...selected].every(
+      (id) =>
+        attempt.completed.has(id) ||
+        (classrooms?.some((classroom) => classroom.id === id) && seats.get(id)?.length !== 0),
+    );
+
+  useEffect(() => {
+    mounted.current = true;
+    closeButton.current?.focus();
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
     void api.listClassrooms().then((result) => {
       if (!active) return;
       if (result.ok) setClassrooms(result.data.items.filter((item) => item.archivedAt === null));
-      else {
-        setClassrooms([]);
-        setError(result.error.message || 'Классы временно недоступны.');
-      }
+      else setLoadError(result.error.message || 'Классы временно недоступны.');
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [retry]);
+
+  function changeBusy(value: boolean) {
+    setBusy(value);
+    onBusyChange(value);
+  }
 
   async function assign(): Promise<void> {
-    if (busy || selected.size === 0) return;
-    setBusy(true);
-    setError(null);
-    // An idempotent retry must repeat the same dueAt for every classroom.
-    const dueAt =
-      submittedDueAt === undefined
-        ? dueDate
-          ? new Date(`${dueDate}T23:59:59`).toISOString()
-          : null
-        : submittedDueAt;
-    if (submittedDueAt === undefined) {
-      attempt.submittedDueAt = dueAt;
-      setSubmittedDueAt(dueAt);
+    if (busy || !valid) return;
+    const date =
+      attempt.submittedDueAt !== undefined && attempt.timeZone
+        ? { ok: true as const, instant: attempt.submittedDueAt, timeZone: attempt.timeZone }
+        : assignmentDateTime(dueDate);
+    if (!date.ok) {
+      setError(date.message);
+      return;
     }
+    changeBusy(true);
+    setError(null);
+    if (!attempt.versionId) {
+      const result = await publishForAssignment(draft);
+      if (!mounted.current) return;
+      if (!result.ok) {
+        setError(result.error.message || 'Не удалось опубликовать задание.');
+        changeBusy(false);
+        return;
+      }
+      attempt.versionId = result.data.id;
+      onPublished(attempt.versionId);
+    }
+    // A retry reuses the same version, audience, instant and idempotency key.
+    attempt.submittedDueAt = date.instant;
+    attempt.timeZone = date.timeZone;
     const targets = [...selected].filter((id) => !attempt.completed.has(id));
     for (const classroomId of targets) {
       let requestId = attempt.requestIds.get(classroomId);
       if (!requestId) {
-        requestId = crypto.randomUUID();
+        requestId = newClientId();
         attempt.requestIds.set(classroomId, requestId);
       }
+      const seatIds = seats.get(classroomId);
       const result = await api.assignLearningActivity(classroomId, {
-        activityVersionId: versionId,
-        audienceType: 'whole_class',
-        seatIds: [],
-        dueAt,
+        activityVersionId: attempt.versionId,
+        audienceType: seatIds ? 'named_learners' : 'whole_class',
+        seatIds: seatIds ?? [],
+        dueAt: date.instant,
+        timeZone: date.timeZone,
         requestId,
       });
+      if (!mounted.current) return;
       if (!result.ok) {
         const done = attempt.completed.size;
         setError(
@@ -265,12 +402,12 @@ function AssignmentAssignDialog({
             ? `Назначено в ${done} из ${selected.size} классов. Для остальных повторите назначение. ${result.error.message || ''}`
             : result.error.message || 'Не удалось назначить задание. Повторите попытку.',
         );
-        setBusy(false);
+        changeBusy(false);
         return;
       }
       attempt.completed.set(classroomId, result.data.assignedCount);
     }
-    setBusy(false);
+    changeBusy(false);
     const assigned = [...attempt.completed.values()].reduce((sum, value) => sum + value, 0);
     onAssigned(
       attempt.completed.size === 1
@@ -286,16 +423,21 @@ function AssignmentAssignDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="assign-dialog-title"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && !busy) onClose();
+        }}
       >
         <header>
           <div>
             <span>Назначение</span>
-            <h2 id="assign-dialog-title">{title || 'Задание'}</h2>
+            <h2 id="assign-dialog-title">{draft.title || 'Задание'}</h2>
           </div>
           <button
             type="button"
+            ref={closeButton}
             className="teacher-icon-button"
             aria-label="Закрыть"
+            disabled={busy}
             onClick={onClose}
           >
             ×
@@ -303,59 +445,109 @@ function AssignmentAssignDialog({
         </header>
 
         <div className="teacher-assign-body">
-          <fieldset>
+          <p className="teacher-muted">
+            {locked
+              ? 'Версия опубликована. Повторная выдача затронет только оставшиеся классы.'
+              : 'После подтверждения ученики получат сохранённую версию задания.'}
+          </p>
+          <fieldset disabled={busy}>
             <legend>Кому</legend>
-            {classrooms === null ? (
+            {loadError ? (
+              <p role="alert">
+                {loadError}{' '}
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => {
+                    setLoadError(null);
+                    setRetry((current) => current + 1);
+                  }}
+                >
+                  Повторить
+                </button>
+              </p>
+            ) : classrooms === null ? (
               <p role="status">Загружаем классы…</p>
             ) : classrooms.length === 0 ? (
               <p className="teacher-muted">Нет активных классов.</p>
             ) : (
               <div className="teacher-class-picker">
                 {classrooms.map((classroom) => (
-                  <label key={classroom.id}>
-                    <input
-                      type="checkbox"
-                      checked={selected.has(classroom.id)}
-                      disabled={attempt.completed.has(classroom.id)}
-                      onChange={(event) =>
-                        setSelected((current) => {
-                          const next = new Set(current);
+                  <div key={classroom.id} className="teacher-class-choice">
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={selected.has(classroom.id)}
+                        disabled={locked}
+                        onChange={(event) => {
+                          const next = new Set(selected);
                           if (event.target.checked) next.add(classroom.id);
-                          else next.delete(classroom.id);
+                          else {
+                            next.delete(classroom.id);
+                            const updated = new Map(seats);
+                            updated.delete(classroom.id);
+                            setSeats(updated);
+                            attempt.seats = updated;
+                          }
                           attempt.selected = next;
-                          return next;
-                        })
-                      }
-                    />
-                    <span>
-                      <strong>{classroom.title}</strong>
-                      <small>
-                        {attempt.completed.has(classroom.id)
-                          ? 'Назначено'
-                          : `${classroom.studentCount} учеников`}
-                      </small>
-                    </span>
-                  </label>
+                          setSelected(next);
+                        }}
+                      />
+                      <span>
+                        <strong>{classroom.title}</strong>
+                        <small>
+                          {attempt.completed.has(classroom.id)
+                            ? 'Назначено'
+                            : `${classroom.studentCount} учеников`}
+                        </small>
+                      </span>
+                    </label>
+                    {selected.has(classroom.id) &&
+                      (locked ? (
+                        <p className="teacher-muted">
+                          {seats.has(classroom.id)
+                            ? `Выбрано учеников: ${seats.get(classroom.id)?.length}`
+                            : 'Весь класс'}
+                        </p>
+                      ) : (
+                        <AssignmentRecipients
+                          classroom={classroom}
+                          seats={seats.get(classroom.id)}
+                          onChange={(ids) => {
+                            const updated = new Map(seats);
+                            if (ids) updated.set(classroom.id, ids);
+                            else updated.delete(classroom.id);
+                            attempt.seats = updated;
+                            setSeats(updated);
+                          }}
+                        />
+                      ))}
+                  </div>
                 ))}
               </div>
+            )}
+            {locked && classrooms && !valid && (
+              <p role="alert">
+                Один из выбранных классов больше недоступен. Проверьте уже выданные задания.
+              </p>
             )}
           </fieldset>
 
           <label className="teacher-field">
             <span>Срок</span>
             <input
-              type="date"
+              type="datetime-local"
               value={dueDate}
-              disabled={busy || submittedDueAt !== undefined}
+              disabled={busy || locked}
               onChange={(event) => {
                 attempt.dueDate = event.target.value;
                 setDueDate(event.target.value);
               }}
             />
             <small>
-              {submittedDueAt === undefined
-                ? 'Можно оставить пустым.'
-                : 'Срок закреплён для повторной попытки.'}
+              {locked
+                ? 'Срок закреплён для повторной попытки.'
+                : `Часовой пояс ${Intl.DateTimeFormat().resolvedOptions().timeZone}. Можно оставить пустым.`}
             </small>
           </label>
 
@@ -373,10 +565,10 @@ function AssignmentAssignDialog({
           <button
             type="button"
             className="btn-primary"
-            disabled={busy || selected.size === 0}
+            disabled={busy || !valid}
             onClick={() => void assign()}
           >
-            {busy ? 'Назначаем…' : 'Назначить'}
+            {busy ? 'Назначаем…' : locked ? 'Повторить выдачу' : 'Опубликовать и назначить'}
           </button>
         </footer>
       </section>
@@ -402,7 +594,7 @@ function InlineCreationFields({
   );
 }
 
-/** One authoring surface for authors and educators; it never reads a roster. */
+/** Authoring is independent of the optional educator recipient picker. */
 export function AuthoredMaterialsPage({
   embedded = false,
   onChanged,
@@ -418,7 +610,7 @@ export function AuthoredMaterialsPage({
   readonly classroomCreation?: {
     readonly draftId: string | null;
     readonly onClose: () => void;
-    readonly onPublished: (rootId: string, versionId: string) => Promise<void>;
+    readonly onPrepared: (draft: AssignmentDraft) => void;
   };
   readonly embedded?: boolean;
   readonly onChanged?: () => void;
@@ -437,9 +629,8 @@ export function AuthoredMaterialsPage({
   const [inlineOperationBusy, setInlineOperationBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const emptyDraft: AuthoredActivityDraft = inlineCreation
-    ? { ...initial, kind: 'project' }
-    : initial;
+  const emptyDraft: AuthoredActivityDraft =
+    embedded || inlineCreation ? { ...initial, kind: 'project' } : initial;
   const [draft, setDraft] = useState<AuthoredActivityDraft>(emptyDraft);
   const quizSave = useRef<SaveQuizContent | null>(null);
   const [quizDirty, setQuizDirty] = useState(false);
@@ -465,8 +656,8 @@ export function AuthoredMaterialsPage({
   );
   const [statusFilter, setStatusFilter] = useState<'all' | 'draft' | 'published'>('all');
   const [panel, setPanel] = useState<'settings' | 'preview' | 'history' | null>(null);
-  const [assignVersionId, setAssignVersionId] = useState<string | null>(null);
-  const assignmentAttempt = useRef<{ versionId: string; value: AssignmentAttempt } | null>(null);
+  const [assignmentDraft, setAssignmentDraft] = useState<AssignmentDraft | null>(null);
+  const assignmentAttempt = useRef<{ key: string; value: AssignmentAttempt } | null>(null);
   const request = useRef<{ payload: string; id: string } | null>(null);
   const savedPayload = useRef<string | null>(null);
   const previewRequest = useRef(0);
@@ -510,7 +701,7 @@ export function AuthoredMaterialsPage({
     previewRequest.current += 1;
     setPreview(null);
     setPanel(null);
-    setAssignVersionId(null);
+    setAssignmentDraft(null);
     assignmentAttempt.current = null;
     setBusy(true);
     setError(null);
@@ -562,7 +753,7 @@ export function AuthoredMaterialsPage({
     previewRequest.current += 1;
     setPreview(null);
     setPanel(null);
-    setAssignVersionId(null);
+    setAssignmentDraft(null);
     assignmentAttempt.current = null;
     setOpened(null);
     setOpenedKind(null);
@@ -935,10 +1126,10 @@ export function AuthoredMaterialsPage({
         );
         await refresh();
         onChanged?.();
-        if (deliver && inlineCreation) {
+        if (deliver && courseCreation) {
           setBusy(true);
           try {
-            await inlineCreation.onPublished(saved.id, result.data.id);
+            await courseCreation.onPublished(saved.id, result.data.id);
           } catch (problem) {
             setError(
               problem instanceof Error
@@ -1020,41 +1211,24 @@ export function AuthoredMaterialsPage({
   }
 
   async function openAssignFlow(): Promise<void> {
-    const needsPublish =
-      quizDirty ||
-      !publishedVersionId ||
-      opened === null ||
-      savedPayload.current !== JSON.stringify(draft) ||
-      pendingDraftSample !== null ||
-      pendingTaskMedia.length > 0;
-    const saved = await save();
-    if (!saved) return;
-
-    let versionId = publishedVersionId;
-    if (needsPublish) {
-      setBusy(true);
-      const result = await api.publishAuthoredActivity(
-        saved.id,
-        saved.revision,
-        'assign-publish:' + saved.id + ':' + saved.revision,
-      );
-      setBusy(false);
-      if (!result.ok) {
-        setError(result.error.message || 'Не удалось подготовить версию для назначения.');
+    if (busy || inlineOperationRef.current || !canAssignDraftModule || !canPublish) return;
+    inlineOperationRef.current = true;
+    setInlineOperationBusy(true);
+    try {
+      const saved = await save(undefined, true);
+      if (!saved) return;
+      const prepared = { ...saved, title: draft.title, instructions: draft.instructions };
+      if (classroomCreation) {
+        classroomCreation.onPrepared(prepared);
         return;
       }
-      versionId = result.data.id;
-      setPublishedVersionId(result.data.id);
-      setNotice('Для назначения создана опубликованная версия ' + result.data.versionNumber + '.');
-      await refresh();
-      onChanged?.();
-    }
-
-    if (versionId) {
-      if (assignmentAttempt.current?.versionId !== versionId) {
-        assignmentAttempt.current = { versionId, value: newAssignmentAttempt() };
-      }
-      setAssignVersionId(versionId);
+      const key = `${saved.id}:${saved.revision}`;
+      if (assignmentAttempt.current?.key !== key)
+        assignmentAttempt.current = { key, value: newAssignmentAttempt() };
+      setAssignmentDraft(prepared);
+    } finally {
+      inlineOperationRef.current = false;
+      setInlineOperationBusy(false);
     }
   }
 
@@ -1146,7 +1320,7 @@ export function AuthoredMaterialsPage({
     };
     window.addEventListener('beforeunload', warnBeforeUnload);
     return () => window.removeEventListener('beforeunload', warnBeforeUnload);
-  }, [screen, hasUnsavedEditorChanges, busy, inlineOperationBusy, assignVersionId]);
+  }, [screen, hasUnsavedEditorChanges, busy, inlineOperationBusy, assignmentDraft]);
 
   function returnToList(): void {
     if (!canLeaveEditor()) return;
@@ -1157,7 +1331,7 @@ export function AuthoredMaterialsPage({
     previewRequest.current += 1;
     setPreview(null);
     setPanel(null);
-    setAssignVersionId(null);
+    setAssignmentDraft(null);
     setError(null);
     setNotice(null);
     setScreen('list');
@@ -1308,7 +1482,7 @@ export function AuthoredMaterialsPage({
         : isFile
           ? 'Файловый ответ'
           : draft.moduleKey === null
-            ? inlineCreation
+            ? effectiveKind === 'project'
               ? 'Среда не выбрана'
               : 'Материал без среды'
             : (modules.find((module) => module.moduleKey === draft.moduleKey)?.displayName ??
@@ -1409,7 +1583,7 @@ export function AuthoredMaterialsPage({
                     !canAssignDraftModule ||
                     (draft.resultMode === 'graded' && !draft.maxPoints && !isQuiz)
                   }
-                  onClick={() => void (inlineCreation ? publish(true) : openAssignFlow())}
+                  onClick={() => void (courseCreation ? publish(true) : openAssignFlow())}
                 >
                   {courseCreation
                     ? 'Добавить в урок'
@@ -1495,7 +1669,7 @@ export function AuthoredMaterialsPage({
                   {!inlineCreation ? <option value="manual">Материал курса</option> : null}
                 </select>
               </label>
-              {inlineCreation && !hasResponseKind ? (
+              {effectiveKind === 'project' ? (
                 <label className="teacher-field assignment-document-environment">
                   <span>Среда задания</span>
                   <select
@@ -1516,9 +1690,9 @@ export function AuthoredMaterialsPage({
                     ))}
                   </select>
                   <small>
-                    {classroomCreation
-                      ? 'Получателей и срок можно выбрать перед выдачей.'
-                      : 'Сохранится в библиотеке; в урок попадёт опубликованная версия.'}
+                    {courseCreation
+                      ? 'В библиотеке сохранится задание, в уроке появится его опубликованная версия.'
+                      : 'Получателей и срок можно выбрать перед выдачей.'}
                   </small>
                 </label>
               ) : null}
@@ -1613,13 +1787,11 @@ export function AuthoredMaterialsPage({
                 </span>
                 <span>{resultTitle}</span>
               </footer>
-              {draft.moduleKey === null && !inlineCreation && !isFile ? (
+              {effectiveKind === 'manual' ? (
                 <p className="assignment-document-hint">
-                  {isEssay
-                    ? 'Опубликуйте задание и добавьте его в урок курса.'
-                    : openedKind === 'manual'
-                      ? 'Материал можно добавить в курс. Для отдельной практики создайте новое задание и выберите среду.'
-                      : 'Материал можно добавить в курс; для отдельной практики выберите среду в параметрах.'}
+                  {openedKind === 'manual'
+                    ? 'Материал можно добавить в курс. Для отдельной практики создайте новое задание и выберите среду.'
+                    : 'Материал можно добавить в курс. Для выдачи классу выберите другой тип задания.'}
                 </p>
               ) : null}
             </div>
@@ -1661,12 +1833,15 @@ export function AuthoredMaterialsPage({
                           onChange={(event) =>
                             setDraft((current) => ({
                               ...current,
+                              kind: event.target.value ? 'project' : 'manual',
                               moduleKey: event.target.value || null,
                             }))
                           }
                         >
-                          <option value="" disabled={openedKind === 'project'}>
-                            Материал без среды
+                          <option value="" disabled={!!inlineCreation || openedKind === 'project'}>
+                            {inlineCreation || (effectiveKind === 'project' && !draft.moduleKey)
+                              ? 'Выберите среду'
+                              : 'Материал без среды'}
                           </option>
                           {draft.moduleKey &&
                           !assignableModules.some(
@@ -1886,14 +2061,24 @@ export function AuthoredMaterialsPage({
           </InlineCreationFields>
         </form>
 
-        {assignVersionId ? (
+        {assignmentDraft && assignmentAttempt.current ? (
           <AssignmentAssignDialog
-            title={draft.title}
-            versionId={assignVersionId}
-            attempt={assignmentAttempt.current?.value ?? newAssignmentAttempt()}
-            onClose={() => setAssignVersionId(null)}
+            draft={assignmentDraft}
+            attempt={assignmentAttempt.current.value}
+            onClose={() => {
+              if (assignmentAttempt.current?.value.submittedDueAt === undefined)
+                assignmentAttempt.current = null;
+              setAssignmentDraft(null);
+            }}
+            onBusyChange={setBusy}
+            onPublished={(versionId) => {
+              setPublishedVersionId(versionId);
+              setNotice('Версия опубликована.');
+              void refresh();
+              onChanged?.();
+            }}
             onAssigned={(message) => {
-              setAssignVersionId(null);
+              setAssignmentDraft(null);
               assignmentAttempt.current = null;
               setNotice(message);
             }}

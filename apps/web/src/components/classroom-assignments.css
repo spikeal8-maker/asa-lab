@@ -18,6 +18,9 @@
 
 .learning-assign-dialog {
   max-width: 540px;
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  overflow-wrap: anywhere;
   padding: 20px;
 }
 
@@ -41,8 +44,15 @@
 
 .learning-assign-dialog form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   margin-top: 18px;
+}
+
+.learning-assign-dialog form > *,
+.learning-assign-field,
+.learning-assign-field > :is(input, select) {
+  min-width: 0;
 }
 
 .learning-assign-field {
@@ -95,6 +105,23 @@
   gap: 8px;
 }
 
+.learning-assign-dialog :is(.learning-audience-options, .learning-learner-picker) label {
+  min-height: 34px;
+  margin: 0;
+  cursor: pointer;
+  font-size: 14px;
+}
+.learning-assign-dialog
+  :is(.learning-audience-options, .learning-learner-picker)
+  input:is([type='checkbox'], [type='radio']) {
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  flex: 0 0 16px;
+  margin: 0;
+  accent-color: #2355db;
+}
+
 .learning-learner-picker {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -116,12 +143,19 @@
     align-items: stretch;
   }
 
+  .learning-assign-dialog {
+    padding: 14px;
+  }
   .learning-assign-dialog footer {
+    flex-wrap: wrap;
+    gap: 8px;
     justify-content: stretch;
   }
 
   .learning-assign-dialog footer > button {
     flex: 1 1 auto;
+    white-space: normal;
+    min-height: 42px;
   }
 
   .learning-learner-picker {

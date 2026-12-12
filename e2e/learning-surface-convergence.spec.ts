@@ -82,10 +82,13 @@ test('teacher issues the first assignment from the class on a small screen and f
   await expect(picker.getByText(title, { exact: true })).toBeVisible();
   await expect(picker.getByLabel('Весь класс')).toBeChecked();
   await picker.screenshot({ path: evidenceDir + '/issue-from-class-mobile.png' });
-  await picker.getByRole('button', { name: 'Назначить', exact: true }).click();
+  await picker.getByRole('button', { name: 'Опубликовать и назначить', exact: true }).click();
 
   await expect(picker).toBeHidden();
   await expect(issue).toBeFocused();
+  await expect(
+    page.getByRole('row').filter({ hasText: 'Анна' }).locator('.classroom-roster-done'),
+  ).toHaveText('0/1');
   const learner = await browser.newContext({ viewport: { width: 390, height: 844 } });
   try {
     const pupil = await learner.newPage();

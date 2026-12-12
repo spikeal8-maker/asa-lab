@@ -129,20 +129,32 @@ test('File answers: shared authoring, mixed Course, exact Seat uploads and froze
   await expect(resumed).toBeHidden();
   await expect(directPicker.getByText(directTitle, { exact: true })).toBeVisible();
   await expect(directPicker.getByLabel('Весь класс', { exact: true })).toBeChecked();
-  const directActivities = await page.request.get('/api/learning/activities');
-  expect(directActivities.ok()).toBe(true);
-  const directPublished = (await directActivities.json()).items.find(
-    (item: { title: string }) => item.title === directTitle,
+  async function getDirectActivity() {
+    const directActivities = await page.request.get('/api/learning/activities');
+    expect(directActivities.ok()).toBe(true);
+    return (await directActivities.json()).items.find(
+      (item: { title: string }) => item.title === directTitle,
+    );
+  }
+  expect(await getDirectActivity()).toMatchObject({
+    kind: 'file',
+    currentPublishedVersionId: null,
+  });
+  await directPicker.getByRole('button', { name: 'К редактору', exact: true }).click();
+  await expect(resumed.getByLabel('Название задания', { exact: true })).toHaveValue(directTitle);
+  expect(await getDirectActivity()).toMatchObject({ currentPublishedVersionId: null });
+  await resumed.getByRole('button', { name: 'К выдаче', exact: true }).click();
+  const issueDirect = page.waitForRequest(
+    (request) => request.method() === 'POST' && request.url().endsWith('/learning/activity-runs'),
   );
+  await directPicker.getByRole('button', { name: 'Опубликовать и назначить', exact: true }).click();
+  const issued = (await issueDirect).postDataJSON();
+  const directPublished = await getDirectActivity();
   expect(directPublished).toMatchObject({
     kind: 'file',
     currentPublishedVersionId: expect.any(String),
   });
-  const issueDirect = page.waitForRequest(
-    (request) => request.method() === 'POST' && request.url().endsWith('/learning/activity-runs'),
-  );
-  await directPicker.getByRole('button', { name: 'Назначить', exact: true }).click();
-  expect((await issueDirect).postDataJSON()).toMatchObject({
+  expect(issued).toMatchObject({
     activityVersionId: directPublished.currentPublishedVersionId,
     audienceType: 'whole_class',
   });

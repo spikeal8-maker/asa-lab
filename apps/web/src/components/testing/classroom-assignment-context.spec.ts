@@ -8,9 +8,11 @@ import {
   type ClassroomFeedbackPublisher,
 } from '../ClassroomActionFeedback';
 
+import type { AssignmentDraft } from '../../learning/prepare-assignment';
+
 type PickerProps = {
   classroomId: string;
-  preparedVersionId: string | null;
+  prepared: AssignmentDraft | null;
   onClose: () => void;
   onCreate: (draftId?: string) => void;
   onAssigned: (title: string, count: number, wholeClass: boolean) => void;
@@ -20,7 +22,7 @@ type MaterialsProps = {
   classroomCreation: {
     draftId: string | null;
     onClose: () => void;
-    onPublished: (draftId: string, versionId: string) => Promise<void>;
+    onPrepared: (draft: AssignmentDraft) => void;
   };
 };
 
@@ -198,7 +200,7 @@ describe('assignment UI mutations belong to the active provider and dialog stage
     expect(first.success).not.toHaveBeenCalled();
     expect(replacement.success).not.toHaveBeenCalled();
     assertCurrentDialogIsPicker();
-    expect(captures.pickers.at(-1)?.preparedVersionId).toBeNull();
+    expect(captures.pickers.at(-1)?.prepared).toBeNull();
     act(() => current.onAssigned('Новое', 1, false));
     expect(activeTab()).toBe('Отдельные задания');
     expect(captures.assignmentMounts).toBe(mounts + 1);
@@ -216,12 +218,17 @@ describe('assignment UI mutations belong to the active provider and dialog stage
     render(publisher('b'));
     openPicker();
     await act(async () => {
-      await editor.classroomCreation.onPublished('stale-draft', 'stale-version');
+      editor.classroomCreation.onPrepared({
+        id: 'stale-draft',
+        revision: 1,
+        title: 'Практика',
+        instructions: '',
+      });
       editor.classroomCreation.onClose();
       editor.onRegisterLeaveGuard(() => false);
     });
     assertCurrentDialogIsPicker();
-    expect(captures.pickers.at(-1)?.preparedVersionId).toBeNull();
+    expect(captures.pickers.at(-1)?.prepared).toBeNull();
     expect(activeTab()).toBe('Курсы');
     expect(captures.assignmentMounts).toBe(0);
   });
@@ -247,19 +254,38 @@ describe('assignment UI mutations belong to the active provider and dialog stage
     const initial = openPicker();
     act(() => initial.onCreate('draft'));
     const editor = captures.editors.at(-1)!;
-    await act(() => editor.classroomCreation.onPublished('draft', 'version-1'));
+    await act(() =>
+      editor.classroomCreation.onPrepared({
+        id: 'draft',
+        revision: 1,
+        title: 'Практика',
+        instructions: '',
+      }),
+    );
     const prepared = captures.pickers.at(-1)!;
-    expect(prepared.preparedVersionId).toBe('version-1');
+    expect(prepared.prepared?.revision).toBe(1);
     await act(async () => {
-      await editor.classroomCreation.onPublished('other', 'stale');
+      editor.classroomCreation.onPrepared({
+        id: 'other',
+        revision: 1,
+        title: 'Практика',
+        instructions: '',
+      });
       editor.classroomCreation.onClose();
     });
     assertCurrentDialogIsPicker();
-    expect(captures.pickers.at(-1)?.preparedVersionId).toBe('version-1');
+    expect(captures.pickers.at(-1)?.prepared?.revision).toBe(1);
     act(() => prepared.onClose());
     expect(captures.editors.at(-1)?.classroomCreation.draftId).toBe('draft');
     const currentEditor = captures.editors.at(-1)!;
-    await act(() => currentEditor.classroomCreation.onPublished('draft', 'version-2'));
+    await act(() =>
+      currentEditor.classroomCreation.onPrepared({
+        id: 'draft',
+        revision: 2,
+        title: 'Практика',
+        instructions: '',
+      }),
+    );
     act(() => captures.pickers.at(-1)!.onAssigned('Актуальное', 2, false));
     expect(feedback.success).toHaveBeenCalledTimes(1);
     expect(captures.assignmentMounts).toBe(1);
