@@ -11,10 +11,12 @@ import {
 export const STUDIO_MOTION_RPM = { ev3: 160, round: 140 } as const;
 
 type Comparison = '<' | '>' | '<=' | '>=' | '==';
+type OpticalSample = { kind: 'outside' } | { kind: 'floor' | 'mark'; color: string };
 type Action =
   | { kind: 'drive'; left?: number; right?: number }
   | { kind: 'wait'; us: number }
   | { kind: 'repeat'; count: number; body: Action[] }
+  | { kind: 'optical'; color?: string; negate: boolean; yes: Action[]; no: Action[] }
   | { kind: 'sense'; op: Comparison; cm: number; yes: Action[]; no: Action[] };
 
 function compare(value: number, op: Comparison, limit: number) {
@@ -72,18 +74,28 @@ function sequence(lines: string[]) {
           line,
         );
       const branch = /^if \(studioDistanceCm (<=|>=|==|<|>) ([\d.e+-]+)\) \{$/.exec(line);
+      const color = /^if \(studioColor (==|!=) (#[0-9a-f]{6})\) \{$/.exec(line);
       if (repeat) {
         actions.push({ kind: 'repeat', count: Number(repeat[1]), body: body(true) });
-      } else if (branch) {
+      } else if (branch || color || line === 'if (studioMark) {') {
         const yes = body(true);
         const no = lines[index] === '} else {' ? alternate() : [];
-        actions.push({
-          kind: 'sense',
-          op: branch[1] as Comparison,
-          cm: Number(branch[2]),
-          yes,
-          no,
-        });
+        if (branch)
+          actions.push({
+            kind: 'sense',
+            op: branch[1] as Comparison,
+            cm: Number(branch[2]),
+            yes,
+            no,
+          });
+        else
+          actions.push({
+            kind: 'optical',
+            ...(color ? { color: color[2] } : {}),
+            negate: color?.[1] === '!=',
+            yes,
+            no,
+          });
       } else {
         actions.push(action(line));
         continue;
@@ -99,7 +111,7 @@ function sequence(lines: string[]) {
   return body(false);
 }
 
-function compile(program: StudioDriveProgram) {
+function compile(program: StudioDriveProgram, model: 'ev3' | 'round') {
   if (
     !program?.active ||
     typeof program.source !== 'string' ||
@@ -125,6 +137,7 @@ function compile(program: StudioDriveProgram) {
     loop: Action[] = [],
     repeat = false;
   const result = compileStudioDrive(source, false, {
+    ev3: model === 'ev3' && program.mode !== 'blocks',
     command,
     receive(start, cycle, hasLoop) {
       setup = sequence(start);
@@ -146,7 +159,7 @@ type Frame = { body: Action[]; index: number; remaining: number };
 export function createStudioMotion(program: StudioDriveProgram, model: 'ev3' | 'round') {
   if (model !== 'ev3' && model !== 'round')
     throw new Error('Выберите EV3 или круглую платформу N20.');
-  const { setup, loop, repeat } = compile(program);
+  const { setup, loop, repeat } = compile(program, model);
   const stack: Frame[] = [{ body: setup, index: 0, remaining: 1 }];
   let leftRpm = 0,
     rightRpm = 0,
@@ -156,7 +169,7 @@ export function createStudioMotion(program: StudioDriveProgram, model: 'ev3' | '
     resume = 0,
     loopStart = -1;
   const full = STUDIO_MOTION_RPM[model];
-  function step(dtSeconds: number, distanceCm: number) {
+  function step(dtSeconds: number, distanceCm: number, readS3?: () => OpticalSample) {
     if (
       !Number.isFinite(dtSeconds) ||
       dtSeconds < 0 ||
@@ -171,6 +184,8 @@ export function createStudioMotion(program: StudioDriveProgram, model: 'ev3' | '
     time += us;
     // Keep an adversarial nested zero-delay repeat from monopolising the UI.
     let budget = 32_768;
+    // All conditions in one tick see the same pose. Skip field sampling when S3 is unused.
+    let surface: OpticalSample | undefined;
     while (!finished && resume <= time) {
       if (--budget === 0) {
         finished = true;
@@ -211,6 +226,20 @@ export function createStudioMotion(program: StudioDriveProgram, model: 'ev3' | '
         case 'sense': {
           const body = compare(distanceCm, next.op, next.cm) ? next.yes : next.no;
           stack.push({ body, index: 0, remaining: 1 });
+          break;
+        }
+        case 'optical': {
+          surface ??= readS3?.();
+          if (!surface || surface.kind === 'outside')
+            throw new Error('Датчик S3 не видит поле. Проверьте положение EV3.');
+          const matches = next.color
+            ? surface.color.toLowerCase() === next.color
+            : surface.kind === 'mark';
+          stack.push({
+            body: matches !== next.negate ? next.yes : next.no,
+            index: 0,
+            remaining: 1,
+          });
           break;
         }
       }

@@ -4,6 +4,7 @@ import {
   generateStudioBlockCpp,
   generateStudioBlockPython,
   STUDIO_DRIVE_MAX_SOURCE_LENGTH,
+  STUDIO_EV3_MARK_EXAMPLE,
   STUDIO_SONAR_DRIVE_EXAMPLE,
   type StudioDriveProgram,
 } from '@asa-lab/robotics/document';
@@ -31,6 +32,17 @@ const commands = [
     'Сравнить показание переднего дальномера с порогом в сантиметрах. При отсутствии эха датчик Studio возвращает 999.',
   ],
 ] as const;
+const ev3Commands = [
+  ...commands,
+  [
+    'if sensors.on_mark():',
+    'Датчик S3 находится над линией, кривой или цветной областью разметки.',
+  ],
+  [
+    'if sensors.color() == "#ff0000":',
+    'Сравнить цвет под S3 с кодом #RRGGBB из панели «Устройства». Используйте == для совпадения или != для отличия.',
+  ],
+] as const;
 const cppCommands = [
   [
     'motors.set(Motor::Left, Direction::Forward, 100);',
@@ -53,18 +65,21 @@ export const StudioDrivePanel = forwardRef<
   { flush: () => void },
   {
     readonly program: StudioDriveProgram;
+    readonly ev3?: boolean;
     readonly running: boolean;
     readonly toolsHost?: HTMLElement | null;
     readonly serial?: ElectronicsArduinoSerialProjection | undefined;
     readonly error: string | null;
     readonly onChange: (value: StudioDriveProgram) => void;
   }
->(function StudioDrivePanel({ program, running, error, toolsHost, serial, onChange }, ref) {
+>(function StudioDrivePanel({ program, ev3, running, error, toolsHost, serial, onChange }, ref) {
   const inputId = useId();
   const errorId = useId();
   const gutter = useRef<HTMLPreElement>(null);
   const blocks = useRef<StudioBlocksHandle>(null);
   const mode = program.mode ?? 'python';
+  const showS3 = ev3 && mode === 'python';
+  const reference = mode === 'cpp' ? cppCommands : showS3 ? ev3Commands : commands;
   const source = mode === 'cpp' ? (program.cppSource ?? '') : program.source;
   const [preview, setPreview] = useState<'python' | 'cpp'>('python');
   const previewLabel = preview === 'cpp' ? 'C++' : 'Python';
@@ -115,6 +130,17 @@ export const StudioDrivePanel = forwardRef<
         : { source: copy, pythonEdited: false }),
       workspace,
     });
+  }
+  function openPythonExample(text: string, label: string) {
+    if (running) return;
+    if (
+      source.trim() &&
+      program.pythonEdited !== false &&
+      source !== text &&
+      !window.confirm(`Заменить ваш черновик Python программой с ${label}?`)
+    )
+      return;
+    onChange({ ...program, source: text, pythonEdited: true });
   }
   const lines = source
     .split('\n')
@@ -232,7 +258,7 @@ export const StudioDrivePanel = forwardRef<
       <details className="robotics-studio-commands">
         <summary>Справочник команд</summary>
         <dl>
-          {(mode === 'cpp' ? cppCommands : commands).map(([code, description]) => (
+          {reference.map(([code, description]) => (
             <div key={code}>
               <dt>
                 <code>{code}</code>
@@ -245,18 +271,18 @@ export const StudioDrivePanel = forwardRef<
           <button
             type="button"
             disabled={running}
-            onClick={() => {
-              if (
-                source.trim() &&
-                program.pythonEdited !== false &&
-                source !== STUDIO_SONAR_DRIVE_EXAMPLE &&
-                !window.confirm('Заменить ваш черновик Python программой с дальномером?')
-              )
-                return;
-              onChange({ ...program, source: STUDIO_SONAR_DRIVE_EXAMPLE, pythonEdited: true });
-            }}
+            onClick={() => openPythonExample(STUDIO_SONAR_DRIVE_EXAMPLE, 'дальномером')}
           >
             Открыть пример с дальномером
+          </button>
+        )}
+        {showS3 && (
+          <button
+            type="button"
+            disabled={running}
+            onClick={() => openPythonExample(STUDIO_EV3_MARK_EXAMPLE, 'датчиком цвета S3')}
+          >
+            Остановиться на разметке по S3
           </button>
         )}
       </details>

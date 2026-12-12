@@ -6,6 +6,7 @@ import {
   type StudioAssemblyDocument,
 } from '@asa-lab/robotics/document';
 import { createRoboticsRuntime } from '@asa-lab/robotics/runtime';
+import { ev3SensorPoint, sampleEv3Floor } from './studio-ev3-preview';
 import {
   createRoboticsWorldState,
   measureRoboticsDistance,
@@ -39,6 +40,8 @@ export function createMechanicalSession(project: RoboticsProject) {
   const error = studioRoverAssemblyError(project);
   if (error) throw new Error(error);
   const motion = createStudioMotion(studioDrive, model);
+  const readS3 =
+    model === 'ev3' ? () => sampleEv3Floor(world.field, ev3SensorPoint(state.pose)) : undefined;
   const runtime = createRoboticsRuntime(world);
   let elapsed = -tick;
   let finished = false;
@@ -48,7 +51,7 @@ export function createMechanicalSession(project: RoboticsProject) {
       const sample = measureRoboticsDistance(world, state.pose, state.balls, state.bodies);
       if (sample.status !== 'ok' && sample.status !== 'no-echo') throw new Error(sample.message);
       const reading = sample.status === 'ok' ? sample.distanceMeters * 100 : 999;
-      const step = motion.step(elapsed === 0 ? 0 : tick / 1e6, reading);
+      const step = motion.step(elapsed === 0 ? 0 : tick / 1e6, reading, readS3);
       state = runtime.advance({
         atMicroseconds: elapsed,
         leftRpm: step.leftRpm,

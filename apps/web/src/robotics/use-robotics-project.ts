@@ -39,7 +39,7 @@ import {
   type RoboticsProject,
 } from './robotics-project';
 import type { RoboticsWorldDocument } from './world';
-import { parseRoboticsWorldDocument } from './world';
+import { isRoboticsWorldV3, parseRoboticsWorldDocument } from './world';
 
 const HISTORY_LIMIT = 80;
 // PostgreSQL JSONB may return object keys in a different order. Only comparisons
@@ -154,7 +154,14 @@ export function useRoboticsSource(
       try {
         const studioAssembly = parseStudioAssembly(value);
         const project = sourceRef.current;
-        const robot = studioRobotGeometry(studioAssembly, project.world.robot);
+        // The Arduino inspector owns its calibrated dimensions. A colour,
+        // fastener or component edit must not reset them to the CAD defaults.
+        const retainCalibration =
+          !project.studioDrive?.active &&
+          (project.studioAssembly?.selected ?? 'user') === studioAssembly.selected;
+        const robot = retainCalibration
+          ? project.world.robot
+          : studioRobotGeometry(studioAssembly, project.world.robot);
         const changed = (Object.keys(robot) as (keyof typeof robot)[]).some(
           (k) => robot[k] !== project.world.robot[k],
         );
@@ -179,8 +186,24 @@ export function useRoboticsSource(
         (program.cppSource?.length ?? 0) > STUDIO_DRIVE_MAX_SOURCE_LENGTH
       )
         return false;
-      if (Boolean(sourceRef.current.studioDrive?.active) !== program.active) flushProgram();
-      replaceProgram(() => publish({ ...sourceRef.current, studioDrive: { ...program } }));
+      if (Boolean(sourceRef.current.studioDrive?.active) !== program.active) {
+        flushProgram();
+        const project = sourceRef.current;
+        // Apply the same geometry migration as reopening a saved project. A
+        // different footprint can make the current starting position invalid.
+        const world =
+          !program.active && project.arduinoRobot
+            ? { ...project.world, robot: project.arduinoRobot }
+            : project.world;
+        const parsed = parseRoboticsProject({ ...project, world, studioDrive: program });
+        if (!parsed.ok) {
+          setNotice(parsed.message);
+          return false;
+        }
+        replaceProgram(() => publish(parsed.project));
+      } else {
+        replaceProgram(() => publish({ ...sourceRef.current, studioDrive: { ...program } }));
+      }
       return true;
     },
     [flushProgram, publish, replaceProgram],
@@ -205,11 +228,13 @@ export function useRoboticsSource(
       try {
         const authored = sourceRef.current;
         if (authored.studioDrive?.active) {
-          const updated = withRoboticsWorld(
-            { ...authored, circuit: prepare(authored).circuit },
-            world,
-          );
-          publish({ ...authored, world: updated.world });
+          // Studio derives its preview from the published world. Incomplete builds
+          // and mechanical models can edit the field without an Arduino sensor.
+          const parsed = parseRoboticsWorldDocument(world);
+          if (!parsed.ok) throw new Error(parsed.message);
+          if ((authored.schemaVersion === 3) !== isRoboticsWorldV3(parsed.world))
+            throw new Error('Версия поля не совпадает с версией проекта.');
+          publish({ ...authored, world: parsed.world });
         } else {
           publish(withRoboticsWorld(authored, world));
         }
@@ -219,7 +244,7 @@ export function useRoboticsSource(
         return false;
       }
     },
-    [prepare, publish],
+    [publish],
   );
   const enableExtendedField = useCallback((): boolean => {
     if (runningRef.current || mechanicalLock.current) {

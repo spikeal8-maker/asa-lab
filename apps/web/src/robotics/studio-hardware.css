@@ -40,6 +40,15 @@
 .studio-hardware dd {
   margin: 0;
 }
+.studio-s3-color {
+  display: inline-block;
+  vertical-align: middle;
+  width: 1em;
+  height: 1em;
+  margin: 0 0.4em;
+  border: 1px solid #678194;
+  border-radius: 3px;
+}
 .studio-joint-label {
   font-size: 12px;
   font-weight: 600;

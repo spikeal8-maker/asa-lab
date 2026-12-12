@@ -101,6 +101,45 @@ describe('Studio assembly and native drive', () => {
       stateProperties: { cells },
     });
   });
+  it.each([
+    { x: 1.5, removed: false, error: /PING.*2–300/ },
+    { x: 0.5, removed: false, error: /PING.*2–300/ },
+    { x: 0.5, removed: true, error: /левый мотор/ },
+  ])(
+    'keeps the stopped PING preview at x=$x with motor removal=$removed',
+    ({ x, removed, error }) => {
+      const saved = project({
+        parts: { sensor: 'sensor-ping3', ...(removed ? { motorLeft: null } : {}) },
+      });
+      const world = {
+        ...saved.world,
+        field: { ...saved.world.field, obstacles: [] },
+        initialPose: { ...saved.world.initialPose, xMeters: x },
+      };
+      const result = prepareStudioDriveProject({ ...saved, world });
+      if (result.ok) throw new Error('Out-of-range PING should block startup.');
+      expect(result.message).toMatch(error);
+      const { circuit } = result.project;
+      expect(parseElectronicsEngineDocument(circuit).ok).toBe(true);
+      expect(circuit.components.find((c) => c.id === 'sonar')).toMatchObject({
+        componentTypeId: 'ultrasonic-sensor',
+        pinIds: ['gnd', 'vcc', 'signal'],
+        stateProperties: { distanceMeters: 3 },
+      });
+      const endpoints = circuit.connections.flatMap((wire) => [wire.from, wire.to]);
+      expect(endpoints.some((p) => p.componentId === 'sonar' && p.terminal === 'signal')).toBe(
+        true,
+      );
+      expect(endpoints.some((p) => p.componentId === 'left-motor')).toBe(!removed);
+      expect(circuit.components.some((c) => c.id === 'left-motor')).toBe(!removed);
+      const sketch = circuit.components.find((c) => c.id === 'uno')?.stateProperties?.arduinoSource;
+      expect(sketch).not.toContain('pulseIn');
+      expect(sketch).toContain('void loop() { delay(20); }');
+      expect(saved.circuit.components.find((c) => c.id === 'sonar')?.componentTypeId).toBe(
+        'ultrasonic-hc-sr04',
+      );
+    },
+  );
   it('stops both motor channels when the PING obstacle moves nearer', () => {
     const { circuit } = prepare({ parts: { sensor: 'sensor-ping3' } });
     let state = resetElectronicsTimedState();

@@ -564,6 +564,20 @@ function collection(value: unknown, maximum: number, name: string): unknown[] {
   return value;
 }
 
+export function decodeRobotCalibration(value: unknown): RoboticsWorldDocument['robot'] {
+  const robot = record(value, 'размеры робота');
+  return {
+    bodyLengthMeters: bounded(robot.bodyLengthMeters, 'длина шасси', 0.05, 0.5),
+    bodyWidthMeters: bounded(robot.bodyWidthMeters, 'ширина шасси', 0.05, 0.5),
+    wheelRadiusMeters: bounded(robot.wheelRadiusMeters, 'радиус колеса', 0.01, 0.1),
+    wheelWidthMeters: bounded(robot.wheelWidthMeters, 'ширина колеса', 0.005, 0.1),
+    wheelTrackMeters: bounded(robot.wheelTrackMeters, 'колея', 0.05, 0.5),
+    sensorForwardMeters: bounded(robot.sensorForwardMeters, 'смещение датчика вперёд', -0.3, 0.3),
+    sensorLateralMeters: bounded(robot.sensorLateralMeters, 'смещение датчика вбок', -0.3, 0.3),
+    sensorHeadingRadians: bounded(robot.sensorHeadingRadians, 'угол датчика', -Math.PI, Math.PI),
+  };
+}
+
 /** Structural decoding is separate from the geometric acceptance in the public world facade. */
 export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocument {
   const source = record(value, 'поле и робот');
@@ -578,7 +592,6 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
     source.physicsProfile === 'kinematic-rover-bodies-v2' ||
     source.physicsProfile === 'rigid-body-2d-v1';
   const field = record(source.field, 'поле');
-  const robot = record(source.robot, 'размеры робота');
   const pose = record(source.initialPose, 'стартовая позиция');
   const bindings = record(source.bindings, 'привязки компонентов');
   const widthMeters = bounded(field.widthMeters, 'ширина поля', 0.8, extended ? 6 : 2.4);
@@ -912,16 +925,7 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
       ...(visuals ? { visuals } : {}),
       ...extraField,
     },
-    robot: {
-      bodyLengthMeters: bounded(robot.bodyLengthMeters, 'длина шасси', 0.05, 0.5),
-      bodyWidthMeters: bounded(robot.bodyWidthMeters, 'ширина шасси', 0.05, 0.5),
-      wheelRadiusMeters: bounded(robot.wheelRadiusMeters, 'радиус колеса', 0.01, 0.1),
-      wheelWidthMeters: bounded(robot.wheelWidthMeters, 'ширина колеса', 0.005, 0.1),
-      wheelTrackMeters: bounded(robot.wheelTrackMeters, 'колея', 0.05, 0.5),
-      sensorForwardMeters: bounded(robot.sensorForwardMeters, 'смещение датчика вперёд', -0.3, 0.3),
-      sensorLateralMeters: bounded(robot.sensorLateralMeters, 'смещение датчика вбок', -0.3, 0.3),
-      sensorHeadingRadians: bounded(robot.sensorHeadingRadians, 'угол датчика', -Math.PI, Math.PI),
-    },
+    robot: decodeRobotCalibration(source.robot),
     initialPose: {
       ...point(pose, 'стартовая позиция'),
       headingRadians: bounded(pose.headingRadians, 'стартовый угол', -Math.PI, Math.PI),

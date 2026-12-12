@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createInitialRoboticsProject,
   parseRoboticsProject,
+  STUDIO_EV3_MARK_EXAMPLE,
   STUDIO_SONAR_DRIVE_EXAMPLE,
   studioRobotGeometry,
   type StudioAssemblyDocument,
@@ -35,6 +36,41 @@ describe('Studio field clock and restored hardware', () => {
       expect(input.world.robot.wheelRadiusMeters).toBe(selected === 'ev3' ? 0.028 : 0.021);
     },
   );
+  it('stops the restored EV3 when the moving S3, not the chassis centre, crosses a line', () => {
+    const saved = project({ version: 1, selected: 'ev3', arms: {} });
+    const { xMeters, yMeters } = saved.world.initialPose;
+    function session(lateral: number, source = STUDIO_EV3_MARK_EXAMPLE) {
+      const line = {
+        id: 's3-line',
+        kind: 'line',
+        start: { xMeters: xMeters + 0.12, yMeters: yMeters + lateral - 0.02 },
+        end: { xMeters: xMeters + 0.12, yMeters: yMeters + lateral + 0.02 },
+        widthMeters: 0.01,
+        color: '#ff0000',
+      };
+      const document = {
+        ...saved,
+        world: { ...saved.world, field: { ...saved.world.field, floorMarks: [line] } },
+        studioDrive: { active: true, mode: 'python', source },
+      };
+      const parsed = parseRoboticsProject(JSON.parse(JSON.stringify(document)));
+      if (!parsed.ok) throw Error(parsed.message);
+      return createMechanicalSession(toRoboticsWebProject(parsed.project));
+    }
+    const run = session(-0.059);
+    expect(run(300000).state.leftRpm).toBe(24);
+    const stopped = run(2500000).state;
+    expect(stopped).toMatchObject({ leftRpm: 0, rightRpm: 0 });
+    // Account for coasting on the dynamic field. S3 remains within the 10 mm stripe.
+    expect(Math.abs(stopped.pose.xMeters + 0.04179 - (xMeters + 0.12))).toBeLessThan(0.005);
+    const onRed = STUDIO_EV3_MARK_EXAMPLE.replace(
+      'sensors.on_mark()',
+      'sensors.color() == "#FF0000"',
+    );
+    expect(session(-0.059, onRed)(2500000).state).toEqual(stopped);
+    expect(session(0)(2500000).state.leftRpm).toBe(24);
+    expect(session(-0.059, onRed.replace('#FF0000', '#0000FF'))(2500000).state.leftRpm).toBe(24);
+  });
   it('reads the new mounting point, angle and wheel separation after saving', () => {
     const edited: StudioAssemblyDocument = {
       version: 1,

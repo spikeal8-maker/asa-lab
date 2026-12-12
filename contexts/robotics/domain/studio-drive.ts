@@ -31,6 +31,17 @@ def loop():
     wait(0.06)
 `;
 
+export const STUDIO_EV3_MARK_EXAMPLE = `from asa_robot import motors, sensors, wait
+
+# Нарисуйте перед роботом поперечную линию толщиной от 1 см.
+def loop():
+    if sensors.on_mark():
+        motors.stop()
+    else:
+        motors.wheels(15, 15)
+    wait(0.01)
+`;
+
 // D2/D13 remain the echo/trigger pins of the starter HC-SR04.
 const channels = {
   left: { enable: 5, first: 4, second: 7, en: 'ENA', in1: 'IN1', in2: 'IN2' },
@@ -170,6 +181,7 @@ export function compileStudioDrive(
   source: string,
   ping = false,
   motion?: {
+    ev3: boolean;
     command: (text: string) => string[];
     receive: (setup: string[], loop: string[], repeat: boolean) => void;
   },
@@ -217,6 +229,20 @@ export function compileStudioDrive(
     const range = /^if +sensors\.distance_cm\(\)\s*(<=|>=|==|<|>)\s*(\d+(?:\.\d+)?)\s*:$/.exec(
       line.text,
     );
+    const optical = /^if +sensors\.(?:on_mark|color)\b/.test(line.text);
+    if (optical) {
+      if (!motion?.ev3) throw new Error('Датчик цвета S3 доступен только на EV3 в режиме Python.');
+      const color = /^if +sensors\.color\(\)\s*(==|!=)\s*(["'])(#[0-9a-fA-F]{6})\2\s*:$/.exec(
+        line.text,
+      );
+      if (color) destination.push(`if (studioColor ${color[1]} ${color[3].toLowerCase()}) {`);
+      else if (/^if +sensors\.on_mark\(\)\s*:$/.test(line.text))
+        destination.push('if (studioMark) {');
+      else
+        throw new Error(
+          'Для S3 используйте if sensors.on_mark(): или if sensors.color() == "#ff0000":',
+        );
+    }
     if (range) {
       usesSonar = true;
       const threshold = Number(range[2]);
@@ -241,6 +267,8 @@ export function compileStudioDrive(
         );
       }
       destination.push(`if (studioDistanceCm ${range[1]} ${threshold}) {`);
+    }
+    if (range || optical) {
       suite(destination, line.indent, depth + 1);
       const alternate = lines[cursor];
       if (alternate?.indent === line.indent && alternate.text === 'else:') {
@@ -480,17 +508,6 @@ export function prepareStudioDriveProject(
   );
   const compiled = compileSelectedProgram(project.studioDrive, ping);
   const measurement = measureRoboticsDistance(project.world, project.world.initialPose);
-  if (
-    ping &&
-    (measurement.status !== 'ok' ||
-      measurement.distanceMeters > 3 ||
-      measurement.distanceMeters < 0.02)
-  )
-    return {
-      ok: false,
-      project,
-      message: hardwareError ?? 'PING))) работает в диапазоне 2–300 см.',
-    };
   type Circuit = RoboticsProject['circuit'];
   const driverId = 'studio-l298n';
   const retained = new Set([...Object.values(bindings), 'battery']);
@@ -596,7 +613,7 @@ export function prepareStudioDriveProject(
               },
             };
           if (component.id === 'battery') return powerSource(component, pack);
-          if (component.id === bindings.distanceSensorId && ping && measurement.status === 'ok')
+          if (component.id === bindings.distanceSensorId && ping)
             return {
               ...component,
               componentTypeId: 'ultrasonic-sensor',
@@ -606,7 +623,11 @@ export function prepareStudioDriveProject(
               modelProfileVersion: 2,
               name: 'Дальномер PING)))',
               pinIds: ['gnd', 'vcc', 'signal'],
-              stateProperties: { distanceMeters: measurement.distanceMeters },
+              // PING only accepts 2–300 cm. studioHardwareError blocks the run if the
+              // real reading is missing or out of range, but the preview still needs valid pins and state.
+              stateProperties: {
+                distanceMeters: Math.max(0.02, Math.min(3, measurement.distanceMeters ?? 3)),
+              },
             };
           if (component.id === bindings.distanceSensorId)
             return {

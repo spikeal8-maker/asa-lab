@@ -1,4 +1,6 @@
 import { STUDIO_MOTION_RPM, type StudioAssemblyDocument } from '@asa-lab/robotics/document';
+import type { RoboticsPose, RoboticsWorldDocument } from '@asa-lab/robotics/world-document';
+import { ev3SensorPoint, sampleEv3Floor } from './studio-ev3-preview';
 
 export function armSequenceSummary(assembly: StudioAssemblyDocument) {
   const id = assembly.selected;
@@ -19,15 +21,20 @@ export function armSequenceSummary(assembly: StudioAssemblyDocument) {
 }
 export function StudioHardwarePanel({
   assembly,
+  field,
+  pose,
   error,
   onEdit,
 }: {
   assembly: StudioAssemblyDocument;
+  field: RoboticsWorldDocument['field'];
+  pose: RoboticsPose;
   error: string | null;
   onEdit: () => void;
 }) {
   const id = assembly.selected;
   const ev3 = id === 'ev3';
+  const surface = ev3 ? sampleEv3Floor(field, ev3SensorPoint(pose)) : null;
   const wheeled = ev3 || id === 'round';
   const report = id === 'round' ? assembly.rovers?.round : assembly.rovers?.user;
   const attached = (slot: string, label: string) =>
@@ -37,7 +44,7 @@ export function StudioHardwarePanel({
         ['A', 'Захват · ручная проверка'],
         ['B', 'Левое колесо'],
         ['C', 'Правое колесо'],
-        ['S3', 'Цвет · ручная проверка'],
+        ['S3', 'Цвет'],
         ['S4', 'Дальномер'],
       ]
     : id === 'round' || id === 'user'
@@ -88,7 +95,24 @@ export function StudioHardwarePanel({
         {points.map(([key, label]) => (
           <div key={key}>
             <dt>{key}</dt>
-            <dd>{label}</dd>
+            <dd>
+              {label}
+              {key === 'S3' && surface && (
+                <output aria-label="Цвет S3 на поле">
+                  {surface.kind === 'outside' ? (
+                    ' · вне поля'
+                  ) : (
+                    <>
+                      <span
+                        className="studio-s3-color"
+                        style={{ backgroundColor: surface.color }}
+                      />
+                      {surface.color} · {surface.kind === 'mark' ? 'разметка' : 'пол'}
+                    </>
+                  )}
+                </output>
+              )}
+            </dd>
           </div>
         ))}
       </dl>

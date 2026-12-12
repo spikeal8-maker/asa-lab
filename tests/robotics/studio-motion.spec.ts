@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   createStudioMotion,
+  createInitialRoboticsProject,
   generateStudioBlockCpp,
   generateStudioBlockPython,
+  prepareStudioDriveProject,
   STUDIO_DRIVE_EXAMPLES,
+  STUDIO_EV3_MARK_EXAMPLE,
   STUDIO_SONAR_DRIVE_EXAMPLE,
   studioExampleWorkspace,
 } from '@asa-lab/robotics/document';
@@ -21,6 +24,70 @@ describe('Studio kinematic wheel drive', () => {
     expect(run.step(0.059999, 34)).toEqual(moving);
     expect(run.step(0.000001, 60)).toEqual({ leftRpm: 0, rightRpm: 0, finished: false });
     expect(run.step(0.06, 61)).toEqual(moving);
+  });
+
+  it('reads S3 once per active tick and combines colour, markings and sonar', () => {
+    const run = createStudioMotion(
+      python(`def loop():
+    if sensors.distance_cm() > 20:
+        if sensors.on_mark():
+            if sensors.color() == "#AAbBcc": # red, green, blue
+                motors.turn("left", 25)
+            else:
+                motors.turn("right", 25)
+        else:
+            motors.wheels(50, 50)
+    else:
+        motors.stop()
+    wait(0.01)`),
+      'ev3',
+    );
+    let reads = 0;
+    const read = () => {
+      reads++;
+      return { kind: 'mark' as const, color: '#aabbCC' };
+    };
+    expect(run.step(0, 999, read)).toMatchObject({ leftRpm: -40, rightRpm: 40 });
+    expect(run.step(0.005, 999, read).leftRpm).toBe(-40);
+    expect(run.step(0.005, 10, read).leftRpm).toBe(0);
+    expect(reads).toBe(1);
+    expect(run.step(0.01, 999, () => ({ kind: 'floor', color: '#aabbcc' })).leftRpm).toBe(80);
+    expect(run.step(0.01, 999, () => ({ kind: 'mark', color: '#00ff00' })).leftRpm).toBe(40);
+  });
+
+  it('compares the floor colour independently from the presence of marks', () => {
+    const code = STUDIO_EV3_MARK_EXAMPLE.replace(
+      'sensors.on_mark()',
+      "sensors.color() != '#ffffff'",
+    );
+    const run = createStudioMotion(python(code), 'ev3');
+    expect(run.step(0, 999, () => ({ kind: 'mark', color: '#FFFFFF' })).leftRpm).toBe(24);
+    expect(run.step(0.01, 999, () => ({ kind: 'floor', color: '#ff00ff' })).leftRpm).toBe(0);
+    expect(() => run.step(0.01, 999, () => ({ kind: 'outside' }))).toThrow(/S3/);
+  });
+
+  it('rejects S3 on N20 and TT instead of inventing a colour', () => {
+    const studioDrive = python(STUDIO_EV3_MARK_EXAMPLE);
+    expect(() => createStudioMotion(studioDrive, 'round')).toThrow(/S3.*EV3/);
+    expect(
+      prepareStudioDriveProject({ ...createInitialRoboticsProject(), studioDrive }),
+    ).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/S3.*EV3/),
+    });
+    const run = createStudioMotion(studioDrive, 'ev3');
+    expect(() => run.step(0, 999)).toThrow(/S3/);
+  });
+
+  it.each([
+    'sensors.on_mark(1)',
+    'sensors.color() == #ff0000',
+    'sensors.color() == "#fff"',
+    'sensors.color() = "#018faa"',
+    'sensors.color() == "#ff0000" or motors.stop()',
+  ])('reports the line and S3 syntax for %s', (condition) => {
+    const code = `def loop():\n    if ${condition}:\n        motors.stop()`;
+    expect(() => createStudioMotion(python(code), 'ev3')).toThrow(/Строка 2.*S3.*sensors.color/);
   });
 
   it('handles signed wheels, independent stops, setup and top-level implicit stop', () => {

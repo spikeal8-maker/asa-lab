@@ -7,6 +7,7 @@ import {
 import { parseRoboticsWorldDocument, type RoboticsWorldDocument } from './world.js';
 import {
   createRoboticsWorldDocument,
+  decodeRobotCalibration,
   extendRoboticsWorld,
   isRoboticsWorldV3,
 } from './world-document.js';
@@ -43,6 +44,7 @@ export {
   studioHardwareError,
   studioRoverAssemblyError,
   STUDIO_DRIVE_EXAMPLE,
+  STUDIO_EV3_MARK_EXAMPLE,
   STUDIO_SONAR_DRIVE_EXAMPLE,
   STUDIO_DRIVE_MAX_SOURCE_LENGTH,
   type StudioDriveProgram,
@@ -58,6 +60,8 @@ export type { RoboticsWorldDocument } from './world.js';
 /** Authored source only. Project Core owns identity, title, rights and revision. */
 export interface RoboticsProject {
   readonly studioAssembly?: StudioAssemblyDocument;
+  /** Manual calibration, parked while Studio drives the actual CAD chassis. */
+  readonly arduinoRobot?: RoboticsWorldDocument['robot'];
   readonly schemaVersion: 2 | 3;
   /** Legacy local-document label, independent of the account Project.title. */
   readonly title: string;
@@ -135,7 +139,18 @@ export function parseRoboticsProject(value: unknown): RoboticsProjectParseResult
       };
     }
     const studioAssembly =
-      source.studioAssembly === undefined ? undefined : parseStudioAssembly(source.studioAssembly);
+      source.studioAssembly !== undefined
+        ? parseStudioAssembly(source.studioAssembly)
+        : studioDrive?.active
+          ? // Early simple projects ran on four AA cells even though their inspector
+            // showed the newer pack. Materialise that choice before any part edit.
+            parseStudioAssembly({
+              version: 1,
+              selected: 'user',
+              arms: {},
+              rovers: { user: { parts: { battery: 'battery-4aa' } } },
+            })
+          : undefined;
     // Legacy files could select EV3 or N20 while retaining the TT chassis.
     const standardTT = createRoboticsWorldDocument().robot;
     const legacyRound =
@@ -151,6 +166,16 @@ export function parseRoboticsProject(value: unknown): RoboticsProjectParseResult
           })
         : world;
     if (!normalized.ok) return normalized;
+    const arduinoRobot =
+      studioDrive?.active && source.arduinoRobot !== undefined
+        ? decodeRobotCalibration(source.arduinoRobot)
+        : studioDrive?.active &&
+            studioAssembly?.selected === 'user' &&
+            (Object.keys(standardTT) as (keyof typeof standardTT)[]).some(
+              (k) => world.world.robot[k] !== normalized.world.robot[k],
+            )
+          ? world.world.robot
+          : undefined;
     return {
       ok: true,
       project: {
@@ -159,6 +184,7 @@ export function parseRoboticsProject(value: unknown): RoboticsProjectParseResult
         circuit: { ...circuit, simulation: { ...circuit.simulation, running: false } },
         world: normalized.world,
         ...(studioAssembly ? { studioAssembly } : {}),
+        ...(arduinoRobot ? { arduinoRobot } : {}),
         ...(studioDrive ? { studioDrive } : {}),
       },
     };

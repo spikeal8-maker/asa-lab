@@ -1781,6 +1781,7 @@ export function RoboticsWorkspace({
             ) : simple && studioDrive ? (
               <StudioDrivePanel
                 ref={simpleHandle}
+                ev3={selected === 'ev3'}
                 toolsHost={section === 'program' ? toolsHost : null}
                 serial={controller.arduinoSerialByBoard[displayedProject.world.bindings.boardId]}
                 program={studioDrive}
@@ -1938,6 +1939,8 @@ export function RoboticsWorkspace({
           {simple && mechanical && fieldAssembly ? (
             <StudioHardwarePanel
               assembly={fieldAssembly}
+              field={sourceWorld.field}
+              pose={worldState.pose}
               error={motionError}
               onEdit={() => navigate('robot')}
             />
