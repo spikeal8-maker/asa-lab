@@ -971,15 +971,23 @@ export function RoboticsWorkspace({
       );
   }, [budget?.exhausted, controller.simulationRunning, controller.simulationStatus, halt]);
 
-  const sensorAssembly = simple ? local.robotProject.studioAssembly : undefined;
+  const sensorAssembly = local.robotProject.studioAssembly;
+  const circuitPing = simple ? undefined : ping;
   const distance = useMemo(
     () =>
       studioRangeReading(
         sensorAssembly,
         measureRoboticsDistance(sourceWorld, worldState.pose, worldState.balls, worldState.bodies),
-        ping,
+        circuitPing,
       ),
-    [sourceWorld, worldState.pose, worldState.balls, worldState.bodies, sensorAssembly, ping],
+    [
+      sourceWorld,
+      worldState.pose,
+      worldState.balls,
+      worldState.bodies,
+      sensorAssembly,
+      circuitPing,
+    ],
   );
   const displayedProject = useMemo(
     () =>
@@ -1719,6 +1727,7 @@ export function RoboticsWorkspace({
             </div>
           )}
           <RobotFieldEditor
+            circuitPing={circuitPing}
             studioAssembly={fieldAssembly}
             mobileDock={
               mobileField ? { collapsed: dockCollapsed, setCollapsed: setDockCollapsed } : undefined

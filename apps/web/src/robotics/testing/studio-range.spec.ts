@@ -101,6 +101,20 @@ describe('Studio ultrasonic range', () => {
       const hit = measureRoboticsDistance(ping.world, ping.world.initialPose);
       expect(hit.status).toBe(status);
       expect(hit.distanceMeters).toBeGreaterThan(3);
+      const filtered = studioRangeReading(ping.studioAssembly, hit);
+      expect(filtered).toMatchObject({
+        status: 'out-of-range',
+        hit: null,
+        message: expect.stringMatching(rangeError),
+      });
+      expect(filtered.distanceMeters).toBeUndefined();
+      // Dragging and committed Arduino fields use the binding, even when a
+      // different Studio build is still available in the project.
+      expect(studioRangeReading(undefined, hit, true)).toEqual(filtered);
+      expect(studioRangeReading(ping.studioAssembly, hit, false)).toBe(hit);
+      expect(studioRangeReading(round('sensor-hcsr04', x).studioAssembly, hit, true)).toEqual(
+        filtered,
+      );
       expect(mechanicalError(ping)).toMatch(rangeError);
       expect(() => createMechanicalSession(ping)).toThrow(rangeError);
       const hc = round('sensor-hcsr04', x);
@@ -118,7 +132,19 @@ describe('Studio ultrasonic range', () => {
     const run = createMechanicalSession(ping);
     const early = run(50_000).state;
     expect(early.pose.xMeters).toBeLessThan(1.95);
-    expect(() => run(500_000)).toThrow(rangeError);
+    const final = run(500_000);
+    expect(final.finished).toBe(true);
+    expect(final.state.haltReason).toMatch(rangeError);
+    expect(final.state.atMicroseconds).toBeGreaterThan(early.atMicroseconds);
+    expect(final.state.atMicroseconds).toBeLessThan(500_000);
+    expect(final.state.pose.xMeters).toBeLessThan(early.pose.xMeters);
+    const last = measureRoboticsDistance(ping.world, final.state.pose);
+    expect(last.distanceMeters).toBeGreaterThan(3);
+    expect(studioRangeReading(ping.studioAssembly, last).status).toBe('out-of-range');
+    expect(run(600_000)).toEqual(final);
+    const replay = createMechanicalSession(ping);
+    expect(replay(final.state.atMicroseconds - 5000).finished).toBe(false);
+    expect(replay(final.state.atMicroseconds)).toEqual(final);
     const hc = round('sensor-hcsr04', 1.95, source);
     const later = createMechanicalSession(hc)(500_000).state;
     expect(measureRoboticsDistance(hc.world, later.pose).distanceMeters).toBeGreaterThan(3);

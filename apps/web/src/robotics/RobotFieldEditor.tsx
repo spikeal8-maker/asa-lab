@@ -481,6 +481,7 @@ export function moveFieldObject(
 export function RobotFieldEditor({
   world,
   roundRobot = false,
+  circuitPing,
   studioAssembly,
   allowExport = true,
   state,
@@ -506,6 +507,7 @@ export function RobotFieldEditor({
 }: {
   world: RoboticsWorldDocument;
   roundRobot?: boolean;
+  circuitPing?: boolean | undefined;
   studioAssembly?: StudioAssemblyDocument | undefined;
   allowExport?: boolean;
   state: RoboticsWorldState;
@@ -1541,6 +1543,7 @@ export function RobotFieldEditor({
           previewState.balls,
           previewState.bodies,
         ),
+        circuitPing,
       )
     : distance;
   const seenGroups = new Set<string>();

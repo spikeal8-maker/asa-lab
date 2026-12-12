@@ -24,17 +24,19 @@ export function pingRangeError(sample: RoboticsDistanceMeasurement): string | nu
 export function studioRangeReading(
   assembly: StudioAssemblyDocument | undefined,
   sample: RoboticsDistanceMeasurement,
-  circuitPing = false,
+  circuitPing?: boolean,
 ): RoboticsDistanceMeasurement {
-  const model = assembly?.selected;
+  // Explicit circuit bindings take priority over an inactive assembly, even
+  // when the binding says HC-SR04 (false). Omission selects Studio hardware.
+  const model = circuitPing === undefined ? assembly?.selected : undefined;
   if (
     (model === 'user' || model === 'round') &&
     assembly?.rovers?.[model]?.parts?.sensor === null
   ) {
     return { status: 'invalid', message: 'Дальномер снят', origin: null, hit: null };
   }
-  if (sample.status !== 'ok') return sample;
-  const ping = assembly ? usesStudioPing({ studioAssembly: assembly }) : circuitPing;
+  if (sample.status === 'invalid') return sample;
+  const ping = circuitPing ?? (assembly && usesStudioPing({ studioAssembly: assembly }));
   const error = ping && pingRangeError(sample);
   return error
     ? { status: 'out-of-range', message: error, origin: sample.origin, hit: null }
