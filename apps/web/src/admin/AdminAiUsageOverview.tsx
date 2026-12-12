@@ -343,7 +343,7 @@ export function AdminAiUsageOverview({ onAccessDenied }: { readonly onAccessDeni
       <div>
         <button
           type="button"
-          className="btn-secondary"
+          className="aia-switch-report"
           onClick={() => {
             try {
               window.sessionStorage.setItem('asa.ai.weekly-utc', String(!utc));
