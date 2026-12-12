@@ -604,6 +604,11 @@ const upgradeArtifacts = [
     '0345_crm_account_access.sql',
     '8c917c96b93203d41e3bc12cb86262594fac57d501a243de546882e86dc06b1c',
   ],
+  [
+    '0346',
+    '0346_crm_activity.sql',
+    'd03bff4ef2dbc8fd30340cd16a3f05dee781c7842002ba2cf30c65c8ea9f521e',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;

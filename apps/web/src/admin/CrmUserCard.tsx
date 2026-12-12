@@ -3,7 +3,9 @@ import { publicModuleName } from '../projects-public/presentation';
 import { CrmResponsibilities } from './CrmResponsibilities';
 import { CrmSeatDetail } from './CrmSeatDetail';
 import { CrmEmailChange } from './CrmEmailChange';
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { CrmRequests, PlatformCrm } from './CrmRequests';
+import { CrmClasses } from './CrmClasses';
+import { useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   crmApi,
   crmProjectSnapshotUrl,
@@ -38,7 +40,14 @@ const stateLabel: Record<string, string> = {
   co_teacher: 'Совместное преподавание',
 };
 type CrmPane =
-  'overview' | 'profile' | 'access' | 'history' | 'notes' | 'activity' | CrmContentCategory;
+  | 'classes'
+  | 'overview'
+  | 'profile'
+  | 'access'
+  | 'history'
+  | 'notes'
+  | 'activity'
+  | CrmContentCategory;
 type CrmCardProps = CrmSubject & {
   onAccessDenied: () => void;
   onChanged?: () => void;
@@ -171,7 +180,7 @@ export function CrmDocumentView({ value }: { value: CrmDocument }) {
     <section aria-label="Сохранённые данные проекта">
       <h4>{value.title}</h4>
       <p>
-        {value.module} · версия {value.revision} ·{' '}
+        {publicModuleName(value.module)} · версия {value.revision} ·{' '}
         {value.source === 'saved_version' ? 'сохранённая версия' : 'текущий черновик'} · только
         просмотр
       </p>
@@ -214,7 +223,26 @@ export function CrmDocumentView({ value }: { value: CrmDocument }) {
     </section>
   );
 }
+export function CrmClassPanel({
+  subject,
+  onAccessDenied,
+}: {
+  subject: CrmSubject;
+  onAccessDenied: () => void;
+}) {
+  return (
+    <CrmClasses
+      subject={subject}
+      denied={onAccessDenied}
+      seat={(value) => <CrmUserCard {...value} onAccessDenied={onAccessDenied} />}
+      project={(value, id) => (
+        <CrmProjectReader subject={value} projectId={id} onAccessDenied={onAccessDenied} />
+      )}
+    />
+  );
+}
 function CrmCardBody(subject: CrmCardProps) {
+  const platform = useContext(PlatformCrm);
   const [profile, setProfile] = useState<CrmProfile | null>(null),
     [failure, setFailure] = useState<string | null>(null),
     [busy, setBusy] = useState(false),
@@ -355,6 +383,7 @@ function CrmCardBody(subject: CrmCardProps) {
                 [
                   ['overview', 'Обзор'],
                   ['profile', 'Профиль'],
+                  ...(platform && !subject.classroomId ? [['classes', 'Классы'] as const] : []),
                   ['projects', 'Проекты'],
                   ...(subject.history || subject.kind === 'student'
                     ? [['history', 'Публикации и история'] as const]
@@ -375,6 +404,9 @@ function CrmCardBody(subject: CrmCardProps) {
                 </button>
               ))}
             </nav>
+          ) : null}
+          {tab === 'classes' && platform ? (
+            <CrmClassPanel subject={subject} onAccessDenied={revoke} />
           ) : null}
           {tab === 'overview' ? (
             <CrmUserDashboard subject={subject} onAccessDenied={revoke} />
@@ -677,7 +709,10 @@ function CrmCardBody(subject: CrmCardProps) {
               <CrmContent subject={subject} category="events" onAccessDenied={revoke} />
             </>
           ) : tab === 'projects' || tab === 'messages' ? (
-            <CrmContent key={tab} subject={subject} category={tab} onAccessDenied={revoke} />
+            <>
+              {tab === 'messages' ? <CrmRequests subject={subject} /> : null}
+              <CrmContent key={tab} subject={subject} category={tab} onAccessDenied={revoke} />
+            </>
           ) : null}
         </>
       ) : null}
@@ -693,6 +728,7 @@ export function CrmContent({
   category: CrmContentCategory;
   onAccessDenied: () => void;
 }) {
+  const [moduleKey, chooseModule] = useState('');
   const [page, setPage] = useState<CrmContentPage | null>(null),
     [failure, setFailure] = useState<string | null>(null),
     [busy, setBusy] = useState(false),
@@ -701,17 +737,19 @@ export function CrmContent({
     mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
+    setPage(null);
+    setDocument(null);
     void load(null);
     return () => {
       mounted.current = false;
       sequence.current++;
     };
-  }, []);
+  }, [moduleKey, category, subject.targetId, subject.kind, subject.classroomId]);
   async function load(cursor: string | null) {
     const current = ++sequence.current;
     setBusy(true);
     setFailure(null);
-    const result = await crmApi.content(subject, category, cursor);
+    const result = await crmApi.content(subject, category, cursor, moduleKey);
     if (!mounted.current || current !== sequence.current) return;
     setBusy(false);
     if (!result.ok) {
@@ -728,6 +766,10 @@ export function CrmContent({
       items: cursor && old ? [...old.items, ...result.data.items] : result.data.items,
     }));
   }
+  const previewRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (document) previewRef.current?.focus();
+  }, [document]);
   async function openProject(id: string) {
     setDocument(null);
     setFailure(null);
@@ -791,7 +833,43 @@ export function CrmContent({
           </button>
         </div>
       ) : null}
+      {category === 'projects' && (page?.modules || moduleKey) ? (
+        <label className="crm-project-filter">
+          Направление проекта
+          <select value={moduleKey} onChange={(e) => chooseModule(e.target.value)}>
+            <option value="">
+              Все направления · {Object.values(page?.modules ?? {}).reduce((a, b) => a + b, 0)}
+            </option>
+            {[
+              ...new Set([
+                'electronics',
+                'robotics',
+                'blocks',
+                'three-d',
+                ...Object.keys(page?.modules ?? {}),
+              ]),
+            ].map((m) => (
+              <option value={m} key={m}>
+                {m === 'blocks' ? 'Scratch' : publicModuleName(m)} · {page?.modules?.[m] ?? 0}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
       {page && !page.items.length && !busy ? <p>Сохранившихся записей нет.</p> : null}
+      {document ? (
+        <section
+          tabIndex={-1}
+          ref={previewRef}
+          className="crm-inspect"
+          aria-label="Просмотр проекта"
+        >
+          <CrmDocumentView value={document} />
+          <button type="button" onClick={() => setDocument(null)}>
+            Закрыть просмотр
+          </button>
+        </section>
+      ) : null}
       {category === 'projects' ? (
         <ul className="classroom-work-card-list" aria-busy={busy}>
           {page?.items.map((item) => (
@@ -820,10 +898,19 @@ export function CrmContent({
             <li key={item.id}>
               {category === 'messages' ? (
                 <>
+                  {item.title ? <div className="crq-thread">{item.title}</div> : null}
                   <strong>{item.role === 'user' ? 'Пользователь' : 'ИИ'}</strong>
                   <p className="crm-message-text">{item.text}</p>
                   <small>
-                    Диалог: {item.threadId} · Запрос: {item.requestId} · {item.state}
+                    {item.state === 'complete'
+                      ? 'Завершено'
+                      : item.state === 'stopped'
+                        ? 'Остановлено'
+                        : item.state}
+                    <details>
+                      <summary>Идентификаторы</summary>Диалог: {item.threadId} · Запрос:{' '}
+                      {item.requestId}
+                    </details>
                   </small>
                 </>
               ) : category === 'sessions' ? (
@@ -868,14 +955,6 @@ export function CrmContent({
         <button type="button" disabled={busy} onClick={() => void load(page.next)}>
           Ещё записи
         </button>
-      ) : null}
-      {document ? (
-        <section aria-label="Просмотр проекта">
-          <CrmDocumentView value={document} />
-          <button type="button" onClick={() => setDocument(null)}>
-            Закрыть просмотр
-          </button>
-        </section>
       ) : null}
     </section>
   );

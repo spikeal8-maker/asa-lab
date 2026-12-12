@@ -215,6 +215,7 @@ describe('Course Builder structure forward upgrade', () => {
         '0343', // 0343_ai_analytics.sql
         '0344', // 0344_ai_prompt_settings.sql
         '0345', // 0345_crm_account_access.sql
+        '0346', // 0346_crm_activity.sql
       ];
       const pre153 = plan.filter((item) => Number(item.version) <= 152);
       const upgradePlan = plan.filter((item) => Number(item.version) > 152);
@@ -589,6 +590,7 @@ describe('Course Builder structure forward upgrade', () => {
           '0343', // 0343_ai_analytics.sql
           '0344', // 0344_ai_prompt_settings.sql
           '0345', // 0345_crm_account_access.sql
+          '0346', // 0346_crm_activity.sql
         ]);
         expect(
           await applyIsolatedTestPlan(

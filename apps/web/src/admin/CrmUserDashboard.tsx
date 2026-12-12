@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { CrmRequests } from './CrmRequests';
 import { crmApi, type CrmSubject, type CrmDashboard } from './crm-user-api';
 import './crm-user-dashboard.css';
 
@@ -7,6 +8,7 @@ const stamp = (value: string | null) =>
 const modules: Record<string, string> = {
   electronics: 'Электроника',
   blocks: 'Scratch',
+  robotics: 'Робототехника',
   'three-d': '3D',
   chess: 'Шахматы',
   checkers: 'Шашки',
@@ -243,6 +245,7 @@ export function CrmUserDashboard({
           <small>Бонусы ИИ автоматически не начисляются.</small>
         </section>
       </div>
+      <CrmRequests subject={subject} compact />
       <details className="crm-person-coverage">
         <summary>О данных сводки</summary>
         <p>

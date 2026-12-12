@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { aiModelValid, aiPeriodValid, moscowDateKey, type AiAnalytics } from '@asa-lab/contracts';
+import { CrmRequests } from './CrmRequests';
 import { adminHref } from './admin-navigation';
 import { formatUsageTokens as fmt } from './ai-usage-overview-model';
 import './ai-analytics.css';
@@ -323,47 +324,53 @@ export function AiUsageAnalytics({ data: d }: { data: AiAnalytics }) {
               lines={plots}
             />
           )}
-          <section className="aia-panel">
-            <header>
-              <h3>Последние запросы</h3>
-              <small>МСК · до 15 записей</small>
-            </header>
-            <div className="aia-scroll" tabIndex={0}>
-              <table>
-                <thead>
-                  <tr>
-                    {['Время', 'Тип', 'Модель', 'Статус', 'Вход', 'Выход', 'Время ответа'].map(
-                      (h) => (
-                        <th key={h}>{h}</th>
-                      ),
-                    )}
-                  </tr>
-                </thead>
-                <tbody>
-                  {d.recent.map((r, i) => (
-                    <tr key={i}>
-                      <td>
-                        <time dateTime={r.at}>{time.format(new Date(r.at))}</time>
-                      </td>
-                      <td>{operation[r.operation ?? ''] ?? '—'}</td>
-                      <td>
-                        {r.model ?? '—'}
-                        {r.actual && r.model !== r.actual && <small>Ответила {r.actual}</small>}
-                        <small>{r.provider}</small>
-                      </td>
-                      <td data-state={r.status}>
-                        {status[r.status]}
-                        <small>{r.error}</small>
-                      </td>
-                      <td>{number(r.input)}</td>
-                      <td>{number(r.output)}</td>
-                      <td>{duration(r.durationMs)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
+          <CrmRequests
+            from={d.from}
+            to={d.to}
+            fallback={
+              <section className="aia-panel">
+                <header>
+                  <h3>Последние запросы</h3>
+                  <small>МСК · до 15 записей</small>
+                </header>
+                <div className="aia-scroll" tabIndex={0}>
+                  <table>
+                    <thead>
+                      <tr>
+                        {['Время', 'Тип', 'Модель', 'Статус', 'Вход', 'Выход', 'Время ответа'].map(
+                          (h) => (
+                            <th key={h}>{h}</th>
+                          ),
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {d.recent.map((r, i) => (
+                        <tr key={i}>
+                          <td>
+                            <time dateTime={r.at}>{time.format(new Date(r.at))}</time>
+                          </td>
+                          <td>{operation[r.operation ?? ''] ?? '—'}</td>
+                          <td>
+                            {r.model ?? '—'}
+                            {r.actual && r.model !== r.actual && <small>Ответила {r.actual}</small>}
+                            <small>{r.provider}</small>
+                          </td>
+                          <td data-state={r.status}>
+                            {status[r.status]}
+                            <small>{r.error}</small>
+                          </td>
+                          <td>{number(r.input)}</td>
+                          <td>{number(r.output)}</td>
+                          <td>{duration(r.durationMs)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            }
+          />
           <section className="aia-panel">
             <header>
               <h3>Модели · {number(d.modelCount)}</h3>
