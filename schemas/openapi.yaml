@@ -960,6 +960,72 @@ paths:
           description: Rejected request; sanitized error and unchanged Account identity
         '503':
           description: Rejected request; sanitized error and unchanged Account identity
+  /api/crm/v1/users/account/{target}/access:
+    put:
+      operationId: crmAccountAccess
+      summary: Issue or cancel one-use recovery, or close an exact Account and release its email
+      description: Requires active platform administrator, same origin and current profile version. Issue and close require the administrator's own password. Close also requires the exact username. Staff targets and self are excluded.
+      parameters:
+        - { name: target, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, version, reason]
+              properties:
+                action: { type: string, enum: [issue, cancel, close] }
+                version: { type: string, minLength: 64, maxLength: 64 }
+                reason: { type: string, minLength: 3, maxLength: 500 }
+                password: { type: string, writeOnly: true, maxLength: 200 }
+                confirm: { type: string, maxLength: 64 }
+      responses:
+        '200':
+          description: Private no-store response. Secret returned once, only for issue.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [action, expiresAt]
+                properties:
+                  action: { type: string, enum: [issue, cancel, close] }
+                  token: { type: string, minLength: 43, maxLength: 43 }
+                  expiresAt: { type: [string, 'null'], format: date-time }
+        '400': { description: Invalid confirmation }
+        '401': { description: No session }
+        '403': { description: Not permitted }
+        '409': { description: Version or responsibility conflict }
+        '429': { description: Too many attempts }
+  /api/crm/v1/recover:
+    post:
+      operationId: redeemAccountRecovery
+      summary: Exchange an unexpired recovery proof for a new password without creating a session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              additionalProperties: false
+              properties:
+                token: { type: string, minLength: 43, maxLength: 43, writeOnly: true }
+                password: { type: string, minLength: 10, maxLength: 200, writeOnly: true }
+      responses:
+        '201':
+          description: Password changed and sessions revoked
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [changed]
+                properties:
+                  changed: { type: boolean, const: true }
+        '400': { description: Invalid proof or password }
+        '403': { description: Wrong origin }
+        '429': { description: Too many attempts }
   /api/crm/v1/users/account/{target}/email:
     parameters:
       - in: path

@@ -33,6 +33,7 @@ import {
   adminScopeResponsibilityKey,
 } from './admin-model';
 import { AdminDashboard, IpActivitySection, VerificationMethodsSection } from './AdminDashboard';
+import { CrmAccountAccess } from './CrmAccountAccess';
 import { AdminUsersCatalog } from './AdminUsersCatalog';
 import { AdminUserHistoryPanel } from './AdminUserHistory';
 import { CrmUserCard, CrmContent } from './CrmUserCard';
@@ -130,6 +131,7 @@ function statusLabel(value: string): string {
 }
 
 function accountAccessLabel(status: string): string {
+  if (status === 'closed') return 'Аккаунт удалён';
   if (status === 'active') return 'Вход разрешён';
   if (status === 'suspended') return 'Вход заблокирован';
   return statusLabel(status);
@@ -1119,6 +1121,9 @@ function UserCrmPanelBody({
               onChanged={onChanged}
             />
           ) : null}
+          {scope.kind === 'platform' && canManage && !isSelf && !account.isPlatformAdmin ? (
+            <CrmAccountAccess account={account} onChanged={onChanged} onAccessDenied={revoke} />
+          ) : null}
           <h3>IP-адреса</h3>
           {detail.ipAddresses.length ? (
             <div className="admin-crm-ip-list">
@@ -1152,7 +1157,7 @@ function UserCrmPanelBody({
           ) : (
             <p>IP ещё не зафиксированы.</p>
           )}
-          {canManage ? (
+          {canManage && account.status !== 'closed' ? (
             <div className="admin-crm-card admin-crm-access admin-crm-tab-panel">
               <h3>Вход в аккаунт и администратор платформы</h3>
               <label className="admin-reason-field">

@@ -1,0 +1,55 @@
+.crm-access,
+.crm-recovery,
+.crm-recovery form,
+.crm-access form,
+.crm-access label,
+.crm-recovery label {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.crm-access {
+  padding: 16px;
+  border: 1px solid var(--border, #9baec04d);
+  border-radius: 14px;
+  margin: 12px 0;
+}
+.crm-recovery {
+  width: min(440px, calc(100% - 32px));
+  margin: 8vh auto;
+  padding: 24px;
+  box-sizing: border-box;
+}
+.crm-access :is(h3, p),
+.crm-recovery p {
+  margin: 0;
+  line-height: 1.55;
+}
+.crm-access input,
+.crm-recovery input {
+  font: inherit;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid #899caf;
+  border-radius: 8px;
+  color: inherit;
+  background: transparent;
+}
+.crm-access-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.crm-access-actions button {
+  max-width: 100%;
+  white-space: normal;
+  min-height: 42px;
+}
+.crm-access [role='alert'],
+.crm-recovery [role='alert'] {
+  color: var(--danger, #c33939);
+}

@@ -6,11 +6,22 @@ import {
   Inject,
   Param,
   Put,
+  Post,
   Query,
   Req,
   Res,
 } from '@nestjs/common';
-import type { ActiveContextUseCase } from '@asa-lab/identity';
+import { randomBytes } from 'node:crypto';
+import { AllowUnverifiedAccount } from './account-verification.guard.js';
+import { FixedWindowRateLimiter } from './rate-limit.js';
+import { clientAddress } from './client-address.js';
+import {
+  hashPasswordAsync,
+  hashSessionToken,
+  isValidPassword,
+  verifyPasswordAsync,
+  type ActiveContextUseCase,
+} from '@asa-lab/identity';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import { SESSION_COOKIE, TOKENS } from './tokens.js';
@@ -78,6 +89,22 @@ export function crmProfileInput(value: unknown) {
   };
 }
 
+function limited(): never {
+  throw new HttpException(
+    { error: { code: 'rate_limited', message: 'Слишком много попыток. Попробуйте позже.' } },
+    429,
+  );
+}
+function fields(raw: unknown, names: string[]) {
+  if (
+    !raw ||
+    typeof raw !== 'object' ||
+    Array.isArray(raw) ||
+    Object.keys(raw).some((key) => !names.includes(key))
+  )
+    invalid();
+  return raw as Record<string, unknown>;
+}
 @Controller('api/crm/v1')
 export class CrmUserController {
   constructor(
@@ -111,6 +138,18 @@ export class CrmUserController {
         discard = true;
       }
       const code = (problem as { code?: string }).code;
+      if (code === '54000') limited();
+      if (code === 'P0345')
+        throw new HttpException(
+          {
+            error: {
+              code: 'responsibility',
+              message:
+                'Сначала передайте активные классы и назначьте другого ответственного за организацию.',
+            },
+          },
+          409,
+        );
       if (code === '42501')
         throw new HttpException(
           {
@@ -132,6 +171,109 @@ export class CrmUserController {
       client.release(discard ? true : undefined);
     }
   }
+  private readonly supportLimit = new FixedWindowRateLimiter({ limit: 8, windowMs: 300000 });
+  private readonly resetLimit = new FixedWindowRateLimiter({ limit: 10, windowMs: 300000 });
+
+  @Put('users/account/:target/access')
+  async accountAccess(
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+    @Param('target') target: string,
+    @Body() raw: unknown,
+  ) {
+    sameOrigin(request);
+    reply.header('Cache-Control', 'private, no-store');
+    const body = fields(raw, ['action', 'version', 'reason', 'confirm', 'password']);
+    const action = body['action'],
+      version = text(body['version'], 64, 64),
+      reason = text(body['reason'], 3, 500).trim();
+    if (
+      typeof action !== 'string' ||
+      !['issue', 'close', 'cancel'].includes(action) ||
+      !/^[a-f0-9]{64}$/.test(version)
+    )
+      invalid();
+    const confirm = action === 'close' ? text(body['confirm'], 1, 64) : null;
+    const token = request.cookies[SESSION_COOKIE];
+    const actor = await this.accounts.resolve(token);
+    if (!token || !actor)
+      throw new HttpException(
+        { error: { code: 'unauthorized', message: 'Войдите в аккаунт.' } },
+        401,
+      );
+    if (actor.accountId === id(target)) invalid();
+    const session = hashSessionToken(token);
+    if (!this.supportLimit.consume(actor.principalId).allowed) limited();
+    if (action !== 'cancel') {
+      const password = text(body['password'], 1, 200);
+      const row = (
+        await this.pool.query<{ password_hash: string | null }>(
+          `SELECT password_hash FROM auth_account_password_context($1,$2) WHERE password_configured`,
+          [actor.accountId, session],
+        )
+      ).rows[0];
+      if (!row?.password_hash || !(await verifyPasswordAsync(password, row.password_hash)))
+        throw new HttpException(
+          {
+            error: {
+              code: 'confirm_password',
+              message:
+                'Подтвердите пароль администратора. Если вы входите через MAX, сначала задайте собственный пароль в настройках.',
+            },
+          },
+          400,
+        );
+    }
+    const proof = action === 'issue' ? randomBytes(32).toString('base64url') : null;
+    const result = await this.query<{ action: string; expiresAt: string | null }>(
+      'SELECT crm_account_access($1,$2,$3,$4,$5,$6,$7,$8,$9) AS value',
+      [
+        actor.principalId,
+        target,
+        session,
+        action,
+        version,
+        confirm,
+        proof ? hashSessionToken(proof) : null,
+        reason,
+        request.id,
+      ],
+    );
+    return proof ? { ...result, token: proof } : result;
+  }
+
+  @AllowUnverifiedAccount()
+  @Post('recover')
+  async recover(
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+    @Body() raw: unknown,
+  ) {
+    sameOrigin(request);
+    reply.header('Cache-Control', 'private, no-store');
+    const body = fields(raw, ['token', 'password']);
+    const proof = body['token'],
+      password = body['password'];
+    if (
+      typeof proof !== 'string' ||
+      !/^[A-Za-z0-9_-]{43}$/.test(proof) ||
+      !isValidPassword(password)
+    )
+      invalid();
+    if (!this.resetLimit.consume(clientAddress(request)).allowed) limited();
+    const done = await this.query<boolean>('SELECT crm_recover_password($1,$2,$3) AS value', [
+      hashSessionToken(proof),
+      await hashPasswordAsync(password),
+      request.id,
+    ]);
+    if (!done)
+      throw new HttpException(
+        { error: { code: 'expired', message: 'Ссылка недействительна или уже использована.' } },
+        400,
+      );
+    return { changed: true };
+  }
+
   @Get('users/:kind/:target')
   async card(
     @Req() request: FastifyRequest,

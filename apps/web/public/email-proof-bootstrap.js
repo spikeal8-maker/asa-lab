@@ -1,7 +1,7 @@
 /* global window */
 // Runs before runtime configuration, third-party SDKs and diagnostics.
 (() => {
-  if (window.location.pathname !== '/confirm-email') return;
+  if (!['/confirm-email', '/recover-account'].includes(window.location.pathname)) return;
   let proof = window.location.hash.slice(1);
   window.history.replaceState(null, '', window.location.pathname);
   Object.defineProperty(window, '__asaTakeEmailProof', {

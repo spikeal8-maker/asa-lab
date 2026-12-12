@@ -599,6 +599,11 @@ const upgradeArtifacts = [
     '0344_ai_prompt_settings.sql',
     '503f560dcdda21382db45a9ebe24a35d9569d95117c1e2a5edda383056aa3ab5',
   ],
+  [
+    '0345',
+    '0345_crm_account_access.sql',
+    '8c917c96b93203d41e3bc12cb86262594fac57d501a243de546882e86dc06b1c',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;

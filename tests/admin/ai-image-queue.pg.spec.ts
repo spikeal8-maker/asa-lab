@@ -76,6 +76,7 @@ const schoolPendingFiles = [
   '0342_ai_web_retrieval.sql',
   '0343_ai_analytics.sql',
   '0344_ai_prompt_settings.sql',
+  '0345_crm_account_access.sql',
 ];
 // Published canonical SQL and the unchanged, renumbered unreleased queue SQL.
 // Normalize checkout line endings only; never permit an alternate DB checksum.
