@@ -57,3 +57,19 @@ it('bounds expansion before repeating a referenced script', () => {
   expect(result.problems[0]).toContain('Слишком большой');
   expect(result.html.length).toBeLessThan(200);
 });
+
+it('defers only external classic scripts that opt into ordered execution', () => {
+  const snippets = ['defer', 'defer async', '', 'type="module" defer'].map(
+    (attrs) => `<script ${attrs} src="main.js"></script>`,
+  );
+  const result = htmlProject(
+    snippets.join('') + '<script defer>window.inline=true</script>',
+    new Map([['main.js', 'window.test="</script>";']]),
+  );
+  expect(result.problems).toEqual([]);
+  expect(result.html.match(/<script type="module">/g)).toHaveLength(2);
+  expect(result.html.match(/document.createElement\('script'\)/g)).toHaveLength(1);
+  expect(result.html.match(/<\/script>/gi)).toHaveLength(5);
+  expect(result.html).toContain('<script defer="">window.inline=true</script>');
+  expect(codePreviewDocument(result.html, false)).not.toContain('document.createElement');
+});

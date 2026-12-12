@@ -13,6 +13,15 @@ export interface HtmlProject {
   names: string[];
   problems: string[];
 }
+// Inline classic scripts ignore defer. A parser-inserted inline module runs
+// in the deferred queue, in order with other modules and before DOMContentLoaded.
+// Create a classic script there so globals, top-level this and non-strict code
+// retain their original semantics. Keep the payload out of HTML tokenization.
+function deferredClassicScript(source: string) {
+  const text = JSON.stringify(source).replace(/</g, '\\u003c');
+  return `const el=document.createElement('script');el.textContent=${text};document.head.appendChild(el);el.remove();`;
+}
+
 export function htmlProject(code: string, files?: HtmlAssets): HtmlProject {
   const names = new Set<string>(),
     problems = new Set<string>();
@@ -29,6 +38,13 @@ export function htmlProject(code: string, files?: HtmlAssets): HtmlProject {
         css = node.tagName === 'link' && attr('rel')?.toLowerCase() === 'stylesheet';
       if (script || css) {
         const src = attr(css ? 'href' : 'src');
+        const moduleScript = attr('type')?.trim().toLowerCase() === 'module';
+        const deferred =
+          script &&
+          src &&
+          !moduleScript &&
+          attr('defer') !== undefined &&
+          attr('async') === undefined;
         let body = node.childNodes
           .map((n) =>
             n.nodeName === '#text' ? (n as DefaultTreeAdapterMap['textNode']).value : '',
@@ -53,9 +69,8 @@ export function htmlProject(code: string, files?: HtmlAssets): HtmlProject {
             return;
           }
           changed = true;
-          node.attrs = node.attrs.filter(
-            (a) => script && a.name === 'type' && a.value === 'module',
-          );
+          node.attrs =
+            script && (moduleScript || deferred) ? [{ name: 'type', value: 'module' }] : [];
           if (css) node.nodeName = node.tagName = 'style';
         }
         if (script) {
@@ -78,6 +93,7 @@ export function htmlProject(code: string, files?: HtmlAssets): HtmlProject {
           if (/\bimport\s*(?:\(|['"])/.test(body))
             problems.add('Динамические и внешние модули могут быть недоступны.');
         }
+        if (deferred && body) body = deferredClassicScript(body);
         if (src || changed) {
           const value = script
             ? body.replace(/<\/script/gi, '<\\/script')
