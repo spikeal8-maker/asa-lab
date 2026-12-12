@@ -2,12 +2,121 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { FieldPanelIcon } from './FieldPanelIcon';
 import type { FieldCatalogItem } from './field-object-presets';
 import type {
+  RoboticsWorldDocument,
   RoboticsBall,
   RoboticsBody,
   RoboticsRectObstacle,
 } from '@asa-lab/robotics/world-document';
 import { StudioIcon } from './StudioIcon';
 import type { RoboticsProject } from './robotics-project';
+
+const floorFinishes = [
+  ['#ffffff', 'Белый матовый'],
+  ['#dedfe3', 'Светло-серый'],
+  ['#464b55', 'Тёмный матовый'],
+] as const;
+
+export function StudioFieldOptions({
+  field,
+  onEdit,
+  running,
+  showGrid,
+  onGrid,
+  snap,
+  onSnap,
+  radius,
+  onRadius,
+}: {
+  field: RoboticsWorldDocument['field'];
+  onEdit: (field: RoboticsWorldDocument['field']) => void;
+  running: boolean;
+  showGrid: boolean;
+  onGrid: (value: boolean) => void;
+  snap: boolean;
+  onSnap: (value: boolean) => void;
+  radius: number;
+  onRadius: (value: number) => void;
+}) {
+  const color = field.floorColor?.toLowerCase();
+  return (
+    <div className="studio-field-options">
+      <fieldset disabled={running}>
+        <legend>Поверхность</legend>
+        <div className="studio-finish-row">
+          {floorFinishes.map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              aria-label={label}
+              title={label}
+              aria-pressed={color === value}
+              style={{ background: value }}
+              onClick={() => onEdit({ ...field, floorColor: value })}
+            />
+          ))}
+          <label title="Свой цвет поля">
+            <input
+              type="color"
+              aria-label="Свой цвет поля"
+              value={color ?? '#ffffff'}
+              onChange={(event) => onEdit({ ...field, floorColor: event.target.value })}
+            />
+          </label>
+        </div>
+        <span>
+          {floorFinishes.find(([value]) => value === color)?.[1] ??
+            (color ? 'Свой цвет' : 'Цвет покрытия')}
+        </span>
+      </fieldset>
+      <fieldset>
+        <legend>Сетка и привязка</legend>
+        <label>
+          <input
+            type="checkbox"
+            checked={showGrid}
+            onChange={(event) => onGrid(event.target.checked)}
+          />
+          Показывать сетку
+        </label>
+        <div className="studio-grid-steps">
+          {[10, 30, 50].map((step) => (
+            <button
+              key={step}
+              type="button"
+              aria-pressed={field.gridMeters === step / 100}
+              disabled={running}
+              onClick={() => onEdit({ ...field, gridMeters: step / 100 })}
+            >
+              {step} × {step} см
+            </button>
+          ))}
+        </div>
+        <div className="studio-snap-radius">
+          <label title="Удерживайте Alt для свободного перемещения">
+            <input
+              type="checkbox"
+              checked={snap}
+              disabled={running}
+              onChange={(event) => onSnap(event.target.checked)}
+            />
+            Мягкая привязка
+          </label>
+          <select
+            aria-label="Радиус привязки"
+            title="Радиус привязки"
+            value={radius}
+            disabled={running || !snap}
+            onChange={(event) => onRadius(Number(event.target.value))}
+          >
+            <option value={0.01}>1 см</option>
+            <option value={0.015}>1,5 см</option>
+            <option value={0.02}>2 см</option>
+          </select>
+        </div>
+      </fieldset>
+    </div>
+  );
+}
 
 const widthKey = 'asa-lab:robotics:inspector-width:v1';
 const initialWidth = 304;

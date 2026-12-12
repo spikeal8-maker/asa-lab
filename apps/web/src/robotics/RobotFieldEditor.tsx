@@ -4,7 +4,12 @@ import './studio-field.css';
 import { StudioFieldThumbnail } from './StudioFieldThumbnail';
 import { FieldPanelIcon } from './FieldPanelIcon';
 import { StudioIcon } from './StudioIcon';
-import { InspectorGrip, StudioObjectCard, useStudioInspector } from './StudioPanels';
+import {
+  InspectorGrip,
+  StudioFieldOptions,
+  StudioObjectCard,
+  useStudioInspector,
+} from './StudioPanels';
 import { fieldCatalogCards } from './field-catalog-view';
 import atlas from './assets/studio-field-catalog.json';
 import atlasUrl from './assets/studio-field-catalog.webp?url';
@@ -124,11 +129,19 @@ function isPlacementTool(tool: Tool): tool is PlacementTool {
   return tool !== 'select' && tool !== 'line' && tool !== 'curve';
 }
 
+// Legacy authoring snaps unconditionally when enabled. Studio uses the
+// chosen capture radius in world metres, independent of camera zoom.
+function alignCoordinate(value: number, step: number, snap: boolean | number) {
+  if (!snap) return value;
+  const aligned = Math.round(value / step) * step;
+  return snap === true || Math.abs(value - aligned) <= snap + 1e-10 ? aligned : value;
+}
+
 function placementPoint(
   world: RoboticsWorldDocument,
   tool: Exclude<Tool, 'select'>,
   point: RoboticsPoint,
-  snap: boolean,
+  snap: boolean | number,
 ): RoboticsPoint | null {
   if (
     point.xMeters < 0 ||
@@ -140,8 +153,8 @@ function placementPoint(
   if (!snap || tool === 'stamp') return point;
   const grid = world.field.gridMeters;
   return {
-    xMeters: rounded(Math.round(point.xMeters / grid) * grid),
-    yMeters: rounded(Math.round(point.yMeters / grid) * grid),
+    xMeters: rounded(alignCoordinate(point.xMeters, grid, snap)),
+    yMeters: rounded(alignCoordinate(point.yMeters, grid, snap)),
   };
 }
 
@@ -442,7 +455,7 @@ function FieldToolArtwork({ kind }: { kind: Tool }) {
 export function moveFieldObject(
   current: { world: RoboticsWorldDocument; key: RoboticsObjectKey; start: RoboticsPoint },
   point: RoboticsPoint,
-  snap: boolean,
+  snap: boolean | number,
 ) {
   const dx = point.xMeters - current.start.xMeters,
     dy = point.yMeters - current.start.yMeters;
@@ -470,12 +483,8 @@ export function moveFieldObject(
               ? mark
               : mark.start
             : current.start));
-  const dxMeters = rounded(
-    snap ? Math.round((anchor.xMeters + dx) / step) * step - anchor.xMeters : dx,
-  );
-  const dyMeters = rounded(
-    snap ? Math.round((anchor.yMeters + dy) / step) * step - anchor.yMeters : dy,
-  );
+  const dxMeters = rounded(alignCoordinate(anchor.xMeters + dx, step, snap) - anchor.xMeters);
+  const dyMeters = rounded(alignCoordinate(anchor.yMeters + dy, step, snap) - anchor.yMeters);
   return {
     world: translateRoboticsObject(current.world, current.key, dxMeters, dyMeters),
     dxMeters,
@@ -593,7 +602,25 @@ export function RobotFieldEditor({
     !mobileDock && !observation,
   );
   const showCatalogArt = active && !observation && !mobileDock?.collapsed && !atlasUnavailable;
-  const [snap, setSnap] = useState(false);
+  const [fullSnap, setFullSnap] = useState(false);
+  const [softSnap, setSoftSnap] = useState(true);
+  const [snapRadius, setSnapRadius] = useState(0.015);
+  const [freePlacement, setFreePlacement] = useState(false);
+  const snap = studioMode ? softSnap && !freePlacement && snapRadius : fullSnap;
+  useEffect(() => {
+    if (!studioMode || observation || !active) return;
+    const onKey = (event: KeyboardEvent) => setFreePlacement(event.altKey);
+    const release = () => setFreePlacement(false);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('keyup', onKey);
+    window.addEventListener('blur', release);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKey);
+      window.removeEventListener('blur', release);
+      release();
+    };
+  }, [studioMode, observation, active]);
   const [pan, setPan] = useState(false);
   const [dropHover, setDropHover] = useState(false);
   const [placement, setPlacement] = useState<{
@@ -1815,7 +1842,7 @@ export function RobotFieldEditor({
               {id === 'orbit' ? (
                 <FieldPanelIcon name="perspective" />
               ) : (
-                <StudioIcon name={id === 'top' ? 'top' : 'front'} />
+                <StudioIcon name={id === 'top' ? 'top' : 'side'} />
               )}
               <span>{observation && id === 'orbit' ? '3D' : label}</span>
             </button>
@@ -1944,14 +1971,18 @@ export function RobotFieldEditor({
           <label
             className="robotics-grid-toggle"
             hidden={observation}
-            title="Привязка предметов к сетке и фрагментов трассы к плиткам"
+            title={
+              studioMode
+                ? 'Мягкая привязка · Alt временно отключает'
+                : 'Привязка предметов к сетке и фрагментов трассы к плиткам'
+            }
           >
             <input
               type="checkbox"
               aria-label="Привязка"
-              checked={snap}
-              disabled={running || !topView}
-              onChange={(event) => setSnap(event.target.checked)}
+              checked={Boolean(snap)}
+              disabled={running || (!studioMode && !topView)}
+              onChange={(event) => (studioMode ? setSoftSnap : setFullSnap)(event.target.checked)}
             />
             <FieldPanelIcon name="snap" />
             Привязка
@@ -2009,7 +2040,7 @@ export function RobotFieldEditor({
                   disabled={running || !selection || selection.startsWith('ball:')}
                   onClick={() => rotate(Math.PI / 2)}
                 >
-                  <StudioIcon name="undo" />
+                  <StudioIcon name="rotate" />
                 </button>
                 <button
                   type="button"
@@ -2901,6 +2932,19 @@ export function RobotFieldEditor({
               }}
             >
               <summary>Настройки поля</summary>
+              {studioMode && (
+                <StudioFieldOptions
+                  field={world.field}
+                  running={running}
+                  showGrid={showGrid}
+                  onGrid={onShowGridChange}
+                  snap={softSnap}
+                  onSnap={setSoftSnap}
+                  radius={snapRadius}
+                  onRadius={setSnapRadius}
+                  onEdit={(field) => commit({ ...world, field })}
+                />
+              )}
               <RobotFieldSettings
                 world={world}
                 running={running}

@@ -1004,7 +1004,9 @@ function createViewport(
       fit();
       return;
     }
-    if (!controls || !drawing || !interactive() || selectedView === 'top') return;
+    // The toolbar can focus the free camera in the very event that exits
+    // tracking. Pointer gestures stay blocked until React has changed the mode.
+    if (!controls || !drawing || !available() || selectedView === 'top') return;
     const key = requested ?? getProps().selection ?? 'robot';
     viewOffset.copy(camera().position).sub(controls.target);
     const span = Math.max(0.85, drawing.readFocus(key, controls.target) * 1.45);
@@ -1026,15 +1028,11 @@ function createViewport(
     invalidate();
   }
 
+  function available(): boolean {
+    return !disposed && !renderFailed && !contextLost && visible && getProps().active;
+  }
   function interactive(): boolean {
-    return (
-      !disposed &&
-      !renderFailed &&
-      !contextLost &&
-      visible &&
-      getProps().active &&
-      !getProps().robotCamera
-    );
+    return available() && !getProps().robotCamera;
   }
   function fail(): void {
     // Invalidate ownership before publishing fallback. A late release can never commit

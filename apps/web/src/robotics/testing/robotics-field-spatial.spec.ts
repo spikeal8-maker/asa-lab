@@ -1398,3 +1398,17 @@ it('bounds every Robot dolly path inside native clip planes and recomputes limit
     vi.unstubAllGlobals();
   }
 });
+
+it('snaps only within the configured Studio capture radius, in world metres', () => {
+  const base = createRoboticsWorldV3Document('practice');
+  const world = {
+    ...base,
+    field: { ...base.field, gridMeters: 0.3 },
+    initialPose: { ...base.initialPose, xMeters: 0.9, yMeters: 0.9 },
+  };
+  const drag = { world, key: 'robot' as const, start: { xMeters: 0.9, yMeters: 0.9 } };
+  const point = { xMeters: 1.186, yMeters: 1.177 };
+  expect(moveFieldObject(drag, point, 0.015)).toMatchObject({ dxMeters: 0.3, dyMeters: 0.277 });
+  expect(moveFieldObject(drag, point, false)).toMatchObject({ dxMeters: 0.286, dyMeters: 0.277 });
+  expect(moveFieldObject(drag, point, true)).toMatchObject({ dxMeters: 0.3, dyMeters: 0.3 });
+});

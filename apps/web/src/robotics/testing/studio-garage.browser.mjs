@@ -221,6 +221,19 @@ try {
     assert.equal(await fieldCanvas.getAttribute('data-studio-cad'), 'ready');
   }
   console.log('PASS Follow, first person and return to perspective');
+  const getCamera = async () => JSON.parse(await fieldCanvas.getAttribute('data-camera'));
+  const overview = await getCamera();
+  await button('От первого лица').click();
+  await page.locator('#robotics-panel-field canvas[data-tracking="pilot"]').waitFor();
+  await button('К роботу').click();
+  await page.locator('#robotics-panel-field canvas[data-tracking="free"]').waitFor();
+  const focused = await getCamera();
+  const separation = ([position, , target]) => Math.hypot(...position.map((x, i) => x - target[i]));
+  assert(
+    separation(focused) < separation(overview),
+    'First click must focus the robot after leaving tracking',
+  );
+  console.log('PASS Focus the robot directly from the pilot camera');
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();
