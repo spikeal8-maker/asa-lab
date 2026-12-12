@@ -98,13 +98,12 @@ jobs:
           curl --fail --location --retry 2 --output "$reference" https://raw.githubusercontent.com/spikeal8-maker/asa-robotics-studio/9d5fdcbb93c1c218506fce6fa7d40175994a6fd5/main.html
           echo "c4c308fa21e1b40e486e52a34b5e011f8d0d228a03564c6dd617cb277f70beba  $reference" | sha256sum --check --strict
           echo "ASA_STUDIO_REFERENCE_FILE=$reference" >> "$GITHUB_ENV"
-      - name: Test Studio projects in the built portal and compare with v29
+      - name: Test all robotics projects in the built portal and compare with v29
         if: ${{ !cancelled() && steps.reference.outcome == 'success' }}
         env:
           PLAYWRIGHT_JUNIT_OUTPUT_FILE: reports/robotics/portal.xml
         run: >-
           pnpm exec playwright test e2e/robotics-projects.spec.ts
-          --grep 'Studio (workspace visual|custom assembly|simple |original TT)'
           --workers=1 --retries=0 --reporter=list,junit
       - name: Summarise the tested revision and browser downloads
         if: always()

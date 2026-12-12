@@ -672,6 +672,39 @@
   }
 }
 
+/* Keep the camera and zoom controls in a single touch-sized row. */
+@media (max-width: 620px) {
+  .studio-v29[data-section='field'] {
+    --studio-camera-rows: 78px;
+  }
+  .studio-v29[data-section='field'] .studio-context-toolbar > .studio-observer-toggle {
+    top: 47px;
+  }
+  .studio-v29[data-section='field'] .studio-toolbar-slot .robotics-field-toolbar-scroll {
+    margin-left: 33px;
+    width: calc(100% - 33px);
+  }
+  .studio-v29[data-section='field']
+    .studio-toolbar-slot
+    :is(.robotics-field-toolbar-primary, .robotics-field-view-switch, .robotics-field-zoom) {
+    height: 44px;
+    min-height: 44px;
+    max-height: 44px;
+    padding: 0;
+    gap: 1px;
+  }
+  .studio-v29[data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-toolbar
+    .robotics-field-toolbar-primary
+    button {
+    min-width: 44px;
+    min-height: 44px;
+    height: 44px;
+    padding-inline: 1px;
+  }
+}
+
 @media (761px <= width <= 1100px) {
   .studio-v29[data-section='field']
     .studio-toolbar-slot

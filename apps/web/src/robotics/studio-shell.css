@@ -179,8 +179,8 @@
 .studio-v29 .robotics-header-profile > summary {
   box-sizing: border-box;
   width: 26px;
-  height: 26px;
-  min-height: 26px;
+  height: 28px;
+  min-height: 28px;
   flex-basis: 26px;
   border: 0;
   padding: 0;
@@ -1221,13 +1221,12 @@
   .studio-v29 .robotics-unified-header .robotics-header-save {
     width: 32px;
     min-width: 32px;
-    height: 26px;
+    height: 28px;
     border-radius: 6px;
   }
 
   .studio-v29 .robotics-unified-header .robotics-header-avatar,
-  .studio-v29 .robotics-header-guest,
-  .studio-v29 .robotics-header-profile > summary {
+  .studio-v29 .robotics-header-guest {
     width: 26px;
     height: 26px;
     min-height: 26px;
@@ -1340,7 +1339,7 @@
 @media (max-width: 760px) {
   .studio-v29:is([data-section='field'], [data-section='robot'])
     .robotics-unified-header.workbench-header {
-    grid-template-rows: 32px 30px 66px;
+    grid-template-rows: 32px 30px var(--studio-camera-rows, 66px);
   }
   .studio-v29[data-section='robot'] .robotics-workspace > .robotics-robot-panel {
     border: 0;
@@ -1399,7 +1398,7 @@
   }
   .studio-v29.robotics-lab:is([data-section='field'], [data-section='robot'])
     .robotics-unified-header.workbench-header {
-    grid-template-rows: 46px 30px 66px;
+    grid-template-rows: 46px 30px var(--studio-camera-rows, 66px);
   }
   .studio-v29 .robotics-unified-header::before {
     inset-block-start: 76px;
