@@ -1,42 +1,62 @@
 import { useEffect, useRef, useState } from 'react';
+import {
+  availableMounts,
+  fittingConflict,
+  fittingMounts,
+  nearestMount,
+  nextMount,
+  type FittingMount,
+} from './studio-fitting-mounts';
 import { fittingLabels, type Fitting } from './studio-fittings';
 import type { StudioRoverPreset, StudioRoverSettings } from './studio-rover';
 import './studio-fittings.css';
 
 const axes = ['x', 'y', 'z'] as const;
 const types = Object.keys(fittingLabels) as Fitting['type'][];
-function nextFitting(fittings: readonly Fitting[], type: Fitting['type']): Fitting {
+function nextFitting(
+  fittings: readonly Fitting[],
+  type: Fitting['type'],
+  mount?: FittingMount,
+): Fitting {
   let index = 1;
   while (fittings.some((item) => item.id === 'm3-' + index)) index++;
-  let x = 0,
-    z = 0;
-  // Eight rows on a 12 mm pitch fit both chassis envelopes.
-  for (let n = 0; n < 64; n++) {
-    x = ((n % 8) - 3.5) * 12;
-    z = (Math.floor(n / 8) - 3.5) * 12;
-    if (!fittings.some((item) => item.x === x && item.z === z)) break;
-  }
-  return { id: 'm3-' + index, type, x, y: 0, z };
+  return { id: 'm3-' + index, type, x: mount?.x ?? 0, y: 0, z: mount?.z ?? 0 };
 }
 
 function FittingEditor({
   item,
   model,
+  mounts,
+  fittings,
+  creating,
   disabled,
   onSave,
   onRemove,
 }: {
   item: Fitting;
   model: StudioRoverPreset;
+  mounts: readonly FittingMount[];
+  fittings: readonly Fitting[];
+  creating: boolean;
   disabled: boolean;
   onSave: (next: Fitting) => void;
   onRemove: () => void;
 }) {
-  const [values, setValues] = useState({ x: String(item.x), y: String(item.y), z: String(item.z) });
+  const [values, setValues] = useState({
+    x: creating ? '' : String(item.x),
+    y: String(item.y),
+    z: creating ? '' : String(item.z),
+  });
   const [type, setType] = useState(item.type);
   const x = Number(values.x),
     y = Number(values.y),
     z = Number(values.z);
+  const available = availableMounts(mounts, fittings, type, y, item.id);
+  const nearest = values.x && values.z ? nearestMount(available, x, z) : undefined;
+  const aligned = nearest && nearest.x === x && nearest.z === z;
+  const snap = (mount: FittingMount) =>
+    setValues({ ...values, x: String(mount.x), z: String(mount.z) });
+  const conflict = fittingConflict(fittings, { x, y, z, type }, item.id);
   const valid =
     axes.every((axis) => values[axis] !== '' && Number.isFinite(Number(values[axis]))) &&
     (model === 'round' ? Math.hypot(x, z) <= 76 : Math.abs(x) <= 70 && Math.abs(z) <= 96) &&
@@ -47,7 +67,7 @@ function FittingEditor({
       className="studio-fitting-editor"
       onSubmit={(event) => {
         event.preventDefault();
-        if (valid && !disabled) onSave({ ...item, type, x, y, z });
+        if (valid && !disabled && !conflict) onSave({ ...item, type, x, y, z });
       }}
     >
       <select
@@ -61,6 +81,40 @@ function FittingEditor({
           </option>
         ))}
       </select>
+      {mounts.length > 0 && (
+        <div className="studio-fitting-mount">
+          <div className="studio-fitting-row">
+            <span>Отверстия M3 · {mounts.length}</span>
+            <button
+              type="button"
+              disabled={!nearest || aligned}
+              onClick={() => nearest && snap(nearest)}
+            >
+              К ближайшему
+            </button>
+          </div>
+          <select
+            aria-label="Отверстие шасси"
+            value={aligned ? mounts.indexOf(nearest) : ''}
+            onChange={(event) => snap(mounts[Number(event.target.value)])}
+          >
+            <option value="" disabled>
+              Свободное размещение
+            </option>
+            {mounts.map((mount, index) => (
+              <option key={index} value={index} disabled={!available.includes(mount)}>
+                {mount.label} · X {mount.x} · Z {mount.z}
+                {!available.includes(mount) && ' · занято'}
+              </option>
+            ))}
+          </select>
+          <small>
+            {available.length
+              ? 'Выберите отверстие или введите X и Z вручную. Высота Y сохраняется.'
+              : 'На этой высоте нет свободных отверстий. Измените Y или задайте X и Z вручную.'}
+          </small>
+        </div>
+      )}
       <div className="studio-fitting-axes">
         {axes.map((axis) => (
           <label key={axis}>
@@ -76,18 +130,28 @@ function FittingEditor({
         ))}
       </div>
       <small>От центра верхней грани шасси. X вправо, Y вверх, Z назад.</small>
-      {!valid && (
+      {valid && conflict && (
+        <small role="alert">
+          Пересечение с крепежом №{conflict.id.slice(3)}. Измените высоту или место.
+        </small>
+      )}
+      {!valid && (!creating || (values.x && values.z)) && (
         <small role="alert">
           {model === 'round' ? 'Радиус до 76 мм.' : 'X от −70 до 70, Z от −96 до 96 мм.'} Y от −100
           до 200 мм.
         </small>
       )}
       <div className="studio-fitting-row">
-        <button type="submit" disabled={!valid || disabled}>
+        <button type="submit" disabled={!valid || disabled || !!conflict}>
           Применить
         </button>
-        <button type="button" disabled={disabled} onClick={onRemove} aria-label="Удалить крепёж">
-          Удалить
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={onRemove}
+          aria-label={creating ? 'Отменить добавление' : 'Удалить крепёж'}
+        >
+          {creating ? 'Отмена' : 'Удалить'}
         </button>
       </div>
     </form>
@@ -110,7 +174,13 @@ export function StudioFittings({
   onChange: (next: StudioRoverSettings) => void;
 }) {
   const fittings = settings?.fittings ?? [];
-  const active = fittings.find((item) => item.id === selected);
+  const noChassis = settings?.parts?.chassis === null;
+  const [pending, setDraft] = useState<Fitting | null>(null);
+  const draft =
+    noChassis || fittings.length >= 64 || fittings.some((item) => item.id === pending?.id)
+      ? null
+      : pending;
+  const active = draft ?? fittings.find((item) => item.id === selected);
   const [kind, setKind] = useState<Fitting['type']>('screw8');
   const panel = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -119,7 +189,13 @@ export function StudioFittings({
       panel.current.scrollIntoView?.({ block: 'nearest' });
     }
   }, [active?.id]);
-  const noChassis = settings?.parts?.chassis === null;
+  const mounts = fittingMounts(model, settings);
+  const suggested = nextMount(mounts, fittings, kind);
+  function add(item: Fitting) {
+    onChange({ ...settings, fittings: [...fittings, item] });
+    onSelect(item.id);
+    setDraft(null);
+  }
   return (
     <details className="studio-fittings" ref={panel}>
       <summary>Крепёж M3 · {fittings.length} из 64</summary>
@@ -127,6 +203,7 @@ export function StudioFittings({
         <div className="studio-fitting-row">
           <select
             aria-label="Новый крепёж"
+            disabled={!!draft}
             value={kind}
             onChange={(event) => setKind(event.target.value as Fitting['type'])}
           >
@@ -138,19 +215,24 @@ export function StudioFittings({
           </select>
           <button
             type="button"
-            disabled={noChassis || fittings.length >= 64}
+            disabled={noChassis || !!draft || fittings.length >= 64}
             aria-label="Добавить крепёж"
             onClick={() => {
-              const item = nextFitting(fittings, kind);
-              onChange({ ...settings, fittings: [...fittings, item] });
-              onSelect(item.id);
+              const item = nextFitting(fittings, kind, suggested);
+              if (suggested) add(item);
+              else setDraft(item);
             }}
           >
             + Добавить
           </button>
         </div>
         {noChassis && <small>Установите шасси для крепежа.</small>}
-        {fittings.length > 0 && (
+        {!noChassis && !draft && !suggested && fittings.length < 64 && (
+          <small>
+            На высоте 0 мм все отверстия заняты. При добавлении выберите другое положение.
+          </small>
+        )}
+        {fittings.length > 0 && !draft && (
           <select
             aria-label="Экземпляр крепежа"
             value={active?.id ?? ''}
@@ -166,21 +248,31 @@ export function StudioFittings({
         )}
         {active && (
           <FittingEditor
-            key={JSON.stringify(active)}
+            key={JSON.stringify([active, !!draft])}
             item={active}
             model={model}
+            mounts={mounts}
+            fittings={fittings}
+            creating={!!draft}
             disabled={disabled}
-            onSave={(next) =>
-              onChange({
-                ...settings,
-                fittings: fittings.map((item) => (item.id === active.id ? next : item)),
-              })
+            onSave={
+              draft
+                ? add
+                : (next) =>
+                    onChange({
+                      ...settings,
+                      fittings: fittings.map((item) => (item.id === active.id ? next : item)),
+                    })
             }
-            onRemove={() => {
-              const next = fittings.filter((item) => item.id !== active.id);
-              onChange({ ...settings, fittings: next });
-              onSelect(next[0]?.id ?? null);
-            }}
+            onRemove={
+              draft
+                ? () => setDraft(null)
+                : () => {
+                    const next = fittings.filter((item) => item.id !== active.id);
+                    onChange({ ...settings, fittings: next });
+                    onSelect(next[0]?.id ?? null);
+                  }
+            }
           />
         )}
       </fieldset>

@@ -8,6 +8,13 @@ export const fittingLabels: Record<Fitting['type'], string> = {
   nut: 'Гайка M3',
   spacer30: 'Стойка M3×30',
 };
+// The mounting plane is the underside of the head, nut or spacer.
+export const fittingDimensions = {
+  screw8: { height: 3, shaft: 8 },
+  screw30: { height: 3, shaft: 30 },
+  nut: { height: 2.4, shaft: 0 },
+  spacer30: { height: 30, shaft: 0 },
+} as const;
 
 // Display geometry in millimetres. Threads are represented by a smooth bore.
 function hexagon(radius: number) {
@@ -18,8 +25,8 @@ function hexagon(radius: number) {
   );
 }
 function makeGeometry(type: Fitting['type']) {
-  const screw = type === 'screw8' || type === 'screw30';
-  const depth = screw ? 3 : type === 'nut' ? 2.4 : 30;
+  const { height: depth, shaft: length } = fittingDimensions[type];
+  const screw = length > 0;
   const outer = new THREE.Shape(
     screw ? undefined : hexagon((type === 'nut' ? 5.5 : 5) / Math.sqrt(3)),
   );
@@ -30,7 +37,6 @@ function makeGeometry(type: Fitting['type']) {
   const body = new THREE.ExtrudeGeometry(outer, { depth, bevelEnabled: false, curveSegments: 12 });
   body.rotateX(-Math.PI / 2);
   if (!screw) return [body];
-  const length = type === 'screw8' ? 8 : 30;
   const shaft = new THREE.CylinderGeometry(1.5, 1.5, length + 1.6, 20);
   shaft.translate(0, 0.8 - length / 2, 0);
   return [body, shaft];
@@ -63,7 +69,7 @@ export function attachFittings(
     part.userData.slot = id;
     part.userData.base = part.position.clone();
     part.userData.explode = new THREE.Vector3(0, 0.09, 0);
-    part.userData.minimumLocalY = type === 'screw8' ? -0.008 : type === 'screw30' ? -0.03 : 0;
+    part.userData.minimumLocalY = -fittingDimensions[type].shaft / 1000;
     for (const geometry of geometries) {
       const mesh = new THREE.Mesh(geometry, metal);
       mesh.scale.setScalar(0.001);

@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi } from 'vitest';
-import { Box3, Mesh, Vector3 } from 'three';
+import { Box3, Mesh, Raycaster, Vector3 } from 'three';
 import { parseStudioAssembly } from '@asa-lab/robotics/document';
 import { bareChassis } from '../studio-garage';
 import { type Fitting } from '../studio-fittings';
+import { fittingConflict, fittingMounts, nearestMount, nextMount } from '../studio-fitting-mounts';
 import { createStudioRover, bakeStudioRover } from '../studio-rover';
 import { studioFieldKey, usesPresetCad } from '../studio-field-assembly';
 const fittings: Fitting[] = [
@@ -21,6 +22,49 @@ const doc = (items: unknown) =>
     rovers: { round: { fittings: items } },
   });
 describe('M3 components', () => {
+  it('respects screw shafts, spacer bores and touching faces along a common guide', () => {
+    const screw = { id: 'm3-1', type: 'screw8', x: 0, y: 0, z: 0 } as const;
+    expect(fittingConflict([screw], { ...screw, type: 'screw30', y: 30 })).toBe(screw);
+    expect(fittingConflict([screw], { ...screw, type: 'screw30', y: 33 })).toBeUndefined();
+    expect(fittingConflict([screw], { ...screw, type: 'nut', y: -6.4 })).toBeUndefined();
+    expect(fittingConflict([screw], { ...screw, type: 'nut', y: -2 })).toBe(screw);
+    const spacer = { ...screw, type: 'spacer30' as const };
+    expect(fittingConflict([spacer], { ...screw, y: 30 })).toBeUndefined();
+    expect(fittingConflict([spacer], { ...screw, y: 29 })).toBe(spacer);
+    expect(fittingConflict([screw], screw, screw.id)).toBeUndefined();
+  });
+  it.each(['user', 'round'] as const)(
+    'uses the %s chassis drilling pattern before loading CAD and skips occupied guides',
+    (model) => {
+      const mounts = fittingMounts(model);
+      expect(mounts).toHaveLength(model === 'user' ? 23 : 47);
+      expect(fittingMounts(model, { parts: { chassis: null } })).toEqual([]);
+      expect(fittingMounts(model, bareChassis(model))).toBe(mounts);
+      const spacer = nextMount(mounts, [], 'spacer30')!;
+      const start = nextMount(mounts, [], 'screw8')!;
+      expect(Math.hypot(18.5, start.z)).toBeLessThanOrEqual(76);
+      expect(spacer).toMatchObject(model === 'user' ? { x: -40, z: -52 } : { x: -44, z: -49 });
+      expect(nearestMount(mounts, spacer.x - 1, spacer.z + 0.1)).toBe(spacer);
+      const occupied = mounts.map(({ x, z }, i) => ({
+        id: 'm3-' + (i + 1),
+        type: 'screw8' as const,
+        x,
+        y: 0,
+        z,
+      }));
+      expect(nextMount(mounts, occupied.slice(0, 1), 'screw8')).toBe(mounts[1]);
+      expect(nextMount(mounts, occupied, 'screw8')).toBeUndefined();
+      expect(nearestMount([], 0, 0)).toBeUndefined();
+      expect(
+        parseStudioAssembly({
+          version: 1,
+          selected: model,
+          arms: {},
+          rovers: { [model]: { fittings: occupied } },
+        }).rovers?.[model]?.fittings,
+      ).toEqual(occupied);
+    },
+  );
   it('rejects duplicate IDs, unknown parts and impossible positions', () => {
     for (const invalid of [
       { ...fittings[0], x: 100 },
@@ -48,7 +92,23 @@ describe('M3 components', () => {
         const editor = await createStudioRover(model, settings);
         editor.update(0, 'm3-3', false);
         const field = await bakeStudioRover(model, settings);
-        const top = new Box3().setFromObject(field.getObjectByName('chassis')!).max.y;
+        const plate = field.getObjectByName('chassis')!;
+        const top = new Box3().setFromObject(plate).max.y;
+        // Check the baked triangles, including the two wider TT cutouts.
+        // The shaft must clear each guide and the head must span the gap.
+        const ray = new Raycaster(new Vector3(), new Vector3(0, -1, 0));
+        for (const { x, z } of fittingMounts(model, settings)) {
+          const hit = (dx: number, dz: number) => {
+            ray.ray.origin.set((x + dx) / 1000, top + 0.01, (z + dz) / 1000);
+            return ray.intersectObject(plate).length > 0;
+          };
+          expect(hit(0, 0)).toBe(false);
+          for (const side of [-1, 1]) {
+            expect(hit(side * 1.5, 0)).toBe(false);
+            expect(hit(0, side * 1.5)).toBe(false);
+            expect(hit(side * 2.75, 0)).toBe(true);
+          }
+        }
         fittings.forEach((fitting, index) => {
           const mesh = field.getObjectByName(fitting.id)!;
           const part = editor.parts.get(fitting.id)!;

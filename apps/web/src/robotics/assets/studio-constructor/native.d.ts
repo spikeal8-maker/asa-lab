@@ -46,6 +46,14 @@ export const studioRobotColors: Readonly<{
 export const PART_CATALOG: Record<string, Part>;
 export const SLOT_LABELS: Record<string, string>;
 export function robotPresetConfig(id: StudioRoverPreset): RoverConfig;
+export function wheelPlateMounts(id: string): {
+  center: [number, number, number];
+  diameter: number;
+  axis: string;
+  through: boolean;
+  role?: string;
+  purpose?: string;
+}[];
 export function normalizeRobot(config: RoverConfig): RoverConfig;
 export function getInstallationCompatibility(
   config: RoverConfig,

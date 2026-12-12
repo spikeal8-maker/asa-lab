@@ -2227,6 +2227,16 @@ var keys = Object.freeze({
   'chassis-round-160': 'round',
   'topPlate-round-160': 'round',
 });
+function wheelPlateMounts(id) {
+  const key = keys[id],
+    data = WHEEL_PLATE_MODELS_V21[key];
+  if (!data) return [];
+  const previous =
+    key === 'round'
+      ? ROUND_V9_MODELS.plate.mountingHoles
+      : userChassisModels[id]?.mountingHolesV7 || [];
+  return structuredClone([...previous, ...data.mountingHoles]);
+}
 function buildWheelPlateV21(spec = {}) {
   const key = keys[spec.id],
     data = WHEEL_PLATE_MODELS_V21[key];
@@ -2250,15 +2260,11 @@ function buildWheelPlateV21(spec = {}) {
     mesh.castShadow = mesh.receiveShadow = true;
     group.add(mesh);
   }
-  const previous =
-    key === 'round'
-      ? ROUND_V9_MODELS.plate.mountingHoles
-      : userChassisModels[spec.id]?.mountingHolesV7 || [];
   group.userData = {
     geometryRole: 'authored-fabrication',
     revision: 21,
     physicalTest: false,
-    mountingHoles: structuredClone([...previous, ...data.mountingHoles]),
+    mountingHoles: wheelPlateMounts(spec.id),
     sourcePlateRevision: key === 'round' ? 9 : 8,
   };
   return group;
@@ -12970,4 +12976,5 @@ export {
   setGeometryBuffer,
   studioRobotColors,
   updateModelEdges,
+  wheelPlateMounts,
 };

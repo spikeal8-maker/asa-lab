@@ -29,6 +29,24 @@
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 6px;
 }
+.studio-fitting-mount {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 6px;
+  border-radius: 6px;
+  background: #edf2fb;
+}
+.studio-fitting-mount .studio-fitting-row {
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+}
+.studio-fitting-mount select {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
 .studio-fitting-axes {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

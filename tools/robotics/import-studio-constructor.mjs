@@ -24,12 +24,14 @@ await mkdir(dest, { recursive: true });
 const requireWeb = createRequire(join(root, 'apps/web/package.json'));
 const requireVite = createRequire(requireWeb.resolve('vite'));
 const esbuild = requireVite('esbuild');
+// Node 24 also routes require.resolve through registered hooks.
+const threeUrl = pathToFileURL(join(dirname(requireWeb.resolve('three')), 'three.module.js')).href;
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier === 'three')
       return {
         shortCircuit: true,
-        url: pathToFileURL(join(dirname(requireWeb.resolve('three')), 'three.module.js')).href,
+        url: threeUrl,
       };
     return next(specifier, context);
   },
@@ -84,7 +86,8 @@ const bundle = await esbuild.build({
   absWorkingDir: checkout,
   stdin: {
     contents: [
-      "export {createRobotModel,buildComponentModel,getRobotPlacementOptions,resolvedPlacement,getRobotStability} from './src/robot-model.js';",
+      "export {createRobotModel,buildComponentModel,getRobotPlacementOptions,resolvedPlacement,getRobotStability,getRobotPusherPose,studioRobotColors} from './src/robot-model.js';",
+      "export {wheelPlateMounts} from './src/wheel-parts-v21.js';",
       "export {PART_CATALOG,SLOT_LABELS,getAssemblyIssues,normalizeRobot} from './src/catalog.js';",
       "export {getInstallationCompatibility,getStandardCompatibilityIssues} from './src/compatibility-v8.js';",
       "export {robotPresetConfig} from './src/robot-presets-v14.js';",
@@ -110,9 +113,50 @@ const bundle = await esbuild.build({
           contents:
             'let buffer;export function setGeometryBuffer(bytes){buffer=bytes;}export function unpack(value){if(value && typeof value==="object"){for(const [key,child] of Object.entries(value)){if(child?.__studioBuffer){const [offset,length,index]=child.__studioBuffer;Object.defineProperty(value,key,{configurable:true,enumerable:true,get(){if(!buffer)throw new Error("CAD buffers not loaded");const view=index?Array.from(new Uint32Array(buffer,offset,length)):new Float32Array(buffer,offset,length);Object.defineProperty(value,key,{enumerable:true,value:view});return view;}});}else unpack(child);}}return value;}',
         }));
-        // Use the same mounting-frame calculation for rendering and inspector edits.
+        // Keep the renderer and inspector on the same mounting data, even before CAD loads.
+        build.onLoad({ filter: /[\\/]wheel-parts-v21\.js$/ }, async ({ path }) => {
+          const plate = await readFile(path, 'utf8');
+          const previous = plate.match(/const previous=[^;]+;/)?.[0];
+          const mounts = 'structuredClone([...previous,...data.mountingHoles])';
+          if (!previous || !plate.includes(mounts))
+            throw new Error('Unrecognised wheel plate data');
+          return {
+            contents: plate
+              .replace(previous, '')
+              .replace(mounts, 'wheelPlateMounts(spec.id)')
+              .replace(
+                'export function buildWheelPlateV21',
+                `export function wheelPlateMounts(id) {
+                  const key=keys[id], data=WHEEL_PLATE_MODELS_V21[key];
+                  if (!data) return [];
+                  ${previous.replace('spec.id', 'id')}
+                  return ${mounts};
+                }
+                export function buildWheelPlateV21`,
+              ),
+            resolveDir: dirname(path),
+          };
+        });
+        // Use the same mounting-frame calculation and palette for rendering and inspector edits.
         build.onLoad({ filter: /[\\/]robot-model\.js$/ }, async ({ path }) => ({
-          contents: (await readFile(path, 'utf8')) + '\nexport { resolvedPlacement };',
+          contents:
+            (await readFile(path, 'utf8'))
+              .replace("material('#bac8d3'", 'material(studioRobotColors.metal')
+              .replace("material('#29323c'", 'material(studioRobotColors.black')
+              .replace("material('#30363c'", 'material(studioRobotColors.rubber')
+              .replace(
+                'const palette =',
+                `export const studioRobotColors = Object.freeze({
+                  black: '#29323c', rubber: '#30363c', outline: '#17212e', metal: '#bac8d3',
+                });
+                const palette =`,
+              ) + '\nexport { resolvedPlacement };',
+          resolveDir: dirname(path),
+        }));
+        build.onLoad({ filter: /[\\/]model-edges\.js$/ }, async ({ path }) => ({
+          contents:
+            "import {studioRobotColors} from './robot-model.js';\n" +
+            (await readFile(path, 'utf8')).replace("'#17212e'", 'studioRobotColors.outline'),
           resolveDir: dirname(path),
         }));
         build.onLoad({ filter: dataModules }, ({ path }) => ({
