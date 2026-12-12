@@ -325,6 +325,8 @@ export default defineConfig(({ command }) => {
             }
             // Keep optional Three.js tools in the chunks that actually use them.
             if (id.includes('/three/examples/jsm/')) return undefined;
+            // Keep the offline sandbox text separate from the portal's executable 3D bundle.
+            if (id.includes('/three/') && id.includes('?raw')) return 'ai-preview-three-source';
             if (id.includes('/node_modules/.pnpm/three@') || id.includes('/node_modules/three/')) {
               return 'three-vendor';
             }

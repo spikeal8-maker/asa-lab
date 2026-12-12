@@ -209,10 +209,14 @@ export function policyInstructions(
   const callable = runtime.nativeToolNames ?? (runtime.nativeImage ? ['generate_image'] : []);
   const tools = {
     callable_by_model: callable,
+    html_preview:
+      'Изолированный HTML без сети. Есть глобальный THREE r185 без импорта. Используй встроенные стили и скрипты или существующие JS и CSS этого чата по имени.',
     working_files: callable.filter((name) => name.endsWith('_working_file')),
     read_page: callable.includes('read_page')
       ? 'Чтение выбранных источников'
-      : 'Прямой вызов недоступен',
+      : evidence?.sources.some((item) => item.pageRead === 'read')
+        ? 'Тексты прочитанных страниц уже переданы в pageText'
+        : 'Прямой вызов недоступен',
     web_search: {
       purpose: 'Поиск сведений с источниками',
       execution: runtime.nativeToolNames?.includes('web_search')

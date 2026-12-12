@@ -533,7 +533,7 @@ export class AiWebSearchService {
       }
     } else evidence = await this.indexedEvidence(base, intent === 'images', lookupSignal, config);
     if (
-      !deferFinish &&
+      config.read_search_pages &&
       pageCount &&
       evidence.status === 'ready' &&
       evidence.sources.length &&
@@ -639,7 +639,9 @@ export class AiWebSearchService {
     const limit = isSearch ? (evidence.retrievalOptions?.visionResults ?? 0) : 2;
     const images = isSearch
       ? evidence.images.map((image) => ({
-          url: image.originalUrl ?? image.thumbnailUrl,
+          // Prefer the provider thumbnail for model context. It is often the
+          // only readable version when the publisher blocks direct hotlinking.
+          url: image.thumbnailUrl || image.originalUrl || '',
           alt: 'Результат №' + image.id + ' · ' + image.title,
           source: image.sourceUrl,
         }))

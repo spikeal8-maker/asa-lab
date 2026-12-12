@@ -98,3 +98,22 @@ it('sends validated image pixels with the source index and obeys domain, admin a
   vi.mocked(readPublicImage).mockResolvedValue(Buffer.from('invalid'));
   expect((await fixture().pageImageInput(evidence, signal, 2, 1024)).raw).toEqual([]);
 });
+
+it.each([true, false])(
+  'prepares a native search before the follow-up with automatic reading %s',
+  async (read) => {
+    const result = await fixture(true, 2, read).prepare(
+      'o',
+      't',
+      'r',
+      'новости',
+      'web',
+      new AbortController().signal,
+      undefined,
+      true,
+    );
+    expect(readPublicPage).toHaveBeenCalledTimes(read ? 2 : 0);
+    expect(result?.retrievalOptions?.pagesLimit).toBe(2);
+    expect(result?.sources[0]?.pageText).toBe(read ? 'Статья' : undefined);
+  },
+);
