@@ -1,3 +1,5 @@
+import { studioRobotGeometry } from './studio-geometry.js';
+export { studioRobotGeometry, STUDIO_EV3_ROBOT } from './studio-geometry.js';
 import {
   parseElectronicsEngineDocument,
   type ElectronicsEngineDocument,
@@ -5,16 +7,13 @@ import {
 import { parseRoboticsWorldDocument, type RoboticsWorldDocument } from './world.js';
 import {
   createRoboticsWorldDocument,
+  decodeRobotCalibration,
   extendRoboticsWorld,
   isRoboticsWorldV3,
 } from './world-document.js';
 import { STUDIO_DRIVE_MAX_SOURCE_LENGTH, type StudioDriveProgram } from './studio-drive.js';
 import { parseStudioBlockWorkspace } from './studio-blocks.js';
-import {
-  parseStudioAssembly,
-  STUDIO_N20_ROBOT,
-  type StudioAssemblyDocument,
-} from './studio-assembly.js';
+import { parseStudioAssembly, type StudioAssemblyDocument } from './studio-assembly.js';
 
 export {
   parseStudioAssembly,
@@ -27,7 +26,7 @@ export {
   type StudioAssemblyDocument,
 } from './studio-assembly.js';
 
-export { createInitialRoboticsProject } from './default-project.js';
+export { createInitialRoboticsProject, createStudioRoboticsProject } from './default-project.js';
 export {
   STUDIO_DRIVE_EXAMPLES,
   studioExampleWorkspace,
@@ -42,16 +41,27 @@ export {
 } from './studio-blocks.js';
 export {
   prepareStudioDriveProject,
+  studioHardwareError,
+  studioRoverAssemblyError,
   STUDIO_DRIVE_EXAMPLE,
+  STUDIO_EV3_MARK_EXAMPLE,
   STUDIO_SONAR_DRIVE_EXAMPLE,
   STUDIO_DRIVE_MAX_SOURCE_LENGTH,
   type StudioDriveProgram,
 } from './studio-drive.js';
+export { createStudioMotion, STUDIO_MOTION_RPM } from './studio-motion.js';
+export {
+  createStudioArmPlayback,
+  parseStudioArmProgram,
+  type StudioArmProgram,
+} from './studio-arm-program.js';
 export type { RoboticsWorldDocument } from './world.js';
 
 /** Authored source only. Project Core owns identity, title, rights and revision. */
 export interface RoboticsProject {
   readonly studioAssembly?: StudioAssemblyDocument;
+  /** Manual calibration, parked while Studio drives the actual CAD chassis. */
+  readonly arduinoRobot?: RoboticsWorldDocument['robot'];
   readonly schemaVersion: 2 | 3;
   /** Legacy local-document label, independent of the account Project.title. */
   readonly title: string;
@@ -129,22 +139,52 @@ export function parseRoboticsProject(value: unknown): RoboticsProjectParseResult
       };
     }
     const studioAssembly =
-      source.studioAssembly === undefined ? undefined : parseStudioAssembly(source.studioAssembly);
-    const defaultRobot = createRoboticsWorldDocument().robot;
-    const savedRobot = world.world.robot;
+      source.studioAssembly !== undefined
+        ? parseStudioAssembly(source.studioAssembly)
+        : studioDrive?.active
+          ? // Early simple projects ran on four AA cells even though their inspector
+            // showed the newer pack. Materialise that choice before any part edit.
+            parseStudioAssembly({
+              version: 1,
+              selected: 'user',
+              arms: {},
+              rovers: { user: { parts: { battery: 'battery-4aa' } } },
+            })
+          : undefined;
+    // Legacy files could select EV3 or N20 while retaining the TT chassis.
+    const standardTT = createRoboticsWorldDocument().robot;
     const legacyRound =
       studioAssembly?.selected === 'round' &&
-      (Object.keys(defaultRobot) as (keyof typeof defaultRobot)[]).every(
-        (dimension) => savedRobot[dimension] === defaultRobot[dimension],
+      (Object.keys(standardTT) as (keyof typeof standardTT)[]).every(
+        (k) => world.world.robot[k] === standardTT[k],
       );
+    const normalized =
+      studioAssembly && (studioDrive?.active || legacyRound)
+        ? parseRoboticsWorldDocument({
+            ...world.world,
+            robot: studioRobotGeometry(studioAssembly, world.world.robot),
+          })
+        : world;
+    if (!normalized.ok) return normalized;
+    const arduinoRobot =
+      studioDrive?.active && source.arduinoRobot !== undefined
+        ? decodeRobotCalibration(source.arduinoRobot)
+        : studioDrive?.active &&
+            studioAssembly?.selected === 'user' &&
+            (Object.keys(standardTT) as (keyof typeof standardTT)[]).some(
+              (k) => world.world.robot[k] !== normalized.world.robot[k],
+            )
+          ? world.world.robot
+          : undefined;
     return {
       ok: true,
       project: {
         schemaVersion: source.schemaVersion === 3 ? 3 : 2,
         title: source.title,
         circuit: { ...circuit, simulation: { ...circuit.simulation, running: false } },
-        world: legacyRound ? { ...world.world, robot: STUDIO_N20_ROBOT } : world.world,
+        world: normalized.world,
         ...(studioAssembly ? { studioAssembly } : {}),
+        ...(arduinoRobot ? { arduinoRobot } : {}),
         ...(studioDrive ? { studioDrive } : {}),
       },
     };

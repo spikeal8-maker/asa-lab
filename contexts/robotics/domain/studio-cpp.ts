@@ -1,4 +1,8 @@
-/** Studio v29 simple wheel API. Only parsed motor calls reach the existing TT/L298N lowering. */
+/** Studio simple wheel API. Only parsed commands reach the existing TT/L298N lowering. */
+export type SensorComparison = '<' | '>' | '<=' | '>=' | '==';
+export type SensorCondition =
+  { kind: 'mark' } | { kind: 'distance'; comparison: SensorComparison; cm: number };
+
 interface Token {
   text: string;
   line: number;
@@ -11,7 +15,7 @@ function diagnostic(token: Token, message: string) {
 function tokenize(source: string): Token[] {
   const tokens: Token[] = [];
   const pattern =
-    /\s+|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\[^\n]|[^"\\\n])*"|(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|[A-Za-z_]\w*|::|\+\+|./gi;
+    /\s+|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\[^\n]|[^"\\\n])*"|(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|[A-Za-z_]\w*|::|\+\+|<=|>=|==|./gi;
   let line = 1,
     column = 1;
   for (const [text] of source.replace(/\r\n?/g, '\n').matchAll(pattern)) {
@@ -30,6 +34,7 @@ function tokenize(source: string): Token[] {
 export function lowerStudioCpp(
   source: string,
   lowerCommand: (command: string) => string[],
+  lowerCondition: (condition: SensorCondition) => string[],
 ): { setup: string[]; loop: string[] } {
   const tokens = tokenize(source);
   let cursor = 0,
@@ -101,11 +106,49 @@ export function lowerStudioCpp(
       throw diagnostic(token, 'Для времени используйте секунды, миллисекунды или микросекунды.');
     return duration / divisor;
   }
+  function sensorCondition(): SensorCondition {
+    expect('sensors');
+    expect('.');
+    const mark = take('on_mark');
+    if (!mark) expect('distance_cm');
+    expect('(');
+    expect(')');
+    if (mark) return { kind: 'mark' };
+    const comparison = here().text;
+    if (
+      comparison !== '<' &&
+      comparison !== '>' &&
+      comparison !== '<=' &&
+      comparison !== '>=' &&
+      comparison !== '=='
+    )
+      throw diagnostic(here(), 'Сравните расстояние с числом с помощью <, >, <=, >= или ==.');
+    cursor++;
+    return { kind: 'distance', comparison, cm: number() };
+  }
   function statements(out: string[], depth: number) {
     expect('{');
     while (!take('}')) {
       const start = here();
       if (!start.text) throw diagnostic(start, 'Ожидается «}».');
+      if (take('if')) {
+        if (depth >= 8) throw diagnostic(start, 'Превышен предел вложенности условий.');
+        expect('(');
+        const condition = sensorCondition();
+        expect(')');
+        try {
+          out.push(...lowerCondition(condition));
+        } catch (error) {
+          throw diagnostic(start, error instanceof Error ? error.message : 'Ошибка условия.');
+        }
+        statements(out, depth + 1);
+        if (take('else')) {
+          out.push('} else {');
+          statements(out, depth + 1);
+        }
+        out.push('}');
+        continue;
+      }
       if (take('for')) {
         if (depth >= 8) throw diagnostic(start, 'Превышен предел вложенности циклов.');
         expect('(');

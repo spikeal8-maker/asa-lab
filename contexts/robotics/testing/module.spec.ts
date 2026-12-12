@@ -15,6 +15,12 @@ import {
 
 const provider = ROBOTICS_MODULE.provider!;
 
+function savedPreview(studioAssembly: NonNullable<RoboticsProject['studioAssembly']>) {
+  const validated = provider.validate({ ...provider.createEmptyProject(), studioAssembly });
+  if (!validated.ok) throw new Error(JSON.stringify(validated.diagnostics));
+  return provider.createPreview(validated.payload).figure!.shapes;
+}
+
 describe('Robotics Project Core provider', () => {
   it('is a creatable project module without implicit learning capabilities', () => {
     const registry = new ModuleRegistry([ROBOTICS_MODULE]);
@@ -52,7 +58,13 @@ describe('Robotics Project Core provider', () => {
       'robot_forever',
     ]);
     expect(prepareStudioDriveProject(project).ok).toBe(true);
-    expect(project.circuit).toEqual(createInitialRoboticsProject(createStudioEmptyField()).circuit);
+    expect(project.circuit).toEqual(
+      createInitialRoboticsProject({ ...createStudioEmptyField(), robot: project.world.robot })
+        .circuit,
+    );
+    expect(project.studioAssembly?.selected).toBe('user');
+    expect(project.world.robot.wheelTrackMeters).toBeCloseTo(0.1252, 8);
+    expect(project.world.robot.sensorForwardMeters).toBeCloseTo(0.07739429438, 8);
     expect(project.world.field).toMatchObject({
       widthMeters: 1.2,
       heightMeters: 2.4,
@@ -219,6 +231,91 @@ describe('Robotics Project Core provider', () => {
       /arduino|Workspace|secret|Приватное|ball-private-label/,
     );
   });
+
+  it('retains the original vector preview when there is no assembly and changes only the robot for Studio', () => {
+    const legacy = provider.createPreview(createInitialRoboticsProject(createStudioEmptyField()))
+      .figure!.shapes;
+    expect(legacy.slice(-14).map((shape) => shape.stroke)).toEqual([
+      ...Array(4).fill('#087d9b'),
+      ...Array(8).fill('#334155'),
+      '#087d9b',
+      '#0d9488',
+    ]);
+    const field = legacy.slice(0, -14);
+    const tt = savedPreview({ version: 1, selected: 'user', arms: {} });
+    const round = savedPreview({ version: 1, selected: 'round', arms: {} });
+    const ev3 = savedPreview({ version: 1, selected: 'ev3', arms: {} });
+    for (const shapes of [tt, round, ev3]) {
+      expect(shapes.slice(0, field.length)).toEqual(field);
+      expect(shapes.filter((shape) => shape.stroke === '#334155')).toHaveLength(8);
+      expect(shapes.at(-1)).toMatchObject({ shape: 'line', stroke: '#0d9488' });
+    }
+    expect(tt[field.length]).toMatchObject({ shape: 'line', stroke: '#087d9b' });
+    expect(round[field.length]).toMatchObject({ shape: 'circle', cx: 60, r: 8, stroke: '#14638c' });
+    expect(ev3.at(-2)).toMatchObject({ shape: 'circle', fill: '#bf3027' });
+  });
+
+  it.each(['user', 'round'] as const)(
+    'shows only installed %s parts without garage labels',
+    (selected) => {
+      const settings = {
+        parts: { chassis: null, wheelLeft: null, controller: null, sensor: null },
+      };
+      const shapes = savedPreview({
+        version: 1,
+        selected,
+        arms: {},
+        rovers: { [selected]: settings },
+        garage: {
+          active: 'custom-example',
+          entries: [{ id: 'custom-example', name: 'Приватный робот', model: selected, settings }],
+        },
+      });
+      const field = provider
+        .createPreview(createInitialRoboticsProject(createStudioEmptyField()))
+        .figure!.shapes.slice(0, -14);
+      expect(shapes.slice(0, -4)).toEqual(field);
+      // Facing north: the remaining right wheel must be east of the centre.
+      for (const line of shapes.slice(-4)) {
+        expect(line).toMatchObject({ shape: 'line', stroke: '#334155' });
+        if (line.shape === 'line') expect(Math.min(line.x1, line.x2)).toBeGreaterThan(60);
+      }
+      expect(JSON.stringify(shapes)).not.toMatch(/custom-example|Приватный робот/);
+      const removed = savedPreview({
+        version: 1,
+        selected,
+        arms: {},
+        rovers: { [selected]: { parts: { ...settings.parts, wheelRight: null } } },
+      });
+      expect(removed).toEqual(field);
+    },
+  );
+
+  it.each(['arm-parallel', 'arm-articulated', 'arm-articulated-long'] as const)(
+    'draws the %s base and rotated link without wheels or a sonar ray',
+    (selected) => {
+      const shapes = savedPreview({
+        version: 1,
+        selected,
+        arms: {
+          [selected]: {
+            angles: selected === 'arm-parallel' ? [90, 0, 0, 0] : [90, 0, 0, 0, 0],
+            gripper: 0,
+            tool: 'gripper',
+            toolActive: false,
+          },
+        },
+      });
+      expect(shapes.some((shape) => shape.stroke === '#334155' || shape.stroke === '#0d9488')).toBe(
+        false,
+      );
+      expect(shapes.some((shape) => shape.stroke === '#ffffff')).toBe(selected === 'arm-parallel');
+      const link = shapes.find((shape) => shape.stroke === '#db8e13');
+      if (link?.shape !== 'line') throw new Error('В превью нет звена манипулятора.');
+      expect(link.x2).toBeCloseTo(60 - (selected === 'arm-articulated-long' ? 18.3 : 13.8), 8);
+      expect(link.y2).toBeCloseTo(220, 8);
+    },
+  );
 
   it('keeps the robot visible within the shared preview budget for a full scene', () => {
     const initial = createInitialRoboticsProject();

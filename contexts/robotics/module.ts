@@ -8,7 +8,7 @@ import {
   type ModulePreviewShape,
 } from '@asa-lab/module-sdk';
 import {
-  createInitialRoboticsProject,
+  createStudioRoboticsProject,
   createStudioBlockWorkspace,
   generateStudioBlockPython,
   parseRoboticsProject,
@@ -187,51 +187,121 @@ function roboticsPreviewFigure(payload: RoboticsProject): ModulePreviewFigure {
       );
   }
 
-  const robotShapes = outline(
-    pose.xMeters,
-    pose.yMeters,
-    robot.bodyLengthMeters,
-    robot.bodyWidthMeters,
-    pose.headingRadians,
-    '#087d9b',
-    1.6,
-  );
-  const cosine = Math.cos(pose.headingRadians);
-  const sine = Math.sin(pose.headingRadians);
-  for (const side of [-1, 1])
+  const assembly = payload.studioAssembly;
+  const id = assembly?.selected;
+  const robotShapes: ModulePreviewShape[] = [];
+  const cx = x(pose.xMeters);
+  const cy = y(pose.yMeters);
+  if (id && id !== 'round' && id !== 'user' && id !== 'ev3') {
+    // Match the saved plan's schematic footprint and J1 angle, not a rover chassis.
+    const yaw = pose.headingRadians + ((assembly.arms[id]?.angles[0] ?? 0) * Math.PI) / 180;
+    const span = x(id === 'arm-articulated-long' ? 0.183 : 0.138);
+    const link = {
+      shape: 'line' as const,
+      x1: cx,
+      y1: cy,
+      x2: cx + Math.cos(yaw) * span,
+      y2: cy - Math.sin(yaw) * span,
+      stroke: '#db8e13',
+      width: x(0.034),
+    };
     robotShapes.push(
-      ...outline(
-        pose.xMeters - (sine * side * robot.wheelTrackMeters) / 2,
-        pose.yMeters + (cosine * side * robot.wheelTrackMeters) / 2,
-        robot.wheelRadiusMeters * 2,
-        robot.wheelWidthMeters,
-        pose.headingRadians,
-        '#334155',
-        1.6,
-      ),
+      ...outline(pose.xMeters, pose.yMeters, 0.144, 0.144, pose.headingRadians, '#25394e', 1.6),
+      { shape: 'circle', cx, cy, r: x(0.053), fill: '#b0c7ca' },
+      link,
     );
-  robotShapes.push({
-    shape: 'line',
-    x1: x(pose.xMeters),
-    y1: y(pose.yMeters),
-    x2: x(pose.xMeters + (cosine * robot.bodyLengthMeters) / 2),
-    y2: y(pose.yMeters + (sine * robot.bodyLengthMeters) / 2),
-    stroke: '#087d9b',
-    width: 2.2,
-  });
-  const sensorX =
-    pose.xMeters + cosine * robot.sensorForwardMeters - sine * robot.sensorLateralMeters;
-  const sensorY =
-    pose.yMeters + sine * robot.sensorForwardMeters + cosine * robot.sensorLateralMeters;
-  robotShapes.push({
-    shape: 'line',
-    x1: x(sensorX),
-    y1: y(sensorY),
-    x2: x(sensorX + Math.cos(pose.headingRadians + robot.sensorHeadingRadians) * 0.08),
-    y2: y(sensorY + Math.sin(pose.headingRadians + robot.sensorHeadingRadians) * 0.08),
-    stroke: '#0d9488',
-    width: 1.2,
-  });
+    if (id === 'arm-parallel') robotShapes.push({ ...link, stroke: '#ffffff', width: x(0.007) });
+    robotShapes.push(
+      { shape: 'circle', cx, cy, r: x(0.024), fill: '#25394e' },
+      { shape: 'circle', cx: link.x2, cy: link.y2, r: x(0.018), fill: '#25394e' },
+    );
+  } else {
+    // Missing slot overrides retain the preset. An explicit null removes the part.
+    const parts = id === 'round' || id === 'user' ? assembly?.rovers?.[id]?.parts : undefined;
+    const cosine = Math.cos(pose.headingRadians);
+    const sine = Math.sin(pose.headingRadians);
+    if (parts?.chassis !== null) {
+      if (id === 'round')
+        robotShapes.push({
+          shape: 'circle',
+          cx,
+          cy,
+          r: x(robot.bodyLengthMeters / 2),
+          fill: '#bcdce9',
+          stroke: '#14638c',
+        });
+      else
+        robotShapes.push(
+          ...outline(
+            pose.xMeters,
+            pose.yMeters,
+            robot.bodyLengthMeters,
+            robot.bodyWidthMeters,
+            pose.headingRadians,
+            id === 'ev3' ? '#274554' : '#087d9b',
+            1.6,
+          ),
+        );
+    }
+    for (const [side, part] of [
+      [-1, parts?.wheelRight],
+      [1, parts?.wheelLeft],
+    ] as const) {
+      if (part === null) continue;
+      robotShapes.push(
+        ...outline(
+          pose.xMeters - (sine * side * robot.wheelTrackMeters) / 2,
+          pose.yMeters + (cosine * side * robot.wheelTrackMeters) / 2,
+          robot.wheelRadiusMeters * 2,
+          robot.wheelWidthMeters,
+          pose.headingRadians,
+          '#334155',
+          1.6,
+        ),
+      );
+    }
+    if (!assembly) {
+      // Preserve the exact legacy ordering and heading marker for stored preview digests.
+      robotShapes.push({
+        shape: 'line',
+        x1: cx,
+        y1: cy,
+        x2: x(pose.xMeters + (cosine * robot.bodyLengthMeters) / 2),
+        y2: y(pose.yMeters + (sine * robot.bodyLengthMeters) / 2),
+        stroke: '#087d9b',
+        width: 2.2,
+      });
+    } else if (parts?.controller !== null) {
+      const offset = robot.bodyLengthMeters * 0.08;
+      robotShapes.push(
+        ...outline(
+          pose.xMeters - cosine * offset,
+          pose.yMeters - sine * offset,
+          robot.bodyLengthMeters * 0.44,
+          robot.bodyWidthMeters * 0.46,
+          pose.headingRadians,
+          id === 'ev3' ? '#adb5b8' : '#00738a',
+          1.4,
+        ),
+      );
+      if (id === 'ev3') robotShapes.push({ shape: 'circle', cx, cy, r: x(0.016), fill: '#bf3027' });
+    }
+    if (parts?.sensor !== null) {
+      const sensorX =
+        pose.xMeters + cosine * robot.sensorForwardMeters - sine * robot.sensorLateralMeters;
+      const sensorY =
+        pose.yMeters + sine * robot.sensorForwardMeters + cosine * robot.sensorLateralMeters;
+      robotShapes.push({
+        shape: 'line',
+        x1: x(sensorX),
+        y1: y(sensorY),
+        x2: x(sensorX + Math.cos(pose.headingRadians + robot.sensorHeadingRadians) * 0.08),
+        y2: y(sensorY + Math.sin(pose.headingRadians + robot.sensorHeadingRadians) * 0.08),
+        stroke: '#0d9488',
+        width: 1.2,
+      });
+    }
+  }
 
   return {
     viewBox: { width: x(field.widthMeters), height: x(field.heightMeters) },
@@ -280,7 +350,7 @@ export const ROBOTICS_MODULE = defineModule<RoboticsProject>(
     createEmptyProject: () => {
       const workspace = createStudioBlockWorkspace();
       return {
-        ...createInitialRoboticsProject(createStudioEmptyField()),
+        ...createStudioRoboticsProject(createStudioEmptyField()),
         studioDrive: {
           active: true,
           mode: 'blocks',

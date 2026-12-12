@@ -1,3 +1,4 @@
+/* global process, Event, URL, Request, Response, Buffer, console */
 import { createHash } from 'node:crypto';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -92,10 +93,8 @@ try {
   await ldraw.preloadMaterials('https://ldraw.invalid/LDConfig.ldr');
   for (const [component, [color, id]] of Object.entries({
     color_sensor: [71, '95650'],
-    gyro_sensor: [71, '99380'],
     color_beam: [0, '60483'],
     color_block: [0, '41678'],
-    gyro_beam: [72, '32348'],
     drive_axle: [72, '55013'],
     connector: [47, '933c01'],
     medium_motor_body: [71, '99535c01'],
@@ -340,7 +339,6 @@ const ldrawToSource = new Matrix4().set(
 const colorDown = new Matrix4().set(0, -0.0004, 0, 0, 0.0004, 0, 0, 0, 0, 0, 0.0004, 0, 0, 0, 0, 1);
 const colorBack = new Matrix4().makeRotationZ(Math.PI).multiply(colorDown);
 const colorBeam = new Matrix4().set(0, 0, 0.0004, 0, 0, 0.0004, 0, 0, -0.0004, 0, 0, 0, 0, 0, 0, 1);
-const gyroBeam = new Matrix4().set(-0.0004, 0, 0, 0, 0, 0.0004, 0, 0, 0, 0, -0.0004, 0, 0, 0, 0, 1);
 const positioned = (name, x, y, z, rotation = new Matrix4()) => ({
   object: sourceMeshes[name],
   matrix: new Matrix4().makeTranslation(x, y, z).multiply(rotation),
@@ -462,18 +460,6 @@ addNode(
 
 const mounts = [
   {
-    name: 'Gyro sensor',
-    component: 'gyro_sensor',
-    local: [-0.109, 0, 0.052],
-    facing: [0, 0, 1],
-    port: 2,
-    matrix: ldrawToSource,
-    bracket: [
-      positioned('gyro_beam', 0.022, -0.005, -0.008, gyroBeam),
-      positioned('gyro_beam', 0.022, 0.005, -0.008, gyroBeam),
-    ],
-  },
-  {
     name: 'Color sensor',
     component: 'color_sensor',
     local: [0.06, -0.059, 0.014],
@@ -496,12 +482,7 @@ const mounts = [
 for (const { name, component, local, facing, port, matrix, bracket = [] } of mounts) {
   const mesh = finishMesh(name, [{ object: sourceMeshes[component], matrix }, ...bracket]);
   const node = addNode({ name, mesh, translation: local, extras: { ev3Port: port } }, root);
-  const offset =
-    component === 'color_sensor'
-      ? [-0.0186, 0, -0.028]
-      : component === 'gyro_sensor'
-        ? [0.012, 0, 0.013]
-        : [0, 0, 0];
+  const offset = component === 'color_sensor' ? [-0.0186, 0, -0.028] : [0, 0, 0];
   addNode(
     {
       name: name + ' reference',
@@ -559,19 +540,6 @@ const cableRoutes = [
       [-90, -43, 50],
       [-114, -33, 37],
       [-113, -24, 18],
-    ],
-  },
-  {
-    port: 2,
-    start: [-87.6, -0.4, 77.6],
-    end: [-120.6, 0, 63.6],
-    out: [-1, 0, 0],
-    into: [-1, 0, 0],
-    points: [
-      [-112, -5, 81],
-      [-142, -12, 78],
-      [-147, -5, 69],
-      [-137, 0, 63.6],
     ],
   },
   {

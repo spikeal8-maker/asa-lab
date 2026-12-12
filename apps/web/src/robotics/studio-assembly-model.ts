@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { RoboticsWorldState } from './world';
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import {
   bakeStudioRover,
@@ -15,25 +16,30 @@ import {
   type ArmConfig,
   type ArmPresetId,
 } from './studio-arm-model.js';
+import { disposeStudioModel as disposeObject } from './studio-model-resources';
 import userUrl from './assets/studio-tt.glb?url';
 import roundUrl from './assets/studio-round.glb?url';
-import ev3Url from './assets/studio-ev3.glb?url';
+import {
+  acquireStudioEv3,
+  ev3WheelNames as wheelNames,
+  poseStudioEv3Lift,
+} from './studio-ev3-model';
 import markings from './assets/studio-inspector-markings.json';
 
 export type StudioAssemblyId = StudioAssemblyDocument['selected'];
 export type StudioAssemblyView = 'perspective' | 'top' | 'front';
+export type StudioPartView = 'perspective' | 'top' | 'bottom';
 type RoverPresetId = Exclude<StudioAssemblyId, ArmPresetId>;
-const roverUrls: Record<RoverPresetId, string> = { user: userUrl, round: roundUrl, ev3: ev3Url };
+const roverUrls = { user: userUrl, round: roundUrl };
 const wheelAxis = new THREE.Vector3(0, 1, 0);
 const workspaceColor = '#f0f3f7';
 const maxCanvasPixels = 1_600_000;
 const roverOrientation = new THREE.Quaternion().setFromRotationMatrix(
   new THREE.Matrix4().set(0, -1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 0, 0, 0, 0, 1),
 );
-const wheelNames = ['Left drive wheel', 'Right drive wheel'].map(
-  THREE.PropertyBinding.sanitizeNodeName,
-);
-export const isArm = (id: StudioAssemblyId): id is ArmPresetId => !Object.hasOwn(roverUrls, id);
+// EV3 has a shared model loader, independent of the two single-file rover URLs.
+export const isArm = (id: StudioAssemblyId): id is ArmPresetId =>
+  id === 'arm-articulated' || id === 'arm-articulated-long' || id === 'arm-parallel';
 
 function litScene() {
   const scene = new THREE.Scene();
@@ -147,34 +153,10 @@ function createFloor() {
   return { group, contact };
 }
 
-function disposeObject(root: THREE.Object3D) {
-  const geometries = new Set<THREE.BufferGeometry>();
-  const materials = new Set<THREE.Material>();
-  const textures = new Set<THREE.Texture>();
-  root.traverse((child) => {
-    if (!(child instanceof THREE.Mesh || child instanceof THREE.Line)) return;
-    if (child instanceof THREE.InstancedMesh) child.dispose();
-    geometries.add(child.geometry);
-    for (const item of Array.isArray(child.material) ? child.material : [child.material])
-      materials.add(item);
-  });
-  for (const item of geometries) item.dispose();
-  for (const item of materials) {
-    for (const value of Object.values(item))
-      if (value instanceof THREE.Texture) textures.add(value);
-    item.dispose();
-  }
-  for (const texture of textures) {
-    const image: unknown = texture.source.data;
-    if (typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap) image.close();
-    texture.dispose();
-  }
-}
-
 function placeCamera(
   camera: THREE.PerspectiveCamera,
   bounds: THREE.Box3,
-  view: StudioAssemblyView,
+  view: StudioAssemblyView | 'bottom',
   zoom: number,
   yaw = 0,
 ) {
@@ -182,9 +164,11 @@ function placeCamera(
   const direction =
     view === 'top'
       ? new THREE.Vector3(0, 1, 0.001)
-      : view === 'front'
-        ? new THREE.Vector3(0, 0.12, -1)
-        : new THREE.Vector3(0.8, 0.62, -1);
+      : view === 'bottom'
+        ? new THREE.Vector3(0, -1, 0.001)
+        : view === 'front'
+          ? new THREE.Vector3(0, 0.12, -1)
+          : new THREE.Vector3(0.8, 0.62, -1);
   direction.applyAxisAngle(wheelAxis, yaw).normalize();
   const right = new THREE.Vector3().crossVectors(wheelAxis, direction).normalize();
   const up = new THREE.Vector3().crossVectors(direction, right);
@@ -221,10 +205,15 @@ export class StudioAssemblyViewport {
   private readonly lighting = litScene();
   private readonly scene = this.lighting.scene;
   private readonly floor = createFloor();
+  private readonly ruler = new THREE.Group();
   private readonly camera = new THREE.PerspectiveCamera(34, 1, 0.001, 12);
   private readonly renderer: THREE.WebGLRenderer;
   private readonly controls: OrbitControls;
   private readonly resizeObserver: ResizeObserver;
+  private wheelObservation: RoboticsWorldState | undefined;
+  private wheelTravel: [number, number] = [0, 0];
+  private liftDegrees = 0;
+  private ev3Lease: ReturnType<typeof acquireStudioEv3> | undefined;
   private readonly loaders = new Map<RoverPresetId, Promise<THREE.Group>>();
   private readonly assets = new Set<THREE.Group>();
   private readonly thumbnails = new Map<StudioAssemblyId, THREE.Group>();
@@ -253,6 +242,7 @@ export class StudioAssemblyViewport {
   private ev3Wheels: { object: THREE.Object3D; rest: THREE.Quaternion }[] = [];
   private sequence = 0;
   private disposed = false;
+  private active = true;
   private bounds = new THREE.Box3();
   private readonly center = new THREE.Vector3();
   private readonly viewOffset = new THREE.Vector2();
@@ -284,8 +274,9 @@ export class StudioAssemblyViewport {
     sun.shadow.bias = -0.0003;
     sun.shadow.normalBias = 0.001;
     sun.shadow.radius = 4;
-    this.scene.add(this.floor.group);
+    this.scene.add(this.floor.group, this.ruler);
     this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
     this.controls.rotateSpeed = 0.65;
     this.controls.zoomSpeed = 0.7;
     this.controls.maxPolarAngle = Math.PI - 0.02;
@@ -297,8 +288,20 @@ export class StudioAssemblyViewport {
     this.resize();
   }
 
+  setActive(active: boolean) {
+    if (this.active === active) return;
+    this.active = active;
+    this.controls.enabled = active;
+    if (active) {
+      this.resize();
+    } else {
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
+    }
+  }
+
   private render = () => {
-    if (this.disposed || this.frame) return;
+    if (this.disposed || !this.active || this.frame) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
       this.floor.group.visible = this.camera.position.y > this.floor.group.position.y + 0.002;
@@ -343,7 +346,7 @@ export class StudioAssemblyViewport {
     if (width < 1 || height < 1) return;
     const ratio = Math.min(
       window.devicePixelRatio || 1,
-      1.5,
+      2.5,
       Math.sqrt(maxCanvasPixels / (width * height)),
     );
     if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio);
@@ -370,6 +373,17 @@ export class StudioAssemblyViewport {
   }
 
   private async loadRover(id: RoverPresetId) {
+    if (id === 'ev3') {
+      const lease = acquireStudioEv3();
+      this.ev3Lease = lease;
+      try {
+        return await lease.ready;
+      } catch (error) {
+        lease.release();
+        if (this.ev3Lease === lease) this.ev3Lease = undefined;
+        throw error;
+      }
+    }
     const loader = new GLTFLoader();
     const { scene } = await loader.loadAsync(roverUrls[id]);
     if (this.disposed) disposeObject(scene);
@@ -380,13 +394,16 @@ export class StudioAssemblyViewport {
           child.receiveShadow = true;
         }
       });
-      if (id !== 'ev3') addRoverMarkings(scene, id);
+      addRoverMarkings(scene, id);
       this.assets.add(scene);
     }
     return scene;
   }
 
   private dropCurrent() {
+    this.clearRuler();
+    delete this.canvas.dataset.supportTriangle;
+    delete this.canvas.dataset.wheelRotation;
     this.setRoverDragging(false);
     if (this.current) this.scene.remove(this.current);
     if (this.arm) disposeObject(this.arm.group);
@@ -438,14 +455,65 @@ export class StudioAssemblyViewport {
     this.canvas.dataset.ev3WheelCDegrees = String(this.ev3Angles[1]);
   }
 
+  observeWheels(state: RoboticsWorldState | undefined, running: boolean) {
+    const previous = this.wheelObservation;
+    this.wheelObservation = state;
+    if (
+      !state ||
+      state.atMicroseconds === 0 ||
+      (previous && state.atMicroseconds < previous.atMicroseconds)
+    ) {
+      this.wheelTravel = [0, 0];
+    } else if (running && previous) {
+      const seconds = (state.atMicroseconds - previous.atMicroseconds) / 1_000_000;
+      this.wheelTravel[0] += THREE.MathUtils.degToRad(
+        (previous.leftRpm + state.leftRpm) * 3 * seconds,
+      );
+      this.wheelTravel[1] += THREE.MathUtils.degToRad(
+        (previous.rightRpm + state.rightRpm) * 3 * seconds,
+      );
+    }
+    this.renderRoverWheels();
+    if (this.preset === 'ev3' && running) {
+      this.rotateEv3Wheels(
+        THREE.MathUtils.radToDeg(this.wheelTravel[0]),
+        THREE.MathUtils.radToDeg(this.wheelTravel[1]),
+      );
+    }
+  }
+
+  jogRoverWheels(left?: number, right?: number) {
+    if (left === undefined || right === undefined) this.wheelTravel = [0, 0];
+    else {
+      this.wheelTravel[0] += THREE.MathUtils.degToRad(left);
+      this.wheelTravel[1] += THREE.MathUtils.degToRad(right);
+    }
+    this.renderRoverWheels();
+  }
+
+  private renderRoverWheels() {
+    if (!this.nativeRover) return;
+    const rotation = this.wheelTravel.map((angle) => angle.toFixed(5)).join(',');
+    if (this.canvas.dataset.wheelRotation === rotation) return;
+    this.nativeRover.spinWheels(...this.wheelTravel);
+    this.canvas.dataset.wheelRotation = rotation;
+    this.render();
+  }
+
+  rotateEv3Lift(degrees: number) {
+    this.liftDegrees = degrees;
+    if (this.preset !== 'ev3' || !this.current) return;
+    poseStudioEv3Lift(this.current, degrees);
+    this.canvas.dataset.ev3LiftDegrees = String(degrees);
+    this.renderer.shadowMap.needsUpdate = true;
+    this.render();
+  }
+
   rotateEv3Wheels(b: number, c: number) {
     if (this.ev3Angles[0] === b && this.ev3Angles[1] === c) return;
     this.ev3Angles = [b, c];
     this.applyEv3Wheels();
-    if (this.ev3Wheels.length === 2) {
-      this.renderer.shadowMap.needsUpdate = true;
-      this.render();
-    }
+    if (this.ev3Wheels.length === 2) this.render();
   }
 
   private intersections(clientX: number, clientY: number) {
@@ -482,6 +550,10 @@ export class StudioAssemblyViewport {
     );
   }
 
+  setOrbitTool(enabled: boolean) {
+    this.controls.mouseButtons.LEFT = enabled ? THREE.MOUSE.ROTATE : null;
+  }
+
   setRoverDragging(active: boolean) {
     this.controls.enabled = !active;
     if (!active && this.dragPreview) {
@@ -507,6 +579,38 @@ export class StudioAssemblyViewport {
     const hit = this.intersections(clientX, clientY)[0];
     const slot: unknown = hit?.object.userData.selection?.id;
     return typeof slot === 'string' ? slot : null;
+  }
+
+  rulerSize() {
+    return this.bounds.getSize(new THREE.Vector3());
+  }
+
+  clearRuler() {
+    disposeObject(this.ruler);
+    this.ruler.clear();
+    this.render();
+  }
+
+  showRulerBounds() {
+    this.clearRuler();
+    if (!this.bounds.isEmpty()) this.ruler.add(new THREE.Box3Helper(this.bounds, 0x46628b));
+    this.render();
+  }
+
+  showRulerPoints(a: { x: number; y: number; z: number }, b?: { x: number; y: number; z: number }) {
+    this.clearRuler();
+    const points = [new THREE.Vector3(a.x, a.y, a.z)];
+    if (b) points.push(new THREE.Vector3(b.x, b.y, b.z));
+    const geometry = new THREE.BufferGeometry().setFromPoints(points);
+    const color = 0x46628b;
+    const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color, depthTest: false }));
+    const dots = new THREE.Points(
+      geometry,
+      new THREE.PointsMaterial({ color, size: 5, sizeAttenuation: false, depthTest: false }),
+    );
+    line.renderOrder = dots.renderOrder = 51;
+    this.ruler.add(line, dots);
+    this.render();
   }
 
   pickPoint(clientX: number, clientY: number): THREE.Vector3 | null {
@@ -559,6 +663,10 @@ export class StudioAssemblyViewport {
         this.scene.add(next.group);
       }
       this.nativeRover?.update(explode, selectedSlot, centerMass);
+      this.canvas.dataset.supportTriangle = String(
+        centerMass && explode < 0.01 && this.nativeRover?.hasSupportTriangle,
+      );
+      this.nativeRover?.spinWheels(...this.wheelTravel);
       delete this.canvas.dataset.armTool;
     } else if (id === 'ev3' && !this.current) {
       const template = await this.rover(id);
@@ -570,6 +678,7 @@ export class StudioAssemblyViewport {
           return object ? [{ object, rest: object.quaternion.clone() }] : [];
         });
         this.applyEv3Wheels();
+        this.rotateEv3Lift(this.liftDegrees);
       }
       this.scene.add(this.current);
       delete this.canvas.dataset.armTool;
@@ -661,14 +770,25 @@ export class StudioAssemblyViewport {
         const template = await this.rover(id);
         if (this.disposed) return;
         model = this.thumbnails.get(id) ?? uprightRover(id, template);
+        if (id === 'ev3') {
+          model.traverse((part) => {
+            if (part instanceof THREE.LineSegments) part.visible = false;
+          });
+        }
       }
       this.thumbnails.set(id, model);
     }
     if ((id === 'user' || id === 'round') && this.savedCards.has(id)) return;
-    this.drawThumbnail(model, canvas, yaw);
+    this.drawThumbnail(model, canvas, yaw, 'perspective', id === 'ev3' ? 1.18 : 1.04);
   }
 
-  async partThumbnail(id: string, canvas: HTMLCanvasElement, yaw = 0) {
+  async partThumbnail(
+    id: string,
+    canvas: HTMLCanvasElement,
+    yaw = 0,
+    view: StudioPartView = 'perspective',
+    zoom = 1.04,
+  ) {
     if (this.disposed || !canvas.isConnected || !canvas.clientWidth) return;
     let model = this.componentThumbs.get(id);
     if (!model) {
@@ -685,13 +805,20 @@ export class StudioAssemblyViewport {
         this.componentThumbs.set(id, model);
       }
     }
-    this.drawThumbnail(model, canvas, yaw);
+    this.drawThumbnail(model, canvas, yaw, view, zoom);
   }
 
-  private drawThumbnail(model: THREE.Group, canvas: HTMLCanvasElement, yaw: number) {
+  private drawThumbnail(
+    model: THREE.Group,
+    canvas: HTMLCanvasElement,
+    yaw: number,
+    view: StudioPartView = 'perspective',
+    zoom = 1.04,
+  ) {
     if (this.disposed || !canvas.isConnected) return;
-    const width = Math.round(canvas.clientWidth * 1.5);
-    const height = Math.round(canvas.clientHeight * 1.5);
+    const ratio = Math.min(2.5, Math.max(1.5, window.devicePixelRatio || 1));
+    const width = Math.round(canvas.clientWidth * ratio);
+    const height = Math.round(canvas.clientHeight * ratio);
     if (width < 1 || height < 1) return;
     if (!this.thumbnailRenderer) {
       this.thumbnailRenderer = new THREE.WebGLRenderer({
@@ -714,10 +841,11 @@ export class StudioAssemblyViewport {
       bounds = new THREE.Box3().setFromObject(model);
       this.thumbnailBounds.set(model, bounds);
     }
-    placeCamera(camera, bounds, 'perspective', 1.04, yaw);
+    placeCamera(camera, bounds, view, zoom, yaw);
     outlineStudioPart(model, camera);
     renderer.render(this.thumbnailScene, camera);
     canvas.getContext('2d')?.drawImage(renderer.domElement, 0, 0);
+    canvas.dataset.previewYaw = String(yaw);
     this.thumbnailScene.remove(model);
   }
 
@@ -737,11 +865,14 @@ export class StudioAssemblyViewport {
     this.thumbnails.clear();
     this.assets.clear();
     this.loaders.clear();
+    this.ev3Lease?.release();
+    this.ev3Lease = undefined;
     disposeObject(this.floor.group);
     this.lighting.sun.shadow.dispose();
-    for (const renderer of [this.renderer, this.thumbnailRenderer]) {
-      renderer?.dispose();
-      renderer?.forceContextLoss();
-    }
+    // The main canvas can be mounted again by React or after switching tabs.
+    // Forcing context loss here races the next renderer on that same canvas.
+    this.renderer.dispose();
+    this.thumbnailRenderer?.dispose();
+    this.thumbnailRenderer?.forceContextLoss();
   }
 }

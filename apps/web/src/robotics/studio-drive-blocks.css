@@ -1,0 +1,103 @@
+/* The row scrolls independently of Scratch. Its insertion menu is positioned
+   against the editor so a small viewport cannot clip the form. */
+.studio-v29 .robotics-studio-drive .robotics-studio-blocks {
+  position: relative;
+}
+.studio-v29 .robotics-studio-blocks .robotics-studio-workspace {
+  isolation: isolate;
+  margin: 0;
+}
+.studio-v29 .robotics-studio-workspace .blocklySvg {
+  border: 0;
+}
+.studio-v29 .robotics-studio-blocks .studio-block-categories {
+  flex: none;
+  gap: 2px;
+  min-height: 30px;
+  padding: 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border: 0;
+  scrollbar-width: none;
+}
+.studio-v29 .studio-block-categories > .studio-block-insert,
+.studio-v29 .robotics-studio-blocks .studio-block-categories > button {
+  flex: 1 0 auto;
+}
+.studio-v29 .studio-block-categories > .studio-block-insert {
+  position: static;
+}
+.studio-v29 .studio-block-categories > .studio-block-insert > summary,
+.studio-v29 .robotics-studio-blocks .studio-block-categories > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 26px;
+  padding: 2px 5px;
+  border-radius: 6px;
+  font:
+    10px/1.15 Inter,
+    Arial,
+    sans-serif;
+  color: #17233b;
+}
+.studio-v29 .studio-block-categories > .studio-block-insert > summary {
+  color: #687893;
+}
+.studio-v29 .robotics-studio-blocks .studio-block-categories > button::before {
+  margin-right: 0;
+}
+.studio-v29 .studio-block-categories > button[data-category='Операторы']::before {
+  background: #40bf4a;
+}
+.studio-v29 .studio-block-categories > button[data-category='Переменные']::before {
+  background: #cf63cf;
+}
+.studio-v29
+  .robotics-studio-blocks
+  .studio-block-categories
+  > button[data-category='Комментарии']::before {
+  background: #8e8e8e;
+}
+/* Tap or drag anywhere on the palette template, including a dropdown.
+   The inserted copy's fields remain fully editable. */
+.studio-v29 .robotics-studio-workspace [data-studio-command] > :not(.blocklyPath),
+.studio-v29 .robotics-studio-workspace [data-studio-command] > g * {
+  pointer-events: none;
+}
+.studio-v29 .robotics-studio-blocks .studio-block-categories > button:hover,
+.studio-v29 .studio-block-categories > .studio-block-insert > summary:hover {
+  background: #f3f5fc;
+}
+.studio-v29 .robotics-studio-blocks .studio-block-categories > button[aria-pressed='true'],
+.studio-v29 .studio-block-categories > .studio-block-insert[open] > summary {
+  color: #3a50c9;
+  background: #e9edff;
+  font-weight: 650;
+}
+.studio-v29 .studio-block-categories > .studio-block-insert > .robotics-studio-block-tools {
+  top: 32px;
+  right: 6px;
+  width: min(292px, calc(100% - 12px));
+  max-width: none;
+}
+.studio-v29 .studio-block-insert .robotics-studio-block-tools > select {
+  flex: 1 1 auto;
+}
+.studio-v29 .studio-block-insert .robotics-studio-block-tools > button {
+  border: 1px solid #dfe5f5;
+  background: #e9edff;
+  color: #3a50c9;
+  min-height: 30px;
+}
+.studio-v29 .studio-block-insert .robotics-studio-block-tools > button:last-child {
+  margin-left: auto;
+  background: white;
+  color: #526183;
+}
+.studio-v29 .robotics-studio-workspace [data-studio-command]:focus-visible,
+.studio-v29 .studio-block-categories :is(summary, button):focus-visible {
+  outline: 2px solid #5069ed;
+  outline-offset: -2px;
+}

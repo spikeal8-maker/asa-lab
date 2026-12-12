@@ -71,7 +71,6 @@ it('ships the assembled EV3 with a renderable lift, wheels and sensors without a
     { name: forkName, port: 'A' },
     { name: 'Left drive wheel' },
     { name: 'Right drive wheel' },
-    { name: 'Gyro sensor', port: 2 },
     { name: 'Color sensor', port: 3 },
     { name: 'Ultrasonic sensor', port: 4 },
     { name: 'EV3 cable routing' },
@@ -102,8 +101,9 @@ it('ships the assembled EV3 with a renderable lift, wheels and sensors without a
   expect(assetNames).not.toContain('Cable 1');
   const cablePorts = rootChildren.find((node) => node?.name === 'EV3 cable routing')?.extras
     ?.ev3Ports;
-  expect(cablePorts).toHaveLength(6);
-  expect(cablePorts).toEqual(expect.arrayContaining(['A', 'B', 'C', 2, 3, 4]));
+  expect(assetNames).not.toContain('Gyro sensor');
+  expect(manifest.nodes.map((node) => node.extras?.ev3Port)).not.toContain(2);
+  expect(cablePorts).toEqual(['A', 'B', 'C', 3, 4]);
 
   const { extensionsUsed = [], extensionsRequired = [] } = manifest;
   expect(extensionsUsed).not.toContain('EXT_meshopt_compression');
@@ -293,7 +293,7 @@ it('places the real EV3 wheels and S3/S4 sensor rays in the ASA field frame', as
   }
 });
 
-it('loads the EV3 inspector model and restores the saved selection alongside the original TT project', async () => {
+it('loads the EV3 inspector model and restores the saved selection with the EV3 drive geometry and original circuit', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({ matches: false }));
   const observeResize = vi.fn();
@@ -419,7 +419,7 @@ it('loads the EV3 inspector model and restores the saved selection alongside the
     const displayed = gpu.render.mock.lastCall?.[0].getObjectByName(model.scene.name);
     expect(new Vector3(0, 0, 1).applyQuaternion(displayed!.quaternion).z).toBeCloseTo(-1);
     expect(model.scene.rotation.y).toBe(0);
-    expect(container.textContent).toContain('На поле · Авторская TT');
+    expect(container.textContent).not.toContain('Гироскоп S2');
     await act(async () => {
       expect(await host.saveAll()).toBe(true);
     });
@@ -428,7 +428,14 @@ it('loads the EV3 inspector model and restores the saved selection alongside the
     const restored = parseRoboticsProject(JSON.parse(JSON.stringify(save.mock.calls[0]![1])));
     if (!restored.ok) throw new Error(restored.message);
     expect(restored.project.studioAssembly).toEqual({ version: 1, selected: 'ev3', arms: {} });
-    expect(restored.project.world).toEqual(initial.world);
+    expect(restored.project.world).toEqual({
+      ...initial.world,
+      robot: expect.objectContaining({
+        wheelRadiusMeters: 0.028,
+        wheelTrackMeters: 0.1312,
+        sensorForwardMeters: 0.060615,
+      }),
+    });
     expect(restored.project.circuit).toEqual(initial.circuit);
     const reopened: OpenRoboticsProject = {
       ...opened,
@@ -436,20 +443,29 @@ it('loads the EV3 inspector model and restores the saved selection alongside the
     };
     const reopen = (active: boolean) =>
       root.render(createElement(Inspector, { key: 'reopened', opening: reopened, active }));
+    // A cold reopen still exercises deactivation during a pending load. Rapid
+    // transitions intentionally reuse the template (robotics-ev3-cache.spec.ts).
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await act(async () => root.render(null));
+      await vi.advanceTimersByTimeAsync(2100);
+    } finally {
+      vi.useRealTimers();
+    }
     let finishReopen!: (loaded: typeof model) => void;
     load.mockImplementationOnce(() => new Promise((resolve) => (finishReopen = resolve)));
     await act(async () => reopen(true));
     await vi.waitFor(() => expect(finishReopen).toBeTypeOf('function'));
     await act(async () => reopen(false));
     await act(async () => finishReopen(model));
-    expect(container.querySelector('canvas[data-assembly-ready="true"]')).toBeNull();
+    const retainedCanvas = container.querySelector('canvas[data-assembly-ready="true"]');
+    expect(retainedCanvas?.closest('[hidden]')).not.toBeNull();
+    const loadsWhileHidden = load.mock.calls.length;
     await act(async () => reopen(true));
-    await vi.waitFor(() =>
-      expect(container.querySelector('canvas[data-assembly-ready="true"]')).toHaveProperty(
-        'dataset.assemblyPreset',
-        'ev3',
-      ),
-    );
+    const visibleCanvas = container.querySelector('canvas[data-assembly-preset="ev3"]');
+    expect(visibleCanvas).toBe(retainedCanvas);
+    expect(visibleCanvas?.closest('[hidden]')).toBeNull();
+    expect(load).toHaveBeenCalledTimes(loadsWhileHidden);
     expect(choice().value).toBe('ev3');
     expect(host!.getSavedRevision()).toBe(2);
     expect(host!.hasUnsavedChanges()).toBe(false);

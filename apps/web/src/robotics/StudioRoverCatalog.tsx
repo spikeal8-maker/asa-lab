@@ -1,7 +1,17 @@
+import { StudioIcon } from './StudioIcon';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CheckIcon } from '../electronics/workbench-icons';
+import {
+  CheckIcon,
+  CloseIcon,
+  DeleteIcon,
+  FitIcon,
+  MinusIcon,
+  PlusIcon,
+} from '../electronics/workbench-icons';
+import type { StudioPartView } from './studio-assembly-model';
 import { roverInspector, type StudioRoverSettings } from './studio-rover';
+import { StudioPartInfo } from './StudioPartInfo';
 import files from './assets/studio-fabrication/manifest.json';
 
 type FileEntry = { filename: string; label: string; asset?: string };
@@ -39,34 +49,45 @@ const categories = [
   ['support', 'Крепления'],
 ] as const;
 
-type Thumbnail = (id: string, canvas: HTMLCanvasElement, yaw?: number) => void;
+type Thumbnail = (
+  id: string,
+  canvas: HTMLCanvasElement,
+  yaw?: number,
+  view?: StudioPartView,
+  zoom?: number,
+) => void;
 
 function PartPreview({
   id,
   thumbnail,
   large = false,
+  controls = false,
 }: {
   id: string;
   thumbnail: Thumbnail;
   large?: boolean;
+  controls?: boolean;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const drag = useRef<{ x: number; yaw: number } | null>(null);
-  const yaw = useRef(0);
+  const defaultYaw = large ? (3 * Math.PI) / 2 : 0;
+  const defaultZoom = large ? 0.84 : 1.04;
+  const yaw = useRef(defaultYaw);
+  const [view, setView] = useState<StudioPartView>('perspective');
+  const [zoom, setZoom] = useState(defaultZoom);
 
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
-    yaw.current = 0;
     if (typeof IntersectionObserver === 'undefined') {
       const { width, height } = canvas.getBoundingClientRect();
       if (width > 0 && height > 0 && getComputedStyle(canvas).visibility === 'visible')
-        thumbnail(id, canvas, yaw.current);
+        thumbnail(id, canvas, yaw.current, view, zoom);
       return;
     }
     let visible = false;
     const render = () => {
-      if (visible) thumbnail(id, canvas, yaw.current);
+      if (visible) thumbnail(id, canvas, yaw.current, view, zoom);
     };
     const visibility = new IntersectionObserver(([entry]) => {
       visible = entry?.isIntersecting ?? false;
@@ -79,9 +100,9 @@ function PartPreview({
       visibility.disconnect();
       resize?.disconnect();
     };
-  }, [id, thumbnail]);
+  }, [id, thumbnail, view, zoom]);
 
-  return (
+  const preview = (
     <canvas
       ref={ref}
       className={large ? 'studio-rover-preview studio-rover-preview-large' : 'studio-rover-preview'}
@@ -94,12 +115,58 @@ function PartPreview({
       onPointerMove={(event) => {
         if (!drag.current) return;
         yaw.current = drag.current.yaw + (event.clientX - drag.current.x) * 0.02;
-        thumbnail(id, event.currentTarget, yaw.current);
+        thumbnail(id, event.currentTarget, yaw.current, view, zoom);
       }}
       onLostPointerCapture={() => {
         drag.current = null;
       }}
     />
+  );
+  return controls ? (
+    <>
+      {preview}
+      <div className="studio-part-view-tools" role="group" aria-label="Вид детали">
+        {(
+          [
+            ['perspective', '3D'],
+            ['top', 'Сверху'],
+            ['bottom', 'Снизу'],
+          ] as const
+        ).map(([id, label]) => (
+          <button type="button" key={id} onClick={() => setView(id)} aria-pressed={view === id}>
+            {label}
+          </button>
+        ))}
+        <button
+          type="button"
+          aria-label="Отдалить деталь"
+          onClick={() => setZoom(Math.max(0.55, zoom / 1.2))}
+        >
+          <MinusIcon />
+        </button>
+        <button
+          type="button"
+          aria-label="Приблизить деталь"
+          onClick={() => setZoom(Math.min(2.2, zoom * 1.2))}
+        >
+          <PlusIcon />
+        </button>
+        <button
+          type="button"
+          aria-label="Показать деталь целиком"
+          onClick={() => {
+            yaw.current = defaultYaw;
+            setZoom(defaultZoom);
+            setView('perspective');
+            if (ref.current) thumbnail(id, ref.current, defaultYaw, 'perspective', defaultZoom);
+          }}
+        >
+          <FitIcon />
+        </button>
+      </div>
+    </>
+  ) : (
+    preview
   );
 }
 
@@ -109,7 +176,9 @@ export function StudioRoverCatalog({
   view,
   selectedSlot,
   partCardHost,
+  categoryHost,
   onSelectSlot,
+  onShowCatalog,
   onChange,
   onChangeModel,
   centerMass,
@@ -123,7 +192,9 @@ export function StudioRoverCatalog({
   view: 'catalog' | 'assembly';
   selectedSlot: string | null;
   partCardHost?: HTMLElement | null;
+  categoryHost?: HTMLElement | null;
   onSelectSlot: (slot: string | null) => void;
+  onShowCatalog: () => void;
   onChange: (settings: StudioRoverSettings) => void;
   onChangeModel: (model: 'user' | 'round', chassis: string) => void;
   centerMass: boolean;
@@ -132,6 +203,13 @@ export function StudioRoverCatalog({
   editingPlacement: boolean;
   showSearch: boolean;
 }) {
+  const [infoSlot, setInfoSlot] = useState<string | null>(null);
+  const [collapsedSlot, setCollapsedSlot] = useState<string | null>(null);
+  const [expandedSlot, setExpandedSlot] = useState<string | null>(null);
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (expandedSlot) card.current?.querySelector('button')?.focus();
+  }, [expandedSlot]);
   const [detail, setDetail] = useState<string | null>(null);
   const [category, setCategory] = useState<string>('chassis');
   const [search, setSearch] = useState('');
@@ -271,22 +349,104 @@ export function StudioRoverCatalog({
       )}
     </fieldset>
   );
+  const partFilesDisclosure = availableFiles.length > 0 && (
+    <details>
+      <summary>Файлы детали</summary>
+      <ul className="studio-rover-file-list">
+        {availableFiles.map(({ filename, label, asset }) => (
+          <li key={filename}>
+            <a
+              href={urls['./assets/studio-fabrication/' + (asset ?? filename)]}
+              download={filename}
+            >
+              Скачать {filename}
+            </a>
+            <small>{label}</small>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
   const partDetail = shown && slot && (
     <div className="studio-rover-part-detail">
       <header>
-        <h3>{shown.label}</h3>
+        <h3 title={shown.label}>{shown.label}</h3>
         {floatingCard && (
-          <button
-            type="button"
-            aria-label="Закрыть карточку детали"
-            onClick={() => onSelectSlot(null)}
-          >
-            ×
-          </button>
+          <div className="studio-part-card-actions">
+            <button
+              type="button"
+              aria-label="Информация о детали"
+              aria-pressed={infoSlot === slot.id}
+              onClick={() => {
+                setCollapsedSlot(null);
+                setInfoSlot(infoSlot === slot.id ? null : slot.id);
+              }}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 11v6m0-10v1" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              aria-label="Свернуть или раскрыть панель детали"
+              aria-expanded={collapsedSlot !== slot.id}
+              onClick={() => setCollapsedSlot(collapsedSlot === slot.id ? null : slot.id)}
+            >
+              <MinusIcon />
+            </button>
+            <button
+              type="button"
+              aria-label={expandedSlot === slot.id ? 'Уменьшить просмотр' : 'Увеличить просмотр'}
+              aria-pressed={expandedSlot === slot.id}
+              onClick={() => {
+                setCollapsedSlot(null);
+                setExpandedSlot(expandedSlot === slot.id ? null : slot.id);
+              }}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                aria-hidden="true"
+              >
+                <path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              aria-label="Закрыть панель детали"
+              onClick={() => {
+                setExpandedSlot(null);
+                setCollapsedSlot(null);
+                setInfoSlot(null);
+                onSelectSlot(null);
+              }}
+            >
+              <CloseIcon />
+            </button>
+          </div>
         )}
       </header>
-      <PartPreview id={shown.id} thumbnail={thumbnail} large />
-      {floatingCard && shown.spec && <p className="studio-part-card-spec">{shown.spec}</p>}
+      {(!floatingCard || collapsedSlot !== slot.id) && (
+        <>
+          <PartPreview
+            key={shown.id}
+            id={shown.id}
+            thumbnail={thumbnail}
+            large
+            controls={expandedSlot === slot.id}
+          />
+          {floatingCard && shown.spec && <p className="studio-part-card-spec">{shown.spec}</p>}
+        </>
+      )}
       {shown.description && !floatingCard && <p>{shown.description}</p>}
       {view === 'catalog' && (
         <>
@@ -314,33 +474,36 @@ export function StudioRoverCatalog({
           {!shown.allowed && shown.reason && <p>{shown.reason}</p>}
         </>
       )}
-      {view === 'assembly' && (
+      {view === 'assembly' && !floatingCard && (
         <button type="button" onClick={() => setPart(slot.id, null)}>
           Снять деталь
         </button>
       )}
-      {availableFiles.length > 0 && (
-        <details>
-          <summary>Файлы детали</summary>
-          <ul className="studio-rover-file-list">
-            {availableFiles.map(({ filename, label, asset }) => (
-              <li key={filename}>
-                <a
-                  href={urls['./assets/studio-fabrication/' + (asset ?? filename)]}
-                  download={filename}
-                >
-                  Скачать {filename}
-                </a>
-                <small>{label}</small>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
+      {!floatingCard && <StudioPartInfo id={shown.id} />}
+      {!floatingCard && partFilesDisclosure}
     </div>
+  );
+  const categorySelect = (
+    <label className="studio-rover-category-mobile">
+      <select
+        aria-label="Категории компонентов"
+        value={category}
+        onChange={(event) => {
+          setSearch('');
+          setCategory(event.currentTarget.value);
+        }}
+      >
+        {categories.map(([id, label]) => (
+          <option key={id} value={id}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </label>
   );
   return (
     <section className="studio-rover-catalog" aria-label="Компоненты робота">
+      {view === 'catalog' && categoryHost && createPortal(categorySelect, categoryHost)}
       {view === 'assembly'
         ? !slot && (
             <ul className="studio-rover-slot-list">
@@ -380,22 +543,7 @@ export function StudioRoverCatalog({
                   onChange={(event) => setSearch(event.currentTarget.value)}
                 />
               )}
-              <label className="studio-rover-category-mobile">
-                <select
-                  aria-label="Категории компонентов"
-                  value={category}
-                  onChange={(event) => {
-                    setSearch('');
-                    setCategory(event.currentTarget.value);
-                  }}
-                >
-                  {categories.map(([id, label]) => (
-                    <option key={id} value={id}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {!categoryHost && categorySelect}
               <div
                 className="studio-rover-categories"
                 role="group"
@@ -411,6 +559,7 @@ export function StudioRoverCatalog({
                       setCategory(id);
                     }}
                   >
+                    <StudioIcon name={id} />
                     {label}
                   </button>
                 ))}
@@ -460,16 +609,65 @@ export function StudioRoverCatalog({
       {view === 'assembly' && slot && !shown && <p>{slot.label} · деталь не установлена</p>}
       {floatingCard
         ? createPortal(
-            <aside className="studio-part-card" aria-label={shown?.label}>
+            <aside
+              ref={card}
+              className="studio-part-card"
+              data-expanded={expandedSlot === slot?.id}
+              aria-label={shown?.label}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  setExpandedSlot(null);
+                  onSelectSlot(null);
+                }
+              }}
+            >
               {partDetail}
-              {placementControls && (
-                <details>
-                  <summary>Положение</summary>
-                  {placementControls}
-                </details>
+              {shown && slot && collapsedSlot !== slot.id && (
+                <>
+                  {placementControls && (
+                    <details className="studio-part-position">
+                      <summary>Положение</summary>
+                      {placementControls}
+                    </details>
+                  )}
+                  {(expandedSlot === slot.id || infoSlot === slot.id) && shown.description && (
+                    <section className="studio-part-description">
+                      <h4>О детали</h4>
+                      <p>{shown.description}</p>
+                    </section>
+                  )}
+                  {(expandedSlot === slot.id || infoSlot === slot.id) && (
+                    <>
+                      <StudioPartInfo id={shown.id} />
+                      {partFilesDisclosure}
+                    </>
+                  )}
+                  <footer className="studio-part-card-footer">
+                    <button
+                      className="studio-part-replace"
+                      type="button"
+                      onClick={() => {
+                        setCategory(shown.category);
+                        setExpandedSlot(null);
+                        onSelectSlot(null);
+                        onShowCatalog();
+                      }}
+                    >
+                      <CheckIcon />
+                      Установлено · заменить
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Снять выбранную деталь"
+                      onClick={() => setPart(slot.id, null)}
+                    >
+                      <DeleteIcon />
+                    </button>
+                  </footer>
+                </>
               )}
             </aside>,
-            floatingCard,
+            expandedSlot === slot?.id ? document.body : floatingCard,
           )
         : partDetail}
       {editingPlacement && !placement && view === 'assembly' && (

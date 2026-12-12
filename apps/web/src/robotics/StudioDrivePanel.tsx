@@ -1,15 +1,21 @@
 import { forwardRef, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   createStudioBlockWorkspace,
   generateStudioBlockCpp,
   generateStudioBlockPython,
   STUDIO_DRIVE_MAX_SOURCE_LENGTH,
+  STUDIO_EV3_MARK_EXAMPLE,
   STUDIO_SONAR_DRIVE_EXAMPLE,
+  type StudioBlockWorkspace,
   type StudioDriveProgram,
 } from '@asa-lab/robotics/document';
 import { StudioDriveBlocks, type StudioBlocksHandle } from './StudioDriveBlocks';
 import type { ElectronicsArduinoSerialProjection } from '@asa-lab/electronics/engine';
 import { StudioExampleLibrary } from './StudioExampleLibrary';
+import { StudioIcon } from './StudioIcon';
+import { sensorBlocks } from './studio-sensor-blocks';
+import './studio-program-tools.css';
 
 const commands = [
   [
@@ -31,6 +37,17 @@ const commands = [
     'Сравнить показание переднего дальномера с порогом в сантиметрах. При отсутствии эха датчик Studio возвращает 999.',
   ],
 ] as const;
+const ev3Commands = [
+  ...commands,
+  [
+    'if sensors.on_mark():',
+    'Датчик S3 находится над линией, кривой или цветной областью разметки.',
+  ],
+  [
+    'if sensors.color() == "#ff0000":',
+    'Сравнить цвет под S3 с кодом #RRGGBB из панели «Устройства». Используйте == для совпадения или != для отличия.',
+  ],
+] as const;
 const cppCommands = [
   [
     'motors.set(Motor::Left, Direction::Forward, 100);',
@@ -43,28 +60,116 @@ const cppCommands = [
   ],
   ['wait(0.8);', commands[3][1]],
   ['motors.stop(Motor::All);', commands[4][1]],
+  ['if (sensors.distance_cm() > 60) { motors.wheels(25, 25); }', commands[5][1]],
+] as const;
+const cppSerialCommands = [
+  ...cppCommands,
   [
     'Serial.println("Готово");',
     'Вывести строку в последовательный монитор. Вызовите Serial.begin(9600) в setup().',
   ],
 ] as const;
 
+const cppEv3Commands = [
+  ...cppCommands,
+  ['if (sensors.on_mark()) { motors.stop(); }', ev3Commands[6][1]],
+] as const;
+const blockCommands = [
+  ['Движение', 'Задайте направление и скорость моторов. Для остановки добавьте блок остановки.'],
+  [
+    'Датчики',
+    'Если расстояние до препятствия в сантиметрах соответствует условию, выполняется первая ветвь. Иначе выполняется вторая.',
+  ],
+  ['Управление', 'Повторите действия заданное число раз или добавьте ожидание.'],
+  [
+    'Операторы',
+    'Вставьте вычисление вместо числа. Доступны сложение, вычитание, умножение и деление.',
+  ],
+  [
+    'Переменные',
+    'Задайте скорость, мощность, время или счётчик в начале программы, вне условий и циклов. При переводе в код редактор подставит вычисленное число.',
+  ],
+  ['Комментарии', 'Подпишите замысел программы. Комментарии не влияют на движение.'],
+] as const;
+type Tool = 'preview' | 'reference' | 'serial';
+export interface StudioDrivePanelHandle {
+  flush(): void;
+  undo(): void;
+  redo(): void;
+}
 export const StudioDrivePanel = forwardRef<
-  { flush: () => void },
+  StudioDrivePanelHandle,
   {
     readonly program: StudioDriveProgram;
+    readonly onHistory: (canUndo: boolean, canRedo: boolean) => void;
+    readonly ev3?: boolean;
+    readonly hasSerial?: boolean;
     readonly running: boolean;
     readonly toolsHost?: HTMLElement | null;
     readonly serial?: ElectronicsArduinoSerialProjection | undefined;
     readonly error: string | null;
     readonly onChange: (value: StudioDriveProgram) => void;
   }
->(function StudioDrivePanel({ program, running, error, toolsHost, serial, onChange }, ref) {
+>(function StudioDrivePanel(
+  { program, ev3, hasSerial = true, running, error, toolsHost, serial, onChange, onHistory },
+  ref,
+) {
   const inputId = useId();
   const errorId = useId();
   const gutter = useRef<HTMLPreElement>(null);
   const blocks = useRef<StudioBlocksHandle>(null);
   const mode = program.mode ?? 'python';
+  const showS3 = ev3 && mode === 'python';
+  const reference =
+    mode === 'blocks'
+      ? blockCommands
+      : mode === 'cpp'
+        ? ev3
+          ? cppEv3Commands
+          : hasSerial
+            ? cppSerialCommands
+            : cppCommands
+        : showS3
+          ? ev3Commands
+          : commands;
+  const [tool, setTool] = useState<Tool | null>(null);
+  const dockId = useId();
+  const lastTrigger = useRef<HTMLButtonElement | null>(null);
+  const [largeText, setLargeText] = useState(false);
+  const currentTool =
+    (tool === 'preview' && mode !== 'blocks') || (tool === 'serial' && !hasSerial) ? null : tool;
+  function closeTool() {
+    setTool(null);
+    lastTrigger.current?.focus({ preventScroll: true });
+  }
+  function dockButton(name: Tool, label: string, icon: 'preview' | 'help' | 'terminal') {
+    return (
+      <button
+        type="button"
+        className="studio-code-tool"
+        title={label}
+        aria-label={label}
+        aria-expanded={currentTool === name}
+        aria-controls={dockId + '-' + name}
+        onClick={(event) => {
+          lastTrigger.current = event.currentTarget;
+          setTool(currentTool === name ? null : name);
+        }}
+      >
+        <StudioIcon name={icon} />
+      </button>
+    );
+  }
+  function dockTitle(label: string) {
+    return (
+      <header className="studio-dock-title">
+        <strong>{label}</strong>
+        <button type="button" aria-label="Закрыть панель кода" onClick={closeTool}>
+          ×
+        </button>
+      </header>
+    );
+  }
   const source = mode === 'cpp' ? (program.cppSource ?? '') : program.source;
   const [preview, setPreview] = useState<'python' | 'cpp'>('python');
   const previewLabel = preview === 'cpp' ? 'C++' : 'Python';
@@ -86,6 +191,8 @@ export const StudioDrivePanel = forwardRef<
       flush: () => {
         blocks.current?.flush();
       },
+      undo: () => blocks.current?.undo(),
+      redo: () => blocks.current?.redo(),
     }),
     [],
   );
@@ -116,62 +223,114 @@ export const StudioDrivePanel = forwardRef<
       workspace,
     });
   }
+  function openPythonExample(text: string, label: string) {
+    if (running) return;
+    if (
+      source.trim() &&
+      program.pythonEdited !== false &&
+      source !== text &&
+      !window.confirm(`Заменить ваш черновик Python программой с ${label}?`)
+    )
+      return;
+    onChange({ ...program, source: text, pythonEdited: true });
+  }
+  function applyBlocks(example: StudioBlockWorkspace) {
+    if (running) return false;
+    const latest = blocks.current?.flush() ?? graph;
+    const populated = latest.blocks.blocks.some(
+      (block) =>
+        (block.type !== 'robot_start' && block.type !== 'robot_forever') ||
+        Boolean(block.inputs?.DO?.block),
+    );
+    if (populated && !window.confirm('Заменить текущие блоки программой примера?')) return false;
+    onChange({ ...program, workspace: example });
+    setTool(null);
+    return true;
+  }
   const lines = source
     .split('\n')
     .map((_, i) => i + 1)
     .join('\n');
 
-  return (
-    <div className="robotics-studio-drive">
+  const toolbar = (
+    <div className="studio-code-tools">
+      {mode === 'blocks' && dockButton('preview', 'Код из блоков', 'preview')}
+      <button
+        type="button"
+        className="studio-code-tool"
+        aria-label="Увеличенный шрифт кода"
+        title="Увеличенный шрифт кода"
+        aria-pressed={largeText}
+        onClick={() => {
+          setLargeText(!largeText);
+          if (mode === 'blocks') setTool('preview');
+        }}
+      >
+        <StudioIcon name="fontSize" />
+      </button>
       <StudioExampleLibrary
         mode={mode}
         running={running}
-        toolsHost={toolsHost ?? null}
         onApply={(example, text) => {
           if (running) return false;
+          if (mode === 'blocks') return applyBlocks(example);
           const latest = blocks.current?.flush() ?? graph;
-          if (mode === 'blocks') {
-            const populated = latest.blocks.blocks.some(
-              (block) =>
-                (block.type !== 'robot_start' && block.type !== 'robot_forever') ||
-                Boolean(block.inputs?.DO?.block),
-            );
-            if (populated && !window.confirm('Заменить текущие блоки программой примера?'))
-              return false;
-            onChange({ ...program, workspace: example });
-          } else {
-            if (
-              (mode === 'cpp' ? program.cppEdited : program.pythonEdited) !== false &&
-              source.trim() &&
-              source !== text &&
-              !window.confirm(
-                'Заменить ваш черновик ' +
-                  (mode === 'cpp' ? 'C++' : 'Python') +
-                  ' программой примера?',
-              )
+          if (
+            (mode === 'cpp' ? program.cppEdited : program.pythonEdited) !== false &&
+            source.trim() &&
+            source !== text &&
+            !window.confirm(
+              'Заменить ваш черновик ' +
+                (mode === 'cpp' ? 'C++' : 'Python') +
+                ' программой примера?',
             )
-              return false;
-            onChange({
-              ...program,
-              ...(mode === 'cpp'
-                ? { cppSource: text, cppEdited: true }
-                : { source: text, pythonEdited: true }),
-              workspace: latest,
-            });
-          }
+          )
+            return false;
+          onChange({
+            ...program,
+            ...(mode === 'cpp'
+              ? { cppSource: text, cppEdited: true }
+              : { source: text, pythonEdited: true }),
+            workspace: latest,
+          });
           return true;
         }}
       />
+      {hasSerial && dockButton('serial', 'Последовательный монитор', 'terminal')}
+      {dockButton('reference', 'Справочник команд', 'help')}
+    </div>
+  );
+  return (
+    <div
+      className="robotics-studio-drive"
+      data-large-text={largeText}
+      onKeyDown={(event) => {
+        if (
+          event.key === 'Escape' &&
+          currentTool &&
+          (event.target as Element).closest('.studio-code-dock')
+        )
+          closeTool();
+      }}
+    >
+      {toolsHost ? createPortal(toolbar, toolsHost) : toolbar}
       {mode === 'blocks' ? (
         <>
           <StudioDriveBlocks
             ref={blocks}
+            ev3={ev3}
+            hasSerial={hasSerial}
+            onHistory={onHistory}
             value={graph}
             readOnly={running}
             onChange={(workspace) => onChange({ ...program, workspace })}
           />
-          <details className="robotics-studio-python-preview">
-            <summary>{previewLabel} из блоков</summary>
+          <section
+            hidden={currentTool !== 'preview'}
+            id={dockId + '-preview'}
+            className="studio-code-dock robotics-studio-python-preview"
+          >
+            {dockTitle('Код из блоков')}
             <header>
               <label htmlFor={inputId}>{previewLabel} из блоков</label>
               <select
@@ -187,7 +346,7 @@ export const StudioDrivePanel = forwardRef<
               </button>
             </header>
             <textarea id={inputId} readOnly wrap="off" spellCheck={false} value={generated} />
-          </details>
+          </section>
         </>
       ) : (
         <>
@@ -229,10 +388,34 @@ export const StudioDrivePanel = forwardRef<
           {error}
         </p>
       ) : null}
-      <details className="robotics-studio-commands">
-        <summary>Справочник команд</summary>
+      <section
+        hidden={currentTool !== 'reference'}
+        id={dockId + '-reference'}
+        className="studio-code-dock robotics-studio-commands"
+      >
+        {dockTitle('Справочник команд')}
+        {mode === 'blocks' && (
+          <div className="studio-sensor-actions">
+            <button
+              type="button"
+              disabled={running}
+              onClick={() => applyBlocks(sensorBlocks(false))}
+            >
+              Остановиться перед препятствием
+            </button>
+            {ev3 && (
+              <button
+                type="button"
+                disabled={running}
+                onClick={() => applyBlocks(sensorBlocks(true))}
+              >
+                Остановиться на разметке по S3
+              </button>
+            )}
+          </div>
+        )}
         <dl>
-          {(mode === 'cpp' ? cppCommands : commands).map(([code, description]) => (
+          {reference.map(([code, description]) => (
             <div key={code}>
               <dt>
                 <code>{code}</code>
@@ -245,28 +428,34 @@ export const StudioDrivePanel = forwardRef<
           <button
             type="button"
             disabled={running}
-            onClick={() => {
-              if (
-                source.trim() &&
-                program.pythonEdited !== false &&
-                source !== STUDIO_SONAR_DRIVE_EXAMPLE &&
-                !window.confirm('Заменить ваш черновик Python программой с дальномером?')
-              )
-                return;
-              onChange({ ...program, source: STUDIO_SONAR_DRIVE_EXAMPLE, pythonEdited: true });
-            }}
+            onClick={() => openPythonExample(STUDIO_SONAR_DRIVE_EXAMPLE, 'дальномером')}
           >
             Открыть пример с дальномером
           </button>
         )}
-      </details>
-      {Boolean(serial?.tx?.length) && (
-        <details className="robotics-studio-commands studio-example-serial">
-          <summary>Последовательный монитор</summary>
+        {showS3 && (
+          <button
+            type="button"
+            disabled={running}
+            onClick={() => openPythonExample(STUDIO_EV3_MARK_EXAMPLE, 'датчиком цвета S3')}
+          >
+            Остановиться на разметке по S3
+          </button>
+        )}
+      </section>
+      {hasSerial && (
+        <section
+          hidden={currentTool !== 'serial'}
+          id={dockId + '-serial'}
+          className="studio-code-dock robotics-studio-commands studio-example-serial"
+        >
+          {dockTitle('Последовательный монитор')}
           <pre role="log" aria-label="Вывод программы">
-            {serial?.tx.map((entry) => entry.text).join('')}
+            {serial?.tx?.length
+              ? serial.tx.map((entry) => entry.text).join('')
+              : 'Запустите программу с командой вывода на монитор.'}
           </pre>
-        </details>
+        </section>
       )}
     </div>
   );

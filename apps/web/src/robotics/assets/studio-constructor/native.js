@@ -2227,6 +2227,16 @@ var keys = Object.freeze({
   'chassis-round-160': 'round',
   'topPlate-round-160': 'round',
 });
+function wheelPlateMounts(id) {
+  const key = keys[id],
+    data = WHEEL_PLATE_MODELS_V21[key];
+  if (!data) return [];
+  const previous =
+    key === 'round'
+      ? ROUND_V9_MODELS.plate.mountingHoles
+      : userChassisModels[id]?.mountingHolesV7 || [];
+  return structuredClone([...previous, ...data.mountingHoles]);
+}
 function buildWheelPlateV21(spec = {}) {
   const key = keys[spec.id],
     data = WHEEL_PLATE_MODELS_V21[key];
@@ -2250,15 +2260,11 @@ function buildWheelPlateV21(spec = {}) {
     mesh.castShadow = mesh.receiveShadow = true;
     group.add(mesh);
   }
-  const previous =
-    key === 'round'
-      ? ROUND_V9_MODELS.plate.mountingHoles
-      : userChassisModels[spec.id]?.mountingHolesV7 || [];
   group.userData = {
     geometryRole: 'authored-fabrication',
     revision: 21,
     physicalTest: false,
-    mountingHoles: structuredClone([...previous, ...data.mountingHoles]),
+    mountingHoles: wheelPlateMounts(spec.id),
     sourcePlateRevision: key === 'round' ? 9 : 8,
   };
   return group;
@@ -10332,10 +10338,16 @@ var clamp2 = (v, min, max) => Math.max(min, Math.min(max, v));
 var isUnderside = (deck) => deck === 'underside' || deck === 'underUpper';
 var material2 = (color2, extra = {}) =>
   new THREE9.MeshStandardMaterial({ color: color2, roughness: 0.66, metalness: 0.04, ...extra });
+var studioRobotColors = Object.freeze({
+  black: '#29323c',
+  rubber: '#30363c',
+  outline: '#17212e',
+  metal: '#bac8d3',
+});
 var palette = () => ({
-  metal: material2('#bac8d3', { metalness: 0.6, roughness: 0.38 }),
-  black: material2('#29323c'),
-  rubber: material2('#30363c', { roughness: 0.94 }),
+  metal: material2(studioRobotColors.metal, { metalness: 0.6, roughness: 0.38 }),
+  black: material2(studioRobotColors.black),
+  rubber: material2(studioRobotColors.rubber, { roughness: 0.94 }),
   yellow: material2('#eac338'),
   brass: material2('#c3a362', { metalness: 0.5 }),
   board: material2('#278675'),
@@ -12795,7 +12807,7 @@ function featureEdgeTopology(geometry, threshold = 28) {
 }
 function edgeMaterial(opacity) {
   const mat3 = new THREE10.LineBasicMaterial({
-    color: '#17212e',
+    color: studioRobotColors.outline,
     transparent: true,
     opacity,
     depthTest: true,
@@ -12955,11 +12967,14 @@ export {
   getAssemblyIssues,
   getInstallationCompatibility,
   getRobotPlacementOptions,
+  getRobotPusherPose,
   getRobotStability,
   getStandardCompatibilityIssues,
   normalizeRobot,
   resolvedPlacement,
   robotPresetConfig,
   setGeometryBuffer,
+  studioRobotColors,
   updateModelEdges,
+  wheelPlateMounts,
 };

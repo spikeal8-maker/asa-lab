@@ -1,3 +1,4 @@
+import { studioRobotGeometry } from './studio-geometry.js';
 import type { RoboticsProject } from './document.js';
 import { createRoboticsWorldV3Document } from './world-document.js';
 import { measureRoboticsDistance } from './world.js';
@@ -515,5 +516,17 @@ export function createInitialRoboticsProject(
           : component,
       ),
     },
+  };
+}
+
+// A new Studio project starts on the actual TT chassis. Legacy manual Arduino
+// projects retain the dimensions and power supply authored in their documents.
+export function createStudioRoboticsProject(
+  world = createRoboticsWorldV3Document('arena', 'dynamic'),
+): RoboticsProject {
+  const studioAssembly = { version: 1, selected: 'user', arms: {} } as const;
+  return {
+    ...createInitialRoboticsProject({ ...world, robot: studioRobotGeometry(studioAssembly) }),
+    studioAssembly,
   };
 }

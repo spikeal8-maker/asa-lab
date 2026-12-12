@@ -1,4 +1,15 @@
-import { Box3, MathUtils, Mesh, Scene, Vector3, Vector4, type Group, type Object3D } from 'three';
+import {
+  Box3,
+  Line,
+  MathUtils,
+  Mesh,
+  Scene,
+  Vector3,
+  Vector4,
+  type Group,
+  type Object3D,
+} from 'three';
+import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { RoboticsFieldGeometry } from './RobotField';
 import type { RoboticsWorldState } from './world';
@@ -6,6 +17,7 @@ import roundModelUrl from './assets/studio-round.glb?url';
 import modelUrl from './assets/studio-tt.glb?url';
 import fieldModelUrl from './assets/studio-tt-lod.glb?url';
 import distantModelUrl from './assets/studio-tt-distant.glb?url';
+import { acquireStudioFieldAssembly, usesPresetCad } from './studio-field-assembly';
 
 type Robot = RoboticsFieldGeometry['robot'];
 type Detail = 0 | 1 | 2;
@@ -15,6 +27,10 @@ interface Instance {
   model?: Object3D;
   fit?: ReturnType<typeof fitAssembly>;
   stopDetailUpdates?: () => void;
+  release?: () => void;
+  assembly?: StudioAssemblyDocument;
+  pose?: (value: StudioAssemblyDocument) => void;
+  spin?: (left: number, right: number) => void;
   stamp: number | undefined;
   rpm: [number, number];
   angle: [number, number];
@@ -124,7 +140,7 @@ function release(sourceModel: Object3D) {
   const geometries = new Set<Mesh['geometry']>();
   const materials = new Set<Exclude<Mesh['material'], unknown[]>>();
   sourceModel.traverse((node) => {
-    if (!(node instanceof Mesh)) return;
+    if (!(node instanceof Mesh || node instanceof Line)) return;
     geometries.add(node.geometry);
     for (const material of Array.isArray(node.material) ? node.material : [node.material])
       materials.add(material);
@@ -175,6 +191,7 @@ function trackDetail(
   });
   const requested = new Set<Detail>([base]);
   const ready = new Set<Detail>([base]);
+  const failed = new Set<Detail>();
   let wanted = base;
   let displayed = base;
 
@@ -189,7 +206,9 @@ function trackDetail(
         invalidate();
       })
       .catch(() => {
-        // A failed download leaves the already available CAD usable.
+        // Keep the available model. Only another visit to this zoom tier
+        // can retry a failed request, never each simulation frame.
+        if (!ready.has(detail)) failed.add(detail);
       });
   }
   const update: Scene['onBeforeRender'] = function (this: Scene, ...args) {
@@ -207,11 +226,16 @@ function trackDetail(
       maxX = Math.max(maxX, projected.x);
       maxY = Math.max(maxY, projected.y);
     }
+    // Panning a zoomed field should not fetch a higher tier for an off-screen robot.
+    if (maxX < -1 || minX > 1 || maxY < -1 || minY > 1) return;
     const pixels = Math.max((maxX - minX) * viewport.z, (maxY - minY) * viewport.w) / 2;
-    // Hysteresis keeps the same tyres and pivots visible during small zoom/pose changes.
-    if (pixels >= (wanted === 2 ? 100 : 124)) wanted = 2;
+    // The fitted observer spans ~205 CSS px. It shares the field's 29k triangles
+    // until the user zooms in. Hysteresis avoids swapping tiers during small motions.
+    const previousTier = wanted;
+    if (pixels >= (wanted === 2 ? 220 : 256)) wanted = 2;
     else if (pixels >= (wanted >= 1 ? 46 : 56)) wanted = 1;
     else wanted = base;
+    if (wanted !== previousTier && failed.delete(wanted)) requested.delete(wanted);
     if (!requested.has(wanted)) loadDetail(wanted);
     const next = ready.has(wanted) ? wanted : wanted === 2 && ready.has(1) ? 1 : base;
     if (next === displayed) return;
@@ -230,10 +254,40 @@ export function attachStudioRobotModel(
   robot: Robot,
   invalidate: () => void,
   round = false,
+  assembly?: StudioAssemblyDocument,
 ): void {
   if (typeof WebGL2RenderingContext === 'undefined') return;
   const local: Instance = { stamp: undefined, rpm: [0, 0], angle: [0, 0] };
   instances.set(group, local);
+  if (assembly) {
+    group.userData.studioCad = 'loading';
+    round = assembly.selected === 'round';
+  }
+  if (assembly && !usesPresetCad(assembly)) {
+    local.assembly = assembly;
+    const handle = acquireStudioFieldAssembly(assembly, robot);
+    local.release = handle.release;
+    void handle.ready
+      .then((result) => {
+        if (!result || instances.get(group) !== local) return;
+        const { model, spin, pose } = result;
+        local.model = model;
+        if (spin) local.spin = spin;
+        if (pose) local.pose = pose;
+        pose?.(local.assembly ?? assembly);
+        spin?.(...local.angle);
+        group.add(model);
+        group.userData.studioCad = 'ready';
+        group.userData.studioAssembly = assembly.selected;
+        invalidate();
+      })
+      .catch(() => {
+        if (instances.get(group) !== local) return;
+        group.userData.studioCad = 'unavailable';
+        invalidate();
+      });
+    return;
+  }
   users += 1;
   const fallback = [...group.children];
   function install(sourceModel: Object3D, detail: Detail) {
@@ -251,11 +305,12 @@ export function attachStudioRobotModel(
     }
     group.add(model);
     group.userData.studioCad = 'ready';
+    if (assembly) group.userData.studioAssembly = assembly.selected;
     invalidate();
   }
   function markFallback() {
     if (instances.get(group) !== local) return;
-    group.userData.studioCad = 'fallback';
+    group.userData.studioCad = assembly ? 'unavailable' : 'fallback';
     invalidate();
   }
   if (round) {
@@ -275,6 +330,13 @@ export function attachStudioRobotModel(
     .catch(markFallback);
 }
 
+export function updateStudioRobotPose(group: Group, assembly: StudioAssemblyDocument): void {
+  const local = instances.get(group);
+  if (!local?.assembly || local.assembly === assembly) return;
+  local.assembly = assembly;
+  local.pose?.(assembly);
+}
+
 export function updateStudioRobotWheels(group: Group, state?: RoboticsWorldState): void {
   const local = instances.get(group);
   if (!local) return;
@@ -290,6 +352,7 @@ export function updateStudioRobotWheels(group: Group, state?: RoboticsWorldState
   }
   local.stamp = time;
   local.rpm = [...next];
+  local.spin?.(...local.angle);
   local.fit?.wheels.forEach((wheel, i) => {
     wheel.rotation.y = local.angle[i]!;
   });
@@ -302,8 +365,14 @@ export function disposeStudioRobotModel(group: Group): void {
   local.stopDetailUpdates?.();
   local.model?.removeFromParent();
   instances.delete(group);
-  if (--users === 0) {
-    for (const retired of templates.values()) void retired.then(release).catch(() => {});
-    templates.clear();
+  if (local.release) {
+    local.release();
+    return;
   }
+  if (--users === 0)
+    queueMicrotask(() => {
+      if (users !== 0) return;
+      for (const retired of templates.values()) void retired.then(release).catch(() => {});
+      templates.clear();
+    });
 }

@@ -16,8 +16,16 @@ const slots: Record<string, readonly string[]> = {
   asa_comment: [],
   asa_serial_print: ['TEXT'],
   asa_repeat: ['COUNT', 'DO'],
+  studio_math: ['A', 'B'],
+  studio_get: [],
+  studio_set: ['VALUE'],
+  studio_change: ['VALUE'],
+  studio_if_distance: ['CM', 'DO', 'ELSE'],
+  studio_if_mark: ['DO', 'ELSE'],
 };
 
+const variables = ['SPEED', 'POWER', 'TIME', 'COUNT'];
+const comparisons = { LT: '<', LE: '<=', GT: '>', GE: '>=', EQ: '==' };
 const choices: Record<string, Record<string, readonly string[]>> = {
   robot_motor: { MOTOR: ['LEFT', 'RIGHT'], DIRECTION: ['FORWARD', 'BACKWARD'] },
   robot_motors: { DIRECTION: ['FORWARD', 'BACKWARD'] },
@@ -25,6 +33,11 @@ const choices: Record<string, Record<string, readonly string[]>> = {
   robot_motor_stop: { MOTOR: ['ALL', 'LEFT', 'RIGHT'] },
   asa_wait: { UNIT: ['SECONDS', 'MILLISECONDS', 'MICROSECONDS'] },
   asa_serial_print: { ENDING: ['LINE', 'NONE'] },
+  studio_math: { OP: ['ADD', 'SUB', 'MUL', 'DIV'] },
+  studio_get: { NAME: variables },
+  studio_set: { NAME: variables },
+  studio_change: { NAME: variables },
+  studio_if_distance: { OP: Object.keys(comparisons) },
 };
 
 interface Connection {
@@ -53,7 +66,7 @@ export function createStudioBlockWorkspace(): StudioBlockWorkspace {
       languageVersion: 0,
       blocks: [
         { type: 'robot_start', id: 'studio-start', x: 22, y: 22 },
-        { type: 'robot_forever', id: 'studio-forever', x: 360, y: 22 },
+        { type: 'robot_forever', id: 'studio-forever', x: 226, y: 22 },
       ],
     },
   };
@@ -74,6 +87,9 @@ function object(value: unknown, keys: readonly string[]): Record<string, unknown
 }
 function isHat(type: string) {
   return type === 'robot_start' || type === 'robot_forever';
+}
+function isNumber(type: string) {
+  return type === 'asa_number' || type === 'studio_math' || type === 'studio_get';
 }
 function numeric(value: unknown): number {
   if (
@@ -118,9 +134,9 @@ export function parseStudioBlockWorkspace(value: unknown): StudioBlockWorkspace 
       hats.add(type);
     }
     if (
-      (placement === 'number' && type !== 'asa_number') ||
+      (placement === 'number' && !isNumber(type)) ||
       (placement === 'text' && type !== 'asa_text') ||
-      (placement === 'statement' && (type === 'asa_number' || type === 'asa_text'))
+      (placement === 'statement' && (isNumber(type) || type === 'asa_text'))
     )
       throw invalid();
     if (block.id !== undefined) {
@@ -174,14 +190,18 @@ export function parseStudioBlockWorkspace(value: unknown): StudioBlockWorkspace 
     for (const [name, input] of Object.entries(
       object(block.inputs === undefined ? {} : block.inputs, slots[type]!),
     )) {
-      const statement = name === 'DO';
+      const statement = name === 'DO' || name === 'ELSE';
       const inputType = statement ? 'statement' : type === 'asa_serial_print' ? 'text' : 'number';
       const conn = object(input, statement ? ['block'] : ['block', 'shadow']);
-      if (conn.shadow !== undefined) visit(conn.shadow, inputType, depth + 1);
+      if (conn.shadow !== undefined) {
+        visit(conn.shadow, inputType, depth + 1);
+        if (inputType === 'number' && (conn.shadow as StudioBlock).type !== 'asa_number')
+          throw invalid();
+      }
       if (conn.block !== undefined) visit(conn.block, inputType, depth + 1);
     }
     if (block.next !== undefined) {
-      if (isHat(type) || type === 'asa_number' || type === 'asa_text') throw invalid();
+      if (isHat(type) || isNumber(type) || type === 'asa_text') throw invalid();
       visit(object(block.next, ['block']).block, 'statement', depth + 1);
     }
   }
@@ -194,26 +214,78 @@ function enabled(node: StudioBlock) {
   return node.enabled !== false && !node.disabledReasons?.length;
 }
 type TextLanguage = 'python' | 'cpp';
-function command(node: StudioBlock, language: TextLanguage, depth: number): string {
+function readField(node: StudioBlock, name: string) {
+  const raw = node.fields?.[name];
+  if (typeof raw !== 'string' || !choices[node.type]?.[name]?.includes(raw)) throw invalid();
+  return raw;
+}
+
+function readVariable(values: ReadonlyMap<string, number>, key: string) {
+  const value = values.get(key);
+  if (value === undefined)
+    throw new Error('Сначала задайте значение ' + key + ' в блоке «При запуске».');
+  return value;
+}
+
+function finite(value: number) {
+  if (!Number.isFinite(value)) throw new Error('Результат вычисления выходит за пределы чисел.');
+  return value;
+}
+
+// Evaluate the checked numeric tree, never arbitrary expressions from the workspace.
+function inputValue(node: StudioBlock, name: string, values: ReadonlyMap<string, number>): number {
+  const connection = node.inputs?.[name];
+  const child = connection?.block ?? connection?.shadow;
+  if (
+    !child ||
+    !enabled(child) ||
+    (child.type === 'asa_number' && child.fields?.VALUE === undefined)
+  )
+    throw new Error(`Добавьте число в блок «${node.type}» (${name}).`);
+  if (child.type === 'asa_number') return numeric(child.fields?.VALUE);
+  if (child.type === 'studio_get') return readVariable(values, readField(child, 'NAME'));
+  if (child.type !== 'studio_math') throw invalid();
+  const a = inputValue(child, 'A', values);
+  const b = inputValue(child, 'B', values);
+  switch (readField(child, 'OP')) {
+    case 'ADD':
+      return finite(a + b);
+    case 'SUB':
+      return finite(a - b);
+    case 'MUL':
+      return finite(a * b);
+    case 'DIV':
+      if (b === 0) throw new Error('Деление на ноль. Измените делитель в блоке «Операторы».');
+      return finite(a / b);
+    default:
+      throw invalid();
+  }
+}
+
+function command(
+  node: StudioBlock,
+  language: TextLanguage,
+  depth: number,
+  values: ReadonlyMap<string, number>,
+): string {
   const cpp = language === 'cpp';
   const argument = (kind: string, value: string) =>
     cpp ? kind + '::' + value[0]!.toUpperCase() + value.slice(1) : JSON.stringify(value);
   const end = cpp ? ';' : '';
   function number(name: string, min: number, max: number): number {
-    const connection = node.inputs?.[name];
-    const literal = connection?.block ?? connection?.shadow;
-    if (!literal || !enabled(literal) || literal.fields?.VALUE === undefined)
-      throw new Error(`Добавьте число в блок «${node.type}» (${name}).`);
-    const n = numeric(literal.fields.VALUE);
+    const n = inputValue(node, name, values);
     if (n < min || n > max) throw new Error(`Значение ${name} должно быть от ${min} до ${max}.`);
     return n;
   }
-  function field(name: string) {
-    const raw = node.fields?.[name];
-    if (typeof raw !== 'string' || !choices[node.type]?.[name]?.includes(raw)) throw invalid();
-    return raw.toLowerCase();
-  }
+  const field = (name: string) => readField(node, name).toLowerCase();
   switch (node.type) {
+    case 'studio_if_mark':
+      return cpp ? 'if (sensors.on_mark()) {' : 'if sensors.on_mark():';
+    case 'studio_if_distance': {
+      const op = comparisons[readField(node, 'OP') as keyof typeof comparisons];
+      const condition = `sensors.distance_cm() ${op} ${number('CM', 0, 999)}`;
+      return cpp ? `if (${condition}) {` : `if ${condition}:`;
+    }
     case 'asa_comment':
       return String(node.fields?.TEXT ?? '')
         .split(/\r\n|\r|\n/)
@@ -272,21 +344,43 @@ function command(node: StudioBlock, language: TextLanguage, depth: number): stri
 function generateText(workspace: StudioBlockWorkspace, language: TextLanguage): string {
   const cpp = language === 'cpp';
   const roots = parseStudioBlockWorkspace(workspace).blocks.blocks;
-  function body(first: StudioBlock | undefined, depth: number): string {
+  // Only top-level setup assignments are unconditional and run once. Fold them in
+  // execution order so later commands (including loop()) use their current values.
+  const values = new Map<string, number>();
+  function body(first: StudioBlock | undefined, depth: number, startup = false): string {
     const indent = (cpp ? '  ' : '    ').repeat(depth);
     const commands: string[] = [];
     let node = first;
     let executable = false;
     while (node) {
-      if (enabled(node)) {
+      if (enabled(node) && (node.type === 'studio_set' || node.type === 'studio_change')) {
+        if (!startup)
+          throw new Error(
+            'Задавайте и изменяйте переменные в блоке «При запуске» вне циклов и условий.',
+          );
+        const key = readField(node, 'NAME');
+        const initial = node.type === 'studio_change' ? readVariable(values, key) : 0;
+        const result = finite(initial + inputValue(node, 'VALUE', values));
+        values.set(key, result);
+        commands.push(indent + (cpp ? '// ' : '# ') + key + ' = ' + result);
+      } else if (enabled(node)) {
         commands.push(
-          ...command(node, language, depth)
+          ...command(node, language, depth, values)
             .split('\n')
             .map((line) => indent + line),
         );
-        if (node.type === 'asa_repeat') {
+        if (
+          node.type === 'asa_repeat' ||
+          node.type === 'studio_if_distance' ||
+          node.type === 'studio_if_mark'
+        ) {
           const nested = body(node.inputs?.DO?.block, depth + 1);
           if (nested) commands.push(nested);
+          if (node.inputs?.ELSE?.block) {
+            commands.push(indent + (cpp ? '} else {' : 'else:'));
+            const alternate = body(node.inputs.ELSE.block, depth + 1);
+            if (alternate) commands.push(alternate);
+          }
           if (cpp) commands.push(indent + '}');
         }
         if (node.type !== 'asa_comment') executable = true;
@@ -298,7 +392,7 @@ function generateText(workspace: StudioBlockWorkspace, language: TextLanguage): 
   }
   function hat(type: string) {
     const root = roots.find((node) => node.type === type)!;
-    return body(enabled(root) ? root.inputs?.DO?.block : undefined, 1);
+    return body(enabled(root) ? root.inputs?.DO?.block : undefined, 1, type === 'robot_start');
   }
   if (cpp) {
     // Studio v29 program-runtime-v14.js, generateProgramCodeV14({runtimeOnly:true}).

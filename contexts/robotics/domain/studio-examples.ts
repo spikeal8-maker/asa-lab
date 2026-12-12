@@ -284,6 +284,8 @@ export function studioExampleWorkspace(example: StudioDriveExample): StudioBlock
     }
   }
   const start = chain(example.commands);
-  if (start) graph.blocks.blocks[0]!.inputs = { DO: { block: start } };
+  if (start) {
+    graph.blocks.blocks[0]!.inputs = { DO: { block: start } };
+  }
   return graph;
 }

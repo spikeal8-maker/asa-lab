@@ -4565,6 +4565,10 @@
 .robotics-field[data-render-layer='interaction'] image {
   opacity: 0;
 }
+.robotics-field[data-render-layer='interaction'] .robotics-draft-stroke,
+.robotics-field[data-render-layer='interaction'] .robotics-draft-point,
+.robotics-field[data-render-layer='interaction'] [data-field-ghost],
+.robotics-field[data-render-layer='interaction'] [data-field-ghost] *,
 .robotics-field[data-render-layer='interaction'] text {
   fill-opacity: 1;
   stroke-opacity: 1;

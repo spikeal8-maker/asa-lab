@@ -254,7 +254,8 @@ describe('Studio native Scratch workspace', () => {
     const workspace = createStudioBlockWorkspace();
     const [start, loop] = workspace.blocks.blocks;
     expect(start!.y).toBe(loop!.y);
-    expect(loop!.x! - start!.x!).toBeGreaterThan(300);
+    // Studio v29 places the empty stacks 204 units (167.28 px at 0.82 zoom) apart.
+    expect([start!.x, loop!.x]).toEqual([22, 226]);
     const source = generateStudioBlockPython(workspace);
     expect(source).toBe('def setup():\n    pass\n\ndef loop():\n    pass\n');
     expect(generatedSketch(source)).not.toContain('analogWrite');

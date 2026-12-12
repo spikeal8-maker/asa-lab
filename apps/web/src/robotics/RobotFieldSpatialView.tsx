@@ -1,3 +1,4 @@
+import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -5,6 +6,7 @@ import type { RoboticsObjectKey, RoboticsPoint } from '@asa-lab/robotics/world-d
 import type { RoboticsFieldGeometry } from './RobotField';
 import {
   FIELD_CAMERA_NORMAL_MAGNIFICATION,
+  fitFieldCamera,
   type FieldCamera,
   type FieldViewport,
 } from './field-camera';
@@ -15,6 +17,8 @@ import {
   SPATIAL_FIELD_BACKGROUND,
 } from './field-spatial-scene';
 import type { RoboticsDistanceMeasurement, RoboticsWorldState } from './world';
+import { studioFieldKey } from './studio-field-assembly';
+type AssemblyStatus = 'ready' | 'loading' | 'unavailable';
 
 export type FieldView = 'top' | 'orbit' | 'side' | 'front';
 export interface FieldViewportControls {
@@ -53,6 +57,40 @@ export function configureTopCamera(
 }
 type ViewportCamera = THREE.PerspectiveCamera | THREE.OrthographicCamera;
 
+// Fit the actual projected corners of the field and the tallest placed
+// object. The overview in v29 uses a 15% margin in both screen axes.
+export function studioFieldOverview(field: RoboticsFieldGeometry['field'], aspect: number) {
+  const view = new THREE.Vector3(3.5, -4.8, 3.6).normalize();
+  const right = new THREE.Vector3(-view.y, view.x, 0).normalize();
+  const up = new THREE.Vector3().crossVectors(view, right);
+  let highest = 0.16;
+  for (const body of field.bodies ?? []) highest = Math.max(highest, body.heightMeters);
+  for (const ball of field.balls) highest = Math.max(highest, 2 * ball.radiusMeters);
+  for (const wall of field.obstacles)
+    highest = Math.max(highest, wall.verticalHeightMeters ?? 0.087);
+  const target = new THREE.Vector3(
+    field.widthMeters / 2,
+    field.heightMeters / 2,
+    (highest + 0.02 - 0.025) / 2,
+  );
+  const tanY = Math.tan(THREE.MathUtils.degToRad(42 / 2));
+  const tanX = tanY * Math.max(0.1, aspect);
+  let distance = 0.2;
+  const point = new THREE.Vector3();
+  for (const x of [-0.025, field.widthMeters + 0.025])
+    for (const y of [-0.025, field.heightMeters + 0.025])
+      for (const z of [-0.025, highest + 0.02]) {
+        point.set(x, y, z).sub(target);
+        const depth = point.dot(view);
+        distance = Math.max(
+          distance,
+          depth + (1.15 * Math.abs(point.dot(right))) / tanX,
+          depth + (1.15 * Math.abs(point.dot(up))) / tanY,
+        );
+      }
+  return { target, position: view.multiplyScalar(distance).add(target) };
+}
+
 function robotOrbitDistance(diameter: number, aspect: number, fovDegrees: number): number {
   const angle = Math.atan(Math.tan(THREE.MathUtils.degToRad(fovDegrees / 2)) * Math.min(1, aspect));
   return (diameter * 0.59) / Math.sin(angle);
@@ -88,13 +126,13 @@ export function frameRobotCamera(
     camera.aspect = aspect;
     camera.far = robotOrbitBounds(diameter, aspect, camera.fov).far;
 
-    camera.position
-      .copy(centre)
-      .add(
-        new THREE.Vector3(0.8, -1, 0.75)
-          .normalize()
-          .multiplyScalar(robotOrbitDistance(diameter, aspect, camera.fov)),
-      );
+    camera.position.copy(centre).add(
+      // Studio v29's observer looks from (0.8, 0.62, -1). The CAD importer
+      // maps Studio axes to (-z, -x, y): +X is the sonar face, +Z is up.
+      new THREE.Vector3(1, -0.8, 0.62)
+        .normalize()
+        .multiplyScalar(robotOrbitDistance(diameter, aspect, camera.fov)),
+    );
     camera.up.set(0, 0, 1);
   } else {
     const span = (diameter * 1.18) / Math.min(1, aspect);
@@ -363,6 +401,8 @@ export function bindSpatialFieldGestures(
 interface SpatialViewProps {
   world: RoboticsFieldGeometry;
   roundRobot?: boolean;
+  studioAssembly?: StudioAssemblyDocument | undefined;
+  preview?: boolean;
   subject?: 'field' | 'robot';
   state?: RoboticsWorldState | undefined;
   distance?: RoboticsDistanceMeasurement | undefined;
@@ -373,6 +413,7 @@ interface SpatialViewProps {
   onSelect?: ((key: RoboticsObjectKey) => void) | undefined;
   edit?: SpatialEdit | undefined;
   placementPreview?: SpatialPlacement | null;
+  topMove?: SpatialObjectPreview | null;
   topProjection?: { camera: FieldCamera; viewport: FieldViewport } | undefined;
   onReady?: ((ready: boolean) => void) | undefined;
   onControls?: ((controls: FieldViewportControls | null) => void) | undefined;
@@ -382,6 +423,8 @@ interface SpatialViewProps {
 interface SceneProps {
   world: RoboticsFieldGeometry;
   roundRobot?: boolean;
+  studioAssembly?: StudioAssemblyDocument | undefined;
+  preview?: boolean;
   subject: 'field' | 'robot';
   state: RoboticsWorldState | undefined;
   distance: RoboticsDistanceMeasurement | undefined;
@@ -392,6 +435,7 @@ interface SceneProps {
   onSelect: SpatialViewProps['onSelect'];
   edit: SpatialViewProps['edit'];
   placementPreview: SpatialPlacement | null;
+  topMove: SpatialObjectPreview | null;
   topProjection: SpatialViewProps['topProjection'];
   onReady: SpatialViewProps['onReady'];
   onZoom: SpatialViewProps['onZoom'];
@@ -401,17 +445,23 @@ function createViewport(
   canvas: HTMLCanvasElement,
   getProps: () => SceneProps,
   setUnavailable: (unavailable: boolean) => void,
+  setAssemblyStatus: (status: AssemblyStatus) => void,
   setScale: (scale: SideMetricScale | null) => void,
 ) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, getProps().preview ? 1.25 : 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1;
   renderer.localClippingEnabled = true;
   renderer.setClearColor(SPATIAL_FIELD_BACKGROUND);
 
-  const perspective = new THREE.PerspectiveCamera(38, 1, 0.01, 200);
+  const perspective = new THREE.PerspectiveCamera(
+    getProps().subject === 'robot' ? 34 : getProps().studioAssembly ? 42 : 38,
+    1,
+    0.01,
+    200,
+  );
   const top = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 200);
   const front = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.001, 200);
   front.up.set(0, 0, 1);
@@ -426,6 +476,9 @@ function createViewport(
     ReturnType<typeof createFieldSpatialScene> | ReturnType<typeof createRobotSpatialScene> | null;
   let source: RoboticsFieldGeometry | null = null;
   let sourceRoundRobot = false;
+  let sourceAssembly: StudioAssemblyDocument | undefined;
+  let sourceKey: string | undefined;
+  let lastStatus: AssemblyStatus | undefined;
   const size = new THREE.Vector2();
   let visible = false;
   let frame = 0;
@@ -517,6 +570,16 @@ function createViewport(
     }
     const reference = getProps().topProjection;
     if (reference) configureTopCamera(top, reference.camera, reference.viewport);
+    else if (getProps().preview) {
+      const viewport = { width: size.x, height: size.y };
+      configureTopCamera(
+        top,
+        fitFieldCamera({ minX: 0, minY: 0, maxX: width, maxY: height }, viewport, 8),
+        viewport,
+      );
+    }
+    perspective.fov = getProps().studioAssembly ? 42 : 38;
+    renderer.toneMappingExposure = getProps().studioAssembly ? 1.05 : 1;
     perspective.aspect = aspect;
     perspective.updateProjectionMatrix();
     const verticalSpan = Math.max(1.25, width / Math.max(aspect, 0.01)) * 1.22;
@@ -536,7 +599,10 @@ function createViewport(
       !visible ||
       !getProps().active ||
       !drawing ||
-      (getProps().subject === 'field' && getProps().view === 'top' && !getProps().topProjection) ||
+      (getProps().subject === 'field' &&
+        getProps().view === 'top' &&
+        !getProps().topProjection &&
+        !getProps().preview) ||
       size.x <= 0 ||
       size.y <= 0
     ) {
@@ -550,10 +616,29 @@ function createViewport(
       try {
         renderer.render(drawing.scene, camera());
         canvas.dataset.rendered = 'true';
-        canvas.dataset.studioCad =
-          drawing.scene.getObjectByName('robot')?.userData.studioCad ?? 'loading';
+        const robot = drawing.scene.getObjectByName('robot');
+        canvas.dataset.studioCad = robot?.userData.studioCad ?? 'loading';
+        const status =
+          !getProps().studioAssembly || canvas.dataset.studioCad === 'ready'
+            ? 'ready'
+            : canvas.dataset.studioCad === 'unavailable'
+              ? 'unavailable'
+              : 'loading';
+        if (lastStatus !== status) {
+          lastStatus = status;
+          setAssemblyStatus(status);
+        }
         canvas.dataset.gridRendered = String(getProps().showGrid);
-        canvas.dataset.robotGeometry = JSON.stringify(drawing.robotGeometry);
+        if (drawing.robotGeometry)
+          canvas.dataset.robotGeometry = JSON.stringify(drawing.robotGeometry);
+        else delete canvas.dataset.robotGeometry;
+        const assembly = robot?.userData.studioAssembly;
+        const angles = robot?.children.find((child) => child.userData.manipulator)?.userData
+          .armAngles;
+        if (angles) canvas.dataset.armAngles = JSON.stringify(angles);
+        else delete canvas.dataset.armAngles;
+        if (assembly) canvas.dataset.studioAssembly = assembly;
+        else delete canvas.dataset.studioAssembly;
         if (drawing.studioAxles) canvas.dataset.studioAxles = JSON.stringify(drawing.studioAxles);
         else delete canvas.dataset.studioAxles;
         canvas.dataset.renderCount = String(Number(canvas.dataset.renderCount ?? 0) + 1);
@@ -620,11 +705,16 @@ function createViewport(
       side.position.y -= extent + 3;
       side.zoom = 1;
       side.updateProjectionMatrix();
+    } else if (getProps().studioAssembly) {
+      const overview = studioFieldOverview(getProps().world.field, aspect);
+      controls.target.copy(overview.target);
+      perspective.position.copy(overview.position);
     } else {
       controls.target.set(width / 2, height / 2, 0);
       const distance =
         (extent * 0.54) /
-        (Math.tan(THREE.MathUtils.degToRad(19)) * Math.min(1, Math.max(0.1, aspect)));
+        (Math.tan(THREE.MathUtils.degToRad(perspective.fov / 2)) *
+          Math.min(1, Math.max(0.1, aspect)));
       orbitFitDistance = distance;
       viewOffset.set(0.78, -1.15, 0.97).normalize().multiplyScalar(distance);
       perspective.position.copy(controls.target).add(viewOffset);
@@ -718,6 +808,7 @@ function createViewport(
     const {
       world,
       roundRobot = false,
+      studioAssembly,
       state,
       distance,
       showGrid,
@@ -736,8 +827,15 @@ function createViewport(
       return;
     }
     if (controls) controls.enabled = view !== 'top' || getProps().subject === 'robot';
+    const nextKey =
+      sourceAssembly === studioAssembly
+        ? sourceKey
+        : studioAssembly
+          ? studioFieldKey(studioAssembly)
+          : undefined;
     if (
       sourceRoundRobot !== roundRobot ||
+      sourceKey !== nextKey ||
       (source !== world && (getProps().subject !== 'robot' || source?.robot !== world.robot))
     ) {
       const resize =
@@ -746,21 +844,48 @@ function createViewport(
         source.field.heightMeters !== world.field.heightMeters;
       suspendRobotControls();
       drawing?.dispose();
+      let framedModel = false;
       drawing =
         getProps().subject === 'robot'
-          ? createRobotSpatialScene(world, invalidate, roundRobot)
-          : createFieldSpatialScene(world, invalidate, roundRobot);
+          ? createRobotSpatialScene(
+              world,
+              () => {
+                if (
+                  !framedModel &&
+                  studioAssembly &&
+                  selectedView &&
+                  drawing?.scene.getObjectByName('robot')?.userData.studioCad === 'ready'
+                ) {
+                  framedModel = true;
+                  fittedViews.clear();
+                  switchView(selectedView);
+                }
+                invalidate();
+              },
+              roundRobot,
+              studioAssembly,
+            )
+          : createFieldSpatialScene(world, invalidate, roundRobot, studioAssembly);
       source = world;
       sourceRoundRobot = roundRobot;
+      sourceKey = nextKey;
       if (resize || getProps().subject === 'robot') {
         fittedViews.clear();
         projection();
         fit();
       }
     }
+    if (studioAssembly && studioAssembly !== sourceAssembly) drawing?.poseAssembly(studioAssembly);
+    sourceAssembly = studioAssembly;
     if (selectedView !== view || !controls) switchView(view);
     if (view === 'top') projection();
-    drawing?.applySnapshot(state, distance, showGrid, selection, preview);
+    drawing?.applySnapshot(
+      state,
+      distance,
+      showGrid,
+      selection,
+      view === 'top' ? getProps().topMove : preview,
+    );
     if (getProps().subject === 'field')
       drawing?.setPlacementPreview(view === 'orbit' ? getProps().placementPreview : null);
     invalidate();
@@ -857,7 +982,8 @@ function createViewport(
       side.updateProjectionMatrix();
     } else {
       const aspect = size.x / size.y;
-      const distance = span / (2 * Math.tan(THREE.MathUtils.degToRad(19)) * Math.min(1, aspect));
+      const distance =
+        span / (2 * Math.tan(THREE.MathUtils.degToRad(perspective.fov / 2)) * Math.min(1, aspect));
       perspective.position.copy(controls.target).add(viewOffset.setLength(distance));
     }
     controls.update();
@@ -984,6 +1110,12 @@ function createViewport(
 
   return {
     update,
+    retryAssembly() {
+      if (!getProps().studioAssembly || disposed) return;
+      sourceKey = undefined;
+      sourceAssembly = undefined;
+      update();
+    },
     fail,
     fit: () => {
       gestures.cancel();
@@ -1011,6 +1143,8 @@ function createViewport(
 export default function RobotFieldSpatialView({
   world,
   roundRobot = false,
+  studioAssembly,
+  preview = false,
   subject = 'field',
   state,
   distance,
@@ -1021,6 +1155,7 @@ export default function RobotFieldSpatialView({
   onSelect,
   edit,
   placementPreview = null,
+  topMove = null,
   topProjection,
   onReady,
   onControls,
@@ -1030,6 +1165,8 @@ export default function RobotFieldSpatialView({
   const props = useRef<SceneProps>({
     world,
     roundRobot,
+    studioAssembly,
+    preview,
     subject,
     state,
     distance,
@@ -1040,6 +1177,7 @@ export default function RobotFieldSpatialView({
     onSelect,
     edit,
     placementPreview,
+    topMove,
     topProjection,
     onReady,
     onZoom,
@@ -1047,6 +1185,8 @@ export default function RobotFieldSpatialView({
   props.current = {
     world,
     roundRobot,
+    studioAssembly,
+    preview,
     subject,
     state,
     distance,
@@ -1057,12 +1197,15 @@ export default function RobotFieldSpatialView({
     onSelect,
     edit,
     placementPreview,
+    topMove,
     topProjection,
     onReady,
     onZoom,
   };
   const viewport = useRef<ReturnType<typeof createViewport> | null>(null);
   const [unavailable, setUnavailable] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [assemblyStatus, setAssemblyStatus] = useState<AssemblyStatus>('loading');
   const [scale, setScale] = useState<SideMetricScale | null>(null);
   useEffect(() => {
     const element = canvas.current;
@@ -1074,6 +1217,7 @@ export default function RobotFieldSpatialView({
         element,
         () => props.current,
         setUnavailable,
+        setAssemblyStatus,
         (next) => {
           setScale((previous) => {
             if (!previous || !next) return previous === next ? previous : next;
@@ -1085,12 +1229,13 @@ export default function RobotFieldSpatialView({
           });
         },
       );
+      setUnavailable(false);
       onControls?.(viewport.current);
     } catch {
       onReady?.(false);
       setUnavailable(true);
     }
-  }, [active]);
+  }, [active, attempt]);
 
   useEffect(
     () => () => {
@@ -1099,7 +1244,7 @@ export default function RobotFieldSpatialView({
       viewport.current?.dispose();
       viewport.current = null;
     },
-    [],
+    [attempt],
   );
 
   useEffect(() => {
@@ -1110,6 +1255,9 @@ export default function RobotFieldSpatialView({
     }
   }, [
     world,
+    roundRobot,
+    studioAssembly,
+    attempt,
     state,
     distance,
     selection,
@@ -1118,6 +1266,7 @@ export default function RobotFieldSpatialView({
     active,
     Boolean(edit),
     placementPreview,
+    topMove,
     topProjection,
     subject,
   ]);
@@ -1158,7 +1307,13 @@ export default function RobotFieldSpatialView({
   return (
     <div
       className="robotics-field-spatial"
-      data-testid={subject === 'robot' ? 'robotics-assembly-spatial' : 'robotics-field-spatial'}
+      data-testid={
+        preview
+          ? 'robotics-field-preview-3d'
+          : subject === 'robot'
+            ? 'robotics-assembly-spatial'
+            : 'robotics-field-spatial'
+      }
       data-renderer={unavailable ? 'fallback' : 'webgl'}
       data-field-view={view}
       data-coordinate-frame={subject === 'robot' ? 'construction-local' : 'world'}
@@ -1171,6 +1326,7 @@ export default function RobotFieldSpatialView({
       data-heading-radians={subject === 'field' ? pose.headingRadians : undefined}
     >
       <canvas
+        key={attempt}
         ref={canvas}
         tabIndex={unavailable || !active || (view === 'top' && subject === 'field') ? -1 : 0}
         onKeyDown={keyDown}
@@ -1203,10 +1359,32 @@ export default function RobotFieldSpatialView({
           <span aria-hidden="true">{scale.label}</span>
         </div>
       ) : null}
-      {unavailable && subject === 'field' && view !== 'top' ? (
-        <p className="robotics-spatial-notice" role="status">
-          Объёмный вид недоступен. Выберите «Сверху» для работы с полем.
-        </p>
+      {active && unavailable && (studioAssembly || (subject === 'field' && view !== 'top')) ? (
+        <div className="robotics-spatial-notice" role="status" style={{ pointerEvents: 'auto' }}>
+          {studioAssembly
+            ? 'Объёмный вид недоступен.'
+            : 'Объёмный вид недоступен. Выберите «Сверху» для работы с полем.'}{' '}
+          <button type="button" onClick={() => setAttempt((value) => value + 1)}>
+            Повторить
+          </button>
+        </div>
+      ) : active && studioAssembly && !preview && assemblyStatus !== 'ready' ? (
+        <div
+          className="robotics-spatial-notice"
+          role="status"
+          style={{ pointerEvents: assemblyStatus === 'loading' ? 'none' : 'auto' }}
+        >
+          {assemblyStatus === 'loading' ? (
+            'Загружаем модель робота…'
+          ) : (
+            <>
+              Модель робота не загрузилась.{' '}
+              <button type="button" onClick={() => viewport.current?.retryAssembly()}>
+                Повторить загрузку
+              </button>
+            </>
+          )}
+        </div>
       ) : null}
     </div>
   );

@@ -845,7 +845,7 @@ export function RobotObjectInspector({
       ) : null}
       {mark ? (
         <p className="robotics-help">
-          Разметка лежит на полу: без столкновений и сигнала датчика цвета.
+          Разметка не мешает движению. Датчик S3 робота EV3 считывает её цвет.
         </p>
       ) : null}
       <div className="robotics-object-actions">
