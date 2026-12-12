@@ -10,6 +10,7 @@ import {
   catalogUserFixture,
   catalogPageFixture,
 } from '../apps/web/src/admin/testing/admin-user-catalog.fixture';
+import { usageOverviewFixture } from '../apps/web/src/admin/testing/ai-usage-overview.fixture';
 import type { AdminProductDashboard } from '../apps/web/src/admin/admin-api';
 import { adminDashboardDateBounds } from '../packages/contracts/src/admin-dashboard-period';
 
@@ -51,6 +52,7 @@ async function fixture(page: Page) {
     const reply = (data: unknown, status = 200) => route.fulfill({ json: data, status });
     const path = url.pathname;
     if (path === '/api/admin/v1/ai/usage-overview') {
+      if (!url.search) return reply(usageOverviewFixture());
       const from = url.searchParams.get('from')!,
         to = url.searchParams.get('to')!;
       const at = new Date(Date.parse(to) + 3600000).toISOString();
@@ -1671,6 +1673,59 @@ test('catalog CSV cancellation blocks a late download', async ({ page }) => {
 });
 
 for (const width of [1440, 390]) {
+  test(`AI report controls stay readable in light and dark themes at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const data = await fixture(page);
+    data.directory();
+    await page.goto('/#/admin/ai');
+    const check = async (name: string) => {
+      const button = page.getByRole('button', { name, exact: true });
+      await expect(button).toBeVisible();
+      const contrast = await button.evaluate((element) => {
+        const { color, backgroundColor } = getComputedStyle(element);
+        const luminance = (rgb: string) => {
+          if (!/^rgb\(/.test(rgb)) throw new Error('Expected opaque button colors, got ' + rgb);
+          return rgb.match(/\d+/g)!.reduce((sum, channel, index) => {
+            const c = Number(channel) / 255;
+            const linear = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+            return sum + linear * [0.2126, 0.7152, 0.0722][index]!;
+          }, 0);
+        };
+        const a = luminance(color),
+          b = luminance(backgroundColor);
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      });
+      expect(contrast, name).toBeGreaterThanOrEqual(4.5);
+      return button;
+    };
+    for (const colorScheme of ['dark', 'light'] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+      await page.mouse.move(1, 1);
+      await expect(page.locator('.aia-plot')).toHaveCount(3);
+      await check('7 дней');
+      await check('Применить');
+      const weekly = await check('Недельный отчёт UTC');
+      await noPageOverflow(page);
+      await page.screenshot({
+        path: `${evidence}/ai-period-${colorScheme}-${width}.png`,
+        fullPage: true,
+      });
+      const help = page.getByText('Как считаем', { exact: true });
+      await help.press('Enter');
+      await expect(page.getByText(/Один принятый запрос/)).toBeVisible();
+      await help.press('Enter');
+      await weekly.click();
+      await expect(page.locator('.asa-ai-usage-cards')).toBeVisible();
+      await page.mouse.move(1, 1);
+      const back = await check('Вернуться к аналитике по Москве');
+      await noPageOverflow(page);
+      await back.click();
+      await expect(page.locator('.aia-plot')).toHaveCount(3);
+    }
+  });
+
   test(`CRM request opens account and administrator-assisted recovery at ${width}`, async ({
     page,
   }) => {
