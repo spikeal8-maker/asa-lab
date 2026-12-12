@@ -5618,7 +5618,14 @@ test('PERSPECTIVE-PLACE UI_ONLY places four real palette objects by native drag 
     const clock = await page.getByTestId('robotics-time').getAttribute('data-microseconds');
     const writeCount = writes.length;
     const start = await beginDrag(item.label, target);
-    await expect.poll(readPreview).toMatchObject({ kind: item.kind, valid: true });
+    // The final native dragover can arrive before WebGL draws its frame.
+    // Wait for that anchor, not an earlier valid point along the drag path.
+    await expect.poll(readPreview).toMatchObject({
+      kind: item.kind,
+      valid: true,
+      xMeters: expect.closeTo(target.anchor.xMeters, 8),
+      yMeters: expect.closeTo(target.anchor.yMeters, 8),
+    });
     const ghost = (await readPreview())!;
     expect(ghost.meshCount).toBe(item.meshCount);
     expect(ghost.xMeters).toBeCloseTo(target.anchor.xMeters, 8);
@@ -5644,11 +5651,33 @@ test('PERSPECTIVE-PLACE UI_ONLY places four real palette objects by native drag 
     expect(object).toMatchObject({ id, ...item.dimensions });
     expect(object.xMeters).toBeCloseTo(target.anchor.xMeters, 8);
     expect(object.yMeters).toBeCloseTo(target.anchor.yMeters, 8);
+    // A real Arduino field edit also refreshes the bound HC-SR04 at the
+    // starting pose. Derive its echo from the expected geometry, keeping
+    // the full-document equality check for unrelated circuit edits.
+    const expectedWorld = {
+      ...previous.document.world,
+      field: { ...previous.document.world.field, [item.list]: [...beforeList, object] },
+    };
+    const sonar = measureRoboticsDistance(expectedWorld, expectedWorld.initialPose);
+    if (sonar.status !== 'ok') throw new Error(sonar.message);
+    const circuit = previous.document.circuit;
     expect(current.document).toEqual({
       ...previous.document,
-      world: {
-        ...previous.document.world,
-        field: { ...previous.document.world.field, [item.list]: [...beforeList, object] },
+      world: expectedWorld,
+      circuit: {
+        ...circuit,
+        components: circuit.components.map((component) =>
+          component.id === expectedWorld.bindings.distanceSensorId
+            ? {
+                ...component,
+                stateProperties: {
+                  ...component.stateProperties,
+                  distanceMeters: sonar.distanceMeters,
+                  echoAvailable: true,
+                },
+              }
+            : component,
+        ),
       },
     });
     expect(current.revision).toBe(previous.revision + 1);
