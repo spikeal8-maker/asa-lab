@@ -1,4 +1,4 @@
-import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
+import { studioRangeReading, type StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import { createPortal } from 'react-dom';
 import './studio-field.css';
 import { StudioFieldThumbnail } from './StudioFieldThumbnail';
@@ -481,6 +481,7 @@ export function moveFieldObject(
 export function RobotFieldEditor({
   world,
   roundRobot = false,
+  circuitPing,
   studioAssembly,
   allowExport = true,
   state,
@@ -506,6 +507,7 @@ export function RobotFieldEditor({
 }: {
   world: RoboticsWorldDocument;
   roundRobot?: boolean;
+  circuitPing?: boolean | undefined;
   studioAssembly?: StudioAssemblyDocument | undefined;
   allowExport?: boolean;
   state: RoboticsWorldState;
@@ -1533,11 +1535,15 @@ export function RobotFieldEditor({
   const scene = renderDraft ?? (topView ? ghost?.world : undefined) ?? world;
   const previewState = renderDraft ? createRoboticsWorldState(renderDraft) : state;
   const previewDistance = renderDraft
-    ? measureRoboticsDistance(
-        renderDraft,
-        renderDraft.initialPose,
-        previewState.balls,
-        previewState.bodies,
+    ? studioRangeReading(
+        studioAssembly,
+        measureRoboticsDistance(
+          renderDraft,
+          renderDraft.initialPose,
+          previewState.balls,
+          previewState.bodies,
+        ),
+        circuitPing,
       )
     : distance;
   const seenGroups = new Set<string>();

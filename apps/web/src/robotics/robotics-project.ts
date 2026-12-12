@@ -1,6 +1,7 @@
 import { parseElectronicsEngineDocument } from '@asa-lab/electronics/engine';
 import {
   studioHardwareError,
+  pingRangeError,
   parseRoboticsProject as parseSharedRoboticsProject,
   upgradeRoboticsProjectToV3 as upgradeSharedProject,
   type RoboticsProject as SharedRoboticsProject,
@@ -170,8 +171,8 @@ export function validateRoboticsBindings(project: RoboticsProject): string | nul
   );
   if (ping) {
     const initial = measureRoboticsDistance(project.world, project.world.initialPose);
-    if (initial.status !== 'ok' || initial.distanceMeters > 3 || initial.distanceMeters < 0.02)
-      return 'PING))) работает в диапазоне 2–300 см. Переместите робот или препятствие.';
+    const error = pingRangeError(initial);
+    if (error) return error;
   }
   const expected = [
     [bindings.boardId, 'arduino-uno', 'Arduino Uno'],
