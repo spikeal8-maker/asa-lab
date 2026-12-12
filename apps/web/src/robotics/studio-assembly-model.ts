@@ -37,7 +37,9 @@ const maxCanvasPixels = 1_600_000;
 const roverOrientation = new THREE.Quaternion().setFromRotationMatrix(
   new THREE.Matrix4().set(0, -1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 0, 0, 0, 0, 1),
 );
-export const isArm = (id: StudioAssemblyId): id is ArmPresetId => !Object.hasOwn(roverUrls, id);
+// EV3 has a shared model loader, independent of the two single-file rover URLs.
+export const isArm = (id: StudioAssemblyId): id is ArmPresetId =>
+  id === 'arm-articulated' || id === 'arm-articulated-long' || id === 'arm-parallel';
 
 function litScene() {
   const scene = new THREE.Scene();

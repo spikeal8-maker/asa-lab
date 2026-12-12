@@ -2,7 +2,7 @@
 import { expect, it, vi } from 'vitest';
 import { BoxGeometry, Group, Mesh } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { StudioAssemblyViewport } from '../studio-assembly-model';
+import { isArm, StudioAssemblyViewport } from '../studio-assembly-model';
 import { acquireStudioFieldAssembly } from '../studio-field-assembly';
 import { acquireStudioEv3, ev3WheelNames } from '../studio-ev3-model';
 
@@ -15,6 +15,15 @@ vi.mock('three', async (original) => ({
     setPixelRatio() {}
   },
 }));
+
+it('classifies EV3 independently of its loader and keeps its thumbnail and inspector on the same chassis', () => {
+  expect(isArm('ev3')).toBe(false);
+  expect(isArm('round')).toBe(false);
+  expect(isArm('user')).toBe(false);
+  expect(isArm('arm-articulated')).toBe(true);
+  expect(isArm('arm-articulated-long')).toBe(true);
+  expect(isArm('arm-parallel')).toBe(true);
+});
 
 it('shares a single styled EV3 between inspector and field and releases it after the last transition', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
