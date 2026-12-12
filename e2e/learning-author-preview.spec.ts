@@ -902,7 +902,9 @@ test('content-first image and PDF keep the new draft selectable as a project pra
   await expect(page.getByText('content-first.png · ожидает сохранения')).toBeVisible();
   await expect(page.getByText('content-first.pdf · ожидает сохранения')).toBeVisible();
   expect(activityCreates).toHaveLength(0);
-  await expect(page.getByRole('button', { name: 'Назначить', exact: true })).toBeDisabled();
+  // This account has authoring permission only. Publishing must never expose a roster.
+  await expect(page.getByRole('button', { name: 'Назначить', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Опубликовать', exact: true })).toBeDisabled();
   await openAssignmentSettings(page);
   await page
     .getByRole('dialog', { name: 'Настройки' })
@@ -912,7 +914,8 @@ test('content-first image and PDF keep the new draft selectable as a project pra
   await page.getByRole('button', { name: 'Создать задание', exact: true }).click();
   await expect(page.getByText('Черновик сохранён. Публикация — отдельное действие.')).toBeVisible();
   expect(activityCreates).toHaveLength(1);
-  await expect(page.getByRole('button', { name: 'Назначить', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Опубликовать', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Назначить', exact: true })).toHaveCount(0);
   await page.reload();
   await openExistingAssignmentEditor(page, title);
   await previewAssignmentAs(page, 'draft');

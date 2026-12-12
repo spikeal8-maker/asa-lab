@@ -117,6 +117,60 @@ afterEach(async () => {
 });
 
 describe('V-UX2A authored assignment list', () => {
+  it('lets an author without classrooms cancel or confirm a text material without loading recipients', async () => {
+    vi.spyOn(api, 'authoredActivities').mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [] },
+    });
+    vi.spyOn(api, 'listModules').mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [electronicsModule()] },
+    });
+    const classes = vi.spyOn(api, 'listClassrooms');
+    const roster = vi.spyOn(api, 'listClassroomRoster');
+    const create = vi
+      .spyOn(api, 'createActivityDraft')
+      .mockResolvedValue({ ok: true, status: 201, data: { id: draftId, draftRevision: 1 } });
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(createElement(AuthoredMaterialsPage, { embedded: true, canTeach: false }));
+      await flush();
+    });
+    await act(async () => findButton('Новое задание')?.click());
+    expect(container.querySelector<HTMLSelectElement>('[aria-label="Тип задания"]')?.value).toBe(
+      'manual',
+    );
+    const title = container.querySelector<HTMLTextAreaElement>('[aria-label="Название задания"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+        title,
+        'Материал автора',
+      );
+      title?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(findButton('Назначить')).toBeUndefined();
+    vi.mocked(window.confirm).mockReturnValueOnce(false);
+    await act(async () => findButton('Создать задание')?.click());
+    expect(window.confirm).toHaveBeenCalledWith(
+      expect.stringContaining('материал для курса без проектной среды'),
+    );
+    expect(create).not.toHaveBeenCalled();
+    await act(async () => {
+      findButton('Создать задание')?.click();
+      await flush();
+    });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0]?.[0].moduleKey).toBeNull();
+    expect(findButton('Опубликовать')?.disabled).toBe(false);
+    expect(findButton('Назначить')).toBeUndefined();
+    expect(classes).not.toHaveBeenCalled();
+    expect(roster).not.toHaveBeenCalled();
+  });
+
   it('keeps ordinary material without a medium unsaved until the server confirms it, then reopens it', async () => {
     const manual = { ...draft, title: 'Краткая теория', moduleKey: null };
     vi.spyOn(api, 'listModules').mockResolvedValue({

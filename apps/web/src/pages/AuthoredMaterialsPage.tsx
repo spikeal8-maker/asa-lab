@@ -597,6 +597,7 @@ function InlineCreationFields({
 /** Authoring is independent of the optional educator recipient picker. */
 export function AuthoredMaterialsPage({
   embedded = false,
+  canTeach = true,
   onChanged,
   onRegisterLeaveGuard,
   courseCreation,
@@ -613,6 +614,7 @@ export function AuthoredMaterialsPage({
     readonly onPrepared: (draft: AssignmentDraft) => void;
   };
   readonly embedded?: boolean;
+  readonly canTeach?: boolean;
   readonly onChanged?: () => void;
   readonly onRegisterLeaveGuard?: (guard: (() => boolean) | null) => void;
 }): JSX.Element {
@@ -630,7 +632,7 @@ export function AuthoredMaterialsPage({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const emptyDraft: AuthoredActivityDraft =
-    embedded || inlineCreation ? { ...initial, kind: 'project' } : initial;
+    (embedded && canTeach) || inlineCreation ? { ...initial, kind: 'project' } : initial;
   const [draft, setDraft] = useState<AuthoredActivityDraft>(emptyDraft);
   const quizSave = useRef<SaveQuizContent | null>(null);
   const [quizDirty, setQuizDirty] = useState(false);
@@ -1211,7 +1213,8 @@ export function AuthoredMaterialsPage({
   }
 
   async function openAssignFlow(): Promise<void> {
-    if (busy || inlineOperationRef.current || !canAssignDraftModule || !canPublish) return;
+    if (!canTeach || busy || inlineOperationRef.current || !canAssignDraftModule || !canPublish)
+      return;
     inlineOperationRef.current = true;
     setInlineOperationBusy(true);
     try {
@@ -1574,23 +1577,25 @@ export function AuthoredMaterialsPage({
                 >
                   Предпросмотр
                 </button>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  disabled={
-                    busy ||
-                    !draft.title.trim() ||
-                    !canAssignDraftModule ||
-                    (draft.resultMode === 'graded' && !draft.maxPoints && !isQuiz)
-                  }
-                  onClick={() => void (courseCreation ? publish(true) : openAssignFlow())}
-                >
-                  {courseCreation
-                    ? 'Добавить в урок'
-                    : classroomCreation
-                      ? 'К выдаче'
-                      : 'Назначить'}
-                </button>
+                {canTeach || courseCreation ? (
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={
+                      busy ||
+                      !draft.title.trim() ||
+                      !canAssignDraftModule ||
+                      (draft.resultMode === 'graded' && !draft.maxPoints && !isQuiz)
+                    }
+                    onClick={() => void (courseCreation ? publish(true) : openAssignFlow())}
+                  >
+                    {courseCreation
+                      ? 'Добавить в урок'
+                      : classroomCreation
+                        ? 'К выдаче'
+                        : 'Назначить'}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="btn-secondary"
@@ -1692,7 +1697,9 @@ export function AuthoredMaterialsPage({
                   <small>
                     {courseCreation
                       ? 'В библиотеке сохранится задание, в уроке появится его опубликованная версия.'
-                      : 'Получателей и срок можно выбрать перед выдачей.'}
+                      : canTeach
+                        ? 'Получателей и срок можно выбрать перед выдачей.'
+                        : 'Опубликованную практику можно добавить в урок курса.'}
                   </small>
                 </label>
               ) : null}
@@ -1789,9 +1796,11 @@ export function AuthoredMaterialsPage({
               </footer>
               {effectiveKind === 'manual' ? (
                 <p className="assignment-document-hint">
-                  {openedKind === 'manual'
-                    ? 'Материал можно добавить в курс. Для отдельной практики создайте новое задание и выберите среду.'
-                    : 'Материал можно добавить в курс. Для выдачи классу выберите другой тип задания.'}
+                  {!canTeach
+                    ? 'Материал можно добавить в курс. Для проектной практики выберите тип задания и среду.'
+                    : openedKind === 'manual'
+                      ? 'Материал можно добавить в курс. Для отдельной практики создайте новое задание и выберите среду.'
+                      : 'Материал можно добавить в курс. Для выдачи классу выберите другой тип задания.'}
                 </p>
               ) : null}
             </div>
@@ -2061,7 +2070,7 @@ export function AuthoredMaterialsPage({
           </InlineCreationFields>
         </form>
 
-        {assignmentDraft && assignmentAttempt.current ? (
+        {canTeach && assignmentDraft && assignmentAttempt.current ? (
           <AssignmentAssignDialog
             draft={assignmentDraft}
             attempt={assignmentAttempt.current.value}
