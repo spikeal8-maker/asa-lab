@@ -233,3 +233,16 @@
     padding-inline: 7px;
   }
 }
+
+@container (max-width: 478px) {
+  .aia-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .aia-kpis > div:last-child {
+    grid-column: 1/-1;
+  }
+  .aia-kpis > div:last-child b {
+    display: inline;
+    margin-inline: 8px;
+  }
+}

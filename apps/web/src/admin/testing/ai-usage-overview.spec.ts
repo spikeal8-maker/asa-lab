@@ -251,3 +251,12 @@ it('shows the interactive period, ordered metadata and drilldown with the same m
   );
   expect(host.querySelector('[role=alert]')).toBeTruthy();
 });
+
+it('keeps the fixed UTC report available and returns to selected dates', async () => {
+  vi.mocked(call).mockResolvedValue({ ok: true, status: 200, data: usageOverviewFixture() });
+  await render();
+  await click('Недельный отчёт UTC');
+  expect(vi.mocked(call).mock.lastCall?.[0]).toBe('/api/admin/v1/ai/usage-overview');
+  await click('Вернуться к аналитике по Москве');
+  expect(vi.mocked(call).mock.lastCall?.[0]).toContain('?from=');
+});

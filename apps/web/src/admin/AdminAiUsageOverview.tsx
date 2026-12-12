@@ -166,6 +166,13 @@ function DailyRequests({ data }: { readonly data: AiUsageOverview }) {
 }
 
 export function AdminAiUsageOverview({ onAccessDenied }: { readonly onAccessDenied: () => void }) {
+  const [utc, setUtc] = useState(() => {
+    try {
+      return window.sessionStorage.getItem('asa.ai.weekly-utc') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [period, setPeriod] = useState(() => lastDays(7));
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<State>({ kind: 'loading' });
@@ -178,10 +185,13 @@ export function AdminAiUsageOverview({ onAccessDenied }: { readonly onAccessDeni
       if (active) setState({ kind: 'error' });
       controller.abort();
     }, 15_000);
-    void call<unknown>('/api/admin/v1/ai/usage-overview?' + new URLSearchParams(period), {
-      cache: 'no-store',
-      signal: controller.signal,
-    })
+    void call<unknown>(
+      '/api/admin/v1/ai/usage-overview' + (utc ? '' : '?' + new URLSearchParams(period)),
+      {
+        cache: 'no-store',
+        signal: controller.signal,
+      },
+    )
       .then((response) => {
         if (!active || controller.signal.aborted) return;
         window.clearTimeout(timeout);
@@ -208,7 +218,7 @@ export function AdminAiUsageOverview({ onAccessDenied }: { readonly onAccessDeni
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [onAccessDenied, revision, period]);
+  }, [onAccessDenied, revision, period, utc]);
 
   const data = state.kind === 'ready' ? state.data : null;
   return (
@@ -268,7 +278,7 @@ export function AdminAiUsageOverview({ onAccessDenied }: { readonly onAccessDeni
           </button>
         ) : null}
       </header>
-      {data ? (
+      {utc ? null : data ? (
         <p>Сервер поддерживает только недельный отчёт UTC.</p>
       ) : (
         <UsagePeriod
@@ -330,6 +340,23 @@ export function AdminAiUsageOverview({ onAccessDenied }: { readonly onAccessDeni
           <DailyRequests data={data} />
         </>
       ) : null}
+      <div>
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={() => {
+            try {
+              window.sessionStorage.setItem('asa.ai.weekly-utc', String(!utc));
+            } catch {
+              /* Session storage is optional. */
+            }
+            setState({ kind: 'loading' });
+            setUtc(!utc);
+          }}
+        >
+          {utc ? 'Вернуться к аналитике по Москве' : 'Недельный отчёт UTC'}
+        </button>
+      </div>
     </section>
   );
 }

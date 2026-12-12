@@ -194,7 +194,16 @@ function Chart({ title, data, lines }: { title: string; data: AiAnalytics; lines
                 (j === index ||
                   values.length <= 14 ||
                   (values[j - 1] == null && values[j + 1] == null)) ? (
-                  <circle key={j} cx={x(j)} cy={y(n)} r={j === index ? 4 : 2.5} />
+                  <line
+                    key={j}
+                    x1={x(j)}
+                    y1={y(n)}
+                    x2={x(j)}
+                    y2={y(n)}
+                    strokeWidth={j === index ? 8 : 5}
+                    strokeLinecap="round"
+                    vectorEffect="non-scaling-stroke"
+                  />
                 ) : null,
               )}
             </g>
@@ -232,15 +241,19 @@ function duration(n: number | null) {
 }
 export function AiUsageAnalytics({ data: d }: { data: AiAnalytics }) {
   const [selected, setSelected] = useState(() => d.models.slice(0, 4).map((x) => x.name));
+  const now = new Date(Date.parse(d.generatedAt) + 10800000)
+    .toISOString()
+    .slice(0, 16)
+    .replace('T', ' ');
   const plots = selected
     .map((name) => d.models.find((m) => m.name === name)!)
     .map((m) => ({
       label: m.name ?? 'Без модели',
-      values: d.series.map((p) => m.points[p.at] ?? 0),
+      values: d.series.map((p) => (p.at > now ? null : (m.points[p.at] ?? 0))),
     }));
   const line = (label: string, key: 'requests' | 'failed' | 'people' | 'input' | 'output') => ({
     label,
-    values: d.series.map((p) => p[key] ?? (p.requests ? null : 0)),
+    values: d.series.map((p) => (p.at > now ? null : (p[key] ?? (p.requests ? null : 0)))),
   });
   const tokens = (value: string | null, unknown: number) =>
     !d.requests ? '0' : value === null ? 'Неизвестно' : number(value) + (unknown ? '*' : '');
@@ -473,9 +486,9 @@ export function AiUsageAnalytics({ data: d }: { data: AiAnalytics }) {
               {d.series.map((p) => (
                 <tr key={p.at}>
                   <td>{p.at}</td>
-                  <td>{number(p.requests)}</td>
-                  <td>{number(p.people)}</td>
-                  <td>{number(p.failed)}</td>
+                  <td>{p.at > now ? '—' : number(p.requests)}</td>
+                  <td>{p.at > now ? '—' : number(p.people)}</td>
+                  <td>{p.at > now ? '—' : number(p.failed)}</td>
                   <td>{number(p.input)}</td>
                   <td>{number(p.output)}</td>
                 </tr>
