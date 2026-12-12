@@ -377,6 +377,9 @@ export class LedTemporalPresentation {
     this.displayFailures.clear();
     this.d = null;
     this.e = null;
+    // Match SimulationPacing.reset(): keep a pause or custom rate, but a
+    // restart at normal speed resumes the classroom phase selection.
+    this.pacingChanged = this.playbackRate !== ELECTRONICS_CLASSROOM_PACE;
     this.paceFrame = null;
     this.elapsedFrame = null;
     this.elapsedAckSlot = -1;

@@ -2442,52 +2442,86 @@ describe('owner repeated short optical phases', () => {
     expect(presentation.reanchorCount).toBe(0);
   });
 
-  it('retains the solved LOW at 60009 us when the next refresh crosses HIGH at 80012 us', () => {
-    const presenter = new LedTemporalPresentation();
-    const accept = (points: Array<[number, number]>) => {
-      const first = points[0]![0];
-      const last = points.at(-1)![0];
-      const observation = window(first, last, [
-        channel(
-          'led',
-          points.map(([at, level]) => point(at, level)),
-        ),
+  it.each([false, true])(
+    'retains the solved LOW at 60009 us across HIGH at 80012 us, restarted: %s',
+    (restarted) => {
+      const presenter = new LedTemporalPresentation();
+      if (restarted) {
+        presenter.setPlaybackRate(0, 1000);
+        presenter.setPlaybackRate(1, 2000);
+        presenter.reset();
+      }
+      const accept = (points: Array<[number, number]>) => {
+        const first = points[0]![0];
+        const last = points.at(-1)![0];
+        const observation = window(first, last, [
+          channel(
+            'led',
+            points.map(([at, level]) => point(at, level)),
+          ),
+        ]);
+        const result = electrical(observation);
+        const samples = points.map(([atMicroseconds, level]) => ({
+          atMicroseconds,
+          voltage: level > 0 ? 5 : 0,
+        }));
+        presenter.accept(
+          {
+            ...result,
+            components: [
+              ...result.components,
+              {
+                componentId: 'uno',
+                current: 0,
+                voltageDrop: 5,
+                terminalVoltages: { d13: samples.at(-1)!.voltage },
+              },
+            ],
+          },
+          {
+            ...observation,
+            arduinoIndicators: [{ componentId: 'uno', truncated: false, samples }],
+          },
+          last,
+        );
+      };
+      accept([[0, 0]]);
+      drawFrame(presenter, 0);
+      accept([
+        [0, 0],
+        [20_004, 0],
       ]);
-      presenter.accept(electrical(observation), observation, last);
-    };
-    accept([[0, 0]]);
-    drawFrame(presenter, 0);
-    accept([
-      [0, 0],
-      [20_004, 0],
-    ]);
-    drawFrame(presenter, 20_004);
-    accept([
-      [20_004, 0],
-      [40_007, 70],
-      [45_000, 70],
-    ]);
-    expect(drawFrame(presenter, 45_000).get('led')).toBe(70);
-    accept([
-      [45_000, 70],
-      [60_009, 0],
-      [65_000, 0],
-    ]);
-    accept([
-      [65_000, 0],
-      [80_012, 70],
-      [85_000, 70],
-    ]);
-    expect(presenter.prepareElapsedFrame(85_000)).toBeNull();
-    expect(presenter.nextNativeAssetFrameAt(85_000)?.atMicroseconds).toBe(60_009);
-    const low = presenter.prepareFrame(85_000)!;
-    expect([low.atMicroseconds, low.brightness.get('led')]).toEqual([60_009, 0]);
-    expect(presenter.presentedMicroseconds).toBe(45_000);
-    expect(presenter.acknowledgeFrame(low, 86_000)).toBe(true);
-    expect(drawFrame(presenter, 102_000).get('led')).toBe(70);
-    expect(presenter.presentedMicroseconds).toBe(85_000);
-    expect(presenter.reanchorCount).toBe(0);
-  });
+      drawFrame(presenter, 20_004);
+      accept([
+        [20_004, 0],
+        [40_007, 70],
+        [45_000, 70],
+      ]);
+      expect(drawFrame(presenter, 45_000).get('led')).toBe(70);
+      accept([
+        [45_000, 70],
+        [60_009, 0],
+        [65_000, 0],
+      ]);
+      accept([
+        [65_000, 0],
+        [80_012, 70],
+        [85_000, 70],
+      ]);
+      expect(presenter.prepareElapsedFrame(85_000)).toBeNull();
+      expect(presenter.nextNativeAssetFrameAt(85_000)?.atMicroseconds).toBe(60_009);
+      const low = presenter.prepareFrame(85_000)!;
+      expect([low.atMicroseconds, low.brightness.get('led')]).toEqual([60_009, 0]);
+      expect(low.arduinoLStates.get('uno')).toBe(false);
+      expect(presenter.displayedFrame?.arduinoLStates.get('uno')).toBe(true);
+      expect(presenter.presentedMicroseconds).toBe(45_000);
+      expect(presenter.acknowledgeFrame(low, 86_000)).toBe(true);
+      expect(drawFrame(presenter, 102_000).get('led')).toBe(70);
+      expect(presenter.displayedFrame?.arduinoLStates.get('uno')).toBe(true);
+      expect(presenter.presentedMicroseconds).toBe(85_000);
+      expect(presenter.reanchorCount).toBe(0);
+    },
+  );
 
   it.each(['four LEDs', 'LED and Uno L'])(
     'keeps wall pace after missed frames with staggered %s transitions',
