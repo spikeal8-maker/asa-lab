@@ -137,6 +137,10 @@ test('open teacher class uses compact controls without losing pupils', async ({ 
     );
     expect(bounds.pupilName.width, width + ': clickable pupil name').toBeGreaterThanOrEqual(80);
     if (width === 320) {
+      // The assignment action must fit next to the pupil controls. A vertical
+      // toolbar used to push the register below the first mobile screen.
+      expect(bounds.actions.height).toBeLessThanOrEqual(48);
+      expect(bounds.roster.y).toBeLessThan(520);
       // Real profile header retains a 44px keyboard/touch target even when
       // only the ASA mark remains after hiding brand text at this width.
       const brand = await page.locator('.portal-header .portal-brand').boundingBox();

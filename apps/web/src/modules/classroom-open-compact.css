@@ -1736,9 +1736,66 @@
   }
 }
 
-/* 320 physical px at 150% zoom leaves about 213 CSS px. Three inline action
-   captions cannot fit that width: stack real buttons without truncating text. */
-@container classroom (max-width: 280px) {
+/* Keep the four primary actions on one line on a small phone. The codes
+   toggle shares the search row, leaving room for the assignment label. */
+@container classroom (250px <= width <= 360px) {
+  .teacher-open-compact.classroom-owner-workspace.classroom-workspace
+    .classroom-tabbar
+    > .classroom-roster-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 48px 92px;
+    grid-template-rows: 44px 44px;
+    gap: 4px;
+    min-width: 0;
+  }
+  .teacher-open-compact.classroom-owner-workspace.classroom-workspace
+    .classroom-tabbar
+    .classroom-roster-actions {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    gap: 3px;
+  }
+  .teacher-open-compact.classroom-owner-workspace.classroom-workspace
+    .classroom-tabbar
+    .classroom-roster-actions:has(.classroom-roster-issue) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .teacher-open-compact.classroom-owner-workspace.classroom-workspace
+    .classroom-tabbar
+    .classroom-roster-actions
+    > button {
+    min-width: 0;
+    min-height: 44px;
+    padding-inline: 1px;
+    font-size: 12px;
+  }
+  .teacher-open-compact.classroom-owner-workspace.classroom-workspace
+    .classroom-tabbar
+    > .classroom-roster-toolbar
+    > .classroom-mobile-code-toggle {
+    grid-column: 2;
+    grid-row: 2;
+    min-height: 44px;
+  }
+  .teacher-open-compact.classroom-owner-workspace.classroom-workspace
+    .classroom-tabbar
+    .classroom-mobile-sort {
+    grid-column: 3;
+    grid-row: 2;
+    min-width: 0;
+  }
+  .teacher-open-compact.classroom-owner-workspace.classroom-workspace
+    .classroom-tabbar
+    :is(.classroom-roster-search input, .classroom-mobile-sort select) {
+    box-sizing: border-box;
+    min-height: 44px;
+    min-width: 0;
+    padding-inline: 4px;
+  }
+}
+
+/* Extreme browser zoom leaves too little room even for short button labels. */
+@container classroom (width < 250px) {
   .teacher-open-compact.classroom-owner-workspace.classroom-workspace
     .classroom-tabbar
     > .classroom-roster-toolbar {
