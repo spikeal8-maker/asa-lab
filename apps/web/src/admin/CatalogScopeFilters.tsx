@@ -52,7 +52,9 @@ export function CatalogScopeFilters({
       <button type="button" className="btn-secondary" disabled={busy} onClick={() => void load()}>
         {busy ? 'Ищем…' : 'Найти значения фильтра'}
       </button>
-      <small>До 100 совпадений. Уточните поиск, если нужного названия нет.</small>
+      {Math.max(data.classes.length, data.organizations.length) >= 100 && (
+        <small>Уточните поиск, чтобы увидеть больше совпадений.</small>
+      )}
       {error ? <p role="alert">{error}</p> : null}
       {(
         [
@@ -67,7 +69,9 @@ export function CatalogScopeFilters({
           <select value={filters[key] ?? ''} onChange={(e) => onChange(key, e.target.value)}>
             <option value="">Все</option>
             {filters[key] && !items.some((i) => i.id === filters[key]) ? (
-              <option value={filters[key]}>Выбранная запись · {filters[key]}</option>
+              <option value={filters[key]}>
+                {key === 'classId' ? 'Выбранный класс' : 'Выбранная организация'}
+              </option>
             ) : null}
             {items.map((i) => (
               <option key={i.id} value={i.id}>

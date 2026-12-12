@@ -113,7 +113,15 @@ suite('free web lookup on independent PostgreSQL backends', () => {
     await publishFixtureModels(first, actor, ['deepseek-flash']);
     await first.saveWebSearch(
       actor,
-      { enabled: true, weatherEnabled: true, operationsPerHour: 100, configurationVersion: 1 },
+      {
+        enabled: true,
+        weatherEnabled: true,
+        operationsPerHour: 100,
+        readSearchPages: true,
+        pagesLimit: 2,
+        visionResults: 2,
+        configurationVersion: 1,
+      },
       randomUUID(),
     );
     const thread = await first.createThread(owner),
@@ -204,7 +212,9 @@ suite('free web lookup on independent PostgreSQL backends', () => {
           [owner, request],
         )
       ).rows[0],
-    ).toEqual({ query: null, evidence: null, forgotten: true, reserved_units: 1 });
+      // Forgetting erases the query and evidence, not the admission: one lookup
+      // plus two page reads or two visual results, whichever request won.
+    ).toEqual({ query: null, evidence: null, forgotten: true, reserved_units: 3 });
     expect(
       await new AiWebSearchService(runtime(b), fetchImpl).evidence(owner, thread.id, request),
     ).toBeNull();

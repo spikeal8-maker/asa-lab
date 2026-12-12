@@ -1,4 +1,9 @@
-import type { AiWebSearchAdminUpdate, AiGenerationPolicyUpdate } from '@asa-lab/contracts';
+import { aiPeriodValid } from '@asa-lab/contracts';
+import type {
+  AiWebSearchAdminUpdate,
+  AiGenerationPolicyUpdate,
+  AiSystemPromptUpdate,
+} from '@asa-lab/contracts';
 import { AiPolicyError } from './ai-generation-policy.js';
 import { AiWebSearchError } from './ai-web-search.js';
 import {
@@ -108,6 +113,22 @@ export class AiAdminController {
   @Header('Cache-Control', 'private, no-store')
   async usageOverview(@Req() request: FastifyRequest) {
     const actor = await this.requirePlatformAdmin(request);
+    const query = (request.query ?? {}) as Record<string, unknown>;
+    if (Object.keys(query).length) {
+      const { from, to } = query;
+      if (
+        Object.keys(query).length !== 2 ||
+        typeof from !== 'string' ||
+        typeof to !== 'string' ||
+        !aiPeriodValid(from, to)
+      )
+        return reject(
+          'ai_usage_period_invalid',
+          'Укажите период до 365 дней включительно по Москве.',
+          400,
+        );
+      return this.safe(() => this.ai.usageAnalytics(actor, from, to));
+    }
     return this.safe(() => this.ai.usageOverview(actor));
   }
 
@@ -153,7 +174,9 @@ export class AiAdminController {
   async saveGenerationPolicy(@Req() request: FastifyRequest, @Body() raw: unknown) {
     this.requireSameOrigin(request);
     const actor = await this.requirePlatformAdmin(request);
-    return this.safe(() => this.ai.saveGenerationPolicy(actor, raw as AiGenerationPolicyUpdate));
+    return this.safe(() =>
+      this.ai.saveGenerationPolicy(actor, raw as AiGenerationPolicyUpdate | AiSystemPromptUpdate),
+    );
   }
 
   @Post(':provider/catalog')

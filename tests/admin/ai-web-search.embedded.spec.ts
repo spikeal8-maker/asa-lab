@@ -7,6 +7,10 @@ import { AiChatService } from '../../apps/api/src/ai-chat.service';
 import { AiWebSearchService } from '../../apps/api/src/ai-web-search';
 import { aiAttachmentImageFixture } from '../../apps/api/src/ai-attachments/validation.fixture';
 import { applyPlan, planMigrations } from '../../tools/migrate.mjs';
+vi.mock('../../apps/api/src/ai-web-page-reader.js', () => ({
+  readPublicPage: vi.fn(async () => 'Текст открытой статьи для проверки'),
+  readPublicImage: vi.fn(async () => null),
+}));
 const ROOT_KEY = '4c'.repeat(32);
 let db: PGlite, admin: string;
 const plan = planMigrations('migrations');
@@ -129,6 +133,7 @@ it('persists exact owner sources for JSON, refresh/replay and variants without a
   expect(JSON.parse(String(fetchImpl.mock.calls[1]![1]?.body)).messages.at(-1).content).toContain(
     'Подтверждённый факт.',
   );
+  expect(JSON.stringify(fetchImpl.mock.calls[1]?.[1]?.body)).toContain('Текст открытой статьи');
   const web = new AiWebSearchService(pool, fetchImpl);
   expect(await web.evidence(stranger, thread.id, request)).toBeNull();
   const calls = fetchImpl.mock.calls.length;
@@ -211,7 +216,7 @@ it('erases deleted source content while preserving the non-refundable search bud
       [owner, request],
     )
   ).rows[0]!;
-  expect(row).toEqual({ query: null, evidence: null, forgotten: true, reserved_units: 1 });
+  expect(row).toEqual({ query: null, evidence: null, forgotten: true, reserved_units: 3 });
   expect(await new AiWebSearchService(pool).evidence(owner, thread.id, request)).toBeNull();
 });
 it('enforces shared geocoder rate/cache boundaries and table privileges', async () => {
@@ -381,4 +386,25 @@ it('bounds global image buffers and releases permits after upstream failure', as
     status: 502,
   });
   expect(fetcher).toHaveBeenCalledTimes(9);
+});
+
+it('updates media settings only through the revision-checked platform route', async () => {
+  const web = new AiWebSearchService(pool),
+    current = await web.admin(admin);
+  const next = {
+    enabled: true,
+    weatherEnabled: true,
+    operationsPerHour: 100,
+    configurationVersion: current.configurationVersion,
+    readSearchPages: false,
+    visionResults: 0,
+  };
+  await expect(web.save(await identity(), next, randomUUID())).rejects.toMatchObject({
+    code: '42501',
+  });
+  expect(await web.save(admin, next, randomUUID())).toMatchObject({
+    readSearchPages: false,
+    visionResults: 0,
+  });
+  await expect(web.save(admin, next, randomUUID())).rejects.toMatchObject({ status: 409 });
 });
