@@ -6,6 +6,7 @@ import {
 } from '@asa-lab/electronics/engine';
 import {
   studioHardwareError,
+  alignStudioAxle,
   studioRoverAssemblyError,
   createInitialRoboticsProject,
   parseRoboticsProject,
@@ -78,6 +79,31 @@ describe('Studio assembly and native drive', () => {
     expect(studioHardwareError({ ...input, studioDrive: { active: false, source: '' } })).toMatch(
       /Установите/,
     );
+  });
+  it.each([
+    ['user', 'motorLeft', 0.01],
+    ['user', 'motorRight', -0.005],
+    ['round', 'motorLeft', 0.005],
+    ['round', 'motorRight', -0.005],
+  ] as const)('keeps %s with a displaced %s editable but refuses to drive it', (model, slot, y) => {
+    const settings = { placements: { [slot]: { y } } };
+    const input = project(settings, model);
+    const message = studioRoverAssemblyError(input);
+    expect(message).toMatch(y > 0 ? /над полем/ : /ниже поверхности/);
+    expect(message).toContain(slot === 'motorLeft' ? 'Левое' : 'Правое');
+    if (model === 'user') {
+      const prepared = prepareStudioDriveProject(input);
+      expect(prepared.ok).toBe(false);
+      expect(studioHardwareError({ ...input, studioDrive: { active: false, source: '' } })).toBe(
+        message,
+      );
+      expect(prepared.project.circuit.components.some((part) => part.id === 'left-motor')).toBe(
+        true,
+      );
+      expect(prepareStudioDriveProject(project(alignStudioAxle(model, settings))).ok).toBe(true);
+    }
+    expect(studioRoverAssemblyError(project(alignStudioAxle(model, settings), model))).toBeNull();
+    expect(input.studioAssembly?.rovers?.[model]?.placements?.[slot]?.y).toBe(y);
   });
   it('honours the main switch, independent of the accessory switch', () => {
     expect(studioHardwareError(project({ powerSwitchOn: false }))).toMatch(/питание/);

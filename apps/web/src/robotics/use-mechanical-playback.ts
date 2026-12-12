@@ -2,7 +2,9 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
   createStudioArmPlayback,
   createStudioMotion,
+  pingRangeError,
   studioRoverAssemblyError,
+  usesStudioPing,
   type StudioAssemblyDocument,
 } from '@asa-lab/robotics/document';
 import { createRoboticsRuntime } from '@asa-lab/robotics/runtime';
@@ -39,6 +41,13 @@ export function createMechanicalSession(project: RoboticsProject) {
   }
   const error = studioRoverAssemblyError(project);
   if (error) throw new Error(error);
+  const ping = usesStudioPing(project);
+  const sampleField = () => measureRoboticsDistance(world, state.pose, state.balls, state.bodies);
+  // A PING sample is checked on the exact step that produced the pose. Keep
+  // that sample for the next instruction rather than casting a second ray.
+  let pending = ping ? sampleField() : undefined;
+  const initialError = pending && pingRangeError(pending);
+  if (initialError) throw new Error(initialError);
   const motion = createStudioMotion(studioDrive, model);
   const readS3 =
     model === 'ev3' ? () => sampleEv3Floor(world.field, ev3SensorPoint(state.pose)) : undefined;
@@ -48,7 +57,7 @@ export function createMechanicalSession(project: RoboticsProject) {
   return (us: number) => {
     while (!finished && elapsed + tick <= us) {
       elapsed += tick;
-      const sample = measureRoboticsDistance(world, state.pose, state.balls, state.bodies);
+      const sample = pending ?? sampleField();
       if (sample.status !== 'ok' && sample.status !== 'no-echo') throw new Error(sample.message);
       const reading = sample.status === 'ok' ? sample.distanceMeters * 100 : 999;
       const step = motion.step(elapsed === 0 ? 0 : tick / 1e6, reading, readS3);
@@ -57,6 +66,11 @@ export function createMechanicalSession(project: RoboticsProject) {
         leftRpm: step.leftRpm,
         rightRpm: step.rightRpm,
       });
+      if (ping && !state.haltReason) {
+        pending = sampleField();
+        const error = pingRangeError(pending);
+        if (error) state = { ...state, haltReason: error };
+      }
       finished = step.finished || !!state.haltReason;
     }
     return { assembly, state, finished };

@@ -43,6 +43,8 @@ import { createRoboticsRuntime, type RoboticsRuntime } from '@asa-lab/robotics/r
 import {
   createStudioBlockWorkspace,
   generateStudioBlockCpp,
+  pingRangeError,
+  studioRangeReading,
   generateStudioBlockPython,
   type StudioDriveProgram,
 } from '@asa-lab/robotics/document';
@@ -925,11 +927,9 @@ export function RoboticsWorkspace({
       halt(measured.message);
       return;
     }
-    if (
-      ping &&
-      (measured.status !== 'ok' || measured.distanceMeters < 0.02 || measured.distanceMeters > 3)
-    ) {
-      halt('PING))) работает в диапазоне 2–300 см. Переместите робот или препятствие.');
+    const rangeError = ping && pingRangeError(measured);
+    if (rangeError) {
+      halt(rangeError);
       return;
     }
     const accepted =
@@ -971,10 +971,23 @@ export function RoboticsWorkspace({
       );
   }, [budget?.exhausted, controller.simulationRunning, controller.simulationStatus, halt]);
 
+  const sensorAssembly = local.robotProject.studioAssembly;
+  const circuitPing = simple ? undefined : ping;
   const distance = useMemo(
     () =>
-      measureRoboticsDistance(sourceWorld, worldState.pose, worldState.balls, worldState.bodies),
-    [sourceWorld, worldState.pose, worldState.balls, worldState.bodies],
+      studioRangeReading(
+        sensorAssembly,
+        measureRoboticsDistance(sourceWorld, worldState.pose, worldState.balls, worldState.bodies),
+        circuitPing,
+      ),
+    [
+      sourceWorld,
+      worldState.pose,
+      worldState.balls,
+      worldState.bodies,
+      sensorAssembly,
+      circuitPing,
+    ],
   );
   const displayedProject = useMemo(
     () =>
@@ -1714,6 +1727,7 @@ export function RoboticsWorkspace({
             </div>
           )}
           <RobotFieldEditor
+            circuitPing={circuitPing}
             studioAssembly={fieldAssembly}
             mobileDock={
               mobileField ? { collapsed: dockCollapsed, setCollapsed: setDockCollapsed } : undefined
@@ -1922,7 +1936,9 @@ export function RoboticsWorkspace({
                     >
                       {distance.status === 'ok'
                         ? `${number(distance.distanceMeters * 100)} см`
-                        : 'Вне диапазона'}
+                        : distance.status === 'invalid'
+                          ? distance.message
+                          : 'Вне диапазона'}
                     </dd>
                   </div>
                   <div>
@@ -2014,6 +2030,7 @@ export function RoboticsWorkspace({
               field={sourceWorld.field}
               pose={worldState.pose}
               error={motionError}
+              distance={distance}
               onEdit={() => navigate('robot')}
             />
           ) : (

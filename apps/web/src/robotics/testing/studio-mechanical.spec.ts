@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createInitialRoboticsProject,
+  alignStudioAxle,
   parseRoboticsProject,
   STUDIO_EV3_MARK_EXAMPLE,
   STUDIO_SONAR_DRIVE_EXAMPLE,
@@ -93,6 +94,20 @@ describe('Studio field clock and restored hardware', () => {
     expect(geometry.sensorHeadingRadians).toBeCloseTo(Math.PI / 2, 8);
     expect(geometry.wheelTrackMeters).toBeCloseTo(0.12, 8);
   });
+  it.each([{ y: 0.005 }, { rotation: 0.5 }, { z: 0 }])(
+    'requires aligned N20 drives after reloading %o',
+    (motorLeft) => {
+      const round = { placements: { motorLeft } };
+      const assembly = { version: 1, selected: 'round', arms: {}, rovers: { round } } as const;
+      const input = project(assembly);
+      expect(mechanicalError(input)).toMatch(/колесо|мотор|Колёса/);
+      expect(() => createMechanicalSession(input)).toThrow(/приводы/);
+      const reset = project({ ...assembly, rovers: { round: alignStudioAxle('round', round) } });
+      expect(mechanicalError(reset)).toBeNull();
+      const session = createMechanicalSession(reset);
+      expect(session(100000).state.leftRpm).toBeGreaterThan(0);
+    },
+  );
   it('never drives a missing motor using the starter circuit', () => {
     const input = project({
       version: 1,

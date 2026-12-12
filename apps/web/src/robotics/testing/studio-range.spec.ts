@@ -1,0 +1,152 @@
+import { describe, expect, it } from 'vitest';
+import {
+  createInitialRoboticsProject,
+  parseRoboticsProject,
+  pingRangeError,
+  studioRangeReading,
+  usesStudioPing,
+} from '@asa-lab/robotics/document';
+import { toRoboticsWebProject } from '../robotics-project';
+import { createMechanicalSession, mechanicalError } from '../use-mechanical-playback';
+import { measureRoboticsDistance } from '../world';
+
+const forward = `def loop():
+    if sensors.distance_cm() == 999:
+        motors.wheels(50, 50)
+    else:
+        motors.wheels(25, 25)
+    wait(0.01)
+`;
+const rangeError = /PING.*2–300 см/;
+function round(sensor: 'sensor-ping3' | 'sensor-hcsr04', xMeters: number, source = forward) {
+  const base = createInitialRoboticsProject();
+  const saved = {
+    ...base,
+    world: {
+      ...base.world,
+      field: { ...base.world.field, obstacles: [] },
+      initialPose: { ...base.world.initialPose, xMeters },
+    },
+    studioAssembly: {
+      version: 1,
+      selected: 'round',
+      arms: {},
+      rovers: { round: { parts: { sensor } } },
+    },
+    studioDrive: { active: true, mode: 'python', source },
+  };
+  const parsed = parseRoboticsProject(JSON.parse(JSON.stringify(saved)));
+  if (!parsed.ok) throw new Error(parsed.message);
+  return toRoboticsWebProject(parsed.project);
+}
+
+describe('Studio ultrasonic range', () => {
+  it('uses the installed sensor on the selected rover only', () => {
+    const ping = { parts: { sensor: 'sensor-ping3' } };
+    for (const selected of ['user', 'round'] as const) {
+      const base = { version: 1, selected, arms: {} } as const;
+      const installed = { ...base, rovers: { [selected]: ping } };
+      expect(usesStudioPing({ studioAssembly: installed })).toBe(true);
+      expect(usesStudioPing({ studioAssembly: base })).toBe(false);
+      expect(usesStudioPing({ studioAssembly: { ...installed, selected: 'ev3' } })).toBe(false);
+      const other = selected === 'user' ? 'round' : 'user';
+      expect(usesStudioPing({ studioAssembly: { ...installed, selected: other } })).toBe(false);
+    }
+  });
+
+  it('uses the same visible range on a saved or dragged field and hides a removed sensor', () => {
+    const ping = round('sensor-ping3', 1.5);
+    const raw = measureRoboticsDistance(ping.world, ping.world.initialPose);
+    expect(raw.status).toBe('ok');
+    const range = studioRangeReading(ping.studioAssembly, raw);
+    expect(range).toMatchObject({ status: 'out-of-range', hit: null });
+    expect(range.distanceMeters).toBeUndefined();
+    expect(studioRangeReading(undefined, raw, true)).toEqual(range);
+    expect(studioRangeReading(round('sensor-hcsr04', 1.5).studioAssembly, raw)).toBe(raw);
+    const missing = {
+      version: 1,
+      selected: 'round',
+      arms: {},
+      rovers: { round: { parts: { sensor: null } } },
+    } as const;
+    expect(studioRangeReading(missing, raw)).toMatchObject({
+      status: 'invalid',
+      origin: null,
+      hit: null,
+    });
+  });
+
+  it('includes the two PING limits and rejects measurements beyond them', () => {
+    const origin = { xMeters: 0, yMeters: 0 };
+    const check = (distanceMeters: number) =>
+      pingRangeError({
+        status: 'ok',
+        distanceMeters,
+        origin,
+        hit: { ...origin, xMeters: distanceMeters },
+      });
+    expect(check(0.019)).toMatch(rangeError);
+    expect(check(0.02)).toBeNull();
+    expect(check(3)).toBeNull();
+    expect(check(3.001)).toMatch(rangeError);
+  });
+
+  it.each([
+    [1.5, 'ok', 35],
+    [0.5, 'no-echo', 70],
+  ] as const)(
+    'rejects restored N20 PING at x=%s but retains HC-SR04 readings',
+    (x, status, rpm) => {
+      const ping = round('sensor-ping3', x);
+      const hit = measureRoboticsDistance(ping.world, ping.world.initialPose);
+      expect(hit.status).toBe(status);
+      expect(hit.distanceMeters).toBeGreaterThan(3);
+      const filtered = studioRangeReading(ping.studioAssembly, hit);
+      expect(filtered).toMatchObject({
+        status: 'out-of-range',
+        hit: null,
+        message: expect.stringMatching(rangeError),
+      });
+      expect(filtered.distanceMeters).toBeUndefined();
+      // Dragging and committed Arduino fields use the binding, even when a
+      // different Studio build is still available in the project.
+      expect(studioRangeReading(undefined, hit, true)).toEqual(filtered);
+      expect(studioRangeReading(ping.studioAssembly, hit, false)).toBe(hit);
+      expect(studioRangeReading(round('sensor-hcsr04', x).studioAssembly, hit, true)).toEqual(
+        filtered,
+      );
+      expect(mechanicalError(ping)).toMatch(rangeError);
+      expect(() => createMechanicalSession(ping)).toThrow(rangeError);
+      const hc = round('sensor-hcsr04', x);
+      expect(mechanicalError(hc)).toBeNull();
+      const state = createMechanicalSession(hc)(500_000).state;
+      expect(state.leftRpm).toBe(rpm);
+      expect(state.pose.xMeters).toBeGreaterThan(x);
+    },
+  );
+
+  it('starts in range and stops as soon as reversing takes the N20 beyond 3 m', () => {
+    const source = 'motors.wheels(-75, -75)\nwait(1)\nmotors.stop()';
+    const ping = round('sensor-ping3', 1.95, source);
+    expect(mechanicalError(ping)).toBeNull();
+    const run = createMechanicalSession(ping);
+    const early = run(50_000).state;
+    expect(early.pose.xMeters).toBeLessThan(1.95);
+    const final = run(500_000);
+    expect(final.finished).toBe(true);
+    expect(final.state.haltReason).toMatch(rangeError);
+    expect(final.state.atMicroseconds).toBeGreaterThan(early.atMicroseconds);
+    expect(final.state.atMicroseconds).toBeLessThan(500_000);
+    expect(final.state.pose.xMeters).toBeLessThan(early.pose.xMeters);
+    const last = measureRoboticsDistance(ping.world, final.state.pose);
+    expect(last.distanceMeters).toBeGreaterThan(3);
+    expect(studioRangeReading(ping.studioAssembly, last).status).toBe('out-of-range');
+    expect(run(600_000)).toEqual(final);
+    const replay = createMechanicalSession(ping);
+    expect(replay(final.state.atMicroseconds - 5000).finished).toBe(false);
+    expect(replay(final.state.atMicroseconds)).toEqual(final);
+    const hc = round('sensor-hcsr04', 1.95, source);
+    const later = createMechanicalSession(hc)(500_000).state;
+    expect(measureRoboticsDistance(hc.world, later.pose).distanceMeters).toBeGreaterThan(3);
+  });
+});
