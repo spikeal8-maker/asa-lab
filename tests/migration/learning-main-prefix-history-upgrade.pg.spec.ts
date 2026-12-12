@@ -602,12 +602,12 @@ const upgradeArtifacts = [
   [
     '0345',
     '0345_crm_account_access.sql',
-    '8c917c96b93203d41e3bc12cb86262594fac57d501a243de546882e86dc06b1c',
+    '83dc1bfdd515115499cc6cdcf770e35e3b0f916a1434de320ea71bfc525ac98d',
   ],
   [
     '0346',
     '0346_crm_activity.sql',
-    'd03bff4ef2dbc8fd30340cd16a3f05dee781c7842002ba2cf30c65c8ea9f521e',
+    'dc73460195195f56544fd42a19eee2822a9d03b474fe3b8f8b4980074adae8ff',
   ],
 ] as const;
 

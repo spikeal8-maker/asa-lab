@@ -94,22 +94,71 @@ BEGIN
  ), expanded AS (
   SELECT l.*,p.id principal FROM links l LEFT JOIN public.principals p ON (l.seat IS NOT NULL AND p.kind='student_seat' AND p.seat_id=l.seat)
    OR (l.seat IS NULL AND p.kind='account' AND p.account_id=p_target)
+ ), work AS MATERIALIZED (
+  -- A seat's own projects are personal projects, often without a classroom_id.
+  -- Resolve assignments by their exact seat and handout, including course runs.
+  SELECT l.seat,w.project_id,coalesce(t.title,pr.title) title,pr.module_key,owner.kind='account' personal,
+         coalesce(w.submitted_at,w.started_at) at_time,w.submitted_at IS NOT NULL submitted
+    FROM expanded l CROSS JOIN LATERAL (
+     SELECT old.project_id,old.assignment_id,old.started_at,old.submitted_at
+       FROM public.classroom_assignment_work old
+       WHERE old.seat_id=l.seat AND old.tenant_id=l.tenant_id
+         AND NOT EXISTS (SELECT 1 FROM public.learning_project_origins o WHERE o.project_id=old.project_id)
+     UNION ALL
+     SELECT o.project_id,r.source_classroom_assignment_id,o.created_at,sub.submitted_at
+       FROM public.learning_project_origins o
+       JOIN public.activity_runs r ON r.id=o.activity_run_id AND r.tenant_id=o.school_tenant_id
+          AND r.school_id=o.school_id AND r.classroom_id=l.id AND r.learning_activity_version_id=o.learning_activity_version_id
+       JOIN public.activity_participations part ON part.id=o.participation_id AND part.tenant_id=r.tenant_id
+          AND part.school_id=r.school_id AND part.activity_run_id=r.id AND part.learner_identity_id=o.learner_identity_id
+       JOIN public.principals actor ON actor.id=o.owner_principal_id
+       LEFT JOIN LATERAL (
+         SELECT s.submitted_at FROM public.learning_attempts a
+          JOIN public.learning_submissions s ON s.attempt_id=a.id AND s.tenant_id=a.tenant_id
+          WHERE a.activity_participation_id=part.id AND a.tenant_id=l.tenant_id AND a.seat_id=l.seat
+            AND a.classroom_id=l.id AND a.classroom_assignment_id=r.source_classroom_assignment_id
+            AND a.learner_identity_id=o.learner_identity_id AND a.state<>'invalidated'
+            AND s.project_id=o.project_id AND s.project_tenant_id=o.project_tenant_id
+          ORDER BY s.submitted_at DESC LIMIT 1
+       ) sub ON true
+       WHERE o.school_tenant_id=l.tenant_id AND l.seat IS NOT NULL AND (
+         (actor.kind='student_seat' AND actor.seat_id=l.seat)
+         OR (p_kind='account' AND actor.kind='account' AND actor.account_id=p_target AND EXISTS (
+           SELECT 1 FROM public.learner_identity_links sl JOIN public.learner_identity_links al
+             ON al.learner_identity_id=sl.learner_identity_id AND al.tenant_id=sl.tenant_id AND al.school_id=sl.school_id
+           WHERE sl.tenant_id=l.tenant_id AND sl.school_id=o.school_id AND sl.learner_identity_id=o.learner_identity_id
+             AND sl.seat_id=l.seat AND sl.status='active' AND al.account_id=p_target AND al.status='active')))
+    ) w JOIN public.classroom_assignments a ON a.id=w.assignment_id AND a.tenant_id=l.tenant_id AND a.classroom_id=l.id
+    JOIN public.projects pr ON pr.id=w.project_id
+    JOIN public.principals owner ON owner.id=pr.owner_principal_id
+    LEFT JOIN public.teacher_assignments t ON t.id=a.assignment_id AND t.tenant_id=a.tenant_id
+    WHERE l.seat IS NOT NULL AND ((owner.kind='student_seat' AND owner.seat_id=l.seat
+       AND pr.tenant_id=l.tenant_id AND (pr.classroom_id IS NULL OR pr.classroom_id=l.id))
+       OR (p_kind='account' AND owner.kind='account' AND owner.account_id=p_target))
  )
  SELECT coalesce(jsonb_agg(jsonb_build_object('id',l.id,'title',l.title,'status',l.status,'role',l.relation,'seatId',l.seat,'name',l.label,'access',l.access,
-   'projects',(SELECT count(*) FROM public.projects p WHERE p.owner_principal_id=l.principal AND p.tenant_id=l.tenant_id AND p.classroom_id=l.id),
+   'projects',(SELECT count(*) FROM public.projects p WHERE p.owner_principal_id=l.principal AND p.tenant_id=l.tenant_id
+        AND (p.classroom_id=l.id OR (l.seat IS NOT NULL AND p.classroom_id IS NULL)))
+        +(SELECT count(*) FROM work w WHERE w.seat=l.seat AND w.personal),
    'requests',CASE WHEN l.seat IS NOT NULL THEN (SELECT count(*) FROM public.ai_usage_journal j WHERE j.owner_principal_id=l.principal AND j.seat_id=l.seat) END,
    'assignments',(SELECT count(*) FROM public.classroom_assignments a WHERE a.tenant_id=l.tenant_id AND a.classroom_id=l.id),
-   'work',coalesce((SELECT jsonb_agg(jsonb_build_object('projectId',w.project_id,'title',coalesce(t.title,pr.title),'module',pr.module_key,'personal',owner.kind='account','at',coalesce(w.submitted_at,w.started_at),'submitted',w.submitted_at IS NOT NULL)
-     ORDER BY coalesce(w.submitted_at,w.started_at) DESC,w.id) FROM public.classroom_assignment_work w JOIN public.classroom_assignments a ON a.id=w.assignment_id AND a.tenant_id=w.tenant_id
-     JOIN public.projects pr ON pr.id=w.project_id JOIN public.principals owner ON owner.id=pr.owner_principal_id
-     LEFT JOIN public.teacher_assignments t ON t.id=a.assignment_id AND t.tenant_id=a.tenant_id
-     WHERE a.classroom_id=l.id AND w.tenant_id=l.tenant_id AND w.seat_id=l.seat
-       AND ((owner.kind='student_seat' AND owner.seat_id=l.seat AND pr.classroom_id=l.id)
-         OR (p_kind='account' AND owner.kind='account' AND owner.account_id=p_target))),'[]'::jsonb),
+   'work',coalesce((SELECT jsonb_agg(jsonb_build_object('projectId',w.project_id,'title',w.title,'module',w.module_key,
+             'personal',w.personal,'at',w.at_time,'submitted',w.submitted) ORDER BY w.at_time DESC,w.project_id)
+       FROM work w WHERE w.seat=l.seat),'[]'::jsonb),
    'actions',coalesce((SELECT jsonb_agg(jsonb_build_object('at',e.occurred_at,'action',e.action,'title',e.project_title,'count',e.occurrence_count) ORDER BY e.occurred_at DESC,e.id)
-     FROM (SELECT * FROM public.classroom_activity_events e WHERE e.classroom_id=l.id AND e.tenant_id=l.tenant_id
-     AND ((l.seat IS NOT NULL AND e.seat_id=l.seat AND e.actor_principal_id=l.principal) OR (l.seat IS NULL AND e.actor_principal_id=l.principal))
-     ORDER BY e.occurred_at DESC,e.id LIMIT 20) e),'[]'::jsonb)
+     FROM (SELECT e.id,e.occurred_at,e.action,e.project_title,e.occurrence_count
+       FROM public.classroom_activity_events e WHERE e.classroom_id=l.id AND e.tenant_id=l.tenant_id
+     AND ((l.seat IS NOT NULL AND e.seat_id=l.seat AND (e.actor_principal_id=l.principal
+        OR (p_kind='account' AND EXISTS (SELECT 1 FROM public.principals actor WHERE actor.id=e.actor_principal_id
+             AND actor.kind='account' AND actor.account_id=p_target))))
+        OR (l.seat IS NULL AND e.actor_principal_id=l.principal))
+     UNION ALL
+     SELECT a.id,coalesce(a.invalidated_at,a.evaluated_at,a.submitted_at,a.started_at),'attempt.'||a.state,
+            v.title||' · попытка '||a.attempt_number,1
+       FROM public.learning_attempts a JOIN public.learning_activity_versions v
+         ON v.tenant_id=a.tenant_id AND v.id=a.learning_activity_version_id
+       WHERE a.tenant_id=l.tenant_id AND a.classroom_id=l.id AND a.seat_id=l.seat
+     ORDER BY occurred_at DESC,id LIMIT 20) e),'[]'::jsonb)
  ) ORDER BY l.title,l.id,l.seat),'[]'::jsonb) INTO result FROM expanded l;
  PERFORM public.crm_audit(p_actor,p_kind,p_target,NULL,'crm.classes.read',NULL,p_request,NULL,NULL);
  RETURN jsonb_build_object('items',result);

@@ -49,16 +49,14 @@ it('loads 20 by default, opens one retained request safely and goes to the exact
   const requests = vi
     .spyOn(crmApi, 'requests')
     .mockResolvedValue(ok({ items: [item], next: 'next' }));
-  const read = vi
-    .spyOn(crmApi, 'readRequest')
-    .mockResolvedValue(
-      ok({
-        question: '<script>bad()</script>',
-        answer: 'Ваша игра',
-        files: [{ name: 'game.html', version: 2 }],
-        imageReady: true,
-      }),
-    );
+  const read = vi.spyOn(crmApi, 'readRequest').mockResolvedValue(
+    ok({
+      question: '<script>bad()</script>',
+      answer: 'Ваша игра',
+      files: [{ name: 'game.html', version: 2 }],
+      imageReady: true,
+    }),
+  );
   const denied = vi.fn(),
     renderUser = vi.fn((row: CrmRequest) => row.targetId);
   await act(async () =>
@@ -143,7 +141,7 @@ it('shows separate class memberships, school work and exact seat instead of a li
   await click('Клуб');
   expect(el.textContent).toContain('Светофор');
   await click('Открыть учебный профиль');
-  const exact = { kind: 'student', targetId: 'seat', classroomId: 'room' };
+  const exact = { kind: 'student', targetId: 'seat' };
   expect(seat).toHaveBeenCalledWith(exact);
   expect(project).toHaveBeenCalledWith(exact, 'pr');
 });

@@ -22,10 +22,24 @@ const actions: Record<string, string> = {
   'project.updated': 'Обновлён проект',
   'assignment.submitted': 'Сдана работа',
   'student.login': 'Вход в класс',
+  'seat.signed_in': 'Вход в класс',
+  'seat.signed_out': 'Выход из класса',
+  'project.renamed': 'Проект переименован',
+  'project.checkpoint': 'Сохранена версия проекта',
+  'project.trashed': 'Проект перемещён в корзину',
+  'project.active': 'Проект возвращён из архива',
   'student.signed_in': 'Вход в класс',
   'project.archived': 'Проект перенесён в архив',
   'project.restored': 'Проект восстановлен',
   'assignment.started': 'Начата работа',
+  'attempt.in_progress': 'Задание выполняется',
+  'attempt.submitted': 'Работа сдана',
+  'attempt.evaluating': 'Работа на проверке',
+  'attempt.accepted': 'Работа принята',
+  'attempt.changes_requested': 'Нужны исправления',
+  'attempt.incomplete': 'Задание не завершено',
+  'attempt.excused': 'Освобождение от задания',
+  'attempt.invalidated': 'Попытка аннулирована',
   'student.joined': 'Вступление в класс',
   'assignment.created': 'Выдано задание',
 };
@@ -88,7 +102,9 @@ export function CrmClasses({
       {rows?.map((row) => {
         const key = row.id + row.role + row.seatId,
           student: CrmSubject | undefined = row.seatId
-            ? { kind: 'student', targetId: row.seatId, classroomId: row.id }
+            ? // The exact seat identifies the class. A project owned by that seat
+              // can be personal and have no project-level classroom identifier.
+              { kind: 'student', targetId: row.seatId }
             : undefined;
         return (
           <article key={key}>

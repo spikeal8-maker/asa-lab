@@ -42,7 +42,7 @@ async function fixture(page: Page) {
     if (!url.pathname.startsWith('/api/')) {
       const file = resolve(
         dist,
-        `.${decodeURIComponent(['/', '/recover-account'].includes(url.pathname) ? '/index.html' : url.pathname)}`,
+        `.${decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname)}`,
       );
       if (!file.startsWith(`${dist}${sep}`) || !existsSync(file)) return route.abort();
       return route.fulfill({ path: file });
@@ -115,7 +115,7 @@ async function fixture(page: Page) {
               title: 'Программирование и робототехника',
               status: 'active',
               seatId: WORKSPACE,
-              name: 'Ирина',
+              name: 'Яков',
               access: 'active',
               projects: 2,
               requests: 8,
@@ -272,6 +272,19 @@ async function fixture(page: Page) {
             'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAnsAAAAASUVORK5CYII=',
             'base64',
           ),
+        });
+      if (
+        path === '/api/crm/v1/users/student/' + WORKSPACE + '/projects/' + OTHER &&
+        !url.searchParams.has('classroomId')
+      )
+        return reply({
+          projectId: OTHER,
+          title: 'Мой робот',
+          module: 'robotics',
+          source: 'draft',
+          revision: 4,
+          updatedAt: '2026-10-28T09:00:00Z',
+          document: { motors: 2 },
         });
       if (path.includes('/projects/'))
         return reply({
@@ -1006,6 +1019,16 @@ for (const width of [1440, 1024, 390, 320]) {
     await noPageOverflow(page);
     if (width === 1440 || width === 390)
       await page.screenshot({ path: `${evidence}/crm-classes-${width}.png`, fullPage: true });
+    await account.getByRole('button', { name: 'Просмотр проекта', exact: true }).click();
+    await expect(account.getByRole('region', { name: 'Сохранённые данные проекта' })).toContainText(
+      'версия 4',
+    );
+    await account.getByRole('button', { name: 'Открыть учебный профиль и работы' }).click();
+    const schoolProfile = account.getByRole('navigation', { name: 'Разделы CRM' });
+    await expect(schoolProfile.getByRole('button', { name: 'Публикации и история' })).toBeVisible();
+    await schoolProfile.getByRole('button', { name: 'Проекты', exact: true }).click();
+    await expect(account.locator('.classroom-work-card')).toHaveCount(1);
+    await noPageOverflow(page);
     await account.getByRole('tab', { name: 'Переписка с ИИ', exact: true }).click();
     await account.getByRole('button', { name: /Моя первая игра/ }).click();
     await expect(account.getByText('Сделай игру', { exact: true })).toBeVisible();
@@ -1524,13 +1547,18 @@ for (const width of [1440, 390]) {
     await support.getByLabel('Ваш пароль администратора').fill('fixture password');
     await support.getByRole('button', { name: 'Создать ссылку восстановления' }).click();
     const link = await support.getByLabel(/Ссылка видна один раз/).inputValue();
-    expect(link).toBe('http://127.0.0.1:4612/recover-account#' + 'x'.repeat(43));
+    expect(link).toBe('http://127.0.0.1:4612/?recover-account#' + 'x'.repeat(43));
     await page.goto(link);
     await expect(page.getByRole('heading', { name: 'Новый пароль' })).toBeVisible();
-    await expect(page).toHaveURL('http://127.0.0.1:4612/recover-account');
+    await expect(page).toHaveURL('http://127.0.0.1:4612/');
     await page.getByLabel('Новый пароль', { exact: true }).fill('new fixture password');
     await page.getByLabel('Повторите пароль').fill('new fixture password');
     await page.getByRole('button', { name: 'Сохранить новый пароль' }).click();
     await expect(page.getByRole('heading', { name: 'Пароль изменён' })).toBeVisible();
+    await page.route('**/api/auth/me', (route) =>
+      route.fulfill({ json: { authenticated: false } }),
+    );
+    await page.getByRole('link', { name: 'Перейти ко входу' }).click();
+    await expect(page.getByRole('heading', { name: 'Вход', exact: true })).toBeVisible();
   });
 }

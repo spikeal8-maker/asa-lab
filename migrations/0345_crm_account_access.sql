@@ -12,17 +12,6 @@ CREATE INDEX crm_account_recovery_issues ON public.crm_account_recovery(issuer,i
 ALTER TABLE public.crm_account_recovery ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.crm_account_recovery FROM PUBLIC,asalab_app;
 
-CREATE FUNCTION public.crm_invalidate_recovery() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-BEGIN
- IF OLD.email IS DISTINCT FROM NEW.email OR OLD.password_hash IS DISTINCT FROM NEW.password_hash OR OLD.status<>NEW.status THEN
-   UPDATE public.crm_account_recovery SET ended_at=clock_timestamp() WHERE target=NEW.id AND ended_at IS NULL;
- END IF;
- RETURN NEW;
-END $$;
-CREATE TRIGGER crm_changed_account AFTER UPDATE OF email,password_hash,status ON public.accounts
- FOR EACH ROW EXECUTE FUNCTION public.crm_invalidate_recovery();
-
 CREATE FUNCTION public.crm_end_sessions(p_target uuid) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
@@ -41,6 +30,20 @@ BEGIN
  WHERE requested_account_id=p_target AND invalidated_at IS NULL AND consumed_at IS NULL;
  UPDATE public.account_email_intents SET state='cancelled' WHERE account_id=p_target AND state IN('sending','sent');
 END $$;
+
+CREATE FUNCTION public.crm_invalidate_recovery() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ IF OLD.email IS DISTINCT FROM NEW.email OR OLD.password_hash IS DISTINCT FROM NEW.password_hash OR OLD.status<>NEW.status THEN
+   UPDATE public.crm_account_recovery SET ended_at=clock_timestamp() WHERE target=NEW.id AND ended_at IS NULL;
+ END IF;
+ IF NEW.status='suspended' AND OLD.status IS DISTINCT FROM NEW.status THEN
+   PERFORM public.crm_end_sessions(NEW.id);
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER crm_changed_account AFTER UPDATE OF email,password_hash,status ON public.accounts
+ FOR EACH ROW EXECUTE FUNCTION public.crm_invalidate_recovery();
 
 CREATE FUNCTION public.crm_support_allowed(p_actor uuid,p_target uuid) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$

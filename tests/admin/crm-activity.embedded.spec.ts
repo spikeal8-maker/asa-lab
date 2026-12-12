@@ -191,11 +191,169 @@ it('shows linked and teaching classes separately and keeps student codes and unr
   expect(await classes(teacher.target)).toMatchObject([
     { role: 'owner', title: 'Робототехника', actions: [] },
   ]);
+  const handout = (
+    await db.query<{ id: string }>(
+      "with authored as (insert into teacher_assignments(tenant_id,owner_principal_id,title,brief,module_key,visibility) values($1,$2,'Собрать робота','Задание','robotics','private') returning id) insert into classroom_assignments(tenant_id,classroom_id,assignment_id,status,created_by) select $1,$3,id,'open',$4 from authored returning id",
+      [c.tenant_id, teacher.actor, room, c.user_id],
+    )
+  ).rows[0]!.id;
+  const project = (
+    await db.query<{ id: string }>(
+      "insert into projects(tenant_id,owner_principal_id,title,module_key,project_scope,status) values($1,$2,'Мой робот','robotics','personal','active') returning id",
+      [c.tenant_id, principal],
+    )
+  ).rows[0]!.id;
+  await db.query(
+    'insert into project_drafts(project_id,tenant_id,document_json,revision,updated_by_principal_id) values($1,$2,$3,3,$4)',
+    [project, c.tenant_id, { motor: 2 }, principal],
+  );
+  await db.query(
+    'insert into classroom_assignment_work(tenant_id,assignment_id,seat_id,project_id,submitted_at) values($1,$2,$3,$4,now())',
+    [c.tenant_id, handout, seat, project],
+  );
   const items = await classes(student.target);
+  expect(items).toMatchObject([
+    {
+      projects: 1,
+      assignments: 1,
+      work: [
+        {
+          title: 'Собрать робота',
+          module: 'robotics',
+          personal: false,
+          projectId: project,
+          submitted: true,
+        },
+      ],
+    },
+  ]);
+  expect(
+    (
+      await runtime<{ v: object }>(
+        "select crm_project_read($1,'student',$2,null,$3,null,'project') v",
+        [admin, seat, project],
+      )
+    ).rows[0]!.v,
+  ).toMatchObject({ revision: 3, document: { motor: 2 } });
+  await expect(
+    runtime("select crm_project_read($1,'account',$2,null,$3,null,'project') v", [
+      admin,
+      student.target,
+      project,
+    ]),
+  ).rejects.toMatchObject({ code: '42501' });
   expect(items).toMatchObject([
     { role: 'student', seatId: seat, title: 'Робототехника', actions: [{ title: 'Светофор' }] },
   ]);
   expect(items).toEqual(await classes(seat, 'student'));
+  await db.query(
+    "insert into classroom_activity_events(tenant_id,classroom_id,seat_id,actor_principal_id,action,project_title,occurred_at) values ($1,$2,$3,$4,'project.saved','Мой робот',now()+interval '1 minute'),($1,$2,$3,$5,'project.saved','Другой пользователь',now()+interval '2 minutes')",
+    [c.tenant_id, room, seat, student.actor, unrelated.actor],
+  );
+  expect(await classes(student.target)).toMatchObject([
+    { actions: [{ title: 'Мой робот' }, { title: 'Светофор' }] },
+  ]);
+  expect(await classes(seat, 'student')).toEqual(items);
+  // A registered learner's project can live in a different, personal tenant.
+  // Never project that personal work onto the standalone classroom seat.
+  const learner = randomUUID();
+  await db.query('insert into learner_identities(id,tenant_id,school_id) values($1,$2,$3)', [
+    learner,
+    c.tenant_id,
+    c.school_id,
+  ]);
+  await db.query(
+    "insert into learner_identity_links(id,tenant_id,school_id,learner_identity_id,link_kind,seat_id,account_id) values(gen_random_uuid(),$1,$2,$3,'student_seat',$4,null),(gen_random_uuid(),$1,$2,$3,'account',null,$5)",
+    [c.tenant_id, c.school_id, learner, seat, student.target],
+  );
+  const courseHandout = (
+    await db.query<{ id: string }>(
+      "with authored as (insert into teacher_assignments(tenant_id,owner_principal_id,title,brief,module_key,visibility) values($1,$2,'Схема','Задание','electronics','private') returning id) insert into classroom_assignments(tenant_id,classroom_id,assignment_id,status,created_by) select $1,$3,id,'open',$4 from authored returning id",
+      [c.tenant_id, teacher.actor, room, c.user_id],
+    )
+  ).rows[0]!.id;
+  await db.query("select set_config('app.tenant_id',$1,false)", [c.tenant_id]);
+  const command = async (sql: string, params: unknown[], field: string) => {
+    const row = (await runtime<Record<string, string>>(sql, params)).rows[0]!;
+    expect(row.result_code).toBe('ok');
+    return row[field]!;
+  };
+  const actId = await command(
+    "select * from learning_activity_create($1,$2,'school','private','project','Схема','Условия','graded',20,$3::jsonb,'electronics',null,null,null,'crm:create:activity')",
+    [
+      teacher.actor,
+      c.tenant_id,
+      JSON.stringify({
+        attemptPolicy: { maxAttempts: 2 },
+        resultSelectionPolicy: { mode: 'latest' },
+        completionPolicy: { mode: 'submission' },
+        latePolicy: { mode: 'allow_mark_late' },
+        assessmentPolicy: { mode: 'manual' },
+        feedbackReleasePolicy: { mode: 'after_review' },
+      }),
+    ],
+    'activity_id',
+  );
+  const version = await command(
+    "select * from learning_activity_publish($1,$2,$3,1,'crm:publish:activity')",
+    [teacher.actor, c.tenant_id, actId],
+    'activity_version_id',
+  );
+  const run = await command(
+    "select * from activity_run_create($1,$2,$3,'direct',null,null,null,null,null,null,null,'{}'::jsonb,'crm:run:activity')",
+    [teacher.actor, courseHandout, version],
+    'activity_run_id',
+  );
+  const part = await command(
+    'select * from activity_participation_assign($1,$2,$3,null)',
+    [teacher.actor, run, learner],
+    'participation_id',
+  );
+  await db.exec('reset app.tenant_id');
+  const personal = (
+    await db.query<{ id: string; tenant_id: string }>(
+      "insert into projects(tenant_id,owner_principal_id,title,module_key,project_scope,status) select w.tenant_id,$1,'Моя схема','electronics','personal','active' from workspace_memberships m join workspaces w on w.id=m.workspace_id where m.account_id=$2 and w.kind='personal' returning id,tenant_id",
+      [student.actor, student.target],
+    )
+  ).rows[0]!;
+  await db.query(
+    "insert into learning_project_origins(project_id,project_tenant_id,participation_id,school_tenant_id,school_id,learner_identity_id,activity_run_id,learning_activity_version_id,source_kind,owner_principal_id) values($1,$2,$3,$4,$5,$6,$7,$8,'direct',$9)",
+    [
+      personal.id,
+      personal.tenant_id,
+      part,
+      c.tenant_id,
+      c.school_id,
+      learner,
+      run,
+      version,
+      student.actor,
+    ],
+  );
+  await db.query(
+    "insert into learning_attempts(tenant_id,classroom_id,classroom_assignment_id,learning_activity_version_id,seat_id,learner_identity_id,activity_participation_id,attempt_number,state) values($1,$2,$3,$4,$5,$6,$7,1,'in_progress')",
+    [c.tenant_id, room, courseHandout, version, seat, learner, part],
+  );
+  expect(await classes(student.target)).toMatchObject([
+    {
+      projects: 2,
+      assignments: 2,
+      actions: expect.arrayContaining([
+        expect.objectContaining({ action: 'attempt.in_progress', title: 'Схема · попытка 1' }),
+      ]),
+      work: expect.arrayContaining([
+        expect.objectContaining({
+          projectId: personal.id,
+          personal: true,
+          title: 'Схема',
+          submitted: false,
+        }),
+      ]),
+    },
+  ]);
+  expect(await classes(seat, 'student')).toMatchObject([
+    { projects: 1, assignments: 2, work: [{ projectId: project }] },
+  ]);
   expect(JSON.stringify(items)).not.toContain('secret-code');
   expect(await classes(unrelated.target)).toHaveLength(0);
   await expect(classes(student.target, 'account', teacher.actor)).rejects.toMatchObject({

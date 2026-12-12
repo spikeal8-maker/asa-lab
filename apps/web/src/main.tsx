@@ -11,7 +11,7 @@ import './components/system-tabs.css';
 import './pages/PublicEntryHeroV2.css';
 
 const emailConfirmation = window.location.pathname === '/confirm-email';
-const recovery = window.location.pathname === '/recover-account';
+const recovery = window.location.pathname === '/' && window.location.search === '?recover-account';
 const emailProof = emailConfirmation || recovery ? takeEmailProof() : '';
 const container = document.getElementById('root');
 if (!recovery) installClientDiagnostics();

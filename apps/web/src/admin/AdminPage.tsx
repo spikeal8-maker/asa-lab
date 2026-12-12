@@ -1156,15 +1156,6 @@ function UserCrmPanelBody({
           id={`admin-user-${account.accountId}-panel-security`}
           aria-labelledby={`admin-user-${account.accountId}-tab-security`}
         >
-          {scope.kind === 'platform' ? (
-            <CrmUserCard
-              kind="account"
-              targetId={account.accountId}
-              pane="access"
-              onAccessDenied={revoke}
-              onChanged={onChanged}
-            />
-          ) : null}
           {scope.kind === 'platform' && canManage && !isSelf && !account.isPlatformAdmin ? (
             <CrmAccountAccess
               account={{ ...account, username: detail.username, email: detail.email ?? null }}
@@ -1172,39 +1163,6 @@ function UserCrmPanelBody({
               onAccessDenied={revoke}
             />
           ) : null}
-          <h3>IP-адреса</h3>
-          {detail.ipAddresses.length ? (
-            <div className="admin-crm-ip-list">
-              {detail.ipAddresses.map((item) => (
-                <article key={item.address}>
-                  <div>
-                    <strong>{item.address}</strong>
-                    <span>
-                      {networkKindLabel(item.networkKind)} ·{' '}
-                      {item.device ?? 'Устройство не определено'} · последний раз{' '}
-                      {dateTime(item.lastSeenAt)} · событий: {item.eventCount}
-                    </span>
-                  </div>
-                  {canManage ? (
-                    <IpLabelEditor
-                      key={`${item.address}:${item.labelKind ?? ''}:${item.label ?? ''}`}
-                      accountId={account.accountId}
-                      item={item}
-                      onSaved={() => setVersion((value) => value + 1)}
-                      onAccessDenied={revoke}
-                    />
-                  ) : item.labelKind ? (
-                    <span className="admin-state-chip">
-                      {IP_LABELS.find((entry) => entry.value === item.labelKind)?.label}
-                      {item.label ? ` · ${item.label}` : ''}
-                    </span>
-                  ) : null}
-                </article>
-              ))}
-            </div>
-          ) : (
-            <p>IP ещё не зафиксированы.</p>
-          )}
           {canManage && account.status !== 'closed' ? (
             <div className="admin-crm-card admin-crm-access admin-crm-tab-panel">
               <h3>Вход в аккаунт и администратор платформы</h3>
@@ -1283,6 +1241,48 @@ function UserCrmPanelBody({
               </div>
             </div>
           ) : null}
+          {scope.kind === 'platform' ? (
+            <CrmUserCard
+              kind="account"
+              targetId={account.accountId}
+              pane="access"
+              onAccessDenied={revoke}
+              onChanged={onChanged}
+            />
+          ) : null}
+          <h3>IP-адреса</h3>
+          {detail.ipAddresses.length ? (
+            <div className="admin-crm-ip-list">
+              {detail.ipAddresses.map((item) => (
+                <article key={item.address}>
+                  <div>
+                    <strong>{item.address}</strong>
+                    <span>
+                      {networkKindLabel(item.networkKind)} ·{' '}
+                      {item.device ?? 'Устройство не определено'} · последний раз{' '}
+                      {dateTime(item.lastSeenAt)} · событий: {item.eventCount}
+                    </span>
+                  </div>
+                  {canManage ? (
+                    <IpLabelEditor
+                      key={`${item.address}:${item.labelKind ?? ''}:${item.label ?? ''}`}
+                      accountId={account.accountId}
+                      item={item}
+                      onSaved={() => setVersion((value) => value + 1)}
+                      onAccessDenied={revoke}
+                    />
+                  ) : item.labelKind ? (
+                    <span className="admin-state-chip">
+                      {IP_LABELS.find((entry) => entry.value === item.labelKind)?.label}
+                      {item.label ? ` · ${item.label}` : ''}
+                    </span>
+                  ) : null}
+                </article>
+              ))}
+            </div>
+          ) : (
+            <p>IP ещё не зафиксированы.</p>
+          )}
         </section>
       ) : null}
 

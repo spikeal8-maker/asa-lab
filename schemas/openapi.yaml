@@ -8315,7 +8315,11 @@ paths:
         - { name: from, in: query, schema: { type: string, format: date } }
         - { name: to, in: query, schema: { type: string, format: date } }
         - { name: model, in: query, schema: { type: string, maxLength: 200 } }
-        - { name: limit, in: query, schema: { type: integer, enum: [20, 50, 100, 150], default: 20 } }
+        - {
+            name: limit,
+            in: query,
+            schema: { type: integer, enum: [20, 50, 100, 150], default: 20 },
+          }
         - { name: cursor, in: query, schema: { type: string, maxLength: 4096 } }
       responses:
         '200': { description: Audited items and optional continuation bound to the exact criteria }
@@ -8325,39 +8329,79 @@ paths:
     get:
       operationId: crmSubjectContent
       parameters:
-        - { name: kind, in: path, required: true, schema: { type: string, enum: [account, student] } }
+        - {
+            name: kind,
+            in: path,
+            required: true,
+            schema: { type: string, enum: [account, student] },
+          }
         - { name: target, in: path, required: true, schema: { type: string, format: uuid } }
         - { name: classroomId, in: query, schema: { type: string, format: uuid } }
-        - { name: category, in: query, required: true, schema: { type: string, enum: [projects, messages, sessions, events] } }
+        - {
+            name: category,
+            in: query,
+            required: true,
+            schema: { type: string, enum: [projects, messages, sessions, events] },
+          }
         - { name: module, in: query, schema: { type: string, pattern: '^[a-z0-9_-]{1,64}$' } }
         - { name: cursor, in: query, schema: { type: string, maxLength: 4096 } }
       responses:
-        '200': { description: Exact subject content, optional project module totals and opaque continuation }
+        '200':
+          {
+            description: Exact subject content,
+            optional project module totals and opaque continuation,
+          }
         '403': { description: Not permitted }
   /api/crm/v1/users/{kind}/{target}/classes:
     get:
       operationId: crmSubjectClasses
       parameters:
-        - { name: kind, in: path, required: true, schema: { type: string, enum: [account, student] } }
+        - {
+            name: kind,
+            in: path,
+            required: true,
+            schema: { type: string, enum: [account, student] },
+          }
         - { name: target, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
-        '200': { description: Platform-only teaching memberships and separate exact learner seats, projects, work and recent activity }
+        '200':
+          {
+            description: Platform-only teaching memberships and separate exact learner seats,
+            projects,
+            work and recent activity,
+          }
         '403': { description: Not permitted }
   /api/crm/v1/users/{kind}/{target}/requests/{operation}:
     get:
       operationId: crmRequestRead
       parameters:
-        - { name: kind, in: path, required: true, schema: { type: string, enum: [account, student] } }
+        - {
+            name: kind,
+            in: path,
+            required: true,
+            schema: { type: string, enum: [account, student] },
+          }
         - { name: target, in: path, required: true, schema: { type: string, format: uuid } }
         - { name: operation, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
-        '200': { description: Audited saved question, answer, image state and anchored file names, or an empty object }
+        '200':
+          {
+            description: Audited saved question,
+            answer,
+            image state and anchored file names,
+            or an empty object,
+          }
         '403': { description: Not permitted }
   /api/crm/v1/users/{kind}/{target}/requests/{operation}/image:
     get:
       operationId: crmRequestImage
       parameters:
-        - { name: kind, in: path, required: true, schema: { type: string, enum: [account, student] } }
+        - {
+            name: kind,
+            in: path,
+            required: true,
+            schema: { type: string, enum: [account, student] },
+          }
         - { name: target, in: path, required: true, schema: { type: string, format: uuid } }
         - { name: operation, in: path, required: true, schema: { type: string, format: uuid } }
       responses:

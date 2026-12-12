@@ -88,7 +88,7 @@ export function AccountRecoveryPage({ token }: { token: string }) {
           </button>
         </form>
       )}
-      <a href="/#/login">Перейти ко входу</a>
+      <a href="/?recovered=1#/sign-in">Перейти ко входу</a>
     </main>
   );
 }

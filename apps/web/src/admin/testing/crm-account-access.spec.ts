@@ -12,14 +12,14 @@ it('erases the recovery fragment before SDK initialization and submits only the 
   const proof = 'a'.repeat(43),
     replaceState = vi.fn();
   const win = {
-    location: { pathname: '/recover-account', hash: '#' + proof },
+    location: { pathname: '/', search: '?recover-account', hash: '#' + proof },
     history: { replaceState },
     __asaTakeEmailProof: undefined as undefined | (() => string),
   };
   runInNewContext(readFileSync('apps/web/public/email-proof-bootstrap.js', 'utf8'), {
     window: win,
   });
-  expect(replaceState).toHaveBeenCalledWith(null, '', '/recover-account');
+  expect(replaceState).toHaveBeenCalledWith(null, '', '/?recover-account');
   expect(win.__asaTakeEmailProof?.()).toBe(proof);
   expect(win.__asaTakeEmailProof).toBeUndefined();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

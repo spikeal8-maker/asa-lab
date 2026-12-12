@@ -169,6 +169,13 @@ it('rejects expired, cancelled or superseded proof after contact, password, stat
     await db.query(sql, [user.target]);
     expect(await redeem(digest)).toBe(false);
   }
+  expect(
+    (
+      await db.query('select 1 from sessions_v2 where principal_id=$1 and revoked_at is null', [
+        user.actor,
+      ])
+    ).rows,
+  ).toHaveLength(0);
   await db.query("update accounts set status='active' where id=$1", [user.target]);
   await manage(actor, user, 'issue', 'c'.repeat(64));
   await manage(actor, user, 'cancel');

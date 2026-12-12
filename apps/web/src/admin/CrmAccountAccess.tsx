@@ -115,7 +115,7 @@ export function CrmAccountAccess({
     choose(null);
     if (action === 'issue' && reply.data.token && reply.data.expiresAt) {
       setResult({
-        url: window.location.origin + '/recover-account#' + reply.data.token,
+        url: window.location.origin + '/?recover-account#' + reply.data.token,
         until: reply.data.expiresAt,
       });
     } else if (action === 'cancel') setNotice('Все ранее выданные ссылки отозваны.');
