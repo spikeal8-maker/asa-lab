@@ -1423,8 +1423,8 @@ export function RoboticsWorkspace({
             }}
           >
             <option value="blocks">{mobileProgram ? 'Блоки' : 'Блоки · простое'}</option>
-            <option value="python">Python · простое</option>
-            <option value="cpp">C++ · простое</option>
+            <option value="python">{mobileProgram ? 'Python' : 'Python · простое'}</option>
+            <option value="cpp">{mobileProgram ? 'C++' : 'C++ · простое'}</option>
             <option value="arduino" disabled={mechanical}>
               Arduino
             </option>
