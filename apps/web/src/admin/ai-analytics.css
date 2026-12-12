@@ -32,6 +32,7 @@
   min-width: 0;
 }
 .aia-period :is(input, button),
+.aia-switch-report,
 .aia-legend button {
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -45,6 +46,7 @@
   min-width: 0;
 }
 .aia-period button,
+.aia-switch-report,
 .aia-legend button,
 .aia-body summary,
 .aia-directory summary {
@@ -54,7 +56,36 @@
 .aia-period [type='submit'] {
   background: var(--admin-blue, var(--primary));
   border-color: transparent;
-  color: #fff;
+  color: var(--surface);
+}
+.aia-switch-report:hover {
+  border-color: var(--admin-blue, var(--primary));
+}
+.aia-body > details.aia-panel:not([open]) {
+  padding: 0;
+  background: transparent;
+  border-color: transparent;
+}
+.aia-body > details.aia-panel > summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  list-style: none;
+  color: var(--admin-blue, var(--primary));
+}
+.aia-body > details.aia-panel > summary::-webkit-details-marker {
+  display: none;
+}
+.aia-body > details.aia-panel > summary::before {
+  content: 'i' / '';
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  font: 600 12px/1 system-ui;
 }
 .aia-period button:disabled,
 .aia-legend [aria-pressed='false'] {
