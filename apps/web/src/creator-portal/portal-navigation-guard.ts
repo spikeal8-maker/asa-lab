@@ -6,10 +6,29 @@ import {
   requestSettingsNavigation,
 } from '../components/settings-navigation';
 
+interface EditorLeaveGuard {
+  needsSave(): boolean;
+  request(proceed: () => void, traversal: boolean): void;
+}
+
+let editor: EditorLeaveGuard | null = null;
+export function registerEditorLeaveGuard(guard: EditorLeaveGuard): () => void {
+  editor = guard;
+  return () => {
+    if (editor === guard) editor = null;
+  };
+}
+
 /** Learning approval is read-only; do it before Settings can save or discard. */
-export function requestPortalNavigation(mayLeave: () => boolean, proceed: () => void): void {
+export function requestPortalNavigation(
+  mayLeave: () => boolean,
+  proceed: () => void,
+  traversal = false,
+): void {
   if (isSettingsNavigationPending()) return;
-  if (mayLeave()) requestSettingsNavigation(proceed);
+  if (!mayLeave()) return;
+  if (editor?.needsSave()) editor.request(() => requestSettingsNavigation(proceed), traversal);
+  else requestSettingsNavigation(proceed);
 }
 
 interface AcceptedHistory {
@@ -108,18 +127,22 @@ export function createPortalHistoryGuard({
     }
     // Every different history entry leaves the accepted Learning entry, even
     // when its URL repeats. Only the href+index check above is a native no-op.
-    if (!hasSettingsDraft() && currentView.current.kind !== 'challenges') {
+    if (!hasSettingsDraft() && !editor?.needsSave() && currentView.current.kind !== 'challenges') {
       apply();
       return;
     }
     // The browser already moved. Restore its accepted entry BEFORE a synchronous
     // Learning confirm or the Settings dialog, without pushing/truncating history.
     restoredDecision = () =>
-      requestPortalNavigation(mayLeaveLearning, () => {
-        allowedTraversal = { href: destination, index: destinationIndex };
-        if (delta !== 0) window.history.go(-delta);
-        else window.history.forward();
-      });
+      requestPortalNavigation(
+        mayLeaveLearning,
+        () => {
+          allowedTraversal = { href: destination, index: destinationIndex };
+          if (delta !== 0) window.history.go(-delta);
+          else window.history.forward();
+        },
+        true,
+      );
     if (delta !== 0) window.history.go(delta);
     else window.history.back();
   };

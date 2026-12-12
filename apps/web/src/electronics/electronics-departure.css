@@ -1,0 +1,42 @@
+.electronics-departure {
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100dvh - 40px);
+  margin: auto;
+  padding: 24px;
+  color: #233446;
+  background: white;
+  border: 0;
+  border-radius: 16px;
+  box-shadow: 0 16px 55px #18365038;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.electronics-departure::backdrop {
+  background: #10233a70;
+}
+.electronics-departure h2 {
+  font-size: 20px;
+  margin: 0 0 12px;
+}
+.electronics-departure p {
+  font-size: 15px;
+  margin: 8px 0;
+}
+.electronics-departure [role='alert'] {
+  color: #9c3120;
+}
+.electronics-departure-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 20px;
+}
+.electronics-departure-actions button {
+  min-height: 38px;
+  white-space: normal;
+}
+.electronics-departure .exit-without-save {
+  background: none;
+  border: 0;
+  color: #983120;
+  cursor: pointer;
+}

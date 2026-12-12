@@ -261,11 +261,13 @@ export interface ElectronicsWorkbenchHostOptions {
 }
 
 export function useElectronicsWorkbench(projectId: string, userId: string, seatLearner = false) {
-  const projectState = useWorkbenchProjectState(projectId, userId, seatLearner);
-  return useElectronicsWorkbenchHost(projectId, projectState);
+  const state = useWorkbenchProjectState(projectId, userId, seatLearner);
+  return Object.assign(useElectronicsWorkbenchHost(projectId, state), {
+    departure: state.departure,
+  });
 }
 
-/** The editor/controller is shared; each host owns only its document and persistence. */
+/** Each host owns its document and persistence. */
 export function useElectronicsWorkbenchHost(
   projectId: string,
   projectState: ElectronicsWorkbenchProjectHost,
@@ -4046,4 +4048,4 @@ export function useElectronicsWorkbenchHost(
   };
 }
 
-export type ElectronicsWorkbenchController = ReturnType<typeof useElectronicsWorkbench>;
+export type ElectronicsWorkbenchController = ReturnType<typeof useElectronicsWorkbenchHost>;

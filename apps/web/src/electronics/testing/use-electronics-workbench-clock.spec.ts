@@ -148,7 +148,7 @@ const ready: SolveResult = {
 let openedDocument = initial;
 let host: HTMLDivElement;
 let root: Root;
-let workbench: ReturnType<typeof useElectronicsWorkbench>;
+let workbench: ReturnType<typeof useElectronicsWorkbenchHost>;
 let renders: number;
 let headerMounted = false;
 let suspendRender: Promise<void> | null;

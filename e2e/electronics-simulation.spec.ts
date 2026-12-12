@@ -9196,7 +9196,6 @@ test('ELECTRONICS-E01 SAV02/08 restores the attributed schema and sketch after a
     expect(traceDataLoss).toBe(false);
     expect(mappedPids).toHaveLength(1);
     const rendererPid = mappedPids[0]!;
-    expect(process.platform).toBe('linux');
     expect(Number.isSafeInteger(rendererPid) && rendererPid > 1).toBe(true);
     expect(rendererPid).not.toBe(process.pid);
     const { processInfo } = await browserCdp.send('SystemInfo.getProcessInfo');
@@ -9207,31 +9206,49 @@ test('ELECTRONICS-E01 SAV02/08 restores the attributed schema and sketch after a
       true,
     );
     writeInjectionEvidence();
-    // Read only the identified renderer's fresh ancestry, never a global scan.
-    // No await follows this guard before the single signal.
-    let owned = false;
-    for (let ancestor = rendererPid, depth = 0; depth < 12; depth += 1) {
-      const status = readFileSync(`/proc/${ancestor}/status`, 'utf8');
-      const parentPid = Number(/^PPid:\s*(\d+)$/m.exec(status)?.[1]);
-      const namespacePids = /^NSpid:\s*(.+)$/m.exec(status)?.[1]?.trim() ?? '';
-      freshAncestry.push({ pid: ancestor, parentPid, namespacePids });
-      expect(namespacePids).toBe(String(ancestor));
-      if (ancestor === browserPid) {
-        owned = true;
-        break;
+    if (process.platform === 'win32') {
+      // Target only this isolated Playwright page. Windows has no /proc tree.
+      // The command can lose its own response as the renderer goes away.
+      const session = await page.context().newCDPSession(page);
+      const crash = page.waitForEvent('crash', { timeout: 15_000 });
+      injectionOutcome.method = 'own-page-cdp';
+      injectionOutcome.signal = 'Page.crash';
+      injectionOutcome.rendererPid = rendererPid;
+      injectionOutcome.at = Date.now();
+      injectionOutcome.status = 'attempting';
+      void session.send('Page.crash').catch(() => undefined);
+      expect(await crash).toBe(page);
+      injectionOutcome.status = 'crash-observed';
+    } else {
+      expect(process.platform).toBe('linux');
+      // Read only the identified renderer's fresh ancestry, never a global scan.
+      // No await follows this guard before the single signal.
+      let owned = false;
+      for (let ancestor = rendererPid, depth = 0; depth < 12; depth += 1) {
+        const status = readFileSync(`/proc/${ancestor}/status`, 'utf8');
+        const parentPid = Number(/^PPid:\s*(\d+)$/m.exec(status)?.[1]);
+        const namespacePids = /^NSpid:\s*(.+)$/m.exec(status)?.[1]?.trim() ?? '';
+        freshAncestry.push({ pid: ancestor, parentPid, namespacePids });
+        expect(namespacePids).toBe(String(ancestor));
+        if (ancestor === browserPid) {
+          owned = true;
+          break;
+        }
+        expect(Number.isSafeInteger(parentPid) && parentPid > 1 && parentPid !== ancestor).toBe(
+          true,
+        );
+        ancestor = parentPid;
       }
-      expect(Number.isSafeInteger(parentPid) && parentPid > 1 && parentPid !== ancestor).toBe(true);
-      ancestor = parentPid;
+      expect(owned).toBe(true);
+      const crash = page.waitForEvent('crash');
+      void crash.catch(() => undefined); // Do not orphan the waiter if the signal fails.
+      injectionOutcome.rendererPid = rendererPid;
+      injectionOutcome.at = Date.now();
+      injectionOutcome.status = 'attempting';
+      injectionOutcome.signalAccepted = process.kill(rendererPid, 'SIGKILL');
+      injectionOutcome.status = 'signal-sent';
+      expect(await crash).toBe(page);
     }
-    expect(owned).toBe(true);
-    const crash = page.waitForEvent('crash');
-    void crash.catch(() => undefined); // Do not orphan the waiter if the signal fails.
-    injectionOutcome.rendererPid = rendererPid;
-    injectionOutcome.at = Date.now();
-    injectionOutcome.status = 'attempting';
-    injectionOutcome.signalAccepted = process.kill(rendererPid, 'SIGKILL');
-    injectionOutcome.status = 'signal-sent';
-    expect(await crash).toBe(page);
     observedCrashAt = Date.now();
   } catch (error) {
     injectionOutcome.error = String(error);
@@ -9579,6 +9596,13 @@ test('ELECTRONICS-E01 SAV10 isolates real projects and accounts while old save r
   // Native history traversal delivers the canonical route without a reload,
   // synthetic route event, or abandoning the held first-project response.
   await page.evaluate(() => window.history.forward());
+  const leave = page.getByRole('dialog', { name: 'Изменения не сохранены на сервере' });
+  await expect(leave).toBeVisible();
+  await expect(page).toHaveURL(firstEditorUrl);
+  await leave.getByRole('button', { name: 'Остаться в редакторе' }).click();
+  await expect(page).toHaveURL(firstEditorUrl);
+  await page.evaluate(() => window.history.forward());
+  await leave.getByRole('button', { name: 'Выйти без подтверждения' }).click();
   await expect(page).toHaveURL(
     new RegExp(`/projects/${secondProject}/electronics/edit\\?returnTo=%23%2Fhome$`),
   );
@@ -9736,6 +9760,230 @@ test('ELECTRONICS-E01 SAV10 isolates real projects and accounts while old save r
     accountReply.release();
     await other.close();
   }
+});
+
+test('Electronics handoff: a rejected departure stays open until another profile can read the last edit', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  await loginWithOrganization(page, teacher);
+  const id = await createProject(page, 'Handoff offline exit');
+  await saveDocument(page, id, e01Document());
+  await page.goto(`/#/home/${id}`);
+  await e01EditSketch(page, E01_CHANGED_SKETCH);
+  await (await e01Resistance(page)).fill('321.5');
+  const route = `**/api/projects/${id}/draft`;
+  await page.route(route, (request) => request.abort('internetdisconnected'));
+  const other = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  try {
+    const second = await other.newPage();
+    await loginWithOrganization(second, teacher);
+    await page.getByRole('button', { name: 'ASA Lab', exact: true }).click();
+    await expect(
+      page.getByRole('dialog', { name: 'Изменения не сохранены на сервере' }),
+    ).toBeVisible();
+    expect(
+      (await e01Server(second, id)).draft.document.components.find((c) => c.id === 'resistor')
+        ?.value,
+    ).toBe(50);
+    await page.unroute(route);
+    await page.getByRole('button', { name: 'Повторить и выйти' }).click();
+    await expect(page).toHaveURL(/\/#\/home$/);
+    expect(await e01LocalDraft(second, id)).toBeNull();
+    await second.goto(`/#/home/${id}`);
+    await expect(await e01Resistance(second)).toHaveValue('321.5');
+    await second.getByRole('button', { name: 'Открыть редактор кода', exact: true }).click();
+    await expect(second.getByLabel('Код Arduino C++', { exact: true })).toHaveValue(
+      E01_CHANGED_SKETCH,
+    );
+  } finally {
+    await other.close();
+  }
+});
+
+for (const conflict of [false, true]) {
+  test(`Electronics handoff: ${conflict ? 'preserve both conflicting versions' : 'confirm a merged draft before leaving'}`, async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(90_000);
+    await loginWithOrganization(page, teacher);
+    const id = await createProject(page, 'Handoff two computers');
+    await saveDocument(page, id, e01Document());
+    await page.goto(`/#/home/${id}`);
+    const value = await e01Resistance(page);
+    const profile = await browser.newContext({ baseURL: new URL(page.url()).origin });
+    try {
+      const second = await profile.newPage();
+      await loginWithOrganization(second, teacher);
+      await second.goto(`/#/home/${id}`);
+      await expect(await e01Resistance(second)).toHaveValue('50');
+      await value.fill('333.3');
+      if (conflict) await (await e01Resistance(second)).fill('777.7');
+      else await e01EditSketch(second, E01_CHANGED_SKETCH);
+      await second.getByRole('button', { name: 'Сохранить проект', exact: true }).click();
+      await expect(second.locator('.workbench-main')).toHaveAttribute(
+        'data-project-save-status',
+        'saved',
+      );
+      const puts: number[] = [];
+      page.on('response', (r) => {
+        if (r.url().endsWith(`/api/projects/${id}/draft`) && r.request().method() === 'PUT')
+          puts.push(r.status());
+      });
+      await page.getByRole('button', { name: 'ASA Lab', exact: true }).click();
+      let destination = id;
+      if (conflict) {
+        const dialog = page.getByRole('dialog', { name: 'Изменения не сохранены на сервере' });
+        await expect(dialog).toContainText('На сервере другая версия');
+        await dialog.getByRole('button', { name: 'Остаться в редакторе' }).click();
+        await expect(value).toHaveValue('333.3');
+        await page.getByRole('button', { name: 'ASA Lab', exact: true }).click();
+        const duplicate = page.waitForResponse((r) =>
+          r.url().endsWith(`/api/projects/${id}/duplicate`),
+        );
+        await dialog.getByRole('button', { name: 'Сохранить копию и выйти' }).click();
+        const response = await duplicate;
+        expect(response.status()).toBe(201);
+        destination = (await response.json()).project.id;
+        expect(destination).not.toBe(id);
+      }
+      await expect(page).toHaveURL(/\/#\/home$/);
+      expect(puts).toEqual(conflict ? [409] : [409, 200]);
+      const shared = await e01Server(second, id);
+      expect(shared.draft.document.components.find((c) => c.id === 'resistor')?.value).toBe(
+        conflict ? 777.7 : 333.3,
+      );
+      const reopened = await profile.newPage();
+      await reopened.goto(`/#/home/${destination}`);
+      await expect(await e01Resistance(reopened)).toHaveValue('333.3');
+      await reopened.getByRole('button', { name: 'Открыть редактор кода', exact: true }).click();
+      await expect(reopened.getByLabel('Код Arduino C++', { exact: true })).toHaveValue(
+        conflict ? E01_SKETCH : E01_CHANGED_SKETCH,
+      );
+    } finally {
+      await profile.close();
+    }
+  });
+}
+
+test('Electronics handoff: a pupil signs back in on a clean computer and sees the circuit and sketch', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  await loginWithOrganization(page, teacher);
+  const origin = new URL(page.url()).origin;
+  const classroom = await page.request.post('/api/classrooms', {
+    headers: { origin, 'idempotency-key': crypto.randomUUID() },
+    data: { title: 'Сохранение схемы', ageBand: 'mixed', topicKeys: [], safeModeDefault: true },
+  });
+  expect(classroom.status()).toBe(201);
+  const id = (await classroom.json()).classroom.id;
+  const info = await page.request.get(`/api/classrooms/${id}`);
+  const code = (await info.json()).classroom.joinCode;
+  const seat = await page.request.post(`/api/classrooms/${id}/seats`, {
+    headers: { origin },
+    data: { displayLabel: 'Ученик', safeMode: true },
+  });
+  expect(seat.status()).toBe(201);
+  const seatId = (await seat.json()).student.id;
+  const issued = await page.request.post(`/api/classrooms/${id}/seats/${seatId}/code`, {
+    headers: { origin },
+    data: { requestId: crypto.randomUUID() },
+  });
+  expect(issued.status()).toBe(201);
+  const studentCode = (await issued.json()).studentCode;
+  const signIn = async (target: Page) => {
+    const joined = await target.request.post('/api/class-join/studentseat', {
+      headers: { origin },
+      data: { code, studentCode },
+    });
+    expect(joined.status()).toBe(200);
+    await target.goto('/#/home');
+  };
+  const first = await browser.newContext({ baseURL: origin });
+  const second = await browser.newContext({ baseURL: origin });
+  try {
+    const source = await first.newPage();
+    await signIn(source);
+    const projectId = await createProject(source, 'Схема ученика');
+    await saveDocument(source, projectId, e01Document());
+    await source.goto(`/#/home/${projectId}`);
+    await e01EditSketch(source, E01_CHANGED_SKETCH);
+    await (await e01Resistance(source)).fill('678.9');
+    await source.getByRole('button', { name: 'ASA Lab', exact: true }).click();
+    await expect(source.locator('.workbench-main')).toHaveCount(0);
+    const accepted = await e01Server(source, projectId);
+    expect(accepted.draft.revision).toBeGreaterThan(2);
+    await first.close();
+    const target = await second.newPage();
+    await signIn(target);
+    expect(
+      await target.evaluate(() =>
+        Object.keys(localStorage).some((key) => key.startsWith('asa-project-local-draft:')),
+      ),
+    ).toBe(false);
+    await target.goto(`/#/home/${projectId}`);
+    await expect(await e01Resistance(target)).toHaveValue('678.9');
+    await target.getByRole('button', { name: 'Открыть редактор кода', exact: true }).click();
+    await expect(target.getByLabel('Код Arduino C++', { exact: true })).toHaveValue(
+      E01_CHANGED_SKETCH,
+    );
+    expect((await e01Server(target, projectId)).draft.revision).toBe(accepted.draft.revision);
+  } finally {
+    await first.close();
+    await second.close();
+  }
+});
+
+test('Electronics handoff: a rejected large draft prevents silent close and offers a complete download', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await loginWithOrganization(page, teacher);
+  const id = await createProject(page, 'Handoff rejected document');
+  await saveDocument(page, id, e01Document());
+  await page.goto(`/#/home/${id}`);
+  await e01EditSketch(page, E01_CHANGED_SKETCH);
+  const field = await e01Resistance(page);
+  await field.fill('912.3');
+  await page.route(`**/api/projects/${id}/draft`, (route) =>
+    route.fulfill({ status: 413, json: { code: 'http_error', message: 'Too large' } }),
+  );
+  await page.getByRole('button', { name: 'ASA Lab', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Изменения не сохранены на сервере' });
+  await expect(dialog).toContainText('Размер проекта превышает');
+  await expect(dialog.getByRole('button', { name: 'Сохранить копию и выйти' })).toHaveCount(0);
+  await page.setViewportSize({ width: 320, height: 600 });
+  expect(
+    await dialog.evaluate(
+      (el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth,
+    ),
+  ).toBe(true);
+  await dialog.screenshot({ path: test.info().outputPath('rejected-draft-mobile.png') });
+  const download = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Скачать копию JSON' }).click();
+  const backup = JSON.parse(
+    readFileSync(await (await download).path(), 'utf8'),
+  ) as SchematicDocument;
+  expect(backup.components.find((c) => c.id === 'resistor')?.value).toBe(912.3);
+  expect(backup.components.find((c) => c.id === 'uno')?.stateProperties?.['arduinoSource']).toBe(
+    E01_CHANGED_SKETCH,
+  );
+  await page.keyboard.press('Escape');
+  await expect(dialog).not.toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  expect(
+    (await e01Server(page, id)).draft.document.components.find((c) => c.id === 'resistor')?.value,
+  ).toBe(50);
+  const warning = page.waitForEvent('dialog', { timeout: 10_000 });
+  await page.close({ runBeforeUnload: true });
+  const prompt = await warning;
+  expect(prompt.type()).toBe('beforeunload');
+  await prompt.dismiss();
+  await expect(field).toHaveValue('912.3');
 });
 
 test('ELECTRONICS-E01 SAV06 does not clear a real two-tab conflict by editing again', async ({

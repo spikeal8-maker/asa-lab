@@ -284,6 +284,196 @@ afterEach(async () => {
   Reflect.deleteProperty(document, 'visibilityState');
 });
 
+describe('Electronics cross-device departure', () => {
+  const conflict = {
+    ok: false,
+    status: 409,
+    error: { code: 'project_revision_conflict', message: 'conflict' },
+  } as const;
+  const opened = (id: string, document: SchematicDocument, revision: number) =>
+    ({
+      ok: true,
+      status: 200,
+      data: {
+        project: { ...project, id },
+        draft: { projectId: id, revision, document, updatedAt: '' },
+        versions: [],
+        result: null,
+      },
+    }) as Awaited<ReturnType<typeof api.openProject>>;
+
+  async function setupConflict() {
+    const save = await mountProject();
+    const local = normalizeLoadedDocument({ ...initialDocument, components: [resistor('one', 5)] });
+    const remote = normalizeLoadedDocument({
+      ...initialDocument,
+      components: [resistor('one', 15)],
+    });
+    act(() => state().setDocument(local));
+    save.mockResolvedValueOnce(conflict);
+    vi.mocked(api.openProject).mockResolvedValueOnce(opened(projectId, remote, 2));
+    await act(async () => state().saveBeforeLeave());
+    expect(state().saveIssue).toBe('conflict');
+    expect(state().departure.needsSave()).toBe(true);
+    const duplicate = vi.spyOn(api, 'duplicateProject').mockResolvedValue({
+      ok: true,
+      status: 201,
+      data: { created: true, project: { ...project, id: 'separate' } },
+    });
+    return { save, duplicate, local, remote };
+  }
+
+  it('only confirms the exact latest document when an edit races the exit PUT', async () => {
+    const save = await mountProject();
+    let reply!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      reply = resolve;
+    });
+    const first = edit(2);
+    save.mockImplementationOnce(async () => {
+      await gate;
+      return {
+        ok: true,
+        status: 200,
+        data: { draft: { projectId, revision: 2, document: first, updatedAt: '' }, result: null },
+      } as Awaited<ReturnType<typeof api.saveDraft>>;
+    });
+    let leaving!: Promise<void>;
+    await act(async () => {
+      leaving = state().saveBeforeLeave();
+    });
+    const later = edit(3);
+    await act(async () => {
+      reply();
+      await leaving;
+    });
+    expect(state().departure.needsSave()).toBe(true);
+    expect(state().localCopySaved).toBe(true);
+    await act(async () => state().saveBeforeLeave());
+    expect(save).toHaveBeenLastCalledWith(projectId, later, 2);
+    expect(state().departure.needsSave()).toBe(false);
+  });
+
+  it('never retries a moving target indefinitely during one exit', async () => {
+    const save = await mountProject();
+    const local = normalizeLoadedDocument({ ...initialDocument, components: [resistor('a', 1)] });
+    act(() => state().setDocument(local));
+    save.mockResolvedValue(conflict);
+    for (const n of [2, 3]) {
+      vi.mocked(api.openProject).mockResolvedValueOnce(
+        opened(
+          projectId,
+          normalizeLoadedDocument({ ...initialDocument, components: [resistor('b', n)] }),
+          n,
+        ),
+      );
+    }
+    await act(async () => state().saveBeforeLeave());
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(state().departure.needsSave()).toBe(true);
+    expect(state().localCopySaved).toBe(true);
+    expect(state().document?.components.map((c) => c.id)).toEqual(['b', 'a']);
+    await advance(59_999);
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not send a conflict copy after a change of signed-in actor', async () => {
+    const { save, duplicate } = await setupConflict();
+    vi.mocked(api.me).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { authenticated: true, user: { id: 'another' } },
+    } as Awaited<ReturnType<typeof api.me>>);
+    expect(await state().departure.saveConflictCopy()).toBe(false);
+    expect(duplicate).not.toHaveBeenCalled();
+    vi.mocked(api.me)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { authenticated: true, user: { id: userId } },
+      } as Awaited<ReturnType<typeof api.me>>)
+      .mockResolvedValueOnce({ ok: true, status: 200, data: { authenticated: false } });
+    expect(await state().departure.saveConflictCopy()).toBe(false);
+    expect(duplicate).toHaveBeenCalledOnce();
+    expect(save).toHaveBeenCalledOnce();
+    expect(state().localCopySaved).toBe(true);
+  });
+
+  it('checks a lost copy reply against a fresh server read and never overwrites a newer copy', async () => {
+    const { save, duplicate, local, remote } = await setupConflict();
+    save
+      .mockResolvedValueOnce({ ok: false, status: 0, error: { code: 'offline', message: 'lost' } })
+      .mockResolvedValueOnce(conflict);
+    vi.mocked(api.openProject)
+      .mockResolvedValueOnce(opened('separate', remote, 4))
+      .mockResolvedValueOnce(opened('separate', structuredClone(local), 5));
+    expect(await state().departure.saveConflictCopy()).toBe(false);
+    expect(state().localCopySaved).toBe(true);
+    await act(async () => {
+      expect(await state().departure.saveConflictCopy()).toBe(true);
+    });
+    expect(duplicate.mock.calls[0]).toEqual(duplicate.mock.calls[1]);
+    expect(save.mock.calls.slice(1)).toEqual([
+      ['separate', local, 1],
+      ['separate', local, 1],
+    ]);
+    expect(state().saveStatus).toBe('error'); // the original was not saved
+    expect(state().localCopySaved).toBe(false);
+  });
+
+  it('does not discard local work when another edit arrives during copy verification', async () => {
+    const { local } = await setupConflict();
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    vi.mocked(api.openProject).mockImplementationOnce(async () => {
+      await gate;
+      return opened('separate', local, 2);
+    });
+    let saving!: Promise<boolean>;
+    await act(async () => {
+      saving = state().departure.saveConflictCopy();
+    });
+    const latest = edit(4);
+    finish();
+    expect(await saving).toBe(false);
+    expect(state().document).toBe(latest);
+    expect(state().localCopySaved).toBe(true);
+  });
+
+  it.each([400, 413])(
+    'records rejected data (%s) and keeps the local work available',
+    async (status) => {
+      const save = await mountProject();
+      edit(3);
+      save.mockResolvedValueOnce({
+        ok: false,
+        status,
+        error: { code: 'validation_error', message: 'rejected' },
+      });
+      await act(async () => state().saveBeforeLeave());
+      expect(state().departure.rejection).toBe(status);
+      expect(state().departure.needsSave()).toBe(true);
+      expect(state().localCopySaved).toBe(true);
+      await advance(120_000);
+      expect(save).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('holds departure during simulation startup until the first local result', async () => {
+    const save = await mountProject();
+    edit(2);
+    await act(async () => state().toggleSimulation());
+    await act(async () => state().saveBeforeLeave());
+    expect(save).not.toHaveBeenCalled();
+    expect(state().departure.needsSave()).toBe(true);
+    act(() => state().confirmSimulationStarted());
+    await act(async () => state().saveBeforeLeave());
+    expect(state().departure.needsSave()).toBe(false);
+  });
+});
+
 describe('Electronics project autosave in the mounted editor hook', () => {
   function oldCopy(): SchematicDocument {
     const id = 'old-copy-'.repeat(15);

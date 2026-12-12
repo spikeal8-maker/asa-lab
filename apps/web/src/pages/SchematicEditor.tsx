@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 
 import type { PublicUser } from '../api';
 import { catalogEntry } from '../electronics/component-catalog';
 import { WorkbenchHeader } from '../electronics/WorkbenchHeader';
+import { ElectronicsDeparture } from '../electronics/ElectronicsDeparture';
 import { WorkbenchStage } from '../electronics/WorkbenchStage';
 import type { WorkbenchView } from '../electronics/workbench-model';
 import { CloseIcon, CommentIcon, SaveIcon, ShareIcon } from '../electronics/workbench-icons';
@@ -327,11 +328,13 @@ export function SchematicEditor({
         } as CSSProperties
       }
     >
+      <ElectronicsDeparture
+        controller={controller}
+        key={JSON.stringify([projectId, user.id, seatLearner])}
+      />
       <WorkbenchHeader
         controller={controller}
-        onBack={() => {
-          void controller.saveBeforeLeave().then(onBack);
-        }}
+        onBack={onBack}
         user={user}
         view={view}
         onViewChange={setView}

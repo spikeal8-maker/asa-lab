@@ -418,7 +418,11 @@ export function App(): JSX.Element {
       }
       const normalized: CreatorPortalView = { ...current, moduleKey };
       if (moduleKey === 'electronics') {
-        window.history.replaceState(null, '', creatorViewToHref(normalized));
+        // History restoration must land on the canonical editor, not its old
+        // hash alias. Preserve the route index even without the Navigation API.
+        window.history.replaceState(window.history.state, '', creatorViewToHref(normalized));
+        acceptedLocation.current = window.location.href;
+        acceptedHistoryIndex.current = historyEntryIndex() ?? acceptedHistoryIndex.current;
       }
       return normalized;
     });
