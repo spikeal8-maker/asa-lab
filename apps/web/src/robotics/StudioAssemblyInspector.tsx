@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CheckIcon, SearchIcon } from '../electronics/workbench-icons';
 import { StudioIcon } from './StudioIcon';
+import { InspectorGrip, useStudioInspector } from './StudioPanels';
 import { studioArmConfig } from './studio-arm-config';
 import {
   STUDIO_ARM_SENSORS,
@@ -181,7 +182,10 @@ export function StudioAssemblyInspector({
   const [preview, setPreview] = useState<Gesture | null>(null);
   const [view, setView] = useState<StudioAssemblyView>('perspective');
   const requestedView = useRef(view);
-  const [dock, setDock] = useState(true);
+  const [dock, setDock, sharedPanels] = useStudioInspector(true);
+  useEffect(() => {
+    if (!dock) setFocusCard(null);
+  }, [dock]);
   const [libraryView, setLibraryView] = useState<'catalog' | 'assembly'>('catalog');
   const [status, setStatus] = useState<'webgl' | 'model' | null>(null);
   const [rendererAttempt, setRendererAttempt] = useState(0);
@@ -190,6 +194,7 @@ export function StudioAssemblyInspector({
     null,
   );
   const canvas = useRef<HTMLCanvasElement>(null);
+  const lost = useRef(false);
   const previews = useRef(new Map<StudioAssemblyId, HTMLCanvasElement>());
   const visiblePreviews = useRef(new Set<HTMLCanvasElement>());
   const viewport = useRef<StudioAssemblyViewport | null>(null);
@@ -277,9 +282,13 @@ export function StudioAssemblyInspector({
   useEffect(() => {
     const element = canvas.current;
     if (!element) return;
+    lost.current = false;
     const restore = () => setRendererAttempt((attempt) => attempt + 1);
     const lose = (event: Event) => {
       event.preventDefault();
+      lost.current = true;
+      element.dataset.assemblyReady = 'false';
+      viewport.current?.setActive(false);
       setStatus('webgl');
     };
     element.addEventListener('webglcontextlost', lose);
@@ -306,6 +315,11 @@ export function StudioAssemblyInspector({
   }, [rendererAttempt]);
 
   useEffect(() => {
+    if (active && lost.current) {
+      // A discarded background context may never fire a restored event.
+      setRendererAttempt((attempt) => attempt + 1);
+      return;
+    }
     viewport.current?.setActive(active);
   }, [active, rendererAttempt]);
 
@@ -319,11 +333,11 @@ export function StudioAssemblyInspector({
 
   useEffect(() => {
     const viewer = viewport.current;
-    if (!active || !viewer) return;
+    if (!active || !viewer || lost.current) return;
     let current = true;
     setStatus(null);
     void viewer.display(id, arm, roverSettings, roverSlot ?? undefined, centerMass).catch(() => {
-      if (current) setStatus('model');
+      if (current && !lost.current) setStatus('model');
     });
     return () => {
       current = false;
@@ -612,10 +626,11 @@ export function StudioAssemblyInspector({
       return;
     }
     const slot = viewport.current?.pickSlot(clientX, clientY);
+    setRoverSlot(slot ?? null);
     if (slot) {
-      setRoverSlot(slot);
       setDock(true);
-      showLibrary('assembly');
+      setShowSearch(false);
+      showLibrary(roverMode === 'move' ? 'assembly' : 'catalog');
     }
   }
 
@@ -760,20 +775,22 @@ export function StudioAssemblyInspector({
           </button>
         </div>
       </div>
-      <button
-        className="studio-assembly-dock-toggle"
-        type="button"
-        aria-expanded={dock}
-        aria-controls="studio-assembly-library"
-        aria-label="Показать или скрыть компоненты"
-        title="Показать или скрыть компоненты"
-        onClick={() => {
-          setFocusCard(null);
-          setDock((value) => !value);
-        }}
-      >
-        <StudioIcon name="panel" />
-      </button>
+      {!sharedPanels && (
+        <button
+          className="studio-assembly-dock-toggle"
+          type="button"
+          aria-expanded={dock}
+          aria-controls="studio-assembly-library"
+          aria-label="Показать или скрыть компоненты"
+          title="Показать или скрыть компоненты"
+          onClick={() => {
+            setFocusCard(null);
+            setDock((value) => !value);
+          }}
+        >
+          <StudioIcon name="panel" />
+        </button>
+      )}
     </div>
   );
 
@@ -931,6 +948,7 @@ export function StudioAssemblyInspector({
           )}
           {active && <div ref={setPartCardHost} className="studio-part-card-host" />}
         </div>
+        {active && <InspectorGrip controls="studio-assembly-library" />}
         <aside
           id="studio-assembly-library"
           className="studio-assembly-library"
@@ -952,6 +970,16 @@ export function StudioAssemblyInspector({
             >
               <SearchIcon width={16} height={16} />
             </button>
+            <button
+              type="button"
+              className="studio-garage-create"
+              disabled={running}
+              aria-label="Создать своего робота"
+              title="Создать своего робота"
+              onClick={() => showGarage('create')}
+            >
+              <span aria-hidden="true">+</span>
+            </button>
           </div>
           {!rover && showSearch && (
             <input
@@ -970,6 +998,7 @@ export function StudioAssemblyInspector({
                   <button
                     type="button"
                     key={preset.id}
+                    data-model={preset.id}
                     aria-label={'Рассмотреть: ' + preset.label}
                     disabled={running}
                     aria-pressed={!copy && id === preset.id}
@@ -1008,17 +1037,6 @@ export function StudioAssemblyInspector({
                     <small>{preset.description}</small>
                   </button>
                 ))}
-                <button
-                  type="button"
-                  className="studio-garage-create"
-                  disabled={running}
-                  aria-label="Создать своего робота"
-                  onClick={() => showGarage('create')}
-                >
-                  <span aria-hidden="true">+</span>
-                  <strong>Создать своего</strong>
-                  <small>Шасси или копия</small>
-                </button>
               </div>
             </section>
           ) : null}
@@ -1087,7 +1105,10 @@ export function StudioAssemblyInspector({
             <button
               type="button"
               aria-pressed={libraryView === 'catalog'}
-              onClick={() => showLibrary('catalog')}
+              onClick={() => {
+                setRoverSlot(null);
+                showLibrary('catalog');
+              }}
             >
               <StudioIcon name="catalog" />
               Каталог
@@ -1095,10 +1116,19 @@ export function StudioAssemblyInspector({
             <button
               type="button"
               aria-pressed={libraryView === 'assembly'}
-              onClick={() => showLibrary('assembly')}
+              aria-label="Сборка"
+              onClick={() => {
+                setRoverSlot(null);
+                showLibrary('assembly');
+              }}
             >
               <StudioIcon name="spread" />
               Сборка
+              {inspection && (
+                <small aria-hidden="true">
+                  {inspection.slots.filter((slot) => slot.installed).length}
+                </small>
+              )}
             </button>
             {rover && <div className="studio-assembly-category-host" ref={setCategoryHost} />}
           </div>

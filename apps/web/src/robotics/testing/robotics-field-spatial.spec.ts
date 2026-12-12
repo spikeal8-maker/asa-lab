@@ -54,6 +54,7 @@ vi.mock('three', async (original) => ({
     }
     render = rendererFailure.render;
     dispose = rendererFailure.dispose;
+    forceContextLoss() {}
     setPixelRatio() {}
     setClearColor() {}
     setSize() {}

@@ -65,7 +65,14 @@ import {
 } from './robotics-program-presets';
 
 import './robotics.css';
+import {
+  InspectorGrip,
+  StudioPanelContext,
+  StudioWiringInspector,
+  useStudioPanels,
+} from './StudioPanels';
 import './studio-shell.css';
+import './studio-panels.css';
 
 const RobotFieldSpatialView = lazy(() => import('./RobotFieldSpatialView'));
 
@@ -527,7 +534,7 @@ export function RoboticsWorkspace({
   const [previewOpen, setPreviewOpen] = useStudioDisclosure(projectId, 'mobile-program-field');
   const [dockCollapsed, setDockCollapsed] = useStudioDisclosure(projectId, 'mobile-field-folded');
   const previewToggle = useRef<HTMLButtonElement>(null);
-  const compactSplit = simpleProgram ? studioCompact : split && workspaceWidth < 1024;
+  const compactSplit = simple ? simpleProgram && studioCompact : split && workspaceWidth < 1024;
   const [pane, setPane] = useState<'editor' | 'field'>('editor');
   const paneLayout = useRef({ section, pane, compactSplit, observationSubject });
   paneLayout.current = { section, pane, compactSplit, observationSubject };
@@ -537,11 +544,15 @@ export function RoboticsWorkspace({
   const editorVisible = split && (mobileProgram || !compactSplit || pane === 'editor');
   const observationVisible = mobileProgram
     ? previewOpen
-    : split && (compactSplit ? pane === 'field' : observerOpen);
+    : split && !(simple && studioCompact) && (compactSplit ? pane === 'field' : observerOpen);
   const narrowObserver = simple ? studioCompact : workspaceWidth < 1024;
   const sideVisible = split ? observationVisible : narrowObserver ? mobileMonitor : observerOpen;
+  // Studio uses one live field in the editor and every linked view. Recreating
+  // a mini scene on every visit exhausts the browser's WebGL context pool.
+  const robotObserver = simple && section === 'robot';
   const fieldVisible =
     section === 'field' ||
+    (robotObserver && sideVisible) ||
     (observationVisible && (mobileProgram || observationSubject !== 'robot'));
   const robotVisible =
     section === 'robot' ||
@@ -559,15 +570,21 @@ export function RoboticsWorkspace({
     Math.min(ROBOTICS_OBSERVATION_MAX, workspaceWidth - ROBOTICS_FIELD_MIN),
   );
   const observationWidth = Math.min(observationPreference, observationMaximum);
-  const paneWidth = electronicsObserver ? observationWidth : split ? editorWidth : sideWidth;
-  const paneMinimum = electronicsObserver
+  const dedicatedObserver = electronicsObserver && !simple;
+  const paneWidth = dedicatedObserver
+    ? observationWidth
+    : section === 'program'
+      ? editorWidth
+      : sideWidth;
+  const panels = useStudioPanels(workspaceWidth, sideVisible ? paneWidth : 0);
+  const paneMinimum = dedicatedObserver
     ? ROBOTICS_OBSERVATION_MIN
-    : split
+    : section === 'program'
       ? ROBOTICS_EDITOR_MIN
       : ROBOTICS_SIDE_MIN;
-  const paneMaximum = electronicsObserver
+  const paneMaximum = dedicatedObserver
     ? observationMaximum
-    : split
+    : section === 'program'
       ? editorMaximum
       : Math.max(ROBOTICS_SIDE_MIN, Math.min(ROBOTICS_SIDE_MAX, Math.floor(workspaceWidth / 2)));
   const sideDragRef = useRef<{ pointerId: number; clientX: number; width: number } | null>(null);
@@ -610,8 +627,8 @@ export function RoboticsWorkspace({
   const lastPaneFocus = useRef<Partial<Record<'editor' | 'field', HTMLElement>>>({});
   function updateSideWidth(value: number): void {
     const width = Math.max(paneMinimum, Math.min(paneMaximum, Math.round(value)));
-    if (electronicsObserver) setObservationPreference(width);
-    else if (split) setEditorPreference(width);
+    if (dedicatedObserver) setObservationPreference(width);
+    else if (section === 'program') setEditorPreference(width);
     else setSideWidth(width);
   }
   function cancelSideDrag(): void {
@@ -824,7 +841,11 @@ export function RoboticsWorkspace({
     // Fit the read-only miniature independently from the full-size electronics tab.
     // The user's Arduino viewport is untouched.
     const host = stageHostRef.current;
-    if (!showCircuitPreview || !host) return;
+    if (
+      (!showCircuitPreview && !(simple && electronicsObserver && editorVisible && !mechanical)) ||
+      !host
+    )
+      return;
     let frame = 0;
     const fit = () => {
       window.cancelAnimationFrame(frame);
@@ -841,9 +862,18 @@ export function RoboticsWorkspace({
       observer?.disconnect();
       window.cancelAnimationFrame(frame);
     };
-  }, [showCircuitPreview, local.openRevision, local.robotProject.studioAssembly]);
+  }, [
+    showCircuitPreview,
+    simple,
+    electronicsObserver,
+    editorVisible,
+    mechanical,
+    local.openRevision,
+    local.robotProject.studioAssembly,
+  ]);
 
   useEffect(() => {
+    if (simple) return;
     const circuitKey = `${local.openRevision}:${simple}`;
     if (
       section !== 'electronics' ||
@@ -1435,7 +1465,7 @@ export function RoboticsWorkspace({
   );
   const observationViewport = !fieldVisible && robotVisible ? robotViewport : fieldViewport;
   const placeObservation = (content: ReactNode) =>
-    section === 'program' && observationViewport
+    (section === 'program' || robotObserver || (simple && mobileField)) && observationViewport
       ? createPortal(content, observationViewport)
       : content;
   const contextTools = (
@@ -1459,6 +1489,21 @@ export function RoboticsWorkspace({
         {mobileProgram && <span>Поле</span>}
       </button>
       {editorActions}
+      {simple && electronicsObserver && (
+        <div className="studio-scheme-tools">
+          <StudioIcon name="electronics" /> {mechanical ? 'Устройства и порты' : 'Готовая схема'}
+          {!mechanical && (
+            <button
+              type="button"
+              onClick={() => controller.fitSceneScaled(1)}
+              title="Показать схему целиком"
+              aria-label="Показать схему целиком"
+            >
+              <StudioIcon name="fit" />
+            </button>
+          )}
+        </div>
+      )}
       <div className="studio-toolbar-slot" ref={setToolsHost} />
     </div>
   );
@@ -1511,6 +1556,25 @@ export function RoboticsWorkspace({
           <span>Сброс</span>
         </button>
       </div>
+      {simple && section !== 'program' && !mobileField && (
+        <button
+          type="button"
+          className="studio-inspector-toggle"
+          aria-expanded={panels.open}
+          aria-controls={
+            section === 'robot'
+              ? 'studio-assembly-library'
+              : section === 'field'
+                ? 'robotics-field-catalog'
+                : 'studio-wiring-inspector'
+          }
+          aria-label="Показать или скрыть компоненты"
+          title="Показать или скрыть компоненты"
+          onClick={() => panels.setOpen((open) => !open)}
+        >
+          <StudioIcon name="panel" />
+        </button>
+      )}
     </section>
   );
 
@@ -1562,8 +1626,10 @@ export function RoboticsWorkspace({
     </div>
   );
 
-  return (
+  const lab = (
     <main
+      data-studio={simple}
+      data-inspector-open={panels.open}
       className="robotics-lab studio-v29"
       data-testid="robotics-lab"
       data-section={section}
@@ -1639,9 +1705,10 @@ export function RoboticsWorkspace({
             '--studio-left':
               section === 'program'
                 ? `${workspaceWidth - editorWidth}px`
-                : electronicsObserver
+                : dedicatedObserver
                   ? `${observationWidth}px`
                   : `${sideWidth}px`,
+            '--studio-right': `${panels.width}px`,
             '--studio-monitor-ratio': `${observerRatio}%`,
           } as CSSProperties
         }
@@ -1703,6 +1770,7 @@ export function RoboticsWorkspace({
           onPointerDownCapture={() => ownPane('field')}
           onKeyDown={electronicsObserver ? undefined : fieldKeys}
           className="robotics-panel robotics-field-panel"
+          data-monitor={simple && section !== 'field' && !mobileProgram}
           role={section === 'field' ? 'tabpanel' : 'region'}
           id="robotics-panel-field"
           aria-label={section === 'field' ? undefined : 'Поле'}
@@ -1726,20 +1794,53 @@ export function RoboticsWorkspace({
               </button>
             </div>
           )}
+          {simple && section !== 'field' && !mobileProgram && (
+            <div className="studio-monitor-header">
+              <StudioIcon name="catalog" width={16} height={16} />
+              <span>
+                {sourceWorld.field.balls.length +
+                  sourceWorld.field.obstacles.length +
+                  (sourceWorld.field.bodies?.length ?? 0) +
+                  (sourceWorld.field.visuals?.length ?? 0) +
+                  new Set(sourceWorld.field.floorMarks.map((mark) => mark.groupId ?? mark.id))
+                    .size}{' '}
+                предм.
+              </span>
+              <span>{running ? 'Выполняется' : 'Готово'}</span>
+              <span>{number(worldState.atMicroseconds / 1_000_000)} с</span>
+              <button
+                type="button"
+                aria-label="Открыть редактор поля"
+                title="Открыть редактор поля"
+                onClick={() => navigate('field')}
+              >
+                <StudioIcon name="expand" width={15} height={15} />
+              </button>
+              <button
+                type="button"
+                aria-label="Скрыть связанные виды"
+                title="Скрыть связанные виды"
+                onClick={toggleObserver}
+              >
+                −
+              </button>
+            </div>
+          )}
           <RobotFieldEditor
             circuitPing={circuitPing}
             studioAssembly={fieldAssembly}
+            studioMode={simple}
             mobileDock={
               mobileField ? { collapsed: dockCollapsed, setCollapsed: setDockCollapsed } : undefined
             }
             allowExport={allowDistribution}
             active={fieldVisible}
-            compactDock={split}
-            observation={split}
+            compactDock={split || robotObserver}
+            observation={split || robotObserver}
             toolbarHost={section === 'field' ? toolsHost : null}
             viewportRef={setFieldViewport}
             interactionKey={`${section}:${pane}:${observationSubject}:${paneWidth}`}
-            interactive={shortcutOwner === 'field' || (!split && fieldVisible)}
+            interactive={!robotObserver && (shortcutOwner === 'field' || (!split && fieldVisible))}
             sourceSchemaVersion={local.robotProject.schemaVersion}
             onUpgradeField={local.enableExtendedField}
             world={sourceWorld}
@@ -1801,24 +1902,15 @@ export function RoboticsWorkspace({
           id="robotics-panel-electronics"
           aria-labelledby="robotics-tab-electronics"
           aria-owns={section === 'electronics' ? 'robotics-scheme' : undefined}
-          hidden={section !== 'electronics' || !editorVisible}
+          hidden={section !== 'electronics' || !editorVisible || (simple && !panels.open)}
         >
           <div className="robotics-panel-toolbar robotics-electronics-toolbar">
             {simple ? (
-              <div className="robotics-studio-wiring">
-                <span>
-                  {mechanical
-                    ? 'Устройства и порты · кинематика'
-                    : 'Готовая схема · только просмотр'}
-                </span>
-                <button
-                  type="button"
-                  className="robotics-button"
-                  onClick={() => navigate('program')}
-                >
-                  Открыть простой код
-                </button>
-              </div>
+              <StudioWiringInspector
+                project={displayedProject}
+                onRobot={() => navigate('robot')}
+                onProgram={() => navigate('program')}
+              />
             ) : (
               <RoboticsElectronicsToolbar
                 controller={controller}
@@ -1894,13 +1986,14 @@ export function RoboticsWorkspace({
             ) : null}
           </div>
         </section>
+        {simple && electronicsObserver && <InspectorGrip controls="studio-wiring-inspector" />}
         {placeObservation(
           <aside
             className="robotics-observation"
             aria-label="Наблюдение за роботом"
             hidden={section === 'robot' && !sideVisible}
           >
-            {section === 'robot' ? (
+            {section === 'robot' && !simple ? (
               <div className="robotics-mini-field">
                 <div className="robotics-panel-toolbar">
                   <h2>Поле</h2>
@@ -2024,6 +2117,19 @@ export function RoboticsWorkspace({
               {mechanical ? 'Порты ↗' : 'Открыть схему ↗'}
             </button>
           </div>
+          {simple && electronicsObserver && !mechanical && (
+            <>
+              <span className="studio-scheme-badge">Стандартная схема</span>
+              <button
+                type="button"
+                className="studio-scheme-connections"
+                onClick={() => panels.setOpen(true)}
+              >
+                Подключения
+              </button>
+              <span className="studio-scheme-note">Упрощённый режим · схема фиксирована</span>
+            </>
+          )}
           {simple && mechanical && fieldAssembly ? (
             <StudioHardwarePanel
               assembly={fieldAssembly}
@@ -2079,6 +2185,7 @@ export function RoboticsWorkspace({
                 <option value="circuit">Схема</option>
               </select>
               <span>{running ? 'Выполняется' : mechanical ? 'Кинематика' : 'Готово'}</span>
+              {simple && <span>{number(worldState.atMicroseconds / 1_000_000)} с</span>}
               <button
                 type="button"
                 title="Открыть редактор"
@@ -2174,5 +2281,8 @@ export function RoboticsWorkspace({
         />
       </div>
     </main>
+  );
+  return (
+    <StudioPanelContext.Provider value={simple ? panels : null}>{lab}</StudioPanelContext.Provider>
   );
 }

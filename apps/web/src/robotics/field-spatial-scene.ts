@@ -829,7 +829,7 @@ export function createFieldSpatialScene(
     new THREE.MeshBasicMaterial({
       color: startColor,
       transparent: true,
-      opacity: 0.36,
+      opacity: assembly ? 0.08 : 0.36,
       depthWrite: false,
     }),
     startX,
@@ -981,7 +981,7 @@ export function createFieldSpatialScene(
   range.frustumCulled = false;
   scene.add(range);
 
-  const outline = new THREE.Box3Helper(new THREE.Box3(), 0x00697e);
+  const outline = new THREE.Box3Helper(new THREE.Box3(), assembly ? 0x4863ff : 0x00697e);
   outline.visible = false;
   scene.add(outline);
   const poseBounds = new THREE.Box3();
@@ -1323,6 +1323,76 @@ export function createRobotSpatialScene(
     dispose: () => {
       disposeStudioRobotModel(robot);
       disposeSpatialResources(scene);
+    },
+  };
+}
+
+/** Use the same meshes, finish and proportions as the field, including the
+ * labelled football panels and aluminium rims. Only one preview is live. */
+export function createCatalogViewport(
+  canvas: HTMLCanvasElement,
+  item: (typeof FIELD_CATALOG)[number],
+) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  const stage = new THREE.Scene();
+  const origin = { xMeters: 0, yMeters: 0 };
+  const subject =
+    item.kind === 'wall'
+      ? createWall(buildCatalogWall(item.id, origin, item))
+      : item.kind === 'ball'
+        ? createBall(buildCatalogBall(item.id, origin, item))
+        : createBody(buildCatalogBody(item.kind, item.id, origin, item));
+  const bounds = new THREE.Box3().setFromObject(subject);
+  const target = bounds.getCenter(new THREE.Vector3());
+  const radius = bounds.getSize(new THREE.Vector3()).length() * 0.58;
+  const sun = new THREE.DirectionalLight(0xfffcf6, 2);
+  sun.position.set(-1, -1, 2.3);
+  stage.add(new THREE.HemisphereLight(0xffffff, 0xc1c8d2, 1.7), sun, subject);
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.001, 12);
+  camera.up.set(0, 0, 1);
+  let azimuth = 0.6;
+  let elevation = 0.53;
+  function draw() {
+    const width = canvas.clientWidth,
+      height = canvas.clientHeight;
+    if (!width || !height || renderer.getContext().isContextLost()) return;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(width, height, false);
+    camera.top = Math.max(1, height / width) * radius;
+    camera.bottom = -camera.top;
+    camera.right = (camera.top * width) / height;
+    camera.left = -camera.right;
+    camera.position
+      .set(
+        Math.sin(azimuth) * Math.cos(elevation),
+        -Math.cos(azimuth) * Math.cos(elevation),
+        Math.sin(elevation),
+      )
+      .multiplyScalar(2)
+      .add(target);
+    camera.lookAt(target);
+    camera.updateProjectionMatrix();
+    renderer.render(stage, camera);
+    canvas.dataset.angle = azimuth.toFixed(3);
+  }
+  const resize = new ResizeObserver(draw);
+  resize.observe(canvas);
+  canvas.addEventListener('webglcontextrestored', draw);
+  draw();
+  return {
+    orbit(dx: number, dy: number) {
+      azimuth -= dx * 0.018;
+      elevation = THREE.MathUtils.clamp(elevation + dy * 0.018, -1.53, 1.53);
+      draw();
+    },
+    dispose() {
+      resize.disconnect();
+      canvas.removeEventListener('webglcontextrestored', draw);
+      disposeSpatialResources(subject);
+      renderer.dispose();
+      queueMicrotask(() => {
+        if (!canvas.isConnected) renderer.forceContextLoss();
+      });
     },
   };
 }

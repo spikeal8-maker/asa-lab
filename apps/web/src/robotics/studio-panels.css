@@ -1,0 +1,1212 @@
+/* Same two outside controls and seven-pixel handles on the three workspaces. */
+.studio-v29[data-studio='true']:not([data-section='program'])
+  .robotics-unified-header.workbench-header {
+  --studio-run-width: 316px;
+}
+.studio-v29 .robotics-run-bar .studio-inspector-toggle,
+.studio-v29 .studio-scheme-tools button {
+  order: 10;
+  display: grid;
+  place-items: center;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--studio-line);
+  border-radius: 6px;
+  background: white;
+  color: var(--studio-ink);
+  cursor: pointer;
+}
+.studio-v29 .robotics-run-bar .studio-inspector-toggle[aria-expanded='true'] {
+  color: var(--studio-blue, #4059ee);
+  border-color: #cdd8ff;
+  background: #e9eeff;
+}
+.studio-inspector-grip {
+  width: 7px;
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  cursor: col-resize;
+  touch-action: none;
+  align-self: stretch;
+  z-index: 5;
+}
+.studio-inspector-grip::after {
+  content: '';
+  width: 3px;
+  height: 28px;
+  background: radial-gradient(circle, #d5deed 1.4px, transparent 1.6px) center/3px 6px;
+}
+.studio-inspector-grip:is(:focus-visible, :hover, :active)::after {
+  background: #4864ef;
+  border-radius: 4px;
+}
+.studio-scheme-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #65759a;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.studio-wiring-inspector {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  color: var(--studio-ink);
+  background: white;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: normal;
+}
+.studio-wiring-inspector header,
+.studio-wiring-inspector section {
+  padding: 15px;
+  border-bottom: 1px solid var(--studio-line);
+}
+.studio-wiring-inspector header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.studio-wiring-inspector header button {
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+}
+.studio-wiring-inspector :is(h2, h3) {
+  font-size: 15px;
+  font-weight: 650;
+  margin: 0;
+}
+.studio-wiring-inspector p {
+  border: 1px solid var(--studio-line);
+  background: #f5f7fc;
+  padding: 10px;
+  border-radius: 8px;
+  color: #546589;
+  margin: 0;
+}
+.studio-wiring-inspector dl {
+  display: grid;
+  gap: 7px;
+  margin: 12px 0 0;
+}
+.studio-wiring-inspector dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.studio-wiring-inspector dt {
+  color: #57678b;
+}
+.studio-wiring-inspector dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.studio-wiring-program {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 34px;
+  background: #f1f3fa;
+  border: 0;
+  border-radius: 6px;
+  width: calc(100% - 30px);
+  margin: 15px;
+  cursor: pointer;
+  color: inherit;
+}
+.studio-v29[data-studio='true'] .robotics-workspace .robotics-electronics-panel:not([hidden]) {
+  display: block;
+  height: auto;
+  z-index: 3;
+  border: 1px solid var(--studio-line);
+  border-radius: 9px;
+}
+.studio-v29[data-studio='true'] .robotics-electronics-panel > .robotics-electronics-toolbar {
+  display: block;
+  min-height: 0;
+  height: 100%;
+  max-height: none;
+  overflow: hidden;
+  padding: 0;
+}
+.studio-v29[data-studio='true'] .robotics-schematic.editing {
+  position: relative;
+}
+.studio-scheme-badge,
+.studio-scheme-connections,
+.studio-scheme-note {
+  position: absolute;
+  z-index: 2;
+  top: 12px;
+  left: 15px;
+  padding: 8px 10px;
+  background: white;
+  border: 1px solid var(--studio-line);
+  border-radius: 7px;
+  font: 500 12px/1.3 var(--studio-header-font, Arial, sans-serif);
+  color: #546589;
+}
+.studio-scheme-badge::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  background: #26b890;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+.studio-scheme-connections {
+  left: auto;
+  right: 12px;
+  cursor: pointer;
+}
+.studio-scheme-note {
+  top: auto;
+  bottom: 10px;
+  left: 4px;
+  background: transparent;
+  border: 0;
+  pointer-events: none;
+}
+@media (min-width: 901px) {
+  .studio-v29[data-studio='true'][data-section='robot']
+    .robotics-workspace
+    > .robotics-robot-panel {
+    border: 0;
+    background: transparent;
+  }
+  .studio-v29[data-studio='true'] .studio-assembly-inspector {
+    background: transparent;
+  }
+  .studio-v29[data-studio='true'] .studio-assembly-stage,
+  .studio-v29[data-studio='true'] .studio-assembly-library {
+    border: 1px solid var(--studio-line);
+    border-radius: 10px;
+  }
+  .studio-v29[data-studio='true'] .studio-assembly-library {
+    scrollbar-width: thin;
+    scrollbar-gutter: auto;
+    padding: 9px;
+  }
+  .studio-v29[data-studio='true'] .studio-assembly-content[data-dock='true'],
+  .studio-v29[data-studio='true'][data-section='field']
+    .robotics-field-editor-body[data-properties-open='true'] {
+    grid-template-columns: minmax(0, 1fr) 7px var(--studio-right);
+    gap: 0;
+  }
+  .studio-v29[data-studio='true'][data-section='field']
+    .robotics-field-editor-body[data-properties-open='false'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .studio-v29[data-studio='true'][data-section='field']
+    .robotics-field-editor-body[data-properties-open='true']
+    > .robotics-scene-inspector:not([hidden]) {
+    grid-area: 1/3;
+    margin: 0;
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .studio-v29[data-studio='true'] .robotics-field-editor-body > .studio-inspector-grip {
+    grid-area: 1/2;
+  }
+  .studio-v29[data-studio='true'][data-section='electronics']
+    .robotics-workspace
+    > .robotics-schematic.editing {
+    margin: 0;
+    grid-area: 1/3/-1/4;
+  }
+  .studio-v29[data-studio='true'][data-section='electronics'][data-inspector-open='true']
+    .robotics-workspace
+    > .robotics-schematic.editing {
+    margin-right: calc(7px + var(--studio-right));
+  }
+  .studio-v29[data-studio='true'][data-section='electronics']
+    .robotics-workspace
+    > .robotics-electronics-panel {
+    grid-area: 1/3/-1/4;
+    width: var(--studio-right);
+    justify-self: end;
+  }
+  .studio-v29[data-studio='true'] .robotics-workspace > .studio-inspector-grip {
+    grid-area: 1/3/-1/4;
+    justify-self: end;
+    margin-right: var(--studio-right);
+  }
+  .studio-v29[data-studio='true'][data-section='electronics'] .robotics-observation-switch {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .studio-inspector-grip {
+    display: none;
+  }
+  .studio-v29[data-studio='true'][data-section='electronics'] .robotics-workspace {
+    padding: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 0;
+  }
+  .studio-v29[data-studio='true'][data-section='electronics']
+    .robotics-workspace
+    > .robotics-schematic.editing {
+    grid-area: 1/1;
+    margin: 0;
+    border-radius: 0;
+  }
+  .studio-v29[data-studio='true'][data-section='electronics']
+    .robotics-workspace
+    > .robotics-electronics-panel:not([hidden]) {
+    grid-area: 2/1;
+    height: min(192px, 32dvh);
+    border-radius: 0;
+  }
+  .studio-v29[data-studio='true'][data-section='electronics'] .studio-observer-toggle {
+    display: none;
+  }
+  .studio-wiring-inspector header,
+  .studio-wiring-inspector section {
+    padding: 10px;
+  }
+  .studio-scheme-badge,
+  .studio-scheme-connections,
+  .studio-scheme-note {
+    font-size: 11px;
+    left: 6px;
+  }
+  .studio-scheme-connections {
+    left: auto;
+    right: 6px;
+  }
+}
+
+.studio-v29 .studio-assembly-library-heading > h2 {
+  flex: 1;
+}
+.studio-v29 .studio-assembly-library-heading button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  background: transparent;
+  border-color: transparent;
+}
+.studio-v29 .studio-assembly-library-heading .studio-garage-create > span {
+  color: var(--studio-ink);
+  font: 300 21px/1 Arial;
+}
+.studio-assembly-library-switch small {
+  font-size: 11px;
+  font-weight: 400;
+}
+.studio-v29 .studio-assembly-library-switch small {
+  color: #4560b2;
+}
+.studio-v29 .studio-assembly-library .studio-rover-card-list button[aria-pressed='true'] {
+  border-color: #4864ef;
+  box-shadow: inset 0 0 0 1px #4864ef;
+}
+.studio-part-card .studio-rover-part-detail {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  padding: 0;
+}
+.studio-part-card .studio-rover-part-detail header {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 38px;
+  min-width: 0;
+  gap: 4px;
+}
+.studio-part-card .studio-rover-part-detail header h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.studio-part-card .studio-rover-part-detail .studio-part-card-actions {
+  display: flex;
+  flex: none;
+}
+.studio-part-card .studio-rover-part-detail .studio-part-card-actions button {
+  width: 24px;
+  min-width: 24px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+.studio-part-card:not([data-expanded='true'])
+  .studio-rover-part-detail
+  .studio-rover-preview-large {
+  max-width: 100%;
+  height: 140px;
+}
+.studio-part-card .studio-part-card-spec {
+  margin: 0;
+  height: 32px;
+  display: grid;
+  place-items: center;
+}
+.studio-part-card:not([data-expanded='true']) .studio-part-card-footer {
+  padding: 8px;
+}
+@media (min-width: 901px) {
+  .studio-v29 .studio-assembly-library-heading {
+    height: 38px;
+    padding: 0 0 8px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 8px;
+    border-bottom: 1px solid var(--studio-line);
+  }
+  .studio-v29 .studio-assembly-library .studio-assembly-cards {
+    display: grid;
+    grid-template-rows: 138px 132px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    grid-auto-columns: calc(50% - 4px);
+    grid-auto-flow: column;
+    overflow: auto hidden;
+    scrollbar-width: none;
+    scroll-snap-type: x proximity;
+  }
+  .studio-v29 .studio-assembly-library .studio-assembly-cards > button {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    min-width: 0;
+    height: 100%;
+    padding: 0;
+    overflow: hidden;
+    scroll-snap-align: start;
+  }
+  .studio-v29 .studio-assembly-cards:has(button:nth-child(4)) button[data-model='round'] {
+    grid-area: 1/2;
+  }
+  .studio-v29 .studio-assembly-cards:has(button:nth-child(4)) button[data-model='arm-articulated'] {
+    grid-area: 2/1;
+  }
+  .studio-v29 .studio-assembly-cards:has(button:nth-child(4)) button[data-model='arm-parallel'] {
+    grid-area: 2/2;
+  }
+  .studio-v29 .studio-assembly-library .studio-assembly-cards:has(button:only-child) {
+    grid-template-rows: 138px;
+  }
+  .studio-v29 .studio-assembly-library .studio-assembly-cards button .studio-assembly-card-preview {
+    height: 86px;
+    min-height: 86px;
+    background: #f5f7fb;
+  }
+  .studio-v29 .studio-assembly-cards button[data-model^='arm-'] .studio-assembly-card-preview {
+    height: 72px;
+    min-height: 72px;
+  }
+  .studio-v29 .studio-assembly-library .studio-assembly-cards :is(strong, small) {
+    margin: 0;
+    max-width: 100%;
+    padding: 2px 6px;
+    line-height: 1.28;
+    text-align: left;
+  }
+  .studio-v29 .studio-assembly-library .studio-assembly-cards strong {
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .studio-v29 .studio-assembly-library .studio-assembly-cards button[data-model^='arm-'] strong {
+    font-size: 11px;
+    white-space: normal;
+  }
+  .studio-v29 .studio-assembly-library .studio-assembly-cards small {
+    font-size: 11px;
+    color: #607095;
+  }
+}
+@media (max-width: 900px) {
+  .studio-part-card:not([data-expanded='true'])
+    .studio-rover-part-detail
+    .studio-rover-preview-large {
+    height: 106px;
+  }
+  .studio-v29 .studio-assembly-library-heading {
+    display: flex;
+    gap: 1px;
+  }
+}
+.studio-v29[data-studio='true'] .studio-assembly-library-heading .studio-garage-create {
+  min-height: 0;
+  height: 28px;
+  min-width: 28px;
+  width: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.studio-v29[data-studio='true'] .studio-assembly-stage .studio-part-card-host {
+  background: transparent;
+}
+.studio-v29[data-studio='true'] .studio-assembly-stage .studio-part-card-host .studio-part-card {
+  overflow-x: hidden;
+}
+.studio-v29[data-studio='true'] .robotics-schematic.editing .robotics-workbench {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.studio-v29[data-studio='true'] .robotics-workspace .robotics-schematic.editing {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+}
+.studio-v29[data-studio='true']
+  .robotics-workspace
+  .robotics-schematic.editing
+  .robotics-workbench {
+  height: 100%;
+}
+.studio-v29[data-studio='true']
+  .robotics-workspace
+  .robotics-schematic.editing
+  .robotics-preview-heading {
+  display: none;
+}
+.studio-v29[data-studio='true'] .robotics-schematic.editing .studio-hardware {
+  height: 100%;
+}
+.studio-v29[data-studio='true'] .studio-rover-card-list button .studio-rover-preview {
+  height: 102px;
+  max-height: none;
+}
+.studio-v29[data-studio='true'] .studio-assembly-tool-scroll .studio-rover-toolbar,
+.studio-v29[data-studio='true'] .studio-assembly-tool-scroll .studio-assembly-views {
+  display: contents;
+}
+.studio-v29[data-studio='true']
+  .studio-assembly-tool-scroll
+  .studio-rover-toolbar
+  > :nth-child(n + 4) {
+  order: 2;
+}
+.studio-v29[data-studio='true']
+  .studio-assembly-tool-scroll
+  .studio-assembly-views
+  > :is(:nth-child(4), :nth-child(5)) {
+  order: 4;
+}
+.studio-v29[data-studio='true']
+  .studio-assembly-tool-scroll
+  .studio-assembly-views
+  > :nth-child(1) {
+  margin-left: 7px;
+}
+.studio-v29[data-studio='true'] .studio-assembly-tool-scroll .studio-rover-toolbar > :nth-child(4) {
+  margin-left: 7px;
+}
+.studio-v29[data-studio='true'] .studio-assembly-tool-scroll .studio-garage-power {
+  order: 6;
+}
+.studio-v29[data-studio='true'] .studio-assembly-tool-scroll > select {
+  width: 190px;
+  flex-shrink: 0;
+}
+@media (max-width: 900px) {
+  .studio-v29[data-studio='true'] .studio-rover-card-list button .studio-rover-preview {
+    height: 76px;
+  }
+}
+@media (max-width: 760px) {
+  .studio-v29.robotics-lab[data-studio='true']:not([data-section='program'])
+    .robotics-unified-header.workbench-header {
+    grid-template-rows: 32px 30px 33px 33px;
+    height: 129px;
+    min-height: 129px;
+    max-height: 129px;
+    grid-template-columns: minmax(0, 1fr) max-content max-content 32px 26px;
+    padding-inline: 5px;
+  }
+  .studio-v29[data-studio='true']:not([data-section='program'])
+    .robotics-unified-header
+    .studio-context-toolbar {
+    grid-area: 3/1/4/-1;
+    align-items: center;
+    min-height: 0;
+    height: 33px;
+    padding: 2px 0 0;
+    margin: 0;
+  }
+  .studio-v29[data-studio='true']:not([data-section='program'])
+    .robotics-unified-header
+    .robotics-run-bar {
+    grid-area: 4/1/5/-1;
+    width: 100%;
+    height: 33px;
+    min-height: 0;
+    gap: 4px;
+    padding: 0;
+    justify-content: flex-end;
+  }
+  .studio-v29[data-studio='true']:not([data-section='program'])
+    .robotics-unified-header
+    .robotics-run-bar
+    .robotics-run-buttons
+    .robotics-button {
+    width: 28px;
+    height: 29px;
+    min-width: 28px;
+  }
+  .studio-v29[data-studio='true']:not([data-section='program'])
+    .robotics-run-bar
+    .studio-inspector-toggle {
+    width: 32px;
+    flex-basis: 32px;
+    height: 30px;
+  }
+  .studio-v29[data-studio='true']:not([data-section='program'])
+    .robotics-run-bar
+    .robotics-run-readout {
+    margin-right: auto;
+  }
+  .studio-v29[data-studio='true'][data-section='robot']
+    .robotics-unified-header
+    .studio-assembly-tools[data-hosted='true'] {
+    padding: 0 0 0 65px;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .studio-v29[data-studio='true'][data-section='robot'] .studio-assembly-tool-scroll > select {
+    position: static;
+    width: 160px;
+    min-width: 120px;
+  }
+  .studio-v29[data-studio='true'][data-section='robot'] .studio-assembly-tool-scroll {
+    display: flex;
+    align-items: center;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 2px;
+  }
+  .studio-v29[data-studio='true'][data-section='robot'] .studio-assembly-tool-scroll button {
+    flex-shrink: 0;
+  }
+  .studio-v29[data-studio='true'][data-section='field']
+    .studio-context-toolbar
+    > .studio-observer-toggle {
+    display: none;
+  }
+  .studio-v29[data-studio='true'][data-section='field']
+    .studio-toolbar-slot
+    > .robotics-field-toolbar {
+    height: 32px;
+    min-height: 0;
+    padding: 0;
+    display: flex;
+    flex-flow: row nowrap;
+    overflow: auto hidden;
+    scrollbar-width: none;
+    gap: 3px;
+  }
+  .studio-v29[data-studio='true'][data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-toolbar
+    :is(
+      .robotics-field-toolbar-scroll,
+      .robotics-field-view-tools,
+      .robotics-field-toolbar-primary
+    ) {
+    display: contents;
+  }
+  .studio-v29[data-studio='true'][data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-toolbar
+    .robotics-field-history {
+    order: -7;
+  }
+  .studio-v29[data-studio='true'][data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-toolbar
+    .studio-field-select {
+    order: -6;
+  }
+  .studio-v29[data-studio='true'][data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-toolbar
+    .studio-field-pan {
+    order: -5;
+  }
+  .studio-v29[data-studio='true'][data-section='field'] .studio-toolbar-slot .studio-field-actions {
+    display: flex;
+    order: -4;
+    gap: 2px;
+    align-items: center;
+  }
+  .studio-v29[data-studio='true'][data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-toolbar
+    :is(button, .robotics-grid-toggle) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 28px;
+    width: 28px;
+    height: 28px;
+    min-height: 0;
+    min-width: 0;
+    padding: 0;
+    border-radius: 6px;
+    align-self: center;
+  }
+  .studio-v29[data-studio='true'][data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-toolbar
+    button
+    > span {
+    display: none;
+  }
+  .studio-v29[data-studio='true'][data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-toolbar
+    button
+    svg {
+    display: block;
+    width: 17px;
+    height: 17px;
+  }
+  .studio-v29[data-studio='true'][data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-toolbar
+    .robotics-field-zoom {
+    order: 4;
+  }
+}
+
+.studio-v29 .studio-observer-toggle {
+  height: 28px;
+  min-height: 28px;
+}
+.studio-v29[data-studio='true'] .studio-assembly-library-heading .studio-garage-create > span {
+  height: auto;
+}
+.studio-v29[data-studio='true'] .studio-assembly-library-heading {
+  margin-right: 0;
+  gap: 2px;
+}
+.studio-v29[data-studio='true']
+  .studio-assembly-library
+  .studio-assembly-library-switch:has(.studio-assembly-category-host:not(:empty)) {
+  gap: 4px;
+}
+@media (min-width: 901px) {
+  .studio-v29 .studio-assembly-library .studio-assembly-cards {
+    grid-template-columns: repeat(2, calc(50% - 4px));
+  }
+  .studio-v29[data-studio='true']
+    .studio-assembly-library
+    .studio-assembly-cards
+    > button[data-model^='arm-']
+    .studio-assembly-card-preview {
+    height: 72px;
+    min-height: 72px;
+  }
+  .studio-v29
+    .studio-assembly-library
+    .studio-assembly-cards
+    > button
+    .studio-assembly-card-preview {
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+  }
+  .studio-v29 .studio-assembly-library .studio-assembly-cards > button :is(strong, small) {
+    display: block;
+    flex-shrink: 0;
+  }
+}
+@media (max-width: 900px) {
+  .studio-v29[data-studio='true']
+    .studio-assembly-library:has(.studio-assembly-library-heading button)
+    .studio-assembly-library-switch {
+    margin-inline-end: 62px;
+  }
+  .studio-v29[data-studio='true'] .studio-assembly-library .studio-assembly-category-host {
+    min-width: 0;
+  }
+  .studio-v29[data-studio='true'] .studio-assembly-library .studio-assembly-category-host select {
+    min-width: 0;
+    width: 100%;
+  }
+}
+@media (max-width: 760px) {
+  .studio-v29[data-studio='true']:not([data-section='program'])
+    .robotics-run-bar
+    .robotics-run-readout {
+    order: 0;
+    margin: 0 auto 0 0;
+  }
+  .studio-v29[data-studio='true']:not([data-section='program'])
+    .robotics-run-bar
+    .robotics-run-buttons {
+    order: 1;
+  }
+  .studio-v29[data-studio='true'][data-section='field']
+    .studio-context-toolbar
+    .studio-field-select
+    > svg {
+    display: block;
+  }
+  .studio-v29[data-studio='true'] .robotics-workspace .robotics-observation {
+    bottom: 8px;
+    top: auto;
+  }
+  .studio-v29[data-studio='true'][data-section='electronics']
+    .robotics-workspace
+    .robotics-observation {
+    display: none;
+  }
+}
+.studio-v29[data-studio='true'] .robotics-schematic.editing .workbench-stage-controls {
+  flex-direction: row;
+  align-items: center;
+  left: auto;
+  top: auto;
+  bottom: 10px;
+  right: 10px;
+  width: auto;
+}
+.studio-v29[data-studio='true']
+  .robotics-schematic.editing
+  .workbench-stage-controls
+  :is(button, span) {
+  width: 32px;
+  min-width: 0;
+  height: 32px;
+  padding: 4px;
+}
+.studio-v29[data-studio='true'] .robotics-schematic.editing .workbench-stage-controls button svg {
+  width: 16px;
+  height: 16px;
+}
+.studio-v29 .studio-object-card {
+  position: absolute;
+  z-index: 11;
+  right: 9px;
+  top: 9px;
+  width: min(306px, calc(100% - 18px));
+  max-height: calc(100% - 18px);
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--studio-line);
+  border-radius: 8px;
+  box-shadow: 0 10px 24px #26345120;
+  font:
+    500 12px/1.35 Inter,
+    'Segoe UI',
+    sans-serif;
+  color: #1b253e;
+}
+.studio-v29 .studio-object-card[data-expanded='true'] {
+  width: min(490px, calc(100% - 18px));
+}
+.studio-object-card > header,
+.studio-object-card > footer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  flex-shrink: 0;
+}
+.studio-object-card > header {
+  border-bottom: 1px solid var(--studio-line);
+}
+.studio-object-card > footer {
+  border-top: 1px solid var(--studio-line);
+  justify-content: flex-end;
+}
+.studio-object-card header strong {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.studio-object-card p {
+  margin: 5px 8px;
+}
+.studio-object-card :is(small, span) {
+  font-size: 11px;
+  color: #62718f;
+}
+.studio-object-card button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: #526486;
+  min-width: 22px;
+  height: 24px;
+  padding: 0 4px;
+  font-size: 12px;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.studio-object-card button:hover,
+.studio-object-card button:focus-visible {
+  background: #edf1ff;
+  color: #344ddb;
+}
+.studio-object-card button svg {
+  width: 15px;
+  height: 15px;
+}
+.studio-object-card button.studio-place-object {
+  width: 100%;
+  height: 28px;
+  background: #4862f0;
+  color: white;
+  font-weight: 600;
+}
+.studio-object-card button.studio-place-object span {
+  color: inherit;
+  font-size: 18px;
+}
+.studio-object-card > canvas {
+  width: 100%;
+  height: 106px;
+  flex: none;
+  display: block;
+  touch-action: none;
+  cursor: grab;
+  background: #f6f7fb;
+}
+.studio-object-card[data-expanded='true'] > canvas {
+  height: clamp(110px, 32vh, 270px);
+}
+.studio-object-card > canvas:active {
+  cursor: grabbing;
+}
+.studio-object-dimensions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.35fr);
+  gap: 4px;
+  padding: 6px;
+  flex-shrink: 0;
+}
+.studio-object-dimensions b {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 7px 5px;
+  background: #f4f6fb;
+  border-radius: 5px;
+  font-weight: 500;
+  color: #344468;
+}
+.studio-object-dimensions i {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 3px;
+  border: 1px solid #8797b5;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+.studio-v29[data-studio='true'] .robotics-field[data-render-layer='interaction'] .selected {
+  stroke-opacity: 0;
+}
+
+.studio-v29[data-studio='true']
+  .robotics-schematic.editing
+  .robotics-workbench.workbench-shell.library-collapsed {
+  --wb-library-width: 0px;
+  --wb-inspector-width: 0px;
+}
+.studio-v29[data-studio='true'] .robotics-schematic.editing .robotics-workbench .workbench-stage {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.studio-v29[data-studio='true'] .studio-part-card .studio-rover-preview-large {
+  clip-path: inset(0 round 5px);
+}
+@media (min-width: 901px) {
+  .studio-v29[data-studio='true'][data-section='field']
+    .studio-toolbar-slot
+    .robotics-field-toolbar
+    .studio-field-select
+    > span {
+    display: inline;
+  }
+}
+
+@media (min-width: 901px) {
+  .studio-v29.robotics-lab .robotics-workspace .robotics-field-panel[data-monitor='true'] {
+    position: relative;
+    display: grid;
+    grid-template-rows: 32px minmax(0, 1fr);
+    padding: 0;
+    border: 1px solid var(--studio-line);
+    border-radius: 9px;
+    overflow: hidden;
+  }
+  .studio-v29 .robotics-field-panel[data-monitor='true'] .studio-monitor-header {
+    height: 32px;
+    gap: 4px;
+    justify-content: space-between;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .studio-v29 .robotics-field-panel[data-monitor='true'] .studio-monitor-header button {
+    margin: 0;
+    width: 20px;
+    min-width: 20px;
+    height: 24px;
+    padding: 0;
+    display: grid;
+    place-items: center;
+  }
+  .studio-v29 .robotics-field-panel[data-monitor='true'] .studio-monitor-header span {
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+  .studio-v29.robotics-lab
+    .robotics-field-panel[data-monitor='true']
+    .robotics-field-toolbar[data-observation='true'] {
+    position: absolute;
+    z-index: 4;
+    top: 36px;
+    left: 4px;
+    width: 29px;
+    max-height: calc(100% - 42px);
+    flex-flow: column nowrap;
+    gap: 3px;
+    padding: 0;
+    overflow: auto;
+    scrollbar-width: none;
+    background: transparent;
+    border: none;
+  }
+  .studio-v29.robotics-lab
+    .robotics-field-panel[data-monitor='true']
+    .robotics-field-toolbar
+    :is(
+      .robotics-field-toolbar-primary,
+      .robotics-field-toolbar-scroll,
+      .robotics-field-view-tools,
+      .robotics-field-view-switch
+    ) {
+    display: contents;
+  }
+  .studio-v29.robotics-lab
+    .robotics-field-panel[data-monitor='true']
+    .robotics-field-toolbar
+    :is(.robotics-field-zoom, button span),
+  .studio-v29.robotics-lab
+    .robotics-field-panel[data-monitor='true']
+    :is(.robotics-field-stage-status, .robotics-side-scale) {
+    display: none;
+  }
+  .studio-v29.robotics-lab
+    .robotics-field-panel[data-monitor='true']
+    .robotics-field-toolbar[data-observation='true']
+    button {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0;
+    background: #fafbfeeb;
+    border-radius: 5px;
+    color: #51628d;
+  }
+  .studio-v29.robotics-lab
+    .robotics-field-panel[data-monitor='true']
+    .robotics-field-toolbar[data-observation='true']
+    button:is([aria-pressed='true'], :hover) {
+    background: #e8edff;
+    color: #425cee;
+  }
+  .studio-v29.robotics-lab
+    .robotics-field-panel[data-monitor='true']
+    .robotics-field-toolbar[data-observation='true']
+    button
+    svg {
+    display: block;
+    width: 17px;
+    height: 17px;
+  }
+  .studio-v29 .robotics-field-panel[data-monitor='true'] .robotics-field-editor-body {
+    grid-row: 2;
+    min-height: 0;
+  }
+}
+
+/* Keep the user's view controls outside the robot silhouette. */
+.studio-v29[data-studio='true'] .robotics-observation .robotics-status-popover:not([open]) summary {
+  font-size: 0;
+  display: grid;
+  place-items: center;
+  min-height: 28px;
+  min-width: 28px;
+  padding: 0;
+}
+.studio-v29[data-studio='true']
+  .robotics-observation
+  .robotics-status-popover:not([open])
+  summary::after {
+  content: 'ⓘ';
+  font: 16px/1 Arial;
+}
+.studio-v29[data-studio='true']
+  .robotics-workspace
+  .robotics-observation:has(.robotics-status-popover:not([open])) {
+  min-width: 0;
+  width: max-content;
+  top: auto;
+  bottom: 6px;
+  left: 6px;
+}
+.studio-v29[data-studio='true']
+  .robotics-field-panel[data-monitor='true']
+  .robotics-field-viewport
+  .robotics-observation:has(.robotics-status-popover:not([open])) {
+  bottom: 6px;
+}
+.studio-v29[data-studio='true'][data-section='field']
+  .studio-toolbar-slot
+  .robotics-field-view-switch
+  button[aria-label='Перспектива'] {
+  order: -1;
+}
+.studio-v29[data-studio='true'][data-section='field']
+  .studio-toolbar-slot
+  .robotics-field-view-switch
+  .studio-camera-follow {
+  order: 1;
+}
+.studio-v29[data-studio='true'][data-section='field']
+  .studio-toolbar-slot
+  .robotics-field-view-switch
+  .studio-camera-pilot {
+  order: 2;
+}
+
+@media (max-width: 900px) {
+  .studio-v29[data-studio='true'] [data-mobile-dock] .studio-field-summary {
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+  }
+  .studio-v29[data-studio='true'] [data-mobile-dock] .studio-field-selector {
+    min-height: 40px;
+    border: 1px solid var(--studio-line);
+    padding: 3px;
+    gap: 4px;
+  }
+  .studio-v29[data-studio='true'] [data-mobile-dock] .studio-field-thumb {
+    flex-basis: 36px;
+    height: 32px;
+  }
+  .studio-v29[data-studio='true'] [data-mobile-dock] .studio-field-thumb svg {
+    width: 28px;
+    height: 24px;
+  }
+  .studio-v29[data-studio='true'] [data-mobile-dock] .studio-field-current {
+    min-width: 0;
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 2px 6px;
+  }
+  .studio-v29[data-studio='true'] [data-mobile-dock] .studio-field-current :is(strong, small) {
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .studio-v29[data-studio='true']
+    [data-mobile-dock]
+    .studio-field-summary
+    .robotics-field-import-section {
+    min-width: 0;
+    width: auto;
+    flex: none;
+  }
+  .studio-v29[data-studio='true']
+    [data-mobile-dock]
+    .studio-field-summary
+    .robotics-field-file-actions {
+    flex-direction: row;
+    gap: 2px;
+  }
+  .studio-v29[data-studio='true']
+    [data-mobile-dock]
+    .studio-field-summary
+    .robotics-field-file-actions
+    button {
+    width: 28px;
+    min-width: 0;
+    height: 40px;
+  }
+  .studio-v29[data-studio='true'] [data-mobile-dock] .robotics-field-palette-card {
+    min-height: 138px;
+  }
+  .studio-v29[data-studio='true'] [data-mobile-dock] .robotics-field-palette-art {
+    height: 91px;
+    flex-basis: 91px;
+  }
+  .studio-v29[data-studio='true']
+    .robotics-field-viewport
+    > .robotics-observation:has(.robotics-status-popover:not([open])) {
+    bottom: 42px;
+    left: 6px;
+    top: auto;
+  }
+}
+@media (max-width: 360px) {
+  .studio-v29[data-studio='true'] [data-mobile-dock] .studio-field-thumb {
+    display: none;
+  }
+  .studio-v29[data-studio='true'] [data-mobile-dock] .studio-field-dock-toggle {
+    font-size: 11px;
+    padding: 0 2px;
+  }
+}
+.studio-v29[data-studio='true'] .robotics-field-viewport .robotics-side-scale {
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: #607499;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 3px;
+}
+.studio-v29[data-studio='true'] .robotics-field-viewport .robotics-side-scale-bar {
+  color: #7384a4;
+}
+.studio-v29[data-studio='true'] .robotics-field-toolbar[data-tracking] .robotics-field-zoom {
+  display: none;
+}

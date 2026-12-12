@@ -4,6 +4,7 @@ import './studio-field.css';
 import { StudioFieldThumbnail } from './StudioFieldThumbnail';
 import { FieldPanelIcon } from './FieldPanelIcon';
 import { StudioIcon } from './StudioIcon';
+import { InspectorGrip, StudioObjectCard, useStudioInspector } from './StudioPanels';
 import { fieldCatalogCards } from './field-catalog-view';
 import atlas from './assets/studio-field-catalog.json';
 import atlasUrl from './assets/studio-field-catalog.webp?url';
@@ -64,7 +65,11 @@ import {
   FIELD_CAMERA_NORMAL_MAGNIFICATION,
   fitFieldCamera,
 } from './field-camera';
-import type { FieldViewportControls, SpatialObjectPreview } from './RobotFieldSpatialView';
+import type {
+  FieldViewportControls,
+  SpatialObjectPreview,
+  RobotCamera,
+} from './RobotFieldSpatialView';
 import type { SpatialPlacement } from './field-spatial-scene';
 import { RobotFieldSettings } from './RobotFieldSettings';
 import {
@@ -483,6 +488,7 @@ export function RobotFieldEditor({
   roundRobot = false,
   circuitPing,
   studioAssembly,
+  studioMode = Boolean(studioAssembly),
   allowExport = true,
   state,
   distance,
@@ -509,6 +515,7 @@ export function RobotFieldEditor({
   roundRobot?: boolean;
   circuitPing?: boolean | undefined;
   studioAssembly?: StudioAssemblyDocument | undefined;
+  studioMode?: boolean;
   allowExport?: boolean;
   state: RoboticsWorldState;
   distance: RoboticsDistanceMeasurement;
@@ -538,6 +545,16 @@ export function RobotFieldEditor({
   const [objectEditorOpen, setObjectEditorOpen] = useState(false);
   const [dockTab, setDockTab] = useState<'objects' | 'tracks' | 'properties' | 'field'>('objects');
   const [catalogVariant, setCatalogVariant] = useState<FieldCatalogItem>();
+  const [previewItem, setPreviewItem] = useState<FieldCatalogItem>();
+  const pickedItem =
+    world.field.balls.find((item) => selection === 'ball:' + item.id) ??
+    world.field.bodies?.find((item) => selection === 'body:' + item.id) ??
+    world.field.obstacles.find((item) => selection === 'wall:' + item.id);
+  const currentCard =
+    previewItem ??
+    (objectEditorOpen && pickedItem?.appearance
+      ? FIELD_CATALOG.find((item) => item.id === pickedItem.appearance?.variantId)
+      : undefined);
   const [catalogCategory, setCatalogCategory] = useState<FieldItemCategory | ''>('');
   const [catalogSearch, setCatalogSearch] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -545,9 +562,13 @@ export function RobotFieldEditor({
   const searchInput = useRef<HTMLInputElement>(null);
   const catalogViewport = useRef<HTMLDivElement>(null);
   const [atlasUnavailable, setAtlasUnavailable] = useState(false);
+  const studioCatalog = studioMode;
   const catalogCards: readonly CatalogCard[] = useMemo(
-    () => (dockTab === 'tracks' ? TRACK_CARDS : fieldCatalogCards(catalogCategory, catalogSearch)),
-    [catalogCategory, catalogSearch, dockTab],
+    () =>
+      dockTab === 'tracks'
+        ? TRACK_CARDS
+        : fieldCatalogCards(catalogCategory, catalogSearch, studioCatalog),
+    [catalogCategory, catalogSearch, dockTab, studioCatalog],
   );
   useEffect(() => {
     if (searchOpen && dockTab === 'objects') searchInput.current?.focus({ preventScroll: true });
@@ -567,8 +588,9 @@ export function RobotFieldEditor({
   const [draft, setDraft] = useState<RoboticsWorldDocument | null>(null);
   const [topMove, setTopMove] = useState<SpatialObjectPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [propertiesOpen, setPropertiesOpen] = useState(
-    () => Boolean(studioAssembly) && !observation && window.innerWidth > 900,
+  const [propertiesOpen, setPropertiesOpen, sharedPanels] = useStudioInspector(
+    Boolean(studioAssembly) && !observation && window.innerWidth > 900,
+    !mobileDock && !observation,
   );
   const showCatalogArt = active && !observation && !mobileDock?.collapsed && !atlasUnavailable;
   const [snap, setSnap] = useState(false);
@@ -592,9 +614,21 @@ export function RobotFieldEditor({
     start: RoboticsPoint;
     next: RoboticsWorldDocument;
   } | null>(null);
+  const [tracking, setTracking] = useState<RobotCamera>();
+  const [pointAction, setPointAction] = useState<'start' | 'erase'>();
+  const [clipboard, setClipboard] = useState<typeof pickedItem>();
   const [workspaceView, setWorkspaceView] = useState<FieldView>('orbit');
   const [observationView, setObservationView] = useState<FieldView>('top');
   const fieldView = observation ? observationView : workspaceView;
+  const robotCamera = studioMode && !observation && fieldView === 'orbit' ? tracking : undefined;
+  function resetPointerMode() {
+    setTracking(undefined);
+    setPointAction(undefined);
+  }
+  useEffect(() => {
+    if (!active || observation || running) setPointAction(undefined);
+    if (!studioMode) resetPointerMode();
+  }, [active, observation, running, studioMode]);
   const setFieldView = observation ? setObservationView : setWorkspaceView;
   const spatialControls = useRef<FieldViewportControls | null>(null);
   const registerSpatialControls = useCallback((value: FieldViewportControls | null) => {
@@ -731,10 +765,12 @@ export function RobotFieldEditor({
     setDraft(null);
   }
   function changeFieldView(next: FieldView) {
+    resetPointerMode();
     if (next === fieldView) return;
     cameraControl.leave();
     cameraControl.cancel();
     pendingTouch.current = null;
+    setPreviewItem(undefined);
     releaseDrag();
     clearTrace();
     clearPaletteDrag();
@@ -812,16 +848,18 @@ export function RobotFieldEditor({
     return true;
   }
   function openDockProperties() {
+    setPreviewItem(undefined);
     if (mobileDock?.collapsed) mobileDock.setCollapsed(false);
     setObjectEditorOpen(true);
     setDockTab('properties');
     setPropertiesOpen(true);
   }
   function selectAdded(key: RoboticsObjectKey) {
+    resetPointerMode();
     if (mobileDock?.collapsed) mobileDock.setCollapsed(false);
     setSelection(key);
     setObjectEditorOpen(true);
-    // A newly placed item opens its properties; the catalogue stays one tab away.
+    setPreviewItem(undefined);
     setDockTab('properties');
     setPropertiesOpen(true);
     setTool('select');
@@ -1182,6 +1220,7 @@ export function RobotFieldEditor({
     suppressNextCanvasClick.current = false;
     const object = (event.target as Element).closest('[data-scene-key]');
     const requestPan =
+      !pointAction &&
       event.button === 0 &&
       event.pointerType !== 'touch' &&
       (observation || pan || (tool === 'select' && !object));
@@ -1192,6 +1231,7 @@ export function RobotFieldEditor({
     if (observation || running || pan || event.button !== 0 || !event.isPrimary) return;
     const point = pointerPosition(event);
     if (!point) return;
+    if (pointAction) return;
     const handle = (event.target as Element).closest('[data-vector-handle]');
     if (handle && tool === 'select') {
       const kind = handle.getAttribute('data-vector-kind') as FieldResizeKind | null;
@@ -1355,7 +1395,8 @@ export function RobotFieldEditor({
       return;
     }
     try {
-      commit(point ? moved(current, point) : current.next);
+      if (commit(point ? moved(current, point) : current.next) && studioCatalog)
+        openDockProperties();
     } catch (error) {
       fail(error);
     }
@@ -1381,8 +1422,84 @@ export function RobotFieldEditor({
       fail(error);
     }
   }
+  function paste() {
+    if (!clipboard || running) return;
+    const field = world.field;
+    let key: RoboticsObjectKey;
+    let draft: RoboticsWorldDocument;
+    if ('kind' in clipboard) {
+      const id = nextRoboticsObjectId(world, clipboard.kind);
+      key = ('body:' + id) as RoboticsObjectKey;
+      draft = {
+        ...world,
+        field: { ...field, bodies: [...(field.bodies ?? []), { ...clipboard, id }] },
+      };
+    } else if ('radiusMeters' in clipboard) {
+      const id = nextRoboticsObjectId(world, 'ball');
+      key = ('ball:' + id) as RoboticsObjectKey;
+      draft = { ...world, field: { ...field, balls: [...field.balls, { ...clipboard, id }] } };
+    } else {
+      const id = nextRoboticsObjectId(world, 'wall');
+      key = ('wall:' + id) as RoboticsObjectKey;
+      draft = {
+        ...world,
+        field: { ...field, obstacles: [...field.obstacles, { ...clipboard, id }] },
+      };
+    }
+    const span =
+      'radiusMeters' in clipboard
+        ? 2 * clipboard.radiusMeters
+        : Math.max(
+            clipboard.widthMeters,
+            'depthMeters' in clipboard ? clipboard.depthMeters : clipboard.heightMeters,
+          );
+    const step = Math.max(0.1, span + 0.02);
+    let lastError: unknown;
+    for (const [x, y] of [
+      [1, 1],
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+      [0, -1],
+      [-1, -1],
+      [0, 0],
+    ] as const) {
+      try {
+        const next = translateRoboticsObject(draft, key, x * step, y * step);
+        if (commit(next)) selectAdded(key);
+        return;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    fail(lastError);
+  }
+  useEffect(() => {
+    if (!studioMode || observation || !active) return;
+    const shortcut = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.altKey ||
+        event.shiftKey ||
+        (event.target instanceof Element &&
+          event.target.closest('input,textarea,select,[contenteditable=true],[role=dialog]'))
+      )
+        return;
+      if (event.key === 'Escape' || event.key === 'Home') resetPointerMode();
+      if (!(event.ctrlKey || event.metaKey) || running) return;
+      if (event.code === 'KeyC' && pickedItem && !window.getSelection()?.toString())
+        setClipboard(pickedItem);
+      else if (event.code === 'KeyV' && clipboard) paste();
+      else if (event.code === 'KeyD' && selection && selection !== 'robot') duplicate();
+      else return;
+      event.preventDefault();
+    };
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  });
   function duplicate() {
     if (!selection || selection === 'robot' || running) return;
+    if (studioMode && pickedItem) setClipboard(pickedItem);
     const step = selection.startsWith('mark-group:') ? (world.field.tiles?.sizeMeters ?? 0.3) : 0.1;
     let lastError: unknown;
     for (const [dx, dy] of [
@@ -1409,6 +1526,7 @@ export function RobotFieldEditor({
     fail(lastError);
   }
   function fit() {
+    resetPointerMode();
     if (!topView) {
       spatialControls.current?.fit();
       return;
@@ -1416,6 +1534,7 @@ export function RobotFieldEditor({
     cameraControl.fit(fieldBounds);
   }
   function focusRobot() {
+    resetPointerMode();
     if (!topView) {
       spatialControls.current?.focus('robot');
       return;
@@ -1435,6 +1554,7 @@ export function RobotFieldEditor({
     });
   }
   function focusSelection() {
+    resetPointerMode();
     if (!selection) return;
     if (!topView) {
       spatialControls.current?.focus(selection);
@@ -1467,7 +1587,12 @@ export function RobotFieldEditor({
     setPropertiesOpen(false);
     if (mobileDock) mobileDock.setCollapsed(true);
     const toggle = mobileDock ? mobileDockToggle : propertiesButton;
-    requestAnimationFrame(() => toggle.current?.focus({ preventScroll: true }));
+    const target = sharedPanels
+      ? propertiesButton.current
+          ?.closest('.robotics-lab')
+          ?.querySelector<HTMLButtonElement>('.studio-inspector-toggle')
+      : toggle.current;
+    requestAnimationFrame(() => target?.focus({ preventScroll: true }));
   }
   const ghost = useMemo(() => {
     if (
@@ -1503,7 +1628,12 @@ export function RobotFieldEditor({
     catalogVariant,
   ]);
   let placementPreview: SpatialPlacement | null = null;
-  if (fieldView === 'orbit' && ghost?.key && placement) {
+  if (
+    (fieldView === 'orbit' ||
+      (studioMode && topView && placement && isSpatialPlacementTool(placement.tool))) &&
+    ghost?.key &&
+    placement
+  ) {
     const { key, valid } = ghost;
     const candidate = ghost.world.field;
     if (placement.tool === 'wall') {
@@ -1519,15 +1649,12 @@ export function RobotFieldEditor({
     }
   }
   const renderDraft = observation ? null : draft;
-  // The orthographic scene already knows how to move whole objects. Keep
-  // its CAD alive during drags and draw ink and palette ghosts above it.
-  // A vertex resize still needs the full SVG with the modified shape.
+  // In Studio the orthographic camera also draws structural edits. The
+  // transparent projection is used only for pointer hit targets and handles.
   const editingPreview =
-    !observation &&
-    (studioAssembly
-      ? Boolean(renderDraft && !topMove)
-      : Boolean(renderDraft || ghost || tracePoints.length));
-  const topSvg = topView && (!spatialReady || editingPreview);
+    !observation && !studioAssembly && Boolean(renderDraft || ghost || tracePoints.length);
+  const topSvg = !studioAssembly && topView && (!spatialReady || editingPreview);
+  const spatialDraft = topView && studioAssembly && !topMove ? renderDraft : null;
   const pixelsPerMeter = cameraControl.camera?.pixelsPerMeter ?? fitScale;
   const scaleMeters = [10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001].find(
     (value) => value * pixelsPerMeter <= Math.min(84, cameraControl.viewport.width - 32),
@@ -1648,6 +1775,8 @@ export function RobotFieldEditor({
     </section>
   );
   function chooseDrawingTool(kind: Tool, variant?: FieldCatalogItem, tile?: RoboticsTileStampKind) {
+    resetPointerMode();
+    setPreviewItem(undefined);
     setCatalogVariant(variant);
     if (tile) setStamp(tile);
     releaseDrag();
@@ -1667,6 +1796,7 @@ export function RobotFieldEditor({
   const toolbar = (
     <div
       className="robotics-field-toolbar"
+      data-tracking={robotCamera}
       data-observation={observation}
       role="toolbar"
       aria-label="Инструменты поля"
@@ -1679,7 +1809,7 @@ export function RobotFieldEditor({
               type="button"
               title={label}
               aria-label={label}
-              aria-pressed={fieldView === id}
+              aria-pressed={fieldView === id && !robotCamera}
               onClick={() => changeFieldView(id)}
             >
               {id === 'orbit' ? (
@@ -1690,8 +1820,35 @@ export function RobotFieldEditor({
               <span>{observation && id === 'orbit' ? '3D' : label}</span>
             </button>
           ))}
+          {studioMode &&
+            !observation &&
+            (['follow', 'pilot'] as const).map((mode) => {
+              const title = mode === 'pilot' ? 'От первого лица' : 'Следовать за роботом';
+              return (
+                <button
+                  type="button"
+                  className={'studio-camera-' + mode}
+                  title={title}
+                  aria-label={title}
+                  aria-pressed={robotCamera === mode}
+                  key={mode}
+                  onClick={() => {
+                    releaseDrag();
+                    clearTrace();
+                    setPan(false);
+                    setTool('select');
+                    setPlacement(null);
+                    setPreviewItem(undefined);
+                    changeFieldView('orbit');
+                    setTracking(mode === robotCamera ? undefined : mode);
+                  }}
+                >
+                  {mode === 'pilot' ? <StudioIcon name="front" /> : <FieldPanelIcon name="robot" />}
+                </button>
+              );
+            })}
         </div>
-        <div className="robotics-field-zoom">
+        <div className="robotics-field-zoom" hidden={Boolean(robotCamera)}>
           <button
             type="button"
             aria-label="Отдалить поле"
@@ -1725,7 +1882,7 @@ export function RobotFieldEditor({
         <button
           ref={propertiesButton}
           type="button"
-          hidden={observation || Boolean(mobileDock)}
+          hidden={observation || Boolean(mobileDock) || sharedPanels}
           className="robotics-button robotics-properties-toggle robotics-field-catalog-toggle"
           aria-controls="robotics-field-catalog"
           aria-expanded={propertiesOpen}
@@ -1805,9 +1962,11 @@ export function RobotFieldEditor({
             hidden={observation}
             title="Выбирать и перемещать предметы"
             aria-label="Выбирать предметы"
-            aria-pressed={tool === 'select' && !pan}
+            aria-pressed={tool === 'select' && !pan && !pointAction && !robotCamera}
             disabled={running}
             onClick={() => {
+              resetPointerMode();
+              setPreviewItem(undefined);
               releaseDrag();
               clearTrace();
               setPlacement(null);
@@ -1816,7 +1975,7 @@ export function RobotFieldEditor({
             }}
           >
             <StudioIcon name="select" />
-            Предметы
+            <span>Предметы</span>
           </button>
           <button
             type="button"
@@ -1827,6 +1986,8 @@ export function RobotFieldEditor({
             aria-pressed={pan}
             disabled={!topView && !spatialReady}
             onClick={() => {
+              resetPointerMode();
+              setPreviewItem(undefined);
               releaseDrag();
               clearTrace();
               setPlacement(null);
@@ -1839,9 +2000,32 @@ export function RobotFieldEditor({
             <span className="studio-field-pan-caption">Камера</span>
           </button>
           <div className="studio-field-shortcut studio-field-actions" hidden={observation}>
+            {studioMode && (
+              <>
+                <button
+                  type="button"
+                  title="Повернуть предмет"
+                  aria-label="Повернуть предмет"
+                  disabled={running || !selection || selection.startsWith('ball:')}
+                  onClick={() => rotate(Math.PI / 2)}
+                >
+                  <StudioIcon name="undo" />
+                </button>
+                <button
+                  type="button"
+                  title="Рисовать кривую по трём точкам"
+                  aria-label="Рисовать кривую"
+                  aria-pressed={tool === 'curve'}
+                  disabled={running || isMaxed('curve')}
+                  onClick={() => chooseDrawingTool('curve')}
+                >
+                  <StudioIcon name="pencil" />
+                </button>
+              </>
+            )}
             <button
               type="button"
-              title="Начертить линию на виде сверху"
+              title="Прямой отрезок"
               aria-label="Начертить линию"
               aria-pressed={tool === 'line'}
               disabled={running || isMaxed('line')}
@@ -1849,6 +2033,26 @@ export function RobotFieldEditor({
             >
               <FieldPanelIcon name="trace" />
             </button>
+            {studioMode &&
+              (['erase', 'start'] as const).map((action) => {
+                const title = action === 'start' ? 'Поставить робота' : 'Стереть линию';
+                return (
+                  <button
+                    type="button"
+                    title={title}
+                    aria-label={title}
+                    key={action}
+                    aria-pressed={pointAction === action}
+                    disabled={running}
+                    onClick={() => {
+                      chooseDrawingTool('select');
+                      setPointAction(action === pointAction ? undefined : action);
+                    }}
+                  >
+                    <StudioIcon name={action === 'start' ? 'flag' : 'erase'} />
+                  </button>
+                );
+              })}
             <button
               type="button"
               title="Дублировать выделенное"
@@ -1858,6 +2062,17 @@ export function RobotFieldEditor({
             >
               <FieldPanelIcon name="duplicate" />
             </button>
+            {studioMode && (
+              <button
+                type="button"
+                title="Вставить из буфера (Ctrl+V)"
+                aria-label="Вставить из буфера"
+                disabled={!clipboard || running}
+                onClick={paste}
+              >
+                <StudioIcon name="paste" />
+              </button>
+            )}
             <button
               type="button"
               title="Удалить выделенное"
@@ -1964,6 +2179,33 @@ export function RobotFieldEditor({
                   return;
                 const target = (event.target as Element).closest('[data-scene-key]');
                 const key = target?.getAttribute('data-scene-key') as RoboticsObjectKey | null;
+                if (pointAction === 'start') {
+                  const point = pointAt(event.clientX, event.clientY);
+                  if (
+                    point &&
+                    commit({ ...world, initialPose: { ...world.initialPose, ...point } })
+                  ) {
+                    selectAdded('robot');
+                    setPointAction(undefined);
+                  }
+                  return;
+                }
+                if (pointAction === 'erase') {
+                  if (key && (key.startsWith('mark:') || key.startsWith('mark-group:'))) {
+                    try {
+                      if (
+                        commit(removeRoboticsObject(world, canonicalRoboticsObjectKey(world, key)))
+                      ) {
+                        setSelection(null);
+                        setObjectEditorOpen(false);
+                        setPointAction(undefined);
+                      }
+                    } catch (error) {
+                      fail(error);
+                    }
+                  }
+                  return;
+                }
                 if (key) {
                   setSelection(canonicalRoboticsObjectKey(world, key));
                   openDockProperties();
@@ -1977,6 +2219,7 @@ export function RobotFieldEditor({
                 if (event.key === 'Escape') {
                   event.preventDefault();
                   event.stopPropagation();
+                  resetPointerMode();
                   cameraControl.cancel();
                   pendingTouch.current = null;
                   setPlacement(null);
@@ -2013,13 +2256,15 @@ export function RobotFieldEditor({
                 <RobotField
                   world={scene}
                   studioAssembly={studioAssembly}
-                  renderLayer={spatialReady && !editingPreview ? 'interaction' : 'full'}
+                  renderLayer={
+                    studioAssembly || (spatialReady && !editingPreview) ? 'interaction' : 'full'
+                  }
                   projection={projection}
                   state={previewState}
                   distance={previewDistance}
                   showGrid={showGrid}
                   selection={observation ? null : selection}
-                  ghost={ghost}
+                  ghost={placementPreview && studioMode ? null : ghost}
                   editable={!observation && !running && !pan}
                   onPointerDown={pointerDown}
                   onPointerMove={pointerMove}
@@ -2069,14 +2314,15 @@ export function RobotFieldEditor({
                   }
                 >
                   <RobotFieldSpatialView
-                    world={world}
+                    world={spatialDraft ?? world}
                     roundRobot={roundRobot}
                     studioAssembly={studioAssembly}
-                    state={state}
-                    distance={topView && topMove ? previewDistance : distance}
+                    state={spatialDraft ? previewState : state}
+                    distance={topView && renderDraft ? previewDistance : distance}
                     showGrid={showGrid}
                     selection={observation ? null : selection}
                     view={fieldView}
+                    robotCamera={robotCamera}
                     active={active && !(topView && editingPreview)}
                     topMove={topView && renderDraft && studioAssembly ? topMove : null}
                     topProjection={projection}
@@ -2085,7 +2331,12 @@ export function RobotFieldEditor({
                     onControls={registerSpatialControls}
                     onZoom={setSpatialZoom}
                     edit={
-                      active && !observation && !running && !pan && fieldView === 'orbit'
+                      active &&
+                      !observation &&
+                      !running &&
+                      !pan &&
+                      !robotCamera &&
+                      fieldView === 'orbit'
                         ? {
                             begin: (key, start) => {
                               if (
@@ -2111,8 +2362,9 @@ export function RobotFieldEditor({
                                 result &&
                                 current &&
                                 (result.dxMeters !== 0 || result.dyMeters !== 0)
-                              )
-                                commit(current.next);
+                              ) {
+                                if (commit(current.next) && studioCatalog) openDockProperties();
+                              }
                             },
                             cancel: () => {
                               spatialDrag.current = null;
@@ -2122,7 +2374,7 @@ export function RobotFieldEditor({
                         : undefined
                     }
                     onSelect={
-                      observation || pan
+                      observation || pan || robotCamera
                         ? undefined
                         : (key) => {
                             setSelection(canonicalRoboticsObjectKey(world, key));
@@ -2157,8 +2409,33 @@ export function RobotFieldEditor({
                 </span>
               </div>
             ) : null}
+            {active && studioMode && !observation && !running && currentCard && (
+              <StudioObjectCard
+                key={previewItem?.id ?? selection}
+                item={currentCard}
+                selected={previewItem ? undefined : pickedItem}
+                onClose={() => {
+                  setPreviewItem(undefined);
+                  setSelection(null);
+                  setObjectEditorOpen(false);
+                  setTool('select');
+                  if (dockTab === 'properties') setDockTab('objects');
+                }}
+                onSettings={openDockProperties}
+                onPlace={() => add(undefined, currentCard.kind)}
+                onRotate={() => rotate(Math.PI / 2)}
+                onCopy={() => setClipboard(pickedItem)}
+                onDuplicate={duplicate}
+                onRemove={remove}
+              />
+            )}
             <div className="robotics-field-stage-status">
-              {topView && !spatialReady ? (
+              {pointAction && (
+                <span>
+                  {pointAction === 'start' ? 'Укажите место старта' : 'Выберите линию для удаления'}
+                </span>
+              )}
+              {topView && !spatialReady && !studioAssembly ? (
                 <span data-testid="robotics-field-fallback">Вид сверху · SVG</span>
               ) : null}
               <span>
@@ -2173,10 +2450,11 @@ export function RobotFieldEditor({
             </div>
           </div>
         </div>
+        {active && sharedPanels && <InspectorGrip controls="robotics-field-catalog" />}
         <aside
           id="robotics-field-catalog"
           className="robotics-scene-inspector"
-          hidden={observation}
+          hidden={observation || (sharedPanels && !propertiesOpen)}
           aria-label="Свойства поля и предмета"
           onKeyDown={(event) => {
             if (
@@ -2201,7 +2479,7 @@ export function RobotFieldEditor({
                 setDockTab('field');
               }}
             >
-              {!observation && !mobileDock && (
+              {!observation && (!mobileDock || studioMode) && (
                 <StudioFieldThumbnail field={world.field} initialPose={world.initialPose} />
               )}
               <span className="studio-field-current">
@@ -2230,6 +2508,7 @@ export function RobotFieldEditor({
                 {mobileDock.collapsed ? 'Компоненты' : 'Свернуть'}
               </button>
             )}
+            {studioMode && mobileDock && fieldFiles}
           </div>
           <div
             id="robotics-field-dock-content"
@@ -2282,6 +2561,7 @@ export function RobotFieldEditor({
                 aria-controls="robotics-field-dock-properties"
                 onClick={() => {
                   setFieldSettingsOpen(false);
+                  setObjectEditorOpen(true);
                   setDockTab('properties');
                 }}
               >
@@ -2421,7 +2701,7 @@ export function RobotFieldEditor({
                       <option value="props">Предметы</option>
                       <option value="structures">Рельеф и стены</option>
                       <option value="books">Книги</option>
-                      <option value="lab">Образцы ASA Lab</option>
+                      {!studioCatalog && <option value="lab">Образцы ASA Lab</option>}
                     </select>
                   )}
                   <button
@@ -2492,6 +2772,7 @@ export function RobotFieldEditor({
                               event.preventDefault();
                               return;
                             }
+                            setPreviewItem(undefined);
                             setCatalogVariant(variant);
                             if (card.stamp) setStamp(card.stamp);
                             dragFeedback.current?.remove();
@@ -2515,7 +2796,22 @@ export function RobotFieldEditor({
                             event.dataTransfer.effectAllowed = 'copy';
                           }}
                           onDragEnd={clearPaletteDrag}
-                          onClick={() => chooseDrawingTool(kind, variant, card.stamp)}
+                          onClick={() => {
+                            if (!studioMode || !variant?.studio) {
+                              chooseDrawingTool(kind, variant, card.stamp);
+                              return;
+                            }
+                            resetPointerMode();
+                            releaseDrag();
+                            clearTrace();
+                            setPlacement(null);
+                            setPan(false);
+                            setSelection(null);
+                            setObjectEditorOpen(false);
+                            setCatalogVariant(variant);
+                            setPreviewItem(variant);
+                            setTool(topView ? kind : 'select');
+                          }}
                         >
                           <span className="robotics-field-palette-art">
                             {frame ? (
@@ -2547,8 +2843,8 @@ export function RobotFieldEditor({
                   {catalogCards.length === 0 && <p role="status">Предметы не найдены</p>}
                 </section>
               </div>
-              {mobileDock && fieldFiles}
-              {!running && tool !== 'select' ? (
+              {!studioMode && mobileDock && fieldFiles}
+              {!running && !previewItem && tool !== 'select' ? (
                 <div className="robotics-field-palette-action">
                   <span role="status">
                     {maxed

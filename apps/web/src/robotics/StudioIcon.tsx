@@ -2,6 +2,22 @@ import type { SVGProps } from 'react';
 
 // Toolbar geometry from the published Studio v29 interface.
 const paths = {
+  pencil: <path d="m4 16-1 5 5-1L20 8l-4-4L4 16Zm10-10 4 4" />,
+  erase: <path d="m3 14 10-11 8 8-8 10H9l-6-7Zm4-4 8 8M13 21h9" />,
+  flag: <path d="M5 22V3m0 0h14l-4 5 4 5H5" />,
+  paste: (
+    <>
+      <rect x="5" y="5" width="15" height="17" rx="2" />
+      <rect x="9" y="2" width="7" height="6" rx="2" />
+      <path d="M9 13h7M9 17h5" />
+    </>
+  ),
+  copy: (
+    <>
+      <rect x="8" y="8" width="13" height="13" rx="2" />
+      <path d="M16 8V3H3v13h5" />
+    </>
+  ),
   check: <path d="m4 12 5 5L20 6" />,
   more: <path strokeWidth={3} d="M12 5h.01M12 12h.01M12 19h.01" />,
   fontSize: <path d="M2 19 8 5l6 14m-9-5h6M16 7h6m-3 0v12m-3 0h6" />,

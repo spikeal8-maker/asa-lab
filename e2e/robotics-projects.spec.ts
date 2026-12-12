@@ -1459,7 +1459,7 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
     .locator('.robotics-unified-header')
     .getByRole('group', { name: 'Инструменты раздела', exact: true });
   const model = toolbar.getByRole('combobox', { name: 'Модель робота', exact: true });
-  const assemblies = toolbar.getByRole('button', {
+  const assemblies = page.locator('.robotics-unified-header').getByRole('button', {
     name: 'Показать или скрыть компоненты',
     exact: true,
   });

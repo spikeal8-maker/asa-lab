@@ -231,6 +231,17 @@ export function StudioRoverCatalog({
         ? [part.label, part.id, part.description].join(' ').toLocaleLowerCase('ru').includes(needle)
         : part.category === category),
   );
+  const picked = assembly.slots.find((item) => item.id === selectedSlot);
+  const pickedPart = picked?.choices.find((item) => item.id === picked.installed);
+  useEffect(() => {
+    if (!selectedSlot || !pickedPart) return;
+    setCategory(pickedPart.category);
+    setSearch('');
+    setDetail(null);
+    setCollapsedSlot(null);
+    setExpandedSlot(null);
+    setInfoSlot(null);
+  }, [selectedSlot, pickedPart?.category]);
   const detailSlots =
     view === 'catalog' && detail
       ? assembly.slots.filter(({ choices }) => choices.some(({ id }) => id === detail))
@@ -242,13 +253,11 @@ export function StudioRoverCatalog({
           choices.some(({ id, allowed }) => id === detail && allowed),
         ) ??
         detailSlots[0])
-      : view === 'assembly'
-        ? assembly.slots.find(({ id }) => id === selectedSlot)
-        : undefined;
+      : picked;
   const shown = slot?.choices.find(
-    ({ id }) => id === (view === 'catalog' ? detail : slot.installed),
+    ({ id }) => id === (view === 'catalog' && detail ? detail : slot.installed),
   );
-  const placement = view === 'assembly' && slot ? assembly.placement(slot.id) : null;
+  const placement = slot && !detail ? assembly.placement(slot.id) : null;
   const availableFiles = shown ? downloads(shown.id, chassis) : [];
 
   function setPart(slotId: string, part: string | null) {
@@ -267,7 +276,7 @@ export function StudioRoverCatalog({
     if (slot) onChange({ ...settings, placements: { ...settings?.placements, [slot.id]: next } });
   }
 
-  const floatingCard = view === 'assembly' && shown && partCardHost;
+  const floatingCard = (view === 'assembly' || !detail) && shown && partCardHost;
   const axleError = studioAxleError(model, settings);
   const axleNotice = axleError && settings && (
     <div className="studio-axle-notice">
@@ -458,7 +467,7 @@ export function StudioRoverCatalog({
         </>
       )}
       {shown.description && !floatingCard && <p>{shown.description}</p>}
-      {view === 'catalog' && (
+      {view === 'catalog' && !floatingCard && (
         <>
           {detailSlots.length > 1 && (
             <label>
@@ -543,7 +552,7 @@ export function StudioRoverCatalog({
               })}
             </ul>
           )
-        : !shown && (
+        : (!shown || floatingCard) && (
             <>
               {showSearch && (
                 <input
@@ -581,8 +590,11 @@ export function StudioRoverCatalog({
                     <li key={option.id}>
                       <button
                         type="button"
-                        aria-pressed={detail === option.id}
-                        onClick={() => setDetail(option.id)}
+                        aria-pressed={(detail ?? picked?.installed) === option.id}
+                        onClick={() => {
+                          onSelectSlot(null);
+                          setDetail(option.id);
+                        }}
                       >
                         <PartPreview id={option.id} thumbnail={thumbnail} />
                         <strong>{option.label}</strong>
@@ -605,7 +617,7 @@ export function StudioRoverCatalog({
               )}
             </>
           )}
-      {slot && (
+      {slot && !(view === 'catalog' && floatingCard) && (
         <button
           type="button"
           className="studio-rover-back"
