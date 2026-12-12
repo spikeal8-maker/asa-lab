@@ -13,6 +13,7 @@ import {
   Vector2,
   Vector3,
 } from 'three';
+import { measureRoboticsDistance } from '../world';
 import { createRoboticsRuntime } from '@asa-lab/robotics/runtime';
 import {
   createRoboticsBall,
@@ -35,6 +36,7 @@ import RobotFieldSpatialView, {
   spatialEditPoint,
   readSideMetricScale,
   configureTopCamera,
+  studioFieldOverview,
   frameRobotCamera,
   type FieldViewportControls,
 } from '../RobotFieldSpatialView';
@@ -296,6 +298,59 @@ it('draws one unpickable palette candidate with canonical geometry and disposes 
   } finally {
     canonical.dispose();
     drawing.dispose();
+    spy.mockRestore();
+  }
+});
+
+it.each([0.44, 1, 1.78])(
+  'fits Studio field corners in the perspective viewport at aspect %s',
+  (aspect) => {
+    const field = {
+      ...createRoboticsWorldV3Document('practice').field,
+      widthMeters: 1.2,
+      heightMeters: 2.4,
+    };
+    const { position, target } = studioFieldOverview(field, aspect);
+    const camera = new PerspectiveCamera(42, aspect, 0.01, 200);
+    camera.up.set(0, 0, 1);
+    camera.position.copy(position);
+    camera.lookAt(target);
+    camera.updateMatrixWorld(true);
+    for (const x of [0, field.widthMeters])
+      for (const y of [0, field.heightMeters])
+        for (const z of [0, 0.16]) {
+          const corner = new Vector3(x, y, z).project(camera);
+          expect(Math.abs(corner.x)).toBeLessThan(1 / 1.15);
+          expect(Math.abs(corner.y)).toBeLessThan(1 / 1.15);
+        }
+  },
+);
+
+it('reveals Studio guides when inspecting or driving the robot and clears them after reset', () => {
+  const world = createRoboticsWorldV3Document('practice');
+  const state = createRoboticsRuntime(world).read();
+  const reading = measureRoboticsDistance(world, state.pose);
+  const spy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  const view = createFieldSpatialScene(world, () => undefined, false, {
+    version: 1,
+    selected: 'user',
+    arms: {},
+  });
+  try {
+    const guides = view.scene.children.filter(
+      (c) => c.name === 'start-guide' || c.name === 'distance-guide',
+    );
+    expect(guides).toHaveLength(4);
+    view.applySnapshot(state, reading, true, null);
+    expect(guides.every((c) => !c.visible)).toBe(true);
+    view.applySnapshot(state, reading, true, 'robot');
+    expect(guides.every((c) => c.visible)).toBe(true);
+    view.applySnapshot({ ...state, atMicroseconds: 5000 }, reading, true, null);
+    expect(guides.every((c) => c.visible)).toBe(true);
+    view.applySnapshot(state, reading, true, null);
+    expect(guides.every((c) => !c.visible)).toBe(true);
+  } finally {
+    view.dispose();
     spy.mockRestore();
   }
 });
@@ -1037,6 +1092,15 @@ it('keeps the robot scene/camera across modes, suspends hidden drawing and resto
     await flush();
     const portraitCamera = rendererFailure.render.mock.calls.at(-1)![1] as PerspectiveCamera;
     const box = new Box3().setFromObject(scene.getObjectByName('robot')!);
+    const centre = box.getCenter(new Vector3());
+    const offset = portraitCamera.position.clone().sub(centre).normalize();
+    expect(portraitCamera.fov).toBe(34);
+    expect(offset.distanceTo(new Vector3(1, -0.8, 0.62).normalize())).toBeLessThan(1e-10);
+    // The sonar (+X) is closer and to the right of the rear caster in Studio's model preview.
+    const front = new Vector3(box.max.x, centre.y, centre.z).project(portraitCamera);
+    const back = new Vector3(box.min.x, centre.y, centre.z).project(portraitCamera);
+    expect(front.x).toBeGreaterThan(back.x);
+    expect(front.z).toBeLessThan(back.z);
     for (const x of [box.min.x, box.max.x])
       for (const y of [box.min.y, box.max.y])
         for (const z of [box.min.z, box.max.z]) {

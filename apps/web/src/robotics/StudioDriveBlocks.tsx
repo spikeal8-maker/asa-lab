@@ -352,7 +352,9 @@ export function StudioProgramMonitor({
         readOnly: true,
         sounds: false,
         trashcan: false,
-        scrollbars: false,
+        // Without a movable viewport Blockly relocates stacks on load and ignores zoomToFit().
+        // Keep the viewport available for fitting only, with no user pan controls.
+        move: { scrollbars: true, drag: false, wheel: false },
         scratchTheme: Scratch.ScratchBlocksTheme.CLASSIC,
         theme: ARDUINO_SCRATCH_THEME,
         zoom: { controls: false, wheel: false, startScale: 0.6, minScale: 0.12, maxScale: 0.82 },
@@ -372,6 +374,7 @@ export function StudioProgramMonitor({
         if (board && el.clientWidth && el.clientHeight) {
           Scratch.svgResize(board);
           board.zoomToFit();
+          board.scrollbar?.setVisible(false);
         }
       };
       void Scratch.renderManagement.finishQueuedRenders().then(fit);

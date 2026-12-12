@@ -57,6 +57,40 @@ export function configureTopCamera(
 }
 type ViewportCamera = THREE.PerspectiveCamera | THREE.OrthographicCamera;
 
+// Fit the actual projected corners of the field and the tallest placed
+// object. The overview in v29 uses a 15% margin in both screen axes.
+export function studioFieldOverview(field: RoboticsFieldGeometry['field'], aspect: number) {
+  const view = new THREE.Vector3(3.5, -4.8, 3.6).normalize();
+  const right = new THREE.Vector3(-view.y, view.x, 0).normalize();
+  const up = new THREE.Vector3().crossVectors(view, right);
+  let highest = 0.16;
+  for (const body of field.bodies ?? []) highest = Math.max(highest, body.heightMeters);
+  for (const ball of field.balls) highest = Math.max(highest, 2 * ball.radiusMeters);
+  for (const wall of field.obstacles)
+    highest = Math.max(highest, wall.verticalHeightMeters ?? 0.087);
+  const target = new THREE.Vector3(
+    field.widthMeters / 2,
+    field.heightMeters / 2,
+    (highest + 0.02 - 0.025) / 2,
+  );
+  const tanY = Math.tan(THREE.MathUtils.degToRad(42 / 2));
+  const tanX = tanY * Math.max(0.1, aspect);
+  let distance = 0.2;
+  const point = new THREE.Vector3();
+  for (const x of [-0.025, field.widthMeters + 0.025])
+    for (const y of [-0.025, field.heightMeters + 0.025])
+      for (const z of [-0.025, highest + 0.02]) {
+        point.set(x, y, z).sub(target);
+        const depth = point.dot(view);
+        distance = Math.max(
+          distance,
+          depth + (1.15 * Math.abs(point.dot(right))) / tanX,
+          depth + (1.15 * Math.abs(point.dot(up))) / tanY,
+        );
+      }
+  return { target, position: view.multiplyScalar(distance).add(target) };
+}
+
 function robotOrbitDistance(diameter: number, aspect: number, fovDegrees: number): number {
   const angle = Math.atan(Math.tan(THREE.MathUtils.degToRad(fovDegrees / 2)) * Math.min(1, aspect));
   return (diameter * 0.59) / Math.sin(angle);
@@ -92,13 +126,13 @@ export function frameRobotCamera(
     camera.aspect = aspect;
     camera.far = robotOrbitBounds(diameter, aspect, camera.fov).far;
 
-    camera.position
-      .copy(centre)
-      .add(
-        new THREE.Vector3(0.8, -1, 0.75)
-          .normalize()
-          .multiplyScalar(robotOrbitDistance(diameter, aspect, camera.fov)),
-      );
+    camera.position.copy(centre).add(
+      // Studio v29's observer looks from (0.8, 0.62, -1). The CAD importer
+      // maps Studio axes to (-z, -x, y): +X is the sonar face, +Z is up.
+      new THREE.Vector3(1, -0.8, 0.62)
+        .normalize()
+        .multiplyScalar(robotOrbitDistance(diameter, aspect, camera.fov)),
+    );
     camera.up.set(0, 0, 1);
   } else {
     const span = (diameter * 1.18) / Math.min(1, aspect);
@@ -420,7 +454,12 @@ function createViewport(
   renderer.localClippingEnabled = true;
   renderer.setClearColor(SPATIAL_FIELD_BACKGROUND);
 
-  const perspective = new THREE.PerspectiveCamera(38, 1, 0.01, 200);
+  const perspective = new THREE.PerspectiveCamera(
+    getProps().subject === 'robot' ? 34 : getProps().studioAssembly ? 42 : 38,
+    1,
+    0.01,
+    200,
+  );
   const top = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 200);
   const front = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.001, 200);
   front.up.set(0, 0, 1);
@@ -537,6 +576,8 @@ function createViewport(
         viewport,
       );
     }
+    perspective.fov = getProps().studioAssembly ? 42 : 38;
+    renderer.toneMappingExposure = getProps().studioAssembly ? 1.05 : 1;
     perspective.aspect = aspect;
     perspective.updateProjectionMatrix();
     const verticalSpan = Math.max(1.25, width / Math.max(aspect, 0.01)) * 1.22;
@@ -662,11 +703,16 @@ function createViewport(
       side.position.y -= extent + 3;
       side.zoom = 1;
       side.updateProjectionMatrix();
+    } else if (getProps().studioAssembly) {
+      const overview = studioFieldOverview(getProps().world.field, aspect);
+      controls.target.copy(overview.target);
+      perspective.position.copy(overview.position);
     } else {
       controls.target.set(width / 2, height / 2, 0);
       const distance =
         (extent * 0.54) /
-        (Math.tan(THREE.MathUtils.degToRad(19)) * Math.min(1, Math.max(0.1, aspect)));
+        (Math.tan(THREE.MathUtils.degToRad(perspective.fov / 2)) *
+          Math.min(1, Math.max(0.1, aspect)));
       orbitFitDistance = distance;
       viewOffset.set(0.78, -1.15, 0.97).normalize().multiplyScalar(distance);
       perspective.position.copy(controls.target).add(viewOffset);
@@ -928,7 +974,8 @@ function createViewport(
       side.updateProjectionMatrix();
     } else {
       const aspect = size.x / size.y;
-      const distance = span / (2 * Math.tan(THREE.MathUtils.degToRad(19)) * Math.min(1, aspect));
+      const distance =
+        span / (2 * Math.tan(THREE.MathUtils.degToRad(perspective.fov / 2)) * Math.min(1, aspect));
       perspective.position.copy(controls.target).add(viewOffset.setLength(distance));
     }
     controls.update();

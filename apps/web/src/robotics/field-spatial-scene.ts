@@ -734,7 +734,7 @@ export function createFieldSpatialScene(
   assembly?: StudioAssemblyDocument,
 ) {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(SPATIAL_FIELD_BACKGROUND);
+  scene.background = new THREE.Color(assembly ? 0xedf0f5 : SPATIAL_FIELD_BACKGROUND);
   const field = world.field;
   const width = field.widthMeters;
   const height = field.heightMeters;
@@ -757,16 +757,28 @@ export function createFieldSpatialScene(
     objectKeys.set(item, key);
   }
 
-  const sun = new THREE.DirectionalLight(0xffffff, 2.0);
-  sun.position.set(width * 0.15, -height, Math.max(width, height) * 1.5);
-  scene.add(new THREE.HemisphereLight(0xffffff, 0xb8bec5, 1.65), sun);
+  if (assembly) {
+    // Studio uses Y up, with depth toward the viewer. Lab uses Z up and
+    // distance from the near edge along +Y. Lighting does not affect sensors.
+    const sun = new THREE.DirectionalLight(0xfffaf3, 2.7);
+    sun.position.set(3, -3, 5);
+    const fill = new THREE.DirectionalLight(0xd4e0f3, 0.75);
+    fill.position.set(-3, 3, 2);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x8c98ad, 1.9), sun, fill);
+  } else {
+    const sun = new THREE.DirectionalLight(0xffffff, 2);
+    sun.position.set(width * 0.15, -height, Math.max(width, height) * 1.5);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xb8bec5, 1.65), sun);
+  }
   const surfaceColors = { smooth: 0xdbdde1, wood: 0xe1dfdb, carpet: 0xd4d8d8 };
   const floor = metal(field.floorColor ?? surfaceColors[field.surface ?? 'smooth'], 0.93);
   addMesh(scene, new THREE.BoxGeometry(width, height, 0.012), floor, width / 2, height / 2, -0.006);
   // Low visual perimeter only: outside canonical XY and absent from picking/physics.
-  const rimMaterial = metal(0x47505b, 0.78);
-  const rimWidth = Math.min(0.045, Math.max(0.018, Math.max(width, height) * 0.008));
-  const rimHeight = rimWidth * 1.25;
+  const rimMaterial = assembly ? metal(0x69727d, 0.7, 0.04) : metal(0x47505b, 0.78);
+  const rimWidth = assembly
+    ? 0.035
+    : Math.min(0.045, Math.max(0.018, Math.max(width, height) * 0.008));
+  const rimHeight = assembly ? 0.0475 : rimWidth * 1.25;
   for (const y of [-rimWidth / 2, height + rimWidth / 2])
     addMesh(
       scene,
@@ -845,6 +857,8 @@ export function createFieldSpatialScene(
     GROUND * 1.3,
   );
   startText.renderOrder = START_ORDER + 2;
+  const startGuides = [startFill, startBorder, startText];
+  for (const guide of startGuides) guide.name = 'start-guide';
 
   const markingObjects: THREE.Object3D[] = [];
   for (const [index, mark] of field.floorMarks.entries()) {
@@ -963,6 +977,7 @@ export function createFieldSpatialScene(
   rangePositions.setUsage(THREE.DynamicDrawUsage);
   const rangeGeometry = new THREE.BufferGeometry().setAttribute('position', rangePositions);
   const range = new THREE.Line(rangeGeometry, new THREE.LineBasicMaterial({ color: 0x006d83 }));
+  range.name = 'distance-guide';
   range.frustumCulled = false;
   scene.add(range);
 
@@ -1010,7 +1025,15 @@ export function createFieldSpatialScene(
       selectedModel === 'ev3' ||
       ((selectedModel === 'user' || selectedModel === 'round') &&
         assembly?.rovers?.[selectedModel]?.parts?.['sensor'] !== null);
-    range.visible = supportsRange && Boolean(distance?.origin && distance.hit);
+    // Keep the idle Studio field clear. Inspecting the robot or running the
+    // simulation reveals Lab's guides without remounting any scene objects.
+    const showGuides =
+      !assembly ||
+      selection === 'robot' ||
+      preview?.key === 'robot' ||
+      (state?.atMicroseconds ?? 0) > 0;
+    for (const guide of startGuides) guide.visible = showGuides;
+    range.visible = showGuides && supportsRange && Boolean(distance?.origin && distance.hit);
     if (range.visible && distance?.origin && distance.hit) {
       const height =
         selectedModel === 'ev3'
@@ -1028,11 +1051,7 @@ export function createFieldSpatialScene(
 
     if (preview && [preview.dxMeters, preview.dyMeters].every(Number.isFinite)) {
       const roots = new Set(previewRoots.get(preview.key));
-      if (preview.key === 'robot') {
-        roots.add(startFill);
-        roots.add(startBorder);
-        roots.add(startText);
-      }
+      if (preview.key === 'robot') for (const guide of startGuides) roots.add(guide);
       for (const item of roots) {
         previewPositions.set(item, item.position.clone());
         item.position.x += preview.dxMeters;
