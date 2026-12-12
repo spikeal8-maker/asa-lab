@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import {
   api,
   type Classroom,
@@ -13,9 +22,12 @@ import { ClassroomMetrics, useClassroomMetrics } from '../components/ClassroomMe
 import { StudentCodeButton } from '../components/StudentCodeButton';
 import { useClassroomFeedback } from '../components/useClassroomFeedback';
 import { SystemToastViewport } from '../components/SystemToastViewport';
+import { ClassroomActionFeedbackProvider } from '../components/ClassroomActionFeedback';
 import { ClassroomStudentProjects } from '../components/ClassroomStudentProjects';
 import { ClassroomStudentHistory } from '../components/ClassroomStudentHistory';
+import { ClassroomAssignmentIssuer } from '../components/ClassroomAssignmentIssuer';
 import { ClassroomLearning } from '../components/ClassroomLearning';
+import { SystemTabs } from '../components/SystemTabs';
 import {
   LearningNotificationPreferences,
   ClassroomLearningReminders,
@@ -23,6 +35,7 @@ import {
 import { useLearningDestination } from '../learning/use-learning-destination';
 import { ClassroomGradebook } from '../components/ClassroomGradebook';
 import { ClassroomStudentPage } from './ClassroomStudentPage';
+import { SAFE_MODE_PUBLICATION_HELP } from '../components/ClassroomFields';
 import { ClassroomProjectSettings } from '../components/ClassroomProjectSettings';
 import { ClassroomGamesSettings } from '../components/ClassroomGamesSettings';
 import { ClassShareScreen } from '../components/ClassShareScreen';
@@ -31,6 +44,7 @@ import { ClassroomPropertiesModal } from '../components/ClassroomPropertiesModal
 import { ClassroomGradingScheme } from '../components/ClassroomGradingScheme';
 import { sortClassroomRoster, type ClassroomRosterSort } from '../components/classroom-roster-sort';
 import { classroomStudentNavigation } from '../components/classroom-student-navigation';
+import { ClassroomNavigator } from '../components/ClassroomNavigator';
 import '../modules/classroom-owner-layout.css';
 import '../modules/classroom-mobile.css';
 import '../modules/classroom-usability.css';
@@ -49,6 +63,12 @@ import {
   ClassroomStaffProfile,
   ClassroomParticipantManagers,
 } from '../components/ClassroomParticipantPanels';
+
+const StudentPublicationReviewQueue = lazy(() =>
+  import('../projects-public/StudentPublicationReviewQueue').then((module) => ({
+    default: module.StudentPublicationReviewQueue,
+  })),
+);
 
 type ClassroomTab =
   | 'students'
@@ -251,11 +271,16 @@ function StudentDialog({
               type="checkbox"
               checked={safeMode}
               disabled={busy}
+              aria-labelledby="student-dialog-protection-label"
+              aria-describedby="student-dialog-protection-help"
               onChange={(event) => setSafeMode(event.target.checked)}
             />
             <span>
-              <strong>Безопасный режим</strong>
-              <small>Публичная публикация и открытый профиль недоступны.</small>
+              <strong id="student-dialog-protection-label">Безопасный режим</strong>
+              <small id="student-dialog-protection-help">
+                Защита действует, если включена здесь или для всего класса.{' '}
+                {SAFE_MODE_PUBLICATION_HELP}
+              </small>
             </span>
           </label>
           {error ? (
@@ -400,6 +425,7 @@ type ClassroomPageProps = {
   /** Opens straight into one learner: how a teacher returns from their work. */
   openSeatId?: string;
   onBack: () => void;
+  onNavigateClassroom?: (id: string, title: string) => void;
   onOpenProjects: (classroomTitle: string) => void;
   onOpenProject: (projectId: string, moduleKey: string, seatId?: string) => void;
 };
@@ -414,6 +440,7 @@ function ClassroomPageContent({
   classroomId,
   openSeatId,
   onBack,
+  onNavigateClassroom,
   onOpenProject,
 }: ClassroomPageProps): JSX.Element {
   const [page, setPage] = useState<PageState>({ kind: 'loading' });
@@ -824,7 +851,7 @@ function ClassroomPageContent({
   const archived = classroom.status === 'archived';
 
   return (
-    <>
+    <ClassroomActionFeedbackProvider value={feedback}>
       <SystemToastViewport scopeKey={feedback.scopeKey} />
       <main
         id={openStudent === null ? 'main-content' : undefined}
@@ -841,7 +868,14 @@ function ClassroomPageContent({
               ← Мои классы
             </button>
             <div className="classroom-head-title">
-              <h1>{classroom.title}</h1>
+              {onNavigateClassroom ? (
+                <ClassroomNavigator
+                  classroom={classroom}
+                  onNavigateClassroom={onNavigateClassroom}
+                />
+              ) : (
+                <h1>{classroom.title}</h1>
+              )}
             </div>
           </div>
           <div className="teacher-class-status">
@@ -947,19 +981,13 @@ function ClassroomPageContent({
               ))}
             </select>
           </label>
-          <nav className="classroom-workspace-tabs" aria-label="Разделы класса">
-            {TABS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={tab === item.id ? 'active' : undefined}
-                aria-current={tab === item.id ? 'page' : undefined}
-                onClick={() => setTab(item.id)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </nav>
+          <SystemTabs
+            items={TABS}
+            active={tab}
+            onChange={setTab}
+            label="Разделы класса"
+            className="classroom-workspace-tabs"
+          />
           {tab === 'students' ? (
             <div className="classroom-roster-toolbar">
               <div className="classroom-roster-actions">
@@ -994,6 +1022,7 @@ function ClassroomPageContent({
                   <span className="classroom-desktop-label">Карточки доступа</span>
                   <span className="classroom-mobile-label">Карточки</span>
                 </button>
+                <ClassroomAssignmentIssuer classroomId={classroomId} archived={archived} compact />
               </div>
               <button
                 type="button"
@@ -1091,6 +1120,7 @@ function ClassroomPageContent({
                       type="checkbox"
                       checked={classroom.safeModeDefault}
                       disabled={Boolean(busy) || archived}
+                      aria-describedby="classroom-protection-help"
                       onChange={async (event) => {
                         const safeMode = event.currentTarget.checked;
                         await action(
@@ -1114,6 +1144,9 @@ function ClassroomPageContent({
                     />
                     <i aria-hidden="true" />
                   </label>
+                  <small id="classroom-protection-help">
+                    {SAFE_MODE_PUBLICATION_HELP} Личная защита ученика сохраняется.
+                  </small>
                 </fieldset>
                 <ClassroomProjectSettings
                   classroomId={classroomId}
@@ -1505,7 +1538,14 @@ function ClassroomPageContent({
         ) : null}
 
         {tab === 'projects' ? (
-          <ClassroomStudentProjects classroomId={classroomId} onOpenProject={onOpenProject} />
+          <>
+            {!archived ? (
+              <Suspense fallback={null}>
+                <StudentPublicationReviewQueue key={classroomId} scope={{ classroomId }} />
+              </Suspense>
+            ) : null}
+            <ClassroomStudentProjects classroomId={classroomId} onOpenProject={onOpenProject} />
+          </>
         ) : null}
         {tab === 'activities' ? (
           <ClassroomLearning
@@ -1879,6 +1919,7 @@ function ClassroomPageContent({
       ) : null}
       {openStudent !== null && studentNavigation !== null ? (
         <ClassroomStudentPage
+          classSafeMode={classroom.safeModeDefault}
           classroomId={classroomId}
           classroomTitle={classroom.title}
           seatId={openStudent}
@@ -1945,7 +1986,7 @@ function ClassroomPageContent({
           onOpenProject={(projectId, moduleKey) => onOpenProject(projectId, moduleKey, openStudent)}
         />
       ) : null}
-    </>
+    </ClassroomActionFeedbackProvider>
   );
 }
 import { ClassroomJoinRequests } from '../components/ClassroomJoinRequests';

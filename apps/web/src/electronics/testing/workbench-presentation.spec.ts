@@ -305,9 +305,16 @@ describe('owner-reference Electronics presentation contract', () => {
       'calculateLiveSimulation(runtimeDocument, persistedResult, true',
     );
     expect(projectStateSource).not.toContain('prepareLiveSimulationStart(document)');
-    expect(controllerModuleSource).toContain('warmProductionAsset(');
+    const stoppedSource = readFileSync(
+      resolve(electronicsRoot, 'stopped-simulation-preflight.ts'),
+      'utf8',
+    );
+    expect(stoppedSource).toContain('warmProductionAsset(');
+    expect(stoppedSource).not.toContain('calculateSimulationPreflight(');
     expect(controllerModuleSource).toContain('useStoppedSimulationPreflight(');
-    expect(controllerModuleSource).toContain('const preview = stoppedPreflight.result;');
+    expect(controllerModuleSource).toContain(
+      'useStoppedLedWarmup(document, stoppedPreflight.result)',
+    );
     expect(controllerModuleSource).not.toContain('calculateSimulationPreflight(');
     expect(controllerModuleSource).toContain('applyRuntimeComponentOverrides(');
     expect(controllerModuleSource).toContain('setRuntimeComponentOverride(');
@@ -613,7 +620,20 @@ describe('owner-reference Electronics presentation contract', () => {
     );
     expect(endpointDrag.slice(0, 360)).toContain('if (!structuralEditAllowed()) return;');
     expect(controllerSource).toContain('onEmptyCanvas && !event.shiftKey');
-    expect(stageSource).toContain('onPointerDownCapture={c.beginStagePointer}');
+    const stagePointerCapture = stageSource
+      .slice(
+        stageSource.indexOf('onPointerDownCapture='),
+        stageSource.indexOf('onPointerDown={handleStagePointerDown}'),
+      )
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => line.trim());
+    expect(stagePointerCapture).toEqual([
+      'onPointerDownCapture={(event) => {',
+      'if ((event.target as Element).closest(\'[data-testid="ultrasonic-target"]\')) return;',
+      'c.beginStagePointer(event);',
+      '}}',
+    ]);
     expect(controllerSource).toContain('placeCatalogComponent(event)');
 
     // Runtime presentation is a running-simulation contract; static solve data

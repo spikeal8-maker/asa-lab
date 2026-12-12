@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
@@ -329,11 +330,17 @@ const shardMatrix = `\${{ fromJSON(
     inputs.qualification_profile == 'classroom-d13-v3' ||
     inputs.qualification_profile == 'arduino-editor-error') &&
     '[{"label":"whole","shard":""}]' ||
-    '[{"label":"s1","shard":"1/4"},{"label":"s2","shard":"2/4"},{"label":"s3","shard":"3/4"},{"label":"s4","shard":"4/4"}]'
+    '[{"label":"s1","shard":"1/4"},{"label":"s2","shard":"2/4"},{"label":"s3","shard":"3/4"},{"label":"s4","shard":"4/4"},{"label":"arduino-realtime","shard":""}]'
   ) }}`;
 const shardSuffix = '-${{ matrix.browser_case.label }}';
 const shardCli =
-  ' ${ASA_ELECTRONICS_BROWSER_SHARD:+--shard=$ASA_ELECTRONICS_BROWSER_SHARD --workers=1}';
+  ' ${ASA_ELECTRONICS_BROWSER_SHARD:+--shard=$ASA_ELECTRONICS_BROWSER_SHARD}' +
+  ' ${ASA_ELECTRONICS_BROWSER_FILTER:+--workers=1 "$ASA_ELECTRONICS_BROWSER_FILTER" "$ASA_ELECTRONICS_REALTIME_TITLES"}';
+const shardFilter = "${{ matrix.browser_case.shard != '' && '--grep-invert' || '' }}";
+const universalSlot =
+  "${{ matrix.browser_case.label != 'arduino-realtime' && matrix.browser_case.label != 's3' }}";
+const universalUpload =
+  "${{ always() && matrix.browser_case.label != 'arduino-realtime' && matrix.browser_case.label != 's3' }}";
 
 function withoutFocusedSharding<T extends BrowserJob>(original: T): T {
   const browser = structuredClone(original);
@@ -344,6 +351,8 @@ function withoutFocusedSharding<T extends BrowserJob>(original: T): T {
   expect(browser['continue-on-error']).toBeUndefined();
   expect(browser.if).toBeUndefined();
   expect(browser.env.ASA_ELECTRONICS_BROWSER_SHARD).toBe('${{ matrix.browser_case.shard }}');
+  expect(browser.env.ASA_ELECTRONICS_BROWSER_FILTER).toBe(shardFilter);
+  expect(browser.env.ASA_ELECTRONICS_REALTIME_TITLES).toBeUndefined();
   const wholeProject = 'asa-lab-electronics-${{ github.run_id }}';
   expect(browser.env.COMPOSE_PROJECT_NAME).toBe(wholeProject + shardSuffix);
 
@@ -366,444 +375,175 @@ function withoutFocusedSharding<T extends BrowserJob>(original: T): T {
 
   delete browser.strategy;
   delete browser.env.ASA_ELECTRONICS_BROWSER_SHARD;
+  delete browser.env.ASA_ELECTRONICS_BROWSER_FILTER;
   browser.env.COMPOSE_PROJECT_NAME = wholeProject;
   return browser;
 }
 
-type QualificationInput = {
-  options?: string[];
-  [key: string]: unknown;
-};
-type QualificationWorkflow = {
-  on: { workflow_dispatch: { inputs: Record<string, QualificationInput> } };
-  jobs: Record<string, BrowserJob>;
-  [key: string]: unknown;
-};
-const pairedProfile = 'r10-paired-regression';
-const pairedOnly = "inputs.qualification_profile == 'r10-paired-regression'";
-const ordinaryOnly = "inputs.qualification_profile != 'r10-paired-regression'";
-const originalFocusedIf = "${{ inputs.qualification_profile != 'arduino-editor-error' }}";
-const pairedFocusedIf =
-  "${{ inputs.qualification_profile != 'arduino-editor-error' && " + ordinaryOnly + ' }}';
-const pairedBrowserIf =
-  "${{ !cancelled() && (needs.focused.result == 'success' || (github.event_name == 'workflow_dispatch' && " +
-  pairedOnly +
-  ')) }}';
-const pairedTimeout = '${{ ' + pairedOnly + ' && 60 || 50 }}';
-const pairedMatrix = shardMatrix.replace(
-  '${{ fromJSON(\n',
-  '${{ fromJSON(\n    ' +
-    pairedOnly +
-    " &&\n    '" +
-    JSON.stringify([{ label: 'paired', shard: '' }]) +
-    "' ||\n",
-);
-const ordinaryQualificationInput = {
-  description: 'Explicit browser qualification; strict real-time remains the default',
-  required: false,
-  type: 'choice',
-  default: 'strict-real-time',
-  options: ['strict-real-time', 'classroom-d13-v2', 'classroom-d13-v3', 'arduino-editor-error'],
-};
-const pairedInputs = {
-  qualification_profile: {
-    ...ordinaryQualificationInput,
-    options: [...ordinaryQualificationInput.options, pairedProfile],
-  },
-  before_revision: {
-    description: 'Immutable baseline SHA for r10-paired-regression only',
-    required: false,
-    type: 'string',
-    default: 'cb15c700253f26bf276ad69d5e45ca27c2306787',
-  },
-  after_revision: {
-    description: 'Immutable candidate SHA for r10-paired-regression only',
-    required: false,
-    type: 'string',
-  },
-};
-const pairedHelper = 'tools/electronics_r10_paired_diagnostic.py';
-const revisionArguments =
-  '--before-revision="$ASA_R10_BEFORE_REVISION" --after-revision="$ASA_R10_AFTER_REVISION"';
-const pairedSteps: BrowserStep[] = [
-  {
-    name: 'Validate paired immutable revisions',
-    if: pairedOnly,
-    run: 'python3 ' + pairedHelper + ' --check-revisions ' + revisionArguments,
-  },
-  ...(['before', 'after'] as const).map((phase) => ({
-    name: 'Checkout paired ' + (phase === 'before' ? 'baseline' : 'candidate'),
-    if: pairedOnly,
-    uses: 'actions/checkout@v4',
-    with: {
-      ref: '${{ env.ASA_R10_' + phase.toUpperCase() + '_REVISION }}',
-      path: 'paired-' + phase,
-      'fetch-depth': 0,
-      'persist-credentials': false,
-    },
-  })),
-  {
-    name: 'Paired original millis and joint-LED cases — one attempt each, not full R4',
-    if: 'always() && ' + pairedOnly,
-    run: 'python3 -u ' + pairedHelper + ' ' + revisionArguments,
-  },
-  {
-    name: 'Remove only paired disposable stacks',
-    if: 'always() && ' + pairedOnly,
-    run: 'python3 -u ' + pairedHelper + ' --cleanup-only ' + revisionArguments,
-  },
-  {
-    name: 'Upload paired status and incremental failures',
-    if: 'always() && ' + pairedOnly,
-    uses: 'actions/upload-artifact@v4',
-    with: {
-      name: 'electronics-r10-paired-failures-${{ github.run_id }}-${{ github.run_attempt }}',
-      path:
-        'reports/r10-paired/paired.json\npaired-before/reports/electronics-failures.ndjson\n' +
-        'paired-after/reports/electronics-failures.ndjson\n',
-      'if-no-files-found': 'error',
-      'retention-days': 14,
-    },
-  },
-  {
-    name: 'Upload complete paired receipts, raw observations, traces and videos',
-    if: 'always() && ' + pairedOnly,
-    uses: 'actions/upload-artifact@v4',
-    with: {
-      name: 'electronics-r10-paired-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}',
-      path:
-        'reports/r10-paired\npaired-before/reports\n' +
-        'paired-before/e2e/artifacts/electronics-simulation\npaired-after/reports\n' +
-        'paired-after/e2e/artifacts/electronics-simulation\n',
-      'if-no-files-found': 'error',
-      'retention-days': 14,
-    },
-  },
-];
-const ordinarySteps = [
-  ['Prepare writable evidence directories', undefined],
-  ['Prepare and verify image-only PostgreSQL transport', undefined],
-  ['Build isolated Electronics browser images', undefined],
-  ['Verify original base layers and exact source revision', undefined],
-  ['Start isolated PostgreSQL', undefined],
-  ['Verify original PostgreSQL image identity', undefined],
-  ['Apply isolated migrations', undefined],
-  ['Start Electronics API and Web without unrelated media services', undefined],
-  [focusedGateName, undefined],
-  ['Show isolated stack state', 'always()'],
-  [failureUpload.name, 'always()'],
-  ['Upload browser evidence', 'always()'],
-  ['Remove isolated test stack', 'always()'],
-] as const;
-
-function withoutR10PairedDiagnostic<T extends QualificationWorkflow>(original: T): T {
-  const workflow = structuredClone(original);
-  const focused = workflow.jobs.focused!;
-  const browser = workflow.jobs.browser!;
-
-  // Project only the exact reviewed paired-v1 schedule. Ordinary commands and
-  // security controls remain intact for the original complete equality checks.
-  // An unknown or partial addition must fail before any normalization occurs.
-  expect(workflow.on.workflow_dispatch).toEqual({ inputs: pairedInputs });
-  expect(focused.if).toBe(pairedFocusedIf);
-  expect(browser.if).toBe(pairedBrowserIf);
-  expect(browser['timeout-minutes']).toBe(pairedTimeout);
-  expect(browser.strategy).toEqual({ 'fail-fast': false, matrix: { browser_case: pairedMatrix } });
-  expect(browser.env.ASA_R10_BEFORE_REVISION).toBe('${{ inputs.before_revision }}');
-  expect(browser.env.ASA_R10_AFTER_REVISION).toBe('${{ inputs.after_revision }}');
-  expect(browser.steps.slice(1, 1 + pairedSteps.length)).toEqual(pairedSteps);
-  const ordinary = browser.steps.slice(1 + pairedSteps.length);
-  expect(ordinary.map((step) => step.name)).toEqual(ordinarySteps.map(([name]) => name));
-  ordinary.forEach((step, index) => {
-    const originalIf = ordinarySteps[index]![1];
-    expect(step.if).toBe((originalIf ? originalIf + ' && ' : '') + ordinaryOnly);
-  });
-
-  workflow.on.workflow_dispatch = {
-    inputs: { qualification_profile: structuredClone(ordinaryQualificationInput) },
-  };
-  focused.if = originalFocusedIf;
-  delete browser.if;
+function withoutFocusedNativeQualifications<T extends BrowserJob>(original: T): T {
+  const browser = structuredClone(original);
+  const gate = browser.steps.find((step) => step.name === focusedGateName)!;
+  const failure = browser.steps.find((step) => step.name === failureUpload.name)!;
+  expect(gate.id).toBe('selected_electronics_browser');
+  expect(gate.if).toBe(universalSlot);
+  expect(failure.if).toBe(universalUpload);
+  expect(browser['timeout-minutes']).toBe(
+    "${{ (inputs.qualification_profile || 'strict-real-time') == 'strict-real-time' && 75 || 50 }}",
+  );
+  delete gate.id;
+  delete gate.if;
+  failure.if = 'always()';
   browser['timeout-minutes'] = 50;
-  browser.strategy = { 'fail-fast': false, matrix: { browser_case: shardMatrix } };
-  delete browser.env.ASA_R10_BEFORE_REVISION;
-  delete browser.env.ASA_R10_AFTER_REVISION;
-  ordinary.forEach((step, index) => {
-    const originalIf = ordinarySteps[index]![1];
-    if (originalIf) step.if = originalIf;
-    else delete step.if;
-  });
-  browser.steps = [browser.steps[0]!, ...ordinary];
-  return workflow;
+  const additions = [
+    'Prequalify assigned Electronics clock runner',
+    'Run all strict clock cases on each prequalified runner',
+    'Upload cohort journal',
+    'Upload separate clock-reference qualification',
+    'Verify actual simulation pace under load',
+    'Upload actual simulation pace under load evidence',
+    'Verify actual simulation pace on a slow CPU',
+    'Upload actual simulation pace on a slow CPU evidence',
+    'Collect generic pace proof receipts',
+  ];
+  for (const name of additions) {
+    const steps = browser.steps.filter((step) => step.name === name);
+    expect(steps).toHaveLength(1);
+    expect(steps[0]!['continue-on-error']).toBeUndefined();
+  }
+  browser.steps = browser.steps.filter((step) => !additions.includes(step.name ?? ''));
+  return browser;
 }
 
-describe('paired-v1 diagnostic compatibility projection', () => {
-  function fixture(): QualificationWorkflow {
-    return parse(readFileSync('.github/workflows/electronics-r4-m1-focused.yml', 'utf8'));
-  }
-  const inputs = (workflow: QualificationWorkflow) => workflow.on.workflow_dispatch.inputs;
-  const pairedStep = (workflow: QualificationWorkflow, index: number) =>
-    workflow.jobs.browser!.steps[index + 1]!;
-  const ordinaryStep = (workflow: QualificationWorkflow, name: string) =>
-    workflow.jobs.browser!.steps.find((step) => step.name === name)!;
-  type WorkflowChallenge = [string, (workflow: QualificationWorkflow) => unknown];
-
-  it('projects the reviewed addition without mutating the workflow or its ordinary commands', () => {
-    const original = fixture();
-    const before = structuredClone(original);
-    const projected = withoutR10PairedDiagnostic(original);
-    expect(original).toEqual(before);
-    expect(projected).not.toBe(original);
-    expect(projected.jobs.focused).toEqual({ ...before.jobs.focused, if: originalFocusedIf });
-    expect(projected.jobs.benchmark).toEqual(before.jobs.benchmark);
-    expect(projected.jobs.browser!.steps[0]).toEqual(before.jobs.browser!.steps[0]);
-    expect(projected.on.workflow_dispatch).toEqual({
-      inputs: { qualification_profile: ordinaryQualificationInput },
-    });
-    for (const [name, originalIf] of ordinarySteps) {
-      const expected = structuredClone(ordinaryStep(before, name));
-      if (originalIf) expected.if = originalIf;
-      else delete expected.if;
-      expect(ordinaryStep(projected, name)).toEqual(expected);
-    }
+describe('strict clock reference selection', () => {
+  it('matches a literal titled case and rejects regex-like and suffix variants', () => {
+    const title = 'D13 [LED] (50 + 1)? ^$. | \\ path';
+    const pattern = execFileSync(
+      process.platform === 'win32' ? 'python' : 'python3',
+      [
+        '-c',
+        "import runpy, sys; print(runpy.run_path('tools/electronics-clock-reference.py')['selector']([sys.argv[1]]))",
+        title,
+      ],
+      { encoding: 'utf8' },
+    ).trim();
+    const selector = new RegExp(pattern);
+    expect(selector.test('test file ' + title)).toBe(true);
+    expect(selector.test(title.replace('.', 'X'))).toBe(false);
+    expect(selector.test(title.replace('[LED]', 'L'))).toBe(false);
+    expect(selector.test(title + ' same prefix')).toBe(false);
   });
+});
 
-  for (const [name, mutate] of [
-    [
-      'unknown profile',
-      (workflow) => inputs(workflow).qualification_profile!.options!.push('unknown'),
-    ],
-    [
-      'unreviewed paired version',
-      (workflow) => (inputs(workflow).qualification_profile!.options![4] = 'r10-paired-v2'),
-    ],
-    [
-      'paired default',
-      (workflow) => (inputs(workflow).qualification_profile!.default = pairedProfile),
-    ],
-    [
-      'removed strict profile',
-      (workflow) => inputs(workflow).qualification_profile!.options!.shift(),
-    ],
-    ['missing revision input', (workflow) => delete inputs(workflow).before_revision],
-    [
-      'mutable candidate default',
-      (workflow) => (inputs(workflow).after_revision!.default = 'main'),
-    ],
-    ['unknown dispatch input', (workflow) => (inputs(workflow).unreviewed = { type: 'boolean' })],
-    [
-      'focused strict skip',
-      (workflow) =>
-        (workflow.jobs.focused!.if = "${{ inputs.qualification_profile != 'strict-real-time' }}"),
-    ],
-    [
-      'ordinary browser without focused success',
-      (workflow) =>
-        (workflow.jobs.browser!.if = pairedBrowserIf.replace(
-          "needs.focused.result == 'success'",
-          'true',
-        )),
-    ],
-    [
-      'paired execution outside dispatch',
-      (workflow) =>
-        (workflow.jobs.browser!.if = pairedBrowserIf.replace(
-          "github.event_name == 'workflow_dispatch' && ",
-          '',
-        )),
-    ],
-    [
-      'changed ordinary timeout',
-      (workflow) =>
-        (workflow.jobs.browser!['timeout-minutes'] = pairedTimeout.replace('|| 50', '|| 49')),
-    ],
-    [
-      'changed paired timeout',
-      (workflow) =>
-        (workflow.jobs.browser!['timeout-minutes'] = pairedTimeout.replace('&& 60', '&& 70')),
-    ],
-    [
-      'paired sharding',
-      (workflow) =>
-        (workflow.jobs.browser!.strategy = {
-          'fail-fast': false,
-          matrix: {
-            browser_case: pairedMatrix.replace(
-              '"label":"paired","shard":""',
-              '"label":"paired","shard":"1/2"',
-            ),
-          },
-        }),
-    ],
-    [
-      'ordinary shard removal',
-      (workflow) =>
-        (workflow.jobs.browser!.strategy = {
-          'fail-fast': false,
-          matrix: { browser_case: pairedMatrix.replace(',{"label":"s4","shard":"4/4"}', '') },
-        }),
-    ],
-    [
-      'fail-fast cancellation',
-      (workflow) =>
-        (workflow.jobs.browser!.strategy = {
-          'fail-fast': true,
-          matrix: { browser_case: pairedMatrix },
-        }),
-    ],
-    [
-      'missing candidate environment',
-      (workflow) => delete workflow.jobs.browser!.env.ASA_R10_AFTER_REVISION,
-    ],
-    [
-      'wrong baseline environment',
-      (workflow) =>
-        (workflow.jobs.browser!.env.ASA_R10_BEFORE_REVISION = '${{ inputs.after_revision }}'),
-    ],
-    ['missing paired step', (workflow) => workflow.jobs.browser!.steps.splice(1, 1)],
-    [
-      'duplicate paired step',
-      (workflow) =>
-        workflow.jobs.browser!.steps.splice(1, 0, structuredClone(pairedStep(workflow, 0))),
-    ],
-    [
-      'reordered paired steps',
-      (workflow) =>
-        workflow.jobs.browser!.steps.splice(
-          1,
-          2,
-          ...workflow.jobs.browser!.steps.slice(1, 3).reverse(),
-        ),
-    ],
-    [
-      'unknown paired step',
-      (workflow) => workflow.jobs.browser!.steps.splice(1, 0, { if: pairedOnly, run: 'true' }),
-    ],
-    ['swallowed SHA validation', (workflow) => (pairedStep(workflow, 0).run += ' || true')],
-    ['mutable baseline checkout', (workflow) => (pairedStep(workflow, 1).with!.ref = 'main')],
-    [
-      'persisted checkout credentials',
-      (workflow) => (pairedStep(workflow, 2).with!['persist-credentials'] = true),
-    ],
-    [
-      'shared checkout directory',
-      (workflow) => (pairedStep(workflow, 2).with!.path = 'paired-before'),
-    ],
-    [
-      'ignored comparison failure',
-      (workflow) => (pairedStep(workflow, 3)['continue-on-error'] = true),
-    ],
-    ['comparison skipping setup failures', (workflow) => (pairedStep(workflow, 3).if = pairedOnly)],
-    ['cleanup skipping failures', (workflow) => (pairedStep(workflow, 4).if = pairedOnly)],
-    [
-      'lost incremental failures',
-      (workflow) => (pairedStep(workflow, 5).with!.path = 'reports/r10-paired/paired.json'),
-    ],
-    [
-      'lost candidate raw evidence',
-      (workflow) => (pairedStep(workflow, 6).with!.path = 'paired-before/reports'),
-    ],
-    [
-      'ignored missing evidence',
-      (workflow) => (pairedStep(workflow, 6).with!['if-no-files-found'] = 'ignore'),
-    ],
-    ['unguarded ordinary gate', (workflow) => delete ordinaryStep(workflow, focusedGateName).if],
-    [
-      'ordinary gate also skipping strict',
-      (workflow) =>
-        (ordinaryStep(workflow, focusedGateName).if =
-          ordinaryOnly + " && inputs.qualification_profile != 'strict-real-time'"),
-    ],
-    [
-      'ordinary evidence only on failure',
-      (workflow) =>
-        (ordinaryStep(workflow, 'Upload browser evidence').if = 'failure() && ' + ordinaryOnly),
-    ],
-    [
-      'missing ordinary gate',
-      (workflow) =>
-        workflow.jobs.browser!.steps.splice(
-          workflow.jobs.browser!.steps.indexOf(ordinaryStep(workflow, focusedGateName)),
-          1,
-        ),
-    ],
-    [
-      'unexpected ordinary step',
-      (workflow) =>
-        workflow.jobs.browser!.steps.push({
-          name: 'Unreviewed command',
-          if: ordinaryOnly,
-          run: 'true',
-        }),
-    ],
-  ] as WorkflowChallenge[]) {
-    it('rejects ' + name + ' instead of accepting a partial or changed paired overlay', () => {
-      const original = fixture();
-      mutate(original);
-      expect(() => withoutR10PairedDiagnostic(original)).toThrow();
-    });
-  }
-
-  for (const [name, mutate] of [
-    ['write permission', (workflow) => (workflow.permissions = { contents: 'write' })],
-    [
-      'unrelated browser environment',
-      (workflow) => (workflow.jobs.browser!.env.UNREVIEWED_SETTING = 'true'),
-    ],
-    ['ordinary job dependency', (workflow) => (workflow.jobs.browser!.needs = [])],
-    [
-      'focused failure handling',
-      (workflow) => (workflow.jobs.focused!['continue-on-error'] = true),
-    ],
-    ['benchmark dependency', (workflow) => (workflow.jobs.benchmark!.needs = [])],
-    [
-      'ordinary checkout credentials',
-      (workflow) => (workflow.jobs.browser!.steps[0]!.with!['persist-credentials'] = true),
-    ],
-    [
-      'ordinary gate failure handling',
-      (workflow) => (ordinaryStep(workflow, focusedGateName).run += ' || true'),
-    ],
-    [
-      'ordinary pinned base image',
-      (workflow) => {
-        const step = ordinaryStep(workflow, 'Build isolated Electronics browser images');
-        step.run = step.run!.replace('NODE_IMAGE=mirror.gcr.io/', 'NODE_IMAGE=unreviewed.invalid/');
-      },
-    ],
-    [
-      'mandatory M1 gate',
-      (workflow) =>
-        (workflow.jobs.focused!.steps.find(
-          (step) => step.name === 'Focused Electronics M1 gate',
-        )!.run = 'true'),
-    ],
-  ] as WorkflowChallenge[]) {
-    it('retains changed ' + name + ' for the original full equality checks', () => {
-      const original = fixture();
-      const baseline = withoutR10PairedDiagnostic(fixture());
-      const expected = structuredClone(baseline);
-      mutate(original);
-      mutate(expected);
-      const projected = withoutR10PairedDiagnostic(original);
-      expect(projected).toEqual(expected);
-      expect(projected).not.toEqual(baseline);
-    });
-  }
-
-  it('keeps the original rejection of browser continue-on-error after projection', () => {
-    const original = fixture();
-    original.jobs.browser!['continue-on-error'] = true;
-    const projected = withoutR10PairedDiagnostic(original);
-    expect(() => withoutFocusedSharding(projected.jobs.browser!)).toThrow();
+describe('strict clock cohort report', () => {
+  it('requires every assigned result, complete distinct coverage and both generic pace proofs', () => {
+    const program = [
+      'import hashlib, json, runpy, tempfile',
+      'from pathlib import Path',
+      "m = runpy.run_path('tools/electronics-clock-reference.py')",
+      "head = '1' * 40",
+      'def journal(path, cases, hardware, failed=False):',
+      "    timing = dict(status='available', scope='test-runner', phase='before', architecture='x86_64')",
+      "    timing['hardwareClass'] = dict(status=hardware, referenceId=m['HARDWARE'])",
+      "    rows = [dict(event='started', expectedSourceSha=head, qualificationProfile='strict-real-time', mode='test'),",
+      "            dict(event='begin', expectedTestCount=len(cases), runnerTiming=timing)]",
+      '    for i, (key, titles) in enumerate(cases.items()):',
+      "        rows.append(dict(event='testEnd', testId=key, expectedStatus='passed', retry=0, titlePath=titles,",
+      "                         status='failed' if failed and i == 0 else 'passed', location=dict(file=titles[2])))",
+      "    counts = dict.fromkeys(m['END_STATUSES'], 0)",
+      '    counts.update(passed=len(cases)-int(failed), failed=int(failed))',
+      "    rows.append(dict(event='end', status='failed' if failed else 'passed',",
+      '                     observedAttemptCounts=counts, dataEventsOmitted=0, runnerErrorCount=0, evidenceLimited=False))',
+      "    path.write_text('\\n'.join(json.dumps(dict(row, sequence=i, schemaVersion=1))",
+      "                             for i, row in enumerate(rows, 1)), encoding='utf-8')",
+      '    return timing',
+      'with tempfile.TemporaryDirectory() as tmp:',
+      '    root = Path(tmp)',
+      '    expected_ids = []',
+      "    wall = {key: labels[1] for key, labels in m['WALL_CASES'].items()}",
+      "    store = m['store']",
+      "    for slot in m['SLOTS']:",
+      '        path = root / slot',
+      '        path.mkdir()',
+      "        store(path/'identity.json', [head, slot, '101', '1'])",
+      "        if slot in m['UNIVERSAL_COUNTS']:",
+      "            cases = {f'{slot}-{i}': ('', '', 'example.spec.ts', f'case {i}')",
+      "                     for i in range(m['UNIVERSAL_COUNTS'][slot])}",
+      '            expected_ids.extend(cases)',
+      "            store(path/'universal-roster.json', cases)",
+      "            store(path/'universal-exit.json', 'success' if cases else 'skipped')",
+      '            if cases:',
+      "                journal(path/'universal.ndjson', cases, 'other')",
+      "        hardware = 'reference' if slot in ('s1', 'arduino-realtime') else 'other'",
+      "        if hardware == 'reference':",
+      "            before = journal(path/'reference.ndjson', wall, hardware)",
+      "            store(path/'reference-before.json', before)",
+      "            store(path/'reference-exit.json', 0)",
+      '        else:',
+      "            before = journal(path/'classifier-fixture.ndjson', {}, hardware)",
+      "        store(path/'assignment.json', before)",
+      "    for name in ('overload', 'slow-cpu'):",
+      "        store(root/'s4'/f'{name}-receipt.json', [{'fixture': name}])",
+      "    qualify = m['qualification']",
+      "    qualify.__globals__['UNIVERSAL_ROSTER_SHA256'] = hashlib.sha256(",
+      "        ('\\n'.join(sorted(expected_ids))+'\\n').encode()).hexdigest()",
+      "    def status(browser='success'):",
+      "        result = qualify(head, root, browser, '101', '1')",
+      "        return [result['status'], len(result['universalIds']), len(result['referenceIds'])]",
+      "    answers = [status(), status('failure')]",
+      "    first = root/'s1'/'universal-roster.json'",
+      "    second = root/'s2'/'universal-roster.json'",
+      "    roster_two = m['read'](second)",
+      '    duplicate = dict(roster_two)',
+      "    duplicate[next(iter(m['read'](first)))] = duplicate.pop(next(iter(duplicate)))",
+      '    store(second, duplicate)',
+      '    answers.append(status())',
+      '    store(second, roster_two)',
+      "    slot_id = root/'s3'/'identity.json'",
+      '    slot_id.unlink()',
+      '    answers.append(status())',
+      "    store(slot_id, [head, 's3', '101', '1'])",
+      "    gate_evidence = root/'s1'/'reference.ndjson'",
+      '    complete = gate_evidence.read_bytes()',
+      '    gate_evidence.unlink()',
+      '    answers.append(status())',
+      '    gate_evidence.write_bytes(complete)',
+      "    store(root/'s1'/'reference-exit.json', 3)",
+      '    answers.append(status())',
+      "    store(root/'s1'/'reference-exit.json', 0)",
+      "    (root/'s4'/'slow-cpu-receipt.json').unlink()",
+      '    answers.append(status())',
+      "    store(root/'s4'/'slow-cpu-receipt.json', [{'fixture': 'fixed'}])",
+      "    for slot in ('s1', 'arduino-realtime'):",
+      '        path = root/slot',
+      "        before = m['read'](path/'assignment.json')",
+      "        before['hardwareClass']['status'] = 'other'",
+      "        store(path/'assignment.json', before)",
+      "        (path/'reference.ndjson').unlink()",
+      "        (path/'reference-exit.json').unlink()",
+      '    answers.append(status())',
+      '    print(json.dumps(answers))',
+    ].join('\n');
+    const output = execFileSync(
+      process.platform === 'win32' ? 'python' : 'python3',
+      ['-c', program],
+      { encoding: 'utf8' },
+    );
+    expect(JSON.parse(output)).toEqual([
+      ['passed', 252, 25],
+      ['failed', 252, 25],
+      ['failed', 125, 25],
+      ['failed', 252, 25],
+      ['failed', 252, 25],
+      ['failed', 252, 25],
+      ['failed', 252, 25],
+      ['failed', 252, 0],
+    ]);
   });
 });
 
 describe('additive workflow retains existing execution protections', () => {
   it('copies focused, benchmark, pinned transport and runtime commands without weakening', () => {
-    const original = withoutR10PairedDiagnostic(
-      parse(readFileSync('.github/workflows/electronics-r4-m1-focused.yml', 'utf8')),
-    );
+    const original = parse(readFileSync('.github/workflows/electronics-r4-m1-focused.yml', 'utf8'));
     const scoped = parse(readFileSync('.github/workflows/electronics-ui-679-557.yml', 'utf8'));
     expect(scoped.on).toEqual({ workflow_dispatch: null });
     expect(scoped.permissions).toEqual(original.permissions);
@@ -811,7 +551,9 @@ describe('additive workflow retains existing execution protections', () => {
     expect(Object.keys(scoped.jobs)).toEqual(['focused', 'benchmark', 'browser']);
     for (const job of ['focused', 'benchmark'])
       expect(scoped.jobs[job]).toEqual(original.jobs[job]);
-    const browser = withoutFocusedFailureEvidence(withoutFocusedSharding(original.jobs.browser));
+    const browser = withoutFocusedFailureEvidence(
+      withoutFocusedSharding(withoutFocusedNativeQualifications(original.jobs.browser)),
+    );
     browser.name = 'Scoped six-case UI qualification (not full Electronics)';
     browser.env.ASA_ELECTRONICS_QUALIFICATION_PROFILE = 'strict-real-time';
     browser.env.ASA_ELECTRONICS_BROWSER_GATE = 'gate:electronics-ui-679-557:browser';

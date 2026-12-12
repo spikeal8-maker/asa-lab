@@ -1,17 +1,35 @@
+import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
+import { createPortal } from 'react-dom';
+import './studio-field.css';
+import { StudioFieldThumbnail } from './StudioFieldThumbnail';
+import { FieldPanelIcon } from './FieldPanelIcon';
+import { StudioIcon } from './StudioIcon';
+import { fieldCatalogCards } from './field-catalog-view';
+import atlas from './assets/studio-field-catalog.json';
+import atlasUrl from './assets/studio-field-catalog.webp?url';
 import {
+  FIELD_CATALOG,
+  buildCatalogBall,
+  buildCatalogWall,
+  buildCatalogBody,
+  type FieldCatalogItem,
+  type FieldItemCategory,
+} from './field-object-presets';
+import {
+  lazy,
+  useCallback,
+  Suspense,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type DragEvent,
   type PointerEvent,
-  type ReactNode,
 } from 'react';
 import {
-  createRoboticsBall,
-  createRoboticsBody,
   createRoboticsCurve,
   createRoboticsFloorMark,
-  createRoboticsWall,
   getRoboticsPhysicsMode,
   isRoboticsWorldV3,
   nextRoboticsObjectId,
@@ -40,7 +58,14 @@ import {
 } from './world';
 import { RobotField } from './RobotField';
 import { useFieldCamera } from './use-field-camera';
-import { FIELD_CAMERA_MIN_SCALE, FIELD_CAMERA_MAX_SCALE, fitFieldCamera } from './field-camera';
+import {
+  FIELD_CAMERA_MIN_SCALE,
+  FIELD_CAMERA_MAX_SCALE,
+  FIELD_CAMERA_NORMAL_MAGNIFICATION,
+  fitFieldCamera,
+} from './field-camera';
+import type { FieldViewportControls, SpatialObjectPreview } from './RobotFieldSpatialView';
+import type { SpatialPlacement } from './field-spatial-scene';
 import { RobotFieldSettings } from './RobotFieldSettings';
 import {
   createImageVisual,
@@ -59,6 +84,15 @@ import {
 // Existing construction controls use this entry point too.
 export { RoboticsNumberField } from './RoboticsNumberField';
 
+const RobotFieldSpatialView = lazy(() => import('./RobotFieldSpatialView'));
+const FIELD_VIEWS = [
+  { id: 'top', label: 'Сверху' },
+  { id: 'orbit', label: 'Перспектива' },
+  { id: 'side', label: 'Сбоку' },
+] as const;
+type FieldView = (typeof FIELD_VIEWS)[number]['id'];
+const fieldLengthFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });
+
 const TOOLS = [
   { id: 'select', label: 'Выбор', symbol: '↖', extended: false },
   { id: 'wall', label: 'Стена', symbol: '▰', extended: false },
@@ -74,13 +108,45 @@ const TOOLS = [
   { id: 'text', label: 'Текст', symbol: 'Т', extended: false },
 ] as const;
 type Tool = (typeof TOOLS)[number]['id'];
+type PlacementTool = Exclude<Tool, 'select' | 'line' | 'curve'>;
+const FIELD_TOOL_TRANSFER = 'application/x-asa-robotics-field-tool';
+
+function isSpatialPlacementTool(tool: Tool): tool is SpatialPlacement['kind'] {
+  return tool === 'wall' || tool === 'ball' || tool === 'can' || tool === 'box';
+}
+
+function isPlacementTool(tool: Tool): tool is PlacementTool {
+  return tool !== 'select' && tool !== 'line' && tool !== 'curve';
+}
+
+function placementPoint(
+  world: RoboticsWorldDocument,
+  tool: Exclude<Tool, 'select'>,
+  point: RoboticsPoint,
+  snap: boolean,
+): RoboticsPoint | null {
+  if (
+    point.xMeters < 0 ||
+    point.xMeters > world.field.widthMeters ||
+    point.yMeters < 0 ||
+    point.yMeters > world.field.heightMeters
+  )
+    return null;
+  if (!snap || tool === 'stamp') return point;
+  const grid = world.field.gridMeters;
+  return {
+    xMeters: rounded(Math.round(point.xMeters / grid) * grid),
+    yMeters: rounded(Math.round(point.yMeters / grid) * grid),
+  };
+}
+
 const STAMPS: readonly { id: RoboticsTileStampKind; label: string }[] = [
   { id: 'straight', label: 'Прямая' },
   { id: 'turn', label: 'Поворот' },
   { id: 't-junction', label: 'Т-развилка' },
   { id: 'cross', label: 'Перекрёсток' },
 ];
-const ZOOM_LEVELS = [1, 1.25, 1.5, 2, 3] as const;
+const ZOOM_LEVELS = [0.25, 0.3125, 0.375, 0.5, 0.625, 0.75, 1, 1.25, 1.5, 2, 3] as const;
 const rounded = (value: number) => Math.round(value * 10000) / 10000;
 
 function sceneAt(
@@ -89,6 +155,7 @@ function sceneAt(
   position: RoboticsPoint,
   stamp: RoboticsTileStampKind,
   turns: number,
+  variant?: FieldCatalogItem,
 ): { key: RoboticsObjectKey; world: RoboticsWorldDocument } {
   if (tool === 'rectangle' || tool === 'circle' || tool === 'text') {
     const id = nextRoboticsObjectId(world, 'visual');
@@ -136,11 +203,14 @@ function sceneAt(
       key: `wall:${id}`,
       world: {
         ...world,
-        field: { ...field, obstacles: [...field.obstacles, createRoboticsWall(id, position)] },
+        field: {
+          ...field,
+          obstacles: [...field.obstacles, buildCatalogWall(id, position, variant)],
+        },
       },
     };
   if (tool === 'ball') {
-    const ball = createRoboticsBall(id, position);
+    const ball = buildCatalogBall(id, position, variant);
     return {
       key: `ball:${id}`,
       world: { ...world, field: { ...field, balls: [...field.balls, ball] } },
@@ -153,7 +223,7 @@ function sceneAt(
         ...world,
         field: {
           ...field,
-          bodies: [...(field.bodies ?? []), createRoboticsBody(tool, id, position)],
+          bodies: [...(field.bodies ?? []), buildCatalogBody(tool, id, position, variant)],
         },
       },
     };
@@ -174,10 +244,40 @@ function sceneAt(
   };
 }
 
-const PALETTE_GROUPS: readonly { title: string; tools: readonly Tool[] }[] = [
-  { title: 'Предметы', tools: ['wall', 'ball', 'can', 'box'] },
-  { title: 'Рисование', tools: ['line', 'curve', 'area', 'rectangle', 'circle', 'text', 'stamp'] },
+type CatalogCard = {
+  kind: Exclude<Tool, 'select'>;
+  id: string;
+  label: string;
+  detail?: string;
+  stamp?: RoboticsTileStampKind;
+};
+const TRACK_CARDS: readonly CatalogCard[] = [
+  ...STAMPS.map((stamp) => ({
+    kind: 'stamp' as const,
+    id: 'stamp-' + stamp.id,
+    label: stamp.label,
+    stamp: stamp.id,
+  })),
+  ...TOOLS.filter(
+    (item) => item.id !== 'select' && !isSpatialPlacementTool(item.id) && item.id !== 'stamp',
+  ).map((item) => ({ kind: item.id as Exclude<Tool, 'select'>, id: item.id, label: item.label })),
 ];
+
+// Crop the same immutable resource for every card. Labels and drag data come from the project.
+const catalogFrames = new Map(
+  atlas.ids.map(
+    (id, index) =>
+      [
+        id,
+        {
+          width: `${atlas.columns * 100}%`,
+          height: `${atlas.rows * 100}%`,
+          left: `${-(index % atlas.columns) * 100}%`,
+          top: `${-Math.floor(index / atlas.columns) * 100}%`,
+        },
+      ] as const,
+  ),
+);
 
 function FieldToolArtwork({ kind }: { kind: Tool }) {
   const common = {
@@ -204,22 +304,40 @@ function FieldToolArtwork({ kind }: { kind: Tool }) {
       ) : null}
       {kind === 'ball' ? (
         <>
-          <circle cx="28" cy="17" r="13" fill="#f6ac39" stroke="#bd7824" {...common} />
+          <ellipse cx="29" cy="31" rx="14" ry="2.5" fill="#3b4d58" opacity=".18" />
+          <circle cx="28" cy="17" r="13" fill="#eba23f" stroke="#b4692d" {...common} />
           <path
-            d="M22 11q6-5 13 2"
+            d="M20 27c2-10 8-16 20-16M15 14c12 1 19 7 23 14"
             fill="none"
-            stroke="#ffdf9f"
+            stroke="#a65829"
+            strokeWidth="1.2"
+          />
+          <path
+            d="M21 11q4-4 9-2"
+            fill="none"
+            stroke="#ffe4a3"
             strokeWidth="3"
             strokeLinecap="round"
           />
-          <ellipse cx="28" cy="32" rx="12" ry="2" fill="#e0e8ee" />
         </>
       ) : null}
       {kind === 'can' ? (
         <>
-          <path d="M15 10v16c0 7 26 7 26 0V10" fill="#bbd6e3" stroke="#5486a0" {...common} />
-          <ellipse cx="28" cy="10" rx="13" ry="5" fill="#e9f2f6" stroke="#5486a0" {...common} />
-          <ellipse cx="28" cy="26" rx="13" ry="4" fill="none" stroke="#79a6b8" strokeWidth="1.4" />
+          <ellipse cx="29" cy="32" rx="14" ry="2.5" fill="#3b4d58" opacity=".18" />
+          <path d="M16 8v18c0 7 24 7 24 0V8" fill="#a5b3bd" stroke="#627481" {...common} />
+          <path d="M17 11v13c5 4 17 4 22 0V11z" fill="#a8533d" />
+          <path d="M20 13v12M23 14v12" stroke="#f1a387" strokeOpacity=".68" strokeWidth="1.5" />
+          <ellipse
+            cx="28"
+            cy="8"
+            rx="12"
+            ry="4.8"
+            fill="#dae4ea"
+            stroke="#728390"
+            strokeWidth="1.3"
+          />
+          <ellipse cx="31" cy="8" rx="2.7" ry="1.3" fill="#637380" />
+          <path d="M24 8h4" stroke="#f7fbfd" strokeWidth="1.8" strokeLinecap="round" />
         </>
       ) : null}
       {kind === 'box' ? (
@@ -316,8 +434,55 @@ function FieldToolArtwork({ kind }: { kind: Tool }) {
   );
 }
 
+export function moveFieldObject(
+  current: { world: RoboticsWorldDocument; key: RoboticsObjectKey; start: RoboticsPoint },
+  point: RoboticsPoint,
+  snap: boolean,
+) {
+  const dx = point.xMeters - current.start.xMeters,
+    dy = point.yMeters - current.start.yMeters;
+  const field = current.world.field;
+  const mark = field.floorMarks.find(
+    (item) =>
+      current.key === `mark:${item.id}` ||
+      (item.groupId && current.key === `mark-group:${item.groupId}`),
+  );
+  const step = mark?.groupPivot ? (field.tiles?.sizeMeters ?? 0.3) : field.gridMeters;
+  const anchor =
+    current.key === 'robot'
+      ? current.world.initialPose
+      : (field.obstacles.find((item) => current.key === `wall:${item.id}`) ??
+        field.balls.find((item) => current.key === `ball:${item.id}`) ??
+        field.bodies?.find((item) => current.key === `body:${item.id}`) ??
+        field.visuals?.find((item) => current.key === `decoration:${item.id}`) ??
+        (mark?.groupPivot
+          ? {
+              xMeters: mark.groupPivot.xMeters - step / 2,
+              yMeters: mark.groupPivot.yMeters - step / 2,
+            }
+          : mark
+            ? mark.kind === 'area'
+              ? mark
+              : mark.start
+            : current.start));
+  const dxMeters = rounded(
+    snap ? Math.round((anchor.xMeters + dx) / step) * step - anchor.xMeters : dx,
+  );
+  const dyMeters = rounded(
+    snap ? Math.round((anchor.yMeters + dy) / step) * step - anchor.yMeters : dy,
+  );
+  return {
+    world: translateRoboticsObject(current.world, current.key, dxMeters, dyMeters),
+    dxMeters,
+    dyMeters,
+  };
+}
+
 export function RobotFieldEditor({
   world,
+  roundRobot = false,
+  studioAssembly,
+  allowExport = true,
   state,
   distance,
   running,
@@ -330,9 +495,19 @@ export function RobotFieldEditor({
   canRedo,
   onUndo,
   onRedo,
-  simulationControls,
+  active = true,
+  compactDock = false,
+  mobileDock,
+  observation = false,
+  toolbarHost,
+  viewportRef,
+  interactive = true,
+  interactionKey = '',
 }: {
   world: RoboticsWorldDocument;
+  roundRobot?: boolean;
+  studioAssembly?: StudioAssemblyDocument | undefined;
+  allowExport?: boolean;
   state: RoboticsWorldState;
   distance: RoboticsDistanceMeasurement;
   running: boolean;
@@ -345,22 +520,100 @@ export function RobotFieldEditor({
   canRedo: boolean;
   onUndo: () => void;
   onRedo: () => void;
-  simulationControls?: ReactNode;
+  active?: boolean;
+  compactDock?: boolean;
+  mobileDock?: { collapsed: boolean; setCollapsed: (collapsed: boolean) => void } | undefined;
+  observation?: boolean;
+  toolbarHost?: HTMLElement | null;
+  viewportRef?: (element: HTMLDivElement | null) => void;
+  interactive?: boolean;
+  interactionKey?: string;
 }) {
   const [tool, setTool] = useState<Tool>('select');
   const [stamp, setStamp] = useState<RoboticsTileStampKind>('straight');
   const [turns, setTurns] = useState(0);
   const [selection, setSelection] = useState<RoboticsObjectKey | null>(null);
   const [objectEditorOpen, setObjectEditorOpen] = useState(false);
-  const [objectFlyout, setObjectFlyout] = useState({ x: 40, y: 12 });
+  const [dockTab, setDockTab] = useState<'objects' | 'tracks' | 'properties' | 'field'>('objects');
+  const [catalogVariant, setCatalogVariant] = useState<FieldCatalogItem>();
+  const [catalogCategory, setCatalogCategory] = useState<FieldItemCategory | ''>('');
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const catalogViewport = useRef<HTMLDivElement>(null);
+  const [atlasUnavailable, setAtlasUnavailable] = useState(false);
+  const catalogCards: readonly CatalogCard[] = useMemo(
+    () => (dockTab === 'tracks' ? TRACK_CARDS : fieldCatalogCards(catalogCategory, catalogSearch)),
+    [catalogCategory, catalogSearch, dockTab],
+  );
+  useEffect(() => {
+    if (searchOpen && dockTab === 'objects') searchInput.current?.focus({ preventScroll: true });
+  }, [searchOpen, dockTab]);
+  useEffect(() => {
+    const viewport = catalogViewport.current;
+    if (viewport) viewport.scrollTop = 0;
+  }, [catalogCards]);
+  function closeSearch() {
+    setCatalogSearch('');
+    setSearchOpen(false);
+    searchButton.current?.focus({ preventScroll: true });
+  }
+  const [fieldSettingsOpen, setFieldSettingsOpen] = useState(false);
   const [tracePoints, setTracePoints] = useState<RoboticsPoint[]>([]);
   const [traceCursor, setTraceCursor] = useState<RoboticsPoint | null>(null);
   const [draft, setDraft] = useState<RoboticsWorldDocument | null>(null);
+  const [topMove, setTopMove] = useState<SpatialObjectPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [propertiesOpen, setPropertiesOpen] = useState(false);
+  const [propertiesOpen, setPropertiesOpen] = useState(
+    () => Boolean(studioAssembly) && !observation && window.innerWidth > 900,
+  );
+  const showCatalogArt = active && !observation && !mobileDock?.collapsed && !atlasUnavailable;
   const [snap, setSnap] = useState(false);
   const [pan, setPan] = useState(false);
   const [dropHover, setDropHover] = useState(false);
+  const [placement, setPlacement] = useState<{
+    tool: PlacementTool;
+    position: RoboticsPoint;
+  } | null>(null);
+  const paletteDrag = useRef<{
+    kind: Tool;
+    view: FieldView;
+    world: RoboticsWorldDocument;
+    enteredOrbit: boolean;
+  } | null>(null);
+  const dragFeedback = useRef<HTMLCanvasElement | null>(null);
+  const panePointers = useRef(new Map<number, Element>());
+  const spatialDrag = useRef<{
+    world: RoboticsWorldDocument;
+    key: RoboticsObjectKey;
+    start: RoboticsPoint;
+    next: RoboticsWorldDocument;
+  } | null>(null);
+  const [workspaceView, setWorkspaceView] = useState<FieldView>('orbit');
+  const [observationView, setObservationView] = useState<FieldView>('top');
+  const fieldView = observation ? observationView : workspaceView;
+  const setFieldView = observation ? setObservationView : setWorkspaceView;
+  const spatialControls = useRef<FieldViewportControls | null>(null);
+  const registerSpatialControls = useCallback((value: FieldViewportControls | null) => {
+    spatialControls.current = value;
+  }, []);
+  const [spatialReady, setSpatialReady] = useState(false);
+  const clearPaletteDrag = useCallback(() => {
+    paletteDrag.current = null;
+    dragFeedback.current?.remove();
+    dragFeedback.current = null;
+    setDropHover(false);
+    setPlacement(null);
+  }, []);
+  const handleSpatialReady = useCallback(
+    (ready: boolean) => {
+      setSpatialReady(ready);
+      if (!ready && paletteDrag.current?.view === 'orbit') clearPaletteDrag();
+    },
+    [clearPaletteDrag],
+  );
+  const [spatialZoom, setSpatialZoom] = useState(1);
   const canvasRef = useRef<HTMLDivElement>(null);
   const suppressNextCanvasClick = useRef(false);
   // Upload decoding is async; reject stale completions rather than replacing
@@ -369,10 +622,12 @@ export function RobotFieldEditor({
   latestWorldRef.current = world;
   const latestRunningRef = useRef(running);
   latestRunningRef.current = running;
+  const latestAuthoringRef = useRef(active && !observation);
+  latestAuthoringRef.current = active && !observation;
   const imageInputRef = useRef<HTMLInputElement>(null);
   const jsonInputRef = useRef<HTMLInputElement>(null);
   const propertiesButton = useRef<HTMLButtonElement>(null);
-  const inspectorObject = useRef<HTMLDivElement>(null);
+  const mobileDockToggle = useRef<HTMLButtonElement>(null);
   const resizeDrag = useRef<{
     pointerId: number;
     svg: SVGSVGElement;
@@ -398,15 +653,19 @@ export function RobotFieldEditor({
     maxX: world.field.widthMeters,
     maxY: world.field.heightMeters,
   };
+  const topMagnification = observation ? 1 : FIELD_CAMERA_NORMAL_MAGNIFICATION;
   const cameraControl = useFieldCamera(canvasRef, fieldBounds, {
+    mode: observation ? 'observation' : 'workspace',
     onStart: (keepPointerCapture) => {
       releaseDrag(!keepPointerCapture);
       pendingTouch.current = null;
+      setPlacement(null);
       suppressNextCanvasClick.current = true;
     },
     onCancel: () => {
       releaseDrag();
       pendingTouch.current = null;
+      setPlacement(null);
       setTracePoints([]);
       setTraceCursor(null);
       setTool('select');
@@ -414,12 +673,22 @@ export function RobotFieldEditor({
       suppressNextCanvasClick.current = true;
     },
     isEditing: () => Boolean(drag.current || resizeDrag.current),
+    initialFocus: observation
+      ? { xMeters: world.field.widthMeters / 2, yMeters: world.field.heightMeters / 2 }
+      : state.pose,
+    initialMagnification: topMagnification,
   });
   const projection = cameraControl.camera
     ? { camera: cameraControl.camera, viewport: cameraControl.viewport }
     : undefined;
   const fitScale = fitFieldCamera(fieldBounds, cameraControl.viewport).pixelsPerMeter;
-  const zoom = (cameraControl.camera?.pixelsPerMeter ?? fitScale) / fitScale;
+  const zoom =
+    fieldView === 'top'
+      ? (cameraControl.camera?.pixelsPerMeter ?? fitScale * topMagnification) /
+        fitScale /
+        topMagnification
+      : spatialZoom;
+  const topView = fieldView === 'top';
   function stepZoom(direction: 1 | -1) {
     const level =
       direction === 1
@@ -428,7 +697,8 @@ export function RobotFieldEditor({
     // Wheel/pinch can leave the legacy button levels. Keep moving in the
     // requested direction there; the shared transform still clamps the scale.
     const next = level ?? zoom * (direction === 1 ? 1.25 : 1 / 1.25);
-    cameraControl.zoom(next / zoom);
+    if (topView) cameraControl.zoom(next / zoom);
+    else spatialControls.current?.zoom(next / zoom);
   }
   function pointAt(clientX: number, clientY: number): RoboticsPoint | null {
     const point = cameraControl.point(clientX, clientY);
@@ -439,69 +709,83 @@ export function RobotFieldEditor({
   }
   const selectedTool = TOOLS.find((item) => item.id === tool)!;
 
-  useEffect(() => {
-    if (!selection || !objectEditorOpen) return;
-    const root = canvasRef.current?.closest<HTMLElement>('.robotics-field-editor-body');
-    if (!root) return;
-    const position = () => {
-      const svg = canvasRef.current?.querySelector('svg.robotics-field');
-      const element = [...(svg?.querySelectorAll('[data-scene-key]') ?? [])].find(
-        (node) => node.getAttribute('data-scene-key') === selection,
-      );
-      const rootRect = root.getBoundingClientRect();
-      const objectRect = element?.getBoundingClientRect();
-      if (!objectRect) return;
-      const editorWidth =
-        (canvasRef.current?.getBoundingClientRect().right ?? rootRect.right) - rootRect.left;
-      const size = Math.min(300, editorWidth - 16);
-      const objectLeft = objectRect.left - rootRect.left;
-      const objectRight = objectRect.right - rootRect.left;
-      const rightSide = objectRight + 12;
-      const leftSide = objectLeft - size - 12;
-      // Never cover the selected object's resize handles when there is space beside it.
-      const x =
-        rightSide + size <= editorWidth - 8
-          ? rightSide
-          : leftSide >= 8
-            ? leftSide
-            : Math.max(8, Math.min(editorWidth - size - 8, objectLeft));
-      const maxPanelHeight = Math.min(320, rootRect.height * 0.6);
-      const y = Math.max(
-        8,
-        Math.min(rootRect.height - maxPanelHeight - 8, objectRect.top - rootRect.top - 20),
-      );
-      setObjectFlyout((old) =>
-        Math.abs(old.x - x) < 1 && Math.abs(old.y - y) < 1 ? old : { x, y },
-      );
-    };
-    const frame = requestAnimationFrame(position);
-    window.addEventListener('resize', position);
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(position);
-    observer?.observe(root);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener('resize', position);
-      observer?.disconnect();
-    };
-  }, [selection, objectEditorOpen, world, cameraControl.camera]);
-
   function releaseDrag(releaseCapture = true) {
+    if (releaseCapture) {
+      const owned = [...panePointers.current];
+      panePointers.current.clear();
+      for (const [id, target] of owned)
+        if (target.hasPointerCapture?.(id)) target.releasePointerCapture(id);
+    }
     const current = drag.current;
     const resizing = resizeDrag.current;
     drag.current = null;
     resizeDrag.current = null;
+    spatialDrag.current = null;
     if (releaseCapture && current?.svg.hasPointerCapture?.(current.pointerId))
       current.svg.releasePointerCapture(current.pointerId);
     if (releaseCapture && resizing?.svg.hasPointerCapture?.(resizing.pointerId))
       resizing.svg.releasePointerCapture(resizing.pointerId);
+    setTopMove(null);
     setDraft(null);
+  }
+  function changeFieldView(next: FieldView) {
+    if (next === fieldView) return;
+    cameraControl.leave();
+    cameraControl.cancel();
+    pendingTouch.current = null;
+    releaseDrag();
+    clearTrace();
+    clearPaletteDrag();
+    setTool('select');
+    setPan(false);
+    setFieldView(next);
   }
   useEffect(() => {
     releaseDrag();
     setError(null);
-  }, [world, running]);
+    clearPaletteDrag();
+  }, [world, running, clearPaletteDrag]);
+  useLayoutEffect(() => {
+    cameraControl.leave();
+    cameraControl.cancel();
+    pendingTouch.current = null;
+    releaseDrag();
+    clearTrace();
+    clearPaletteDrag();
+  }, [active, interactionKey, observation, clearPaletteDrag]);
+  useLayoutEffect(() => {
+    if (interactive) return;
+    cameraControl.leave();
+    cameraControl.cancel();
+    pendingTouch.current = null;
+    releaseDrag();
+    clearPaletteDrag();
+  }, [interactive, clearPaletteDrag]);
+  useEffect(() => {
+    if (!active || fieldView !== 'orbit') return;
+    const abort = () => {
+      if (paletteDrag.current?.view === 'orbit') clearPaletteDrag();
+    };
+    const keyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') abort();
+    };
+    const visibilityChanged = () => {
+      if (document.hidden) abort();
+    };
+    window.addEventListener('blur', abort);
+    window.addEventListener('resize', abort);
+    window.addEventListener('keydown', keyDown, true);
+    document.addEventListener('visibilitychange', visibilityChanged);
+    return () => {
+      window.removeEventListener('blur', abort);
+      window.removeEventListener('resize', abort);
+      window.removeEventListener('keydown', keyDown, true);
+      document.removeEventListener('visibilitychange', visibilityChanged);
+    };
+  }, [active, fieldView, clearPaletteDrag]);
   useEffect(
     () => () => {
+      dragFeedback.current?.remove();
       const current = drag.current;
       if (current?.svg.hasPointerCapture?.(current.pointerId))
         current.svg.releasePointerCapture(current.pointerId);
@@ -512,7 +796,7 @@ export function RobotFieldEditor({
     setError(error instanceof Error ? error.message : 'Не удалось изменить предмет.');
   }
   function commit(next: RoboticsWorldDocument): boolean {
-    if (running) return false;
+    if (running || !latestAuthoringRef.current) return false;
     const parsed = parseRoboticsWorldDocument(next);
     if (!parsed.ok) {
       setError(parsed.message);
@@ -525,12 +809,22 @@ export function RobotFieldEditor({
     setError(null);
     return true;
   }
+  function openDockProperties() {
+    if (mobileDock?.collapsed) mobileDock.setCollapsed(false);
+    setObjectEditorOpen(true);
+    setDockTab('properties');
+    setPropertiesOpen(true);
+  }
   function selectAdded(key: RoboticsObjectKey) {
+    if (mobileDock?.collapsed) mobileDock.setCollapsed(false);
     setSelection(key);
     setObjectEditorOpen(true);
+    // A newly placed item opens its properties; the catalogue stays one tab away.
+    setDockTab('properties');
+    setPropertiesOpen(true);
     setTool('select');
     setPan(false);
-    requestAnimationFrame(() => inspectorObject.current?.scrollTo({ top: 0 }));
+    setPlacement(null);
   }
   const dynamicCount = world.field.balls.length + (world.field.bodies?.length ?? 0);
   function isMaxed(kind: Tool): boolean {
@@ -560,27 +854,12 @@ export function RobotFieldEditor({
       return;
     if (position) {
       try {
-        if (
-          position.xMeters < 0 ||
-          position.xMeters > world.field.widthMeters ||
-          position.yMeters < 0 ||
-          position.yMeters > world.field.heightMeters
-        ) {
+        const point = placementPoint(world, placingTool, position, snap);
+        if (!point) {
           setError('Перетащите предмет внутрь границ поля.');
           return;
         }
-        const point =
-          snap && placingTool !== 'stamp'
-            ? {
-                xMeters: rounded(
-                  Math.round(position.xMeters / world.field.gridMeters) * world.field.gridMeters,
-                ),
-                yMeters: rounded(
-                  Math.round(position.yMeters / world.field.gridMeters) * world.field.gridMeters,
-                ),
-              }
-            : position;
-        const next = sceneAt(world, placingTool, point, stamp, turns);
+        const next = sceneAt(world, placingTool, point, stamp, turns, catalogVariant);
         if (commit(next.world)) selectAdded(next.key);
       } catch (error) {
         fail(error);
@@ -597,7 +876,7 @@ export function RobotFieldEditor({
         candidates.push({ xMeters: rounded(x), yMeters: rounded(y) });
     for (const point of candidates) {
       try {
-        const next = sceneAt(world, placingTool, point, stamp, turns);
+        const next = sceneAt(world, placingTool, point, stamp, turns, catalogVariant);
         if (!parseRoboticsWorldDocument(next.world).ok) continue;
         if (commit(next.world)) selectAdded(next.key);
         return;
@@ -611,18 +890,20 @@ export function RobotFieldEditor({
   }
 
   function dragOverCanvas(event: DragEvent<HTMLDivElement>) {
-    if (running || !event.dataTransfer.types.includes('application/x-asa-robotics-field-tool'))
-      return;
+    if (running || !event.dataTransfer.types.includes(FIELD_TOOL_TRANSFER)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'copy';
     if (!dropHover) setDropHover(true);
+    const kind = paletteDrag.current?.kind;
+    const position = pointAt(event.clientX, event.clientY);
+    if (kind && isPlacementTool(kind) && position) setPlacement({ tool: kind, position });
   }
   function dropOnCanvas(event: DragEvent<HTMLDivElement>) {
-    if (!event.dataTransfer.types.includes('application/x-asa-robotics-field-tool')) return;
+    if (!event.dataTransfer.types.includes(FIELD_TOOL_TRANSFER)) return;
     event.preventDefault();
-    setDropHover(false);
+    clearPaletteDrag();
     if (running) return;
-    const draggedKind = event.dataTransfer.getData('application/x-asa-robotics-field-tool');
+    const draggedKind = event.dataTransfer.getData(FIELD_TOOL_TRANSFER);
     const selected = TOOLS.find((item) => item.id === draggedKind);
     const svg = canvasRef.current?.querySelector<SVGSVGElement>('svg.robotics-field');
     if (!selected || !svg) return;
@@ -635,6 +916,68 @@ export function RobotFieldEditor({
       } else add(position, selected.id);
     }
   }
+  function dragLeaveCanvas(event: DragEvent<HTMLDivElement>) {
+    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) {
+      return;
+    }
+    if (fieldView === 'orbit') {
+      // Chromium can deliver the previous drag's leave before a new drag reaches the canvas.
+      if (paletteDrag.current?.enteredOrbit) clearPaletteDrag();
+      return;
+    }
+    setDropHover(false);
+    setPlacement(null);
+  }
+
+  function spatialDragKind(event: DragEvent<HTMLDivElement>): SpatialPlacement['kind'] | null {
+    const drag = paletteDrag.current;
+    if (
+      fieldView !== 'orbit' ||
+      !active ||
+      !interactive ||
+      !spatialReady ||
+      running ||
+      !drag ||
+      drag.view !== fieldView ||
+      drag.world !== world ||
+      !isSpatialPlacementTool(drag.kind) ||
+      (drag.kind !== 'wall' && drag.kind !== 'ball' && !extended) ||
+      isMaxed(drag.kind) ||
+      !event.dataTransfer.types.includes(FIELD_TOOL_TRANSFER) ||
+      !(event.target instanceof HTMLCanvasElement)
+    ) {
+      return null;
+    }
+    return drag.kind;
+  }
+
+  function spatialDropPoint(event: DragEvent<HTMLDivElement>): RoboticsPoint | null {
+    const point = spatialControls.current?.projectGround(event.clientX, event.clientY);
+    return point ? { xMeters: rounded(point.xMeters), yMeters: rounded(point.yMeters) } : null;
+  }
+
+  function dragOverSpatial(event: DragEvent<HTMLDivElement>) {
+    const kind = spatialDragKind(event);
+    const drag = paletteDrag.current;
+    if (!kind || !drag) return;
+    drag.enteredOrbit = true;
+    event.preventDefault();
+    const position = spatialDropPoint(event);
+    const onField = position && placementPoint(world, kind, position, snap);
+    event.dataTransfer.dropEffect = onField ? 'copy' : 'none';
+    setPlacement(position && onField ? { tool: kind, position } : null);
+  }
+
+  function dropOnSpatial(event: DragEvent<HTMLDivElement>) {
+    if (!event.dataTransfer.types.includes(FIELD_TOOL_TRANSFER)) return;
+    event.preventDefault();
+    const kind = spatialDragKind(event);
+    const position = kind ? spatialDropPoint(event) : null;
+    clearPaletteDrag();
+    if (kind && position && event.dataTransfer.getData(FIELD_TOOL_TRANSFER) === kind)
+      add(position, kind);
+  }
+
   const clearTrace = () => {
     setTracePoints([]);
     setTraceCursor(null);
@@ -683,7 +1026,7 @@ export function RobotFieldEditor({
     }
     if (commit(next)) {
       setSelection((groupId ? 'mark-group:' + groupId : 'mark:' + firstId) as RoboticsObjectKey);
-      setObjectEditorOpen(true);
+      openDockProperties();
       setTool('select');
       clearTrace();
     }
@@ -731,7 +1074,7 @@ export function RobotFieldEditor({
       };
       if (commit(next)) {
         setSelection(('mark:' + id) as RoboticsObjectKey);
-        setObjectEditorOpen(true);
+        openDockProperties();
         setTool('select');
         clearTrace();
       }
@@ -787,6 +1130,7 @@ export function RobotFieldEditor({
     }
   }
   function exportFieldFile() {
+    if (!allowExport) return;
     const blob = new Blob([exportRoboticsField(world)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
@@ -799,51 +1143,51 @@ export function RobotFieldEditor({
   }
 
   function moved(current: NonNullable<typeof drag.current>, point: RoboticsPoint) {
-    const dx = point.xMeters - current.start.xMeters,
-      dy = point.yMeters - current.start.yMeters;
-    const field = current.world.field;
-    const mark = field.floorMarks.find(
-      (item) =>
-        current.key === `mark:${item.id}` ||
-        (item.groupId && current.key === `mark-group:${item.groupId}`),
-    );
-    const step = mark?.groupPivot ? (field.tiles?.sizeMeters ?? 0.3) : field.gridMeters;
-    const anchor =
-      current.key === 'robot'
-        ? current.world.initialPose
-        : (field.obstacles.find((item) => current.key === `wall:${item.id}`) ??
-          field.balls.find((item) => current.key === `ball:${item.id}`) ??
-          field.bodies?.find((item) => current.key === `body:${item.id}`) ??
-          field.visuals?.find((item) => current.key === `decoration:${item.id}`) ??
-          (mark?.groupPivot
-            ? {
-                xMeters: mark.groupPivot.xMeters - step / 2,
-                yMeters: mark.groupPivot.yMeters - step / 2,
-              }
-            : mark
-              ? mark.kind === 'area'
-                ? mark
-                : mark.start
-              : current.start));
-    return translateRoboticsObject(
-      current.world,
-      current.key,
-      rounded(snap ? Math.round((anchor.xMeters + dx) / step) * step - anchor.xMeters : dx),
-      rounded(snap ? Math.round((anchor.yMeters + dy) / step) * step - anchor.yMeters : dy),
-    );
+    return moveFieldObject(current, point, snap).world;
   }
+  function spatialMove(point: RoboticsPoint) {
+    const current = spatialDrag.current;
+    if (
+      !current ||
+      latestWorldRef.current !== current.world ||
+      latestRunningRef.current ||
+      ![point.xMeters, point.yMeters].every(Number.isFinite) ||
+      point.xMeters < 0 ||
+      point.yMeters < 0 ||
+      point.xMeters > current.world.field.widthMeters ||
+      point.yMeters > current.world.field.heightMeters
+    ) {
+      setDraft(null);
+      return null;
+    }
+    let next: ReturnType<typeof moveFieldObject>;
+    try {
+      next = moveFieldObject(current, point, snap);
+    } catch {
+      setDraft(null);
+      return null;
+    }
+    if (!parseRoboticsWorldDocument(next.world).ok) {
+      setDraft(null);
+      return null;
+    }
+    current.next = next.world;
+    setDraft(next.world);
+    return { key: current.key, dxMeters: next.dxMeters, dyMeters: next.dyMeters };
+  }
+
   function pointerDown(event: PointerEvent<SVGSVGElement>) {
     suppressNextCanvasClick.current = false;
     const object = (event.target as Element).closest('[data-scene-key]');
     const requestPan =
       event.button === 0 &&
       event.pointerType !== 'touch' &&
-      (pan || (tool === 'select' && !object));
+      (observation || pan || (tool === 'select' && !object));
     if (cameraControl.pointerDown(event, requestPan)) {
       suppressNextCanvasClick.current = true;
       return;
     }
-    if (running || pan || event.button !== 0 || !event.isPrimary) return;
+    if (observation || running || pan || event.button !== 0 || !event.isPrimary) return;
     const point = pointerPosition(event);
     if (!point) return;
     const handle = (event.target as Element).closest('[data-vector-handle]');
@@ -909,7 +1253,7 @@ export function RobotFieldEditor({
       suppressNextCanvasClick.current = true;
       return;
     }
-    if (pendingTouch.current?.pointerId === event.pointerId) return;
+    if (observation || pendingTouch.current?.pointerId === event.pointerId) return;
     const resizing = resizeDrag.current;
     if (resizing && resizing.pointerId === event.pointerId && !running) {
       const point = pointerPosition(event);
@@ -933,12 +1277,23 @@ export function RobotFieldEditor({
       setTraceCursor(pointerPosition(event));
       return;
     }
+    if (!running && !pan && !cameraControl.spacePressed && isPlacementTool(tool)) {
+      const position = pointerPosition(event);
+      if (position) setPlacement({ tool, position });
+      return;
+    }
     const current = drag.current;
     if (!current || current.pointerId !== event.pointerId || running) return;
     const point = pointerPosition(event);
     if (!point) return;
     try {
-      current.next = moved(current, point);
+      const movedObject = moveFieldObject(current, point, snap);
+      current.next = movedObject.world;
+      setTopMove({
+        key: current.key,
+        dxMeters: movedObject.dxMeters,
+        dyMeters: movedObject.dyMeters,
+      });
       setDraft(current.next);
       setError(null);
     } catch (error) {
@@ -951,6 +1306,7 @@ export function RobotFieldEditor({
       suppressNextCanvasClick.current = true;
       return;
     }
+    if (observation) return;
     const touch = pendingTouch.current;
     if (touch?.pointerId === event.pointerId) {
       pendingTouch.current = null;
@@ -977,7 +1333,7 @@ export function RobotFieldEditor({
           resizing.part,
           point,
         );
-        if (commit(next)) setObjectEditorOpen(true);
+        if (commit(next)) openDockProperties();
       } catch (error) {
         fail(error);
       }
@@ -993,7 +1349,7 @@ export function RobotFieldEditor({
       Math.hypot(point.xMeters - current.start.xMeters, point.yMeters - current.start.yMeters) <
         0.003
     ) {
-      setObjectEditorOpen(true);
+      openDockProperties();
       return;
     }
     try {
@@ -1051,9 +1407,17 @@ export function RobotFieldEditor({
     fail(lastError);
   }
   function fit() {
+    if (!topView) {
+      spatialControls.current?.fit();
+      return;
+    }
     cameraControl.fit(fieldBounds);
   }
   function focusRobot() {
+    if (!topView) {
+      spatialControls.current?.focus('robot');
+      return;
+    }
     const pose = state.pose;
     const radius = Math.max(
       world.robot.bodyLengthMeters,
@@ -1070,6 +1434,10 @@ export function RobotFieldEditor({
   }
   function focusSelection() {
     if (!selection) return;
+    if (!topView) {
+      spatialControls.current?.focus(selection);
+      return;
+    }
     if (selection === 'robot') return focusRobot();
     const nodes = canvasRef.current?.querySelectorAll<SVGGraphicsElement>(
       '[data-scene-key]:not([data-vector-handle])',
@@ -1095,12 +1463,82 @@ export function RobotFieldEditor({
 
   function closeProperties() {
     setPropertiesOpen(false);
-    requestAnimationFrame(() => propertiesButton.current?.focus());
+    if (mobileDock) mobileDock.setCollapsed(true);
+    const toggle = mobileDock ? mobileDockToggle : propertiesButton;
+    requestAnimationFrame(() => toggle.current?.focus({ preventScroll: true }));
   }
-  const scene = draft ?? world;
-  const previewState = draft ? createRoboticsWorldState(draft) : state;
-  const previewDistance = draft
-    ? measureRoboticsDistance(draft, draft.initialPose, previewState.balls, previewState.bodies)
+  const ghost = useMemo(() => {
+    if (
+      observation ||
+      running ||
+      !placement ||
+      (!topView && (fieldView !== 'orbit' || !isSpatialPlacementTool(placement.tool)))
+    ) {
+      return null;
+    }
+    const point = placementPoint(world, placement.tool, placement.position, snap);
+    if (!point) return null;
+    try {
+      const next = sceneAt(world, placement.tool, point, stamp, turns, catalogVariant);
+      return {
+        world: next.world,
+        key: canonicalRoboticsObjectKey(next.world, next.key),
+        valid: parseRoboticsWorldDocument(next.world).ok,
+      };
+    } catch {
+      return null;
+    }
+  }, [
+    fieldView,
+    observation,
+    placement,
+    running,
+    snap,
+    stamp,
+    topView,
+    turns,
+    world,
+    catalogVariant,
+  ]);
+  let placementPreview: SpatialPlacement | null = null;
+  if (fieldView === 'orbit' && ghost?.key && placement) {
+    const { key, valid } = ghost;
+    const candidate = ghost.world.field;
+    if (placement.tool === 'wall') {
+      const object = candidate.obstacles.at(-1);
+      if (object) placementPreview = { kind: 'wall', object, key, valid };
+    } else if (placement.tool === 'ball') {
+      const object = candidate.balls.at(-1);
+      if (object) placementPreview = { kind: 'ball', object, key, valid };
+    } else {
+      const object = candidate.bodies?.at(-1);
+      if (object?.kind === 'can') placementPreview = { kind: 'can', object, key, valid };
+      if (object?.kind === 'box') placementPreview = { kind: 'box', object, key, valid };
+    }
+  }
+  const renderDraft = observation ? null : draft;
+  // The orthographic scene already knows how to move whole objects. Keep
+  // its CAD alive during drags and draw ink and palette ghosts above it.
+  // A vertex resize still needs the full SVG with the modified shape.
+  const editingPreview =
+    !observation &&
+    (studioAssembly
+      ? Boolean(renderDraft && !topMove)
+      : Boolean(renderDraft || ghost || tracePoints.length));
+  const topSvg = topView && (!spatialReady || editingPreview);
+  const pixelsPerMeter = cameraControl.camera?.pixelsPerMeter ?? fitScale;
+  const scaleMeters = [10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001].find(
+    (value) => value * pixelsPerMeter <= Math.min(84, cameraControl.viewport.width - 32),
+  );
+  const scene = renderDraft ?? (topView ? ghost?.world : undefined) ?? world;
+  const previewState = renderDraft ? createRoboticsWorldState(renderDraft) : state;
+  const previewDistance = renderDraft
+    ? measureRoboticsDistance(
+        renderDraft,
+        renderDraft.initialPose,
+        previewState.balls,
+        previewState.bodies,
+      )
     : distance;
   const seenGroups = new Set<string>();
   const objects: { key: RoboticsObjectKey; label: string }[] = [
@@ -1136,6 +1574,325 @@ export function RobotFieldEditor({
       ];
     }),
   ];
+  const fieldFiles = (
+    <section
+      className="robotics-field-palette-section robotics-field-import-section"
+      aria-label="Файлы поля"
+    >
+      <h3>Файлы поля</h3>
+      <div className="robotics-field-file-actions">
+        <button
+          type="button"
+          title="Загрузить изображение PNG, JPEG или WebP"
+          disabled={running}
+          aria-label="Добавить изображение"
+          onClick={() => imageInputRef.current?.click()}
+        >
+          <FieldPanelIcon name="image" />
+          <span>Картинка</span>
+        </button>
+        {allowExport ? (
+          <button
+            type="button"
+            title="Скачать поле и предметы в JSON"
+            aria-label="Экспортировать поле JSON"
+            onClick={exportFieldFile}
+          >
+            <FieldPanelIcon name="download" />
+            <span>Сохранить JSON</span>
+          </button>
+        ) : null}
+        <button
+          type="button"
+          title="Заменить поле из локального JSON, сохранив робота, электронику и код"
+          disabled={running}
+          aria-label="Импортировать поле JSON"
+          onClick={() => jsonInputRef.current?.click()}
+        >
+          <FieldPanelIcon name="upload" />
+          <span>Импорт JSON</span>
+        </button>
+      </div>
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="robotics-visually-hidden"
+        tabIndex={-1}
+        aria-label="Файл изображения поля"
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) void addImageFile(file);
+        }}
+      />
+      <input
+        ref={jsonInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="robotics-visually-hidden"
+        tabIndex={-1}
+        aria-label="Файл JSON поля"
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) void readFieldFile(file);
+        }}
+      />
+    </section>
+  );
+  function chooseDrawingTool(kind: Tool, variant?: FieldCatalogItem, tile?: RoboticsTileStampKind) {
+    setCatalogVariant(variant);
+    if (tile) setStamp(tile);
+    releaseDrag();
+    clearTrace();
+    setPlacement(null);
+    setFieldView('top');
+    setTool(kind);
+    setSelection(null);
+    // Keep the floating inspector out of the way of the drawing gesture.
+    setObjectEditorOpen(false);
+    setPan(false);
+    setError(null);
+    if (window.matchMedia('(max-width: 760px)').matches) setPropertiesOpen(false);
+  }
+  const canEditSelection =
+    !running && selection !== 'robot' && objects.some((object) => object.key === selection);
+  const toolbar = (
+    <div
+      className="robotics-field-toolbar"
+      data-observation={observation}
+      role="toolbar"
+      aria-label="Инструменты поля"
+    >
+      <div className="robotics-field-toolbar-primary">
+        <div className="robotics-field-view-switch" role="group" aria-label="Камера поля">
+          {FIELD_VIEWS.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              title={label}
+              aria-label={label}
+              aria-pressed={fieldView === id}
+              onClick={() => changeFieldView(id)}
+            >
+              {id === 'orbit' ? (
+                <FieldPanelIcon name="perspective" />
+              ) : (
+                <StudioIcon name={id === 'top' ? 'top' : 'front'} />
+              )}
+              <span>{observation && id === 'orbit' ? '3D' : label}</span>
+            </button>
+          ))}
+        </div>
+        <div className="robotics-field-zoom">
+          <button
+            type="button"
+            aria-label="Отдалить поле"
+            title="Отдалить поле"
+            disabled={
+              topView
+                ? (cameraControl.camera?.pixelsPerMeter ?? 1) <= FIELD_CAMERA_MIN_SCALE
+                : !spatialReady
+            }
+            onClick={() => stepZoom(-1)}
+          >
+            −
+          </button>
+          <output aria-label="Масштаб поля">{Math.round(zoom * 100)}%</output>
+          <button
+            type="button"
+            aria-label="Приблизить поле"
+            title="Приблизить поле"
+            disabled={
+              topView
+                ? (cameraControl.camera?.pixelsPerMeter ?? 1) >= FIELD_CAMERA_MAX_SCALE
+                : !spatialReady
+            }
+            onClick={() => stepZoom(1)}
+          >
+            +
+          </button>
+        </div>
+      </div>
+      <div className="robotics-field-toolbar-scroll">
+        <button
+          ref={propertiesButton}
+          type="button"
+          hidden={observation || Boolean(mobileDock)}
+          className="robotics-button robotics-properties-toggle robotics-field-catalog-toggle"
+          aria-controls="robotics-field-catalog"
+          aria-expanded={propertiesOpen}
+          title="Показать элементы поля и их настройки"
+          onClick={() => {
+            if (dockTab !== 'objects') {
+              setDockTab('objects');
+              setPropertiesOpen(true);
+            } else {
+              setPropertiesOpen((value) => !value);
+            }
+          }}
+        >
+          <span aria-hidden="true">▦</span>
+          Элементы поля
+        </button>
+        <div className="robotics-field-view-tools" aria-label="Вид и привязка поля">
+          <button
+            type="button"
+            aria-label="Показать поле целиком"
+            title="Показать всё (Home)"
+            disabled={!topView && !spatialReady}
+            onClick={fit}
+          >
+            <StudioIcon name="fit" />
+            <span>Всё поле</span>
+          </button>
+          <button
+            type="button"
+            aria-label="К роботу"
+            title="К роботу"
+            disabled={!topView && !spatialReady}
+            onClick={focusRobot}
+          >
+            <FieldPanelIcon name="robot" />
+            <span>Робот</span>
+          </button>
+          <button
+            type="button"
+            aria-label="К выделенному"
+            hidden={observation}
+            title="К выделенному"
+            disabled={!selection || (!topView && !spatialReady)}
+            onClick={focusSelection}
+          >
+            <StudioIcon name="balance" />
+            <span>Выбор</span>
+          </button>
+          <label className="robotics-grid-toggle" hidden={observation} title="Сетка">
+            <input
+              type="checkbox"
+              aria-label="Сетка"
+              checked={showGrid}
+              onChange={(event) => onShowGridChange(event.target.checked)}
+            />
+            <StudioIcon name="catalog" />
+            Сетка
+          </label>
+          <label
+            className="robotics-grid-toggle"
+            hidden={observation}
+            title="Привязка предметов к сетке и фрагментов трассы к плиткам"
+          >
+            <input
+              type="checkbox"
+              aria-label="Привязка"
+              checked={snap}
+              disabled={running || !topView}
+              onChange={(event) => setSnap(event.target.checked)}
+            />
+            <FieldPanelIcon name="snap" />
+            Привязка
+          </label>
+          <button
+            type="button"
+            className="studio-field-shortcut studio-field-select"
+            hidden={observation}
+            title="Выбирать и перемещать предметы"
+            aria-label="Выбирать предметы"
+            aria-pressed={tool === 'select' && !pan}
+            disabled={running}
+            onClick={() => {
+              releaseDrag();
+              clearTrace();
+              setPlacement(null);
+              setPan(false);
+              setTool('select');
+            }}
+          >
+            <StudioIcon name="select" />
+            Предметы
+          </button>
+          <button
+            type="button"
+            className="studio-field-pan"
+            aria-label="Перемещать вид поля"
+            title={topView ? 'Перемещать вид поля' : 'Управлять камерой без выбора предметов'}
+            hidden={observation}
+            aria-pressed={pan}
+            disabled={!topView && !spatialReady}
+            onClick={() => {
+              releaseDrag();
+              clearTrace();
+              setPlacement(null);
+              setPan((value) => !value);
+              setTool('select');
+            }}
+          >
+            <StudioIcon name="orbit" />
+            <span>Рука</span>
+            <span className="studio-field-pan-caption">Камера</span>
+          </button>
+          <div className="studio-field-shortcut studio-field-actions" hidden={observation}>
+            <button
+              type="button"
+              title="Начертить линию на виде сверху"
+              aria-label="Начертить линию"
+              aria-pressed={tool === 'line'}
+              disabled={running || isMaxed('line')}
+              onClick={() => chooseDrawingTool('line')}
+            >
+              <FieldPanelIcon name="trace" />
+            </button>
+            <button
+              type="button"
+              title="Дублировать выделенное"
+              aria-label="Дублировать выделенное"
+              disabled={!canEditSelection}
+              onClick={duplicate}
+            >
+              <FieldPanelIcon name="duplicate" />
+            </button>
+            <button
+              type="button"
+              title="Удалить выделенное"
+              aria-label="Удалить выделенное"
+              disabled={!canEditSelection}
+              onClick={remove}
+            >
+              <FieldPanelIcon name="remove" />
+            </button>
+          </div>
+          <div
+            className="robotics-field-history"
+            role="group"
+            aria-label="История изменений поля"
+            hidden={observation}
+          >
+            <button
+              type="button"
+              aria-label="Отменить"
+              title="Шаг назад — отменить последнее изменение"
+              disabled={observation || running || !canUndo}
+              onClick={onUndo}
+            >
+              <FieldPanelIcon name="undo" />
+              <span>Назад</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Повторить"
+              title="Шаг вперёд — вернуть отменённое изменение"
+              disabled={observation || running || !canRedo}
+              onClick={onRedo}
+            >
+              <FieldPanelIcon name="redo" />
+              <span>Вперёд</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
   return (
     <>
       <span className="robotics-visually-hidden" data-testid="robotics-physics-mode">
@@ -1145,474 +1902,715 @@ export function RobotFieldEditor({
             ? 'Динамика 2D'
             : 'Учебный'}
       </span>
-      <div className="robotics-field-toolbar" role="toolbar" aria-label="Инструменты поля">
-        <div className="robotics-field-toolbar-scroll">
-          <button
-            ref={propertiesButton}
-            type="button"
-            className="robotics-button robotics-properties-toggle robotics-field-catalog-toggle"
-            aria-controls="robotics-field-catalog"
-            aria-expanded={propertiesOpen}
-            title="Показать элементы поля и их настройки"
-            onClick={() => setPropertiesOpen((value) => !value)}
-          >
-            <span aria-hidden="true">▦</span>
-            Элементы поля
-          </button>
-          <div className="robotics-field-view-tools" aria-label="Вид и привязка поля">
-            <label className="robotics-grid-toggle">
-              <input
-                type="checkbox"
-                checked={showGrid}
-                onChange={(event) => onShowGridChange(event.target.checked)}
-              />
-              Сетка
-            </label>
-            <label
-              className="robotics-grid-toggle"
-              title="Предметы — к сетке; штампы трассы — к плиткам"
-            >
-              <input
-                type="checkbox"
-                checked={snap}
-                disabled={running}
-                onChange={(event) => setSnap(event.target.checked)}
-              />
-              Привязка
-            </label>
-            <button
-              type="button"
-              aria-label="Перемещать вид поля"
-              aria-pressed={pan}
-              onClick={() => {
-                releaseDrag();
-                setPan((value) => !value);
-                setTool('select');
-              }}
-            >
-              Рука
-            </button>
-            <div
-              className="robotics-field-history"
-              role="group"
-              aria-label="История изменений поля"
-            >
-              <button
-                type="button"
-                aria-label="Отменить"
-                title="Шаг назад — отменить последнее изменение"
-                disabled={running || !canUndo}
-                onClick={onUndo}
-              >
-                <span aria-hidden="true">↶</span>
-                <span>Назад</span>
-              </button>
-              <button
-                type="button"
-                aria-label="Повторить"
-                title="Шаг вперёд — вернуть отменённое изменение"
-                disabled={running || !canRedo}
-                onClick={onRedo}
-              >
-                <span aria-hidden="true">↷</span>
-                <span>Вперёд</span>
-              </button>
-            </div>
-            <div className="robotics-field-zoom">
-              <button
-                type="button"
-                aria-label="Отдалить поле"
-                disabled={(cameraControl.camera?.pixelsPerMeter ?? 1) <= FIELD_CAMERA_MIN_SCALE}
-                onClick={() => stepZoom(-1)}
-              >
-                −
-              </button>
-              <output aria-label="Масштаб поля">{Math.round(zoom * 100)}%</output>
-              <button
-                type="button"
-                aria-label="Приблизить поле"
-                disabled={(cameraControl.camera?.pixelsPerMeter ?? 1) >= FIELD_CAMERA_MAX_SCALE}
-                onClick={() => stepZoom(1)}
-              >
-                +
-              </button>
-              <button
-                type="button"
-                aria-label="Показать поле целиком"
-                title="Показать всё (Home)"
-                onClick={fit}
-              >
-                Всё
-              </button>
-              <button type="button" aria-label="К роботу" title="К роботу" onClick={focusRobot}>
-                Робот
-              </button>
-              <button
-                type="button"
-                aria-label="К выделенному"
-                title="К выделенному"
-                disabled={!selection}
-                onClick={focusSelection}
-              >
-                Выбор
-              </button>
-            </div>
-          </div>
-        </div>
-        {simulationControls}
-      </div>
-      {error ? (
+      {toolbarHost ? createPortal(toolbar, toolbarHost) : toolbar}
+      {error && !observation ? (
         <p className="robotics-field-error robotics-scene-error" role="alert">
           {error}
         </p>
       ) : null}
-      <div className="robotics-field-editor-body" data-properties-open={propertiesOpen}>
-        <div
-          ref={canvasRef}
-          className="robotics-field-canvas robotics-field-scroll"
-          tabIndex={0}
-          role="group"
-          aria-label="Полотно поля"
-          data-pan={pan || cameraControl.spacePressed}
-          data-camera-gesturing={cameraControl.gesturing}
-          onPointerEnter={cameraControl.enter}
-          onPointerLeave={cameraControl.leave}
-          data-drawing={tracePoints.length > 0}
-          data-drop-hover={dropHover}
-          onClick={(event) => {
-            if (suppressNextCanvasClick.current) {
-              suppressNextCanvasClick.current = false;
-              return;
-            }
-            if (running || pan || cameraControl.spacePressed || tool !== 'select') return;
-            const target = (event.target as Element).closest('[data-scene-key]');
-            const key = target?.getAttribute('data-scene-key') as RoboticsObjectKey | null;
-            if (key) {
-              setSelection(canonicalRoboticsObjectKey(world, key));
-              setObjectEditorOpen(true);
-            }
-          }}
-          onDragOver={dragOverCanvas}
-          onDragLeave={() => setDropHover(false)}
-          onDrop={dropOnCanvas}
-          onKeyDown={(event) => {
-            if (event.target !== event.currentTarget) return;
-            if (event.key === 'Escape') {
-              event.preventDefault();
-              event.stopPropagation();
-              cameraControl.cancel();
-              pendingTouch.current = null;
-              suppressNextCanvasClick.current = true;
-              clearTrace();
-              releaseDrag();
-              setTool('select');
-              setPan(false);
-            }
-            if (event.key === 'Enter' && tool === 'line') {
-              event.preventDefault();
-              finishTrace();
-              return;
-            }
-            if (event.key === 'Home') {
-              event.preventDefault();
-              fit();
-            }
-            if (event.key === '+' || event.key === '=') {
-              event.preventDefault();
-              stepZoom(1);
-            }
-            if (event.key === '-') {
-              event.preventDefault();
-              stepZoom(-1);
-            }
-            if (event.key === 'Delete' || event.key === 'Backspace') {
-              event.preventDefault();
-              remove();
-            }
-          }}
-        >
-          <div className="robotics-field-camera-surface">
-            <RobotField
-              world={scene}
-              projection={projection}
-              state={previewState}
-              distance={previewDistance}
-              showGrid={showGrid}
-              selection={selection}
-              editable={!running && !pan}
-              onPointerDown={pointerDown}
-              onPointerMove={pointerMove}
-              onPointerUp={pointerUp}
-              onPointerCancel={() => {
-                cameraControl.cancel();
-                pendingTouch.current = null;
-                releaseDrag();
-                clearTrace();
-                suppressNextCanvasClick.current = true;
+      <div
+        className="robotics-field-editor-body"
+        data-properties-open={!observation && propertiesOpen}
+        data-mobile-dock={mobileDock ? (mobileDock.collapsed ? 'folded' : 'open') : undefined}
+        data-observation={observation}
+        data-compact-dock={compactDock}
+        onPointerDownCapture={(event) =>
+          panePointers.current.set(event.pointerId, event.target as Element)
+        }
+        onPointerUpCapture={(event) => panePointers.current.delete(event.pointerId)}
+        onPointerCancelCapture={(event) => panePointers.current.delete(event.pointerId)}
+        onLostPointerCapture={(event) => panePointers.current.delete(event.pointerId)}
+      >
+        <div className="robotics-field-stage" data-view={fieldView}>
+          <div
+            ref={viewportRef}
+            className="robotics-field-viewport"
+            data-top-artwork={topSvg ? 'svg' : 'webgl'}
+          >
+            <div
+              ref={canvasRef}
+              className="robotics-field-canvas robotics-field-scroll"
+              aria-hidden={!topView}
+              tabIndex={topView ? 0 : -1}
+              role="group"
+              aria-label="Полотно поля"
+              data-pan={observation || pan || cameraControl.spacePressed}
+              data-camera-gesturing={cameraControl.gesturing}
+              onPointerEnter={cameraControl.enter}
+              onPointerLeave={() => {
+                cameraControl.leave();
+                setPlacement(null);
               }}
-              onLostPointerCapture={(event) => {
-                cameraControl.lostPointerCapture(event);
+              data-drawing={tracePoints.length > 0}
+              data-drop-hover={dropHover}
+              onClick={(event) => {
+                if (suppressNextCanvasClick.current) {
+                  suppressNextCanvasClick.current = false;
+                  return;
+                }
                 if (
-                  drag.current?.pointerId === event.pointerId ||
-                  resizeDrag.current?.pointerId === event.pointerId
+                  observation ||
+                  running ||
+                  pan ||
+                  cameraControl.spacePressed ||
+                  tool !== 'select'
                 )
+                  return;
+                const target = (event.target as Element).closest('[data-scene-key]');
+                const key = target?.getAttribute('data-scene-key') as RoboticsObjectKey | null;
+                if (key) {
+                  setSelection(canonicalRoboticsObjectKey(world, key));
+                  openDockProperties();
+                }
+              }}
+              onDragOver={observation ? undefined : dragOverCanvas}
+              onDragLeave={observation ? undefined : dragLeaveCanvas}
+              onDrop={observation ? undefined : dropOnCanvas}
+              onKeyDown={(event) => {
+                if (event.target !== event.currentTarget) return;
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  cameraControl.cancel();
+                  pendingTouch.current = null;
+                  setPlacement(null);
+                  suppressNextCanvasClick.current = true;
+                  clearTrace();
                   releaseDrag();
+                  setTool('select');
+                  setPan(false);
+                }
+                if (!observation && event.key === 'Enter' && tool === 'line') {
+                  event.preventDefault();
+                  finishTrace();
+                  return;
+                }
+                if (event.key === 'Home') {
+                  event.preventDefault();
+                  fit();
+                }
+                if (event.key === '+' || event.key === '=') {
+                  event.preventDefault();
+                  stepZoom(1);
+                }
+                if (event.key === '-') {
+                  event.preventDefault();
+                  stepZoom(-1);
+                }
+                if (!observation && (event.key === 'Delete' || event.key === 'Backspace')) {
+                  event.preventDefault();
+                  remove();
+                }
               }}
-              onContextMenu={(event) => {
-                if (tool !== 'line' && tool !== 'curve') return;
-                event.preventDefault();
-                if (tool === 'line') finishTrace();
-                else clearTrace();
-              }}
-              draftStroke={
-                (tool === 'line' || tool === 'curve') && tracePoints.length
-                  ? { kind: tool, points: tracePoints, cursor: traceCursor }
-                  : null
-              }
-            />
+            >
+              <div className="robotics-field-camera-surface">
+                <RobotField
+                  world={scene}
+                  studioAssembly={studioAssembly}
+                  renderLayer={spatialReady && !editingPreview ? 'interaction' : 'full'}
+                  projection={projection}
+                  state={previewState}
+                  distance={previewDistance}
+                  showGrid={showGrid}
+                  selection={observation ? null : selection}
+                  ghost={ghost}
+                  editable={!observation && !running && !pan}
+                  onPointerDown={pointerDown}
+                  onPointerMove={pointerMove}
+                  onPointerUp={pointerUp}
+                  onPointerCancel={() => {
+                    cameraControl.cancel();
+                    pendingTouch.current = null;
+                    setPlacement(null);
+                    releaseDrag();
+                    clearTrace();
+                    suppressNextCanvasClick.current = true;
+                  }}
+                  onLostPointerCapture={(event) => {
+                    cameraControl.lostPointerCapture(event);
+                    if (
+                      drag.current?.pointerId === event.pointerId ||
+                      resizeDrag.current?.pointerId === event.pointerId
+                    )
+                      releaseDrag();
+                  }}
+                  onContextMenu={(event) => {
+                    if (observation || (tool !== 'line' && tool !== 'curve')) return;
+                    event.preventDefault();
+                    if (tool === 'line') finishTrace();
+                    else clearTrace();
+                  }}
+                  draftStroke={
+                    !observation && (tool === 'line' || tool === 'curve') && tracePoints.length
+                      ? { kind: tool, points: tracePoints, cursor: traceCursor }
+                      : null
+                  }
+                />
+              </div>
+            </div>
+            {cameraControl.camera ? (
+              <div
+                className="robotics-field-spatial-viewport"
+                onDragOver={!observation && fieldView === 'orbit' ? dragOverSpatial : undefined}
+                onDragLeave={!observation && fieldView === 'orbit' ? dragLeaveCanvas : undefined}
+                onDrop={!observation && fieldView === 'orbit' ? dropOnSpatial : undefined}
+              >
+                <Suspense
+                  fallback={
+                    <p className="robotics-spatial-notice" role="status">
+                      Открываем 3D-вид…
+                    </p>
+                  }
+                >
+                  <RobotFieldSpatialView
+                    world={world}
+                    roundRobot={roundRobot}
+                    studioAssembly={studioAssembly}
+                    state={state}
+                    distance={topView && topMove ? previewDistance : distance}
+                    showGrid={showGrid}
+                    selection={observation ? null : selection}
+                    view={fieldView}
+                    active={active && !(topView && editingPreview)}
+                    topMove={topView && renderDraft && studioAssembly ? topMove : null}
+                    topProjection={projection}
+                    placementPreview={placementPreview}
+                    onReady={handleSpatialReady}
+                    onControls={registerSpatialControls}
+                    onZoom={setSpatialZoom}
+                    edit={
+                      active && !observation && !running && !pan && fieldView === 'orbit'
+                        ? {
+                            begin: (key, start) => {
+                              if (
+                                !latestAuthoringRef.current ||
+                                latestRunningRef.current ||
+                                latestWorldRef.current !== world
+                              )
+                                return false;
+                              const canonical = canonicalRoboticsObjectKey(world, key);
+                              if (!canonical) return false;
+                              spatialDrag.current = { world, key: canonical, start, next: world };
+                              setSelection(canonical);
+                              setObjectEditorOpen(false);
+                              return true;
+                            },
+                            preview: spatialMove,
+                            finish: (point) => {
+                              const result = spatialMove(point);
+                              const current = spatialDrag.current;
+                              spatialDrag.current = null;
+                              setDraft(null);
+                              if (
+                                result &&
+                                current &&
+                                (result.dxMeters !== 0 || result.dyMeters !== 0)
+                              )
+                                commit(current.next);
+                            },
+                            cancel: () => {
+                              spatialDrag.current = null;
+                              setDraft(null);
+                            },
+                          }
+                        : undefined
+                    }
+                    onSelect={
+                      observation || pan
+                        ? undefined
+                        : (key) => {
+                            setSelection(canonicalRoboticsObjectKey(world, key));
+                            openDockProperties();
+                          }
+                    }
+                  />
+                </Suspense>
+              </div>
+            ) : null}
+            {topSvg && scaleMeters ? (
+              <div
+                className="robotics-side-scale robotics-svg-scale"
+                data-testid="robotics-top-fallback-scale"
+                role="img"
+                aria-label="Масштаб вида сверху"
+              >
+                <span
+                  className="robotics-side-scale-bar"
+                  style={{ inlineSize: scaleMeters * pixelsPerMeter }}
+                  aria-hidden="true"
+                />
+                <span>
+                  {fieldLengthFormat.format(
+                    scaleMeters < 0.01
+                      ? scaleMeters * 1000
+                      : scaleMeters < 1
+                        ? scaleMeters * 100
+                        : scaleMeters,
+                  )}{' '}
+                  {scaleMeters < 0.01 ? 'мм' : scaleMeters < 1 ? 'см' : 'м'}
+                </span>
+              </div>
+            ) : null}
+            <div className="robotics-field-stage-status">
+              {topView && !spatialReady ? (
+                <span data-testid="robotics-field-fallback">Вид сверху · SVG</span>
+              ) : null}
+              <span>
+                {fieldLengthFormat.format(world.field.widthMeters)} ×{' '}
+                {fieldLengthFormat.format(world.field.heightMeters)} м
+              </span>
+              {!observation && topView && (ghost?.valid === false || tool !== 'select') ? (
+                <span className="robotics-field-stage-instruction" role="status">
+                  {ghost?.valid === false ? 'Здесь нельзя разместить предмет' : selectedTool.label}
+                </span>
+              ) : null}
+            </div>
           </div>
         </div>
         <aside
           id="robotics-field-catalog"
           className="robotics-scene-inspector"
+          hidden={observation}
           aria-label="Свойства поля и предмета"
-          onFocusCapture={() => {
-            // Field controls cannot be used while a floating object inspector
-            // obscures them, especially on 320-390px screens.
-            setObjectEditorOpen(false);
-          }}
           onKeyDown={(event) => {
-            if (event.key === 'Escape' && propertiesButton.current?.getClientRects().length) {
+            if (
+              event.key === 'Escape' &&
+              (mobileDock
+                ? !mobileDock.collapsed
+                : propertiesButton.current?.getClientRects().length)
+            ) {
               event.stopPropagation();
               closeProperties();
             }
           }}
         >
-          <div className="robotics-field-palette-heading">
-            <strong>Элементы поля</strong>
+          <div className="studio-field-summary">
             <button
               type="button"
-              className="robotics-field-palette-close"
-              aria-label="Закрыть каталог элементов"
-              onClick={closeProperties}
+              className="studio-field-selector"
+              aria-controls="robotics-field-dock-settings"
+              title="Открыть настройки и шаблоны поля"
+              onClick={() => {
+                if (mobileDock?.collapsed) mobileDock.setCollapsed(false);
+                setDockTab('field');
+              }}
             >
-              ×
-            </button>
-          </div>
-          <div className="robotics-field-palette" data-testid="robotics-field-palette">
-            {PALETTE_GROUPS.map((group) => (
-              <section
-                className="robotics-field-palette-section"
-                key={group.title}
-                aria-label={group.title}
-              >
-                <h3>{group.title}</h3>
-                <div className="robotics-field-palette-grid">
-                  {group.tools.map((kind) => {
-                    const item = TOOLS.find((entry) => entry.id === kind)!;
-                    const disabled = running || isMaxed(kind) || (item.extended && !extended);
-                    return (
-                      <button
-                        key={kind}
-                        type="button"
-                        className="robotics-field-palette-card"
-                        data-robotics-palette-tool={kind}
-                        aria-label={item.label}
-                        aria-pressed={tool === kind && !pan}
-                        title={
-                          item.extended && !extended
-                            ? 'Включите расширенное поле в настройках'
-                            : 'Перетащите на поле или выберите и нажмите на место'
-                        }
-                        disabled={disabled}
-                        draggable={!disabled}
-                        onDragStart={(event) => {
-                          event.dataTransfer.setData('application/x-asa-robotics-field-tool', kind);
-                          event.dataTransfer.setData('text/plain', kind);
-                          event.dataTransfer.effectAllowed = 'copy';
-                        }}
-                        onClick={() => {
-                          releaseDrag();
-                          clearTrace();
-                          setTool(kind);
-                          setSelection(null);
-                          // A selected object's floating inspector must not cover
-                          // pointer gestures when the user starts drawing a new item.
-                          setObjectEditorOpen(false);
-                          setPan(false);
-                          setError(null);
-                          if (window.matchMedia('(max-width: 760px)').matches)
-                            setPropertiesOpen(false);
-                        }}
-                      >
-                        <span className="robotics-field-palette-art">
-                          <FieldToolArtwork kind={kind} />
-                        </span>
-                        <span className="robotics-field-palette-name">{item.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-            ))}
-          </div>
-          <section
-            className="robotics-field-palette-section robotics-field-import-section"
-            aria-label="Файлы поля"
-          >
-            <h3>Файлы поля</h3>
-            <div className="robotics-field-file-actions">
-              <button
-                type="button"
-                title="Загрузить изображение PNG, JPEG или WebP"
-                disabled={running}
-                aria-label="Добавить изображение"
-                onClick={() => imageInputRef.current?.click()}
-              >
-                <span aria-hidden="true">▧</span>
-                <span>Картинка</span>
-              </button>
-              <button
-                type="button"
-                title="Заменить поле из локального JSON, сохранив робота, электронику и код"
-                disabled={running}
-                aria-label="Импортировать поле JSON"
-                onClick={() => jsonInputRef.current?.click()}
-              >
-                <span aria-hidden="true">{'{ }'}</span>
-                <span>Импорт JSON</span>
-              </button>
-              <button
-                type="button"
-                title="Скачать поле и предметы в JSON"
-                aria-label="Экспортировать поле JSON"
-                onClick={exportFieldFile}
-              >
-                <span aria-hidden="true">⇩</span>
-                <span>Сохранить JSON</span>
-              </button>
-            </div>
-            <input
-              ref={imageInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              className="robotics-visually-hidden"
-              tabIndex={-1}
-              aria-label="Файл изображения поля"
-              onChange={(event) => {
-                const file = event.currentTarget.files?.[0];
-                event.currentTarget.value = '';
-                if (file) void addImageFile(file);
-              }}
-            />
-            <input
-              ref={jsonInputRef}
-              type="file"
-              accept=".json,application/json"
-              className="robotics-visually-hidden"
-              tabIndex={-1}
-              aria-label="Файл JSON поля"
-              onChange={(event) => {
-                const file = event.currentTarget.files?.[0];
-                event.currentTarget.value = '';
-                if (file) void readFieldFile(file);
-              }}
-            />
-          </section>
-          {!running && tool !== 'select' ? (
-            <div className="robotics-field-palette-action">
-              <span role="status">
-                {maxed
-                  ? 'Лимит элементов достигнут'
-                  : tool === 'line'
-                    ? 'Щелкните точки линии, правой кнопкой мыши или Enter завершите. Esc отменит.'
-                    : tool === 'curve'
-                      ? 'Кривая: начало → точка изгиба → конец (три щелчка).'
-                      : 'Выбран: ' + selectedTool.label + '. Нажмите на поле.'}
+              {!observation && !mobileDock && (
+                <StudioFieldThumbnail field={world.field} initialPose={world.initialPose} />
+              )}
+              <span className="studio-field-current">
+                <strong>{objects.length === 1 ? 'Пустое поле' : 'Моё поле'}</strong>
+                <small>
+                  {fieldLengthFormat.format(world.field.widthMeters)} ×{' '}
+                  {fieldLengthFormat.format(world.field.heightMeters)} м
+                </small>
               </span>
-              {tool !== 'line' && tool !== 'curve' ? (
-                <button type="button" disabled={maxed} onClick={() => add()}>
-                  Добавить
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-          {!running && tool === 'stamp' ? (
-            <div className="robotics-field-stamp-controls">
-              <select
-                aria-label="Штамп трассы"
-                value={stamp}
-                onChange={(event) => {
-                  const next = STAMPS.find((item) => item.id === event.target.value);
-                  if (next) setStamp(next.id);
-                }}
-              >
-                {STAMPS.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
+              <FieldPanelIcon name="field" />
+            </button>
+            {!mobileDock && fieldFiles}
+            {mobileDock && (
               <button
+                ref={mobileDockToggle}
                 type="button"
-                aria-label="Повернуть шаблон на 90 градусов"
-                onClick={() => setTurns((value) => (value + 1) % 4)}
+                className="studio-field-dock-toggle"
+                aria-expanded={!mobileDock.collapsed}
+                aria-label={
+                  mobileDock.collapsed ? 'Развернуть компоненты поля' : 'Свернуть компоненты поля'
+                }
+                aria-controls="robotics-field-dock-content"
+                onClick={() => mobileDock.setCollapsed(!mobileDock.collapsed)}
               >
-                ↻ {turns * 90}°
+                <span aria-hidden="true">{mobileDock.collapsed ? '⌃' : '⌄'}</span>
+                {mobileDock.collapsed ? 'Компоненты' : 'Свернуть'}
               </button>
-            </div>
-          ) : null}
-          <details className="robotics-field-settings-sheet">
-            <summary>Настройки поля</summary>
-            <RobotFieldSettings
-              world={world}
-              running={running}
-              sourceSchemaVersion={sourceSchemaVersion}
-              onUpgradeField={onUpgradeField}
-              onCommit={commit}
-              onError={setError}
-              onPresetApplied={() => setSelection(null)}
-            />
-          </details>
-        </aside>
-        {selection && objectEditorOpen && objects.some((item) => item.key === selection) ? (
+            )}
+          </div>
           <div
-            ref={inspectorObject}
-            className="robotics-field-object-flyout"
-            role="dialog"
-            aria-label="Параметры выбранного объекта"
-            style={{ left: objectFlyout.x, top: objectFlyout.y }}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.stopPropagation();
-                setObjectEditorOpen(false);
-              }
+            id="robotics-field-dock-content"
+            className="studio-field-dock-content"
+            hidden={mobileDock?.collapsed}
+            ref={(node) => {
+              node?.toggleAttribute('inert', Boolean(mobileDock?.collapsed));
             }}
           >
-            <div className="robotics-object-flyout-header">
-              <strong>
-                {objects.find((item) => item.key === selection)?.label?.split(' · ')[0] ?? 'Объект'}
-              </strong>
+            <div
+              className="robotics-field-dock-tabs"
+              role="tablist"
+              aria-label="Разделы панели поля"
+            >
               <button
                 type="button"
-                aria-label="Закрыть параметры объекта"
-                onClick={() => setObjectEditorOpen(false)}
+                role="tab"
+                data-dock-tab="objects"
+                aria-label="Предметы"
+                aria-selected={dockTab === 'objects'}
+                aria-controls="robotics-field-dock-catalog"
+                onClick={() => {
+                  setFieldSettingsOpen(false);
+                  setDockTab('objects');
+                }}
+              >
+                <StudioIcon name="chassis" width="15" height="15" />
+                Предметы
+              </button>
+              <button
+                type="button"
+                role="tab"
+                data-dock-tab="tracks"
+                aria-selected={dockTab === 'tracks'}
+                aria-controls="robotics-field-dock-catalog"
+                onClick={() => {
+                  setFieldSettingsOpen(false);
+                  setDockTab('tracks');
+                }}
+              >
+                <FieldPanelIcon name="line" />
+                Трасса
+              </button>
+              <button
+                type="button"
+                role="tab"
+                hidden={!selection && dockTab !== 'properties'}
+                data-dock-tab="properties"
+                aria-selected={dockTab === 'properties'}
+                aria-controls="robotics-field-dock-properties"
+                onClick={() => {
+                  setFieldSettingsOpen(false);
+                  setDockTab('properties');
+                }}
+              >
+                Свойства
+              </button>
+              <button
+                type="button"
+                role="tab"
+                data-dock-tab="field"
+                aria-label="Настройки поля"
+                aria-selected={dockTab === 'field'}
+                aria-controls="robotics-field-dock-settings"
+                onClick={() => setDockTab('field')}
+              >
+                <FieldPanelIcon name="field" />
+                Поле
+              </button>
+              <button
+                type="button"
+                className="robotics-field-dock-close"
+                aria-label="Закрыть панель поля"
+                onClick={closeProperties}
               >
                 ×
               </button>
             </div>
-            <RobotObjectInspector
-              world={world}
-              selection={selection}
-              running={running}
-              onCommit={commit}
-              onError={setError}
-              onRotate={rotate}
-              onDuplicate={duplicate}
-              onRemove={remove}
-            />
+            <div
+              id="robotics-field-dock-properties"
+              className="robotics-field-dock-properties"
+              role="region"
+              aria-label="Свойства предмета"
+              hidden={dockTab !== 'properties'}
+            >
+              {selection && objectEditorOpen && objects.some((item) => item.key === selection) ? (
+                <div
+                  className="robotics-field-object-dock"
+                  role="dialog"
+                  aria-label="Параметры выбранного объекта"
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                      event.stopPropagation();
+                      setObjectEditorOpen(false);
+                      setDockTab('objects');
+                      if (compactDock) closeProperties();
+                      else if (window.matchMedia('(max-width: 1279px)').matches) closeProperties();
+                    }
+                  }}
+                >
+                  <div className="robotics-object-flyout-header">
+                    <strong>
+                      {objects.find((item) => item.key === selection)?.label?.split(' · ')[0] ??
+                        'Объект'}
+                    </strong>
+                    <button
+                      type="button"
+                      aria-label="Закрыть параметры объекта"
+                      onClick={() => {
+                        setObjectEditorOpen(false);
+                        setDockTab('objects');
+                        if (compactDock) closeProperties();
+                        else if (window.matchMedia('(max-width: 1279px)').matches)
+                          closeProperties();
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <RobotObjectInspector
+                    world={world}
+                    selection={selection}
+                    running={running}
+                    onCommit={commit}
+                    onError={setError}
+                    onRotate={rotate}
+                    onDuplicate={duplicate}
+                    onRemove={remove}
+                  />
+                </div>
+              ) : dockTab === 'properties' ? (
+                <p className="robotics-selection-hint">
+                  Выберите предмет на поле, чтобы изменить его свойства.
+                </p>
+              ) : null}
+            </div>
+            <div
+              id="robotics-field-dock-catalog"
+              ref={catalogViewport}
+              className="robotics-field-dock-catalog"
+              role="region"
+              aria-label="Объекты поля"
+              hidden={dockTab !== 'objects' && dockTab !== 'tracks'}
+            >
+              <div className="robotics-field-palette-heading">
+                {dockTab === 'tracks' && <strong>Элементы трассы</strong>}
+                <button
+                  type="button"
+                  className="robotics-field-palette-close"
+                  aria-label="Закрыть каталог элементов"
+                  onClick={closeProperties}
+                >
+                  ×
+                </button>
+              </div>
+              {dockTab === 'objects' && (
+                <div
+                  className="studio-field-filters"
+                  onKeyDown={(event) => {
+                    if (searchOpen && event.key === 'Escape') {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      closeSearch();
+                    }
+                  }}
+                >
+                  {searchOpen ? (
+                    <span className="studio-field-search">
+                      <FieldPanelIcon name="search" />
+                      <input
+                        type="search"
+                        ref={searchInput}
+                        aria-label="Поиск предметов"
+                        placeholder="Найти предмет"
+                        value={catalogSearch}
+                        onChange={(event) => setCatalogSearch(event.target.value)}
+                      />
+                    </span>
+                  ) : (
+                    <select
+                      aria-label="Категория предметов"
+                      value={catalogCategory}
+                      onChange={(event) =>
+                        setCatalogCategory(event.target.value as FieldItemCategory | '')
+                      }
+                    >
+                      <option value="">Все предметы</option>
+                      <option value="ball">Мячи</option>
+                      <option value="props">Предметы</option>
+                      <option value="structures">Рельеф и стены</option>
+                      <option value="books">Книги</option>
+                      <option value="lab">Образцы ASA Lab</option>
+                    </select>
+                  )}
+                  <button
+                    ref={searchButton}
+                    type="button"
+                    aria-expanded={searchOpen}
+                    aria-label={searchOpen ? 'Закрыть поиск предметов' : 'Найти предмет'}
+                    title={searchOpen ? 'Закрыть поиск предметов' : 'Найти предмет'}
+                    onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+                  >
+                    <FieldPanelIcon name="search" />
+                  </button>
+                </div>
+              )}
+              <div className="robotics-field-palette" data-testid="robotics-field-palette">
+                <section
+                  className="robotics-field-palette-section"
+                  aria-label={dockTab === 'tracks' ? 'Трасса' : 'Предметы'}
+                >
+                  <div className="robotics-field-palette-grid" data-catalog={dockTab}>
+                    {catalogCards.map((card) => {
+                      const kind = card.kind;
+                      const frame = showCatalogArt && catalogFrames.get(card.id);
+                      const detail = card.stamp
+                        ? fieldLengthFormat.format((world.field.tiles?.sizeMeters ?? 0.3) * 1000) +
+                          ' × ' +
+                          fieldLengthFormat.format((world.field.tiles?.sizeMeters ?? 0.3) * 1000) +
+                          ' мм'
+                        : card.detail;
+                      const variant = FIELD_CATALOG.find((entry) => entry.id === card.id);
+                      const item = TOOLS.find((entry) => entry.id === kind)!;
+                      const disabled = running || isMaxed(kind) || (item.extended && !extended);
+                      const draggable =
+                        !disabled &&
+                        (topView ||
+                          (fieldView === 'orbit' && spatialReady && isSpatialPlacementTool(kind)));
+                      return (
+                        <button
+                          key={card.id}
+                          type="button"
+                          className="robotics-field-palette-card"
+                          data-robotics-palette-tool={card.id}
+                          data-palette-kind={kind}
+                          aria-label={card.label}
+                          aria-pressed={
+                            tool === kind &&
+                            catalogVariant?.id === variant?.id &&
+                            (!card.stamp || card.stamp === stamp) &&
+                            !pan
+                          }
+                          title={
+                            item.extended && !extended
+                              ? 'Включите расширенное поле в настройках'
+                              : [
+                                  card.label,
+                                  detail,
+                                  draggable
+                                    ? 'Перетащите на поле или разместите нажатием в виде сверху'
+                                    : 'Выберите предмет, чтобы разместить в виде сверху',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')
+                          }
+                          disabled={disabled}
+                          draggable={draggable}
+                          onDragStart={(event) => {
+                            if (!draggable || !active || !interactive) {
+                              event.preventDefault();
+                              return;
+                            }
+                            setCatalogVariant(variant);
+                            if (card.stamp) setStamp(card.stamp);
+                            dragFeedback.current?.remove();
+                            // A blank ordinary canvas suppresses the browser's card screenshot.
+                            // Actual field geometry remains the sole placement preview.
+                            const feedback = document.createElement('canvas');
+                            feedback.width = feedback.height = 1;
+                            feedback.style.cssText =
+                              'position:fixed;left:-10px;top:-10px;pointer-events:none';
+                            document.body.append(feedback);
+                            dragFeedback.current = feedback;
+                            event.dataTransfer.setDragImage(feedback, 0, 0);
+                            paletteDrag.current = {
+                              kind,
+                              view: fieldView,
+                              world,
+                              enteredOrbit: false,
+                            };
+                            event.dataTransfer.setData(FIELD_TOOL_TRANSFER, kind);
+                            event.dataTransfer.setData('text/plain', kind);
+                            event.dataTransfer.effectAllowed = 'copy';
+                          }}
+                          onDragEnd={clearPaletteDrag}
+                          onClick={() => chooseDrawingTool(kind, variant, card.stamp)}
+                        >
+                          <span className="robotics-field-palette-art">
+                            {frame ? (
+                              <span className="studio-field-atlas">
+                                <img
+                                  src={atlasUrl}
+                                  alt=""
+                                  draggable={false}
+                                  loading="lazy"
+                                  decoding="async"
+                                  style={frame}
+                                  onError={() => setAtlasUnavailable(true)}
+                                />
+                              </span>
+                            ) : (
+                              <FieldToolArtwork kind={kind} />
+                            )}
+                          </span>
+                          <span className="robotics-field-palette-name">{card.label}</span>
+                          {detail && (
+                            <small title={detail}>
+                              {variant?.studio ? detail.split(' · ')[0] : detail}
+                            </small>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {catalogCards.length === 0 && <p role="status">Предметы не найдены</p>}
+                </section>
+              </div>
+              {mobileDock && fieldFiles}
+              {!running && tool !== 'select' ? (
+                <div className="robotics-field-palette-action">
+                  <span role="status">
+                    {maxed
+                      ? 'Лимит элементов достигнут'
+                      : tool === 'line'
+                        ? 'Щелкните точки линии, правой кнопкой мыши или Enter завершите. Esc отменит.'
+                        : tool === 'curve'
+                          ? 'Кривая: начало → точка изгиба → конец (три щелчка).'
+                          : 'Выбран: ' + selectedTool.label + '. Нажмите на поле.'}
+                  </span>
+                  {tool !== 'line' && tool !== 'curve' ? (
+                    <button type="button" disabled={maxed} onClick={() => add()}>
+                      Добавить
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+              {!running && tool === 'stamp' ? (
+                <div className="robotics-field-stamp-controls">
+                  <select
+                    aria-label="Штамп трассы"
+                    value={stamp}
+                    onChange={(event) => {
+                      const next = STAMPS.find((item) => item.id === event.target.value);
+                      if (next) setStamp(next.id);
+                    }}
+                  >
+                    {STAMPS.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    aria-label="Повернуть шаблон на 90 градусов"
+                    onClick={() => setTurns((value) => (value + 1) % 4)}
+                  >
+                    ↻ {turns * 90}°
+                  </button>
+                </div>
+              ) : null}
+            </div>
+            <details
+              id="robotics-field-dock-settings"
+              className="robotics-field-settings-sheet"
+              role="region"
+              aria-label="Настройки сцены"
+              open={dockTab === 'field' || fieldSettingsOpen}
+              onToggle={(event) => {
+                // Opening this section from the Field tab is temporary. Do not
+                // leave it expanded over the object catalogue on tab changes.
+                if (dockTab !== 'field') setFieldSettingsOpen(event.currentTarget.open);
+              }}
+            >
+              <summary>Настройки поля</summary>
+              <RobotFieldSettings
+                world={world}
+                running={running}
+                sourceSchemaVersion={sourceSchemaVersion}
+                onUpgradeField={() => latestAuthoringRef.current && onUpgradeField()}
+                onCommit={commit}
+                onError={setError}
+                onPresetApplied={() => setSelection(null)}
+              />
+            </details>
           </div>
-        ) : null}
+        </aside>
       </div>
     </>
   );

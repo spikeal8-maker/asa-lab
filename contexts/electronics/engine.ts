@@ -8,10 +8,17 @@ export {
 } from './timed-state.js';
 import {
   advanceArduinoCircuitClock,
+  createArduinoCircuitHcSr04TestClock,
+  createArduinoCircuitShaftTestClock,
   createOwnedArduinoCircuitClockRequest,
+  type ArduinoSleepingPhysicsPrefix,
+  createArduinoSleepingPhysicsPrefix,
   type ArduinoCircuitClockAdvance,
   type ArduinoCircuitClockState,
+  type ArduinoCircuitHcSr04Barrier,
   type ArduinoCircuitInputEvent,
+  type ArduinoCircuitShaftBarrier,
+  type ArduinoCircuitShaftSample,
 } from './domain/arduino-circuit-scheduler.js';
 import {
   EMPTY_DOCUMENT,
@@ -27,8 +34,19 @@ import {
   type SimulationResult,
   type SimulationStatus,
 } from './domain/simulation.js';
-import { simulationInputDigest } from './domain/simulation-input-digest.js';
-import type { ComponentResult, Diagnostic, NodeResult } from './domain/solver.js';
+import { sha256Hex, simulationInputDigest } from './domain/simulation-input-digest.js';
+import {
+  isHcSr04DistanceMeters,
+  type HcSr04EnvironmentSample,
+} from './domain/models/hc-sr04-runtime.js';
+import type { BrushedMotorExternalShaftState } from './domain/models/brushed-motor-transient-model.js';
+import {
+  createArduinoElectricalTemplateOwner,
+  type ArduinoElectricalTemplateOwner,
+  type ComponentResult,
+  type Diagnostic,
+  type NodeResult,
+} from './domain/solver.js';
 import { type ElectronicsLedTemporalObservation } from './domain/led-temporal-observation.js';
 export type {
   ElectronicsLedTemporalObservation,
@@ -80,8 +98,7 @@ export interface ElectronicsTimedInputEvent {
 }
 
 /** Environment observed by the shared HC-SR04 model at the next accepted Trig pulse. */
-export type ElectronicsHcSr04EnvironmentSample =
-  { readonly kind: 'echo'; readonly distanceMeters: number } | { readonly kind: 'no-echo' };
+export type ElectronicsHcSr04EnvironmentSample = HcSr04EnvironmentSample;
 
 /**
  * Stable serializable continuation envelope. The serialized state is engine-owned and opaque to
@@ -378,19 +395,31 @@ export function advanceElectronicsToHorizon(
   return advanceElectronicsRequest(document, request, false).next().value!;
 }
 
-/** Each next() performs at most maxEvents canonical MCU/barrier work; null means pending. */
-export function createElectronicsAdvanceSession(
+interface AdvanceSessionOptions {
+  readonly observeLedTemporal?: boolean;
+  readonly observeSevenSegmentTemporal?: boolean;
+  readonly electricalTemplateOwner?: ArduinoElectricalTemplateOwner;
+}
+
+type NativeWorkerSlice = { readonly canResume: () => boolean };
+
+function openElectronicsAdvanceSession(
   document: ElectronicsEngineDocument,
   request: ElectronicsTimedAdvanceRequest,
-  options: {
-    readonly observeLedTemporal?: boolean;
-    readonly observeSevenSegmentTemporal?: boolean;
-  } = {},
+  options: AdvanceSessionOptions,
+  prefix?: ArduinoSleepingPhysicsPrefix,
 ) {
   // The caller can change its document/state while the Worker yields; own this request snapshot.
   const ownedDocument = structuredClone(document);
-  const ownedRequest = structuredClone(request);
-  const ownership = createOwnedArduinoCircuitClockRequest(ownedDocument, ownedRequest);
+  const ownedRequest = structuredClone(request) as ElectronicsTimedAdvanceRequest & {
+    requestedHorizonMicroseconds: number;
+  };
+  const ownership = createOwnedArduinoCircuitClockRequest(
+    ownedDocument,
+    ownedRequest,
+    options.electricalTemplateOwner,
+    prefix,
+  );
   const iterator = advanceElectronicsRequest(
     ownedDocument,
     ownedRequest,
@@ -406,8 +435,643 @@ export function createElectronicsAdvanceSession(
     iterator.return(undefined as never);
   };
   return {
-    step: () => (disposed ? undefined : iterator.next().value!),
+    canPrepare: () => !disposed && ownership.check(),
+    setPrefixHorizon: (actual: number) => {
+      if (
+        !prefix ||
+        disposed ||
+        !ownership.check() ||
+        !Number.isSafeInteger(actual) ||
+        actual < ownedRequest.requestedHorizonMicroseconds ||
+        actual - (ownedRequest.state?.continuation?.committedHorizonMicroseconds ?? 0) > 25_000 ||
+        !prefix.grant(actual)
+      )
+        return false;
+      ownedRequest.requestedHorizonMicroseconds = actual;
+      return true;
+    },
+    step: (workerSlice?: NativeWorkerSlice) =>
+      disposed ? undefined : iterator.next(workerSlice).value!,
     dispose,
+  };
+}
+
+/** Each next() performs at most maxEvents canonical MCU/barrier work; null means pending. */
+export function createElectronicsAdvanceSession(
+  document: ElectronicsEngineDocument,
+  request: ElectronicsTimedAdvanceRequest,
+  options: AdvanceSessionOptions = {},
+) {
+  const session = openElectronicsAdvanceSession(document, request, options);
+  return { step: () => session.step(), dispose: session.dispose };
+}
+
+function captureDedicatedWorkerClock() {
+  const workerGlobal = globalThis as typeof globalThis & {
+    DedicatedWorkerGlobalScope?: new () => object;
+    Performance?: { readonly prototype: object };
+  };
+  const scope = workerGlobal.DedicatedWorkerGlobalScope;
+  if (typeof scope !== 'function' || !(workerGlobal instanceof scope)) return null;
+  const performance = workerGlobal.performance;
+  const prototype = workerGlobal.Performance?.prototype;
+  if (!prototype) return null;
+  const method: unknown = Object.getOwnPropertyDescriptor(prototype, 'now')?.value;
+  if (
+    typeof method !== 'function' ||
+    Function.prototype.toString.call(method) !== 'function now() { [native code] }'
+  )
+    return null;
+  // The native Performance method requires its receiver, unlike another native clock such as Date.now.
+  try {
+    Reflect.apply(method, undefined, []);
+    return null;
+  } catch {
+    // The Web IDL receiver check must reject the detached call.
+  }
+  const now = Function.prototype.bind.call(method, performance) as () => number;
+  return {
+    now,
+    isCurrent: () =>
+      workerGlobal.performance === performance &&
+      workerGlobal.Performance?.prototype === prototype &&
+      Object.getPrototypeOf(performance) === prototype &&
+      Object.getOwnPropertyDescriptor(performance, 'now') === undefined &&
+      Object.getOwnPropertyDescriptor(prototype, 'now')?.value === method,
+  };
+}
+
+// Anchor the method once. A live comparison alone could admit a newly wrapped prototype.
+const dedicatedWorkerClock = captureDedicatedWorkerClock();
+
+/** Internal browser Worker entry. The clock and synchronous slice stay inside the Worker realm. */
+export function openDedicatedElectronicsAdvanceSession(
+  document: ElectronicsEngineDocument,
+  request: ElectronicsTimedAdvanceRequest,
+  options: AdvanceSessionOptions,
+) {
+  const clock = dedicatedWorkerClock;
+  if (!clock?.isCurrent()) return null;
+  const session = openElectronicsAdvanceSession(document, request, options);
+  return dedicatedSession(session, clock);
+}
+
+function dedicatedSession(
+  session: ReturnType<typeof openElectronicsAdvanceSession>,
+  clock: NonNullable<typeof dedicatedWorkerClock>,
+) {
+  return {
+    step: () => session.step(),
+    stepThroughOwnedPauses(deadline: number) {
+      // A stalled clock still yields after a finite number of the existing canonical batches.
+      let remaining = 256;
+      let sliceExhausted = false;
+      const timed = session.step(
+        Number.isFinite(deadline) && clock.isCurrent()
+          ? {
+              canResume: () => {
+                if (remaining === 0) {
+                  sliceExhausted = true;
+                  return false;
+                }
+                if (!(clock.now() < deadline)) return false;
+                remaining--;
+                return true;
+              },
+            }
+          : undefined,
+      );
+      return { timed, sliceExhausted };
+    },
+    dispose: session.dispose,
+  };
+}
+
+/** Advance only ordinary fixed thermal ticks before an acknowledged Arduino wake. The exact
+ * public horizon is supplied later, before any MCU instruction or endpoint observation. */
+export function prepareDedicatedElectronicsSleepingWake(
+  document: ElectronicsEngineDocument,
+  request: ElectronicsTimedAdvanceRequest,
+  options: AdvanceSessionOptions,
+) {
+  const clock = dedicatedWorkerClock;
+  const continuation = request.state?.continuation;
+  const lower = request.requestedHorizonMicroseconds;
+  if (
+    !clock?.isCurrent() ||
+    !continuation ||
+    continuation.clockProfileId !== 'electrothermal-events-v2' ||
+    request.state?.lifecycle !== 'running' ||
+    request.inputEvents?.length ||
+    !Number.isSafeInteger(lower) ||
+    lower <= continuation.committedHorizonMicroseconds ||
+    lower - continuation.committedHorizonMicroseconds > 25_000
+  )
+    return null;
+  const prefix = createArduinoSleepingPhysicsPrefix();
+  const session = openElectronicsAdvanceSession(document, request, options, prefix);
+  try {
+    if (session.canPrepare() && session.step() === null && prefix.waiting()) {
+      return {
+        claim(actual: number) {
+          return clock.isCurrent() && session.setPrefixHorizon(actual)
+            ? dedicatedSession(session, clock)
+            : null;
+        },
+        dispose: session.dispose,
+      };
+    }
+  } catch {
+    // Speculative failures have no external effect. The authoritative request takes the ordinary path.
+  }
+  session.dispose();
+  return null;
+}
+
+/** A Worker creates one electrical-template owner for each live project and generation. */
+export function createElectronicsWorkerElectricalTemplateOwner() {
+  return createArduinoElectricalTemplateOwner();
+}
+
+interface HcSr04TestIdentity {
+  readonly componentId: string;
+  readonly atMicroseconds: number;
+  readonly runId: string;
+  readonly generation: number;
+  readonly sequence: number;
+  /** In-process ownership. Even matching labels cannot authorize another live query. */
+  readonly token: symbol;
+}
+
+export type ElectronicsHcSr04TestQuery = HcSr04TestIdentity & ArduinoCircuitHcSr04Barrier;
+export type ElectronicsHcSr04TestResponse = HcSr04TestIdentity & {
+  readonly geometryAtMicroseconds: number;
+  readonly sample: ElectronicsHcSr04EnvironmentSample;
+};
+
+type HcSr04TestRequest = Omit<ElectronicsTimedAdvanceRequest, 'state'> & {
+  readonly componentId: string;
+  readonly runId: string;
+  readonly generation: number;
+};
+
+type HcSr04TestStep =
+  | ElectronicsHcSr04TestQuery
+  | {
+      readonly kind: 'working' | 'paused';
+      readonly committedHorizonMicroseconds: number;
+    }
+  | {
+      readonly kind: 'fault';
+      readonly committedHorizonMicroseconds: number;
+      readonly diagnostics: readonly ElectronicsTimedDiagnostic[];
+    }
+  | {
+      readonly kind: 'complete';
+      readonly committedHorizonMicroseconds: number;
+      readonly clockState: ArduinoCircuitClockState;
+      readonly clockStateDigest: string;
+      readonly events: ArduinoCircuitClockAdvance['events'];
+      readonly observation: ElectronicsTimedObservation;
+    };
+
+function ownTestData(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) return undefined;
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  const properties = Object.entries(descriptors);
+  if (
+    Object.getOwnPropertySymbols(descriptors).length > 0 ||
+    properties.some(([, property]) => !Object.hasOwn(property, 'value'))
+  )
+    return undefined;
+  return Object.fromEntries(properties.map(([key, property]) => [key, property.value]));
+}
+
+function acceptedHcSr04TestSample(
+  value: unknown,
+  query: ElectronicsHcSr04TestQuery,
+): ElectronicsHcSr04EnvironmentSample | undefined {
+  try {
+    const response = ownTestData(value);
+    if (
+      !response ||
+      response['token'] !== query.token ||
+      response['componentId'] !== query.componentId ||
+      response['runId'] !== query.runId ||
+      response['generation'] !== query.generation ||
+      response['sequence'] !== query.sequence ||
+      response['atMicroseconds'] !== query.atMicroseconds ||
+      response['geometryAtMicroseconds'] !== query.atMicroseconds
+    )
+      return undefined;
+    const sample = ownTestData(response['sample']);
+    if (!sample) return undefined;
+    if (sample['kind'] === 'no-echo' && Object.keys(sample).length === 1)
+      return { kind: 'no-echo' };
+    if (
+      sample['kind'] === 'echo' &&
+      Object.keys(sample).length === 2 &&
+      isHcSr04DistanceMeters(sample['distanceMeters'])
+    )
+      return { kind: 'echo', distanceMeters: sample['distanceMeters'] };
+  } catch {
+    // An unreadable input is a rejected reply, never a failed clock transaction.
+  }
+  return undefined;
+}
+
+function ownHcSr04TestRun(document: ElectronicsEngineDocument, request: HcSr04TestRequest) {
+  const ownedRequest = structuredClone(request);
+  if (
+    !ownedRequest.runId ||
+    !ownedRequest.componentId ||
+    !Number.isSafeInteger(ownedRequest.generation) ||
+    ownedRequest.generation < 1
+  )
+    throw new TypeError('The HC-SR04 test run needs valid identity labels.');
+
+  const inputs = (ownedRequest.inputEvents ?? []).map((event) => {
+    const input = schedulerInputEvent(event);
+    if (!input) throw new TypeError('Unsupported HC-SR04 test input operation.');
+    return input;
+  });
+  return {
+    document: structuredClone(document),
+    runId: ownedRequest.runId,
+    generation: ownedRequest.generation,
+    componentId: ownedRequest.componentId,
+    requestedHorizonMicroseconds: ownedRequest.requestedHorizonMicroseconds,
+    options: {
+      inputs,
+      ...(ownedRequest.maxEvents === undefined ? {} : { maxClockEvents: ownedRequest.maxEvents }),
+    },
+  };
+}
+
+/** TEST_ONLY in-memory seam. This session neither takes nor returns a v1 continuation. */
+export function createElectronicsHcSr04QueryTestSession(
+  document: ElectronicsEngineDocument,
+  request: HcSr04TestRequest,
+) {
+  type OwnedRun = ReturnType<typeof ownHcSr04TestRun>;
+  const openClock = (run: OwnedRun) =>
+    createArduinoCircuitHcSr04TestClock(
+      run.document,
+      run.requestedHorizonMicroseconds,
+      run.options,
+      run.componentId,
+    );
+  let ownedRun: OwnedRun | undefined = ownHcSr04TestRun(document, request);
+  let clock: ReturnType<typeof openClock> | undefined = openClock(ownedRun);
+  let generation = ownedRun.generation;
+  let sequence = 0;
+  let committedHorizonMicroseconds = 0;
+  let pending: ElectronicsHcSr04TestQuery | undefined;
+  let reply: ElectronicsHcSr04EnvironmentSample | undefined;
+  let paused = false;
+
+  function close() {
+    const active = clock;
+    clock = undefined;
+    pending = undefined;
+    reply = undefined;
+    paused = false;
+    active?.return(undefined as never);
+  }
+
+  return {
+    step(): HcSr04TestStep | undefined {
+      if (!clock || !ownedRun) return undefined;
+      if (paused) return { kind: 'paused', committedHorizonMicroseconds };
+      if (pending) return pending;
+      const sample = reply;
+      reply = undefined;
+      let next: ReturnType<typeof clock.next>;
+      try {
+        next = clock.next(sample);
+      } catch {
+        close();
+        return {
+          kind: 'fault',
+          committedHorizonMicroseconds,
+          diagnostics: [
+            { code: 'hc_sr04_test_clock_failed', message: 'The HC-SR04 test clock failed.' },
+          ],
+        };
+      }
+      if (!next.done) {
+        const suspension = next.value;
+        committedHorizonMicroseconds = suspension.committedHorizonMicroseconds;
+        if (suspension.kind === 'working') return suspension;
+        pending = Object.freeze({
+          ...suspension,
+          runId: ownedRun.runId,
+          generation,
+          sequence: ++sequence,
+          token: Symbol(),
+        });
+        return pending;
+      }
+
+      close();
+      const advance = next.value;
+      if (advance.executionStatus !== 'ready' || !advance.state || !advance.result)
+        return {
+          kind: 'fault',
+          committedHorizonMicroseconds,
+          diagnostics: advance.diagnostics,
+        };
+      return {
+        kind: 'complete',
+        committedHorizonMicroseconds: advance.state.reachedMicroseconds,
+        clockState: structuredClone(advance.state),
+        clockStateDigest: sha256Hex(JSON.stringify(advance.state)),
+        events: structuredClone(advance.events),
+        observation: timedObservation(advance.result),
+      };
+    },
+    respond(value: unknown): boolean {
+      const query = pending;
+      if (paused || !query) return false;
+      const sample = acceptedHcSr04TestSample(value, query);
+      if (!sample || pending !== query || paused) return false;
+      pending = undefined;
+      reply = sample;
+      return true;
+    },
+    pause() {
+      if (clock) paused = true;
+    },
+    resume() {
+      paused = false;
+    },
+    cancel: close,
+    reset(nextGeneration: number): boolean {
+      if (!ownedRun || !Number.isSafeInteger(nextGeneration) || nextGeneration <= generation)
+        return false;
+      close();
+      generation = nextGeneration;
+      sequence = 0;
+      committedHorizonMicroseconds = 0;
+      clock = openClock(ownedRun);
+      return true;
+    },
+    dispose() {
+      ownedRun = undefined;
+      close();
+    },
+  };
+}
+
+type TtNativeDriveTestRequest = Omit<ElectronicsTimedAdvanceRequest, 'state'> & {
+  readonly componentId: string;
+  readonly port: string;
+  readonly runId: string;
+  readonly generation: number;
+};
+
+type TtShaftIdentity = Pick<
+  ArduinoCircuitShaftBarrier,
+  'componentId' | 'port' | 'axis' | 'fromMicroseconds' | 'toMicroseconds'
+> & {
+  readonly runId: string;
+  readonly generation: number;
+  readonly sequence: number;
+  readonly token: symbol;
+};
+
+export type ElectronicsTtNativeDriveTestQuery = TtShaftIdentity & ArduinoCircuitShaftBarrier;
+export type ElectronicsTtNativeDriveTestResponse = TtShaftIdentity & ArduinoCircuitShaftSample;
+
+type TtCheckpoint = {
+  readonly committedHorizonMicroseconds: number;
+  readonly shaft: ArduinoCircuitShaftSample | undefined;
+  readonly winding: BrushedMotorExternalShaftState | undefined;
+};
+
+type TtNativeDriveTestStep =
+  | ElectronicsTtNativeDriveTestQuery
+  | { readonly kind: 'working' | 'paused'; readonly committedHorizonMicroseconds: number }
+  | (TtCheckpoint & {
+      readonly kind: 'fault';
+      readonly diagnostics: readonly ElectronicsTimedDiagnostic[];
+    })
+  | (TtCheckpoint & {
+      readonly kind: 'complete';
+      readonly events: ArduinoCircuitClockAdvance['events'];
+      readonly observation: ElectronicsTimedObservation;
+    });
+
+function ownTtNativeDriveTestRun(
+  document: ElectronicsEngineDocument,
+  request: TtNativeDriveTestRequest,
+) {
+  const ownedRequest = structuredClone(request);
+  const { componentId, port, runId, generation, requestedHorizonMicroseconds, maxEvents } =
+    ownedRequest;
+  if (
+    [componentId, port, runId].some((label) => typeof label !== 'string' || !label.trim()) ||
+    !Number.isSafeInteger(generation) ||
+    generation < 1 ||
+    !Number.isSafeInteger(requestedHorizonMicroseconds) ||
+    requestedHorizonMicroseconds < 0 ||
+    requestedHorizonMicroseconds > 10_000_000
+  )
+    throw new TypeError(
+      'The TT test run needs valid identities and a horizon of at most 10 seconds.',
+    );
+  const inputs = (ownedRequest.inputEvents ?? []).map((event) => {
+    const input = schedulerInputEvent(event);
+    if (!input) throw new TypeError('Unsupported TT test input operation.');
+    return input;
+  });
+  return {
+    document: structuredClone(document),
+    runId,
+    generation,
+    requestedHorizonMicroseconds,
+    shaftPort: { componentId, port },
+    options: { inputs, ...(maxEvents === undefined ? {} : { maxClockEvents: maxEvents }) },
+  };
+}
+
+function acceptedTtShaftSample(
+  value: unknown,
+  query: ElectronicsTtNativeDriveTestQuery,
+): ArduinoCircuitShaftSample | undefined {
+  try {
+    const response = ownTestData(value);
+    if (
+      !response ||
+      response['token'] !== query.token ||
+      response['runId'] !== query.runId ||
+      response['generation'] !== query.generation ||
+      response['sequence'] !== query.sequence ||
+      response['componentId'] !== query.componentId ||
+      response['port'] !== query.port ||
+      response['axis'] !== query.axis ||
+      response['fromMicroseconds'] !== query.fromMicroseconds ||
+      response['toMicroseconds'] !== query.toMicroseconds ||
+      response['measuredAtMicroseconds'] !== query.toMicroseconds
+    )
+      return undefined;
+    const { angleRadian, angularVelocityRadPerSecond } = response;
+    if (
+      typeof angleRadian !== 'number' ||
+      !Number.isFinite(angleRadian) ||
+      typeof angularVelocityRadPerSecond !== 'number' ||
+      !Number.isFinite(angularVelocityRadPerSecond)
+    )
+      return undefined;
+    return {
+      measuredAtMicroseconds: query.toMicroseconds,
+      angleRadian,
+      angularVelocityRadPerSecond,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** TEST_ONLY. A fresh, in-memory TT session leaves the public timed clock unchanged. */
+export function createElectronicsTtNativeDriveTestSession(
+  document: ElectronicsEngineDocument,
+  request: TtNativeDriveTestRequest,
+) {
+  type OwnedRun = ReturnType<typeof ownTtNativeDriveTestRun>;
+  const openClock = (run: OwnedRun) =>
+    createArduinoCircuitShaftTestClock(
+      run.document,
+      run.requestedHorizonMicroseconds,
+      run.options,
+      { ...run.shaftPort, onCheckpoint: retain },
+    );
+  let ownedRun: OwnedRun | undefined = ownTtNativeDriveTestRun(document, request);
+  let clock: ReturnType<typeof openClock> | undefined = openClock(ownedRun);
+  let generation = ownedRun.generation;
+  let sequence = 0;
+  let pending: ElectronicsTtNativeDriveTestQuery | undefined;
+  let reply: ArduinoCircuitShaftSample | undefined;
+  let pendingWinding: BrushedMotorExternalShaftState | undefined;
+  let candidate: TtCheckpoint | undefined;
+  let committed: TtCheckpoint = {
+    committedHorizonMicroseconds: 0,
+    shaft: undefined,
+    winding: undefined,
+  };
+  let paused = false;
+
+  const close = () => {
+    const active = clock;
+    clock = undefined;
+    pending = undefined;
+    reply = undefined;
+    pendingWinding = undefined;
+    candidate = undefined;
+    paused = false;
+    active?.return(undefined as never);
+  };
+  function retain(time: number) {
+    if (candidate?.committedHorizonMicroseconds === time) {
+      committed = candidate;
+      candidate = undefined;
+    } else if (time !== committed.committedHorizonMicroseconds) {
+      throw new Error('A closed TT checkpoint has no matching shaft sample.');
+    }
+  }
+  return {
+    step(): TtNativeDriveTestStep | undefined {
+      if (!clock || !ownedRun) return undefined;
+      if (paused)
+        return {
+          kind: 'paused',
+          committedHorizonMicroseconds: committed.committedHorizonMicroseconds,
+        };
+      if (pending) return pending;
+      const sample = reply;
+      reply = undefined;
+      try {
+        const next = clock.next(sample);
+        if (!next.done) {
+          const suspension = next.value;
+          if (suspension.kind === 'working') return suspension;
+          pendingWinding =
+            suspension.kind === 'shaft-interval' ? suspension.winding.state : undefined;
+          pending = Object.freeze({
+            ...structuredClone(suspension),
+            runId: ownedRun.runId,
+            generation,
+            sequence: ++sequence,
+            token: Symbol(),
+          });
+          return pending;
+        }
+        const advance = next.value;
+        if (advance.executionStatus !== 'ready' || !advance.state || !advance.result) {
+          close();
+          return { kind: 'fault', ...structuredClone(committed), diagnostics: advance.diagnostics };
+        }
+        close();
+        return {
+          kind: 'complete',
+          ...structuredClone(committed),
+          events: structuredClone(advance.events),
+          observation: timedObservation(advance.result),
+        };
+      } catch (error) {
+        close();
+        return {
+          kind: 'fault',
+          ...structuredClone(committed),
+          diagnostics: [
+            {
+              code: 'tt_native_drive_test_clock_failed',
+              message: error instanceof Error ? error.message : 'The TT test clock failed.',
+            },
+          ],
+        };
+      }
+    },
+    respond(value: unknown): boolean {
+      const query = pending;
+      if (paused || !query) return false;
+      const sample = acceptedTtShaftSample(value, query);
+      if (!sample || pending !== query || paused) return false;
+      pending = undefined;
+      reply = sample;
+      candidate = {
+        committedHorizonMicroseconds: sample.measuredAtMicroseconds,
+        shaft: sample,
+        winding: pendingWinding,
+      };
+      pendingWinding = undefined;
+      return true;
+    },
+    lastCommitted: () => structuredClone(committed),
+    pause() {
+      if (clock) paused = true;
+    },
+    resume() {
+      paused = false;
+    },
+    cancel: close,
+    reset(nextGeneration: number): boolean {
+      if (!ownedRun || !Number.isSafeInteger(nextGeneration) || nextGeneration <= generation)
+        return false;
+      close();
+      generation = nextGeneration;
+      sequence = 0;
+      committed = { committedHorizonMicroseconds: 0, shaft: undefined, winding: undefined };
+      clock = openClock(ownedRun);
+      return true;
+    },
+    dispose() {
+      ownedRun = undefined;
+      close();
+      committed = { committedHorizonMicroseconds: 0, shaft: undefined, winding: undefined };
+    },
   };
 }
 
@@ -418,7 +1082,7 @@ function* advanceElectronicsRequest(
   observeLedTemporal = false,
   ownership?: ReturnType<typeof createOwnedArduinoCircuitClockRequest>,
   observeSevenSegmentTemporal = false,
-): Generator<null, ElectronicsTimedAdvanceResult, void> {
+): Generator<null, ElectronicsTimedAdvanceResult, NativeWorkerSlice | undefined> {
   // Recheck before even the initial structural/model guards can call a producer.
   ownership?.check();
   const state = request.state ?? resetElectronicsTimedState();
@@ -502,10 +1166,15 @@ function* advanceElectronicsRequest(
       : null;
   let opticalObservation: ElectronicsLedTemporalObservation | null | undefined;
   let advanced: ArduinoCircuitClockAdvance;
+  let workerSlice: NativeWorkerSlice | undefined;
   try {
     do {
       if (driver) {
-        const next = driver.step()!;
+        const next = driver.step(workerSlice)!;
+        if (next.advanced === null) {
+          workerSlice = yield null;
+          continue;
+        }
         advanced = next.advanced;
         opticalObservation = next.ledTemporal;
       } else
@@ -517,7 +1186,7 @@ function* advanceElectronicsRequest(
         );
       if (!internalBatches || advanced.executionStatus !== 'yielded') break;
       previous = advanced.state ?? undefined;
-      yield null;
+      workerSlice = yield null;
     } while (true);
   } finally {
     driver?.dispose();

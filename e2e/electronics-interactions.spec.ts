@@ -92,6 +92,10 @@ function realtime682ShortCycleAudit(
   electrical: ShortCycleEdge[],
   native: ShortCycleEdge[],
   cycles = 10,
+  render?: {
+    readonly opportunities: readonly { at: number; epoch: number }[];
+    readonly samples: readonly { at: number; epoch: number }[];
+  },
 ) {
   const frameMs = 1000 / 60,
     phaseBound = frameMs + 2,
@@ -138,15 +142,70 @@ function realtime682ShortCycleAudit(
   }
   const driftRange = lateness.length ? Math.max(...lateness) - Math.min(...lateness) : Infinity;
   if (driftRange > edgeBound) errors.push('cumulative-drift');
-  let lit = 0;
-  for (let index = 1; index < shown.length; index++)
-    if (shown[index - 1]!.high) lit += shown[index]!.at - shown[index - 1]!.at;
-  const duration = (shown.at(-1)?.at ?? 0) - (shown[0]?.at ?? 0);
+  const measureDuty = (edges: readonly ShortCycleEdge[]) => {
+    let lit = 0;
+    for (let index = 1; index < edges.length; index++) {
+      const before = edges[index - 1]!;
+      if (before.high) lit += edges[index]!.at - before.at;
+    }
+    const duration = (edges.at(-1)?.at ?? 0) - (edges[0]?.at ?? 0);
+    return lit / duration;
+  };
   const expectedDuration = (expected.at(-1)!.at - expected[0]!.at) / 1000;
   const expectedDuty = (cycles * (phaseMs * 1000 + 2)) / (expectedDuration * 1000);
-  const duty = lit / duration,
+  const duty = measureDuty(shown),
     dutyBound = Math.min(0.05, frameMs / expectedDuration + 0.02);
-  if (!Number.isFinite(duty) || Math.abs(duty - expectedDuty) > dutyBound)
+  const physicalDuty = phaseMs === 30 ? measureDuty(physical) : null;
+  let sampledExpectedDuty: number | null = null;
+  if (phaseMs === 30) {
+    // The electrical cycle must still match the nominal 50% duty with the
+    // exact instruction overhead in its HIGH and LOW durations.
+    if (physicalDuty !== expectedDuty) errors.push('electrical-duty');
+    const end = Math.max(h0 + expected.at(-1)!.at / 1000, shown.at(-1)?.at ?? h0);
+    const lastSample = render?.samples.findIndex(({ at }) => at >= end) ?? -1;
+    const samples = render?.samples.slice(0, lastSample + 1) ?? [];
+    const opportunities = render?.opportunities.filter(({ at }) => at >= h0) ?? [];
+    const start = opportunities[0]?.epoch;
+    const complete =
+      lastSample >= 0 &&
+      start !== undefined &&
+      Number.isSafeInteger(start) &&
+      start > 0 &&
+      shown.every(({ at }) => samples.some((sample) => sample.at === at)) &&
+      samples.every(({ at, epoch }, index) => {
+        const current = opportunities[index];
+        const next = opportunities[index + 1];
+        return (
+          Number.isFinite(at) &&
+          epoch === start + index &&
+          current?.epoch === epoch &&
+          next?.epoch === epoch + 1 &&
+          Number.isFinite(next.at) &&
+          current.at <= at &&
+          at < next.at
+        );
+      });
+    if (complete) {
+      const reference = expected.map(({ at, high }) => ({
+        at: samples.find((sample) => sample.at >= h0 + at / 1000)?.at ?? NaN,
+        high,
+      }));
+      // Form the reference independently from the actual LED levels. Every
+      // ideal transition also needs a distinct, witnessed rendering opportunity.
+      if (
+        reference.every(
+          ({ at }, index) => Number.isFinite(at) && (index === 0 || at > reference[index - 1]!.at),
+        )
+      )
+        sampledExpectedDuty = measureDuty(reference);
+    }
+    if (sampledExpectedDuty === null) errors.push('incomplete-native-raf');
+  }
+  const comparisonDuty = phaseMs === 30 ? sampledExpectedDuty : expectedDuty;
+  if (
+    !Number.isFinite(duty) ||
+    (comparisonDuty !== null && Math.abs(duty - comparisonDuty) > dutyBound)
+  )
     errors.push('integrated-duty');
   return {
     errors,
@@ -159,6 +218,7 @@ function realtime682ShortCycleAudit(
     driftRange,
     duty,
     expectedDuty,
+    ...(phaseMs === 30 ? { physicalDuty, sampledExpectedDuty } : {}),
     dutyBound,
     phaseBound,
     edgeBound,
@@ -509,7 +569,7 @@ async function realtime682Journal(
     const host = window as unknown as Window & {
       __realtime682Batch: (rows: Row[]) => Promise<number>;
       __realtime682StopRecording: () => void;
-      __realtime682ShortCapture: () => void;
+      __realtime682ShortCapture: (sampleInFrame: boolean) => void;
       __realtime682Flush: () => Promise<{
         sent: number;
         acknowledged: number;
@@ -746,13 +806,17 @@ async function realtime682Journal(
       return true;
     };
     let capturingShortCycles = false;
-    host.__realtime682ShortCapture = () => {
-      capturingShortCycles = true;
-    };
+    let sampleInFrame = false;
     let previous: { at: number; leds: unknown[] } | null = null;
+    host.__realtime682ShortCapture = (short) => {
+      capturingShortCycles = true;
+      if (short !== sampleInFrame) previous = null;
+      sampleInFrame = short;
+    };
     let monitorSignature = '';
     let renderTaskPending = false;
     let renderTaskEpoch = 0;
+    let shortFrame: { epoch: number; sample: { at: number; leds: unknown[] } } | null = null;
     const sampleRenderedOpportunity = () => {
       invalidate(mutations.takeRecords());
       const monitor = document.querySelector('.arduino-serial-output');
@@ -799,23 +863,35 @@ async function realtime682Journal(
       if (previous)
         push('paint', {
           witnessAt: previous.at,
-          witnessKind: 'render-opportunity-task',
+          witnessKind: sampleInFrame ? 'native-raf' : 'render-opportunity-task',
+          ...(sampleInFrame ? { witnessEpoch: renderTaskEpoch } : {}),
           leds: previous.leds,
         });
       previous = null;
       const epoch = ++renderTaskEpoch;
       renderTaskPending = true;
-      // Read the actual vector in a task after this RAF callback batch, never
-      // backdate a pre-product-RAF value and call it a visible frame. This is a
-      // render-opportunity DOM witness, not proof of physical display pixels.
+      // Keep the post-render sample in the journal even when the short-cycle
+      // witness comes from the rendering callback itself.
       setTimeout(() => {
         if (epoch !== renderTaskEpoch) {
           if (capturingShortCycles) push('render-opportunity-late', { epoch });
           return;
         }
         renderTaskPending = false;
-        previous = sampleRenderedOpportunity();
-        push('render-task-snapshot', previous);
+        const taskSample = sampleRenderedOpportunity();
+        push('render-task-snapshot', taskSample);
+        if (sampleInFrame) {
+          if (shortFrame?.epoch === epoch) previous = shortFrame.sample;
+          else push('render-opportunity-missed', { epoch });
+          shortFrame = null;
+          // The product schedules its next RAF during this frame. Register our
+          // read afterwards and sample inside that same next callback batch.
+          // A Worker delivery between paint and this timer belongs to a later frame.
+          requestAnimationFrame(() => {
+            if (renderTaskEpoch === epoch + 1)
+              shortFrame = { epoch: epoch + 1, sample: sampleRenderedOpportunity() };
+          });
+        } else previous = taskSample;
       }, 0);
       requestAnimationFrame(paint);
     };
@@ -1104,10 +1180,12 @@ test.describe('Issue 682 acknowledged native realtime baseline', () => {
         }
         await journal.barrier();
         if (phaseMs !== null)
-          await page.evaluate(() =>
-            (
-              window as unknown as { __realtime682ShortCapture: () => void }
-            ).__realtime682ShortCapture(),
+          await page.evaluate(
+            (short) =>
+              (
+                window as unknown as { __realtime682ShortCapture: (short: boolean) => void }
+              ).__realtime682ShortCapture(short),
+            shortMs !== null,
           );
         const startAt = await page.evaluate(() => performance.now());
         journal.retain('start-action', { source, at: startAt });
@@ -1340,7 +1418,28 @@ test.describe('Issue 682 acknowledged native realtime baseline', () => {
               const high = led.brightness > 0;
               if (native.at(-1)?.high !== high) native.push({ at: Number(row.witnessAt), high });
             }
-            const report = realtime682ShortCycleAudit(shortMs, h0.at, electrical, native);
+            const render =
+              shortMs === 30
+                ? {
+                    opportunities: journal.records
+                      .filter((row) => row.kind === 'raf-snapshot')
+                      .map((row) => ({ at: Number(row.rafAt), epoch: Number(row.epoch) })),
+                    samples: paint
+                      .filter((row) => row.witnessKind === 'native-raf')
+                      .map((row) => ({
+                        at: Number(row.witnessAt),
+                        epoch: Number(row.witnessEpoch),
+                      })),
+                  }
+                : undefined;
+            const report = realtime682ShortCycleAudit(
+              shortMs,
+              h0.at,
+              electrical,
+              native,
+              10,
+              render,
+            );
             journal.retain('short-cycle-result', { shortMs, h0, report });
             expect(report.shown[0]!.at - h0.at).toBeLessThanOrEqual(50);
             expect(report.errors).toEqual([]);
@@ -2723,6 +2822,18 @@ for (const width of [1440, 1024, 390, 320]) {
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
+    const savedPrograms = JSON.parse(
+      readFileSync(
+        resolve(
+          process.cwd(),
+          'apps/web/src/electronics/testing/arduino-preservation-865-oracles.json',
+        ),
+        'utf8',
+      ),
+    ) as { name: string; source: string; workspace: string }[];
+    const savedProgram = savedPrograms.find(({ name }) => name === 'hats');
+    if (!savedProgram) throw new Error('The saved Arduino hats program is missing');
+    const before = { source: savedProgram.source, workspace: savedProgram.workspace };
     const fixture = documentFixture();
     const initial = {
       ...fixture,
@@ -2730,12 +2841,20 @@ for (const width of [1440, 1024, 390, 320]) {
         component.id === 'uno'
           ? {
               ...component,
-              stateProperties: { ...component.stateProperties, arduinoCodeMode: 'blocks' },
+              stateProperties: {
+                ...component.stateProperties,
+                arduinoCodeMode: 'blocks',
+                arduinoSource: before.source,
+                arduinoWorkspace: before.workspace,
+              },
             }
           : component,
       ),
     } as SchematicDocument;
-    const { errors, readEditorDocument } = await openEditor(page, initial);
+    const { requests, errors, readEditorDocument } = await openEditor(page, initial);
+    const draftWriteCount = () =>
+      page.evaluate(() => (window as unknown as { draftWrites: number }).draftWrites);
+    const initialDraftWrites = await draftWriteCount();
     await page.getByRole('button', { name: 'Открыть редактор кода', exact: true }).click();
     const code = page.getByRole('region', { name: 'Редактор кода Arduino' });
     await expect(code).toBeVisible();
@@ -2751,10 +2870,10 @@ for (const width of [1440, 1024, 390, 320]) {
     const readProgram = async () => {
       const doc = await readEditorDocument();
       const state = doc.components.find((component) => component.id === 'uno')!.stateProperties!;
-      return { source: state.arduinoSource, workspace: JSON.parse(String(state.arduinoWorkspace)) };
+      return { source: state.arduinoSource, workspace: state.arduinoWorkspace };
     };
     await expect.poll(async () => (await readProgram()).source).toContain('void setup()');
-    const before = await readProgram();
+    expect(await readProgram()).toEqual(before);
     for (let attempt = 0; attempt < 3; attempt++) {
       await openWorkspaceMenu();
       const menu = page.locator('.blocklyContextMenu');
@@ -2784,6 +2903,8 @@ for (const width of [1440, 1024, 390, 320]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width,
     );
+    expect(requests).toEqual([]);
+    expect(await draftWriteCount()).toBe(initialDraftWrites);
     expect(errors).toEqual([]);
   });
 }
@@ -4316,11 +4437,21 @@ test.describe('asset recovery in the built editor', () => {
       await page.setViewportSize({ width: 1440, height: 1000 });
       const asset = catalogEntry('battery-holder-aa-2')!.asset;
       let imageRequests = 0;
+      let ordinaryImageRequests = 0;
       await page.route(
         (url) => url.pathname === asset,
         async (route) => {
-          if (route.request().resourceType() !== 'image') return route.continue();
+          const request = route.request();
+          if (request.resourceType() !== 'image') return route.continue();
+          const params = new URL(request.url()).searchParams;
+          // The first alpha-mask attempt can use the same unmarked asset URL.
+          // Only explicitly tagged mask work belongs to the separate mask clock.
+          const maskAttempt =
+            !params.has('asa-image-retry') &&
+            !params.has('asa-image-cycle') &&
+            (params.has('asa-mask-retry') || params.has('asa-mask-cycle'));
           imageRequests += 1;
+          if (!maskAttempt) ordinaryImageRequests += 1;
           await route.fulfill({ status: 404, body: 'missing' });
         },
       );
@@ -4334,24 +4465,39 @@ test.describe('asset recovery in the built editor', () => {
       const initial = readDocument();
       editorSnapshot = () => ({ initial, current: readDocument(), requests, errors });
       retain('editor-initial', editorSnapshot());
-      const stageError = part(page, 'holder').getByRole('status', {
+      const holder = part(page, 'holder');
+      const stageError = holder.getByRole('status', {
         name: 'Изображение детали не загрузилось',
       });
       await expect(stageError).toBeVisible({ timeout: 10_000 });
       await expect(stageError).toHaveAttribute('data-testid', 'owner-image-error');
-      await expect(
-        part(page, 'holder').locator('[data-owner-image-status="failed"]'),
-      ).toBeVisible();
+      await expect(holder.locator('[data-owner-image-status="failed"]')).toBeVisible();
       const card = page.locator('.workbench-catalog-card[data-family-id="battery-holder-aa"]');
       await card.scrollIntoViewIfNeeded();
       await expect(
         card.getByRole('status', { name: 'Изображение детали не загрузилось' }),
       ).toBeVisible();
-      const requestsAtFailure = imageRequests;
-      await page.waitForTimeout(800);
-      expect(imageRequests).toBe(requestsAtFailure);
-      // Stage and catalog each load the original and validated retry URL; the
-      // shared recovery promise makes at most three probe requests between them.
+      const ordinaryRequestsAtFailure = ordinaryImageRequests;
+      retain('ordinary-image-quiet-start', { ordinaryImageRequests, imageRequests });
+      // The display badges and the separately prepared hit mask settle at
+      // different times. Check quietness at both terminal boundaries.
+      await Promise.all([
+        page.waitForTimeout(800).then(() => {
+          expect(ordinaryImageRequests, 'ordinary image requests after both badges').toBe(
+            ordinaryRequestsAtFailure,
+          );
+        }),
+        (async () => {
+          await expect(holder).toHaveAttribute('data-hit-mask-status', 'failed');
+          const requestsAtFailure = imageRequests;
+          retain('ordinary-image-and-mask-quiet-start', { ordinaryImageRequests, imageRequests });
+          await page.waitForTimeout(800);
+          expect(imageRequests, 'all image requests after display and mask failure').toBe(
+            requestsAtFailure,
+          );
+        })(),
+      ]);
+      // Keep the combined network budget, including hit-mask attempts.
       expect(imageRequests).toBeLessThanOrEqual(7);
       expect(readDocument()).toEqual(initial);
       expect(requests).toHaveLength(0);
@@ -8539,5 +8685,406 @@ test.describe('ELECTRONICS-E03 native field boundary real API', () => {
         }
       });
     }
+  }
+});
+
+test.describe('E07 saved legacy wire segments with the real API', () => {
+  let legacyAdmin: ReturnType<typeof e2eAdminPool>;
+
+  test.beforeAll(() => {
+    legacyAdmin = e2eAdminPool();
+  });
+  test.afterAll(async () => {
+    await legacyAdmin.end();
+  });
+
+  for (const input of ['mouse', 'touch'] as const) {
+    test.describe(input, () => {
+      test.use({ hasTouch: input === 'touch', viewport: { width: 1440, height: 1000 } });
+
+      test('visible middle and last segments survive drag, Undo/Redo and save/reopen', async ({
+        page,
+        browser,
+      }, testInfo) => {
+        // Register before login: hash navigation does not create a new document.
+        await page.addInitScript(() => {
+          const events: unknown[] = [];
+          Reflect.set(window, '__legacyWireInput538', events);
+          for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'])
+            document.addEventListener(
+              type,
+              (event) => {
+                const pointer = event as PointerEvent;
+                const target = event.target instanceof Element ? event.target : null;
+                if (events.length === 128) events.shift();
+                events.push({
+                  type,
+                  trusted: event.isTrusted,
+                  pointerType: pointer.pointerType,
+                  x: pointer.clientX,
+                  y: pointer.clientY,
+                  atMs: performance.now(),
+                  targetClass: target?.getAttribute('class'),
+                  wireId: target?.closest('[data-wire-id]')?.getAttribute('data-wire-id') ?? null,
+                });
+              },
+              true,
+            );
+        });
+        const account = await seedTeacher(legacyAdmin, `e07-${input}-${testInfo.workerIndex}`);
+        await loginWithOrganization(page, account);
+        const origin = new URL(page.url()).origin;
+        const sessionResponse = await page.context().request.get('/api/auth/me', {
+          headers: { origin },
+        });
+        expect(sessionResponse.status()).toBe(200);
+        const session = (await sessionResponse.json()) as {
+          authenticated: boolean;
+          user: { id: string };
+          account: { id: string };
+        };
+        expect(session.authenticated).toBe(true);
+        expect(session.user?.id).toMatch(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+        );
+        expect(session.account?.id).toBe(session.user.id);
+        const userId = session.user.id;
+        const created = await page.context().request.post('/api/projects', {
+          headers: { origin, 'idempotency-key': `legacy-wire-${crypto.randomUUID()}` },
+          data: {
+            scope: 'personal',
+            classroomId: null,
+            module: 'electronics',
+            title: 'E07 legacy wire',
+          },
+        });
+        expect(created.status()).toBe(201);
+        const projectId = ((await created.json()) as { project: { id: string } }).project.id;
+        let fixture: SchematicDocument = {
+          schemaVersion: 4,
+          components: [],
+          connections: [],
+          viewport: { x: 0, y: 0, zoom: 1 },
+          simulation: { running: false, maxIterations: 24 },
+        };
+        fixture = addComponentToDocument(
+          fixture,
+          'battery-holder-aa-2',
+          { x: 450, y: 300 },
+          'source',
+        ).document;
+        fixture = addComponentToDocument(
+          fixture,
+          'resistor-axial',
+          { x: 1000, y: 600 },
+          'resistor',
+        ).document;
+        fixture = {
+          ...fixture,
+          connections: [
+            {
+              id: 'saved-legacy-wire',
+              from: { componentId: 'source', terminal: 'BAT+' },
+              to: { componentId: 'resistor', terminal: 'lead-1' },
+              color: '#149447',
+            },
+          ],
+        };
+        type SavedDraft = { document: SchematicDocument; revision: number; updatedAt: string };
+        const getDraft = async (target: Page): Promise<SavedDraft> => {
+          const response = await target
+            .context()
+            .request.get(`/api/projects/${projectId}`, { headers: { origin } });
+          expect(response.status()).toBe(200);
+          return ((await response.json()) as { draft: SavedDraft }).draft;
+        };
+        const empty = await getDraft(page);
+        const seeded = await page.context().request.put(`/api/projects/${projectId}/draft`, {
+          headers: { origin },
+          data: {
+            document: fixture,
+            baseRevision: empty.revision,
+            mutationId: crypto.randomUUID(),
+          },
+        });
+        expect(seeded.status()).toBe(200);
+        const initial = await getDraft(page);
+        expect(initial.document).toEqual(fixture);
+        expect(initial.document.connections[0]).not.toHaveProperty('vertices');
+        const netlist = buildNetlist(initial.document);
+        const puts: unknown[] = [];
+        page.on('request', (request) => {
+          if (
+            request.method() === 'PUT' &&
+            new URL(request.url()).pathname === `/api/projects/${projectId}/draft`
+          )
+            puts.push(request.postDataJSON());
+        });
+        await page.goto(`/#/home/${projectId}`, { waitUntil: 'domcontentloaded' });
+        await expect(page.locator('.workbench-stage')).toBeVisible();
+        expect(
+          await page.evaluate(() => Array.isArray(Reflect.get(window, '__legacyWireInput538'))),
+          'The native-input observer must be installed before the first wire gesture',
+        ).toBe(true);
+        const output = testInfo.outputPath('electronics-legacy-wire-538');
+        mkdirSync(output, { recursive: true });
+        const phases: unknown[] = [];
+        const localDocument = (target = page) =>
+          target.evaluate(
+            ({ projectId, userId }) => {
+              const raw = localStorage.getItem(
+                `asa-project-local-draft:user:account:${encodeURIComponent(userId)}:${encodeURIComponent(projectId)}`,
+              );
+              if (raw === null) return null;
+              const record = JSON.parse(raw) as Record<string, unknown>;
+              if (
+                typeof record !== 'object' ||
+                record === null ||
+                Array.isArray(record) ||
+                record['schemaVersion'] !== 3 ||
+                record['identityKind'] !== 'account' ||
+                record['userId'] !== userId ||
+                record['projectId'] !== projectId ||
+                record['moduleKey'] !== 'electronics' ||
+                !Number.isSafeInteger(record['baseRevision']) ||
+                typeof record['updatedAt'] !== 'string' ||
+                typeof record['document'] !== 'object' ||
+                record['document'] === null ||
+                Array.isArray(record['document'])
+              ) {
+                throw new Error('E07 read an invalid attributed Electronics draft');
+              }
+              return record['document'] as SchematicDocument;
+            },
+            { projectId, userId },
+          );
+        const segments = (target = page) =>
+          target.locator('[data-testid="wire-segment"][data-wire-id="saved-legacy-wire"]');
+        const record = async (phase: string, target = page, server: SavedDraft | null = null) => {
+          const local = await localDocument(target);
+          phases.push({
+            phase,
+            localDocument: local,
+            server,
+            segments: await segments(target).evaluateAll((nodes) =>
+              nodes.map((node) => ({
+                index: node.getAttribute('data-wire-segment-index'),
+                d: node.getAttribute('d'),
+              })),
+            ),
+            vertices: await target.getByTestId('wire-vertex').evaluateAll((nodes) =>
+              nodes.map((node) => ({
+                x: Number(node.getAttribute('cx')),
+                y: Number(node.getAttribute('cy')),
+              })),
+            ),
+            inputObserverScope:
+              target === page ? 'native-gesture-page' : 'fresh-context-without-input-observer',
+            inputObserverInstalled: await target.evaluate(() =>
+              Array.isArray(Reflect.get(window, '__legacyWireInput538')),
+            ),
+            input: await target.evaluate(() => Reflect.get(window, '__legacyWireInput538') ?? null),
+            puts: structuredClone(puts),
+          });
+          writeFileSync(
+            resolve(output, 'journey.json'),
+            JSON.stringify(
+              { input, projectId, originalOwnerDocumentAvailable: false, initial, phases },
+              null,
+              2,
+            ) + '\n',
+          );
+          await target.screenshot({ path: resolve(output, `${phase}.png`) });
+          return local;
+        };
+        await record('initial', page, initial);
+        await expect(segments()).toHaveCount(3);
+        await expect(page.getByTestId('wire-vertex')).toHaveCount(0);
+        const nativeTouch = input === 'touch' ? await page.context().newCDPSession(page) : null;
+        const drag = async (segmentIndex: number) => {
+          // Grab the geometric midpoint of the visible segment, without searching
+          // for a convenient pixel or sending events directly to a DOM element.
+          const geometry = await segments()
+            .nth(segmentIndex)
+            .evaluate((element) => {
+              const path = element as SVGPathElement;
+              const matrix = path.getScreenCTM();
+              if (!matrix) throw new Error('Saved wire has no screen transform');
+              const start = path.getPointAtLength(0);
+              const end = path.getPointAtLength(path.getTotalLength());
+              const middle = path
+                .getPointAtLength(path.getTotalLength() / 2)
+                .matrixTransform(matrix);
+              const horizontal = Math.abs(end.x - start.x) >= Math.abs(end.y - start.y);
+              const drop = {
+                x: middle.x + (horizontal ? 0 : 35),
+                y: middle.y + (horizontal ? 35 : 0),
+              };
+              const worldStart = middle.matrixTransform(matrix.inverse());
+              const worldEnd = new DOMPoint(drop.x, drop.y).matrixTransform(matrix.inverse());
+              return {
+                start: { x: start.x, y: start.y },
+                end: { x: end.x, y: end.y },
+                middle: { x: middle.x, y: middle.y },
+                drop,
+                delta: { x: worldEnd.x - worldStart.x, y: worldEnd.y - worldStart.y },
+              };
+            });
+          const { middle, drop } = geometry;
+          if (nativeTouch) {
+            await nativeTouch.send('Input.dispatchTouchEvent', {
+              type: 'touchStart',
+              touchPoints: [{ id: 1, ...middle }],
+            });
+            for (let step = 1; step <= 5; step++)
+              await nativeTouch.send('Input.dispatchTouchEvent', {
+                type: 'touchMove',
+                touchPoints: [
+                  {
+                    id: 1,
+                    x: middle.x + ((drop.x - middle.x) * step) / 5,
+                    y: middle.y + ((drop.y - middle.y) * step) / 5,
+                  },
+                ],
+              });
+            await nativeTouch.send('Input.dispatchTouchEvent', {
+              type: 'touchEnd',
+              touchPoints: [],
+            });
+          } else {
+            await page.mouse.move(middle.x, middle.y);
+            await page.mouse.down();
+            await page.mouse.move(drop.x, drop.y, { steps: 5 });
+            await page.mouse.up();
+          }
+          return geometry;
+        };
+        try {
+          const middle = await drag(1);
+          const afterMiddle = await record('middle-drag');
+          const middleVertices = [middle.start, middle.end].map((point) => ({
+            x: Math.round(point.x + middle.delta.x),
+            y: Math.round(point.y + middle.delta.y),
+          }));
+          const middleDocument: SchematicDocument = {
+            ...initial.document,
+            connections: [{ ...initial.document.connections[0]!, vertices: middleVertices }],
+          };
+          expect(afterMiddle).toEqual(middleDocument);
+          expect(buildNetlist(afterMiddle!)).toEqual(netlist);
+          await expect(page.getByTestId('wire-vertex')).toHaveCount(2);
+          await page.getByRole('button', { name: /Отменить/ }).click();
+          const undone = await record('undo');
+          expect(undone).toEqual(initial.document);
+          await expect(segments()).toHaveCount(3);
+          await expect(page.getByTestId('wire-vertex')).toHaveCount(0);
+          await page.getByRole('button', { name: /Повторить/ }).click();
+          expect(await record('redo')).toEqual(middleDocument);
+          await expect(page.getByTestId('wire-vertex')).toHaveCount(2);
+          const last = await drag(2);
+          const afterLast = await record('last-drag');
+          const lastVertices = [
+            middleVertices[0]!,
+            ...[last.start, last.end].map((point) => ({
+              x: Math.round(point.x + last.delta.x),
+              y: Math.round(point.y + last.delta.y),
+            })),
+          ];
+          const expected: SchematicDocument = {
+            ...initial.document,
+            connections: [{ ...initial.document.connections[0]!, vertices: lastVertices }],
+          };
+          expect(afterLast).toEqual(expected);
+          expect(buildNetlist(afterLast!)).toEqual(netlist);
+          await expect(page.getByTestId('wire-vertex')).toHaveCount(3);
+          const presses = await page.evaluate(() => {
+            const events = Reflect.get(window, '__legacyWireInput538') as {
+              type: string;
+              trusted: boolean;
+              pointerType: string;
+              wireId: string | null;
+            }[];
+            return events.filter(
+              (event) => event.type === 'pointerdown' && event.wireId === 'saved-legacy-wire',
+            );
+          });
+          expect(presses).toHaveLength(2);
+          expect(presses.every((press) => press.trusted && press.pointerType === input)).toBe(true);
+          const savedResponse = page.waitForResponse(
+            (response) =>
+              response.request().method() === 'PUT' &&
+              new URL(response.url()).pathname === `/api/projects/${projectId}/draft`,
+          );
+          await page.getByRole('button', { name: 'Сохранить проект', exact: true }).click();
+          const saved = await savedResponse;
+          expect(saved.status()).toBe(200);
+          expect(
+            (saved.request().postDataJSON() as { document: SchematicDocument }).document,
+          ).toEqual(expected);
+          const server = await getDraft(page);
+          await record('saved', page, server);
+          expect(server.document).toEqual(expected);
+          expect(server.revision).toBe(initial.revision + 1);
+          expect(puts).toHaveLength(1);
+          await page.getByRole('button', { name: 'ASA Lab', exact: true }).click();
+          await expect(page.locator('.workbench-stage')).toHaveCount(0);
+          expect(puts).toHaveLength(1);
+          const session = await page.context().storageState();
+          const cleanContext = await browser.newContext({
+            baseURL: origin,
+            viewport: { width: 1440, height: 1000 },
+            hasTouch: input === 'touch',
+            storageState: { cookies: session.cookies, origins: [] },
+          });
+          try {
+            const reopened = await cleanContext.newPage();
+            const loadedResponse = reopened.waitForResponse(
+              (response) =>
+                response.request().method() === 'GET' &&
+                new URL(response.url()).pathname === `/api/projects/${projectId}`,
+            );
+            await reopened.goto(`/#/home/${projectId}`, { waitUntil: 'domcontentloaded' });
+            await expect(reopened.locator('.workbench-stage')).toBeVisible();
+            const loaded = await loadedResponse;
+            expect(loaded.status()).toBe(200);
+            const reopenedServer = ((await loaded.json()) as { draft: SavedDraft }).draft;
+            const reopenedLocal = await record(
+              'reopened-without-local-storage',
+              reopened,
+              reopenedServer,
+            );
+            expect(reopenedServer.document).toEqual(expected);
+            expect(reopenedServer.revision).toBe(server.revision);
+            expect(reopenedServer.updatedAt).toBe(server.updatedAt);
+            // null proves absence of a local fallback, not the mounted document.
+            expect(reopenedLocal).toBeNull();
+            expect(buildNetlist(reopenedServer.document)).toEqual(netlist);
+            const reopenedWire = segments(reopened).first();
+            const point = await reopenedWire.evaluate((element) => {
+              const path = element as SVGPathElement;
+              const screen = path
+                .getPointAtLength(path.getTotalLength() / 2)
+                .matrixTransform(path.getScreenCTM()!);
+              return { x: screen.x, y: screen.y };
+            });
+            await reopened.mouse.click(point.x, point.y);
+            await expect(reopened.getByTestId('wire-vertex')).toHaveCount(3);
+            expect(
+              await reopened.getByTestId('wire-vertex').evaluateAll((nodes) =>
+                nodes.map((node) => ({
+                  x: Number(node.getAttribute('cx')),
+                  y: Number(node.getAttribute('cy')),
+                })),
+              ),
+            ).toEqual(lastVertices);
+            await record('reopened-visible-bends', reopened, reopenedServer);
+          } finally {
+            await cleanContext.close();
+          }
+        } finally {
+          await nativeTouch?.detach();
+        }
+      });
+    });
   }
 });

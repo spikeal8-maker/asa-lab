@@ -28,6 +28,7 @@ GENERAL_OVERLAY_NAME = "asa-general-postgres.yaml"
 GENERAL_OVERLAY_ARGUMENT = ' -f "$RUNNER_TEMP/' + GENERAL_OVERLAY_NAME + '"'
 FOCUSED = ".github/workflows/electronics-r4-m1-focused.yml"
 SCOPED_UI = ".github/workflows/electronics-ui-679-557.yml"
+ARDUINO_GPIO_E2E = ".github/workflows/arduino-settings-native-e2e.yml"
 ELECTRONICS_TRANSPORT = "docs/product/electronics/evidence/ci-image-transport-classroom-d13-receipt.json"
 ELECTRONICS_OVERLAY_NAME = "asa-electronics-postgres.yaml"
 ELECTRONICS_OVERLAY_ARGUMENT = ' -f "$RUNNER_TEMP/' + ELECTRONICS_OVERLAY_NAME + '"'
@@ -166,6 +167,12 @@ def general_d0_v1_contract(contract):
 def general_d1_v1_contract(contract):
     """Add applicability after D0 without changing any full-job transport step."""
     contract = deepcopy(contract)
+    # Only the governance job needs to read owner approval comments and exact
+    # check runs for bounded program continuation. No write access is granted.
+    contract["jobs"]["governance"]["controls"]["permissions"] = {
+        "contents": "read", "pull-requests": "read", "actions": "read",
+        "checks": "read", "issues": "read",
+    }
     contract["workflow_controls"]["env"].update({
         "SOURCE_SHA": "${{ github.event.pull_request.head.sha || github.sha }}",
         "BASE_SHA": "${{ github.event.pull_request.base.sha || github.event.before }}",
@@ -380,14 +387,22 @@ QUALIFICATION_SHARD_MATRIX = """${{ fromJSON(
     inputs.qualification_profile == 'classroom-d13-v3' ||
     inputs.qualification_profile == 'arduino-editor-error') &&
     '[{"label":"whole","shard":""}]' ||
-    '[{"label":"s1","shard":"1/4"},{"label":"s2","shard":"2/4"},{"label":"s3","shard":"3/4"},{"label":"s4","shard":"4/4"}]'
+    '[{"label":"s1","shard":"1/4"},{"label":"s2","shard":"2/4"},{"label":"s3","shard":"3/4"},{"label":"s4","shard":"4/4"},{"label":"arduino-realtime","shard":""}]'
   ) }}"""
 
-QUALIFICATION_SHARD_CLI = ' ${ASA_ELECTRONICS_BROWSER_SHARD:+--shard=$ASA_ELECTRONICS_BROWSER_SHARD --workers=1}'
+QUALIFICATION_SHARD_CLI = (
+    ' ${ASA_ELECTRONICS_BROWSER_SHARD:+--shard=$ASA_ELECTRONICS_BROWSER_SHARD}'
+    ' ${ASA_ELECTRONICS_BROWSER_FILTER:+--workers=1 "$ASA_ELECTRONICS_BROWSER_FILTER" "$ASA_ELECTRONICS_REALTIME_TITLES"}'
+)
+QUALIFICATION_SHARD_FILTER = "${{ matrix.browser_case.shard != '' && '--grep-invert' || '' }}"
+QUALIFICATION_COHORT_TIMEOUT = "${{ (inputs.qualification_profile || 'strict-real-time') == 'strict-real-time' && 75 || 50 }}"
+QUALIFICATION_UNIVERSAL_JOB = "${{ matrix.browser_case.label != 'arduino-realtime' && matrix.browser_case.label != 's3' }}"
+QUALIFICATION_FAILURE_UPLOAD = "${{ always() && matrix.browser_case.label != 'arduino-realtime' && matrix.browser_case.label != 's3' }}"
 QUALIFICATION_SHARD_SUFFIX = "-${{ matrix.browser_case.label }}"
 BROWSER_REPORT_NAME = "electronics-r4-m1-browser-${{ github.run_id }}"
 SHARDED_FAILURE_REPORT_UPLOAD = deepcopy(FAILURE_REPORT_UPLOAD)
 SHARDED_FAILURE_REPORT_UPLOAD["with"]["name"] += QUALIFICATION_SHARD_SUFFIX
+SHARDED_FAILURE_REPORT_UPLOAD["if"] = QUALIFICATION_FAILURE_UPLOAD
 
 
 def strict_shard_contract(contract):
@@ -401,6 +416,9 @@ def strict_shard_contract(contract):
     }
     env = browser["controls"]["env"]
     env["ASA_ELECTRONICS_BROWSER_SHARD"] = "${{ matrix.browser_case.shard }}"
+    env["ASA_ELECTRONICS_BROWSER_FILTER"] = QUALIFICATION_SHARD_FILTER
+    browser["controls"]["timeout-minutes"] = QUALIFICATION_COHORT_TIMEOUT
+    contract["jobs"]["review-images"]["controls"]["needs"] = ["focused", "benchmark", "browser", "clock-qualification"]
     env["COMPOSE_PROJECT_NAME"] += QUALIFICATION_SHARD_SUFFIX
     upload_names = {
         FAILURE_REPORT_UPLOAD["with"]["name"]: SHARDED_FAILURE_REPORT_UPLOAD["with"]["name"],
@@ -411,6 +429,8 @@ def strict_shard_contract(contract):
     for step in browser["required_steps"]:
         if step.get("run", "").endswith('test-runner pnpm "$ASA_ELECTRONICS_BROWSER_GATE"'):
             step["run"] += QUALIFICATION_SHARD_CLI
+            step["id"] = "selected_electronics_browser"
+            step["if"] = QUALIFICATION_UNIVERSAL_JOB
             gate_count += 1
         if step.get("uses") == "actions/upload-artifact@v4":
             name = step.get("with", {}).get("name")
@@ -418,93 +438,10 @@ def strict_shard_contract(contract):
                 require(name not in uploads, "Duplicate original browser evidence upload")
                 uploads.add(name)
                 step["with"]["name"] = upload_names[name]
+                if name == FAILURE_REPORT_UPLOAD["with"]["name"]:
+                    step["if"] = QUALIFICATION_FAILURE_UPLOAD
     require(gate_count == 1 and uploads == set(upload_names),
             "Sharding must extend one browser gate and both evidence uploads")
-    return contract
-
-
-R10_PAIRED_PROFILE = "r10-paired-regression"
-R10_PAIRED_HELPER = "tools/electronics_r10_paired_diagnostic.py"
-R10_PAIRED_IF = "inputs.qualification_profile == 'r10-paired-regression'"
-R10_NORMAL_IF = "inputs.qualification_profile != 'r10-paired-regression'"
-R10_BROWSER_IF = ("${{ !cancelled() && (needs.focused.result == 'success' || "
-                  "(github.event_name == 'workflow_dispatch' && " + R10_PAIRED_IF + ")) }}")
-R10_PAIRED_MATRIX = QUALIFICATION_SHARD_MATRIX.replace(
-    "${{ fromJSON(\n",
-    "${{ fromJSON(\n    " + R10_PAIRED_IF + " &&\n"
-    "    '[{\"label\":\"paired\",\"shard\":\"\"}]' ||\n")
-R10_REVISION_ARGUMENTS = ('--before-revision="$ASA_R10_BEFORE_REVISION" '
-                         '--after-revision="$ASA_R10_AFTER_REVISION"')
-R10_PAIRED_STEPS = [
-    {"if": R10_PAIRED_IF, "run": "python3 " + R10_PAIRED_HELPER + " --check-revisions " + R10_REVISION_ARGUMENTS},
-    *[{"if": R10_PAIRED_IF, "uses": "actions/checkout@v4", "with": {
-        "ref": "${{ env.ASA_R10_" + phase.upper() + "_REVISION }}",
-        "path": "paired-" + phase, "fetch-depth": 0, "persist-credentials": False,
-    }} for phase in ("before", "after")],
-    {"if": "always() && " + R10_PAIRED_IF, "run": "python3 -u " + R10_PAIRED_HELPER + " " + R10_REVISION_ARGUMENTS},
-    {"if": "always() && " + R10_PAIRED_IF,
-     "run": "python3 -u " + R10_PAIRED_HELPER + " --cleanup-only " + R10_REVISION_ARGUMENTS},
-    {"if": "always() && " + R10_PAIRED_IF, "uses": "actions/upload-artifact@v4", "with": {
-        "name": "electronics-r10-paired-failures-${{ github.run_id }}-${{ github.run_attempt }}",
-        "path": "reports/r10-paired/paired.json\npaired-before/reports/electronics-failures.ndjson\n"
-                "paired-after/reports/electronics-failures.ndjson\n",
-        "if-no-files-found": "error", "retention-days": 14,
-    }},
-    {"if": "always() && " + R10_PAIRED_IF, "uses": "actions/upload-artifact@v4", "with": {
-        "name": "electronics-r10-paired-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}",
-        "path": "reports/r10-paired\npaired-before/reports\n"
-                "paired-before/e2e/artifacts/electronics-simulation\npaired-after/reports\n"
-                "paired-after/e2e/artifacts/electronics-simulation\n",
-        "if-no-files-found": "error", "retention-days": 14,
-    }},
-]
-
-
-def r10_normal_step(step):
-    step = deepcopy(step)
-    require(step.get("if") in (None, "always()"), "Unexpected original browser condition")
-    step["if"] = ("always() && " if step.get("if") == "always()" else "") + R10_NORMAL_IF
-    return step
-
-
-def r10_paired_v1_contract(contract):
-    """Exact opt-in scheduling inside the already permitted R4/browser job.
-
-    The four ordinary profiles retain their original steps, gates and budgets.
-    Runtime workflow/job allowlists and all image proofs are intentionally not
-    part of this projection and remain unchanged.
-    """
-    contract = deepcopy(contract)
-    dispatch = contract["required_triggers"]["workflow_dispatch"]["inputs"]
-    require(dispatch["qualification_profile"]["options"] ==
-            QUALIFICATION_INPUT["inputs"]["qualification_profile"]["options"],
-            "Paired v1 must extend exactly the existing four profiles")
-    dispatch["qualification_profile"]["options"].append(R10_PAIRED_PROFILE)
-    dispatch["before_revision"] = {
-        "description": "Immutable baseline SHA for r10-paired-regression only",
-        "required": False, "type": "string", "default": "cb15c700253f26bf276ad69d5e45ca27c2306787"}
-    dispatch["after_revision"] = {
-        "description": "Immutable candidate SHA for r10-paired-regression only",
-        "required": False, "type": "string"}
-    contract["required_triggers"]["pull_request"]["paths"].append(R10_PAIRED_HELPER)
-    focused = contract["jobs"]["focused"]["controls"]
-    require(focused["if"] == "${{ inputs.qualification_profile != 'arduino-editor-error' }}",
-            "Original focused profile condition changed")
-    focused["if"] = "${{ inputs.qualification_profile != 'arduino-editor-error' && " + R10_NORMAL_IF + " }}"
-    browser = contract["jobs"]["browser"]
-    controls = browser["controls"]
-    require(controls.get("if") is None and controls["timeout-minutes"] == 50
-            and controls["strategy"]["matrix"]["browser_case"] == QUALIFICATION_SHARD_MATRIX,
-            "Paired v1 must preserve the original strict shard configuration")
-    controls["if"] = R10_BROWSER_IF
-    controls["timeout-minutes"] = "${{ " + R10_PAIRED_IF + " && 60 || 50 }}"
-    controls["strategy"]["matrix"]["browser_case"] = R10_PAIRED_MATRIX
-    controls["env"].update(ASA_R10_BEFORE_REVISION="${{ inputs.before_revision }}",
-                           ASA_R10_AFTER_REVISION="${{ inputs.after_revision }}")
-    steps = browser["required_steps"]
-    require(steps[0].get("uses") == "actions/checkout@v4", "Original source checkout must remain first")
-    browser["required_steps"] = [steps[0], *deepcopy(R10_PAIRED_STEPS),
-                                 *(r10_normal_step(step) for step in steps[1:])]
     return contract
 
 
@@ -593,6 +530,72 @@ def covers_required_triggers(actual, required):
     return True
 
 
+def check_clock_cohort(workflow):
+    jobs = workflow["jobs"]
+    browser = jobs["browser"]
+    strict = "${{ env.ASA_ELECTRONICS_QUALIFICATION_PROFILE == 'strict-real-time' }}"
+    always_strict = "${{ always() && env.ASA_ELECTRONICS_QUALIFICATION_PROFILE == 'strict-real-time' }}"
+    required = {
+        "Prequalify assigned Electronics clock runner": (strict, "electronics-clock-reference.py pattern",
+                                                           "test-runner before", "universal-roster.json"),
+        "Run all strict clock cases on each prequalified runner": (always_strict, "assignment.json",
+                                                                  "electronics-clock-reference.py reference",
+                                                                  'exit "$code"'),
+        "Upload cohort journal": (always_strict, "reports/cohort", "if-no-files-found"),
+        "Verify actual simulation pace under load": (None, "simulation-speed.browser.mjs --overload"),
+        "Verify actual simulation pace on a slow CPU": (None, "simulation-speed.browser.mjs --slow-cpu"),
+        "Collect generic pace proof receipts": (None, "overload-receipt.json", "slow-cpu-receipt.json"),
+    }
+    positions = {}
+    for name, (when, *fragments) in required.items():
+        found = [(index, step) for index, step in enumerate(browser["steps"]) if step.get("name") == name]
+        require(len(found) == 1, "Clock cohort step missing or duplicated: " + name)
+        index, step = found[0]
+        positions[name] = index
+        content = step.get("run", "") + str(step.get("with", {}))
+        require(not step.get("continue-on-error") and all(item in content for item in fragments),
+                "Clock cohort step changed: " + name)
+        if when:
+            require(step.get("if") == when, "Clock cohort assignment changed: " + name)
+        else:
+            require(" ".join(step.get("if", "").split()) ==
+                    "${{ always() && matrix.browser_case.label == 's4' && env.ASA_ELECTRONICS_QUALIFICATION_PROFILE == 'strict-real-time' }}",
+                    "Generic pace proof must run on s4")
+    original = next(index for index, step in enumerate(browser["steps"])
+                    if step.get("id") == "selected_electronics_browser")
+    require(positions["Prequalify assigned Electronics clock runner"] < original
+            < positions["Run all strict clock cases on each prequalified runner"]
+            < positions["Upload cohort journal"]
+            and positions["Verify actual simulation pace under load"] < positions["Collect generic pace proof receipts"]
+            < positions["Upload cohort journal"]
+            and positions["Verify actual simulation pace on a slow CPU"] < positions["Collect generic pace proof receipts"],
+            "Clock cohort evidence order changed")
+    upload = next(step for step in browser["steps"] if step.get("name") == "Upload cohort journal")
+    require(upload.get("uses") == "actions/upload-artifact@v4" and upload.get("with") == {
+        "name": "electronics-r4-m1-cohort-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.browser_case.label }}",
+        "path": "reports/cohort", "if-no-files-found": "error", "retention-days": 14,
+    }, "Clock cohort journal must retain run, attempt and runner identity")
+    result = jobs.get("clock-qualification") or {}
+    steps = result.get("steps", [])
+    verify_steps = [step for step in steps if step.get("name") == "Verify exact universal and reference coverage"]
+    require(result.get("needs") == "browser" and result.get("if") == "always()"
+            and "continue-on-error" not in result
+            and result.get("env") == {
+                "PROFILE": "${{ inputs.qualification_profile || 'strict-real-time' }}",
+                "EXPECTED_SHA": "${{ github.event.pull_request.head.sha || github.sha }}",
+                "BROWSER_RESULT": "${{ needs.browser.result }}",
+            }
+            and len(verify_steps) == 1
+            and verify_steps[0].get("if") == "${{ always() && env.PROFILE == 'strict-real-time' }}"
+            and not verify_steps[0].get("continue-on-error")
+            and verify_steps[0].get("run", "").rstrip().endswith(
+                'clock-qualification.json "$BROWSER_RESULT" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"')
+            and any(step.get("uses") == "actions/download-artifact@v4" and step.get("with") == {
+                "pattern": "electronics-r4-m1-cohort-${{ github.run_id }}-${{ github.run_attempt }}-*",
+                "path": "cohort",
+            } for step in steps), "A failed or missing clock cohort must block acceptance")
+
+
 def check_workflow(path, contract, receipt, general_node, electronics):
     workflow = parse_yaml(read(path))
     require(FAILURE_REPORT_FLAG not in workflow.get("env", {}),
@@ -614,8 +617,8 @@ def check_workflow(path, contract, receipt, general_node, electronics):
         job = workflow.get("jobs", {}).get(job_id)
         require(isinstance(job, dict), "Missing required job: " + path + ":" + job_id)
         if path == FOCUSED and job_id == "browser":
-            require("continue-on-error" not in job and job.get("if") == expected["controls"].get("if"),
-                    "Browser must keep the exact profile/dependency condition and cannot ignore failures")
+            require("continue-on-error" not in job and "if" not in job,
+                    "Browser shards cannot be skipped or have failures ignored")
             require(sum("ASA_ELECTRONICS_BROWSER_GATE" in step.get("run", "")
                         for step in job.get("steps", [])) == 1,
                     "Exactly one mandatory browser gate step is required per shard")
@@ -632,6 +635,8 @@ def check_workflow(path, contract, receipt, general_node, electronics):
             require(cursor < len(actual), "Missing/changed required step: " + job_id
                     + ":" + str(required.get("run", required.get("uses", "unknown"))))
             cursor += 1
+    if path == FOCUSED:
+        check_clock_cohort(workflow)
     # Check every Compose operation, including newly added ones. Parse folded
     # YAML commands first; checking just the first physical line misses flags.
     for job_id, job in workflow.get("jobs", {}).items():
@@ -726,7 +731,6 @@ def check_offline(receipt):
             expected = qualification_contract(electronics_contract(expected, receipt, classroom))
             expected = failure_evidence_contract(expected)
             expected = strict_shard_contract(d2_classroom_budget_contract(expected))
-            expected = r10_paired_v1_contract(expected)
         check_workflow(path, expected, receipt, effective, classroom)
     from devex_ci_contract import check_bounded_wiring
     check_bounded_wiring(parse_yaml(read(".github/workflows/devex-changed.yml")))
@@ -821,8 +825,22 @@ def require_electronics_job(browser_only=False):
               and re.fullmatch(r"[^/\s@]+/[^/\s@]+", repository) is not None
               and re.fullmatch(re.escape(repository + "/" + SCOPED_UI)
                                + r"@refs/heads/[^\s@]+", workflow_ref) is not None)
+    # Restricted extra admission: a PR targeting the canonical main on the
+    # exact workflow path and job. It cannot authorize a local host, a non-PR
+    # dispatch, a foreign repo, or a different job.
+    arduino_native = (
+        os.environ.get("GITHUB_JOB") == "browser"
+        and repository == "spikeal8-maker/asa-lab"
+        and os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
+        and os.environ.get("GITHUB_BASE_REF") == "main"
+        and re.fullmatch(
+            re.escape(repository + "/" + ARDUINO_GPIO_E2E + "@")
+            + r"(refs/pull/[1-9][0-9]*/merge|refs/heads/main)",
+            workflow_ref,
+        ) is not None
+    )
     require((os.environ.get("GITHUB_JOB") in jobs and ("/" + FOCUSED + "@") in workflow_ref)
-            or scoped,
+            or scoped or arduino_native,
             "Docker proof is restricted to exact disposable Electronics workflow/job pairs")
 
 
@@ -1022,6 +1040,13 @@ def check_challenges(receipt):
               "run: pnpm gate:code", "run: pnpm gate:code || true")}, False)
     challenge("weakened permissions", {general: source[general].replace(
               "  contents: read", "  contents: write", 1)}, False)
+    for permission in ("checks", "issues"):
+        changed = parse_yaml(source[general])
+        del changed["jobs"]["governance"]["permissions"][permission]
+        challenge("governance missing read-only " + permission, {general: json.dumps(changed)}, False)
+        changed = parse_yaml(source[general])
+        changed["jobs"]["governance"]["permissions"][permission] = "write"
+        challenge("governance escalates " + permission, {general: json.dumps(changed)}, False)
     challenge("ignored gate errors", {general: source[general].replace(
               "      - name: Code gate", "      - name: Code gate\n        continue-on-error: true")}, False)
     challenge("changed health budget", {general: source[general].replace(
@@ -1303,11 +1328,8 @@ def check_electronics_challenges(receipt):
     for job, proof in [("browser", ELECTRONICS_PREPARE), ("browser", ELECTRONICS_BUILD_PROOF),
                        ("review-images", ELECTRONICS_BUILD_PROOF), ("browser", ELECTRONICS_POSTGRES_PROOF)]:
         changed = deepcopy(workflow)
-        selected_proof = r10_normal_step(proof) if job == "browser" else proof
-        require(sum(semantic_step(step) == selected_proof for step in changed["jobs"][job]["steps"]) == 1,
-                "Proof challenge must select exactly one existing step")
         changed["jobs"][job]["steps"] = [step for step in changed["jobs"][job]["steps"]
-            if semantic_step(step) != selected_proof]
+            if semantic_step(step) != proof]
         challenge(job + " removed " + proof["run"], {FOCUSED: json.dumps(changed)})
     misplaced = parse_yaml(source[GENERAL])
     misplaced["jobs"]["code"]["steps"].append(ELECTRONICS_BUILD_PROOF)
@@ -1355,6 +1377,28 @@ def check_electronics_challenges(receipt):
     ]:
         runtime(name, lambda: prepare_electronics_postgres(effective), False,
                 environment={**scoped_context, **changes})
+
+    arduino_context = {
+        "GITHUB_REPOSITORY": "spikeal8-maker/asa-lab",
+        "GITHUB_WORKFLOW_REF": ("spikeal8-maker/asa-lab/" + ARDUINO_GPIO_E2E
+                                + "@refs/pull/1232/merge"),
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_BASE_REF": "main",
+    }
+    runtime("exact Arduino PR browser overlay", lambda: prepare_electronics_postgres(effective),
+            environment=arduino_context)
+    for name, changes in [
+        ("Arduino wrong job", {"GITHUB_JOB": "review-images"}),
+        ("Arduino wrong event", {"GITHUB_EVENT_NAME": "workflow_dispatch"}),
+        ("Arduino wrong base", {"GITHUB_BASE_REF": "other"}),
+        ("Arduino wrong repository", {"GITHUB_REPOSITORY": "other/repository"}),
+        ("Arduino unknown workflow", {"GITHUB_WORKFLOW_REF": "spikeal8-maker/asa-lab/.github/workflows/other.yml@refs/pull/1232/merge"}),
+        ("Arduino ref suffix spoof", {"GITHUB_WORKFLOW_REF": arduino_context["GITHUB_WORKFLOW_REF"] + "@evil"}),
+        ("Arduino ref prefix spoof", {"GITHUB_WORKFLOW_REF": "evil/" + arduino_context["GITHUB_WORKFLOW_REF"]}),
+        ("Arduino invalid pull ref", {"GITHUB_WORKFLOW_REF": "spikeal8-maker/asa-lab/" + ARDUINO_GPIO_E2E + "@refs/pull/1232/head"}),
+    ]:
+        runtime(name, lambda: prepare_electronics_postgres(effective), False,
+                environment={**arduino_context, **changes})
 
     for name, env, system, architecture in [
         ("outside Actions", {"GITHUB_ACTIONS": "false"}, "Linux", "x86_64"),
@@ -1461,13 +1505,15 @@ def check_qualification_challenges(receipt):
         ("runner path must trigger checks", lambda w: w["on"]["pull_request"]["paths"].remove(QUALIFICATION_RUNNER)),
         ("D13 observer must trigger checks", lambda w: w["on"]["pull_request"]["paths"].remove("e2e/electronics-classroom-timing.spec.ts")),
         ("profile cannot move to benchmark job", lambda w: w["jobs"]["benchmark"]["env"].update({"ASA_ELECTRONICS_QUALIFICATION_PROFILE": "classroom-d13-v2"})),
-        ("strict cannot omit s2 shard", lambda w: w["jobs"]["browser"]["strategy"]["matrix"].update({"browser_case": R10_PAIRED_MATRIX.replace('{"label":"s2","shard":"2/4"}', "")})),
-        ("strict cannot omit s4 shard", lambda w: w["jobs"]["browser"]["strategy"]["matrix"].update({"browser_case": R10_PAIRED_MATRIX.replace('{"label":"s4","shard":"4/4"}', "")})),
-        ("strict cannot duplicate s1 shard", lambda w: w["jobs"]["browser"]["strategy"]["matrix"].update({"browser_case": R10_PAIRED_MATRIX.replace('"shard":"2/4"', '"shard":"1/4"')})),
-        ("strict cannot use empty second shard", lambda w: w["jobs"]["browser"]["strategy"]["matrix"].update({"browser_case": R10_PAIRED_MATRIX.replace('"shard":"2/4"', '"shard":""')})),
-        ("classroom v2 cannot be sharded", lambda w: w["jobs"]["browser"]["strategy"]["matrix"].update({"browser_case": R10_PAIRED_MATRIX.replace('"label":"whole","shard":""', '"label":"whole","shard":"1/4"')})),
-        ("classroom v3 cannot lose whole profile", lambda w: w["jobs"]["browser"]["strategy"]["matrix"].update({"browser_case": R10_PAIRED_MATRIX.replace("'classroom-d13-v3'", "'unapproved-classroom'")})),
-        ("editor must keep whole profile", lambda w: w["jobs"]["browser"]["strategy"]["matrix"].update({"browser_case": R10_PAIRED_MATRIX.replace("'arduino-editor-error'", "'unknown'")})),
+        ("strict cannot omit s2 shard", lambda w: w["jobs"]["browser"]["strategy"]["matrix"].update({"browser_case": QUALIFICATION_SHARD_MATRIX.replace('{"label":"s2","shard":"2/4"}', "")})),
+        ("strict cannot omit s4 shard", lambda w: w["jobs"]["browser"]["strategy"]["matrix"].update({"browser_case": QUALIFICATION_SHARD_MATRIX.replace('{"label":"s4","shard":"4/4"}', "")})),
+        ("strict cannot duplicate s1 shard", lambda w: w["jobs"]["browser"]["strategy"]["matrix"].update({"browser_case": QUALIFICATION_SHARD_MATRIX.replace('"shard":"2/4"', '"shard":"1/4"')})),
+        ("strict cannot use empty second shard", lambda w: w["jobs"]["browser"]["strategy"]["matrix"].update({"browser_case": QUALIFICATION_SHARD_MATRIX.replace('"shard":"2/4"', '"shard":""')})),
+        ("strict cannot omit isolated Arduino real time", lambda w: w["jobs"]["browser"]["strategy"]["matrix"].update({"browser_case": QUALIFICATION_SHARD_MATRIX.replace(',{"label":"arduino-realtime","shard":""}', "")})),
+        ("Arduino real time cannot run only a partial shard", lambda w: w["jobs"]["browser"]["strategy"]["matrix"].update({"browser_case": QUALIFICATION_SHARD_MATRIX.replace('"label":"arduino-realtime","shard":""', '"label":"arduino-realtime","shard":"1/4"')})),
+        ("classroom v2 cannot be sharded", lambda w: w["jobs"]["browser"]["strategy"]["matrix"].update({"browser_case": QUALIFICATION_SHARD_MATRIX.replace('"label":"whole","shard":""', '"label":"whole","shard":"1/4"')})),
+        ("classroom v3 cannot lose whole profile", lambda w: w["jobs"]["browser"]["strategy"]["matrix"].update({"browser_case": QUALIFICATION_SHARD_MATRIX.replace("'classroom-d13-v3'", "'unapproved-classroom'")})),
+        ("editor must keep whole profile", lambda w: w["jobs"]["browser"]["strategy"]["matrix"].update({"browser_case": QUALIFICATION_SHARD_MATRIX.replace("'arduino-editor-error'", "'unknown'")})),
         ("matrix cannot be removed", lambda w: w["jobs"]["browser"].pop("strategy")),
         ("matrix cannot add unexpected child", lambda w: w["jobs"]["browser"]["strategy"]["matrix"].update({"include": [{"label": "bypass", "shard": ""}]})),
         ("matrix cannot fail fast", lambda w: w["jobs"]["browser"]["strategy"].update({"fail-fast": True})),
@@ -1475,6 +1521,12 @@ def check_qualification_challenges(receipt):
         ("browser cannot ignore failed job", lambda w: w["jobs"]["browser"].update({"continue-on-error": True})),
         ("browser shard must reach runner env", lambda w: w["jobs"]["browser"]["env"].pop("ASA_ELECTRONICS_BROWSER_SHARD")),
         ("browser shard cannot be hardcoded", lambda w: w["jobs"]["browser"]["env"].update({"ASA_ELECTRONICS_BROWSER_SHARD": "1/4"})),
+        ("ordinary shards cannot repeat isolated Arduino cases", lambda w: w["jobs"]["browser"]["env"].update({"ASA_ELECTRONICS_BROWSER_FILTER": QUALIFICATION_SHARD_FILTER.replace("'--grep-invert'", "''")})),
+        ("whole profiles cannot be filtered", lambda w: w["jobs"]["browser"]["env"].update({"ASA_ELECTRONICS_BROWSER_FILTER": "--grep-invert"})),
+        ("all assigned runners must be preclassified", lambda w: [step.update({"if": False})
+            for step in w["jobs"]["browser"]["steps"]
+            if step.get("name") == "Prequalify assigned Electronics clock runner"]),
+        ("clock cohort cannot ignore failure", lambda w: w["jobs"]["clock-qualification"].update({"continue-on-error": True})),
         ("Compose project must isolate all children", lambda w: w["jobs"]["browser"]["env"].update({"COMPOSE_PROJECT_NAME": "asa-lab-electronics-${{ github.run_id }}"})),
         ("Compose project cannot be static", lambda w: w["jobs"]["browser"]["env"].update({"COMPOSE_PROJECT_NAME": "asa-lab-electronics"})),
         ("large archive cannot share a name", lambda w: [step["with"].update({"name": BROWSER_REPORT_NAME})
@@ -1491,11 +1543,11 @@ def check_qualification_challenges(receipt):
         ("shard CLI must reach Playwright", QUALIFICATION_SHARD_CLI, ""),
         ("shard CLI cannot be fixed at s1", QUALIFICATION_SHARD_CLI, " --shard=1/4"),
         ("strict shards cannot use default workers", QUALIFICATION_SHARD_CLI,
-            QUALIFICATION_SHARD_CLI.replace(" --workers=1", "")),
+            QUALIFICATION_SHARD_CLI.replace("--workers=1 ", "")),
         ("strict shards cannot run two workers", QUALIFICATION_SHARD_CLI,
             QUALIFICATION_SHARD_CLI.replace("--workers=1", "--workers=2")),
         ("whole profiles cannot inherit a strict worker limit", QUALIFICATION_SHARD_CLI,
-            QUALIFICATION_SHARD_CLI.replace(" --workers=1", "") + " --workers=1"),
+            QUALIFICATION_SHARD_CLI.replace("--workers=1 ", "") + " --workers=1"),
         ("browser CLI cannot grep away cases", QUALIFICATION_SHARD_CLI, QUALIFICATION_SHARD_CLI + " --grep LED"),
         ("browser CLI cannot skip cases", QUALIFICATION_SHARD_CLI, QUALIFICATION_SHARD_CLI + " --grep-invert E11"),
         ("browser CLI cannot retry failed cases", QUALIFICATION_SHARD_CLI, QUALIFICATION_SHARD_CLI + " --retries=3"),
@@ -1586,7 +1638,7 @@ def check_failure_evidence_challenges(receipt):
         challenge(name, {FOCUSED: source[FOCUSED].replace(forwarding, replacement)})
     steps = workflow["jobs"]["browser"]["steps"]
     uploads = [index for index, step in enumerate(steps)
-               if semantic_step(step) == r10_normal_step(SHARDED_FAILURE_REPORT_UPLOAD)]
+               if semantic_step(step) == SHARDED_FAILURE_REPORT_UPLOAD]
     require(len(uploads) == 1, "Expected exactly one diagnostic artifact upload")
     upload_index = uploads[0]
     without_upload = deepcopy(workflow)
@@ -1621,68 +1673,6 @@ def check_failure_evidence_challenges(receipt):
     general.setdefault("env", {})[FAILURE_REPORT_FLAG] = "true"
     challenge("diagnostic flag in General workflow", {GENERAL: json.dumps(general)})
     print(json.dumps({"failure_evidence_challenges": outcomes}, indent=2))
-
-
-def check_r10_paired_challenges(receipt):
-    """Paired v1 is an exact opt-in schedule, never a permissive gate matcher."""
-    from contextlib import redirect_stdout
-    from io import StringIO
-    from unittest.mock import patch
-
-    paths = [OVERLAY, TRANSPORT, ELECTRONICS_TRANSPORT, "compose.yaml", "package.json",
-             ".github/workflows/devex-changed.yml",
-             *receipt["semantic_contract"]["dockerfile_defaults"],
-             *receipt["semantic_contract"]["workflows"]]
-    source = {path: read(path) for path in paths}
-    workflow = parse_yaml(source[FOCUSED])
-    outcomes = []
-
-    def challenge(name, mutate=None):
-        changed = deepcopy(workflow)
-        if mutate:
-            mutate(changed)
-        error = None
-        with patch(__name__ + ".read", side_effect={**source, FOCUSED: json.dumps(changed)}.__getitem__):
-            try:
-                with redirect_stdout(StringIO()):
-                    check_offline(receipt)
-            except ValueError as failure:
-                error = str(failure)
-        require((error is None) == (mutate is None), "R10 paired challenge failed: " + name + ":" + str(error))
-        outcomes.append({"challenge": name, "result": "PASS", "rejection": error})
-
-    def paired_step(workflow, index):
-        return next(step for step in workflow["jobs"]["browser"]["steps"]
-                    if semantic_step(step) == R10_PAIRED_STEPS[index])
-
-    challenge("exact paired v1 and all four original profiles")
-    for name, mutate in [
-        ("paired cannot become default", lambda w: w["on"]["workflow_dispatch"]["inputs"]["qualification_profile"].update(default=R10_PAIRED_PROFILE)),
-        ("unknown mode remains forbidden", lambda w: w["on"]["workflow_dispatch"]["inputs"]["qualification_profile"]["options"].append("r10-other")),
-        ("diagnostic cannot remove strict", lambda w: w["on"]["workflow_dispatch"]["inputs"]["qualification_profile"]["options"].remove("strict-real-time")),
-        ("before input must remain explicit string", lambda w: w["on"]["workflow_dispatch"]["inputs"]["before_revision"].update(type="boolean")),
-        ("after input cannot default to mutable main", lambda w: w["on"]["workflow_dispatch"]["inputs"]["after_revision"].update(default="main")),
-        ("helper changes must trigger checks", lambda w: w["on"]["pull_request"]["paths"].remove(R10_PAIRED_HELPER)),
-        ("source validation cannot be skipped", lambda w: paired_step(w, 0).update({"if": False})),
-        ("baseline checkout cannot use control source", lambda w: paired_step(w, 1)["with"].update(ref="${{ github.sha }}")),
-        ("candidate checkout cannot persist credentials", lambda w: paired_step(w, 2)["with"].update({"persist-credentials": True})),
-        ("comparison cannot ignore assertion failures", lambda w: paired_step(w, 3).update({"continue-on-error": True})),
-        ("comparison cannot run for normal profiles", lambda w: paired_step(w, 3).pop("if")),
-        ("checkout failure must still yield BLOCKED receipt", lambda w: paired_step(w, 3).update({"if": R10_PAIRED_IF})),
-        ("cleanup must run after failed comparison", lambda w: paired_step(w, 4).update({"if": R10_PAIRED_IF})),
-        ("paired failure journal must be retained", lambda w: paired_step(w, 5)["with"].update(path="reports/r10-paired/paired.json")),
-        ("paired candidate raw must be retained", lambda w: paired_step(w, 6)["with"].update(path="paired-before/reports")),
-        ("paired matrix cannot have two runners", lambda w: w["jobs"]["browser"]["strategy"]["matrix"].update(browser_case=R10_PAIRED_MATRIX.replace('"label":"paired","shard":""', '"label":"paired","shard":"1/2"'))),
-        ("paired cannot bypass dispatch-only boundary", lambda w: w["jobs"]["browser"].update({"if": R10_BROWSER_IF.replace("github.event_name == 'workflow_dispatch' && ", "")})),
-        ("ordinary browser still requires focused success", lambda w: w["jobs"]["browser"].update({"if": R10_BROWSER_IF.replace("needs.focused.result == 'success'", "true")})),
-        ("ordinary budget remains fifty minutes", lambda w: w["jobs"]["browser"].update({"timeout-minutes": "${{ " + R10_PAIRED_IF + " && 60 || 49 }}"})),
-        ("paired budget remains sixty minutes", lambda w: w["jobs"]["browser"].update({"timeout-minutes": "${{ " + R10_PAIRED_IF + " && 70 || 50 }}"})),
-        ("normal steps cannot also skip strict", lambda w: [step.update({"if": R10_NORMAL_IF + " && inputs.qualification_profile != 'strict-real-time'"})
-            for step in w["jobs"]["browser"]["steps"] if "ASA_ELECTRONICS_BROWSER_GATE" in step.get("run", "")]),
-        ("permissions cannot grant writes", lambda w: w["permissions"].update(contents="write")),
-    ]:
-        challenge(name, mutate)
-    print(json.dumps({"r10_paired_v1_challenges": outcomes}, indent=2))
 
 
 def main():
@@ -1735,7 +1725,6 @@ def main():
         check_electronics_challenges(receipt)
         check_qualification_challenges(receipt)
         check_failure_evidence_challenges(receipt)
-        check_r10_paired_challenges(receipt)
     if options.baseline_proof:
         check_original_baseline(receipt)
     if options.compose_model_check or options.built_images or options.pulled_postgres:

@@ -57,9 +57,132 @@ committed/pushed/tested и можно ли безопасно завершить
 контекста, не model tokens. Недоступный расход токенов остаётся неизвестным;
 снижение объёма вывода само по себе не доказывает экономию токенов или времени.
 
+### 1.1. Owner-authorized продолжение между задачами
+
+Авторизация программы сначала отдельно принимается в `current.yaml` на `main`.
+`program_authorizations` содержит `id`, `status`, `goal`, `allowed_actions`,
+`excluded_task_ids`, граф `tasks` с `lane`, `issue`, `depends_on`,
+`allowed_paths`, `required_checks`, `resolves_blockers`, `reopen_requires` и
+`reviewer_logins`, а также
+`owner_evidence.url`. Границы задачи допускают точный относительный путь или
+директорию с суффиксом `/**`; `lane` должен существовать в canonical registry на
+main, а каждая задача сохраняет проверку `ASA / required`
+и добавляет свои обязательные проверки. Для выбора задачи разрешение `select_task` и путь
+`docs/execution/current.yaml` должны входить в утверждённые границы. Для любого
+изменяющего действия полный список точных путей обязателен.
+
+Переход canonical state проверяет validator из точной revision base/main через
+base-branch workflow `.github/workflows/program-authorization.yml`
+(`pull_request_target`), а не код кандидата. Кандидат не может изменить verifier,
+этот workflow или `gate-governance.sh` вместе с переходом состояния: state diff
+обязан содержать только `docs/execution/current.yaml`. Изменение самого механизма
+— отдельный reviewed slice; его оценивает версия механизма из base.
+Workflow существует только на base после merge. Владелец обязан добавить его
+статус `asa/trusted-authorization` (и, если настроено, сам job
+`ASA / trusted-authorization`) в branch protection required checks; до этого
+trusted evidence отсутствует и переход к следующей задаче не принимается.
+`pull_request_target` создаёт check run на base SHA, поэтому вердикт для
+кандидата публикуется отдельным status на exact head SHA.
+
+Владелец проверяет полный контракт и публикует в issue этого репозитория явное
+решение: точный канонический JSON в блоке `json` и отдельный маркер
+`<!-- asa-program-authorization-v1 sha256:<digest> -->`.
+`<digest>` — SHA-256 UTF-8 канонического JSON пяти полей `id`, `goal`,
+`allowed_actions`, `tasks`, `excluded_task_ids`: ключи отсортированы,
+разделители `,` и `:`, Unicode не экранируется. Используй
+`python tools/program_authorization.py --owner-contract <contract.yaml>`, не
+вычисляй digest по тексту YAML. Владелец должен видеть и одобрить выведенный JSON,
+а не только непрозрачный digest.
+GitHub `author.login`, URL и digest проверяются, когда авторизация применяется.
+Ссылка или статус, самостоятельно написанные агентом, не заменяют owner decision.
+Сначала отдельным принятым изменением добавь подписанную авторизацию и
+`program_progress` на main, не меняя выбор задачи. Только после этого проверяй
+следующий выбор; добавление авторизации и выбор нельзя объединить.
+
+Перед выбором следующей задачи на свежем main:
+
+```bash
+python tools/program_authorization.py --program <program-id> --task <task-id> --action <action> --planned-path <file-a>
+python tools/program_authorization.py --program <program-id> --task <task-id> --action select_task --planned-path docs/execution/current.yaml
+```
+
+`AUTHORIZED_NOT_SELECTED` означает только проверку границ; до работы запись
+нового выбора отдельно принимается в `current.yaml` на `main`; фактический diff
+такого перехода должен содержать только этот файл, включая rename/delete пути.
+Schema `2.0.0`
+требует `selection_type: program_continuation`, `program_authorization_id`,
+`selection_reason`, `selection_action` и `planned_paths` для изменения. Для
+уже выбранной задачи preflight требует `--program-action <action>` и сверяет её
+с актуальным `origin/main`; для изменяющего действия передавай все
+`--planned-path`. Действие и список путей должны точно совпадать с выбранными
+на main; для изменения выбора нужен новый канонический переход.
+Любое изменение `current.yaml` выполняется отдельным diff только этого файла;
+реальный commit/index/worktree diff реализации сверяется с подписанным планом,
+а не только с его декларацией. Diff считается от фиксированного
+`merge-base(origin/main, HEAD)`, а не от движущегося tip: code-only slice не
+превращается в phantom state transition из-за чужих коммитов. Сам control-state
+переход обязан быть основан на текущем `origin/main`; если main уже изменил
+`current.yaml`, сначала выполняется контролируемая конвергенция.
+`program_progress` хранит состояние каждой разрешённой задачи
+в том же canonical `current.yaml` как отображение `program_id → task_id →
+{status, ...}`. Допустимы `pending`, `in_progress`, `accepted`, `blocked`,
+`deferred`; `accepted` требует `candidate_sha` и `evidence_url` слитого PR.
+После выбора задачи сначала отдельно запиши её `in_progress` на main; до этого
+preflight не разрешает реализацию, ремонт или интеграцию. При выборе
+`task.status: ready` соответствует прогрессу `pending`; при старте обновляй
+оба статуса до `in_progress` одной канонической записью.
+Для каждой принятой зависимости проверяются слитый в main PR,
+точный SHA, ссылка PR на issue задачи, изменённые пути, обязательные проверки и
+независимая рецензия через GitHub. Независимый рецензент подтверждает конкретную
+задачу и SHA маркером из команды
+`python tools/program_authorization.py --review-contract <contract.yaml> --task <task-id> --head-sha <sha>`;
+маркер публикуется в формальном exact-SHA review от заранее указанной владельцем
+в `reviewer_logins`, отличной от авторов PR GitHub identity. Отдельный issue
+comment без exact-SHA review не заменяет рецензию. Отозванная рецензия не
+становится действительной за счёт старого комментария.
+Дополнительно требуется успешный запуск trusted workflow
+`.github/workflows/program-authorization.yml` на точном head SHA: его
+`pull_request_target` evidence привязан к номеру PR и head commit, а не к
+candidate-side workflow.
+Ссылка `PR → issue` в теле PR остаётся изменяемой corroborative evidence.
+Семантическую привязку задачи, issue, программы, contract digest и SHA даёт
+review attestation; одна текстовая ссылка без review не принимается.
+Неполный ответ GitHub, недоступная проверка либо непроверяемая рецензия
+блокируют переход. Не записывай `accepted` без фактически подтверждённых условий.
+Merge commit обязан иметь ровно два родителя: проверенные base и head; фактический
+Git diff base→head и base→merge должен совпадать со списком файлов PR, а итоговые версии изменённых путей — с
+проверенным head. На merge SHA обязателен успешный `ASA / required`. Squash
+или изменивший эти файлы merge без доказуемой связи не принимается.
+Для программы `control-plane:check` также fail-closed при недоступном GitHub,
+даже без `--require-github`; legacy offline-check вне программы сохраняется.
+Проверки не запускаются с `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
+`GIT_OBJECT_DIRECTORY`, `GIT_COMMON_DIR`, `GIT_ALTERNATE_OBJECT_DIRECTORIES` или
+`GIT_NAMESPACE`: такие переменные подменяют repository/index и делают evidence
+недостоверным. Проверка завершается fail-closed, а не угадывает checkout.
+
+Отсутствие полей в старой schema означает legacy single-task, а не разрешение
+перейти к другой задаче. Не изменяй авторизацию и выбор задачи одной операцией.
+Миграция legacy blocker в типизированный scope и повторная проверка owner
+evidence всех активных программ выполняются отдельной canonical записью до
+продолжения; смешивать миграцию с новым task selection нельзя.
+Принятый прогресс и evidence закрытия blocker неизменяемы. Удаление blocker или
+изменение его scope требует записи `closed_program_blockers` с digest исходного
+blocker (`blocker_sha256`), ID программы (`program_id`) и ID ранее принятой
+задачи-исправления (`resolver_task_id`), для которой owner
+заранее разрешил именно этот blocker и SHA-256 его исходной записи в
+`resolves_blockers: [{id, blocker_sha256}]`. Закрытый ID удаляется из
+активных blockers; новый scope получает новый ID. Возобновление `blocked` или
+`deferred` допускается только после ранее принятых задач из `reopen_requires`,
+проверки их CI/review и закрытия применимого execution blocker.
+При unavailable/stale main, неизвестном blocker или неразрешённой зависимости
+останови только соответствующий переход.
+Execution blocker с известным `blocks` запрещает перечисленные действия;
+неизвестная область действий и legacy blocker без `kind` остаются fail-closed,
+а `allows` не отменяет запрет.
+
 ## 2. Сделай один цельный пакет
 
-- Исправляй одну принятую владельцем задачу или один проверяемый срез.
+- Исправляй один проверяемый срез за раз; после checkpoint продолжай owner-authorized программу по AGENTS.md §2.1. Новая задача требует проверки подписанных границ, зависимостей и канонического выбора на main.
 - Не перезаписывай чужие незавершённые изменения.
 - Запускай focused gate из контекста задачи. Полный gate нужен только там, где
   он действительно является критерием результата.
@@ -121,7 +244,7 @@ feature-ветки fetch/check выполняется также для её rem
    автоматически.
 3. При отсутствии пересечений разрешено перенести только ещё не опубликованный
    локальный коммит поверх `origin/main`, затем повторить focused gate.
-4. При конфликте отмени перенос, сохрани рабочие файлы и остановись.
+4. При конфликте отмени перенос, сохрани рабочие файлы и останови только конфликтующее действие по AGENTS.md §7.
 5. Force-push, переписывание опубликованной истории и автоматическое разрешение
    конфликтов запрещены.
 

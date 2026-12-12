@@ -1,6 +1,10 @@
-import { useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { simulationInputDigest, simulationModelSetDigest } from '@asa-lab/electronics/simulation';
 import type { SchematicDocument, SolveResult } from '../api';
+import { catalogEntry, visualAsset } from './component-catalog';
+import { ordinaryLedVisualState } from './component-result-presentation';
+import { warmProductionAsset } from './production-asset-contracts';
+import { clamp } from './workbench-geometry';
 import { workerFailure, type SimulationFailure } from './simulation-failure';
 import { ElectronicsSimulationWorkerClient } from './simulation-worker-client';
 import {
@@ -229,4 +233,39 @@ export function useStoppedSimulationPreflight(
         : { ...EMPTY, projectId, inputKey, pending: active },
     [active, inputKey, projectId, snapshot],
   );
+}
+
+/** Schedule assets only for the current accepted result. Starting a run clears the preview. */
+export function useStoppedLedWarmup(
+  document: SchematicDocument | null,
+  preview: SolveResult | null,
+): void {
+  useEffect(() => {
+    if (!document || !preview) return;
+    const leds = document.components.flatMap((component) => {
+      if (component.kind !== 'led') return [];
+      const entry = catalogEntry(component);
+      return entry ? [{ component, entry }] : [];
+    });
+    if (leds.length === 0) return;
+    const timer = window.setTimeout(() => {
+      const previewByComponent = new Map(
+        preview.components.map((componentResult) => [componentResult.componentId, componentResult]),
+      );
+      for (const { component, entry } of leds) {
+        const componentResult = previewByComponent.get(component.id);
+        if (!componentResult) continue;
+        const state = ordinaryLedVisualState(componentResult);
+        const visualComponent = {
+          ...component,
+          stateProperties: {
+            ...component.stateProperties,
+            ledBrightness: Math.round(clamp(componentResult.brightness ?? 0, 0, 100)),
+          },
+        };
+        warmProductionAsset(visualAsset(entry, visualComponent, state));
+      }
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [document, preview]);
 }
