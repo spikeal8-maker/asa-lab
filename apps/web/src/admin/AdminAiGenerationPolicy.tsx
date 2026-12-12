@@ -22,6 +22,9 @@ export function policyShape(value: unknown): value is AiGenerationPolicy {
     data.schemaVersion === 1 &&
     Number.isSafeInteger(data.configurationVersion) &&
     typeof data.systemPrompt === 'string' &&
+    [data.defaultSystemPrompt, data.immutableInstructions, data.promptVersion].every(
+      (v) => v === undefined || typeof v === 'string',
+    ) &&
     (data.defaultModel === null || typeof data.defaultModel === 'string') &&
     Array.isArray(data.allowedModels) &&
     data.allowedModels.every((model) => typeof model === 'string') &&
@@ -82,6 +85,8 @@ export function AdminAiGenerationPolicy({
   const [notice, setNotice] = useState('');
   const [conflict, setConflict] = useState(false);
   const [reload, setReload] = useState(0);
+  const [preview, setPreview] = useState(false);
+  const [beforeReset, setBeforeReset] = useState<string | null>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const inFlight = useRef(false);
   const catalogAttempts = useRef(new Set<string>());
@@ -89,6 +94,7 @@ export function AdminAiGenerationPolicy({
 
   const apply = (data: AiGenerationPolicy) => {
     setConfig(data);
+    setBeforeReset(null);
     setSystemPrompt(data.systemPrompt);
     setAllowedModels(data.allowedModels);
     setDefaultModel(data.defaultModel);
@@ -160,6 +166,7 @@ export function AdminAiGenerationPolicy({
         .filter((name) => !config?.variables.some((variable) => variable.name === name)),
     ),
   ];
+  const malformed = /\{\{|\}\}/.test(systemPrompt.replace(/\{\{[a-z_]+\}\}/g, ''));
   const defaultAvailable =
     (defaultModel === null && allowedModels.length === 0) ||
     (defaultModel !== null &&
@@ -175,10 +182,12 @@ export function AdminAiGenerationPolicy({
   const valid =
     systemPrompt.trim().length > 0 &&
     systemPrompt.length <= 12000 &&
+    !malformed &&
     unknownVariables.length === 0 &&
     defaultAvailable;
 
   function insertVariable(name: string) {
+    setPreview(false);
     const field = editor.current;
     const start = field?.selectionStart ?? systemPrompt.length;
     const end = field?.selectionEnd ?? start;
@@ -411,36 +420,97 @@ export function AdminAiGenerationPolicy({
               <div className="asa-ai-policy-heading">
                 <h2>Системный промпт</h2>
                 <p>
-                  Определяет стиль и содержание ответов. Правила доступа и безопасной работы с
-                  файлами действуют дополнительно.
+                  Общие инструкции для всех текстовых моделей. Изменения применятся к новым запросам
+                  после сохранения.
                 </p>
-                <p>
-                  Переменные «Инструменты» и «Доступные материалы» заполняются сервером для каждого
-                  запроса. Они показывают фактический способ выполнения и переданные данные. Запись
-                  названия инструмента в промпте не подключает его вызов к модели.
-                </p>
-                <p>
+                <div className="asa-prompt-actions">
+                  <button type="button" aria-pressed={!preview} onClick={() => setPreview(false)}>
+                    Редактор
+                  </button>
+                  <button type="button" aria-pressed={preview} onClick={() => setPreview(true)}>
+                    Предпросмотр
+                  </button>
+                  {config.defaultSystemPrompt && (
+                    <button
+                      type="button"
+                      disabled={busy || systemPrompt === config.defaultSystemPrompt}
+                      onClick={() => {
+                        setBeforeReset(systemPrompt);
+                        setSystemPrompt(config.defaultSystemPrompt!);
+                        setPreview(false);
+                        setNotice('');
+                      }}
+                    >
+                      Вернуть стандартный
+                    </button>
+                  )}
+                  {beforeReset !== null && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setSystemPrompt(beforeReset);
+                        setBeforeReset(null);
+                        setNotice('');
+                      }}
+                    >
+                      Отменить возврат
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className="asa-ai-policy-guide-jump"
+                    disabled={busy || !dirty}
                     onClick={() => {
-                      const heading = document.getElementById('ai-prompt-guide-title');
-                      heading?.scrollIntoView({ block: 'start' });
-                      heading?.focus({ preventScroll: true });
+                      setSystemPrompt(config.systemPrompt);
+                      setBeforeReset(null);
+                      setNotice('');
                     }}
                   >
-                    Как работают промпт, переменные и инструменты ↓
+                    Сбросить правки
                   </button>
-                </p>
+                </div>
+                {config.defaultSystemPrompt && (
+                  <details>
+                    <summary>
+                      Стандарт ASA Lab · {config.promptVersion} ·{' '}
+                      {systemPrompt === config.defaultSystemPrompt
+                        ? 'используется'
+                        : 'текст отличается'}
+                    </summary>
+                    <pre className="asa-prompt-sample">{config.defaultSystemPrompt}</pre>
+                  </details>
+                )}
+                {config.immutableInstructions && (
+                  <details>
+                    <summary>Обязательные правила сервера</summary>
+                    <pre className="asa-prompt-sample">{config.immutableInstructions}</pre>
+                  </details>
+                )}
+                <button
+                  type="button"
+                  className="asa-ai-policy-guide-jump"
+                  onClick={() => {
+                    const heading = document.getElementById('ai-prompt-guide-title');
+                    heading?.scrollIntoView({ block: 'start' });
+                    heading?.focus({ preventScroll: true });
+                  }}
+                >
+                  Как работают промпт, переменные и инструменты ↓
+                </button>
               </div>
               <div className="asa-ai-policy-prompt-grid">
-                <label className="asa-ai-policy-editor">
-                  <span>Инструкции помощнику</span>
+                <div className="asa-ai-policy-editor">
+                  <strong>
+                    {preview
+                      ? 'Пример подстановки · без данных пользователей'
+                      : 'Инструкции помощнику'}
+                  </strong>
                   <textarea
                     ref={editor}
                     aria-label="Инструкции помощнику"
                     value={systemPrompt}
                     maxLength={12000}
+                    hidden={preview}
                     disabled={busy}
                     onChange={(event) => {
                       setSystemPrompt(event.target.value);
@@ -448,8 +518,30 @@ export function AdminAiGenerationPolicy({
                     }}
                     spellCheck={false}
                   />
-                  <small>{systemPrompt.length} / 12000 символов</small>
-                </label>
+                  {preview && (
+                    <pre className="asa-prompt-sample" aria-label="Пример промпта">
+                      {systemPrompt.replace(/\{\{([a-z_]+)\}\}/g, (token, key: string) => {
+                        const variable = config.variables.find((v) => v.name === key);
+                        const sample: Record<string, string> = {
+                          display_name: 'Анна',
+                          current_datetime: '12 декабря 2026 г., 10:00 UTC',
+                          current_date: '12 декабря 2026 г.',
+                          timezone: 'UTC',
+                          tools: 'Список разрешённых инструментов запроса',
+                          materials: 'Сообщения диалога и доступные вложения',
+                          capabilities: 'Текстовый ответ',
+                        };
+                        return variable
+                          ? JSON.stringify(sample[key] ?? variable.missingValue)
+                          : token;
+                      })}
+                    </pre>
+                  )}
+                  <small>
+                    {systemPrompt.length} / 12000 символов · Версия настроек{' '}
+                    {config.configurationVersion}
+                  </small>
+                </div>
                 <aside
                   className="asa-ai-policy-variables"
                   aria-label="Переменные системного промпта"
@@ -509,6 +601,10 @@ export function AdminAiGenerationPolicy({
                   ))}
                 </aside>
               </div>
+              {!systemPrompt.trim() && <p role="alert">Инструкции не могут быть пустыми.</p>}
+              {malformed && (
+                <p role="alert">Проверьте двойные скобки и уберите пробелы внутри переменных.</p>
+              )}
               {unknownVariables.length ? (
                 <p role="alert">
                   Неизвестные переменные: {unknownVariables.join(', ')}. Используйте переменные из

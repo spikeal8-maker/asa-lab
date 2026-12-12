@@ -303,7 +303,13 @@ export class WorkingFileStore {
     const name = String(a.name);
     if (call.name === 'read_working_file') {
       const file = await this.read(owner, thread, name, a.version as number | undefined);
-      if (a.version === undefined) reads.set(name, file.version);
+      // A numbered read is also current when the database confirms it is the head.
+      // An older version never authorizes a write. Recheck the head and CAS below.
+      if (
+        a.version === undefined ||
+        (a.version === file.version && file.version === file.headVersion)
+      )
+        reads.set(name, file.version);
       return JSON.stringify(file);
     }
     let content: string,

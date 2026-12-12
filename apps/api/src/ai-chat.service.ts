@@ -2248,6 +2248,7 @@ export class AiChatService {
       let llamaInferenceCalls = 0;
       let llamaCallsBeforeRound = 0;
       let fileMutationUnconfirmed = false;
+      let savedFile: { name: string; version: number } | undefined;
       try {
         if (nativeImage)
           await this.pool.query('SELECT ai_tool_request_options($1,$2,$3,$4::jsonb,true)', [
@@ -2456,13 +2457,13 @@ export class AiChatService {
         const working = fileTools.length ? await this.workingFiles.list(principalId, threadId) : [];
         const fileMessages = fileTools.length ? await this.messages(principalId, threadId) : [];
         const requiresFileWrite =
-          fileTools.length > 0 && artifactMutationRequested(prompt, working.length > 0);
+          fileTools.some((t) => t.function.name !== 'read_working_file') &&
+          artifactMutationRequested(prompt, working.length > 0);
         fileMutationUnconfirmed = requiresFileWrite;
-        let fileWrites = 0;
-        const truthfulFileAnswer = (text: string) =>
-          requiresFileWrite && !fileWrites
-            ? 'Не удалось сохранить изменения в рабочем файле. Сайт пока не обновлён.'
-            : text;
+        const noWrite = /сайт/iu.test(prompt)
+          ? 'Не удалось сохранить изменения в рабочем файле. Сайт пока не обновлён.'
+          : 'Изменения файла не подтверждены. Проверьте текущую версию в чате.';
+        const truthfulFileAnswer = (text: string) => (fileMutationUnconfirmed ? noWrite : text);
         const generatedAssets = fileMessages
           .flatMap((message) => message.generatedImages ?? [])
           .slice(-5)
@@ -2570,7 +2571,7 @@ export class AiChatService {
               : {}),
             signal: combined,
             onDelta: (piece: string) => {
-              if (!requiresFileWrite || fileWrites) onDelta(piece);
+              if (!fileMutationUnconfirmed) onDelta(piece);
             },
             fetchImpl: this.fetchImpl,
           };
@@ -2690,12 +2691,22 @@ export class AiChatService {
               );
             } catch (error) {
               if (!(error instanceof WorkingFileError)) throw error;
-              content = JSON.stringify({ error: error.code, message: error.message });
+              if (call.name !== 'read_working_file') fileMutationUnconfirmed = true;
+              content = JSON.stringify({
+                error: error.code,
+                message: error.message,
+                next: 'При конфликте или неточной замене заново прочитай актуальную версию без параметра version и исправь вызов. Не повторяй тот же вызов без изменений.',
+              });
             }
             if (call.name !== 'read_working_file') {
               try {
-                if (JSON.parse(content).saved === true) {
-                  fileWrites++;
+                const receipt = JSON.parse(content);
+                if (
+                  receipt.saved === true &&
+                  typeof receipt.name === 'string' &&
+                  Number.isSafeInteger(receipt.version)
+                ) {
+                  savedFile = { name: receipt.name, version: receipt.version };
                   fileMutationUnconfirmed = false;
                 }
               } catch {
@@ -3067,12 +3078,16 @@ export class AiChatService {
             !combined.aborted
           )
             return finishImage(followup.toolCalls[0]);
-          if (followup.text.trim()) {
+          if (followup.text.trim() || (savedFile && !followup.stopped)) {
             await this.pool.query('SELECT ai_chat_finish($1,$2,$3,$4::varchar,$5::varchar)', [
               principalId,
               threadId,
               requestId,
-              truthfulFileAnswer(followup.text),
+              truthfulFileAnswer(
+                followup.text.trim()
+                  ? followup.text
+                  : 'Сохранён файл ' + savedFile?.name + ', версия ' + savedFile?.version + '.',
+              ),
               followup.stopped ? 'stopped' : 'complete',
             ]);
           } else {
@@ -3097,12 +3112,18 @@ export class AiChatService {
             stopped: followup.stopped,
           };
         }
-        if (result.text.trim()) {
+        if (result.text.trim() || (savedFile && !result.stopped)) {
           await this.pool.query('SELECT ai_chat_finish($1,$2,$3,$4::varchar,$5::varchar)', [
             principalId,
             threadId,
             requestId,
-            truthfulFileAnswer(useLocal ? result.text : result.text.slice(0, AI_MAX_ANSWER_CHARS)),
+            truthfulFileAnswer(
+              result.text.trim()
+                ? useLocal
+                  ? result.text
+                  : result.text.slice(0, AI_MAX_ANSWER_CHARS)
+                : 'Сохранён файл ' + savedFile?.name + ', версия ' + savedFile?.version + '.',
+            ),
             result.stopped ? 'stopped' : 'complete',
           ]);
         } else {
@@ -3179,6 +3200,35 @@ export class AiChatService {
           );
         }
         if (
+          savedFile &&
+          !combined.aborted &&
+          (problem instanceof ProviderStreamError ||
+            problem instanceof OllamaError ||
+            problem instanceof LlamaCppError)
+        ) {
+          // A failed summary cannot undo a durable write. Do not retry the mutation.
+          const receipt =
+            'Сохранён файл ' +
+            savedFile.name +
+            ', версия ' +
+            savedFile.version +
+            '. Ответ модели прервался. Проверьте результат в предпросмотре.';
+          await this.pool.query('SELECT ai_chat_finish($1,$2,$3,$4::varchar,$5::varchar)', [
+            principalId,
+            threadId,
+            requestId,
+            (!fileMutationUnconfirmed && problem.partialText.trim()
+              ? problem.partialText.slice(0, AI_MAX_ANSWER_CHARS - receipt.length - 2) + '\n\n'
+              : '') + receipt,
+            'stopped',
+          ]);
+          return {
+            messages: await this.requestMessages(principalId, threadId, requestId),
+            replayed: false,
+            stopped: true,
+          };
+        }
+        if (
           (problem instanceof ProviderStreamError ||
             problem instanceof OllamaError ||
             problem instanceof LlamaCppError) &&
@@ -3190,7 +3240,7 @@ export class AiChatService {
             threadId,
             requestId,
             fileMutationUnconfirmed
-              ? 'Не удалось сохранить изменения в рабочем файле. Сайт пока не обновлён.'
+              ? 'Изменения рабочего файла не подтверждены.'
               : useLocal
                 ? problem.partialText
                 : problem.partialText.slice(0, AI_MAX_ANSWER_CHARS),

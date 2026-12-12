@@ -11,9 +11,13 @@ import { expect, it, vi } from 'vitest';
 import { AiChatService } from './ai-chat.service';
 import { aiUsageQueryFixture } from './testing/ai-usage-query.fixture';
 
-it.each(TOOL_PROVIDERS)(
+it.each(
+  TOOL_PROVIDERS.flatMap((provider) =>
+    [false, true].map((interrupted) => [provider, interrupted] as const),
+  ),
+)(
   'runs read then edit through the real %s chat loop, persists one short answer and sums every round usage',
-  async (provider) => {
+  async (provider, interrupted) => {
     const owner = '11111111-1111-4111-8111-111111111111';
     const thread = '22222222-2222-4222-8222-222222222222';
     const request = '33333333-3333-4333-8333-333333333333';
@@ -53,7 +57,10 @@ it.each(TOOL_PROVIDERS)(
       if (sql.includes('ai_text_generation_context'))
         return { rows: [{ role: 'user', content: 'Измени заголовок змейки' }] };
       if (sql.includes('ai_text_messages_page')) return { rows: [] };
-      if (sql.includes('ai_chat_finish')) expect(params[3]).toBe('Заголовок обновлён.');
+      if (sql.includes('ai_chat_finish'))
+        expect(params[3]).toContain(
+          interrupted ? 'Сохранён файл snake.html, версия 2.' : 'Заголовок обновлён.',
+        );
       return { rows: [] };
     });
     let round = 0;
@@ -72,11 +79,17 @@ it.each(TOOL_PROVIDERS)(
         ),
       ).toContain('edit_working_file');
       round++;
+      if (round === 3 && interrupted) return new Response('unavailable', { status: 503 });
       const message =
         round === 1
           ? {
               tool_calls: [
-                { function: { name: 'read_working_file', arguments: { name: 'snake.html' } } },
+                {
+                  function: {
+                    name: 'read_working_file',
+                    arguments: { name: 'snake.html', version: 1 },
+                  },
+                },
               ],
             }
           : round === 2
@@ -135,6 +148,7 @@ it.each(TOOL_PROVIDERS)(
       id: 'file',
       name: 'snake.html',
       version: 1,
+      headVersion: 1,
       content: '<h1>Snake</h1>',
       anchorRequestId: request,
       sourceMessageId: null,
@@ -173,7 +187,7 @@ it.each(TOOL_PROVIDERS)(
       ],
     ]);
     expect(round).toBe(3);
-    expect(deltas.join('')).toBe('Заголовок обновлён.');
+    expect(deltas.join('')).toBe(interrupted ? '' : 'Заголовок обновлён.');
     expect(write).toHaveBeenCalledTimes(1);
     expect(write.mock.calls[0]?.slice(0, 5)).toEqual([
       owner,
@@ -183,6 +197,10 @@ it.each(TOOL_PROVIDERS)(
       '<h1>Змейка</h1>',
     ]);
     const usage = query.mock.calls.find(([sql]) => sql.includes('ai_usage_finish'));
+    if (interrupted) {
+      expect(usage?.[1]).toContain('failed');
+      return;
+    }
     expect(usage?.[1]).toContain(30);
     expect(usage?.[1]).toContain(6);
   },

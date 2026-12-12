@@ -78,6 +78,28 @@ export function parseNativeToolBatch(
 }
 
 export function artifactMutationRequested(prompt: string, hasFiles: boolean): boolean {
+  const text = prompt.trim();
+  // This guard only demands a save receipt. It cannot grant tool access.
+  if (
+    /^(?:объясни|расскажи|покажи как|как (?:мне |можно )?|why\b|how\b|explain\b)/iu.test(text) ||
+    /(?:не\s+(?:нужно\s+|надо\s+)?(?:меняй|исправляй|редактируй|изменяй|создавай)|без (?:изменений|правок)|do not (?:edit|change|create))/iu.test(
+      text,
+    )
+  )
+    return false;
+  const action =
+    /(?:^|[^\p{L}])(?:создай|сделай|напиши|собери|разработай|добавь|исправь|поправь|измени|поменяй|почини|обнови|переделай|убери|ускорь|замедли|реализуй|доработай|перепиши|сохрани|create|make|build|fix|implement|edit|change|add|update|remove)(?!\p{L})/iu;
+  if (
+    action.test(text) &&
+    (/(?:^|[^\p{L}])(?:игр[ауые]|игрушк[ауи]|змейк[ауие]|программ[ауые]|анимаци[юя]|веб-приложени[ея]|game|snake|app|animation)(?!\p{L})|\.(?:js|css|py|ts|svg)\b/iu.test(
+      text,
+    ) ||
+      (hasFiles &&
+        /(?:в (?:ней|нём|нем)|управлени|скорост|пауз[уа]|перезапуск|сч[её]тчик|этот файл|этот код|ошибк[уи]|controls|restart|pause|speed)/iu.test(
+          text,
+        )))
+  )
+    return true;
   return (
     (/сайт|страниц|\.html\b|\b(?:website|page|site|html)\b/iu.test(prompt) ||
       (hasFiles &&

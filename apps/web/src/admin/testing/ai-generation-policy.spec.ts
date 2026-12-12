@@ -504,3 +504,35 @@ it('notifies budget catalog only after confirmed policy save and catalog refresh
   ).toBeGreaterThan(0);
   expect(changed.mock.calls.length).toBeGreaterThan(1);
 });
+
+it('previews, restores and undoes the repository template without writing until Save', async () => {
+  const data = generationPolicyFixture({
+    defaultSystemPrompt: 'Здравствуй, {{display_name}}',
+    promptVersion: 'v2',
+    immutableInstructions: 'Правила',
+  });
+  vi.mocked(call).mockResolvedValue({ ok: true, status: 200, data });
+  await act(async () =>
+    root.render(
+      createElement(AdminAiGenerationPolicy, { section: 'prompt', onAccessDenied: denied }),
+    ),
+  );
+  const click = async (label: string) =>
+    act(async () =>
+      [...host.querySelectorAll('button')].find((b) => b.textContent === label)!.click(),
+    );
+  await text('Черновик');
+  await click('Вернуть стандартный');
+  await click('Предпросмотр');
+  expect(host.querySelector('[aria-label="Пример промпта"]')?.textContent).toContain('Анна');
+  await click('Отменить возврат');
+  await click('Редактор');
+  expect(host.querySelector('textarea')?.value).toBe('Черновик');
+  await text('Привет {{ display_name }}');
+  await submit();
+  expect(writes()).toHaveLength(0);
+  await click('Вернуть стандартный');
+  await submit();
+  expect(writes()[0].systemPrompt).toBe(data.defaultSystemPrompt);
+  expect(writes()[0]).not.toHaveProperty('immutableInstructions');
+});

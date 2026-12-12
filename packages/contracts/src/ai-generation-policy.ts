@@ -55,6 +55,10 @@ export interface AiGenerationPolicy {
   readonly schemaVersion: 1;
   readonly configurationVersion: number;
   readonly systemPrompt: string;
+  /** Read-only defaults for the installed version, never accepted in an update. */
+  readonly defaultSystemPrompt?: string;
+  readonly immutableInstructions?: string;
+  readonly promptVersion?: string;
   readonly defaultModel: string | null;
   readonly allowedModels: readonly string[];
   readonly models: readonly AiGenerationModel[];
