@@ -115,6 +115,90 @@ it('shows only waiting work in the review queue and restores the full gradebook'
   }
 });
 
+it.each([
+  ['run-1', '&courseRun=run-1&lesson=lesson-2', 'courseRun=run-1&lesson=lesson-2'],
+  ['run-1', '&courseRun=other&lesson=lesson-2', 'courseRun=run-1'],
+  [null, '', 'classwork=task-1'],
+] as const)(
+  'opens the authorized journal row and returns to its source %s %s',
+  async (courseRunId, query, expected) => {
+    const previous = window.location.hash;
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const item: GradebookEntry = {
+      seatId: 'seat-1',
+      displayLabel: 'Анна',
+      assignmentId: 'task-1',
+      assignmentTitle: 'Расчёт',
+      courseRunId,
+      courseTitle: courseRunId ? 'Физика' : null,
+      state: 'submitted',
+      canonicalState: {
+        activityRunId: 'activity',
+        workflowState: 'waiting_review',
+        flags: [],
+        selectedResult: null,
+        learnerMessageCode: null,
+      },
+      attemptId: 'attempt',
+      attemptNumber: 1,
+      submittedAt: '2026-11-30T12:00:00Z',
+      points: null,
+      maxPoints: null,
+      percentage: null,
+      displayGrade: null,
+      outcome: null,
+      feedback: null,
+      publishedAt: null,
+      compatibilityDiagnostic: null,
+    };
+    vi.spyOn(api, 'me').mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { authenticated: false },
+    });
+    vi.spyOn(api, 'getClassroom').mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { classroom: { status: 'archived' } as Classroom },
+    });
+    vi.spyOn(api, 'classroomGradebook').mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { scheme: null, items: [item] },
+    });
+    const read = vi.spyOn(api, 'learningReviewContext').mockResolvedValue({
+      ok: false,
+      status: 503,
+      error: { message: 'История недоступна', code: 'unavailable' },
+    });
+    window.location.hash = '#/classrooms/class-1?assignment=task-1&learner=seat-1' + query;
+    try {
+      await act(async () =>
+        root.render(createElement(ClassroomGradebook, { classroomId: 'class-1' })),
+      );
+      expect(read).toHaveBeenCalledWith('class-1', 'task-1', 'seat-1', undefined);
+      expect(host.querySelector<HTMLSelectElement>('.gradebook-panel > label select')?.value).toBe(
+        courseRunId ?? 'direct',
+      );
+      expect(host.querySelector('.gradebook-detail-target a')?.getAttribute('href')).toBe(
+        '#/classrooms/class-1?' + expected,
+      );
+      const retry = host.querySelector<HTMLButtonElement>('.gradebook-detail [role=alert] button');
+      await act(async () => retry!.click());
+      expect(read).toHaveBeenCalledTimes(2);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      window.location.hash = previous;
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
 it('issues a first assignment from an empty gradebook and reloads after confirmation', async () => {
   const teacher = vi.spyOn(api, 'me').mockResolvedValue({
     ok: true,

@@ -518,11 +518,16 @@ function ClassroomPageContent({
     } else if (destination.joinRequest) {
       setTab('requests');
       setOpenStudent(null);
-    } else if (destination.courseRun) {
+    } else if (destination.courseRun || destination.classwork) {
       setTab('activities');
       setOpenStudent(null);
     }
-  }, [destination.assignment, destination.joinRequest, destination.courseRun]);
+  }, [
+    destination.assignment,
+    destination.joinRequest,
+    destination.courseRun,
+    destination.classwork,
+  ]);
   const summary = useClassroomMetrics(classroomId, page);
   useEffect(() => {
     if (summary.forbidden && page.kind !== 'error') {
@@ -1022,7 +1027,12 @@ function ClassroomPageContent({
                   <span className="classroom-desktop-label">Карточки доступа</span>
                   <span className="classroom-mobile-label">Карточки</span>
                 </button>
-                <ClassroomAssignmentIssuer classroomId={classroomId} archived={archived} compact />
+                <ClassroomAssignmentIssuer
+                  classroomId={classroomId}
+                  archived={archived}
+                  compact
+                  onAssigned={reload}
+                />
               </div>
               <button
                 type="button"
@@ -1550,12 +1560,18 @@ function ClassroomPageContent({
         {tab === 'activities' ? (
           <ClassroomLearning
             classroomId={classroomId}
+            onChanged={reload}
+            onReview={() => setTab('gradebook')}
             archived={archived}
             onOpenProject={(projectId, moduleKey) => onOpenProject(projectId, moduleKey)}
           />
         ) : null}
         {tab === 'gradebook' ? (
-          <ClassroomGradebook classroomId={classroomId} onOpenStudent={openStudentProfile} />
+          <ClassroomGradebook
+            onChanged={reload}
+            classroomId={classroomId}
+            onOpenStudent={openStudentProfile}
+          />
         ) : null}
         {tab === 'moderation' ? <ClassroomStudentHistory classroomId={classroomId} /> : null}
         {tab === 'teachers' ? (

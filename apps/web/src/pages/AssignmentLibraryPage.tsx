@@ -316,8 +316,10 @@ export function AssignmentLibraryPage({
         <div>
           <h1>Курсы и задания</h1>
           <p>
-            Собирайте программу из разделов, материалов и практики. Назначайте готовые задания и
-            курсы классу из редактора и проверяйте работы.
+            Собирайте программу из разделов, материалов и практики.{' '}
+            {canTeach
+              ? 'Назначайте готовые задания и курсы классу из редактора и проверяйте работы.'
+              : 'Сохраняйте свои материалы и добавляйте их в курсы.'}
           </p>
         </div>
         {tab === 'bank' ? (
@@ -372,6 +374,7 @@ export function AssignmentLibraryPage({
       {tab === 'materials' ? (
         <AuthoredMaterialsPage
           embedded
+          canTeach={canTeach}
           onChanged={() => void reload()}
           onRegisterLeaveGuard={registerLeaveGuard}
         />

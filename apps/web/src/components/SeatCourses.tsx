@@ -9,6 +9,7 @@ import {
   type SeatCourseRunLesson,
   type CourseManualMaterial,
 } from '../api';
+import { materialStatus, courseDestination } from '../learning/classroom-delivery';
 import { useLearningDestination } from '../learning/use-learning-destination';
 import { courseCompletion, lessonComplete, lessonExcused } from '../learning/course-completion';
 import { AssignmentView } from './AssignmentView';
@@ -187,40 +188,35 @@ export function SeatCourses({
   } | null>(null);
   const practiceTargetRef = useRef<HTMLDivElement>(null);
   const destination = useLearningDestination();
+  const consumed = useRef<string | null>(null);
+  const { assignment: targetAssignment, courseRun: targetRun, lesson: targetLesson } = destination;
   useEffect(() => {
-    if (!destination.assignment && !destination.courseRun) return;
-    const run = runs?.find(
-      (r) =>
-        r.id === destination.courseRun ||
-        r.sections.some((s) =>
-          s.lessons.some(
-            (l) =>
-              l.id === destination.lesson ||
-              (destination.assignment !== null &&
-                (l.classroomAssignmentId === destination.assignment ||
-                  l.activityOccurrences.some(
-                    (occurrence) => occurrence.classroomAssignmentId === destination.assignment,
-                  ))),
-          ),
-        ),
-    );
-    if (run) {
-      setOpenRunId(run.id);
-      setOpenLessonId(
-        run.sections
-          .flatMap((s) => s.lessons)
-          .find(
-            (l) =>
-              l.id === destination.lesson ||
-              (destination.assignment !== null &&
-                (l.classroomAssignmentId === destination.assignment ||
-                  l.activityOccurrences.some(
-                    (occurrence) => occurrence.classroomAssignmentId === destination.assignment,
-                  ))),
-          )?.id ?? null,
-      );
+    if (!targetAssignment && !targetRun) {
+      consumed.current = null;
+      return;
     }
-  }, [runs, destination.courseRun, destination.assignment, destination.lesson]);
+    const key = JSON.stringify([targetRun, targetLesson, targetAssignment]);
+    if (!runs || consumed.current === key) return;
+    const target = courseDestination(runs, {
+      courseRun: targetRun,
+      lesson: targetLesson,
+      assignment: targetAssignment,
+    });
+    if (!target) return;
+    consumed.current = key;
+    if (!mayLeaveResponse()) return;
+    setOpenRunId(target.runId);
+    setOpenLessonId(target.lessonId);
+    setPendingPractice(
+      target.blockId && target.lessonId
+        ? {
+            runId: target.runId,
+            lessonId: target.lessonId,
+            blockId: target.blockId,
+          }
+        : null,
+    );
+  }, [runs, targetRun, targetAssignment, targetLesson, mayLeaveResponse]);
   const [busy, setBusy] = useState<string | null>(null);
   const starter = useRef(new AtomicLearningStarter());
   const [error, setError] = useState<string | null>(null);
@@ -324,7 +320,7 @@ export function SeatCourses({
     return true;
   }
 
-  if (error)
+  if (error && !runs)
     return (
       <p role="alert">
         {error}{' '}
@@ -343,6 +339,14 @@ export function SeatCourses({
       openLesson.kind === 'assignment' ? courseAssignmentShape(openRun, openLesson) : null;
     return (
       <section className="seat-course-player" data-testid="seat-course-player">
+        {error ? (
+          <p role="alert" className="form-error">
+            {error}{' '}
+            <button type="button" onClick={() => void reload()}>
+              Повторить загрузку курсов
+            </button>
+          </p>
+        ) : null}
         <header className="seat-course-player-head">
           <button
             type="button"
@@ -380,7 +384,6 @@ export function SeatCourses({
             </div>
           </div>
         </header>
-        {error ? <p className="form-error">{error}</p> : null}
         <div className="seat-course-layout">
           <aside aria-label="Содержание курса">
             {openRun.sections.map((section) => (
@@ -402,16 +405,14 @@ export function SeatCourses({
                         <span>
                           {lesson.title}
                           <small>
-                            {canonicalLearningLabel(lesson.canonicalState) ??
-                              (lesson.submittedAt
-                                ? 'Сдано'
-                                : lesson.completedAt
-                                  ? 'Пройдено'
+                            {lesson.kind === 'material'
+                              ? materialStatus(lesson)
+                              : (canonicalLearningLabel(lesson.canonicalState) ??
+                                (lesson.submittedAt
+                                  ? 'Сдано'
                                   : lesson.projectId
                                     ? 'В работе'
-                                    : lesson.kind === 'assignment'
-                                      ? 'Практика'
-                                      : 'Материал')}
+                                    : 'Практика'))}
                           </small>
                         </span>
                       </button>
@@ -458,6 +459,12 @@ export function SeatCourses({
               {openLesson.kind === 'assignment' ? 'Практическое задание' : 'Материал'}
             </span>
             <h3>{openLesson.title}</h3>
+            {openLesson.kind === 'material' &&
+            openLesson.blocks.some((block) => block.type === 'activity' && !block.hidden) ? (
+              <p className="seat-course-material-progress" role="status">
+                {materialStatus(openLesson)}
+              </p>
+            ) : null}
             {openLesson.summary ? (
               <p className="seat-course-summary">{openLesson.summary}</p>
             ) : null}
@@ -757,8 +764,8 @@ export function SeatCourses({
                   {busy === openLesson.id
                     ? 'Сохраняем…'
                     : openLesson.completedAt
-                      ? 'Отметить непройденным'
-                      : 'Отметить пройденным'}
+                      ? 'Снять отметку о прочтении'
+                      : 'Материал прочитан'}
                 </button>
               </div>
             )}
@@ -782,12 +789,9 @@ export function SeatCourses({
                 type="button"
                 className="btn-secondary"
                 disabled={openLessonIndex < 0 || openLessonIndex >= lessons.length - 1}
-                onClick={async () => {
+                onClick={() => {
                   if (!mayLeaveResponse()) return;
-                  if (openLesson.kind === 'material' && !openLesson.completedAt) {
-                    const saved = await markMaterial(openLesson, true);
-                    if (!saved) return;
-                  }
+
                   setPendingPractice(null);
                   setOpenLessonId(lessons[openLessonIndex + 1]?.id ?? null);
                 }}

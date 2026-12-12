@@ -612,7 +612,19 @@ export interface CourseLessonInput {
   estimatedMinutes: number | null;
 }
 
+export interface ClassroomCoursePractice {
+  blockId: string;
+  learningActivityVersionId: string;
+  classroomAssignmentId: string | null;
+  title: string;
+  kind: string;
+  moduleKey: string | null;
+  startedCount: number;
+  submittedCount: number;
+}
+
 export interface ClassroomCourseRunLesson {
+  practices?: ClassroomCoursePractice[];
   id: string;
   sourceLessonId: string;
   title: string;
@@ -691,7 +703,7 @@ export interface CourseActivityOccurrence {
 
 export interface SeatCourseRunLesson extends Omit<
   ClassroomCourseRunLesson,
-  'seatCount' | 'startedCount' | 'submittedCount' | 'completedCount'
+  'seatCount' | 'startedCount' | 'submittedCount' | 'completedCount' | 'practices'
 > {
   /** Exact lesson-level Course ActivityRun; null when the origin is unprovable. */
   activityRunId?: string | null;
