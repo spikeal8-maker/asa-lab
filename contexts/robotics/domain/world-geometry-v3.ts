@@ -47,11 +47,17 @@ function gap(first: Shape, second: Shape): number {
   return Infinity;
 }
 /** The new renderer clips paint strokes to the field. Control points stay inside its convex bounds. */
-export function validateRoboticsWorldV3Geometry(world: RoboticsWorldV3Document): string | null {
-  const legacyGeometry = validateRoboticsWorldGeometry({
-    ...world,
-    field: { ...world.field, floorMarks: [] },
-  });
+export function validateRoboticsWorldV3Geometry(
+  world: RoboticsWorldV3Document,
+  placement: 'active' | 'library' = 'active',
+): string | null {
+  const legacyGeometry = validateRoboticsWorldGeometry(
+    {
+      ...world,
+      field: { ...world.field, floorMarks: [] },
+    },
+    placement,
+  );
   if (legacyGeometry) return legacyGeometry;
   for (const mark of world.field.floorMarks)
     if (
@@ -61,7 +67,9 @@ export function validateRoboticsWorldV3Geometry(world: RoboticsWorldV3Document):
     )
       return 'Цветная зона выходит за границы поля.';
   const occupied: Shape[] = [
-    { kind: 'rect', rectangle: robotRectangle(world, world.initialPose) },
+    ...(placement === 'active'
+      ? [{ kind: 'rect' as const, rectangle: robotRectangle(world, world.initialPose) }]
+      : []),
     ...obstacleFootprints(world.field.obstacles).map((wall) => ({
       kind: 'rect' as const,
       rectangle: wallRectangle(wall),

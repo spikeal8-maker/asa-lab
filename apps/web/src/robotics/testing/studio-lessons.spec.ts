@@ -1,12 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import {
   createStudioRoboticsProject,
+  editedStudioLesson,
+  studioRobotGeometry,
   generateStudioBlockCpp,
   generateStudioBlockPython,
   parseStudioBlockWorkspace,
   createLessonMachine,
   hasLessonBlocks,
 } from '@asa-lab/robotics/document';
+import { createStudioEmptyField, parseRoboticsWorldDocument } from '../world';
 import { toRoboticsWebProject, parseRoboticsProject } from '../robotics-project';
 import {
   createMechanicalSession,
@@ -60,6 +63,16 @@ describe('Studio v29 lessons', () => {
         expect(generateStudioBlockPython(ws)).toContain('def setup()');
         expect(generateStudioBlockCpp(ws)).toContain('void loop()');
         if (!hasLessonBlocks(ws)) continue;
+        for (const cpp of [true, false]) {
+          const source = (cpp ? generateStudioBlockCpp : generateStudioBlockPython)(ws);
+          const annotated =
+            (cpp ? '// a comment\n' : '# a comment\n') + source.replaceAll('\n', '  \r\n') + '\n';
+          const parsed = editedStudioLesson(ws, annotated, cpp);
+          expect(parsed).toBeDefined();
+          expect((cpp ? generateStudioBlockCpp : generateStudioBlockPython)(parsed!)).toEqual(
+            source,
+          );
+        }
         const session = createLessonMachine(ws, {
           distance: () => 20,
           reflection: () => 220,
@@ -110,6 +123,90 @@ describe('Studio v29 lessons', () => {
     expect(save([{ ...scene, initialPose: { ...scene.initialPose, yMeters: 5000 } }]).ok).toBe(
       false,
     );
+  });
+  it('keeps N20 fields in the library after changing the active robot to EV3', () => {
+    const world = createStudioEmptyField();
+    const round = { ...original.studioAssembly!, selected: 'round' as const };
+    const ev3 = { ...round, selected: 'ev3' as const };
+    const pose = { xMeters: 0.6, yMeters: 0.6, headingRadians: 0 };
+    const wall = { id: 'near', xMeters: 0.7, yMeters: 0.56, widthMeters: 0.05, heightMeters: 0.08 };
+    const snapshot = { initialPose: pose, field: { ...world.field, obstacles: [wall] } };
+    const smaller = { ...world, robot: studioRobotGeometry(round) };
+    const larger = { ...world, robot: studioRobotGeometry(ev3) };
+    expect(parseRoboticsWorldDocument({ ...smaller, ...snapshot }).ok).toBe(true);
+    expect(parseRoboticsWorldDocument({ ...larger, ...snapshot }).ok).toBe(false);
+    const save = (entry: typeof snapshot) =>
+      parseRoboticsProject(
+        JSON.parse(
+          JSON.stringify({
+            ...original,
+            world: larger,
+            studioAssembly: ev3,
+            studioDrive: { ...original.studioDrive, savedFields: [entry] },
+          }),
+        ),
+      );
+    const reopened = save(snapshot);
+    if (!reopened.ok) throw Error(reopened.message);
+    const entry = reopened.project.studioDrive?.savedFields?.[0];
+    expect(entry?.field.obstacles[0]?.xMeters).toBe(wall.xMeters);
+    expect(parseRoboticsWorldDocument({ ...reopened.project.world, ...entry }).ok).toBe(false);
+    expect(parseRoboticsWorldDocument({ ...smaller, ...entry }).ok).toBe(true);
+    expect(
+      save({ ...snapshot, field: { ...snapshot.field, obstacles: [{ ...wall, xMeters: 1.19 }] } })
+        .ok,
+    ).toBe(false);
+  });
+  it('matches C++ lesson edits on the round robot without running stale source', () => {
+    const ws = exampleWorkspace(
+      studioExamples.find((e) => e.id === 'avoid')!,
+      'round',
+    );
+    const source = generateStudioBlockCpp(ws);
+    expect(source).toContain('sensors.distance()');
+    const cppSource =
+      '/* header */\n' +
+      source.replace('sensors.distance()', 'sensors . distance( /* sensor */ )') +
+      '\n// end\n';
+    const project = {
+      ...original,
+      studioAssembly: { ...original.studioAssembly!, selected: 'round' as const },
+      studioDrive: { ...original.studioDrive, mode: 'cpp' as const, cppSource, cppBlocks: ws },
+    };
+    const reopened = parseRoboticsProject(JSON.parse(JSON.stringify(project)));
+    if (!reopened.ok) throw Error(reopened.message);
+    const moving = createMechanicalSession(reopened.project)(200000).state;
+    expect(moving.haltReason).toBeNull();
+    expect(moving.leftRpm).toBeGreaterThan(0);
+    const faster = cppSource.replace('"forward", 30', '"forward", 60');
+    const changed = {
+      ...reopened.project,
+      studioDrive: { ...reopened.project.studioDrive!, cppSource: faster },
+    };
+    expect(createMechanicalSession(changed)(200000).state.leftRpm).toBeCloseTo(moving.leftRpm * 2);
+    expect(generateStudioBlockCpp(ws)).toBe(source);
+    expect(editedStudioLesson(ws, source.replace('"forward"', '"backward"'), true)).toBeDefined();
+    expect(editedStudioLesson(ws, source.replace('"forward"', '"maybe"'), true)).toBeUndefined();
+    expect(
+      editedStudioLesson(ws, source.replace('motors.turn', '// motors.turn'), true),
+    ).toBeUndefined();
+    expect(() => editedStudioLesson(ws, source + '/* open', true)).toThrow();
+    expect(() => editedStudioLesson(ws, source.replace('0.12', '1e9999'), true)).toThrow();
+    expect(editedStudioLesson(ws, source + '\nother();', true)).toBeUndefined();
+    expect(
+      editedStudioLesson(ws, source.replace('sensors.distance()', 'sensors.other()'), true),
+    ).toBeUndefined();
+    expect(
+      editedStudioLesson(ws, source.replace('sensors.distance()', 'sensors.distance(5)'), true),
+    ).toBeUndefined();
+    const py = generateStudioBlockPython(ws);
+    expect(editedStudioLesson(ws, py.replace('\n    if', '\nif'), false)).toBeUndefined();
+    const adjusted = editedStudioLesson(
+      ws,
+      '# motors.turn("right", 999)\n' + py.replace('0.12', '0.25'),
+      false,
+    );
+    expect(generateStudioBlockPython(adjusted!)).toEqual(py.replace('0.12', '0.25'));
   });
   it('never runs a stale graph after editing the generated source', () => {
     const ws = exampleWorkspace(

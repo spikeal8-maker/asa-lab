@@ -516,3 +516,93 @@ export function generateStudioBlockCpp(workspace: StudioBlockWorkspace): string 
     ? lessonSource(parseStudioBlockWorkspace(workspace), true)
     : generateText(workspace, 'cpp');
 }
+
+// Accept the generated lesson dialect without executing user code. Match complete
+// tokens, including Python indentation and statement boundaries, so an inserted
+// command, a different condition or a commented-out statement cannot run old blocks.
+function lessonTokens(source: string, cpp: boolean) {
+  const tokens: string[] = [];
+  const text = source.replace(/\r\n?/g, '\n');
+  const next =
+    /[ \t]+|\n|"(?:\\[^\n]|[^"\\\n])*"|[a-zA-Z_]\w*|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|\+\+|--|\+=|-=|==|!=|<=|>=|&&|\|\||[^\s]/y;
+  let indent = 0;
+  let start = true;
+  for (let i = 0; i < text.length;) {
+    if (cpp ? text.startsWith('//', i) : text[i] === '#') {
+      const stop = text.indexOf('\n', i);
+      i = stop === -1 ? text.length : stop;
+      continue;
+    }
+    if (cpp && text.startsWith('/*', i)) {
+      const stop = text.indexOf('*/', i + 2);
+      if (stop === -1) throw invalid();
+      i = stop + 2;
+      continue;
+    }
+    next.lastIndex = i;
+    const token = next.exec(text)?.[0];
+    if (!token || token === '"' || token === "'") throw invalid();
+    i = next.lastIndex;
+    if (token === '\n') {
+      start = true;
+      indent = 0;
+      continue;
+    }
+    if (token[0] === ' ' || token[0] === '\t') {
+      if (start && !cpp) for (const ch of token) indent += ch === '\t' ? 8 - (indent % 8) : 1;
+      continue;
+    }
+    if (start && !cpp) tokens.push('indent:' + indent);
+    start = false;
+    tokens.push(token);
+  }
+  return tokens;
+}
+
+/** Rebuild only literal inputs of a checked lesson. The stored blocks are
+ * immutable. Unsupported changes go through the ordinary language compiler. */
+export function editedStudioLesson(
+  original: StudioBlockWorkspace,
+  source: string,
+  cpp: boolean,
+): StudioBlockWorkspace | undefined {
+  const ws = parseStudioBlockWorkspace(original);
+  const fields = new Map<string, { block: StudioBlock; key: string; quoted: boolean }>();
+  const pattern = lessonSource(ws, cpp, (block, key, formatted) => {
+    const name = '__studio_argument_' + fields.size;
+    fields.set(name, { block, key, quoted: formatted.startsWith('"') });
+    return name;
+  });
+  const input = lessonTokens(source, cpp);
+  let at = 0;
+  for (const token of lessonTokens(pattern, cpp)) {
+    const slot = fields.get(token);
+    const raw = input[at++];
+    if (raw === undefined) return;
+    if (!slot) {
+      if (token !== raw) return;
+      continue;
+    }
+    const { block, key, quoted } = slot;
+    if (!block.fields) return;
+    if (quoted) {
+      if (!raw.startsWith('"')) return;
+      const decoded: unknown = JSON.parse(raw);
+      if (typeof decoded !== 'string') return;
+      const allowed = choices[block.type]?.[key];
+      const value = allowed
+        ? allowed.find((v) => (key === 'KEY' ? v === decoded : v.toLowerCase() === decoded))
+        : decoded;
+      if (value === undefined) return;
+      block.fields[key] = value;
+    } else if (block.type === 'asa_number') {
+      const signed = raw === '-' || raw === '+';
+      if (signed && input[at] === undefined) return;
+      block.fields[key] = numeric(signed ? raw + input[at++] : raw);
+    } else {
+      block.fields[key] = raw;
+    }
+  }
+  if (at !== input.length) return;
+  return parseStudioBlockWorkspace(ws);
+}

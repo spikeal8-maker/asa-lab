@@ -42,7 +42,14 @@ function requireInput(b: Block, key: string) {
 }
 // Text views are rendered from the very same checked graph as the simulation.
 // Strings and comments are data. The simulator never evaluates a generated script.
-export function lessonSource(ws: StudioBlockWorkspace, cpp: boolean) {
+export function lessonSource(
+  ws: StudioBlockWorkspace,
+  cpp: boolean,
+  literal?: (block: Block, key: string, formatted: string) => string,
+) {
+  function parameter(b: Block, key: string, formatted: string) {
+    return literal ? literal(b, key, formatted) : formatted;
+  }
   const names = new Set<string>();
   const quote = (s: string) => JSON.stringify(s);
   function value(b: Block): string {
@@ -52,9 +59,9 @@ export function lessonSource(ws: StudioBlockWorkspace, cpp: boolean) {
       return '(' + v('A') + ' ' + (symbol === '&&' && !cpp ? 'and' : symbol) + ' ' + v('B') + ')';
     switch (b.type) {
       case 'asa_number':
-        return String(Number(field(b, 'VALUE')));
+        return parameter(b, 'VALUE', String(Number(field(b, 'VALUE'))));
       case 'asa_text':
-        return quote(field(b, 'VALUE'));
+        return parameter(b, 'VALUE', quote(field(b, 'VALUE')));
       case 'lesson_var_get':
       case 'studio_get':
         return field(b, 'NAME');
@@ -63,12 +70,14 @@ export function lessonSource(ws: StudioBlockWorkspace, cpp: boolean) {
       case 'lesson_distance':
         return 'sensors.distance()';
       case 'lesson_motor_turns':
-        return 'motors.turns(' + quote(field(b, 'MOTOR').toLowerCase()) + ')';
+        return (
+          'motors.turns(' + parameter(b, 'MOTOR', quote(field(b, 'MOTOR').toLowerCase())) + ')'
+        );
       case 'lesson_line':
       case 'lesson_reflectance':
-        return 'sensors.' + b.type.slice(7) + '(' + field(b, 'INDEX') + ')';
+        return 'sensors.' + b.type.slice(7) + '(' + parameter(b, 'INDEX', field(b, 'INDEX')) + ')';
       case 'lesson_key_pressed':
-        return 'keyboard.pressed(' + quote(field(b, 'KEY')) + ')';
+        return 'keyboard.pressed(' + parameter(b, 'KEY', quote(field(b, 'KEY'))) + ')';
       case 'lesson_pointer_available':
       case 'lesson_pointer_x':
       case 'lesson_pointer_y':
@@ -88,7 +97,7 @@ export function lessonSource(ws: StudioBlockWorkspace, cpp: boolean) {
     let statements = 0;
     for (const b of chain(first)) {
       const v = (key: string) => value(requireInput(b, key)),
-        f = (key: string) => quote(field(b, key).toLowerCase());
+        f = (key: string) => parameter(b, key, quote(field(b, key).toLowerCase()));
       const write = (line: string) => lines.push(pad + line + (cpp ? ';' : ''));
       const kind = b.type;
       if (kind === 'asa_comment') {
@@ -166,7 +175,9 @@ export function lessonSource(ws: StudioBlockWorkspace, cpp: boolean) {
           write((cpp ? 'Serial.println' : 'print') + '(' + v('TEXT') + ')');
           break;
         case 'lesson_joint_set':
-          write('robot.joint(' + field(b, 'JOINT') + ', ' + v('ANGLE') + ')');
+          write(
+            'robot.joint(' + parameter(b, 'JOINT', field(b, 'JOINT')) + ', ' + v('ANGLE') + ')',
+          );
           break;
         case 'lesson_gripper':
           write('robot.gripper(' + v('GRIPPER') + ')');

@@ -10,7 +10,11 @@ import {
   parseElectronicsEngineDocument,
   type ElectronicsEngineDocument,
 } from '@asa-lab/electronics/engine';
-import { parseRoboticsWorldDocument, type RoboticsWorldDocument } from './world.js';
+import {
+  decodeSavedRoboticsField,
+  parseRoboticsWorldDocument,
+  type RoboticsWorldDocument,
+} from './world.js';
 import {
   createRoboticsWorldDocument,
   decodeRobotCalibration,
@@ -42,6 +46,7 @@ export {
 export {
   lessonVariables,
   hasLessonBlocks,
+  editedStudioLesson,
   createStudioBlockWorkspace,
   generateStudioBlockCpp,
   generateStudioBlockPython,
@@ -155,13 +160,15 @@ export function parseRoboticsProject(value: unknown): RoboticsProjectParseResult
       )
         throw Error('В проекте можно хранить до восьми полей.');
       const savedFields = drive.savedFields?.map((item) => {
-        const parsed = parseRoboticsWorldDocument({
-          ...world.world,
-          field: item?.field,
-          initialPose: item?.initialPose,
-        });
-        if (!parsed.ok) throw Error('Сохранённое поле повреждено. ' + parsed.message);
-        return { field: parsed.world.field, initialPose: parsed.world.initialPose };
+        try {
+          return decodeSavedRoboticsField(world.world, item);
+        } catch (error) {
+          throw Error(
+            'Сохранённое поле повреждено. ' +
+              (error instanceof Error ? error.message : 'Проверьте параметры поля.'),
+            { cause: error },
+          );
+        }
       });
       studioDrive = {
         ...(drive.pythonBlocks === undefined

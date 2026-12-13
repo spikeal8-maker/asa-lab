@@ -4,8 +4,7 @@ import {
   type LessonInput,
   hasLessonBlocks,
   parseStudioBlockWorkspace,
-  generateStudioBlockPython,
-  generateStudioBlockCpp,
+  editedStudioLesson,
   createStudioArmPlayback,
   createStudioMotion,
   pingRangeError,
@@ -100,12 +99,10 @@ function lessonGraph(project: RoboticsProject) {
   for (const graph of [stored, d.workspace]) {
     if (!graph || !hasLessonBlocks(graph)) continue;
     try {
-      if (
-        d.mode === 'cpp'
-          ? d.cppSource === generateStudioBlockCpp(graph)
-          : d.source === generateStudioBlockPython(graph)
-      )
-        return graph;
+      const source = d.mode === 'cpp' ? d.cppSource : d.source;
+      if (source === undefined) continue;
+      const lesson = editedStudioLesson(graph, source, d.mode === 'cpp');
+      if (lesson) return lesson;
     } catch {
       continue;
     }
