@@ -381,6 +381,14 @@ export function App(): JSX.Element {
 
   const acceptedLocation = useRef(window.location.href);
   const acceptedHistoryIndex = useRef(historyEntryIndex() ?? 0);
+  const acceptLocation = useCallback((href?: string) => {
+    if (href !== undefined) {
+      const { pathname, search, hash } = window.location;
+      if (pathname + search + hash !== href) pushSettingsAwareLocation(href);
+    }
+    acceptedLocation.current = window.location.href;
+    acceptedHistoryIndex.current = historyEntryIndex() ?? acceptedHistoryIndex.current;
+  }, []);
   useEffect(() => {
     if (view.kind !== 'public-projects' || window.location.hash.split('?')[0] !== '#/gallery')
       return;
@@ -388,16 +396,15 @@ export function App(): JSX.Element {
     acceptedLocation.current = window.location.href;
   }, [view]);
   // Used only after approval (including the acknowledged workspace switch).
-  const applyView = useCallback((next: CreatorPortalView) => {
-    setAdminSection(null);
-    viewRef.current = next;
-    setViewState(next);
-    const href = creatorViewToHref(next);
-    const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    if (current !== href) pushSettingsAwareLocation(href);
-    acceptedLocation.current = window.location.href;
-    acceptedHistoryIndex.current = historyEntryIndex() ?? acceptedHistoryIndex.current;
-  }, []);
+  const applyView = useCallback(
+    (next: CreatorPortalView) => {
+      setAdminSection(null);
+      viewRef.current = next;
+      setViewState(next);
+      acceptLocation(creatorViewToHref(next));
+    },
+    [acceptLocation],
+  );
   const setView = useCallback(
     (next: CreatorPortalView) =>
       requestPortalNavigation(
@@ -407,22 +414,28 @@ export function App(): JSX.Element {
     [applyView, mayLeaveLearning],
   );
 
-  const handleModuleResolved = useCallback((projectId: string, moduleKey: string): void => {
-    setViewState((current) => {
-      if (
-        current.kind !== 'editor' ||
-        current.projectId !== projectId ||
-        current.moduleKey === moduleKey
-      ) {
-        return current;
-      }
-      const normalized: CreatorPortalView = { ...current, moduleKey };
-      if (moduleKey === 'electronics') {
-        window.history.replaceState(null, '', creatorViewToHref(normalized));
-      }
-      return normalized;
-    });
-  }, []);
+  const handleModuleResolved = useCallback(
+    (projectId: string, moduleKey: string): void => {
+      setViewState((current) => {
+        if (
+          current.kind !== 'editor' ||
+          current.projectId !== projectId ||
+          current.moduleKey === moduleKey
+        ) {
+          return current;
+        }
+        const normalized: CreatorPortalView = { ...current, moduleKey };
+        if (moduleKey === 'electronics') {
+          // History restoration must land on the canonical editor, not its old
+          // hash alias. Preserve the route index even without the Navigation API.
+          window.history.replaceState(window.history.state, '', creatorViewToHref(normalized));
+          acceptLocation();
+        }
+        return normalized;
+      });
+    },
+    [acceptLocation],
+  );
 
   const setPublicView = useCallback((next: PublicView) => {
     setPublicViewState(next);
@@ -649,14 +662,10 @@ export function App(): JSX.Element {
     (section: AdminSection): void => {
       requestPortalNavigation(mayLeaveLearning, () => {
         setAdminSection(section);
-        const href = adminHref(section);
-        const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-        if (current !== href) pushSettingsAwareLocation(href);
-        acceptedLocation.current = window.location.href;
-        acceptedHistoryIndex.current = historyEntryIndex() ?? acceptedHistoryIndex.current;
+        acceptLocation(adminHref(section));
       });
     },
-    [mayLeaveLearning],
+    [acceptLocation, mayLeaveLearning],
   );
 
   /**

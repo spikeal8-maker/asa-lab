@@ -495,6 +495,10 @@ describe('strict clock cohort report', () => {
       "        result = qualify(head, root, browser, '101', '1')",
       "        return [result['status'], len(result['universalIds']), len(result['referenceIds']), result['failure_kind']]",
       "    answers = [status(), status('failure')]",
+      "    frozen = qualify.__globals__['UNIVERSAL_ROSTER_SHA256']",
+      "    qualify.__globals__['UNIVERSAL_ROSTER_SHA256'] = '0' * 64",
+      '    answers.append(status())',
+      "    qualify.__globals__['UNIVERSAL_ROSTER_SHA256'] = frozen",
       "    first = root/'s1'/'universal-roster.json'",
       "    second = root/'s2'/'universal-roster.json'",
       "    roster_two = m['read'](second)",
@@ -537,15 +541,16 @@ describe('strict clock cohort report', () => {
       { encoding: 'utf8' },
     );
     expect(JSON.parse(output)).toEqual([
-      ['passed', 252, 25, 'PASS'],
-      ['failed', 252, 25, 'RUN_INCOMPLETE'],
+      ['passed', 257, 25, 'PASS'],
+      ['failed', 257, 25, 'RUN_INCOMPLETE'],
+      ['failed', 257, 25, 'EVIDENCE_INVALID'], // Valid counts but wrong aggregate digest.
       ['failed', 125, 25, 'EVIDENCE_INVALID'],
-      ['failed', 252, 25, 'EVIDENCE_MISSING'],
-      ['failed', 252, 25, 'EVIDENCE_MISSING'],
-      ['failed', 252, 25, 'RUN_INCOMPLETE'],
-      ['failed', 252, 25, 'EVIDENCE_MISSING'],
-      ['failed', 252, 0, 'EVIDENCE_INVALID'],
-      ['failed', 252, 0, 'RUN_INCOMPLETE'],
+      ['failed', 257, 25, 'EVIDENCE_MISSING'],
+      ['failed', 257, 25, 'EVIDENCE_MISSING'],
+      ['failed', 257, 25, 'RUN_INCOMPLETE'],
+      ['failed', 257, 25, 'EVIDENCE_MISSING'],
+      ['failed', 257, 0, 'EVIDENCE_INVALID'],
+      ['failed', 257, 0, 'RUN_INCOMPLETE'],
     ]);
   });
 });

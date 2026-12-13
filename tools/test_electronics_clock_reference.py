@@ -123,7 +123,7 @@ class QualificationTests(unittest.TestCase):
     def test_full_pass_preserves_frozen_counts_and_legacy_status(self):
         data = self.result()
         self.assertEqual((data["status"], data["failure_kind"]), ("passed", "PASS"))
-        self.assertEqual((len(data["universalIds"]), len(data["referenceIds"])), (252, 25))
+        self.assertEqual((len(data["universalIds"]), len(data["referenceIds"])), (257, 25))
         self.assertEqual(len(data["paceProofs"]), 2)
 
     def test_second_reference_assignment_cannot_silently_drop_out_of_the_cohort(self):
@@ -273,9 +273,9 @@ class QualificationTests(unittest.TestCase):
         data = self.result("cancelled")
         self.assertEqual(data["failure_kind"], "RUN_INCOMPLETE")
         self.assertTrue(any("validated universal journal stopped" in reason for reason in data["incomplete_reasons"]))
-        complete_count = 252 - len(self.universal["s1"])
+        complete_count = 257 - len(self.universal["s1"])
         self.assertEqual(len(data["universalIds"]), complete_count)
-        self.assertIn(f"checked {complete_count + 1}/252 universal", next(MODULE["qualification_summary"](data)))
+        self.assertIn(f"checked {complete_count + 1}/257 universal", next(MODULE["qualification_summary"](data)))
         self.assertEqual(data["failed_test_ids"], [])
         self.write("s1", "universal-exit.json", "success")
         self.assertEqual(self.result()["failure_kind"], "EVIDENCE_INVALID")
@@ -345,10 +345,10 @@ class QualificationTests(unittest.TestCase):
         self.assertIn("s1", data["invalid_evidence"])
         self.assertEqual(data["failed_test_ids"], [TEST_ID])
 
-    def test_frozen_roster_must_match_even_at_252(self):
+    def test_frozen_roster_must_match_even_at_257(self):
         with patch.dict(QUALIFY.__globals__, {"UNIVERSAL_ROSTER_SHA256": "0" * 64}):
             data = self.result()
-        self.assertEqual(len(data["universalIds"]), 252)
+        self.assertEqual(len(data["universalIds"]), 257)
         self.assertEqual((data["status"], data["failure_kind"]), ("failed", "EVIDENCE_INVALID"))
 
 

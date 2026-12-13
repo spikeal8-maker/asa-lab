@@ -115,13 +115,13 @@ WALL_CASES = {
     )),
 }
 
-UNIVERSAL_COUNTS = {"s1": 83, "s2": 127, "s3": 0, "s4": 42}
-UNIVERSAL_ROSTER_SHA256 = "de66b050228b2007489a207cf64061f3f65ade0b68990f2e8c8662cfc6a39d9c"
-# Canonical slot rosters (ID and title path) from the complete, successful strict
-# run 48566128923/1. Their union reproduces the existing frozen ID digest above.
+UNIVERSAL_COUNTS = {"s1": 83, "s2": 132, "s3": 0, "s4": 42}
+UNIVERSAL_TOTAL = sum(UNIVERSAL_COUNTS.values())
+UNIVERSAL_ROSTER_SHA256 = "ad2134e1579057cde963f490e02c2d747634441f200a97b9466b4176dddd2a86"
+# Strict run 49102887255/1 plus the five handoff cases in s2 from 49070814722/1.
 UNIVERSAL_SLOT_ROSTER_SHA256 = {
     "s1": "fb3f056494d090384d396b9585678165df16e1842453c2d6895f3c2d468e36d4",
-    "s2": "358e94dff76becaa3ae544bddff10103322ef2cad4a147fbb1bddad4d7a5d154",
+    "s2": "101848e93bc0be675f1be85d23e4d98ef2c5d1198ec5218091116bd0c49e891b",
     "s3": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
     "s4": "252e4cc8c9be0697fe539aa3dd3f7b794088e348987595422dc01de61fd1e5ca",
 }
@@ -485,8 +485,8 @@ def qualification(head, inputs, browser_result, run, attempt):
             record_invalid(slot, field, safe_evidence_reason(error))
     data["universalIds"] = sorted(universals)
     data["referenceIds"] = sorted(WALL_CASES) if references else []
-    if len(universals) != 252:
-        data["errors"].append(f"Expected 252 distinct universal cases, observed {len(universals)}")
+    if len(universals) != UNIVERSAL_TOTAL:
+        data["errors"].append(f"Expected {UNIVERSAL_TOTAL} distinct universal cases, observed {len(universals)}")
     elif hashlib.sha256(("\n".join(data["universalIds"]) + "\n").encode()).hexdigest() != UNIVERSAL_ROSTER_SHA256:
         record_invalid("cohort", "universal-roster.json", "Universal test identities differ from the frozen complete roster")
         failures = [item for item in failures if item["id"] in WALL_CASES]
@@ -555,7 +555,7 @@ def qualification_summary(data):
         test_id for slot in data["slots"].values() for test_id in slot.get("reference", {}).get("ids", ())
     }
     yield (f"{data['head']} run={data['run']}/{data['attempt']} {data['failure_kind']} "
-           f"(checked {len(observed_universal)}/252 universal, {len(observed_reference)}/25 strict reference)")
+           f"(checked {len(observed_universal)}/{UNIVERSAL_TOTAL} universal, {len(observed_reference)}/25 strict reference)")
     for slot, files in data["missing_slots"].items():
         yield f"missing {slot}: {', '.join(files)}"
     for slot, entries in data["invalid_evidence"].items():

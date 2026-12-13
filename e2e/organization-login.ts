@@ -1,4 +1,12 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Page } from '@playwright/test';
+
+// Password and classroom journeys do not use MAX. A stalled deferred SDK
+// otherwise blocks page load even in a fresh profile with a valid session.
+export async function isolateOptionalMaxSdk(context: BrowserContext): Promise<void> {
+  await context.route('https://st.max.ru/js/max-web-app.js', (route) =>
+    route.fulfill({ contentType: 'application/javascript', body: '' }),
+  );
+}
 
 export interface OrganizationCredentials {
   readonly workspace: string;

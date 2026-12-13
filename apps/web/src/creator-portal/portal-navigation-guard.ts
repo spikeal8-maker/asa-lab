@@ -6,10 +6,29 @@ import {
   requestSettingsNavigation,
 } from '../components/settings-navigation';
 
+interface EditorLeaveGuard {
+  needsSave(): boolean;
+  request(proceed: () => void, traversal: boolean): void;
+}
+
+let editor: EditorLeaveGuard | null = null;
+export function registerEditorLeaveGuard(guard: EditorLeaveGuard): () => void {
+  editor = guard;
+  return () => {
+    if (editor === guard) editor = null;
+  };
+}
+
 /** Learning approval is read-only; do it before Settings can save or discard. */
-export function requestPortalNavigation(mayLeave: () => boolean, proceed: () => void): void {
+export function requestPortalNavigation(
+  mayLeave: () => boolean,
+  proceed: () => void,
+  traversal = false,
+): void {
   if (isSettingsNavigationPending()) return;
-  if (mayLeave()) requestSettingsNavigation(proceed);
+  if (!mayLeave()) return;
+  if (editor?.needsSave()) editor.request(() => requestSettingsNavigation(proceed), traversal);
+  else requestSettingsNavigation(proceed);
 }
 
 interface AcceptedHistory {
@@ -18,7 +37,7 @@ interface AcceptedHistory {
 }
 
 export function createPortalHistoryGuard({
-  accepted,
+  accepted: { location: acceptedLocation, index: acceptedIndex },
   currentView,
   mayLeaveLearning,
   applyLocation,
@@ -28,37 +47,31 @@ export function createPortalHistoryGuard({
   readonly mayLeaveLearning: () => boolean;
   readonly applyLocation: () => void;
 }) {
-  if (window.history.state?.asaRouteIndex === undefined)
-    window.history.replaceState(
-      { ...window.history.state, asaRouteIndex: 0 },
-      '',
-      window.location.href,
-    );
-  let observedLocation = window.location.href;
+  const { history, location } = window;
+  if (history.state?.asaRouteIndex === undefined)
+    history.replaceState({ ...history.state, asaRouteIndex: 0 }, '', location.href);
+  let observedLocation = location.href;
   let observedIndex = historyEntryIndex();
-  let observedAcceptedLocation = accepted.location.current;
-  let observedAcceptedIndex = accepted.index.current;
+  let observedAcceptedLocation = acceptedLocation.current;
+  let observedAcceptedIndex = acceptedIndex.current;
   let allowedTraversal: { href: string; index: number } | null = null;
   let restoredDecision: (() => void) | null = null;
 
+  const observeAccepted = () => {
+    observedLocation = observedAcceptedLocation = acceptedLocation.current;
+    observedIndex = observedAcceptedIndex = acceptedIndex.current;
+  };
   const accept = () => {
-    accepted.location.current = window.location.href;
-    accepted.index.current = historyEntryIndex() ?? accepted.index.current;
-    observedLocation = accepted.location.current;
-    observedIndex = accepted.index.current;
-    observedAcceptedLocation = accepted.location.current;
-    observedAcceptedIndex = accepted.index.current;
+    acceptedLocation.current = location.href;
+    acceptedIndex.current = historyEntryIndex() ?? acceptedIndex.current;
+    observeAccepted();
   };
   const sync = (): void => {
-    let destination = window.location.href;
+    let destination = location.href;
     let destinationIndex = historyEntryIndex();
     if (destinationIndex === null) {
-      destinationIndex = accepted.index.current + 1;
-      window.history.replaceState(
-        { ...window.history.state, asaRouteIndex: destinationIndex },
-        '',
-        destination,
-      );
+      destinationIndex = acceptedIndex.current + 1;
+      history.replaceState({ ...history.state, asaRouteIndex: destinationIndex }, '', destination);
     }
     if (
       allowedTraversal !== null &&
@@ -66,38 +79,35 @@ export function createPortalHistoryGuard({
       destination !== allowedTraversal.href
     ) {
       // A hash edit while the dialog is open may replace the requested entry.
-      window.history.replaceState(window.history.state, '', allowedTraversal.href);
-      destination = window.location.href;
+      history.replaceState(history.state, '', allowedTraversal.href);
+      destination = location.href;
     }
     if (
-      observedAcceptedLocation !== accepted.location.current ||
-      observedAcceptedIndex !== accepted.index.current
+      observedAcceptedLocation !== acceptedLocation.current ||
+      observedAcceptedIndex !== acceptedIndex.current
     ) {
-      observedLocation = accepted.location.current;
-      observedIndex = accepted.index.current;
-      observedAcceptedLocation = accepted.location.current;
-      observedAcceptedIndex = accepted.index.current;
+      observeAccepted();
     }
     // Back/hash emits two events for one entry, including restoration events.
     if (destination === observedLocation && destinationIndex === observedIndex) return;
     observedLocation = destination;
     observedIndex = destinationIndex;
-    if (destination === accepted.location.current && destinationIndex === accepted.index.current) {
+    if (destination === acceptedLocation.current && destinationIndex === acceptedIndex.current) {
       const decide = restoredDecision;
       restoredDecision = null;
       decide?.();
       return;
     }
-    const delta = accepted.index.current - destinationIndex;
+    const delta = acceptedIndex.current - destinationIndex;
     if (isSettingsNavigationPending() || restoredDecision !== null) {
       // Retain the first destination; undo additional Back/Forward requests.
-      if (delta !== 0) window.history.go(delta);
-      else window.history.back();
+      if (delta !== 0) history.go(delta);
+      else history.back();
       return;
     }
     const apply = () => {
-      accepted.location.current = destination;
-      accepted.index.current = destinationIndex;
+      acceptedLocation.current = destination;
+      acceptedIndex.current = destinationIndex;
       applyLocation();
       window.dispatchEvent(new Event('settings-route'));
     };
@@ -108,20 +118,24 @@ export function createPortalHistoryGuard({
     }
     // Every different history entry leaves the accepted Learning entry, even
     // when its URL repeats. Only the href+index check above is a native no-op.
-    if (!hasSettingsDraft() && currentView.current.kind !== 'challenges') {
+    if (!hasSettingsDraft() && !editor?.needsSave() && currentView.current.kind !== 'challenges') {
       apply();
       return;
     }
     // The browser already moved. Restore its accepted entry BEFORE a synchronous
     // Learning confirm or the Settings dialog, without pushing/truncating history.
     restoredDecision = () =>
-      requestPortalNavigation(mayLeaveLearning, () => {
-        allowedTraversal = { href: destination, index: destinationIndex };
-        if (delta !== 0) window.history.go(-delta);
-        else window.history.forward();
-      });
-    if (delta !== 0) window.history.go(delta);
-    else window.history.back();
+      requestPortalNavigation(
+        mayLeaveLearning,
+        () => {
+          allowedTraversal = { href: destination, index: destinationIndex };
+          if (delta !== 0) history.go(-delta);
+          else history.forward();
+        },
+        true,
+      );
+    if (delta !== 0) history.go(delta);
+    else history.back();
   };
   return { sync, accept };
 }
