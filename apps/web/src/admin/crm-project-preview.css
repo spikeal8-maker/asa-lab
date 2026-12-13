@@ -73,3 +73,40 @@
   max-height: 38svh;
   overscroll-behavior: contain;
 }
+
+.crm-project-content .public-scratch-player {
+  position: relative;
+  min-width: 0;
+  width: 100%;
+}
+.crm-project-content .public-scratch-player iframe {
+  border: 0;
+  display: block;
+  width: 100%;
+  height: min(64vh, 640px);
+  min-height: 260px;
+}
+.crm-project-content .public-scratch-player:fullscreen iframe {
+  height: 100%;
+}
+.crm-project-content .public-scratch-tools {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+}
+.crm-project-content .public-scratch-tools button {
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  width: 36px;
+  height: 36px;
+  background: #fff;
+  color: #164767;
+}
+.crm-project-content .public-scratch-tools svg {
+  width: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2px;
+}

@@ -79,6 +79,9 @@ const schoolPendingFiles = [
   '0345_crm_account_access.sql',
   '0346_crm_activity.sql',
   '0347_crm_activity_period.sql',
+  '0348_ai_artifact_limits.sql',
+  '0349_crm_history.sql',
+  '0350_crm_account_erasure.sql',
 ];
 // Published canonical SQL and the unchanged, renumbered unreleased queue SQL.
 // Normalize checkout line endings only; never permit an alternate DB checksum.

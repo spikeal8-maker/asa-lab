@@ -12,6 +12,8 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
+import { PublicScratchPlayerService } from './public-scratch-player.js';
+import { validFileName } from './ai-working-files.js';
 import { aiModelValid, aiPeriodValid } from '@asa-lab/contracts';
 import type { ModuleRegistry } from '@asa-lab/module-sdk';
 import { createClassroomFreeElectronicsSimulation } from './public-project-artifact.js';
@@ -144,12 +146,15 @@ export function requestPage(raw: unknown) {
 }
 @Controller('api/crm/v1')
 export class CrmUserController {
+  private readonly scratch: PublicScratchPlayerService;
   constructor(
     @Inject(TOKENS.activeContextUseCase) private readonly accounts: ActiveContextUseCase,
     @Inject(TOKENS.pool) private readonly pool: pg.Pool,
     @Inject(AI_IMAGE_SERVICE) private readonly images?: AiImageService,
     @Inject(TOKENS.moduleRegistry) private readonly modules?: ModuleRegistry,
-  ) {}
+  ) {
+    this.scratch = new PublicScratchPlayerService(pool);
+  }
   private async actor(request: FastifyRequest) {
     const context = await this.accounts.resolve(request.cookies[SESSION_COOKIE]);
     if (!context)
@@ -178,6 +183,16 @@ export class CrmUserController {
       }
       const code = (problem as { code?: string }).code;
       if (code === '54000') limited();
+      if (code === 'P0350')
+        throw new HttpException(
+          {
+            error: {
+              code: 'crm_chat_busy',
+              message: 'Дождитесь завершения активного запроса ИИ. Аккаунт не изменён.',
+            },
+          },
+          409,
+        );
       if (code === 'P0345')
         throw new HttpException(
           {
@@ -228,11 +243,11 @@ export class CrmUserController {
       reason = text(body['reason'], 3, 500).trim();
     if (
       typeof action !== 'string' ||
-      !['issue', 'close', 'cancel'].includes(action) ||
+      !['issue', 'close', 'erase', 'cancel'].includes(action) ||
       !/^[a-f0-9]{64}$/.test(version)
     )
       invalid();
-    const confirm = action === 'close' ? text(body['confirm'], 1, 64) : null;
+    const confirm = action === 'close' || action === 'erase' ? text(body['confirm'], 1, 64) : null;
     const token = request.cookies[SESSION_COOKIE];
     const actor = await this.accounts.resolve(token);
     if (!token || !actor)
@@ -262,6 +277,17 @@ export class CrmUserController {
           },
           400,
         );
+    }
+    if (action === 'erase') {
+      return this.query('SELECT crm_account_erase($1,$2,$3,$4,$5,$6,$7) AS value', [
+        actor.principalId,
+        target,
+        session,
+        version,
+        confirm,
+        reason,
+        request.id,
+      ]);
     }
     const proof = action === 'issue' ? randomBytes(32).toString('base64url') : null;
     const result = await this.query<{ action: string; expiresAt: string | null }>(
@@ -364,6 +390,34 @@ export class CrmUserController {
       request.id,
     ]);
   }
+  @Get('users/:kind/:target/requests/:operation/file')
+  @Header('Cache-Control', 'private, no-store')
+  async requestFile(
+    @Req() request: FastifyRequest,
+    @Param('kind') kind: string,
+    @Param('target') target: string,
+    @Param('operation') operation: string,
+    @Query('name') name: unknown,
+    @Query('version') version: unknown,
+  ) {
+    const subject = crmIdentity(kind, target, undefined);
+    if (
+      !validFileName(name) ||
+      typeof version !== 'string' ||
+      !/^(?:[1-9][0-9]?|100)$/.test(version)
+    )
+      invalid();
+    return this.query('SELECT crm_request_file($1,$2,$3,$4,$5,$6,$7) AS value', [
+      await this.actor(request),
+      subject.kind,
+      subject.target,
+      id(operation),
+      name,
+      Number(version),
+      request.id,
+    ]);
+  }
+
   @Get('users/:kind/:target/requests/:operation/image')
   async image(
     @Req() request: FastifyRequest,
@@ -429,14 +483,29 @@ export class CrmUserController {
     ]);
   }
   @Get('users/:kind/:target/dashboard')
+  @Header('Cache-Control', 'private, no-store')
   async dashboard(
     @Req() request: FastifyRequest,
     @Param('kind') kind: string,
     @Param('target') target: string,
     @Query('classroomId') classroom: unknown,
+    @Query('from') from?: unknown,
+    @Query('to') to?: unknown,
   ) {
     const actor = await this.actor(request),
       subject = crmIdentity(kind, target, classroom);
+    if (from !== undefined || to !== undefined) {
+      if (!aiPeriodValid(from, to)) invalid();
+      return this.query('SELECT crm_user_dashboard($1,$2,$3,$4,$5,$6,$7) AS value', [
+        actor,
+        subject.kind,
+        subject.target,
+        subject.classroom,
+        request.id,
+        from,
+        to,
+      ]);
+    }
     return this.query('SELECT crm_user_dashboard($1,$2,$3,$4,$5) AS value', [
       actor,
       subject.kind,
@@ -551,6 +620,61 @@ export class CrmUserController {
         value.next === null ? null : Buffer.from(JSON.stringify(value.next)).toString('base64url'),
     };
   }
+  @Get('users/:kind/:target/projects/:project/scratch-player')
+  @Header('Cache-Control', 'private, no-store')
+  async scratchPlayer(
+    @Req() request: FastifyRequest,
+    @Param('kind') kind: string,
+    @Param('target') target: string,
+    @Param('project') rawProject: string,
+    @Query('classroomId') classroom: unknown,
+    @Query('versionId') versionId: unknown,
+    @Query('revision') expected: unknown,
+  ) {
+    if (
+      typeof expected !== 'string' ||
+      !/^[1-9][0-9]{0,9}$/.test(expected) ||
+      Number(expected) > 2147483647
+    )
+      invalid();
+    const actor = await this.actor(request),
+      subject = crmIdentity(kind, target, classroom),
+      project = id(rawProject),
+      version = versionId === undefined ? null : id(versionId);
+    const saved = await this.query<{
+      module: string;
+      projectId: string;
+      revision: number;
+      document: unknown;
+    }>('SELECT crm_project_read($1,$2,$3,$4,$5,$6,$7) AS value', [
+      actor,
+      subject.kind,
+      subject.target,
+      subject.classroom,
+      project,
+      version,
+      request.id,
+    ]);
+    if (
+      saved.module !== 'blocks' ||
+      saved.projectId !== project ||
+      saved.revision !== Number(expected)
+    )
+      invalid();
+    return this.scratch.issueCrmReview(
+      {
+        actor,
+        kind: subject.kind === 'student' ? 'student' : 'account',
+        target: subject.target,
+        classroom: subject.classroom,
+        project,
+        version,
+        revision: saved.revision,
+      },
+      saved.document,
+    );
+  }
+
   @Get('users/:kind/:target/projects/:project/snapshot')
   async projectSnapshot(
     @Req() request: FastifyRequest,

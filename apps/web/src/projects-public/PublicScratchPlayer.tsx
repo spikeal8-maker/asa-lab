@@ -8,6 +8,14 @@ import { parseBlocksRuntimeSession } from '../blocks/runtime-session';
 
 export type ScratchReviewScope =
   | { readonly role: 'teacher'; readonly classroomId: string; readonly sourceRevision: number }
+  | {
+      readonly role: 'crm';
+      readonly kind: 'account' | 'student';
+      readonly targetId: string;
+      readonly classroomId: string | null;
+      readonly versionId: string | null;
+      readonly sourceRevision: number;
+    }
   | { readonly role: 'platform'; readonly sourceRevision: number };
 
 /** Official isolated Scratch host, with a publication-only read capability. */
@@ -38,6 +46,21 @@ export function PublicScratchPlayer({
   const role = review?.role;
   const sourceRevision = review?.sourceRevision;
   const classroomId = review?.role === 'teacher' ? review.classroomId : undefined;
+  const crmPath =
+    review?.role === 'crm'
+      ? '/api/crm/v1/users/' +
+        review.kind +
+        '/' +
+        encodeURIComponent(review.targetId) +
+        '/projects/' +
+        encodeURIComponent(publicationId) +
+        '/scratch-player?' +
+        new URLSearchParams({
+          revision: String(review.sourceRevision),
+          ...(review.classroomId ? { classroomId: review.classroomId } : {}),
+          ...(review.versionId ? { versionId: review.versionId } : {}),
+        }).toString()
+      : null;
   useEffect(() => {
     const element = wrapper.current;
     const changed = () => setFullscreen(document.fullscreenElement === element);
@@ -100,11 +123,12 @@ export function PublicScratchPlayer({
       let retryable = true;
       try {
         const requestPath =
-          role === 'teacher'
+          crmPath ??
+          (role === 'teacher'
             ? `/api/project-distribution/classrooms/${encodeURIComponent(classroomId!)}/publication-requests/${encodeURIComponent(publicationId)}/scratch-player`
             : role === 'platform'
               ? `/api/admin/v1/publications/student-requests/${encodeURIComponent(publicationId)}/scratch-player`
-              : `/api/public-projects/${publicationId}/scratch-player?revisionId=${revisionId}`;
+              : `/api/public-projects/${publicationId}/scratch-player?revisionId=${revisionId}`);
         const response = await fetch(requestPath, {
           signal: requestController.signal,
           credentials: role ? 'same-origin' : 'omit',
@@ -259,14 +283,16 @@ export function PublicScratchPlayer({
       disposed = true;
       clear();
     };
-  }, [loaded, publicationId, revisionId, role, classroomId, sourceRevision]);
+  }, [loaded, publicationId, revisionId, role, classroomId, sourceRevision, crmPath]);
   if (state === 'error')
     return (
       <div data-testid="public-scratch-fallback">
         <p role="status">
-          {role
-            ? 'Не удалось открыть заявку в Scratch.'
-            : 'Scratch не загрузился. Откройте публикацию повторно.'}
+          {role === 'crm'
+            ? 'Не удалось открыть выбранную версию Scratch.'
+            : role
+              ? 'Не удалось открыть заявку в Scratch.'
+              : 'Scratch не загрузился. Откройте публикацию повторно.'}
         </p>
         {fallback}
       </div>

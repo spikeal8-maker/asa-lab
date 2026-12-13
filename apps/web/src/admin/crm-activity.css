@@ -178,7 +178,7 @@
   flex-wrap: wrap;
   gap: 6px;
 }
-.crq-files > span {
+.crq-files > .crq-file > button {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -379,4 +379,46 @@
   max-height: 48vh;
   max-width: 100%;
   object-fit: contain;
+}
+
+.crq-file {
+  min-width: 0;
+  max-width: 100%;
+}
+.crq-file:has(button[aria-expanded='true']) {
+  width: 100%;
+}
+.crq-file button {
+  font: inherit;
+  color: var(--cp-accent, #1267a3);
+  background: var(--cp-soft, #f1f5fa);
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+  padding: 7px 10px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.crq-file pre {
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  padding: 12px;
+  background: var(--cp-soft, #f1f5fa);
+  border-radius: 8px;
+}
+.crq-file iframe {
+  border: 0;
+  width: 100%;
+  height: min(55vh, 480px);
+  background: white;
+}
+.crq-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+  font-size: 13px;
 }

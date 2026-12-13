@@ -155,6 +155,8 @@ export interface AdminCatalogPage {
     emailAbsent: number;
     sourceUnknown: number;
     activeObserved: number;
+    people?: number | null;
+    activePeople?: number | null;
     activeInPeriod?: number;
     aiCoverage?: 'all_authorized' | 'students_only_accounts_unavailable';
     aiLegacyRequests?: number | null;

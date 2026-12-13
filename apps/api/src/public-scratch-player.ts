@@ -23,6 +23,8 @@ const TYPE = 'asa-public-scratch-player+jwt';
 const AUD = 'asa-public-scratch-player';
 const REVIEW_TYPE = 'asa-student-scratch-review+jwt';
 const REVIEW_AUD = 'asa-student-scratch-review';
+const CRM_TYPE = 'asa-crm-scratch-player+jwt';
+const CRM_AUD = 'asa-crm-scratch-player';
 const TTL = 600;
 const JSON_LIMIT = 4 * 1024 * 1024;
 const ASSET_LIMIT = 64 * 1024 * 1024;
@@ -530,6 +532,130 @@ export class PublicScratchPlayerService {
     }
   }
 
+  // The controller has already performed an audited CRM read for this exact
+  // subject and revision. Never let the browser supply the document to sign.
+  async issueCrmReview(
+    scope: {
+      actor: string;
+      kind: 'account' | 'student';
+      target: string;
+      classroom: string | null;
+      project: string;
+      version: string | null;
+      revision: number;
+    },
+    source: unknown,
+  ): Promise<StudentScratchReviewBootstrap> {
+    const release = await this.enter();
+    try {
+      const document = await studentScratchDocument(source);
+      const config = readBlocksRuntimeServerConfig(this.env);
+      const { SignJWT } = await import('jose');
+      const now = this.now();
+      const runtimeToken = await new SignJWT({
+        ...scope,
+        runtimeOrigin: config.runtimeOrigin,
+        mode: 'crm-player',
+      })
+        .setProtectedHeader({ alg: 'HS256', typ: CRM_TYPE })
+        .setIssuer('asa-lab')
+        .setAudience(CRM_AUD)
+        .setJti(randomUUID())
+        .setIssuedAt(now)
+        .setNotBefore(now)
+        .setExpirationTime(now + TTL)
+        .sign(config.signingKey);
+      return {
+        schemaVersion: 1,
+        viewerFamily: 'scratch',
+        publicationId: scope.project,
+        revisionId: scope.version ?? scope.project,
+        reviewRequestId: scope.project,
+        sourceRevision: scope.revision,
+        runtimeOrigin: config.runtimeOrigin,
+        runtimeToken,
+        expiresAt: now + TTL,
+        serverTime: now,
+        projectJson: document.projectJson!,
+        assets: document.assets,
+      };
+    } finally {
+      release();
+    }
+  }
+  private async verifyCrmReview(
+    binding: PublicScratchBinding,
+    token: string,
+    origin: string | undefined,
+  ) {
+    const config = readBlocksRuntimeServerConfig(this.env);
+    if (!validPublicScratchBinding(binding) || origin !== config.runtimeOrigin) throw error();
+    const { jwtVerify } = await import('jose');
+    const claims = [
+      'iss',
+      'aud',
+      'iat',
+      'nbf',
+      'exp',
+      'jti',
+      'actor',
+      'kind',
+      'target',
+      'classroom',
+      'project',
+      'version',
+      'revision',
+      'runtimeOrigin',
+      'mode',
+    ];
+    const { payload: p } = await jwtVerify(token, config.signingKey, {
+      issuer: 'asa-lab',
+      audience: CRM_AUD,
+      typ: CRM_TYPE,
+      algorithms: ['HS256'],
+      currentDate: new Date(this.now() * 1000),
+      requiredClaims: claims,
+    }).catch(() => {
+      throw error();
+    });
+    const isId = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
+    if (
+      Object.keys(p).length !== claims.length ||
+      p['mode'] !== 'crm-player' ||
+      p['runtimeOrigin'] !== origin ||
+      p['project'] !== binding.publicationId ||
+      (p['version'] ?? p['project']) !== binding.revisionId ||
+      (p['version'] !== null && !isId(p['version'])) ||
+      !isId(p['actor']) ||
+      !isId(p['target']) ||
+      (p['kind'] !== 'account' && p['kind'] !== 'student') ||
+      (p['classroom'] !== null && !isId(p['classroom'])) ||
+      typeof p['revision'] !== 'number' ||
+      !Number.isSafeInteger(p['revision']) ||
+      p['revision'] < 1 ||
+      p['revision'] > 2147483647 ||
+      !isId(p.jti) ||
+      !Number.isSafeInteger(p.iat) ||
+      p.nbf !== p.iat ||
+      p.exp !== p.iat! + TTL
+    )
+      throw error();
+    if (!this.budget.consume(p.jti).allowed)
+      throw publicationError('too_many_requests', 'Слишком много запросов просмотра.', 429);
+    return {
+      exp: p.exp,
+      args: [
+        p['actor'],
+        p['kind'],
+        p['target'],
+        p['classroom'],
+        binding.publicationId,
+        p['version'],
+        p['revision'],
+      ],
+    };
+  }
+
   async issueStudentReview(
     reviewer: PublicationReviewer,
     requestId: string,
@@ -683,7 +809,8 @@ export class PublicScratchPlayerService {
     });
     const review =
       kind === REVIEW_TYPE ? await this.verifyStudentReview(binding, token, origin) : null;
-    const grant = review ?? (await this.verify(binding, token, origin));
+    const crm = kind === CRM_TYPE ? await this.verifyCrmReview(binding, token, origin) : null;
+    const grant = crm ?? review ?? (await this.verify(binding, token, origin));
     if (
       !/^[a-f0-9]{32}$/.test(assetId) ||
       !['svg', 'png', 'jpg', 'wav', 'mp3'].includes(dataFormat)
@@ -699,20 +826,24 @@ export class PublicScratchPlayerService {
         sha256: string;
         size_bytes: string;
       }>(
-        review
-          ? 'SELECT * FROM public.classroom_publication_student_scratch_asset($1,$2,$3,$4,$5,$6,$7)'
-          : 'SELECT * FROM public.public_scratch_player_asset($1,$2,$3,$4)',
-        review
-          ? [
-              review.reviewer,
-              review.role,
-              review.classroomId,
-              binding.publicationId,
-              review.revision,
-              assetId,
-              dataFormat,
-            ]
-          : [binding.publicationId, binding.revisionId, assetId, dataFormat],
+        crm
+          ? 'SELECT * FROM public.crm_scratch_asset($1,$2,$3,$4,$5,$6,$7,$8,$9)'
+          : review
+            ? 'SELECT * FROM public.classroom_publication_student_scratch_asset($1,$2,$3,$4,$5,$6,$7)'
+            : 'SELECT * FROM public.public_scratch_player_asset($1,$2,$3,$4)',
+        crm
+          ? [...crm.args, assetId, dataFormat]
+          : review
+            ? [
+                review.reviewer,
+                review.role,
+                review.classroomId,
+                binding.publicationId,
+                review.revision,
+                assetId,
+                dataFormat,
+              ]
+            : [binding.publicationId, binding.revisionId, assetId, dataFormat],
       );
       const ref = result.rows[0];
       if (
