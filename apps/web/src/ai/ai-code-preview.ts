@@ -10,7 +10,7 @@ const TAGS = new Set(
 );
 const VOID = new Set(['br', 'hr', 'input', 'col']);
 const ATTRS = new Set(
-  'class id style title lang dir role width height viewbox preserveaspectratio x y x1 x2 y1 y2 cx cy r rx ry d points fill fill-opacity fill-rule stroke stroke-width stroke-linecap stroke-linejoin stroke-dasharray stroke-opacity opacity transform gradientunits gradienttransform offset stop-color stop-opacity clip-path clip-rule mask patternunits patterntransform font-size font-family font-weight text-anchor dominant-baseline dx dy colspan rowspan scope type value placeholder disabled readonly checked selected open start reversed'.split(
+  'class id style title lang dir role width height viewbox preserveaspectratio x y x1 x2 y1 y2 cx cy r rx ry d points fill fill-opacity fill-rule stroke stroke-width stroke-linecap stroke-linejoin stroke-dasharray stroke-opacity opacity transform gradientunits gradienttransform offset stop-color stop-opacity clip-path clip-rule mask patternunits patterntransform font-size font-family font-weight text-anchor dominant-baseline dx dy colspan rowspan scope type value min max step minlength maxlength required multiple placeholder disabled readonly checked selected open start reversed'.split(
     ' ',
   ),
 );

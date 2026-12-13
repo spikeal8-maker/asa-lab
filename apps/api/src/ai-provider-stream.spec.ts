@@ -163,6 +163,48 @@ describe('provider SSE adapter', () => {
     ]);
     expect(answer.text).toBe('Готово');
   });
+  it.each(['length', 'stop', 'partial-call'])(
+    'identifies an exhausted output budget and keeps usage (%s)',
+    async (mode) => {
+      const delta =
+        mode === 'partial-call'
+          ? {
+              tool_calls: [
+                {
+                  index: 0,
+                  function: {
+                    name: 'create_working_file',
+                    arguments: '{"name":"a.html","content":"partial"}',
+                  },
+                },
+              ],
+            }
+          : {};
+      const payload = {
+        choices: [{ delta, finish_reason: mode === 'stop' ? 'stop' : 'length' }],
+        usage: { prompt_tokens: 1955, completion_tokens: 8192 },
+      };
+      const fetchImpl = vi.fn<typeof fetch>(async () =>
+        fakeSse('data: ' + JSON.stringify(payload) + '\n\ndata: [DONE]\n\n'),
+      );
+      await expect(
+        streamProviderText({
+          ...input,
+          provider: 'deepseek',
+          model: 'deepseek-flash',
+          tools: workingFileTools(),
+          fetchImpl,
+          signal: new AbortController().signal,
+          onDelta: vi.fn(),
+        }),
+      ).rejects.toMatchObject({
+        code: 'ai_output_limit',
+        usage: { inputTokens: 1955, outputTokens: 8192 },
+      });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('rejects malformed function arguments as a typed stream failure', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () =>
       fakeSse(

@@ -72,19 +72,28 @@ const upstream = vi.fn<typeof fetch>(async (url, init) => {
   const body = JSON.parse(String(init?.body));
   expect(body.model).toBe('qwen/test-vision@v1');
   expect(body.max_tokens).toBe(4096);
+  if (mode === 'exhausted')
+    return new Response(
+      'data: {"choices":[{"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":1955,"completion_tokens":4096}}\n\ndata: [DONE]\n\n',
+      { headers: { 'content-type': 'text/event-stream' } },
+    );
   const returned = body.messages.filter((m: { role: string }) => m.role === 'tool').length;
   const call =
     mode === 'create' && returned === 0
       ? { name: 'create_working_file', arguments: { name: 'test.html', content: '<h1>One</h1>' } }
       : mode === 'edit' && returned === 0
         ? { name: 'read_working_file', arguments: { name: 'test.html' } }
-        : mode === 'edit' && returned === 1
+        : (mode === 'edit' || mode === 'edit-again') && returned === 1
           ? {
               name: 'edit_working_file',
               arguments: {
                 name: 'test.html',
-                expectedVersion: 1,
-                edits: [{ oldText: 'One', newText: 'Two' }],
+                expectedVersion: mode === 'edit-again' ? 2 : 1,
+                edits: [
+                  mode === 'edit-again'
+                    ? { oldText: 'Two', newText: 'Three' }
+                    : { oldText: 'One', newText: 'Two' },
+                ],
               },
             }
           : null;
@@ -269,7 +278,61 @@ it('creates, reads and edits the same working file via the shared Polza tool loo
     version: 2,
     content: '<h1>Two</h1>',
   });
+  const count = upstream.mock.calls.length;
+  mode = 'edit-again';
+  await chat.sendStream(
+    owner,
+    thread.id,
+    'Поменяй заголовок на Three',
+    randomUUID(),
+    () => {},
+    new AbortController().signal,
+    'polza/qwen/test-vision@v1',
+  );
+  expect(upstream).toHaveBeenCalledTimes(count + 2);
+  expect(await chat.workingFiles.read(owner, thread.id, 'test.html')).toMatchObject({
+    version: 3,
+    content: '<h1>Three</h1>',
+  });
+  expect((await chat.workingFiles.read(owner, thread.id, 'test.html', 1)).content).toBe(
+    '<h1>One</h1>',
+  );
 });
+it('journals exhausted output separately, releases the thread and never retries a billable turn', async () => {
+  const thread = await chat.createThread(owner),
+    request = randomUUID(),
+    count = upstream.mock.calls.length;
+  mode = 'exhausted';
+  const send = (id: string) =>
+    chat.sendStream(
+      owner,
+      thread.id,
+      'Создай 3D модель распредвала',
+      id,
+      () => {},
+      new AbortController().signal,
+      'polza/qwen/test-vision@v1',
+    );
+  await expect(send(request)).rejects.toMatchObject({ code: 'ai_output_limit' });
+  expect(upstream).toHaveBeenCalledTimes(count + 1);
+  expect(
+    (
+      await admin.query(
+        'SELECT status,error_code,input_tokens,output_tokens FROM ai_usage_journal WHERE request_id=$1',
+        [request],
+      )
+    ).rows[0],
+  ).toMatchObject({
+    status: 'failed',
+    error_code: 'ai_output_limit',
+    input_tokens: 1955,
+    output_tokens: 4096,
+  });
+  mode = 'create';
+  await send(randomUUID());
+  expect((await chat.workingFiles.read(owner, thread.id, 'test.html')).version).toBe(1);
+});
+
 it('rejects stale catalogue choices and invalidates observed eligibility on key rotation', async () => {
   const c = await polza.catalog(actor);
   await expect(

@@ -1,3 +1,4 @@
+import { aiPublicErrorMessage } from '@asa-lab/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchWithSessionRefresh } from '../session-fetch';
 import { streamAiRequest } from './stream-ai-request';
@@ -160,7 +161,7 @@ it.each([
   respond([frame('error', { code, message: 'SECRET credentials, upstream URL or balance' })]);
   await expect(send()).rejects.toMatchObject({
     code,
-    message: 'Извините, текстовая модель сейчас недоступна.',
+    message: aiPublicErrorMessage(code),
   });
 });
 it.each([401, 402, 403, 404, 422, 429, 500, 503, 504])(

@@ -11,6 +11,7 @@ const ENDPOINT = '/api/admin/v1/ai/tool-policy';
 
 export interface ToolPolicy {
   readonly id: ToolId;
+  readonly outputTokens?: number;
   readonly label: string;
   readonly enabled: boolean;
   readonly instructions: string;
@@ -30,6 +31,7 @@ export interface ToolPolicyConfiguration {
 
 interface ToolEdit {
   id: ToolId;
+  outputTokens?: number;
   enabled: boolean;
   instructions: string;
 }
@@ -52,6 +54,8 @@ function isConfiguration(value: unknown): value is ToolPolicyConfiguration {
     if (
       typeof tool.label !== 'string' ||
       typeof tool.enabled !== 'boolean' ||
+      (tool.outputTokens !== undefined &&
+        ![2048, 4096, 8192, 16384, 32768].includes(tool.outputTokens)) ||
       typeof tool.instructions !== 'string' ||
       typeof tool.available !== 'boolean' ||
       (tool.reason !== null && typeof tool.reason !== 'string') ||
@@ -70,7 +74,12 @@ function isConfiguration(value: unknown): value is ToolPolicyConfiguration {
 function editable(configuration: ToolPolicyConfiguration): ToolEdit[] {
   return TOOL_IDS.map((id) => {
     const tool = configuration.tools.find((item) => item.id === id)!;
-    return { id, enabled: tool.enabled, instructions: tool.instructions };
+    return {
+      id,
+      enabled: tool.enabled,
+      instructions: tool.instructions,
+      ...(tool.outputTokens ? { outputTokens: tool.outputTokens } : {}),
+    };
   });
 }
 
@@ -78,7 +87,11 @@ function sameEdits(left: readonly ToolEdit[], right: readonly ToolEdit[]): boole
   return TOOL_IDS.every((id) => {
     const a = left.find((tool) => tool.id === id);
     const b = right.find((tool) => tool.id === id);
-    return a?.enabled === b?.enabled && a?.instructions === b?.instructions;
+    return (
+      a?.outputTokens === b?.outputTokens &&
+      a?.enabled === b?.enabled &&
+      a?.instructions === b?.instructions
+    );
   });
 }
 
@@ -172,7 +185,11 @@ export function AdminAiToolPolicies({
   const changed = configuration !== null && !sameEdits(edits, editable(configuration));
   const writable = configuration !== null && configuration.configurationVersion > 0;
 
-  function update(id: ToolId, field: 'enabled' | 'instructions', value: boolean | string) {
+  function update(
+    id: ToolId,
+    field: 'enabled' | 'instructions' | 'outputTokens',
+    value: boolean | string | number,
+  ) {
     setEdits((previous) =>
       previous.map((tool) => (tool.id === id ? { ...tool, [field]: value } : tool)),
     );
@@ -370,7 +387,12 @@ export function AdminAiToolPolicies({
       {configuration ? (
         <PolicyEditor className={detail ? 'asa-ai-tool-disclosure' : undefined}>
           {detail ? (
-            <summary>Инструкция для модели{changed ? ' · не сохранено' : ''}</summary>
+            <summary>
+              {selectedTool === 'create_working_file' || selectedTool === 'edit_working_file'
+                ? 'Лимит ответа и инструкция'
+                : 'Инструкция для модели'}
+              {changed ? ' · не сохранено' : ''}
+            </summary>
           ) : null}
           <form onSubmit={(event) => void save(event)}>
             <div className="asa-ai-tools-grid">
@@ -378,18 +400,49 @@ export function AdminAiToolPolicies({
                 const tool = configuration.tools.find((item) => item.id === id)!;
                 const edit = edits.find((item) => item.id === id)!;
                 const instruction = (
-                  <label className="asa-ai-tool-instructions">
-                    Инструкция для модели
-                    <textarea
-                      rows={2}
-                      value={edit.instructions}
-                      maxLength={3000}
-                      disabled={busy || !writable}
-                      onChange={(event) => update(id, 'instructions', event.target.value)}
-                      aria-label={'Дополнительные инструкции: ' + TOOL_LABELS[id]}
-                      placeholder="Когда и как использовать инструмент"
-                    />
-                  </label>
+                  <>
+                    {(id === 'create_working_file' || id === 'edit_working_file') && (
+                      <div className="asa-ai-file-limit">
+                        <label>
+                          Токенов на шаг
+                          <select
+                            aria-label={'Токенов на шаг · ' + TOOL_LABELS[id]}
+                            value={edit.outputTokens ?? 8192}
+                            disabled={busy || !writable}
+                            onChange={(event) =>
+                              update(id, 'outputTokens', Number(event.target.value))
+                            }
+                          >
+                            {[2048, 4096, 8192, 16384, 32768].map((n) => (
+                              <option key={n} value={n}>
+                                {n.toLocaleString('ru-RU')}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <InfoHint label="Как применяется лимит ответа">
+                          <p>
+                            Для облачных запросов на создание или правку файлов. Каждый шаг может
+                            оплачиваться отдельно. Для значений выше 8 192 обновите каталог Polza.
+                            ASA учитывает максимум модели, при неизвестном максимуме действует 8
+                            192. Локальные модели используют свои настройки.
+                          </p>
+                        </InfoHint>
+                      </div>
+                    )}
+                    <label className="asa-ai-tool-instructions">
+                      Инструкция для модели
+                      <textarea
+                        rows={2}
+                        value={edit.instructions}
+                        maxLength={3000}
+                        disabled={busy || !writable}
+                        onChange={(event) => update(id, 'instructions', event.target.value)}
+                        aria-label={'Дополнительные инструкции: ' + TOOL_LABELS[id]}
+                        placeholder="Когда и как использовать инструмент"
+                      />
+                    </label>
+                  </>
                 );
                 return (
                   <article

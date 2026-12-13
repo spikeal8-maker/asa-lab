@@ -349,6 +349,7 @@ export function buildAiTextRequest(
   instructions: string,
   stream: boolean,
   images: readonly string[] = [],
+  fileOutputTokens?: number,
 ): { url: string; body: Record<string, unknown> } {
   const descriptor = modelEntries().find((candidate) => candidate.id === model);
   if (!descriptor || descriptor.provider !== provider) {
@@ -362,6 +363,16 @@ export function buildAiTextRequest(
     )
   )
     throw new Error('AI_IMAGE_INPUT_INVALID');
+  // The tool snapshot may raise the ordinary chat limit only on Polza
+  // models with an explicit catalogue maximum. Unknown limits stay at 8192.
+  const ceiling =
+    fileOutputTokens && [2048, 4096, 8192, 16384, 32768].includes(fileOutputTokens)
+      ? fileOutputTokens
+      : AI_MAX_OUTPUT_TOKENS;
+  const output = Math.min(
+    ceiling,
+    'maxOutputTokens' in descriptor ? descriptor.maxOutputTokens : AI_MAX_OUTPUT_TOKENS,
+  );
   let lastUser = context.length - 1;
   while (lastUser >= 0 && context[lastUser]?.role !== 'user') lastUser -= 1;
   if (images.length && lastUser < 0) throw new Error('AI_IMAGE_INPUT_INVALID');
@@ -395,7 +406,7 @@ export function buildAiTextRequest(
           model,
           instructions,
           input: multimodal,
-          max_output_tokens: AI_MAX_OUTPUT_TOKENS,
+          max_output_tokens: output,
           store: false,
           stream,
           ...(descriptor.reasoning && descriptor.reasoning !== 'disabled'
@@ -417,8 +428,7 @@ export function buildAiTextRequest(
               ? descriptor.upstream
               : model,
           messages: [{ role: 'system', content: instructions }, ...multimodal],
-          max_tokens:
-            'maxOutputTokens' in descriptor ? descriptor.maxOutputTokens : AI_MAX_OUTPUT_TOKENS,
+          max_tokens: output,
           ...(provider === 'deepseek' ? { thinking: { type: 'disabled' } } : {}),
           stream,
         },

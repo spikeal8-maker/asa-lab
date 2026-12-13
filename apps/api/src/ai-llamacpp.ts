@@ -1021,6 +1021,8 @@ async function completion(args: LlamaCppStreamArgs, stream: boolean): Promise<Ll
         503,
         'Соединение закрыто до завершения ответа llama.cpp.',
       );
+    if (finish === 'length' && (!text.trim() || calls.size))
+      throw new LlamaCppError('ai_output_limit', 422, 'Достигнут лимит ответа.', text, usage);
     if (calls.size && finish !== 'tool_calls' && finish !== 'length')
       throw new LlamaCppError(
         'ai_tool_call_invalid',

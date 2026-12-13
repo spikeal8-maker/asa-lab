@@ -1,3 +1,4 @@
+import { aiDiagnosticMessage } from './ai-error-message';
 import { CrmIcon, CrmInfo, Initials } from './CrmIcons';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
@@ -127,7 +128,11 @@ function Detail({ item, denied }: { item: CrmRequest; denied: () => void }) {
           <p>Время по Москве · {when(item.at)}</p>
         </CrmInfo>
       </footer>
-      {item.error && <p role="alert">{item.error}</p>}
+      {item.error && (
+        <p role="alert">
+          {aiDiagnosticMessage(item.error) ?? 'Ошибка запроса'} <code>{item.error}</code>
+        </p>
+      )}
     </div>
   );
 }

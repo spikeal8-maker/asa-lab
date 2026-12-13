@@ -529,21 +529,23 @@ describe('llama.cpp completions, SSE, tools and usage', () => {
     });
   });
   it('does not execute an incomplete tool call at the output limit', async () => {
-    const result = await streamLlamaCppText(
-      args(
-        async () =>
-          new Response(
-            delta({
-              tool_calls: [{ index: 0, function: { name: 'web_search', arguments: '{"query":' } }],
-            }) +
-              finish('length') +
-              'data: [DONE]\n\n',
-          ),
-        { tools: nativeTools({ search: true, weather: false }) },
+    await expect(
+      streamLlamaCppText(
+        args(
+          async () =>
+            new Response(
+              delta({
+                tool_calls: [
+                  { index: 0, function: { name: 'web_search', arguments: '{"query":' } },
+                ],
+              }) +
+                finish('length') +
+                'data: [DONE]\n\n',
+            ),
+          { tools: nativeTools({ search: true, weather: false }) },
+        ),
       ),
-    );
-    expect(result.stopped).toBe(true);
-    expect(result.toolCalls).toBeUndefined();
+    ).rejects.toMatchObject({ code: 'ai_output_limit' });
   });
   it('preserves partial text but rejects premature EOF, embedded errors and malformed tools', async () => {
     await expect(

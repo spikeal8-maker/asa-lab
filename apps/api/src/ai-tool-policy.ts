@@ -11,6 +11,7 @@ export const TOOL_IDS = AI_TOOL_IDS;
 export type ToolId = AiToolId;
 export interface ToolRule {
   readonly id: ToolId;
+  readonly outputTokens?: number;
   readonly enabled: boolean;
   readonly instructions: string;
 }
@@ -120,7 +121,7 @@ export const toolMetadata: Record<
   image_search: {
     label: AI_TOOL_LABELS.image_search,
     usageDescription:
-      'В режиме «Авто» выбранная подключённая модель с поддержкой tools может искать уже существующие изображения. При явном выборе поиска изображений ASA подготавливает результаты до ответа модели; модель с поддержкой изображений получает до двух проверенных картинок, если это разрешено в параметрах сети.',
+      'В режиме «Авто» выбранная подключённая модель с поддержкой tools может искать уже существующие изображения. При явном выборе поиска изображений ASA подготавливает результаты до ответа модели; модель с поддержкой изображений получает до четырёх проверенных картинок, если это разрешено в параметрах сети.',
     parameters: ['query: запрос, до 400 символов'],
     resultDescription:
       'Метаданные, защищённый предпросмотр и проверенные изображения для моделей с поддержкой Vision.',
@@ -167,7 +168,12 @@ export function validateToolPolicyUpdate(raw: unknown): ToolPolicyUpdate {
       throw new AiToolPolicyError('ai_tool_policy_invalid', 400, 'Неверные настройки инструмента.');
     const rule = item as Record<string, unknown>;
     if (
-      Object.keys(rule).sort().join(',') !== 'enabled,id,instructions' ||
+      !['enabled,id,instructions', 'enabled,id,instructions,outputTokens'].includes(
+        Object.keys(rule).sort().join(','),
+      ) ||
+      (Object.hasOwn(rule, 'outputTokens') &&
+        (!['create_working_file', 'edit_working_file'].includes(String(rule.id)) ||
+          ![2048, 4096, 8192, 16384, 32768].includes(rule.outputTokens as number))) ||
       !TOOL_IDS.includes(rule.id as ToolId) ||
       typeof rule.enabled !== 'boolean' ||
       typeof rule.instructions !== 'string' ||

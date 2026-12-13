@@ -314,7 +314,7 @@ export class AiWebSearchService {
       (input.visionResults !== undefined &&
         (!Number.isInteger(input.visionResults) ||
           input.visionResults < 0 ||
-          input.visionResults > 2)) ||
+          input.visionResults > 4)) ||
       typeof input.enabled !== 'boolean' ||
       typeof input.weatherEnabled !== 'boolean' ||
       !Number.isSafeInteger(input.operationsPerHour) ||
@@ -339,7 +339,7 @@ export class AiWebSearchService {
       retrieval[0]! < 1 ||
       retrieval[0]! > 12 ||
       retrieval[1]! < 0 ||
-      retrieval[1]! > 2 ||
+      retrieval[1]! > 4 ||
       retrieval[2]! < 500 ||
       retrieval[2]! > 8000
     )
@@ -442,7 +442,7 @@ export class AiWebSearchService {
     // Reserve all possible network reads atomically. Respect even a one-unit hourly budget.
     const extra = Math.max(
       0,
-      Math.min(2, (config.operations_per_hour ?? 3) - 1, retrievalOptions.resultsLimit),
+      Math.min(4, (config.operations_per_hour ?? 3) - 1, retrievalOptions.resultsLimit),
     );
     const pageCount =
       intent === 'web' &&
@@ -659,7 +659,7 @@ export class AiWebSearchService {
       ...new Map(
         images.filter((i) => allowed(i.url) && allowed(i.source)).map((i) => [i.url, i]),
       ).values(),
-    ].slice(0, Math.min(2, maxImages, limit, isSearch ? (config.vision_results ?? 0) : 2));
+    ].slice(0, Math.min(4, maxImages, limit, isSearch ? (config.vision_results ?? 0) : 2));
     let size = 0;
     const labels: string[] = [];
     for (const image of candidates) {
