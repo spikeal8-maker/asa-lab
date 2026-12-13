@@ -99,7 +99,7 @@
   width: 13px;
   height: 13px;
 }
-@media (min-width: 901px) {
+@media (min-width: 901px) and (pointer: coarse) {
   .studio-v29[data-studio='true'] .studio-field-summary .robotics-field-file-actions button {
     min-height: 30px;
     width: 29px;

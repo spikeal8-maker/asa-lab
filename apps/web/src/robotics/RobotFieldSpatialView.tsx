@@ -447,6 +447,7 @@ export function bindSpatialFieldGestures(
 export type RobotCamera = 'follow' | 'pilot';
 
 interface SpatialViewProps {
+  autoFrameField?: boolean;
   robotCamera?: RobotCamera | undefined;
   world: RoboticsFieldGeometry;
   roundRobot?: boolean;
@@ -470,6 +471,7 @@ interface SpatialViewProps {
 }
 
 interface SceneProps {
+  autoFrameField: boolean;
   robotCamera: RobotCamera | undefined;
   world: RoboticsFieldGeometry;
   roundRobot?: boolean;
@@ -876,7 +878,12 @@ function createViewport(
       size.set(width, height);
       renderer.setSize(width, height, false);
       projection();
-      if (getProps().subject === 'field' && getProps().studioAssembly && fittedViews.has('orbit')) {
+      if (
+        getProps().subject === 'field' &&
+        getProps().autoFrameField &&
+        getProps().studioAssembly &&
+        fittedViews.has('orbit')
+      ) {
         // Preserve the operator's orbit, pan and relative zoom across panel and orientation changes.
         const target = selectedView === 'orbit' && controls ? controls.target : cameraTargets.orbit;
         const overview = studioFieldOverview(getProps().world.field, width / height);
@@ -1281,6 +1288,7 @@ export default function RobotFieldSpatialView({
   roundRobot = false,
   robotCamera,
   studioAssembly,
+  autoFrameField = false,
   preview = false,
   subject = 'field',
   state,
@@ -1304,6 +1312,7 @@ export default function RobotFieldSpatialView({
     roundRobot,
     robotCamera,
     studioAssembly,
+    autoFrameField,
     preview,
     subject,
     state,
@@ -1325,6 +1334,7 @@ export default function RobotFieldSpatialView({
     roundRobot,
     robotCamera,
     studioAssembly,
+    autoFrameField,
     preview,
     subject,
     state,
@@ -1397,6 +1407,7 @@ export default function RobotFieldSpatialView({
     roundRobot,
     robotCamera,
     studioAssembly,
+    autoFrameField,
     attempt,
     state,
     distance,

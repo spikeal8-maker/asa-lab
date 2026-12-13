@@ -2505,6 +2505,7 @@ export function RobotFieldEditor({
                     world={spatialDraft ?? world}
                     roundRobot={roundRobot}
                     studioAssembly={studioAssembly}
+                    autoFrameField={studioMode}
                     state={spatialDraft ? previewState : state}
                     distance={topView && renderDraft ? previewDistance : distance}
                     showGrid={showGrid}
