@@ -7,7 +7,13 @@ import type {
   PublicDisplayComponent,
 } from '@asa-lab/contracts';
 import type { SchematicComponent } from '../api';
-import { catalogEntry, renderedSize, terminalPosition } from '../electronics/component-catalog';
+import { catalogEntry, renderedSize } from '../electronics/component-catalog';
+import {
+  breadboardsFirst,
+  DEFAULT_WIRE_COLOR,
+  terminalPositionInDocument,
+  wiresAboveComponentBody,
+} from '../electronics/circuit-presentation';
 import {
   NativeOpticalProvider,
   ProductionComponentVisual,
@@ -67,12 +73,13 @@ export function publicDisplayComponentModel(source: PublicDisplayComponent): Sch
 }
 
 function connectionPoints(
+  drawing: { components: SchematicComponent[] },
   wire: ElectronicsDisplayArtifact['connections'][number],
   from: SchematicComponent,
   to: SchematicComponent,
 ) {
-  const a = terminalPosition(from, from.position, wire.from.terminal, from.rotation);
-  const b = terminalPosition(to, to.position, wire.to.terminal, to.rotation);
+  const a = terminalPositionInDocument(drawing, from, wire.from.terminal);
+  const b = terminalPositionInDocument(drawing, to, wire.to.terminal);
   if (!a || !b) throw new Error('Unsupported public terminal');
   return wirePoints(a, b, wire.vertices);
 }
@@ -221,8 +228,10 @@ function ElectronicsPlaybackScene({
   };
   const scene = useMemo(() => {
     const simulation = artifact.schemaVersion === 3 ? publicSimulationDocument(artifact) : null;
-    const components = artifact.components.map((source, index) => {
-      const component = simulation?.components[index] ?? publicDisplayComponentModel(source);
+    const drawing = {
+      components: simulation?.components ?? artifact.components.map(publicDisplayComponentModel),
+    };
+    const components = breadboardsFirst(drawing.components).map((component) => {
       const entry = catalogEntry(component);
       if (!entry) throw new Error('Unsupported public component');
       return Object.freeze({
@@ -237,7 +246,7 @@ function ElectronicsPlaybackScene({
       const from = indexed.get(wire.from.componentId)?.component;
       const to = indexed.get(wire.to.componentId)?.component;
       if (!from || !to) throw new Error('Unsupported public terminal');
-      return { wire, from, to, points: connectionPoints(wire, from, to) };
+      return { wire, from, to, points: connectionPoints(drawing, wire, from, to) };
     });
     function* points() {
       for (const { component, bounds } of components) {
@@ -248,7 +257,12 @@ function ElectronicsPlaybackScene({
       for (const wire of wires) yield* wire.points;
     }
     return {
+      drawing,
       components,
+      underWires: components.filter(({ component }) => wiresAboveComponentBody(component)),
+      overWires: components.filter(
+        ({ component }) => component.kind !== 'wire' && !wiresAboveComponentBody(component),
+      ),
       wires: wires.map(({ wire, from, to, points }) => ({
         wire,
         from,
@@ -258,14 +272,6 @@ function ElectronicsPlaybackScene({
       fit: fitPublicView(points()),
     };
   }, [artifact]);
-  const parts = useMemo(
-    () =>
-      scene.components.map((part) => {
-        const changed = inputs.get(part.component.id);
-        return changed ? { ...part, component: changed } : part;
-      }),
-    [scene, inputs],
-  );
   // An input can move a terminal alias. Resolve it with the editor's geometry
   // while keeping the fitted viewport independent of transient inputs.
   const wires = useMemo(
@@ -277,7 +283,7 @@ function ElectronicsPlaybackScene({
         if (currentFrom === from && currentTo === to) return initial;
         return {
           ...initial,
-          path: roundedWirePath(connectionPoints(wire, currentFrom, currentTo)),
+          path: roundedWirePath(connectionPoints(scene.drawing, wire, currentFrom, currentTo)),
         };
       }),
     [scene, inputs],
@@ -333,6 +339,126 @@ function ElectronicsPlaybackScene({
         height,
       };
     });
+  const renderPart = ({ component: original, entry, size }: (typeof scene.components)[number]) => {
+    const component = inputs.get(original.id) ?? original;
+    return (
+      <g
+        key={component.id}
+        data-testid="public-electronics-component"
+        data-component-id={component.id}
+        transform={componentTransform(component)}
+      >
+        <PublicComponentVisual
+          component={component}
+          entry={entry}
+          width={size.width}
+          height={size.height}
+          runtime={runtime}
+        />
+        {runtime && ready && ['button', 'switch', 'potentiometer'].includes(component.kind) ? (
+          <rect
+            data-public-input=""
+            data-testid={`public-input-${component.id}`}
+            width={size.width}
+            height={size.height}
+            fill="transparent"
+            role={component.kind === 'potentiometer' ? 'slider' : 'button'}
+            tabIndex={0}
+            aria-label={component.name ?? component.kind}
+            aria-pressed={
+              component.kind === 'button' || component.kind === 'switch'
+                ? component.state === true
+                : undefined
+            }
+            aria-valuemin={component.kind === 'potentiometer' ? 0 : undefined}
+            aria-valuemax={component.kind === 'potentiometer' ? 100 : undefined}
+            aria-valuenow={
+              component.kind === 'potentiometer'
+                ? Math.round((component.wiperPosition ?? 0.5) * 100)
+                : undefined
+            }
+            style={{ cursor: 'pointer', touchAction: 'none' }}
+            onPointerDown={(event) => {
+              event.stopPropagation();
+              event.preventDefault();
+              if (event.button !== 0) return;
+              event.currentTarget.setPointerCapture(event.pointerId);
+              if (component.kind === 'button') input(component.id, { state: true });
+              else if (event.pointerType === 'touch') return;
+              else if (component.kind === 'switch')
+                input(component.id, { state: !component.state });
+              else
+                input(component.id, {
+                  wiperPosition:
+                    (component.wiperPosition ?? 0.5) + 0.1 > 1
+                      ? 0
+                      : (component.wiperPosition ?? 0.5) + 0.1,
+                });
+            }}
+            onPointerUp={(event) => {
+              event.stopPropagation();
+              if (component.kind === 'button') input(component.id, { state: false });
+              else if (event.pointerType === 'touch' && !suppressInput.current) {
+                if (component.kind === 'switch') input(component.id, { state: !component.state });
+                else
+                  input(component.id, {
+                    wiperPosition:
+                      (component.wiperPosition ?? 0.5) + 0.1 > 1
+                        ? 0
+                        : (component.wiperPosition ?? 0.5) + 0.1,
+                  });
+              }
+            }}
+            onPointerCancel={() => {
+              if (component.kind === 'button') input(component.id, { state: false });
+            }}
+            onLostPointerCapture={() => {
+              if (component.kind === 'button') input(component.id, { state: false });
+            }}
+            onBlur={() => {
+              if (component.kind === 'button') input(component.id, { state: false });
+            }}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (
+                component.kind === 'potentiometer' &&
+                ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)
+              ) {
+                event.preventDefault();
+                input(component.id, {
+                  wiperPosition: Math.max(
+                    0,
+                    Math.min(
+                      1,
+                      (component.wiperPosition ?? 0.5) +
+                        (['ArrowRight', 'ArrowUp'].includes(event.key) ? 0.05 : -0.05),
+                    ),
+                  ),
+                });
+              } else if ([' ', 'Enter'].includes(event.key)) {
+                event.preventDefault();
+                if (!event.repeat && component.kind !== 'potentiometer')
+                  input(component.id, {
+                    state: component.kind === 'button' ? true : !component.state,
+                  });
+              }
+            }}
+            onKeyUp={(event) => {
+              event.stopPropagation();
+              if (
+                [' ', 'Enter'].includes(event.key) &&
+                component.kind === 'button' &&
+                component.state
+              ) {
+                event.preventDefault();
+                input(component.id, { state: false });
+              }
+            }}
+          />
+        ) : null}
+      </g>
+    );
+  };
   return (
     <section
       ref={section}
@@ -567,6 +693,7 @@ function ElectronicsPlaybackScene({
           }}
         >
           <g data-testid="public-electronics-viewport">
+            {scene.underWires.map(renderPart)}
             {wires.map(({ wire, path }) => (
               <path
                 key={wire.id}
@@ -574,133 +701,14 @@ function ElectronicsPlaybackScene({
                 data-wire-id={wire.id}
                 d={path}
                 fill="none"
-                stroke={wire.color ?? '#287b63'}
-                strokeWidth={4}
+                stroke={wire.color ?? DEFAULT_WIRE_COLOR}
+                strokeWidth={3.2}
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 pointerEvents="none"
               />
             ))}
-            {parts.map(({ component, entry, size }) => (
-              <g
-                key={component.id}
-                data-testid="public-electronics-component"
-                data-component-id={component.id}
-                transform={componentTransform(component)}
-              >
-                <PublicComponentVisual
-                  component={component}
-                  entry={entry}
-                  width={size.width}
-                  height={size.height}
-                  runtime={runtime}
-                />
-                {runtime &&
-                ready &&
-                ['button', 'switch', 'potentiometer'].includes(component.kind) ? (
-                  <rect
-                    data-public-input=""
-                    data-testid={`public-input-${component.id}`}
-                    width={size.width}
-                    height={size.height}
-                    fill="transparent"
-                    role={component.kind === 'potentiometer' ? 'slider' : 'button'}
-                    tabIndex={0}
-                    aria-label={component.name ?? component.kind}
-                    aria-pressed={
-                      component.kind === 'button' || component.kind === 'switch'
-                        ? component.state === true
-                        : undefined
-                    }
-                    aria-valuemin={component.kind === 'potentiometer' ? 0 : undefined}
-                    aria-valuemax={component.kind === 'potentiometer' ? 100 : undefined}
-                    aria-valuenow={
-                      component.kind === 'potentiometer'
-                        ? Math.round((component.wiperPosition ?? 0.5) * 100)
-                        : undefined
-                    }
-                    style={{ cursor: 'pointer', touchAction: 'none' }}
-                    onPointerDown={(event) => {
-                      event.stopPropagation();
-                      event.preventDefault();
-                      if (event.button !== 0) return;
-                      event.currentTarget.setPointerCapture(event.pointerId);
-                      if (component.kind === 'button') input(component.id, { state: true });
-                      else if (event.pointerType === 'touch') return;
-                      else if (component.kind === 'switch')
-                        input(component.id, { state: !component.state });
-                      else
-                        input(component.id, {
-                          wiperPosition:
-                            (component.wiperPosition ?? 0.5) + 0.1 > 1
-                              ? 0
-                              : (component.wiperPosition ?? 0.5) + 0.1,
-                        });
-                    }}
-                    onPointerUp={(event) => {
-                      event.stopPropagation();
-                      if (component.kind === 'button') input(component.id, { state: false });
-                      else if (event.pointerType === 'touch' && !suppressInput.current) {
-                        if (component.kind === 'switch')
-                          input(component.id, { state: !component.state });
-                        else
-                          input(component.id, {
-                            wiperPosition:
-                              (component.wiperPosition ?? 0.5) + 0.1 > 1
-                                ? 0
-                                : (component.wiperPosition ?? 0.5) + 0.1,
-                          });
-                      }
-                    }}
-                    onPointerCancel={() => {
-                      if (component.kind === 'button') input(component.id, { state: false });
-                    }}
-                    onLostPointerCapture={() => {
-                      if (component.kind === 'button') input(component.id, { state: false });
-                    }}
-                    onBlur={() => {
-                      if (component.kind === 'button') input(component.id, { state: false });
-                    }}
-                    onKeyDown={(event) => {
-                      event.stopPropagation();
-                      if (
-                        component.kind === 'potentiometer' &&
-                        ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)
-                      ) {
-                        event.preventDefault();
-                        input(component.id, {
-                          wiperPosition: Math.max(
-                            0,
-                            Math.min(
-                              1,
-                              (component.wiperPosition ?? 0.5) +
-                                (['ArrowRight', 'ArrowUp'].includes(event.key) ? 0.05 : -0.05),
-                            ),
-                          ),
-                        });
-                      } else if ([' ', 'Enter'].includes(event.key)) {
-                        event.preventDefault();
-                        if (!event.repeat && component.kind !== 'potentiometer')
-                          input(component.id, {
-                            state: component.kind === 'button' ? true : !component.state,
-                          });
-                      }
-                    }}
-                    onKeyUp={(event) => {
-                      event.stopPropagation();
-                      if (
-                        [' ', 'Enter'].includes(event.key) &&
-                        component.kind === 'button' &&
-                        component.state
-                      ) {
-                        event.preventDefault();
-                        input(component.id, { state: false });
-                      }
-                    }}
-                  />
-                ) : null}
-              </g>
-            ))}
+            {scene.overWires.map(renderPart)}
           </g>
         </svg>
       </NativeOpticalProvider>

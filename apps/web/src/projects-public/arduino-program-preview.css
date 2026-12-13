@@ -26,9 +26,46 @@
 .project-playback-stage
   :is(.public-electronics-viewer, .public-robotics-viewer)
   > .arduino-program-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   min-height: 0;
-  max-height: var(--playback-height);
-  overflow: auto;
+  overflow: hidden;
+  padding: 0;
+  & > .public-electronics-code-heading {
+    padding: 0 4px 0 14px;
+    border-bottom: 1px solid var(--playback-line);
+    gap: 6px;
+  }
+  & > .arduino-program-content {
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  & .arduino-program-board > h3 {
+    margin: 0;
+    padding: 10px 14px;
+    overflow-wrap: anywhere;
+  }
+  & .arduino-program-board > pre {
+    box-sizing: border-box;
+    max-height: none;
+    width: 100%;
+    margin: 0;
+    padding: 14px;
+    border-radius: 0;
+    color: #23435a;
+    background: #f1f5f8;
+    font:
+      13px/1.65 ui-monospace,
+      Consolas,
+      monospace;
+    tab-size: 2;
+  }
+  & .arduino-program-board > pre:focus-visible {
+    outline: 2px solid var(--asa-cyan-600, #0879aa);
+    outline-offset: -2px;
+  }
 }
 .arduino-program-preview .public-electronics-code-heading > button {
   min-width: 44px;
@@ -72,23 +109,23 @@
 .arduino-program-preview .public-arduino-blocks {
   height: clamp(180px, 40svh, 410px);
 }
-/* A single board shares the stage with its heading. Blockly measures this box
-   for fitting and panning, so give it the actual remaining height. */
+/* Use the whole area below the fixed heading. Only the source scrolls for
+   one board. With multiple boards the list scrolls as a single document. */
 .project-playback-stage
   :is(.public-electronics-viewer, .public-robotics-viewer)
-  > .arduino-program-preview:has(.arduino-program-header-tools) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
-  & > div:last-child {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-  }
+  > .arduino-program-preview
+  .arduino-program-board:only-child {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  & > pre,
   & .public-arduino-blocks {
     flex: 1 1 0;
     height: auto;
     min-height: 0;
+  }
+  & > pre {
+    overscroll-behavior: contain;
   }
   & details[open] {
     max-height: 50%;

@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { ElectronicsSimulationArtifact } from '@asa-lab/contracts';
 import type { SchematicDocument, SolveResult } from '../api';
 import { catalogEntry, renderedSize } from '../electronics/component-catalog';
+import { terminalPositionInDocument } from '../electronics/workbench-document';
 import { configureProductionLibrary } from '../electronics/production-manifest-adapter';
 import { gearmotorVisualPresentation } from '../electronics/production-asset-contracts';
 import { evaluateSimulationWorkerRequest } from '../electronics/simulation-worker-evaluator';
@@ -15,13 +16,72 @@ import {
   ELECTRONICS_SIMULATION_WORKER_PROTOCOL,
 } from '../electronics/simulation-worker-protocol';
 import { resetElectronicsTimedState } from '@asa-lab/electronics/timed-state';
-import { PublicElectronicsRuntime } from './electronics-public-runtime';
+import { PublicElectronicsRuntime, publicSimulationDocument } from './electronics-public-runtime';
 import { ElectronicsPublicationScene, PublicComponentVisual } from './ElectronicsPublicationScene';
 import type { NativeOpticalObservation } from '../electronics/native-optical-presentation';
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('paints wires over boards and under ordinary parts and lands them on the mounted hole', async () => {
+  (
+    globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
+  ).IS_REACT_ACT_ENVIRONMENT = true;
+  configureProductionLibrary(
+    JSON.parse(
+      readFileSync('apps/web/public/assets/electronics/component-database/catalog.json', 'utf8'),
+    ),
+  );
+  const at = { position: { x: 10, y: 30 }, value: 0 };
+  const artifact: ElectronicsSimulationArtifact = {
+    schemaVersion: 3,
+    status: 'simulation',
+    viewerFamily: 'electronics',
+    solverIterations: 24,
+    provenance: { publicationId: '123e4567-e89b-42d3-a456-426614174001', revisionNumber: 1 },
+    capabilities: { readOnly: true, interactive: true, download: false },
+    components: [
+      {
+        id: 'r',
+        kind: 'resistor',
+        ...at,
+        holeBindings: { a: { breadboardComponentId: 'bb', holeId: 'F10' } },
+      },
+      { id: 'uno', kind: 'visual', componentTypeId: 'arduino-uno', ...at },
+      { id: 'supply', kind: 'visual', componentTypeId: 'regulated-power-supply', ...at },
+      { id: 'led', kind: 'led', ...at },
+      { id: 'bb', kind: 'breadboard', componentTypeId: 'breadboard-large', ...at, rotation: 90 },
+      { id: 'driver', kind: 'visual', componentTypeId: 'l298n-motor-driver', ...at },
+    ],
+    connections: [
+      {
+        id: 'w',
+        from: { componentId: 'r', terminal: 'a' },
+        to: { componentId: 'uno', terminal: 'd13' },
+      },
+    ],
+  };
+  vi.spyOn(PublicElectronicsRuntime.prototype, 'start').mockImplementation((ready) => ready?.());
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(ElectronicsPublicationScene, { artifact })));
+    const stack = Array.from(
+      host.querySelectorAll<SVGElement>('[data-component-id], [data-wire-id]'),
+      (el) => el.dataset.componentId ?? el.dataset.wireId,
+    );
+    expect(stack).toEqual(['bb', 'uno', 'supply', 'driver', 'w', 'r', 'led']);
+    const model = publicSimulationDocument(artifact);
+    const hole = terminalPositionInDocument(model, model.components[0]!, 'a')!;
+    const path = host.querySelector('[data-wire-id="w"]')!;
+    expect(path.getAttribute('d')).toMatch(`M ${hole.x} ${hole.y} `);
+    expect(path.getAttribute('stroke')).toBe('#e3212b');
+    expect(path.getAttribute('stroke-width')).toBe('3.2');
+  } finally {
+    await act(async () => root.unmount());
+  }
 });
 
 it('moves both ends of switch alias wires without resetting the camera or the saved state', async () => {

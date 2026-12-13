@@ -60,7 +60,12 @@ import {
 } from './production-asset-contracts';
 import { CircuitIcon, FitIcon, ZoomInIcon, ZoomOutIcon } from './workbench-icons';
 import { componentTransform } from './workbench-model';
-import { terminalPositionInDocument } from './workbench-document';
+import {
+  breadboardsFirst,
+  DEFAULT_WIRE_COLOR,
+  terminalPositionInDocument,
+  wiresAboveComponentBody,
+} from './circuit-presentation';
 import {
   componentAssetContainsPoint,
   componentAssetVisibleBounds,
@@ -71,15 +76,6 @@ import type { ElectronicsWorkbenchController } from './use-electronics-workbench
 import { formatIlluminanceLux, photoresistorLightCondition } from './photoresistor-presentation';
 
 type BreadboardHover = { boardId: string; groupId: string; holeId: string } | null;
-
-function wiresAboveComponentBody({ kind, componentTypeId }: SchematicComponent): boolean {
-  return (
-    kind === 'breadboard' ||
-    componentTypeId === 'arduino-uno' ||
-    componentTypeId === 'regulated-power-supply' ||
-    componentTypeId === 'l298n-motor-driver'
-  );
-}
 
 const BreadboardTerminalOverlay = memo(function BreadboardTerminalOverlay({
   component,
@@ -918,10 +914,7 @@ export function WorkbenchStage({
     c.startSegmentDrag(event, wireId, segmentIndex);
   }
 
-  const orderedComponents = [
-    ...document.components.filter((component) => component.kind === 'breadboard'),
-    ...document.components.filter((component) => component.kind !== 'breadboard'),
-  ];
+  const orderedComponents = breadboardsFirst(document.components);
   useEffect(() => {
     let active = true;
     let refreshFrame: number | null = null;
@@ -1393,7 +1386,7 @@ export function WorkbenchStage({
                   data-wire-id={wire.id}
                   className="workbench-wire"
                   d={path}
-                  stroke={wire.color ?? '#e3212b'}
+                  stroke={wire.color ?? DEFAULT_WIRE_COLOR}
                   pointerEvents="none"
                 />
               </g>
@@ -1446,7 +1439,7 @@ export function WorkbenchStage({
                       cx={vertex.x}
                       cy={vertex.y}
                       r={4.5 / c.viewport.zoom}
-                      fill={wire.color ?? '#e3212b'}
+                      fill={wire.color ?? DEFAULT_WIRE_COLOR}
                       data-testid="wire-vertex"
                       data-wire-id={wire.id}
                       data-wire-vertex-index={index}

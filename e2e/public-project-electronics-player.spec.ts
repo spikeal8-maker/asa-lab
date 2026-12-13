@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { PNG } from 'pngjs';
 import { expect, test as base, type BrowserContext, type Page } from '@playwright/test';
 import type { ElectronicsDocument } from '../contexts/electronics/domain/document';
-import { circuit } from './fixtures/electronics-preview';
+import { circuit, expectFullCodePane } from './fixtures/electronics-preview';
 import { e2eAdminPool, seedTeacher } from './seed';
 import { loginWithOrganization } from './organization-login';
 import { restoreNativeChromiumFocus } from './native-chromium-focus';
@@ -714,6 +714,7 @@ for (const mode of ['passive', 'button', 'blink', 'blocks'] as const) {
         await expect
           .poll(() => guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
           .toBe(true);
+        if (mode === 'blink') await expectFullCodePane(guest.locator('.public-electronics-code'));
         await guest.screenshot({ path: `${EVIDENCE}/${mode}-${width}.png` });
       }
       await guest.getByTestId('public-electronics-zoom-in').click();
@@ -732,6 +733,7 @@ for (const mode of ['passive', 'button', 'blink', 'blocks'] as const) {
       await expect
         .poll(async () => (await readProof(guest)).electrical.at(-1)?.horizon ?? -1)
         .toBeGreaterThan(beforeFullscreen.horizon);
+      if (mode === 'blink') await expectFullCodePane(guest.locator('.public-electronics-code'));
       await guest.getByRole('button', { name: 'Выйти из полного экрана', exact: true }).click();
       await expect.poll(() => guest.evaluate(() => document.fullscreenElement === null)).toBe(true);
       const afterFullscreen = (await readProof(guest)).electrical.at(-1)!;

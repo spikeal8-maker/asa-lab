@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import { PNG } from 'pngjs';
-import { savedButtonCircuit } from './fixtures/electronics-preview';
+import { expectFullCodePane, savedButtonCircuit } from './fixtures/electronics-preview';
 import { adminDashboardFixture } from '../apps/web/src/admin/testing/admin-dashboard.fixture';
 import {
   crmProfileFixture,
@@ -1267,6 +1267,7 @@ for (const width of [1440, 1024, 390, 320]) {
     await expect(board).not.toHaveAttribute('viewBox', fit!);
     await toolbar.getByRole('button', { name: 'Код', exact: true }).click();
     await expect(preview.locator('code')).toContainText('void setup()');
+    await expectFullCodePane(preview.locator('.public-electronics-code'));
     await page.keyboard.press('Escape');
     await expect(preview).toBeVisible();
     await expect(preview.locator('pre.crm-document')).toHaveCount(0);

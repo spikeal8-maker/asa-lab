@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { expect, type Locator } from '@playwright/test';
 import type {
   ElectronicsDocument,
   SchematicComponent,
@@ -8,6 +9,31 @@ import { validateClassroomFreeElectronicsSimulation } from '../../packages/contr
 const catalog = JSON.parse(
   readFileSync('apps/web/public/assets/electronics/component-database/catalog.json', 'utf8'),
 ) as { components: { componentId: string; pins: { id: string }[] }[] };
+
+export async function expectFullCodePane(panel: Locator) {
+  await expect(panel.locator('pre')).toBeVisible();
+  await expect
+    .poll(() =>
+      panel.evaluate((node) => {
+        const pane = node.getBoundingClientRect();
+        const scene = node
+          .parentElement!.querySelector('.public-electronics-scene')!
+          .getBoundingClientRect();
+        const heading = node
+          .querySelector('.public-electronics-code-heading')!
+          .getBoundingClientRect();
+        const text = node.querySelector('pre')!.getBoundingClientRect();
+        return Math.max(
+          Math.abs(scene.top - pane.top),
+          Math.abs(scene.bottom - pane.bottom),
+          Math.abs(text.top - heading.bottom),
+          Math.abs(text.bottom - pane.bottom),
+          node.scrollHeight - node.clientHeight,
+        );
+      }),
+    )
+    .toBeLessThanOrEqual(2);
+}
 
 export function circuit(mode: 'passive' | 'button' | 'blink' | 'blocks'): ElectronicsDocument {
   const component = (

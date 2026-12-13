@@ -5,7 +5,7 @@ import { EMPTY_DOCUMENT } from '../contexts/electronics/domain/document';
 import { createInitialRoboticsProject } from '../contexts/robotics/domain/document';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fixture, classId } from './fixtures/classroom-owner';
-import { savedButtonCircuit } from './fixtures/electronics-preview';
+import { expectFullCodePane, savedButtonCircuit } from './fixtures/electronics-preview';
 import { classroomTextDefects } from './classroom-readable-text';
 
 // Visual acceptance of the built React application. All data below is synthetic;
@@ -711,6 +711,9 @@ for (const width of [320, 390, 1440]) {
       ).toBeInViewport();
       await expect(dialog.getByTestId('public-electronics-wire')).toHaveCount(5);
       await expect(dialog.getByTestId('public-input-b')).toBeVisible();
+      await dialog.getByRole('button', { name: 'Код', exact: true }).click();
+      await expectFullCodePane(dialog.locator('.public-electronics-code'));
+      await dialog.getByRole('button', { name: 'Закрыть программу' }).click();
       await expect(dialog.getByTestId('classroom-electronics-start')).toHaveAccessibleName(
         'Остановить',
       );

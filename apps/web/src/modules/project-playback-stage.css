@@ -146,8 +146,6 @@
   width: 100%;
   height: var(--playback-height);
   box-sizing: border-box;
-  overflow: auto;
-  padding: 0 8px;
 }
 
 @container playback (min-width: 640px) {
