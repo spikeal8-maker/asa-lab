@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { runInNewContext } from 'node:vm';
+import { wiresAboveComponentBody } from '../circuit-presentation';
 import { describe, expect, it } from 'vitest';
 import type { SchematicComponent } from '../../api';
 import { terminalPosition } from '../component-catalog';
@@ -26,18 +26,6 @@ const manifest = JSON.parse(
 const owner = manifest.components.find((item) => item.componentId === L298N);
 if (!owner) throw new Error('L298N owner catalog entry is missing');
 
-function actualPaintPredicate() {
-  // Exercise the predicate from WorkbenchStage itself, without duplicating
-  // its conditions inside this test.
-  const match = stageSource.match(
-    /function wiresAboveComponentBody\(\{ kind, componentTypeId \}: SchematicComponent\): boolean \{([\s\S]*?)\n\}/,
-  );
-  if (!match) throw new Error('WorkbenchStage paint predicate was moved or renamed');
-  return runInNewContext(
-    `(function wiresAboveComponentBody({kind, componentTypeId}) {${match[1]}\n})`,
-  ) as (component: { kind: string; componentTypeId: string }) => boolean;
-}
-
 function expectedTerminal(
   xMm: number,
   yMm: number,
@@ -55,7 +43,7 @@ function expectedTerminal(
 
 describe('L298N P0B top-wire route in the actual ASA Lab Workbench (#1199)', () => {
   it('routes only the L298N body below wires, retaining existing exceptions', () => {
-    const predicate = actualPaintPredicate();
+    const predicate = wiresAboveComponentBody;
     expect(predicate({ kind: 'visual', componentTypeId: L298N })).toBe(true);
     expect(predicate({ kind: 'breadboard', componentTypeId: 'breadboard-large' })).toBe(true);
     expect(predicate({ kind: 'visual', componentTypeId: 'arduino-uno' })).toBe(true);

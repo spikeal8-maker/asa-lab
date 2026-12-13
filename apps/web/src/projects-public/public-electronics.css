@@ -1,0 +1,108 @@
+/* Loaded with the circuit itself. Shared stage and dialog styles size the controls. */
+.public-electronics-viewer {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+  background: #fff;
+}
+.public-electronics-viewer:fullscreen {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+}
+.public-electronics-tools {
+  grid-area: 1 / 1;
+}
+.public-electronics-tools button {
+  display: inline-flex;
+}
+.public-electronics-tools button svg {
+  flex: none;
+}
+.public-electronics-tools button:focus-visible {
+  outline: 2px solid var(--asa-cyan-600, #0879aa);
+  outline-offset: -2px;
+}
+.public-electronics-tools output {
+  width: 54px;
+  min-width: 7ch;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  font-size: 12px;
+}
+.public-electronics-secondary-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+.public-electronics-scene {
+  grid-area: 2 / 1;
+  display: block;
+  width: 100%;
+  touch-action: none;
+  cursor: grab;
+  background: #fff;
+  overscroll-behavior: contain;
+}
+.public-electronics-scene:active {
+  cursor: grabbing;
+}
+.public-electronics-scene:focus-visible {
+  outline: 3px solid var(--asa-cyan-600);
+  outline-offset: -4px;
+}
+.public-electronics-hint {
+  grid-area: 3 / 1;
+  margin: 0;
+  padding: 9px 12px;
+  color: #526d60;
+  background: white;
+  font-size: 12px;
+}
+
+:is(.project-playback-stage, .work-preview-tools, .public-project-detail)
+  .public-electronics-tools
+  button[data-testid='public-electronics-reset'],
+:is(.project-playback-stage, .work-preview-tools, .public-project-detail)
+  .public-electronics-tools
+  button[aria-expanded='true'] {
+  background: #e8f4fc;
+  color: #066ba2;
+}
+:is(.project-playback-stage, .work-preview-tools, .public-project-detail)
+  .public-electronics-tools
+  button.circuit-start {
+  background: #e5f3ee;
+  color: #176447;
+}
+:is(.project-playback-stage, .work-preview-tools, .public-project-detail)
+  .public-electronics-tools
+  button.circuit-stop {
+  background: #fdf0ef;
+  color: #ab3434;
+}
+.public-project-detail .public-electronics-tools {
+  min-height: 42px;
+}
+.public-project-detail .public-electronics-tools output {
+  width: 52px;
+  font-size: 11px;
+}
+@media (max-width: 600px) {
+  .public-electronics-tools {
+    position: relative;
+  }
+  .public-electronics-tools output {
+    flex: 0 0 46px;
+  }
+  .public-project-detail .public-electronics-tools {
+    min-height: 48px;
+  }
+  .public-project-detail .public-electronics-secondary-tools.is-open {
+    flex-grow: 1;
+    justify-content: space-between;
+    border-top: 1px solid #e2e9ee;
+  }
+}

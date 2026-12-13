@@ -81,6 +81,7 @@ export {
   ELECTRONICS_DISPLAY_LIMITS,
   PUBLIC_ELECTRONICS_PROPERTIES,
   PUBLIC_ELECTRONICS_EDITOR_PROPERTIES,
+  publicElectronicsDeviceInputs,
   validatePublicProjectDisplayArtifact,
   validateClassroomElectronicsSimulation,
   validateClassroomFreeElectronicsSimulation,

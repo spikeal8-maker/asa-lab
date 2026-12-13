@@ -10,6 +10,7 @@ import {
   publicArduinoBlocks,
   PUBLIC_ELECTRONICS_PROPERTIES,
   PUBLIC_ELECTRONICS_EDITOR_PROPERTIES,
+  publicElectronicsDeviceInputs,
   PUBLIC_THREE_D_NODE_FIELDS,
   PUBLIC_ROBOTICS_ROBOT_FIELDS,
   type PublicProjectDisplayArtifact,
@@ -122,15 +123,18 @@ function createElectronicsProjection(registry: ModuleRegistry, document: unknown
       };
       if (c.stateProperties && typeof c.stateProperties === 'object') {
         const properties = c.stateProperties as Record<string, unknown>;
+        const physicalKeys = [
+          ...PUBLIC_ELECTRONICS_PROPERTIES,
+          ...publicElectronicsDeviceInputs(c.kind, c.componentTypeId),
+        ];
         if (
           Object.keys(properties).some(
             (key) =>
-              !PUBLIC_ELECTRONICS_PROPERTIES.includes(key) &&
-              !PUBLIC_ELECTRONICS_EDITOR_PROPERTIES.includes(key),
+              !physicalKeys.includes(key) && !PUBLIC_ELECTRONICS_EDITOR_PROPERTIES.includes(key),
           )
         )
           return null;
-        const projected = pick(properties, PUBLIC_ELECTRONICS_PROPERTIES);
+        const projected = pick(properties, physicalKeys);
         // Only the saved sketch may supply the read-only block graph.
         delete projected.arduinoBlocks;
         if (['blocks', 'blocks-text'].includes(String(properties.arduinoCodeMode))) {

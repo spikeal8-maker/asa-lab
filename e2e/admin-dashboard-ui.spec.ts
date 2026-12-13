@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import { PNG } from 'pngjs';
+import { expectFullCodePane, savedButtonCircuit } from './fixtures/electronics-preview';
 import { adminDashboardFixture } from '../apps/web/src/admin/testing/admin-dashboard.fixture';
 import {
   crmProfileFixture,
@@ -403,34 +404,18 @@ async function fixture(page: Page) {
           updatedAt: '2026-10-26T10:00:00Z',
           document: { ...createEmptyThreeDDocument(), nodes: [createThreeDNode('box', 'housing')] },
         });
-      if (path.includes('/projects/'))
+      if (path.includes('/projects/')) {
+        const projectId = '20000000-0000-4000-8000-000000000003';
         return reply({
-          projectId: '20000000-0000-4000-8000-000000000003',
+          projectId,
           title: 'Полная учебная работа по электронике',
           module: 'electronics',
           revision: 3,
           source: url.searchParams.has('versionId') ? 'saved_version' : 'draft',
           updatedAt: '2026-10-25T10:00:00Z',
-          document: {
-            schemaVersion: 4,
-            viewport: { x: 0, y: 0, zoom: 1 },
-            simulation: { running: false, maxIterations: 24 },
-            connections: [],
-            components: [
-              {
-                id: 'board',
-                kind: 'visual',
-                componentTypeId: 'arduino-uno',
-                position: { x: 0, y: 0 },
-                value: 5,
-                stateProperties: {
-                  arduinoSource:
-                    '// Полное сохранённое содержимое\nvoid setup() {}\nvoid loop() {}',
-                },
-              },
-            ],
-          },
+          ...savedButtonCircuit(projectId, 3),
         });
+      }
       return reply(
         url.searchParams.has('classroomId')
           ? {
@@ -1250,8 +1235,39 @@ for (const width of [1440, 1024, 390, 320]) {
     await expect(
       preview.getByRole('heading', { name: 'Полная учебная работа по электронике' }),
     ).toBeInViewport();
-    await preview.getByRole('button', { name: 'Код', exact: true }).click();
+    const toolbar = preview
+      .locator('.work-preview-head')
+      .getByRole('toolbar', { name: 'Просмотр схемы' });
+    await expect(toolbar.getByRole('button', { name: 'Перезапустить схему' })).toBeInViewport();
+    await expect(toolbar.getByRole('button', { name: 'Остановить' })).toBeVisible();
+    const board = preview.getByTestId('public-electronics-scene');
+    await expect(board).toBeInViewport();
+    await expect(preview.getByTestId('public-electronics-component')).toHaveCount(4);
+    const input = preview.getByTestId('public-input-b');
+    const brightness = async () =>
+      Number(
+        await preview
+          .locator('[data-component-id="l"] [data-led-brightness]')
+          .first()
+          .getAttribute('data-led-brightness'),
+      );
+    await expect(input).toBeVisible();
+    await input.focus();
+    await page.keyboard.down('Space');
+    try {
+      await expect.poll(brightness).toBeGreaterThan(0);
+      await preview.screenshot({ path: `${evidence}/crm-electronics-${width}.png` });
+    } finally {
+      await page.keyboard.up('Space');
+    }
+    await expect.poll(brightness).toBe(0);
+    const fit = await board.getAttribute('viewBox');
+    await board.hover();
+    await page.mouse.wheel(0, -150);
+    await expect(board).not.toHaveAttribute('viewBox', fit!);
+    await toolbar.getByRole('button', { name: 'Код', exact: true }).click();
     await expect(preview.locator('code')).toContainText('void setup()');
+    await expectFullCodePane(preview.locator('.public-electronics-code'));
     await page.keyboard.press('Escape');
     await expect(preview).toBeVisible();
     await expect(preview.locator('pre.crm-document')).toHaveCount(0);
@@ -1270,6 +1286,9 @@ for (const width of [1440, 1024, 390, 320]) {
     await page.keyboard.press('Escape');
     await expect(preview).toHaveCount(0);
     await expect(open).toBeFocused();
+    await expect
+      .poll(() => page.workers().filter((w) => w.url().includes('simulation.worker')).length)
+      .toBe(0);
     const model = account.getByRole('button', { name: 'Предпросмотр работы Корпус датчика' });
     await model.click();
     const scene = preview.getByTestId('three-d-presentation');

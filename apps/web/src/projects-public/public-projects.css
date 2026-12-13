@@ -1109,21 +1109,6 @@
 .public-project-detail .public-project-heading {
   gap: 6px;
 }
-.public-electronics-viewer {
-  overflow: hidden;
-  border: 1px solid #cddbd8;
-  border-radius: 14px;
-  background: #fff;
-}
-.public-electronics-viewer:fullscreen {
-  background: #fff;
-  width: 100%;
-  height: 100%;
-  overflow: auto;
-}
-.public-electronics-viewer:fullscreen .public-electronics-scene {
-  height: calc(100svh - 130px);
-}
 .public-electronics-code {
   padding: 10px 12px;
   background: white;
@@ -1137,56 +1122,6 @@
   font-size: 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-.public-electronics-tools {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 10px 12px;
-  background: white;
-  border-bottom: 1px solid #dce7e2;
-}
-.public-electronics-tools > span {
-  flex: 1 1 160px;
-  color: #426456;
-  font-size: 13px;
-}
-.public-electronics-tools button {
-  min-width: 44px;
-  padding: 8px 12px;
-  border: 1px solid #ceddd6;
-  border-radius: 8px;
-  background: white;
-  color: #234e3d;
-  cursor: pointer;
-}
-.public-electronics-tools output {
-  width: 54px;
-  text-align: center;
-  font-size: 12px;
-}
-.public-electronics-scene {
-  display: block;
-  width: 100%;
-  height: clamp(300px, calc(100svh - 360px), 620px);
-  touch-action: none;
-  cursor: grab;
-  background: radial-gradient(#dce8e1 1px, transparent 1px) 0 0 / 20px 20px;
-}
-.public-electronics-scene:active {
-  cursor: grabbing;
-}
-.public-electronics-scene:focus-visible {
-  outline: 3px solid var(--asa-cyan-600);
-  outline-offset: -4px;
-}
-.public-electronics-hint {
-  margin: 0;
-  padding: 9px 12px;
-  color: #526d60;
-  background: white;
-  font-size: 12px;
 }
 .public-artifact-state {
   display: grid;
@@ -1204,27 +1139,6 @@
   }
   .public-project-detail .public-project-layout {
     gap: 12px;
-  }
-  .public-electronics-tools {
-    position: relative;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    padding: 8px 10px;
-  }
-  .public-electronics-tools > span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .public-electronics-tools output {
-    flex: 0 0 46px;
-  }
-  .public-electronics-scene {
-    height: clamp(280px, calc(100svh - 280px), 540px);
   }
   .public-project-commandbar {
     padding-block: 10px;
@@ -1353,9 +1267,6 @@
   :is(.public-electronics-viewer, .public-scratch-player, .publication-preview.is-detail) {
   border: 0;
   border-radius: 0;
-}
-.public-project-stage-column .public-electronics-scene {
-  height: clamp(320px, 45vw, 520px);
 }
 .public-project-stage-column .public-scratch-player:not(:fullscreen) iframe {
   height: auto;
@@ -1558,9 +1469,6 @@
   .public-project-detail-topline > .public-project-back {
     font-size: 12px;
   }
-  .public-project-stage-column .public-electronics-scene {
-    height: 340px;
-  }
   .public-project-stage-column .public-scratch-player:not(:fullscreen) iframe {
     min-height: 290px;
   }
@@ -1641,18 +1549,6 @@
 .public-project-detail .public-project-heading .public-project-actions {
   flex-wrap: wrap;
 }
-.public-electronics-viewer {
-  position: relative;
-}
-.public-electronics-viewer > .public-electronics-code {
-  position: absolute;
-  z-index: 3;
-  inset: 64px 0 0 auto;
-  width: min(400px, 100%);
-  overflow: auto;
-  border-left: 1px solid var(--asa-slate-200);
-  box-shadow: -8px 0 24px rgb(0 0 0 / 8%);
-}
 .public-electronics-code-heading {
   display: flex;
   align-items: center;
@@ -1679,31 +1575,6 @@
   .public-project-detail .public-project-heading .public-project-commandbar {
     justify-content: flex-start;
   }
-  .public-electronics-viewer > .public-electronics-code {
-    inset-block-start: 110px;
-  }
-}
-.public-electronics-viewer {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-.public-electronics-tools {
-  grid-area: 1 / 1;
-}
-.public-electronics-scene {
-  grid-area: 2 / 1;
-}
-.public-electronics-hint {
-  grid-area: 3 / 1;
-}
-.public-electronics-viewer > .public-electronics-code {
-  position: relative;
-  inset: auto;
-  grid-area: 2 / 1 / 3 / 2;
-  justify-self: end;
-  align-self: stretch;
-  min-width: 0;
-  max-height: 560px;
 }
 .public-electronics-code pre {
   width: 100%;
@@ -1850,9 +1721,6 @@
   font-weight: 500;
 }
 
-.public-electronics-viewer > .public-electronics-code {
-  width: min(440px, 100%);
-}
 .public-arduino-blocks {
   position: relative;
   width: 100%;
@@ -1873,49 +1741,6 @@
   stroke: none;
 }
 
-/* Compact viewing controls; secondary tools expand beneath the main row on phones. */
-.public-project-detail .public-electronics-tools {
-  justify-content: flex-start;
-  gap: 4px;
-  padding: 4px 8px;
-  min-height: 42px;
-}
-.public-project-detail .public-electronics-tools > span {
-  flex: 1;
-  font-size: 12px;
-}
-.public-electronics-secondary-tools {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  margin-left: auto;
-}
-.public-project-detail .public-electronics-tools button {
-  min-height: 32px;
-  min-width: 32px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  font-size: 13px;
-  line-height: 1.3;
-}
-.public-project-detail .public-electronics-tools button:hover {
-  background: #edf3f6;
-}
-.public-project-detail .public-electronics-tools [data-testid='public-electronics-start'] {
-  background: #e5f3ee;
-  color: #176447;
-  font-weight: 600;
-}
-.public-project-detail .public-electronics-tools output {
-  width: 44px;
-  font-size: 11px;
-}
-.public-project-detail .public-electronics-more,
-.public-code-label-short {
-  display: none;
-}
 .public-project-detail .public-project-heading .public-project-commandbar .publication-like-button {
   min-height: 40px;
   min-width: 66px;
@@ -1972,41 +1797,6 @@
     font-size: 21px;
     line-height: 1.3;
   }
-  .public-project-detail .public-electronics-tools {
-    min-height: 48px;
-    padding: 2px 6px;
-    justify-content: flex-start;
-  }
-  .public-project-detail .public-electronics-tools button {
-    min-height: 44px;
-    padding: 6px 10px;
-  }
-  .public-project-detail .public-electronics-more {
-    display: block;
-    margin-left: auto;
-    min-width: 44px;
-  }
-  .public-project-detail .public-electronics-secondary-tools {
-    display: none;
-  }
-  .public-project-detail .public-electronics-secondary-tools.is-open {
-    display: flex;
-    flex: 1 1 100%;
-    justify-content: space-between;
-    border-top: 1px solid #e2e9ee;
-  }
-  .public-electronics-secondary-tools button {
-    min-width: 38px;
-  }
-  .public-code-label-full {
-    display: none;
-  }
-  .public-code-label-short {
-    display: inline;
-  }
-  .public-project-detail .public-electronics-scene {
-    height: 290px;
-  }
   .public-project-detail .public-project-sidebar {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
@@ -2014,11 +1804,6 @@
   .public-project-detail .public-project-authorline {
     padding-bottom: 14px;
     border-bottom: 1px solid #e2e9ee;
-  }
-  .public-electronics-viewer > .public-electronics-code {
-    width: 100%;
-    max-height: none;
-    padding: 12px;
   }
   .public-arduino-blocks {
     height: 340px;

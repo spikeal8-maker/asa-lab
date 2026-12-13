@@ -89,34 +89,40 @@ export function useArduinoProgramPreview(boards: readonly PreviewBoard[]) {
             ×
           </button>
         </div>
-        {boards.map((board, index) => {
-          const name = boards.length > 1 ? `Плата ${index + 1} · ${board.name}` : board.name;
-          const code = (
-            <pre role="region" aria-label={name} tabIndex={0}>
-              <code>{board.source}</code>
-            </pre>
-          );
-          return (
-            <div key={board.id}>
-              {boards.length > 1 && <h3>{name}</h3>}
-              {board.mode === 'text' ? (
-                code
-              ) : board.workspace ? (
-                <Suspense fallback={<p role="status">Загружаем блоки…</p>}>
-                  <Blocks value={board.workspace} scope={board.scope} controlsHost={headerTools} />
-                </Suspense>
-              ) : (
-                <p role="status">В этой версии отсутствует сохранённая схема блоков.</p>
-              )}
-              {board.mode === 'blocks-text' && board.source && (
-                <details>
-                  <summary>Сгенерированный текст</summary>
-                  {code}
-                </details>
-              )}
-            </div>
-          );
-        })}
+        <div className="arduino-program-content">
+          {boards.map((board, index) => {
+            const name = boards.length > 1 ? `Плата ${index + 1} · ${board.name}` : board.name;
+            const code = (
+              <pre role="region" aria-label={name} tabIndex={0}>
+                <code>{board.source}</code>
+              </pre>
+            );
+            return (
+              <div key={board.id} className="arduino-program-board">
+                {boards.length > 1 && <h3>{name}</h3>}
+                {board.mode === 'text' ? (
+                  code
+                ) : board.workspace ? (
+                  <Suspense fallback={<p role="status">Загружаем блоки…</p>}>
+                    <Blocks
+                      value={board.workspace}
+                      scope={board.scope}
+                      controlsHost={headerTools}
+                    />
+                  </Suspense>
+                ) : (
+                  <p role="status">В этой версии отсутствует сохранённая схема блоков.</p>
+                )}
+                {board.mode === 'blocks-text' && board.source && (
+                  <details>
+                    <summary>Сгенерированный текст</summary>
+                    {code}
+                  </details>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </aside>
     ) : null;
   return { button, panel, onKeyDown };

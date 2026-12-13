@@ -1,11 +1,9 @@
 import { randomUUID, createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { PNG } from 'pngjs';
 import { expect, test as base, type BrowserContext, type Page } from '@playwright/test';
-import type {
-  ElectronicsDocument,
-  SchematicComponent,
-} from '../contexts/electronics/domain/document';
+import type { ElectronicsDocument } from '../contexts/electronics/domain/document';
+import { circuit, expectFullCodePane } from './fixtures/electronics-preview';
 import { e2eAdminPool, seedTeacher } from './seed';
 import { loginWithOrganization } from './organization-login';
 import { restoreNativeChromiumFocus } from './native-chromium-focus';
@@ -56,9 +54,6 @@ const test = base.extend<object, { authorStorageState: AuthorStorageState }>({
 test.use({ headless: false });
 
 const EVIDENCE = 'e2e/artifacts/public-projects/electronics-viewer/player';
-const catalog = JSON.parse(
-  readFileSync('apps/web/public/assets/electronics/component-database/catalog.json', 'utf8'),
-) as { components: { componentId: string; pins: { id: string }[] }[] };
 const origin = (page: Page) => ({ origin: new URL(page.url()).origin });
 interface ElectricalReceipt {
   workerId: number;
@@ -191,82 +186,6 @@ function changedNativePixels(low: PNG, high: PNG): number {
       changed++;
   expect(changed).toBeGreaterThan(4);
   return changed;
-}
-function circuit(mode: 'passive' | 'button' | 'blink' | 'blocks'): ElectronicsDocument {
-  const component = (
-    id: string,
-    kind: SchematicComponent['kind'],
-    type: string,
-    x: number,
-    y: number,
-    value: number,
-    properties = {},
-  ): SchematicComponent => ({
-    id,
-    kind,
-    componentTypeId: type,
-    variantId: type,
-    position: { x, y },
-    value,
-    pinIds: catalog.components.find((c) => c.componentId === type)!.pins.map((p) => p.id),
-    stateProperties: properties,
-  });
-  const source =
-    mode === 'button'
-      ? 'void setup(){pinMode(2,INPUT_PULLUP);pinMode(13,OUTPUT);}void loop(){if(digitalRead(2)==LOW){digitalWrite(13,HIGH);}else{digitalWrite(13,LOW);}delay(10);}'
-      : 'void setup(){pinMode(13,OUTPUT);}void loop(){digitalWrite(13,HIGH);delay(500);digitalWrite(13,LOW);delay(500);}';
-  const components: SchematicComponent[] = [
-    mode === 'passive'
-      ? component('s', 'source', 'battery-holder-aa-2', 100, 100, 3, { cells: 2 })
-      : component(
-          's',
-          'visual',
-          'arduino-uno',
-          80,
-          100,
-          5,
-          mode === 'blocks'
-            ? undefined
-            : { arduinoSource: source, arduinoCodeMode: 'text', arduinoWorkspace: '' },
-        ),
-    component('r', 'resistor', 'resistor-axial', 520, 140, 330, {
-      tolerancePercent: 5,
-      resistanceUnit: 'Ом',
-      powerRatingWatt: 0.25,
-    }),
-    component('l', 'led', 'led-5mm', 720, 140, 2, { ledColour: 'red' }),
-  ];
-  const ends: string[][] = [
-    ['s', mode === 'passive' ? 'BAT+' : 'd13', 'r', 'lead-1'],
-    ['r', 'lead-2', 'l', 'anode'],
-    ['l', 'cathode', 's', mode === 'passive' ? 'BAT-' : 'power-gnd-1'],
-  ];
-  if (mode === 'passive' || mode === 'button') {
-    components.push({
-      ...component('b', 'button', 'button-tactile-6mm', 440, 330, 0),
-      state: false,
-      internalConnections: [
-        ['SW-A1', 'SW-A2'],
-        ['SW-B1', 'SW-B2'],
-      ],
-    });
-    if (mode === 'passive') {
-      ends[0] = ['s', 'BAT+', 'b', 'SW-A1'];
-      ends.push(['b', 'SW-B1', 'r', 'lead-1']);
-    } else ends.push(['s', 'd2', 'b', 'SW-A1'], ['b', 'SW-B1', 's', 'power-gnd-1']);
-  }
-  return {
-    schemaVersion: 4,
-    components,
-    connections: ends.map(([from, a, to, b], i) => ({
-      id: `w${i}`,
-      from: { componentId: from!, terminal: a! },
-      to: { componentId: to!, terminal: b! },
-      color: '#149447',
-    })),
-    viewport: { x: 0, y: 0, zoom: 1 },
-    simulation: { running: false, maxIterations: 24 },
-  };
 }
 async function setup(page: Page, document: ElectronicsDocument) {
   // The worker fixture supplied the one normally authenticated author session.
@@ -575,7 +494,12 @@ for (const mode of ['passive', 'button', 'blink', 'blocks'] as const) {
         expect(artifact.components[0].stateProperties.arduinoSource).toBe(
           draft.document.components[0]!.stateProperties?.arduinoSource,
         );
-      expect(workers).toEqual([]);
+      await expect(guest.getByTestId('public-electronics-start')).toHaveAccessibleName(
+        'Остановить',
+      );
+      await expect(guest.getByTestId('public-electronics-reset')).toHaveAccessibleName(
+        'Перезапустить схему',
+      );
       await guest.getByTestId('public-electronics-viewer').evaluate((viewer) => {
         // Keep observing the real nodes after SPA removal as well: a stale
         // presenter mutating a detached native vector is still a late commit.
@@ -593,8 +517,8 @@ for (const mode of ['passive', 'button', 'blink', 'blocks'] as const) {
           ],
         });
       });
+      // Observe a fresh solved sample without sending a start gesture.
       const runStarted = await mark(guest);
-      await guest.getByTestId('public-electronics-start').click();
       await expect.poll(() => workers.length).toBe(1);
       expect(workers[0]).toMatch(/simulation\.worker-/);
       const brightness = () =>
@@ -790,6 +714,7 @@ for (const mode of ['passive', 'button', 'blink', 'blocks'] as const) {
         await expect
           .poll(() => guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
           .toBe(true);
+        if (mode === 'blink') await expectFullCodePane(guest.locator('.public-electronics-code'));
         await guest.screenshot({ path: `${EVIDENCE}/${mode}-${width}.png` });
       }
       await guest.getByTestId('public-electronics-zoom-in').click();
@@ -808,7 +733,8 @@ for (const mode of ['passive', 'button', 'blink', 'blocks'] as const) {
       await expect
         .poll(async () => (await readProof(guest)).electrical.at(-1)?.horizon ?? -1)
         .toBeGreaterThan(beforeFullscreen.horizon);
-      await guest.getByRole('button', { name: 'На весь экран', exact: true }).click();
+      if (mode === 'blink') await expectFullCodePane(guest.locator('.public-electronics-code'));
+      await guest.getByRole('button', { name: 'Выйти из полного экрана', exact: true }).click();
       await expect.poll(() => guest.evaluate(() => document.fullscreenElement === null)).toBe(true);
       const afterFullscreen = (await readProof(guest)).electrical.at(-1)!;
       expect({
@@ -820,11 +746,19 @@ for (const mode of ['passive', 'button', 'blink', 'blocks'] as const) {
       });
       expect(afterFullscreen.horizon).toBeGreaterThan(beforeFullscreen.horizon);
       expect(await readProof(guest)).toMatchObject({ created: 1, terminated: 0 });
-      await expect(guest.getByTestId('public-electronics-start')).toHaveText('Остановить');
+      await expect(guest.getByTestId('public-electronics-start')).toHaveAccessibleName(
+        'Остановить',
+      );
+      const scene = guest.getByTestId('public-electronics-scene');
+      await scene.press('+');
+      const zoomed = await scene.getAttribute('viewBox');
       await guest.getByTestId('public-electronics-reset').click();
-      await expect(guest.getByTestId('public-electronics-start')).toHaveText('Запустить');
-      await guest.getByTestId('public-electronics-start').click();
       await expect.poll(() => workers.length).toBe(2);
+      await expect(scene).toHaveAttribute('viewBox', zoomed!);
+      await expect(guest.getByTestId('public-electronics-start')).toHaveAccessibleName(
+        'Остановить',
+      );
+      expect(await readProof(guest)).toMatchObject({ created: 2, terminated: 1 });
       await expect
         .poll(async () => {
           const sample = (await readProof(guest)).electrical.at(-1);
@@ -835,7 +769,9 @@ for (const mode of ['passive', 'button', 'blink', 'blocks'] as const) {
       const focusInfrastructure = await restoreNativeChromiumFocus(guest);
       await expect.poll(() => guest.evaluate(() => document.visibilityState)).toBe('visible');
       await expect.poll(() => guest.evaluate(() => document.hasFocus())).toBe(true);
-      await expect(guest.getByTestId('public-electronics-start')).toHaveText('Остановить');
+      await expect(guest.getByTestId('public-electronics-start')).toHaveAccessibleName(
+        'Остановить',
+      );
       // Real foreground-tab transition supplies native visibility/focus events;
       // fail visibly if this browser cannot exercise background visibility.
       const backgroundAt = await mark(guest);
@@ -862,7 +798,7 @@ for (const mode of ['passive', 'button', 'blink', 'blocks'] as const) {
       ).toBe(true);
       await guest.bringToFront();
       await foreground.close();
-      await expect(guest.getByTestId('public-electronics-start')).toHaveText('Запустить');
+      await expect(guest.getByTestId('public-electronics-start')).toHaveAccessibleName('Запустить');
       await guest.getByTestId('public-electronics-start').click();
       await expect.poll(() => workers.length).toBe(3);
       await expect
@@ -873,7 +809,9 @@ for (const mode of ['passive', 'button', 'blink', 'blocks'] as const) {
         .toBe(true);
       // Navigate through the real SPA link while still running, retaining the
       // observer document; a full page.goto would only prove browser teardown.
-      await expect(guest.getByTestId('public-electronics-start')).toHaveText('Остановить');
+      await expect(guest.getByTestId('public-electronics-start')).toHaveAccessibleName(
+        'Остановить',
+      );
       await guest.locator('a.public-project-back').click();
       await expect(guest.getByTestId('public-electronics-viewer')).toHaveCount(0);
       await expect.poll(async () => (await readProof(guest)).terminated).toBe(3);

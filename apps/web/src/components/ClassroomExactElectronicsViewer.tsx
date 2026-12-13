@@ -121,11 +121,9 @@ export default function ClassroomExactElectronicsViewer({
 
   return (
     <CircuitBoundary fallback={savedFallback} message={unavailableMessage}>
-      <ClassroomElectronicsSimulationScene
-        source={simulation}
-        programs={programs}
-        onUnavailable={() => setStatus('failed')}
-      />
+      {/* A calculation failure leaves the validated diagram and saved code
+          available. Only a rendering failure replaces them with the snapshot. */}
+      <ClassroomElectronicsSimulationScene source={simulation} programs={programs} />
     </CircuitBoundary>
   );
 }

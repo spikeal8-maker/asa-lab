@@ -240,6 +240,26 @@
       loaded = true;
       readyReported = true;
       shell.dataset.editorState = 'ready';
+      // Green flag for a loaded read-only publication or review. The editor,
+      // device extensions and network integrations keep their explicit start.
+      const extensions = bootstrap.projectJson?.extensions;
+      if (
+        session.mode === 'player' &&
+        session.assetScope === 'publication' &&
+        Array.isArray(extensions) &&
+        extensions.every((id) => id === 'pen' || id === 'music') &&
+        vm &&
+        typeof vm.start === 'function' &&
+        typeof vm.greenFlag === 'function'
+      ) {
+        try {
+          vm.start();
+          vm.greenFlag();
+        } catch {
+          // A blocked automatic start leaves the native green flag available.
+          stopped();
+        }
+      }
       onReady();
     };
 
