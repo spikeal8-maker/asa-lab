@@ -9,7 +9,7 @@ import { aiAttachmentImageFixture } from './ai-attachments/validation.fixture';
 
 const URL = 'https://example.org/article';
 const signal = () => new AbortController().signal;
-function fixture(pagesLimit = 1, admission = 'ready', blocked: string[] = []) {
+function fixture(pagesLimit = 1, admission = 'ready', blocked: string[] = [], visionResults = 2) {
   const query = vi.fn(async (sql: string) => {
     const policy = aiToolPolicyQueryFixture(sql);
     if (policy) return policy;
@@ -25,6 +25,7 @@ function fixture(pagesLimit = 1, admission = 'ready', blocked: string[] = []) {
             blocked_domains: blocked,
             results_limit: 6,
             pages_limit: pagesLimit,
+            vision_results: visionResults,
             page_char_limit: 2500,
           },
         ],
@@ -141,6 +142,12 @@ describe('explicit page URLs', () => {
       [],
     );
     read.mockClear();
+    const linksOnly = fixture(1, 'ready', [], 0);
+    expect(await linksOnly.service.pageImageInput(evidence, signal(), 4, 12000000)).toEqual({
+      raw: [],
+      urls: [],
+      context: expect.stringContaining('Изображения не переданы'),
+    });
     expect((await f.service.pageImageInput(evidence, signal(), 0, 12000000)).raw).toEqual([]);
     expect(read).not.toHaveBeenCalled();
   });
