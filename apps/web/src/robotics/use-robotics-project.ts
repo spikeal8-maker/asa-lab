@@ -219,6 +219,25 @@ export function useRoboticsSource(
     },
     [publish],
   );
+  const loadStudioTask = useCallback(
+    (make: (project: RoboticsProject) => ReturnType<typeof parseRoboticsProject>) => {
+      if (runningRef.current || mechanicalLock.current) return false;
+      flushProgram();
+      try {
+        const result = make(sourceRef.current);
+        if (!result.ok) {
+          setNotice(result.message);
+          return false;
+        }
+        replaceProgram(() => publish(result.project));
+        return true;
+      } catch (error) {
+        setNotice(messageOf(error));
+        return false;
+      }
+    },
+    [flushProgram, publish, replaceProgram],
+  );
   const setWorld = useCallback(
     (world: RoboticsWorldDocument): boolean => {
       if (runningRef.current || mechanicalLock.current) {
@@ -368,6 +387,7 @@ export function useRoboticsSource(
     robotProject,
     getCurrentProject,
     getCurrentDocument,
+    loadStudioTask,
     setWorld,
     setStudioAssembly,
     lockAssembly,
@@ -407,6 +427,9 @@ export interface RoboticsProjectController {
   readonly robotProject: RoboticsProject;
   readonly getCurrentProject: () => RoboticsProject;
   readonly hasUnsavedChanges: () => boolean;
+  readonly loadStudioTask: (
+    make: (project: RoboticsProject) => ReturnType<typeof parseRoboticsProject>,
+  ) => boolean;
   readonly setWorld: (world: RoboticsWorldDocument) => boolean;
   readonly lockAssembly: (active: boolean) => void;
   readonly setStudioAssembly: (value: StudioAssemblyDocument) => boolean;

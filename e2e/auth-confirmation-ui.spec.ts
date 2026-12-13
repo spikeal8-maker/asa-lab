@@ -687,18 +687,29 @@ for (const width of [1440, 1024, 390, 320]) {
       expect(loginBox!.x + loginBox!.width).toBeLessThanOrEqual(menuBox!.x);
       await menu.locator('summary').click();
       await expect(menu.getByRole('link', { name: 'Инструменты', exact: true })).toBeVisible();
+      await expect(menu.getByRole('link', { name: 'Проекты', exact: true })).toHaveAttribute(
+        'href',
+        '/#/explore',
+      );
       await expect(
         menu.getByRole('button', { name: 'Создать аккаунт', exact: true }),
       ).toBeVisible();
       await expect(menu.getByRole('button', { name: 'Войти', exact: true })).toHaveCount(0);
       await menu.locator('summary').click();
+    } else {
+      await expect(header.getByRole('link', { name: 'Проекты', exact: true })).toHaveAttribute(
+        'href',
+        '/#/explore',
+      );
     }
     const hero = page.locator('.public-home-hero');
     await expect(hero.getByRole('button', { name: 'Создать аккаунт', exact: true })).toBeVisible();
-    await expect(hero.getByRole('link', { name: 'Смотреть проекты', exact: true })).toHaveAttribute(
-      'href',
-      '#community',
-    );
+    const browse = page.getByRole('link', { name: 'Смотреть проекты', exact: true });
+    await expect(browse).toHaveCount(2);
+    for (const link of await browse.all()) await expect(link).toHaveAttribute('href', '/#/explore');
+    await expect(
+      page.locator('.public-home-footer').getByRole('link', { name: 'Проекты', exact: true }),
+    ).toHaveAttribute('href', '/#/explore');
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       .toBe(true);
@@ -733,6 +744,14 @@ for (const width of [1440, 1024, 390, 320]) {
       await expect(login).toBeVisible();
       await expect(login).toBeInViewport();
       await expect(login).toHaveAttribute('href', '/#/sign-in');
+      await expect(
+        page
+          .locator('.seo-fallback .seo-actions')
+          .getByRole('link', { name: 'Смотреть проекты', exact: true }),
+      ).toHaveAttribute('href', '/#/explore');
+      await expect(page.locator('.seo-fallback .seo-header a[href="/#/explore"]')).toHaveText(
+        'Проекты',
+      );
       const box = await login.boundingBox();
       expect(box!.width).toBeGreaterThanOrEqual(44);
       expect(box!.height).toBeGreaterThanOrEqual(44);

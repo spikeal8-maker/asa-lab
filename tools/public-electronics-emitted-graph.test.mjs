@@ -13,11 +13,12 @@ import { fileURLToPath } from 'node:url';
 const checker = fileURLToPath(new URL('./public-electronics-emitted-graph.mjs', import.meta.url));
 const entry = 'src/projects-public/ElectronicsPublicationScene.tsx';
 
-test('canonical Worker admission includes the pure Arduino stable-loop helper, not editor modules', () => {
+test('canonical Worker admission lists the exact Arduino clock and stable-loop helpers', () => {
   const admission = JSON.parse(
     readFileSync(new URL('./public-electronics-worker-modules.json', import.meta.url), 'utf8'),
   );
   assert.equal(admission.format, 'asa-public-electronics-worker-admission-v1');
+  assert.ok(admission.modules.includes('contexts/electronics/domain/arduino-clock-admission.ts'));
   assert.ok(admission.modules.includes('contexts/electronics/domain/arduino-stable-loop.ts'));
   assert.ok(admission.modules.includes('contexts/electronics/domain/arduino-program-runtime.ts'));
   assert.equal(new Set(admission.modules).size, admission.modules.length);
@@ -84,6 +85,7 @@ for (const corruption of [
   'worker-revision',
   'worker-authoring',
   'worker-unknown-domain',
+  'worker-unknown-clock',
   'worker-escaped-import',
 ]) {
   test(`rejects ${corruption} in separately emitted Worker evidence`, () => {
@@ -102,6 +104,11 @@ for (const corruption of [
       if (corruption === 'worker-unknown-domain')
         worker.modules.push({
           id: 'contexts/electronics/domain/unapproved-runtime.ts',
+          renderedLength: 20,
+        });
+      if (corruption === 'worker-unknown-clock')
+        worker.modules.push({
+          id: 'contexts/electronics/domain/arduino-clock-admission-extra.ts',
           renderedLength: 20,
         });
       if (corruption === 'worker-escaped-import') worker.imports.push('../escape.js');

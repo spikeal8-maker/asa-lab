@@ -305,8 +305,17 @@ describe('owner-reference Electronics presentation contract', () => {
       'calculateLiveSimulation(runtimeDocument, persistedResult, true',
     );
     expect(projectStateSource).not.toContain('prepareLiveSimulationStart(document)');
-    expect(controllerModuleSource).toContain('warmProductionAsset(');
-    expect(controllerModuleSource).toContain('calculateSimulationPreflight(runningDocument)');
+    const stoppedSource = readFileSync(
+      resolve(electronicsRoot, 'stopped-simulation-preflight.ts'),
+      'utf8',
+    );
+    expect(stoppedSource).toContain('warmProductionAsset(');
+    expect(stoppedSource).not.toContain('calculateSimulationPreflight(');
+    expect(controllerModuleSource).toContain('useStoppedSimulationPreflight(');
+    expect(controllerModuleSource).toContain(
+      'useStoppedLedWarmup(document, stoppedPreflight.result)',
+    );
+    expect(controllerModuleSource).not.toContain('calculateSimulationPreflight(');
     expect(controllerModuleSource).toContain('applyRuntimeComponentOverrides(');
     expect(controllerModuleSource).toContain('setRuntimeComponentOverride(');
     expect(projectStateSource).not.toContain('persist(start.document');

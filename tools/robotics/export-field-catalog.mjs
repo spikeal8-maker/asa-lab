@@ -20,9 +20,20 @@ if (createHash('sha256').update(source).digest('hex') !== sha256) {
 
 const stamps = {
   'stamp-straight': 'tile-straight',
+  'stamp-straight-inverse': 'tile-straight-inverse',
   'stamp-turn': 'tile-curve',
-  'stamp-t-junction': 'tile-tjunction',
+  'stamp-turn-inverse': 'tile-curve-inverse',
   'stamp-cross': 'tile-cross',
+  'stamp-cross-inverse': 'tile-cross-inverse',
+  'stamp-t-junction': 'tile-tjunction',
+  'stamp-t-junction-inverse': 'tile-tjunction-inverse',
+  'stamp-diagonal': 'tile-diagonal',
+  'stamp-diagonal-inverse': 'tile-diagonal-inverse',
+  'stamp-edge-corner': 'tile-edge-corner',
+  'stamp-edge-corner-inverse': 'tile-edge-corner-inverse',
+  'stamp-zone-start': 'zone-start',
+  'stamp-zone-checkpoint': 'zone-checkpoint',
+  'stamp-zone-finish': 'zone-finish',
 };
 const width = 180,
   height = 192,
@@ -120,7 +131,11 @@ try {
         context.drawImage(image, x + (width - w) / 2, y + (height - h) / 2, w, h);
         context.restore();
       }
-      return canvas.toDataURL('image/webp', 0.94);
+      for (const quality of [0.94, 0.92, 0.9, 0.88, 0.86]) {
+        const image = canvas.toDataURL('image/webp', quality);
+        if (image.length < 160 * 1024) return image;
+      }
+      throw new Error('Field atlas exceeds 120 KiB');
     },
     { objects, frames, ids, width, height, columns, rows },
   );

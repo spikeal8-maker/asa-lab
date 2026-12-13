@@ -9,18 +9,13 @@ import { resolve } from 'node:path';
 import { chromium } from '@playwright/test';
 const require = createRequire(import.meta.url);
 const { build } = createRequire(require.resolve('vite'))('esbuild');
-const alias = {
-  '@asa-lab/electronics/simulation': resolve('contexts/electronics/simulation.ts'),
-  '@asa-lab/electronics/engine': resolve('contexts/electronics/engine.ts'),
-  '@asa-lab/electronics': resolve('contexts/electronics/index.ts'),
-};
 const worker = await build({
   entryPoints: ['apps/web/src/electronics/simulation.worker.ts'],
   bundle: true,
   write: false,
   format: 'esm',
   platform: 'browser',
-  alias,
+  tsconfig: resolve('tsconfig.base.json'),
 });
 const source = `int total=0;void setup(){pinMode(13,OUTPUT);Serial.begin(9600);
 for(int i=0;i<3;i++){if(i==1)continue;for(int j=0;j<3;j++){
@@ -140,7 +135,7 @@ window.fixture={dispose:()=>controller.dispose(),advance:h=>controller.update(cu
   write: false,
   format: 'iife',
   platform: 'browser',
-  alias,
+  tsconfig: resolve('tsconfig.base.json'),
 });
 const output = resolve('test-results/arduino-loops');
 await mkdir(output, { recursive: true });

@@ -16,12 +16,7 @@ const opts = {
   format: 'iife',
   jsx: 'automatic',
   loader: { '.css': 'empty', '.svg': 'dataurl', '.png': 'dataurl' },
-  alias: Object.fromEntries(
-    ['', '/rendering', '/simulation', '/engine'].map((suffix) => [
-      '@asa-lab/electronics' + suffix,
-      resolve('contexts/electronics/' + (suffix.slice(1) || 'index') + '.ts'),
-    ]),
-  ),
+  tsconfig: resolve('tsconfig.base.json'),
   define: {
     'process.env.NODE_ENV': '"production"',
     'import.meta.env': '{}',

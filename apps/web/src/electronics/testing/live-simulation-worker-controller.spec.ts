@@ -1283,6 +1283,44 @@ describe('Arduino wake reservation', () => {
     controller.dispose();
   });
 
+  it('uses the current presentation ceiling if an early wake cannot be rearmed', async () => {
+    const { controller, executor, tick, scheduleArduinoWake, setHorizon, complete } = await start();
+    try {
+      tick(29_200);
+      const wake = scheduleArduinoWake.mock.calls[0]![1];
+      expect(executor.advances).toHaveLength(3);
+      // The incoming host clock now caps the next dispatch below the old poll.
+      setHorizon(28_500);
+      scheduleArduinoWake.mockImplementationOnce(() => null);
+      wake();
+      expect(executor.advances).toHaveLength(4);
+      expect(executor.advances.at(-1)!.requestedHorizonMicroseconds).toBe(28_500);
+      const accepted = await complete();
+      expect(accepted.committedHorizonMicroseconds).toBe(28_500);
+      wake();
+      expect(executor.advances).toHaveLength(4);
+    } finally {
+      controller.dispose();
+    }
+  });
+
+  it('does not request new work when an early wake loses all uncommitted host demand', async () => {
+    const { controller, executor, tick, scheduleArduinoWake, setHorizon } = await start();
+    try {
+      tick(29_200);
+      const wake = scheduleArduinoWake.mock.calls[0]![1];
+      setHorizon(19_000);
+      scheduleArduinoWake.mockImplementationOnce(() => null);
+      wake();
+      expect(executor.advances).toHaveLength(3);
+      expect(controller.committedHorizonMicroseconds).toBe(20_000);
+      tick(30_006);
+      expect(executor.advances.at(-1)!.requestedHorizonMicroseconds).toBe(30_006);
+    } finally {
+      controller.dispose();
+    }
+  });
+
   it('does not advance ahead of the host clock when a pending wake fires early', async () => {
     const { controller, executor, tick, scheduleArduinoWake, setHorizon } = await start();
     tick(27_000);

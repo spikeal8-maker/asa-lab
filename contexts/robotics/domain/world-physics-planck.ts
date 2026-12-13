@@ -1,4 +1,6 @@
+import { obstacleFootprints } from './world-terrain.js';
 /** Versioned mechanical adapter. Imported only by the lazy Robotics runtime subpath. */
+import { terrainHeight } from './world-terrain.js';
 import { World, Vec2, Box, Circle, MotorJoint, type Body } from 'planck';
 import {
   ROBOTICS_ACCURACY_PRESETS,
@@ -33,6 +35,7 @@ export interface RoboticsMechanicalSnapshot {
 }
 export function createPlanckRoboticsPhysics(source: RoboticsWorldV3Document): {
   read(): RoboticsMechanicalSnapshot;
+  sweepUpperServo(fromDegrees: number, toDegrees: number, seconds: number): void;
   step(leftMetersPerSecond: number, rightMetersPerSecond: number): RoboticsMechanicalSnapshot;
 } {
   const engine = new World({ gravity: Vec2(0, 0), allowSleep: false });
@@ -53,8 +56,10 @@ export function createPlanckRoboticsPhysics(source: RoboticsWorldV3Document): {
     restitution: number,
     resistance: number,
     spherical = false,
+    fixed = false,
   ): Body => {
-    const body = engine.createDynamicBody({
+    const body = engine.createBody({
+      type: fixed ? 'static' : 'dynamic',
       position: Vec2(position.xMeters * SCALE, position.yMeters * SCALE),
       angle: position.headingRadians,
       bullet: true,
@@ -67,6 +72,7 @@ export function createPlanckRoboticsPhysics(source: RoboticsWorldV3Document): {
         : new Circle(radius * SCALE),
       { density: mass / (area * SCALE ** 2), friction: contactFriction, restitution },
     );
+    if (fixed) return body;
     if (radius !== null)
       body.setMassData({
         mass,
@@ -126,6 +132,8 @@ export function createPlanckRoboticsPhysics(source: RoboticsWorldV3Document): {
           body.contactFrictionCoefficient,
           body.restitution,
           body.slidingFrictionCoefficient,
+          false,
+          body.kind === 'box' && body.fixed,
         ),
       );
     }
@@ -154,7 +162,7 @@ export function createPlanckRoboticsPhysics(source: RoboticsWorldV3Document): {
   wall(width + thickness / 2, height / 2, thickness, height + thickness * 2);
   wall(width / 2, -thickness / 2, width + thickness * 2, thickness);
   wall(width / 2, height + thickness / 2, width + thickness * 2, thickness);
-  for (const item of [...source.field.obstacles].sort(byId))
+  for (const item of obstacleFootprints(source.field.obstacles).sort(byId))
     wall(
       item.xMeters + item.widthMeters / 2,
       item.yMeters + item.heightMeters / 2,
@@ -267,6 +275,54 @@ export function createPlanckRoboticsPhysics(source: RoboticsWorldV3Document): {
   };
   return {
     read,
+    // At the upper TT deck the lever only touches raised balls. The planar
+    // solver then handles rolling resistance and subsequent contacts as usual.
+    sweepUpperServo(fromDegrees, toDegrees, seconds) {
+      if (
+        ![fromDegrees, toDegrees, seconds].every(Number.isFinite) ||
+        seconds <= 0 ||
+        Math.min(fromDegrees, toDegrees) < 0 ||
+        Math.max(fromDegrees, toDegrees) > 180 ||
+        Math.abs(toDegrees - fromDegrees) > seconds * 600 + 1e-8
+      )
+        return;
+      const yaw = chassis.getAngle(),
+        center = chassis.getPosition();
+      const direction = yaw + ((fromDegrees - 90) * Math.PI) / 180;
+      const omega = ((toDegrees - fromDegrees) * Math.PI) / (180 * seconds);
+      // v29 TT, SI units, relative to the axle centre.
+      const shaft = 0.07335 - 0.01410570562,
+        length = 0.07;
+      const x = center.x / SCALE + shaft * Math.cos(yaw),
+        y = center.y / SCALE + shaft * Math.sin(yaw);
+      const ux = Math.cos(direction),
+        uy = Math.sin(direction);
+      for (const spec of source.field.balls) {
+        const ball = balls.get(spec.id)!;
+        const p = ball.getPosition(),
+          vx = p.x / SCALE,
+          vy = p.y / SCALE;
+        const dz = Math.max(
+          0,
+          Math.abs(terrainHeight(source.field.obstacles, vx, vy) + spec.radiusMeters - 0.092) -
+            0.0015,
+        );
+        if (dz >= spec.radiusMeters) continue;
+        const reach = Math.min(length, Math.max(0, (vx - x) * ux + (vy - y) * uy));
+        const dx = vx - x - reach * ux,
+          dy = vy - y - reach * uy;
+        const gap = Math.hypot(dx, dy);
+        if (gap < 1e-9 || gap > 0.004 + Math.sqrt(spec.radiusMeters ** 2 - dz ** 2)) continue;
+        const nx = dx / gap,
+          ny = dy / gap,
+          velocity = ball.getLinearVelocity();
+        const closing =
+          omega * reach * (ny * ux - nx * uy) - (velocity.x * nx + velocity.y * ny) / SCALE;
+        if (closing <= 0) continue;
+        const impulse = ball.getMass() * closing * (1 + spec.restitution) * SCALE;
+        ball.applyLinearImpulse(Vec2(nx * impulse, ny * impulse), p, true);
+      }
+    },
     step: (left, right) => {
       if (
         ![left, right].every(Number.isFinite) ||

@@ -440,6 +440,7 @@ export function RobotField({
                         width={w}
                         height={h}
                         href={visual.imageData}
+                        opacity={visual.imageOpacity ?? 1}
                         preserveAspectRatio="none"
                       />
                       <rect

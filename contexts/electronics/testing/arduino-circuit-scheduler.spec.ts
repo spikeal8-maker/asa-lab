@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import * as solver from '../domain/solver.js';
 import { createHash } from 'node:crypto';
 import {
@@ -165,36 +165,55 @@ describe('Arduino operating-point reuse mathematical timing', () => {
     return circuit(components, wires);
   };
 
-  it.each([1, 50, 100, 2000])('keeps exact three-pin fronts for delay(%i)', (delay) => {
-    const document = ownerCircuit(delay);
+  describe.each([1, 50, 100, 2000])('three-pin delay(%i)', (delay) => {
     const d = delay * 1000;
     const period = 2 * d + 9;
     const end = 2 * period + 8;
-    const done = through(document, end);
-    expect(done.executionStatus).toBe('ready');
-    expect(done.result?.quality.passed).toBe(true);
-    for (const [index, pin] of [13, 12, 11].entries()) {
-      const edges = done.events.filter(
-        (event) => event.kind === 'output-change' && event.terminal === `d${pin}`,
-      );
-      const high = edges.filter((event) => event.voltage === 5);
-      expect(high.map((event) => event.atMicroseconds)).toEqual([
-        4 + index,
-        4 + index + period,
-        4 + index + 2 * period,
-      ]);
-      expect(
-        edges
-          .filter((event) => event.voltage === 0 && event.atMicroseconds > high[0]!.atMicroseconds)
-          .map((event) => event.atMicroseconds),
-      ).toEqual([d + 8 + index, d + 8 + index + period]);
-    }
-    // Partitioning/serialized continuation must not change thermal integration or GPIO.
-    const first = through(document, period);
-    const resumed = through(document, end, JSON.parse(JSON.stringify(first.state)));
-    expect(resumed.state).toEqual(done.state);
-    expect(resumed.result).toEqual(done.result);
-    expect([...first.events, ...resumed.events]).toEqual(done.events);
+    let document: ElectronicsDocument;
+    let done: ArduinoCircuitClockAdvance;
+
+    // The borrowed solver must re-read mutable model callbacks at every checkpoint.
+    // Generate the complete reference once, with the same five-second limit as the replay.
+    beforeAll(() => {
+      document = ownerCircuit(delay);
+      done = through(document, end);
+    }, 5000);
+
+    it(`keeps exact three-pin fronts for delay(${delay})`, () => {
+      expect(done.executionStatus).toBe('ready');
+      expect(done.result?.quality.passed).toBe(true);
+      for (const [index, pin] of [13, 12, 11].entries()) {
+        const edges = done.events.filter(
+          (event) => event.kind === 'output-change' && event.terminal === `d${pin}`,
+        );
+        const high = edges.filter((event) => event.voltage === 5);
+        expect(high.map((event) => event.atMicroseconds)).toEqual([
+          4 + index,
+          4 + index + period,
+          4 + index + 2 * period,
+        ]);
+        expect(
+          edges
+            .filter(
+              (event) => event.voltage === 0 && event.atMicroseconds > high[0]!.atMicroseconds,
+            )
+            .map((event) => event.atMicroseconds),
+        ).toEqual([d + 8 + index, d + 8 + index + period]);
+      }
+    });
+
+    it('matches the uninterrupted run after a serialized continuation at the first period', () => {
+      const first = through(document, period);
+      expect(first.executionStatus).toBe('ready');
+      expect(first.state?.reachedMicroseconds).toBe(period);
+      expect(first.result?.quality.passed).toBe(true);
+      const resumed = through(document, end, JSON.parse(JSON.stringify(first.state)));
+      expect(resumed.executionStatus).toBe('ready');
+      expect(resumed.state?.reachedMicroseconds).toBe(end);
+      expect(resumed.state).toEqual(done.state);
+      expect(resumed.result).toEqual(done.result);
+      expect([...first.events, ...resumed.events]).toEqual(done.events);
+    });
   });
 
   it('keeps a no-delay three-output sketch bounded, exact and complete after JSON yields', () => {
