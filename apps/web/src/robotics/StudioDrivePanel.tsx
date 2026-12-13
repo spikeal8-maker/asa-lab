@@ -103,6 +103,8 @@ export const StudioDrivePanel = forwardRef<
     readonly program: StudioDriveProgram;
     readonly onHistory: (canUndo: boolean, canRedo: boolean) => void;
     readonly ev3?: boolean;
+    readonly model?: 'user' | 'round' | 'ev3' | undefined;
+    readonly lessonOutput?: string | undefined;
     readonly hasSerial?: boolean;
     readonly running: boolean;
     readonly toolsHost?: HTMLElement | null;
@@ -111,7 +113,19 @@ export const StudioDrivePanel = forwardRef<
     readonly onChange: (value: StudioDriveProgram) => void;
   }
 >(function StudioDrivePanel(
-  { program, ev3, hasSerial = true, running, error, toolsHost, serial, onChange, onHistory },
+  {
+    program,
+    model,
+    ev3,
+    hasSerial = true,
+    lessonOutput,
+    running,
+    error,
+    toolsHost,
+    serial,
+    onChange,
+    onHistory,
+  },
   ref,
 ) {
   const inputId = useId();
@@ -269,6 +283,7 @@ export const StudioDrivePanel = forwardRef<
         <StudioIcon name="fontSize" />
       </button>
       <StudioExampleLibrary
+        model={model}
         mode={mode}
         running={running}
         onApply={(example, text) => {
@@ -291,6 +306,7 @@ export const StudioDrivePanel = forwardRef<
             ...(mode === 'cpp'
               ? { cppSource: text, cppEdited: true }
               : { source: text, pythonEdited: true }),
+            ...(mode === 'cpp' ? { cppBlocks: example } : { pythonBlocks: example }),
             workspace: latest,
           });
           return true;
@@ -451,9 +467,11 @@ export const StudioDrivePanel = forwardRef<
         >
           {dockTitle('Последовательный монитор')}
           <pre role="log" aria-label="Вывод программы">
-            {serial?.tx?.length
-              ? serial.tx.map((entry) => entry.text).join('')
-              : 'Запустите программу с командой вывода на монитор.'}
+            {lessonOutput !== undefined
+              ? lessonOutput || 'Запустите программу с командой вывода на монитор.'
+              : serial?.tx?.length
+                ? serial.tx.map((entry) => entry.text).join('')
+                : 'Запустите программу с командой вывода на монитор.'}
           </pre>
         </section>
       )}

@@ -6,6 +6,7 @@ import { FieldPanelIcon } from './FieldPanelIcon';
 import { RobotField } from './RobotField';
 import { RoboticsNumberField } from './RobotFieldEditor';
 import { StudioIcon } from './StudioIcon';
+import { StudioServo } from './StudioPanels';
 import { ev3SensorPoint, sampleEv3Floor } from './studio-ev3-preview';
 import './studio-robot-readout.css';
 import studioCadCredits from './assets/studio-tt-attribution.txt?url';
@@ -48,6 +49,7 @@ interface RobotAssemblyPanelProps {
   allowExport?: boolean;
   project: RoboticsProject;
   studioAssembly?: StudioAssemblyDocument | undefined;
+  onPush?: (() => void) | undefined;
   active?: boolean;
   observation?: boolean;
   studioInspector?: boolean;
@@ -182,6 +184,8 @@ function LabRobotAssemblyPanel({
   liveDistance,
   running,
   onCommit,
+  onStudioAssemblyChange,
+  onPush,
   onOpenElectronics,
 }: RobotAssemblyPanelProps) {
   const world = project.world;
@@ -355,6 +359,15 @@ function LabRobotAssemblyPanel({
                 />
               </Suspense>
             ) : null}
+            {active && observation && studioAssembly && (
+              <StudioServo
+                key={studioAssembly.selected}
+                assembly={studioAssembly}
+                running={running}
+                onPush={onPush}
+                onCommit={onStudioAssemblyChange}
+              />
+            )}
             {!studioAssembly && (
               <div className="robotics-assembly-fallback" hidden={ready}>
                 <RobotField

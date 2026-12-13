@@ -1,3 +1,4 @@
+import { obstacleFootprints } from './world-terrain.js';
 /** Public robotics facade. Electrical motors, Arduino and committed time belong to Electronics. */
 import {
   decodeRoboticsWorldDocument,
@@ -47,6 +48,7 @@ export interface RoboticsWorldState {
   };
 }
 export interface RoboticsRigidBodyState extends RoboticsPose {
+  readonly elevationMeters?: number;
   readonly id: string;
   readonly velocityXMetersPerSecond: number;
   readonly velocityYMetersPerSecond: number;
@@ -78,6 +80,25 @@ export type RoboticsDistanceMeasurement =
 export const ROBOTICS_SENSOR_INTERVAL_MICROSECONDS = 50_000;
 export const ROBOTICS_RUN_LIMIT_MICROSECONDS = 40_000_000;
 const RUN_COMPLETE = 'Завершены 40 секунд модельного времени. Для нового опыта нажмите «Сбросить».';
+
+// A library entry contains a field and start coordinates, never a chassis.
+// Opening an entry still goes through the regular world parser, including
+// chassis clearance and sensor placement.
+export function decodeSavedRoboticsField(
+  world: RoboticsWorldDocument,
+  snapshot: Pick<RoboticsWorldDocument, 'field' | 'initialPose'>,
+): Pick<RoboticsWorldDocument, 'field' | 'initialPose'> {
+  const decoded = decodeRoboticsWorldDocument({
+    ...world,
+    field: snapshot?.field,
+    initialPose: snapshot?.initialPose,
+  });
+  const problem = isRoboticsWorldV3(decoded)
+    ? validateRoboticsWorldV3Geometry(decoded, 'library')
+    : validateRoboticsWorldGeometry(decoded, 'library');
+  if (problem) throw Error(problem);
+  return { field: decoded.field, initialPose: decoded.initialPose };
+}
 
 export function parseRoboticsWorldDocument(
   value: unknown,
@@ -339,7 +360,7 @@ export function measureRoboticsDistance(
   else if (dx < -1e-12) candidates.push(-origin.xMeters / dx);
   if (dy > 1e-12) candidates.push((world.field.heightMeters - origin.yMeters) / dy);
   else if (dy < -1e-12) candidates.push(-origin.yMeters / dy);
-  for (const rectangle of world.field.obstacles) {
+  for (const rectangle of obstacleFootprints(world.field.obstacles)) {
     const distance = roboticsRayWall(origin, dx, dy, rectangle);
     if (distance !== null) candidates.push(distance);
   }

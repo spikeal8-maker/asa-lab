@@ -28,6 +28,8 @@ export function studioFieldKey(assembly: StudioAssemblyDocument): string {
     // Exploding the inspector never changes the assembled field model.
     const options = { ...assembly.rovers?.[selected] };
     delete options.explode;
+    // Once the articulated SG90 is mounted, its angle is a pose, not a new mesh.
+    if (selected === 'user' && options.servoAngle !== undefined) options.servoAngle = 0;
     return selected + JSON.stringify(options);
   }
   const arm = assembly.arms[selected];
@@ -80,6 +82,30 @@ async function buildTemplate(assembly: StudioAssemblyDocument): Promise<Template
   if (selected === 'user' || selected === 'round') {
     const { bakeStudioRover } = await import('./studio-rover');
     const model = await bakeStudioRover(selected, assembly.rovers?.[selected]);
+    // The ordinary rover batches each part into a single static mesh. Keep
+    // the native servo hinge for the interactive model and share it across views.
+    const options = assembly.rovers?.user;
+    const baked = model.children.find((part) => part.userData.slot === 'servo');
+    if (selected === 'user' && options?.servoAngle !== undefined && baked) {
+      const native = await import('./assets/studio-constructor/native.js');
+      const base = native.robotPresetConfig('user');
+      const config = native.normalizeRobot({
+        ...base,
+        ...options,
+        explode: 0,
+        parts: { ...base.parts, ...options.parts },
+        placements: { ...options.placements },
+      });
+      const source = native.createRobotModel(config);
+      source.update({ robot: config }, false);
+      const servo = source.parts.get('servo');
+      if (servo?.getObjectByName('servo-hinge')) {
+        baked.removeFromParent();
+        disposeStudioModel(baked);
+        model.add(servo);
+      }
+      disposeStudioModel(source.group);
+    }
     model.applyMatrix4(studioToField);
     const wheel = (root: Group, slot: string) =>
       root.children.find((part) => part.userData.slot === slot)?.getObjectByName('spin');
@@ -95,6 +121,11 @@ async function buildTemplate(assembly: StudioAssemblyDocument): Promise<Template
     }
     return {
       model,
+      pose(instance, current) {
+        const hinge = instance.getObjectByName('servo-hinge');
+        if (hinge)
+          hinge.rotation.y = (((current.rovers?.user?.servoAngle ?? 0) - 90) * Math.PI) / 180;
+      },
       bind(instance) {
         const leftWheel = wheel(instance, 'wheelLeft');
         const rightWheel = wheel(instance, 'wheelRight');
@@ -202,6 +233,7 @@ export function acquireStudioFieldAssembly(assembly: StudioAssemblyDocument, rob
       instance = model.clone(true);
       if (robot && (assembly.selected === 'user' || assembly.selected === 'round'))
         fitRover(instance, assembly, robot);
+      if (assembly.selected === 'user') pose?.(instance, assembly);
       return { model: instance, spin: bind?.(instance), pose: pose?.bind(null, instance) };
     })
     .catch((error: unknown) => {

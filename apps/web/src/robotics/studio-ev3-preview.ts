@@ -102,6 +102,13 @@ export function sampleEv3Floor(field: RoboticsWorldDocument['field'], point: Rob
   for (let index = field.floorMarks.length - 1; index >= 0; index--) {
     const mark = field.floorMarks[index]!;
     if (covers(mark, point)) return { kind: 'mark', color: mark.color, mark } as const;
+    if (
+      mark.backingMeters &&
+      mark.groupPivot &&
+      Math.abs(point.xMeters - mark.groupPivot.xMeters) <= mark.backingMeters / 2 &&
+      Math.abs(point.yMeters - mark.groupPivot.yMeters) <= mark.backingMeters / 2
+    )
+      return { kind: 'floor', color: '#27323d' } as const;
   }
   return { kind: 'floor', color: ev3FloorColor(field) } as const;
 }

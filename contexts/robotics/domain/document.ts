@@ -10,7 +10,11 @@ import {
   parseElectronicsEngineDocument,
   type ElectronicsEngineDocument,
 } from '@asa-lab/electronics/engine';
-import { parseRoboticsWorldDocument, type RoboticsWorldDocument } from './world.js';
+import {
+  decodeSavedRoboticsField,
+  parseRoboticsWorldDocument,
+  type RoboticsWorldDocument,
+} from './world.js';
 import {
   createRoboticsWorldDocument,
   decodeRobotCalibration,
@@ -32,6 +36,7 @@ export {
   type StudioAssemblyDocument,
 } from './studio-assembly.js';
 
+export { createLessonMachine, type LessonInput } from './studio-lesson-runtime.js';
 export { createInitialRoboticsProject, createStudioRoboticsProject } from './default-project.js';
 export {
   STUDIO_DRIVE_EXAMPLES,
@@ -39,6 +44,9 @@ export {
   type StudioDriveExample,
 } from './studio-examples.js';
 export {
+  lessonVariables,
+  hasLessonBlocks,
+  editedStudioLesson,
   createStudioBlockWorkspace,
   generateStudioBlockCpp,
   generateStudioBlockPython,
@@ -132,7 +140,45 @@ export function parseRoboticsProject(value: unknown): RoboticsProjectParseResult
         (drive.mode === 'blocks' && !drive.workspace)
       )
         throw new Error('Некорректный документ простой программы.');
+      const armWorkspaces: NonNullable<StudioDriveProgram['armWorkspaces']> = {};
+      if (drive.armWorkspaces !== undefined) {
+        if (
+          !drive.armWorkspaces ||
+          typeof drive.armWorkspaces !== 'object' ||
+          Array.isArray(drive.armWorkspaces)
+        )
+          throw Error('Проверьте программы манипуляторов.');
+        for (const [id, ws] of Object.entries(drive.armWorkspaces)) {
+          if (id !== 'arm-parallel' && id !== 'arm-articulated' && id !== 'arm-articulated-long')
+            throw Error('Неизвестная модель манипулятора.');
+          armWorkspaces[id] = parseStudioBlockWorkspace(ws);
+        }
+      }
+      if (
+        drive.savedFields !== undefined &&
+        (!Array.isArray(drive.savedFields) || drive.savedFields.length > 8)
+      )
+        throw Error('В проекте можно хранить до восьми полей.');
+      const savedFields = drive.savedFields?.map((item) => {
+        try {
+          return decodeSavedRoboticsField(world.world, item);
+        } catch (error) {
+          throw Error(
+            'Сохранённое поле повреждено. ' +
+              (error instanceof Error ? error.message : 'Проверьте параметры поля.'),
+            { cause: error },
+          );
+        }
+      });
       studioDrive = {
+        ...(drive.pythonBlocks === undefined
+          ? {}
+          : { pythonBlocks: parseStudioBlockWorkspace(drive.pythonBlocks) }),
+        ...(drive.cppBlocks === undefined
+          ? {}
+          : { cppBlocks: parseStudioBlockWorkspace(drive.cppBlocks) }),
+        ...(savedFields ? { savedFields } : {}),
+        ...(drive.armWorkspaces ? { armWorkspaces } : {}),
         active: drive.active,
         source: drive.source,
         ...(drive.cppSource === undefined ? {} : { cppSource: drive.cppSource }),

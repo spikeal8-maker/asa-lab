@@ -1,7 +1,36 @@
+import { lessonSource } from './studio-lesson-runtime.js';
 // Workspace shape and block/field names follow Studio's program-simple-v16 and
 // program-scratch-adapter-v15. The domain can read native Scratch JSON on the
 // server without loading a browser renderer.
 const slots: Record<string, readonly string[]> = {
+  lesson_if_else: ['CONDITION', 'DO', 'ELSE'],
+  lesson_while: ['CONDITION', 'DO'],
+  lesson_var_set: ['VALUE'],
+  lesson_var_change: ['VALUE'],
+  lesson_var_get: [],
+  lesson_compare_lt: ['A', 'B'],
+  lesson_compare_gt: ['A', 'B'],
+  lesson_math_minus: ['A', 'B'],
+  lesson_math_add: ['A', 'B'],
+  lesson_math_multiply: ['A', 'B'],
+  lesson_math_divide: ['A', 'B'],
+  lesson_logic_and: ['A', 'B'],
+  lesson_logic_not: ['VALUE'],
+  lesson_constrain: ['VALUE', 'MIN', 'MAX'],
+  lesson_millis: [],
+  lesson_distance: [],
+  lesson_line: [],
+  lesson_reflectance: [],
+  lesson_motor_turns: [],
+  lesson_key_pressed: [],
+  lesson_pointer_available: [],
+  lesson_pointer_x: [],
+  lesson_pointer_y: [],
+  lesson_serial_print: ['TEXT'],
+  lesson_joint_set: ['ANGLE'],
+  lesson_gripper: ['GRIPPER'],
+  lesson_tool: [],
+  lesson_tool_active: [],
   robot_start: ['DO'],
   robot_forever: ['DO'],
   robot_motor: ['SPEED'],
@@ -25,8 +54,46 @@ const slots: Record<string, readonly string[]> = {
 };
 
 const variables = ['SPEED', 'POWER', 'TIME', 'COUNT'];
+export const lessonVariables = [
+  'clear_samples',
+  'correction',
+  'dark_samples',
+  'difference',
+  'distance_cm',
+  'error',
+  'gentle_power',
+  'initial_turns',
+  'left_progress',
+  'left_start',
+  'leg_start',
+  'lift',
+  'line_correction',
+  'line_error',
+  'power',
+  'previous_error',
+  'remaining',
+  'right_progress',
+  'right_start',
+  'started_at',
+  'stop_on_stripe',
+  'stripe_armed',
+  'target_turns',
+  'wheel_circumference_cm',
+  'wheel_cm',
+  'yaw',
+];
 const comparisons = { LT: '<', LE: '<=', GT: '>', GE: '>=', EQ: '==' };
 const choices: Record<string, Record<string, readonly string[]>> = {
+  lesson_var_get: { NAME: lessonVariables },
+  lesson_var_set: { NAME: lessonVariables },
+  lesson_var_change: { NAME: lessonVariables },
+  lesson_motor_turns: { MOTOR: ['LEFT', 'RIGHT'] },
+  lesson_line: { INDEX: ['0', '1', '2'] },
+  lesson_reflectance: { INDEX: ['0', '1', '2'] },
+  lesson_key_pressed: { KEY: ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Space'] },
+  lesson_joint_set: { JOINT: ['1', '2', '3', '4', '5'] },
+  lesson_tool: { TOOL: ['gripper', 'pen', 'suction'] },
+  lesson_tool_active: { ACTIVE: ['ON', 'OFF'] },
   robot_motor: { MOTOR: ['LEFT', 'RIGHT'], DIRECTION: ['FORWARD', 'BACKWARD'] },
   robot_motors: { DIRECTION: ['FORWARD', 'BACKWARD'] },
   robot_turn: { DIRECTION: ['LEFT', 'RIGHT'] },
@@ -44,7 +111,7 @@ interface Connection {
   block?: StudioBlock;
   shadow?: StudioBlock;
 }
-interface StudioBlock {
+export interface StudioBlock {
   type: string;
   id?: string;
   x?: number;
@@ -89,6 +156,18 @@ function isHat(type: string) {
   return type === 'robot_start' || type === 'robot_forever';
 }
 function isNumber(type: string) {
+  if (type.startsWith('lesson_'))
+    return ![
+      'lesson_var_set',
+      'lesson_var_change',
+      'lesson_if_else',
+      'lesson_while',
+      'lesson_serial_print',
+      'lesson_joint_set',
+      'lesson_gripper',
+      'lesson_tool',
+      'lesson_tool_active',
+    ].includes(type);
   return type === 'asa_number' || type === 'studio_math' || type === 'studio_get';
 }
 function numeric(value: unknown): number {
@@ -412,9 +491,118 @@ function generateText(workspace: StudioBlockWorkspace, language: TextLanguage): 
   return `def setup():\n${hat('robot_start')}\n\ndef loop():\n${hat('robot_forever')}\n`;
 }
 
+export function hasLessonBlocks(workspace: StudioBlockWorkspace) {
+  const visited = new Set<StudioBlock>();
+  function check(b: StudioBlock | undefined): boolean {
+    if (!b) return false;
+    if (visited.has(b) || visited.size >= 256) throw invalid();
+    visited.add(b);
+    return (
+      !!b &&
+      (b.type.startsWith('lesson_') ||
+        check(b.next?.block) ||
+        Object.values(b.inputs ?? {}).some((c) => check(c.block)))
+    );
+  }
+  return workspace.blocks.blocks.some(check);
+}
 export function generateStudioBlockPython(workspace: StudioBlockWorkspace): string {
-  return generateText(workspace, 'python');
+  return hasLessonBlocks(workspace)
+    ? lessonSource(parseStudioBlockWorkspace(workspace), false)
+    : generateText(workspace, 'python');
 }
 export function generateStudioBlockCpp(workspace: StudioBlockWorkspace): string {
-  return generateText(workspace, 'cpp');
+  return hasLessonBlocks(workspace)
+    ? lessonSource(parseStudioBlockWorkspace(workspace), true)
+    : generateText(workspace, 'cpp');
+}
+
+// Accept the generated lesson dialect without executing user code. Match complete
+// tokens, including Python indentation and statement boundaries, so an inserted
+// command, a different condition or a commented-out statement cannot run old blocks.
+function lessonTokens(source: string, cpp: boolean) {
+  const tokens: string[] = [];
+  const text = source.replace(/\r\n?/g, '\n');
+  const next =
+    /[ \t]+|\n|"(?:\\[^\n]|[^"\\\n])*"|[a-zA-Z_]\w*|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|\+\+|--|\+=|-=|==|!=|<=|>=|&&|\|\||[^\s]/y;
+  let indent = 0;
+  let start = true;
+  for (let i = 0; i < text.length;) {
+    if (cpp ? text.startsWith('//', i) : text[i] === '#') {
+      const stop = text.indexOf('\n', i);
+      i = stop === -1 ? text.length : stop;
+      continue;
+    }
+    if (cpp && text.startsWith('/*', i)) {
+      const stop = text.indexOf('*/', i + 2);
+      if (stop === -1) throw invalid();
+      i = stop + 2;
+      continue;
+    }
+    next.lastIndex = i;
+    const token = next.exec(text)?.[0];
+    if (!token || token === '"' || token === "'") throw invalid();
+    i = next.lastIndex;
+    if (token === '\n') {
+      start = true;
+      indent = 0;
+      continue;
+    }
+    if (token[0] === ' ' || token[0] === '\t') {
+      if (start && !cpp) for (const ch of token) indent += ch === '\t' ? 8 - (indent % 8) : 1;
+      continue;
+    }
+    if (start && !cpp) tokens.push('indent:' + indent);
+    start = false;
+    tokens.push(token);
+  }
+  return tokens;
+}
+
+/** Rebuild only literal inputs of a checked lesson. The stored blocks are
+ * immutable. Unsupported changes go through the ordinary language compiler. */
+export function editedStudioLesson(
+  original: StudioBlockWorkspace,
+  source: string,
+  cpp: boolean,
+): StudioBlockWorkspace | undefined {
+  const ws = parseStudioBlockWorkspace(original);
+  const fields = new Map<string, { block: StudioBlock; key: string; quoted: boolean }>();
+  const pattern = lessonSource(ws, cpp, (block, key, formatted) => {
+    const name = '__studio_argument_' + fields.size;
+    fields.set(name, { block, key, quoted: formatted.startsWith('"') });
+    return name;
+  });
+  const input = lessonTokens(source, cpp);
+  let at = 0;
+  for (const token of lessonTokens(pattern, cpp)) {
+    const slot = fields.get(token);
+    const raw = input[at++];
+    if (raw === undefined) return;
+    if (!slot) {
+      if (token !== raw) return;
+      continue;
+    }
+    const { block, key, quoted } = slot;
+    if (!block.fields) return;
+    if (quoted) {
+      if (!raw.startsWith('"')) return;
+      const decoded: unknown = JSON.parse(raw);
+      if (typeof decoded !== 'string') return;
+      const allowed = choices[block.type]?.[key];
+      const value = allowed
+        ? allowed.find((v) => (key === 'KEY' ? v === decoded : v.toLowerCase() === decoded))
+        : decoded;
+      if (value === undefined) return;
+      block.fields[key] = value;
+    } else if (block.type === 'asa_number') {
+      const signed = raw === '-' || raw === '+';
+      if (signed && input[at] === undefined) return;
+      block.fields[key] = numeric(signed ? raw + input[at++] : raw);
+    } else {
+      block.fields[key] = raw;
+    }
+  }
+  if (at !== input.length) return;
+  return parseStudioBlockWorkspace(ws);
 }

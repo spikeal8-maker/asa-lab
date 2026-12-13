@@ -203,3 +203,29 @@ it.each(['arm-parallel', 'arm-articulated'] as const)(
     }
   },
 );
+
+it('moves the SG90 in the observer without rebuilding the field or moving the other instance', async () => {
+  const data = readFileSync('apps/web/src/robotics/assets/studio-constructor/geometry.bin.gz');
+  vi.stubGlobal('fetch', async () => new Response(Uint8Array.from(data)));
+  const design = (servoAngle: number): StudioAssemblyDocument => ({
+    version: 1,
+    selected: 'user',
+    arms: {},
+    rovers: { user: { servoLevel: 'upper', servoAngle } },
+  });
+  const first = acquireStudioFieldAssembly(design(0)),
+    second = acquireStudioFieldAssembly(design(90));
+  try {
+    expect(studioFieldKey(design(0))).toEqual(studioFieldKey(design(110)));
+    const [a, b] = await Promise.all([first.ready, second.ready]);
+    expect(b!.model.getObjectByName('servo-hinge')?.rotation.y).toBeCloseTo(0, 6);
+    a!.pose!(design(110));
+    b!.pose!(design(0));
+    expect(a!.model.getObjectByName('servo-hinge')?.rotation.y).toBeCloseTo(Math.PI / 9, 6);
+    expect(b!.model.getObjectByName('servo-hinge')?.rotation.y).toBeCloseTo(-Math.PI / 2, 6);
+  } finally {
+    first.release();
+    second.release();
+    vi.unstubAllGlobals();
+  }
+});
