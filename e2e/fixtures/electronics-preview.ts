@@ -3,7 +3,7 @@ import type {
   ElectronicsDocument,
   SchematicComponent,
 } from '../../contexts/electronics/domain/document';
-import { validateClassroomFreeElectronicsSimulation } from '@asa-lab/contracts';
+import { validateClassroomFreeElectronicsSimulation } from '../../packages/contracts/src/public-project-display-artifact';
 
 const catalog = JSON.parse(
   readFileSync('apps/web/public/assets/electronics/component-database/catalog.json', 'utf8'),
