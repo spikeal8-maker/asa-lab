@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { createRoboticsRuntime } from '@asa-lab/robotics/runtime';
+import { createRoboticsBall, createStudioEmptyField } from '@asa-lab/robotics/world-document';
 import {
   createStudioMotion,
+  studioRobotGeometry,
   createInitialRoboticsProject,
   generateStudioBlockCpp,
   generateStudioBlockPython,
@@ -14,6 +17,38 @@ import {
 const python = (source: string) => ({ active: true, source });
 
 describe('Studio kinematic wheel drive', () => {
+  it.each(['round', 'ev3'] as const)(
+    'drives %s into a ball, transfers motion and resets the same authored course',
+    (selected) => {
+      const field = createStudioEmptyField();
+      const ball = createRoboticsBall('ball-test', { xMeters: 0.6, yMeters: 0.55 });
+      const world = {
+        ...field,
+        robot: studioRobotGeometry({ version: 1, selected, arms: {} }),
+        field: { ...field.field, balls: [ball] },
+      };
+      const runtime = createRoboticsRuntime(world);
+      const motion = createStudioMotion(
+        python('motors.wheels(70, 70)\nwait(2.2)\nmotors.stop()\nwait(1)'),
+        selected,
+      );
+      const starting = runtime.read();
+      for (let i = 0; i <= 600; i++) {
+        const { leftRpm, rightRpm } = motion.step(i === 0 ? 0 : 0.005, 999);
+        const frame = runtime.advance({ atMicroseconds: i * 5000, leftRpm, rightRpm });
+        if (i === 100) {
+          expect(frame.pose.yMeters).toBeGreaterThan(starting.pose.yMeters);
+          expect(frame.balls[0]!.yMeters).toBeCloseTo(ball.yMeters, 6);
+        }
+      }
+      const final = runtime.read();
+      expect(final.haltReason).toBeFalsy();
+      expect(final.leftRpm).toBe(0);
+      expect(final.balls[0]!.yMeters).toBeGreaterThan(ball.yMeters + 0.2);
+      expect(final.balls[0]!.yMeters).toBeGreaterThan(final.pose.yMeters);
+      expect(createRoboticsRuntime(world).read()).toEqual(starting);
+    },
+  );
   it.each([
     ['ev3', 160],
     ['round', 140],

@@ -1218,8 +1218,22 @@ test('Studio workspace visual keeps common navigation and simulation controls re
         expect(Math.abs(centerY(logo) - centerY(nav))).toBeLessThan(5);
       } else {
         expect(nav.y).toBeGreaterThanOrEqual(logo.y + logo.height - 1);
-        expect(Math.abs(centerY(logo) - centerY(actions))).toBeLessThan(5);
-        expect(actions.x + actions.width).toBeLessThanOrEqual(saveButton.x + 1);
+        if (section === 'code') {
+          const row = await bounds(header.locator('.studio-context-toolbar'));
+          expect(actions.y).toBeGreaterThanOrEqual(nav.y + nav.height);
+          expect(Math.abs(centerY(row) - centerY(actions))).toBeLessThan(3);
+          expect(row.x + row.width).toBeLessThanOrEqual(actions.x + 1);
+          expect(actions.x + actions.width).toBeLessThanOrEqual(width);
+          expect((await bounds(resume)).height).toBeGreaterThanOrEqual(38);
+        } else {
+          // Studio v29 uses separate tool and playback rows on the phone.
+          const row = await bounds(header.locator('.studio-context-toolbar'));
+          expect(row.y).toBeGreaterThanOrEqual(nav.y + nav.height - 1);
+          expect(actions.y).toBeGreaterThanOrEqual(row.y + row.height - 1);
+          expect(actions.x + actions.width).toBeLessThanOrEqual(width);
+          expect(actions.height).toBeGreaterThanOrEqual(28);
+          expect((await bounds(header)).height).toBe(129);
+        }
       }
       await page.screenshot({
         path: `${directory}/shared-controls-${name}-${section}.png`,
@@ -1459,7 +1473,7 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
     .locator('.robotics-unified-header')
     .getByRole('group', { name: 'Инструменты раздела', exact: true });
   const model = toolbar.getByRole('combobox', { name: 'Модель робота', exact: true });
-  const assemblies = toolbar.getByRole('button', {
+  const assemblies = page.locator('.robotics-unified-header').getByRole('button', {
     name: 'Показать или скрыть компоненты',
     exact: true,
   });
@@ -1809,6 +1823,88 @@ test('Studio workspace visual places a table tennis ball in a new account field 
   await page.screenshot({ path: directory + '/lab-field-objects.png' });
   await page.reload();
   expect((await readProject(page, projectId)).draft.document.world.field.balls).toEqual(placed);
+  failures.assertEmpty();
+});
+
+test('Studio drags calibrated objects as 3D meshes in top and perspective views', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { projectId, failures } = await createStudioAccountProject(
+    page,
+    'Автор проверки объёмных предметов',
+  );
+  await page.getByRole('tab', { name: 'Поле', exact: true }).click();
+  const palette = page.getByTestId('robotics-field-palette');
+  const viewport = page.locator('#robotics-panel-field .robotics-field-viewport');
+  const scene = viewport.locator('canvas[data-rendered=true]').first();
+  const properties = page.locator('#robotics-field-catalog .robotics-field-object-dock');
+  for (const [view, variant, kind, heading] of [
+    ['Сверху', 'ball-table-tennis', 'ball', 'Настольный теннис'],
+    ['Перспектива', 'block-wood', 'box', 'Деревянный брусок'],
+  ] as const) {
+    await fieldPrimaryButton(page, view).click();
+    await expect(scene).toHaveAttribute('data-studio-cad', 'ready');
+    await fieldToolbar(page)
+      .getByRole('button', { name: 'Показать поле целиком', exact: true })
+      .click();
+    await showObjectCatalog(page);
+    for (const label of ['Стена', 'Мяч', 'Банка', 'Брусок']) {
+      await expect(palette.getByRole('button', { name: label, exact: true })).toHaveCount(0);
+    }
+    const card = palette.locator('[data-robotics-palette-tool="' + variant + '"]');
+    await card.scrollIntoViewIfNeeded();
+    const a = await card.boundingBox();
+    const b = await viewport.boundingBox();
+    if (!a || !b) throw new Error('Не удалось измерить карточку и сцену');
+    const x = Math.round(b.x + b.width / 2);
+    const y = Math.round(b.y + b.height / 2);
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(a.x - 12, a.y + a.height / 2, { steps: 5 });
+    await page.mouse.move(x - 1, y - 1, { steps: 14 });
+    await page.mouse.move(x, y);
+    await expect
+      .poll(async () => JSON.parse((await scene.getAttribute('data-placement-preview')) ?? 'null'))
+      .toMatchObject({ kind, valid: true, meshCount: 1 });
+    await expect(viewport.locator('[data-field-ghost]')).toHaveCount(0);
+    await page.mouse.up();
+    await expect(properties).toBeVisible();
+    await expect(properties).toContainText(heading);
+    await expect(scene).toHaveAttribute('data-placement-preview', 'null');
+    const field = (await saved(page, projectId)).draft.document.world.field;
+    expect(kind === 'ball' ? field.balls : field.bodies).toContainEqual(
+      expect.objectContaining({ appearance: expect.objectContaining({ variantId: variant }) }),
+    );
+    const controls = viewport.locator('.studio-object-card');
+    const width = controls.getByRole('spinbutton', { name: 'Шир., см', exact: true });
+    if (kind === 'box') {
+      await width.fill('10');
+      await width.press('Enter');
+      await expect(
+        properties.getByRole('spinbutton', { name: 'Длина бруска', exact: true }),
+      ).toHaveValue('0.1');
+      await controls
+        .getByRole('button', { name: 'Повернуть вокруг X на 90°', exact: true })
+        .click();
+      await controls.getByLabel('Материал предмета').selectOption('foam');
+      const revised = (await saved(page, projectId)).draft.document.world.field;
+      expect(revised.bodies).toContainEqual(
+        expect.objectContaining({
+          widthMeters: 0.1,
+          depthMeters: 0.12,
+          heightMeters: 0.06,
+          massKg: 0.0252,
+          slidingFrictionCoefficient: 0.72,
+          contactFrictionCoefficient: 0.72,
+          appearance: expect.objectContaining({ variantId: variant, material: 'foam' }),
+        }),
+      );
+    } else {
+      await expect(width).toHaveCount(0);
+    }
+    await page.getByRole('button', { name: 'Закрыть карточку предмета', exact: true }).click();
+  }
   failures.assertEmpty();
 });
 
@@ -2220,7 +2316,8 @@ test('FIELD-EDIT-GESTURES UI_ONLY drags one Top candidate and moves the same sav
   expect(created.status()).toBe(201);
   const projectId = (await created.json()).project.id as string;
   await expect(page.getByTestId('robotics-account-editor')).toBeVisible({ timeout: 15_000 });
-  await page.getByRole('tab', { name: 'Поле', exact: true }).click();
+  // The generic 120 mm ball and SVG placement handles belong to Lab's detailed editor.
+  await selectArduinoProjectMode(page);
   await fieldPrimaryButton(page, 'Сверху').click();
   await numberField(page, 'Шаг сетки', 0.1);
   const initial = await saved(page, projectId);
@@ -5248,7 +5345,9 @@ test('PERSPECTIVE-PLACE UI_ONLY places four real palette objects by native drag 
   expect(created.status()).toBe(201);
   const projectId = (await created.json()).project.id as string;
   await expect(page.getByTestId('robotics-account-editor')).toBeVisible();
-  await page.getByRole('tab', { name: 'Поле', exact: true }).click();
+  // Exercise all four generic primitives, including Lab's wall and strict grid snapping.
+  await selectArduinoProjectMode(page);
+  await saved(page, projectId);
   const spatial = page.getByTestId('robotics-field-spatial');
   const canvas = spatial.locator('canvas');
   const orbit = fieldPrimaryButton(page, 'Перспектива');
@@ -5550,7 +5649,14 @@ test('PERSPECTIVE-PLACE UI_ONLY places four real palette objects by native drag 
     const clock = await page.getByTestId('robotics-time').getAttribute('data-microseconds');
     const writeCount = writes.length;
     const start = await beginDrag(item.label, target);
-    await expect.poll(readPreview).toMatchObject({ kind: item.kind, valid: true });
+    // The final native dragover can arrive before WebGL draws its frame.
+    // Wait for that anchor, not an earlier valid point along the drag path.
+    await expect.poll(readPreview).toMatchObject({
+      kind: item.kind,
+      valid: true,
+      xMeters: expect.closeTo(target.anchor.xMeters, 8),
+      yMeters: expect.closeTo(target.anchor.yMeters, 8),
+    });
     const ghost = (await readPreview())!;
     expect(ghost.meshCount).toBe(item.meshCount);
     expect(ghost.xMeters).toBeCloseTo(target.anchor.xMeters, 8);
@@ -5576,11 +5682,33 @@ test('PERSPECTIVE-PLACE UI_ONLY places four real palette objects by native drag 
     expect(object).toMatchObject({ id, ...item.dimensions });
     expect(object.xMeters).toBeCloseTo(target.anchor.xMeters, 8);
     expect(object.yMeters).toBeCloseTo(target.anchor.yMeters, 8);
+    // A real Arduino field edit also refreshes the bound HC-SR04 at the
+    // starting pose. Derive its echo from the expected geometry, keeping
+    // the full-document equality check for unrelated circuit edits.
+    const expectedWorld = {
+      ...previous.document.world,
+      field: { ...previous.document.world.field, [item.list]: [...beforeList, object] },
+    };
+    const sonar = measureRoboticsDistance(expectedWorld, expectedWorld.initialPose);
+    if (sonar.status !== 'ok') throw new Error(sonar.message);
+    const circuit = previous.document.circuit;
     expect(current.document).toEqual({
       ...previous.document,
-      world: {
-        ...previous.document.world,
-        field: { ...previous.document.world.field, [item.list]: [...beforeList, object] },
+      world: expectedWorld,
+      circuit: {
+        ...circuit,
+        components: circuit.components.map((component) =>
+          component.id === expectedWorld.bindings.distanceSensorId
+            ? {
+                ...component,
+                stateProperties: {
+                  ...component.stateProperties,
+                  distanceMeters: sonar.distanceMeters,
+                  echoAvailable: true,
+                },
+              }
+            : component,
+        ),
       },
     });
     expect(current.revision).toBe(previous.revision + 1);

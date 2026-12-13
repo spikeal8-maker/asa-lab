@@ -27,12 +27,18 @@ const rows = [...FIELD_CATALOG]
     text: searchable(item.label + ' ' + item.detail),
   }));
 
-export function fieldCatalogCards(category: FieldItemCategory | '', query: string) {
+export function fieldCatalogCards(
+  category: FieldItemCategory | '',
+  query: string,
+  studioOnly = false,
+) {
   const words = searchable(query).trim().split(' ');
   return rows
     .filter(
       (row) =>
-        (!category || category === row.category) && words.every((word) => row.text.includes(word)),
+        (!studioOnly || row.category !== 'lab') &&
+        (!category || category === row.category) &&
+        words.every((word) => row.text.includes(word)),
     )
     .map((row) => row.item);
 }

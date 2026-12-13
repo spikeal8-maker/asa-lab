@@ -1,4 +1,4 @@
-/* global console, document */
+/* global console, document, createImageBitmap, Blob */
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { chromium } from '@playwright/test';
@@ -109,6 +109,132 @@ try {
   assert.equal(await page.evaluate(() => document.body.scrollWidth), 390);
   assert.deepEqual(errors, []);
   console.log('PASS Mobile rename, cancellation, deletion, restore');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const stage = page.locator('.studio-assembly-stage > canvas');
+  const onScreen = async (target) => {
+    const png = await target.screenshot();
+    // Read the compositor output. WebGL's default drawing buffer may be empty
+    // by the time a second canvas tries to sample it after presentation.
+    const dark = await page.evaluate(async (data) => {
+      const bitmap = await createImageBitmap(new Blob([data], { type: 'image/png' }));
+      const sample = document.createElement('canvas');
+      sample.width = sample.height = 120;
+      const ctx = sample.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0, 120, 120);
+      bitmap.close();
+      const pixels = ctx.getImageData(0, 0, 120, 120).data;
+      let count = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i + 1] < 175 && pixels[i + 3] > 200) count++;
+      }
+      return count;
+    }, new Uint8Array(png));
+    assert(dark > 80, 'Blank model preview, dark pixels: ' + dark);
+  };
+  await page.evaluate(() => {
+    document.addEventListener(
+      'webglcontextlost',
+      (event) => {
+        if (event.target.isConnected) document.body.dataset.lostViewport = 'true';
+      },
+      true,
+    );
+  });
+  const retained = await stage.elementHandle();
+  for (let i = 0; i < 12; i++) {
+    const selected = ['round', 'arm-articulated', 'user', 'arm-parallel'][i % 4];
+    await page.locator('#robotics-tab-' + ['electronics', 'program', 'field'][i % 3]).click();
+    await page.locator('#robotics-tab-robot').click();
+    await model.selectOption(selected);
+    await page
+      .locator(
+        '.studio-assembly-stage > canvas[data-assembly-ready="true"][data-assembly-preset="' +
+          selected +
+          '"]',
+      )
+      .waitFor();
+    assert(
+      await retained.evaluate((el) => el.isConnected && !el.getContext('webgl2').isContextLost()),
+    );
+    await onScreen(stage);
+  }
+  assert.equal(await page.locator('body').getAttribute('data-lost-viewport'), null);
+  console.log('PASS 12 round trips through all tabs and rendered models');
+  const left = button('Показать или скрыть связанные виды'),
+    right = button('Показать или скрыть компоненты');
+  for (const name of ['robot', 'electronics', 'field']) {
+    await page.locator('#robotics-tab-' + name).click();
+    const dock = page.locator('#' + (await right.getAttribute('aria-controls')));
+    await dock.waitFor();
+    await right.click();
+    assert(!(await dock.isVisible()), name + ' right dock');
+    assert.equal(await left.getAttribute('aria-pressed'), 'true');
+    await left.click();
+    assert.equal(await left.getAttribute('aria-pressed'), 'false');
+    await right.click();
+    await dock.waitFor();
+    assert.equal(await left.getAttribute('aria-pressed'), 'false');
+    await left.click();
+    assert.equal(await left.getAttribute('aria-pressed'), 'true');
+    const grip = page.getByRole('separator', { name: 'Ширина панели компонентов', exact: true });
+    const old = (await dock.boundingBox()).width;
+    await grip.press('ArrowLeft');
+    await page.waitForFunction(
+      ([id, w]) => document.getElementById(id).getBoundingClientRect().width > w,
+      [await dock.getAttribute('id'), old],
+    );
+    await grip.dblclick();
+  }
+  console.log('PASS Two independent panels, keyboard resize and width reset');
+  await page.locator('#robotics-tab-robot').click();
+  await model.selectOption('arm-articulated');
+  await page
+    .locator(
+      '.studio-assembly-stage > canvas[data-assembly-ready="true"][data-assembly-preset="arm-articulated"]',
+    )
+    .waitFor();
+  await page.locator('#robotics-tab-field').click();
+  const arm = page.locator(
+    '#robotics-panel-field canvas[data-studio-assembly="arm-articulated"][data-studio-cad="ready"]',
+  );
+  await arm.waitFor();
+  for (const view of ['Сверху', 'Перспектива']) {
+    await page
+      .getByRole('toolbar', { name: 'Инструменты поля' })
+      .getByRole('button', { name: view, exact: true })
+      .click();
+    await arm.waitFor();
+    assert.equal(await page.locator('[data-testid="robotics-field-fallback"]').count(), 0);
+    assert(await arm.evaluate((el) => !el.getContext('webgl2').isContextLost()));
+  }
+  console.log('PASS Same articulated arm CAD in both field cameras');
+  const fieldCanvas = page.locator(
+    '#robotics-panel-field canvas[data-studio-assembly="arm-articulated"]',
+  );
+  for (const [name, mode] of [
+    ['Следовать за роботом', 'follow'],
+    ['От первого лица', 'pilot'],
+    ['Перспектива', 'free'],
+  ]) {
+    await button(name).click();
+    await page.locator('#robotics-panel-field canvas[data-tracking="' + mode + '"]').waitFor();
+    assert.equal(await fieldCanvas.getAttribute('data-studio-cad'), 'ready');
+  }
+  console.log('PASS Follow, first person and return to perspective');
+  const getCamera = async () => JSON.parse(await fieldCanvas.getAttribute('data-camera'));
+  const overview = await getCamera();
+  await button('От первого лица').click();
+  await page.locator('#robotics-panel-field canvas[data-tracking="pilot"]').waitFor();
+  await button('К роботу').click();
+  await page.locator('#robotics-panel-field canvas[data-tracking="free"]').waitFor();
+  const focused = await getCamera();
+  const separation = ([position, , target]) => Math.hypot(...position.map((x, i) => x - target[i]));
+  assert(
+    separation(focused) < separation(overview),
+    'First click must focus the robot after leaving tracking',
+  );
+  console.log('PASS Focus the robot directly from the pilot camera');
+  assert.deepEqual(errors, []);
 } finally {
   await browser?.close();
   await server?.close();
