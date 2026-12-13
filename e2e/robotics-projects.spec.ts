@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
+import { PNG } from 'pngjs';
 import type { PublicRoboticsArtifactV6 } from '../packages/contracts/src/public-robotics-artifact-v6';
 import type { Project, ProjectDraft } from '../contexts/projects/domain/project';
 import type { RoboticsProject } from '../contexts/robotics/domain/document';
@@ -1310,9 +1311,40 @@ async function drawEv3Stripe(page: Page, original: RoboticsProject, travel: numb
     },
     { x: original.world.initialPose.xMeters + 0.059, y: original.world.field.heightMeters - y },
   );
+  // Inspect the middle of the projected stripe, excluding the two endpoint dots.
+  // Read the displayed pixels so a hidden or empty 3D preview cannot pass.
+  const span = line[1]!.x - line[0]!.x;
+  const clip = {
+    x: Math.round(line[0]!.x + span / 4),
+    y: Math.round(line[0]!.y) - 4,
+    width: Math.round(span / 2),
+    height: 9,
+  };
+  const capture = async () => PNG.sync.read(await page.screenshot({ clip, scale: 'css' }));
+  const before = await capture();
   await page.mouse.click(line[0]!.x, line[0]!.y);
   await page.mouse.move(line[1]!.x, line[1]!.y);
-  await expect(field.locator('.robotics-draft-stroke')).toHaveCSS('stroke-opacity', '1');
+  await expect(field.locator('.robotics-draft-stroke')).toHaveCount(0);
+  await expect(field.locator('[data-object-kind="line"]')).toHaveCount(0);
+  await expect
+    .poll(
+      async () => {
+        const preview = await capture();
+        let covered = 0;
+        for (let x = 0; x < preview.width; x++) {
+          for (let y = 0; y < preview.height; y++) {
+            const offset = (y * preview.width + x) * 4;
+            if (before.data[offset]! - preview.data[offset]! > 50 && preview.data[offset]! < 120) {
+              covered++;
+              break;
+            }
+          }
+        }
+        return covered / preview.width;
+      },
+      { message: 'A dark 3D stroke must follow the cursor before placement' },
+    )
+    .toBeGreaterThan(0.5);
   await expect(field).toHaveAttribute('data-render-layer', 'interaction');
   await expect(
     page.locator('#robotics-panel-field canvas[data-studio-cad=ready]').first(),
