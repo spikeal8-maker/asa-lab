@@ -394,9 +394,6 @@ function WorkPreviewDialog({
               />
             )}
             <div className="work-preview-actions">
-              <button type="button" className="btn-secondary" onClick={onOpenEditor}>
-                Открыть в редакторе
-              </button>
               {previewScope && copySource ? (
                 <ClassroomPrivateCopyAction
                   key={JSON.stringify(copySource)}
@@ -459,6 +456,13 @@ function WorkPreviewDialog({
                   {shared ? 'Убрать из галереи' : 'Поделиться в галерее'}
                 </button>
               ) : null}
+              <button
+                type="button"
+                className="btn-secondary work-preview-editor"
+                onClick={onOpenEditor}
+              >
+                Открыть в редакторе
+              </button>
             </div>
             {galleryEnabled && galleryError && (
               <p className="form-error" role="alert">

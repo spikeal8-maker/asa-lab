@@ -151,9 +151,10 @@ export const publicProjectsApi = {
       body: JSON.stringify({ revisionId }),
       signal,
     }),
-  status: (projectId: string) =>
+  status: (projectId: string, signal?: AbortSignal) =>
     call<ProjectPublicationStatus>(`/api/projects/${encodeURIComponent(projectId)}/publication`, {
       cache: 'no-store',
+      ...(signal ? { signal } : {}),
     }),
   publish: (projectId: string, metadata: PublicationMetadata) =>
     call<ProjectPublicationStatus>(`/api/projects/${encodeURIComponent(projectId)}/publication`, {

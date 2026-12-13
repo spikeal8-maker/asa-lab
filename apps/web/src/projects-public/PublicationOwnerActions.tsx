@@ -2,14 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { api, type Project } from '../api';
 import { PortalLink } from '../components/PortalLink';
 import { ProjectProperties } from '../components/ProjectProperties';
-import { creatorViewToHref } from '../creator-portal/navigation';
-import { publicProjectsApi } from './api';
+import { creatorViewToHref, threeDEditorHash } from '../creator-portal/navigation';
+import { publicProjectsApi, type PublicProject } from './api';
 
 export function PublicationOwnerActions({
   publicationId,
+  publication,
   onUpdated,
 }: {
   readonly publicationId: string;
+  readonly publication?: PublicProject;
   readonly onUpdated: () => void;
 }) {
   const [editor, setEditor] = useState<{ projectId: string; moduleKey: string } | null>(null);
@@ -49,18 +51,20 @@ export function PublicationOwnerActions({
     setProject(null);
     onUpdated();
   };
-  return (
-    <div className="publication-owner-actions">
-      <PortalLink
-        className="btn-secondary"
-        href={creatorViewToHref({
+  const returnTo = { kind: 'my-projects' } as const;
+  const editorHref =
+    editor.moduleKey === 'three-d'
+      ? '/' + threeDEditorHash(editor.projectId, returnTo)
+      : creatorViewToHref({
           kind: 'editor',
           projectId: editor.projectId,
           moduleKey: editor.moduleKey,
-          returnTo: { kind: 'my-projects' },
-        })}
-      >
-        Редактировать
+          returnTo,
+        });
+  return (
+    <div className="publication-owner-actions">
+      <PortalLink className="btn-secondary" href={editorHref}>
+        Редактировать проект
       </PortalLink>
       <button
         className="btn-secondary"
@@ -73,7 +77,12 @@ export function PublicationOwnerActions({
           try {
             const result = await api.openProject(editor.projectId);
             if (!alive.current) return;
-            if (result.ok) setProject(result.data.project);
+            if (
+              result.ok &&
+              result.data.project.id === editor.projectId &&
+              result.data.project.moduleKey === editor.moduleKey
+            )
+              setProject(result.data.project);
             else setError('Не удалось открыть настройки публикации. Повторите.');
           } catch {
             if (alive.current) setError('Не удалось открыть настройки публикации. Повторите.');
@@ -82,12 +91,13 @@ export function PublicationOwnerActions({
           }
         }}
       >
-        Публикация
+        Редактировать публикацию
       </button>
       {error ? <span role="alert">{error}</span> : null}
       {project ? (
         <ProjectProperties
           project={project}
+          published={publication}
           initialSection="publication"
           onClose={close}
           onSaved={close}
