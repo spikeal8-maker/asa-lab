@@ -16,11 +16,80 @@ import {
 } from '../electronics/simulation-worker-protocol';
 import { resetElectronicsTimedState } from '@asa-lab/electronics/timed-state';
 import { PublicElectronicsRuntime } from './electronics-public-runtime';
-import { PublicComponentVisual } from './ElectronicsPublicationScene';
+import { ElectronicsPublicationScene, PublicComponentVisual } from './ElectronicsPublicationScene';
 import type { NativeOpticalObservation } from '../electronics/native-optical-presentation';
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('moves both ends of switch alias wires without resetting the camera or the saved state', async () => {
+  (
+    globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
+  ).IS_REACT_ACT_ENVIRONMENT = true;
+  configureProductionLibrary(
+    JSON.parse(
+      readFileSync('apps/web/public/assets/electronics/component-database/catalog.json', 'utf8'),
+    ),
+  );
+  const selector = {
+    id: 's',
+    kind: 'switch',
+    componentTypeId: 'switch-spdt',
+    state: false,
+    position: { x: 30, y: 30 },
+    value: 0,
+  } as const;
+  const end = { componentId: 's', terminal: 'b' };
+  const other = { componentId: 'r', terminal: 'a' };
+  const artifact: ElectronicsSimulationArtifact = {
+    schemaVersion: 3,
+    status: 'simulation',
+    viewerFamily: 'electronics',
+    solverIterations: 24,
+    provenance: { publicationId: '123e4567-e89b-42d3-a456-426614174001', revisionNumber: 1 },
+    capabilities: { readOnly: true, interactive: true, download: false },
+    components: [selector, { id: 'r', kind: 'resistor', position: { x: 240, y: 140 }, value: 330 }],
+    connections: [
+      { id: 'out', from: end, to: other },
+      { id: 'in', from: other, to: end },
+    ],
+  };
+  vi.spyOn(PublicElectronicsRuntime.prototype, 'start').mockImplementation((ready) => ready?.());
+  vi.spyOn(PublicElectronicsRuntime.prototype, 'input').mockImplementation((_, patch) => ({
+    ...selector,
+    ...patch,
+  }));
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(ElectronicsPublicationScene, { artifact })));
+    const paths = () =>
+      Array.from(host.querySelectorAll('[data-wire-id]'), (el) => el.getAttribute('d'));
+    const original = paths();
+    expect(original).toHaveLength(2);
+    const scene = host.querySelector('[data-testid="public-electronics-scene"]')!;
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-testid="public-electronics-zoom-in"]')!.click(),
+    );
+    const zoomed = scene.getAttribute('viewBox');
+    const toggle = () =>
+      act(async () => {
+        host
+          .querySelector('[data-testid="public-input-s"]')!
+          .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+    await toggle();
+    expect(paths()[0]).not.toBe(original[0]);
+    expect(paths()[1]).not.toBe(original[1]);
+    expect(scene.getAttribute('viewBox')).toBe(zoomed);
+    expect(selector.state).toBe(false);
+    await toggle();
+    expect(paths()).toEqual(original);
+  } finally {
+    await act(async () => root.unmount());
+  }
 });
 
 it('renders gearmotor markers at the same committed model time as their real computed RPM', async () => {

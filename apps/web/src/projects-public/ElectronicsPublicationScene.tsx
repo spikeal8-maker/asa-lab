@@ -66,6 +66,17 @@ export function publicDisplayComponentModel(source: PublicDisplayComponent): Sch
   return Object.freeze(component);
 }
 
+function connectionPoints(
+  wire: ElectronicsDisplayArtifact['connections'][number],
+  from: SchematicComponent,
+  to: SchematicComponent,
+) {
+  const a = terminalPosition(from, from.position, wire.from.terminal, from.rotation);
+  const b = terminalPosition(to, to.position, wire.to.terminal, to.rotation);
+  if (!a || !b) throw new Error('Unsupported public terminal');
+  return wirePoints(a, b, wire.vertices);
+}
+
 /** An immutable display or simulation payload. The editor is never mounted. */
 export function ElectronicsPublicationScene({
   artifact,
@@ -225,16 +236,8 @@ function ElectronicsPlaybackScene({
     const wires = artifact.connections.map((wire) => {
       const from = indexed.get(wire.from.componentId)?.component;
       const to = indexed.get(wire.to.componentId)?.component;
-      const a = from && terminalPosition(from, from.position, wire.from.terminal, from.rotation);
-      const b = to && terminalPosition(to, to.position, wire.to.terminal, to.rotation);
-      if (!a || !b) throw new Error('Unsupported public terminal');
-      return Object.freeze({
-        id: wire.id,
-        color: wire.color ?? '#287b63',
-        points: Object.freeze(
-          wirePoints(a, b, wire.vertices).map((point) => Object.freeze({ ...point })),
-        ),
-      });
+      if (!from || !to) throw new Error('Unsupported public terminal');
+      return { wire, from, to, points: connectionPoints(wire, from, to) };
     });
     function* points() {
       for (const { component, bounds } of components) {
@@ -246,7 +249,12 @@ function ElectronicsPlaybackScene({
     }
     return {
       components,
-      wires: wires.map(({ id, color, points }) => ({ id, color, path: roundedWirePath(points) })),
+      wires: wires.map(({ wire, from, to, points }) => ({
+        wire,
+        from,
+        to,
+        path: roundedWirePath(points),
+      })),
       fit: fitPublicView(points()),
     };
   }, [artifact]);
@@ -255,6 +263,22 @@ function ElectronicsPlaybackScene({
       scene.components.map((part) => {
         const changed = inputs.get(part.component.id);
         return changed ? { ...part, component: changed } : part;
+      }),
+    [scene, inputs],
+  );
+  // An input can move a terminal alias. Resolve it with the editor's geometry
+  // while keeping the fitted viewport independent of transient inputs.
+  const wires = useMemo(
+    () =>
+      scene.wires.map((initial) => {
+        const { wire, from, to } = initial;
+        const currentFrom = inputs.get(from.id) ?? from;
+        const currentTo = inputs.get(to.id) ?? to;
+        if (currentFrom === from && currentTo === to) return initial;
+        return {
+          ...initial,
+          path: roundedWirePath(connectionPoints(wire, currentFrom, currentTo)),
+        };
       }),
     [scene, inputs],
   );
@@ -543,14 +567,14 @@ function ElectronicsPlaybackScene({
           }}
         >
           <g data-testid="public-electronics-viewport">
-            {scene.wires.map((wire) => (
+            {wires.map(({ wire, path }) => (
               <path
                 key={wire.id}
                 data-testid="public-electronics-wire"
                 data-wire-id={wire.id}
-                d={wire.path}
+                d={path}
                 fill="none"
-                stroke={wire.color}
+                stroke={wire.color ?? '#287b63'}
                 strokeWidth={4}
                 strokeLinecap="round"
                 strokeLinejoin="round"
