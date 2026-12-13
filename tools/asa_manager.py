@@ -22,6 +22,7 @@ from deployment.paths import atomic_json as private_atomic_json, plain_paths
 from deployment import releases as release_transport
 from deployment.system import Installation, operation_lock, quiet_commands, run
 from deployment.operator_output import OperatorOutput
+from deployment.release_status import progress
 from deployment.collector import prepare as prepare_collector, reconcile as reconcile_collector, status as collector_status, select_root_mode
 from deployment.contracts import proxy_provenance_diagnostic
 from deployment.resources import check_resources
@@ -307,7 +308,7 @@ def school_backup_executable(install, policy):
 
 
 def update(install, *, check=False, scheduled=False, fresh=False, deployment_digest=None,
-           require_application_rollback=False, operator=False, display=None):
+           require_application_rollback=False, operator=False, display=None, check_channel=False):
     if display:
         display.stage('preflight')
     require(not require_application_rollback or not (fresh or scheduled),
@@ -348,13 +349,22 @@ def update(install, *, check=False, scheduled=False, fresh=False, deployment_dig
     installed_path = install.state / "installed-release.json"
     installed = json.loads(installed_path.read_text(encoding="utf-8")) if installed_path.exists() else None
     same_release = bool(before and before['revision'] == release['revision'] and installed == release)
+    def channel_note():
+        if check and check_channel and pending is None:
+            return progress(release['revision'])
+        return None
+
     if operator and same_release:
         verify_running_release(install, release)
         if not check:
             finish_selection(install, deployment_digest, release)
-        print('Этот выпуск уже установлен и отвечает. Обновление не требуется.')
+        note = channel_note()
         if display:
-            display.current()
+            display.current(note)
+        elif note:
+            print(note)
+        else:
+            print('Этот выпуск уже установлен и отвечает. Обновление не требуется.')
         return
     # An already accepted, identical release needs no new GitHub CI query for a
     # no-op update. The local release identity, images and entry are still checked
@@ -422,6 +432,12 @@ def update(install, *, check=False, scheduled=False, fresh=False, deployment_dig
             print('Обновление доступно. Выполните asa update. Менеджер проверит план миграций и сделает резервную копию.')
         if display:
             display.checked(needs_cloud=needs_cloud)
+        note = channel_note()
+        if note:
+            if display:
+                display.emit(note, "1;33")
+            else:
+                print(note)
         return
     preparation = {'readerGroupChanged': False}
     if same_release:
@@ -553,11 +569,13 @@ def run_operator(install, action, deployment_digest, display=None):
     digest, pending = resolve_selection(install, deployment_digest)
     if display and pending is not None:
         display.continuing()
+    check_channel = digest is None and action == 'check'
     if digest is None:
         digest = release_transport.published_deployment_digest()
     for attempt in range(2):
         try:
             return update(install, check=action == 'check', deployment_digest=digest, operator=True,
+                          **({'check_channel': True} if check_channel else {}),
                           **({'display': display} if display else {}))
         except Blocked as error:
             if action != 'update' or attempt or error.code != 'RETRY_NEW_MANAGER':
@@ -790,6 +808,7 @@ def execute_operation(args, argv, display=None):
                     run_operator(install, args.action, args.deployment_digest, display)
                 else:
                     update(install, check=args.action == "check", scheduled=args.scheduled,
+                           **({'check_channel': True} if args.action == "check" and args.deployment_digest is None else {}),
                            **({'require_application_rollback': True} if args.require_application_rollback else {}),
                            **({'deployment_digest': args.deployment_digest} if args.deployment_digest is not None else {}))
             elif args.action == "backup":
