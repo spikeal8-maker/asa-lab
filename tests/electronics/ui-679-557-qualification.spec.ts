@@ -490,6 +490,10 @@ describe('strict clock cohort report', () => {
       "        result = qualify(head, root, browser, '101', '1')",
       "        return [result['status'], len(result['universalIds']), len(result['referenceIds'])]",
       "    answers = [status(), status('failure')]",
+      "    frozen = qualify.__globals__['UNIVERSAL_ROSTER_SHA256']",
+      "    qualify.__globals__['UNIVERSAL_ROSTER_SHA256'] = '0' * 64",
+      '    answers.append(status())',
+      "    qualify.__globals__['UNIVERSAL_ROSTER_SHA256'] = frozen",
       "    first = root/'s1'/'universal-roster.json'",
       "    second = root/'s2'/'universal-roster.json'",
       "    roster_two = m['read'](second)",
@@ -529,14 +533,15 @@ describe('strict clock cohort report', () => {
       { encoding: 'utf8' },
     );
     expect(JSON.parse(output)).toEqual([
-      ['passed', 252, 25],
-      ['failed', 252, 25],
+      ['passed', 257, 25],
+      ['failed', 257, 25],
+      ['failed', 257, 25], // Correct counts but different test identities.
       ['failed', 125, 25],
-      ['failed', 252, 25],
-      ['failed', 252, 25],
-      ['failed', 252, 25],
-      ['failed', 252, 25],
-      ['failed', 252, 0],
+      ['failed', 257, 25],
+      ['failed', 257, 25],
+      ['failed', 257, 25],
+      ['failed', 257, 25],
+      ['failed', 257, 0],
     ]);
   });
 });

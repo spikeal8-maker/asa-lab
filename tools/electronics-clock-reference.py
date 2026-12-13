@@ -114,8 +114,9 @@ WALL_CASES = {
     )),
 }
 
-UNIVERSAL_COUNTS = {"s1": 83, "s2": 127, "s3": 0, "s4": 42}
-UNIVERSAL_ROSTER_SHA256 = "de66b050228b2007489a207cf64061f3f65ade0b68990f2e8c8662cfc6a39d9c"
+UNIVERSAL_COUNTS = {"s1": 83, "s2": 132, "s3": 0, "s4": 42}
+UNIVERSAL_TOTAL = sum(UNIVERSAL_COUNTS.values())
+UNIVERSAL_ROSTER_SHA256 = "ad2134e1579057cde963f490e02c2d747634441f200a97b9466b4176dddd2a86"
 SLOTS = (*UNIVERSAL_COUNTS, "arduino-realtime")
 END_STATUSES = ("passed", "failed", "timedOut", "skipped", "interrupted", "unknown")
 
@@ -272,8 +273,8 @@ def qualification(head, inputs, browser_result, run, attempt):
             data["errors"].append(f"{slot}: {error}")
     data["universalIds"] = sorted(universals)
     data["referenceIds"] = sorted(WALL_CASES) if references else []
-    if len(universals) != 252:
-        data["errors"].append(f"Expected 252 distinct universal cases, observed {len(universals)}")
+    if len(universals) != UNIVERSAL_TOTAL:
+        data["errors"].append(f"Expected {UNIVERSAL_TOTAL} distinct universal cases, observed {len(universals)}")
     elif hashlib.sha256(("\n".join(data["universalIds"]) + "\n").encode()).hexdigest() != UNIVERSAL_ROSTER_SHA256:
         data["errors"].append("Universal test identities differ from the frozen complete roster")
     data["paceProofs"] = {}
@@ -310,7 +311,7 @@ if __name__ == "__main__":
         verify(re.fullmatch(r"[a-f0-9]{40}", head), "exact source SHA required")
         data = qualification(head, Path(inputs), browser_result, run, attempt)
         store(Path(output), data)
-        print(f"{data['status']}: {len(data['universalIds'])}/252 universal, "
+        print(f"{data['status']}: {len(data['universalIds'])}/{UNIVERSAL_TOTAL} universal, "
               f"{len(data['referenceIds'])}/25 strict reference")
         for error in data["errors"]:
             print(error)
