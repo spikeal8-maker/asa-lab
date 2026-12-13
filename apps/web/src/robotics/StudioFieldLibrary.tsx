@@ -12,6 +12,8 @@ type Props = {
   apply: (scene: Snapshot, task?: string) => boolean;
   savedFields?: readonly Snapshot[] | undefined;
   save?: ((fields: readonly Snapshot[]) => boolean) | undefined;
+  currentLabel: string;
+  startSaving?: boolean;
   close: () => void;
   upload: () => void;
   download?: (() => void) | undefined;
@@ -19,6 +21,8 @@ type Props = {
 
 export default function StudioFieldLibrary({
   world,
+  currentLabel: current,
+  startSaving = false,
   apply,
   close,
   upload,
@@ -29,7 +33,6 @@ export default function StudioFieldLibrary({
   const modal = useRef<HTMLDialogElement>(null);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
-  const current = world.field.templateLabel ?? 'Моё поле';
   const fields = useMemo(() => studioFields.map((t) => ({ ...t, scene: studioScene(t) })), []);
   useEffect(() => {
     const el = modal.current!;
@@ -38,7 +41,8 @@ export default function StudioFieldLibrary({
   }, []);
   type Decision = { title: string; description: string; submit: string; action: () => void };
   const [decision, ask] = useState<Decision>();
-  const [naming, setNaming] = useState(false);
+  const [naming, setNaming] = useState(startSaving);
+  const directSave = useRef(startSaving);
   const [name, setName] = useState(current);
   const [rename, setRename] = useState<number>();
   const sheet = useRef<HTMLDialogElement>(null);
@@ -51,6 +55,7 @@ export default function StudioFieldLibrary({
     return () => dialog.close();
   }, [naming, decision]);
   function dismiss() {
+    if (directSave.current) close();
     ask(undefined);
     setNaming(false);
   }
@@ -67,8 +72,9 @@ export default function StudioFieldLibrary({
     const scene = rename === undefined ? world : savedFields[rename]!;
     const entries = savedFields.filter((s, i) => i !== rename && s.field.templateLabel !== label);
     const replace = () => {
-      dismiss();
       if (entries.length >= 8) {
+        directSave.current = false;
+        dismiss();
         setError('В проекте можно сохранить до восьми полей.');
         return;
       }
@@ -78,9 +84,14 @@ export default function StudioFieldLibrary({
           ...entries,
         ])
       ) {
+        dismiss();
         setSaved(true);
         setError('');
-      } else setError('Не удалось сохранить поле в проекте.');
+      } else {
+        directSave.current = false;
+        dismiss();
+        setError('Не удалось сохранить поле в проекте.');
+      }
     };
     if (savedFields.some((s, i) => i !== rename && s.field.templateLabel === label)) {
       setNaming(false);

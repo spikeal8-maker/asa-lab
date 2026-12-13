@@ -2174,7 +2174,7 @@ test('Studio simple blocks save their connected program and drive the account ro
       return { x: position.e, y: position.f };
     });
   const beforeDrag = await hatPosition();
-  const grip = await forever.getByText('Повторять всегда', { exact: true }).boundingBox();
+  const grip = await forever.getByText('повторять всегда', { exact: true }).boundingBox();
   if (!grip) throw new Error('The repeat hat has no visible drag handle');
   const x = grip.x + grip.width / 2;
   const y = grip.y + grip.height / 2;

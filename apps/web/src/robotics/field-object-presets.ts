@@ -103,6 +103,8 @@ export type FieldCatalogItem = {
   can?: CanPresetId;
   fill?: CanFillId;
   box?: CubePresetId;
+  /** Counter-clockwise field yaw of an unplaced variant, never written to the catalogue. */
+  headingRadians?: number;
   studio?: StudioFieldObject;
 };
 
@@ -306,6 +308,7 @@ export function buildCatalogWall(id: string, position: RoboticsPoint, variant?: 
   if (!variant || spec?.kind !== 'wall') return wall;
   return {
     ...wall,
+    ...(variant.headingRadians !== undefined && { headingRadians: variant.headingRadians }),
     label: variant.label,
     widthMeters: spec.widthMm / 1000,
     heightMeters: spec.depthMm / 1000,
@@ -347,6 +350,7 @@ export function buildCatalogBody(
     const material = materials[spec.appearance.material];
     const common = {
       ...body,
+      ...(variant.headingRadians !== undefined && { headingRadians: variant.headingRadians }),
       label: variant.label,
       appearance: spec.appearance,
       heightMeters: spec.heightMm / 1000,

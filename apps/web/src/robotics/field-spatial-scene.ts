@@ -1471,6 +1471,15 @@ export function createCatalogViewport(
       : item.kind === 'ball'
         ? createBall(buildCatalogBall(item.id, origin, item))
         : createBody(buildCatalogBody(item.kind, item.id, origin, item));
+  subject.rotation.z = item.headingRadians ?? 0;
+  subject.traverse((node) => {
+    if (!(node instanceof THREE.Mesh) || item.kind !== 'box') return;
+    const edges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(node.geometry, 32),
+      new THREE.LineBasicMaterial({ color: 0x465367, transparent: true, opacity: 0.76 }),
+    );
+    node.add(edges);
+  });
   const bounds = new THREE.Box3().setFromObject(subject);
   const target = bounds.getCenter(new THREE.Vector3());
   const radius = bounds.getSize(new THREE.Vector3()).length() * 0.58;

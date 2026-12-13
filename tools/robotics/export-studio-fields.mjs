@@ -8,6 +8,8 @@ import { argv } from 'node:process';
 const source = (p) => import(pathToFileURL(resolve(argv[2], 'src', p)).href);
 const { FIELD_PRESETS, createFieldPresetV9 } = await source('field-catalog-v9.js');
 const { robotPresetConfig } = await source('robot-presets-v14.js');
+const { createPusherExperiment } = await source('pusher-experiment-v6.js');
+const { getRobotMechanics } = await source('robot-model.js');
 const robot = robotPresetConfig('user');
 const round = (n) => Math.round(n * 1e6) / 1e6;
 // Ramer–Douglas–Peucker. The stroke error stays below a millimetre.
@@ -34,7 +36,16 @@ function simplify(points) {
     : [points[0], last];
 }
 const data = FIELD_PRESETS.map(({ id, label, description, size }) => {
-  const { field, objects, lines } = createFieldPresetV9(id, { robot, seed: 1 });
+  const preset = createFieldPresetV9(id, { robot, seed: 1 });
+  // Studio renders a generic thumbnail but fits the live experiment to the upper SG90.
+  const experiment =
+    id === 'pusher'
+      ? createPusherExperiment({ ...robot, servoLevel: 'upper' }, { support: 'cup' })
+      : null;
+  const { field, objects, lines } = experiment
+    ? { ...preset, field: { ...preset.field, ...experiment.field }, objects: experiment.objects }
+    : preset;
+  const axleZ = experiment ? getRobotMechanics(robot).wheelZ : 0;
   const { width, depth, start } = field;
   const xy = (x, z) => [round(x + width / 2), round(depth / 2 - z)];
   const orientation = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -48,7 +59,7 @@ const data = FIELD_PRESETS.map(({ id, label, description, size }) => {
     grid: field.gridStep || 0.3,
     circle: field.shape === 'circle',
     color: field.color || '#ffffff',
-    start: [...xy(start.x, start.z), orientation(Math.PI / 2 + start.yaw)],
+    start: [...xy(start.x, start.z + axleZ), orientation(Math.PI / 2 + start.yaw)],
     objects: objects.map((o) => ({
       variant: o.variantId,
       label: o.label,

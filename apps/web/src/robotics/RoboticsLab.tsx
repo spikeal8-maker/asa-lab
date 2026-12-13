@@ -2,6 +2,7 @@ import { openStudioTask } from './studio-lessons';
 import {
   usesStudioLesson,
   useMechanicalPlayback,
+  canTestPusher,
   mechanicalError,
   isMechanical,
 } from './use-mechanical-playback';
@@ -1062,6 +1063,20 @@ export function RoboticsWorkspace({
       ),
     ),
   ];
+  const pushBall = canTestPusher(local.robotProject)
+    ? () => {
+        if (running) return;
+        try {
+          resetWorld();
+          controller.setNotice(null);
+          mechanicalRun.start(local.getCurrentProject(), selectedRateRef.current, true);
+        } catch (error) {
+          controller.setNotice(
+            error instanceof Error ? error.message : 'Не удалось запустить толкатель.',
+          );
+        }
+      }
+    : undefined;
   function primaryAction() {
     if (!running) {
       flushProgram();
@@ -1099,7 +1114,7 @@ export function RoboticsWorkspace({
     // Never let the speed menu resume Arduino while the robot is still halted.
     if (haltedRef.current || haltReason) return;
     if (rate > 0) selectedRateRef.current = rate;
-    if (mechanical) {
+    if (mechanicalRun.active || mechanical) {
       controller.simulationPacing.request(rate);
       if (!rate) controller.simulationPacing.settlePause();
     } else controller.setSimulationRate(rate);
@@ -1844,6 +1859,8 @@ export function RoboticsWorkspace({
             circuitPing={circuitPing}
             studioAssembly={fieldAssembly}
             studioMode={simple}
+            onStudioAssemblyChange={local.setStudioAssembly}
+            onPush={pushBall}
             studioFields={
               studioDrive && simple
                 ? {
@@ -1904,6 +1921,7 @@ export function RoboticsWorkspace({
             toolbarHost={section === 'robot' ? toolsHost : null}
             studioInspector={section === 'robot' && simple}
             onStudioAssemblyChange={local.setStudioAssembly}
+            onPush={pushBall}
             active={robotVisible}
             observation={section !== 'robot' || simple}
             liveState={worldState}

@@ -108,7 +108,7 @@ export function studioScene(
         ...lower,
         widthMeters: w,
         heightMeters: d,
-        verticalHeightMeters: h,
+        verticalHeightMeters: template.objects.find((o) => o.variant === 'ball-pool-50')?.base || h,
         headingRadians,
         appearance: { ...appearance, variantId: 'cup-support' },
       });

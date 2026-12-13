@@ -123,6 +123,50 @@ export function isMechanical(project: RoboticsProject) {
     (project.studioAssembly.selected !== 'user' || usesStudioLesson(project))
   );
 }
+export function canTestPusher(project: RoboticsProject) {
+  const assembly = project.studioAssembly;
+  const rover = assembly?.rovers?.user;
+  return (
+    !!project.studioDrive?.active &&
+    assembly?.selected === 'user' &&
+    rover?.servoLevel === 'upper' &&
+    (rover.parts?.['servo'] === undefined || rover.parts?.['servo'] === 'servo-sg90') &&
+    !rover.placements?.['servo'] &&
+    rover.powerSwitchOn !== false &&
+    rover.accessoryPowerOn !== false &&
+    project.world.field.obstacles.some((item) => item.appearance?.variantId === 'cup-support')
+  );
+}
+
+/** Run the tabletop experiment against a fresh world. Reset always restores the authored ball. */
+export function createPusherSession(project: RoboticsProject) {
+  if (!canTestPusher(project))
+    throw new Error('Для опыта нужен верхний толкатель SG90 и поле с чашкой.');
+  const assembly = project.studioAssembly!;
+  const runtime = createRoboticsRuntime(project.world);
+  if (!runtime.sweepUpperServo) throw new Error('Откройте поле с расширенной физикой.');
+  let state = runtime.read(),
+    elapsed = 0,
+    angle = 0;
+  let shown = assembly;
+  return (us: number) => {
+    while (!state.haltReason && elapsed + tick <= Math.min(us, 2000000)) {
+      const next = Math.min(110, angle + (tick / 1e6) * 500);
+      if (next !== angle) {
+        runtime.sweepUpperServo!(angle, next);
+        angle = next;
+        shown = {
+          ...assembly,
+          rovers: { ...assembly.rovers, user: { ...assembly.rovers?.user, servoAngle: angle } },
+        };
+      }
+      elapsed += tick;
+      state = runtime.advance({ atMicroseconds: elapsed, leftRpm: 0, rightRpm: 0 });
+    }
+    return { state, assembly: shown, finished: elapsed >= 2000000 || !!state.haltReason };
+  };
+}
+
 export function createMechanicalSession(
   project: RoboticsProject,
   input: LessonInput = { keys: new Set() },
@@ -362,12 +406,14 @@ export function useMechanicalPlayback(
       return;
     reset();
   }, [reset, source.studioAssembly, source.world, source.studioDrive]);
-  const start = (project: RoboticsProject, rate: number) => {
+  const start = (project: RoboticsProject, rate: number, push = false) => {
     reset();
     setOutput('');
-    run.current = createMechanicalSession(project, input.current, (line) =>
-      setOutput((prev) => (prev + line + '\n').slice(-4096)),
-    );
+    run.current = push
+      ? createPusherSession(project)
+      : createMechanicalSession(project, input.current, (line) =>
+          setOutput((prev) => (prev + line + '\n').slice(-4096)),
+        );
     launched.current = project;
     pacing.request(rate);
     lock(true);

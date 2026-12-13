@@ -194,8 +194,8 @@ function registerDriveBlocks() {
         ['выключить', 'OFF'],
       ]),
     ]),
-    lifecycle('robot_start', 'При запуске'),
-    lifecycle('robot_forever', 'Повторять всегда'),
+    lifecycle('robot_start', 'в начале'),
+    lifecycle('robot_forever', 'повторять всегда'),
     motion('robot_motors', 'оба мотора %1 · скорость %2 %', [
       dropdown('DIRECTION', bothDirections),
       numberSlot('SPEED'),
@@ -607,8 +607,10 @@ export const StudioDriveBlocks = forwardRef<
     let fitted = false;
     const layout = () => {
       if (workspace.current !== board || !element.clientWidth || !element.clientHeight) return;
-      loopAnchor.current = layoutHats(board, element.clientWidth, loopAnchor.current);
-      if (!fitted) {
+      const previous = loopAnchor.current;
+      loopAnchor.current = layoutHats(board, element.clientWidth, previous);
+      const stacked = (previous.x === 22) !== (loopAnchor.current.x === 22);
+      if (!fitted || stacked) {
         const bounds = board.getBlocksBoundingBox();
         board.scroll(24 - bounds.left * board.scale, 24 - bounds.top * board.scale);
         fitted = true;
@@ -935,7 +937,23 @@ export function StudioProgramMonitor({
       const fit = () => {
         if (board && el.clientWidth && el.clientHeight) {
           Scratch.svgResize(board);
-          if (workspace) anchor = layoutHats(board, Number.POSITIVE_INFINITY, anchor);
+          if (workspace) {
+            anchor = layoutHats(board, Number.POSITIVE_INFINITY, anchor);
+            // The compact observer in Studio spaces the two empty stacks across the pane.
+            const loop = board.getBlockById('studio-forever');
+            const position = loop?.getRelativeToSurfaceXY();
+            if (
+              loop &&
+              position?.x === initialLoop.x &&
+              position.y === initialLoop.y &&
+              board.getAllBlocks(false).length === 2 &&
+              anchor.x === initialLoop.x
+            ) {
+              const gap = 440 - anchor.x;
+              loop.moveBy(gap, 0);
+              anchor = { ...anchor, x: anchor.x + gap };
+            }
+          }
           board.zoomToFit();
           board.scrollbar?.setVisible(false);
         }

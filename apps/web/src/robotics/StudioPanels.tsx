@@ -15,6 +15,94 @@ import type {
 } from '@asa-lab/robotics/world-document';
 import { StudioIcon } from './StudioIcon';
 import type { RoboticsProject } from './robotics-project';
+import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
+
+/** Send one assembly edit per drag. Rebuilding the CAD model on every input event
+ * would discard the currently visible model faster than it could be loaded. */
+export function StudioServo({
+  assembly,
+  running,
+  onCommit,
+  compact = false,
+  onPush,
+}: {
+  onPush?: (() => void) | undefined;
+  assembly: StudioAssemblyDocument;
+  running: boolean;
+  onCommit: (value: StudioAssemblyDocument) => boolean;
+  compact?: boolean;
+}) {
+  const saved = assembly.rovers?.user?.servoAngle ?? 0;
+  const [angle, setAngle] = useState<number>();
+  const rover = assembly.rovers?.user;
+  const part = rover?.parts?.['servo'];
+  if (assembly.selected !== 'user' || (part !== undefined && part !== 'servo-sg90')) return null;
+  const commit = (next: number) => {
+    setAngle(undefined);
+    if (running || next === saved) return;
+    onCommit({ ...assembly, rovers: { ...assembly.rovers, user: { ...rover, servoAngle: next } } });
+  };
+  const symbol = (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      aria-hidden="true"
+    >
+      <path d="M5 8h14v12H5zM2 11h3m14 0h3M12 8V4M5 4h14" />
+      <circle cx="12" cy="4" r="1.4" />
+    </svg>
+  );
+  const control = (
+    <div className="studio-preview-servo">
+      {symbol}Толкатель
+      <input
+        type="range"
+        min="0"
+        max="180"
+        step="1"
+        value={angle ?? saved}
+        aria-label="Угол толкателя"
+        disabled={running}
+        onChange={(event) => setAngle(event.currentTarget.valueAsNumber)}
+        onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)}
+        onPointerUp={(event) => commit(event.currentTarget.valueAsNumber)}
+        onKeyUp={(event) => commit(event.currentTarget.valueAsNumber)}
+        onPointerCancel={() => setAngle(undefined)}
+        onBlur={(event) => {
+          if (angle !== undefined) commit(event.currentTarget.valueAsNumber);
+        }}
+      />
+      <output>{angle ?? saved}°</output>
+      {onPush && (
+        <button
+          type="button"
+          aria-label="Толкнуть мяч"
+          title="Толкнуть · 110°"
+          disabled={running}
+          onClick={onPush}
+        >
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+            <path fill="currentColor" d="M2 1L11 6 2 11Z" />
+          </svg>
+        </button>
+      )}
+    </div>
+  );
+  return compact ? (
+    <details className="studio-mobile-servo">
+      <summary aria-label="Проверить толкатель" title="Проверить толкатель">
+        {symbol}
+      </summary>
+      {control}
+    </details>
+  ) : (
+    control
+  );
+}
 
 const floorFinishes = [
   ['#ffffff', 'Белый матовый'],
@@ -356,6 +444,7 @@ export function StudioWiringInspector({
   );
 }
 
+const massFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
 const displayNumber = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });
 // Studio v29 material colours and solid densities (kg/m³). Contact
 // coefficients come from the same Lab builders as palette placement.
@@ -493,6 +582,11 @@ export function StudioObjectCard({
   const finish = selected?.appearance ?? spec.appearance;
   const mass = selected?.massKg ?? spec.massKg;
   const editable = item.id === 'block-wood' || item.id === 'wall-board';
+  const canTip =
+    editable ||
+    item.id.startsWith('foam-') ||
+    item.id.startsWith('book-') ||
+    item.id === 'brick-solid';
   const limits = [
     ROBOTICS_BODY_LIMITS.widthMeters,
     item.kind === 'wall' ? { min: 0.01, max: 1 } : ROBOTICS_BODY_LIMITS.depthMeters,
@@ -509,7 +603,7 @@ export function StudioObjectCard({
             color: finishes[material][0],
           };
     let next = { ...spec, appearance, massKg: mass };
-    if (editable && 'widthMm' in spec) {
+    if ((editable || (turning && canTip)) && 'widthMm' in spec) {
       // Retain a custom specimen's density during resizing. A measurement
       // on a sealed can or ball is independent of its surface finish.
       const density =
@@ -555,7 +649,7 @@ export function StudioObjectCard({
     >
       <header>
         <strong title={name}>{name}</strong>
-        <small>{displayNumber.format(mass * 1000)} г</small>
+        <small>{massFormat.format(mass * 1000)} г</small>
         <button
           type="button"
           aria-pressed={info}
@@ -625,9 +719,9 @@ export function StudioObjectCard({
           {materialLabel[finish.material]}
         </p>
       )}
-      {selected && (
+      {(selected || item.kind !== 'ball') && (
         <div className="studio-object-turns">
-          {editable &&
+          {canTip &&
             (['X', 'Y'] as const).map((axis) => (
               <button
                 type="button"
@@ -645,15 +739,24 @@ export function StudioObjectCard({
               type="button"
               title="Повернуть в плоскости поля"
               aria-label="Повернуть вокруг Z на 90°"
-              onClick={onRotate}
+              onClick={() =>
+                selected
+                  ? onRotate()
+                  : onChange({
+                      ...item,
+                      headingRadians: ((item.headingRadians ?? 0) + Math.PI / 2) % (2 * Math.PI),
+                    })
+              }
             >
               <StudioIcon name="rotate" />Z
             </button>
           )}
-          <button type="button" onClick={onSettings} title="Открыть свойства предмета">
-            <StudioIcon name="measure" />
-            Свойства
-          </button>
+          {selected && (
+            <button type="button" onClick={onSettings} title="Открыть свойства предмета">
+              <StudioIcon name="measure" />
+              Свойства
+            </button>
+          )}
         </div>
       )}
       {selected ? (

@@ -99,6 +99,16 @@
   width: 13px;
   height: 13px;
 }
+@media (min-width: 901px) {
+  .studio-v29[data-studio='true'] .studio-field-summary .robotics-field-file-actions button {
+    min-height: 30px;
+    width: 29px;
+  }
+  .studio-v29[data-studio='true'] .studio-field-selector {
+    min-height: 92px;
+  }
+}
+
 .robotics-lab .studio-field-selector:hover,
 .robotics-lab .studio-field-summary .robotics-field-file-actions button:hover:not(:disabled),
 .robotics-lab .studio-field-filters button:hover {
@@ -531,7 +541,7 @@
   grid-template-columns: none;
   grid-template-rows: auto;
   grid-auto-flow: column;
-  grid-auto-columns: 100px;
+  grid-auto-columns: 116px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   touch-action: pan-x pan-y;

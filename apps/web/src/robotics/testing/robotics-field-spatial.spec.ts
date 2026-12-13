@@ -35,11 +35,36 @@ import RobotFieldSpatialView, {
   bindSpatialFieldGestures,
   spatialEditPoint,
   readSideMetricScale,
+  readOrbitMetricScale,
   configureTopCamera,
   studioFieldOverview,
   frameRobotCamera,
   type FieldViewportControls,
 } from '../RobotFieldSpatialView';
+
+it('uses the projected metre at the orbit centre across phone and desktop sizes', () => {
+  const camera = new PerspectiveCamera(42);
+  camera.position.set(1, -2, 3);
+  const target = camera.position.clone().set(0, 0, 0);
+  camera.lookAt(target);
+  for (const [width, height] of [
+    [390, 453],
+    [840, 818],
+  ] as const) {
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    const scale = readOrbitMetricScale(camera, target, width, height)!;
+    const edge = target.clone().set(scale.meters, 0, 0).applyQuaternion(camera.quaternion);
+    expect(((edge.project(camera).x - target.clone().project(camera).x) * width) / 2).toBeCloseTo(
+      scale.cssPixels,
+      6,
+    );
+    expect(scale.cssPixels).toBeLessThanOrEqual(84);
+  }
+  expect(readOrbitMetricScale(camera, target, 390, 0)).toBeNull();
+  expect(readOrbitMetricScale(camera, camera.position, 390, 453)).toBeNull();
+});
 
 const rendererFailure = vi.hoisted(() => ({
   render: vi.fn(),

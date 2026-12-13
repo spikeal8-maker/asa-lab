@@ -8,7 +8,11 @@ import {
   hasLessonBlocks,
 } from '@asa-lab/robotics/document';
 import { toRoboticsWebProject, parseRoboticsProject } from '../robotics-project';
-import { createMechanicalSession, isMechanical } from '../use-mechanical-playback';
+import {
+  createMechanicalSession,
+  createPusherSession,
+  isMechanical,
+} from '../use-mechanical-playback';
 import { studioFields, studioScene } from '../studio-field-library';
 import { studioExamples, studioTasks, exampleWorkspace, openStudioTask } from '../studio-lessons';
 
@@ -177,4 +181,33 @@ it('uses the current generated code if a different lesson was previously opened 
     workspace: ws,
   };
   expect(isMechanical({ ...original, studioDrive: drive })).toBe(true);
+});
+
+it('sweeps the supported ball off the cup without changing the saved scene or moving a distant ball', () => {
+  const scene = studioScene(studioFields.find((f) => f.id === 'pusher')!);
+  const opened = openStudioTask(original, 'pusher', scene);
+  if (!opened.ok) throw Error(opened.message);
+  const project = opened.project,
+    ball = project.world.field.balls[0]!;
+  const run = createPusherSession(project);
+  expect(run(70000).state.balls[0]?.xMeters).toBeCloseTo(ball.xMeters, 6);
+  const result = run(2000000);
+  expect(result.state.haltReason).toBeNull();
+  expect(result.finished).toBe(true);
+  expect(result.assembly.rovers?.user?.servoAngle).toBe(110);
+  expect(
+    Math.hypot(
+      result.state.balls[0]!.xMeters - ball.xMeters,
+      result.state.balls[0]!.yMeters - ball.yMeters,
+    ),
+  ).toBeGreaterThan(0.06);
+  expect(createPusherSession(project)(0).state.balls[0]?.xMeters).toBe(ball.xMeters);
+  const distant = {
+    ...project,
+    world: {
+      ...project.world,
+      field: { ...project.world.field, balls: [{ ...ball, xMeters: 0.25 }] },
+    },
+  };
+  expect(createPusherSession(distant)(2000000).state.balls[0]?.xMeters).toBeCloseTo(0.25, 6);
 });

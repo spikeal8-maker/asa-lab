@@ -8,6 +8,7 @@ import {
   InspectorGrip,
   StudioFieldOptions,
   StudioObjectCard,
+  StudioServo,
   useStudioInspector,
 } from './StudioPanels';
 import { fieldCatalogCards } from './field-catalog-view';
@@ -510,6 +511,8 @@ export function RobotFieldEditor({
   roundRobot = false,
   circuitPing,
   studioAssembly,
+  onStudioAssemblyChange,
+  onPush,
   studioMode = Boolean(studioAssembly),
   allowExport = true,
   state,
@@ -537,6 +540,8 @@ export function RobotFieldEditor({
   roundRobot?: boolean;
   circuitPing?: boolean | undefined;
   studioAssembly?: StudioAssemblyDocument | undefined;
+  onPush?: (() => void) | undefined;
+  onStudioAssemblyChange?: (value: StudioAssemblyDocument) => boolean;
   studioMode?: boolean;
   studioFields?:
     | {
@@ -572,7 +577,7 @@ export function RobotFieldEditor({
   interactionKey?: string;
 }) {
   const [tool, setTool] = useState<Tool>('select');
-  const [gallery, setGallery] = useState(false);
+  const [gallery, setGallery] = useState<'fields' | 'save' | false>(false);
   const [fitTemplate, setFitTemplate] = useState(false);
   const [stamp, setStamp] = useState<RoboticsTileStampKind>('straight');
   const [turns, setTurns] = useState(0);
@@ -1499,7 +1504,7 @@ export function RobotFieldEditor({
               restitution: preset.restitution,
             }
           : {}),
-        ...(source.kind === 'box' && spec.kind === 'box' && variant.id === 'block-wood'
+        ...(source.kind === 'box' && spec.kind === 'box'
           ? {
               widthMeters: spec.widthMm / 1000,
               depthMeters: spec.depthMm / 1000,
@@ -1857,6 +1862,21 @@ export function RobotFieldEditor({
       ];
     }),
   ];
+  const currentFieldLabel =
+    world.field.templateLabel ?? (objects.length === 1 ? 'Пустое поле' : 'Моё поле');
+  const quickSave = studioMode && extended && Boolean(studioFields?.save);
+  const imageButton = (
+    <button
+      type="button"
+      title="Загрузить изображение PNG, JPEG или WebP"
+      disabled={running}
+      aria-label="Добавить изображение"
+      onClick={() => imageInputRef.current?.click()}
+    >
+      <FieldPanelIcon name="image" />
+      <span>Картинка</span>
+    </button>
+  );
   const fieldFiles = (
     <section
       className="robotics-field-palette-section robotics-field-import-section"
@@ -1864,16 +1884,30 @@ export function RobotFieldEditor({
     >
       <h3>Файлы поля</h3>
       <div className="robotics-field-file-actions">
-        <button
-          type="button"
-          title="Загрузить изображение PNG, JPEG или WebP"
-          disabled={running}
-          aria-label="Добавить изображение"
-          onClick={() => imageInputRef.current?.click()}
-        >
-          <FieldPanelIcon name="image" />
-          <span>Картинка</span>
-        </button>
+        {quickSave ? (
+          <button
+            type="button"
+            title="Сохранить поле в мои поля"
+            aria-label="Сохранить поле в мои поля"
+            aria-haspopup="dialog"
+            disabled={running}
+            onClick={() => setGallery('save')}
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              aria-hidden="true"
+            >
+              <path d="M4 3h12l5 5v13H3V3ZM7 3v6h9V3M7 21v-8h10v8" />
+            </svg>
+          </button>
+        ) : (
+          imageButton
+        )}
         {allowExport ? (
           <button
             type="button"
@@ -2585,6 +2619,16 @@ export function RobotFieldEditor({
                 onRemove={remove}
               />
             )}
+            {active && !observation && mobileDock && studioAssembly && onStudioAssemblyChange && (
+              <StudioServo
+                compact
+                key={studioAssembly.selected}
+                assembly={studioAssembly}
+                running={running}
+                onPush={onPush}
+                onCommit={onStudioAssemblyChange}
+              />
+            )}
             <div className="robotics-field-stage-status">
               {pointAction && (
                 <span>
@@ -2594,10 +2638,12 @@ export function RobotFieldEditor({
               {topView && !spatialReady && !studioAssembly ? (
                 <span data-testid="robotics-field-fallback">Вид сверху · SVG</span>
               ) : null}
-              <span>
-                {fieldLengthFormat.format(world.field.widthMeters)} ×{' '}
-                {fieldLengthFormat.format(world.field.heightMeters)} м
-              </span>
+              {!studioMode && (
+                <span>
+                  {fieldLengthFormat.format(world.field.widthMeters)} ×{' '}
+                  {fieldLengthFormat.format(world.field.heightMeters)} м
+                </span>
+              )}
               {!observation && topView && (ghost?.valid === false || tool !== 'select') ? (
                 <span className="robotics-field-stage-instruction" role="status">
                   {ghost?.valid === false ? 'Здесь нельзя разместить предмет' : selectedTool.label}
@@ -2628,6 +2674,8 @@ export function RobotFieldEditor({
             <Suspense fallback={null}>
               <StudioFieldLibrary
                 world={world}
+                startSaving={gallery === 'save'}
+                currentLabel={currentFieldLabel}
                 close={() => setGallery(false)}
                 upload={() => jsonInputRef.current?.click()}
                 download={allowExport ? exportFieldFile : undefined}
@@ -2663,7 +2711,7 @@ export function RobotFieldEditor({
               title="Открыть настройки и шаблоны поля"
               onClick={() => {
                 if (studioMode && extended && !running) {
-                  setGallery(true);
+                  setGallery('fields');
                   return;
                 }
                 if (mobileDock?.collapsed) mobileDock.setCollapsed(false);
@@ -2674,9 +2722,7 @@ export function RobotFieldEditor({
                 <StudioFieldThumbnail field={world.field} initialPose={world.initialPose} />
               )}
               <span className="studio-field-current">
-                <strong>
-                  {world.field.templateLabel ?? (objects.length === 1 ? 'Пустое поле' : 'Моё поле')}
-                </strong>
+                <strong>{currentFieldLabel}</strong>
                 <small>
                   {fieldLengthFormat.format(world.field.widthMeters)} ×{' '}
                   {fieldLengthFormat.format(world.field.heightMeters)} м
@@ -3107,6 +3153,7 @@ export function RobotFieldEditor({
                   onEdit={(field) => commit({ ...world, field })}
                 />
               )}
+              {quickSave && <div className="robotics-field-file-actions">{imageButton}</div>}
               <RobotFieldSettings
                 world={world}
                 running={running}

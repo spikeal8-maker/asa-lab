@@ -194,6 +194,52 @@ export function readSideMetricScale(
     camera.view?.enabled
   )
     return null;
+  return metricScale(metersPerPixel, [
+    camera.left,
+    camera.right,
+    camera.top,
+    camera.bottom,
+    camera.zoom,
+    width,
+    height,
+  ]);
+}
+
+/** One horizontal metre at the depth of the orbit target, in CSS pixels. */
+export function readOrbitMetricScale(
+  camera: THREE.PerspectiveCamera,
+  target: THREE.Vector3,
+  width: number,
+  height: number,
+): SideMetricScale | null {
+  const distance = camera.position.distanceTo(target);
+  const halfHeight = distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  if (
+    ![width, height, halfHeight, camera.zoom].every(Number.isFinite) ||
+    width <= 32 ||
+    height <= 0 ||
+    halfHeight <= 0 ||
+    camera.zoom <= 0 ||
+    camera.view?.enabled
+  )
+    return null;
+  const halfWidth = (halfHeight * width) / height;
+  return metricScale((2 * halfHeight) / (height * camera.zoom), [
+    -halfWidth,
+    halfWidth,
+    halfHeight,
+    -halfHeight,
+    camera.zoom,
+    width,
+    height,
+  ]);
+}
+
+function metricScale(
+  metersPerPixel: number,
+  projection: SideMetricScale['projection'],
+): SideMetricScale | null {
+  const width = projection[5];
   const maxPixels = Math.min(84, width - 32);
   const target = maxPixels * metersPerPixel;
   const power = 10 ** Math.floor(Math.log10(target));
@@ -208,7 +254,7 @@ export function readSideMetricScale(
     meters,
     cssPixels,
     label: metricFormat.format(value) + ' ' + unit,
-    projection: [camera.left, camera.right, camera.top, camera.bottom, camera.zoom, width, height],
+    projection,
   };
 }
 
@@ -699,12 +745,19 @@ function createViewport(
         if (getProps().subject === 'field')
           canvas.dataset.placementPreview = JSON.stringify(drawing.readPlacementPreview());
         setScale(
-          readSideMetricScale(
-            camera(),
-            size.x,
-            size.y,
-            selectedView !== 'orbit' && selectedView === getProps().view,
-          ),
+          selectedView === 'orbit' &&
+            getProps().view === 'orbit' &&
+            getProps().subject === 'field' &&
+            getProps().studioAssembly &&
+            !getProps().robotCamera &&
+            controls
+            ? readOrbitMetricScale(perspective, controls.target, size.x, size.y)
+            : readSideMetricScale(
+                camera(),
+                size.x,
+                size.y,
+                selectedView !== 'orbit' && selectedView === getProps().view,
+              ),
         );
       } catch {
         fail();
@@ -823,6 +876,18 @@ function createViewport(
       size.set(width, height);
       renderer.setSize(width, height, false);
       projection();
+      if (getProps().subject === 'field' && getProps().studioAssembly && fittedViews.has('orbit')) {
+        // Preserve the operator's orbit, pan and relative zoom across panel and orientation changes.
+        const target = selectedView === 'orbit' && controls ? controls.target : cameraTargets.orbit;
+        const overview = studioFieldOverview(getProps().world.field, width / height);
+        const nextFit = overview.position.distanceTo(overview.target);
+        perspective.position
+          .sub(target)
+          .multiplyScalar(nextFit / orbitFitDistance)
+          .add(target);
+        orbitFitDistance = nextFit;
+        perspective.updateMatrixWorld(true);
+      }
       if (selectedView && !fittedViews.has(selectedView)) fit();
     }
     if (!wasVisible) update();
@@ -1414,15 +1479,29 @@ export default function RobotFieldSpatialView({
               : 'Поле робота, объёмный вид'
         }
       />
-      {subject === 'field' && view !== 'orbit' && active && !unavailable && scale ? (
+      {subject === 'field' &&
+      (view !== 'orbit' || (studioAssembly && !robotCamera)) &&
+      active &&
+      !unavailable &&
+      scale ? (
         <div
           className="robotics-side-scale"
-          data-testid={view === 'side' ? 'robotics-side-scale' : 'robotics-top-scale'}
+          data-testid={
+            view === 'orbit'
+              ? 'robotics-orbit-scale'
+              : view === 'side'
+                ? 'robotics-side-scale'
+                : 'robotics-top-scale'
+          }
           data-meters={scale.meters}
           data-projection={JSON.stringify(scale.projection)}
           role="img"
           aria-label={
-            (view === 'side' ? 'Масштаб бокового вида: ' : 'Масштаб вида сверху: ') + scale.label
+            (view === 'orbit'
+              ? 'Масштаб в центре поля: '
+              : view === 'side'
+                ? 'Масштаб бокового вида: '
+                : 'Масштаб вида сверху: ') + scale.label
           }
         >
           <span
