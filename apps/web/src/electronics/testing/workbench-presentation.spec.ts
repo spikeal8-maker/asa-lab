@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
+import { breadboardsFirst, wiresAboveComponentBody } from '../circuit-presentation';
 import {
   instrumentReadoutStyle,
   multimeterRuntimeMarkup,
@@ -676,13 +677,7 @@ describe('owner-reference Electronics presentation contract', () => {
   });
 
   it('puts only Uno and regulated supply beside the existing board below wires without duplicate bodies', () => {
-    const predicateSource = stageSource.match(
-      /function wiresAboveComponentBody\([^)]*\): boolean \{[\s\S]*?\n\}/,
-    )?.[0];
-    expect(predicateSource).toBeDefined();
-    const predicate = runInNewContext(
-      `${predicateSource?.replace(': SchematicComponent', '').replace(': boolean', '')}; wiresAboveComponentBody`,
-    ) as (component: { kind: string; componentTypeId?: string }) => boolean;
+    const predicate = wiresAboveComponentBody;
     const components = [
       { kind: 'breadboard', componentTypeId: 'breadboard-full' },
       { kind: 'arduino', componentTypeId: 'arduino-uno' },
@@ -719,12 +714,11 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(ordinaryBody).toContain("component.kind !== 'wire'");
     expect(ordinaryBody).not.toContain("component.kind !== 'breadboard'");
     expect(ordinaryBody).toContain('!wiresAboveComponentBody(component)');
-    const orderingSource = stageSource.match(/const orderedComponents = \[[\s\S]*?\n {2}\];/)?.[0];
-    expect(orderingSource).toBeDefined();
-    const shuffled = [...components.slice(1), components[0]];
-    const ordered = runInNewContext(`${orderingSource}; orderedComponents`, {
-      document: { components: shuffled },
-    }) as typeof components;
+    expect(stageSource).toContain(
+      'const orderedComponents = breadboardsFirst(document.components)',
+    );
+    const shuffled = [...components.slice(1), components[0]!];
+    const ordered = breadboardsFirst(shuffled);
     expect(ordered).toEqual([components[0], ...components.slice(1)]);
     const bodies = [
       ...ordered.filter(predicate),
@@ -738,9 +732,6 @@ describe('owner-reference Electronics presentation contract', () => {
   });
 
   it('keeps visible wires selectable over only Uno, regulated supply and the existing breadboard', () => {
-    const predicateSource = stageSource.match(
-      /function wiresAboveComponentBody\([^)]*\): boolean \{[\s\S]*?\n\}/,
-    )?.[0];
     const handlerSource = stageSource
       .slice(
         stageSource.indexOf('  function handleWirePointerDown('),
@@ -770,17 +761,15 @@ describe('owner-reference Electronics presentation contract', () => {
           setSelection: (...args: unknown[]) => calls.push(['wire', ...args]),
           startSegmentDrag: (...args: unknown[]) => calls.push(['segment', ...args]),
         };
-        const handler = runInNewContext(
-          `${predicateSource?.replace(': SchematicComponent', '').replace(': boolean', '')}; ${handlerSource}; handleWirePointerDown`,
-          {
-            c,
-            window: { document: { elementsFromPoint: () => [] } },
-            componentAtClientPoint: () => component,
-            lastWireClick: { current: null },
-            pointerSequenceRef: { current: 1 },
-            isRepeatedClick: () => false,
-          },
-        ) as (event: unknown, wireId: string, segmentIndex?: number) => void;
+        const handler = runInNewContext(`${handlerSource}; handleWirePointerDown`, {
+          c,
+          window: { document: { elementsFromPoint: () => [] } },
+          wiresAboveComponentBody,
+          componentAtClientPoint: () => component,
+          lastWireClick: { current: null },
+          pointerSequenceRef: { current: 1 },
+          isRepeatedClick: () => false,
+        }) as (event: unknown, wireId: string, segmentIndex?: number) => void;
         const event = { clientX: 10, clientY: 20, shiftKey, stopPropagation: () => undefined };
         handler(event, 'wire-1');
         expect(calls).toEqual(

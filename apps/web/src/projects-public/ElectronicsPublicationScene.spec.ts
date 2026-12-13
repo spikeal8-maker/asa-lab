@@ -148,8 +148,30 @@ it('renders immutable real component and wire geometry while only changing its l
     expect(
       host.querySelector('[data-testid="public-electronics-wire"]')?.getAttribute('d'),
     ).toMatch(/^M/);
-    const svg = host.querySelector('svg')!;
+    const svg = host.querySelector<SVGSVGElement>('[data-testid="public-electronics-scene"]')!;
+    expect(host.querySelector('[data-testid="public-electronics-start"]')).toBeNull();
+    expect(host.querySelector('[data-testid="public-electronics-reset"]')).toBeNull();
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue(new DOMRect(30, 40, 640, 420));
     const fit = svg.getAttribute('viewBox');
+    const wheel = new WheelEvent('wheel', {
+      clientX: 260,
+      clientY: 180,
+      deltaY: -100,
+      cancelable: true,
+      bubbles: true,
+    });
+    await act(async () => {
+      svg.dispatchEvent(wheel);
+    });
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(svg.getAttribute('viewBox')).not.toBe(fit);
+    const outside = new WheelEvent('wheel', { deltaY: 100, cancelable: true, bubbles: true });
+    host.dispatchEvent(outside);
+    expect(outside.defaultPrevented).toBe(false);
+    await act(async () => {
+      svg.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    });
+    expect(svg.getAttribute('viewBox')).toBe(fit);
     await act(async () =>
       host.querySelector<HTMLButtonElement>('[data-testid="public-electronics-zoom-in"]')!.click(),
     );

@@ -8,6 +8,8 @@ import type {
 import { photoresistorLightSourceId } from '@asa-lab/electronics';
 import { resolveElectricalModelIdentity } from '@asa-lab/electronics/simulation';
 import { newClientId } from '../client-id';
+import { terminalPositionInDocument } from './circuit-presentation';
+export { terminalPositionInDocument };
 import {
   catalogEntry,
   componentPointPosition,
@@ -1028,32 +1030,6 @@ export function componentsBoundToBreadboard(
         ),
     )
     .map((component) => component.id);
-}
-
-export function terminalPositionInDocument(
-  document: SchematicDocument,
-  component: SchematicComponent,
-  terminal: Terminal,
-): Point | null {
-  const binding = component.holeBindings?.[terminal];
-  if (binding) {
-    const boardComponent = document.components.find(
-      (item) => item.id === binding.breadboardComponentId,
-    );
-    const board = boardComponent
-      ? productionBreadboard(boardComponent.componentTypeId ?? '')
-      : null;
-    const hole = board?.holes.find((candidate) => candidate.id === binding.holeId);
-    if (boardComponent && hole) {
-      return componentPointPosition(
-        boardComponent,
-        boardComponent.position,
-        hole,
-        boardComponent.rotation ?? 0,
-      );
-    }
-  }
-  return terminalPosition(component, component.position, terminal, component.rotation ?? 0);
 }
 
 export function connectTerminals(

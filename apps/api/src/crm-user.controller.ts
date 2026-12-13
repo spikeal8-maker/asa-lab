@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpException,
   Inject,
   Param,
@@ -12,6 +13,8 @@ import {
   Res,
 } from '@nestjs/common';
 import { aiModelValid, aiPeriodValid } from '@asa-lab/contracts';
+import type { ModuleRegistry } from '@asa-lab/module-sdk';
+import { createClassroomFreeElectronicsSimulation } from './public-project-artifact.js';
 import { AI_IMAGE_SERVICE } from './ai-image.controller.js';
 import type { AiImageService } from './ai-image.service.js';
 import { randomBytes } from 'node:crypto';
@@ -145,6 +148,7 @@ export class CrmUserController {
     @Inject(TOKENS.activeContextUseCase) private readonly accounts: ActiveContextUseCase,
     @Inject(TOKENS.pool) private readonly pool: pg.Pool,
     @Inject(AI_IMAGE_SERVICE) private readonly images?: AiImageService,
+    @Inject(TOKENS.moduleRegistry) private readonly modules?: ModuleRegistry,
   ) {}
   private async actor(request: FastifyRequest) {
     const context = await this.accounts.resolve(request.cookies[SESSION_COOKIE]);
@@ -581,6 +585,7 @@ export class CrmUserController {
     return Buffer.from(result.image, 'base64');
   }
   @Get('users/:kind/:target/projects/:project')
+  @Header('Cache-Control', 'private, no-store')
   async project(
     @Req() request: FastifyRequest,
     @Param('kind') kind: string,
@@ -591,7 +596,12 @@ export class CrmUserController {
   ) {
     const actor = await this.actor(request),
       subject = crmIdentity(kind, target, classroom);
-    return this.query('SELECT crm_project_read($1,$2,$3,$4,$5,$6,$7) AS value', [
+    const saved = await this.query<{
+      projectId: string;
+      module: string;
+      revision: number;
+      document: unknown;
+    }>('SELECT crm_project_read($1,$2,$3,$4,$5,$6,$7) AS value', [
       actor,
       subject.kind,
       subject.target,
@@ -600,6 +610,16 @@ export class CrmUserController {
       version === undefined ? null : id(version),
       request.id,
     ]);
+    // This single scoped read selects either the draft or the requested version.
+    // A second read of the owner's draft could mix revisions or cross a permission boundary.
+    if (saved.module !== 'electronics' || !this.modules) return saved;
+    const simulation = createClassroomFreeElectronicsSimulation(
+      this.modules,
+      saved.document,
+      saved.projectId,
+      saved.revision,
+    );
+    return simulation ? { ...saved, electronicsSimulation: simulation } : saved;
   }
   @Put('users/student/:target/status')
   async studentStatus(

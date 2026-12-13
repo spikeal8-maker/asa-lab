@@ -89,7 +89,10 @@ function ClassroomProjectPlayback({
   snapshotLabel: string;
   snapshot?: ReactNode;
 }) {
-  const [open, setOpen] = useState(initiallyOpen);
+  const [open, setOpen] = useState(
+    initiallyOpen ||
+      (project.moduleKey === 'electronics' && Boolean(project.electronicsSimulation)),
+  );
   const viewerId = useId();
   const opener = useRef<HTMLButtonElement>(null);
   const fallback = project.preview?.figure ? (
@@ -97,8 +100,11 @@ function ClassroomProjectPlayback({
   ) : (
     (snapshot ?? <p>Визуальный предпросмотр для этого снимка недоступен.</p>)
   );
-  if (!('submissionId' in project) && project.moduleKey === 'robotics') {
-    const sessionId = `classroom-robot:${project.projectId}:${project.revision}`;
+  if (project.moduleKey === 'robotics') {
+    const sessionId =
+      'submissionId' in project
+        ? `submitted-robot:${project.submissionId}:${project.projectVersionId}`
+        : `classroom-robot:${project.projectId}:${project.revision}`;
     return (
       <Suspense fallback={fallback}>
         <RoboticsViewer

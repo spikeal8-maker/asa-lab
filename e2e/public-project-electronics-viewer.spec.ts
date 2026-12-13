@@ -146,7 +146,7 @@ async function place(page: Page, name: string, x: number, y: number) {
   await expect(page.getByTestId('schematic-component')).toHaveCount(count + 1);
 }
 
-test('editor-created immutable Electronics publication is a real inert responsive circuit for Guest and Seat', async ({
+test('editor-created immutable Electronics publication auto-plays read-only for Guest and Seat', async ({
   page,
   browser,
 }) => {
@@ -249,7 +249,20 @@ test('editor-created immutable Electronics publication is a real inert responsiv
       )
         mutations.push(`${request.method()} ${path}`);
     });
-    guest.on('worker', (worker) => workers.push(worker.url()));
+    const index = JSON.parse(
+      readFileSync(
+        `apps/web/private-symbols/web-electronics-worker-rendered-modules-${metadata.revision}.json`,
+        'utf8',
+      ),
+    );
+    expect(index.revision).toBe(metadata.revision);
+    const expected = Object.keys(index.assets).filter((file) =>
+      index.assets[file].modules.some(
+        (part: { id: string }) => part.id === 'apps/web/src/electronics/simulation.worker.ts',
+      ),
+    );
+    expect(expected).toHaveLength(1);
+    guest.on('worker', (worker) => workers.push(new URL(worker.url()).pathname));
     const frozen = async () =>
       (
         await admin.query(
@@ -350,6 +363,29 @@ test('editor-created immutable Electronics publication is a real inert responsiv
       contentType: 'application/json',
     });
     const fitted = await scene.getAttribute('viewBox');
+    await expect.poll(() => workers).toEqual(expected);
+    const diagramBox = (await scene.boundingBox())!;
+    const anchor = {
+      x: Math.floor(diagramBox.x + diagramBox.width * 0.64),
+      y: Math.floor(diagramBox.y + diagramBox.height * 0.38),
+    };
+    const localPoint = () =>
+      scene.evaluate((element, p) => {
+        const matrix = (element as SVGSVGElement).getScreenCTM()!;
+        const { x, y } = new DOMPoint(p.x, p.y).matrixTransform(matrix.inverse());
+        return { x, y };
+      }, anchor);
+    const beforeWheel = await localPoint();
+    const scrollBefore = await guest.evaluate(() => scrollY);
+    await guest.mouse.move(anchor.x, anchor.y);
+    await guest.mouse.wheel(0, -180);
+    await expect(scene).not.toHaveAttribute('viewBox', fitted!);
+    const afterWheel = await localPoint();
+    expect(afterWheel.x).toBeCloseTo(beforeWheel.x, 2);
+    expect(afterWheel.y).toBeCloseTo(beforeWheel.y, 2);
+    expect(await guest.evaluate(() => scrollY)).toBe(scrollBefore);
+    await guest.getByTestId('public-electronics-fit').click();
+    await expect(scene).toHaveAttribute('viewBox', fitted!);
     await guest.getByTestId('public-electronics-zoom-in').click();
     await expect(scene).not.toHaveAttribute('viewBox', fitted!);
     await capture(guest, 'zoomed-1440');
@@ -382,7 +418,7 @@ test('editor-created immutable Electronics publication is a real inert responsiv
     await expect(guest.getByTestId('public-electronics-scene')).toHaveAttribute('viewBox', fitted!);
     expect(await frozen()).toEqual(before);
     expect(mutations).toEqual([]);
-    expect(workers).toEqual([]);
+    await expect.poll(() => workers).toEqual([...expected, ...expected]);
     await assertGuestScripts('guest-after-pan-zoom-keyboard');
 
     // Owner draft V2 is saved explicitly, while public V1 stays byte-identical.
@@ -450,6 +486,8 @@ test('editor-created immutable Electronics publication is a real inert responsiv
       ).status(),
     ).toBe(200);
     await artifact(seat, next.publicationId, next.revisionId);
+    const seatWorkers: string[] = [];
+    seat.on('worker', (worker) => seatWorkers.push(new URL(worker.url()).pathname));
     await seat.goto(route);
     await expect(seat.getByTestId('public-electronics-scene')).toBeVisible();
     expect(
@@ -516,9 +554,11 @@ test('editor-created immutable Electronics publication is a real inert responsiv
     await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await expect.poll(() => seat.evaluate(() => scrollY)).toBeGreaterThan(pageBeforeTouch);
     await touch.detach();
+    await expect.poll(() => seatWorkers).toEqual(expected);
     await assertSeatScripts('seat-after-touch-and-scroll');
 
     // A transport failure uses the honest cover fallback, then a fresh navigation recovers.
+    await guest.bringToFront();
     await guest.route('**/api/public-projects/*/artifact?*', (intercepted) =>
       intercepted.abort('failed'),
     );
@@ -530,6 +570,7 @@ test('editor-created immutable Electronics publication is a real inert responsiv
     await guest.reload();
     await expect(guest.getByTestId('public-electronics-scene')).toBeVisible();
 
+    await expect.poll(() => workers).toEqual([...expected, ...expected, ...expected]);
     // Refusal is real server state, including an already cached public artifact.
     expect(
       (
@@ -547,7 +588,8 @@ test('editor-created immutable Electronics publication is a real inert responsiv
     await expect(guest.getByTestId('public-electronics-scene')).toHaveCount(0);
     await expect(guest.getByRole('heading', { name: 'Публикация недоступна' })).toBeVisible();
     expect(mutations).toEqual([]);
-    expect(workers).toEqual([]);
+    expect(workers).toEqual([...expected, ...expected, ...expected]);
+    expect(guest.workers()).toHaveLength(0);
     await assertGuestScripts('guest-after-republish-and-revoke');
   } finally {
     await guestContext.close();

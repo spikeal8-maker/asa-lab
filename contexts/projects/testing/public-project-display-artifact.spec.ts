@@ -110,6 +110,73 @@ describe('strict Electronics public display v2', () => {
 });
 
 describe('public V3 execution projection', () => {
+  it('only admits bounded extended terminal lists for breadboards', () => {
+    const pins = Array.from({ length: 1000 }, (_, i) => 'p' + i);
+    const board = {
+      ...fixture().components[0],
+      kind: 'breadboard',
+      componentTypeId: 'breadboard-large',
+      pinIds: pins,
+      internalConnections: pins.slice(1).map((pin, i) => [pins[i], pin]),
+    };
+    const valid = (overrides: object) =>
+      validatePublicProjectDisplayArtifact({
+        ...simulation(),
+        components: [{ ...board, ...overrides }],
+      }).ok;
+    expect(valid({})).toBe(true);
+    expect(valid({ kind: 'resistor' })).toBe(false);
+    expect(valid({ pinIds: [...pins, 'extra'] })).toBe(false);
+    expect(
+      valid({ internalConnections: [...board.internalConnections, ['p0', 'p1'], ['p1', 'p2']] }),
+    ).toBe(false);
+    expect(valid({ internalConnections: [['p0', '<bad>']] })).toBe(false);
+  });
+
+  it.each([
+    ['l298n-motor-driver', 'enaJumperInstalled'],
+    ['l298n-motor-driver', 'enbJumperInstalled'],
+    ['l298n-motor-driver', 'regulatorJumperInstalled'],
+    ['ultrasonic-hc-sr04', 'echoAvailable'],
+  ] as const)('limits %s input %s to a boolean on the correct device', (componentTypeId, key) => {
+    const valid = (type: string, value: unknown) =>
+      validatePublicProjectDisplayArtifact({
+        ...simulation(),
+        components: [
+          {
+            ...fixture().components[0],
+            kind: 'visual',
+            componentTypeId: type,
+            stateProperties: { [key]: value },
+          },
+        ],
+      }).ok;
+    expect(valid(componentTypeId, false)).toBe(true);
+    expect(valid(componentTypeId, 'false')).toBe(false);
+    expect(valid('resistor-axial', true)).toBe(false);
+  });
+
+  it('only accepts a local lamp or ambient light on a photoresistor', () => {
+    const valid = (source: unknown, distance: unknown, kind = 'photoresistor') =>
+      validatePublicProjectDisplayArtifact({
+        ...simulation(),
+        components: [
+          {
+            ...fixture().components[0],
+            kind,
+            stateProperties: { lightSourceComponentId: source, lightSourceDistanceCm: distance },
+          },
+          { ...fixture().components[0], kind: 'lamp', id: 'bulb' },
+        ],
+      }).ok;
+    expect(valid('bulb', 5)).toBe(true);
+    expect(valid('', 5)).toBe(true);
+    expect(valid('missing', 5)).toBe(false);
+    expect(valid('r', 5)).toBe(false);
+    expect(valid('bulb', '5')).toBe(false);
+    expect(valid('bulb', 5, 'resistor')).toBe(false);
+  });
+
   function simulation() {
     return {
       ...fixture(),
