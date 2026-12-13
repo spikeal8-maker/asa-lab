@@ -71,7 +71,7 @@ const upstream = vi.fn<typeof fetch>(async (url, init) => {
   expect(String(url)).toBe('https://polza.ai/api/v1/chat/completions');
   const body = JSON.parse(String(init?.body));
   expect(body.model).toBe('qwen/test-vision@v1');
-  expect(body.max_tokens).toBe(4096);
+  if (model.top_provider.max_completion_tokens === 4096) expect(body.max_tokens).toBe(4096);
   if (mode === 'exhausted')
     return new Response(
       'data: {"choices":[{"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":1955,"completion_tokens":4096}}\n\ndata: [DONE]\n\n',
@@ -333,6 +333,50 @@ it('journals exhausted output separately, releases the thread and never retries 
   expect((await chat.workingFiles.read(owner, thread.id, 'test.html')).version).toBe(1);
 });
 
+it('applies the configured Polza file budget to a dictated request and the revision budget to a follow-up only', async () => {
+  model.top_provider.max_completion_tokens = 128000;
+  await polza.refreshCatalog(actor);
+  const policy = await chat.toolPolicyAdmin(actor);
+  await chat.saveToolPolicy(actor, {
+    schemaVersion: 1,
+    expectedConfigurationVersion: policy.configurationVersion,
+    requestId: randomUUID(),
+    tools: policy.tools.map(({ id, enabled, instructions }) => ({
+      id,
+      enabled,
+      instructions,
+      ...(id === 'create_working_file'
+        ? { outputTokens: 16384 }
+        : id === 'edit_working_file'
+          ? { outputTokens: 32768 }
+          : {}),
+    })),
+  });
+  const thread = await chat.createThread(owner);
+  for (const [step, text, cap] of [
+    ['create', 'Сделает 1D-игру в 3D с кристаллами', 16384],
+    ['edit', 'Поменяй заголовок', 32768],
+    ['text', 'Как исправить ошибку в игре?', 8192],
+  ] as const) {
+    const start = upstream.mock.calls.length;
+    mode = step;
+    await chat.sendStream(
+      owner,
+      thread.id,
+      text,
+      randomUUID(),
+      () => {},
+      new AbortController().signal,
+      'polza/qwen/test-vision@v1',
+    );
+    const requests = upstream.mock.calls.slice(start);
+    expect(requests.length).toBeGreaterThan(0);
+    expect(JSON.parse(String(requests[0]![1]!.body)).max_tokens).toBe(cap);
+    if (step === 'edit') {
+      expect((await chat.workingFiles.read(owner, thread.id, 'test.html')).version).toBe(2);
+    }
+  }
+});
 it('rejects stale catalogue choices and invalidates observed eligibility on key rotation', async () => {
   const c = await polza.catalog(actor);
   await expect(

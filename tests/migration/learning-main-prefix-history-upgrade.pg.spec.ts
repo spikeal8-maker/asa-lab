@@ -622,7 +622,7 @@ const upgradeArtifacts = [
   [
     '0349',
     '0349_crm_history.sql',
-    '2c7091a28b590ef6e6194677824ecb218cba28e9256fa70ab358938c2fb8fe27',
+    'ba17543e70c783dd1aa8c33a6111b753a5e14c014786de81831529b3b4a8760b',
   ],
   [
     '0350',

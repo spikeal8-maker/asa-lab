@@ -2496,7 +2496,7 @@ export class AiChatService {
           fileTools.some((t) => t.function.name !== 'read_working_file') &&
           artifactMutationRequested(prompt, working.length > 0);
         const editIntent =
-          /(?:исправь|поправь|измени|поменяй|обнови|добавь|почини|замени|ускорь|замедли|убери|доработай|переделай|доделай|edit\b|update\b|change\b|add\b|fix\b|remove\b)/iu.test(
+          /(?:исправь|поправь|измени|поменяй|обнови|добавь|почини|замени|ускорь|замедли|убери|доработай|переделай|доделай|перепиши|edit\b|update\b|change\b|add\b|fix\b|remove\b)/iu.test(
             prompt,
           );
         const writeTool =

@@ -75,10 +75,11 @@ DECLARE
   usage_sql text:=pg_get_functiondef('public.ai_usage_analytics(uuid,date,date)'::regprocedure);
   catalog_sql text:=pg_get_functiondef('public.admin_user_catalog_v2(uuid,varchar,uuid,varchar,varchar,varchar,varchar,varchar,integer,jsonb,jsonb,varchar)'::regprocedure);
   person text:=$person$CASE WHEN kind='account' THEN 'a:'||id::text ELSE coalesce((SELECT 'a:'||cs.account_id::text FROM public.classroom_student_seats cs WHERE cs.id=filtered.id),'s:'||id::text) END$person$;
+  event_gate text:=$old$e.occurred_at>v_at-interval '30 days'$old$;
   marker text:=$old$'accounts',(SELECT count(*) FROM filtered WHERE kind='account')$old$;
 BEGIN
   IF strpos(usage_sql,'SELECT owner_principal_id,thread_id,request_id,admitted_at')=0
-     OR strpos(catalog_sql,marker)=0 THEN RAISE EXCEPTION 'Unexpected analytics query'; END IF;
+     OR strpos(catalog_sql,marker)=0 OR strpos(catalog_sql,event_gate)=0 THEN RAISE EXCEPTION 'Unexpected analytics query'; END IF;
   usage_sql:=replace(usage_sql,'SELECT owner_principal_id,thread_id,request_id,admitted_at',
     $new$SELECT coalesce('a:'||account_id::text,(SELECT 'a:'||cs.account_id::text FROM public.classroom_student_seats cs WHERE cs.id=ai_usage_journal.seat_id),'s:'||seat_id::text) person_key,
       owner_principal_id,thread_id,request_id,admitted_at$new$);
@@ -89,6 +90,9 @@ BEGIN
       'people',CASE WHEN p_scope='platform' THEN (SELECT count(DISTINCT %1$s) FROM filtered) END,
       'activePeople',CASE WHEN p_scope='platform' THEN (SELECT count(DISTINCT %1$s) FROM filtered
          WHERE activity_at>v_at-make_interval(days=>coalesce((p_filters->>'days')::integer,30)) AND activity_at<=v_at) END$new$,person));
+  -- The activity sort and its keyset must use the same window as the filter.
+  catalog_sql:=replace(catalog_sql,event_gate,
+    $new$e.occurred_at>v_at-make_interval(days=>coalesce((p_filters->>'days')::integer,30))$new$);
   EXECUTE catalog_sql;
 END
 $migration$;

@@ -763,7 +763,7 @@ export function AdminUsersCatalog({
               <select value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}>
                 <option value="last_activity">Последняя активность</option>
                 <option value="name">По имени</option>
-                <option value="activity">События за 30 дней</option>
+                <option value="activity">События за {filters.days ?? '30'} дн.</option>
                 <option value="created">Дата создания</option>
                 {aiScope && (
                   <>

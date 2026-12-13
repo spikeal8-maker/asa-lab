@@ -295,6 +295,7 @@ it('uses server matched aggregates, clears incompatible age bounds and exposes e
   expect(api.mock.lastCall?.[0].filters?.activity).toBe('recent');
   await select('Период', '7');
   expect(api.mock.lastCall?.[0].filters).toMatchObject({ activity: 'recent', days: '7' });
+  expect(host.textContent).toContain('События за 7 дн.');
   await button('Активны за 7 дн. 7');
   expect(api.mock.lastCall?.[0].filters?.activity).toBe('all');
   await button('О пользователях');
