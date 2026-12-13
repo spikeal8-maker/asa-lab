@@ -1,4 +1,10 @@
-import { useMechanicalPlayback, mechanicalError, isMechanical } from './use-mechanical-playback';
+import { openStudioTask } from './studio-lessons';
+import {
+  usesStudioLesson,
+  useMechanicalPlayback,
+  mechanicalError,
+  isMechanical,
+} from './use-mechanical-playback';
 import { StudioArmProgramPanel } from './StudioArmProgram';
 import { StudioHardwarePanel, armSequenceSummary } from './StudioHardwarePanel';
 import './studio-hardware.css';
@@ -1409,7 +1415,15 @@ export function RoboticsWorkspace({
     <>
       {section === 'program' ? (
         arm ? (
-          <span className="studio-joint-label">Программа поз</span>
+          <span className="studio-joint-label">
+            {selected &&
+            selected !== 'user' &&
+            selected !== 'round' &&
+            selected !== 'ev3' &&
+            studioDrive?.armWorkspaces?.[selected]
+              ? 'Блоки · манипулятор'
+              : 'Программа поз'}
+          </span>
         ) : (
           <select
             className="studio-language-select"
@@ -1830,6 +1844,16 @@ export function RoboticsWorkspace({
             circuitPing={circuitPing}
             studioAssembly={fieldAssembly}
             studioMode={simple}
+            studioFields={
+              studioDrive && simple
+                ? {
+                    saved: studioDrive.savedFields ?? [],
+                    save: (savedFields) => local.setStudioDrive({ ...studioDrive, savedFields }),
+                    load: (id, scene) =>
+                      local.loadStudioTask((project) => openStudioTask(project, id, scene)),
+                  }
+                : undefined
+            }
             mobileDock={
               mobileField ? { collapsed: dockCollapsed, setCollapsed: setDockCollapsed } : undefined
             }
@@ -1948,6 +1972,8 @@ export function RoboticsWorkspace({
           >
             {arm && displayedProject.studioAssembly ? (
               <StudioArmProgramPanel
+                program={studioDrive}
+                onProgram={local.setStudioDrive}
                 elapsedSeconds={worldState.atMicroseconds / 1_000_000}
                 key={selected}
                 assembly={displayedProject.studioAssembly}
@@ -1956,10 +1982,12 @@ export function RoboticsWorkspace({
               />
             ) : simple && studioDrive ? (
               <StudioDrivePanel
+                model={selected === 'round' || selected === 'ev3' ? selected : 'user'}
                 ref={simpleHandle}
                 onHistory={updateBlockHistory}
                 ev3={selected === 'ev3'}
-                hasSerial={!mechanical}
+                hasSerial={!mechanical || usesStudioLesson(local.robotProject)}
+                lessonOutput={mechanical ? mechanicalRun.output : undefined}
                 toolsHost={section === 'program' ? toolsHost : null}
                 serial={controller.arduinoSerialByBoard[displayedProject.world.bindings.boardId]}
                 program={studioDrive}

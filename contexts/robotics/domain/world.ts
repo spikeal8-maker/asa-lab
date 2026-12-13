@@ -48,6 +48,7 @@ export interface RoboticsWorldState {
   };
 }
 export interface RoboticsRigidBodyState extends RoboticsPose {
+  readonly elevationMeters?: number;
   readonly id: string;
   readonly velocityXMetersPerSecond: number;
   readonly velocityYMetersPerSecond: number;

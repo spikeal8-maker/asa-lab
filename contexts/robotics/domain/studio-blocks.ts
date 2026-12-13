@@ -1,7 +1,36 @@
+import { lessonSource } from './studio-lesson-runtime.js';
 // Workspace shape and block/field names follow Studio's program-simple-v16 and
 // program-scratch-adapter-v15. The domain can read native Scratch JSON on the
 // server without loading a browser renderer.
 const slots: Record<string, readonly string[]> = {
+  lesson_if_else: ['CONDITION', 'DO', 'ELSE'],
+  lesson_while: ['CONDITION', 'DO'],
+  lesson_var_set: ['VALUE'],
+  lesson_var_change: ['VALUE'],
+  lesson_var_get: [],
+  lesson_compare_lt: ['A', 'B'],
+  lesson_compare_gt: ['A', 'B'],
+  lesson_math_minus: ['A', 'B'],
+  lesson_math_add: ['A', 'B'],
+  lesson_math_multiply: ['A', 'B'],
+  lesson_math_divide: ['A', 'B'],
+  lesson_logic_and: ['A', 'B'],
+  lesson_logic_not: ['VALUE'],
+  lesson_constrain: ['VALUE', 'MIN', 'MAX'],
+  lesson_millis: [],
+  lesson_distance: [],
+  lesson_line: [],
+  lesson_reflectance: [],
+  lesson_motor_turns: [],
+  lesson_key_pressed: [],
+  lesson_pointer_available: [],
+  lesson_pointer_x: [],
+  lesson_pointer_y: [],
+  lesson_serial_print: ['TEXT'],
+  lesson_joint_set: ['ANGLE'],
+  lesson_gripper: ['GRIPPER'],
+  lesson_tool: [],
+  lesson_tool_active: [],
   robot_start: ['DO'],
   robot_forever: ['DO'],
   robot_motor: ['SPEED'],
@@ -25,8 +54,46 @@ const slots: Record<string, readonly string[]> = {
 };
 
 const variables = ['SPEED', 'POWER', 'TIME', 'COUNT'];
+export const lessonVariables = [
+  'clear_samples',
+  'correction',
+  'dark_samples',
+  'difference',
+  'distance_cm',
+  'error',
+  'gentle_power',
+  'initial_turns',
+  'left_progress',
+  'left_start',
+  'leg_start',
+  'lift',
+  'line_correction',
+  'line_error',
+  'power',
+  'previous_error',
+  'remaining',
+  'right_progress',
+  'right_start',
+  'started_at',
+  'stop_on_stripe',
+  'stripe_armed',
+  'target_turns',
+  'wheel_circumference_cm',
+  'wheel_cm',
+  'yaw',
+];
 const comparisons = { LT: '<', LE: '<=', GT: '>', GE: '>=', EQ: '==' };
 const choices: Record<string, Record<string, readonly string[]>> = {
+  lesson_var_get: { NAME: lessonVariables },
+  lesson_var_set: { NAME: lessonVariables },
+  lesson_var_change: { NAME: lessonVariables },
+  lesson_motor_turns: { MOTOR: ['LEFT', 'RIGHT'] },
+  lesson_line: { INDEX: ['0', '1', '2'] },
+  lesson_reflectance: { INDEX: ['0', '1', '2'] },
+  lesson_key_pressed: { KEY: ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Space'] },
+  lesson_joint_set: { JOINT: ['1', '2', '3', '4', '5'] },
+  lesson_tool: { TOOL: ['gripper', 'pen', 'suction'] },
+  lesson_tool_active: { ACTIVE: ['ON', 'OFF'] },
   robot_motor: { MOTOR: ['LEFT', 'RIGHT'], DIRECTION: ['FORWARD', 'BACKWARD'] },
   robot_motors: { DIRECTION: ['FORWARD', 'BACKWARD'] },
   robot_turn: { DIRECTION: ['LEFT', 'RIGHT'] },
@@ -44,7 +111,7 @@ interface Connection {
   block?: StudioBlock;
   shadow?: StudioBlock;
 }
-interface StudioBlock {
+export interface StudioBlock {
   type: string;
   id?: string;
   x?: number;
@@ -89,6 +156,18 @@ function isHat(type: string) {
   return type === 'robot_start' || type === 'robot_forever';
 }
 function isNumber(type: string) {
+  if (type.startsWith('lesson_'))
+    return ![
+      'lesson_var_set',
+      'lesson_var_change',
+      'lesson_if_else',
+      'lesson_while',
+      'lesson_serial_print',
+      'lesson_joint_set',
+      'lesson_gripper',
+      'lesson_tool',
+      'lesson_tool_active',
+    ].includes(type);
   return type === 'asa_number' || type === 'studio_math' || type === 'studio_get';
 }
 function numeric(value: unknown): number {
@@ -412,9 +491,24 @@ function generateText(workspace: StudioBlockWorkspace, language: TextLanguage): 
   return `def setup():\n${hat('robot_start')}\n\ndef loop():\n${hat('robot_forever')}\n`;
 }
 
+export function hasLessonBlocks(workspace: StudioBlockWorkspace) {
+  function check(b: StudioBlock | undefined): boolean {
+    return (
+      !!b &&
+      (b.type.startsWith('lesson_') ||
+        check(b.next?.block) ||
+        Object.values(b.inputs ?? {}).some((c) => check(c.block)))
+    );
+  }
+  return workspace.blocks.blocks.some(check);
+}
 export function generateStudioBlockPython(workspace: StudioBlockWorkspace): string {
-  return generateText(workspace, 'python');
+  return hasLessonBlocks(workspace)
+    ? lessonSource(parseStudioBlockWorkspace(workspace), false)
+    : generateText(workspace, 'python');
 }
 export function generateStudioBlockCpp(workspace: StudioBlockWorkspace): string {
-  return generateText(workspace, 'cpp');
+  return hasLessonBlocks(workspace)
+    ? lessonSource(parseStudioBlockWorkspace(workspace), true)
+    : generateText(workspace, 'cpp');
 }

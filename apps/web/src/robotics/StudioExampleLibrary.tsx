@@ -1,36 +1,39 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  STUDIO_DRIVE_EXAMPLES,
+  type StudioAssemblyDocument,
   generateStudioBlockCpp,
   generateStudioBlockPython,
-  studioExampleWorkspace,
   type StudioBlockWorkspace,
-  type StudioDriveExample,
   type StudioDriveProgram,
 } from '@asa-lab/robotics/document';
 import { StudioProgramMonitor } from './StudioDriveBlocks';
 import { StudioIcon } from './StudioIcon';
 import './studio-examples.css';
 
-const categories = Array.from(new Set(STUDIO_DRIVE_EXAMPLES.map((example) => example.category)));
+import { studioExamples, exampleWorkspace, type StudioExample } from './studio-lessons';
 
 interface Props {
+  readonly model?: StudioAssemblyDocument['selected'] | undefined;
   readonly running: boolean;
   readonly mode: NonNullable<StudioDriveProgram['mode']>;
   readonly onApply: (workspace: StudioBlockWorkspace, source: string) => boolean;
 }
 
 /** Program-only opening preserves the project field, assembly and inactive text/blocks. */
-export function StudioExampleLibrary({ running, mode, onApply }: Props) {
+export function StudioExampleLibrary({ running, mode, onApply, model = 'user' }: Props) {
+  const examples = studioExamples.filter(
+    (e) => e.family === (model.startsWith('arm-') ? 'arm' : 'mobile'),
+  );
+  const folders = [...new Set(examples.map((e) => e.folder[0]))];
   const [open, setOpen] = useState(false);
-  const [selected, setSelected] = useState<StudioDriveExample | null>(null);
+  const [selected, setSelected] = useState<StudioExample | null>(null);
   const [view, setView] = useState<Props['mode']>(mode);
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const library = useRef<HTMLDivElement>(null);
   const lastChoice = useRef('');
   const title = useId();
-  const graph = useMemo(() => selected && studioExampleWorkspace(selected), [selected]);
+  const graph = useMemo(() => selected && exampleWorkspace(selected, model), [selected, model]);
   const source = useMemo(() => (graph ? generateStudioBlockPython(graph) : ''), [graph]);
   const cpp = useMemo(() => (graph ? generateStudioBlockCpp(graph) : ''), [graph]);
   function close() {
@@ -63,7 +66,7 @@ export function StudioExampleLibrary({ running, mode, onApply }: Props) {
       )?.focus();
     }
   }, [open, selected]);
-  function choose(example: StudioDriveExample) {
+  function choose(example: StudioExample) {
     lastChoice.current = example.id;
     setView(mode);
     setSelected(example);
@@ -127,6 +130,9 @@ export function StudioExampleLibrary({ running, mode, onApply }: Props) {
                     ['Цель', selected.goal],
                     ['Сложность', selected.difficulty],
                     ['Старт и подготовка', selected.preparation],
+                    ['Совместимые поля', selected.compatibleFields.map((f) => f.label).join(', ')],
+                    ['Сборка', selected.assembly],
+                    ['Датчики и ввод', selected.sensors],
                     ['Алгоритм', selected.algorithm],
                     ['Результат', selected.result],
                     ['Остановка', selected.stopping],
@@ -196,7 +202,7 @@ export function StudioExampleLibrary({ running, mode, onApply }: Props) {
           ) : (
             <div ref={library} className="studio-example-content">
               <div className="studio-example-library-actions">
-                <span>{STUDIO_DRIVE_EXAMPLES.length} примеров</span>
+                <span>{examples.length} примеров</span>
                 <button
                   type="button"
                   aria-label="Раскрыть все папки"
@@ -222,27 +228,32 @@ export function StudioExampleLibrary({ running, mode, onApply }: Props) {
                   −
                 </button>
               </div>
-              <details open>
-                <summary>Колёса</summary>
-                {categories.map((category) => (
-                  <details key={category} open>
-                    <summary>{category}</summary>
-                    {STUDIO_DRIVE_EXAMPLES.filter((item) => item.category === category).map(
-                      (example) => (
-                        <button
-                          type="button"
-                          key={example.id}
-                          data-example={example.id}
-                          title={example.goal}
-                          onClick={() => choose(example)}
-                        >
-                          {example.title}
-                        </button>
-                      ),
-                    )}
+              {folders.map((folder) => {
+                const group = examples.filter((e) => e.folder[0] === folder);
+                return (
+                  <details key={folder} open>
+                    <summary>{folder}</summary>
+                    {[...new Set(group.map((e) => e.folder[1]))].map((category) => (
+                      <details key={category} open>
+                        <summary>{category}</summary>
+                        {group
+                          .filter((e) => e.folder[1] === category)
+                          .map((example) => (
+                            <button
+                              type="button"
+                              key={example.id}
+                              data-example={example.id}
+                              title={example.goal}
+                              onClick={() => choose(example)}
+                            >
+                              {example.title}
+                            </button>
+                          ))}
+                      </details>
+                    ))}
                   </details>
-                ))}
-              </details>
+                );
+              })}
             </div>
           )}
         </dialog>

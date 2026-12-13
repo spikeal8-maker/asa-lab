@@ -505,6 +505,7 @@ export function moveFieldObject(
 }
 
 export function RobotFieldEditor({
+  studioFields,
   world,
   roundRobot = false,
   circuitPing,
@@ -537,6 +538,17 @@ export function RobotFieldEditor({
   circuitPing?: boolean | undefined;
   studioAssembly?: StudioAssemblyDocument | undefined;
   studioMode?: boolean;
+  studioFields?:
+    | {
+        saved: NonNullable<import('@asa-lab/robotics/document').StudioDriveProgram['savedFields']>;
+        save: (
+          fields: NonNullable<
+            import('@asa-lab/robotics/document').StudioDriveProgram['savedFields']
+          >,
+        ) => boolean;
+        load: (id: string, scene: import('./studio-lessons').FieldSnapshot) => boolean;
+      }
+    | undefined;
   allowExport?: boolean;
   state: RoboticsWorldState;
   distance: RoboticsDistanceMeasurement;
@@ -2619,8 +2631,11 @@ export function RobotFieldEditor({
                 close={() => setGallery(false)}
                 upload={() => jsonInputRef.current?.click()}
                 download={allowExport ? exportFieldFile : undefined}
-                apply={(scene) => {
-                  if (!commit({ ...world, ...scene })) return false;
+                savedFields={studioFields?.saved}
+                save={studioFields?.save}
+                apply={(scene, task) => {
+                  if (task ? !studioFields?.load(task, scene) : !commit({ ...world, ...scene }))
+                    return false;
                   resetPointerMode();
                   clearTrace();
                   releaseDrag();

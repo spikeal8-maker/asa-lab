@@ -1135,7 +1135,8 @@ export function createFieldSpatialScene(
       item.position.set(
         current.xMeters,
         current.yMeters,
-        terrainHeight(field.obstacles, current.xMeters, current.yMeters),
+        bodies.get(source.id)?.elevationMeters ??
+          terrainHeight(field.obstacles, current.xMeters, current.yMeters),
       );
       item.rotation.z = current.headingRadians;
     }

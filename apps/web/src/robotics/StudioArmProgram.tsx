@@ -1,11 +1,19 @@
 import { useState } from 'react';
-import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
+import { StudioExampleLibrary } from './StudioExampleLibrary';
+import { StudioDriveBlocks } from './StudioDriveBlocks';
+import type {
+  StudioDriveProgram,
+  StudioBlockWorkspace,
+  StudioAssemblyDocument,
+} from '@asa-lab/robotics/document';
 import { studioArmConfig } from './studio-arm-config';
 import { MANIPULATOR_LIMITS, manipulatorJointLabels } from './studio-arm-model.js';
 import './studio-arm-program.css';
 
 type Pose = NonNullable<NonNullable<StudioAssemblyDocument['armProgram']>['arm-parallel']>[number];
 type Props = {
+  program?: StudioDriveProgram | undefined;
+  onProgram?: (drive: StudioDriveProgram) => boolean;
   assembly: StudioAssemblyDocument;
   running: boolean;
   elapsedSeconds?: number;
@@ -13,7 +21,14 @@ type Props = {
 };
 
 const seconds = (ms: number) => String(ms / 1000).replace('.', ',');
-export function StudioArmProgramPanel({ assembly, running, onCommit, elapsedSeconds }: Props) {
+export function StudioArmProgramPanel({
+  assembly,
+  program,
+  onProgram,
+  running,
+  onCommit,
+  elapsedSeconds,
+}: Props) {
   const [selected, setSelected] = useState(0);
   const [notice, setNotice] = useState('');
   const id = assembly.selected;
@@ -80,10 +95,55 @@ export function StudioArmProgramPanel({ assembly, running, onCommit, elapsedSeco
     });
     save([turn(-35, 0.2, false), turn(35, 0.9, true), fromRobot], 0);
   }
+  const graph = program?.armWorkspaces?.[id];
+  const apply = (value?: StudioBlockWorkspace) => {
+    if (!program || !onProgram || running) return false;
+    const armWorkspaces = { ...program.armWorkspaces };
+    if (value) armWorkspaces[id] = value;
+    else delete armWorkspaces[id];
+    return onProgram({ ...program, armWorkspaces });
+  };
+  const examples = program && onProgram && (
+    <StudioExampleLibrary
+      model={id}
+      mode="blocks"
+      running={running}
+      onApply={(ws) =>
+        !!(!graph || window.confirm('Заменить текущие блоки манипулятора?')) && apply(ws)
+      }
+    />
+  );
+  if (graph)
+    return (
+      <section className="studio-arm-program studio-arm-blocks" aria-label="Программа манипулятора">
+        <header>
+          <h2>Блоки манипулятора</h2>
+          {examples}
+          <button
+            type="button"
+            disabled={running}
+            onClick={() => {
+              if (window.confirm('Убрать блоки и вернуться к сохранённым позам?')) apply();
+            }}
+          >
+            К позам
+          </button>
+        </header>
+        <StudioDriveBlocks
+          arm
+          value={graph}
+          readOnly={running}
+          hasSerial={false}
+          onChange={apply}
+          onHistory={() => undefined}
+        />
+      </section>
+    );
   return (
     <section className="studio-arm-program" aria-label="Программа манипулятора">
       <header>
         <h2>Последовательность поз</h2>
+        {examples}
         <span>
           {labels.length === 5 ? '5 осей' : '4 оси'} · {seconds(total)} / 40 с
         </span>

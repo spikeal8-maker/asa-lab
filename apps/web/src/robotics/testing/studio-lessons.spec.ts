@@ -1,0 +1,161 @@
+import { describe, it, expect } from 'vitest';
+import {
+  createStudioRoboticsProject,
+  generateStudioBlockCpp,
+  generateStudioBlockPython,
+  parseStudioBlockWorkspace,
+  createLessonMachine,
+  hasLessonBlocks,
+} from '@asa-lab/robotics/document';
+import { toRoboticsWebProject, parseRoboticsProject } from '../robotics-project';
+import { createMechanicalSession, isMechanical } from '../use-mechanical-playback';
+import { studioFields, studioScene } from '../studio-field-library';
+import { studioExamples, studioTasks, exampleWorkspace, openStudioTask } from '../studio-lessons';
+
+const base = toRoboticsWebProject(createStudioRoboticsProject());
+const original = {
+  ...base,
+  studioDrive: {
+    active: true,
+    source: 'my own Python',
+    cppSource: 'my own C++',
+    pythonEdited: true,
+    cppEdited: true,
+  },
+};
+describe('Studio v29 lessons', () => {
+  it('exposes 48 mobile and 12 arm examples and all 36 non-empty tasks', () => {
+    expect(studioExamples.filter((e) => e.family === 'mobile')).toHaveLength(48);
+    expect(studioExamples.filter((e) => e.family === 'arm')).toHaveLength(12);
+    expect(studioTasks.map((t) => t.id)).toEqual(
+      studioFields.filter((f) => f.id !== 'empty').map((f) => f.id),
+    );
+  });
+  it.each(studioTasks)('loads and reopens $id atomically', ({ id }) => {
+    const scene = studioScene(studioFields.find((f) => f.id === id)!);
+    const result = openStudioTask(original, id, scene);
+    if (!result.ok) throw Error(id + ' ' + result.message);
+    expect(result.project.studioDrive).toMatchObject(original.studioDrive);
+    const next = parseRoboticsProject(JSON.parse(JSON.stringify(result.project)));
+    if (!next.ok) throw Error(next.message);
+    expect(next.project.world.field.templateLabel).toBe(scene.field.templateLabel);
+    if (isMechanical(next.project)) {
+      const run = createMechanicalSession(next.project);
+      const { state } = run(200000);
+      expect(state.atMicroseconds).toBeGreaterThan(0);
+    }
+  });
+  it.each(studioExamples)(
+    'renders checked graphs and executes $id on both matching variants',
+    (e) => {
+      for (const model of (e.family === 'arm'
+        ? ['arm-articulated', 'arm-parallel']
+        : ['user', 'round']) as ('user' | 'round' | 'arm-articulated' | 'arm-parallel')[]) {
+        const graph = exampleWorkspace(e, model);
+        const ws = parseStudioBlockWorkspace(JSON.parse(JSON.stringify(graph)));
+        expect(generateStudioBlockPython(ws)).toContain('def setup()');
+        expect(generateStudioBlockCpp(ws)).toContain('void loop()');
+        if (!hasLessonBlocks(ws)) continue;
+        const session = createLessonMachine(ws, {
+          distance: () => 20,
+          reflection: () => 220,
+          mark: () => false,
+          rpm: 140,
+          input: { keys: new Set(['ArrowUp']), pointer: { x: 10, y: 15 } },
+          ...(e.family === 'arm'
+            ? {
+                arm: {
+                  gripper: 0.65,
+                  tool: 'gripper',
+                  toolActive: false,
+                  angles: model === 'arm-parallel' ? [0, 35, 20, 0] : [0, 35, 70, 0, 0],
+                },
+              }
+            : {}),
+        });
+        let result = session.step(0);
+        for (let i = 0; i < 800 && !result.finished; i++) result = session.step(0.005);
+        expect(Number.isFinite(result.leftRpm + result.rightRpm)).toBe(true);
+      }
+    },
+  );
+  it('moves a TT with encoders on the actual Lab clock and brakes', () => {
+    const ws = exampleWorkspace(
+      studioExamples.find((e) => e.id === 'encoder-one-turn')!,
+      'user',
+    );
+    const project = {
+      ...original,
+      studioDrive: { ...original.studioDrive, mode: 'blocks' as const, workspace: ws },
+    };
+    const run = createMechanicalSession(project);
+    const start = run(0).state.pose;
+    const end = run(6000000);
+    expect(
+      Math.hypot(start.xMeters - end.state.pose.xMeters, start.yMeters - end.state.pose.yMeters),
+    ).toBeGreaterThan(0.12);
+    expect(end.state.leftRpm).toBe(0);
+    expect(end.state.haltReason).toBeNull();
+  });
+  it('restores saved field snapshots and rejects invalid geometry or extra slots', () => {
+    const scene = studioScene(studioFields[1]!);
+    const save = (savedFields: unknown) =>
+      parseRoboticsProject({ ...original, studioDrive: { ...original.studioDrive, savedFields } });
+    expect(save([scene]).ok).toBe(true);
+    expect(save(Array(9).fill(scene)).ok).toBe(false);
+    expect(save([{ ...scene, initialPose: { ...scene.initialPose, yMeters: 5000 } }]).ok).toBe(
+      false,
+    );
+  });
+  it('never runs a stale graph after editing the generated source', () => {
+    const ws = exampleWorkspace(
+      studioExamples.find((e) => e.id === 'avoid')!,
+      'user',
+    );
+    const drive = {
+      ...original.studioDrive,
+      mode: 'python' as const,
+      source: generateStudioBlockPython(ws),
+      pythonBlocks: ws,
+    };
+    expect(isMechanical({ ...original, studioDrive: drive })).toBe(true);
+    expect(
+      isMechanical({ ...original, studioDrive: { ...drive, source: 'motors.stop("all")' } }),
+    ).toBe(false);
+  });
+});
+
+it.each([
+  'campus-arm-articulated-v24',
+  'campus-arm-parallel-v24',
+  'arm-articulated',
+  'arm-parallel',
+  'arm-articulated-long',
+])('lifts, transports and releases a cube with %s', (id) => {
+  const scene = studioScene(studioFields.find((f) => f.id === id)!);
+  const result = openStudioTask(original, id, scene);
+  if (!result.ok) throw Error(result.message);
+  const run = createMechanicalSession(result.project);
+  const before = run(0).state.bodies![0]!;
+  let top = 0,
+    after = before;
+  for (let us = 50000; us <= 38000000; us += 50000) {
+    const step = run(us);
+    after = step.state.bodies![0]!;
+    top = Math.max(top, after.elevationMeters ?? 0);
+    if (step.finished) break;
+  }
+  expect(top).toBeGreaterThan(0.015);
+  expect(
+    Math.hypot(after.xMeters - before.xMeters, after.yMeters - before.yMeters),
+  ).toBeGreaterThan(0.15);
+  expect(after.elevationMeters).toBe(0);
+  expect(result.project.world.field.bodies?.[0]?.xMeters).toBe(before.xMeters);
+});
+it.each(['arm-parallel-draw', 'arm-articulated-draw'])('marks a path with the pen for %s', (id) => {
+  const scene = studioScene(studioFields.find((f) => f.id === id)!);
+  const result = openStudioTask(original, id, scene);
+  if (!result.ok) throw Error(result.message);
+  const run = createMechanicalSession(result.project);
+  expect(run(30000000).state.trail.length).toBeGreaterThan(10);
+});

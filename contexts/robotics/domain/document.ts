@@ -32,6 +32,7 @@ export {
   type StudioAssemblyDocument,
 } from './studio-assembly.js';
 
+export { createLessonMachine, type LessonInput } from './studio-lesson-runtime.js';
 export { createInitialRoboticsProject, createStudioRoboticsProject } from './default-project.js';
 export {
   STUDIO_DRIVE_EXAMPLES,
@@ -39,6 +40,8 @@ export {
   type StudioDriveExample,
 } from './studio-examples.js';
 export {
+  lessonVariables,
+  hasLessonBlocks,
   createStudioBlockWorkspace,
   generateStudioBlockCpp,
   generateStudioBlockPython,
@@ -132,7 +135,43 @@ export function parseRoboticsProject(value: unknown): RoboticsProjectParseResult
         (drive.mode === 'blocks' && !drive.workspace)
       )
         throw new Error('Некорректный документ простой программы.');
+      const armWorkspaces: NonNullable<StudioDriveProgram['armWorkspaces']> = {};
+      if (drive.armWorkspaces !== undefined) {
+        if (
+          !drive.armWorkspaces ||
+          typeof drive.armWorkspaces !== 'object' ||
+          Array.isArray(drive.armWorkspaces)
+        )
+          throw Error('Проверьте программы манипуляторов.');
+        for (const [id, ws] of Object.entries(drive.armWorkspaces)) {
+          if (id !== 'arm-parallel' && id !== 'arm-articulated' && id !== 'arm-articulated-long')
+            throw Error('Неизвестная модель манипулятора.');
+          armWorkspaces[id] = parseStudioBlockWorkspace(ws);
+        }
+      }
+      if (
+        drive.savedFields !== undefined &&
+        (!Array.isArray(drive.savedFields) || drive.savedFields.length > 8)
+      )
+        throw Error('В проекте можно хранить до восьми полей.');
+      const savedFields = drive.savedFields?.map((item) => {
+        const parsed = parseRoboticsWorldDocument({
+          ...world.world,
+          field: item?.field,
+          initialPose: item?.initialPose,
+        });
+        if (!parsed.ok) throw Error('Сохранённое поле повреждено. ' + parsed.message);
+        return { field: parsed.world.field, initialPose: parsed.world.initialPose };
+      });
       studioDrive = {
+        ...(drive.pythonBlocks === undefined
+          ? {}
+          : { pythonBlocks: parseStudioBlockWorkspace(drive.pythonBlocks) }),
+        ...(drive.cppBlocks === undefined
+          ? {}
+          : { cppBlocks: parseStudioBlockWorkspace(drive.cppBlocks) }),
+        ...(savedFields ? { savedFields } : {}),
+        ...(drive.armWorkspaces ? { armWorkspaces } : {}),
         active: drive.active,
         source: drive.source,
         ...(drive.cppSource === undefined ? {} : { cppSource: drive.cppSource }),

@@ -1059,6 +1059,29 @@ function createViewport(
     camera().updateMatrixWorld(true);
     return drawing.pickHit(point, camera());
   }
+  function lessonPointer(e: PointerEvent) {
+    const { world, subject, active } = getProps();
+    if (!active || subject !== 'field') return;
+    const point =
+      e.type === 'pointerleave' || e.type === 'pointercancel'
+        ? null
+        : spatialEditPoint(camera(), canvas.getBoundingClientRect(), e.clientX, e.clientY, 0);
+    const { widthMeters, heightMeters } = world.field;
+    const detail =
+      point &&
+      point.xMeters >= 0 &&
+      point.xMeters <= widthMeters &&
+      point.yMeters >= 0 &&
+      point.yMeters <= heightMeters
+        ? {
+            x: (point.xMeters - widthMeters / 2) * 100,
+            y: (point.yMeters - heightMeters / 2) * 100,
+          }
+        : null;
+    window.dispatchEvent(new CustomEvent('studio-field-pointer', { detail }));
+  }
+  const pointerEvents = ['pointerdown', 'pointermove', 'pointerleave', 'pointercancel'] as const;
+  for (const type of pointerEvents) canvas.addEventListener(type, lessonPointer);
   const gestures = bindSpatialFieldGestures(canvas, {
     current: () => ({
       world: getProps().world,
@@ -1137,6 +1160,7 @@ function createViewport(
 
   function dispose(): void {
     disposed = true;
+    for (const type of pointerEvents) canvas.removeEventListener(type, lessonPointer);
     gestures.dispose();
     if (frame) window.cancelAnimationFrame(frame);
     resize.disconnect();
