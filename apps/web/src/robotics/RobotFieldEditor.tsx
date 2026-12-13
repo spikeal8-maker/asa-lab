@@ -94,6 +94,7 @@ import {
 // Existing construction controls use this entry point too.
 export { RoboticsNumberField } from './RoboticsNumberField';
 
+const StudioFieldLibrary = lazy(() => import('./StudioFieldLibrary'));
 const RobotFieldSpatialView = lazy(() => import('./RobotFieldSpatialView'));
 const FIELD_VIEWS = [
   { id: 'top', label: 'Сверху' },
@@ -160,9 +161,20 @@ function placementPoint(
 
 const STAMPS: readonly { id: RoboticsTileStampKind; label: string }[] = [
   { id: 'straight', label: 'Прямая' },
+  { id: 'straight-inverse', label: 'Прямая · белая' },
   { id: 'turn', label: 'Поворот' },
-  { id: 't-junction', label: 'Т-развилка' },
+  { id: 'turn-inverse', label: 'Поворот · белая' },
   { id: 'cross', label: 'Перекрёсток' },
+  { id: 'cross-inverse', label: 'Перекрёсток · белая' },
+  { id: 't-junction', label: 'Т-развилка' },
+  { id: 't-junction-inverse', label: 'Т-развилка · белая' },
+  { id: 'diagonal', label: 'Диагональ' },
+  { id: 'diagonal-inverse', label: 'Диагональ · белая' },
+  { id: 'edge-corner', label: 'Край — угол' },
+  { id: 'edge-corner-inverse', label: 'Край — угол · белая' },
+  { id: 'zone-start', label: 'Старт' },
+  { id: 'zone-checkpoint', label: 'Контрольная зона' },
+  { id: 'zone-finish', label: 'Финиш' },
 ];
 const ZOOM_LEVELS = [0.25, 0.3125, 0.375, 0.5, 0.625, 0.75, 1, 1.25, 1.5, 2, 3] as const;
 const rounded = (value: number) => Math.round(value * 10000) / 10000;
@@ -548,6 +560,8 @@ export function RobotFieldEditor({
   interactionKey?: string;
 }) {
   const [tool, setTool] = useState<Tool>('select');
+  const [gallery, setGallery] = useState(false);
+  const [fitTemplate, setFitTemplate] = useState(false);
   const [stamp, setStamp] = useState<RoboticsTileStampKind>('straight');
   const [turns, setTurns] = useState(0);
   const [selection, setSelection] = useState<RoboticsObjectKey | null>(null);
@@ -903,7 +917,13 @@ export function RobotFieldEditor({
       return (world.field.visuals?.length ?? 0) >= ROBOTICS_SCENE_LIMITS.visuals;
     return (
       world.field.floorMarks.length +
-        (kind === 'stamp' && (stamp === 'cross' || stamp === 't-junction') ? 2 : 1) >
+        (kind !== 'stamp'
+          ? 1
+          : stamp.startsWith('zone-')
+            ? 4
+            : stamp.startsWith('cross') || stamp.startsWith('t-junction')
+              ? 2
+              : 1) >
       ROBOTICS_SCENE_LIMITS.floorMarks
     );
   }
@@ -1642,6 +1662,15 @@ export function RobotFieldEditor({
     }
     cameraControl.fit(fieldBounds);
   }
+  useLayoutEffect(() => {
+    if (!fitTemplate) return;
+    const frame = requestAnimationFrame(() => {
+      if (topView) cameraControl.fit(fieldBounds);
+      else spatialControls.current?.fit();
+      setFitTemplate(false);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [fitTemplate, topView, cameraControl, fieldBounds]);
   function focusRobot() {
     resetPointerMode();
     if (!topView) {
@@ -2583,13 +2612,45 @@ export function RobotFieldEditor({
             }
           }}
         >
+          {gallery && studioMode && active && !running && (
+            <Suspense fallback={null}>
+              <StudioFieldLibrary
+                world={world}
+                close={() => setGallery(false)}
+                upload={() => jsonInputRef.current?.click()}
+                download={allowExport ? exportFieldFile : undefined}
+                apply={(scene) => {
+                  if (!commit({ ...world, ...scene })) return false;
+                  resetPointerMode();
+                  clearTrace();
+                  releaseDrag();
+                  setSelection(null);
+                  setPreviewItem(undefined);
+                  setPlacement(null);
+                  setObjectEditorOpen(false);
+                  setPan(false);
+                  setTool('select');
+                  setDockTab('objects');
+                  setFitTemplate(true);
+                  if (mobileDock) mobileDock.setCollapsed(true);
+                  return true;
+                }}
+              />
+            </Suspense>
+          )}
           <div className="studio-field-summary">
             <button
               type="button"
               className="studio-field-selector"
-              aria-controls="robotics-field-dock-settings"
+              aria-controls={studioMode && extended ? undefined : 'robotics-field-dock-settings'}
+              aria-haspopup={studioMode && extended ? 'dialog' : undefined}
+              aria-label={studioMode && extended ? 'Выбрать поле' : undefined}
               title="Открыть настройки и шаблоны поля"
               onClick={() => {
+                if (studioMode && extended && !running) {
+                  setGallery(true);
+                  return;
+                }
                 if (mobileDock?.collapsed) mobileDock.setCollapsed(false);
                 setDockTab('field');
               }}
@@ -2598,7 +2659,9 @@ export function RobotFieldEditor({
                 <StudioFieldThumbnail field={world.field} initialPose={world.initialPose} />
               )}
               <span className="studio-field-current">
-                <strong>{objects.length === 1 ? 'Пустое поле' : 'Моё поле'}</strong>
+                <strong>
+                  {world.field.templateLabel ?? (objects.length === 1 ? 'Пустое поле' : 'Моё поле')}
+                </strong>
                 <small>
                   {fieldLengthFormat.format(world.field.widthMeters)} ×{' '}
                   {fieldLengthFormat.format(world.field.heightMeters)} м

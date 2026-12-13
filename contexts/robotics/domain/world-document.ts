@@ -29,6 +29,7 @@ export interface RoboticsObjectAppearance {
 export interface RoboticsRectObstacle extends RoboticsPoint {
   /** Actual elevation and reference mass of a fixed board, when specified. */
   readonly verticalHeightMeters?: number;
+  readonly baseHeightMeters?: number;
   readonly massKg?: number;
   readonly appearance?: RoboticsObjectAppearance;
   readonly id: string;
@@ -80,6 +81,8 @@ export type RoboticsBody = RoboticsBodyBase &
     | { readonly kind: 'box'; readonly widthMeters: number; readonly depthMeters: number }
   );
 export interface RoboticsMarkGroup {
+  /** Backing of the first stroke of an inverse tile, centred at groupPivot. */
+  readonly backingMeters?: number;
   readonly groupId?: string;
   readonly groupPivot?: RoboticsPoint;
 }
@@ -147,6 +150,8 @@ export interface RoboticsWorldDocument {
     readonly widthMeters: number;
     readonly heightMeters: number;
     readonly gridMeters: number;
+    readonly templateLabel?: string;
+    readonly table?: 'circle';
     readonly floorColor?: string;
     readonly obstacles: readonly RoboticsRectObstacle[];
     readonly balls: readonly RoboticsBall[];
@@ -192,8 +197,8 @@ export function isRoboticsWorldV3(world: RoboticsWorldDocument): world is Roboti
 }
 
 export const ROBOTICS_FIELD_LIMITS = {
-  widthMeters: { min: 0.8, max: 6 },
-  heightMeters: { min: 0.8, max: 6 },
+  widthMeters: { min: 0.8, max: 10 },
+  heightMeters: { min: 0.8, max: 10 },
   gridMeters: { min: 0.02, max: 0.5 },
 } as const;
 
@@ -243,12 +248,12 @@ export const ROBOTICS_ACCURACY_PRESETS = [
 ] as const;
 
 export const ROBOTICS_SCENE_LIMITS = {
-  walls: 24,
+  walls: 80,
   balls: 12,
-  bodies: 12,
-  dynamicBodies: 12,
-  floorMarks: 48,
-  visuals: 32,
+  bodies: 20,
+  dynamicBodies: 24,
+  floorMarks: 640,
+  visuals: 48,
 } as const;
 
 export const ROBOTICS_FIELD_PRESETS = [
@@ -259,6 +264,8 @@ export const ROBOTICS_FIELD_PRESETS = [
 ] as const;
 
 export type RoboticsFieldPresetId = (typeof ROBOTICS_FIELD_PRESETS)[number]['id'];
+
+export { obstacleFootprints, terrainHeight, archSideWidth } from './world-terrain.js';
 
 export function createRoboticsWall(id: string, position: RoboticsPoint): RoboticsRectObstacle {
   return {
@@ -594,10 +601,15 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
   const field = record(source.field, 'поле');
   const pose = record(source.initialPose, 'стартовая позиция');
   const bindings = record(source.bindings, 'привязки компонентов');
-  const widthMeters = bounded(field.widthMeters, 'ширина поля', 0.8, extended ? 6 : 2.4);
+  const widthMeters = bounded(
+    field.widthMeters,
+    'ширина поля',
+    0.8,
+    extended ? ROBOTICS_FIELD_LIMITS.widthMeters.max : 2.4,
+  );
   const heightMeters = limited(field.heightMeters, 'высота поля', {
     min: 0.8,
-    max: extended ? 6 : 2.4,
+    max: extended ? ROBOTICS_FIELD_LIMITS.heightMeters.max : 2.4,
   });
   const diagonal = Math.hypot(widthMeters, heightMeters);
   const ids = new Set<string>();
@@ -623,16 +635,21 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
         ...appearance(obstacle.appearance),
         xMeters: bounded(obstacle.xMeters, 'X стены', -diagonal, widthMeters),
         yMeters: bounded(obstacle.yMeters, 'Y стены', -diagonal, heightMeters),
-        widthMeters: bounded(obstacle.widthMeters, 'ширина стены', 0.02, diagonal),
+        widthMeters: bounded(obstacle.widthMeters, 'ширина стены', 0.01, diagonal),
         heightMeters: bounded(obstacle.heightMeters, 'толщина стены', 0.01, diagonal),
         ...(obstacle.verticalHeightMeters === undefined
           ? {}
           : {
               verticalHeightMeters: bounded(obstacle.verticalHeightMeters, 'высота стены', 0.01, 1),
             }),
+        ...(obstacle.baseHeightMeters === undefined
+          ? {}
+          : { baseHeightMeters: bounded(obstacle.baseHeightMeters, 'высота основания', 0, 1) }),
         ...(obstacle.massKg === undefined
           ? {}
-          : { massKg: limited(obstacle.massKg, 'масса стены', ROBOTICS_BODY_LIMITS.massKg) }),
+          : {
+              massKg: bounded(obstacle.massKg, 'масса стены', ROBOTICS_BODY_LIMITS.massKg.min, 30),
+            }),
         headingRadians: bounded(
           obstacle.headingRadians === undefined ? 0 : obstacle.headingRadians,
           'угол стены',
@@ -690,6 +707,15 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
       if (mark.kind !== 'line' && mark.kind !== 'curve')
         throw new Error('Штамп состоит из линий и кривых.');
       group = {
+        ...(mark.backingMeters === undefined
+          ? {}
+          : {
+              backingMeters: limited(
+                mark.backingMeters,
+                'размер плитки',
+                ROBOTICS_TILE_LIMITS.sizeMeters,
+              ),
+            }),
         groupId: identifier(mark.groupId, 'штамп'),
         groupPivot: point(mark.groupPivot, 'центр штампа'),
       };
@@ -698,14 +724,17 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
     if (mark.kind === 'line') {
       const start = point(mark.start, 'начало линии');
       const end = point(mark.end, 'конец линии');
-      if (Math.hypot(end.xMeters - start.xMeters, end.yMeters - start.yMeters) < 0.02)
+      if (
+        Math.hypot(end.xMeters - start.xMeters, end.yMeters - start.yMeters) <
+        (group.groupId ? 0.001 : 0.02)
+      )
         throw new Error('Длина линии должна быть не меньше 2 см.');
       return {
         ...common,
         kind: 'line',
         start,
         end,
-        widthMeters: bounded(mark.widthMeters, 'толщина линии', 0.005, 0.2),
+        widthMeters: bounded(mark.widthMeters, 'толщина линии', group.groupId ? 0.003 : 0.005, 0.2),
       };
     }
     if (extended && mark.kind === 'curve') {
@@ -858,7 +887,9 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
       })
     : [];
   if (extended && balls.length + bodies.length > ROBOTICS_SCENE_LIMITS.dynamicBodies)
-    throw new Error('На поле допускается не более 12 подвижных предметов.');
+    throw new Error(
+      `На поле допускается не более ${ROBOTICS_SCENE_LIMITS.dynamicBodies} подвижных предметов.`,
+    );
   const groups = new Map<string, RoboticsPoint>();
   for (const mark of floorMarks)
     if (mark.groupId && mark.groupPivot) {
@@ -918,6 +949,10 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
       widthMeters,
       heightMeters,
       gridMeters: limited(field.gridMeters, 'шаг сетки', ROBOTICS_FIELD_LIMITS.gridMeters),
+      ...(field.templateLabel === undefined
+        ? {}
+        : { templateLabel: identifier(field.templateLabel, 'название поля') }),
+      ...(field.table === 'circle' ? { table: 'circle' as const } : {}),
       ...(field.floorColor === undefined ? {} : { floorColor: colorValue(field.floorColor) }),
       obstacles,
       balls,

@@ -1,3 +1,4 @@
+import { obstacleFootprints } from './world-terrain.js';
 import type {
   RoboticsBall,
   RoboticsPoint,
@@ -172,7 +173,7 @@ export function findRoboticsCollision(
     return 'некорректное положение робота';
   const robot = robotRectangle(world, pose);
   if (rectangleBoundaryGap(world, robot) <= 0) return 'граница поля';
-  for (const wall of [...world.field.obstacles].sort(byId))
+  for (const wall of obstacleFootprints(world.field.obstacles).sort(byId))
     if (rectangleGap(robot, wallRectangle(wall)) <= 0) return `препятствие «${wall.id}»`;
   return null;
 }
@@ -205,7 +206,7 @@ export function validateRoboticsWorldGeometry(world: RoboticsWorldDocument): str
     if (circleRectangle(ball, ball.radiusMeters, robot).gap < -CONTACT_EPSILON)
       return `Мяч «${ball.label ?? ball.id}» пересекает стартовое положение робота.`;
     if (
-      world.field.obstacles.some(
+      obstacleFootprints(world.field.obstacles).some(
         (wall) =>
           circleRectangle(ball, ball.radiusMeters, wallRectangle(wall)).gap < -CONTACT_EPSILON,
       )
@@ -549,7 +550,7 @@ export function validateRoboticsBallStates(
     if (
       ballBoundaryGap(world, state, ball.radiusMeters) < -CONTACT_EPSILON ||
       circleRectangle(state, ball.radiusMeters, robot).gap < -CONTACT_EPSILON ||
-      world.field.obstacles.some(
+      obstacleFootprints(world.field.obstacles).some(
         (wall) =>
           circleRectangle(state, ball.radiusMeters, wallRectangle(wall)).gap < -CONTACT_EPSILON,
       )
@@ -619,7 +620,7 @@ export function stepRoboticsPhysics(
       velocityYMetersPerSecond: state.velocityYMetersPerSecond,
     };
   });
-  const walls = [...world.field.obstacles].sort(byId).map(wallRectangle);
+  const walls = obstacleFootprints(world.field.obstacles).sort(byId).map(wallRectangle);
   for (const ball of balls) friction(ball, seconds / 2);
   let pose = initialPose;
   let remaining = seconds;

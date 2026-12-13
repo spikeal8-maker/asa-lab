@@ -334,12 +334,14 @@ describe('Studio v29 physical catalogue in the Lab world document', () => {
       } else if (item.kind === 'wall') {
         const wall = buildCatalogWall('sample', position, item);
         field.obstacles = [wall];
+        if (spec.kind !== 'wall') throw new Error('Несогласованный тип предмета');
         expect(wall).toMatchObject({
-          widthMeters: 0.3,
-          heightMeters: 0.018,
-          verticalHeightMeters: 0.12,
+          widthMeters: spec.widthMm / 1000,
+          heightMeters: spec.depthMm / 1000,
+          verticalHeightMeters: spec.heightMm / 1000,
+          massKg: spec.massKg,
         });
-        expect(wall.massKg).toBeCloseTo(0.3888, 12);
+        if (item.id === 'wall-board') expect(wall.massKg).toBeCloseTo(0.3888, 12);
       } else {
         const body = buildCatalogBody(item.kind, 'sample', position, item);
         field.bodies = [body];

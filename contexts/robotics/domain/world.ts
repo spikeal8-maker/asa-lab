@@ -1,3 +1,4 @@
+import { obstacleFootprints } from './world-terrain.js';
 /** Public robotics facade. Electrical motors, Arduino and committed time belong to Electronics. */
 import {
   decodeRoboticsWorldDocument,
@@ -339,7 +340,7 @@ export function measureRoboticsDistance(
   else if (dx < -1e-12) candidates.push(-origin.xMeters / dx);
   if (dy > 1e-12) candidates.push((world.field.heightMeters - origin.yMeters) / dy);
   else if (dy < -1e-12) candidates.push(-origin.yMeters / dy);
-  for (const rectangle of world.field.obstacles) {
+  for (const rectangle of obstacleFootprints(world.field.obstacles)) {
     const distance = roboticsRayWall(origin, dx, dy, rectangle);
     if (distance !== null) candidates.push(distance);
   }

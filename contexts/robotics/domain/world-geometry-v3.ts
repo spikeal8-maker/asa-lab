@@ -1,3 +1,4 @@
+import { obstacleFootprints } from './world-terrain.js';
 import type { RoboticsBody, RoboticsPoint, RoboticsWorldV3Document } from './world-document.js';
 import {
   circleRectangle,
@@ -61,7 +62,7 @@ export function validateRoboticsWorldV3Geometry(world: RoboticsWorldV3Document):
       return 'Цветная зона выходит за границы поля.';
   const occupied: Shape[] = [
     { kind: 'rect', rectangle: robotRectangle(world, world.initialPose) },
-    ...world.field.obstacles.map((wall) => ({
+    ...obstacleFootprints(world.field.obstacles).map((wall) => ({
       kind: 'rect' as const,
       rectangle: wallRectangle(wall),
     })),

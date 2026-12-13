@@ -8,6 +8,8 @@ import {
 import * as THREE from 'three';
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import {
+  terrainHeight,
+  archSideWidth,
   type RoboticsObjectAppearance,
   createRoboticsWorldDocument,
   extendRoboticsWorld,
@@ -543,12 +545,75 @@ export type SpatialPlacement = {
   | { kind: 'box'; object: Extract<RoboticsBody, { kind: 'box' }> }
 );
 
+function invertedCup(width: number, depth: number, height: number, material: THREE.Material) {
+  const group = new THREE.Group();
+  const radius = Math.min(depth / 2, width * 0.36);
+  const x = radius - width / 2;
+  addMesh(
+    group,
+    new THREE.CylinderGeometry(radius * 0.7, radius, height * 0.94, 40).rotateX(Math.PI / 2),
+    material,
+    x,
+    0,
+    height * 0.47,
+  );
+  addMesh(group, rim(radius * 0.62, 0.0025), material, x, 0, height * 0.96);
+  const ear = addMesh(
+    group,
+    rim(radius * 0.48, 0.0038),
+    material,
+    x + radius * 1.14,
+    0,
+    height / 2,
+  );
+  ear.rotation.x = Math.PI / 2;
+  return group;
+}
+
 function createWall(
   wall: RoboticsRectObstacle,
   material = metal(wall.appearance?.color ?? 0xad7749, 0.67),
   cap = material,
 ): THREE.Group {
   const group = new THREE.Group();
+  const type = wall.appearance?.variantId;
+  const w = wall.widthMeters,
+    d = wall.heightMeters,
+    h = wall.verticalHeightMeters ?? 0.03;
+  if (type === 'cup-support') return invertedCup(w, d, h, material);
+  if (type === 'arch-garage') {
+    const side = archSideWidth(w);
+    const lintel = Math.min(side, h * 0.15);
+    for (const sign of [-1, 1])
+      addMesh(
+        group,
+        new THREE.BoxGeometry(side, d, h - lintel),
+        material,
+        (sign * (w - side)) / 2,
+        0,
+        (h - lintel) / 2,
+      );
+    addMesh(group, new THREE.BoxGeometry(w, d, lintel), material, 0, 0, h - lintel / 2);
+    return group;
+  }
+  if (type === 'ramp-30' || type === 'hill-30') {
+    const profile = new THREE.Shape();
+    profile.moveTo(-d / 2, 0);
+    profile.lineTo(d / 2, 0);
+    profile.lineTo(type === 'hill-30' ? 0 : d / 2, h);
+    profile.closePath();
+    const geometry = new THREE.ExtrudeGeometry(profile, { depth: w, bevelEnabled: false });
+    // Extrusion axes are local depth, elevation and width, respectively.
+    geometry.applyMatrix4(
+      new THREE.Matrix4().makeBasis(
+        new THREE.Vector3(0, 1, 0),
+        new THREE.Vector3(0, 0, 1),
+        new THREE.Vector3(1, 0, 0),
+      ),
+    );
+    addMesh(group, geometry, material, -w / 2);
+    return group;
+  }
   // Legacy walls have plan dimensions only. These sides are visualization geometry.
   const capHeight = 0.004;
   const bodyHeight = (wall.verticalHeightMeters ?? 0.087) - capHeight;
@@ -585,6 +650,7 @@ function createBody(
   if (body.appearance) {
     const surface = metal(body.appearance.color, body.appearance.material === 'wood' ? 0.82 : 0.96);
     const { widthMeters: w, depthMeters: d, heightMeters: h } = body;
+    if (body.appearance.variantId === 'cup-inverted') return invertedCup(w, d, h, surface);
     if (body.appearance.variantId.startsWith('book-')) {
       // Studio catalog-visual-v20, Z-up coordinates.
       const cover = Math.min(0.003, h * 0.12, w * 0.1, d * 0.08);
@@ -704,6 +770,7 @@ function placementGeometryKey(placement: SpatialPlacement): string {
     case 'wall':
       return [
         'wall',
+        placement.object.appearance?.variantId,
         placement.object.widthMeters,
         placement.object.heightMeters,
         placement.object.verticalHeightMeters,
@@ -720,6 +787,7 @@ function placementGeometryKey(placement: SpatialPlacement): string {
     case 'box':
       return [
         'box',
+        placement.object.appearance?.variantId,
         placement.object.widthMeters,
         placement.object.depthMeters,
         placement.object.heightMeters,
@@ -772,31 +840,44 @@ export function createFieldSpatialScene(
   }
   const surfaceColors = { smooth: 0xdbdde1, wood: 0xe1dfdb, carpet: 0xd4d8d8 };
   const floor = metal(field.floorColor ?? surfaceColors[field.surface ?? 'smooth'], 0.93);
-  addMesh(scene, new THREE.BoxGeometry(width, height, 0.012), floor, width / 2, height / 2, -0.006);
+  const roundTable = field.table === 'circle' && width === height;
+  addMesh(
+    scene,
+    roundTable
+      ? uprightCylinder(width / 2, 0.012, 96)
+      : new THREE.BoxGeometry(width, height, 0.012),
+    floor,
+    width / 2,
+    height / 2,
+    -0.006,
+  );
   // Low visual perimeter only: outside canonical XY and absent from picking/physics.
   const rimMaterial = assembly ? metal(0x69727d, 0.7, 0.04) : metal(0x47505b, 0.78);
   const rimWidth = assembly
     ? 0.035
     : Math.min(0.045, Math.max(0.018, Math.max(width, height) * 0.008));
   const rimHeight = assembly ? 0.0475 : rimWidth * 1.25;
-  for (const y of [-rimWidth / 2, height + rimWidth / 2])
-    addMesh(
-      scene,
-      new THREE.BoxGeometry(width + rimWidth * 2, rimWidth, rimHeight),
-      rimMaterial,
-      width / 2,
-      y,
-      rimHeight / 2,
-    );
-  for (const x of [-rimWidth / 2, width + rimWidth / 2])
-    addMesh(
-      scene,
-      new THREE.BoxGeometry(rimWidth, height, rimHeight),
-      rimMaterial,
-      x,
-      height / 2,
-      rimHeight / 2,
-    );
+  if (roundTable) addMesh(scene, rim(width / 2, 0.005), rimMaterial, width / 2, height / 2);
+  else {
+    for (const y of [-rimWidth / 2, height + rimWidth / 2])
+      addMesh(
+        scene,
+        new THREE.BoxGeometry(width + rimWidth * 2, rimWidth, rimHeight),
+        rimMaterial,
+        width / 2,
+        y,
+        rimHeight / 2,
+      );
+    for (const x of [-rimWidth / 2, width + rimWidth / 2])
+      addMesh(
+        scene,
+        new THREE.BoxGeometry(rimWidth, height, rimHeight),
+        rimMaterial,
+        x,
+        height / 2,
+        rimHeight / 2,
+      );
+  }
   const metricGrid = new THREE.Group();
   metricGrid.name = 'metric-grid';
   scene.add(metricGrid);
@@ -880,9 +961,34 @@ export function createFieldSpatialScene(
             GROUND,
           )
         : addMesh(scene, strokeGeometry(mark), material);
+    if (mark.kind !== 'area' && field.obstacles.length) {
+      const vertices = item.geometry.getAttribute('position');
+      for (let n = 0; n < vertices.count; n++) {
+        const z = terrainHeight(field.obstacles, vertices.getX(n), vertices.getY(n), Infinity);
+        if (z > 0) vertices.setZ(n, z + GROUND);
+      }
+    }
     item.renderOrder = MARK_ORDER + index;
     // A stamp can consist of several marks. All select its same authored group.
     const key: RoboticsObjectKey = mark.groupId ? `mark-group:${mark.groupId}` : `mark:${mark.id}`;
+    if (mark.backingMeters && mark.groupPivot) {
+      const backing = addMesh(
+        scene,
+        new THREE.PlaneGeometry(mark.backingMeters, mark.backingMeters),
+        new THREE.MeshBasicMaterial({
+          color: 0x27323d,
+          transparent: true,
+          depthWrite: false,
+          clippingPlanes,
+        }),
+        mark.groupPivot.xMeters,
+        mark.groupPivot.yMeters,
+        GROUND / 2,
+      );
+      backing.renderOrder = MARK_ORDER + index - 0.5;
+      addPickable(key, backing);
+      markingObjects.push(backing);
+    }
     addPickable(key, item);
     markingObjects.push(item);
   }
@@ -930,7 +1036,7 @@ export function createFieldSpatialScene(
     group.position.set(
       wall.xMeters + wall.widthMeters / 2,
       wall.yMeters + wall.heightMeters / 2,
-      0,
+      wall.baseHeightMeters ?? 0,
     );
     group.rotation.z = wall.headingRadians ?? 0;
     scene.add(group);
@@ -997,18 +1103,40 @@ export function createFieldSpatialScene(
     previewPositions.clear();
     updateStudioRobotWheels(robot, state);
     const pose = state?.pose ?? world.initialPose;
-    robot.position.set(pose.xMeters, pose.yMeters, 0);
+    const reference = state?.atMicroseconds ? robot.position.z : 0;
+    const elevation = terrainHeight(field.obstacles, pose.xMeters, pose.yMeters, reference);
+    robot.position.set(pose.xMeters, pose.yMeters, elevation);
     robot.setRotationFromAxisAngle(BODY_Z, pose.headingRadians);
+    const axle = world.robot.bodyLengthMeters * 0.32;
+    const sample = (offset: number) =>
+      terrainHeight(
+        field.obstacles,
+        pose.xMeters + Math.cos(pose.headingRadians) * offset,
+        pose.yMeters + Math.sin(pose.headingRadians) * offset,
+        elevation,
+      );
+    const rise = sample(axle) - sample(-axle);
+    if (rise) robot.rotateY(-Math.atan2(rise, 2 * axle));
     const balls = new Map(state?.balls.map((ball) => [ball.id, ball]));
     const bodies = new Map(state?.bodies?.map((body) => [body.id, body]));
     for (const source of field.balls) {
       const current = balls.get(source.id) ?? source;
-      ballMeshes.get(source.id)!.position.set(current.xMeters, current.yMeters, 0);
+      ballMeshes
+        .get(source.id)!
+        .position.set(
+          current.xMeters,
+          current.yMeters,
+          terrainHeight(field.obstacles, current.xMeters, current.yMeters),
+        );
     }
     for (const source of field.bodies ?? []) {
       const current = bodies.get(source.id) ?? source;
       const item = bodyMeshes.get(source.id)!;
-      item.position.set(current.xMeters, current.yMeters, 0);
+      item.position.set(
+        current.xMeters,
+        current.yMeters,
+        terrainHeight(field.obstacles, current.xMeters, current.yMeters),
+      );
       item.rotation.z = current.headingRadians;
     }
     const trail = state?.trail ?? [];
@@ -1047,7 +1175,7 @@ export function createFieldSpatialScene(
       rangePositions.setXYZ(1, distance.hit.xMeters, distance.hit.yMeters, height);
       rangePositions.needsUpdate = true;
     }
-    metricGrid.visible = grid;
+    metricGrid.visible = grid && !roundTable;
 
     if (preview && [preview.dxMeters, preview.dyMeters].every(Number.isFinite)) {
       const roots = new Set(previewRoots.get(preview.key));

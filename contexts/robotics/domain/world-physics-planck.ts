@@ -1,3 +1,4 @@
+import { obstacleFootprints } from './world-terrain.js';
 /** Versioned mechanical adapter. Imported only by the lazy Robotics runtime subpath. */
 import { World, Vec2, Box, Circle, MotorJoint, type Body } from 'planck';
 import {
@@ -154,7 +155,7 @@ export function createPlanckRoboticsPhysics(source: RoboticsWorldV3Document): {
   wall(width + thickness / 2, height / 2, thickness, height + thickness * 2);
   wall(width / 2, -thickness / 2, width + thickness * 2, thickness);
   wall(width / 2, height + thickness / 2, width + thickness * 2, thickness);
-  for (const item of [...source.field.obstacles].sort(byId))
+  for (const item of obstacleFootprints(source.field.obstacles).sort(byId))
     wall(
       item.xMeters + item.widthMeters / 2,
       item.yMeters + item.heightMeters / 2,
