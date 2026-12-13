@@ -79,6 +79,44 @@ try {
       'Ready robots at ' + width,
     );
   }
+  // One tap on the breadboard may open its card, but must never trigger the
+  // newly mounted disclosure, a placement control or the remove button below it.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const boardCanvas = page.locator('.studio-assembly-stage > canvas');
+  await page.waitForFunction(
+    () => document.querySelector('.studio-assembly-stage > canvas')?.clientWidth === 390,
+  );
+  const target = await boardCanvas.boundingBox();
+  await page.touchscreen.tap(target.x + target.width * 0.57, target.y + target.height * 0.438);
+  const part = page.locator('.studio-part-card');
+  await part.waitFor();
+  assert.match(await part.locator('h3').innerText(), /Макетная плата/);
+  assert.match(await part.locator('.studio-part-card-spec').innerText(), /35 × 47 × 10 мм/);
+  const placement = part.locator('.studio-part-position');
+  assert.equal(await placement.evaluate((el) => el.open), false);
+  assert.match(
+    await part.locator('.studio-installed-notice').innerText(),
+    /Установлено: Макетная плата/,
+  );
+  await placement.locator('summary').tap();
+  assert.equal(await placement.evaluate((el) => el.open), true);
+  assert.equal(await placement.getByRole('spinbutton').count(), 4);
+  const rotation = placement.getByRole('spinbutton', { name: 'Поворот детали, градусов' });
+  const beforeTurn = await rotation.inputValue();
+  await rotation.fill('15');
+  await rotation.press('Enter');
+  assert.equal(await rotation.inputValue(), '15');
+  await button('Вернуть исходное положение').tap();
+  await page.waitForFunction(
+    (value) => document.querySelector('[aria-label="Поворот детали, градусов"]')?.value === value,
+    beforeTurn,
+  );
+  await button('Закрыть панель детали').tap();
+  await part.waitFor({ state: 'hidden' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  console.log(
+    'PASS Touch selects only the part, with v29 dimensions and independent placement controls',
+  );
   await button('Найти деталь').click();
   const search = page.getByRole('searchbox', { name: 'Поиск по моделям и деталям' });
   await search.fill('EV3');

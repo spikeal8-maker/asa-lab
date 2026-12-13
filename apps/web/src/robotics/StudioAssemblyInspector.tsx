@@ -165,6 +165,7 @@ export function StudioAssemblyInspector({
   const rover = id === 'user' || id === 'round' ? id : null;
   const roverSettings = rover ? value.rovers?.[rover] : undefined;
   const roverDrag = useRef<RoverDrag | null>(null);
+  const [snapMounts, setSnapMounts] = useState(true);
   const pointerStart = useRef<{ x: number; y: number } | null>(null);
   const [categoryHost, setCategoryHost] = useState<HTMLDivElement | null>(null);
   const [partCardHost, setPartCardHost] = useState<HTMLDivElement | null>(null);
@@ -303,9 +304,17 @@ export function StudioAssemblyInspector({
       viewport.current?.setActive(false);
       setStatus('webgl');
     };
+    // A touch pointerup opens a part card under the finger. Suppress the
+    // browser's compatibility click on that newly inserted card only for
+    // touches that started on the model. The viewer uses Pointer Events.
+    const finishTouch = (event: TouchEvent) => {
+      if (event.cancelable) event.preventDefault();
+    };
+    element.addEventListener('touchend', finishTouch, { passive: false });
     element.addEventListener('webglcontextlost', lose);
     element.addEventListener('webglcontextrestored', restore);
     const removeListeners = () => {
+      element.removeEventListener('touchend', finishTouch);
       element.removeEventListener('webglcontextlost', lose);
       element.removeEventListener('webglcontextrestored', restore);
     };
@@ -598,8 +607,15 @@ export function StudioAssemblyInspector({
     const point = viewer.roverDragPoint(event.clientX, event.clientY, drag.start.y);
     if (!point) return;
     const { selected, bounds } = drag.placement;
-    const x = Math.max(bounds.minX, Math.min(bounds.maxX, selected.x + point.x - drag.start.x));
-    const z = Math.max(bounds.minZ, Math.min(bounds.maxZ, selected.z + point.z - drag.start.z));
+    const snap = (m: number) => (snapMounts ? Math.round(m / 0.005) * 0.005 : m);
+    const x = Math.max(
+      bounds.minX,
+      Math.min(bounds.maxX, snap(selected.x + point.x - drag.start.x)),
+    );
+    const z = Math.max(
+      bounds.minZ,
+      Math.min(bounds.maxZ, snap(selected.z + point.z - drag.start.z)),
+    );
     drag.next = { ...selected, x, z };
     viewer.previewRoverDrag(drag.slot, x - selected.x, z - selected.z);
   }
@@ -1218,6 +1234,15 @@ export function StudioAssemblyInspector({
               onCenterMass={setCenterMass}
               thumbnail={partThumbnail}
               editingPlacement={roverMode === 'move'}
+              snapMounts={snapMounts}
+              onSnapMounts={setSnapMounts}
+              onMovePart={() => {
+                setPlacing(null);
+                setRoverMode('move');
+                setMeasurementMode('points');
+                setDock(true);
+                showLibrary('assembly');
+              }}
               search={query}
               setSearch={setLibrarySearch}
             />
