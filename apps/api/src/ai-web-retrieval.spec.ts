@@ -117,3 +117,34 @@ it.each([true, false])(
     expect(result?.sources[0]?.pageText).toBe(read ? 'Статья' : undefined);
   },
 );
+
+it('honors the shared image switch for pages and the four-picture ceiling', async () => {
+  const evidence: AiWebSearchEvidence = {
+    mode: 'web',
+    provider: 'searxng',
+    schemaVersion: 1,
+    query: 'Показания',
+    retrievedAt: 'now',
+    status: 'ready',
+    images: [],
+    sources: [
+      {
+        id: 1,
+        title: 'Источник',
+        hostname: 'example.org',
+        url: 'https://example.org/',
+        snippet: 'Кратко',
+        pageRead: 'read',
+        pageImages: [1, 2, 3, 4, 5].map((n) => ({
+          url: 'https://example.org/' + n + '.png',
+          alt: 'График ' + n,
+        })),
+      },
+    ],
+  };
+  const signal = new AbortController().signal;
+  expect((await fixture(true, 0).pageImageInput(evidence, signal, 4, 10240)).urls).toHaveLength(0);
+  expect(readPublicImage).not.toHaveBeenCalled();
+  expect((await fixture(true, 4).pageImageInput(evidence, signal, 4, 10240)).urls).toHaveLength(4);
+  expect(readPublicImage).toHaveBeenCalledTimes(4);
+});

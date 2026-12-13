@@ -34,6 +34,7 @@ export class ProviderStreamError extends Error {
 }
 
 interface StreamArgs {
+  readonly fileOutputTokens?: number | undefined;
   readonly tools?: readonly NativeToolDefinition[];
   readonly toolResults?: readonly NativeToolResult[];
   readonly fetchImpl: typeof fetch;
@@ -151,6 +152,8 @@ export function parseProviderText(
       );
     throw error;
   }
+  if (!bounded && state === 'stopped')
+    throw new ProviderStreamError('ai_output_limit', 422, 'Достигнут лимит ответа.', '', usage);
   if (!bounded) {
     throw new ProviderStreamError(
       'ai_response_empty',
@@ -194,6 +197,7 @@ export async function streamProviderText({
   context,
   instructions,
   images,
+  fileOutputTokens,
   tools,
   toolResults,
   signal,
@@ -209,7 +213,15 @@ export async function streamProviderText({
       409,
       'Выбранная модель не поддерживает чтение изображений. Выберите модель с Vision.',
     );
-  const request = buildAiTextRequest(provider, model, context, instructions, true, images);
+  const request = buildAiTextRequest(
+    provider,
+    model,
+    context,
+    instructions,
+    true,
+    images,
+    fileOutputTokens,
+  );
   const effort = (request.body.reasoning as { effort?: string } | undefined)?.effort;
   const replayReasoning = provider === 'openai' && (effort === 'low' || effort === 'medium');
   if (replayReasoning && tools?.length) request.body.include = ['reasoning.encrypted_content'];
@@ -514,6 +526,26 @@ export async function streamProviderText({
       'ai_stream_interrupted',
       503,
       'Соединение закрыто до завершения ответа модели.',
+      content,
+      usage,
+    );
+  }
+  // A reasoning-only turn can spend the entire budget before the first visible
+  // delta. Never parse or commit truncated tool arguments, even if valid JSON.
+  const ceiling = Number(request.body.max_output_tokens ?? request.body.max_tokens);
+  if (
+    !signal.aborted &&
+    (!content.trim() || functionCalls.size) &&
+    ((providerState as string | null) === 'stopped' ||
+      (!content.trim() &&
+        !functionCalls.size &&
+        usage?.outputTokens != null &&
+        usage.outputTokens >= ceiling))
+  ) {
+    throw new ProviderStreamError(
+      'ai_output_limit',
+      422,
+      'Достигнут лимит ответа.',
       content,
       usage,
     );

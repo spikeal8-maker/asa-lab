@@ -7,6 +7,11 @@ import './crm-project-preview.css';
 
 // Only use the document returned by the scoped CRM read. Never request the
 // current editor document or a fresh image for a historical version.
+const ScratchPlayer = lazy(() =>
+  import('../projects-public/PublicScratchPlayer').then((m) => ({
+    default: m.PublicScratchPlayer,
+  })),
+);
 const SavedViewer = lazy(() =>
   import('../components/ClassroomSubmittedProjectPreview')
     .then((m) => ({ default: m.FreeProjectPreview }))
@@ -89,7 +94,7 @@ export function CrmProjectPreview({
       onClose={onClose}
     >
       {value ? (
-        <CrmDocumentView value={value} />
+        <CrmDocumentView value={value} subject={subject} versionId={versionId} />
       ) : error ? (
         <div role="alert">
           <p>{error}</p>
@@ -104,7 +109,8 @@ export function CrmProjectPreview({
   );
 }
 
-function CrmSavedScene({ value }: { value: CrmDocument }) {
+type SceneProps = { value: CrmDocument; subject?: CrmSubject; versionId?: string | undefined };
+function CrmSavedScene({ value, subject, versionId }: SceneProps) {
   const [failed, setFailed] = useState(false);
   const { module: moduleKey, projectId, revision, document, preview } = value;
   const snapshot =
@@ -122,6 +128,27 @@ function CrmSavedScene({ value }: { value: CrmDocument }) {
     ) : (
       <p className="crm-project-no-image">Для этой версии изображение не сохранено.</p>
     );
+  if (moduleKey === 'blocks' && subject && (value.source === 'draft' || versionId)) {
+    return (
+      <Suspense fallback={<p role="status">Загружаем Scratch…</p>}>
+        <ScratchPlayer
+          key={projectId + ':' + revision}
+          publicationId={projectId}
+          revisionId={versionId ?? projectId}
+          review={{
+            role: 'crm',
+            kind: subject.kind,
+            targetId: subject.targetId,
+            classroomId: subject.classroomId ?? null,
+            versionId: versionId ?? null,
+            sourceRevision: revision,
+          }}
+          onUnavailable={() => {}}
+          fallback={snapshot}
+        />
+      </Suspense>
+    );
+  }
   if (moduleKey !== 'three-d' && moduleKey !== 'electronics' && moduleKey !== 'robotics')
     return snapshot;
   return (
@@ -177,7 +204,7 @@ function CrmProjectData({ value }: { value: CrmDocument }) {
   );
 }
 
-export function CrmDocumentView({ value }: { value: CrmDocument }) {
+export function CrmDocumentView({ value, subject, versionId }: SceneProps) {
   function download() {
     const url = URL.createObjectURL(
       new Blob([JSON.stringify(value.document, null, 2)], { type: 'application/json' }),
@@ -191,7 +218,7 @@ export function CrmDocumentView({ value }: { value: CrmDocument }) {
 
   return (
     <section className="crm-project-content" aria-label="Сохранённые данные проекта">
-      <CrmSavedScene value={value} />
+      <CrmSavedScene value={value} {...(subject ? { subject } : {})} versionId={versionId} />
       <div className="crm-project-info">
         <span>
           Сохранено{' '}

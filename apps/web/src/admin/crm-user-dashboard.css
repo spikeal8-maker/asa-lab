@@ -193,3 +193,33 @@
 .crm-person-chart svg {
   overflow: visible;
 }
+
+.crm-person-dashboard .cp-period-button {
+  margin-left: auto;
+  padding: 6px 9px;
+  min-height: 34px;
+  border: 1px solid var(--cp-line, #ccd6e2);
+  background: var(--cp-soft);
+  border-radius: 8px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.crm-person-dashboard .cp-dash-top,
+.crm-person-dashboard .aia-period {
+  flex-wrap: wrap;
+}
+.crm-person-dashboard .aia-period {
+  min-width: 0;
+  gap: 6px;
+}
+.crm-person-dashboard .aia-period label {
+  min-width: 0;
+  max-width: 100%;
+}
+.crm-person-dashboard .aia-period input {
+  min-width: 0;
+  max-width: 100%;
+}

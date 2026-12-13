@@ -472,7 +472,9 @@ export function AdminUsersCatalog({
       <header className="cp-head">
         <h1 id="admin-users-title">
           Пользователи{' '}
-          <span aria-live="polite">{page?.matchedCount?.toLocaleString('ru-RU') ?? '…'}</span>
+          <span aria-live="polite">
+            {(page?.analytics?.people ?? page?.matchedCount)?.toLocaleString('ru-RU') ?? '…'}
+          </span>
         </h1>
         {page?.analytics?.activeInPeriod != null && (
           <button
@@ -482,7 +484,11 @@ export function AdminUsersCatalog({
             onClick={() => setFilter('activity', filters.activity === 'recent' ? 'all' : 'recent')}
           >
             Активны за {filters.days ?? '30'} дн.{' '}
-            <b>{page.analytics.activeInPeriod.toLocaleString('ru-RU')}</b>
+            <b>
+              {(page.analytics.activePeople ?? page.analytics.activeInPeriod).toLocaleString(
+                'ru-RU',
+              )}
+            </b>
           </button>
         )}
         {scope.kind === 'organization' && (
@@ -510,8 +516,15 @@ export function AdminUsersCatalog({
           </button>
           <CrmInfo title="О пользователях" wide={analytics}>
             <p>
-              Аккаунты и ученические места считаются отдельно. Взрослый учащийся тоже входит в
-              группу «Ученики».
+              {page?.analytics?.people != null ? (
+                <>
+                  Найдено карточек · {page.matchedCount}. Аккаунт и связанные с ним ученические
+                  места учитываются как один человек. У каждой карточки своя история.{' '}
+                </>
+              ) : (
+                'Аккаунты и ученические места считаются отдельно. '
+              )}
+              Взрослые учащиеся тоже входят в группу «Ученики».
             </p>
             <p>
               Нажмите на число активных, чтобы оставить в списке только тех, кто вошёл или совершил
@@ -750,7 +763,7 @@ export function AdminUsersCatalog({
               <select value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}>
                 <option value="last_activity">Последняя активность</option>
                 <option value="name">По имени</option>
-                <option value="activity">События за 30 дней</option>
+                <option value="activity">События за {filters.days ?? '30'} дн.</option>
                 <option value="created">Дата создания</option>
                 {aiScope && (
                   <>

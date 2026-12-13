@@ -1,9 +1,4 @@
-import {
-  AI_TEXT_UNAVAILABLE,
-  AI_IMAGE_UNAVAILABLE,
-  AI_SEARCH_UNAVAILABLE,
-  type AiToolActivity,
-} from '@asa-lab/contracts';
+import { AI_TEXT_UNAVAILABLE, isAiChatNotice, type AiToolActivity } from '@asa-lab/contracts';
 import { prepareChatImage } from './prepare-image';
 import { aiImageDimensions, aiImageSizeLabel } from '@asa-lab/contracts';
 import {
@@ -363,11 +358,7 @@ export function AiChatPage({
   const [toolActivities, setToolActivities] = useState<readonly AiToolActivity[]>([]);
   const [error, setError] = useState<string | null>(null);
   function dismissModelNotice() {
-    setError((value) =>
-      value && [AI_TEXT_UNAVAILABLE, AI_IMAGE_UNAVAILABLE, AI_SEARCH_UNAVAILABLE].includes(value)
-        ? null
-        : value,
-    );
+    setError((value) => (value && isAiChatNotice(value) ? null : value));
   }
 
   const [sideOpen, setSideOpen] = useState(() => window.matchMedia('(min-width: 1120px)').matches);

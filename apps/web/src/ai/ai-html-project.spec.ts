@@ -73,3 +73,12 @@ it('defers only external classic scripts that opt into ordered execution', () =>
   expect(result.html).toContain('<script defer="">window.inline=true</script>');
   expect(codePreviewDocument(result.html, false)).not.toContain('document.createElement');
 });
+
+it('preserves slider ranges in the sandbox for simulation controls', () => {
+  const preview = codePreviewDocument(
+    '<input id="rpm" type="range" min="0" max="300" step="5">',
+    true,
+  );
+  expect(preview).toContain('max=&quot;300&quot;');
+  expect(preview).toContain('step=&quot;5&quot;');
+});

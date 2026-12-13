@@ -21,6 +21,7 @@ export function CrmAccountAccess({
 }) {
   const [action, choose] = useState<Action | null>(null),
     [busy, setBusy] = useState(false);
+  const [erase, selectErase] = useState(false);
   const [result, setResult] = useState<{ url: string; until: string } | null>(null),
     [notice, setNotice] = useState('');
   const [version, setVersion] = useState(''),
@@ -44,11 +45,11 @@ export function CrmAccountAccess({
     );
     return () => clearTimeout(timeout);
   }, [result]);
-  if (account.status === 'closed')
-    return <p>Аккаунт удалён. Вход закрыт, почта освобождена. История сохранена.</p>;
+  if (account.status === 'closed') return <p>Аккаунт удалён. Вход закрыт, почта освобождена.</p>;
   async function open(next: Action | null) {
     const current = ++serial.current;
     choose(next);
+    selectErase(false);
     setVersion('');
     setError('');
     setNotice('');
@@ -82,15 +83,16 @@ export function CrmAccountAccess({
       setError('Введите логин без @ в точности как в карточке.');
       return;
     }
+    const requested = action === 'close' && data.get('erase') === 'yes' ? 'erase' : action;
     lock.current = true;
     setBusy(true);
     setError('');
-    const pending = call<{ token?: string; expiresAt?: string; action: Action }>(
+    const pending = call<{ token?: string; expiresAt?: string; action: Action | 'erase' }>(
       '/api/crm/v1/users/account/' + encodeURIComponent(account.accountId) + '/access',
       {
         method: 'PUT',
         body: JSON.stringify({
-          action,
+          action: requested,
           version,
           reason: data.get('reason'),
           password: data.get('password') ?? undefined,
@@ -109,7 +111,7 @@ export function CrmAccountAccess({
       setError(reply.error.message);
       return;
     }
-    if (reply.data.action !== action) {
+    if (reply.data.action !== requested) {
       setError('Обновите данные перед повтором.');
       return;
     }
@@ -121,7 +123,11 @@ export function CrmAccountAccess({
       });
     } else if (action === 'cancel') setNotice('Все ранее выданные ссылки отозваны.');
     else if (action === 'close') {
-      setNotice('Аккаунт удалён, почта освобождена.');
+      setNotice(
+        requested === 'erase'
+          ? 'Аккаунт удалён. Профиль и личные чаты очищены.'
+          : 'Аккаунт удалён, почта освобождена.',
+      );
       onChanged();
     }
   }
@@ -171,9 +177,23 @@ export function CrmAccountAccess({
             <>
               <p>
                 Будет закрыт вход в @{account.username} и освобождена почта{' '}
-                {account.email ?? ' (не указана)'}. Сеансы завершатся. История, проекты и учебные
-                места сохранятся. Вернуть доступ кнопкой разблокировки будет нельзя.
+                {account.email ?? ' (не указана)'}. Сеансы завершатся. Восстановить вход нельзя.
               </p>
+              <label className="crm-erase-option">
+                <input
+                  type="checkbox"
+                  name="erase"
+                  value="yes"
+                  checked={erase}
+                  onChange={(e) => selectErase(e.target.checked)}
+                  disabled={busy}
+                />
+                <span>Также безвозвратно очистить профиль и личные чаты ИИ со всеми файлами</span>
+              </label>
+              <small>
+                Проекты, публикации, ученические места, служебные связи, журнал действий и расход ИИ
+                сохранятся.
+              </small>
               <label>
                 Для удаления введите логин {account.username}
                 <input name="confirm" required autoComplete="off" />
@@ -210,7 +230,11 @@ export function CrmAccountAccess({
               disabled={!version || busy}
               className={action === 'close' ? 'admin-danger-button' : 'btn-primary'}
             >
-              {busy ? 'Выполняем…' : labels[action]}
+              {busy
+                ? 'Выполняем…'
+                : action === 'close' && erase
+                  ? 'Удалить аккаунт и очистить данные'
+                  : labels[action]}
             </button>
             <button
               type="button"

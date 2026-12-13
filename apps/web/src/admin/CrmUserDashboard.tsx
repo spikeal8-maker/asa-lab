@@ -1,3 +1,4 @@
+import { UsagePeriod, lastDays } from './AiUsageAnalytics';
 import { CrmInfo } from './CrmIcons';
 import { useEffect, useRef, useState } from 'react';
 import { CrmRequests } from './CrmRequests';
@@ -7,6 +8,7 @@ import './crm-user-dashboard.css';
 const stamp = (value: string | null) =>
   value
     ? new Date(value).toLocaleString('ru-RU', {
+        timeZone: 'Europe/Moscow',
         day: 'numeric',
         month: 'short',
         hour: '2-digit',
@@ -82,7 +84,7 @@ function MiniChart({
       <svg
         viewBox={`0 0 ${width} ${height}`}
         role="img"
-        aria-label={`${title} по дням UTC за 30 дней`}
+        aria-label={`${title} по дням, МСК · ${data.length} дн.`}
       >
         <line
           x1={left}
@@ -143,15 +145,15 @@ function MiniChart({
                 event.currentTarget.ownerSVGElement?.querySelectorAll<SVGCircleElement>('circle');
               points?.[next]?.focus?.();
             }}
-            aria-label={`${day.date} UTC: ${day[field]}`}
+            aria-label={`${day.date} МСК · ${day[field]}`}
           >
             <title>
-              {day.date} UTC: {day[field]}
+              {day.date} МСК · {day[field]}
             </title>
           </circle>
         ))}
       </svg>
-      <div className="crm-person-dates" aria-label="Даты UTC">
+      <div className="crm-person-dates" aria-label="Даты МСК">
         {indexes.map((i) => (
           <span key={i}>{data[i]!.date.slice(5).split('-').reverse().join('.')}</span>
         ))}
@@ -171,7 +173,9 @@ export function CrmUserDashboard({
 }) {
   const denied = useRef(onAccessDenied);
   denied.current = onAccessDenied;
-  const key = `${subject.kind}:${subject.targetId}:${subject.classroomId ?? ''}`;
+  const [period, changePeriod] = useState(() => lastDays(30));
+  const [editing, edit] = useState(false);
+  const key = `${period.from}:${period.to}:${subject.kind}:${subject.targetId}:${subject.classroomId ?? ''}`;
   const [state, setState] = useState<{ key: string; value?: CrmDashboard; error?: string }>({
     key,
   });
@@ -180,7 +184,7 @@ export function CrmUserDashboard({
     let alive = true;
     setState({ key });
     void crmApi
-      .dashboard(subject)
+      .dashboard(subject, period)
       .then((result) => {
         if (!alive) return;
         if (!result.ok) {
@@ -209,13 +213,20 @@ export function CrmUserDashboard({
   return (
     <section className="crm-person-dashboard" aria-label="Обзор пользователя">
       <header className="cp-dash-top">
-        <h3>
-          Активность <small>30 дней</small>
-        </h3>
+        <h3>Активность</h3>
+        <button
+          type="button"
+          className="cp-period-button"
+          aria-label="Изменить период активности"
+          aria-expanded={editing}
+          onClick={() => edit(!editing)}
+        >
+          {period.from.split('-').reverse().join('.')} – {period.to.split('-').reverse().join('.')}
+        </button>
         <CrmInfo title="О данных сводки">
           <p>
-            События и запросы за 30 дней показаны по UTC. Проекты и публикации учитываются за всё
-            время.
+            События, действия и запросы за выбранный период показаны по Москве. Проекты и публикации
+            учитываются за всё время.
           </p>
           <p>Последняя связь · {stamp(value.lastSeenAt)}</p>
           <p>Последнее действие · {stamp(value.lastActionAt)}</p>
@@ -226,6 +237,15 @@ export function CrmUserDashboard({
           {value.rating.value === null && <p>{value.rating.label}</p>}
         </CrmInfo>
       </header>
+      {editing && (
+        <UsagePeriod
+          period={period}
+          change={(next) => {
+            changePeriod(next);
+            edit(false);
+          }}
+        />
+      )}
       <dl className="crm-person-kpis">
         {(
           [
@@ -283,7 +303,7 @@ export function CrmUserDashboard({
             ) : null}
           </section>
         )}
-        <CrmRequests subject={subject} compact />
+        <CrmRequests subject={subject} from={period.from} to={period.to} compact />
       </div>
     </section>
   );

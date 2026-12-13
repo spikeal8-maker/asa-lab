@@ -5,7 +5,55 @@ export const AI_TEXT_UNAVAILABLE = 'Извините, текстовая мод�
 export const AI_IMAGE_UNAVAILABLE = 'Извините, генератор изображений сейчас недоступен.';
 export const AI_SEARCH_UNAVAILABLE = 'Извините, интернет-поиск сейчас недоступен.';
 
+const tooLong =
+  'Достигнут лимит ответа. Попросите создать компактную версию и добавляйте детали по шагам.';
+const timeout = 'Время ожидания ответа истекло. Проверьте последние сообщения и сохранённые файлы.';
+const disconnected = 'Ответ прервался. Проверьте, какая часть сохранилась, и попросите продолжить.';
+const refused = 'Модель отклонила запрос. Попробуйте другую модель или упростите задачу.';
+const inputLimit = 'Запрос слишком длинный. Сократите вложения или начните новый чат.';
+const quota = 'Лимит использования ИИ исчерпан. Обратитесь к администратору.';
+const busy = 'Слишком много запросов. Повторите попытку позже.';
+const unavailable = 'Выбранная модель недоступна. Выберите другую модель.';
+const notices: Readonly<Record<string, string>> = {
+  ai_output_limit: tooLong,
+  ai_input_limit: inputLimit,
+  ai_llamacpp_context_exceeded: inputLimit,
+  ai_provider_timeout: timeout,
+  ai_llamacpp_timeout: timeout,
+  ai_ollama_timeout: timeout,
+  ai_tool_call_invalid:
+    'Модель неверно вызвала инструмент. Проверьте последнюю версию файла и попросите выполнить одно изменение.',
+  ai_response_empty: 'Модель вернула пустой ответ. Попробуйте другую модель.',
+  ai_response_incomplete: disconnected,
+  ai_stream_interrupted: disconnected,
+  ai_provider_invalid_request: refused,
+  ai_provider_invalid_parameters: refused,
+  ai_provider_rate_limit: busy,
+  ai_rate_limit: busy,
+  ai_budget_exhausted: quota,
+  ai_platform_quota_exhausted: quota,
+  ai_paid_limit: quota,
+  ai_budget_pending: 'Расход предыдущего запроса ещё уточняется. Попробуйте позже.',
+  ai_usage_unavailable: 'Не удалось подтвердить учёт запроса. Проверьте историю чата.',
+  ai_provider_model_unavailable: unavailable,
+  ai_model_unavailable: unavailable,
+  ai_model_invalid: unavailable,
+  ai_model_not_allowed: unavailable,
+  ai_provider_authentication_failed: unavailable,
+  ai_provider_access_denied: unavailable,
+  ai_provider_insufficient_balance: unavailable,
+};
+export function isAiChatNotice(value: string): boolean {
+  return [
+    AI_TEXT_UNAVAILABLE,
+    AI_IMAGE_UNAVAILABLE,
+    AI_SEARCH_UNAVAILABLE,
+    ...Object.values(notices),
+  ].includes(value);
+}
+
 export function aiPublicErrorMessage(code: string, fallback = AI_TEXT_UNAVAILABLE): string {
+  if (Object.hasOwn(notices, code)) return notices[code]!;
   if (/^ai_image_(?!input_invalid|not_found|denied|cancelled|conflict)/.test(code))
     return AI_IMAGE_UNAVAILABLE;
   if (/^ai_(web_search|search|weather)_/.test(code)) return AI_SEARCH_UNAVAILABLE;

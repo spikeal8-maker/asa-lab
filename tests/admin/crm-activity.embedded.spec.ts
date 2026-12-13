@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { applyPlan, planMigrations } from '../../tools/migrate.mjs';
@@ -180,6 +180,24 @@ it('shows linked and teaching classes separately and keeps student codes and unr
     "insert into classroom_activity_events(tenant_id,classroom_id,seat_id,actor_principal_id,action,project_title) values ($1,$2,$3,$4,'project.saved','Светофор')",
     [c.tenant_id, room, seat, principal],
   );
+  await db.query(
+    "insert into ai_usage_journal(owner_principal_id,account_id,seat_id,request_id,admitted_at,operation,requested_model,status) values($1,$2,null,gen_random_uuid(),'2026-03-15 12:00+03','chat','dual','succeeded'),($3,null,$4,gen_random_uuid(),'2026-03-15 12:01+03','chat','dual','succeeded')",
+    [student.actor, student.target, principal, seat],
+  );
+  const usage = (
+    await runtime<{ v: { people: number; requests: number; models: { people: number }[] } }>(
+      "select ai_usage_analytics($1,'2026-03-15','2026-03-15') v",
+      [admin],
+    )
+  ).rows[0]!.v;
+  expect(usage).toMatchObject({ people: 1, requests: 2, models: [{ people: 1 }] });
+  const catalog = (
+    await runtime<{ v: object }>(
+      "select admin_user_catalog_v2($1,'platform',NULL,NULL,'all','all','ai_requests','desc',20,null,$2,'page') v",
+      [admin, { aiFrom: '2026-03-15', aiTo: '2026-03-15', aiModel: 'dual' }],
+    )
+  ).rows[0]!.v;
+  expect(catalog).toMatchObject({ matchedCount: 2, analytics: { people: 1 } });
   const classes = async (target: string, kind = 'account', actor = admin) =>
     (
       await runtime<{ v: { items: object[] } }>("select crm_classes($1,$2,$3,'classes') v", [
@@ -384,4 +402,147 @@ it('counts and filters all retained projects before paging and binds the cursor 
   expect((await projects('electronics', page.next)).items).toHaveLength(1);
   expect((await projects(null)).modules).toEqual(page.modules);
   await expect(projects('blocks', page.next)).rejects.toMatchObject({ code: '22023' });
+});
+
+it('binds an exact version to each tool request including pre-upgrade edits, rejects unrelated reads', async () => {
+  const user = await account(),
+    stranger = await account(),
+    thread = randomUUID(),
+    first = randomUUID(),
+    second = randomUUID(),
+    third = randomUUID(),
+    file = randomUUID();
+  await db.query(
+    "insert into ai_assistant_threads(id,owner_principal_id,account_id,title) values($1,$2,$3,'Вид')",
+    [thread, user.actor, user.target],
+  );
+  for (const [i, request] of [first, second, third].entries())
+    await db.query(
+      "insert into ai_usage_journal(owner_principal_id,account_id,thread_id,request_id,admitted_at,operation,status) values($1,$2,$3,$4,$5,'chat','succeeded')",
+      [
+        user.actor,
+        user.target,
+        thread,
+        request,
+        ['2026-03-20T20:59:59Z', '2026-03-20T21:00:00Z', '2026-03-21T21:00:00Z'][i],
+      ],
+    );
+  await db.query(
+    "insert into ai_working_files(id,owner_principal_id,thread_id,name,head,anchor_request_id) values($1,$2,$3,'plot.html',4,$4)",
+    [file, user.actor, thread, first],
+  );
+  const hex = createHash('sha256')
+    .update(second + ':working-file:1')
+    .digest('hex');
+  const old = hex.slice(0, 12) + '4' + hex.slice(13, 16) + '8' + hex.slice(17, 32);
+  for (const version of [1, 2, 3, 4])
+    await db.query(
+      "insert into ai_working_file_versions(file_id,owner_principal_id,version,base_version,operation_id,content,summary,request_id) values($1,$2,$3,$4,$5,$6,'ok',$7)",
+      [
+        file,
+        user.actor,
+        version,
+        version - 1,
+        version === 2 ? old : randomUUID(),
+        '<h1>v' + version + '</h1>',
+        version === 3 ? third : null,
+      ],
+    );
+  const read = (request: string, n: number, actor = admin, target = user.target) =>
+    runtime<{ v: object }>("select crm_request_file($1,'account',$2,$3,'plot.html',$4,'open') v", [
+      actor,
+      target,
+      request,
+      n,
+    ]);
+  for (const [i, request] of [first, second, third].entries()) {
+    const detail = (
+      await runtime<{ v: object }>(
+        "select crm_request_read($1,'account',$2,$3,false,'details') v",
+        [admin, user.target, request],
+      )
+    ).rows[0]!.v;
+    expect(detail).toMatchObject({ files: [{ name: 'plot.html', version: i + 1 }] });
+    expect((await read(request, i + 1)).rows[0]!.v).toMatchObject({
+      content: '<h1>v' + (i + 1) + '</h1>',
+    });
+  }
+  for (const attempt of [
+    () => read(first, 2),
+    () => read(third, 4),
+    () => read(first, 1, stranger.actor),
+    () => read(first, 1, admin, stranger.target),
+  ])
+    await expect(attempt()).rejects.toMatchObject({ code: '42501' });
+  const range = (from: string, to: string, actor = admin) =>
+    runtime<{ v: object }>("select crm_user_dashboard($1,'account',$2,null,'read',$3,$4) v", [
+      actor,
+      user.target,
+      from,
+      to,
+    ]);
+  expect((await range('2026-03-21', '2026-03-21')).rows[0]!.v).toMatchObject({
+    period: { days: 1, timeZone: 'Europe/Moscow' },
+    totals: { aiRequests: 1 },
+    activity: [{ date: '2026-03-21', aiRequests: 1 }],
+    latestActions: [{ eventType: 'ai.request' }],
+  });
+  await expect(range('2026-03-22', '2026-03-21')).rejects.toMatchObject({ code: '22023' });
+  await expect(range('2025-03-21', '2026-03-21')).rejects.toMatchObject({ code: '22023' });
+  await expect(range('2026-03-21', '2026-03-21', stranger.actor)).rejects.toMatchObject({
+    code: '42501',
+  });
+});
+
+it('rechecks Scratch document assets, draft revision, subject and access after opening', async () => {
+  const user = await account(),
+    stranger = await account();
+  const project = (
+    await db.query<{ id: string; tenant_id: string }>(
+      "insert into projects(tenant_id,owner_principal_id,title,module_key,project_scope,status) select w.tenant_id,$1,'Моя сцена','blocks','personal','active' from workspace_memberships m join workspaces w on w.id=m.workspace_id where m.account_id=$2 and w.kind='personal' returning id,tenant_id",
+      [user.actor, user.target],
+    )
+  ).rows[0]!;
+  const assetId = 'a'.repeat(32),
+    sha256 = 'b'.repeat(64),
+    ref = { assetId, sha256, sizeBytes: 20, dataFormat: 'png' };
+  await db.query(
+    "insert into blocks_blobs(tenant_id,sha256,data_format,size_bytes,object_key) values($1,$2,'png',20,'fixture')",
+    [project.tenant_id, sha256],
+  );
+  await db.query(
+    "insert into blocks_asset_aliases(tenant_id,asset_id,data_format,sha256) values($1,$2,'png',$3)",
+    [project.tenant_id, assetId, sha256],
+  );
+  await db.query(
+    'insert into project_drafts(project_id,tenant_id,document_json,revision,updated_by_principal_id) values($1,$2,$3,2,$4)',
+    [project.id, project.tenant_id, { assets: [ref] }, user.actor],
+  );
+  const read = async (
+    actor = admin,
+    target = user.target,
+    revision = 2,
+    version: string | null = null,
+  ) =>
+    (
+      await runtime("select * from crm_scratch_asset($1,'account',$2,null,$3,$4,$5,$6,'png')", [
+        actor,
+        target,
+        project.id,
+        version,
+        revision,
+        assetId,
+      ])
+    ).rows;
+  expect(await read()).toMatchObject([{ asset_id: assetId, sha256 }]);
+  expect(await read(stranger.actor)).toEqual([]);
+  expect(await read(admin, stranger.target)).toEqual([]);
+  expect(await read(admin, user.target, 1)).toEqual([]);
+  expect(await read(admin, user.target, 2, randomUUID())).toEqual([]);
+  await db.query('update project_drafts set revision=3,document_json=$1 where project_id=$2', [
+    { assets: [] },
+    project.id,
+  ]);
+  expect(await read()).toEqual([]);
+  expect(await read(admin, user.target, 3)).toEqual([]);
 });

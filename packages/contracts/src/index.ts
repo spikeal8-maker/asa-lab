@@ -167,6 +167,7 @@ export { AI_IMAGE_RECIPES, AI_IMAGE_LEGACY_RECIPES } from './ai-image-generation
 export type { AiImageRecipe } from './ai-image-generation.js';
 export {
   AI_TEXT_UNAVAILABLE,
+  isAiChatNotice,
   AI_IMAGE_UNAVAILABLE,
   AI_SEARCH_UNAVAILABLE,
   aiPublicErrorMessage,

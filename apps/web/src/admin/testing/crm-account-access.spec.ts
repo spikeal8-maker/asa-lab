@@ -82,6 +82,10 @@ it('requires explicit login confirmation and never provides recovery for closed 
         .click();
     });
     expect(el.textContent).toContain('Для удаления введите логин login');
+    const erase = el.querySelector<HTMLInputElement>('input[name=erase]')!;
+    expect(erase.checked).toBe(false);
+    await act(async () => erase.click());
+    expect(el.textContent).toContain('Удалить аккаунт и очистить данные');
     await act(async () => {
       el.querySelector('form')!.dispatchEvent(
         new Event('submit', { bubbles: true, cancelable: true }),
