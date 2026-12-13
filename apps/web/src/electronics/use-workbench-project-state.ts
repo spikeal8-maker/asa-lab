@@ -710,6 +710,19 @@ export function useWorkbenchProjectState(projectId: string, userId: string, seat
               nextDocument,
               baseRevision,
             );
+        // A successful HTTP response alone cannot retire a recovery draft.
+        if (response.ok) {
+          const draft = response.data?.draft;
+          if (
+            draft?.projectId !== sentForProject ||
+            !Number.isSafeInteger(draft.revision) ||
+            draft.revision !== baseRevision + 1 ||
+            !electronicsDocumentPayloadsEqual(draft.document, nextDocument)
+          ) {
+            failSave('server', false);
+            return null;
+          }
+        }
         // The editor moved to another project while this was in flight. The
         // response describes the previous one and says nothing about what is on
         // screen now.

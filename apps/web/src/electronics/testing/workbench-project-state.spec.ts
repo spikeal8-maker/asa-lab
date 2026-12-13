@@ -169,7 +169,7 @@ async function mountProject() {
     status: 200,
     data: { authenticated: true, user: { id: userId } },
   } as Awaited<ReturnType<typeof api.me>>);
-  let revision = 1;
+  const revision = 1;
   vi.spyOn(api, 'openProject').mockResolvedValue({
     ok: true,
     status: 200,
@@ -181,12 +181,12 @@ async function mountProject() {
     },
   } as Awaited<ReturnType<typeof api.openProject>>);
   const save = vi.spyOn(api, 'saveDraft').mockImplementation(
-    async (_id, document) =>
+    async (_id, document, baseRevision) =>
       ({
         ok: true,
         status: 200,
         data: {
-          draft: { projectId, document, revision: ++revision, updatedAt: '' },
+          draft: { projectId, document, revision: baseRevision + 1, updatedAt: '' },
           result: null,
         },
       }) as Awaited<ReturnType<typeof api.saveDraft>>,
@@ -322,6 +322,40 @@ describe('Electronics cross-device departure', () => {
     });
     return { save, duplicate, local, remote };
   }
+
+  it.each([
+    ['wrong project', 'another-project', 2, false],
+    ['stale revision', projectId, 1, false],
+    ['skipped revision', projectId, 3, false],
+    ['missing component', projectId, 2, true],
+  ] as const)(
+    'keeps recovery and retries an unconfirmed exit: %s',
+    async (_, id, revision, omit) => {
+      const save = await mountProject();
+      const latest = { ...initialDocument, components: [resistor('unsaved', 100)] };
+      act(() => state().setDocument(latest));
+      save.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: {
+          draft: {
+            projectId: id,
+            revision,
+            document: omit ? initialDocument : latest,
+            updatedAt: '',
+          },
+          result: null,
+        },
+      } as Awaited<ReturnType<typeof api.saveDraft>>);
+      await act(async () => state().saveBeforeLeave());
+      expect(state().departure.needsSave()).toBe(true);
+      expect(state().localCopySaved).toBe(true);
+      expect(state().document).toEqual(latest);
+      await act(async () => state().saveBeforeLeave());
+      expect(save).toHaveBeenLastCalledWith(projectId, latest, 1);
+      expect(state().departure.needsSave()).toBe(false);
+    },
+  );
 
   it('only confirms the exact latest document when an edit races the exit PUT', async () => {
     const save = await mountProject();
