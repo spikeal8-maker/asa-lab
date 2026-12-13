@@ -1,4 +1,11 @@
-import { LLAMACPP_SELECTION, LlamaCppError, streamLlamaCppText } from './ai-llamacpp.js';
+import {
+  LLAMACPP_SELECTION,
+  LLAMA_WEB_IMAGE_BYTES,
+  llamaCppPageVision,
+  llamaCppWebImageLimit,
+  LlamaCppError,
+  streamLlamaCppText,
+} from './ai-llamacpp.js';
 import { LlamaCppSettingsStore, type LlamaCppRuntime } from './ai-llamacpp-settings.js';
 import { acquireLlamaCppSlot, withLlamaCppSlot } from './ai-llamacpp-slot.js';
 import { toolUnavailableReason } from './ai-tool-readiness.js';
@@ -1636,12 +1643,21 @@ export class AiChatService {
             canSee = false;
           }
         }
+        if (
+          useLlama &&
+          (webEvidence?.images.length || webEvidence?.sources.some((s) => s.pageImages?.length))
+        ) {
+          canSee = await llamaCppPageVision({
+            ...this.llamaCppArgs(llama!),
+            signal: llamaSlot!.signal,
+          });
+        }
         const visual = canSee
           ? await this.web.pageImageInput(
               webEvidence,
-              new AbortController().signal,
-              2,
-              12 * 1024 * 1024,
+              useLlama ? llamaSlot!.signal : new AbortController().signal,
+              useLlama ? llamaCppWebImageLimit(this.llamaCppArgs(llama!).contextTokens) : 4,
+              useLlama ? LLAMA_WEB_IMAGE_BYTES : 12 * 1024 * 1024,
             )
           : { raw: [], urls: [], context: '' };
         const promptRuntime = {
@@ -1661,6 +1677,7 @@ export class AiChatService {
         const reply = useLlama
           ? await streamLlamaCppText({
               ...this.llamaCppArgs(llama!),
+              ...(visual.urls.length ? { pageImages: visual.urls } : {}),
               context,
               instructions,
               signal: llamaSlot!.signal,
@@ -2381,40 +2398,47 @@ export class AiChatService {
           this.llamaCppHistoryBudget(llama),
         );
         let pageVision = !useLocal && supportsAiImageInput(runtime.provider, model);
-        if (
-          useOllama &&
-          (localCapabilities ||
-            webEvidence?.images.length ||
-            webEvidence?.sources.some((source) => source.pageImages?.length))
-        ) {
-          try {
-            localCapabilities ??= await describeOllamaModel(
-              local!.base_url,
-              local!.model,
-              this.fetchImpl,
-            );
-            pageVision = localCapabilities.includes('vision');
-          } catch {
-            pageVision = false;
+        let checkedLocalVision: boolean | undefined;
+        const pageInput = async (evidence: AiWebSearchEvidence | null) => {
+          const hasPictures = !!(
+            evidence?.images.length || evidence?.sources.some((s) => s.pageImages?.length)
+          );
+          if (useLlama && hasPictures) {
+            checkedLocalVision ??= await llamaCppPageVision({
+              ...this.llamaCppArgs(llama!),
+              signal: combined,
+            });
+            pageVision = checkedLocalVision;
           }
-        }
-        const pageInput = async (evidence: AiWebSearchEvidence | null) =>
-          pageVision
+          if (useOllama && hasPictures) {
+            try {
+              localCapabilities ??= await describeOllamaModel(
+                local!.base_url,
+                local!.model,
+                this.fetchImpl,
+              );
+              pageVision = localCapabilities.includes('vision');
+            } catch {
+              pageVision = false;
+            }
+          }
+          return pageVision
             ? this.web.pageImageInput(
                 evidence,
                 combined,
-                4 - (files?.images.length ?? 0),
-                12 * 1024 * 1024 - (files?.imageBytes ?? 0),
+                useLlama
+                  ? llamaCppWebImageLimit(this.llamaCppArgs(llama!).contextTokens)
+                  : 4 - (files?.images.length ?? 0),
+                (useLlama ? LLAMA_WEB_IMAGE_BYTES : 12 * 1024 * 1024) - (files?.imageBytes ?? 0),
               )
             : {
                 raw: [],
                 urls: [],
-                context:
-                  evidence?.images.length ||
-                  evidence?.sources.some((source) => source.pageImages?.length)
-                    ? '\nВыбранная модель не поддерживает чтение изображений. Сообщи об этом; анализируй только текст страницы и не утверждай, что видел изображения.'
-                    : '',
+                context: hasPictures
+                  ? '\nДля этого запроса чтение картинок не подтверждено. Используй только полученный текст и не утверждай, что видел изображения.'
+                  : '',
               };
+        };
         const preparedPageImages = await pageInput(webEvidence);
         const promptRuntime = {
           webSearch: webEvidence,
@@ -2639,6 +2663,7 @@ export class AiChatService {
             return streamLlamaCppText({
               ...shared,
               ...this.llamaCppArgs(llama!),
+              ...(pageImages.urls.length ? { pageImages: pageImages.urls } : {}),
               // Do not pass the cloud wrapper as a custom transport: production
               // must retain llama.cpp DNS validation and connection pinning.
               fetchImpl: this.llamaCppFetch,

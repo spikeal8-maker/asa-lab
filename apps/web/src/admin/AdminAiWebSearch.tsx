@@ -320,9 +320,9 @@ export function AdminAiWebSearch({
                   </small>
                 </label>
               )}
-              {show('image_search') && (
+              {show('image_search', 'read_page') && (
                 <label className="asa-cloud-field">
-                  <span>Картинок из поиска для анализа моделью</span>
+                  <span>Картинок из поиска и страниц для анализа</span>
                   <select
                     disabled={busy}
                     value={vision}
@@ -335,8 +335,8 @@ export function AdminAiWebSearch({
                     <option value="4">До четырёх картинок</option>
                   </select>
                   <small>
-                    Только для моделей с поддержкой изображений. Учитываются фильтры сайтов и лимиты
-                    вложений.
+                    Выберите «Только ссылки и описания», чтобы не передавать картинки модели.
+                    Действуют фильтры сайтов и лимиты вложений.
                   </small>
                 </label>
               )}

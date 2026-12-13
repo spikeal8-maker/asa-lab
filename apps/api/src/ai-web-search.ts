@@ -346,7 +346,7 @@ export class AiWebSearchService {
       throw new AiWebSearchError(
         'ai_web_config_invalid',
         400,
-        'Результаты: 1–12; чтение: 0–2 страницы; текст: 500–8000 символов.',
+        'Укажите 1–12 результатов, 0–4 страницы и 500–8000 символов на страницу.',
       );
     if (
       (previous.read_search_pages === undefined &&
@@ -636,7 +636,7 @@ export class AiWebSearchService {
     )
       return result;
     const isSearch = evidence.mode === 'images';
-    const limit = isSearch ? (evidence.retrievalOptions?.visionResults ?? 0) : 2;
+    const limit = isSearch ? (evidence.retrievalOptions?.visionResults ?? 0) : 4;
     const images = isSearch
       ? evidence.images.map((image) => ({
           // Prefer the provider thumbnail for model context. It is often the
@@ -659,7 +659,7 @@ export class AiWebSearchService {
       ...new Map(
         images.filter((i) => allowed(i.url) && allowed(i.source)).map((i) => [i.url, i]),
       ).values(),
-    ].slice(0, Math.min(4, maxImages, limit, isSearch ? (config.vision_results ?? 0) : 2));
+    ].slice(0, Math.min(4, maxImages, limit, config.vision_results ?? 0));
     let size = 0;
     const labels: string[] = [];
     for (const image of candidates) {

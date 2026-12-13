@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { PGlite } from '@electric-sql/pglite';
 import type pg from 'pg';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { AiWebSearchService } from '../../apps/api/src/ai-web-search';
 import { AiChatService } from '../../apps/api/src/ai-chat.service';
 import { AI_DEFAULT_SYSTEM_PROMPT } from '../../apps/api/src/ai-generation-policy';
 import { applyPlan, planMigrations } from '../../tools/migrate.mjs';
@@ -45,6 +46,7 @@ let modelCounter: 'none' | 'native' | 'legacy' = 'none';
 let countedInput = 4500;
 let mode: 'normal' | 'auth' | 'tools' | 'cancel' | 'network' = 'normal';
 let modelList = [MODEL];
+let pageVision = false;
 const packet = (value: unknown) => 'data: ' + JSON.stringify(value) + '\n\n';
 const sends = vi.fn<typeof fetch>(async (raw, options) => {
   const url = new URL(String(raw));
@@ -55,7 +57,11 @@ const sends = vi.fn<typeof fetch>(async (raw, options) => {
       data: modelList.map((id) => ({ id, meta: { n_ctx: modelContext, n_ctx_train: 262144 } })),
     });
   if (url.pathname === '/props')
-    return Response.json({ default_generation_settings: { n_ctx: modelContext }, total_slots: 1 });
+    return Response.json({
+      default_generation_settings: { n_ctx: modelContext },
+      total_slots: 1,
+      modalities: { vision: pageVision },
+    });
   const body = JSON.parse(String(options?.body));
   expect(body.model).toBe(MODEL);
   expect(new Headers(options?.headers).get('authorization')).toBe(
@@ -333,6 +339,70 @@ it('generates through the JSON chat path, persists history and settles truthful 
     service.send(stranger.principal_id, thread.id, 'Чужой диалог', randomUUID()),
   ).rejects.toBeInstanceOf(Error);
   expect(sends.mock.calls).toHaveLength(calls);
+});
+
+it('attaches search pixels in JSON and streaming chats only for the current vision-capable model', async () => {
+  const url = 'data:image/png;base64,AAAA';
+  const evidence = vi.spyOn(AiWebSearchService.prototype, 'prepare').mockResolvedValue({
+    provider: 'searxng',
+    schemaVersion: 1,
+    mode: 'images',
+    query: 'График',
+    retrievedAt: new Date().toISOString(),
+    status: 'ready',
+    images: [
+      {
+        id: 1,
+        title: 'График',
+        sourceUrl: 'https://example.org/',
+        thumbnailUrl: 'https://example.org/chart.png',
+      },
+    ],
+    sources: [],
+  });
+  const images = vi
+    .spyOn(AiWebSearchService.prototype, 'pageImageInput')
+    .mockResolvedValue({ raw: ['AAAA'], urls: [url], context: 'Диаграмма' });
+  try {
+    for (const stream of [false, true])
+      for (const vision of [false, true]) {
+        pageVision = vision;
+        images.mockClear();
+        const thread = await service.createThread(owner.principal_id);
+        const start = sends.mock.calls.length;
+        if (stream)
+          await service.sendStream(
+            owner.principal_id,
+            thread.id,
+            'Найди изображение графика',
+            randomUUID(),
+            () => {},
+            new AbortController().signal,
+            'llamacpp-local',
+            undefined,
+            [],
+            'images',
+          );
+        else
+          await service.send(
+            owner.principal_id,
+            thread.id,
+            'Найди изображение графика',
+            randomUUID(),
+            'images',
+          );
+        const requests = sends.mock.calls
+          .slice(start)
+          .filter(([path]) => String(path).endsWith('/v1/chat/completions'));
+        expect(requests).toHaveLength(1);
+        expect(images).toHaveBeenCalledTimes(vision ? 1 : 0);
+        expect(String(requests[0]![1]!.body).includes(url)).toBe(vision);
+      }
+  } finally {
+    pageVision = false;
+    images.mockRestore();
+    evidence.mockRestore();
+  }
 });
 
 it('runs native tools through the existing owner-bound executor, then streams the continuation', async () => {

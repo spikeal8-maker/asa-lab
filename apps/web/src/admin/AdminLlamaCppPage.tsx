@@ -661,6 +661,12 @@ export function AdminLlamaCppPage({
           После сохранения доступ в чате определяется настройками ASA и правилами класса.{' '}
           <a href="#/admin/ai?section=settings&provider=llamacpp-local">Разрешённые модели</a>.
         </p>
+        <p>
+          Картинки из поиска и со страниц доступны, если сервер подтверждает поддержку изображений.
+          В разделе «Инструменты» можно{' '}
+          <a href="#/admin/ai?section=tools&tool=image_search">выбрать их количество</a>. Лимит для
+          llama.cpp составляет 4 МБ на запрос.
+        </p>
         <p>MTP настраивается на сервере llama.cpp.</p>
       </details>
     </section>
