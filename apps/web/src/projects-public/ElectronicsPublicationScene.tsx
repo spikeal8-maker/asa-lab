@@ -39,6 +39,7 @@ import {
   useArduinoProgramPreview,
   type PreviewBoard,
 } from './ArduinoProgramPreview';
+import './public-electronics.css';
 
 /** Reconstruct only validated display fields; never accept an editor property bag. */
 export function publicDisplayComponentModel(source: PublicDisplayComponent): SchematicComponent {
