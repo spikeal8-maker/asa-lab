@@ -26,7 +26,7 @@ const result = await build({
   format: 'iife',
   platform: 'browser',
   jsx: 'automatic',
-  alias: { '@asa-lab/electronics': resolve('contexts/electronics/index.ts') },
+  tsconfig: resolve('tsconfig.base.json'),
   define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
   plugins: [
     {
