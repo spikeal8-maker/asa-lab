@@ -734,6 +734,148 @@ function CatalogPreview({ item }: { item: FieldCatalogItem }) {
   );
 }
 
+function FieldRotationDialog({
+  onClose,
+  onApply,
+}: {
+  onClose: () => void;
+  onApply: (degrees: number) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const last = useRef<{ id: number; degrees: number } | null>(null);
+  const [angle, setAngle] = useState('0');
+  const current = Math.max(-3600, Math.min(3600, Number(angle)));
+  const update = (degrees: number) =>
+    setAngle(String(Math.max(-3600, Math.min(3600, Math.round(degrees)))));
+  useEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  function point(event: React.PointerEvent<HTMLDivElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX - rect.x - rect.width / 2,
+      y = rect.y + rect.height / 2 - event.clientY;
+    if (Math.hypot(x, y) < 10) return;
+    const degrees = (Math.atan2(x, y) * 180) / Math.PI;
+    const previous = last.current?.degrees ?? current;
+    // Unwrap across north. Keep the unrounded angle while Shift snaps to 15 degrees.
+    const delta = ((degrees - previous) * Math.PI) / 180;
+    const next = previous + (Math.atan2(Math.sin(delta), Math.cos(delta)) * 180) / Math.PI;
+    last.current = { id: event.pointerId, degrees: Math.max(-3600, Math.min(3600, next)) };
+    update(event.shiftKey ? Math.round(next / 15) * 15 : next);
+  }
+  return (
+    <dialog
+      ref={dialog}
+      className="studio-exact-turn"
+      aria-label="Точный поворот"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onKeyDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (current) onApply(current);
+          onClose();
+        }}
+      >
+        <header>
+          <strong>Точный поворот</strong>
+          <button type="button" aria-label="Отменить поворот" onClick={onClose}>
+            ×
+          </button>
+        </header>
+        <div className="studio-turn-inputs">
+          <label>
+            Ось
+            <input aria-label="Ось поворота" readOnly value="Z · по полю" />
+          </label>
+          <label>
+            Повернуть на, °
+            <input
+              type="number"
+              step="1"
+              min="-3600"
+              max="3600"
+              required
+              aria-label="Повернуть на, градусы"
+              value={angle}
+              onChange={(event) => setAngle(event.currentTarget.value)}
+            />
+          </label>
+        </div>
+        <div
+          className="studio-turn-dial"
+          role="slider"
+          tabIndex={0}
+          aria-label="Круговой регулятор угла"
+          aria-valuemin={-3600}
+          aria-valuemax={3600}
+          aria-valuenow={current}
+          aria-valuetext={current + ' градусов'}
+          onPointerDown={(event) => {
+            if (!event.isPrimary || event.button !== 0) return;
+            event.currentTarget.focus();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            point(event);
+          }}
+          onPointerMove={(event) => {
+            if (last.current?.id === event.pointerId) point(event);
+          }}
+          onPointerUp={() => {
+            last.current = null;
+          }}
+          onPointerCancel={() => {
+            last.current = null;
+            onClose();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Home') update(0);
+            else if (['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown'].includes(event.key))
+              update(
+                current +
+                  (['ArrowRight', 'ArrowUp'].includes(event.key) ? 1 : -1) *
+                    (event.shiftKey ? 15 : 1),
+              );
+            else return;
+            event.preventDefault();
+          }}
+        >
+          {[0, 90, 180, 270].map((deg) => (
+            <span
+              key={deg}
+              style={{
+                transform: 'rotate(' + deg + 'deg) translateY(-86px) rotate(' + -deg + 'deg)',
+              }}
+            >
+              {deg}°
+            </span>
+          ))}
+          <i style={{ transform: 'rotate(' + current + 'deg)' }} />
+          <output>{current}°</output>
+        </div>
+        <p>
+          Потяните точку по кругу. Стрелки — 1°, Shift — 15°. Угол отсчитывается от положения при
+          открытии.
+        </p>
+        <footer>
+          <button type="button" onClick={() => update(0)}>
+            Сбросить угол
+          </button>
+          <button type="submit">Применить</button>
+        </footer>
+      </form>
+    </dialog>
+  );
+}
+
 export function StudioObjectCard({
   item,
   selected,
@@ -752,7 +894,7 @@ export function StudioObjectCard({
   onClose: () => void;
   onPlace: () => void;
   onSettings: () => void;
-  onRotate: () => void;
+  onRotate: (angle: number) => void;
   onChange: (variant: FieldCatalogItem) => boolean;
   onPaste: (() => void) | undefined;
   onCopy: () => void;
@@ -762,8 +904,35 @@ export function StudioObjectCard({
   const [expanded, setExpanded] = useState(false);
   const [info, setInfo] = useState(false);
   const [error, setError] = useState('');
+  const [precise, setPrecise] = useState(false);
   const spec = item.studio;
   if (!spec) return null;
+  const locked = Boolean(selected ? selected.editLocked : item.editLocked);
+  const fixed =
+    item.kind === 'wall' ||
+    Boolean(
+      selected ? 'kind' in selected && selected.kind === 'box' && selected.fixed : item.fixed,
+    );
+  const protection = locked
+    ? 'Разблокировать редактирование'
+    : 'Защитить от случайного перемещения';
+  const motion =
+    item.kind === 'wall'
+      ? 'Неподвижная стенка'
+      : item.kind === 'box'
+        ? fixed
+          ? 'Разрешить роботу сдвигать предмет'
+          : 'Закрепить предмет в опыте'
+        : 'Подвижный предмет';
+  const turnInPlane = (degrees: number) => {
+    if (locked || !Number.isFinite(degrees) || Math.abs(degrees) > 3600) return;
+    const delta = (degrees * Math.PI) / 180;
+    if (selected) onRotate(delta);
+    else {
+      const yaw = (item.headingRadians ?? 0) + delta;
+      onChange({ ...item, headingRadians: Math.atan2(Math.sin(yaw), Math.cos(yaw)) });
+    }
+  };
   const width = 'diameterMm' in spec ? spec.diameterMm : spec.widthMm;
   const depth = 'depthMm' in spec ? spec.depthMm : width;
   const height = spec.kind === 'ball' ? width : spec.heightMm;
@@ -796,7 +965,12 @@ export function StudioObjectCard({
     item.kind === 'wall' ? { min: 0.01, max: 1 } : ROBOTICS_BODY_LIMITS.depthMeters,
     ROBOTICS_BODY_LIMITS.heightMeters,
   ] as const;
-  const change = (dimensions: Centimeters, material = finish.material, turning = false) => {
+  const change = (
+    dimensions: Centimeters,
+    material = finish.material,
+    turning = false,
+    flags: Pick<FieldCatalogItem, 'editLocked' | 'fixed'> = {},
+  ) => {
     const [w, d, h] = dimensions;
     const appearance =
       material === finish.material
@@ -807,21 +981,26 @@ export function StudioObjectCard({
             color: finishes[material][0],
           };
     let next = { ...spec, appearance, massKg: mass };
-    if ((editable || (turning && canTip)) && 'widthMm' in spec) {
+    if ((editable || ((turning || selected) && canTip)) && 'widthMm' in spec) {
       // Retain a custom specimen's density during resizing. A measurement
       // on a sealed can or ball is independent of its surface finish.
       const density =
         material === finish.material
           ? (mass * 1e6) / (size[0] * size[1] * size[2])
           : finishes[material][1];
-      const massKg = turning ? mass : Number(((w * d * h * density) / 1e6).toFixed(9));
+      const massKg =
+        turning ||
+        !editable ||
+        (w === size[0] && d === size[1] && h === size[2] && material === finish.material)
+          ? mass
+          : Number(((w * d * h * density) / 1e6).toFixed(9));
       if (massKg < ROBOTICS_BODY_LIMITS.massKg.min || massKg > ROBOTICS_BODY_LIMITS.massKg.max) {
         setError('Допустимая масса предмета от 0,1 до 5000 г.');
         return false;
       }
       next = { ...spec, widthMm: w * 10, depthMm: d * 10, heightMm: h * 10, massKg, appearance };
     }
-    const accepted = onChange({ ...item, studio: next });
+    const accepted = onChange({ ...item, studio: next, editLocked: locked, fixed, ...flags });
     setError(accepted ? '' : 'Проверьте границы поля и соседние предметы.');
     return accepted;
   };
@@ -856,12 +1035,23 @@ export function StudioObjectCard({
         <small>{massFormat.format(mass * 1000)} г</small>
         <button
           type="button"
+          title={protection}
+          aria-label={protection}
+          aria-pressed={locked}
+          onClick={() => {
+            if (change(size, finish.material, false, { editLocked: !locked })) setPrecise(false);
+          }}
+        >
+          <StudioIcon name={locked ? 'lock' : 'unlock'} />
+        </button>
+        <button
+          type="button"
           aria-pressed={info}
           title="О предмете"
           aria-label="О предмете"
           onClick={() => setInfo(!info)}
         >
-          <StudioIcon name="help" />
+          <StudioIcon name="info" />
         </button>
         <button
           type="button"
@@ -883,6 +1073,7 @@ export function StudioObjectCard({
               key={label}
               label={label}
               value={size[i]!}
+              disabled={locked}
               min={limits[i]!.min * 100}
               max={limits[i]!.max * 100}
               step={0.5}
@@ -923,50 +1114,73 @@ export function StudioObjectCard({
           {materialLabel[finish.material]}
         </p>
       )}
-      {(selected || item.kind !== 'ball') && (
-        <div className="studio-object-turns">
-          {canTip &&
-            (['X', 'Y'] as const).map((axis) => (
-              <button
-                type="button"
-                key={axis}
-                aria-label={'Повернуть вокруг ' + axis + ' на 90°'}
-                title={'Повернуть вокруг ' + axis + ' на 90°'}
-                onClick={() => turn(axis === 'X' ? 0 : 1)}
-              >
-                <StudioIcon name="rotate" />
-                {axis}
-              </button>
-            ))}
-          {item.kind !== 'ball' && (
+      <div className="studio-object-turns">
+        <button
+          type="button"
+          aria-label={motion}
+          title={motion}
+          className="studio-object-motion"
+          aria-pressed={fixed}
+          disabled={item.kind !== 'box'}
+          onClick={() => change(size, finish.material, false, { fixed: !fixed })}
+        >
+          <StudioIcon name={fixed ? 'pin' : 'move'} />
+        </button>
+        {canTip &&
+          (['X', 'Y'] as const).map((axis) => (
             <button
               type="button"
-              title="Повернуть в плоскости поля"
-              aria-label="Повернуть вокруг Z на 90°"
-              onClick={() =>
-                selected
-                  ? onRotate()
-                  : onChange({
-                      ...item,
-                      headingRadians: ((item.headingRadians ?? 0) + Math.PI / 2) % (2 * Math.PI),
-                    })
-              }
+              key={axis}
+              aria-label={'Повернуть вокруг ' + axis + ' на 90°'}
+              title={'Повернуть вокруг ' + axis + ' на 90°'}
+              disabled={locked}
+              onClick={() => turn(axis === 'X' ? 0 : 1)}
             >
-              <StudioIcon name="rotate" />Z
+              <StudioIcon name="rotate" />
+              {axis}
             </button>
-          )}
-          {selected && (
-            <button type="button" onClick={onSettings} title="Открыть свойства предмета">
-              <StudioIcon name="measure" />
-              Свойства
-            </button>
-          )}
-        </div>
+          ))}
+        {item.kind !== 'ball' && (
+          <button
+            type="button"
+            title="Повернуть в плоскости поля"
+            aria-label="Повернуть вокруг Z на 90°"
+            disabled={locked}
+            onClick={() => turnInPlane(90)}
+          >
+            <StudioIcon name="rotate" />Z
+          </button>
+        )}
+        {item.kind !== 'ball' && (
+          <button
+            type="button"
+            aria-label="Точный поворот"
+            title="Точный поворот в плоскости поля"
+            aria-expanded={precise}
+            disabled={locked}
+            onClick={() => setPrecise(!precise)}
+          >
+            <StudioIcon name="tune" />
+          </button>
+        )}
+        {selected && (
+          <button type="button" onClick={onSettings} title="Открыть свойства предмета">
+            <StudioIcon name="measure" />
+            Свойства
+          </button>
+        )}
+      </div>
+      {precise && !locked && item.kind !== 'ball' && (
+        <FieldRotationDialog onClose={() => setPrecise(false)} onApply={turnInPlane} />
       )}
       {selected ? (
         <footer>
           <span>
-            {item.kind === 'ball' ? 'Размер стандартного предмета' : 'Поворот — кнопками 90°'}
+            {locked
+              ? 'Положение защищено'
+              : item.kind === 'ball'
+                ? 'Размер стандартного предмета'
+                : 'Поворот — кнопками 90°'}
           </span>
           <button
             type="button"

@@ -1,3 +1,5 @@
+import { createRoboticsRuntime } from '@asa-lab/robotics/runtime';
+import { moveFieldObject } from '../RobotFieldEditor';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createStudioEmptyField } from '@asa-lab/robotics/world-document';
@@ -368,6 +370,53 @@ describe('Studio v29 physical catalogue in the Lab world document', () => {
       });
     },
   );
+  it('persists independent editing and contact locks for the same Studio block', () => {
+    const original = createStudioEmptyField();
+    const item = FIELD_CATALOG.find((entry) => entry.id === 'foam-50')!;
+    expect(item).toBeDefined();
+    const start = { xMeters: 0.6, yMeters: 0.55 };
+    for (const editLocked of [false, true])
+      for (const fixed of [false, true]) {
+        const body = buildCatalogBody('box', 'sample', start, { ...item, editLocked, fixed });
+        const doc = { ...original, field: { ...original.field, bodies: [body] } };
+        const originalDocument = structuredClone(doc);
+        const parsed = parseRoboticsWorldDocument(JSON.parse(JSON.stringify(doc)));
+        if (!parsed.ok) throw new Error(parsed.message);
+        const moved = moveFieldObject(
+          { world: parsed.world, key: 'body:sample', start },
+          { ...start, xMeters: 0.72 },
+          false,
+        );
+        expect(moved.world.field.bodies?.[0]?.xMeters).toBeCloseTo(editLocked ? 0.6 : 0.72);
+        const runtime = createRoboticsRuntime(parsed.world);
+        const rpm = (0.35 * 60) / (2 * Math.PI * original.robot.wheelRadiusMeters);
+        runtime.advance({ atMicroseconds: 0, leftRpm: rpm, rightRpm: rpm });
+        const after = runtime.advance({ atMicroseconds: 1_500_000, leftRpm: rpm, rightRpm: rpm });
+        expect(after.haltReason).toBeNull();
+        const sample = after.bodies?.[0];
+        if (fixed) {
+          expect(sample?.yMeters).toBeCloseTo(start.yMeters, 6);
+          expect(after.pose.yMeters).toBeLessThan(start.yMeters);
+        } else expect(sample?.yMeters).toBeGreaterThan(start.yMeters + 0.04);
+        expect(parsed.world.field.bodies?.[0]).toEqual(originalDocument.field.bodies[0]);
+      }
+  });
+
+  it('rejects invalid object lock values and a fixed can', () => {
+    const world = createStudioEmptyField();
+    const body = buildCatalogBody('box', 'sample', position);
+    const can = buildCatalogBody('can', 'sample', position);
+    for (const entry of [
+      { ...body, fixed: 1 },
+      { ...body, editLocked: 'false' },
+      { ...can, fixed: true },
+    ]) {
+      expect(
+        parseRoboticsWorldDocument({ ...world, field: { ...world.field, bodies: [entry] } }).ok,
+      ).toBe(false);
+    }
+  });
+
   it('keeps fractional grams visible and editable without changing a specimen on blur', () => {
     const item = FIELD_CATALOG.find((entry) => entry.id === 'foam-30')!;
     const body = buildCatalogBody('box', 'foam', position, item);

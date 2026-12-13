@@ -45,7 +45,7 @@ function armTable(project: RoboticsProject) {
       arm.tool === 'suction' ? arm.toolActive : arm.tool === 'gripper' && arm.gripper < 0.15;
     const bodies = state.bodies?.map((body) => {
       const shape = items.find((item) => item.id === body.id);
-      if (!shape || shape.kind !== 'box') return body;
+      if (!shape || shape.kind !== 'box' || shape.fixed) return body;
       const z = body.elevationMeters ?? 0;
       if (
         active &&

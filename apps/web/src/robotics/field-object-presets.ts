@@ -105,6 +105,8 @@ export type FieldCatalogItem = {
   box?: CubePresetId;
   /** Counter-clockwise field yaw of an unplaced variant, never written to the catalogue. */
   headingRadians?: number;
+  editLocked?: boolean;
+  fixed?: boolean;
   studio?: StudioFieldObject;
 };
 
@@ -309,6 +311,7 @@ export function buildCatalogWall(id: string, position: RoboticsPoint, variant?: 
   return {
     ...wall,
     ...(variant.headingRadians !== undefined && { headingRadians: variant.headingRadians }),
+    ...(variant.editLocked && { editLocked: true }),
     label: variant.label,
     widthMeters: spec.widthMm / 1000,
     heightMeters: spec.depthMm / 1000,
@@ -325,6 +328,7 @@ export function buildCatalogBall(id: string, position: RoboticsPoint, variant?: 
     const material = materials[spec.appearance.material];
     return {
       ...ball,
+      ...(variant.editLocked && { editLocked: true }),
       label: variant.label,
       appearance: spec.appearance,
       radiusMeters: spec.diameterMm / 2000,
@@ -351,6 +355,7 @@ export function buildCatalogBody(
     const common = {
       ...body,
       ...(variant.headingRadians !== undefined && { headingRadians: variant.headingRadians }),
+      ...(variant.editLocked && { editLocked: true }),
       label: variant.label,
       appearance: spec.appearance,
       heightMeters: spec.heightMm / 1000,
@@ -364,6 +369,7 @@ export function buildCatalogBody(
     return {
       ...common,
       kind: 'box' as const,
+      ...(variant.fixed && { fixed: true }),
       widthMeters: spec.widthMm / 1000,
       depthMeters: spec.depthMm / 1000,
     };

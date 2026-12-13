@@ -466,11 +466,21 @@ function FieldToolArtwork({ kind }: { kind: Tool }) {
   );
 }
 
+function physicalItem(world: RoboticsWorldDocument, key: RoboticsObjectKey | null) {
+  return (
+    world.field.balls.find((item) => key === 'ball:' + item.id) ??
+    world.field.bodies?.find((item) => key === 'body:' + item.id) ??
+    world.field.obstacles.find((item) => key === 'wall:' + item.id)
+  );
+}
+
 export function moveFieldObject(
   current: { world: RoboticsWorldDocument; key: RoboticsObjectKey; start: RoboticsPoint },
   point: RoboticsPoint,
   snap: boolean | number,
 ) {
+  if (physicalItem(current.world, current.key)?.editLocked)
+    return { world: current.world, dxMeters: 0, dyMeters: 0 };
   const dx = point.xMeters - current.start.xMeters,
     dy = point.yMeters - current.start.yMeters;
   const field = current.world.field;
@@ -587,10 +597,7 @@ export function RobotFieldEditor({
   const [dockTab, setDockTab] = useState<'objects' | 'tracks' | 'properties' | 'field'>('objects');
   const [catalogVariant, setCatalogVariant] = useState<FieldCatalogItem>();
   const [previewItem, setPreviewItem] = useState<FieldCatalogItem>();
-  const pickedItem =
-    world.field.balls.find((item) => selection === 'ball:' + item.id) ??
-    world.field.bodies?.find((item) => selection === 'body:' + item.id) ??
-    world.field.obstacles.find((item) => selection === 'wall:' + item.id);
+  const pickedItem = physicalItem(world, selection);
   const selectedImage =
     studioMode && objectEditorOpen && !previewItem
       ? world.field.visuals?.find(
@@ -1381,6 +1388,10 @@ export function RobotFieldEditor({
     event.preventDefault();
     setSelection(key);
     setError(null);
+    if (physicalItem(world, key)?.editLocked) {
+      openDockProperties();
+      return;
+    }
     setObjectEditorOpen(false);
     drag.current = {
       pointerId: event.pointerId,
@@ -1528,11 +1539,13 @@ export function RobotFieldEditor({
     const source = pickedItem;
     if (!source) return false;
     const { id } = source;
+    const editLocked = variant.editLocked ?? false;
     const changedFinish = spec.appearance.material !== source.appearance?.material;
     if ('kind' in source && source.kind === spec.kind) {
       const preset = buildCatalogBody(source.kind, id, source, variant);
       const next = {
         ...source,
+        editLocked,
         appearance: spec.appearance,
         massKg: spec.massKg,
         ...(changedFinish
@@ -1544,6 +1557,7 @@ export function RobotFieldEditor({
           : {}),
         ...(source.kind === 'box' && spec.kind === 'box'
           ? {
+              fixed: variant.fixed ?? false,
               widthMeters: spec.widthMm / 1000,
               depthMeters: spec.depthMm / 1000,
               heightMeters: spec.heightMm / 1000,
@@ -1564,6 +1578,7 @@ export function RobotFieldEditor({
         return false;
       const next = {
         ...source,
+        editLocked,
         appearance: spec.appearance,
         frictionCoefficient: preset.frictionCoefficient,
         rollingResistanceCoefficient: preset.rollingResistanceCoefficient,
@@ -1579,6 +1594,7 @@ export function RobotFieldEditor({
       const board = buildCatalogWall(id, source, variant);
       const next = {
         ...source,
+        editLocked,
         appearance: spec.appearance,
         massKg: spec.massKg,
         widthMeters: board.widthMeters,
@@ -1599,7 +1615,7 @@ export function RobotFieldEditor({
     return false;
   }
   function rotate(angle: number) {
-    if (!selection || running) return;
+    if (!selection || running || pickedItem?.editLocked) return;
     try {
       commit(rotateRoboticsObject(world, selection, angle));
     } catch (error) {
@@ -2258,7 +2274,9 @@ export function RobotFieldEditor({
                   type="button"
                   title="Повернуть предмет"
                   aria-label="Повернуть предмет"
-                  disabled={running || !selection || selection.startsWith('ball:')}
+                  disabled={
+                    running || !selection || pickedItem?.editLocked || selection.startsWith('ball:')
+                  }
                   onClick={() => rotate(Math.PI / 2)}
                 >
                   <StudioIcon name="rotate" />
@@ -2603,7 +2621,8 @@ export function RobotFieldEditor({
                               )
                                 return false;
                               const canonical = canonicalRoboticsObjectKey(world, key);
-                              if (!canonical) return false;
+                              if (!canonical || physicalItem(world, canonical)?.editLocked)
+                                return false;
                               spatialDrag.current = { world, key: canonical, start, next: world };
                               setSelection(canonical);
                               setObjectEditorOpen(false);
@@ -2723,7 +2742,7 @@ export function RobotFieldEditor({
                 }}
                 onSettings={openDockProperties}
                 onPlace={() => add(undefined, currentCard.kind)}
-                onRotate={() => rotate(Math.PI / 2)}
+                onRotate={rotate}
                 onCopy={() => setClipboard(pickedItem)}
                 onChange={editCard}
                 onPaste={clipboard ? paste : undefined}
@@ -2988,7 +3007,7 @@ export function RobotFieldEditor({
                   <RobotObjectInspector
                     world={world}
                     selection={selection}
-                    running={running}
+                    running={running || Boolean(pickedItem?.editLocked)}
                     onCommit={commit}
                     onError={setError}
                     onRotate={rotate}

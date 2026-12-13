@@ -56,8 +56,10 @@ export function createPlanckRoboticsPhysics(source: RoboticsWorldV3Document): {
     restitution: number,
     resistance: number,
     spherical = false,
+    fixed = false,
   ): Body => {
-    const body = engine.createDynamicBody({
+    const body = engine.createBody({
+      type: fixed ? 'static' : 'dynamic',
       position: Vec2(position.xMeters * SCALE, position.yMeters * SCALE),
       angle: position.headingRadians,
       bullet: true,
@@ -70,6 +72,7 @@ export function createPlanckRoboticsPhysics(source: RoboticsWorldV3Document): {
         : new Circle(radius * SCALE),
       { density: mass / (area * SCALE ** 2), friction: contactFriction, restitution },
     );
+    if (fixed) return body;
     if (radius !== null)
       body.setMassData({
         mass,
@@ -129,6 +132,8 @@ export function createPlanckRoboticsPhysics(source: RoboticsWorldV3Document): {
           body.contactFrictionCoefficient,
           body.restitution,
           body.slidingFrictionCoefficient,
+          false,
+          body.kind === 'box' && body.fixed,
         ),
       );
     }

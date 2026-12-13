@@ -27,6 +27,7 @@ export interface RoboticsObjectAppearance {
 
 /** Lower-left origin before rotation; rotation is about the rectangle's centre. */
 export interface RoboticsRectObstacle extends RoboticsPoint {
+  readonly editLocked?: boolean;
   /** Actual elevation and reference mass of a fixed board, when specified. */
   readonly verticalHeightMeters?: number;
   readonly baseHeightMeters?: number;
@@ -41,6 +42,7 @@ export interface RoboticsRectObstacle extends RoboticsPoint {
 
 /** A translating planar disc, without spin, rolling inertia or vertical motion. */
 export interface RoboticsBall extends RoboticsPoint {
+  readonly editLocked?: boolean;
   readonly appearance?: RoboticsObjectAppearance;
   readonly id: string;
   readonly label?: string;
@@ -65,6 +67,7 @@ export interface RoboticsPhysicsParameters {
   readonly tireFrictionCoefficient: number;
 }
 export interface RoboticsBodyBase extends RoboticsPose {
+  readonly editLocked?: boolean;
   readonly appearance?: RoboticsObjectAppearance;
   readonly id: string;
   readonly label?: string;
@@ -78,7 +81,12 @@ export interface RoboticsBodyBase extends RoboticsPose {
 export type RoboticsBody = RoboticsBodyBase &
   (
     | { readonly kind: 'can'; readonly radiusMeters: number }
-    | { readonly kind: 'box'; readonly widthMeters: number; readonly depthMeters: number }
+    | {
+        readonly kind: 'box';
+        readonly fixed?: boolean;
+        readonly widthMeters: number;
+        readonly depthMeters: number;
+      }
   );
 export interface RoboticsMarkGroup {
   /** Backing of the first stroke of an inverse tile, centred at groupPivot. */
@@ -545,6 +553,13 @@ function colorValue(value: unknown): string {
   return value;
 }
 
+// Position protection belongs to the editor. Only a fixed box changes contact mechanics.
+function objectFlag(value: unknown, name: string): boolean {
+  if (value !== undefined && typeof value !== 'boolean')
+    throw new Error('Ожидался логический признак «' + name + '».');
+  return value === true;
+}
+
 function appearance(value: unknown): { appearance?: RoboticsObjectAppearance } {
   if (value === undefined) return {};
   const item = record(value, 'оформление предмета');
@@ -634,6 +649,7 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
         id: objectId(obstacle.id),
         ...label(obstacle.label),
         ...appearance(obstacle.appearance),
+        ...(objectFlag(obstacle.editLocked, 'защита положения') && { editLocked: true }),
         xMeters: bounded(obstacle.xMeters, 'X стены', -diagonal, widthMeters),
         yMeters: bounded(obstacle.yMeters, 'Y стены', -diagonal, heightMeters),
         widthMeters: bounded(obstacle.widthMeters, 'ширина стены', 0.01, diagonal),
@@ -670,6 +686,7 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
       id: objectId(ball.id),
       ...label(ball.label),
       ...appearance(ball.appearance),
+      ...(objectFlag(ball.editLocked, 'защита положения') && { editLocked: true }),
       ...point(ball, 'мяч'),
       radiusMeters: limited(ball.radiusMeters, 'радиус мяча', ROBOTICS_BALL_LIMITS.radiusMeters),
       massKg: limited(ball.massKg, 'масса мяча', ROBOTICS_BALL_LIMITS.massKg),
@@ -852,6 +869,7 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
           id: objectId(body.id),
           ...label(body.label),
           ...appearance(body.appearance),
+          ...(objectFlag(body.editLocked, 'защита положения') && { editLocked: true }),
           ...point(body, 'предмет'),
           headingRadians: bounded(body.headingRadians, 'угол предмета', -Math.PI, Math.PI),
           heightMeters: limited(
@@ -872,6 +890,8 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
           ),
           restitution: limited(body.restitution, 'упругость', ROBOTICS_BODY_LIMITS.restitution),
         };
+        if (body.kind !== 'box' && body.fixed !== undefined)
+          throw new Error('В опыте закрепляются только бруски.');
         if (body.kind === 'can')
           return {
             ...common,
@@ -886,6 +906,7 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
           return {
             ...common,
             kind: 'box',
+            ...(objectFlag(body.fixed, 'закрепление предмета') && { fixed: true }),
             widthMeters: limited(
               body.widthMeters,
               'ширина бруска',
