@@ -1,6 +1,10 @@
 import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import * as Scratch from 'scratch-blocks';
-import { parseStudioBlockWorkspace, type StudioBlockWorkspace } from '@asa-lab/robotics/document';
+import {
+  lessonVariables,
+  parseStudioBlockWorkspace,
+  type StudioBlockWorkspace,
+} from '@asa-lab/robotics/document';
 import scratchZoomInUrl from '../../node_modules/scratch-blocks/media/zoom-in.svg?url';
 import { ARDUINO_SCRATCH_THEME } from '../electronics/arduino-block-appearance';
 import { registerArduinoBlockDefinitions } from '../electronics/arduino-block-definitions';
@@ -9,6 +13,10 @@ import './studio-drive-blocks.css';
 
 // The robot_* types, field names and DO inputs are Studio's simple drive vocabulary.
 const choices = [
+  ['lesson_joint_set', 'Угол оси', 'Движение'],
+  ['lesson_gripper', 'Захват', 'Движение'],
+  ['lesson_tool', 'Инструмент', 'Движение'],
+  ['lesson_tool_active', 'Включение инструмента', 'Движение'],
   ['robot_motors', 'Оба мотора', 'Движение'],
   ['robot_motor', 'Один мотор', 'Движение'],
   ['robot_turn', 'Разворот', 'Движение'],
@@ -24,6 +32,25 @@ const choices = [
   ['studio_set', 'Задать переменную', 'Переменные'],
   ['studio_change', 'Изменить переменную', 'Переменные'],
   ['asa_comment', 'Замечание', 'Комментарии'],
+  ['lesson_distance', 'Расстояние', 'Датчики'],
+  ['lesson_reflectance', 'Отражение', 'Датчики'],
+  ['lesson_line', 'Линия', 'Датчики'],
+  ['lesson_motor_turns', 'Обороты', 'Датчики'],
+  ['lesson_key_pressed', 'Клавиша нажата', 'Датчики'],
+  ['lesson_pointer_available', 'Указатель на поле', 'Датчики'],
+  ['lesson_pointer_x', 'Координата X', 'Датчики'],
+  ['lesson_pointer_y', 'Координата Y', 'Датчики'],
+  ['lesson_millis', 'Время', 'Датчики'],
+  ['lesson_if_else', 'Если, иначе', 'Управление'],
+  ['lesson_while', 'Пока', 'Управление'],
+  ['lesson_compare_lt', 'Меньше', 'Операторы'],
+  ['lesson_compare_gt', 'Больше', 'Операторы'],
+  ['lesson_logic_and', 'И', 'Операторы'],
+  ['lesson_logic_not', 'Не', 'Операторы'],
+  ['lesson_constrain', 'Ограничить', 'Операторы'],
+  ['lesson_var_set', 'Задать переменную задания', 'Переменные'],
+  ['lesson_var_change', 'Изменить переменную задания', 'Переменные'],
+  ['lesson_var_get', 'Переменная задания', 'Переменные'],
 ] as const;
 type Command = (typeof choices)[number][0];
 type Category = (typeof choices)[number][2];
@@ -83,9 +110,92 @@ function registerDriveBlocks() {
     style: 'data',
     tooltip: 'Задавайте и изменяйте переменные в стеке «При запуске», вне циклов и условий.',
   });
+  const names = lessonVariables.map((name) => [name, name]);
+  const enumField = (name: string, keys: string[]) =>
+    dropdown(
+      name,
+      keys.map((key) => [key, key]),
+    );
+  const reporter = (type: string, message0: string, args0: object[] = [], style = 'sensing') => ({
+    type: 'lesson_' + type,
+    message0,
+    args0,
+    inputsInline: true,
+    output: 'Number',
+    style,
+  });
+  const operator = (type: string, sign: string) =>
+    reporter(type, '%1 ' + sign + ' %2', [numberSlot('A'), numberSlot('B')], 'operators');
   Scratch.defineBlocksWithJsonArray([
-    lifecycle('robot_start', 'При запуске'),
-    lifecycle('robot_forever', 'Повторять всегда'),
+    reporter('distance', 'расстояние, см'),
+    reporter('line', 'линия %1', [enumField('INDEX', ['0', '1', '2'])]),
+    reporter('reflectance', 'отражение %1', [enumField('INDEX', ['0', '1', '2'])]),
+    reporter('millis', 'время, мс'),
+    reporter('motor_turns', 'обороты · %1 мотор', [dropdown('MOTOR', motorSides)]),
+    reporter('key_pressed', 'клавиша %1 нажата?', [
+      enumField('KEY', ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']),
+    ]),
+    reporter('pointer_available', 'указатель на поле?'),
+    reporter('pointer_x', 'указатель X, см'),
+    reporter('pointer_y', 'указатель Y, см'),
+    reporter('var_get', '%1', [dropdown('NAME', names)], 'data'),
+    ...['set', 'change'].map((k) => ({
+      ...motion('lesson_var_' + k, k === 'set' ? 'задать %1 значение %2' : 'изменить %1 на %2', [
+        dropdown('NAME', names),
+        numberSlot('VALUE'),
+      ]),
+      style: 'data',
+    })),
+    operator('math_add', '+'),
+    operator('math_minus', '−'),
+    operator('math_divide', '÷'),
+    operator('math_multiply', '×'),
+    operator('logic_and', 'и'),
+    operator('compare_lt', '<'),
+    operator('compare_gt', '>'),
+    reporter('logic_not', 'не %1', [numberSlot('VALUE')], 'operators'),
+    reporter(
+      'constrain',
+      'ограничить %1 от %2 до %3',
+      [numberSlot('VALUE'), numberSlot('MIN'), numberSlot('MAX')],
+      'operators',
+    ),
+    {
+      ...condition(
+        'lesson_if_else',
+        'если %1 то',
+        [numberSlot('CONDITION')],
+        'Выполнять одну из двух ветвей.',
+      ),
+      style: 'control',
+    },
+    {
+      ...motion('lesson_while', 'пока %1', [numberSlot('CONDITION')]),
+      style: 'control',
+      message1: '%1',
+      args1: [{ type: 'input_statement', name: 'DO' }],
+    },
+    motion('lesson_serial_print', 'вывести %1', [numberSlot('TEXT')]),
+    motion('lesson_joint_set', 'ось %1 · угол %2 °', [
+      enumField('JOINT', ['1', '2', '3', '4', '5']),
+      numberSlot('ANGLE'),
+    ]),
+    motion('lesson_gripper', 'захват %1 %', [numberSlot('GRIPPER')]),
+    motion('lesson_tool', 'инструмент %1', [
+      dropdown('TOOL', [
+        ['захват', 'gripper'],
+        ['перо', 'pen'],
+        ['присоска', 'suction'],
+      ]),
+    ]),
+    motion('lesson_tool_active', 'инструмент %1', [
+      dropdown('ACTIVE', [
+        ['включить', 'ON'],
+        ['выключить', 'OFF'],
+      ]),
+    ]),
+    lifecycle('robot_start', 'в начале'),
+    lifecycle('robot_forever', 'повторять всегда'),
     motion('robot_motors', 'оба мотора %1 · скорость %2 %', [
       dropdown('DIRECTION', bothDirections),
       numberSlot('SPEED'),
@@ -168,6 +278,43 @@ function registerDriveBlocks() {
 function blockTemplate(type: Command): Scratch.serialization.blocks.State {
   const shadow = (value: number) => ({ shadow: { type: 'asa_number', fields: { VALUE: value } } });
   switch (type) {
+    case 'lesson_joint_set':
+      return { type, fields: { JOINT: '1' }, inputs: { ANGLE: shadow(30) } };
+    case 'lesson_gripper':
+      return { type, inputs: { GRIPPER: shadow(50) } };
+    case 'lesson_tool':
+      return { type, fields: { TOOL: 'gripper' } };
+    case 'lesson_tool_active':
+      return { type, fields: { ACTIVE: 'ON' } };
+    case 'lesson_line':
+    case 'lesson_reflectance':
+      return { type, fields: { INDEX: '0' } };
+    case 'lesson_motor_turns':
+      return { type, fields: { MOTOR: 'LEFT' } };
+    case 'lesson_key_pressed':
+      return { type, fields: { KEY: 'ArrowUp' } };
+    case 'lesson_distance':
+    case 'lesson_millis':
+    case 'lesson_pointer_available':
+    case 'lesson_pointer_x':
+    case 'lesson_pointer_y':
+      return { type };
+    case 'lesson_while':
+    case 'lesson_if_else':
+      return { type, inputs: { CONDITION: shadow(0) } };
+    case 'lesson_logic_and':
+    case 'lesson_compare_lt':
+    case 'lesson_compare_gt':
+      return { type, inputs: { A: shadow(0), B: shadow(1) } };
+    case 'lesson_logic_not':
+      return { type, inputs: { VALUE: shadow(0) } };
+    case 'lesson_constrain':
+      return { type, inputs: { VALUE: shadow(0), MIN: shadow(-100), MAX: shadow(100) } };
+    case 'lesson_var_set':
+    case 'lesson_var_change':
+      return { type, fields: { NAME: 'power' }, inputs: { VALUE: shadow(1) } };
+    case 'lesson_var_get':
+      return { type, fields: { NAME: 'power' } };
     case 'studio_if_distance':
       return { type, fields: { OP: 'LT' }, inputs: { CM: shadow(30) } };
     case 'studio_if_mark':
@@ -204,6 +351,17 @@ function blockTemplate(type: Command): Scratch.serialization.blocks.State {
   }
 }
 function isValue(command: Command) {
+  if (command.startsWith('lesson_'))
+    return ![
+      'lesson_joint_set',
+      'lesson_gripper',
+      'lesson_tool',
+      'lesson_tool_active',
+      'lesson_while',
+      'lesson_if_else',
+      'lesson_var_set',
+      'lesson_var_change',
+    ].includes(command);
   return command === 'studio_get' || command === 'studio_math';
 }
 function isAssignment(command: Command) {
@@ -291,13 +449,17 @@ export const StudioDriveBlocks = forwardRef<
   StudioBlocksHandle,
   {
     readonly value: StudioBlockWorkspace;
+    readonly arm?: boolean;
     readonly readOnly: boolean;
     readonly ev3?: boolean | undefined;
     readonly hasSerial: boolean;
     readonly onHistory: (canUndo: boolean, canRedo: boolean) => void;
     readonly onChange: (value: StudioBlockWorkspace) => void;
   }
->(function StudioDriveBlocks({ value, readOnly, onChange, ev3, hasSerial, onHistory }, ref) {
+>(function StudioDriveBlocks(
+  { value, arm = false, readOnly, onChange, ev3, hasSerial, onHistory },
+  ref,
+) {
   const host = useRef<HTMLDivElement>(null);
   const workspace = useRef<Scratch.WorkspaceSvg | null>(null);
   const latest = useRef({ value, onChange, onHistory });
@@ -309,12 +471,25 @@ export const StudioDriveBlocks = forwardRef<
   const [target, setTarget] = useState('robot_start');
   const [slot, setSlot] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
-  const [command, setCommand] = useState<Command>('robot_motors');
+  const [command, setCommand] = useState<Command>(arm ? 'lesson_joint_set' : 'robot_motors');
   const [palette, setPalette] = useState<Category | null>(null);
   const [selected, setSelected] = useState<Category>('Движение');
   const [notice, setNotice] = useState('');
   const available = choices.filter(
-    ([type]) => (type !== 'studio_if_mark' || ev3) && (type !== 'asa_serial_print' || hasSerial),
+    ([type]) =>
+      (type !== 'studio_if_mark' || ev3) &&
+      (type !== 'asa_serial_print' || hasSerial) &&
+      (arm
+        ? !type.startsWith('robot_') &&
+          ![
+            'lesson_reflectance',
+            'lesson_line',
+            'lesson_motor_turns',
+            'studio_if_distance',
+          ].includes(type)
+        : !['lesson_joint_set', 'lesson_gripper', 'lesson_tool', 'lesson_tool_active'].includes(
+            type,
+          )),
   );
   const numeric = isValue(command);
   const options = menuOpen && workspace.current ? destinations(workspace.current, command) : [];
@@ -432,8 +607,10 @@ export const StudioDriveBlocks = forwardRef<
     let fitted = false;
     const layout = () => {
       if (workspace.current !== board || !element.clientWidth || !element.clientHeight) return;
-      loopAnchor.current = layoutHats(board, element.clientWidth, loopAnchor.current);
-      if (!fitted) {
+      const previous = loopAnchor.current;
+      loopAnchor.current = layoutHats(board, element.clientWidth, previous);
+      const stacked = (previous.x === 22) !== (loopAnchor.current.x === 22);
+      if (!fitted || stacked) {
         const bounds = board.getBlocksBoundingBox();
         board.scroll(24 - bounds.left * board.scale, 24 - bounds.top * board.scale);
         fitted = true;
@@ -532,7 +709,7 @@ export const StudioDriveBlocks = forwardRef<
       node.setAttribute('role', 'button');
       node.setAttribute('aria-label', 'Добавить блок «' + block.toString(90) + '»');
     }
-  }, [ev3, hasSerial, palette, readOnly]);
+  }, [arm, ev3, hasSerial, palette, readOnly]);
 
   function append(type: Command) {
     const board = workspace.current;
@@ -760,7 +937,23 @@ export function StudioProgramMonitor({
       const fit = () => {
         if (board && el.clientWidth && el.clientHeight) {
           Scratch.svgResize(board);
-          if (workspace) anchor = layoutHats(board, Number.POSITIVE_INFINITY, anchor);
+          if (workspace) {
+            anchor = layoutHats(board, Number.POSITIVE_INFINITY, anchor);
+            // The compact observer in Studio spaces the two empty stacks across the pane.
+            const loop = board.getBlockById('studio-forever');
+            const position = loop?.getRelativeToSurfaceXY();
+            if (
+              loop &&
+              position?.x === initialLoop.x &&
+              position.y === initialLoop.y &&
+              board.getAllBlocks(false).length === 2 &&
+              anchor.x === initialLoop.x
+            ) {
+              const gap = 440 - anchor.x;
+              loop.moveBy(gap, 0);
+              anchor = { ...anchor, x: anchor.x + gap };
+            }
+          }
           board.zoomToFit();
           board.scrollbar?.setVisible(false);
         }

@@ -35,11 +35,66 @@ import RobotFieldSpatialView, {
   bindSpatialFieldGestures,
   spatialEditPoint,
   readSideMetricScale,
+  readOrbitMetricScale,
   configureTopCamera,
   studioFieldOverview,
   frameRobotCamera,
   type FieldViewportControls,
 } from '../RobotFieldSpatialView';
+
+it('renders pending strokes as transient Three meshes and removes them without editing the field', () => {
+  const world = createRoboticsWorldV3Document('practice');
+  const source = JSON.stringify(world);
+  const view = createFieldSpatialScene(world, () => undefined);
+  try {
+    const group = view.scene.getObjectByName('field-stroke-preview')!;
+    const points = [
+      { xMeters: 0.1, yMeters: 0.2 },
+      { xMeters: 0.4, yMeters: 0.2 },
+    ];
+    const stroke = { curve: false, points, width: 0.035, color: '#143759' };
+    view.setStroke(stroke);
+    expect(group.children).toHaveLength(3);
+    const line = group.children[0] as Mesh;
+    const pos = line.geometry.getAttribute('position');
+    expect(Math.abs(pos.getY(0) - pos.getY(1))).toBeCloseTo(0.035, 6);
+    const disposed = vi.spyOn(line.geometry, 'dispose');
+    view.setStroke(stroke);
+    expect(disposed).not.toHaveBeenCalled();
+    view.setStroke({ ...stroke, curve: true, points: [...points, { xMeters: 0.6, yMeters: 0.3 }] });
+    expect(disposed).toHaveBeenCalledOnce();
+    expect((group.children[0] as Mesh).geometry.getAttribute('position').count).toBeGreaterThan(4);
+    view.setStroke(null);
+    expect(group.children).toHaveLength(0);
+    expect(JSON.stringify(world)).toEqual(source);
+  } finally {
+    view.dispose();
+  }
+});
+
+it('uses the projected metre at the orbit centre across phone and desktop sizes', () => {
+  const camera = new PerspectiveCamera(42);
+  camera.position.set(1, -2, 3);
+  const target = camera.position.clone().set(0, 0, 0);
+  camera.lookAt(target);
+  for (const [width, height] of [
+    [390, 453],
+    [840, 818],
+  ] as const) {
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    const scale = readOrbitMetricScale(camera, target, width, height)!;
+    const edge = target.clone().set(scale.meters, 0, 0).applyQuaternion(camera.quaternion);
+    expect(((edge.project(camera).x - target.clone().project(camera).x) * width) / 2).toBeCloseTo(
+      scale.cssPixels,
+      6,
+    );
+    expect(scale.cssPixels).toBeLessThanOrEqual(84);
+  }
+  expect(readOrbitMetricScale(camera, target, 390, 0)).toBeNull();
+  expect(readOrbitMetricScale(camera, camera.position, 390, 453)).toBeNull();
+});
 
 const rendererFailure = vi.hoisted(() => ({
   render: vi.fn(),

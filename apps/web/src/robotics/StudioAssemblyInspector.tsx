@@ -76,12 +76,22 @@ const mobilePresets = [
     description: 'Учебная сборка',
   },
 ] as const;
-const ready = [
+const shortName = {
+  user: 'TT',
+  round: 'N20',
+  ev3: 'EV3',
+  'arm-articulated': 'Угловой',
+  'arm-parallel': 'Паралл.',
+  'arm-articulated-long': 'Длинный',
+};
+// Keep the same six models available on first open, after restoring a saved
+// long-reach arm, and when swapping projects. Stock cards never depend on edits.
+const all = [
   ...mobilePresets.slice(0, 2),
   ...MANIPULATOR_PRESETS.filter((item) => item.profile === 'standard'),
   mobilePresets[2],
+  ...MANIPULATOR_PRESETS.filter((item) => item.profile === 'long-reach'),
 ];
-const all = [...mobilePresets, ...MANIPULATOR_PRESETS];
 const empty: StudioAssemblyDocument = { version: 1, selected: 'user', arms: {} };
 type Gesture = { base: StudioAssemblyDocument; pose?: ArmConfig };
 type RoverPlacement = NonNullable<ReturnType<ReturnType<typeof roverInspector>['placement']>>;
@@ -155,6 +165,7 @@ export function StudioAssemblyInspector({
   const rover = id === 'user' || id === 'round' ? id : null;
   const roverSettings = rover ? value.rovers?.[rover] : undefined;
   const roverDrag = useRef<RoverDrag | null>(null);
+  const [snapMounts, setSnapMounts] = useState(true);
   const pointerStart = useRef<{ x: number; y: number } | null>(null);
   const [categoryHost, setCategoryHost] = useState<HTMLDivElement | null>(null);
   const [partCardHost, setPartCardHost] = useState<HTMLDivElement | null>(null);
@@ -246,13 +257,15 @@ export function StudioAssemblyInspector({
     () => (active && arm ? getManipulatorPose({ manipulator: arm }).tcp.toArray() : undefined),
     [active, arm],
   );
-  const choices = id === 'arm-articulated-long' || value.arms['arm-articulated-long'] ? all : ready;
-  const query = !rover && showSearch ? librarySearch.trim().toLocaleLowerCase('ru') : '';
+  const choices = all;
+  const query = showSearch ? librarySearch.trim().toLocaleLowerCase('ru') : '';
   const shownChoices = useMemo(
     () =>
       query
-        ? choices.filter(({ label, description }) =>
-            (label + ' ' + description).toLocaleLowerCase('ru').includes(query),
+        ? choices.filter(({ id: option, label, description }) =>
+            (label + ' ' + description + ' ' + shortName[option] + ' ' + option)
+              .toLocaleLowerCase('ru')
+              .includes(query),
           )
         : choices,
     [choices, query],
@@ -291,9 +304,17 @@ export function StudioAssemblyInspector({
       viewport.current?.setActive(false);
       setStatus('webgl');
     };
+    // A touch pointerup opens a part card under the finger. Suppress the
+    // browser's compatibility click on that newly inserted card only for
+    // touches that started on the model. The viewer uses Pointer Events.
+    const finishTouch = (event: TouchEvent) => {
+      if (event.cancelable) event.preventDefault();
+    };
+    element.addEventListener('touchend', finishTouch, { passive: false });
     element.addEventListener('webglcontextlost', lose);
     element.addEventListener('webglcontextrestored', restore);
     const removeListeners = () => {
+      element.removeEventListener('touchend', finishTouch);
       element.removeEventListener('webglcontextlost', lose);
       element.removeEventListener('webglcontextrestored', restore);
     };
@@ -464,6 +485,8 @@ export function StudioAssemblyInspector({
   }
   function choose(next: string) {
     if (running) return;
+    setLibrarySearch('');
+    setShowSearch(false);
     if (next === 'create') return showGarage('create');
     if (next.startsWith('custom-')) {
       changeRobot(openCopy(value, next));
@@ -584,8 +607,15 @@ export function StudioAssemblyInspector({
     const point = viewer.roverDragPoint(event.clientX, event.clientY, drag.start.y);
     if (!point) return;
     const { selected, bounds } = drag.placement;
-    const x = Math.max(bounds.minX, Math.min(bounds.maxX, selected.x + point.x - drag.start.x));
-    const z = Math.max(bounds.minZ, Math.min(bounds.maxZ, selected.z + point.z - drag.start.z));
+    const snap = (m: number) => (snapMounts ? Math.round(m / 0.005) * 0.005 : m);
+    const x = Math.max(
+      bounds.minX,
+      Math.min(bounds.maxX, snap(selected.x + point.x - drag.start.x)),
+    );
+    const z = Math.max(
+      bounds.minZ,
+      Math.min(bounds.maxZ, snap(selected.z + point.z - drag.start.z)),
+    );
     drag.next = { ...selected, x, z };
     viewer.previewRoverDrag(drag.slot, x - selected.x, z - selected.z);
   }
@@ -964,7 +994,9 @@ export function StudioAssemblyInspector({
               title="Найти деталь"
               aria-pressed={showSearch}
               onClick={() => {
-                if (rover) showLibrary('catalog');
+                showLibrary('catalog');
+                setLibrarySearch('');
+                setFocusCard(null);
                 setShowSearch((visible) => !visible);
               }}
             >
@@ -981,14 +1013,17 @@ export function StudioAssemblyInspector({
               <span aria-hidden="true">+</span>
             </button>
           </div>
-          {!rover && showSearch && (
+          {showSearch && (
             <input
               type="search"
               className="studio-assembly-search"
               aria-label="Поиск по моделям и деталям"
               placeholder="Поиск по моделям и деталям"
               value={librarySearch}
-              onChange={(event) => setLibrarySearch(event.currentTarget.value)}
+              onChange={(event) => {
+                setFocusCard(null);
+                setLibrarySearch(event.currentTarget.value);
+              }}
             />
           )}
           {libraryView === 'catalog' ? (
@@ -999,6 +1034,7 @@ export function StudioAssemblyInspector({
                     type="button"
                     key={preset.id}
                     data-model={preset.id}
+                    title={preset.label + ' · ' + preset.description}
                     aria-label={'Рассмотреть: ' + preset.label}
                     disabled={running}
                     aria-pressed={!copy && id === preset.id}
@@ -1034,6 +1070,9 @@ export function StudioAssemblyInspector({
                       />
                     )}
                     <strong>{preset.label}</strong>
+                    <span className="studio-assembly-short-name" aria-hidden="true">
+                      {shortName[preset.id]}
+                    </span>
                     <small>{preset.description}</small>
                   </button>
                 ))}
@@ -1195,7 +1234,17 @@ export function StudioAssemblyInspector({
               onCenterMass={setCenterMass}
               thumbnail={partThumbnail}
               editingPlacement={roverMode === 'move'}
-              showSearch={showSearch}
+              snapMounts={snapMounts}
+              onSnapMounts={setSnapMounts}
+              onMovePart={() => {
+                setPlacing(null);
+                setRoverMode('move');
+                setMeasurementMode('points');
+                setDock(true);
+                showLibrary('assembly');
+              }}
+              search={query}
+              setSearch={setLibrarySearch}
             />
           )}
           {active && rover && (

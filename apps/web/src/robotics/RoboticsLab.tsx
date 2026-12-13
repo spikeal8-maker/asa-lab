@@ -1,4 +1,11 @@
-import { useMechanicalPlayback, mechanicalError, isMechanical } from './use-mechanical-playback';
+import { openStudioTask } from './studio-lessons';
+import {
+  usesStudioLesson,
+  useMechanicalPlayback,
+  canTestPusher,
+  mechanicalError,
+  isMechanical,
+} from './use-mechanical-playback';
 import { StudioArmProgramPanel } from './StudioArmProgram';
 import { StudioHardwarePanel, armSequenceSummary } from './StudioHardwarePanel';
 import './studio-hardware.css';
@@ -1056,6 +1063,20 @@ export function RoboticsWorkspace({
       ),
     ),
   ];
+  const pushBall = canTestPusher(local.robotProject)
+    ? () => {
+        if (running) return;
+        try {
+          resetWorld();
+          controller.setNotice(null);
+          mechanicalRun.start(local.getCurrentProject(), selectedRateRef.current, true);
+        } catch (error) {
+          controller.setNotice(
+            error instanceof Error ? error.message : 'Не удалось запустить толкатель.',
+          );
+        }
+      }
+    : undefined;
   function primaryAction() {
     if (!running) {
       flushProgram();
@@ -1093,7 +1114,7 @@ export function RoboticsWorkspace({
     // Never let the speed menu resume Arduino while the robot is still halted.
     if (haltedRef.current || haltReason) return;
     if (rate > 0) selectedRateRef.current = rate;
-    if (mechanical) {
+    if (mechanicalRun.active || mechanical) {
       controller.simulationPacing.request(rate);
       if (!rate) controller.simulationPacing.settlePause();
     } else controller.setSimulationRate(rate);
@@ -1409,7 +1430,15 @@ export function RoboticsWorkspace({
     <>
       {section === 'program' ? (
         arm ? (
-          <span className="studio-joint-label">Программа поз</span>
+          <span className="studio-joint-label">
+            {selected &&
+            selected !== 'user' &&
+            selected !== 'round' &&
+            selected !== 'ev3' &&
+            studioDrive?.armWorkspaces?.[selected]
+              ? 'Блоки · манипулятор'
+              : 'Программа поз'}
+          </span>
         ) : (
           <select
             className="studio-language-select"
@@ -1830,6 +1859,18 @@ export function RoboticsWorkspace({
             circuitPing={circuitPing}
             studioAssembly={fieldAssembly}
             studioMode={simple}
+            onStudioAssemblyChange={local.setStudioAssembly}
+            onPush={pushBall}
+            studioFields={
+              studioDrive && simple
+                ? {
+                    saved: studioDrive.savedFields ?? [],
+                    save: (savedFields) => local.setStudioDrive({ ...studioDrive, savedFields }),
+                    load: (id, scene) =>
+                      local.loadStudioTask((project) => openStudioTask(project, id, scene)),
+                  }
+                : undefined
+            }
             mobileDock={
               mobileField ? { collapsed: dockCollapsed, setCollapsed: setDockCollapsed } : undefined
             }
@@ -1880,6 +1921,7 @@ export function RoboticsWorkspace({
             toolbarHost={section === 'robot' ? toolsHost : null}
             studioInspector={section === 'robot' && simple}
             onStudioAssemblyChange={local.setStudioAssembly}
+            onPush={pushBall}
             active={robotVisible}
             observation={section !== 'robot' || simple}
             liveState={worldState}
@@ -1948,6 +1990,8 @@ export function RoboticsWorkspace({
           >
             {arm && displayedProject.studioAssembly ? (
               <StudioArmProgramPanel
+                program={studioDrive}
+                onProgram={local.setStudioDrive}
                 elapsedSeconds={worldState.atMicroseconds / 1_000_000}
                 key={selected}
                 assembly={displayedProject.studioAssembly}
@@ -1956,10 +2000,12 @@ export function RoboticsWorkspace({
               />
             ) : simple && studioDrive ? (
               <StudioDrivePanel
+                model={selected === 'round' || selected === 'ev3' ? selected : 'user'}
                 ref={simpleHandle}
                 onHistory={updateBlockHistory}
                 ev3={selected === 'ev3'}
-                hasSerial={!mechanical}
+                hasSerial={!mechanical || usesStudioLesson(local.robotProject)}
+                lessonOutput={mechanical ? mechanicalRun.output : undefined}
                 toolsHost={section === 'program' ? toolsHost : null}
                 serial={controller.arduinoSerialByBoard[displayedProject.world.bindings.boardId]}
                 program={studioDrive}
