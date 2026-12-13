@@ -458,7 +458,7 @@ describe('PSU pupil settings use the real document/recovery/save queue', () => {
       return {
         ok: true,
         status: 200,
-        data: { draft: { projectId, document, revision: 2, updatedAt: '' }, result: null },
+        data: { draft: { projectId, document, revision: ++revision, updatedAt: '' }, result: null },
       } as Awaited<ReturnType<typeof api.saveDraft>>;
     });
     let pending!: Promise<void>;
@@ -479,6 +479,7 @@ describe('PSU pupil settings use the real document/recovery/save queue', () => {
     expect(local()).toEqual(expected(7.5, 0.15));
     await act(async () => c().saveNow());
     expect(saved).toEqual(expected(7.5, 0.15));
+    expect(c().serverRevision).toBe(3);
     expect(local()).toBeUndefined();
   });
 

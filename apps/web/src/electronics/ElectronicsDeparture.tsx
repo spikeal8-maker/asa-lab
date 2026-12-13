@@ -44,7 +44,9 @@ export function ElectronicsDeparture({ controller: c }: { controller: Controller
     setStep(copy ? 'copying' : 'saving');
     try {
       if (!copy) await c.saveBeforeLeave();
-      const confirmed = copy ? await c.departure.saveConflictCopy() : !c.departure.needsSave();
+      const confirmed = copy
+        ? await c.departure.saveConflictCopy(() => target.current === requested)
+        : !c.departure.needsSave();
       if (!c.departure.inScope() || requested !== target.current) return;
       if (confirmed) {
         finish(true);
@@ -90,7 +92,7 @@ export function ElectronicsDeparture({ controller: c }: { controller: Controller
       aria-labelledby="electronics-departure-title"
       onCancel={(event) => {
         event.preventDefault();
-        if (step !== 'copying') finish(false);
+        finish(false);
       }}
       onKeyDown={(event) => event.stopPropagation()}
     >
@@ -127,12 +129,7 @@ export function ElectronicsDeparture({ controller: c }: { controller: Controller
         )}
       </div>
       <div className="electronics-departure-actions">
-        <button
-          type="button"
-          className="btn-secondary"
-          disabled={step === 'copying'}
-          onClick={() => finish(false)}
-        >
+        <button type="button" className="btn-secondary" onClick={() => finish(false)}>
           Остаться в редакторе
         </button>
         {!working &&

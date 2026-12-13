@@ -290,7 +290,7 @@ describe('Electronics cross-device departure', () => {
     status: 409,
     error: { code: 'project_revision_conflict', message: 'conflict' },
   } as const;
-  const opened = (id: string, document: SchematicDocument, revision: number) =>
+  const opened = (id: string, document: unknown, revision: number) =>
     ({
       ok: true,
       status: 200,
@@ -433,12 +433,95 @@ describe('Electronics cross-device departure', () => {
     expect(state().localCopySaved).toBe(true);
   });
 
+  it('accepts a legacy schematic after the server adds model identities', async () => {
+    const save = await mountProject();
+    const local = { ...initialDocument, components: [resistor('one', 5)] };
+    const parsed = parseElectronicsDocument(local);
+    if (!parsed.ok) throw new Error(parsed.message);
+    expect(parsed.document.components[0]?.electricalModelId).toBeDefined();
+    act(() => state().setDocument(local));
+    save.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: {
+        draft: { projectId, document: parsed.document, revision: 2, updatedAt: '' },
+        result: null,
+      },
+    } as Awaited<ReturnType<typeof api.saveDraft>>);
+    await act(async () => state().saveBeforeLeave());
+    expect(state().departure.needsSave()).toBe(false);
+    expect(state().serverRevision).toBe(2);
+  });
+
+  it('verifies a restored copy with server-supplied model identities', async () => {
+    const { local } = await setupConflict();
+    const parsed = parseElectronicsDocument(local);
+    if (!parsed.ok) throw new Error(parsed.message);
+    vi.mocked(api.openProject)
+      .mockResolvedValueOnce(opened('separate', initialDocument, 1))
+      .mockResolvedValueOnce(opened('separate', parsed.document, 2));
+    await act(async () => {
+      expect(await state().departure.saveConflictCopy()).toBe(true);
+    });
+    expect(state().localCopySaved).toBe(false);
+  });
+
+  it('does not reconcile a conflict against a different project with matching content', async () => {
+    const save = await mountProject();
+    const local = normalizeLoadedDocument({ ...initialDocument, components: [resistor('one', 5)] });
+    act(() => state().setDocument(local));
+    save.mockResolvedValueOnce(conflict);
+    vi.mocked(api.openProject).mockResolvedValueOnce(opened('wrong', local, 2));
+    await act(async () => state().saveBeforeLeave());
+    expect(state().departure.needsSave()).toBe(true);
+    expect(state().localCopySaved).toBe(true);
+    expect(state().serverRevision).toBe(1);
+  });
+
+  it('keeps recovery if the copy readback has no committed write', async () => {
+    const { local } = await setupConflict();
+    vi.mocked(api.openProject)
+      .mockResolvedValueOnce(opened('separate', initialDocument, 1))
+      .mockResolvedValueOnce(opened('separate', local, 1));
+    expect(await state().departure.saveConflictCopy()).toBe(false);
+    expect(state().localCopySaved).toBe(true);
+  });
+
+  it('keeps the annotation format of a newer server copy without importing its edits', async () => {
+    const { save, local, remote } = await setupConflict();
+    const copy = { ...local, schemaVersion: 5 as const, annotations: [] };
+    vi.mocked(api.openProject)
+      .mockResolvedValueOnce(
+        opened('separate', { ...remote, schemaVersion: 5, annotations: [] }, 1),
+      )
+      .mockResolvedValueOnce(opened('separate', copy, 2));
+    await act(async () => {
+      expect(await state().departure.saveConflictCopy()).toBe(true);
+    });
+    expect(save).toHaveBeenLastCalledWith('separate', copy, 1);
+    expect(state().document).toEqual(local);
+  });
+
+  it('ignores a late confirmation after the pupil cancels leaving', async () => {
+    const { local, remote } = await setupConflict();
+    let active = true;
+    vi.mocked(api.openProject)
+      .mockResolvedValueOnce(opened('separate', remote, 1))
+      .mockImplementationOnce(async () => {
+        active = false;
+        return opened('separate', local, 2);
+      });
+    expect(await state().departure.saveConflictCopy(() => active)).toBe(false);
+    expect(state().localCopySaved).toBe(true);
+  });
+
   it('checks a lost copy reply against a fresh server read and never overwrites a newer copy', async () => {
     const { save, duplicate, local, remote } = await setupConflict();
     save
       .mockResolvedValueOnce({ ok: false, status: 0, error: { code: 'offline', message: 'lost' } })
       .mockResolvedValueOnce(conflict);
     vi.mocked(api.openProject)
+      .mockResolvedValueOnce(opened('separate', remote, 1))
       .mockResolvedValueOnce(opened('separate', remote, 4))
       .mockResolvedValueOnce(opened('separate', structuredClone(local), 5));
     expect(await state().departure.saveConflictCopy()).toBe(false);
@@ -447,10 +530,7 @@ describe('Electronics cross-device departure', () => {
       expect(await state().departure.saveConflictCopy()).toBe(true);
     });
     expect(duplicate.mock.calls[0]).toEqual(duplicate.mock.calls[1]);
-    expect(save.mock.calls.slice(1)).toEqual([
-      ['separate', local, 1],
-      ['separate', local, 1],
-    ]);
+    expect(save.mock.calls.slice(1)).toEqual([['separate', local, 1]]);
     expect(state().saveStatus).toBe('error'); // the original was not saved
     expect(state().localCopySaved).toBe(false);
   });
@@ -461,10 +541,12 @@ describe('Electronics cross-device departure', () => {
     const gate = new Promise<void>((resolve) => {
       finish = resolve;
     });
-    vi.mocked(api.openProject).mockImplementationOnce(async () => {
-      await gate;
-      return opened('separate', local, 2);
-    });
+    vi.mocked(api.openProject)
+      .mockResolvedValueOnce(opened('separate', initialDocument, 1))
+      .mockImplementationOnce(async () => {
+        await gate;
+        return opened('separate', local, 2);
+      });
     let saving!: Promise<boolean>;
     await act(async () => {
       saving = state().departure.saveConflictCopy();

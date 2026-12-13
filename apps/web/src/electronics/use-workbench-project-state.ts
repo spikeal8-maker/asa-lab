@@ -22,6 +22,7 @@ import {
 } from './workbench-autosave';
 
 import {
+  confirmsDocument,
   electronicsDocumentPayloadsEqual,
   electronicsDocumentsEqual,
   mergeElectronicsDocuments,
@@ -717,16 +718,11 @@ export function useWorkbenchProjectState(projectId: string, userId: string, seat
             draft?.projectId !== sentForProject ||
             !Number.isSafeInteger(draft.revision) ||
             draft.revision !== baseRevision + 1 ||
-            !electronicsDocumentPayloadsEqual(draft.document, nextDocument)
+            !confirmsDocument(nextDocument, draft.document)
           ) {
             failSave('server', false);
             return null;
           }
-        }
-        // The editor moved to another project while this was in flight. The
-        // response describes the previous one and says nothing about what is on
-        // screen now.
-        if (response.ok) {
           scope.confirmed = { revision: response.data.draft.revision, document: nextDocument };
           scope.blocked = false;
           scope.conflictRebases = 0;
@@ -745,6 +741,8 @@ export function useWorkbenchProjectState(projectId: string, userId: string, seat
             const baseDocument = serverDocumentRef.current;
             if (
               latest.ok &&
+              latest.data.project.id === sentForProject &&
+              latest.data.draft.projectId === sentForProject &&
               Number.isSafeInteger(latest.data.draft.revision) &&
               latest.data.draft.revision > baseRevision &&
               baseDocument &&
@@ -1046,7 +1044,7 @@ export function useWorkbenchProjectState(projectId: string, userId: string, seat
       ? scope.copy.title
       : (project?.title ?? 'Электроника').slice(0, 225) + ' — восстановленная копия';
   const canCopy = !!project && !project.privateClassroomCopy && !project.isLearningWork;
-  async function saveConflictCopy(): Promise<boolean> {
+  async function saveConflictCopy(stillRequested: () => boolean = () => true): Promise<boolean> {
     const current = documentRef.current;
     if (
       !current ||
@@ -1058,6 +1056,7 @@ export function useWorkbenchProjectState(projectId: string, userId: string, seat
     )
       return false;
     const valid = () =>
+      stillRequested() &&
       inScope() &&
       documentRef.current === current &&
       saveIssueRef.current === 'conflict' &&
@@ -1087,14 +1086,37 @@ export function useWorkbenchProjectState(projectId: string, userId: string, seat
       !(await sameActor())
     )
       return false;
-    const written = await api.saveDraft<SchematicDocument, SolveResult>(target.id, current, 1);
-    if (!valid() || (!written.ok && written.status !== 409 && written.status !== 0)) return false;
-    const readback = await api.openProject<SchematicDocument, SolveResult>(target.id);
+    // The duplicate inherits the other computer's schema. Preserve the format
+    // without importing its annotations into the pupil's independent copy.
+    const snapshot = await api.openProject<SchematicDocument, SolveResult>(target.id);
+    if (
+      !snapshot.ok ||
+      !valid() ||
+      snapshot.data.project.id !== target.id ||
+      snapshot.data.draft.projectId !== target.id
+    )
+      return false;
+    const copyDocument = retainAnnotationVersion(snapshot.data.draft.document, current);
+    let readback = snapshot;
+    if (snapshot.data.draft.revision === 1) {
+      if (!(await sameActor())) return false;
+      const written = await api.saveDraft<SchematicDocument, SolveResult>(
+        target.id,
+        copyDocument,
+        1,
+      );
+      if (!valid() || (!written.ok && written.status !== 409 && written.status !== 0)) return false;
+      const checked = await api.openProject<SchematicDocument, SolveResult>(target.id);
+      if (!checked.ok) return false;
+      readback = checked;
+    }
     if (
       !valid() ||
-      !readback.ok ||
+      readback.data.project.id !== target.id ||
       readback.data.draft.projectId !== target.id ||
-      !electronicsDocumentsEqual(normalizeLoadedDocument(readback.data.draft.document), current)
+      !Number.isSafeInteger(readback.data.draft.revision) ||
+      readback.data.draft.revision < 2 ||
+      !confirmsDocument(copyDocument, readback.data.draft.document)
     )
       return false;
     recovery.clear(current);
