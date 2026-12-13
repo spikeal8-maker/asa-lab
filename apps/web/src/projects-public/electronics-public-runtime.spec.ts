@@ -1,4 +1,8 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { createElement, useLayoutEffect, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   ClassroomElectronicsSimulation,
@@ -14,6 +18,7 @@ import {
   ElectronicsSimulationWorkerClient,
   type ElectronicsSimulationWorkerLike,
 } from '../electronics/simulation-worker-client';
+import { configureProductionLibrary } from '../electronics/production-manifest-adapter';
 import { evaluateSimulationWorkerRequest } from '../electronics/simulation-worker-evaluator';
 import type { ElectronicsSimulationWorkerResponse } from '../electronics/simulation-worker-protocol';
 import {
@@ -196,6 +201,126 @@ describe('bounded classroom electronics host', () => {
       host.dispose();
     }
     expect(worker.terminate).toHaveBeenCalledTimes(1);
+  });
+
+  it('presents a resident LED in one RAF but waits for a new native image and joint layout', () => {
+    configureProductionLibrary(
+      JSON.parse(
+        readFileSync('apps/web/public/assets/electronics/component-database/catalog.json', 'utf8'),
+      ),
+    );
+    const exact = submission();
+    const { host, callbacks } = setup({
+      ...exact,
+      simulation: {
+        ...exact.simulation,
+        components: [
+          {
+            id: 'led',
+            kind: 'led',
+            componentTypeId: 'led-5mm',
+            position: { x: 0, y: 0 },
+            value: 2,
+          },
+        ],
+      },
+    });
+    const tick = () => vi.mocked(requestAnimationFrame).mock.calls.at(-1)![0](performance.now());
+    const sample = (brightness: number) =>
+      callbacks.onResult({
+        solved: true,
+        status: 'solved',
+        current: 0,
+        nodes: [],
+        diagnostics: [],
+        iterations: 1,
+        numericalResidual: 0,
+        numericalTolerance: 1e-9,
+        quality: {
+          passed: true,
+          finite: true,
+          maxKclResidualAmp: 0,
+          maxSourceVoltageResidualVolt: 0,
+          powerBalanceResidualWatt: 0,
+          powerBalanceToleranceWatt: 1e-9,
+          kclToleranceAmp: 1e-9,
+          sourceVoltageToleranceVolt: 1e-9,
+        },
+        components: [
+          {
+            componentId: 'led',
+            brightness,
+            current: 0,
+            voltageDrop: 0,
+            lit: brightness > 0,
+            terminalVoltages: {},
+          },
+        ],
+      });
+    const element = document.createElementNS('http://www.w3.org/2000/svg', 'image');
+    const root = createRoot(document.createElement('div'));
+    let resident = true;
+    let mounted = true;
+    let issueLease: () => void = () => {
+      throw Error('Expected native preparation');
+    };
+    const { port } = host;
+    function Lamp() {
+      const snapshot = useSyncExternalStore(port.subscribe, port.getSnapshot);
+      const { preparation } = snapshot;
+      useLayoutEffect(() => {
+        if (!preparation) return;
+        const asset = preparation.assets.get('led')!;
+        issueLease = () =>
+          host.assetReadiness({
+            token: preparation.token,
+            asset,
+            componentId: 'led',
+            href: asset,
+            element,
+            bindingRevision: 1,
+            status: 'ready',
+            isCurrent: () => true,
+            isActive: () => true,
+          });
+        if (resident) issueLease();
+      }, [preparation]);
+      useLayoutEffect(() => {
+        const clear = mounted ? port.rendered('led', snapshot) : undefined;
+        port.afterLayout(snapshot);
+        return clear;
+      }, [snapshot]);
+      return null;
+    }
+    try {
+      flushSync(() => root.render(createElement(Lamp)));
+      sample(0);
+      tick();
+      const first = port.getCommittedSnapshot();
+      expect(first?.ledAssets.size).toBe(1);
+      expect(first?.frame.brightness.get('led')).toBe(0);
+      const stale = issueLease;
+      resident = false;
+      sample(70);
+      tick();
+      stale();
+      tick();
+      expect(port.getSnapshot().observation).toBe(first);
+      issueLease();
+      expect(port.getCommittedSnapshot()).toBe(first);
+      mounted = false;
+      tick();
+      const proposed = port.getSnapshot();
+      expect(proposed.observation?.frame.brightness.get('led')).toBe(70);
+      expect(proposed.committed).toBe(first);
+      const clear = port.rendered('led', proposed);
+      port.afterLayout(proposed);
+      clear();
+      expect(port.getCommittedSnapshot()).toBe(proposed.observation);
+    } finally {
+      root.unmount();
+      host.dispose();
+    }
   });
 
   it('exposes controls only after the current worker becomes ready', () => {

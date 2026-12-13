@@ -5,19 +5,23 @@ import type {
   ElectronicsSimulationPayload,
 } from '@asa-lab/contracts';
 import type { SchematicComponent, SchematicDocument, SolveResult } from '../api';
-import { catalogEntry, visualAsset } from '../electronics/component-catalog';
-import { ordinaryLedVisualState } from '../electronics/component-result-presentation';
+import { flushSync } from 'react-dom';
 import { ElectronicsLiveSimulationWorkerController } from '../electronics/live-simulation-worker-controller';
 import { ElectronicsSimulationWorkerClient } from '../electronics/simulation-worker-client';
 import { preflightFailure } from '../electronics/simulation-failure';
 import {
   LedTemporalPresentation,
   classroomRequestedHorizon,
-  type LedPresentationFrame,
 } from '../electronics/led-temporal-presentation';
 import {
   NativeOpticalPresentation,
+  createPendingOpticalObservation,
+  matchingOpticalValues,
+  opticalAssetLeasesReady,
+  opticalFrameAssets,
+  recordOpticalAssetReadiness,
   type NativeOpticalObservation,
+  type PendingOpticalObservation,
 } from '../electronics/native-optical-presentation';
 import type { LedAssetReadiness } from '../electronics/ProductionComponentVisual';
 
@@ -61,11 +65,7 @@ export function publicSimulationDocument(
   };
 }
 
-interface PendingFrame {
-  frame: LedPresentationFrame;
-  result: SolveResult;
-  assets: Map<string, string>;
-  leases: Map<string, LedAssetReadiness>;
+interface PendingFrame extends PendingOpticalObservation {
   created: number;
   observation?: NativeOpticalObservation;
 }
@@ -114,7 +114,7 @@ export class PublicElectronicsRuntime {
       const pending = this.pending;
       if (!this.active || !pending?.observation || snapshot.observation !== pending.observation)
         return;
-      if (!this.leasesReady(pending, true)) {
+      if (!opticalAssetLeasesReady(pending, true)) {
         // No partial native vector is committed; retain the prior complete frame.
         this.port.setObservation(snapshot.committed);
         delete pending.observation;
@@ -178,89 +178,83 @@ export class PublicElectronicsRuntime {
       return;
     }
     if (this.ready) this.controller.update(this.document, this.requestedHorizon());
-    if (this.pending) {
-      if (now - this.pending.created > PUBLIC_SIMULATION_BUDGET.assetMs) {
-        this.stop('Не удалось подготовить изображение компонента. Попробуйте снова.');
-        return;
-      }
-      this.publishReady();
-    } else if (this.latest) {
+    if (this.latest) {
       const frame = this.timeline.prepareInitialFrame() ?? this.timeline.prepareFrame(now * 1000);
-      if (frame) {
-        const assets = new Map<string, string>();
-        for (const component of this.document.components) {
-          const entry = catalogEntry(component);
-          if (component.kind !== 'led' || entry?.key !== 'led-5mm') continue;
-          const result = this.latest.components.find((r) => r.componentId === component.id);
-          const brightness = Math.round(
-            Math.max(
-              0,
-              Math.min(100, frame.brightness.get(component.id) ?? result?.brightness ?? 0),
-            ),
-          );
-          const state = ordinaryLedVisualState(result);
-          assets.set(
-            component.id,
-            visualAsset(
-              entry,
-              {
-                ...component,
-                stateProperties: { ...component.stateProperties, ledBrightness: brightness },
-              },
-              state === 'lit' || state === 'off' ? (brightness > 0 ? 'lit' : 'off') : state,
-            ),
-          );
+      if (
+        (this.pending && this.pending.frame !== frame) ||
+        (!frame && !this.timeline.displayedFrame && this.port.getSnapshot().observation)
+      ) {
+        this.pending = null;
+        this.port.setPreparation(null);
+        this.port.setRollback(null);
+        this.port.setObservation(
+          this.timeline.displayedFrame ? this.port.getSnapshot().committed : null,
+        );
+      }
+      if (this.pending) {
+        if (now - this.pending.created > PUBLIC_SIMULATION_BUDGET.assetMs) {
+          this.stop('Не удалось подготовить изображение компонента. Попробуйте снова.');
+          return;
         }
-        this.pending = { frame, result: this.latest, assets, leases: new Map(), created: now };
-        this.port.setPreparation({ token: frame.token, assets });
-        this.publishReady();
+        this.publishReady(this.pending);
+      } else if (frame) {
+        const assets = opticalFrameAssets(frame, this.latest, this.document);
+        const displayed = this.port.getSnapshot().committed;
+        if (displayed && matchingOpticalValues(displayed, frame, assets)) {
+          // The same complete native vector is still mounted, as in the workbench.
+          if (this.timeline.acknowledgeFrame(frame, now * 1000)) {
+            if (
+              displayed.result !== this.latest ||
+              displayed.frame.atMicroseconds !== frame.atMicroseconds
+            )
+              this.port.setObservation({ ...displayed, frame, result: this.latest });
+            this.port.setClock(frame.atMicroseconds);
+          }
+        } else {
+          const pending: PendingFrame = {
+            ...createPendingOpticalObservation(frame, this.latest, assets),
+            created: now,
+          };
+          this.pending = pending;
+          const prepare = () => {
+            if (this.active && this.pending === pending && this.timeline.preparedFrame === frame)
+              this.port.setPreparation({ token: frame.token, assets });
+          };
+          // Resident images can issue a fresh lease in this RAF. A real load
+          // remains pending until a subsequent RAF and the joint layout barrier.
+          if (assets.size) flushSync(prepare);
+          else prepare();
+          this.publishReady(pending);
+        }
       }
     }
     if (this.active) this.raf = requestAnimationFrame(this.tick);
   };
-  private leasesReady(pending: PendingFrame, active = false): boolean {
-    return [...pending.assets].every(([id, asset]) => {
-      const lease = pending.leases.get(id);
-      return (
-        lease?.status === 'ready' &&
-        lease.token === pending.frame.token &&
-        lease.asset === asset &&
-        lease.isCurrent() &&
-        (!active || lease.isActive())
-      );
-    });
-  }
-  private publishReady(): void {
-    const pending = this.pending;
-    if (
-      !this.active ||
-      !pending ||
-      pending.observation ||
-      !this.timeline.canPublishDistinctFrame ||
-      !this.leasesReady(pending)
-    )
-      return;
-    pending.observation = {
-      frame: pending.frame,
-      result: pending.result,
-      ledAssets: new Map(pending.leases),
+  private publishReady(pending: PendingFrame): void {
+    const ready = () =>
+      this.active &&
+      this.pending === pending &&
+      !pending.observation &&
+      this.timeline.preparedFrame === pending.frame &&
+      this.timeline.canPublishDistinctFrame &&
+      opticalAssetLeasesReady(pending);
+    if (!ready()) return;
+    const publish = () => {
+      if (!ready()) return;
+      pending.observation = {
+        frame: pending.frame,
+        result: pending.result,
+        ledAssets: new Map(pending.readiness),
+      };
+      this.port.setRollback(this.port.getSnapshot().committed?.ledAssets ?? null);
+      this.port.setObservation(pending.observation, true);
     };
-    this.port.setRollback(this.port.getSnapshot().committed?.ledAssets ?? null);
-    this.port.setObservation(pending.observation, true);
+    if (pending.assets.size) flushSync(publish);
+    else publish();
   }
   readonly assetReadiness = (lease: LedAssetReadiness): void => {
-    const pending = this.pending;
-    if (
-      !this.active ||
-      !pending ||
-      lease.token !== pending.frame.token ||
-      lease.asset !== pending.assets.get(lease.componentId)
-    )
-      return;
-    if (lease.status === 'ready' && lease.isCurrent()) pending.leases.set(lease.componentId, lease);
-    else pending.leases.delete(lease.componentId);
-    // A load callback is not a presentation ACK. Publish on the next host RAF;
-    // only the provider's joint native layout barrier acknowledges the cursor.
+    // A native load callback alone never advances the presentation clock.
+    if (this.active) recordOpticalAssetReadiness(this.pending, lease);
   };
   input(
     componentId: string,
