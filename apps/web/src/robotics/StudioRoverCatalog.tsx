@@ -14,6 +14,8 @@ import type { StudioPartView } from './studio-assembly-model';
 import { roverInspector, type StudioRoverSettings } from './studio-rover';
 import { StudioPartInfo } from './StudioPartInfo';
 import files from './assets/studio-fabrication/manifest.json';
+import dimensions from './assets/studio-part-dimensions.json';
+const sizes: Readonly<Record<string, string>> = dimensions;
 
 type FileEntry = { filename: string; label: string; asset?: string };
 
@@ -72,7 +74,7 @@ function PartPreview({
   const ref = useRef<HTMLCanvasElement>(null);
   const drag = useRef<{ x: number; yaw: number } | null>(null);
   const defaultYaw = large ? (3 * Math.PI) / 2 : 0;
-  const defaultZoom = large ? 0.59 : 1.04;
+  const defaultZoom = large ? 0.69 : 1.04;
   const yaw = useRef(defaultYaw);
   const [view, setView] = useState<StudioPartView>('perspective');
   const [zoom, setZoom] = useState(defaultZoom);
@@ -186,7 +188,11 @@ export function StudioRoverCatalog({
   onCenterMass,
   thumbnail,
   editingPlacement,
-  showSearch,
+  onMovePart,
+  snapMounts,
+  onSnapMounts,
+  search,
+  setSearch,
 }: {
   model: 'user' | 'round';
   settings: StudioRoverSettings | undefined;
@@ -202,7 +208,11 @@ export function StudioRoverCatalog({
   onCenterMass: (visible: boolean) => void;
   thumbnail: Thumbnail;
   editingPlacement: boolean;
-  showSearch: boolean;
+  onMovePart: () => void;
+  snapMounts: boolean;
+  onSnapMounts: (active: boolean) => void;
+  search: string;
+  setSearch: (text: string) => void;
 }) {
   const [infoSlot, setInfoSlot] = useState<string | null>(null);
   const [collapsedSlot, setCollapsedSlot] = useState<string | null>(null);
@@ -212,8 +222,8 @@ export function StudioRoverCatalog({
     if (expandedSlot) card.current?.querySelector('button')?.focus();
   }, [expandedSlot]);
   const [detail, setDetail] = useState<string | null>(null);
+  const [partNotice, setPartNotice] = useState<string>();
   const [category, setCategory] = useState<string>('chassis');
-  const [search, setSearch] = useState('');
   const assembly = useMemo(() => roverInspector(model, settings), [model, settings]);
   const catalog = Array.from(
     new Map(
@@ -221,7 +231,7 @@ export function StudioRoverCatalog({
     ).values(),
   );
   const chassis = assembly.slots.find(({ id }) => id === 'chassis')?.installed ?? null;
-  const needle = (showSearch ? search.trim() : '').toLocaleLowerCase('ru');
+  const needle = search;
   const visible = catalog.filter(
     (part) =>
       !part.hidden &&
@@ -241,7 +251,7 @@ export function StudioRoverCatalog({
     setCollapsedSlot(null);
     setExpandedSlot(null);
     setInfoSlot(null);
-  }, [selectedSlot, pickedPart?.category]);
+  }, [selectedSlot, pickedPart?.category, setSearch]);
   const detailSlots =
     view === 'catalog' && detail
       ? assembly.slots.filter(({ choices }) => choices.some(({ id }) => id === detail))
@@ -286,48 +296,54 @@ export function StudioRoverCatalog({
       </button>
     </div>
   );
+  const currentPreset = placement?.presets.find(
+    (p) =>
+      p.deck === placement.selected.deck &&
+      (['x', 'z', 'y', 'rotation'] as const).every(
+        (k) => Math.abs(p[k] - placement.selected[k]) < 0.00005,
+      ),
+  );
+  const size = shown && (sizes[shown.id] || shown.spec);
+  const installedLabel = floatingCard && slot?.installed === shown?.id ? shown?.label : undefined;
+  useEffect(() => {
+    setPartNotice(installedLabel);
+    if (!installedLabel) return;
+    const timeout = window.setTimeout(() => setPartNotice(undefined), 1800);
+    return () => window.clearTimeout(timeout);
+  }, [installedLabel, selectedSlot]);
   const placementControls = placement && (
     <fieldset className="studio-rover-placement">
       <legend>Размещение детали</legend>
-      {editingPlacement && (
-        <div className="studio-rover-placement-coordinates">
-          {(
-            [
-              ['x', placement.bounds.minX, placement.bounds.maxX],
-              ['y', placement.bounds.minY, placement.bounds.maxY],
-              ['z', placement.bounds.minZ, placement.bounds.maxZ],
-            ] as const
-          ).map(([axis, min, max]) => (
-            <label key={axis}>
-              {axis.toUpperCase()}, мм
-              <input
-                key={placement.selected[axis]}
-                type="number"
-                min={min * 1000}
-                max={max * 1000}
-                step="any"
-                defaultValue={Math.round(placement.selected[axis] * 1000)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') event.currentTarget.blur();
-                }}
-                onBlur={(event) => {
-                  const input = event.currentTarget;
-                  const value = input.valueAsNumber / 1000;
-                  if (!input.validity.valid || !Number.isFinite(value)) {
-                    input.value = String(Math.round(placement.selected[axis] * 1000));
-                  } else if (value !== Math.round(placement.selected[axis] * 1000) / 1000) {
-                    place({ ...placement.selected, [axis]: value });
-                  }
-                }}
-              />
-            </label>
-          ))}
-        </div>
-      )}
-      {placement.decks.length > 0 && (
+      {placement.presets.length > 0 && (
         <label>
-          Ярус
+          Место
           <select
+            aria-label="Место установки"
+            value={currentPreset?.id ?? ''}
+            onChange={(event) => {
+              const preset = placement.presets.find(({ id }) => id === event.target.value);
+              if (preset) {
+                const { x, y, z, rotation, deck } = preset;
+                place({ x, y, z, rotation, deck });
+              }
+            }}
+          >
+            <option value="" disabled>
+              Своя позиция
+            </option>
+            {placement.presets.map(({ id, label }) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {placement.decks.length > 1 && (
+        <label>
+          Уровень
+          <select
+            aria-label="Уровень установки"
             value={placement.selected.deck}
             onChange={(event) => {
               const deck = placement.decks.find(({ id }) => id === event.target.value);
@@ -342,29 +358,95 @@ export function StudioRoverCatalog({
           </select>
         </label>
       )}
-      {placement.presets.length > 0 && (
-        <label>
-          Положение
-          <select
-            value=""
-            onChange={(event) => {
-              const preset = placement.presets.find(({ id }) => id === event.target.value);
-              if (preset) {
-                const { x, y, z, rotation, deck } = preset;
-                place({ x, y, z, rotation, deck });
-              }
-            }}
-          >
-            <option value="" disabled>
-              Выбрать положение
-            </option>
-            {placement.presets.map(({ id, label }) => (
-              <option key={id} value={id}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
+      {(editingPlacement || floatingCard) && (
+        <div className="studio-rover-placement-coordinates">
+          {(
+            [
+              ['x', placement.bounds.minX, placement.bounds.maxX],
+              ['z', placement.bounds.minZ, placement.bounds.maxZ],
+              ['y', placement.bounds.minY, placement.bounds.maxY],
+            ] as const
+          ).map(([axis, min, max]) => (
+            <label key={axis}>
+              {axis === 'y' ? 'Высота' : axis.toUpperCase()}, мм
+              <input
+                aria-label={axis.toUpperCase() + ', мм'}
+                key={placement.selected[axis]}
+                type="number"
+                min={min * 1000}
+                max={max * 1000}
+                step="any"
+                defaultValue={Math.round(placement.selected[axis] * 10000) / 10}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') event.currentTarget.blur();
+                }}
+                onBlur={(event) => {
+                  const input = event.currentTarget;
+                  const value = input.valueAsNumber / 1000;
+                  if (!input.validity.valid || !Number.isFinite(value)) {
+                    input.value = String(Math.round(placement.selected[axis] * 10000) / 10);
+                  } else if (value !== Math.round(placement.selected[axis] * 10000) / 10 / 1000) {
+                    place({ ...placement.selected, [axis]: value });
+                  }
+                }}
+              />
+            </label>
+          ))}
+          <label>
+            Поворот, °
+            <input
+              key={placement.selected.rotation}
+              type="number"
+              step="any"
+              min="-360"
+              max="360"
+              aria-label="Поворот детали, градусов"
+              defaultValue={Math.round((placement.selected.rotation * 180) / Math.PI)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur();
+              }}
+              onBlur={(e) => {
+                const el = e.currentTarget,
+                  value = el.valueAsNumber,
+                  previous = Math.round((placement.selected.rotation * 180) / Math.PI);
+                if (!el.validity.valid || !Number.isFinite(value)) el.value = String(previous);
+                else if (value !== previous)
+                  place({ ...placement.selected, rotation: (value * Math.PI) / 180 });
+              }}
+            />
+          </label>
+        </div>
+      )}
+      {floatingCard && (
+        <>
+          <label className="studio-placement-snap">
+            <input
+              type="checkbox"
+              checked={snapMounts}
+              onChange={(e) => onSnapMounts(e.currentTarget.checked)}
+            />{' '}
+            Привязка · 5 мм
+          </label>
+          <div className="studio-placement-actions">
+            <button type="button" aria-pressed={editingPlacement} onClick={onMovePart}>
+              <StudioIcon name="move" />
+              Переместить
+            </button>
+            <button
+              type="button"
+              title="Вернуть исходное положение"
+              aria-label="Вернуть исходное положение"
+              onClick={() => {
+                if (!slot) return;
+                const placements = { ...settings?.placements };
+                delete placements[slot.id];
+                onChange({ ...settings, placements });
+              }}
+            >
+              <StudioIcon name="rotate" />
+            </button>
+          </div>
+        </>
       )}
     </fieldset>
   );
@@ -463,9 +545,9 @@ export function StudioRoverCatalog({
             large
             controls={expandedSlot === slot.id}
           />
-          {floatingCard && shown.spec && (
+          {floatingCard && size && (
             <p className="studio-part-card-spec">
-              <StudioIcon name="measure" /> {shown.spec}
+              <StudioIcon name="measure" /> {size}
             </p>
           )}
         </>
@@ -558,15 +640,6 @@ export function StudioRoverCatalog({
           )
         : (!shown || floatingCard) && (
             <>
-              {showSearch && (
-                <input
-                  type="search"
-                  aria-label="Найти деталь"
-                  placeholder="Найти деталь"
-                  value={search}
-                  onChange={(event) => setSearch(event.currentTarget.value)}
-                />
-              )}
               {!categoryHost && categorySelect}
               <div
                 className="studio-rover-categories"
@@ -602,7 +675,11 @@ export function StudioRoverCatalog({
                       >
                         <PartPreview id={option.id} thumbnail={thumbnail} />
                         <strong title={option.label}>{option.label}</strong>
-                        {option.spec && <small title={option.spec}>{option.spec}</small>}
+                        {(sizes[option.id] || option.spec) && (
+                          <small title={sizes[option.id] || option.spec}>
+                            {sizes[option.id] || option.spec}
+                          </small>
+                        )}
                         {assembly.slots.some(({ installed }) => installed === option.id) && (
                           <span
                             className="studio-rover-installed-mark"
@@ -648,13 +725,21 @@ export function StudioRoverCatalog({
                 }
               }}
             >
+              {partNotice && installedLabel === partNotice && (
+                <div role="status" className="studio-installed-notice">
+                  Установлено: {partNotice}
+                </div>
+              )}
               {partDetail}
               {axleNotice}
               {shown && slot && collapsedSlot !== slot.id && (
                 <>
                   {placementControls && (
-                    <details className="studio-part-position">
-                      <summary>Положение</summary>
+                    <details key={slot.id} className="studio-part-position">
+                      <summary>
+                        <StudioIcon name="move" />
+                        Положение
+                      </summary>
                       {placementControls}
                     </details>
                   )}

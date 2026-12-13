@@ -1,6 +1,6 @@
 {
   "columns": 6,
-  "rows": 6,
+  "rows": 9,
   "ids": [
     "ball-pool-50",
     "ball-pool-70",
@@ -16,7 +16,13 @@
     "foam-30",
     "foam-50",
     "block-wood",
+    "cup-inverted",
     "wall-board",
+    "ramp-30",
+    "platform-30",
+    "pedestal-10",
+    "hill-30",
+    "arch-garage",
     "book-a4",
     "book-pocket",
     "book-ozhegov",
@@ -35,8 +41,19 @@
     "box-medium",
     "box-large",
     "stamp-straight",
+    "stamp-straight-inverse",
     "stamp-turn",
+    "stamp-turn-inverse",
+    "stamp-cross",
+    "stamp-cross-inverse",
     "stamp-t-junction",
-    "stamp-cross"
+    "stamp-t-junction-inverse",
+    "stamp-diagonal",
+    "stamp-diagonal-inverse",
+    "stamp-edge-corner",
+    "stamp-edge-corner-inverse",
+    "stamp-zone-start",
+    "stamp-zone-checkpoint",
+    "stamp-zone-finish"
   ]
 }

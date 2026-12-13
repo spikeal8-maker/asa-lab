@@ -14,6 +14,8 @@ import { createPlanckRoboticsPhysics } from './world-physics-planck.js';
 export interface RoboticsRuntime {
   read(): RoboticsWorldState;
   advance(frame: RoboticsDriveFrame): RoboticsWorldState;
+  /** Fixed-step, upper-deck TT lever. Available only for the Planck field. */
+  sweepUpperServo?: (fromDegrees: number, toDegrees: number) => void;
 }
 export function createRoboticsRuntime(input: RoboticsWorldDocument): RoboticsRuntime {
   const parsed = parseRoboticsWorldDocument(input);
@@ -37,6 +39,14 @@ export function createRoboticsRuntime(input: RoboticsWorldDocument): RoboticsRun
   };
   return {
     read,
+    sweepUpperServo(fromDegrees, toDegrees) {
+      if (!state.haltReason)
+        physics.sweepUpperServo(
+          fromDegrees,
+          toDegrees,
+          ROBOTICS_PHYSICS_LIMITS.stepMicroseconds / 1e6,
+        );
+    },
     advance: (frame) => {
       if (state.haltReason) return read();
       if (

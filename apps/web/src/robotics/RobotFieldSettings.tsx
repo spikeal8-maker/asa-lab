@@ -18,6 +18,7 @@ import { RoboticsNumberField } from './RoboticsNumberField';
 
 /** Metric geometry, tile layout and numerical settings remain separate controls. */
 export function RobotFieldSettings({
+  compactStudio = false,
   world,
   running,
   sourceSchemaVersion,
@@ -26,6 +27,7 @@ export function RobotFieldSettings({
   onPresetApplied,
   onError,
 }: {
+  compactStudio?: boolean;
   world: RoboticsWorldDocument;
   running: boolean;
   sourceSchemaVersion: 2 | 3;
@@ -69,8 +71,8 @@ export function RobotFieldSettings({
   }
   return (
     <>
-      <details className="robotics-settings-group" open>
-        <summary>Размеры и учебная сцена</summary>
+      <details className="robotics-settings-group" open={!compactStudio}>
+        <summary>{compactStudio ? 'Учебная сцена и старт' : 'Размеры и учебная сцена'}</summary>
         <label className="robotics-select-field">
           Учебная сцена
           <select
@@ -101,7 +103,7 @@ export function RobotFieldSettings({
             ))}
           </select>
         </label>
-        <div className="robotics-form-grid">
+        <div className="robotics-form-grid" hidden={compactStudio}>
           {(['widthMeters', 'heightMeters', 'gridMeters'] as const).map((property, index) => (
             <RoboticsNumberField
               key={property}

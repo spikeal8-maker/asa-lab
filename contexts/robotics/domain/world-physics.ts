@@ -1,3 +1,4 @@
+import { obstacleFootprints } from './world-terrain.js';
 import type {
   RoboticsBall,
   RoboticsPoint,
@@ -172,7 +173,7 @@ export function findRoboticsCollision(
     return 'некорректное положение робота';
   const robot = robotRectangle(world, pose);
   if (rectangleBoundaryGap(world, robot) <= 0) return 'граница поля';
-  for (const wall of [...world.field.obstacles].sort(byId))
+  for (const wall of obstacleFootprints(world.field.obstacles).sort(byId))
     if (rectangleGap(robot, wallRectangle(wall)) <= 0) return `препятствие «${wall.id}»`;
   return null;
 }
@@ -191,21 +192,24 @@ function ballBoundaryGap(
 }
 
 /** Validates complete physical/stroke extents; never clips, translates or deletes source objects. */
-export function validateRoboticsWorldGeometry(world: RoboticsWorldDocument): string | null {
+export function validateRoboticsWorldGeometry(
+  world: RoboticsWorldDocument,
+  placement: 'active' | 'library' = 'active',
+): string | null {
   for (const wall of world.field.obstacles)
     if (rectangleBoundaryGap(world, wallRectangle(wall)) < -CONTACT_EPSILON)
       return `Стена «${wall.label ?? wall.id}» выходит за границы поля с учётом поворота.`;
-  if (findRoboticsCollision(world, world.initialPose))
+  if (placement === 'active' && findRoboticsCollision(world, world.initialPose))
     return 'Стартовое положение робота пересекает стену или препятствие.';
-  const robot = robotRectangle(world, world.initialPose);
+  const robot = placement === 'active' ? robotRectangle(world, world.initialPose) : null;
   for (let index = 0; index < world.field.balls.length; index += 1) {
     const ball = world.field.balls[index];
     if (ballBoundaryGap(world, ball, ball.radiusMeters) < -CONTACT_EPSILON)
       return `Мяч «${ball.label ?? ball.id}» выходит за границы поля.`;
-    if (circleRectangle(ball, ball.radiusMeters, robot).gap < -CONTACT_EPSILON)
+    if (robot && circleRectangle(ball, ball.radiusMeters, robot).gap < -CONTACT_EPSILON)
       return `Мяч «${ball.label ?? ball.id}» пересекает стартовое положение робота.`;
     if (
-      world.field.obstacles.some(
+      obstacleFootprints(world.field.obstacles).some(
         (wall) =>
           circleRectangle(ball, ball.radiusMeters, wallRectangle(wall)).gap < -CONTACT_EPSILON,
       )
@@ -549,7 +553,7 @@ export function validateRoboticsBallStates(
     if (
       ballBoundaryGap(world, state, ball.radiusMeters) < -CONTACT_EPSILON ||
       circleRectangle(state, ball.radiusMeters, robot).gap < -CONTACT_EPSILON ||
-      world.field.obstacles.some(
+      obstacleFootprints(world.field.obstacles).some(
         (wall) =>
           circleRectangle(state, ball.radiusMeters, wallRectangle(wall)).gap < -CONTACT_EPSILON,
       )
@@ -619,7 +623,7 @@ export function stepRoboticsPhysics(
       velocityYMetersPerSecond: state.velocityYMetersPerSecond,
     };
   });
-  const walls = [...world.field.obstacles].sort(byId).map(wallRectangle);
+  const walls = obstacleFootprints(world.field.obstacles).sort(byId).map(wallRectangle);
   for (const ball of balls) friction(ball, seconds / 2);
   let pose = initialPose;
   let remaining = seconds;

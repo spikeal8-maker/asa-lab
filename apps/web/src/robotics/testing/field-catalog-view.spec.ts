@@ -39,10 +39,22 @@ describe('Studio field object palette', () => {
     const ids = [
       ...FIELD_CATALOG.map((item) => item.id),
       'stamp-straight',
+      'stamp-straight-inverse',
       'stamp-turn',
-      'stamp-t-junction',
+      'stamp-turn-inverse',
       'stamp-cross',
+      'stamp-cross-inverse',
+      'stamp-t-junction',
+      'stamp-t-junction-inverse',
+      'stamp-diagonal',
+      'stamp-diagonal-inverse',
+      'stamp-edge-corner',
+      'stamp-edge-corner-inverse',
+      'stamp-zone-start',
+      'stamp-zone-checkpoint',
+      'stamp-zone-finish',
     ];
+    expect(fieldCatalogCards('', '', true)).toHaveLength(26);
     expect([...atlas.ids].sort()).toEqual(ids.sort());
     expect(atlas.rows * atlas.columns).toBeGreaterThanOrEqual(ids.length);
     const webp = readFileSync(new URL('../assets/studio-field-catalog.webp', import.meta.url));

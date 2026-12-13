@@ -2,6 +2,16 @@ import type { SVGProps } from 'react';
 
 // Toolbar geometry from the published Studio v29 interface.
 const paths = {
+  lock: <path d="M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3" />,
+  unlock: <path d="M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0m-4 7v3" />,
+  pin: <path d="M7 3h10M9 3v7l-4 4v1h14v-1l-4-4V3m-3 12v7" />,
+  tune: <path d="M4 6h9m4 0h3M4 12h3m4 0h9M4 18h10m4 0h2M15 3v6M9 9v6m7 0v6" />,
+  info: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5m0-9v.5" />
+    </>
+  ),
   rotate: <path d="M3 11a9 9 0 1 1 2.6 7.3M3 5v6h6" />,
   side: <path d="M2 19h20M4 16h16V8H4zM8 5h8" />,
   pencil: <path d="m4 16-1 5 5-1L20 8l-4-4L4 16Zm10-10 4 4" />,

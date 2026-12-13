@@ -12,15 +12,37 @@ export const StudioFieldThumbnail = memo(function StudioFieldThumbnail({
   const { widthMeters: width, heightMeters: height } = field;
   return (
     <span className="studio-field-thumb" aria-hidden="true">
-      <svg width="48" height="44" viewBox={`0 0 ${width} ${height}`}>
+      <svg
+        width="48"
+        height="44"
+        viewBox={`${-width * 0.08} ${-height * 0.08} ${width * 1.16} ${height * 1.16}`}
+      >
         <rect
           width={width}
           height={height}
-          fill="white"
+          fill={field.floorColor ?? '#fafaf6'}
           stroke="#b8c2d5"
-          strokeWidth="2"
+          strokeWidth="0.7"
           vectorEffect="non-scaling-stroke"
         />
+        {Array.from(
+          { length: Math.min(96, Math.ceil(Math.max(width, height) / field.gridMeters)) },
+          (_, i) => {
+            const n = (i + 1) * field.gridMeters;
+            return (
+              <path
+                key={i}
+                d={
+                  (n < width ? 'M ' + n + ' 0 V ' + height : '') +
+                  (n < height ? ' M 0 ' + n + ' H ' + width : '')
+                }
+                stroke="#e0e4e6"
+                strokeWidth="0.3"
+                vectorEffect="non-scaling-stroke"
+              />
+            );
+          },
+        )}
         <g transform={`translate(0 ${height}) scale(1 -1)`}>
           <circle
             cx={initialPose.xMeters}
@@ -47,7 +69,7 @@ export const StudioFieldThumbnail = memo(function StudioFieldThumbnail({
                 key={mark.id}
                 d={`M ${mark.start.xMeters} ${mark.start.yMeters} ${segment} ${mark.end.xMeters} ${mark.end.yMeters}`}
                 stroke={mark.color}
-                strokeWidth={mark.widthMeters}
+                strokeWidth={Math.max(mark.widthMeters, Math.max(width, height) / 235)}
                 fill="none"
               />
             );
@@ -60,6 +82,9 @@ export const StudioFieldThumbnail = memo(function StudioFieldThumbnail({
               width={wall.widthMeters}
               height={wall.heightMeters}
               transform={`rotate(${((wall.headingRadians ?? 0) * 180) / Math.PI} ${wall.xMeters + wall.widthMeters / 2} ${wall.yMeters + wall.heightMeters / 2})`}
+              stroke="#758595"
+              strokeWidth="0.45"
+              vectorEffect="non-scaling-stroke"
               fill={wall.appearance?.color ?? '#9a8775'}
             />
           ))}
