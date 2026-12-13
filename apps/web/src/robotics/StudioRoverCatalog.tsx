@@ -186,7 +186,8 @@ export function StudioRoverCatalog({
   onCenterMass,
   thumbnail,
   editingPlacement,
-  showSearch,
+  search,
+  setSearch,
 }: {
   model: 'user' | 'round';
   settings: StudioRoverSettings | undefined;
@@ -202,7 +203,8 @@ export function StudioRoverCatalog({
   onCenterMass: (visible: boolean) => void;
   thumbnail: Thumbnail;
   editingPlacement: boolean;
-  showSearch: boolean;
+  search: string;
+  setSearch: (text: string) => void;
 }) {
   const [infoSlot, setInfoSlot] = useState<string | null>(null);
   const [collapsedSlot, setCollapsedSlot] = useState<string | null>(null);
@@ -213,7 +215,6 @@ export function StudioRoverCatalog({
   }, [expandedSlot]);
   const [detail, setDetail] = useState<string | null>(null);
   const [category, setCategory] = useState<string>('chassis');
-  const [search, setSearch] = useState('');
   const assembly = useMemo(() => roverInspector(model, settings), [model, settings]);
   const catalog = Array.from(
     new Map(
@@ -221,7 +222,7 @@ export function StudioRoverCatalog({
     ).values(),
   );
   const chassis = assembly.slots.find(({ id }) => id === 'chassis')?.installed ?? null;
-  const needle = (showSearch ? search.trim() : '').toLocaleLowerCase('ru');
+  const needle = search;
   const visible = catalog.filter(
     (part) =>
       !part.hidden &&
@@ -241,7 +242,7 @@ export function StudioRoverCatalog({
     setCollapsedSlot(null);
     setExpandedSlot(null);
     setInfoSlot(null);
-  }, [selectedSlot, pickedPart?.category]);
+  }, [selectedSlot, pickedPart?.category, setSearch]);
   const detailSlots =
     view === 'catalog' && detail
       ? assembly.slots.filter(({ choices }) => choices.some(({ id }) => id === detail))
@@ -558,15 +559,6 @@ export function StudioRoverCatalog({
           )
         : (!shown || floatingCard) && (
             <>
-              {showSearch && (
-                <input
-                  type="search"
-                  aria-label="Найти деталь"
-                  placeholder="Найти деталь"
-                  value={search}
-                  onChange={(event) => setSearch(event.currentTarget.value)}
-                />
-              )}
               {!categoryHost && categorySelect}
               <div
                 className="studio-rover-categories"

@@ -76,6 +76,14 @@ const mobilePresets = [
     description: 'Учебная сборка',
   },
 ] as const;
+const shortName = {
+  user: 'TT',
+  round: 'N20',
+  ev3: 'EV3',
+  'arm-articulated': 'Угловой',
+  'arm-parallel': 'Паралл.',
+  'arm-articulated-long': 'Длинный',
+};
 const ready = [
   ...mobilePresets.slice(0, 2),
   ...MANIPULATOR_PRESETS.filter((item) => item.profile === 'standard'),
@@ -247,7 +255,7 @@ export function StudioAssemblyInspector({
     [active, arm],
   );
   const choices = id === 'arm-articulated-long' || value.arms['arm-articulated-long'] ? all : ready;
-  const query = !rover && showSearch ? librarySearch.trim().toLocaleLowerCase('ru') : '';
+  const query = showSearch ? librarySearch.trim().toLocaleLowerCase('ru') : '';
   const shownChoices = useMemo(
     () =>
       query
@@ -464,6 +472,8 @@ export function StudioAssemblyInspector({
   }
   function choose(next: string) {
     if (running) return;
+    setLibrarySearch('');
+    setShowSearch(false);
     if (next === 'create') return showGarage('create');
     if (next.startsWith('custom-')) {
       changeRobot(openCopy(value, next));
@@ -964,7 +974,9 @@ export function StudioAssemblyInspector({
               title="Найти деталь"
               aria-pressed={showSearch}
               onClick={() => {
-                if (rover) showLibrary('catalog');
+                showLibrary('catalog');
+                setLibrarySearch('');
+                setFocusCard(null);
                 setShowSearch((visible) => !visible);
               }}
             >
@@ -981,14 +993,17 @@ export function StudioAssemblyInspector({
               <span aria-hidden="true">+</span>
             </button>
           </div>
-          {!rover && showSearch && (
+          {showSearch && (
             <input
               type="search"
               className="studio-assembly-search"
               aria-label="Поиск по моделям и деталям"
               placeholder="Поиск по моделям и деталям"
               value={librarySearch}
-              onChange={(event) => setLibrarySearch(event.currentTarget.value)}
+              onChange={(event) => {
+                setFocusCard(null);
+                setLibrarySearch(event.currentTarget.value);
+              }}
             />
           )}
           {libraryView === 'catalog' ? (
@@ -999,6 +1014,7 @@ export function StudioAssemblyInspector({
                     type="button"
                     key={preset.id}
                     data-model={preset.id}
+                    title={preset.label + ' · ' + preset.description}
                     aria-label={'Рассмотреть: ' + preset.label}
                     disabled={running}
                     aria-pressed={!copy && id === preset.id}
@@ -1034,6 +1050,9 @@ export function StudioAssemblyInspector({
                       />
                     )}
                     <strong>{preset.label}</strong>
+                    <span className="studio-assembly-short-name" aria-hidden="true">
+                      {shortName[preset.id]}
+                    </span>
                     <small>{preset.description}</small>
                   </button>
                 ))}
@@ -1195,7 +1214,8 @@ export function StudioAssemblyInspector({
               onCenterMass={setCenterMass}
               thumbnail={partThumbnail}
               editingPlacement={roverMode === 'move'}
-              showSearch={showSearch}
+              search={query}
+              setSearch={setLibrarySearch}
             />
           )}
           {active && rover && (

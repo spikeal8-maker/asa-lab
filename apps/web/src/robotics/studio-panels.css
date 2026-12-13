@@ -405,14 +405,9 @@
   }
   .studio-v29 .studio-assembly-library .studio-assembly-cards {
     display: grid;
-    grid-template-rows: 138px 132px;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: minmax(0, auto);
     gap: 8px;
-    grid-auto-columns: calc(50% - 4px);
-    grid-auto-flow: column;
-    overflow: auto hidden;
-    scrollbar-width: none;
-    scroll-snap-type: x proximity;
   }
   .studio-v29 .studio-assembly-library .studio-assembly-cards > button {
     display: flex;
@@ -423,19 +418,8 @@
     height: 100%;
     padding: 0;
     overflow: hidden;
-    scroll-snap-align: start;
-  }
-  .studio-v29 .studio-assembly-cards:has(button:nth-child(4)) button[data-model='round'] {
-    grid-area: 1/2;
-  }
-  .studio-v29 .studio-assembly-cards:has(button:nth-child(4)) button[data-model='arm-articulated'] {
-    grid-area: 2/1;
-  }
-  .studio-v29 .studio-assembly-cards:has(button:nth-child(4)) button[data-model='arm-parallel'] {
-    grid-area: 2/2;
-  }
-  .studio-v29 .studio-assembly-library .studio-assembly-cards:has(button:only-child) {
-    grid-template-rows: 138px;
+    min-height: 132px;
+    padding-bottom: 4px;
   }
   .studio-v29 .studio-assembly-library .studio-assembly-cards button .studio-assembly-card-preview {
     height: 86px;
@@ -1445,4 +1429,79 @@
   height: 27px;
   font-size: 12px;
   padding: 2px 6px;
+}
+
+.studio-assembly-short-name {
+  display: none;
+}
+@media (min-width: 901px) {
+  /* The Lab EV3 supplements the four Studio presets. Keep every choice in view. */
+  .studio-v29 .studio-assembly-library .studio-assembly-cards > button:nth-child(odd):last-child {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 31% minmax(0, 1fr);
+    grid-template-rows: 1fr 1fr;
+    align-items: end;
+    min-height: 64px;
+    padding: 0;
+  }
+  .studio-v29
+    .studio-assembly-library
+    .studio-assembly-cards
+    > button:nth-child(odd):last-child
+    .studio-assembly-card-preview {
+    grid-row: 1 / 3;
+    height: 62px;
+    min-height: 0;
+  }
+  .studio-assembly-cards > button:nth-child(odd):last-child canvas {
+    height: 100%;
+  }
+  .studio-assembly-cards > button:nth-child(odd):last-child small {
+    align-self: start;
+  }
+}
+@media (max-width: 900px) {
+  .studio-v29 .studio-assembly-library .studio-assembly-cards {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-auto-flow: row;
+    gap: 3px;
+    overflow: visible;
+  }
+  .studio-v29 .studio-assembly-library .studio-assembly-cards:has(> :nth-child(6)) {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .studio-v29 .studio-assembly-library .studio-assembly-cards > button {
+    display: grid;
+    grid-template: 36px 16px / minmax(0, 1fr);
+    min-width: 0;
+    height: 56px;
+    text-align: center;
+    padding: 1px;
+    border-radius: 6px;
+  }
+  .studio-v29 .studio-assembly-cards .studio-assembly-card-preview,
+  .studio-v29 .studio-assembly-cards canvas {
+    grid-area: 1 / 1;
+    height: 36px;
+  }
+  .studio-v29 .studio-assembly-cards .studio-assembly-current-preset {
+    top: 1px;
+    right: 1px;
+    width: 13px;
+    height: 13px;
+  }
+  .studio-v29 .studio-assembly-cards :is(strong, small) {
+    display: none;
+  }
+  .studio-assembly-short-name {
+    display: block;
+    font-weight: 600;
+    font-size: clamp(10px, 2.85vw, 12px);
+    line-height: 16px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
 }
