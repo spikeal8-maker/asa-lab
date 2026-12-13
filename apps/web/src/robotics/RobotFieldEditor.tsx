@@ -8,6 +8,7 @@ import {
   InspectorGrip,
   StudioFieldOptions,
   StudioObjectCard,
+  StudioImageCard,
   StudioServo,
   useStudioInspector,
 } from './StudioPanels';
@@ -590,6 +591,13 @@ export function RobotFieldEditor({
     world.field.balls.find((item) => selection === 'ball:' + item.id) ??
     world.field.bodies?.find((item) => selection === 'body:' + item.id) ??
     world.field.obstacles.find((item) => selection === 'wall:' + item.id);
+  const selectedImage =
+    studioMode && objectEditorOpen && !previewItem
+      ? world.field.visuals?.find(
+          (item) => item.kind === 'image' && selection === 'decoration:' + item.id,
+        )
+      : undefined;
+  const replaceImage = useRef<string | undefined>(undefined);
   const currentCard =
     previewItem ??
     (objectEditorOpen && pickedItem?.appearance
@@ -603,15 +611,19 @@ export function RobotFieldEditor({
   const catalogViewport = useRef<HTMLDivElement>(null);
   const [atlasUnavailable, setAtlasUnavailable] = useState(false);
   const studioCatalog = studioMode;
+  const [trackQuery, setTrackQuery] = useState('');
   const catalogCards: readonly CatalogCard[] = useMemo(
     () =>
       dockTab === 'tracks'
-        ? TRACK_CARDS
+        ? TRACK_CARDS.filter((item) =>
+            item.label.toLowerCase().includes(trackQuery.trim().toLowerCase()),
+          )
         : fieldCatalogCards(catalogCategory, catalogSearch, studioCatalog),
-    [catalogCategory, catalogSearch, dockTab, studioCatalog],
+    [catalogCategory, catalogSearch, dockTab, studioCatalog, trackQuery],
   );
   useEffect(() => {
-    if (searchOpen && dockTab === 'objects') searchInput.current?.focus({ preventScroll: true });
+    if (searchOpen && (dockTab === 'objects' || dockTab === 'tracks'))
+      searchInput.current?.focus({ preventScroll: true });
   }, [searchOpen, dockTab]);
   useEffect(() => {
     const viewport = catalogViewport.current;
@@ -623,6 +635,8 @@ export function RobotFieldEditor({
     searchButton.current?.focus({ preventScroll: true });
   }
   const [fieldSettingsOpen, setFieldSettingsOpen] = useState(false);
+  const [penWidth, setPenWidth] = useState(20);
+  const [penColor, setPenColor] = useState('#1e293b');
   const [tracePoints, setTracePoints] = useState<RoboticsPoint[]>([]);
   const [traceCursor, setTraceCursor] = useState<RoboticsPoint | null>(null);
   const [draft, setDraft] = useState<RoboticsWorldDocument | null>(null);
@@ -1116,8 +1130,8 @@ export function RobotFieldEditor({
         label: 'Линия',
         start: points[i - 1]!,
         end: points[i]!,
-        widthMeters: 0.02,
-        color: '#1e293b',
+        widthMeters: studioMode ? penWidth / 1000 : 0.02,
+        color: studioMode ? penColor : '#1e293b',
         ...(groupId ? { groupId, groupPivot: points[0]! } : {}),
       };
       next = {
@@ -1165,6 +1179,7 @@ export function RobotFieldEditor({
       const id = nextRoboticsObjectId(world, 'curve');
       const curve: RoboticsFloorMark = {
         ...createRoboticsCurve(id, tracePoints[0]!),
+        ...(studioMode ? { widthMeters: penWidth / 1000, color: penColor } : {}),
         start: tracePoints[0]!,
         control: tracePoints[1]!,
         end: point,
@@ -1185,7 +1200,7 @@ export function RobotFieldEditor({
     }
   }
 
-  async function addImageFile(file: File) {
+  async function addImageFile(file: File, replaceId?: string) {
     if (running) return;
     const sourceWorld = world;
     try {
@@ -1194,15 +1209,37 @@ export function RobotFieldEditor({
         setError('Поле изменилось во время загрузки картинки. Выберите файл повторно.');
         return;
       }
-      const visual = createImageVisual(sourceWorld, result.data, result.width, result.height);
+      const visual = createImageVisual(
+        sourceWorld,
+        result.data,
+        result.width,
+        result.height,
+        studioMode ? file.name : undefined,
+      );
+      if (
+        replaceId &&
+        !sourceWorld.field.visuals?.some((item) => item.kind === 'image' && item.id === replaceId)
+      )
+        return;
       const next = {
         ...world,
         field: {
           ...world.field,
-          visuals: [...(world.field.visuals ?? []), visual],
+          visuals: replaceId
+            ? (sourceWorld.field.visuals ?? []).map((item) =>
+                item.id === replaceId ? { ...visual, id: replaceId } : item,
+              )
+            : [...(world.field.visuals ?? []), visual],
         },
       };
-      if (commit(next)) selectAdded(('decoration:' + visual.id) as RoboticsObjectKey);
+      if (commit(next)) {
+        selectAdded(('decoration:' + (replaceId ?? visual.id)) as RoboticsObjectKey);
+        if (studioMode) {
+          setSearchOpen(false);
+          setTrackQuery('');
+          setDockTab('tracks');
+        }
+      }
     } catch (error) {
       fail(error);
     }
@@ -1319,6 +1356,7 @@ export function RobotFieldEditor({
     }
     if (tool !== 'select') {
       event.preventDefault();
+      if (tool === 'line' || tool === 'curve') canvasRef.current?.focus({ preventScroll: true });
       if (event.pointerType === 'touch') {
         // A first touch can still become a two-finger camera gesture. Place or
         // add a trace point only after a completed single-finger tap.
@@ -1810,6 +1848,22 @@ export function RobotFieldEditor({
     !observation && !studioAssembly && Boolean(renderDraft || ghost || tracePoints.length);
   const topSvg = !studioAssembly && topView && (!spatialReady || editingPreview);
   const spatialDraft = topView && studioAssembly && !topMove ? renderDraft : null;
+  const drawingStroke = useMemo(
+    () =>
+      !observation &&
+      studioMode &&
+      topView &&
+      (tool === 'line' || tool === 'curve') &&
+      tracePoints.length > 0
+        ? {
+            curve: tool === 'curve',
+            points: traceCursor ? [...tracePoints, traceCursor] : tracePoints,
+            width: penWidth / 1000,
+            color: penColor,
+          }
+        : null,
+    [observation, studioMode, topView, tool, tracePoints, traceCursor, penWidth, penColor],
+  );
   const pixelsPerMeter = cameraControl.camera?.pixelsPerMeter ?? fitScale;
   const scaleMeters = [10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001].find(
     (value) => value * pixelsPerMeter <= Math.min(84, cameraControl.viewport.width - 32),
@@ -1871,7 +1925,10 @@ export function RobotFieldEditor({
       title="Загрузить изображение PNG, JPEG или WebP"
       disabled={running}
       aria-label="Добавить изображение"
-      onClick={() => imageInputRef.current?.click()}
+      onClick={() => {
+        replaceImage.current = undefined;
+        imageInputRef.current?.click();
+      }}
     >
       <FieldPanelIcon name="image" />
       <span>Картинка</span>
@@ -1940,7 +1997,8 @@ export function RobotFieldEditor({
         onChange={(event) => {
           const file = event.currentTarget.files?.[0];
           event.currentTarget.value = '';
-          if (file) void addImageFile(file);
+          if (file) void addImageFile(file, replaceImage.current);
+          replaceImage.current = undefined;
         }}
       />
       <input
@@ -1966,6 +2024,12 @@ export function RobotFieldEditor({
     releaseDrag();
     clearTrace();
     setPlacement(null);
+    if (
+      studioMode &&
+      !topView &&
+      (kind === 'line' || kind === 'curve' || kind === 'stamp' || kind === 'text')
+    )
+      setFitTemplate(true);
     setFieldView('top');
     setTool(kind);
     setSelection(null);
@@ -2480,7 +2544,10 @@ export function RobotFieldEditor({
                     else clearTrace();
                   }}
                   draftStroke={
-                    !observation && (tool === 'line' || tool === 'curve') && tracePoints.length
+                    !observation &&
+                    !drawingStroke &&
+                    (tool === 'line' || tool === 'curve') &&
+                    tracePoints.length
                       ? { kind: tool, points: tracePoints, cursor: traceCursor }
                       : null
                   }
@@ -2506,6 +2573,7 @@ export function RobotFieldEditor({
                     roundRobot={roundRobot}
                     studioAssembly={studioAssembly}
                     autoFrameField={studioMode}
+                    stroke={drawingStroke}
                     state={spatialDraft ? previewState : state}
                     distance={topView && renderDraft ? previewDistance : distance}
                     showGrid={showGrid}
@@ -2598,6 +2666,49 @@ export function RobotFieldEditor({
                 </span>
               </div>
             ) : null}
+            {active && !running && drawingStroke && (
+              <div className="studio-finish-stroke" role="group" aria-label="Рисование на поле">
+                {tool === 'line' && (
+                  <button type="button" disabled={tracePoints.length < 2} onClick={finishTrace}>
+                    Завершить линию
+                  </button>
+                )}
+                <button type="button" onClick={() => chooseDrawingTool('select')}>
+                  Отмена
+                </button>
+              </div>
+            )}
+            {active && !observation && !running && selectedImage && (
+              <StudioImageCard
+                key={selectedImage.id}
+                image={selectedImage}
+                field={world.field}
+                onEdit={(next) =>
+                  commit({
+                    ...world,
+                    field: {
+                      ...world.field,
+                      visuals: (world.field.visuals ?? []).map((image) =>
+                        image === selectedImage ? next : image,
+                      ),
+                    },
+                  })
+                }
+                onRemove={() => {
+                  remove();
+                  setDockTab('tracks');
+                }}
+                onReplace={() => {
+                  replaceImage.current = selectedImage.id;
+                  imageInputRef.current?.click();
+                }}
+                onClose={() => {
+                  setSelection(null);
+                  setObjectEditorOpen(false);
+                  if (dockTab === 'properties') setDockTab('tracks');
+                }}
+              />
+            )}
             {active && studioMode && !observation && !running && currentCard && (
               <StudioObjectCard
                 key={previewItem?.id ?? selection}
@@ -2696,7 +2807,6 @@ export function RobotFieldEditor({
                   setTool('select');
                   setDockTab('objects');
                   setFitTemplate(true);
-                  if (mobileDock) mobileDock.setCollapsed(true);
                   return true;
                 }}
               />
@@ -2772,6 +2882,9 @@ export function RobotFieldEditor({
                 aria-controls="robotics-field-dock-catalog"
                 onClick={() => {
                   setFieldSettingsOpen(false);
+                  setSearchOpen(false);
+                  setTrackQuery('');
+                  setCatalogSearch('');
                   setDockTab('objects');
                 }}
               >
@@ -2786,6 +2899,9 @@ export function RobotFieldEditor({
                 aria-controls="robotics-field-dock-catalog"
                 onClick={() => {
                   setFieldSettingsOpen(false);
+                  setSearchOpen(false);
+                  setTrackQuery('');
+                  setCatalogSearch('');
                   setDockTab('tracks');
                 }}
               >
@@ -2905,6 +3021,112 @@ export function RobotFieldEditor({
                   ×
                 </button>
               </div>
+              {studioMode && dockTab === 'tracks' && (
+                <div className="studio-track-tools" role="toolbar" aria-label="Рисование трассы">
+                  {searchOpen ? (
+                    <input
+                      type="search"
+                      ref={searchInput}
+                      aria-label="Поиск по трассе"
+                      value={trackQuery}
+                      onChange={(e) => setTrackQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.stopPropagation();
+                          setTrackQuery('');
+                          setSearchOpen(false);
+                        }
+                      }}
+                    />
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        title="Кривая"
+                        aria-label="Рисовать кривую"
+                        aria-pressed={tool === 'curve'}
+                        disabled={running || !extended}
+                        onClick={() => chooseDrawingTool('curve')}
+                      >
+                        <StudioIcon name="pencil" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Линия"
+                        aria-label="Рисовать линию"
+                        aria-pressed={tool === 'line'}
+                        disabled={running}
+                        onClick={() => chooseDrawingTool('line')}
+                      >
+                        <FieldPanelIcon name="trace" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Ластик"
+                        aria-label="Стереть разметку"
+                        aria-pressed={pointAction === 'erase'}
+                        disabled={running}
+                        onClick={() => {
+                          chooseDrawingTool('select');
+                          setPointAction(pointAction === 'erase' ? undefined : 'erase');
+                        }}
+                      >
+                        <StudioIcon name="erase" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Текст"
+                        aria-label="Надпись на трассе"
+                        aria-pressed={tool === 'text'}
+                        disabled={running}
+                        onClick={() => chooseDrawingTool('text')}
+                      >
+                        Т
+                      </button>
+                      <label>
+                        <input
+                          type="number"
+                          step={1}
+                          min={5}
+                          max={200}
+                          disabled={running}
+                          aria-label="Толщина линии трассы, мм"
+                          defaultValue={penWidth}
+                          onChange={(e) => {
+                            const el = e.currentTarget;
+                            if (el.validity.valid && Number.isFinite(el.valueAsNumber))
+                              setPenWidth(el.valueAsNumber);
+                          }}
+                          onBlur={(e) => {
+                            e.currentTarget.value = String(penWidth);
+                          }}
+                        />{' '}
+                        мм
+                      </label>
+                      <input
+                        type="color"
+                        aria-label="Цвет линии трассы"
+                        title="Цвет линии"
+                        value={penColor}
+                        disabled={running}
+                        onChange={(e) => setPenColor(e.target.value)}
+                      />
+                      {imageButton}
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    title="Поиск"
+                    aria-label={searchOpen ? 'Закрыть поиск по трассе' : 'Найти на трассе'}
+                    onClick={() => {
+                      setTrackQuery('');
+                      setSearchOpen(!searchOpen);
+                    }}
+                  >
+                    <FieldPanelIcon name="search" />
+                  </button>
+                </div>
+              )}
               {dockTab === 'objects' && (
                 <div
                   className="studio-field-filters"
@@ -3090,9 +3312,11 @@ export function RobotFieldEditor({
                     {maxed
                       ? 'Лимит элементов достигнут'
                       : tool === 'line'
-                        ? 'Щелкните точки линии, правой кнопкой мыши или Enter завершите. Esc отменит.'
+                        ? studioMode
+                          ? 'Укажите точки и выберите «Завершить линию».'
+                          : 'Щелкните точки линии, правой кнопкой мыши или Enter завершите. Esc отменит.'
                         : tool === 'curve'
-                          ? 'Кривая: начало → точка изгиба → конец (три щелчка).'
+                          ? 'Укажите начало, точку изгиба и конец кривой.'
                           : 'Выбран: ' + selectedTool.label + '. Нажмите на поле.'}
                   </span>
                   {tool !== 'line' && tool !== 'curve' ? (
@@ -3144,6 +3368,17 @@ export function RobotFieldEditor({
               {studioMode && (
                 <StudioFieldOptions
                   field={world.field}
+                  onSize={(widthMeters, heightMeters) =>
+                    commit({
+                      ...world,
+                      field: { ...world.field, widthMeters, heightMeters },
+                      initialPose: {
+                        ...world.initialPose,
+                        xMeters: widthMeters / 2,
+                        yMeters: heightMeters / 2,
+                      },
+                    })
+                  }
                   running={running}
                   showGrid={showGrid}
                   onGrid={onShowGridChange}
@@ -3154,8 +3389,9 @@ export function RobotFieldEditor({
                   onEdit={(field) => commit({ ...world, field })}
                 />
               )}
-              {quickSave && <div className="robotics-field-file-actions">{imageButton}</div>}
+
               <RobotFieldSettings
+                compactStudio={studioMode}
                 world={world}
                 running={running}
                 sourceSchemaVersion={sourceSchemaVersion}

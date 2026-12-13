@@ -131,6 +131,7 @@ export interface RoboticsFieldDecoration extends RoboticsPoint {
   readonly text?: string;
   /** Browser-resized PNG/JPEG/WebP data only; small enough for account project saves. */
   readonly imageData?: string;
+  readonly imageOpacity?: number;
 }
 export type RoboticsCurveMark = Extract<RoboticsFloorMark, { readonly kind: 'curve' }>;
 export type RoboticsObjectKey =
@@ -822,7 +823,20 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
                 )
               )
                 throw new Error('Картинка должна быть PNG, JPEG или WebP до 180 КБ.');
-              return { ...shape, imageData: visual.imageData };
+              return {
+                ...shape,
+                imageData: visual.imageData,
+                ...(visual.imageOpacity === undefined
+                  ? {}
+                  : {
+                      imageOpacity: bounded(
+                        visual.imageOpacity,
+                        'непрозрачность изображения',
+                        0,
+                        1,
+                      ),
+                    }),
+              };
             }
             return shape;
           },

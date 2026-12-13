@@ -13,6 +13,7 @@ import {
 import {
   createFieldSpatialScene,
   type SpatialPlacement,
+  type FieldStroke,
   createRobotSpatialScene,
   SPATIAL_FIELD_BACKGROUND,
 } from './field-spatial-scene';
@@ -463,6 +464,7 @@ interface SpatialViewProps {
   onSelect?: ((key: RoboticsObjectKey) => void) | undefined;
   edit?: SpatialEdit | undefined;
   placementPreview?: SpatialPlacement | null;
+  stroke?: FieldStroke | null;
   topMove?: SpatialObjectPreview | null;
   topProjection?: { camera: FieldCamera; viewport: FieldViewport } | undefined;
   onReady?: ((ready: boolean) => void) | undefined;
@@ -487,6 +489,7 @@ interface SceneProps {
   onSelect: SpatialViewProps['onSelect'];
   edit: SpatialViewProps['edit'];
   placementPreview: SpatialPlacement | null;
+  stroke: FieldStroke | null;
   topMove: SpatialObjectPreview | null;
   topProjection: SpatialViewProps['topProjection'];
   onReady: SpatialViewProps['onReady'];
@@ -992,6 +995,7 @@ function createViewport(
       selection,
       view === 'top' ? getProps().topMove : preview,
     );
+    drawing?.setStroke(view === 'top' ? getProps().stroke : null);
     if (getProps().subject === 'field')
       drawing?.setPlacementPreview(
         view === 'orbit' || view === 'top' ? getProps().placementPreview : null,
@@ -1300,6 +1304,7 @@ export default function RobotFieldSpatialView({
   onSelect,
   edit,
   placementPreview = null,
+  stroke = null,
   topMove = null,
   topProjection,
   onReady,
@@ -1324,6 +1329,7 @@ export default function RobotFieldSpatialView({
     onSelect,
     edit,
     placementPreview,
+    stroke,
     topMove,
     topProjection,
     onReady,
@@ -1346,6 +1352,7 @@ export default function RobotFieldSpatialView({
     onSelect,
     edit,
     placementPreview,
+    stroke,
     topMove,
     topProjection,
     onReady,
@@ -1417,6 +1424,7 @@ export default function RobotFieldSpatialView({
     active,
     Boolean(edit),
     placementPreview,
+    stroke,
     topMove,
     topProjection,
     subject,

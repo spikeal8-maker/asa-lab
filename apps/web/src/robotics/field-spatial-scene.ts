@@ -14,6 +14,7 @@ import {
   createRoboticsWorldDocument,
   extendRoboticsWorld,
   type RoboticsFloorMark,
+  type RoboticsPoint,
 } from '@asa-lab/robotics/world-document';
 import {
   createRoboticsTileStamp,
@@ -194,7 +195,13 @@ function createDecorations(
       const item = addMesh(
         group,
         new THREE.PlaneGeometry(width, height),
-        new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, clippingPlanes }),
+        new THREE.MeshBasicMaterial({
+          map,
+          transparent: true,
+          opacity: visual.kind === 'image' ? (visual.imageOpacity ?? 1) : 1,
+          depthWrite: false,
+          clippingPlanes,
+        }),
       );
       item.renderOrder = DECORATION_ORDER + index * 2;
     } else {
@@ -535,6 +542,12 @@ function createBall({
   return group;
 }
 
+export type FieldStroke = {
+  points: readonly RoboticsPoint[];
+  curve: boolean;
+  color: string;
+  width: number;
+};
 export type SpatialPlacement = {
   key: RoboticsObjectKey;
   valid: boolean;
@@ -1224,6 +1237,44 @@ export function createFieldSpatialScene(
     placementPreview = null;
   }
 
+  // The pending path belongs to the viewport. It must not move objects, be picked
+  // as a saved mark, or affect line sensors before the drawing is committed.
+  const pen = new THREE.Group();
+  pen.name = 'field-stroke-preview';
+  scene.add(pen);
+  let currentStroke: FieldStroke | null = null;
+  function setStroke(stroke: FieldStroke | null) {
+    if (currentStroke === stroke) return;
+    currentStroke = stroke;
+    disposeSpatialResources(pen);
+    if (!stroke) return;
+    const points = stroke.points.map((p) => new THREE.Vector2(p.xMeters, p.yMeters));
+    const first = points[0];
+    if (!first) return;
+    const path =
+      stroke.curve && points[1] && points[2]
+        ? new THREE.QuadraticBezierCurve(first, points[1], points[2]).getPoints(32)
+        : points;
+    const material = new THREE.MeshBasicMaterial({
+      color: stroke.color,
+      transparent: true,
+      opacity: 0.86,
+      depthWrite: false,
+      depthTest: false,
+      clippingPlanes,
+      side: THREE.DoubleSide,
+    });
+    if (path.length > 1) {
+      const segment = addMesh(pen, markMesh(path, stroke.width), material);
+      segment.renderOrder = DECORATION_ORDER + 500;
+    }
+    const node = new THREE.CircleGeometry(Math.max(0.008, stroke.width / 2), 16);
+    for (const pt of points) {
+      const dot = addMesh(pen, node, material, pt.x, pt.y, GROUND * 2);
+      dot.renderOrder = DECORATION_ORDER + 501;
+    }
+  }
+
   function setPlacementPreview(placement: SpatialPlacement | null): void {
     if (!placement) {
       clearPlacementPreview();
@@ -1341,6 +1392,7 @@ export function createFieldSpatialScene(
     poseAssembly: (value: StudioAssemblyDocument) => updateStudioRobotPose(robot, value),
     applySnapshot,
     setPlacementPreview,
+    setStroke,
     readPlacementPreview: () => placementPreview,
     readFocus,
     pick,
@@ -1441,6 +1493,7 @@ export function createRobotSpatialScene(
     },
     applySnapshot: (state) => updateStudioRobotWheels(robot, state),
     setPlacementPreview: () => {},
+    setStroke: () => {},
     readPlacementPreview: () => null,
     readFocus: (_key: RoboticsObjectKey, target: THREE.Vector3) => {
       bounds.setFromObject(robot);

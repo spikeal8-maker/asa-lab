@@ -1,14 +1,17 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { fitFieldImage } from './field-files';
 import { FieldPanelIcon } from './FieldPanelIcon';
 import { RoboticsNumberField } from './RoboticsNumberField';
 import {
   ROBOTICS_BODY_LIMITS,
+  ROBOTICS_FIELD_LIMITS,
   ROBOTICS_OBJECT_MATERIALS,
   type RoboticsObjectMaterial,
 } from '@asa-lab/robotics/world-document';
 import type { FieldCatalogItem } from './field-object-presets';
 import type {
   RoboticsWorldDocument,
+  RoboticsFieldDecoration,
   RoboticsBall,
   RoboticsBody,
   RoboticsRectObstacle,
@@ -104,6 +107,158 @@ export function StudioServo({
   );
 }
 
+export function StudioImageCard({
+  image,
+  field,
+  onEdit,
+  onClose,
+  onRemove,
+  onReplace,
+}: {
+  image: RoboticsFieldDecoration;
+  field: RoboticsWorldDocument['field'];
+  onEdit: (image: RoboticsFieldDecoration) => boolean;
+  onClose: () => void;
+  onRemove: () => void;
+  onReplace: () => void;
+}) {
+  const [more, setMore] = useState(false);
+  const [error, setError] = useState('');
+  const { widthMeters: w, heightMeters: h, xMeters: x, yMeters: y } = image;
+  const angle = image.rotationRadians ?? 0;
+  const patch = (values: Partial<RoboticsFieldDecoration>) => {
+    setError('');
+    return onEdit({ ...image, ...values });
+  };
+  const resized = (widthMeters: number, heightMeters: number) =>
+    patch({
+      widthMeters,
+      heightMeters,
+      xMeters: Math.max(0, Math.min(field.widthMeters - widthMeters, x + (w - widthMeters) / 2)),
+      yMeters: Math.max(0, Math.min(field.heightMeters - heightMeters, y + (h - heightMeters) / 2)),
+    });
+  const rotate = (degrees: number) => {
+    const raw = (degrees * Math.PI) / 180;
+    return patch({ rotationRadians: Math.atan2(Math.sin(raw), Math.cos(raw)) });
+  };
+  const fit = () => {
+    try {
+      patch(fitFieldImage(field, w, h, angle));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  return (
+    <aside
+      className="studio-object-card studio-image-card"
+      aria-label="Изображение поля"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          onClose();
+        }
+      }}
+    >
+      <header>
+        <FieldPanelIcon name="image" />
+        <strong title={image.label}>{image.label ?? 'Изображение'}</strong>
+        <button
+          type="button"
+          aria-label="Положение и прозрачность"
+          title="Положение и прозрачность"
+          aria-expanded={more}
+          onClick={() => setMore(!more)}
+        >
+          <StudioIcon name="measure" />
+        </button>
+        <button
+          type="button"
+          aria-label="Удалить изображение"
+          title="Удалить изображение"
+          onClick={onRemove}
+        >
+          <FieldPanelIcon name="remove" />
+        </button>
+        <button type="button" aria-label="Закрыть карточку изображения" onClick={onClose}>
+          ×
+        </button>
+      </header>
+      <div className="studio-image-size">
+        <RoboticsNumberField
+          label="Ширина, м"
+          min={0.02}
+          max={field.widthMeters}
+          value={w}
+          onCommit={(value) => resized(value, h)}
+        />
+        <RoboticsNumberField
+          label="Длина, м"
+          min={0.02}
+          max={field.heightMeters}
+          value={h}
+          onCommit={(value) => resized(w, value)}
+        />
+        <RoboticsNumberField
+          label="Угол, °"
+          min={-360}
+          max={360}
+          step={1}
+          value={(angle * 180) / Math.PI}
+          onCommit={rotate}
+        />
+      </div>
+      {more && (
+        <div className="studio-image-size">
+          <RoboticsNumberField
+            label="X, см"
+            min={0}
+            max={Math.max(0, (field.widthMeters - w) * 100)}
+            value={x * 100}
+            onCommit={(v) => patch({ xMeters: v / 100 })}
+          />
+          <RoboticsNumberField
+            label="Y, см"
+            min={0}
+            max={Math.max(0, (field.heightMeters - h) * 100)}
+            value={y * 100}
+            onCommit={(v) => patch({ yMeters: v / 100 })}
+          />
+          <RoboticsNumberField
+            label="Непрозр., %"
+            min={0}
+            max={100}
+            step={1}
+            value={(image.imageOpacity ?? 1) * 100}
+            onCommit={(v) => patch({ imageOpacity: v / 100 })}
+          />
+        </div>
+      )}
+      {error && <p role="alert">{error}</p>}
+      <footer>
+        <button type="button" aria-label="Вписать изображение" title="Вписать" onClick={fit}>
+          <StudioIcon name="fit" />
+        </button>
+        <button
+          type="button"
+          aria-label="Повернуть изображение на 90°"
+          title="Повернуть на 90°"
+          onClick={() => rotate((angle * 180) / Math.PI + 90)}
+        >
+          <StudioIcon name="rotate" />
+        </button>
+        <button
+          type="button"
+          aria-label="Заменить изображение"
+          title="Заменить"
+          onClick={onReplace}
+        >
+          <FieldPanelIcon name="upload" />
+        </button>
+      </footer>
+    </aside>
+  );
+}
+
 const floorFinishes = [
   ['#ffffff', 'Белый матовый'],
   ['#dedfe3', 'Светло-серый'],
@@ -112,6 +267,7 @@ const floorFinishes = [
 
 export function StudioFieldOptions({
   field,
+  onSize,
   onEdit,
   running,
   showGrid,
@@ -122,7 +278,8 @@ export function StudioFieldOptions({
   onRadius,
 }: {
   field: RoboticsWorldDocument['field'];
-  onEdit: (field: RoboticsWorldDocument['field']) => void;
+  onSize: (width: number, height: number) => boolean;
+  onEdit: (field: RoboticsWorldDocument['field']) => boolean;
   running: boolean;
   showGrid: boolean;
   onGrid: (value: boolean) => void;
@@ -132,38 +289,73 @@ export function StudioFieldOptions({
   onRadius: (value: number) => void;
 }) {
   const color = field.floorColor?.toLowerCase();
+  const customColor = useRef<HTMLInputElement>(null);
   return (
     <div className="studio-field-options">
-      <fieldset disabled={running}>
-        <legend>Поверхность</legend>
-        <div className="studio-finish-row">
-          {floorFinishes.map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              aria-label={label}
-              title={label}
-              aria-pressed={color === value}
-              style={{ background: value }}
-              onClick={() => onEdit({ ...field, floorColor: value })}
-            />
-          ))}
-          <label title="Свой цвет поля">
-            <input
-              type="color"
-              aria-label="Свой цвет поля"
-              value={color ?? '#ffffff'}
-              onChange={(event) => onEdit({ ...field, floorColor: event.target.value })}
-            />
-          </label>
+      <fieldset className="studio-field-size" disabled={running}>
+        <legend>Размер поля</legend>
+        <div className="studio-field-metric">
+          <RoboticsNumberField
+            label="Ширина поля"
+            unit="м"
+            value={field.widthMeters}
+            {...ROBOTICS_FIELD_LIMITS.widthMeters}
+            onCommit={(value) => onSize(value, field.heightMeters)}
+          />
+          <RoboticsNumberField
+            label="Высота поля"
+            unit="м"
+            value={field.heightMeters}
+            {...ROBOTICS_FIELD_LIMITS.heightMeters}
+            onCommit={(value) => onSize(field.widthMeters, value)}
+          />
         </div>
-        <span>
-          {floorFinishes.find(([value]) => value === color)?.[1] ??
-            (color ? 'Свой цвет' : 'Цвет покрытия')}
-        </span>
+        <div className="studio-grid-steps">
+          {[1.2, 2.4, 5].map((w) => (
+            <button
+              key={w}
+              type="button"
+              aria-pressed={field.widthMeters === w && field.heightMeters === w}
+              onClick={() => {
+                if (field.widthMeters !== w || field.heightMeters !== w) onSize(w, w);
+              }}
+            >
+              {w.toLocaleString('ru-RU')} × {w.toLocaleString('ru-RU')} м
+            </button>
+          ))}
+        </div>
+        <label className="studio-field-finish">
+          Поверхность
+          <select
+            aria-label="Цвет поверхности"
+            value={floorFinishes.find(([value]) => value === color)?.[0] ?? 'custom'}
+            onChange={(event) => {
+              if (event.target.value !== 'custom')
+                onEdit({ ...field, floorColor: event.target.value });
+              else customColor.current?.click();
+            }}
+          >
+            {floorFinishes.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+            <option value="custom">Свой цвет</option>
+          </select>
+          <input
+            type="color"
+            ref={customColor}
+            aria-label="Свой цвет поля"
+            value={color ?? '#ffffff'}
+            onChange={(event) => onEdit({ ...field, floorColor: event.target.value })}
+          />
+        </label>
       </fieldset>
-      <fieldset>
-        <legend>Сетка и привязка</legend>
+      <details className="studio-grid-section" open>
+        <summary>
+          <FieldPanelIcon name="snap" />
+          Сетка и привязка
+        </summary>
         <label>
           <input
             type="checkbox"
@@ -172,19 +364,31 @@ export function StudioFieldOptions({
           />
           Показывать сетку
         </label>
-        <div className="studio-grid-steps">
-          {[10, 30, 50].map((step) => (
-            <button
-              key={step}
-              type="button"
-              aria-pressed={field.gridMeters === step / 100}
-              disabled={running}
-              onClick={() => onEdit({ ...field, gridMeters: step / 100 })}
-            >
-              {step} × {step} см
-            </button>
-          ))}
-        </div>
+        <label>
+          Ячейка
+          <select
+            aria-label="Ячейка сетки"
+            disabled={running}
+            value={field.gridMeters}
+            onChange={(e) => onEdit({ ...field, gridMeters: Number(e.target.value) })}
+          >
+            {[...new Set([0.1, 0.3, 0.5, field.gridMeters])]
+              .sort((a, b) => a - b)
+              .map((v) => (
+                <option key={v} value={v}>
+                  {Number((v * 100).toFixed(3))} × {Number((v * 100).toFixed(3))} см
+                </option>
+              ))}
+          </select>
+        </label>
+        <RoboticsNumberField
+          label="Свой шаг, см"
+          disabled={running}
+          value={field.gridMeters * 100}
+          min={2}
+          max={50}
+          onCommit={(value) => onEdit({ ...field, gridMeters: value / 100 })}
+        />
         <div className="studio-snap-radius">
           <label title="Удерживайте Alt для свободного перемещения">
             <input
@@ -207,7 +411,7 @@ export function StudioFieldOptions({
             <option value={0.02}>2 см</option>
           </select>
         </div>
-      </fieldset>
+      </details>
     </div>
   );
 }

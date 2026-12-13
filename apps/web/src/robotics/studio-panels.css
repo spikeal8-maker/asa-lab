@@ -1720,3 +1720,247 @@
     box-shadow: 0 6px 18px #25344f26;
   }
 }
+
+.studio-v29 .studio-image-card {
+  width: min(284px, calc(100% - 14px));
+}
+.studio-v29 .studio-image-size,
+.studio-v29 .studio-field-metric {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 6px 8px;
+}
+.studio-v29 .studio-field-metric {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 0;
+}
+.studio-v29 :is(.studio-image-size, .studio-field-metric) .robotics-number-field {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  font-size: 11px;
+}
+.studio-v29 :is(.studio-image-size, .studio-field-metric) .robotics-number-field > span {
+  display: flex;
+  gap: 3px;
+  color: #52678b;
+  font-size: 11px;
+}
+.studio-v29
+  :is(.studio-image-size, .studio-field-metric, .studio-grid-section)
+  input[type='number'],
+.studio-v29 .studio-field-options select {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  height: 27px;
+  padding: 2px 6px;
+  background: white;
+  color: #243453;
+  border: 1px solid #dfe5f0;
+  border-radius: 6px;
+  font:
+    500 12px/1.3 Inter,
+    'Segoe UI',
+    sans-serif;
+}
+.studio-v29 .studio-field-options .studio-field-finish {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 26px;
+  gap: 6px;
+}
+.studio-v29 .studio-field-options .studio-field-finish input {
+  min-width: 0;
+  padding: 2px;
+  width: 26px;
+}
+.studio-v29 .studio-field-options .studio-field-size {
+  gap: 6px;
+  display: grid;
+}
+.studio-v29 .studio-grid-section {
+  margin: 0 0 4px;
+  padding: 4px 0 9px;
+  border-bottom: 1px solid #dfe5f0;
+}
+.studio-v29 .studio-grid-section summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  min-height: 28px;
+}
+.studio-v29 .studio-grid-section summary::after {
+  content: '+';
+  margin-left: auto;
+}
+.studio-v29 .studio-grid-section[open] summary::after {
+  content: '−';
+}
+.studio-v29 .studio-grid-section > label,
+.studio-v29 .studio-grid-section .studio-snap-radius {
+  display: flex;
+  justify-content: space-between;
+  margin: 5px 0;
+  min-height: 25px;
+}
+.studio-v29 .studio-grid-section > label:has([type='checkbox']) {
+  justify-content: flex-start;
+}
+.studio-v29 .studio-grid-section > label input[type='number'],
+.studio-v29 .studio-grid-section select {
+  width: 102px;
+}
+.studio-v29 .studio-track-tools {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex: none;
+  min-height: 33px;
+  padding: 2px 0;
+  background: #fff;
+  border-bottom: 1px solid #e6eaf2;
+  overflow-x: auto;
+  scrollbar-width: none;
+  font-size: 11px;
+}
+.studio-v29 .studio-track-tools button {
+  flex: 0 0 27px;
+  display: grid;
+  place-items: center;
+  min-height: 27px;
+  border: 1px solid transparent;
+  color: #324569;
+  background: white;
+  border-radius: 6px;
+  padding: 2px;
+  cursor: pointer;
+}
+.studio-v29 .studio-track-tools button[aria-pressed='true'],
+.studio-v29 .studio-track-tools button:hover {
+  color: #315ffe;
+  background: #edf1ff;
+  border-color: #cdd8ff;
+}
+.studio-v29 .studio-track-tools button:disabled {
+  opacity: 0.55;
+}
+.studio-v29 .studio-track-tools button:last-child {
+  margin-left: auto;
+}
+.studio-v29 .studio-track-tools button span {
+  display: none;
+}
+.studio-v29 .studio-track-tools label {
+  white-space: nowrap;
+  color: #52678b;
+}
+.studio-v29 .studio-track-tools input {
+  height: 27px;
+  border: 1px solid #dfe5f0;
+  border-radius: 6px;
+  background: white;
+  color: #243453;
+  min-width: 0;
+}
+.studio-v29 .studio-track-tools input[type='number'] {
+  width: 47px;
+  text-align: center;
+  padding: 0 2px;
+}
+.studio-v29 .studio-track-tools input[type='color'] {
+  flex: 0 0 31px;
+  width: 31px;
+  padding: 2px;
+  cursor: pointer;
+}
+.studio-v29 .studio-track-tools input[type='search'] {
+  flex: 1;
+  padding: 3px 6px;
+}
+@media (max-width: 900px) {
+  .studio-v29[data-studio='true']
+    .robotics-field-editor-body[data-mobile-dock='open']:has(
+      [data-dock-tab='field'][aria-selected='true']
+    ) {
+    grid-template-rows: minmax(0, 1fr) calc(
+        clamp(262px, 38dvh, 320px) + env(safe-area-inset-bottom, 0px)
+      );
+  }
+  .studio-v29[data-studio='true'] [data-mobile-dock] .robotics-field-palette-card {
+    flex: 0 0 100px;
+    width: 100px;
+    min-width: 100px;
+  }
+  .studio-v29[data-studio='true'] [data-mobile-dock] .robotics-field-palette-grid {
+    grid-auto-columns: 100px;
+  }
+}
+
+.studio-v29 .studio-finish-stroke {
+  position: absolute;
+  z-index: 12;
+  left: 50%;
+  transform: translateX(-50%);
+  top: 6px;
+  display: flex;
+  gap: 4px;
+  background: white;
+  padding: 4px;
+  border: 1px solid var(--studio-line);
+  border-radius: 8px;
+  box-shadow: 0 6px 12px #24345318;
+}
+.studio-v29 .studio-finish-stroke button {
+  white-space: nowrap;
+  padding: 5px 9px;
+  min-height: 30px;
+  font:
+    500 12px/1.3 Inter,
+    'Segoe UI',
+    sans-serif;
+  color: #243453;
+  background: #f4f6fb;
+  border: 1px solid #dfe5f0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.studio-v29 .studio-finish-stroke button:first-child:not(:only-child) {
+  background: #435fff;
+  color: white;
+  border-color: #435fff;
+}
+.studio-v29 .studio-finish-stroke button:disabled {
+  opacity: 0.55;
+}
+.studio-v29[data-studio='true'] .studio-track-tools {
+  max-height: 33px;
+  box-sizing: border-box;
+}
+.studio-v29[data-studio='true'] .studio-track-tools input,
+.studio-v29[data-studio='true'] .studio-track-tools label {
+  font:
+    500 11px/1.3 Inter,
+    'Segoe UI',
+    sans-serif;
+  min-height: 0;
+}
+.studio-v29[data-studio='true'] .studio-image-card .studio-image-size input,
+.studio-v29[data-studio='true'] .studio-field-options .studio-field-metric input {
+  min-height: 0;
+  height: 27px;
+  font-size: 12px;
+}
+.studio-v29[data-studio='true'] .studio-field-options .studio-field-metric label > span {
+  justify-content: flex-start;
+}
+.studio-v29[data-studio='true']
+  .robotics-field-dock-catalog:has(.studio-track-tools)
+  .robotics-field-palette-heading {
+  display: none;
+}

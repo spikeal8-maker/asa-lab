@@ -54,11 +54,40 @@ export function importRoboticsField(
   return parsed.world;
 }
 
+/** Studio places the complete bitmap in the field, centred and without stretching.
+ * The document stores the unrotated rectangle, so both it and its rotated footprint must fit. */
+export function fitFieldImage(
+  field: Pick<RoboticsWorldDocument['field'], 'widthMeters' | 'heightMeters'>,
+  width: number,
+  height: number,
+  angle = 0,
+) {
+  if (![width, height, angle].every(Number.isFinite) || width <= 0 || height <= 0)
+    throw new Error('Некорректные размеры изображения.');
+  const c = Math.abs(Math.cos(angle)),
+    s = Math.abs(Math.sin(angle));
+  const factor = Math.min(
+    field.widthMeters / Math.max(width, c * width + s * height),
+    field.heightMeters / Math.max(height, s * width + c * height),
+  );
+  const widthMeters = Math.min(field.widthMeters, width * factor),
+    heightMeters = Math.min(field.heightMeters, height * factor);
+  if (widthMeters < 0.02 || heightMeters < 0.02)
+    throw new Error('При вписывании сторона картинки меньше 2 см.');
+  return {
+    widthMeters,
+    heightMeters,
+    xMeters: (field.widthMeters - widthMeters) / 2,
+    yMeters: (field.heightMeters - heightMeters) / 2,
+  };
+}
+
 export function createImageVisual(
   world: RoboticsWorldDocument,
   imageData: string,
   imageWidth: number,
   imageHeight: number,
+  studioFileName?: string,
 ): RoboticsFieldDecoration {
   if (
     !/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(imageData) ||
@@ -79,11 +108,12 @@ export function createImageVisual(
   return {
     id: nextRoboticsObjectId(world, 'image'),
     kind: 'image',
-    label: 'Изображение',
+    label: studioFileName?.trim().slice(0, 80) || 'Изображение',
     xMeters: Math.max(0, (world.field.widthMeters - adjustedWidth) / 2),
     yMeters: Math.max(0, (world.field.heightMeters - heightMeters) / 2),
     widthMeters: Math.max(0.02, adjustedWidth),
     heightMeters: Math.max(0.02, heightMeters),
+    ...(studioFileName !== undefined ? fitFieldImage(world.field, imageWidth, imageHeight) : {}),
     strokeColor: '#7e98a8',
     fillColor: '#ffffff',
     fillEnabled: false,
