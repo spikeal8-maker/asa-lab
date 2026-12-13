@@ -437,7 +437,13 @@ export function subscribeSharedQuietAssetRecovery(
   retry: () => Promise<boolean | 'pending'>,
   onReady: () => void,
   lateAsset?: string,
-): { failed: () => void; recovered: () => void; cancel: () => void; permanent: () => boolean } {
+): {
+  failed: () => void;
+  recovered: () => void;
+  cancel: () => void;
+  permanent: () => boolean;
+  hasFailedConsumer: () => boolean;
+} {
   let shared = sharedQuietRecoveries.get(key);
   if (!shared) {
     const listeners = new Set<() => void>();
@@ -453,6 +459,7 @@ export function subscribeSharedQuietAssetRecovery(
   shared.listeners.add(onReady);
   const entry = shared;
   return {
+    hasFailedConsumer: () => entry.failedListeners.size > 0,
     failed: () => {
       entry.failedListeners.add(onReady);
       entry.recovery.failed();

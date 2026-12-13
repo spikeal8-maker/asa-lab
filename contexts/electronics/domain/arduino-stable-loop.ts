@@ -59,3 +59,26 @@ export function sameRuntimeEntries<Key, Value>(
     if (!snapshot.has(key) || !Object.is(snapshot.get(key), value)) return false;
   return true;
 }
+
+/** Called only after proving the output is latched or an iteration is unchanged.
+ * The scheduler stops at the next physical edge. The millis proof also ends
+ * at the current absolute millisecond. A partial iteration needs its original
+ * budget, even in a resumed Worker turn.
+ */
+export function stableLoopBudget(
+  budget: number,
+  executed: number,
+  remaining: number,
+  stride: number,
+  window: number,
+  iterations: number,
+): number {
+  if (
+    remaining < stride ||
+    remaining > window ||
+    remaining % stride > budget - executed ||
+    iterations > Number.MAX_SAFE_INTEGER - remaining
+  )
+    return budget;
+  return Math.max(budget, executed + remaining);
+}

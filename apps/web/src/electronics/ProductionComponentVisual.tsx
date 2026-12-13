@@ -243,7 +243,16 @@ function useOwnerSvgSource(asset: string): {
     const retryWhenVisible = (): void => {
       if (!document.hidden) retry();
     };
-    start();
+    // A late catalog or stage mount shares the exhausted fetch cycle. Join an
+    // in-flight recovery normally, or start fresh after the last unmount.
+    if (
+      recovery.hasFailedConsumer() &&
+      failedOwnerSvgAssets.has(asset) &&
+      !ownerSvgSourceCache.has(asset)
+    ) {
+      setLoaded({ asset, source: null, failed: true });
+      recovery.failed();
+    } else start();
     window.addEventListener('online', retry);
     window.addEventListener('focus', retry);
     document.addEventListener('visibilitychange', retryWhenVisible);

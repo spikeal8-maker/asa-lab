@@ -1,4 +1,5 @@
 import {
+  stableLoopBudget,
   sameRuntimeEntries,
   stableOwnedLoop,
   type StableOwnedLoop,
@@ -3348,7 +3349,12 @@ export function createOwnedClockedArduinoRuntime(
   };
   let previous = initial;
   const context = {
-    advance(time: number, instructionBudget: number, stopAtElectricalBoundary = false) {
+    advance(
+      time: number,
+      instructionBudget: number,
+      stopAtElectricalBoundary = false,
+      loopWindow = 0,
+    ) {
       if (!memory) throw new Error('Disposed Arduino request.');
       const advanced = advanceRuntime(
         source,
@@ -3361,6 +3367,7 @@ export function createOwnedClockedArduinoRuntime(
         false,
         stopAtElectricalBoundary,
         memory,
+        loopWindow,
       );
       previous = advanced.state;
       return advanced;
@@ -3386,6 +3393,7 @@ function advanceRuntime(
   pulseInputSample = false,
   stopAtElectricalBoundary = false,
   owned?: OwnedRuntimeMemory,
+  loopWindow = 0,
 ): ArduinoRuntimeAdvance {
   const clocked = clockProfile === 'instruction-us-v1';
   const compilation = owned?.compilation ?? compileArduinoProgram(source);
@@ -3556,6 +3564,15 @@ function advanceRuntime(
   const stableLoop = owned?.stableLoop;
   const targetMicroseconds = stableLoop ? microsecondsFromMilliseconds(targetTimeMs) : 0;
   const accountForCompleteLoops = (first: number, end: number, stride: number): boolean => {
+    if (loopWindow)
+      instructionBudget = stableLoopBudget(
+        instructionBudget,
+        executedInstructions,
+        end - first,
+        stride,
+        loopWindow,
+        loopIterations,
+      );
     const loops = Math.floor(
       Math.min(end - first, instructionBudget - executedInstructions) / stride,
     );
