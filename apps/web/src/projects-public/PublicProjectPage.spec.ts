@@ -77,6 +77,11 @@ it('reads title, honest cover, real actions, then description and publication fa
     'SECTION',
   ]);
   expect(article.querySelector('aside')?.textContent).toContain('Автор');
+  expect(article.querySelector('aside .public-project-description')?.textContent).toBe(
+    publication.description,
+  );
+  expect(article.querySelectorAll('.public-project-description')).toHaveLength(1);
+  expect(article.querySelector('.project-story')).toBeNull();
   expect(container.querySelector('.public-project-title-toggle')).toBeNull();
   expect(article.querySelector('.public-project-info')).toBeNull();
   expect(article.querySelector('.public-project-viewer button')).toBeNull();
@@ -257,6 +262,21 @@ it('groups the single back link and title, public author/date, and actual copy m
   expect(container.querySelector('.public-project-about time')).toBeNull();
   expect(container.textContent).not.toMatch(/Включить комментарии|Все комментарии/);
 });
+it.each(['**Важно**', 'Соберите корпус.\nПодключите мотор.', 'Детали. '.repeat(40)])(
+  'gives formatted, multiline and extended instructions their own space below the project',
+  async (description) => {
+    vi.spyOn(publicProjectsApi, 'get').mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { publication: { ...publication, description } },
+    });
+    await render();
+    expect(container.querySelector('aside .public-project-description')).toBeNull();
+    expect(container.querySelector('.project-story .public-project-description')).not.toBeNull();
+    expect(container.querySelectorAll('.public-project-description')).toHaveLength(1);
+  },
+);
+
 it('shows a build article beneath the scene before comments and keeps links out of collapsed text', async () => {
   const description =
     '## Как собрать\n\n**Шаг**\n\n1. Подготовьте детали\n2. Соберите корпус\n\n' +
