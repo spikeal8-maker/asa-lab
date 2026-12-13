@@ -23,6 +23,7 @@ import './project-card.css';
  */
 
 export interface ProjectCardMenuItem {
+  readonly action?: 'publication';
   readonly label: string;
   readonly onSelect: () => void;
   readonly disabled?: boolean;
@@ -123,6 +124,7 @@ export function ProjectCard({
             project={project}
             className="project-card-surface"
             editor={open}
+            publication={menuItems.find((item) => item.action === 'publication')}
             redundantEditorLink
           >
             {preview}

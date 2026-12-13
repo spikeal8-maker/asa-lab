@@ -1,6 +1,8 @@
 import { AsaLabWordmark } from '../brand/AsaLabBrand';
+import { creatorViewToHref } from '../creator-portal/navigation';
 import './PublicEntryPage.css';
 
+const projectsHref = creatorViewToHref({ kind: 'public-projects' });
 const homeDashboard = '/landing/home-dashboard.png';
 const electronicsSimulation = '/landing/electronics-simulation.png';
 const electronicsBlocks = '/landing/electronics-blocks.png';
@@ -95,7 +97,7 @@ export function PublicEntryPage({
         <nav className="public-home-nav" aria-label="Основная навигация">
           <a href="#community">Сообщество</a>
           <a href="#capabilities">Инструменты</a>
-          <a href="#projects">Проекты</a>
+          <a href={projectsHref}>Проекты</a>
           <a href="#development">Развитие</a>
           <a href="#about">О проекте</a>
         </nav>
@@ -122,7 +124,7 @@ export function PublicEntryPage({
           <div>
             <a href="#community">Сообщество</a>
             <a href="#capabilities">Инструменты</a>
-            <a href="#projects">Проекты</a>
+            <a href={projectsHref}>Проекты</a>
             <a href="#development">Развитие</a>
             <a href="#about">О проекте</a>
             <button type="button" className="is-primary" onClick={() => onChoose('sign-up')}>
@@ -150,7 +152,7 @@ export function PublicEntryPage({
               >
                 Создать аккаунт
               </button>
-              <a className="public-home-button public-home-button-secondary" href="#community">
+              <a className="public-home-button public-home-button-secondary" href={projectsHref}>
                 Смотреть проекты
               </a>
             </div>
@@ -562,7 +564,7 @@ export function PublicEntryPage({
             >
               Создать аккаунт
             </button>
-            <a className="public-home-button public-home-button-secondary" href="#community">
+            <a className="public-home-button public-home-button-secondary" href={projectsHref}>
               Смотреть проекты
             </a>
           </div>
@@ -578,7 +580,7 @@ export function PublicEntryPage({
           <div>
             <strong>Платформа</strong>
             <a href="#capabilities">Инструменты</a>
-            <a href="#projects">Проекты</a>
+            <a href={projectsHref}>Проекты</a>
             <a href="#community">Сообщество</a>
             <a href="#development">Развитие</a>
           </div>

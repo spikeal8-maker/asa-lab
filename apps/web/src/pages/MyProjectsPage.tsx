@@ -630,7 +630,9 @@ export function MyProjectsPage({
                         ...(!learning && !project.privateClassroomCopy
                           ? [
                               {
+                                action: 'publication' as const,
                                 label: 'Публикация',
+                                disabled: busy,
                                 onSelect: () => {
                                   setPropertiesSection('publication');
                                   setProperties(project);
