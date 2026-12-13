@@ -6,11 +6,25 @@ import {
   Inject,
   Param,
   Put,
+  Post,
   Query,
   Req,
   Res,
 } from '@nestjs/common';
-import type { ActiveContextUseCase } from '@asa-lab/identity';
+import { aiModelValid, aiPeriodValid } from '@asa-lab/contracts';
+import { AI_IMAGE_SERVICE } from './ai-image.controller.js';
+import type { AiImageService } from './ai-image.service.js';
+import { randomBytes } from 'node:crypto';
+import { AllowUnverifiedAccount } from './account-verification.guard.js';
+import { FixedWindowRateLimiter } from './rate-limit.js';
+import { clientAddress } from './client-address.js';
+import {
+  hashPasswordAsync,
+  hashSessionToken,
+  isValidPassword,
+  verifyPasswordAsync,
+  type ActiveContextUseCase,
+} from '@asa-lab/identity';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import { SESSION_COOKIE, TOKENS } from './tokens.js';
@@ -78,11 +92,59 @@ export function crmProfileInput(value: unknown) {
   };
 }
 
+function limited(): never {
+  throw new HttpException(
+    { error: { code: 'rate_limited', message: 'Слишком много попыток. Попробуйте позже.' } },
+    429,
+  );
+}
+function fields(raw: unknown, names: string[]) {
+  if (
+    !raw ||
+    typeof raw !== 'object' ||
+    Array.isArray(raw) ||
+    Object.keys(raw).some((key) => !names.includes(key))
+  )
+    invalid();
+  return raw as Record<string, unknown>;
+}
+export function requestPage(raw: unknown) {
+  const values = fields(raw, ['kind', 'target', 'from', 'to', 'limit', 'model', 'cursor']);
+  const subject =
+    values['kind'] !== undefined || values['target'] !== undefined
+      ? crmIdentity(values['kind'], values['target'], undefined)
+      : null;
+  if (
+    (values['from'] !== undefined || values['to'] !== undefined) &&
+    !aiPeriodValid(values['from'], values['to'])
+  )
+    invalid();
+  if (values['model'] !== undefined && !aiModelValid(values['model'])) invalid();
+  const limit = values['limit'] ?? '20';
+  if (typeof limit !== 'string' || !['20', '50', '100', '150'].includes(limit)) invalid();
+  const cursor = values['cursor'];
+  if (cursor !== undefined && typeof cursor !== 'string') invalid();
+  try {
+    const page = parseCatalogQuery({ cursor, limit: '20' });
+    return [
+      subject?.kind ?? null,
+      subject?.target ?? null,
+      values['from'] ?? null,
+      values['to'] ?? null,
+      values['model'] ?? null,
+      Number(limit),
+      page.cursor ? JSON.stringify(page.cursor) : null,
+    ];
+  } catch {
+    invalid();
+  }
+}
 @Controller('api/crm/v1')
 export class CrmUserController {
   constructor(
     @Inject(TOKENS.activeContextUseCase) private readonly accounts: ActiveContextUseCase,
     @Inject(TOKENS.pool) private readonly pool: pg.Pool,
+    @Inject(AI_IMAGE_SERVICE) private readonly images?: AiImageService,
   ) {}
   private async actor(request: FastifyRequest) {
     const context = await this.accounts.resolve(request.cookies[SESSION_COOKIE]);
@@ -111,6 +173,18 @@ export class CrmUserController {
         discard = true;
       }
       const code = (problem as { code?: string }).code;
+      if (code === '54000') limited();
+      if (code === 'P0345')
+        throw new HttpException(
+          {
+            error: {
+              code: 'responsibility',
+              message:
+                'Сначала передайте активные классы и назначьте другого ответственного за организацию.',
+            },
+          },
+          409,
+        );
       if (code === '42501')
         throw new HttpException(
           {
@@ -132,6 +206,207 @@ export class CrmUserController {
       client.release(discard ? true : undefined);
     }
   }
+  private readonly supportLimit = new FixedWindowRateLimiter({ limit: 8, windowMs: 300000 });
+  private readonly resetLimit = new FixedWindowRateLimiter({ limit: 10, windowMs: 300000 });
+
+  @Put('users/account/:target/access')
+  async accountAccess(
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+    @Param('target') target: string,
+    @Body() raw: unknown,
+  ) {
+    sameOrigin(request);
+    reply.header('Cache-Control', 'private, no-store');
+    const body = fields(raw, ['action', 'version', 'reason', 'confirm', 'password']);
+    const action = body['action'],
+      version = text(body['version'], 64, 64),
+      reason = text(body['reason'], 3, 500).trim();
+    if (
+      typeof action !== 'string' ||
+      !['issue', 'close', 'cancel'].includes(action) ||
+      !/^[a-f0-9]{64}$/.test(version)
+    )
+      invalid();
+    const confirm = action === 'close' ? text(body['confirm'], 1, 64) : null;
+    const token = request.cookies[SESSION_COOKIE];
+    const actor = await this.accounts.resolve(token);
+    if (!token || !actor)
+      throw new HttpException(
+        { error: { code: 'unauthorized', message: 'Войдите в аккаунт.' } },
+        401,
+      );
+    if (actor.accountId === id(target)) invalid();
+    const session = hashSessionToken(token);
+    if (!this.supportLimit.consume(actor.principalId).allowed) limited();
+    if (action !== 'cancel') {
+      const password = text(body['password'], 1, 200);
+      const row = (
+        await this.pool.query<{ password_hash: string | null }>(
+          `SELECT password_hash FROM auth_account_password_context($1,$2) WHERE password_configured`,
+          [actor.accountId, session],
+        )
+      ).rows[0];
+      if (!row?.password_hash || !(await verifyPasswordAsync(password, row.password_hash)))
+        throw new HttpException(
+          {
+            error: {
+              code: 'confirm_password',
+              message:
+                'Подтвердите пароль администратора. Если вы входите через MAX, сначала задайте собственный пароль в настройках.',
+            },
+          },
+          400,
+        );
+    }
+    const proof = action === 'issue' ? randomBytes(32).toString('base64url') : null;
+    const result = await this.query<{ action: string; expiresAt: string | null }>(
+      'SELECT crm_account_access($1,$2,$3,$4,$5,$6,$7,$8,$9) AS value',
+      [
+        actor.principalId,
+        target,
+        session,
+        action,
+        version,
+        confirm,
+        proof ? hashSessionToken(proof) : null,
+        reason,
+        request.id,
+      ],
+    );
+    return proof ? { ...result, token: proof } : result;
+  }
+
+  @AllowUnverifiedAccount()
+  @Post('recover')
+  async recover(
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+    @Body() raw: unknown,
+  ) {
+    sameOrigin(request);
+    reply.header('Cache-Control', 'private, no-store');
+    const body = fields(raw, ['token', 'password']);
+    const proof = body['token'],
+      password = body['password'];
+    if (
+      typeof proof !== 'string' ||
+      !/^[A-Za-z0-9_-]{43}$/.test(proof) ||
+      !isValidPassword(password)
+    )
+      invalid();
+    if (!this.resetLimit.consume(clientAddress(request)).allowed) limited();
+    const done = await this.query<boolean>('SELECT crm_recover_password($1,$2,$3) AS value', [
+      hashSessionToken(proof),
+      await hashPasswordAsync(password),
+      request.id,
+    ]);
+    if (!done)
+      throw new HttpException(
+        { error: { code: 'expired', message: 'Ссылка недействительна или уже использована.' } },
+        400,
+      );
+    return { changed: true };
+  }
+
+  @Get('requests')
+  async requests(
+    @Req() request: FastifyRequest,
+    @Query() raw: unknown,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    reply.header('Cache-Control', 'private, no-store');
+    const actor = await this.actor(request);
+    const page = await this.query<{ items: unknown[]; next: object | null }>(
+      'SELECT crm_requests($1,$2,$3,$4,$5,$6,$7,$8,$9) AS value',
+      [actor, ...requestPage(raw), request.id],
+    );
+    return {
+      ...page,
+      next: page.next ? Buffer.from(JSON.stringify(page.next)).toString('base64url') : null,
+    };
+  }
+  @Get('users/:kind/:target/classes')
+  async classes(
+    @Req() request: FastifyRequest,
+    @Param('kind') kind: string,
+    @Param('target') target: string,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    reply.header('Cache-Control', 'private, no-store');
+    const subject = crmIdentity(kind, target, undefined);
+    return this.query('SELECT crm_classes($1,$2,$3,$4) AS value', [
+      await this.actor(request),
+      subject.kind,
+      subject.target,
+      request.id,
+    ]);
+  }
+  @Get('users/:kind/:target/requests/:operation')
+  async readRequest(
+    @Req() request: FastifyRequest,
+    @Param('kind') kind: string,
+    @Param('target') target: string,
+    @Param('operation') operation: string,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    reply.header('Cache-Control', 'private, no-store');
+    const subject = crmIdentity(kind, target, undefined);
+    return this.query('SELECT crm_request_read($1,$2,$3,$4,false,$5) AS value', [
+      await this.actor(request),
+      subject.kind,
+      subject.target,
+      id(operation),
+      request.id,
+    ]);
+  }
+  @Get('users/:kind/:target/requests/:operation/image')
+  async image(
+    @Req() request: FastifyRequest,
+    @Param('kind') kind: string,
+    @Param('target') target: string,
+    @Param('operation') operation: string,
+    @Res() reply: FastifyReply,
+  ) {
+    const subject = crmIdentity(kind, target, undefined);
+    const read = async () =>
+      this.query<{ owner?: string; thread?: string; image?: string }>(
+        'SELECT crm_request_read($1,$2,$3,$4,true,$5) AS value',
+        [await this.actor(request), subject.kind, subject.target, id(operation), request.id],
+      );
+    const entry = await read(),
+      service = this.images;
+    const unavailable = () =>
+      new HttpException(
+        { error: { code: 'image_unavailable', message: 'Изображение недоступно.' } },
+        404,
+      );
+    if (!service || !entry.owner || !entry.thread || !entry.image) throw unavailable();
+    const permit = await service.acquireTransfer(entry.owner).catch(() => {
+      throw unavailable();
+    });
+    try {
+      const bytes = await service.bytes(entry.owner, entry.thread, entry.image).catch(() => {
+        throw unavailable();
+      });
+      const fresh = await read();
+      if (
+        fresh.owner !== entry.owner ||
+        fresh.thread !== entry.thread ||
+        fresh.image !== entry.image
+      )
+        throw unavailable();
+      return reply
+        .header('Cache-Control', 'private, no-store')
+        .header('X-Content-Type-Options', 'nosniff')
+        .header('Cross-Origin-Resource-Policy', 'same-origin')
+        .type('image/png')
+        .send(bytes);
+    } finally {
+      await service.releaseTransfer(entry.owner, permit);
+    }
+  }
+
   @Get('users/:kind/:target')
   async card(
     @Req() request: FastifyRequest,
@@ -230,7 +505,15 @@ export class CrmUserController {
     @Query('classroomId') classroom: unknown,
     @Query('category') category: unknown,
     @Query('cursor') cursor: unknown,
+    @Query('module') projectModule?: unknown,
   ) {
+    if (
+      projectModule !== undefined &&
+      (category !== 'projects' ||
+        typeof projectModule !== 'string' ||
+        !/^[a-z0-9_-]{1,64}$/.test(projectModule))
+    )
+      invalid();
     const actor = await this.actor(request),
       subject = crmIdentity(kind, target, classroom);
     if (
@@ -245,7 +528,7 @@ export class CrmUserController {
       invalid();
     }
     const value = await this.query<{ items: unknown[]; next: object | null }>(
-      'SELECT crm_content_page($1,$2,$3,$4,$5,$6,$7::jsonb,$8) AS value',
+      'SELECT crm_content_named($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9) AS value',
       [
         actor,
         subject.kind,
@@ -255,6 +538,7 @@ export class CrmUserController {
         page.limit,
         page.cursor === null ? null : JSON.stringify(page.cursor),
         request.id,
+        projectModule ?? null,
       ],
     );
     return {

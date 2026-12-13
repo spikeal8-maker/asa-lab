@@ -44,7 +44,9 @@ it('renders actual totals and all seven calendar days from one API snapshot', as
   vi.mocked(call).mockResolvedValue({ ok: true, status: 200, data: usageOverviewFixture() });
   await render();
   expect(call).toHaveBeenCalledWith(
-    '/api/admin/v1/ai/usage-overview',
+    expect.stringMatching(
+      /^\/api\/admin\/v1\/ai\/usage-overview\?from=\d{4}-\d\d-\d\d&to=\d{4}-\d\d-\d\d$/,
+    ),
     expect.objectContaining({ cache: 'no-store', signal: expect.any(AbortSignal) }),
   );
   expect(metric('requests')).toBe('9');
@@ -190,4 +192,71 @@ it('keeps exact token sums beyond safe JavaScript integers and rejects inconsist
       }),
     ),
   ).toBe(false);
+});
+
+it('shows the interactive period, ordered metadata and drilldown with the same model and days', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2025-01-07T18:00:00Z'));
+  const totals = { requests: 1, people: 1, failed: 0, input: '10', output: null };
+  const data = {
+    ...totals,
+    schemaVersion: 2,
+    timeZone: 'Europe/Moscow',
+    from: '2025-01-01',
+    to: '2025-01-07',
+    generatedAt: '2025-01-07T18:00:00Z',
+    journalFrom: null,
+    completed: 1,
+    pending: 0,
+    durationMs: 500,
+    modelCount: 1,
+    unknownInput: 0,
+    unknownOutput: 1,
+    switches: 0,
+    transitions: [],
+    search: { web: 0, images: 1, weather: 0 },
+    files: { created: 0, edits: 1 },
+    series: Array.from({ length: 7 }, (_, i) => ({
+      ...(i === 0 ? totals : { requests: 0, people: 0, failed: 0, input: null, output: null }),
+      at: '2025-01-0' + (i + 1) + ' 00:00',
+    })),
+    models: [{ ...totals, name: 'org/model:1', points: { '2025-01-01 00:00': 1 } }],
+    recent: [
+      {
+        at: '2025-01-01T10:00:00Z',
+        model: 'org/model:1',
+        actual: 'alias',
+        provider: 'ollama',
+        operation: 'chat',
+        status: 'succeeded',
+        error: null,
+        durationMs: 500,
+        input: '10',
+        output: null,
+      },
+    ],
+  };
+  vi.mocked(call)
+    .mockResolvedValueOnce({ ok: true, status: 200, data })
+    .mockResolvedValueOnce({ ok: true, status: 200, data });
+  await render();
+  expect(host.querySelectorAll('[role=slider]')).toHaveLength(3);
+  expect(host.textContent).toContain('Ответила alias');
+  expect(
+    host.querySelector('a[aria-label="Пользователи модели org/model:1"]')?.getAttribute('href'),
+  ).toBe('/#/admin/users?aiFrom=2025-01-01&aiTo=2025-01-07&aiUse=yes&aiModel=org%2Fmodel%3A1');
+  await click('Сегодня');
+  expect(vi.mocked(call).mock.lastCall?.[0]).toBe(
+    '/api/admin/v1/ai/usage-overview?from=2025-01-07&to=2025-01-07',
+  );
+  expect(host.querySelector('[role=alert]')).toBeTruthy();
+});
+
+it('keeps the fixed UTC report available and returns to selected dates', async () => {
+  vi.mocked(call).mockResolvedValue({ ok: true, status: 200, data: usageOverviewFixture() });
+  await render();
+  await click('Недельный отчёт UTC');
+  expect(vi.mocked(call).mock.lastCall?.[0]).toBe('/api/admin/v1/ai/usage-overview');
+  await click('Вернуться к аналитике по Москве');
+  expect(vi.mocked(call).mock.lastCall?.[0]).toContain('?from=');
 });

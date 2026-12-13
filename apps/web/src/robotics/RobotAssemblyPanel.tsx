@@ -166,7 +166,8 @@ export function RobotAssemblyPanel({
           />
         </Suspense>
       )}
-      {!showInspector && <LabRobotAssemblyPanel {...props} />}
+      {/* Keep the observation renderer alive while the construction editor owns this panel. */}
+      <LabRobotAssemblyPanel {...props} active={Boolean(props.active && !showInspector)} />
     </>
   );
 }
@@ -225,7 +226,10 @@ function LabRobotAssemblyPanel({
     component.name ? `${component.name} · ${component.id}` : component.id;
   return (
     <>
-      <div className="robotics-panel-toolbar robotics-robot-toolbar" hidden={observation}>
+      <div
+        className="robotics-panel-toolbar robotics-robot-toolbar"
+        hidden={observation || !active}
+      >
         <div className="robotics-robot-toolbar-tools">
           <h2>Робот</h2>
           <button type="button" className="robotics-button" onClick={onOpenElectronics}>
@@ -238,7 +242,7 @@ function LabRobotAssemblyPanel({
           Остановите моделирование, чтобы изменить конструкцию или назначение компонентов.
         </p>
       ) : null}
-      <div className="robotics-assembly-editor" data-observation={observation}>
+      <div className="robotics-assembly-editor" data-observation={observation} hidden={!active}>
         <div className="robotics-assembly-view">
           <div
             className="robotics-assembly-camera"
@@ -331,7 +335,7 @@ function LabRobotAssemblyPanel({
             ref={viewportRef}
             data-testid="robotics-assembly-viewport"
             data-active={active}
-            data-renderer={ready ? 'webgl' : 'svg'}
+            data-renderer={ready ? 'webgl' : studioAssembly ? 'pending' : 'svg'}
             data-view={view}
           >
             {visited ? (
@@ -351,23 +355,25 @@ function LabRobotAssemblyPanel({
                 />
               </Suspense>
             ) : null}
-            <div className="robotics-assembly-fallback" hidden={ready}>
-              <RobotField
-                world={world}
-                studioAssembly={studioAssembly}
-                state={state}
-                distance={distance}
-                showGrid={false}
-                view="robot"
-                testIdPrefix="robotics-assembly"
-              />
-              <span className="robotics-assembly-caption" role="status">
-                Вид сверху · SVG
-              </span>
-            </div>
+            {!studioAssembly && (
+              <div className="robotics-assembly-fallback" hidden={ready}>
+                <RobotField
+                  world={world}
+                  studioAssembly={studioAssembly}
+                  state={state}
+                  distance={distance}
+                  showGrid={false}
+                  view="robot"
+                  testIdPrefix="robotics-assembly"
+                />
+                <span className="robotics-assembly-caption" role="status">
+                  Вид сверху · SVG
+                </span>
+              </div>
+            )}
           </div>
         </div>
-        <div className="robotics-assembly-settings" hidden={observation}>
+        <div className="robotics-assembly-settings" hidden={observation || !active}>
           {error || bindingError ? (
             <p role="alert" className="robotics-field-error robotics-scene-error">
               {error ?? bindingError}

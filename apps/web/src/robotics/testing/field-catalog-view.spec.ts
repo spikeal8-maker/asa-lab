@@ -5,6 +5,16 @@ import { fieldCatalogCards } from '../field-catalog-view';
 import { FIELD_CATALOG } from '../field-object-presets';
 
 describe('Studio field object palette', () => {
+  it('only offers calibrated Studio objects, including after a search', () => {
+    const studio = FIELD_CATALOG.filter((item) => item.studio);
+    expect(
+      fieldCatalogCards('', '', true)
+        .map((c) => c.id)
+        .sort(),
+    ).toEqual(studio.map((c) => c.id).sort());
+    expect(fieldCatalogCards('lab', '', true)).toEqual([]);
+    expect(fieldCatalogCards('ball', 'мяч', true).every((c) => c.studio)).toBe(true);
+  });
   it('orders the first rows as balls, cans and blocks without losing calibrated Lab samples', () => {
     const cards = fieldCatalogCards('', '');
     expect(cards.slice(0, 11).map(({ kind }) => kind)).toEqual([

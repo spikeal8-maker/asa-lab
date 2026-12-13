@@ -294,6 +294,7 @@ export class StudioAssemblyViewport {
   setActive(active: boolean) {
     if (this.active === active) return;
     this.active = active;
+
     this.controls.enabled = active;
     if (active) {
       this.resize();
@@ -319,17 +320,23 @@ export class StudioAssemblyViewport {
 
   private render = () => {
     if (this.disposed || !this.active || this.frame) return;
-    this.frame = requestAnimationFrame(() => {
-      this.frame = 0;
-      this.floor.group.visible = this.camera.position.y > this.floor.group.position.y + 0.002;
-      this.nativeRover?.outline(this.camera);
-      this.guide?.draw(this.nativeRover, this.camera, this.scene);
-      this.renderer.render(this.scene, this.camera);
-      this.canvas.dataset.orbit = this.camera.position
-        .toArray()
-        .map((v) => v.toFixed(5))
-        .join(',');
-    });
+    this.frame = requestAnimationFrame(this.drawFrame);
+  };
+
+  private drawFrame = () => {
+    this.frame = 0;
+    if (this.disposed || this.renderer.getContext?.().isContextLost()) return;
+    this.floor.group.visible = this.camera.position.y > this.floor.group.position.y + 0.002;
+    this.nativeRover?.outline(this.camera);
+    this.guide?.draw(this.nativeRover, this.camera, this.scene);
+    this.renderer.render(this.scene, this.camera);
+    if (this.current && !this.renderer.getContext?.().isContextLost()) {
+      this.canvas.dataset.assemblyReady = 'true';
+    }
+    this.canvas.dataset.orbit = this.camera.position
+      .toArray()
+      .map((v) => v.toFixed(5))
+      .join(',');
   };
 
   private cameraChanged = () => {
@@ -703,8 +710,13 @@ export class StudioAssemblyViewport {
     }
     if (!this.current || this.disposed) return;
     this.canvas.dataset.assemblyPreset = id;
-    this.canvas.dataset.assemblyReady = 'true';
     this.updateModelBounds(needsFit);
+    // Complete a new or reactivated model's first frame before exposing it
+    // as ready. Further orbit and animation updates remain frame-coalesced.
+    if (this.canvas.dataset.assemblyReady !== 'true') {
+      if (this.frame) cancelAnimationFrame(this.frame);
+      this.drawFrame();
+    }
   }
 
   fit(view = this.view) {
@@ -851,6 +863,7 @@ export class StudioAssemblyViewport {
     if (canvas.height !== height) canvas.height = height;
     if (renderer.domElement.width !== width || renderer.domElement.height !== height)
       renderer.setSize(width, height, false);
+    this.thumbnailScene.background = new THREE.Color('#f6f8fc');
     this.thumbnailScene.add(model);
     const camera = this.thumbnailCamera;
     camera.aspect = width / height;
@@ -892,6 +905,9 @@ export class StudioAssemblyViewport {
     // The main canvas can be mounted again by React or after switching tabs.
     // Forcing context loss here races the next renderer on that same canvas.
     this.renderer.dispose();
+    queueMicrotask(() => {
+      if (!this.canvas.isConnected) this.renderer.forceContextLoss?.();
+    });
     this.thumbnailRenderer?.dispose();
     this.thumbnailRenderer?.forceContextLoss();
   }

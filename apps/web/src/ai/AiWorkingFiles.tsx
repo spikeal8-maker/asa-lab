@@ -1,3 +1,4 @@
+import { htmlProject, type HtmlAssets } from './ai-html-project';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createAiScopeCall } from './ai-scope-api';
@@ -23,6 +24,7 @@ export function AiWorkingFiles({
   refreshKey,
   busy,
   onSources,
+  onAttach,
   messages,
   targets,
   latestRequestId,
@@ -31,6 +33,7 @@ export function AiWorkingFiles({
   seatId?: string | undefined;
   refreshKey: string;
   busy: boolean;
+  onAttach?: (file: File) => void;
   onSources: (files: WorkingFileInfo[]) => void;
   messages: readonly {
     id: string;
@@ -48,6 +51,7 @@ export function AiWorkingFiles({
   const [files, setFiles] = useState<WorkingFileInfo[]>([]);
   const [name, setName] = useState('');
   const [version, setVersion] = useState<number | null>(null);
+  const [assets, setAssets] = useState<HtmlAssets>(new Map());
   const [file, setFile] = useState<WorkingFileInfo | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -129,6 +133,44 @@ export function AiWorkingFiles({
     });
     return () => controller.abort();
   }, [base, call, head?.id, head?.name, head?.version, version, refresh, collapsed, target]);
+  useEffect(() => {
+    if (!file?.content || !file.name.endsWith('.html') || collapsed) {
+      setAssets(new Map());
+      return;
+    }
+    const controller = new AbortController();
+    const refs = htmlProject(file.content).names;
+    const required = files.filter((f) => refs.includes(f.name));
+    // Resolve only direct basename references from the authenticated thread list.
+    // Pin each dependency to the revision just listed, even if a new one is saved.
+    setAssets(new Map());
+    if (!required.length) return;
+    void Promise.all(
+      required.slice(0, 12).map(async (f) => {
+        const response = await call<WorkingFileInfo>(
+          base + '/' + encodeURIComponent(f.name) + '?version=' + f.version,
+          { signal: controller.signal },
+        );
+        if (
+          response.ok &&
+          response.data.id === f.id &&
+          response.data.name === f.name &&
+          response.data.version === f.version &&
+          typeof response.data.content === 'string'
+        )
+          return [f.name, response.data.content] as const;
+        return null;
+      }),
+    )
+      .then((results) => {
+        if (!controller.signal.aborted)
+          setAssets(new Map(results.filter((entry) => entry !== null)));
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError('Не удалось получить файлы проекта.');
+      });
+    return () => controller.abort();
+  }, [file, files, collapsed, call, base]);
   async function restore(): Promise<void> {
     if (!file || !head || saving || busy) return;
     setSaving(true);
@@ -193,6 +235,7 @@ export function AiWorkingFiles({
         content={fence + language + '\n' + (file.content ?? '') + '\n' + fence}
         codeHeader={{
           name: file.name,
+          assets,
           actions: (
             <>
               <button
@@ -203,6 +246,19 @@ export function AiWorkingFiles({
               >
                 <AiChatIcon name="chevron-down" size={17} />
               </button>
+              {onAttach && file.name.endsWith('.html') && (
+                <button
+                  type="button"
+                  data-ai-tooltip="Прикрепить исходный HTML"
+                  aria-label="Прикрепить HTML к сообщению"
+                  disabled={busy || saving}
+                  onClick={() =>
+                    onAttach(new File([file.content ?? ''], file.name, { type: 'text/html' }))
+                  }
+                >
+                  <AiChatIcon name="attachment" size={17} />
+                </button>
+              )}
               {file.version !== head.version && (
                 <button
                   type="button"

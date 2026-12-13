@@ -49,8 +49,11 @@ it('starts with compact factual totals and two 30-day charts without edit contro
   expect(host.querySelectorAll('circle[tabindex="0"]')).toHaveLength(2);
   expect(host.textContent).toContain('Сохранение проекта');
   expect(host.textContent).toContain('Электроника');
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="О данных сводки"]')!.click(),
+  );
   expect(host.textContent).toContain('Общий рейтинг ещё не настроен');
-  expect(host.textContent).toContain('Бонусы ИИ автоматически не начисляются');
+  expect(host.textContent).toContain('Токены ИИ');
   expect(host.querySelector('input')).toBeNull();
 });
 it('shows canonical classroom rating and place without converting it into AI credits', async () => {
@@ -74,7 +77,7 @@ it('keeps an error distinct from empty or zero activity and retries', async () =
   expect(host.querySelector('svg')).toBeNull();
   await act(async () => host.querySelector('button')!.click());
   expect(request).toHaveBeenCalledTimes(2);
-  expect(host.querySelectorAll('svg')).toHaveLength(2);
+  expect(host.querySelectorAll('svg[role=img]')).toHaveLength(2);
 });
 it('does not display a late previous user dashboard and scrubs the current view on denied access', async () => {
   let finish!: (value: ReturnType<typeof ok>) => void;
@@ -107,6 +110,9 @@ it('renders genuine empty history without implying a configured zero reputation'
   vi.spyOn(crmApi, 'dashboard').mockResolvedValue(value);
   await show();
   expect(host.textContent).toContain('Действия пока не зафиксированы');
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="О данных сводки"]')!.click(),
+  );
   expect(host.textContent).toContain('Не зафиксировано');
   expect(host.querySelectorAll('circle')).toHaveLength(0);
 });
