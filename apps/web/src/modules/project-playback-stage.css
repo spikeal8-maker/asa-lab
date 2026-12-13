@@ -99,10 +99,11 @@
 }
 .work-preview-head:has(> .work-preview-tools:not(:empty)) .work-preview-close {
   margin-block: 0;
+  order: 1;
 }
 @media (max-width: 600px) {
   .work-preview-head > .work-preview-tools {
-    order: 1;
+    order: 2;
     width: 100%;
   }
   .work-preview-head > .work-preview-tools .public-three-d-tools {

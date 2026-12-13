@@ -78,7 +78,7 @@ export function ProjectPreviewDialog({
           <h2>{title}</h2>
           {byline && <p>{byline}</p>}
         </div>
-        <div className="work-preview-tools" ref={setTools} />
+        {/* Loading viewer controls must not change the first tab stop. */}
         <button
           type="button"
           className="work-preview-close"
@@ -89,6 +89,7 @@ export function ProjectPreviewDialog({
         >
           <span aria-hidden="true">×</span>
         </button>
+        <div className="work-preview-tools" ref={setTools} />
       </header>
       <DialogTools.Provider value={tools}>{children}</DialogTools.Provider>
     </>
