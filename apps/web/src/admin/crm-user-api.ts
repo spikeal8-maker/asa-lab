@@ -84,6 +84,7 @@ export interface CrmContentItem {
 }
 export type CrmContentCategory = 'messages' | 'projects' | 'sessions' | 'events';
 export interface CrmContentPage {
+  modules?: Record<string, number>;
   items: CrmContentItem[];
   next: string | null;
 }
@@ -134,7 +135,68 @@ export interface CrmSeatDetailPage {
   next: string | null;
   version?: string;
 }
+export interface CrmClass {
+  id: string;
+  title: string;
+  status: string;
+  role: string;
+  seatId: string | null;
+  name: string | null;
+  access: string | null;
+  projects: number;
+  requests: number | null;
+  assignments: number;
+  work: {
+    projectId: string;
+    personal: boolean;
+    title: string;
+    module: string;
+    at: string;
+    submitted: boolean;
+  }[];
+  actions: { at: string; action: string; title: string | null; count: number }[];
+}
+export interface CrmRequest extends CrmSubject {
+  id: string;
+  name: string;
+  username: string | null;
+  classTitle: string | null;
+  status: string;
+  isPlatformAdmin: boolean;
+  title: string | null;
+  at: string;
+  operation: string | null;
+  state: string;
+  model: string | null;
+  actual: string | null;
+  provider: string | null;
+  durationMs: number | null;
+  input: string | null;
+  output: string | null;
+  error: string | null;
+  image: boolean;
+}
+export interface CrmRequestDetail {
+  title?: string;
+  question?: string | null;
+  answer?: string | null;
+  imageReady?: boolean;
+  imageState?: string | null;
+  size?: number | null;
+  files?: { name: string; version: number }[];
+}
+export interface CrmRequestPage {
+  items: CrmRequest[];
+  next: string | null;
+}
+export function crmRequestPath(item: CrmRequest) {
+  return crmSubjectPath(item) + '/requests/' + encodeURIComponent(item.id);
+}
 export const crmApi = {
+  classes: (subject: CrmSubject) =>
+    call<{ items: CrmClass[] }>(crmSubjectPath(subject) + '/classes'),
+  requests: (params: URLSearchParams) => call<CrmRequestPage>('/api/crm/v1/requests?' + params),
+  readRequest: (item: CrmRequest) => call<CrmRequestDetail>(crmRequestPath(item)),
   dashboard: (subject: CrmSubject) =>
     call<CrmDashboard>(`${crmSubjectPath(subject)}/dashboard?${query(subject)}`),
   seatDetail: (
@@ -185,10 +247,16 @@ export const crmApi = {
       method: 'PUT',
       body: JSON.stringify(input),
     }),
-  content: (subject: CrmSubject, category: CrmContentCategory, cursor: string | null) => {
+  content: (
+    subject: CrmSubject,
+    category: CrmContentCategory,
+    cursor: string | null,
+    projectModule?: string,
+  ) => {
     const params = query(subject);
     params.set('category', category);
     if (cursor) params.set('cursor', cursor);
+    if (projectModule) params.set('module', projectModule);
     return call<CrmContentPage>(`${crmSubjectPath(subject)}/content?${params}`);
   },
   project: (subject: CrmSubject, projectId: string, versionId?: string) => {

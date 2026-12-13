@@ -260,3 +260,22 @@ it('projects the selected union of enabled configured Cloud keys independently o
     installOllamaCloudCatalog(previous, null);
   }
 });
+
+it('identifies only the provided file and page tools even for a custom prompt', () => {
+  const s = policyInstructions(
+    'Мои инструкции',
+    {},
+    { nativeToolNames: ['read_working_file', 'edit_working_file', 'read_page'] },
+  );
+  const descriptor = JSON.parse(
+    JSON.parse(s.split('Серверное описание инструментов: ')[1]!.split('\n')[0]!),
+  );
+  expect(descriptor.callable_by_model).toEqual([
+    'read_working_file',
+    'edit_working_file',
+    'read_page',
+  ]);
+  expect(descriptor.working_files).toEqual(['read_working_file', 'edit_working_file']);
+  expect(s).not.toContain('Каждый предлагаемый файл оформляй');
+  expect(s).toContain('после подтверждения сохранения');
+});

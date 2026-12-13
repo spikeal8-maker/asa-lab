@@ -144,6 +144,87 @@ beforeAll(async () => {
   ]);
 }, 30000);
 afterAll(async () => db?.close());
+it('separates prompt changes from model selection, including the disabled runtime, retries and the repository default', async () => {
+  const service = chat();
+  const initial = await service.generationPolicy(admin);
+  const before = await new AiGenerationPolicyStore(pool).row();
+  const prompt = {
+    scope: 'prompt' as const,
+    configurationVersion: initial.configurationVersion,
+    systemPrompt: 'Отвечай кратко. Тест {{current_date}}',
+    requestId: randomUUID(),
+  };
+  await expect(service.saveGenerationPolicy(stranger, prompt)).rejects.toMatchObject({
+    code: '42501',
+  });
+  await expect(
+    new AiGenerationPolicyStore(pool).save(admin, { ...prompt, allowedModels: [] }, true),
+  ).rejects.toMatchObject({ code: 'ai_policy_invalid' });
+  const updated = await service.saveGenerationPolicy(admin, prompt);
+  expect(updated).toMatchObject({
+    systemPrompt: prompt.systemPrompt,
+    usesDefaultPrompt: false,
+    allowedModels: initial.allowedModels,
+    defaultModel: initial.defaultModel,
+    configurationVersion: initial.configurationVersion + 1,
+  });
+  expect((await new AiGenerationPolicyStore(pool).row())?.customized).toBe(before?.customized);
+  expect((await service.saveGenerationPolicy(admin, prompt)).configurationVersion).toBe(
+    updated.configurationVersion,
+  );
+  await expect(
+    service.saveGenerationPolicy(admin, { ...prompt, requestId: randomUUID() }),
+  ).rejects.toMatchObject({ code: 'ai_policy_changed' });
+  const thread = await service.createThread(owner);
+  fetchImpl.mockClear();
+  await expect(service.send(owner, thread.id, 'Проверка', randomUUID())).rejects.toMatchObject({
+    code: 'ai_model_not_allowed',
+  });
+  expect(fetchImpl).not.toHaveBeenCalled();
+  const enabled = await service.saveGenerationPolicy(admin, {
+    scope: 'models',
+    configurationVersion: updated.configurationVersion,
+    systemPrompt: 'Скрытое поле формы',
+    defaultModel: 'deepseek-flash',
+    allowedModels: ['deepseek-flash'],
+    requestId: randomUUID(),
+  });
+  expect(enabled.systemPrompt).toBe(prompt.systemPrompt);
+  await service.send(owner, thread.id, 'Проверка', randomUUID());
+  expect(JSON.stringify(fetchImpl.mock.calls[0]?.[1]?.body)).toContain('Отвечай кратко. Тест');
+  const restored = await service.saveGenerationPolicy(admin, {
+    ...prompt,
+    requestId: randomUUID(),
+    systemPrompt: initial.defaultSystemPrompt!,
+    configurationVersion: enabled.configurationVersion,
+  });
+  expect(restored).toMatchObject({
+    systemPrompt: initial.defaultSystemPrompt,
+    usesDefaultPrompt: true,
+  });
+  const settings = {
+    scope: 'models' as const,
+    configurationVersion: restored.configurationVersion,
+    systemPrompt: 'Не менять промпт при изменении модели',
+    defaultModel: 'deepseek-flash',
+    allowedModels: ['deepseek-flash'],
+    requestId: randomUUID(),
+  };
+  const saved = await service.saveGenerationPolicy(admin, settings);
+  expect(saved).toMatchObject({
+    systemPrompt: initial.defaultSystemPrompt,
+    usesDefaultPrompt: true,
+    defaultModel: 'deepseek-flash',
+  });
+  const latest = await service.saveGenerationPolicy(admin, {
+    ...prompt,
+    requestId: randomUUID(),
+    configurationVersion: saved.configurationVersion,
+  });
+  expect((await service.saveGenerationPolicy(admin, settings)).systemPrompt).toBe(
+    latest.systemPrompt,
+  );
+});
 it('allows the one configured local Ollama model without a cloud key or paid quota', async () => {
   const localFetch = vi.fn<typeof fetch>(
     async () =>

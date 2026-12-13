@@ -1,3 +1,4 @@
+import { htmlProject, offlineDownload, threeScript, type HtmlAssets } from './ai-html-project';
 import { AiCopyButton } from './AiCopyButton';
 import {
   Component,
@@ -48,7 +49,12 @@ function safeLink(href?: string): { href: string; external: boolean } | null {
 
 interface ContentProps {
   readonly hideCodeBlocks?: readonly number[];
-  readonly codeHeader?: { name: string; controls: ReactNode; actions?: ReactNode };
+  readonly codeHeader?: {
+    assets?: HtmlAssets;
+    name: string;
+    controls: ReactNode;
+    actions?: ReactNode;
+  };
   readonly content: string;
   readonly pending?: boolean;
   readonly webSearch?: unknown;
@@ -112,9 +118,32 @@ function CodeCard({ children, pending }: { children: ReactNode; pending: boolean
   const file = { ...format, name: header?.name ?? format.name };
   const previewable = file.name.endsWith('.html') || file.name.endsWith('.svg');
   const running = !pending && file.name.endsWith('.html');
+  const project = useMemo(
+    () => (running ? htmlProject(code, header?.assets) : null),
+    [code, running, header?.assets],
+  );
+  const [library, setLibrary] = useState<string | null>(null);
+  const [libError, setLibError] = useState(false);
+  const needsThree = project?.needsThree ?? false;
+  useEffect(() => {
+    let active = true;
+    setLibError(false);
+    if (needsThree)
+      void threeScript()
+        .then((text) => {
+          if (active) setLibrary(text);
+        })
+        .catch(() => {
+          if (active) setLibError(true);
+        });
+    return () => {
+      active = false;
+    };
+  }, [needsThree, runId]);
+  const assembled = project?.html ?? code;
   const imageContext = useContext(CodeImagesContext);
   const images = usePreviewImages(
-    pending || !previewable ? '' : code,
+    pending || !previewable ? '' : assembled,
     imageContext.evidence,
     imageContext.seatId,
     imageContext.generatedAssets,
@@ -126,7 +155,7 @@ function CodeCard({ children, pending }: { children: ReactNode; pending: boolean
     setDownloading(false);
     setDownloadError('');
     return () => downloadAbort.current?.abort();
-  }, [code, imageContext.seatId, imageContext.generatedAssets?.threadId]);
+  }, [assembled, imageContext.seatId, imageContext.generatedAssets?.threadId]);
   async function downloadFile(): Promise<void> {
     if (pending || downloading) return;
     downloadAbort.current?.abort();
@@ -136,7 +165,7 @@ function CodeCard({ children, pending }: { children: ReactNode; pending: boolean
     setDownloadError('');
     try {
       const candidates = file.name.endsWith('.html')
-        ? previewImageCandidates(code, imageContext.evidence, imageContext.generatedAssets)
+        ? previewImageCandidates(assembled, imageContext.evidence, imageContext.generatedAssets)
         : [];
       const ready = candidates.every((candidate) => candidate.refs.every((ref) => images.has(ref)));
       const assets = ready
@@ -145,30 +174,42 @@ function CodeCard({ children, pending }: { children: ReactNode; pending: boolean
       controller.signal.throwIfAborted();
       if (!candidates.every((candidate) => candidate.refs.every((ref) => assets.has(ref))))
         throw new Error('image_unavailable');
+      const exported = project
+        ? offlineDownload(
+            embedPreviewImages(assembled, assets),
+            needsThree ? await threeScript() : '',
+          )
+        : code;
+      controller.signal.throwIfAborted();
       downloadBlob(
-        new Blob([file.name.endsWith('.html') ? embedPreviewImages(code, assets) : code], {
+        new Blob([exported], {
           type: file.mime,
         }),
         file.name,
       );
     } catch {
       if (!controller.signal.aborted)
-        setDownloadError('Не удалось подготовить файл с изображениями. Попробуйте ещё раз.');
+        setDownloadError(
+          needsThree
+            ? 'Не удалось собрать файл с ресурсами. Попробуйте ещё раз.'
+            : 'Не удалось подготовить файл с изображениями. Попробуйте ещё раз.',
+        );
     } finally {
       if (!controller.signal.aborted) setDownloading(false);
     }
   }
   const preview = useMemo(
     () =>
-      previewable && !pending
+      previewable && !pending && (!needsThree || library)
         ? codePreviewDocument(
-            code,
+            assembled,
             running && file.name.endsWith('.html'),
             file.name.endsWith('.svg'),
             images,
+            needsThree ? (library ?? '') : '',
           )
         : null,
-    [code, pending, previewable, running, file.name, images],
+    [assembled, pending, previewable, running, file.name, images, library, needsThree],
   );
   const previewVisible = Boolean(preview && showPreview);
   useEffect(() => {
@@ -365,7 +406,24 @@ function CodeCard({ children, pending }: { children: ReactNode; pending: boolean
           {downloadError}
         </p>
       )}
-      {previewable && !pending && !preview && (
+      {project?.problems.map((reason) => (
+        <p key={reason} className="asa-ai-preview-notice" role="status">
+          {reason}
+        </p>
+      ))}
+      {needsThree && !library && (
+        <p className="asa-ai-preview-notice" role="status">
+          {libError
+            ? 'Не удалось загрузить локальную библиотеку Three.js.'
+            : 'Подготовка Three.js…'}
+          {libError && (
+            <button type="button" onClick={() => setRunId((n) => n + 1)}>
+              Повторить
+            </button>
+          )}
+        </p>
+      )}
+      {previewable && !pending && !preview && (!needsThree || library) && (
         <p className="asa-ai-preview-notice">
           Предпросмотр недоступен для этого блока. Код можно скопировать или скачать.
         </p>

@@ -16,6 +16,7 @@ vi.mock('three', async (importOriginal) => ({
   ...(await importOriginal<typeof import('three')>()),
   WebGLRenderer: class {
     shadowMap = {};
+    getContext = () => ({ isContextLost: () => false });
     render = render;
     getPixelRatio = () => 1;
     setPixelRatio() {}

@@ -37,11 +37,15 @@ function escape(value: string): string {
 // supply bounded, per-run memory instead of granting access to ASA's storage.
 const RUN_STORAGE = `<script>(()=>{const make=()=>{const values=new Map();return Object.freeze({get length(){return values.size},key:i=>Array.from(values.keys())[i]??null,getItem:k=>values.get(String(k))??null,setItem:(k,v)=>{k=String(k);v=String(v);if(k.length<=128&&v.length<=8192&&(values.has(k)||values.size<64))values.set(k,v)},removeItem:k=>values.delete(String(k)),clear:()=>values.clear()})};for(const name of ['localStorage','sessionStorage'])Object.defineProperty(window,name,{value:make(),configurable:false})})();</script>`;
 
+// Keep errors inside the opaque child. No postMessage bridge to the application.
+const RUN_ERRORS =
+  '<script>(()=>{let shown=false;function show(value){if(shown)return;shown=true;const el=document.createElement("pre");el.style.cssText="position:fixed;inset:auto 8px 8px;z-index:2147483647;max-height:45%;overflow:auto;white-space:pre-wrap;background:#371923;color:#fff;padding:12px;border-radius:8px";el.textContent="Ошибка приложения. "+String(value).slice(0,300);document.documentElement.appendChild(el)}window.addEventListener("error",e=>show(e.message||"Не удалось выполнить код"));window.addEventListener("unhandledrejection",e=>show(e.reason?.message||"Операция прервана"))})();</script>';
 export function codePreviewDocument(
   code: string,
   interactive = false,
   fitSvg = false,
   images: PreviewImages = new Map(),
+  localLibrary = '',
 ): string | null {
   if (code.length > 200_000) return null;
   let nodes = 0;
@@ -149,7 +153,7 @@ export function codePreviewDocument(
     }
     const body = render(svgRoot ?? parsed, 0);
     const policy = `default-src 'none'; script-src ${interactive ? "'unsafe-inline'" : "'none'"}; style-src 'unsafe-inline'; img-src ${imageBytes ? 'data:' : "'none'"}; font-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'`;
-    const doc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html{background:white;color:#172b3a;font-family:Arial,sans-serif;scrollbar-width:thin;scrollbar-color:#9ab5c866 transparent}body{margin:0}${fitSvg ? 'html,body{height:100%;overflow:hidden}' : ''}svg{max-width:100%;height:auto}</style>${interactive ? RUN_STORAGE : ''}</head><body>${body}</body></html>`;
+    const doc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html{background:white;color:#172b3a;font-family:Arial,sans-serif;scrollbar-width:thin;scrollbar-color:#9ab5c866 transparent}body{margin:0}${fitSvg ? 'html,body{height:100%;overflow:hidden}' : ''}svg{max-width:100%;height:auto}</style>${interactive ? RUN_STORAGE + RUN_ERRORS + localLibrary : ''}</head><body>${body}</body></html>`;
     if (!interactive) return doc;
     // The trusted containing document owns frame-src 'none': srcdoc is allowed,
     // but URL navigation of the child is blocked BEFORE making a request. The

@@ -124,26 +124,78 @@
   padding: 8px 12px;
   font-size: 14px;
 }
+
+.asa-ai-inline-budgets {
+  container-type: inline-size;
+}
 .asa-ai-inline-budget {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 12px;
   min-width: 0;
 }
-.asa-ai-inline-budget label {
-  display: grid;
-  gap: 2px;
-  font-size: 11px;
+.asa-ai-inline-budget label,
+.asa-ai-budget-spent {
+  min-width: 0;
+  font-size: 12px;
   color: var(--muted);
+  display: grid;
+  gap: 4px;
 }
 .asa-ai-inline-budget input {
-  width: clamp(5rem, 10vw, 7rem);
+  width: 100%;
   min-width: 0;
-  padding: 4px 6px;
-  color: inherit;
+  min-height: 40px;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  border: 1px solid var(--border, #b9c9d6);
+  border-radius: 6px;
+  padding: 6px;
+  box-sizing: border-box;
+  background: var(--surface);
 }
-.asa-settings-compact .asa-ai-policy-model-row:has(.asa-ai-inline-budget) {
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
+.asa-ai-budget-spent {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.asa-ai-budget-spent > span:first-child,
+.asa-ai-budget-spent small {
+  grid-column: 1/-1;
+}
+.asa-ai-budget-spent > span:nth-child(2) {
+  font-size: 14px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.asa-ai-budget-spent > .info-hint-trigger {
+  grid-column: 2;
+  grid-row: 2;
+}
+.asa-ai-inline-budgets .asa-settings-compact .asa-ai-policy-models > fieldset {
+  min-width: 0;
+  padding: 12px 0;
+}
+.asa-ai-inline-budgets .asa-settings-compact .asa-ai-policy-models legend {
+  position: static;
+  width: auto;
+  max-width: 100%;
+}
+.asa-ai-inline-budgets .asa-settings-compact .asa-ai-policy-model-row {
+  grid-template-columns: minmax(0, 1fr) 116px 44px minmax(390px, 48%);
+  gap: 8px;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid var(--border, #dce5ec);
+}
+.asa-ai-inline-budgets .asa-settings-compact .asa-ai-policy-model strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.asa-ai-inline-budgets .asa-ai-policy-model-row > .asa-ai-inline-budget {
+  grid-column: 4;
+  grid-row: 1;
 }
 .asa-ai-budget-inline-footer {
   display: flex;
@@ -152,27 +204,45 @@
   gap: 6px;
   padding-block: 8px;
 }
-@media (max-width: 800px) {
-  .asa-ai-inline-budgets .asa-settings-compact .asa-ai-policy-models > fieldset {
-    min-width: 0;
-    padding: 0;
+@container (max-width:790px) {
+  .asa-ai-inline-budgets .asa-settings-compact .asa-ai-policy-model-row {
+    grid-template-columns: minmax(0, 1fr) 116px 44px;
   }
-  .asa-ai-inline-budgets .asa-settings-compact .asa-ai-policy-models legend {
-    position: static;
-    width: auto;
-  }
-}
-@media (max-width: 620px) {
-  .asa-settings-compact .asa-ai-policy-model-row:has(.asa-ai-inline-budget) {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    padding-block: 4px;
-  }
-  .asa-ai-policy-model-row > .asa-ai-inline-budget {
-    grid-column: 1 / -1;
-    padding-left: 8px;
+  .asa-ai-inline-budgets .asa-ai-policy-model-row > .asa-ai-inline-budget {
+    grid-column: 1/-1;
+    grid-row: 2;
   }
 }
-
+@container (max-width:480px) {
+  .asa-ai-inline-budget {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .asa-ai-budget-spent {
+    grid-column: 1/-1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .asa-ai-inline-budget input {
+    font-size: 16px;
+    min-height: 44px;
+  }
+  .asa-ai-inline-budgets .asa-settings-compact .asa-ai-policy-model-row {
+    grid-template-columns: minmax(0, 1fr) 44px;
+  }
+  .asa-ai-inline-budgets .asa-settings-compact .asa-ai-policy-model-row > .asa-ai-reorder {
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: start;
+  }
+  .asa-ai-inline-budgets .asa-settings-compact .asa-ai-policy-model-row > .info-hint-trigger {
+    grid-column: 2;
+  }
+  .asa-ai-inline-budgets .asa-ai-policy-model-row > .asa-ai-inline-budget {
+    grid-row: 3;
+  }
+}
 .asa-ai-settings-tools {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
