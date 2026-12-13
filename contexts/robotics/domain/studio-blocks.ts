@@ -492,7 +492,11 @@ function generateText(workspace: StudioBlockWorkspace, language: TextLanguage): 
 }
 
 export function hasLessonBlocks(workspace: StudioBlockWorkspace) {
+  const visited = new Set<StudioBlock>();
   function check(b: StudioBlock | undefined): boolean {
+    if (!b) return false;
+    if (visited.has(b) || visited.size >= 256) throw invalid();
+    visited.add(b);
     return (
       !!b &&
       (b.type.startsWith('lesson_') ||

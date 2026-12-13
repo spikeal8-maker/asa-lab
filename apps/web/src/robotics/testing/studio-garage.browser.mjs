@@ -40,6 +40,18 @@ try {
   // hover(), tap() and click() scroll their targets into view. Check the
   // initial layout first, including clipping by the catalogue itself.
   const cards = page.locator('.studio-assembly-cards > button');
+  const expected = [
+    'user',
+    'round',
+    'arm-articulated',
+    'arm-parallel',
+    'ev3',
+    'arm-articulated-long',
+  ];
+  assert.deepEqual(
+    await cards.evaluateAll((items) => items.map((card) => card.dataset.model)),
+    expected,
+  );
   for (const [width, height] of [
     [320, 568],
     [390, 844],
@@ -61,7 +73,11 @@ try {
         );
       }),
     );
-    assert.deepEqual(visible, Array(5).fill(true), 'Ready robots at ' + width);
+    assert.deepEqual(
+      visible,
+      expected.map(() => true),
+      'Ready robots at ' + width,
+    );
   }
   await button('Найти деталь').click();
   const search = page.getByRole('searchbox', { name: 'Поиск по моделям и деталям' });
@@ -69,7 +85,7 @@ try {
   assert.equal(await cards.count(), 1);
   assert.equal(await cards.first().getAttribute('data-model'), 'ev3');
   await button('Найти деталь').click();
-  assert.equal(await cards.count(), 5);
+  assert.equal(await cards.count(), expected.length);
   await ev3.hover();
   await page.mouse.move(8, 10);
   await page.waitForTimeout(550);
@@ -175,7 +191,7 @@ try {
   });
   const retained = await stage.elementHandle();
   for (let i = 0; i < 12; i++) {
-    const selected = ['round', 'arm-articulated', 'user', 'arm-parallel'][i % 4];
+    const selected = expected[(i + 2) % expected.length];
     await page.locator('#robotics-tab-' + ['electronics', 'program', 'field'][i % 3]).click();
     await page.locator('#robotics-tab-robot').click();
     await model.selectOption(selected);

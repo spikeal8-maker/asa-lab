@@ -1435,7 +1435,20 @@
   display: none;
 }
 @media (min-width: 901px) {
-  /* The Lab EV3 supplements the four Studio presets. Keep every choice in view. */
+  /* On shorter desktops keep the last pair above the fold. */
+  @media (max-height: 800px) {
+    .studio-v29 .studio-assembly-library .studio-assembly-cards > button {
+      min-height: 110px;
+    }
+    .studio-v29
+      .studio-assembly-library
+      .studio-assembly-cards
+      button
+      .studio-assembly-card-preview {
+      min-height: 62px;
+      height: 62px;
+    }
+  }
   .studio-v29 .studio-assembly-library .studio-assembly-cards > button:nth-child(odd):last-child {
     grid-column: 1 / -1;
     display: grid;

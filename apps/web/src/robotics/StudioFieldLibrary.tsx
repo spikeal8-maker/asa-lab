@@ -36,43 +36,83 @@ export default function StudioFieldLibrary({
     el.showModal();
     return () => el.close();
   }, []);
-  function store() {
-    const label = window.prompt('Название поля', current)?.trim();
-    if (!label || !save) return;
-    const entries = savedFields.filter((s) => s.field.templateLabel !== label);
-    if (
-      entries.length < savedFields.length &&
-      !window.confirm('Заменить своё поле «' + label + '»?')
-    )
-      return;
-    if (entries.length >= 8 || label.length > 60) {
-      setError('Сохраните до восьми полей с названием не длиннее 60 символов.');
-      return;
-    }
-    if (
-      save([
-        { field: { ...world.field, templateLabel: label }, initialPose: world.initialPose },
-        ...entries,
-      ])
-    ) {
-      setSaved(true);
-      setError('');
-    } else setError('Не удалось сохранить поле в проекте.');
+  type Decision = { title: string; description: string; submit: string; action: () => void };
+  const [decision, ask] = useState<Decision>();
+  const [naming, setNaming] = useState(false);
+  const [name, setName] = useState(current);
+  const [rename, setRename] = useState<number>();
+  const sheet = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = sheet.current!;
+    if (naming || decision) {
+      dialog.showModal();
+      dialog.querySelector('input')?.select();
+    } else dialog.close();
+    return () => dialog.close();
+  }, [naming, decision]);
+  function dismiss() {
+    ask(undefined);
+    setNaming(false);
   }
-  function open(scene: Snapshot) {
-    if (
-      !window.confirm(
-        'Открыть поле «' +
-          scene.field.templateLabel +
-          '»? Размеры, предметы и старт заменятся. Робот и программы сохранятся.',
-      )
-    )
-      return;
-    if (apply(scene)) close();
-    else
-      setError(
-        'Не удалось разместить эту сборку. Проверьте её размеры и начальное положение на поле.',
-      );
+  function store(index?: number) {
+    setError('');
+    setRename(index);
+    setName(index === undefined ? current : (savedFields[index]?.field.templateLabel ?? current));
+    setNaming(true);
+  }
+  function submit() {
+    if (!save) return;
+    const label = name.trim();
+    if (!label || label.length > 60) return;
+    const scene = rename === undefined ? world : savedFields[rename]!;
+    const entries = savedFields.filter((s, i) => i !== rename && s.field.templateLabel !== label);
+    const replace = () => {
+      dismiss();
+      if (entries.length >= 8) {
+        setError('В проекте можно сохранить до восьми полей.');
+        return;
+      }
+      if (
+        save([
+          { field: { ...scene.field, templateLabel: label }, initialPose: scene.initialPose },
+          ...entries,
+        ])
+      ) {
+        setSaved(true);
+        setError('');
+      } else setError('Не удалось сохранить поле в проекте.');
+    };
+    if (savedFields.some((s, i) => i !== rename && s.field.templateLabel === label)) {
+      setNaming(false);
+      ask({
+        title: 'Заменить своё поле?',
+        description: 'Поле «' + label + '» уже есть в этом проекте.',
+        submit: 'Заменить',
+        action: replace,
+      });
+    } else replace();
+  }
+  function open(scene: Snapshot, id?: string) {
+    const label = scene.field.templateLabel;
+    ask({
+      title: id ? 'Загрузить задание целиком?' : 'Открыть поле?',
+      description:
+        '«' +
+        label +
+        '». ' +
+        (id
+          ? 'Поле, сборка и её блоки заменятся. Текстовые черновики сохранятся.'
+          : 'Размеры, предметы и старт заменятся. Робот и программы сохранятся.'),
+      submit: id ? 'Загрузить задание' : 'Открыть поле',
+      action: () => {
+        dismiss();
+        if (apply(scene, id)) close();
+        else
+          setError(
+            'Не удалось разместить эту сборку. Проверьте её размеры и начальное положение на поле.',
+          );
+      },
+    });
   }
   return createPortal(
     <dialog
@@ -132,15 +172,39 @@ export default function StudioFieldLibrary({
                     <button
                       type="button"
                       className="icon-button"
+                      aria-label={'Переименовать поле ' + scene.field.templateLabel}
+                      onClick={() => store(index)}
+                    >
+                      <svg
+                        width="15"
+                        height="15"
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.7"
+                      >
+                        <path d="m4 16 12-12 4 4-12 12-5 1ZM13 7l4 4" />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-button"
                       aria-label={'Удалить поле ' + scene.field.templateLabel}
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            'Удалить поле «' + scene.field.templateLabel + '» из проекта?',
-                          )
-                        )
-                          save?.(savedFields.filter((_, i) => i !== index));
-                      }}
+                      onClick={() =>
+                        ask({
+                          title: 'Удалить сохранённое поле?',
+                          description:
+                            '«' +
+                            scene.field.templateLabel +
+                            '» исчезнет из списка «Мои поля». Открытая сцена останется на месте.',
+                          submit: 'Удалить',
+                          action: () => {
+                            dismiss();
+                            save?.(savedFields.filter((_, i) => i !== index));
+                          },
+                        })
+                      }
                     >
                       <FieldPanelIcon name="remove" />
                     </button>
@@ -153,7 +217,7 @@ export default function StudioFieldLibrary({
               <FieldPanelIcon name="field" />
               <h3>Здесь будут ваши поля</h3>
               <p>Расставьте предметы и сохраните поле. Его миниатюра появится в этом списке.</p>
-              <button type="button" className="button primary" onClick={store}>
+              <button type="button" className="button primary" onClick={() => store()}>
                 Сохранить текущее поле
               </button>
             </div>
@@ -186,18 +250,7 @@ export default function StudioFieldLibrary({
                       className="button"
                       data-fm-lesson={item.id}
                       aria-label={'Загрузить задание целиком: ' + item.label}
-                      onClick={() => {
-                        if (
-                          !window.confirm(
-                            'Загрузить задание «' +
-                              item.label +
-                              '»? Поле, сборка и её блоки заменятся. Текстовые черновики сохранятся.',
-                          )
-                        )
-                          return;
-                        if (apply(item.scene, item.id)) close();
-                        else setError('Не удалось открыть задание. Проверьте проект.');
-                      }}
+                      onClick={() => open(item.scene, item.id)}
                     >
                       <FieldPanelIcon name="perspective" />
                       <span>Загрузить задание целиком</span>
@@ -229,7 +282,7 @@ export default function StudioFieldLibrary({
           </button>
         )}
         {save && (
-          <button type="button" className="button primary" onClick={store}>
+          <button type="button" className="button primary" onClick={() => store()}>
             <svg
               width="15"
               height="15"
@@ -245,6 +298,68 @@ export default function StudioFieldLibrary({
           </button>
         )}
       </footer>
+      <dialog
+        ref={sheet}
+        className="fm-dialog fm-sheet"
+        aria-labelledby="fm-sheet-title"
+        onCancel={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          dismiss();
+        }}
+      >
+        <header>
+          <div>
+            <span className="fm-eyebrow">ASA LAB · ПОЛЕ</span>
+            <h2 id="fm-sheet-title">
+              {decision?.title ?? (rename === undefined ? 'Сохранить поле' : 'Переименовать поле')}
+            </h2>
+          </div>
+          <button type="button" className="icon-button" aria-label="Закрыть" onClick={dismiss}>
+            ×
+          </button>
+        </header>
+        {decision ? (
+          <div className="fm-confirm-body">
+            <p>{decision.description}</p>
+            <footer>
+              <button type="button" className="button" onClick={dismiss}>
+                Отмена
+              </button>
+              <button type="button" className="button primary" onClick={decision.action}>
+                {decision.submit}
+              </button>
+            </footer>
+          </div>
+        ) : (
+          <form
+            className="fm-name-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submit();
+            }}
+          >
+            <label>
+              Название поля
+              <input
+                type="text"
+                maxLength={60}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+            <p>Поле и стартовая позиция сохранятся в этом проекте.</p>
+            <footer>
+              <button type="button" className="button" onClick={dismiss}>
+                Отмена
+              </button>
+              <button type="submit" className="button primary" disabled={!name.trim()}>
+                Сохранить поле
+              </button>
+            </footer>
+          </form>
+        )}
+      </dialog>
     </dialog>,
     document.body,
   );

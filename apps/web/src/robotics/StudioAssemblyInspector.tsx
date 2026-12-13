@@ -84,12 +84,14 @@ const shortName = {
   'arm-parallel': 'Паралл.',
   'arm-articulated-long': 'Длинный',
 };
-const ready = [
+// Keep the same six models available on first open, after restoring a saved
+// long-reach arm, and when swapping projects. Stock cards never depend on edits.
+const all = [
   ...mobilePresets.slice(0, 2),
   ...MANIPULATOR_PRESETS.filter((item) => item.profile === 'standard'),
   mobilePresets[2],
+  ...MANIPULATOR_PRESETS.filter((item) => item.profile === 'long-reach'),
 ];
-const all = [...mobilePresets, ...MANIPULATOR_PRESETS];
 const empty: StudioAssemblyDocument = { version: 1, selected: 'user', arms: {} };
 type Gesture = { base: StudioAssemblyDocument; pose?: ArmConfig };
 type RoverPlacement = NonNullable<ReturnType<ReturnType<typeof roverInspector>['placement']>>;
@@ -254,13 +256,15 @@ export function StudioAssemblyInspector({
     () => (active && arm ? getManipulatorPose({ manipulator: arm }).tcp.toArray() : undefined),
     [active, arm],
   );
-  const choices = id === 'arm-articulated-long' || value.arms['arm-articulated-long'] ? all : ready;
+  const choices = all;
   const query = showSearch ? librarySearch.trim().toLocaleLowerCase('ru') : '';
   const shownChoices = useMemo(
     () =>
       query
-        ? choices.filter(({ label, description }) =>
-            (label + ' ' + description).toLocaleLowerCase('ru').includes(query),
+        ? choices.filter(({ id: option, label, description }) =>
+            (label + ' ' + description + ' ' + shortName[option] + ' ' + option)
+              .toLocaleLowerCase('ru')
+              .includes(query),
           )
         : choices,
     [choices, query],

@@ -94,23 +94,21 @@ function lessonGraph(project: RoboticsProject) {
   if (!d?.active || !id) return;
   if (id === 'arm-parallel' || id === 'arm-articulated' || id === 'arm-articulated-long')
     return d.armWorkspaces?.[id];
-  const graph =
-    d.mode === 'blocks'
-      ? d.workspace
-      : d.mode === 'cpp'
-        ? (d.cppBlocks ?? d.workspace)
-        : (d.pythonBlocks ?? d.workspace);
-  if (!graph || !hasLessonBlocks(graph)) return;
-  if (d.mode === 'blocks') return graph;
-  try {
-    if (
-      d.mode === 'cpp'
-        ? d.cppSource === generateStudioBlockCpp(graph)
-        : d.source === generateStudioBlockPython(graph)
-    )
-      return graph;
-  } catch {
-    return;
+  if (d.mode === 'blocks')
+    return d.workspace && hasLessonBlocks(d.workspace) ? d.workspace : undefined;
+  const stored = d.mode === 'cpp' ? d.cppBlocks : d.pythonBlocks;
+  for (const graph of [stored, d.workspace]) {
+    if (!graph || !hasLessonBlocks(graph)) continue;
+    try {
+      if (
+        d.mode === 'cpp'
+          ? d.cppSource === generateStudioBlockCpp(graph)
+          : d.source === generateStudioBlockPython(graph)
+      )
+        return graph;
+    } catch {
+      continue;
+    }
   }
   return undefined;
 }

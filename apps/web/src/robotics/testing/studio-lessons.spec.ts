@@ -159,3 +159,22 @@ it.each(['arm-parallel-draw', 'arm-articulated-draw'])('marks a path with the pe
   const run = createMechanicalSession(result.project);
   expect(run(30000000).state.trail.length).toBeGreaterThan(10);
 });
+
+it('uses the current generated code if a different lesson was previously opened as text', () => {
+  const ws = exampleWorkspace(
+    studioExamples.find((e) => e.id === 'line')!,
+    'user',
+  );
+  const old = exampleWorkspace(
+    studioExamples.find((e) => e.id === 'avoid')!,
+    'user',
+  );
+  const drive = {
+    ...original.studioDrive,
+    mode: 'python' as const,
+    source: generateStudioBlockPython(ws),
+    pythonBlocks: old,
+    workspace: ws,
+  };
+  expect(isMechanical({ ...original, studioDrive: drive })).toBe(true);
+});
