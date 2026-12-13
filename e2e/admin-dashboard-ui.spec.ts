@@ -13,9 +13,11 @@ import {
 import { usageOverviewFixture } from '../apps/web/src/admin/testing/ai-usage-overview.fixture';
 import type { AdminProductDashboard } from '../apps/web/src/admin/admin-api';
 import { adminDashboardDateBounds } from '../packages/contracts/src/admin-dashboard-period';
+import { createEmptyThreeDDocument, createThreeDNode } from '../contexts/three-d/domain/document';
 
 const ACCOUNT = '20000000-0000-4000-8000-000000000001';
 const OTHER = '20000000-0000-4000-8000-000000000002';
+const MODEL = '20000000-0000-4000-8000-000000000008';
 const WORKSPACE = '10000000-0000-4000-8000-000000000001';
 const SCHOOL = '10000000-0000-4000-8000-000000000002';
 const evidence = 'reports/playwright/admin-dashboard';
@@ -342,6 +344,18 @@ async function fixture(page: Page) {
                       snapshotRevision: 3,
                       usage: { openCount: 7, activeSeconds: 180 },
                     },
+                    ...(path.includes('/users/account/')
+                      ? [
+                          {
+                            id: MODEL,
+                            title: 'Корпус датчика',
+                            module: 'three-d',
+                            status: 'active',
+                            occurredAt: '2026-10-25T10:00:00Z',
+                            updatedAt: '2026-10-26T10:00:00Z',
+                          },
+                        ]
+                      : []),
                   ]
                 : [],
           next: category === 'messages' && !next ? 'crm-next' : null,
@@ -368,6 +382,26 @@ async function fixture(page: Page) {
           updatedAt: '2026-10-28T09:00:00Z',
           document: { motors: 2 },
         });
+      if (path.endsWith('/projects/' + OTHER) && url.searchParams.get('versionId') === OTHER)
+        return reply({
+          projectId: OTHER,
+          title: 'Сохранённая работа ученика',
+          module: 'three-d',
+          revision: 2,
+          source: 'saved_version',
+          updatedAt: '2026-10-25T10:00:00Z',
+          document: { ...createEmptyThreeDDocument(), nodes: [createThreeDNode('box', 'frozen')] },
+        });
+      if (path.endsWith('/projects/' + MODEL))
+        return reply({
+          projectId: MODEL,
+          title: 'Корпус датчика',
+          module: 'three-d',
+          revision: 6,
+          source: 'draft',
+          updatedAt: '2026-10-26T10:00:00Z',
+          document: { ...createEmptyThreeDDocument(), nodes: [createThreeDNode('box', 'housing')] },
+        });
       if (path.includes('/projects/'))
         return reply({
           projectId: '20000000-0000-4000-8000-000000000003',
@@ -376,7 +410,25 @@ async function fixture(page: Page) {
           revision: 3,
           source: url.searchParams.has('versionId') ? 'saved_version' : 'draft',
           updatedAt: '2026-10-25T10:00:00Z',
-          document: { circuit: 'Полное сохранённое содержимое' },
+          document: {
+            schemaVersion: 4,
+            viewport: { x: 0, y: 0, zoom: 1 },
+            simulation: { running: false, maxIterations: 24 },
+            connections: [],
+            components: [
+              {
+                id: 'board',
+                kind: 'visual',
+                componentTypeId: 'arduino-uno',
+                position: { x: 0, y: 0 },
+                value: 5,
+                stateProperties: {
+                  arduinoSource:
+                    '// Полное сохранённое содержимое\nvoid setup() {}\nvoid loop() {}',
+                },
+              },
+            ],
+          },
         });
       return reply(
         url.searchParams.has('classroomId')
@@ -1153,9 +1205,11 @@ for (const width of [1440, 1024, 390, 320]) {
     if (width === 1440 || width === 390)
       await page.screenshot({ path: `${evidence}/crm-classes-${width}.png`, fullPage: true });
     await account.getByRole('button', { name: 'Просмотр проекта', exact: true }).click();
-    await expect(account.getByRole('region', { name: 'Сохранённые данные проекта' })).toContainText(
-      'версия 4',
-    );
+    const preview = page.getByRole('dialog', { name: 'Просмотр проекта', exact: true });
+    await expect(preview).toContainText('Черновик 4');
+    await expect(preview.getByRole('region', { name: 'Сохранённые данные проекта' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(preview).toHaveCount(0);
     await account.getByRole('button', { name: 'Открыть учебный профиль и работы' }).click();
     const schoolProfile = account.getByRole('navigation', { name: 'Разделы CRM' });
     await expect(schoolProfile.getByRole('button', { name: 'Публикации и история' })).toBeVisible();
@@ -1178,7 +1232,9 @@ for (const width of [1440, 1024, 390, 320]) {
     expect(await page.evaluate(() => '__crmInjected' in window)).toBe(false);
     await noPageOverflow(page);
     await account.getByRole('tab', { name: 'Проекты', exact: true }).click();
-    const project = account.locator('.classroom-work-card');
+    const project = account
+      .locator('.classroom-work-card')
+      .filter({ hasText: 'Полная учебная работа по электронике' });
     await expect(project.getByRole('img', { name: 'Электроника' })).toBeVisible();
     await expect(project.getByText('Открытий 7')).toBeVisible();
     await expect(project.getByText('Время 3 мин')).toBeVisible();
@@ -1188,13 +1244,42 @@ for (const width of [1440, 1024, 390, 320]) {
       .toBeGreaterThan(0);
     await noPageOverflow(page);
     await project.screenshot({ path: `${evidence}/crm-project-card-${width}.png` });
-    await project.getByRole('button', { name: /^Предпросмотр работы / }).click();
-    await account
+    const open = project.getByRole('button', { name: /^Предпросмотр работы / });
+    await open.click();
+    await expect(
+      preview.getByRole('heading', { name: 'Полная учебная работа по электронике' }),
+    ).toBeInViewport();
+    await preview.getByRole('button', { name: 'Код', exact: true }).click();
+    await expect(preview.locator('code')).toContainText('void setup()');
+    await page.keyboard.press('Escape');
+    await expect(preview).toBeVisible();
+    await expect(preview.locator('pre.crm-document')).toHaveCount(0);
+    await preview
       .getByRole('button', { name: 'Полные данные проекта — только просмотр', exact: true })
       .click();
-    await expect(account.locator('pre')).toContainText('Полное сохранённое содержимое');
+    await expect(preview.locator('pre.crm-document')).toContainText(
+      'Полное сохранённое содержимое',
+    );
     await page.keyboard.press('Escape');
-    await expect(account.locator('pre')).toHaveCount(0);
+    await expect(preview.locator('pre.crm-document')).toHaveCount(0);
+    await expect(preview).toBeVisible();
+    await expect(
+      preview.getByRole('button', { name: /Опубликовать|Открыть в редакторе/ }),
+    ).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(preview).toHaveCount(0);
+    await expect(open).toBeFocused();
+    const model = account.getByRole('button', { name: 'Предпросмотр работы Корпус датчика' });
+    await model.click();
+    const scene = preview.getByTestId('three-d-presentation');
+    await expect(scene.locator('canvas')).toBeInViewport();
+    const start = await scene.getAttribute('data-camera-state');
+    await scene.locator('canvas').press('ArrowRight');
+    await expect(scene).not.toHaveAttribute('data-camera-state', start!);
+    expect(await preview.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    await preview.screenshot({ path: evidence + '/crm-model-' + width + '.png' });
+    await preview.getByRole('button', { name: 'Закрыть', exact: true }).click();
+    await expect(model).toBeFocused();
     await account.getByRole('tab', { name: 'Входы и действия', exact: true }).click();
     await expect(
       account.getByRole('heading', { name: 'Все входы и устройства', exact: true }),
@@ -1228,11 +1313,20 @@ for (const width of [1440, 1024, 390, 320]) {
     await student.getByRole('button', { name: 'Добавить заметку', exact: true }).click();
     await student.getByRole('button', { name: 'Публикации и история', exact: true }).click();
     await expect(student.getByText('Сохранённая работа ученика', { exact: false })).toBeVisible();
-    await student.getByRole('button', { name: 'Просмотр сохранённой версии', exact: true }).click();
+    const savedVersion = student.getByRole('button', {
+      name: 'Просмотр сохранённой версии',
+      exact: true,
+    });
+    await savedVersion.click();
+    await expect(preview).toContainText('Сохранённая версия 2');
     await expect(
-      student.getByRole('button', { name: 'Скачать документ JSON', exact: true }),
+      preview.getByRole('button', { name: 'Скачать документ JSON', exact: true }),
     ).toBeVisible();
-    await expect(student.locator('details[open]')).toHaveCount(0);
+    await expect(preview.locator('dialog.cp-info[open]')).toHaveCount(0);
+    await expect(preview.locator('pre.crm-document')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(preview).toHaveCount(0);
+    await expect(savedVersion).toBeFocused();
     await noPageOverflow(page);
     await student.getByRole('button', { name: 'Безопасность и доступ', exact: true }).click();
     await expect(
