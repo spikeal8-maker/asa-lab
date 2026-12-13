@@ -4,6 +4,7 @@ import type { ActiveContextUseCase } from '@asa-lab/identity';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { CrmUserController, crmIdentity, crmProfileInput } from './crm-user.controller';
 import { projectDatabaseEntry } from './database-diagnostics';
+import { createApiModuleRegistry } from './module-registry';
 const ID = '20000000-0000-4000-8000-000000000001';
 it('retains only the finite dashboard audit action without private audit metadata', () => {
   const projected = projectDatabaseEntry({
@@ -158,6 +159,81 @@ it('validates exact Seat detail category/class and serializes note continuation 
     reason: 'Classroom note',
   });
   expect(query.mock.calls.some(([sql]) => sql.startsWith('SELECT crm_seat_note_add'))).toBe(true);
+});
+
+it('projects only the electronics revision authorized by the CRM read', async () => {
+  const version = '20000000-0000-4000-8000-000000000033';
+  const client = {
+    query: vi.fn(async (sql: string, args?: unknown[]) => {
+      if (!sql.startsWith('SELECT crm_project_read')) return { rows: [] };
+      const historical = args?.[5] === version;
+      return {
+        rows: [
+          {
+            value: {
+              projectId: ID,
+              module: 'electronics',
+              source: historical ? 'saved_version' : 'draft',
+              revision: historical ? 2 : 8,
+              document: {
+                schemaVersion: 4,
+                viewport: { x: 0, y: 0, zoom: 1 },
+                simulation: { running: false, maxIterations: 24 },
+                components: [
+                  {
+                    id: 'r',
+                    kind: 'resistor',
+                    position: { x: 50, y: 80 },
+                    value: historical ? 330 : 470,
+                  },
+                ],
+                connections: [],
+              },
+            },
+          },
+        ],
+      };
+    }),
+    release: vi.fn(),
+  };
+  const registry = createApiModuleRegistry();
+  const controller = new CrmUserController(
+    { resolve: vi.fn(async () => ({ principalId: ID })) } as unknown as ActiveContextUseCase,
+    { connect: vi.fn(async () => client) } as unknown as pg.Pool,
+    undefined,
+    registry,
+  );
+  const request = { cookies: {}, id: 'preview' } as unknown as FastifyRequest;
+  const read = (versionId?: string) =>
+    controller.project(request, 'student', ID, ID, ID, versionId);
+  for (const [versionId, revision, value] of [
+    [version, 2, 330],
+    [undefined, 8, 470],
+  ] as const) {
+    await expect(read(versionId)).resolves.toMatchObject({
+      projectId: ID,
+      revision,
+      electronicsSimulation: {
+        projectId: ID,
+        revision,
+        simulation: { schemaVersion: 3, components: [{ id: 'r', value }] },
+      },
+    });
+  }
+  expect(client.query.mock.calls.filter(([sql]) => sql.startsWith('SELECT'))).toEqual(
+    [version, null].map((key) => [
+      'SELECT crm_project_read($1,$2,$3,$4,$5,$6,$7) AS value',
+      [ID, 'student', ID, ID, ID, key, 'preview'],
+    ]),
+  );
+  const get = vi.spyOn(registry, 'get');
+  client.query
+    .mockImplementationOnce(async () => ({ rows: [] }))
+    .mockImplementationOnce(async () => ({ rows: [] }))
+    .mockRejectedValueOnce(Object.assign(new Error('CRM_DENIED'), { code: '42501' }));
+  await expect(read(version)).rejects.toMatchObject({ status: 403 });
+  expect(get).not.toHaveBeenCalled();
+  get.mockRestore();
 });
 
 it('returns only a scoped CRM thumbnail with browser isolation headers', async () => {

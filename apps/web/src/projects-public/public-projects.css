@@ -1147,6 +1147,19 @@
   background: white;
   border-bottom: 1px solid #dce7e2;
 }
+.public-electronics-tools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+}
+.public-electronics-tools button svg {
+  flex: none;
+}
+.public-electronics-tools button:focus-visible {
+  outline: 2px solid var(--asa-cyan-600, #0879aa);
+  outline-offset: -2px;
+}
 .public-electronics-tools > span {
   flex: 1 1 160px;
   color: #426456;
@@ -1172,7 +1185,8 @@
   height: clamp(300px, calc(100svh - 360px), 620px);
   touch-action: none;
   cursor: grab;
-  background: radial-gradient(#dce8e1 1px, transparent 1px) 0 0 / 20px 20px;
+  background: #fff;
+  overscroll-behavior: contain;
 }
 .public-electronics-scene:active {
   cursor: grabbing;
@@ -1891,8 +1905,8 @@
   margin-left: auto;
 }
 .public-project-detail .public-electronics-tools button {
-  min-height: 32px;
-  min-width: 32px;
+  min-height: 44px;
+  min-width: 44px;
   padding: 4px 8px;
   border: 0;
   border-radius: 6px;
@@ -1903,13 +1917,33 @@
 .public-project-detail .public-electronics-tools button:hover {
   background: #edf3f6;
 }
-.public-project-detail .public-electronics-tools [data-testid='public-electronics-start'] {
+:is(.project-playback-stage, .work-preview-tools, .public-project-detail)
+  .public-electronics-tools
+  button[data-testid='public-electronics-reset'],
+:is(.project-playback-stage, .work-preview-tools, .public-project-detail)
+  .public-electronics-tools
+  button[aria-expanded='true'] {
+  background: #e8f4fc;
+  color: #066ba2;
+}
+:is(.project-playback-stage, .work-preview-tools, .public-project-detail)
+  .public-electronics-tools
+  button.circuit-start {
   background: #e5f3ee;
   color: #176447;
-  font-weight: 600;
+}
+:is(.project-playback-stage, .work-preview-tools, .public-project-detail)
+  .public-electronics-tools
+  button.circuit-stop {
+  background: #fdf0ef;
+  color: #ab3434;
+}
+.public-electronics-tools output {
+  min-width: 7ch;
+  font-variant-numeric: tabular-nums;
 }
 .public-project-detail .public-electronics-tools output {
-  width: 44px;
+  width: 52px;
   font-size: 11px;
 }
 .public-project-detail .public-electronics-more,

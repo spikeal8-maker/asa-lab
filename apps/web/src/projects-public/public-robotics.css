@@ -21,6 +21,15 @@
   background: #fff;
 }
 
+.work-preview-head .work-preview-tools .public-robotics-tools {
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+.work-preview-head > .work-preview-tools:has(.public-robotics-options:not([hidden])) {
+  order: 2;
+  width: 100%;
+}
 .public-robotics-tools [role='group'] {
   display: flex;
   flex-wrap: wrap;
@@ -56,8 +65,11 @@
 }
 
 .public-robotics-tools button {
-  min-width: 38px;
-  min-height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
   padding: 7px 10px;
   border: 1px solid #c3d1dc;
   border-radius: 8px;
@@ -90,6 +102,12 @@
   height: clamp(260px, 60vh, 620px);
   overflow: auto;
   overscroll-behavior: contain;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+.public-robotics-stage:active {
+  cursor: grabbing;
 }
 
 .public-robotics-viewer > .arduino-program-preview {

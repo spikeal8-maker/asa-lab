@@ -496,7 +496,9 @@ async function editorFixture(hasProjectJson = false, mode = 'editor', options = 
   const bootstrap = {
     apiOrigin: API_ORIGIN,
     draftRevision: 7,
-    projectJson: hasProjectJson ? { targets: [], monitors: [], extensions: [] } : null,
+    projectJson: hasProjectJson
+      ? { targets: [], monitors: [], extensions: options.extensions ?? [] }
+      : null,
     hasProjectJson,
     assets: [],
     ...(options.trackRecovery
@@ -574,6 +576,34 @@ test('public publication uses the pinned official embedded preset without save, 
   assert.deepEqual(f.localCheckpoints, []);
   await f.editor.dispose();
   assert.equal(f.counts().quits, 1);
+});
+
+test('green flag runs once on load only for a bound player with offline extensions', async () => {
+  for (const [mode, publicPublication, extensions, auto] of [
+    ['player', true, [], true],
+    ['player', true, ['pen', 'music'], true],
+    ['player', true, ['videoSensing'], false],
+    ['player', true, ['translate'], false],
+    ['player', false, [], false],
+    ['editor', false, [], false],
+  ]) {
+    const f = await editorFixture(true, mode, { publicPublication, extensions });
+    const calls = [];
+    f.machine.start = () => calls.push('start');
+    f.machine.greenFlag = () => {
+      calls.push('flag');
+      f.machine.emit('PROJECT_RUN_START');
+    };
+    assert.deepEqual(calls, []);
+    f.props.onProjectLoaded();
+    f.props.onProjectLoaded();
+    assert.deepEqual(calls, auto ? ['start', 'flag'] : []);
+    assert.equal(f.shell.dataset.projectRunning, String(auto));
+    assert.deepEqual(f.dirtyGenerations, []);
+    assert.equal(f.counts().ready, 1);
+    await f.editor.dispose();
+    assert.equal(f.counts().quits, 1);
+  }
 });
 
 test('publication fit CSS matches pinned native stage and header inline sizing', () => {

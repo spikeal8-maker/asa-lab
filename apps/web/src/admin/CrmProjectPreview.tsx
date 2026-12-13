@@ -127,7 +127,16 @@ function CrmSavedScene({ value }: { value: CrmDocument }) {
   return (
     <Suspense fallback={<p role="status">Открываем просмотр…</p>}>
       <SavedViewer
-        project={{ projectId, moduleKey, revision, document, preview: null }}
+        project={{
+          projectId,
+          moduleKey,
+          revision,
+          document,
+          preview: null,
+          ...(moduleKey === 'electronics' && value.electronicsSimulation
+            ? { electronicsSimulation: value.electronicsSimulation }
+            : {}),
+        }}
         snapshot={snapshot}
       />
     </Suspense>

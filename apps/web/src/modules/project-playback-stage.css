@@ -86,7 +86,7 @@
   width: auto;
   max-width: 100%;
 }
-.work-preview-head > .work-preview-tools .public-three-d-tools {
+.work-preview-head > .work-preview-tools :is(.public-three-d-tools, .public-electronics-tools) {
   padding: 0;
   border: none;
   background: transparent;
@@ -164,11 +164,53 @@
   }
 }
 
-.project-playback-stage .public-electronics-tools > .public-electronics-more {
+.project-playback-stage .public-electronics-tools > .public-electronics-more,
+.work-preview-tools .public-electronics-tools > .public-electronics-more {
   display: none;
+}
+.work-preview-tools .public-electronics-secondary-tools {
+  margin-inline-start: 4px;
+  padding-inline-start: 4px;
+  border-inline-start: 1px solid var(--asa-slate-200, #d6e1e7);
+}
+@media (max-width: 760px) {
+  .work-preview-tools .public-electronics-tools > .public-electronics-more {
+    display: inline-flex;
+    margin-inline-start: auto;
+  }
+  .work-preview-tools .public-electronics-secondary-tools {
+    display: none;
+  }
+  .work-preview-tools .public-electronics-secondary-tools.is-open {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    flex-basis: 100%;
+    padding: 0;
+    margin: 0;
+    border: 0;
+  }
+  .work-preview-head > .work-preview-tools:has(.public-electronics-secondary-tools.is-open) {
+    order: 2;
+    width: 100%;
+  }
+}
+.project-playback-stage .public-electronics-viewer:fullscreen {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.project-playback-stage
+  .public-electronics-viewer:fullscreen
+  > :is(.public-electronics-scene, .arduino-program-preview) {
+  height: 100%;
+  max-height: none;
+  min-height: 0;
 }
 
 @container playback (max-width: 600px) {
+  .project-playback-stage
+    .public-electronics-viewer[data-wide='true']:not(:has(> .arduino-program-preview)) {
+    --playback-height: clamp(216px, min(76cqw, 52svh), 380px);
+  }
   .project-playback-stage .public-electronics-tools > .public-electronics-more {
     display: inline-grid;
     place-items: center;

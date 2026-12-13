@@ -1,3 +1,4 @@
+import type { ClassroomFreeElectronicsSimulation } from '@asa-lab/contracts';
 import type { ProjectCardUsage } from '../api';
 import { call } from './admin-api';
 export interface CrmSubject {
@@ -96,6 +97,7 @@ export interface CrmDocument {
   source: string;
   updatedAt: string;
   document: unknown;
+  electronicsSimulation?: ClassroomFreeElectronicsSimulation;
   preview?: { dataUrl: string; revision: number } | null;
 }
 export function crmSubjectPath(subject: CrmSubject) {

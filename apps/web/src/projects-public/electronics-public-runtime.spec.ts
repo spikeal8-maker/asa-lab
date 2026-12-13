@@ -48,7 +48,7 @@ const artifact = (): ElectronicsSimulationArtifact => ({
   ...simulation(),
   provenance: { publicationId: '123e4567-e89b-42d3-a456-426614174001', revisionNumber: 1 },
 });
-function setup(submission?: ClassroomElectronicsSimulation | ClassroomFreeElectronicsSimulation) {
+function opening(submission?: ClassroomElectronicsSimulation | ClassroomFreeElectronicsSimulation) {
   vi.stubGlobal(
     'requestAnimationFrame',
     vi.fn(() => 1),
@@ -69,9 +69,14 @@ function setup(submission?: ClassroomElectronicsSimulation | ClassroomFreeElectr
     stop,
     controller as unknown as ElectronicsLiveSimulationWorkerController,
   );
-  host.start();
-  callbacks.onInitialReady!(0);
-  return { host, source, stop, controller, callbacks };
+  const ready = vi.fn();
+  host.start(ready);
+  return { host, source, stop, controller, callbacks, ready };
+}
+function setup(submission?: ClassroomElectronicsSimulation | ClassroomFreeElectronicsSimulation) {
+  const session = opening(submission);
+  session.callbacks.onInitialReady!(0);
+  return session;
 }
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -191,6 +196,35 @@ describe('bounded classroom electronics host', () => {
       host.dispose();
     }
     expect(worker.terminate).toHaveBeenCalledTimes(1);
+  });
+
+  it('exposes controls only after the current worker becomes ready', () => {
+    const { host, ready, callbacks } = opening();
+    expect(ready).not.toHaveBeenCalled();
+    expect(host.input('button', { state: true })).toBeNull();
+    callbacks.onInitialReady!(0);
+    expect(ready).toHaveBeenCalledTimes(1);
+    host.dispose();
+    callbacks.onInitialReady!(1);
+    expect(ready).toHaveBeenCalledTimes(1);
+  });
+
+  it('discards an unsupported public result and never commits a partial frame', () => {
+    const { host, stop, callbacks } = setup();
+    callbacks.onResult({
+      solved: false,
+      status: 'unsupported',
+      current: 0,
+      components: [],
+      nodes: [],
+      diagnostics: [],
+      iterations: 0,
+      numericalResidual: 0,
+      numericalTolerance: 0,
+    });
+    expect(stop).toHaveBeenCalledWith('Эту схему не удалось смоделировать.', true);
+    expect(host.port.getSnapshot().committed).toBeNull();
+    expect(host.input('button', { state: true })).toBeNull();
   });
 
   it.each(['unsupported', 'nonconvergent'] as const)(

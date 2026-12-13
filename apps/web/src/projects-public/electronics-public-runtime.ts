@@ -126,24 +126,25 @@ export class PublicElectronicsRuntime {
       this.pending = null;
     });
   }
-  start(): void {
+  start(onReady?: () => void): void {
     if (this.active) return;
     this.active = true;
     this.started = performance.now();
     this.inputWindow = this.started;
     this.controller.start(this.sessionId, this.document, {
       onInitialReady: (offset) => {
-        if (this.active) {
+        if (this.active && !this.ready) {
           this.offset = offset;
           this.ready = true;
           this.started = performance.now();
+          onReady?.();
         }
       },
       readHostHorizonMicroseconds: () =>
         this.active && this.ready ? this.requestedHorizon() : null,
       onResult: (result, temporal) => {
         if (!this.active) return;
-        if (this.classroom && preflightFailure(result)) {
+        if (preflightFailure(result)) {
           this.stop('Эту схему не удалось смоделировать.', true);
           return;
         }

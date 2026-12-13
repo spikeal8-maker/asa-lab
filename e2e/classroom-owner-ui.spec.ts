@@ -373,6 +373,13 @@ test.describe('Classroom owner fixes', () => {
         moduleKey === 'electronics' ? 'public-electronics-start' : 'classroom-robotics-start',
       );
       await expect(viewer).toBeEnabled();
+      if (moduleKey === 'electronics') {
+        await expect(viewer).toHaveAccessibleName('Остановить');
+        await expect(dialog.getByTestId('public-electronics-reset')).toBeEnabled();
+        await expect
+          .poll(() => page.workers().filter((w) => w.url().includes('simulation.worker')).length)
+          .toBe(1);
+      }
       await expect(approve).toBeEnabled();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
