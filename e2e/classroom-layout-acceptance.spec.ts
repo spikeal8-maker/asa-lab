@@ -616,23 +616,27 @@ for (const width of [320, 390, 1440]) {
     const card = page.getByRole('button', { name: 'Предпросмотр работы ' + title });
     const tile = card.locator('..');
     const openEditor = tile.locator('.classroom-work-card-editor');
+    await expect(openEditor).toBeVisible();
+    await expect(openEditor).toHaveCSS('opacity', '1');
     await card.focus();
     await expect(openEditor).toHaveCSS('opacity', '1');
     await expect
       .poll(() =>
         tile.evaluate((element) => {
-          const picture = element
-            .querySelector('.classroom-work-card-picture')
+          const preview = element
+            .querySelector('.classroom-work-card-preview')
             ?.getBoundingClientRect();
           const action = element
             .querySelector('.classroom-work-card-editor')
             ?.getBoundingClientRect();
           return Boolean(
-            picture &&
+            preview &&
             action &&
-            action.height > 0 &&
-            action.top >= picture.top &&
-            action.bottom <= picture.bottom,
+            action.height >= 44 &&
+            action.top >= preview.bottom - 1 &&
+            action.bottom <= element.getBoundingClientRect().bottom + 1 &&
+            action.left >= preview.left - 1 &&
+            action.right <= preview.right + 1,
           );
         }),
       )
@@ -654,7 +658,13 @@ for (const width of [320, 390, 1440]) {
     allowed = true;
     await card.press('Enter');
     await expect(copyAction).toBeVisible();
-    await expect(dialog.getByRole('button', { name: 'Открыть в редакторе' })).toBeVisible();
+    const dialogEditor = dialog.getByRole('button', { name: 'Открыть в редакторе' });
+    await expect(dialogEditor).toBeVisible();
+    const dismiss = dialog.getByRole('button', { name: 'Закрыть', exact: true });
+    await dismiss.press('Shift+Tab');
+    await expect(dialogEditor).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(dismiss).toBeFocused();
     if (assigned) await expect(dialog.getByRole('button', { name: 'Оценить сдачу' })).toBeVisible();
     try {
       await copyAction.press('Enter');
@@ -1868,6 +1878,15 @@ test('refreshing a reclassified classroom card retires its previous project prev
   const frozen = dialog.getByRole('region', { name: 'Сданная 3D-модель' });
   await card.click();
   await expect(free).toHaveAttribute('data-ready', 'true');
+  const dismiss = dialog.getByRole('button', { name: 'Закрыть', exact: true });
+  const openEditor = dialog.getByRole('button', { name: 'Открыть в редакторе', exact: true });
+  await expect(dismiss).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(openEditor).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(dismiss).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('button', { name: 'Повернуть модель влево' })).toBeFocused();
   const unexpected: string[] = [];
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname;

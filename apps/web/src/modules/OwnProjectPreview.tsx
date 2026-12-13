@@ -5,6 +5,9 @@ import type { ObservationFreeProjectPreview } from '../classroom-observation-api
 import { PortalLink } from '../components/PortalLink';
 import { ViewIcon } from '../electronics/workbench-icons';
 import { ProjectPreviewDialog } from './ProjectPlaybackStage';
+import { ProjectActionIcon } from './ProjectActionIcon';
+import type { ProjectCardMenuItem } from './ProjectCard';
+import { publicProjectsApi } from '../projects-public/api';
 
 const SavedViewer = lazy(() =>
   import('../components/ClassroomSubmittedProjectPreview')
@@ -16,6 +19,7 @@ interface CoverProps {
   project: Project;
   className: string;
   editor: { href: string; onNavigate: () => void };
+  publication?: ProjectCardMenuItem | undefined;
   children: ReactNode;
   redundantEditorLink?: boolean;
 }
@@ -24,6 +28,7 @@ export function ProjectCover({
   project,
   className,
   editor,
+  publication,
   children,
   redundantEditorLink,
 }: CoverProps) {
@@ -61,6 +66,11 @@ export function ProjectCover({
           key={project.id}
           project={project}
           editor={editor}
+          publication={
+            project.status === 'active' && !project.isLearningWork && !project.privateClassroomCopy
+              ? publication
+              : undefined
+          }
           onClose={() => setOpen(false)}
         />
       )}
@@ -71,10 +81,12 @@ export function ProjectCover({
 function OwnProjectDialog({
   project,
   editor,
+  publication,
   onClose,
 }: {
   project: Project;
   editor: CoverProps['editor'];
+  publication: CoverProps['publication'];
   onClose: () => void;
 }) {
   const [saved, setSaved] = useState<ObservationFreeProjectPreview | null>(null);
@@ -140,11 +152,72 @@ function OwnProjectDialog({
       ) : (
         loading
       )}
-      <div className="work-preview-actions">
-        <PortalLink className="btn-secondary" {...editor}>
+      <div className="work-preview-actions own-preview-actions">
+        <PortalLink className="own-preview-editor" {...editor}>
           Открыть в редакторе
         </PortalLink>
+        {saved && publication && (
+          <PreviewPublicationAction
+            key={saved.revision}
+            project={project}
+            action={publication}
+            onClose={onClose}
+          />
+        )}
       </div>
     </ProjectPreviewDialog>
+  );
+}
+
+/** Mount only inside an open, readable preview. The menu provides navigation,
+ * the owner endpoint decides whether to offer publishing or approval. The
+ * settings form checks again and the server authorizes each actual write. */
+function PreviewPublicationAction({
+  project,
+  action,
+  onClose,
+}: {
+  project: Project;
+  action: ProjectCardMenuItem;
+  onClose: () => void;
+}) {
+  const [label, setLabel] = useState<string | null>(null);
+  useEffect(() => {
+    const abort = new AbortController();
+    setLabel(null);
+    void publicProjectsApi
+      .status(project.id, abort.signal)
+      .then((result) => {
+        if (abort.signal.aborted || !result.ok || typeof result.data?.canPublish !== 'boolean')
+          return;
+        const { canPublish, requiresApproval, reasonCode, publication } = result.data;
+        if (project.scope === 'classroom' && requiresApproval !== true) return;
+        if (canPublish && reasonCode === null) {
+          setLabel(requiresApproval ? 'Согласование публикации' : 'Опубликовать');
+        } else if (publication?.state === 'public') {
+          // An existing owner can still withdraw a publication after losing the right to publish.
+          setLabel('Управление публикацией');
+        }
+      })
+      .catch(() => {
+        /* Keep the preview usable if access could not be established. */
+      });
+    return () => abort.abort();
+  }, [project.id, project.scope]);
+  if (!label) return null;
+  return (
+    <button
+      type="button"
+      className="btn-primary"
+      aria-haspopup="dialog"
+      disabled={action.disabled}
+      onClick={() => {
+        onClose();
+        action.onSelect();
+      }}
+    >
+      <ProjectActionIcon label="Публикация" />
+      {label}
+    </button>
   );
 }

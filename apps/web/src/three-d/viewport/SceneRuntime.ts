@@ -169,6 +169,7 @@ export class SceneRuntime {
   private workplaneY = 0;
   private animationFrame = 0;
   private readonly resizeObserver: ResizeObserver;
+  private previewRadius = 0;
   private readonly onCameraChange: ((state: CameraViewState) => void) | undefined;
   private selectedIds: readonly string[] = [];
   private currentDocument: ThreeDDocument | null = null;
@@ -301,9 +302,39 @@ export class SceneRuntime {
   private resize(): void {
     const width = Math.max(1, this.container.clientWidth);
     const height = Math.max(1, this.container.clientHeight);
-    this.camera.aspect = width / height;
+    const aspect = width / height;
+    if (this.readOnly && this.previewRadius > 0 && this.camera.aspect !== aspect) {
+      // Keep the user's zoom relative to the fitted model, including when a
+      // portrait phone rotates or the fullscreen toolbar changes height.
+      const before = this.previewDistance(this.camera.aspect);
+      const after = this.previewDistance(aspect);
+      this.updatePreviewLimits(after);
+      if (before !== after) {
+        this.camera.position
+          .sub(this.orbit.target)
+          .multiplyScalar(after / before)
+          .add(this.orbit.target);
+        this.orbit.update();
+      }
+    }
+    this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
+  }
+
+  private previewDistance(aspect: number): number {
+    // Fit a bounding sphere to the tighter axis so the scale is stable while
+    // rotating the card. The editor's workplane minimum would hide tiny parts.
+    const halfFov = THREE.MathUtils.degToRad(this.camera.fov / 2);
+    const limitingAngle = Math.atan(Math.tan(halfFov) * Math.min(aspect, 1));
+    return Math.max(0.05, (this.previewRadius * 1.06) / Math.sin(limitingAngle));
+  }
+
+  private updatePreviewLimits(distance: number): void {
+    this.orbit.minDistance = Math.max(0.05, this.previewRadius * 0.08);
+    this.orbit.maxDistance = Math.max(1200, this.previewRadius * 20, distance * 2);
+    this.camera.near = Math.max(0.001, this.previewRadius / 10000);
+    this.camera.far = this.orbit.maxDistance * 3;
   }
 
   private animate = (): void => {
@@ -316,12 +347,16 @@ export class SceneRuntime {
   setDocument(document: ThreeDDocument, selectedIds: readonly string[]): void {
     this.currentDocument = document;
     this.selectedIds = selectedIds;
-    this.gridSnap = document.grid.snap;
-    this.manipulator.setGridSnap(document.grid.snap);
-    const gridSignature = JSON.stringify(document.grid);
-    if (gridSignature !== this.gridSignature) {
-      this.gridSignature = gridSignature;
-      this.syncGrid(document);
+    // Saved workspace settings belong to the editor, including when a
+    // preview receives an unmodified private draft or classroom submission.
+    if (!this.readOnly) {
+      this.gridSnap = document.grid.snap;
+      this.manipulator.setGridSnap(document.grid.snap);
+      const gridSignature = JSON.stringify(document.grid);
+      if (gridSignature !== this.gridSignature) {
+        this.gridSignature = gridSignature;
+        this.syncGrid(document);
+      }
     }
     const documentSignature = JSON.stringify(document.nodes);
     const documentChanged = documentSignature !== this.documentSignature;
@@ -371,7 +406,7 @@ export class SceneRuntime {
         delete this.container.dataset['geometryEngine'];
       }
     }
-    this.syncRuler(document, selectedIds);
+    if (!this.readOnly) this.syncRuler(document, selectedIds);
     this.syncRuntimeSelection();
   }
 
@@ -987,25 +1022,22 @@ export class SceneRuntime {
       if (entry.object.visible) box.expandByObject(entry.object);
     }
     if (box.isEmpty()) {
+      this.previewRadius = 0;
       this.setView('home');
       return;
     }
     const sphere = box.getBoundingSphere(new THREE.Sphere());
+    let distance: number;
     if (this.readOnly) {
-      // Published models may be much smaller than the editor's fixed 35 mm
-      // camera floor. Allow an actual pinch-in without clipping small models.
-      this.orbit.minDistance = Math.max(0.05, sphere.radius * 0.08);
-      this.orbit.maxDistance = Math.max(1200, sphere.radius * 20);
-      this.camera.near = Math.max(0.001, sphere.radius / 10000);
-      this.camera.far = this.orbit.maxDistance * 3;
+      this.previewRadius = sphere.radius;
+      distance = this.previewDistance(this.camera.aspect);
+      this.updatePreviewLimits(distance);
       this.camera.updateProjectionMatrix();
+    } else {
+      const halfFov = THREE.MathUtils.degToRad(this.camera.fov / 2);
+      distance = Math.max(55, (sphere.radius / Math.sin(halfFov)) * 1.35);
     }
     const direction = this.camera.position.clone().sub(this.orbit.target).normalize();
-    const halfFov = THREE.MathUtils.degToRad(this.camera.fov / 2);
-    const fitHalfFov = this.readOnly
-      ? Math.min(halfFov, Math.atan(Math.tan(halfFov) * this.camera.aspect))
-      : halfFov;
-    const distance = Math.max(55, (sphere.radius / Math.sin(fitHalfFov)) * 1.35);
     this.orbit.target.copy(sphere.center);
     this.camera.position.copy(sphere.center).add(direction.multiplyScalar(distance));
     this.orbit.update();

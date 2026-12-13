@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { parseThreeDDocument, type ThreeDDocument } from '@asa-lab/three-d/document';
 import type { ThreeDPresentationHandle } from './ThreeDPresentation';
-import { acquireHoverPreview } from './hover-preview-lease';
+import { bindThreeDCardGestures } from './three-d-card-gestures';
 import './three-d-presentation.css';
 
 const Presentation = lazy(() =>
@@ -36,41 +36,27 @@ export function ThreeDHoverPreview({
   useEffect(() => {
     const element = host.current;
     if (!element) return;
-    const card = element.closest('.public-project-card,.project-card') ?? element;
-    const motion = matchMedia('(prefers-reduced-motion: reduce)');
-    let timer = 0,
-      frame = 0,
-      sequence = 0,
-      disposed = false,
-      controller: AbortController | null = null,
-      release: (() => void) | null = null;
-    const stop = () => {
-      sequence++;
-      window.clearTimeout(timer);
-      cancelAnimationFrame(frame);
-      controller?.abort();
-      controller = null;
-      view.current?.dispose();
-      release?.();
-      release = null;
-      if (!disposed) {
+    let frame = 0;
+    let controller: AbortController | null = null;
+    return bindThreeDCardGestures(element, {
+      stop() {
+        cancelAnimationFrame(frame);
+        controller?.abort();
+        controller = null;
+        view.current?.dispose();
         setModel(null);
         setReady(false);
-      }
-    };
-    const enter = (event: Event) => {
-      if (
-        (event as PointerEvent).pointerType === 'touch' ||
-        motion.matches ||
-        document.visibilityState === 'hidden'
-      )
-        return;
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        stop();
-        release = acquireHoverPreview(stop);
-        const request = ++sequence,
-          abort = new AbortController();
+      },
+      point(x, y) {
+        pointer.current = { x, y };
+        if (!view.current) return;
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(() =>
+          view.current?.pointer(pointer.current.x, pointer.current.y),
+        );
+      },
+      start() {
+        const abort = new AbortController();
         controller = abort;
         void (async () => {
           let document: ThreeDDocument;
@@ -99,40 +85,10 @@ export function ThreeDHoverPreview({
               ruler: { ...parsed.value.ruler, visible: false },
             };
           }
-          if (!disposed && !abort.signal.aborted && request === sequence) setModel(document);
+          if (!abort.signal.aborted) setModel(document);
         })().catch(() => {});
-      }, 180);
-    };
-    const move = (event: Event) => {
-      const e = event as PointerEvent,
-        rect = element.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-      pointer.current = {
-        x: Math.max(-1, Math.min(1, (2 * (e.clientX - rect.left)) / rect.width - 1)),
-        y: Math.max(-1, Math.min(1, (2 * (e.clientY - rect.top)) / rect.height - 1)),
-      };
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() =>
-        view.current?.pointer(pointer.current.x, pointer.current.y),
-      );
-    };
-    const visibility = () => {
-      if (document.visibilityState === 'hidden') stop();
-    };
-    card.addEventListener('pointerenter', enter);
-    card.addEventListener('pointerleave', stop);
-    card.addEventListener('pointermove', move);
-    document.addEventListener('visibilitychange', visibility);
-    motion.addEventListener('change', stop);
-    return () => {
-      disposed = true;
-      stop();
-      card.removeEventListener('pointerenter', enter);
-      card.removeEventListener('pointerleave', stop);
-      card.removeEventListener('pointermove', move);
-      document.removeEventListener('visibilitychange', visibility);
-      motion.removeEventListener('change', stop);
-    };
+      },
+    });
   }, [kind, id, revisionId, revisionNo, version]);
   return (
     <div ref={host} className="three-d-hover-preview" data-testid="three-d-hover-preview">
