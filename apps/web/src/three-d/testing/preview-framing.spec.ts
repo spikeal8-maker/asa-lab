@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { expect, it, vi } from 'vitest';
+import { createEmptyThreeDDocument } from '@asa-lab/three-d';
 import { SceneRuntime } from '../viewport/SceneRuntime';
 
 // Use the runtime's real camera math without allocating a browser GPU context.
@@ -85,6 +86,32 @@ it('preserves relative zoom, direction and pan through a round trip to portrait'
   expect(view.orbit.target).toEqual(target);
   view.resize(1000, 500);
   expect(view.camera.position.distanceTo(initial)).toBeLessThan(1e-8);
+});
+
+it('keeps saved workplane and ruler settings exclusive to the editor', () => {
+  const source = createEmptyThreeDDocument();
+  const document = {
+    ...source,
+    grid: Object.freeze({ ...source.grid, visible: true }),
+    ruler: Object.freeze({ ...source.ruler, visible: true }),
+  };
+  for (const readOnly of [true, false]) {
+    const runtime = Object.create(SceneRuntime.prototype) as SceneRuntime;
+    const syncGrid = vi.fn();
+    const syncRuler = vi.fn();
+    Object.assign(runtime, {
+      readOnly,
+      entries: new Map(),
+      documentSignature: JSON.stringify(document.nodes),
+      manipulator: { setGridSnap: vi.fn(), setSelection: vi.fn() },
+      syncGrid,
+      syncRuler,
+    });
+    runtime.setDocument(document, []);
+    runtime.setDocument({ ...document, grid: { ...document.grid, snap: 2 } }, []);
+    expect(syncGrid).toHaveBeenCalledTimes(readOnly ? 0 : 2);
+    expect(syncRuler).toHaveBeenCalledTimes(readOnly ? 0 : 2);
+  }
 });
 
 it('leaves workplane framing and camera limits unchanged for the editor', () => {

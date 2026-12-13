@@ -347,12 +347,16 @@ export class SceneRuntime {
   setDocument(document: ThreeDDocument, selectedIds: readonly string[]): void {
     this.currentDocument = document;
     this.selectedIds = selectedIds;
-    this.gridSnap = document.grid.snap;
-    this.manipulator.setGridSnap(document.grid.snap);
-    const gridSignature = JSON.stringify(document.grid);
-    if (gridSignature !== this.gridSignature) {
-      this.gridSignature = gridSignature;
-      this.syncGrid(document);
+    // Saved workspace settings belong to the editor, including when a
+    // preview receives an unmodified private draft or classroom submission.
+    if (!this.readOnly) {
+      this.gridSnap = document.grid.snap;
+      this.manipulator.setGridSnap(document.grid.snap);
+      const gridSignature = JSON.stringify(document.grid);
+      if (gridSignature !== this.gridSignature) {
+        this.gridSignature = gridSignature;
+        this.syncGrid(document);
+      }
     }
     const documentSignature = JSON.stringify(document.nodes);
     const documentChanged = documentSignature !== this.documentSignature;
@@ -402,7 +406,7 @@ export class SceneRuntime {
         delete this.container.dataset['geometryEngine'];
       }
     }
-    this.syncRuler(document, selectedIds);
+    if (!this.readOnly) this.syncRuler(document, selectedIds);
     this.syncRuntimeSelection();
   }
 

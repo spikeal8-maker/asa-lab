@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
+import { PNG } from 'pngjs';
 import { adminDashboardFixture } from '../apps/web/src/admin/testing/admin-dashboard.fixture';
 import {
   crmProfileFixture,
@@ -1273,6 +1274,17 @@ for (const width of [1440, 1024, 390, 320]) {
     await model.click();
     const scene = preview.getByTestId('three-d-presentation');
     await expect(scene.locator('canvas')).toBeInViewport();
+    // The saved cube uses the editor's visible workplane. In a viewer only
+    // the model should remain, with clear white space around it.
+    const frame = PNG.sync.read(await scene.locator('canvas').screenshot());
+    const rgb = (x: number, y: number) => {
+      const offset = (Math.floor(y * frame.height) * frame.width + Math.floor(x * frame.width)) * 4;
+      return [...frame.data.subarray(offset, offset + 3)];
+    };
+    expect(rgb(0.5, 0.5)).not.toEqual([255, 255, 255]);
+    for (const x of [0.05, 0.95]) {
+      for (const y of [0.05, 0.95]) expect(rgb(x, y)).toEqual([255, 255, 255]);
+    }
     const start = await scene.getAttribute('data-camera-state');
     await scene.locator('canvas').press('ArrowRight');
     await expect(scene).not.toHaveAttribute('data-camera-state', start!);
