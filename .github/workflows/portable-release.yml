@@ -196,3 +196,8 @@ jobs:
             ghcr.io/${{ github.repository }}/deployment:${{ needs.gate.outputs.revision }}
             ghcr.io/${{ github.repository }}/deployment:stable
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+      - name: Verify published stable manifest
+        env:
+          PROMOTED: ${{ steps.promotion.outputs.promote }}
+          PYTHONPATH: ${{ github.workspace }}/.asa/publication-tools/tools
+        run: python -P -m deployment.release_status --verify-channel
