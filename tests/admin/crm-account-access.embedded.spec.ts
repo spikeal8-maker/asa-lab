@@ -208,3 +208,73 @@ it('closes the precise Account, invalidates the link and permits a fresh registr
     ]),
   ).rejects.toMatchObject({ code: '22023' });
 });
+
+it('clears only a confirmed personal profile and its chats, rolls back a busy account and preserves usage', async () => {
+  const actor = await support(),
+    user = await account(),
+    other = await account(),
+    thread = randomUUID(),
+    request = randomUUID();
+  const erase = async (confirm = user.username, by = actor) =>
+    runtime("select crm_account_erase($1,$2,$3,$4,$5,'Запрос владельца','erase')", [
+      by.actor,
+      user.target,
+      by.session,
+      await version(user),
+      confirm,
+    ]);
+  await db.query(
+    "insert into ai_assistant_threads(id,owner_principal_id,account_id,title) values($1,$2,$3,'Закрытый чат'),(gen_random_uuid(),$4,$5,'Прочий чат')",
+    [thread, user.actor, user.target, other.actor, other.target],
+  );
+  await db.query(
+    "insert into ai_usage_journal(owner_principal_id,account_id,thread_id,request_id,admitted_at,operation,status) values($1,$2,$3,$4,now(),'chat','succeeded')",
+    [user.actor, user.target, thread, request],
+  );
+  await expect(erase('wrong')).rejects.toMatchObject({ code: '22023' });
+  await expect(erase(user.username, other)).rejects.toMatchObject({ code: '42501' });
+  await db.query(
+    "update ai_assistant_threads set busy_until=now()+interval '2 minutes',active_request_id=$2 where id=$1",
+    [thread, request],
+  );
+  await expect(erase()).rejects.toMatchObject({ code: 'P0350' });
+  expect(
+    (await db.query('select email,status from accounts where id=$1', [user.target])).rows[0],
+  ).toMatchObject({ email: user.email, status: 'active' });
+  await db.query(
+    'update ai_assistant_threads set busy_until=null,active_request_id=null where id=$1',
+    [thread],
+  );
+  await erase();
+  expect(
+    (
+      await db.query(
+        'select email,birth_date,country,status,username,display_name from accounts join profiles on account_id=id where id=$1',
+        [user.target],
+      )
+    ).rows[0],
+  ).toMatchObject({
+    email: null,
+    birth_date: null,
+    country: null,
+    status: 'closed',
+    username: expect.stringMatching(/^closed_/),
+    display_name: 'Удалённый пользователь',
+  });
+  expect(
+    (await db.query('select 1 from ai_assistant_threads where id=$1', [thread])).rows,
+  ).toHaveLength(0);
+  expect(
+    (await db.query('select 1 from ai_usage_journal where request_id=$1', [request])).rows,
+  ).toHaveLength(1);
+  expect(
+    (
+      await db.query('select 1 from ai_assistant_threads where owner_principal_id=$1', [
+        other.actor,
+      ])
+    ).rows,
+  ).toHaveLength(1);
+  await expect(
+    db.query('update accounts set birth_date=null where id=$1', [other.target]),
+  ).rejects.toMatchObject({ code: '23514' });
+});

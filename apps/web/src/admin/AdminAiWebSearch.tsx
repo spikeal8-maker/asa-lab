@@ -159,7 +159,7 @@ export function AdminAiWebSearch({
     !retrievalSupported ||
     [
       [resultsLimit, 1, 12],
-      [pagesLimit, 0, 2],
+      [pagesLimit, 0, 4],
       [pageCharLimit, 500, 8000],
     ].every(
       ([value, min, max]) =>
@@ -320,9 +320,9 @@ export function AdminAiWebSearch({
                   </small>
                 </label>
               )}
-              {show('image_search') && (
+              {show('image_search', 'read_page') && (
                 <label className="asa-cloud-field">
-                  <span>Картинок из поиска для анализа моделью</span>
+                  <span>Картинок из поиска и страниц для анализа</span>
                   <select
                     disabled={busy}
                     value={vision}
@@ -331,10 +331,12 @@ export function AdminAiWebSearch({
                     <option value="0">Только ссылки и описания</option>
                     <option value="1">Одна картинка</option>
                     <option value="2">До двух картинок</option>
+                    <option value="3">До трёх картинок</option>
+                    <option value="4">До четырёх картинок</option>
                   </select>
                   <small>
-                    Только для моделей с поддержкой изображений. Учитываются фильтры сайтов и лимиты
-                    вложений.
+                    Выберите «Только ссылки и описания», чтобы не передавать картинки модели.
+                    Действуют фильтры сайтов и лимиты вложений.
                   </small>
                 </label>
               )}
@@ -376,13 +378,16 @@ export function AdminAiWebSearch({
                 <span>
                   Страниц{' '}
                   <InfoHint label="Количество читаемых страниц">
-                    <p>До двух страниц за запрос. Ноль отключает чтение страниц.</p>
+                    <p>
+                      До четырёх страниц за запрос. Ноль отключает чтение. Каждая страница занимает
+                      одну операцию часового лимита.
+                    </p>
                   </InfoHint>
                 </span>
                 <input
                   type="number"
                   min="0"
-                  max="2"
+                  max="4"
                   step="1"
                   value={pagesLimit}
                   aria-label="Страниц для чтения"

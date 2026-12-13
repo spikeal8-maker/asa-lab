@@ -63,15 +63,26 @@ it.each([
   },
 );
 
-it.each(['Сделай мне змейку', 'Сделай 3D игру', 'Напиши программу на HTML', 'Create a game'])(
-  'requires a real file for %s',
-  (q) => expect(artifactMutationRequested(q, false)).toBe(true),
-);
-it.each(['Исправь в ней управление', 'Добавь паузу в змейку', 'Поменяй скорость'])(
-  'recognizes follow-up %s',
-  (q) => expect(artifactMutationRequested(q, true)).toBe(true),
-);
 it.each([
+  'Сделай мне змейку',
+  'Сделай 3D игру',
+  'Сделает 1D-игру в 3D с кристаллами',
+  'Сгенерируй 3D модель распредвала',
+  'Сделайте дашборд',
+  'Создайте сайт',
+  'Напишите документацию',
+  'Напиши программу на HTML',
+  'Create a game',
+])('requires a real file for %s', (q) => expect(artifactMutationRequested(q, false)).toBe(true));
+it.each([
+  'Исправь в ней управление',
+  'Добавь паузу в змейку',
+  'Поменяй скорость',
+  'Добавьте регулятор оборотов',
+  'Доделай игру',
+])('recognizes follow-up %s', (q) => expect(artifactMutationRequested(q, true)).toBe(true));
+it.each([
+  'Сделает ли это игру быстрее?',
   'Как исправить управление в игре?',
   'Объясни, как сделать сайт',
   'Не меняй игру',

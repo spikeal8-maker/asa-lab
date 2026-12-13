@@ -408,3 +408,27 @@ it('updates media settings only through the revision-checked platform route', as
   });
   await expect(web.save(admin, next, randomUUID())).rejects.toMatchObject({ status: 409 });
 });
+
+it('accepts four reserved pages or four images but no fifth read', async () => {
+  const web = new AiWebSearchService(pool),
+    current = await web.admin(admin);
+  const next = {
+    enabled: true,
+    weatherEnabled: true,
+    operationsPerHour: 100,
+    configurationVersion: current.configurationVersion,
+    readSearchPages: true,
+    visionResults: 4,
+    pagesLimit: 4,
+  };
+  const saved = await web.save(admin, next, randomUUID());
+  expect(saved).toMatchObject({ visionResults: 4, pagesLimit: 4 });
+  for (const override of [{ visionResults: 5 }, { pagesLimit: 5 }])
+    await expect(
+      web.save(
+        admin,
+        { ...next, ...override, configurationVersion: saved.configurationVersion },
+        randomUUID(),
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+});

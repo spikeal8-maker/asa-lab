@@ -614,6 +614,21 @@ const upgradeArtifacts = [
     '0347_crm_activity_period.sql',
     '0a251f8e81ba8d9819665f40ebcb786457af6bd4a1c5bcf0b7591d0dc27d7178',
   ],
+  [
+    '0348',
+    '0348_ai_artifact_limits.sql',
+    '66a8eed8a21581ff5c06bc15bf2e55883e540798a4b8837048d802e506eb2be2',
+  ],
+  [
+    '0349',
+    '0349_crm_history.sql',
+    'ba17543e70c783dd1aa8c33a6111b753a5e14c014786de81831529b3b4a8760b',
+  ],
+  [
+    '0350',
+    '0350_crm_account_erasure.sql',
+    'fc067d07da1e257f6fe972b07f2cd86f9df5942c00e1bc58aaa584703553e829',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;

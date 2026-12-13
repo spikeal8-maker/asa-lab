@@ -7,6 +7,7 @@ interface Model {
   kind: string;
   vision: boolean;
   tools: boolean;
+  maxOutputTokens?: number;
   active: boolean;
   selected: boolean;
   catalogMonth?: string | null;
@@ -251,6 +252,11 @@ export function AdminPolzaCatalog({
                   )}
                   {m.vision ? <span>Vision</span> : kind === 'chat' ? <span>Текст</span> : null}
                   {m.tools ? <span>Инструменты</span> : null}
+                  {kind === 'chat' && typeof m.maxOutputTokens === 'number' && (
+                    <span title="Предел ответа в каталоге ASA">
+                      до {m.maxOutputTokens.toLocaleString('ru-RU')} токенов
+                    </span>
+                  )}
                   {m.id === activeSpeechModel?.id ||
                   (kind === 'stt' && !activeSpeechModel && m.upstream === 'ai-sage/gigaam-v3') ? (
                     <span>Модель голосового ввода</span>

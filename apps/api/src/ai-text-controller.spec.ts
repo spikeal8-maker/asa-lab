@@ -1,3 +1,4 @@
+import { aiPublicErrorMessage } from '@asa-lab/contracts';
 import type { ActiveContextUseCase } from '@asa-lab/identity';
 import { HttpException } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -271,6 +272,9 @@ it.each([
   'ai_provider_timeout',
   'ai_ollama_unreachable',
   'ai_tool_call_invalid',
+  'ai_input_limit',
+  'ai_output_limit',
+  'ai_budget_exhausted',
 ])('keeps diagnostics out of public SSE and JSON failures: %s', async (code) => {
   const f = fixture();
   const error = new AiServiceError(code, 503, 'SECRET provider account balance and API-key');
@@ -280,7 +284,7 @@ it.each([
     requestId: REQUEST,
   });
   const stream = f.reply.raw.write.mock.calls.flat().join('');
-  expect(stream).toContain('Извините, текстовая модель сейчас недоступна.');
+  expect(stream).toContain(aiPublicErrorMessage(code));
   expect(stream).toContain(code);
   expect(stream).not.toContain('SECRET');
   f.ai.send.mockRejectedValueOnce(error);
@@ -288,7 +292,7 @@ it.each([
     .send(f.request(), THREAD, { message: 'test', requestId: REQUEST })
     .catch((e) => e);
   expect(failure.getResponse()).toMatchObject({
-    error: { code, message: 'Извините, текстовая модель сейчас недоступна.' },
+    error: { code, message: aiPublicErrorMessage(code) },
   });
 });
 it('streams only server tool activity beside the existing text events', async () => {

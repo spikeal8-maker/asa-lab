@@ -8,7 +8,7 @@ export interface CrmSubject {
 }
 export interface CrmDashboard {
   generatedAt: string;
-  period: { days: number; timeZone: 'UTC'; from: string; to: string };
+  period: { days: number; timeZone: 'UTC' | 'Europe/Moscow'; from: string; to: string };
   lastSeenAt: string | null;
   lastActionAt: string | null;
   totals: {
@@ -199,8 +199,20 @@ export const crmApi = {
     call<{ items: CrmClass[] }>(crmSubjectPath(subject) + '/classes'),
   requests: (params: URLSearchParams) => call<CrmRequestPage>('/api/crm/v1/requests?' + params),
   readRequest: (item: CrmRequest) => call<CrmRequestDetail>(crmRequestPath(item)),
-  dashboard: (subject: CrmSubject) =>
-    call<CrmDashboard>(`${crmSubjectPath(subject)}/dashboard?${query(subject)}`),
+  readFile: (item: CrmRequest, file: { name: string; version: number }) =>
+    call<{ name: string; version: number; content: string }>(
+      crmRequestPath(item) +
+        '/file?' +
+        new URLSearchParams({ name: file.name, version: String(file.version) }),
+    ),
+  dashboard: (subject: CrmSubject, period?: { from: string; to: string }) => {
+    const params = query(subject);
+    if (period) {
+      params.set('from', period.from);
+      params.set('to', period.to);
+    }
+    return call<CrmDashboard>(`${crmSubjectPath(subject)}/dashboard?${params}`);
+  },
   seatDetail: (
     subject: CrmSubject,
     category: 'notes' | 'projects' | 'publications' | 'ai',

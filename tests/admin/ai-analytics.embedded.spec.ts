@@ -72,6 +72,7 @@ async function catalog(
           principalId: string;
           aiLastAt: string;
           aiRequests: number;
+          recentActivityCount: number;
           aiPeriodDays: number;
         }>;
         next: object | null;
@@ -187,6 +188,8 @@ it('uses the same activity window for counts, filtered rows, ordering and cursor
   for (const [owner, days] of [
     [first, 2],
     [second, 18],
+    [second, 23],
+    [second, 45],
   ] as const) {
     await db.query(
       `INSERT INTO product_analytics_events(actor_kind, account_id, principal_id, event_type, outcome, occurred_at, persisted_at)
@@ -194,6 +197,15 @@ it('uses the same activity window for counts, filtered rows, ordering and cursor
        FROM principals WHERE id=$1`,
       [owner, days],
     );
+  }
+  for (const [days, leader, count] of [
+    ['7', first, 1],
+    ['30', second, 2],
+    ['90', second, 3],
+  ] as const) {
+    const page = await catalog({ days }, 'activity', null, 1);
+    expect(page.items[0]).toMatchObject({ principalId: leader, recentActivityCount: count });
+    expect(page.next).toBeTruthy();
   }
   const short = await catalog({ days: '7' }, 'last_activity');
   expect(short.analytics).toMatchObject({ activeInPeriod: 1, activeObserved: 2 });

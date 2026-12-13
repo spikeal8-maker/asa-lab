@@ -173,7 +173,7 @@ it('saves retrieval counts and text budget together and blocks out-of-range sett
   });
   const input = host.querySelector<HTMLInputElement>('[aria-label="Страниц для чтения"]')!;
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '3');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '5');
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   expect(host.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(true);
@@ -198,12 +198,16 @@ it('saves controls for reading source pages and inspecting search images', async
   const select = host.querySelector('select')!;
   await act(async () => {
     box.click();
-    select.value = '1';
+    const pages = host.querySelector<HTMLInputElement>('[aria-label="Страниц для чтения"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(pages, '4');
+    pages.dispatchEvent(new Event('input', { bubbles: true }));
+    select.value = '4';
     select.dispatchEvent(new Event('change', { bubbles: true }));
   });
   await submit();
   expect(JSON.parse(String(vi.mocked(call).mock.calls[1]?.[1]?.body))).toMatchObject({
     readSearchPages: false,
-    visionResults: 1,
+    visionResults: 4,
+    pagesLimit: 4,
   });
 });

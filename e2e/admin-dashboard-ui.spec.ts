@@ -140,6 +140,13 @@ async function fixture(page: Page) {
         ],
         next: null,
       });
+    if (path.endsWith('/requests/' + WORKSPACE + '/file'))
+      return reply({
+        name: 'game.html',
+        version: 2,
+        content:
+          '<h1>Сцена 2</h1><script>document.querySelector("h1").textContent="Версия 2"</script>',
+      });
     if (path.endsWith('/requests/' + WORKSPACE))
       return reply({
         title: 'Моя первая игра',
@@ -207,6 +214,12 @@ async function fixture(page: Page) {
       if (path.endsWith('/dashboard')) {
         const d = crmDashboardFixture(kind);
         if (!sample) return reply(d);
+        const first = url.searchParams.get('from') || d.period.from.slice(0, 10),
+          last = url.searchParams.get('to') || d.period.to.slice(0, 10);
+        const days = 1 + (Date.parse(last) - Date.parse(first)) / 86400000;
+        const dates = Array.from({ length: days }, (_, i) =>
+          new Date(Date.parse(first) + i * 86400000).toISOString().slice(0, 10),
+        );
         const actions = [
           1, 2, 2, 0, 1, 1, 2, 4, 3, 1, 2, 0, 0, 1, 3, 2, 2, 1, 4, 7, 5, 3, 0, 1, 2, 4, 2, 3, 6, 5,
         ];
@@ -217,14 +230,19 @@ async function fixture(page: Page) {
           ...d,
           totals: {
             ...d.totals,
-            events: actions.reduce((s, n) => s + n, 0),
-            aiRequests: ai.reduce((s, n) => s + n, 0),
+            events: dates.reduce((s, _, i) => s + actions[i % actions.length]!, 0),
+            aiRequests: dates.reduce((s, _, i) => s + ai[i % ai.length]!, 0),
           },
-          activity: d.activity.map((day, i) => ({ ...day, events: actions[i], aiRequests: ai[i] })),
+          period: { days, from: first, to: last, timeZone: 'Europe/Moscow' },
+          activity: dates.map((date, i) => ({
+            date,
+            events: actions[i % actions.length],
+            aiRequests: ai[i % ai.length],
+          })),
           latestActions: [
-            ...d.latestActions,
-            { eventType: 'project.open', module: 'robotics', occurredAt: '2026-10-25T10:27:00Z' },
-            { eventType: 'auth.login', module: 'portal', occurredAt: '2026-10-25T10:10:00Z' },
+            ...d.latestActions.map((v) => ({ ...v, occurredAt: last + 'T11:59:00Z' })),
+            { eventType: 'project.open', module: 'robotics', occurredAt: last + 'T10:27:00Z' },
+            { eventType: 'auth.login', module: 'portal', occurredAt: last + 'T10:10:00Z' },
           ],
         });
       }
@@ -1866,6 +1884,17 @@ for (const width of [1440, 390]) {
     await expect(feed.getByText('Сделай игру', { exact: true })).toBeVisible();
     await noPageOverflow(page);
     await feed.screenshot({ path: `${evidence}/crm-requests-${width}.png` });
+    await feed.getByRole('button', { name: /game.html/ }).click();
+    await expect(feed.locator('pre')).toContainText('Сцена 2');
+    await feed.getByRole('button', { name: 'Запустить в изоляции' }).click();
+    const src = feed
+      .frameLocator('iframe[title="Предпросмотр game.html"]')
+      .frameLocator('iframe[title="Приложение"]');
+    await expect(src.locator('h1')).toHaveText('Версия 2');
+    await noPageOverflow(page);
+    const download = page.waitForEvent('download');
+    await feed.getByRole('button', { name: 'Скачать оригинал' }).click();
+    expect((await download).suggestedFilename()).toBe('game.html');
     await feed.getByRole('button', { name: 'Открыть карточку: Ирина Семёнова' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('tab', { name: 'Безопасность и доступ' }).click();
@@ -1920,6 +1949,20 @@ for (const width of [1440, 390]) {
     ).toHaveCount(2);
     await expect(card.getByText('Моя первая игра', { exact: true })).toBeVisible();
     await page.screenshot({ path: `${evidence}/crm-overview-${width}.png` });
+    await card.getByRole('button', { name: 'Изменить период активности' }).click();
+    await noPageOverflow(page);
+    const changed = page.waitForRequest(
+      (r) =>
+        r.url().includes('/dashboard?') && r.url().includes('from=') && r.url().includes('to='),
+    );
+    await card.getByRole('button', { name: '7 дней', exact: true }).click();
+    const range = new URL((await changed).url()).searchParams;
+    expect(Date.parse(range.get('to')!) - Date.parse(range.get('from')!)).toBe(6 * 86400000);
+    await expect(card.getByRole('button', { name: 'Изменить период активности' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    await expect(card.locator('.crm-person-chart').first().locator('circle')).toHaveCount(7);
     await card.getByRole('tab', { name: 'Классы' }).click();
     await card.getByRole('button', { name: /Программирование и робототехника/ }).click();
     await expect(card.getByText('Мой робот', { exact: true })).toBeVisible();

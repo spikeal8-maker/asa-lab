@@ -91,3 +91,17 @@
     padding: 8px 10px;
   }
 }
+
+.crm-access form label.crm-erase-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.4;
+}
+.crm-access form .crm-erase-option input[type='checkbox'] {
+  width: 18px;
+  min-width: 18px;
+  height: 18px;
+  min-height: 18px;
+  margin: 1px 0;
+}

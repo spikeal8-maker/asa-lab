@@ -279,3 +279,42 @@ it('checks every tool against owner scope, frozen denial and current policy befo
   );
   for (const id of TOOL_IDS) expect(await policy.allowed(owner, thread, request, id)).toBe(false);
 });
+
+it('persists file limits in the versioned policy, rejects unsupported fields and invalid limits', async () => {
+  const actor = await identity(true),
+    service = new AiToolPolicyService(pool);
+  const { policy } = await service.admin(actor);
+  const input = {
+    schemaVersion: 1,
+    expectedConfigurationVersion: policy.configurationVersion,
+    requestId: randomUUID(),
+    tools: rules().map((rule) =>
+      rule.id === 'create_working_file' ? { ...rule, outputTokens: 16384 } : rule,
+    ),
+  };
+  const next = await service.save(actor, input);
+  expect(next.tools.find((t) => t.id === 'create_working_file')?.outputTokens).toBe(16384);
+  expect(await service.save(actor, input)).toEqual(next);
+  for (const [id, outputTokens] of [
+    ['weather', 8192],
+    ['edit_working_file', 65536],
+  ]) {
+    const invalid = rules().map((rule) => (rule.id === id ? { ...rule, outputTokens } : rule));
+    await expect(
+      service.save(actor, {
+        ...input,
+        tools: invalid,
+        requestId: randomUUID(),
+        expectedConfigurationVersion: next.configurationVersion,
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      pool.query('SELECT ai_tool_policy_set($1,$2,$3,$4::jsonb)', [
+        actor,
+        next.configurationVersion,
+        randomUUID(),
+        JSON.stringify(invalid),
+      ]),
+    ).rejects.toMatchObject({ code: '22023' });
+  }
+});

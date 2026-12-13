@@ -16,6 +16,8 @@ const FAILURE_CODES = new Set([
   'ai_response_incomplete',
   'ai_response_invalid',
   'ai_response_empty',
+  'ai_output_limit',
+  'ai_input_limit',
   'ai_stream_invalid',
   'ai_stream_interrupted',
   'ai_provider_timeout',

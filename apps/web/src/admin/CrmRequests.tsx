@@ -1,3 +1,5 @@
+import { CrmSavedFile } from './CrmSavedFile';
+import { aiDiagnosticMessage } from './ai-error-message';
 import { CrmIcon, CrmInfo, Initials } from './CrmIcons';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
@@ -83,7 +85,7 @@ function Detail({ item, denied }: { item: CrmRequest; denied: () => void }) {
           <p>{value.answer}</p>
         </section>
       ) : null}
-      {!value.question && !value.answer && !value.imageState ? (
+      {!value.question && !value.answer && !value.imageState && !value.files?.length ? (
         <p>Содержимое не сохранилось. В журнале остались сведения о запросе.</p>
       ) : null}
       {value.imageState ? (
@@ -107,10 +109,12 @@ function Detail({ item, denied }: { item: CrmRequest; denied: () => void }) {
       {value.files?.length ? (
         <div className="crq-files">
           {value.files.map((file) => (
-            <span key={file.name}>
-              <CrmIcon name="projects" size={15} />
-              {file.name} <small>версия {file.version}</small>
-            </span>
+            <CrmSavedFile
+              key={item.id + '/' + file.name + '/' + file.version}
+              file={file}
+              item={item}
+              denied={denied}
+            />
           ))}
         </div>
       ) : null}
@@ -127,7 +131,11 @@ function Detail({ item, denied }: { item: CrmRequest; denied: () => void }) {
           <p>Время по Москве · {when(item.at)}</p>
         </CrmInfo>
       </footer>
-      {item.error && <p role="alert">{item.error}</p>}
+      {item.error && (
+        <p role="alert">
+          {aiDiagnosticMessage(item.error) ?? 'Ошибка запроса'} <code>{item.error}</code>
+        </p>
+      )}
     </div>
   );
 }
