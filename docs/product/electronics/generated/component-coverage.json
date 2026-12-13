@@ -14,7 +14,7 @@
     "componentInformationTestPath": "apps/web/src/electronics/testing/component-information.spec.ts",
     "componentInformationTestSha256": "ccb21a5621bf1e55b690a97c14eaaad71a5bf0e9e16948320d2cfe19055c41c3",
     "browserEvidencePath": "e2e/electronics-simulation.spec.ts",
-    "browserEvidenceSha256": "632e3c04afcee1ac76c836939649080fa64b1c7bc0040f520cd79d89d0020b61"
+    "browserEvidenceSha256": "a73d3499f7f733177718e6ddf26bfef5e5a5d16b32fdfc584d8409c30ab92a8b"
   },
   "summary": {
     "total": 45,

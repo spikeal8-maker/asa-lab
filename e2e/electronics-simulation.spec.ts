@@ -12,7 +12,7 @@ import {
   readLocalProjectDraftEntry,
 } from '../apps/web/src/modules/project-local-draft';
 import { collectBrowserFailures } from './browser-failures';
-import { loginWithOrganization } from './organization-login';
+import { isolateOptionalMaxSdk, loginWithOrganization } from './organization-login';
 import { e2eAdminPool, seedTeacher, type SeededTeacher } from './seed';
 
 const ARTIFACT_DIR = 'e2e/artifacts/electronics-simulation';
@@ -2644,6 +2644,7 @@ test.describe('ELECTRONICS-525 complete instrument mirror matrix', () => {
     try {
       const page = await context.newPage();
       const identity = await seedTeacher(admin, `instrument525-auth-${info.workerIndex}`);
+      await isolateOptionalMaxSdk(context);
       await loginWithOrganization(page, identity);
       const me = await context.request.get('/api/auth/me');
       expect(me.status()).toBe(200);
@@ -2672,6 +2673,7 @@ test.describe('ELECTRONICS-525 complete instrument mirror matrix', () => {
           viewport: { width, height: 1000 },
           hasTouch: width < 500,
         });
+        await isolateOptionalMaxSdk(context);
         const page = await context.newPage();
         const failures = collectBrowserFailures(page, { allowAdminAccessProbe: true });
         const rows: Record<string, unknown>[] = [];
@@ -4367,6 +4369,7 @@ test.describe('ELECTRONICS-525 complete instrument mirror matrix', () => {
             viewport: { width, height: 1000 },
             hasTouch: width < 500,
           });
+          await isolateOptionalMaxSdk(reopenedContext);
           await reopenedContext.addCookies(await context.cookies());
           journal['freshOrigins'] = (await reopenedContext.storageState()).origins;
           write();
@@ -7196,6 +7199,7 @@ test('L298N stays on the workbench after catalog drag and real Save/reopen', asy
   browser,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
+  await isolateOptionalMaxSdk(page.context());
   await loginWithOrganization(page, teacher);
   const projectId = await createProject(page, 'L298N catalog placement');
   const initial = await e01Server(page, projectId);
@@ -7265,6 +7269,7 @@ test('L298N stays on the workbench after catalog drag and real Save/reopen', asy
     viewport: { width: 1440, height: 900 },
   });
   try {
+    await isolateOptionalMaxSdk(freshContext);
     await freshContext.addCookies(await page.context().cookies());
     const fresh = await freshContext.newPage();
     await fresh.goto('/#/home/' + projectId);
@@ -9460,13 +9465,7 @@ test('ELECTRONICS-E01 SAV10 isolates real projects and accounts while old save r
   test.setTimeout(120_000);
   const evidenceDir = 'reports/playwright/electronics-e01';
   mkdirSync(evidenceDir, { recursive: true });
-  // The optional MAX SDK shares the page load event with the editor. Keep
-  // both account tabs independent of its CDN during this persistence scenario.
-  await page
-    .context()
-    .route('https://st.max.ru/js/max-web-app.js', (route) =>
-      route.fulfill({ contentType: 'application/javascript', body: '' }),
-    );
+  await isolateOptionalMaxSdk(page.context());
   await loginWithOrganization(page, teacher);
   const actor = async () => {
     const response = await page.context().request.get('/api/auth/me');
@@ -9800,6 +9799,7 @@ test('Electronics handoff: a rejected departure stays open until another profile
   browser,
 }) => {
   test.setTimeout(90_000);
+  await isolateOptionalMaxSdk(page.context());
   await loginWithOrganization(page, teacher);
   const id = await createProject(page, 'Handoff offline exit');
   await saveDocument(page, id, e01Document());
@@ -9811,6 +9811,7 @@ test('Electronics handoff: a rejected departure stays open until another profile
   const other = await browser.newContext({ baseURL: new URL(page.url()).origin });
   try {
     const second = await other.newPage();
+    await isolateOptionalMaxSdk(other);
     await loginWithOrganization(second, teacher);
     await page.getByRole('button', { name: 'ASA Lab', exact: true }).click();
     await expect(
@@ -9841,6 +9842,7 @@ for (const conflict of [false, true]) {
     browser,
   }) => {
     test.setTimeout(90_000);
+    await isolateOptionalMaxSdk(page.context());
     await loginWithOrganization(page, teacher);
     const id = await createProject(page, 'Handoff two computers');
     await saveDocument(page, id, e01Document());
@@ -9849,6 +9851,7 @@ for (const conflict of [false, true]) {
     const profile = await browser.newContext({ baseURL: new URL(page.url()).origin });
     try {
       const second = await profile.newPage();
+      await isolateOptionalMaxSdk(profile);
       await loginWithOrganization(second, teacher);
       await second.goto(`/#/home/${id}`);
       await expect(await e01Resistance(second)).toHaveValue('50');
@@ -9906,6 +9909,7 @@ test('Electronics handoff: a pupil signs back in on a clean computer and sees th
   browser,
 }) => {
   test.setTimeout(90_000);
+  await isolateOptionalMaxSdk(page.context());
   await loginWithOrganization(page, teacher);
   const origin = new URL(page.url()).origin;
   const classroom = await page.request.post('/api/classrooms', {
@@ -9934,6 +9938,7 @@ test('Electronics handoff: a pupil signs back in on a clean computer and sees th
       data: { code, studentCode },
     });
     expect(joined.status()).toBe(200);
+    await isolateOptionalMaxSdk(target.context());
     await target.goto('/#/home');
   };
   const first = await browser.newContext({ baseURL: origin });
@@ -9975,6 +9980,7 @@ test('Electronics handoff: a rejected large draft prevents silent close and offe
   page,
 }) => {
   test.setTimeout(60_000);
+  await isolateOptionalMaxSdk(page.context());
   await loginWithOrganization(page, teacher);
   const id = await createProject(page, 'Handoff rejected document');
   await saveDocument(page, id, e01Document());
@@ -11887,6 +11893,7 @@ for (const width of [1440, 1024, 390, 320]) {
     // The shared native organization login uses the desktop public banner.
     await page.setViewportSize({ width: 1440, height: 900 });
     await observePsuPersistenceWorker(page);
+    await isolateOptionalMaxSdk(page.context());
     await loginWithOrganization(page, teacher);
     // Every project/editor action still runs at the requested pupil viewport.
     await page.setViewportSize({ width, height: 900 });
@@ -12136,6 +12143,7 @@ for (const width of [1440, 1024, 390, 320]) {
         baseURL: new URL(page.url()).origin,
         viewport: { width, height: 900 },
       });
+      await isolateOptionalMaxSdk(profile);
       await profile.addCookies(await page.context().cookies());
       reopened = await profile.newPage();
       await observePsuPersistenceWorker(reopened);
