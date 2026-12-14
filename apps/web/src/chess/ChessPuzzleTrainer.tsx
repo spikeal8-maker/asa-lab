@@ -172,7 +172,7 @@ export function ChessPuzzleTrainer({
     void api.openProject<ChessDocument>(projectId).then((response) => {
       if (cancelled) return;
       if (!response.ok) {
-        setNotice(`Не удалось открыть прогресс проекта: ${response.error.message}`);
+        setNotice(`Не удалось открыть прогресс задач: ${response.error.message}`);
         setSaveState('error');
         return;
       }
@@ -213,7 +213,7 @@ export function ChessPuzzleTrainer({
     });
     if (response === null) {
       setSaveState('error');
-      setNotice('Не удалось определить сохранённую версию проекта.');
+      setNotice('Не удалось определить сохранённую версию игры.');
       return;
     }
     if (!response.ok) {
@@ -368,7 +368,7 @@ export function ChessPuzzleTrainer({
           onExit={onExit}
           onHome={onBackToProject}
         />
-        <p role="status">{saveState === 'error' ? notice : 'Загрузка прогресса проекта…'}</p>
+        <p role="status">{saveState === 'error' ? notice : 'Загрузка прогресса задач…'}</p>
       </main>
     );
   }
@@ -415,7 +415,7 @@ export function ChessPuzzleTrainer({
         <aside className="asa-puzzle-panel">
           <div className="asa-puzzle-project-progress">
             <strong>
-              Прогресс этого проекта: {solvedCount} из {ASA_CHESS_PUZZLES.length}
+              Решено задач: {solvedCount} из {ASA_CHESS_PUZZLES.length}
             </strong>
             <span className={`asa-learning-save is-${saveState}`} role="status" aria-live="polite">
               {saveState === 'saving'
@@ -523,7 +523,7 @@ export function ChessPuzzleTrainer({
           </div>
           <p className="asa-puzzle-disclaimer">
             Оригинальный каталог ASA Lab · версия {puzzle.contentVersion} · источник{' '}
-            {puzzle.provenance.sourceId}. Прогресс сохраняется только в этом проекте.
+            {puzzle.provenance.sourceId}. Прогресс сохраняется в шахматах.
           </p>
         </aside>
       </div>

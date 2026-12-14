@@ -259,7 +259,10 @@ export class ProjectsController {
         cursor,
         search,
         sort,
-        excludeGames: admission.granted ? excludeGames : 'true',
+        // Generic project lists must not surface the legacy game save documents.
+        excludeGames: admission.granted
+          ? (excludeGames ?? (isOfflineGame(moduleKey) ? undefined : 'true'))
+          : 'true',
       },
     );
     if (!result.ok) ProjectsController.reject(result.code, result.message);

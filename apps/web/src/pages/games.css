@@ -139,3 +139,39 @@
   margin-top: 8px;
   color: var(--text-muted, #526173);
 }
+
+.game-card--schulte {
+  grid-column: 1/-1;
+  flex-direction: row;
+  align-items: center;
+}
+.game-numbers {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  flex-shrink: 0;
+  background: var(--asa-cyan-100);
+  color: var(--asa-ink-900);
+  padding: 16px;
+}
+.game-numbers span {
+  display: grid;
+  place-items: center;
+  background: var(--asa-white);
+  width: clamp(24px, 4vw, 48px);
+  aspect-ratio: 1;
+  border-radius: 6px;
+  font-weight: 700;
+}
+.game-numbers span:nth-child(2) {
+  background: #8ff0cf;
+  color: #153845;
+}
+@media (max-width: 500px) {
+  .game-numbers {
+    padding: 7px;
+  }
+  .game-card--schulte .game-card-body {
+    padding: 14px;
+  }
+}

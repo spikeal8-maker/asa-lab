@@ -1,3 +1,4 @@
+import { submitBotWin } from '../games/bot-score';
 import * as CheckersDomain from '@asa-lab/checkers';
 import type {
   CheckersAnalysisSummary,
@@ -45,12 +46,25 @@ const {
 export type CheckersSaveStatus = 'saved' | 'dirty' | 'saving' | 'error';
 
 export interface CheckersSaveQueue {
+  conflict: boolean;
+  draft<T extends { ok: boolean; status: number }>(
+    operation: () => Promise<T | null>,
+  ): Promise<T | null>;
   run<T>(operation: () => Promise<T>): Promise<T>;
 }
 
 export function createCheckersSaveQueue(): CheckersSaveQueue {
   let tail: Promise<void> = Promise.resolve();
   return {
+    conflict: false,
+    draft(operation) {
+      return this.run(async () => {
+        if (this.conflict) return null;
+        const response = await operation();
+        if (response && !response.ok && response.status === 409) this.conflict = true;
+        return response;
+      });
+    },
     run<T>(operation: () => Promise<T>): Promise<T> {
       const result = tail.then(operation);
       tail = result.then(
@@ -220,111 +234,135 @@ export function useCheckersProject(projectId: string, user: PublicUser) {
   const saveTimer = useRef<number | null>(null);
   const botTask = useRef(0);
   const documentVersion = useRef(0);
-  const saveQueue = useRef<CheckersSaveQueue | null>(null);
-  saveQueue.current ??= createCheckersSaveQueue();
+  const saveQueue = useMemo(() => createCheckersSaveQueue(), [projectId, user.id]);
   const serverRevision = useRef<number | null>(null);
   const documentRef = useRef<CheckersProjectDocument | null>(null);
 
-  const load = useCallback(async () => {
-    setLoadState('loading');
-    const [response, sessionResponse] = await Promise.all([
-      api.openProject<CheckersProjectDocument, CheckersAnalysisSummary>(projectId),
-      api.me(),
-    ]);
-    const canManage =
-      sessionResponse.ok &&
-      sessionResponse.data.authenticated &&
-      sessionResponse.data.navigation.classroomManagement;
-    setCanManageClassroom(canManage);
-    if (!response.ok) {
-      setNotice(response.error.message || 'Не удалось открыть проект по шашкам.');
-      setLoadState('error');
-      return;
-    }
-    if (response.data.project.moduleKey !== 'checkers') {
-      setNotice('Этот проект не относится к модулю ASA Шашки.');
-      setLoadState('error');
-      return;
-    }
-    let sourceDocument: unknown = response.data.draft.document;
-    let loadedTeacherFeedback: readonly CheckersTeacherFeedback[] = [];
-    if (response.data.project.scope === 'classroom' && !canManage) {
-      const studentState = await api.loadCheckersStudentState<CheckersProjectDocument>(projectId);
-      if (!studentState.ok) {
-        setNotice(studentState.error.message || 'Не удалось загрузить прогресс ученика.');
+  const load = useCallback(
+    async (useServer = false) => {
+      const previous = documentRef.current;
+      setLoadState('loading');
+      const [response, sessionResponse] = await Promise.all([
+        api.openProject<CheckersProjectDocument, CheckersAnalysisSummary>(projectId),
+        api.me(),
+      ]);
+      const canManage =
+        sessionResponse.ok &&
+        sessionResponse.data.authenticated &&
+        sessionResponse.data.navigation.classroomManagement;
+      setCanManageClassroom(canManage);
+      if (!response.ok) {
+        setNotice(response.error.message || 'Не удалось открыть проект по шашкам.');
         setLoadState('error');
         return;
       }
-      sourceDocument = studentState.data.document;
-      loadedTeacherFeedback = studentState.data.teacherFeedback;
-    }
-    const parsed = validateCheckersProjectDocument(sourceDocument);
-    if (!parsed.ok) {
-      setNotice(`Документ шашек повреждён: ${parsed.message}`);
-      setLoadState('error');
-      return;
-    }
-    const normalized: CheckersProjectDocument = {
-      ...parsed.value,
-      education: {
-        ...parsed.value.education,
-        progress: parsed.value.education.progress.map((item) => ({
-          ...item,
-          studentId: item.studentId === 'project-owner' ? user.id : item.studentId,
-        })),
-      },
-    };
-    const usesProjectDraft = response.data.project.scope !== 'classroom' || canManage;
-    const local = usesProjectDraft
-      ? readLocalProjectDraft(window.localStorage, projectId, 'checkers')
-      : null;
-    const parsedLocal = local ? validateCheckersProjectDocument(local.document) : null;
-    const restoredDocument = parsedLocal?.ok ? parsedLocal.value : normalized;
-    const restored = parsedLocal?.ok === true;
-    const revisionConflict = restored && local?.baseRevision !== response.data.draft.revision;
-    documentVersion.current += 1;
-    setProject(response.data.project);
-    serverRevision.current =
-      revisionConflict && local ? local.baseRevision : response.data.draft.revision;
-    setProjectTitle(response.data.project.title);
-    documentRef.current = restoredDocument;
-    setDocument(restoredDocument);
-    const storedBotPlayerSide = readStoredCheckersBotPlayerSide(window.localStorage, projectId);
-    setBotPlayerSide(storedBotPlayerSide ?? 'light');
-    setBotPlayerSideKnown(storedBotPlayerSide !== null);
-    setAnalysis(response.data.result);
-    setTeacherFeedback(loadedTeacherFeedback);
-    if (response.data.project.scope === 'classroom' && canManage) {
-      const overview = await api.checkersClassroom<
-        CheckersAssignment,
-        CheckersConceptProgress,
-        CheckersLearningEvidence
-      >(projectId);
-      setClassroomOverview(
-        overview.ok ? overview.data : { assignments: [], students: [], safetySignals: [] },
-      );
-    } else {
-      setClassroomOverview(null);
-    }
-    if (response.data.project.scope === 'classroom') {
-      const play = await api.loadCheckersClassPlay<CheckersDocument>(projectId);
-      setClassPlay(
-        play.ok
-          ? play.data
-          : { role: canManage ? 'owner' : 'student', muted: false, classmates: [], games: [] },
-      );
-    } else {
-      setClassPlay(null);
-    }
-    setSaveStatus(revisionConflict ? 'error' : restored ? 'dirty' : 'saved');
-    if (usesProjectDraft && !restored) clearLocalProjectDraft(window.localStorage, projectId);
-    if (revisionConflict) {
-      setNotice('На сервере есть более новая версия. Локальная партия сохранена в браузере.');
-    } else if (restored) {
-      setNotice('Восстановлены несохранённые изменения из этого браузера.');
-    }
-    setLoadState('ready');
-  }, [projectId, user.id]);
+      if (response.data.project.moduleKey !== 'checkers') {
+        setNotice('Этот проект не относится к модулю ASA Шашки.');
+        setLoadState('error');
+        return;
+      }
+      let sourceDocument: unknown = response.data.draft.document;
+      let loadedTeacherFeedback: readonly CheckersTeacherFeedback[] = [];
+      if (response.data.project.scope === 'classroom' && !canManage) {
+        const studentState = await api.loadCheckersStudentState<CheckersProjectDocument>(projectId);
+        if (!studentState.ok) {
+          setNotice(studentState.error.message || 'Не удалось загрузить прогресс ученика.');
+          setLoadState('error');
+          return;
+        }
+        sourceDocument = studentState.data.document;
+        loadedTeacherFeedback = studentState.data.teacherFeedback;
+      }
+      const parsed = validateCheckersProjectDocument(sourceDocument);
+      if (!parsed.ok) {
+        setNotice(`Документ шашек повреждён: ${parsed.message}`);
+        setLoadState('error');
+        return;
+      }
+      const normalized: CheckersProjectDocument = {
+        ...parsed.value,
+        education: {
+          ...parsed.value.education,
+          progress: parsed.value.education.progress.map((item) => ({
+            ...item,
+            studentId: item.studentId === 'project-owner' ? user.id : item.studentId,
+          })),
+        },
+      };
+      const usesProjectDraft = response.data.project.scope !== 'classroom' || canManage;
+      const local = usesProjectDraft
+        ? readLocalProjectDraft(window.localStorage, projectId, 'checkers')
+        : null;
+      if (useServer) {
+        // A different tab or a late move may have updated the recovery record.
+        if (
+          previous !== documentRef.current ||
+          (local && JSON.stringify(local.document) !== JSON.stringify(previous))
+        ) {
+          setLoadState('ready');
+          window.alert('Локальная партия успела измениться. Сначала сохраните её копию.');
+          return;
+        }
+        setNotice('Открыта версия с сервера.');
+      }
+      const parsedLocal =
+        local && !useServer ? validateCheckersProjectDocument(local.document) : null;
+      const restoredDocument = parsedLocal?.ok ? parsedLocal.value : normalized;
+      const restored = parsedLocal?.ok === true;
+      const revisionConflict = restored && local?.baseRevision !== response.data.draft.revision;
+      documentVersion.current += 1;
+      setProject(response.data.project);
+      serverRevision.current =
+        revisionConflict && local ? local.baseRevision : response.data.draft.revision;
+      setProjectTitle(response.data.project.title);
+      documentRef.current = restoredDocument;
+      setDocument(restoredDocument);
+      const storedBotPlayerSide = readStoredCheckersBotPlayerSide(window.localStorage, projectId);
+      setBotPlayerSide(storedBotPlayerSide ?? 'light');
+      setBotPlayerSideKnown(storedBotPlayerSide !== null);
+      setAnalysis(response.data.result);
+      setTeacherFeedback(loadedTeacherFeedback);
+      if (response.data.project.scope === 'classroom' && canManage) {
+        const overview = await api.checkersClassroom<
+          CheckersAssignment,
+          CheckersConceptProgress,
+          CheckersLearningEvidence
+        >(projectId);
+        setClassroomOverview(
+          overview.ok ? overview.data : { assignments: [], students: [], safetySignals: [] },
+        );
+      } else {
+        setClassroomOverview(null);
+      }
+      if (response.data.project.scope === 'classroom') {
+        const play = await api.loadCheckersClassPlay<CheckersDocument>(projectId);
+        setClassPlay(
+          play.ok
+            ? play.data
+            : { role: canManage ? 'owner' : 'student', muted: false, classmates: [], games: [] },
+        );
+      } else {
+        setClassPlay(null);
+      }
+      saveQueue.conflict = revisionConflict;
+      setSaveStatus(revisionConflict ? 'error' : restored ? 'dirty' : 'saved');
+      if (
+        usesProjectDraft &&
+        !restored &&
+        local &&
+        JSON.stringify(readLocalProjectDraft(window.localStorage, projectId, 'checkers')) ===
+          JSON.stringify(local)
+      )
+        clearLocalProjectDraft(window.localStorage, projectId);
+      if (revisionConflict) {
+        setNotice('На сервере есть более новая версия. Локальная партия сохранена в браузере.');
+      } else if (restored) {
+        setNotice('Восстановлены несохранённые изменения из этого браузера.');
+      }
+      setLoadState('ready');
+    },
+    [projectId, user.id, saveQueue],
+  );
 
   useEffect(() => {
     void load();
@@ -338,7 +376,7 @@ export function useCheckersProject(projectId: string, user: PublicUser) {
       let savedDocument: unknown;
       let savedAnalysis = analysis;
       if (studentState) {
-        const response = await saveQueue.current!.run(() =>
+        const response = await saveQueue.run(() =>
           api.saveCheckersStudentState<CheckersProjectDocument>(projectId, next),
         );
         if (!response.ok) {
@@ -348,7 +386,7 @@ export function useCheckersProject(projectId: string, user: PublicUser) {
         }
         savedDocument = response.data.document;
       } else {
-        const response = await saveQueue.current!.run(() => {
+        const response = await saveQueue.draft(() => {
           // A save ahead of this one may have advanced the revision while this
           // operation waited. Resolve the base only when the request can run.
           const baseRevision = serverRevision.current;
@@ -360,6 +398,10 @@ export function useCheckersProject(projectId: string, user: PublicUser) {
                 baseRevision,
               );
         });
+        if (saveQueue.conflict) {
+          setSaveStatus('error');
+          return false;
+        }
         if (response === null) {
           setSaveStatus('error');
           if (!quiet) setNotice('Не удалось определить сохранённую версию проекта.');
@@ -400,7 +442,7 @@ export function useCheckersProject(projectId: string, user: PublicUser) {
       if (!quiet) setNotice('Проект по шашкам сохранён.');
       return true;
     },
-    [analysis, canManageClassroom, project?.scope, projectId],
+    [analysis, canManageClassroom, project?.scope, projectId, saveQueue],
   );
 
   const refreshClassroomOverview = useCallback(async (): Promise<boolean> => {
@@ -442,10 +484,10 @@ export function useCheckersProject(projectId: string, user: PublicUser) {
         });
       }
       setDocument(next);
-      setSaveStatus('dirty');
+      setSaveStatus(saveQueue.conflict ? 'error' : 'dirty');
       if (message) setNotice(message);
     },
-    [canManageClassroom, project?.scope, projectId],
+    [canManageClassroom, project?.scope, projectId, saveQueue],
   );
 
   useEffect(() => {
@@ -492,6 +534,16 @@ export function useCheckersProject(projectId: string, user: PublicUser) {
         game.result !== '*'
       ) {
         next = progressionAfterWin(next, botPlayerSide);
+        if (game.result === (botPlayerSide === 'light' ? '1-0' : '0-1')) {
+          void submitBotWin(
+            'checkers',
+            document.education.selectedBotId,
+            botPlayerSide === 'light',
+            game.moveHistory.map((m) => m.path.join('-')),
+          ).then((text) => {
+            if (documentRef.current?.game === game) setNotice(text);
+          });
+        }
       }
       commit(next, message);
     },
@@ -548,14 +600,27 @@ export function useCheckersProject(projectId: string, user: PublicUser) {
         worker = null;
         timer = window.setTimeout(
           () =>
-            applyDecision(chooseCheckersBotMove(document.game, selected.id, { maxTimeMs: 650 })),
+            applyDecision(
+              chooseCheckersBotMove(document.game, selected.id, {
+                maxTimeMs: Number.POSITIVE_INFINITY,
+              }),
+            ),
           0,
         );
       };
-      worker.postMessage({ document: document.game, botId: selected.id, maxTimeMs: 650 });
+      worker.postMessage({
+        document: document.game,
+        botId: selected.id,
+        maxTimeMs: Number.POSITIVE_INFINITY,
+      });
     } else {
       timer = window.setTimeout(
-        () => applyDecision(chooseCheckersBotMove(document.game, selected.id, { maxTimeMs: 650 })),
+        () =>
+          applyDecision(
+            chooseCheckersBotMove(document.game, selected.id, {
+              maxTimeMs: Number.POSITIVE_INFINITY,
+            }),
+          ),
         0,
       );
     }
@@ -963,6 +1028,18 @@ export function useCheckersProject(projectId: string, user: PublicUser) {
     teacherFeedback,
     loadState,
     saveStatus,
+    conflict: saveQueue.conflict,
+    downloadConflict: () => {
+      if (!saveQueue.conflict || project?.privateClassroomCopy || !documentRef.current) return;
+      const link = window.document.createElement('a');
+      const url = URL.createObjectURL(
+        new Blob([JSON.stringify(documentRef.current)], { type: 'application/json' }),
+      );
+      link.href = url;
+      link.download = 'checkers-local.json';
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    },
     notice,
     botThinking,
     botPlayerSide,
@@ -994,6 +1071,15 @@ export function useCheckersProject(projectId: string, user: PublicUser) {
     sendTeacherFeedback,
     resetGame: () => document && commitGame(createInitialCheckersDocument(document.game.mode)),
     saveNow: () => (document ? persist(document) : Promise.resolve(false)),
-    reload: load,
+    reload: () => load(),
+    openServer: () => {
+      if (
+        saveQueue.conflict &&
+        window.confirm(
+          'Открыть версию с сервера и удалить локальный черновик? Несохранённые ходы будут потеряны.',
+        )
+      )
+        void load(true);
+    },
   };
 }

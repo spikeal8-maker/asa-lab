@@ -113,7 +113,7 @@ export class ChessNetworkErrorFilter implements ExceptionFilter {
   }
 }
 
-@Controller('api/games/chess')
+@Controller('api/games')
 @UseFilters(ChessNetworkErrorFilter)
 export class ChessNetworkController {
   private readonly service: ChessNetworkService | null;
@@ -151,13 +151,140 @@ export class ChessNetworkController {
       throw error;
     }
   }
-  @Get('access')
+  @Post('bot-win')
+  @Header('Cache-Control', 'private, no-store')
+  async botWin(@Req() request: FastifyRequest, @Body() raw: unknown) {
+    const source = await this.source(request);
+    const { game, bot, first, moves, owner } = body(raw, [
+      'game',
+      'bot',
+      'first',
+      'moves',
+      'owner',
+    ]);
+    if (
+      (owner !== undefined && typeof owner !== 'string') ||
+      (game !== 'chess' && game !== 'checkers') ||
+      typeof bot !== 'string' ||
+      bot.length > 60 ||
+      typeof first !== 'boolean' ||
+      !Array.isArray(moves) ||
+      moves.length < 3 ||
+      moves.length > 512 ||
+      moves.some(
+        (move) =>
+          typeof move !== 'string' ||
+          !(
+            game === 'chess' ? /^[a-h][1-8][a-h][1-8][qrbn]?$/ : /^[a-h][1-8](?:-[a-h][1-8]){1,12}$/
+          ).test(move),
+      )
+    )
+      reject(400, 'INVALID_COMMAND', 'Неверная запись партии.');
+    return this.run(() => this.service!.botWin(source, { game, bot, first, moves }, owner));
+  }
+
+  @Get('name-policy/:id')
+  @Header('Cache-Control', 'private, no-store')
+  async namePolicy(@Req() request: FastifyRequest, @Param('id') id: string) {
+    const source = await this.source(request);
+    return this.run(() => this.service!.namePolicy(source, id));
+  }
+  @Put('name-policy/:id')
+  async saveNamePolicy(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() raw: unknown,
+  ) {
+    const source = await this.source(request);
+    const { enabled, version } = body(raw, ['enabled', 'version']);
+    if (
+      typeof enabled !== 'boolean' ||
+      typeof version !== 'number' ||
+      !Number.isSafeInteger(version) ||
+      version < 0
+    )
+      reject(400, 'INVALID_COMMAND', 'Проверьте настройки.');
+    return this.run(() => this.service!.namePolicy(source, id, enabled, version));
+  }
+  @Put('profile/:game')
+  async renamePlayer(
+    @Req() request: FastifyRequest,
+    @Param('game') game: string,
+    @Body() raw: unknown,
+  ) {
+    const source = await this.source(request);
+    const { nickname } = body(raw, ['nickname']);
+    if (
+      !['chess', 'checkers', 'schulte'].includes(game) ||
+      typeof nickname !== 'string' ||
+      (nickname !== '' && !/^[а-яёa-z0-9_-]{2,20}$/iu.test(nickname))
+    )
+      reject(400, 'INVALID_COMMAND', 'Проверьте ник.');
+    return this.run(() => this.service!.renamePlayer(source, game, nickname));
+  }
+  @Get('match-honors/:game/:id')
+  @Header('Cache-Control', 'private, no-store')
+  async matchHonors(
+    @Req() request: FastifyRequest,
+    @Param('game') game: string,
+    @Param('id') id: string,
+  ) {
+    const source = await this.source(request);
+    if (game !== 'chess' && game !== 'checkers') reject(400, 'INVALID_COMMAND', 'Проверьте игру.');
+    return this.run(() => this.service!.matchHonors(source, game, id));
+  }
+  @Get('champions/:game')
+  @Header('Cache-Control', 'private, no-store')
+  async champions(
+    @Req() request: FastifyRequest,
+    @Param('game') game: string,
+    @Query('scope') scope: string,
+    @Query('size') rawSize?: string,
+    @Query('days') rawDays?: string,
+  ) {
+    const source = await this.source(request);
+    const size = Number(rawSize ?? 5);
+    const days = Number(rawDays ?? 30);
+    if (days !== 7 && days !== 30) reject(400, 'INVALID_COMMAND', 'Некорректный период.');
+    if (
+      ![3, 4, 5, 6].includes(size) ||
+      !['chess', 'checkers', 'schulte', 'chess-bots', 'checkers-bots'].includes(game) ||
+      !scopes.includes(scope)
+    )
+      reject(400, 'INVALID_COMMAND', 'Проверьте игру и круг игроков.');
+    return this.run(() => this.service!.champions(source, game, scope, size, days));
+  }
+
+  @Post('schulte/round')
+  @Header('Cache-Control', 'private, no-store')
+  async schulte(@Req() request: FastifyRequest, @Body() raw: unknown) {
+    const source = await this.source(request);
+    const input = body(raw, ['scope', 'token', 'steps', 'size']);
+    const { scope, token, steps, size = 5 } = input;
+    if (typeof size !== 'number' || ![3, 4, 5, 6].includes(size))
+      reject(400, 'INVALID_COMMAND', 'Неверный размер поля.');
+    if (typeof scope !== 'string' || !scopes.includes(scope))
+      reject(400, 'INVALID_COMMAND', 'Проверьте круг игроков.');
+    if (token === undefined && steps === undefined)
+      return this.run(() => this.service!.schulte(source, scope, undefined, undefined, size));
+    if (
+      typeof token !== 'string' ||
+      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(token) ||
+      !Array.isArray(steps) ||
+      steps.length !== size * size ||
+      steps.some((i) => !Number.isInteger(i) || i < 0 || i >= size * size)
+    )
+      reject(400, 'INVALID_COMMAND', 'Проверьте результат.');
+    return this.run(() => this.service!.schulte(source, scope, token, steps, size));
+  }
+
+  @Get('chess/access')
   @Header('Cache-Control', 'private, no-store')
   async access(@Req() request: FastifyRequest) {
     const source = await this.source(request);
     return this.run(() => this.service!.access(source));
   }
-  @Get('notifications')
+  @Get('chess/notifications')
   @Header('Cache-Control', 'private, no-store')
   async notifications(@Req() request: FastifyRequest) {
     // This authenticated read refreshes only ephemeral last-seen metadata. A custom
@@ -172,7 +299,7 @@ export class ChessNetworkController {
     const source = await this.source(request);
     return this.run(() => this.service!.notifications(source));
   }
-  @Post('lobby')
+  @Post('chess/lobby')
   @Header('Cache-Control', 'private, no-store')
   async lobby(@Req() request: FastifyRequest, @Body() raw: unknown) {
     const source = await this.source(request);
@@ -181,7 +308,7 @@ export class ChessNetworkController {
       reject(400, 'INVALID_COMMAND', 'Некорректный круг соперников.');
     return this.run(() => this.service!.lobby(source, input['scope'] as ChessNetworkScope));
   }
-  @Get('players/:playerId/avatar')
+  @Get('chess/players/:playerId/avatar')
   async avatar(
     @Req() request: FastifyRequest,
     @Param('playerId') id: string,
@@ -210,7 +337,7 @@ export class ChessNetworkController {
     }
     return reply.header('Location', value.defaultPath).status(302).send();
   }
-  @Post('players/:playerId/challenge')
+  @Post('chess/players/:playerId/challenge')
   async challenge(
     @Req() request: FastifyRequest,
     @Param('playerId') target: string,
@@ -232,7 +359,7 @@ export class ChessNetworkController {
       this.service!.challenge(source, key(command), target, input as unknown as NetworkInviteInput),
     );
   }
-  @Post('challenges/:inviteId/decline')
+  @Post('chess/challenges/:inviteId/decline')
   async decline(
     @Req() request: FastifyRequest,
     @Param('inviteId') id: string,
@@ -245,13 +372,13 @@ export class ChessNetworkController {
       this.service!.decline(source, key(command), id, version(input['expectedVersion'])),
     );
   }
-  @Get('policy/:classroomId')
+  @Get('chess/policy/:classroomId')
   @Header('Cache-Control', 'private, no-store')
   async policy(@Req() request: FastifyRequest, @Param('classroomId') id: string) {
     const source = await this.source(request);
     return this.run(() => this.service!.policy(source, id));
   }
-  @Put('policy/:classroomId')
+  @Put('chess/policy/:classroomId')
   async writePolicy(
     @Req() request: FastifyRequest,
     @Param('classroomId') id: string,
@@ -282,7 +409,7 @@ export class ChessNetworkController {
       ),
     );
   }
-  @Post('invites')
+  @Post('chess/invites')
   async create(
     @Req() request: FastifyRequest,
     @Headers('idempotency-key') command: unknown,
@@ -303,13 +430,13 @@ export class ChessNetworkController {
       this.service!.create(source, key(command), input as unknown as NetworkInviteInput),
     );
   }
-  @Get('invites/:code')
+  @Get('chess/invites/:code')
   @Header('Cache-Control', 'private, no-store')
   async invite(@Req() request: FastifyRequest, @Param('code') code: string) {
     const source = await this.source(request);
     return this.run(() => this.service!.getInvite(source, code));
   }
-  @Post('invites/:code/accept')
+  @Post('chess/invites/:code/accept')
   async accept(
     @Req() request: FastifyRequest,
     @Param('code') code: string,
@@ -320,7 +447,7 @@ export class ChessNetworkController {
     body(raw, []);
     return this.run(() => this.service!.accept(source, key(command), code));
   }
-  @Post('invites/:id/cancel')
+  @Post('chess/invites/:id/cancel')
   async cancel(
     @Req() request: FastifyRequest,
     @Param('id') id: string,
@@ -333,13 +460,13 @@ export class ChessNetworkController {
       this.service!.cancel(source, key(command), id, version(input['expectedVersion'])),
     );
   }
-  @Get('matches/:id')
+  @Get('chess/matches/:id')
   @Header('Cache-Control', 'private, no-store')
   async match(@Req() request: FastifyRequest, @Param('id') id: string) {
     const source = await this.source(request);
     return this.run(() => this.service!.getMatch(source, id));
   }
-  @Post('matches/:id/commands')
+  @Post('chess/matches/:id/commands')
   async action(
     @Req() request: FastifyRequest,
     @Param('id') id: string,
@@ -365,7 +492,7 @@ export class ChessNetworkController {
       ),
     );
   }
-  @Get('history')
+  @Get('chess/history')
   @Header('Cache-Control', 'private, no-store')
   async history(@Req() request: FastifyRequest, @Query() query: Record<string, unknown>) {
     const source = await this.source(request);

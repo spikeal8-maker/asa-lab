@@ -1,3 +1,4 @@
+import { networkCapacity } from './network-capacity.js';
 import type pg from 'pg';
 import { ChessNetworkError } from '../domain/chess-network.js';
 
@@ -7,6 +8,7 @@ export interface ChessNetworkSource {
 }
 export interface ChessNetworkTransaction {
   actorId: string;
+  owner: string;
   query<T>(sql: string, values?: unknown[]): Promise<T>;
 }
 const statuses: Record<string, number> = {
@@ -42,22 +44,40 @@ export function checkedNetworkResult<T>(value: T): T {
 }
 /** No tenant/superuser context: normal runtime executes only narrow Games functions. */
 export class PgChessNetworkRepository {
-  constructor(private readonly pool: pg.Pool) {}
+  private readonly capacity: ReturnType<typeof networkCapacity>;
+  constructor(private readonly pool: pg.Pool) {
+    this.capacity = networkCapacity(pool, pool.options?.max ?? 10);
+  }
+  ranking<T>(source: ChessNetworkSource, operation: (tx: ChessNetworkTransaction) => Promise<T>) {
+    return this.capacity.ranking.run(() => this.transaction(source, operation, true));
+  }
   async transaction<T>(
     source: ChessNetworkSource,
     operation: (tx: ChessNetworkTransaction) => Promise<T>,
+    ranking = false,
   ): Promise<T> {
+    return this.capacity.all.run(() => this.execute(source, operation, ranking));
+  }
+  private async execute<T>(
+    source: ChessNetworkSource,
+    operation: (tx: ChessNetworkTransaction) => Promise<T>,
+    ranking: boolean,
+  ) {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      const authenticated = await client.query<{ data: { playerId: string } | null }>(
-        'SELECT games.authenticate($1,$2) data',
-        [source.kind, source.sessionHash],
+      await client.query(
+        "SELECT set_config('statement_timeout',$1,true),set_config('lock_timeout','1000ms',true)",
+        [ranking ? '1500ms' : '5000ms'],
       );
+      const authenticated = await client.query<{
+        data: { playerId: string; sourceId: string } | null;
+      }>('SELECT games.authenticate($1,$2) data', [source.kind, source.sessionHash]);
       const actor = authenticated.rows[0]?.data;
       if (!actor) throw new ChessNetworkError('UNAUTHORIZED', 'Войдите в ASA заново.', 401);
       const result = await operation({
         actorId: actor.playerId,
+        owner: source.kind + ':' + actor.sourceId,
         query: async <TResult>(sql: string, values: unknown[] = []) => {
           const response = await client.query<{ data: TResult }>(sql, values);
           return checkedNetworkResult(response.rows[0]?.data as TResult);
@@ -67,6 +87,17 @@ export class PgChessNetworkRepository {
       return result;
     } catch (error) {
       await client.query('ROLLBACK');
+      if (
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        ['57014', '55P03'].includes(String(error.code))
+      )
+        throw new ChessNetworkError(
+          'UNAVAILABLE',
+          'Игровой сервер занят. Повторите чуть позже.',
+          503,
+        );
       throw error;
     } finally {
       client.release();
