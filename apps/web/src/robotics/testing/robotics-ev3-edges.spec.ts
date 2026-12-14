@@ -7,11 +7,11 @@ import { studioRobotColors } from '../assets/studio-constructor/native.js';
 import { styleStudioEv3 } from '../studio-ev3-model';
 import { disposeStudioModel } from '../studio-model-resources';
 
-// Generated with styleStudioEv3 at 918ba6e (THREE.EdgesGeometry, 37 degrees).
+// Generated independently with THREE.EdgesGeometry at 37 degrees for the dual sensor GLB.
 // For each mesh in scene order, hash [mesh name, layer number, vertex count]
 // as JSON followed by its original non-indexed Float32 XYZ bytes, little-endian.
 // The two wheel instances count separately even though their buffers are shared.
-const originalEdges = 'c475df2adbe978eab026d8469a2cc337ce5b5330916185f98540428b4afd1cd5';
+const originalEdges = '61e813ee35a9c8bdf9f54601956b73414f8aa18722569a2bbe95a0273e2d1443';
 
 it('preserves every EV3 outline endpoint and tint while sharing the mesh position buffers', async () => {
   const glb = readFileSync('apps/web/src/robotics/assets/studio-ev3.glb');
@@ -56,8 +56,8 @@ it('preserves every EV3 outline endpoint and tint while sharing the mesh positio
         lines.map((line) => line.geometry),
       );
     });
-    expect(shared.size).toBe(19);
-    expect(layers.map((layer) => layer.segments)).toEqual([100243, 37226]);
+    expect(shared.size).toBe(22);
+    expect(layers.map((layer) => layer.segments)).toEqual([104137, 38817]);
     expect(digest.digest('hex')).toBe(originalEdges);
   } finally {
     disposeStudioModel(scene);

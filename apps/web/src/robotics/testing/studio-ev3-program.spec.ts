@@ -74,19 +74,21 @@ it('shows the colour and surface under the moving S3 in the ports panel', () => 
     widthMeters: 0.04,
     heightMeters: 0.04,
   };
-  const read = (offset: number) => {
+  const read = (offset: number, port = 'S3', ev3S2 = true) => {
     const host = document.createElement('div');
     host.innerHTML = renderToStaticMarkup(
       createElement(StudioHardwarePanel, {
-        assembly: { version: 1, selected: 'ev3', arms: {} },
+        assembly: { version: 1, selected: 'ev3', arms: {}, ev3S2 },
         pose: { ...initialPose, yMeters: initialPose.yMeters + offset },
         field: { ...field, floorMarks: [mark] },
         error: null,
         onEdit: () => {},
       }),
     );
-    return host.querySelector('output[aria-label="Цвет S3 на поле"]')?.textContent;
+    return host.querySelector(`output[aria-label="Цвет ${port} на поле"]`)?.textContent;
   };
   expect(read(0)).toBe('#478fff · разметка');
+  expect(read(0, 'S2')).toBe('#ffffff · пол');
+  expect(read(0, 'S2', false)).toBeUndefined();
   expect(read(0.1)).toBe('#ffffff · пол');
 });

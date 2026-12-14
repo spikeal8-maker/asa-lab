@@ -5,7 +5,7 @@ import {
   measureRoboticsDistance,
   terrainHeight,
 } from '../world';
-import { studioFields, studioScene } from '../studio-field-library';
+import { studioFields, studioScene, trainingCourses } from '../studio-field-library';
 import {
   createRoboticsTileStamp,
   type RoboticsTileStampKind,
@@ -19,7 +19,7 @@ describe('Studio v29 fields in the Lab document', () => {
     expect(new Set(studioFields.map((field) => field.id)).size).toBe(37);
     expect(atlas.ids.filter((id) => id.startsWith('stamp-'))).toHaveLength(15);
   });
-  it.each(studioFields)('opens, validates and reopens $id', (template) => {
+  it.each([...trainingCourses, ...studioFields])('opens, validates and reopens $id', (template) => {
     const project = createStudioEmptyField();
     const proposal = { ...project, ...studioScene(template) };
     const parsed = parseRoboticsWorldDocument(proposal);

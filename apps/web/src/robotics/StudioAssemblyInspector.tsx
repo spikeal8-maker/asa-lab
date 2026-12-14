@@ -84,8 +84,7 @@ const shortName = {
   'arm-parallel': 'Паралл.',
   'arm-articulated-long': 'Длинный',
 };
-// Keep the same six models available on first open, after restoring a saved
-// long-reach arm, and when swapping projects. Stock cards never depend on edits.
+// Retain the long-reach model for existing documents and lesson playback.
 const all = [
   ...mobilePresets.slice(0, 2),
   ...MANIPULATOR_PRESETS.filter((item) => item.profile === 'standard'),
@@ -257,17 +256,28 @@ export function StudioAssemblyInspector({
     () => (active && arm ? getManipulatorPose({ manipulator: arm }).tcp.toArray() : undefined),
     [active, arm],
   );
-  const choices = all;
+  const choices = useMemo(
+    () =>
+      all.filter(
+        (item) =>
+          item.id !== 'arm-articulated-long' ||
+          id === item.id ||
+          value.arms['arm-articulated-long'],
+      ),
+    [id, value.arms],
+  );
   const query = showSearch ? librarySearch.trim().toLocaleLowerCase('ru') : '';
   const shownChoices = useMemo(
     () =>
       query
-        ? choices.filter(({ id: option, label, description }) =>
-            (label + ' ' + description + ' ' + shortName[option] + ' ' + option)
-              .toLocaleLowerCase('ru')
-              .includes(query),
+        ? choices.filter(
+            ({ id: option, label, description }) =>
+              option !== 'arm-articulated-long' &&
+              (label + ' ' + description + ' ' + shortName[option] + ' ' + option)
+                .toLocaleLowerCase('ru')
+                .includes(query),
           )
-        : choices,
+        : choices.filter((item) => item.id !== 'arm-articulated-long'),
     [choices, query],
   );
   const installedNames = [
@@ -357,13 +367,32 @@ export function StudioAssemblyInspector({
     if (!active || !viewer || lost.current) return;
     let current = true;
     setStatus(null);
-    void viewer.display(id, arm, roverSettings, roverSlot ?? undefined, centerMass).catch(() => {
-      if (current && !lost.current) setStatus('model');
-    });
+    void viewer
+      .display(
+        id,
+        arm,
+        roverSettings,
+        roverSlot ?? undefined,
+        centerMass,
+        ...(id === 'ev3' ? [value.ev3S2] : []),
+      )
+      .catch(() => {
+        if (current && !lost.current) setStatus('model');
+      });
     return () => {
       current = false;
     };
-  }, [id, arm, active, loadAttempt, rendererAttempt, roverSettings, roverSlot, centerMass]);
+  }, [
+    id,
+    arm,
+    active,
+    loadAttempt,
+    rendererAttempt,
+    roverSettings,
+    roverSlot,
+    centerMass,
+    value.ev3S2,
+  ]);
 
   useEffect(() => {
     const viewer = viewport.current;
@@ -987,7 +1016,38 @@ export function StudioAssemblyInspector({
           tabIndex={0}
         >
           <div className="studio-assembly-library-heading">
-            <h2>Компоненты</h2>
+            <div className="studio-assembly-library-switch" role="group" aria-label="Компоненты">
+              <button
+                type="button"
+                aria-pressed={libraryView === 'catalog'}
+                onClick={() => {
+                  setRoverSlot(null);
+                  showLibrary('catalog');
+                }}
+              >
+                <StudioIcon name="catalog" />
+                Каталог
+              </button>
+              <button
+                type="button"
+                aria-pressed={libraryView === 'assembly'}
+                aria-label="Сборка"
+                onClick={() => {
+                  setRoverSlot(null);
+                  showLibrary('assembly');
+                }}
+              >
+                <StudioIcon name="spread" />
+                Сборка
+                {inspection && (
+                  <small aria-hidden="true">
+                    {inspection.slots.filter((slot) => slot.installed).length}
+                  </small>
+                )}
+              </button>
+              {rover && <div className="studio-assembly-category-host" ref={setCategoryHost} />}
+            </div>
+
             <button
               type="button"
               aria-label="Найти деталь"
@@ -1006,7 +1066,7 @@ export function StudioAssemblyInspector({
               type="button"
               className="studio-garage-create"
               disabled={running}
-              aria-label="Создать своего робота"
+              aria-label="Новая сборка на основе шасси"
               title="Создать своего робота"
               onClick={() => showGarage('create')}
             >
@@ -1076,6 +1136,25 @@ export function StudioAssemblyInspector({
                     <small>{preset.description}</small>
                   </button>
                 ))}
+                {!query && (
+                  <button
+                    type="button"
+                    data-model="create"
+                    disabled={running}
+                    aria-label="Создать своего робота"
+                    onClick={() => showGarage('create')}
+                  >
+                    <span
+                      className="studio-assembly-card-preview studio-new-build"
+                      aria-hidden="true"
+                    >
+                      +
+                    </span>
+                    <strong>Своя сборка</strong>
+                    <span className="studio-assembly-short-name">Сборка</span>
+                    <small>TT или N20</small>
+                  </button>
+                )}
               </div>
             </section>
           ) : null}
@@ -1140,37 +1219,6 @@ export function StudioAssemblyInspector({
               )}
             </div>
           )}
-          <div className="studio-assembly-library-switch" role="group" aria-label="Компоненты">
-            <button
-              type="button"
-              aria-pressed={libraryView === 'catalog'}
-              onClick={() => {
-                setRoverSlot(null);
-                showLibrary('catalog');
-              }}
-            >
-              <StudioIcon name="catalog" />
-              Каталог
-            </button>
-            <button
-              type="button"
-              aria-pressed={libraryView === 'assembly'}
-              aria-label="Сборка"
-              onClick={() => {
-                setRoverSlot(null);
-                showLibrary('assembly');
-              }}
-            >
-              <StudioIcon name="spread" />
-              Сборка
-              {inspection && (
-                <small aria-hidden="true">
-                  {inspection.slots.filter((slot) => slot.installed).length}
-                </small>
-              )}
-            </button>
-            {rover && <div className="studio-assembly-category-host" ref={setCategoryHost} />}
-          </div>
           {!rover && (libraryView === 'assembly' || query) && (
             <section className="studio-assembly-parts" aria-label="Состав сборки">
               <h3>{selected.label}</h3>
@@ -1258,6 +1306,8 @@ export function StudioAssemblyInspector({
           )}
           {active && id === 'ev3' && world && (
             <StudioEv3Preview
+              second={value.ev3S2 !== false}
+              onSecond={(ev3S2) => onCommit({ ...value, ev3S2 })}
               key={`${world.initialPose.xMeters}/${world.initialPose.yMeters}/${world.initialPose.headingRadians}`}
               world={world}
               rotateWheels={rotateWheels}

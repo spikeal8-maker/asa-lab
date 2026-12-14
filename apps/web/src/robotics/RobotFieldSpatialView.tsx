@@ -824,6 +824,8 @@ function createViewport(
     controls.enabled =
       !getProps().robotCamera && (view !== 'top' || getProps().subject === 'robot');
     controls.enableRotate = view === 'orbit';
+    controls.mouseButtons.RIGHT = view === 'orbit' ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
+    controls.mouseButtons.MIDDLE = THREE.MOUSE.PAN;
     if (view === 'side' || view === 'front' || (view === 'top' && getProps().subject === 'robot')) {
       controls.mouseButtons.LEFT = THREE.MOUSE.PAN;
       controls.touches.ONE = THREE.TOUCH.PAN;

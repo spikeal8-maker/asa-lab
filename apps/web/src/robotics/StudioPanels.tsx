@@ -675,7 +675,13 @@ const materialLabel = {
   rubber: 'Резина',
 };
 
-function CatalogPreview({ item }: { item: FieldCatalogItem }) {
+export function CatalogPreview({
+  item,
+  thumbnail = false,
+}: {
+  item: FieldCatalogItem;
+  thumbnail?: boolean;
+}) {
   const element = useRef<HTMLCanvasElement>(null);
   const scene = useRef<ReturnType<
     typeof import('./field-spatial-scene').createCatalogViewport
@@ -686,19 +692,37 @@ function CatalogPreview({ item }: { item: FieldCatalogItem }) {
     const canvas = element.current;
     if (!canvas) return;
     let active = true;
+    let frame = 0;
+    let last = 0;
+    function turn(time: number) {
+      if (!active) return;
+      if (time - last >= 40) {
+        scene.current?.orbit(-Math.min(60, time - last) * 0.055, 0);
+        last = time;
+      }
+      frame = requestAnimationFrame(turn);
+    }
     void import('./field-spatial-scene')
       .then(({ createCatalogViewport }) => {
-        if (active) scene.current = createCatalogViewport(canvas, item);
+        if (active) {
+          scene.current = createCatalogViewport(canvas, item);
+          if (thumbnail) frame = requestAnimationFrame(turn);
+        }
       })
       .catch(() => {
         if (active) setUnavailable(true);
       });
     return () => {
       active = false;
+      cancelAnimationFrame(frame);
       scene.current?.dispose();
       scene.current = null;
     };
-  }, [item]);
+  }, [item, thumbnail]);
+  if (thumbnail)
+    return unavailable ? null : (
+      <canvas aria-hidden="true" className="studio-item-spin" ref={element} />
+    );
   if (unavailable) return <p role="status">Не удалось открыть объёмный вид предмета.</p>;
   return (
     <canvas
