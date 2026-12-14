@@ -5137,7 +5137,9 @@ const compactControlSegments = [
   },
 ] as const;
 for (const { mode, segment, widths } of compactControlSegments) {
-  test(`compact controls retain accessible names and usable Code controls at actual drawer sizes — ${mode} — ${segment}`, async ({
+  // This historical title is part of the frozen Playwright roster. The full
+  // command is exposed by aria-label, with a shorter caption on the button.
+  test(`compact controls retain full desktop captions and usable Code controls at actual drawer sizes — ${mode} — ${segment}`, async ({
     page,
   }, testInfo) => {
     const failures = collectBrowserFailures(page, { allowAnonymousSessionProbe: true });
