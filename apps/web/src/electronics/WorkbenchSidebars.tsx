@@ -25,7 +25,7 @@ import {
   type ComponentCategory,
 } from './component-catalog';
 import { ComponentPreview as ProductionPreview } from './component-preview';
-import { FOUR_AA_PACKS, boardVariantFits } from './workbench-document';
+import { aaPackOptions, boardVariantFits } from './workbench-document';
 import { PirSensorControls } from './PirSensorControls';
 import { UltrasonicDistanceControls } from './UltrasonicDistanceControls';
 import {
@@ -36,7 +36,7 @@ import {
   SearchIcon,
   WireIcon,
 } from './workbench-icons';
-import { WIRE_COLORS } from './workbench-model';
+import { WIRE_COLOR_NAMES, WIRE_COLORS } from './workbench-model';
 import {
   defaultResistanceUnit,
   RESISTANCE_UNITS,
@@ -374,7 +374,7 @@ function projectVariantLabel(familyId: string, variantId: string, fallback: stri
   }
   if (familyId === 'battery-holder-aa') {
     const cells = Number(variantId.split('-').at(-1));
-    if (cells === 4) return '4 батареи AA';
+    if (aaPackOptions(variantId)) return cells + ' × AA';
     if (Number.isFinite(cells)) {
       return `${cells} ${cells === 1 ? 'батарея' : cells < 5 ? 'батареи' : 'батарей'} AA — ${cells * 1.5} В`;
     }
@@ -823,15 +823,19 @@ export function WorkbenchInspector({
   }, [controller.document, controller.selectedComponent, controller.selectedFamily]);
   const selectedIsArduino = c.selectedEntry?.key === 'arduino-uno';
   const selectedIsL298n = c.selectedEntry?.key === 'l298n-motor-driver';
-  const holder =
-    c.selectedComponent?.componentTypeId === 'battery-holder-aa-4' ? c.selectedComponent : null;
-  const cells = holder
-    ? FOUR_AA_PACKS.find(
-        (pack) =>
-          pack.value === holder.value &&
-          pack.resistance === Number(holder.stateProperties?.internalResistanceOhm ?? 0.9),
-      )
-    : null;
+  const holder = c.selectedComponent;
+  const packs = aaPackOptions(holder?.componentTypeId);
+  const cells =
+    holder && packs
+      ? packs.find(
+          (pack) =>
+            pack.value === holder.value &&
+            Math.abs(
+              pack.resistance -
+                Number(holder.stateProperties?.internalResistanceOhm ?? packs[1]!.resistance),
+            ) < 1e-9,
+        )
+      : null;
   const driverRail = (pin: '+5V' | '+12V') =>
     Number(measurement?.terminalVoltages[pin]) - Number(measurement?.terminalVoltages.GND);
   const railLabel = (pin: '+5V' | '+12V') => {
@@ -1186,11 +1190,13 @@ export function WorkbenchInspector({
                   onChange={(event) => c.updateSelectedName(event.target.value)}
                 />
               </label>
-              {holder ? (
+              {packs && holder ? (
                 <label>
                   <span>Батарейки</span>
                   <select
-                    aria-label="Батарейки в отсеке 4 × AA"
+                    aria-label={
+                      'Батарейки в отсеке ' + holder.componentTypeId?.split('-').at(-1) + ' × AA'
+                    }
                     value={cells?.id ?? ''}
                     disabled={c.simulationRunning}
                     onChange={(event) =>
@@ -1202,7 +1208,7 @@ export function WorkbenchInspector({
                         Свои параметры
                       </option>
                     ) : null}
-                    {FOUR_AA_PACKS.map((pack) => (
+                    {packs.map((pack) => (
                       <option key={pack.id} value={pack.id}>
                         {pack.label}
                       </option>
@@ -2715,8 +2721,10 @@ export function WorkbenchInspector({
                     className={(c.selectedWire?.color ?? '#e3212b') === color ? 'active' : ''}
                     style={{ background: color }}
                     onClick={() => c.setWireColor(color)}
-                    aria-label={`Цвет ${color}`}
-                    title={`Цвет ${color}`}
+                    aria-label={`Цвет провода: ${WIRE_COLOR_NAMES[color]}`}
+                    title={WIRE_COLOR_NAMES[color]}
+                    aria-pressed={(c.selectedWire?.color ?? '#e3212b') === color}
+                    disabled={c.simulationRunning}
                   />
                 ))}
               </div>

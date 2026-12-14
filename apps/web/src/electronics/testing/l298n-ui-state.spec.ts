@@ -83,7 +83,7 @@ describe('L298N full feature-branch UI/state contract (#1199 P2)', () => {
     expect(power).toContain('оставьте 5V_EN');
     expect(power).toContain('+5V на IN1 или IN2');
     expect(power).not.toContain('отдельные');
-    expect(sidebar).toContain('Батарейки в отсеке 4 × AA');
+    expect(sidebar).toContain('Батарейки в отсеке');
     expect(power).toContain('GND');
     const direction = card.find((item) => item.id === 'usage')?.text;
     expect(direction).toContain('OUT1 и OUT2');

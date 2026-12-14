@@ -20,21 +20,17 @@ import {
   SchematicIcon,
   StopIcon,
   UndoIcon,
-  ViewIcon,
   WireIcon,
 } from './workbench-icons';
 import { WorkbenchTooltip } from './WorkbenchTooltip';
-import { WIRE_COLORS, type ToolButtonProps, type WorkbenchView } from './workbench-model';
+import {
+  WIRE_COLOR_NAMES,
+  WIRE_COLORS,
+  type ToolButtonProps,
+  type WorkbenchView,
+} from './workbench-model';
 import type { ElectronicsWorkbenchController } from './use-electronics-workbench';
 
-const WIRE_COLOR_NAMES: Readonly<Record<string, string>> = {
-  '#e3212b': 'Красный',
-  '#2a3035': 'Чёрный',
-  '#149447': 'Зелёный',
-  '#2c62c9': 'Синий',
-  '#e7a400': 'Жёлтый',
-  '#8d45c7': 'Фиолетовый',
-};
 const MIRROR_KEY_HINT = 'Отразить (M)';
 
 function ToolButton({
@@ -460,7 +456,7 @@ export function WorkbenchHeader({
             } (Ctrl/⌘+Enter)`}
           >
             {c.simulationRunning ? <StopIcon /> : <PlayIcon />}
-            {c.simulationRunning ? 'Остановить моделирование' : 'Начать моделирование'}
+            {c.simulationRunning ? 'Стоп' : 'Пуск'}
           </button>
           <ToolButton
             className="workbench-pill save"
@@ -580,11 +576,6 @@ export function WorkbenchEditingTools({
           T
         </span>
       </ToolButton>
-      {showNotes ? (
-        <ToolButton label="Показать или скрыть заметки" active={notesOpen} onClick={onToggleNotes}>
-          <ViewIcon />
-        </ToolButton>
-      ) : null}
       <span className="workbench-toolbar-gap small" />
       <details className="workbench-wire-color" ref={wireColorMenuRef}>
         <summary aria-label="Цвет провода" data-workbench-tooltip="Цвет провода">

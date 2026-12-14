@@ -475,14 +475,34 @@ export function updateSelectionState(
   };
 }
 
-// Open-circuit voltages and series resistances of the entire 4-cell pack.
-// Illustrative fresh cell: Energizer Alkaline Handbook p. 9 and Microchip
-// AN3506 Fig. 2 (about 1.6 V unloaded and 0.1 Ω for a fresh AA pulse).
-export const FOUR_AA_PACKS = [
-  { id: 'fresh', label: 'Свежие · 6,4 В', value: 6.4, resistance: 0.4 },
-  { id: 'nominal', label: 'Номинал · 6 В', value: 6, resistance: 0.9 },
-  { id: 'weak', label: 'Подсевшие · 5,6 В', value: 5.6, resistance: 1.2 },
+// Pack values add in series. Use integer millivolts and milliohms so
+// independent holders and a single holder have the same cell parameters.
+// Energizer Alkaline Handbook p. 9 and Microchip AN3506 Fig. 2 give
+// examples of the fresh voltage and pulse resistance, not universal ratings.
+const aaCells = [
+  { id: 'fresh', name: 'Свежие', mv: 1600, mohm: 100 },
+  { id: 'nominal', name: 'Номинал', mv: 1500, mohm: 225 },
+  { id: 'weak', name: 'Подсевшие', mv: 1400, mohm: 300 },
 ] as const;
+function packsForCount(count: number) {
+  const pack = ({ id, name, mv, mohm }: (typeof aaCells)[number]) => {
+    const value = (mv * count) / 1000;
+    return {
+      id,
+      label: name + ' · ' + String(value).replace('.', ',') + ' В',
+      value,
+      resistance: (mohm * count) / 1000,
+    };
+  };
+  return [pack(aaCells[0]), pack(aaCells[1]), pack(aaCells[2])] as const;
+}
+const holderPacks = new Map(
+  [1, 2, 3, 4, 6, 8].map((n) => ['battery-holder-aa-' + n, packsForCount(n)] as const),
+);
+export function aaPackOptions(type?: string) {
+  return holderPacks.get(type ?? '');
+}
+export const FOUR_AA_PACKS = aaPackOptions('battery-holder-aa-4')!;
 
 export function updateSelectionProperties(
   document: SchematicDocument,
@@ -493,9 +513,11 @@ export function updateSelectionProperties(
   // Apply both physical parameters as one undoable edit. Keep the preset
   // selector out of the saved circuit and of the electrical model.
   if ('aaPackPreset' in properties) {
-    const pack = FOUR_AA_PACKS.find((item) => item.id === properties.aaPackPreset);
     const battery = document.components.find((c) => c.id === selection.id);
-    if (!pack || battery?.componentTypeId !== 'battery-holder-aa-4') return null;
+    const pack = aaPackOptions(battery?.componentTypeId)?.find(
+      (item) => item.id === properties.aaPackPreset,
+    );
+    if (!pack) return null;
     return {
       ...document,
       components: document.components.map((item) =>

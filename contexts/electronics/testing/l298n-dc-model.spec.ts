@@ -133,7 +133,11 @@ describe('L298N device model feeding the canonical ASA Lab MNA solver', () => {
     expect(L298N_DC_MODEL.validate(regulated)).toEqual([]);
     expect(step(regulated, {}).state.regulatorMode).toBe('regulated');
     expect(step(regulated, { '+12V': 6, '+5V': 4.52 }).state.regulatorMode).toBe('dropout');
-    expect(step(regulated, { '+12V': 4.4, '+5V': 0 }).state.regulatorMode).toBe('off');
+    const low = step(regulated, { '+12V': 4.4, '+5V': 2.98 }).state;
+    expect(low.regulatorMode).toBe('dropout');
+    expect(low.logicPowered).toBe(false);
+    expect(low.channelA.mode).toBe('coast');
+    expect(step(regulated, { '+12V': 1, '+5V': 0 }).state.regulatorMode).toBe('off');
     expect(L298N_DC_MODEL.validate({ ...board(), pinIds: ['GND'] }).map((x) => x.code)).toContain(
       'l298n_missing_pin',
     );
@@ -621,7 +625,8 @@ describe('L298N regulator voltage boundary stability', () => {
     { voltage: 12 + Number.EPSILON * 8, on: true, outOfRange: false },
     { voltage: 6.9999999, on: true, outOfRange: false },
     { voltage: 6, on: true, outOfRange: false },
-    { voltage: 4.49, on: false, outOfRange: false },
+    { voltage: 4.49, on: true, outOfRange: false },
+    { voltage: 1.3, on: false, outOfRange: false },
     { voltage: 12.0000001, on: false, outOfRange: true },
     { voltage: Number.NaN, on: false, outOfRange: true },
     { voltage: Number.POSITIVE_INFINITY, on: false, outOfRange: true },

@@ -218,6 +218,10 @@ async function demo({ open, out, errors }, width, id) {
 let scenesForMovies = [];
 
 export async function checkVisuals({ open, out, catalog, errors }) {
+  if (process.argv.includes('--workspace')) {
+    const { inspectWorkspace } = await import('./drive-matrix.browser.mjs');
+    return inspectWorkspace({ open, show, errors, out });
+  }
   if (process.argv.includes('--demo') || process.argv.includes('--motors')) {
     const p = await open(390, 844);
     scenesForMovies = await p.evaluate(() => window.cases);

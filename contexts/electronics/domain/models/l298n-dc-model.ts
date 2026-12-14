@@ -178,7 +178,10 @@ function regulatorMode(
   if (
     !enabled ||
     !Number.isFinite(input) ||
-    input < L298N_BOARD_PROFILE.motorOperatingMinimumVolt ||
+    // The series pass element can still carry current into an unpowered
+    // logic rail. Opening it at the bridge's 4.5 V threshold would make a
+    // current-limited source alternate between open circuit and overload.
+    input <= dropoutKneeVolt ||
     input > maximumInputVolt
   )
     return 'off';
@@ -464,10 +467,12 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
     // Retry from the actual source on the next time step, never inject power.
     const supplyCollapsed =
       state.supplyCollapsed ||
-      (state.regulatorMode === 'dropout' &&
+      (state.regulatorMode !== 'off' &&
         state.logicPowered &&
         (state.channelA.firstRail !== null || state.channelB.firstRail !== null) &&
-        logicVolt < L298N_BOARD_PROFILE.logicOperatingMinimumVolt);
+        (motorVolt < L298N_BOARD_PROFILE.motorOperatingMinimumVolt ||
+          (state.regulatorMode === 'dropout' &&
+            logicVolt < L298N_BOARD_PROFILE.logicOperatingMinimumVolt)));
     const logicPowered =
       !supplyCollapsed &&
       logicVolt >= L298N_BOARD_PROFILE.logicOperatingMinimumVolt &&
@@ -477,11 +482,18 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
       motorVolt <= L298N_BOARD_PROFILE.motorMaximumVolt;
     const regulatorConflict =
       instance.parameters.regulatorJumperInstalled && point.externalLogicSourcePresent === true;
-    const mode = regulatorMode(
-      instance.parameters.regulatorJumperInstalled && !regulatorConflict,
-      motorVolt,
-      logicVolt,
-    );
+    const enabled = instance.parameters.regulatorJumperInstalled && !regulatorConflict;
+    // A CV → CC transition can drive the *trial* VS negative while the
+    // previous 5 V stamp demands more current than the source can supply.
+    // Re-solve with the finite pass resistance before deciding it is open.
+    // An actual reversed supply still fails the voltage limits below.
+    const mode =
+      enabled &&
+      state.regulatorMode === 'regulated' &&
+      Number.isFinite(motorVolt) &&
+      motorVolt <= dropoutKneeVolt
+        ? 'dropout'
+        : regulatorMode(enabled, motorVolt, logicVolt);
     const input = (terminal: string) =>
       l298nLogicLevel(v(terminal), ground, point.drivenTerminals.has(terminal));
     const config = instance.parameters;

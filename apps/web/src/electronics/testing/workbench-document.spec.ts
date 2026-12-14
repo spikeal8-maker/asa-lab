@@ -884,7 +884,7 @@ it('changes four cells as one edit and only saves real source properties', () =>
   expect(JSON.stringify(weak)).not.toContain('aaPackPreset');
   expect(parseElectronicsDocument(JSON.parse(JSON.stringify(fresh))).ok).toBe(true);
   expect(updateSelectionProperties(document, selection, { aaPackPreset: 'invalid' })).toBeNull();
-  const other = addComponentToDocument(EMPTY, 'battery-holder-aa-2', { x: 0, y: 0 }, 'pack');
+  const other = addComponentToDocument(EMPTY, 'battery-9v', { x: 0, y: 0 }, 'pack');
   expect(
     updateSelectionProperties(other.document, selection, { aaPackPreset: 'fresh' }),
   ).toBeNull();
