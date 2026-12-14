@@ -617,40 +617,34 @@ export function WorkbenchStage({
   }, []);
   const controllerRef = useRef(c);
   controllerRef.current = c;
-  // The sliced viewBox would otherwise shrink a wide circuit when the
-  // bottom sheet opens. Fit once per settled resize, not on live frames.
+  // Fit the sliced viewBox when the properties sheet changes the canvas.
+  // A deferred fit can move a part between touch-down and touch-up, causing
+  // a tap on its body to start a wire on a nearby terminal instead.
   useLayoutEffect(() => {
     const stage = controllerRef.current.stageRef.current;
     if (!stage || typeof ResizeObserver === 'undefined') return;
-    let timer: number | undefined,
-      wasOpen = false;
+    let wasOpen = false;
     const observer = new ResizeObserver(() => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        const w = controllerRef.current;
-        const open = !!stage
-          .closest('.workbench-main')
-          ?.querySelector('[data-mobile-properties-open="true"]');
-        const fit = open || wasOpen;
-        wasOpen = open;
-        if (
-          !fit ||
-          w.draggingComponents ||
-          w.pendingTerminal ||
-          stage.closest('.code-open') ||
-          !window.matchMedia('(max-width:980px)').matches ||
-          !stage.clientWidth ||
-          !stage.clientHeight
-        )
-          return;
-        w.fitScene();
-      }, 55);
+      const w = controllerRef.current;
+      const open = !!stage
+        .closest('.workbench-main')
+        ?.querySelector('[data-mobile-properties-open="true"]');
+      const fit = open || wasOpen;
+      wasOpen = open;
+      if (
+        !fit ||
+        w.draggingComponents ||
+        w.pendingTerminal ||
+        stage.closest('.code-open') ||
+        !window.matchMedia('(max-width:980px)').matches ||
+        !stage.clientWidth ||
+        !stage.clientHeight
+      )
+        return;
+      w.fitScene();
     });
     observer.observe(stage);
-    return () => {
-      observer.disconnect();
-      window.clearTimeout(timer);
-    };
+    return () => observer.disconnect();
   }, []);
   const previousVariant = useRef(c.selectedComponent?.componentTypeId);
   const previousSelection = useRef(c.selectedComponent?.id);
@@ -677,6 +671,7 @@ export function WorkbenchStage({
   });
   const [, setHitMaskRevision] = useState(0);
   const pointerSequenceRef = useRef(0);
+  const touchedPart = useRef<Element | null>(null);
   const lastWireClick = useRef<{
     wireId: string;
     x: number;
@@ -710,7 +705,11 @@ export function WorkbenchStage({
     // is valid only when its two wire presses are adjacent in that global
     // sequence. Any toolbar, inspector, canvas, or other-pointer press breaks
     // the pair even if it does not mutate the document.
-    const advancePointerSequence = (): void => {
+    const advancePointerSequence = (event: PointerEvent): void => {
+      touchedPart.current =
+        event.pointerType === 'touch' && event.target instanceof Element
+          ? event.target.closest('.workbench-part')
+          : null;
       pointerSequenceRef.current += 1;
     };
     globalThis.document.addEventListener('pointerdown', advancePointerSequence, true);
@@ -988,16 +987,21 @@ export function WorkbenchStage({
     ...orderedComponents.filter(wiresAboveComponentBody),
     ...orderedComponents.filter((part) => part.kind !== 'wire' && !wiresAboveComponentBody(part)),
   ];
-  const { switchClips, hitDomain } = computeSupplySwitchClipGeometry({
-    bodyPaintOrder,
-    liveSupplySwitches,
-    pendingTerminal: c.pendingTerminal,
-    hitDomainPoints: routedWires.flatMap(({ points }) => points),
-    viewBox: c.viewBox,
-    stageBounds: c.stageRef.current?.getBoundingClientRect(),
-    projectPoint: paintedComponentPoint,
-    projectBounds: paintedComponentBounds,
-  });
+  // Without an active supply switch there is no hole in the wire hit
+  // layer. Skip the synchronous layout read and wire-point allocation.
+  const { switchClips, hitDomain } =
+    liveSupplySwitches.size && !c.pendingTerminal && routedWires.length
+      ? computeSupplySwitchClipGeometry({
+          bodyPaintOrder,
+          liveSupplySwitches,
+          pendingTerminal: c.pendingTerminal,
+          hitDomainPoints: routedWires.flatMap(({ points }) => points),
+          viewBox: c.viewBox,
+          stageBounds: c.stageRef.current?.getBoundingClientRect(),
+          projectPoint: paintedComponentPoint,
+          projectBounds: paintedComponentBounds,
+        })
+      : { switchClips: [], hitDomain: null };
   const badgeGeometry = diagnosticBadgeGeometry(c.viewport.zoom);
   const motorReadouts = <MotorReadouts controller={c} components={orderedComponents} />;
   // One compact marker per component renders above wires. Detailed values stay
@@ -1202,6 +1206,17 @@ export function WorkbenchStage({
         }${c.catalogPlacement ? ' placing' : ''}`}
         viewBox={`${c.viewBox.x} ${c.viewBox.y} ${c.viewBox.width} ${c.viewBox.height}`}
         preserveAspectRatio="xMidYMid slice"
+        onClickCapture={(event) => {
+          // A touch selects on pointerdown. The new inspector can resize the
+          // stage before the browser dispatches its compatibility click.
+          // Never send that click to a different part, wire or terminal.
+          const origin = touchedPart.current;
+          touchedPart.current = null;
+          if (origin && event.detail > 0 && !origin.contains(event.target as Node)) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }}
         onPointerDownCapture={(event) => {
           if ((event.target as Element).closest('[data-testid="ultrasonic-target"]')) return;
           c.beginStagePointer(event);

@@ -76,7 +76,14 @@ describe('native qualification observes existing DOM contracts without waiving g
 
   it('uses the existing Save aria identity and keeps all geometry assertions in native journeys', () => {
     const header = readFileSync(resolve('apps/web/src/electronics/WorkbenchHeader.tsx'), 'utf8');
-    expect(header).toContain('data-workbench-tooltip={title}');
+    const button = readFileSync(
+      resolve('apps/web/src/electronics/WorkbenchToolButton.tsx'),
+      'utf8',
+    );
+    expect(header).toContain("import { ToolButton } from './WorkbenchToolButton';");
+    expect(button).toContain('title = label');
+    expect(button).toContain('aria-label={ariaLabel}');
+    expect(button).toContain('data-workbench-tooltip={title || undefined}');
     expect(header).toContain('className="workbench-pill save"');
     expect(header).toContain('aria-label="Сохранить проект"');
     const selection = readFileSync(resolve('e2e/electronics-selection-outline.spec.ts'), 'utf8');

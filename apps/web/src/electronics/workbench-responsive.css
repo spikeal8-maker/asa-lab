@@ -101,6 +101,11 @@
   .workbench-shell .workbench-main {
     overflow: clip;
   }
+  /* Keep the tap target and the sheet in sync during a resize. */
+  .workbench-shell .workbench-stage,
+  .workbench-shell .workbench-inspector.component-selected {
+    transition: none;
+  }
   .workbench-shell .workbench-inspector.component-selected {
     top: auto;
     bottom: calc(var(--wb-library-open-height) + 6px);
@@ -1069,6 +1074,13 @@
   }
   .workbench-shell .workbench-inspector.component-selected .workbench-inspector-body > label {
     grid-template-columns: minmax(100px, 32%) minmax(0, 1fr);
+  }
+  /* A preset includes the voltage. Keep it readable in the narrow side sheet. */
+  .workbench-shell
+    .workbench-inspector.component-selected
+    .workbench-inspector-body
+    > label:has(> select) {
+    grid-template-columns: minmax(0, 1fr);
   }
   .workbench-shell
     .workbench-inspector.component-selected

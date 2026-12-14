@@ -1,5 +1,5 @@
 import { ToolButton } from './WorkbenchToolButton';
-import { memo, useMemo, useEffect, useId, useRef, useState } from 'react';
+import { memo, useMemo, useEffect, useLayoutEffect, useId, useRef, useState } from 'react';
 import {
   useCommittedWorkbenchPresentation,
   type WorkbenchInspectorController,
@@ -675,13 +675,15 @@ export function WorkbenchInspector({
   const propertiesId = useId();
   // Reserve only the measured sheet height. Short variant pickers should
   // leave as much of the circuit visible as possible.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const panel = propertiesDisclosureRef.current?.parentElement;
     const host = panel?.closest<HTMLElement>('.workbench-main');
     if (!panel || !host || !mobilePropertiesOpen || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      host.style.setProperty('--wb-sheet-height', panel.offsetHeight + 'px');
-    });
+    // Set the new height before paint. An intermediate zero-height sheet
+    // moves the canvas underneath the finger when switching components.
+    const measure = () => host.style.setProperty('--wb-sheet-height', panel.offsetHeight + 'px');
+    measure();
+    const observer = new ResizeObserver(measure);
     observer.observe(panel);
     return () => {
       observer.disconnect();

@@ -648,11 +648,15 @@ async function placeInUnobscuredCanvas(page: Page, id: string) {
   const box = await page.locator('.workbench-canvas').boundingBox();
   const body = await part(page, id).locator('.workbench-production-visual').boundingBox();
   if (!box || !body) throw new Error('No actual canvas/body bounds');
-  // Keep the actual selected object below the existing inspector; this is a
-  // native viewport pan, never a component/document move or hidden layout fix.
+  // The compact inspector sits at the bottom, the desktop one at the top.
+  // Pan the viewport before either picture, keeping both rasters at the same
+  // transform and every tested edge clear of the actual controls.
+  const compact = await page.evaluate(() => matchMedia('(max-width: 980px)').matches);
   const delta = {
     x: box.x + box.width / 2 - (body.x + body.width / 2),
-    y: box.y + box.height - 24 - (body.y + body.height),
+    y: compact
+      ? box.y + box.height / 2 - (body.y + body.height / 2)
+      : box.y + box.height - 24 - (body.y + body.height),
   };
   // An actuator consumes pointerdown even for the middle button. Start on an
   // actual exposed grid pixel, with both ends inside the visible canvas.

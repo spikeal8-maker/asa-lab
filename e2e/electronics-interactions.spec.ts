@@ -8172,6 +8172,9 @@ test.describe('owner D3-D6 acceptance', () => {
       throw new Error('Missing mobile component inspector geometry');
     }
 
+    expect(await panel.evaluate((element) => getComputedStyle(element).transitionDuration)).toBe(
+      '0s',
+    );
     expect(panelBox.width).toBeLessThanOrEqual(340);
     expect(panelBox.x).toBeGreaterThanOrEqual(0);
     expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(390);
@@ -8266,6 +8269,7 @@ test.describe('ELECTRONICS-E03 native field boundary real API', () => {
         page,
         browser,
       }, info) => {
+        await isolateOptionalMaxSdk(page.context());
         await page.context().addCookies(authCookies);
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.goto('/#/home');
@@ -8709,6 +8713,7 @@ test.describe('ELECTRONICS-E03 native field boundary real API', () => {
             hasTouch: true,
           });
           try {
+            await isolateOptionalMaxSdk(profile);
             await profile.addCookies(await page.context().cookies());
             const reopened = await profile.newPage();
             await observeInput(reopened);

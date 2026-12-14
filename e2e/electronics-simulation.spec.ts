@@ -4289,6 +4289,13 @@ test.describe('ELECTRONICS-525 complete instrument mirror matrix', () => {
               expect(String(afterClose.shellClass)).toContain('library-collapsed');
             }
             const inspector = page.getByRole('complementary', { name: 'Параметры выделения' });
+            const collapse = inspector.getByRole('button', {
+              name: 'Свернуть параметры компонента',
+              exact: true,
+            });
+            await expect(collapse).toHaveAttribute('aria-expanded', 'true');
+            await expect(frequency).toBeVisible();
+            await collapse.tap();
             const disclosure = inspector.getByRole('button', {
               name: 'Открыть параметры компонента',
               exact: true,
@@ -4296,9 +4303,7 @@ test.describe('ELECTRONICS-525 complete instrument mirror matrix', () => {
             await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
             await expect(frequency).toBeHidden();
             await disclosure.tap();
-            await expect(
-              inspector.getByRole('button', { name: 'Свернуть параметры компонента', exact: true }),
-            ).toHaveAttribute('aria-expanded', 'true');
+            await expect(collapse).toHaveAttribute('aria-expanded', 'true');
           }
           acknowledge('final-input-visibility', {
             beforeEnter,
@@ -13008,6 +13013,7 @@ async function mobilePlacementJourney(
     const targetViewport = page.viewportSize();
     expect(targetViewport).not.toBeNull();
     journal['targetViewport'] = targetViewport;
+    await isolateOptionalMaxSdk(page.context());
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginWithOrganization(page, teacher);
     const session = await page.context().request.get('/api/auth/me');
@@ -13099,6 +13105,7 @@ async function mobilePlacementJourney(
         .context()
         .browser()!
         .newContext({ baseURL: new URL(page.url()).origin, viewport, hasTouch: true });
+      await isolateOptionalMaxSdk(fresh);
       await fresh.addCookies(await page.context().cookies());
       const freshOrigins = (await fresh.storageState()).origins;
       journal['freshStorageOrigins'] = freshOrigins;

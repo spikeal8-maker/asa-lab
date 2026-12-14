@@ -23,7 +23,15 @@ import {
   WORLD_UNITS_PER_MM,
 } from './production-asset-contracts';
 import { productionBreadboard } from './production-manifest-adapter';
-import { moveWireSegmentVertices, snap, wirePoints, type Point } from './workbench-geometry';
+import { paintedComponentBounds } from './component-presentation-geometry';
+import {
+  moveWireSegmentVertices,
+  snap,
+  wirePoints,
+  ULTRASONIC_TARGET_GEOMETRY,
+  ultrasonicTransducerOrigin,
+  type Point,
+} from './workbench-geometry';
 import type { Selection, TerminalRef } from './workbench-model';
 
 function internalConnectionsForType(componentTypeId: string): [string, string][] {
@@ -1190,6 +1198,25 @@ export function sceneBounds(
     const entry = catalogEntry(component);
     if (!entry) return acc;
     const size = renderedSize(entry, component.rotation ?? 0);
+    const type = component.componentTypeId;
+    // Fit the whole interaction sector, even when changing to a smaller sensor
+    // body. Drag/nudge bounds must still describe only the physical part.
+    if (includeAnnotations && (type === 'ultrasonic-hc-sr04' || type === 'ultrasonic-sensor')) {
+      const base = renderedSize(entry, 0);
+      const origin = ultrasonicTransducerOrigin(type, base);
+      const { halfAngle, maximumRadius } = ULTRASONIC_TARGET_GEOMETRY;
+      const halfWidth = maximumRadius * Math.sin(halfAngle);
+      const sector = paintedComponentBounds(component, base, size, {
+        minX: origin.x - halfWidth,
+        maxX: origin.x + halfWidth,
+        minY: origin.y - maximumRadius,
+        maxY: origin.y,
+      });
+      acc.minX = Math.min(acc.minX, sector.minX);
+      acc.maxX = Math.max(acc.maxX, sector.maxX);
+      acc.minY = Math.min(acc.minY, sector.minY);
+      acc.maxY = Math.max(acc.maxY, sector.maxY);
+    }
     return {
       minX: Math.min(acc.minX, component.position.x),
       minY: Math.min(acc.minY, component.position.y),

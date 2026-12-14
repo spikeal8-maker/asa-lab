@@ -30,6 +30,7 @@ import {
   removeSelectionFromDocument,
   removeSelectedWireBends,
   rotateSelectionInDocument,
+  sceneBounds,
   snapComponentToBreadboard,
   terminalPositionInDocument,
   updateSelectedWireColor,
@@ -73,6 +74,36 @@ beforeAll(() => {
     JSON.parse(readFileSync(resolve(root, 'catalog.json'), 'utf8')) as OwnerCatalogManifest,
   );
 });
+
+it.each(['ultrasonic-sensor', 'ultrasonic-hc-sr04'])(
+  'fits the target sector without enlarging the drag bounds of %s',
+  (type) => {
+    const { component } = addComponentToDocument(EMPTY, type, { x: 400, y: 400 }, 'sensor');
+    for (const rotation of [0, 90, 180, 270] as const) {
+      for (const mirrorY of [true, false]) {
+        const part = { ...component, rotation, stateProperties: { mirrorY } };
+        const doc = { ...EMPTY, components: [part] };
+        const body = sceneBounds(doc)!;
+        const full = sceneBounds(doc, true)!;
+        const size = renderedSize(catalogEntry(type)!, rotation);
+        expect(body).toEqual({
+          minX: part.position.x,
+          minY: part.position.y,
+          maxX: part.position.x + size.width,
+          maxY: part.position.y + size.height,
+        });
+        const edge = (rotation / 90 + (mirrorY ? 2 : 0)) % 4;
+        const extensions = [
+          body.minY - full.minY,
+          full.maxX - body.maxX,
+          full.maxY - body.maxY,
+          body.minX - full.minX,
+        ];
+        expect(extensions[edge]).toBeGreaterThan(100);
+      }
+    }
+  },
+);
 
 it('preserves an optical link on reopen, remaps a copied pair and clears a deleted lamp', () => {
   const document: SchematicDocument = {
