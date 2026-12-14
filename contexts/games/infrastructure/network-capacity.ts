@@ -28,13 +28,17 @@ function busy() {
 export class GameSlots {
   private active = 0;
   private waiting = new Set<() => void>();
-  constructor(private readonly max: number) {}
+  constructor(
+    private readonly max: number,
+    private readonly queueLimit = 32,
+    private readonly waitMs = 1200,
+  ) {}
   private async enter() {
     if (this.active < this.max) {
       this.active++;
       return;
     }
-    if (this.waiting.size >= 32) throw busy();
+    if (this.waiting.size >= this.queueLimit) throw busy();
     await new Promise<void>((resolve, reject) => {
       const grant = () => {
         clearTimeout(timer);
@@ -43,7 +47,7 @@ export class GameSlots {
       const timer = setTimeout(() => {
         this.waiting.delete(grant);
         reject(busy());
-      }, 1200);
+      }, this.waitMs);
       this.waiting.add(grant);
     });
   }
@@ -66,7 +70,9 @@ export function networkCapacity(pool: object, size: number) {
   if (!capacity) {
     const slots = Math.max(1, Math.floor(size / 2));
     capacity = {
-      all: new GameSlots(slots),
+      // Reconnecting 60 pupils request two inboxes each. Buffer the burst outside
+      // PostgreSQL without increasing the number of concurrent transactions.
+      all: new GameSlots(slots, 128, 2400),
       ranking: new GameSlots(Math.min(2, Math.max(1, slots - 1))),
     };
     pools.set(pool, capacity);

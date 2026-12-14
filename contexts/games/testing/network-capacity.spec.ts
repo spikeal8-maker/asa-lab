@@ -70,3 +70,22 @@ it('sheds excess work before database checkout, expires queued work and recovers
     vi.useRealTimers();
   }
 });
+
+it('buffers two inboxes per pupil on reconnect without consuming the whole database pool', async () => {
+  const { all } = networkCapacity({}, 10);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const held = Array.from({ length: 5 }, () => all.run(() => gate));
+  const read = vi.fn(async () => true);
+  const inboxes = Promise.all(
+    Array.from({ length: 60 }, () => Promise.all([all.run(read), all.run(read)])),
+  );
+  const remaining = Promise.all(Array.from({ length: 8 }, () => all.run(read)));
+  await expect(all.run(read)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  expect(read).not.toHaveBeenCalled();
+  release();
+  await Promise.all([...held, inboxes, remaining]);
+  expect(read).toHaveBeenCalledTimes(128);
+});

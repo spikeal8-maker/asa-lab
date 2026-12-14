@@ -21,7 +21,6 @@ import {
   type CheckersBotSideChoice,
 } from './CheckersBotSetup';
 import { CheckersClassPlay } from './CheckersClassPlay';
-import { CheckersPositionComposer } from './CheckersPositionComposer';
 import {
   CheckersLobby,
   type CheckersLobbyAssignment,
@@ -34,6 +33,11 @@ import {
   type CreateCheckersAssignmentInput,
 } from './use-checkers-project';
 import './checkers.css';
+
+const CheckersPositionComposer = lazy(async () => {
+  const module = await import('./CheckersPositionComposer');
+  return { default: module.CheckersPositionComposer };
+});
 
 const CheckersNetworkLobby = lazy(async () => {
   const module = await import('./CheckersNetworkLobby');
@@ -422,11 +426,13 @@ function AssignmentDialog({
                 onChange={(event) => setPositionInstruction(event.target.value)}
               />
             </label>
-            <CheckersPositionComposer
-              title={title}
-              instruction={positionInstruction}
-              onReferenceChange={setTargetRef}
-            />
+            <Suspense fallback={<p role="status">Загружаем редактор позиции…</p>}>
+              <CheckersPositionComposer
+                title={title}
+                instruction={positionInstruction}
+                onReferenceChange={setTargetRef}
+              />
+            </Suspense>
           </>
         ) : (
           <label>
