@@ -8,11 +8,12 @@ import {
   type StudioDriveProgram,
 } from './studio-drive.js';
 
-// Ideal classroom limits, not calibrated motor data. No current or torque is inferred.
+// Controller targets. Physical shaft speeds are measured separately in the runtime.
 export const STUDIO_MOTION_RPM = { ev3: 160, round: 140 } as const;
 
 type OpticalSample = { kind: 'outside' } | { kind: 'floor' | 'mark'; color: string };
 type Action =
+  | { kind: 'lift'; degrees: number }
   | { kind: 'drive'; left?: number; right?: number }
   | { kind: 'wait'; us: number }
   | { kind: 'repeat'; count: number; body: Action[] }
@@ -42,6 +43,7 @@ function command(text: string): string[] {
   return [text];
 }
 function action(text: string): Action {
+  if (text.startsWith('motors.lift(')) return { kind: 'lift', degrees: Number(text.slice(12, -1)) };
   const call = /^(wait|motors\.(?:wheels|stop|turn|set))\s*\(([^()]*)\)$/.exec(text);
   if (!call) throw new Error('Команда не поддерживается в режиме кинематики.');
   const args = call[2].split(',').map((arg) => arg.trim().replace(/^['"]|['"]$/g, ''));
@@ -118,6 +120,13 @@ function compile(program: StudioDriveProgram, model: 'ev3' | 'round') {
     program.source.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH
   )
     throw new Error('Выберите простую программу допустимой длины.');
+  const lower = (text: string) => {
+    const lift = /^motors\.lift\s*\(\s*(\d+(?:\.\d+)?)\s*\)$/.exec(text);
+    if (!lift) return command(text);
+    if (model !== 'ev3' || Number(lift[1]) > 105)
+      throw Error('Для подъёмника EV3 выберите угол от 0 до 105°.');
+    return ['motors.lift(' + Number(lift[1]) + ')'];
+  };
   if (program.mode === 'cpp') {
     if (
       typeof program.cppSource !== 'string' ||
@@ -125,7 +134,7 @@ function compile(program: StudioDriveProgram, model: 'ev3' | 'round') {
     )
       throw new Error('Проверьте текст простой программы C++.');
     const sensors = studioSensors(false, { ev3: model === 'ev3' });
-    const { setup, loop } = lowerStudioCpp(program.cppSource, command, sensors.condition);
+    const { setup, loop } = lowerStudioCpp(program.cppSource, lower, sensors.condition);
     // Studio C++ holds setup outputs if loop() is empty.
     return { setup: sequence(setup), loop: sequence(loop), repeat: true };
   }
@@ -139,7 +148,7 @@ function compile(program: StudioDriveProgram, model: 'ev3' | 'round') {
     repeat = false;
   const result = compileStudioDrive(source, false, {
     ev3: model === 'ev3',
-    command,
+    command: lower,
     receive(start, cycle, hasLoop) {
       setup = sequence(start);
       loop = sequence(cycle);
@@ -162,6 +171,7 @@ export function createStudioMotion(program: StudioDriveProgram, model: 'ev3' | '
     throw new Error('Выберите EV3 или круглую платформу N20.');
   const { setup, loop, repeat } = compile(program, model);
   const stack: Frame[] = [{ body: setup, index: 0, remaining: 1 }];
+  let lift: number | undefined;
   let leftRpm = 0,
     rightRpm = 0,
     finished = false;
@@ -213,6 +223,9 @@ export function createStudioMotion(program: StudioDriveProgram, model: 'ev3' | '
       }
       const next = frame.body[frame.index++];
       switch (next.kind) {
+        case 'lift':
+          lift = next.degrees;
+          break;
         case 'drive':
           if (next.left !== undefined) leftRpm = next.left ? (next.left * full) / 100 : 0;
           if (next.right !== undefined) rightRpm = next.right ? (next.right * full) / 100 : 0;
@@ -245,7 +258,7 @@ export function createStudioMotion(program: StudioDriveProgram, model: 'ev3' | '
         }
       }
     }
-    return { leftRpm, rightRpm, finished };
+    return { leftRpm, rightRpm, finished, ...(lift !== undefined ? { lift } : {}) };
   }
   return { step };
 }

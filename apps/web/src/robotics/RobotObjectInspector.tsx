@@ -2,6 +2,7 @@ import {
   isRoboticsWorldV3,
   ROBOTICS_BALL_LIMITS,
   ROBOTICS_BODY_LIMITS,
+  ROBOTICS_FIELD_SURFACES,
   type RoboticsBall,
   type RoboticsBody,
   type RoboticsFloorMark,
@@ -262,6 +263,29 @@ export function RobotObjectInspector({
                 : ''}
         </p>
       ) : null}
+      {body && isRoboticsWorldV3(world) && world.physicsProfile === 'rigid-body-2d-v1' && (
+        <div className="studio-body-load">
+          {body.kind === 'box' && body.fixed ? (
+            <span>Закреплён</span>
+          ) : (
+            <>
+              <span>Подвижный</span>
+              <span title="Сила тяжести">Вес {format.format(body.massKg * 9.81)} Н</span>
+              <span title="Сопротивление при скольжении по покрытию поля">
+                Трение{' '}
+                {format.format(
+                  body.massKg *
+                    9.81 *
+                    body.slidingFrictionCoefficient *
+                    (ROBOTICS_FIELD_SURFACES.find((item) => item.id === world.field.surface)
+                      ?.resistanceMultiplier ?? 1),
+                )}{' '}
+                Н
+              </span>
+            </>
+          )}
+        </div>
+      )}
       {sample ? (
         <p className="robotics-object-dimensions">Материал · {materialNames[sample.material]}</p>
       ) : null}

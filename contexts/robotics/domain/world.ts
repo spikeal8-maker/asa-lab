@@ -28,6 +28,17 @@ export {
 } from './world-physics.js';
 
 export interface RoboticsWorldState {
+  /** Measured mechanical state. The original RPM fields remain controller setpoints. */
+  readonly drive?: import('./studio-actuators.js').DriveSample;
+  readonly grasp?: {
+    id?: string;
+    massKg: number;
+    forceN: number;
+    requiredN: number;
+    overload: boolean;
+    opening?: number;
+  };
+
   readonly pose: RoboticsPose;
   readonly balls: readonly RoboticsBallState[];
   /** Last accepted committed electronics observation, including a partial physical tick. */

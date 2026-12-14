@@ -1,3 +1,11 @@
+import {
+  createStudioAxle,
+  EV3_PARK,
+  stepFork,
+  forkHeight,
+  type DriveSample,
+  type StudioChassis,
+} from './studio-actuators.js';
 import { obstacleFootprints } from './world-terrain.js';
 /** Versioned mechanical adapter. Imported only by the lazy Robotics runtime subpath. */
 import { terrainHeight } from './world-terrain.js';
@@ -24,6 +32,7 @@ const byId = <T extends { id: string }>(a: T, b: T): number =>
   a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 
 export interface RoboticsMechanicalSnapshot {
+  readonly drive?: DriveSample;
   readonly pose: RoboticsPose;
   readonly balls: readonly RoboticsBallState[];
   readonly bodies: readonly RoboticsRigidBodyState[];
@@ -33,7 +42,11 @@ export interface RoboticsMechanicalSnapshot {
     readonly angularVelocityRadiansPerSecond: number;
   };
 }
-export function createPlanckRoboticsPhysics(source: RoboticsWorldV3Document): {
+export function createPlanckRoboticsPhysics(
+  source: RoboticsWorldV3Document,
+  model?: StudioChassis,
+): {
+  setLift: (degrees: number) => void;
   read(): RoboticsMechanicalSnapshot;
   sweepUpperServo(fromDegrees: number, toDegrees: number, seconds: number): void;
   step(leftMetersPerSecond: number, rightMetersPerSecond: number): RoboticsMechanicalSnapshot;
@@ -42,6 +55,7 @@ export function createPlanckRoboticsPhysics(source: RoboticsWorldV3Document): {
   engine.setContinuousPhysics(true);
   // A joint's connected-body exclusion must never exclude boundary/wall fixtures.
   const frictionAnchor = engine.createBody();
+  const brakes = new Map<Body, { joint: MotorJoint; force: number; torque: number }>();
   const surface = ROBOTICS_FIELD_SURFACES.find((item) => item.id === source.field.surface)!;
   const accuracy = ROBOTICS_ACCURACY_PRESETS.find((item) => item.id === source.physics.accuracy)!;
   const balls = new Map<string, Body>();
@@ -84,17 +98,22 @@ export function createPlanckRoboticsPhysics(source: RoboticsWorldV3Document): {
       const contactRadius = radius === null ? Math.hypot(width, depth) / 3 : (radius * 2) / 3;
       // Zero bias means no position spring. Planck 1.4.2 FrictionJoint aliases oldImpulse;
       // its supported MotorJoint equivalent copies it and resolves static resistance correctly.
-      engine.createJoint(
-        new MotorJoint(
-          {
-            correctionFactor: 0,
-            maxForce: force * SCALE,
-            maxTorque: force * contactRadius * SCALE ** 2,
-          },
-          frictionAnchor,
-          body,
-        ),
+      const brake = new MotorJoint(
+        {
+          correctionFactor: 0,
+          maxForce: force * SCALE,
+          maxTorque: force * contactRadius * SCALE ** 2,
+        },
+        frictionAnchor,
+        body,
       );
+      engine.createJoint(brake);
+      if (model === 'ev3')
+        brakes.set(body, {
+          joint: brake,
+          force: force * SCALE,
+          torque: force * contactRadius * SCALE ** 2,
+        });
     }
     return body;
   };
@@ -171,6 +190,94 @@ export function createPlanckRoboticsPhysics(source: RoboticsWorldV3Document): {
       item.headingRadians ?? 0,
     );
 
+  const axles =
+    model && source.physicsProfile === 'rigid-body-2d-v1'
+      ? ([createStudioAxle(model, source), createStudioAxle(model, source)] as const)
+      : undefined;
+  let sample: DriveSample | undefined;
+  let degrees = EV3_PARK,
+    target = EV3_PARK;
+  let carried: { id: string; mass: number; joint: MotorJoint } | undefined;
+  const raise = (seconds: number) => {
+    if (!axles || model !== 'ev3') return;
+    if (degrees === 0 && target > 0 && !carried) {
+      // Capture only a load resting against the lowered crossbar, inside
+      // its 56 mm clear span. Project oriented boxes onto the fork axes.
+      for (const spec of [...source.field.bodies].sort(byId)) {
+        if (spec.kind === 'box' && spec.fixed) continue;
+        const b = bodies.get(spec.id)!;
+        const local = chassis.getLocalPoint(b.getPosition());
+        const a = b.getAngle() - chassis.getAngle();
+        const c = Math.abs(Math.cos(a)),
+          s = Math.abs(Math.sin(a));
+        const half =
+          spec.kind === 'box'
+            ? (spec.widthMeters * c + spec.depthMeters * s) / 2
+            : spec.radiusMeters;
+        const lateral =
+          spec.kind === 'box'
+            ? (spec.depthMeters * c + spec.widthMeters * s) / 2
+            : spec.radiusMeters;
+        const gap = local.x / SCALE - half - envelope.halfX;
+        if (gap < -0.002 || gap > 0.006 || Math.abs(local.y / SCALE) + lateral > 0.028) continue;
+        const lift = stepFork(0, target, spec.massKg, seconds);
+        if (lift.blocked) {
+          return { degrees, target, loadKg: spec.massKg, torqueNm: lift.torqueNm, blocked: true };
+        }
+        // A bounded planar joint keeps payload inertia and wall contacts in
+        // the solver. No ground friction while the load is suspended.
+        const joint = new MotorJoint(
+          {
+            linearOffset: local,
+            angularOffset: a,
+            maxForce: 4 * SCALE,
+            maxTorque: 0.1 * SCALE * SCALE,
+            correctionFactor: 0.25,
+          },
+          chassis,
+          b,
+        );
+        engine.createJoint(joint);
+        carried = { id: spec.id, mass: spec.massKg, joint };
+        const brake = brakes.get(b);
+        brake?.joint.setMaxForce(0);
+        brake?.joint.setMaxTorque(0);
+        break;
+      }
+    }
+    const lift = stepFork(degrees, target, carried?.mass ?? 0, seconds);
+    degrees = lift.degrees;
+    if (carried) {
+      const load = bodies.get(carried.id)!;
+      const offset = chassis.getLocalPoint(load.getPosition());
+      const rest = carried.joint.getLinearOffset();
+      if (degrees === 0 || Math.hypot(offset.x - rest.x, offset.y - rest.y) > 0.012 * SCALE) {
+        engine.destroyJoint(carried.joint);
+        const brake = brakes.get(load);
+        if (brake) {
+          brake.joint.setMaxForce(brake.force);
+          brake.joint.setMaxTorque(brake.torque);
+        }
+        carried = undefined;
+      }
+    }
+    return {
+      ...lift,
+      target,
+      loadKg: carried?.mass ?? 0,
+      ...(carried ? { carried: carried.id } : {}),
+    };
+  };
+  const measure = (side: number, seconds: number) => {
+    const point = chassis.getWorldPoint(
+      Vec2(0, (side * source.robot.wheelTrackMeters * SCALE) / 2),
+    );
+    const velocity = chassis.getLinearVelocityFromWorldPoint(point);
+    return axles![side === 1 ? 0 : 1].observe(
+      Vec2.dot(velocity, chassis.getWorldVector(Vec2(1, 0))) / SCALE,
+      seconds,
+    );
+  };
   const readBody = (id: string, body: Body): RoboticsRigidBodyState => {
     const position = body.getPosition(),
       velocity = body.getLinearVelocity();
@@ -186,7 +293,10 @@ export function createPlanckRoboticsPhysics(source: RoboticsWorldV3Document): {
   };
   const read = (): RoboticsMechanicalSnapshot => {
     const robot = readBody('robot', chassis);
-    const states = [...bodies].map(([id, body]) => readBody(id, body));
+    const states = [...bodies].map(([id, body]) => ({
+      ...readBody(id, body),
+      ...(id === carried?.id ? { elevationMeters: forkHeight(degrees) } : {}),
+    }));
     const spheres = [...balls].map(([id, body]) => readBody(id, body));
     for (const state of [robot, ...states, ...spheres]) {
       if (
@@ -229,6 +339,7 @@ export function createPlanckRoboticsPhysics(source: RoboticsWorldV3Document): {
         }),
       ),
       bodies: states,
+      ...(sample ? { drive: sample } : {}),
     };
   };
   const drive = (left: number, right: number, seconds: number): void => {
@@ -256,11 +367,15 @@ export function createPlanckRoboticsPhysics(source: RoboticsWorldV3Document): {
       const longitudinal = Vec2.dot(velocity, forward) / SCALE;
       const transverse = Vec2.dot(velocity, lateral) / SCALE;
       const maximum = source.physics.maxWheelForceNewton;
-      const fx = Math.max(
-        -maximum,
-        Math.min(maximum, ((target - longitudinal) * mass) / (2 * 0.12)),
-      );
-      const fy = (-transverse * mass) / (2 * Math.max(seconds, 0.025));
+      const axle = axles?.[side === 1 ? 0 : 1];
+      const fx = axle
+        ? axle.force(target, longitudinal, grip, seconds)
+        : Math.max(-maximum, Math.min(maximum, ((target - longitudinal) * mass) / (2 * 0.12)));
+      const lateralForce = (-transverse * mass) / (2 * Math.max(seconds, 0.025));
+      const fy = axle
+        ? Math.sign(lateralForce) *
+          Math.min(Math.abs(lateralForce), Math.sqrt(Math.max(0, grip * grip - fx * fx)))
+        : lateralForce;
       const magnitude = Math.hypot(fx, fy);
       const traction = magnitude === 0 ? 1 : Math.min(1, grip / magnitude);
       chassis.applyForce(
@@ -275,6 +390,11 @@ export function createPlanckRoboticsPhysics(source: RoboticsWorldV3Document): {
   };
   return {
     read,
+    setLift(value) {
+      if (model !== 'ev3' || !Number.isFinite(value) || value < 0 || value > EV3_PARK)
+        throw Error('Для мотора A задайте угол от 0 до 105°.');
+      target = value;
+    },
     // At the upper TT deck the lever only touches raised balls. The planar
     // solver then handles rolling resistance and subsequent contacts as usual.
     sweepUpperServo(fromDegrees, toDegrees, seconds) {
@@ -334,8 +454,15 @@ export function createPlanckRoboticsPhysics(source: RoboticsWorldV3Document): {
         throw new Error('Скорость колёс превышает предел физического профиля.');
       const seconds = ROBOTICS_PHYSICS_LIMITS.stepMicroseconds / 1_000_000 / accuracy.substeps;
       for (let substep = 0; substep < accuracy.substeps; substep++) {
+        const lift = raise(seconds);
         drive(left, right, seconds);
         engine.step(seconds, accuracy.velocityIterations, accuracy.positionIterations);
+        if (axles)
+          sample = {
+            left: measure(1, seconds),
+            right: measure(-1, seconds),
+            ...(lift ? { lift } : {}),
+          };
       }
       return read();
     },

@@ -405,7 +405,20 @@ it('loads the EV3 inspector model and restores the saved selection with the EV3 
     await vi.waitFor(() => expect(finishLoad).toBeTypeOf('function'));
     const topView = container.querySelector<HTMLButtonElement>('button[aria-label="Вид сверху"]')!;
     act(() => topView.click());
-    await act(async () => finishLoad(model));
+    // Loading the GLTF and yielding between edge batches are separate operations.
+    const finishEv3 = async (resolve: (loaded: typeof model) => void) => {
+      await act(async () => {
+        resolve(model);
+        await vi.waitFor(() =>
+          expect(
+            container.querySelector(
+              'canvas[data-assembly-ready="true"][data-assembly-preset="ev3"]',
+            ),
+          ).not.toBeNull(),
+        );
+      });
+    };
+    await finishEv3(finishLoad);
     expect(load).toHaveBeenLastCalledWith(ev3Url);
     expect(load.mock.calls.filter(([url]) => url === ev3Url)).toHaveLength(2);
     expect(setDecoder).not.toHaveBeenCalled();
@@ -473,7 +486,7 @@ it('loads the EV3 inspector model and restores the saved selection with the EV3 
     await act(async () => reopen(true));
     await vi.waitFor(() => expect(finishReopen).toBeTypeOf('function'));
     await act(async () => reopen(false));
-    await act(async () => finishReopen(model));
+    await finishEv3(finishReopen);
     const retainedCanvas = container.querySelector('canvas[data-assembly-ready="true"]');
     expect(retainedCanvas?.closest('[hidden]')).not.toBeNull();
     const loadsWhileHidden = load.mock.calls.length;

@@ -33,7 +33,8 @@ interface Instance {
   release?: () => void;
   assembly?: StudioAssemblyDocument;
   pose?: (value: StudioAssemblyDocument) => void;
-  spin?: (left: number, right: number) => void;
+  lift?: number | undefined;
+  spin?: (left: number, right: number, lift?: number) => void;
   stamp: number | undefined;
   rpm: [number, number];
   angle: [number, number];
@@ -310,7 +311,7 @@ export function attachStudioRobotModel(
         if (spin) local.spin = spin;
         if (pose) local.pose = pose;
         pose?.(local.assembly ?? assembly);
-        spin?.(...local.angle);
+        spin?.(...local.angle, local.lift);
         group.add(model);
         group.userData.studioCad = 'ready';
         group.userData.studioAssembly = assembly.selected;
@@ -385,9 +386,12 @@ export function updateStudioRobotWheels(group: Group, state?: RoboticsWorldState
       local.angle[side] = (local.angle[side] + radians) % (2 * Math.PI);
     }
   }
+  if (state?.drive)
+    local.angle = [state.drive.left.turns * 2 * Math.PI, state.drive.right.turns * 2 * Math.PI];
+  local.lift = state?.drive?.lift?.degrees;
   local.stamp = time;
   local.rpm = [...next];
-  local.spin?.(...local.angle);
+  local.spin?.(...local.angle, local.lift);
   local.fit?.wheels.forEach((wheel, i) => {
     wheel.rotation.y = local.angle[i]!;
   });
