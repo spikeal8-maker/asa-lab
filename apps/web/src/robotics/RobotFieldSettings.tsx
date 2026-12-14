@@ -266,23 +266,22 @@ export function RobotFieldSettings({
                 value={getRoboticsPhysicsMode(world)}
                 disabled={running}
                 onChange={(event) => {
-                  if (event.target.value === 'educational' || event.target.value === 'dynamic')
-                    attempt(() =>
-                      setRoboticsPhysicsMode(
-                        world,
-                        event.target.value as 'educational' | 'dynamic',
-                      ),
-                    );
+                  const mode = event.target.value;
+                  if (mode === 'educational' || mode === 'dynamic' || mode === 'spatial')
+                    attempt(() => setRoboticsPhysicsMode(world, mode));
                 }}
               >
+                <option value="spatial">Динамика 3D</option>
                 <option value="dynamic">Динамика 2D</option>
                 <option value="educational">Учебный</option>
               </select>
             </label>
             <p className="robotics-help">
-              {getRoboticsPhysicsMode(world) === 'dynamic'
-                ? 'Масса, тяга колёс, сцепление и столкновения влияют на разгон и движение робота.'
-                : 'Скорость робота задаётся моторами напрямую. Предметы сохраняют массу, трение и столкновения.'}
+              {getRoboticsPhysicsMode(world) === 'spatial'
+                ? 'Предметы падают, катятся и опрокидываются. Чтобы собрать стопку, выберите верхний предмет и укажите опору в его свойствах.'
+                : getRoboticsPhysicsMode(world) === 'dynamic'
+                  ? 'Масса, тяга колёс, сцепление и столкновения влияют на разгон и движение робота.'
+                  : 'Скорость робота задаётся моторами напрямую. Предметы сохраняют массу, трение и столкновения.'}
             </p>
             <label className="robotics-select-field">
               Точность расчёта
@@ -345,13 +344,11 @@ export function RobotFieldSettings({
                 )}
               </div>
               <p className="robotics-help">
-                Действуют в режиме «Динамика 2D». Тяга — механическая оценка; ток мотора при упоре
-                здесь не рассчитывается.
+                Действуют в режимах динамики. Тяга рассчитывается без учёта тока при упоре.
               </p>
             </details>
             <p className="robotics-help">
-              Учебные оценки материалов. Плоское движение без прыжков и опрокидывания. Повышенная
-              точность увеличивает объём расчёта.
+              Параметры материалов приблизительные. Повышенная точность увеличивает объём расчёта.
             </p>
           </details>
         </>

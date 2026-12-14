@@ -2802,3 +2802,31 @@
 .studio-v29 .studio-serial-input button:disabled {
   opacity: 0.55;
 }
+
+.robotics-lab .studio-object-level {
+  display: grid;
+  min-inline-size: 0;
+  gap: 8px;
+  margin: 8px 0;
+  border: 1px solid #dfe6f2;
+  border-radius: 8px;
+  padding: 8px;
+}
+.robotics-lab .studio-object-level legend {
+  font-size: 12px;
+  font-weight: 650;
+  color: #3155bc;
+  padding: 0 4px;
+}
+.robotics-lab .studio-object-level :is(select, label, input) {
+  max-width: 100%;
+  min-width: 0;
+}
+.robotics-lab .studio-object-level .robotics-select-field {
+  display: grid;
+  gap: 4px;
+}
+.robotics-lab .studio-object-level .robotics-help {
+  margin: 0;
+  line-height: 1.45;
+}

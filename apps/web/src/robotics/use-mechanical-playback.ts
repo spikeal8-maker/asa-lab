@@ -28,9 +28,10 @@ import { studioArmConfig } from './studio-arm-config';
 const tick = 5000;
 
 function settling(state: RoboticsWorldState) {
+  if (state.movingIn3D) return true;
   const lift = state.drive?.lift;
   if (lift && lift.target !== lift.degrees && !lift.blocked) return true;
-  if (state.grasp)
+  if (state.grasp && state.movingIn3D === undefined)
     return !!state.bodies?.some(
       (b) =>
         b.id !== state.grasp?.id &&
@@ -99,7 +100,10 @@ export function createPusherSession(project: RoboticsProject) {
   if (!canTestPusher(project))
     throw new Error('Для опыта нужен верхний толкатель SG90 и поле с чашкой.');
   const assembly = project.studioAssembly!;
-  const runtime = createRoboticsRuntime(project.world);
+  const runtime = createRoboticsRuntime(
+    project.world,
+    project.world.physicsProfile === 'rigid-body-3d-v1' ? 'user' : undefined,
+  );
   if (!runtime.sweepUpperServo) throw new Error('Откройте поле с расширенной физикой.');
   let state = runtime.read(),
     elapsed = 0,
@@ -179,7 +183,7 @@ export function createMechanicalSession(
     throw new Error('Выберите модель и простой режим.');
   const model = assembly.selected;
   let state = createRoboticsWorldState(world);
-  const contact = armTable(project);
+  const contact = model.startsWith('arm-') ? armTable(project) : undefined;
   if (model.startsWith('arm-')) state = { ...state, trail: [] };
   if (graph) {
     const rover = model === 'user' || model === 'round' ? assembly.rovers?.[model] : undefined;
@@ -256,7 +260,7 @@ export function createMechanicalSession(
         if (step.arm) {
           shown = { ...assembly, arms: { ...assembly.arms, [model]: step.arm } };
           if (arm)
-            state = contact(
+            state = contact!(
               state,
               {
                 ...arm,
@@ -306,7 +310,7 @@ export function createMechanicalSession(
         elapsed += tick;
         const pose = program(elapsed / 1e6);
         const config = studioArmConfig(model, pose.assembly.arms[model]);
-        state = contact(state, config, elapsed);
+        state = contact!(state, config, elapsed);
         shown =
           state.grasp?.opening === undefined
             ? pose.assembly

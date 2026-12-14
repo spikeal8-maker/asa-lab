@@ -43,6 +43,7 @@
   "dependencies": {
     "@asa-lab/electronics": "workspace:*",
     "@asa-lab/module-sdk": "workspace:*",
+    "cannon-es": "0.20.0",
     "planck": "1.4.2",
     "stage-js": "1.0.1"
   }

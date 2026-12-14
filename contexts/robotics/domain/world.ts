@@ -1,4 +1,4 @@
-import { obstacleFootprints } from './world-terrain.js';
+import { obstacleFootprints, terrainHeight, extendRoboticsWorld } from './world-document.js';
 /** Public robotics facade. Electrical motors, Arduino and committed time belong to Electronics. */
 import {
   decodeRoboticsWorldDocument,
@@ -13,6 +13,7 @@ import {
   ROBOTICS_PHYSICS_LIMITS,
   roboticsRayBall,
   roboticsRayWall,
+  spatialEcho,
   stepRoboticsPhysics,
   validateRoboticsBallStates,
   validateRoboticsWorldGeometry,
@@ -29,6 +30,8 @@ export {
 
 export interface RoboticsWorldState {
   /** Measured mechanical state. The original RPM fields remain controller setpoints. */
+  readonly chassis?: import('./world-physics.js').SpatialTransform;
+  readonly movingIn3D?: boolean;
   readonly drive?: import('./studio-actuators.js').DriveSample;
   readonly grasp?: {
     id?: string;
@@ -59,6 +62,7 @@ export interface RoboticsWorldState {
   };
 }
 export interface RoboticsRigidBodyState extends RoboticsPose {
+  readonly spatial?: import('./world-physics.js').SpatialTransform;
   readonly elevationMeters?: number;
   readonly id: string;
   readonly velocityXMetersPerSecond: number;
@@ -92,6 +96,20 @@ export const ROBOTICS_SENSOR_INTERVAL_MICROSECONDS = 50_000;
 export const ROBOTICS_RUN_LIMIT_MICROSECONDS = 40_000_000;
 const RUN_COMPLETE = 'Завершены 40 секунд модельного времени. Для нового опыта нажмите «Сбросить».';
 
+// The gallery stores scene geometry without a robot or controller profile.
+// Preserve a saved tower when the active project switches to planar motion.
+export function worldForSavedField(
+  world: RoboticsWorldDocument,
+  field: RoboticsWorldDocument['field'],
+) {
+  const raised = (list: unknown) =>
+    Array.isArray(list) && list.some((item) => item?.baseHeightMeters);
+  return world.physicsProfile !== 'rigid-body-3d-v1' &&
+    (raised(field?.bodies) || raised(field?.balls))
+    ? extendRoboticsWorld(world, 'spatial')
+    : world;
+}
+
 // A library entry contains a field and start coordinates, never a chassis.
 // Opening an entry still goes through the regular world parser, including
 // chassis clearance and sensor placement.
@@ -100,7 +118,7 @@ export function decodeSavedRoboticsField(
   snapshot: Pick<RoboticsWorldDocument, 'field' | 'initialPose'>,
 ): Pick<RoboticsWorldDocument, 'field' | 'initialPose'> {
   const decoded = decodeRoboticsWorldDocument({
-    ...world,
+    ...worldForSavedField(world, snapshot?.field),
     field: snapshot?.field,
     initialPose: snapshot?.initialPose,
   });
@@ -151,6 +169,7 @@ export function createRoboticsWorldState(world: RoboticsWorldDocument): Robotics
       ? {
           bodies: world.field.bodies.map((body) => ({
             id: body.id,
+            ...(body.baseHeightMeters ? { elevationMeters: body.baseHeightMeters } : {}),
             xMeters: body.xMeters,
             yMeters: body.yMeters,
             headingRadians: body.headingRadians,
@@ -366,12 +385,22 @@ export function measureRoboticsDistance(
     return { status: 'invalid', message: 'Датчик находится за границей поля.', origin, hit: null };
   const dx = Math.cos(heading);
   const dy = Math.sin(heading);
+  // The models do not yet carry per-device mounting heights. Use the
+  // axle level (minimum 30 mm), including the local platform height.
+  const spatial = world.physicsProfile === 'rigid-body-3d-v1';
+  const height = spatial
+    ? Math.max(0.03, world.robot.wheelRadiusMeters) +
+      terrainHeight(world.field.obstacles, pose.xMeters, pose.yMeters)
+    : 0;
   const candidates: number[] = [];
   if (dx > 1e-12) candidates.push((world.field.widthMeters - origin.xMeters) / dx);
   else if (dx < -1e-12) candidates.push(-origin.xMeters / dx);
   if (dy > 1e-12) candidates.push((world.field.heightMeters - origin.yMeters) / dy);
   else if (dy < -1e-12) candidates.push(-origin.yMeters / dy);
   for (const rectangle of obstacleFootprints(world.field.obstacles)) {
+    const base = rectangle.baseHeightMeters ?? 0;
+    if (spatial && (height < base || height > base + (rectangle.verticalHeightMeters ?? 0.1)))
+      continue;
     const distance = roboticsRayWall(origin, dx, dy, rectangle);
     if (distance !== null) candidates.push(distance);
   }
@@ -394,7 +423,18 @@ export function measureRoboticsDistance(
     )
       return invalid('Некорректное положение предмета для датчика.');
     seen.add(position.id);
-    const distance = roboticsRayBall(origin, dx, dy, position, ball.radiusMeters);
+    const distance = spatial
+      ? spatialEcho(
+          world,
+          origin,
+          dx,
+          dy,
+          height,
+          ball,
+          position,
+          (position as RoboticsBallState).spatial,
+        )
+      : roboticsRayBall(origin, dx, dy, position, ball.radiusMeters);
     if (distance !== null) candidates.push(distance);
   }
   const bodyDefinitions = world.field.bodies ?? [];
@@ -412,8 +452,18 @@ export function measureRoboticsDistance(
     )
       return invalid('Некорректное положение предмета для датчика.');
     seenBodies.add(position.id);
-    const distance =
-      body.kind === 'can'
+    const distance = spatial
+      ? spatialEcho(
+          world,
+          origin,
+          dx,
+          dy,
+          height,
+          body,
+          position,
+          (position as RoboticsRigidBodyState).spatial,
+        )
+      : body.kind === 'can'
         ? roboticsRayBall(origin, dx, dy, position, body.radiusMeters)
         : roboticsRayWall(origin, dx, dy, {
             id: body.id,
