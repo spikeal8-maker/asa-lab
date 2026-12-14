@@ -176,7 +176,10 @@ test('Games has three cards and games disappear from project shelves and creatio
       return { x, y, width };
     }),
   );
-  expect(bounds[0]!.width).toBeGreaterThan(350);
+  expect(bounds[0]!.width).toBeGreaterThan(250);
+  expect(bounds[2]!.y).toEqual(bounds[0]!.y);
+  expect(Math.abs(bounds[2]!.width - bounds[0]!.width)).toBeLessThan(1);
+  await expect(page.locator('.games-heading')).toHaveText('Игры');
   expect(bounds[0]!.y).toEqual(bounds[1]!.y);
   mkdirSync('reports/games', { recursive: true });
   await page.screenshot({ path: 'reports/games/desktop.png', fullPage: true });
@@ -815,5 +818,28 @@ test('a stalled Checkers inbox does not suppress a completed Chess invitation', 
     expect(state.errors).toEqual([]);
   } finally {
     release?.();
+  }
+});
+
+test('Chess and Checkers keep a stationary home screen free of access and leaderboard polls', async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.clock.install();
+  for (const name of ['Шахматы', 'Шашки']) {
+    await page.goto('/#/games');
+    await page.getByRole('button', { name: 'Играть: ' + name, exact: true }).click();
+    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+    const urls: string[] = [];
+    const watch = (req: import('@playwright/test').Request) => {
+      if (/\/api\/games\/(?:champions\/|(?:chess|checkers)\/access)/.test(req.url()))
+        urls.push(req.url());
+    };
+    await page.waitForLoadState('networkidle');
+    page.on('request', watch);
+    await page.clock.fastForward(601000);
+    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+    page.off('request', watch);
+    expect(urls).toEqual([]);
   }
 });

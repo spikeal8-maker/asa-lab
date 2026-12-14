@@ -55,7 +55,7 @@ interface PrivateAccess {
   allowed: boolean;
   reason: string;
   rules: { scope: ChessNetworkScope }[];
-  affiliations: unknown[];
+  affiliations: { classroomId?: string; schoolId?: string | null }[];
 }
 export interface NetworkInviteInput {
   scope: ChessNetworkScope;
@@ -116,7 +116,10 @@ export class ChessNetworkService {
         scopes: value.access.allowed
           ? scopes.filter(
               (scope) =>
-                (scope === 'platform' || value.access.affiliations.length > 0) &&
+                (scope === 'platform' ||
+                  value.access.affiliations.some((a) =>
+                    scope === 'school' ? !!a.schoolId : !!a.classroomId,
+                  )) &&
                 value.access.rules.every(
                   (rule) => scopes.indexOf(scope) <= scopes.indexOf(rule.scope),
                 ),

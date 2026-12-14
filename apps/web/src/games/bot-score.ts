@@ -51,6 +51,7 @@ export function attachWinQueue(owner: string) {
     running = true;
     clearTimeout(timer);
     let retry = false;
+    const changed = new Set<Entry['game']>();
     try {
       for (const [key, entry] of pending(owner)) {
         if (stopped) break;
@@ -97,10 +98,13 @@ export function attachWinQueue(owner: string) {
               : 'Эта партия уже учтена.',
         );
         callbacks.delete(key);
-        if (accepted) window.dispatchEvent(new Event('bot-score'));
+        if (accepted && response.ok && response.data.added) changed.add(entry.game);
       }
     } finally {
       running = false;
+      if (!stopped)
+        for (const game of changed)
+          window.dispatchEvent(new CustomEvent('bot-score', { detail: game }));
       if (!stopped && (retry || again)) {
         timer = setTimeout(run, retry ? delay : 0);
         if (retry) delay = Math.min(300000, delay * 2);

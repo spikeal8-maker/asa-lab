@@ -243,14 +243,14 @@ test('teacher class and individual controls govern real offline games and direct
     await expect(page.locator('.system-feedback-ribbon.system-feedback-success')).toContainText(
       'Доступ к играм сохранён.',
     );
-    await learner.getByRole('button', { name: 'Проверить доступ', exact: true }).click();
+    await learner.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect(learner.locator('.game-card')).toContainText([
       'Учитель отключил игры для класса.',
       'Учитель отключил игры для класса.',
     ]);
     await expect(learner.locator('.game-card').nth(0)).toBeDisabled();
     await expect(learner.locator('.game-card').nth(1)).toBeDisabled();
-    await expect(learner.getByRole('button', { name: /Таблица Шульте/ })).toHaveCount(0);
+    await expect(learner.getByRole('button', { name: /Таблица Шульте/ })).toBeDisabled();
     await captureLayouts(learner, 'learner-class-denied');
     const rejected = await learner.request.get(`/api/projects/${chessId}`);
     expect(rejected.status(), await rejected.text()).toBe(403);
@@ -270,7 +270,7 @@ test('teacher class and individual controls govern real offline games and direct
       'Доступ к играм сохранён.',
     );
     await captureLayouts(page, 'teacher-class-rating');
-    await learner.getByRole('button', { name: 'Проверить доступ', exact: true }).click();
+    await learner.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect(learner.locator('.game-card').first()).toContainText(
       'Игры откроются при рейтинге класса от 100.',
     );
@@ -293,7 +293,7 @@ test('teacher class and individual controls govern real offline games and direct
     );
     await expect(individual).toContainText('Игры разрешены.');
     await captureLayouts(page, 'teacher-seat-allow');
-    await learner.getByRole('button', { name: 'Проверить доступ', exact: true }).click();
+    await learner.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect(
       learner.getByRole('button', { name: 'Играть: Шахматы', exact: true }),
     ).toBeEnabled();

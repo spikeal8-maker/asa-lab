@@ -1,5 +1,4 @@
-import { HomeLeaders } from '../games/Champions';
-import type { ChessNetworkScope } from '@asa-lab/contracts';
+import { HomeLeaders, useCircles } from '../games/Champions';
 import { GameMode } from '../games/GameMode';
 import {
   ASA_BOT_PROFILES,
@@ -12,8 +11,6 @@ import { useEffect, useState } from 'react';
 import { api, type Project, type PublicUser } from '../api';
 import { ChessBoard } from './ChessBoard';
 import { buildChessHomeSummary } from './chess-home-ui';
-import { chessNetworkApi } from './chess-network-api';
-import { startLivePoll } from './live-poll';
 import './chess-home.css';
 
 interface ChessHomeProps {
@@ -37,21 +34,8 @@ export function ChessHome(props: ChessHomeProps): JSX.Element {
   const [position, setPosition] = useState<ChessPosition | null>(null);
   const [notice, setNotice] = useState('');
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const [circles, setCircles] = useState<ChessNetworkScope[]>([]);
+  const { scopes: circles, reconnect, ready } = useCircles('chess');
   const networkAllowed = circles.length > 0;
-  useEffect(
-    () =>
-      startLivePoll(
-        async (isCurrent) => {
-          const result = await chessNetworkApi.access();
-          if (isCurrent()) setCircles(result.ok && result.data.allowed ? result.data.scopes : []);
-        },
-        5000,
-        () => setCircles([]),
-      ),
-    [],
-  );
-
   useEffect(() => {
     let active = true;
     void api.openProject<ChessDocument>(props.projectId).then((response) => {
@@ -109,13 +93,19 @@ export function ChessHome(props: ChessHomeProps): JSX.Element {
   const latestMove = document.moves.at(-1)?.uci;
   return (
     <main className="asa-chess-home-shell">
-      <div className="asa-chess-home-title-row">
-        <h1>Шахматы</h1>
-        <button type="button" aria-label="Вернуться к играм" onClick={props.onBack}>
+      <header className="game-topbar">
+        <button
+          className="game-return"
+          type="button"
+          aria-label="Вернуться к играм"
+          onClick={props.onBack}
+        >
           ← Игры
         </button>
-      </div>
-      {networkAllowed && <HomeLeaders game="chess" scopes={circles} />}
+        <h1>Шахматы</h1>
+        {reconnect}
+        <HomeLeaders game="chess" scopes={circles} />
+      </header>
       <div className="asa-chess-home-layout">
         <section className="asa-chess-home-modes" aria-label="Начать игру">
           <h2>С кем сыграем?</h2>
@@ -139,7 +129,7 @@ export function ChessHome(props: ChessHomeProps): JSX.Element {
             detail="Ходите по очереди"
             onClick={props.onOpenLocal}
           />
-          {!networkAllowed && (
+          {ready && !networkAllowed && !reconnect && (
             <p className="asa-chess-home-access-note">Онлайн-игра сейчас недоступна.</p>
           )}
         </section>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { call } from '../api-call';
-import { Podium, Period, useCircles, useScores, Results, seconds } from './Champions';
+import { Podium, Period, useCircles, useScores, seconds } from './Champions';
 import './schulte.css';
 
 function shuffle(size: number) {
@@ -21,7 +21,7 @@ function Timer({ start }: { start: number }) {
   return <time>{seconds(ms)}</time>;
 }
 export default function Schulte({ back }: { back: () => void }) {
-  const { scope, picker, ready } = useCircles();
+  const { scope, picker, ready, reconnect } = useCircles();
   const [size, setSize] = useState(5);
   const [round, setRound] = useState<Round>(() => ({ board: shuffle(5) }));
   const [steps, setSteps] = useState<number[]>([]);
@@ -106,16 +106,29 @@ export default function Schulte({ back }: { back: () => void }) {
   return (
     <main className="portal-content" id="main-content">
       <div className="schulte">
-        <header>
-          <button type="button" onClick={back}>
+        <header className="game-topbar">
+          <button type="button" className="game-return" onClick={back}>
             ← Игры
           </button>
-          <span>/</span>
           <h1>Таблица Шульте</h1>
+          {reconnect}
+          <Podium scores={scores} title={'Шульте · ' + size + '×' + size}>
+            <div className="game-filters">
+              {!playing && !busy && picker}
+              <Period scores={scores} />
+            </div>
+            <div className="st-record">
+              <div>
+                <span>Личный рекорд</span>
+                <strong>{record(scores.data?.personal)}</strong>
+              </div>
+              <div>
+                <span>За {scores.days} дней</span>
+                <strong>{record(scores.data?.recent)}</strong>
+              </div>
+            </div>
+          </Podium>
         </header>
-        {scope && !playing && !busy && (
-          <Podium scores={scores} title={'Шульте · ' + size + '×' + size} />
-        )}
         <div className="st-layout">
           <section className="st-arena">
             <div className="st-head">
@@ -131,7 +144,7 @@ export default function Schulte({ back }: { back: () => void }) {
                 <>
                   <strong>От 1 до {size * size}</strong>
                   <div className="st-sizes">
-                    {[3, 4, 5, 6].map((n) => (
+                    {[3, 4, 5, 6, 7, 8].map((n) => (
                       <button
                         type="button"
                         disabled={busy}
@@ -177,6 +190,7 @@ export default function Schulte({ back }: { back: () => void }) {
             ) : (
               <div
                 className="schulte-grid"
+                data-size={size}
                 style={{ gridTemplateColumns: 'repeat(' + size + ',1fr)' }}
               >
                 {round.board.map((n, i) => (
@@ -231,47 +245,10 @@ export default function Schulte({ back }: { back: () => void }) {
                     Тренировка
                   </button>
                 </div>
-                <small>
-                  {scope
-                    ? 'Лучшее время автоматически попадает в зачёт.'
-                    : ready
-                      ? 'Без сетевого доступа доступна тренировка.'
-                      : 'Проверяем доступ…'}
-                </small>
+                {ready && !scope && <small>Доступна тренировка</small>}
               </>
             )}
           </section>
-          <aside>
-            <div className="st-record">
-              <div>
-                <span>Личный рекорд</span>
-                <strong>{record(scores.data?.personal)}</strong>
-              </div>
-              <div>
-                <span>За {scores.days} дней</span>
-                <strong>{record(scores.data?.recent)}</strong>
-              </div>
-            </div>
-            <section className="game-champions st-leaders">
-              <div>
-                <h2>Самые быстрые</h2>
-                {!playing && !busy && picker}
-              </div>
-              {!playing && scope && <Period scores={scores} />}
-              <small>
-                Топ-10 · {scores.days} дней · {size}×{size}
-              </small>
-              {scope ? (
-                <Results scores={scores} mode="time" />
-              ) : (
-                <p>Рейтинг доступен при разрешённой сетевой игре.</p>
-              )}
-            </section>
-            <p className="st-tip">
-              Нажимайте числа по порядку. Старайтесь держать взгляд в центре поля. На тренировке
-              время остаётся вне рейтинга.
-            </p>
-          </aside>
         </div>
       </div>
     </main>

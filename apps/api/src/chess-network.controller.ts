@@ -247,7 +247,7 @@ export class ChessNetworkController {
     const days = Number(rawDays ?? 30);
     if (days !== 7 && days !== 30) reject(400, 'INVALID_COMMAND', 'Некорректный период.');
     if (
-      ![3, 4, 5, 6].includes(size) ||
+      !(game === 'schulte' ? [3, 4, 5, 6, 7, 8] : [3, 4, 5, 6]).includes(size) ||
       !['chess', 'checkers', 'schulte', 'chess-bots', 'checkers-bots'].includes(game) ||
       !scopes.includes(scope)
     )
@@ -261,7 +261,7 @@ export class ChessNetworkController {
     const source = await this.source(request);
     const input = body(raw, ['scope', 'token', 'steps', 'size']);
     const { scope, token, steps, size = 5 } = input;
-    if (typeof size !== 'number' || ![3, 4, 5, 6].includes(size))
+    if (typeof size !== 'number' || ![3, 4, 5, 6, 7, 8].includes(size))
       reject(400, 'INVALID_COMMAND', 'Неверный размер поля.');
     if (typeof scope !== 'string' || !scopes.includes(scope))
       reject(400, 'INVALID_COMMAND', 'Проверьте круг игроков.');

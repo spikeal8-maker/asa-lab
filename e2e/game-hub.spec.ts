@@ -241,7 +241,7 @@ test('Game hub: Schulte training, mobile ranking and no project writes', async (
     );
     await page.screenshot({ path: info.outputPath('schulte-small.png'), fullPage: true });
     await page.setViewportSize({ width: 360, height: 800 });
-    for (const n of [3, 4, 6, 5]) {
+    for (const n of [3, 4, 6, 7, 8, 5]) {
       await page.getByRole('button', { name: n + '×' + n }).click();
       await expect(page.locator('.schulte-grid button')).toHaveCount(n * n);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
@@ -261,30 +261,50 @@ test('Game hub: Schulte training, mobile ranking and no project writes', async (
     for (let i = 1; i <= 25; i++)
       await page.getByRole('button', { name: String(i), exact: true }).click({ delay: 140 });
     await expect(page.getByText(/Личный рекорд ·/)).toBeVisible();
+    await page.getByRole('button', { name: 'Достижения' }).click();
     await expect(page.getByText('Самые быстрые')).toBeVisible();
     await expect(page.locator('.game-champions .is-me')).toBeVisible();
-    await page.screenshot({ path: info.outputPath('schulte-best.png') });
+    await page.screenshot({ path: info.outputPath('schulte-best.png'), animations: 'disabled' });
+    await expect(page.locator('.gp-me strong')).toHaveText('Педагог schulte-champion');
     await page.getByRole('button', { name: 'Мой игровой профиль' }).click();
     await page.getByLabel('Ник для этой игры').fill('Лис_17');
     await page.getByRole('button', { name: 'Сохранить ник' }).click();
+    await page.getByRole('button', { name: 'Закрыть карточку' }).click();
     await expect(page.locator('.gp-me strong')).toHaveText('Лис_17');
     await page.getByRole('button', { name: '7 дней', exact: true }).click();
+    await page.getByRole('button', { name: 'Закрыть рейтинг' }).click();
     await page.locator('.gp-winner').first().click();
     await expect(page.locator('.game-profile')).toContainText('7 дней');
     await page.screenshot({ path: info.outputPath('schulte-profile.png') });
     await page.getByRole('button', { name: 'Закрыть карточку' }).click();
+    await page.getByRole('button', { name: 'Достижения' }).click();
     const best = await page.locator('.st-record strong').first().textContent();
     await page.setViewportSize({ width: 1280, height: 840 });
     await page.screenshot({ path: info.outputPath('schulte-result-desktop.png') });
+    await page.getByRole('button', { name: 'Закрыть рейтинг' }).click();
     await page.getByRole('button', { name: '3×3' }).click();
     await expect(page.locator('.game-champions .is-me')).toHaveCount(0);
     await page.getByRole('button', { name: 'Начать игру' }).click();
     await page.getByRole('button', { name: '2', exact: true }).click();
     for (let i = 1; i <= 9; i++)
       await page.getByRole('button', { name: String(i), exact: true }).click({ delay: 100 });
-    await expect(page.locator('.game-champions .is-me')).toBeVisible();
+    await expect(page.locator('.gp-winner').first()).toBeVisible();
+    await page.getByRole('button', { name: '8×8' }).click();
+    await page.getByRole('button', { name: 'Начать игру' }).click();
+    await expect(page.locator('.schulte-grid button')).toHaveCount(64);
+    for (let n = 1; n <= 64; n++)
+      await page
+        .locator('.schulte-grid')
+        .getByRole('button', { name: String(n), exact: true })
+        .click({ delay: 65 });
+    await expect(page.getByText(/Личный рекорд ·/)).toBeVisible();
     await page.reload();
     await page.getByRole('button', { name: /Таблица Шульте/ }).click();
+    await page.getByRole('button', { name: 'Достижения' }).click();
+    await expect(page.getByRole('button', { name: '7 дней' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     await expect(page.locator('.st-record strong').first()).toHaveText(best!);
     expect(writes).toEqual([]);
   } finally {
@@ -353,7 +373,10 @@ for (const game of ['chess', 'checkers'] as const) {
         expect(await submit('titan', harder)).toMatchObject({ added: false, points: 0 });
       }
       await (game === 'chess' ? openChessGame : openCheckersGame)(page, 'Expert');
+      await page.getByRole('button', { name: 'Достижения' }).click();
+      await expect(page.getByLabel('Круг рейтинга')).toHaveCount(0);
       await page.getByLabel('Вид рейтинга').selectOption('bots');
+      await page.getByRole('button', { name: 'Закрыть рейтинг' }).click();
       await expect(page.locator('.gp-winner').first()).toBeVisible();
       for (const width of [1280, 360]) {
         await page.setViewportSize({ width, height: 840 });

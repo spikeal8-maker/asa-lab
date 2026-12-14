@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from 'react';
 import { call } from '../api-call';
 import type { ChessNetworkScope, ChessNetworkAccess } from '@asa-lab/contracts';
 import './champions.css';
+import './game-header.css';
 export const seconds = (ms: number) => (ms / 1000).toFixed(2).replace('.', ',') + ' с';
 const disciplines = { chess: 'Шахматы', checkers: 'Шашки', schulte: 'Шульте' };
 type Discipline = keyof typeof disciplines;
@@ -46,25 +47,42 @@ type Scores = {
 };
 type Game = 'chess' | 'checkers' | 'schulte' | 'chess-bots' | 'checkers-bots';
 const names = { platform: 'Платформа', classroom: 'Класс', school: 'Школа' };
-export function useCircles() {
+export function useCircles(game: 'chess' | 'checkers' = 'chess') {
+  const [unavailable, setUnavailable] = useState(false);
   const [scopes, setScopes] = useState<ChessNetworkScope[]>([]);
   const [scope, setScope] = useState<ChessNetworkScope>();
   const [ready, setReady] = useState(false);
+  const [attempt, retry] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    void call<ChessNetworkAccess>('/api/games/chess/access', {
+    const refresh = () => retry((n) => n + 1);
+    window.addEventListener('online', refresh);
+    void call<ChessNetworkAccess>('/api/games/' + game + '/access', {
       cache: 'no-store',
-      signal: controller.signal,
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
     }).then((result) => {
       if (controller.signal.aborted) return;
       if (result.ok && result.data.allowed) {
         setScopes(result.data.scopes);
-        setScope(result.data.scopes[0]);
+        setScope((previous) =>
+          previous && result.data.scopes.includes(previous)
+            ? previous
+            : result.data.scopes.includes('platform')
+              ? 'platform'
+              : result.data.scopes[0],
+        );
+      } else if (result.ok || result.status === 401 || result.status === 403) {
+        setScope(undefined);
+        setScopes([]);
       }
+      setUnavailable(!result.ok && result.status !== 401 && result.status !== 403);
       setReady(true);
     });
-    return () => controller.abort();
-  }, []);
+    return () => {
+      controller.abort();
+      window.removeEventListener('online', refresh);
+    };
+  }, [attempt, game]);
   const picker =
     scopes.length > 1 ? (
       <select
@@ -81,37 +99,79 @@ export function useCircles() {
     ) : scope ? (
       <span>{names[scope]}</span>
     ) : null;
-  return { scope, picker, ready };
+  const reconnect =
+    unavailable && !scope ? (
+      <button className="game-reconnect" type="button" onClick={() => retry((n) => n + 1)}>
+        Повторить подключение
+      </button>
+    ) : null;
+  return { scope, scopes, picker, ready, reconnect };
 }
 export function useScores(game: Game, scope?: ChessNetworkScope, size = 5, revision = 0) {
   const [state, setState] = useState<{ key: string; data: Scores | null }>();
-  const [days, setDays] = useState(30);
+  const [days, changeDays] = useState(() => {
+    try {
+      return localStorage.getItem('asa.game.period') === '7' ? 7 : 30;
+    } catch {
+      return 30;
+    }
+  });
+  const setDays = (period: number) => {
+    changeDays(period);
+    try {
+      localStorage.setItem('asa.game.period', String(period));
+    } catch {
+      /* Private browsing. */
+    }
+  };
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState('');
   const [retry, setRetry] = useState(0);
-  const key = [game, scope, size, revision, retry, days].join('/');
   useEffect(() => {
-    if (!scope) return;
+    if (!failed) return;
+    const retryOnReconnect = () => setRetry((n) => n + 1);
+    window.addEventListener('online', retryOnReconnect);
+    return () => window.removeEventListener('online', retryOnReconnect);
+  }, [failed]);
+  const key = [game, scope, size, days].join('/');
+  useEffect(() => {
+    if (!scope) {
+      setState(undefined);
+      return;
+    }
     const controller = new AbortController();
+    setLoading(true);
     void call<Scores>(
       '/api/games/champions/' + game + '?scope=' + scope + '&size=' + size + '&days=' + days,
       {
         cache: 'no-store',
-        signal: controller.signal,
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
       },
     ).then((response) => {
-      if (!controller.signal.aborted)
-        setState({
-          key,
-          data: response.ok && Array.isArray(response.data?.leaders) ? response.data : null,
-        });
+      if (controller.signal.aborted) return;
+      setLoading(false);
+      if (response.ok && Array.isArray(response.data?.leaders) && response.data.self) {
+        setState({ key, data: response.data });
+        setFailed('');
+      } else {
+        const denied = !response.ok && [401, 403].includes(response.status);
+        setState((prev) =>
+          !denied && prev?.key === key && prev.data ? prev : { key, data: null },
+        );
+        setFailed(key);
+      }
     });
     return () => controller.abort();
-  }, [game, scope, size, key, days]);
+  }, [game, scope, size, key, days, revision, retry]);
   return {
     game,
+    scope,
+    loading,
+    stale: failed === key,
     days,
     setDays,
     data: state?.key === key ? state.data : undefined,
-    reload: () => setRetry(retry + 1),
+    reload: () => setRetry((n) => n + 1),
   };
 }
 export function Results({
@@ -188,14 +248,21 @@ export function Champions({
     </details>
   );
 }
-export function useBotRanking(game: 'chess' | 'checkers') {
-  const { scope, picker } = useCircles();
+function useBotRevision(game?: 'chess' | 'checkers') {
   const [revision, setRevision] = useState(0);
   useEffect(() => {
-    const refresh = () => setRevision((v) => v + 1);
-    window.addEventListener('bot-score', refresh);
-    return () => window.removeEventListener('bot-score', refresh);
-  }, []);
+    if (!game) return;
+    const update = (event: Event) => {
+      if ((event as CustomEvent).detail === game) setRevision((n) => n + 1);
+    };
+    window.addEventListener('bot-score', update);
+    return () => window.removeEventListener('bot-score', update);
+  }, [game]);
+  return revision;
+}
+export function useBotRanking(game: 'chess' | 'checkers') {
+  const { scope, picker } = useCircles(game);
+  const revision = useBotRevision(game);
   const scores = useScores(game === 'chess' ? 'chess-bots' : 'checkers-bots', scope, 5, revision);
   const data = scores.data;
   const badge = (id: string) =>
@@ -244,20 +311,23 @@ export function HomeLeaders({
   game: 'chess' | 'checkers';
   scopes: ChessNetworkScope[];
 }) {
-  const [circle, setCircle] = useState(scopes[0]);
-  const scope = circle && scopes.includes(circle) ? circle : scopes[0];
+  const [circle, setCircle] = useState<ChessNetworkScope>();
+  const scope =
+    circle && scopes.includes(circle)
+      ? circle
+      : scopes.includes('platform')
+        ? 'platform'
+        : scopes[0];
   const [bots, setBots] = useState(false);
+  const revision = useBotRevision(bots ? game : undefined);
   const scores = useScores(
     bots ? (game === 'chess' ? 'chess-bots' : 'checkers-bots') : game,
     scope,
+    5,
+    revision,
   );
-  useEffect(() => {
-    const reload = () => scores.reload();
-    window.addEventListener('bot-score', reload);
-    return () => window.removeEventListener('bot-score', reload);
-  }, [scores.reload]);
   return (
-    <section className="game-standings">
+    <Podium scores={scores} title={bots ? 'Против ботов' : 'По сети'}>
       <div className="game-filters">
         <select
           aria-label="Вид рейтинга"
@@ -282,8 +352,7 @@ export function HomeLeaders({
         )}
         <Period scores={scores} />
       </div>
-      <Podium scores={scores} title={bots ? 'Против ботов' : 'По сети'} />
-    </section>
+    </Podium>
   );
 }
 
@@ -386,7 +455,15 @@ function MedalAvatar({ player }: { player: Leader }) {
     </span>
   );
 }
-export function Podium({ scores, title }: { scores: Board; title: string }) {
+export function Podium({
+  scores,
+  title,
+  children,
+}: {
+  scores: Board;
+  title: string;
+  children?: React.ReactNode;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const table = useRef<HTMLDialogElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -402,32 +479,12 @@ export function Podium({ scores, title }: { scores: Board; title: string }) {
     bots = scores.game.endsWith('-bots');
   const value = (r: Leader) =>
     !r.score ? '—' : timed ? seconds(r.score) : String(r.score) + (bots ? ' очк.' : '');
-  if (!self)
-    return (
-      <div className="game-podium">
-        {scores.data === null ? (
-          <button type="button" onClick={scores.reload}>
-            Обновить рейтинг
-          </button>
-        ) : null}
-      </div>
-    );
+  useEffect(() => {
+    if (!card && dialog.current?.open) dialog.current.close();
+  }, [card]);
+  if (!scores.scope) return null;
   return (
     <div className="game-podium">
-      <button
-        className="gp-me"
-        type="button"
-        aria-label="Мой игровой профиль"
-        onClick={() => open(-1)}
-      >
-        <MedalAvatar player={self} />
-        <span>
-          <strong>{self.avatarOnly ? 'Вы' : self.alias}</strong>
-          <small>
-            {self.rank ? 'Место ' + self.rank : 'Мой профиль'} {self.editable ? '✎' : ''}
-          </small>
-        </span>
-      </button>
       <div className="gp-medals" aria-label="Тройка лидеров">
         {[0, 1, 2].map((i) => {
           const r = rows[i];
@@ -436,6 +493,7 @@ export function Podium({ scores, title }: { scores: Board; title: string }) {
               type="button"
               key={i}
               className="gp-winner"
+              title={(r.avatarOnly ? 'Место ' + (i + 1) : r.alias) + ' · ' + value(r)}
               onClick={() => open(i)}
               aria-label={
                 'Место ' + (i + 1) + (r.avatarOnly ? '' : ' · ' + r.alias) + ' · ' + value(r)
@@ -445,24 +503,34 @@ export function Podium({ scores, title }: { scores: Board; title: string }) {
                 <MedalAvatar player={r} />
                 <b>{i + 1}</b>
               </span>
-              <strong>{r.avatarOnly ? value(r) : r.alias}</strong>
             </button>
-          ) : (
-            <span key={i} className="gp-vacant" title="Свободное место">
-              {i + 1}
-            </span>
-          );
+          ) : null;
         })}
       </div>
       <button
         className="gp-ten"
+        aria-label="Достижения"
+        aria-haspopup="dialog"
         type="button"
         onClick={() => {
           setExpanded(true);
           table.current?.showModal();
         }}
       >
-        Топ-10
+        <svg
+          aria-hidden="true"
+          width="21"
+          height="21"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M6 3h12v6a6 6 0 0 1-12 0zM6 5H2q0 7 5 7m11-7h4q0 7-5 7m-5 3v5m-4 1h8" />
+        </svg>
+        <span>Достижения</span>
       </button>
       <dialog
         className="gp-table game-champions"
@@ -478,7 +546,35 @@ export function Podium({ scores, title }: { scores: Board; title: string }) {
         >
           ×
         </button>
-        <h2>Топ-10</h2>
+        <h2>Достижения</h2>
+        {children}
+        {self && (
+          <button
+            className="gp-me"
+            type="button"
+            aria-label="Мой игровой профиль"
+            onClick={() => open(-1)}
+          >
+            <MedalAvatar player={self} />
+            <span>
+              <strong>{self.avatarOnly ? 'Вы' : self.alias}</strong>
+              <small>
+                {self.rank ? 'Место ' + self.rank : 'Мой профиль'} {self.editable ? '✎' : ''}
+              </small>
+            </span>
+          </button>
+        )}
+        {self && (
+          <button
+            className="gp-refresh"
+            disabled={scores.loading}
+            type="button"
+            onClick={scores.reload}
+          >
+            {scores.stale ? 'Повторить обновление' : 'Обновить данные'}
+          </button>
+        )}
+        <h3>{timed ? 'Самые быстрые' : 'Топ-10'}</h3>
         <p>
           {title} · {scores.days} дней · {timed ? 'Лучшее время' : bots ? 'Очки' : 'Победы'}
         </p>
@@ -532,7 +628,7 @@ export function Podium({ scores, title }: { scores: Board; title: string }) {
                 </div>
               </div>
             )}
-            {card.me && self.editable && <NicknameForm card={self} scores={scores} />}
+            {card.me && self?.editable && <NicknameForm card={self} scores={scores} />}
           </>
         )}
       </dialog>

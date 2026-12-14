@@ -104,12 +104,39 @@ test('Game podium: three different players, combined honors and read-only peer c
         await page.getByRole('button', { name: '6×6' }).click();
       } else {
         await (game === 'chess' ? openChessGame : openCheckersGame)(page, 'Podium');
+        await page.getByRole('button', { name: 'Достижения' }).click();
+        await expect(page.getByLabel('Круг рейтинга')).toHaveCount(0);
         await page.getByLabel('Вид рейтинга').selectOption('bots');
+        await page.getByRole('button', { name: 'Закрыть рейтинг' }).click();
       }
       const top = page.locator('.gp-winner');
       await expect(top).toHaveCount(3);
+      if (game !== 'schulte') {
+        const path = '**/api/games/champions/' + game + '-bots?*';
+        await page.route(
+          path,
+          (route) =>
+            route.fulfill({ status: 503, json: { error: { code: 'busy', message: 'retry' } } }),
+          { times: 1 },
+        );
+        const failed = page.waitForResponse(
+          (r) => r.status() === 503 && r.url().includes('/champions/'),
+        );
+        await page.evaluate(
+          (game) => window.dispatchEvent(new CustomEvent('bot-score', { detail: game })),
+          game,
+        );
+        await failed;
+        await page.getByRole('button', { name: 'Достижения' }).click();
+        await expect(page.getByRole('button', { name: 'Повторить обновление' })).toBeVisible();
+        await expect(top).toHaveCount(3);
+        await page.getByRole('button', { name: 'Повторить обновление' }).click();
+        await expect(page.getByRole('button', { name: 'Повторить обновление' })).toHaveCount(0);
+        await page.getByRole('button', { name: 'Закрыть рейтинг' }).click();
+      }
       const trio = game === 'chess' ? [0, 1, 2] : game === 'checkers' ? [1, 3, 0] : [4, 0, 5];
-      await expect(top.locator('strong')).toHaveText(trio.map((i) => names[i]!));
+      for (const [i, n] of trio.entries())
+        await expect(top.nth(i)).toHaveAccessibleName(new RegExp(names[n]!));
       for (const [rank, i] of trio.entries()) {
         await expect(top.nth(rank).locator('svg g')).toHaveCount(i === 0 ? 3 : i === 1 ? 2 : 1);
       }
@@ -121,7 +148,7 @@ test('Game podium: three different players, combined honors and read-only peer c
         if (width === 320) continue;
         const key = game + '-' + width;
         const meta = [];
-        await page.getByRole('button', { name: 'Топ-10', exact: true }).click();
+        await page.getByRole('button', { name: 'Достижения', exact: true }).click();
         const table = page.getByRole('dialog', { name: 'Десятка лидеров' });
         const entries = table.locator('li');
         await expect(entries).toHaveCount(10);
@@ -129,6 +156,9 @@ test('Game podium: three different players, combined honors and read-only peer c
         await expect(entries.nth(3).locator('.honor-ten').first()).toBeVisible();
         await expect(entries.nth(9).locator('.honor-' + game + '.honor-ten')).toHaveCount(1);
         expect(await table.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await table.evaluate(async (el) => {
+          await Promise.all(el.getAnimations().map((a) => a.finished));
+        });
         await page.screenshot({ path: info.outputPath(key + '-ten.png') });
         writeFileSync(
           info.outputPath(key + '-ten.html'),
@@ -182,6 +212,26 @@ test('Game podium: three different players, combined honors and read-only peer c
           .evaluate((el) => el.getAnimations({ subtree: true }).length),
       ).toBeGreaterThan(0);
     }
+    // Advance a stationary screen well past the old 5 second poll and a ten-minute idle period.
+    await page.clock.install();
+    const idleRequests: string[] = [];
+    page.on('request', (req) => {
+      const path = new URL(req.url()).pathname;
+      if (
+        path.includes('/champions/') ||
+        path.endsWith('/chess/access') ||
+        path.endsWith('/checkers/access')
+      )
+        idleRequests.push(path);
+    });
+    await page.clock.fastForward(601000);
+    await page.getByRole('button', { name: 'Достижения' }).click();
+    await expect(page.getByRole('dialog', { name: 'Десятка лидеров' })).toBeVisible();
+    expect(idleRequests).toEqual([]);
+    const manual = page.waitForResponse((r) => r.url().includes('/champions/schulte'));
+    await page.getByRole('button', { name: 'Обновить данные' }).click();
+    await manual;
+    expect(idleRequests).toHaveLength(1);
     const self = (await (await page.request.get('/api/games/chess/access')).json()).player.playerId;
     await db.query(
       "INSERT INTO games.schulte_times(player_id,size,elapsed,circle,affiliations) VALUES($1,6,45000,'platform','[]')",
