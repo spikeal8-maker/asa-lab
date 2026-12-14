@@ -40,14 +40,7 @@ try {
   // hover(), tap() and click() scroll their targets into view. Check the
   // initial layout first, including clipping by the catalogue itself.
   const cards = page.locator('.studio-assembly-cards > button');
-  const expected = [
-    'user',
-    'round',
-    'arm-articulated',
-    'arm-parallel',
-    'ev3',
-    'arm-articulated-long',
-  ];
+  const expected = ['user', 'round', 'arm-articulated', 'arm-parallel', 'ev3', 'create'];
   assert.deepEqual(
     await cards.evaluateAll((items) => items.map((card) => card.dataset.model)),
     expected,
@@ -227,9 +220,10 @@ try {
       true,
     );
   });
+  const models = expected.filter((id) => id !== 'create');
   const retained = await stage.elementHandle();
   for (let i = 0; i < 12; i++) {
-    const selected = expected[(i + 2) % expected.length];
+    const selected = models[(i + 2) % models.length];
     await page.locator('#robotics-tab-' + ['electronics', 'program', 'field'][i % 3]).click();
     await page.locator('#robotics-tab-robot').click();
     await model.selectOption(selected);

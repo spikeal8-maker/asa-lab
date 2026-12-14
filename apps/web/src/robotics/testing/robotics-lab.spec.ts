@@ -409,7 +409,7 @@ describe('robotics UI integration with the common workbench port', () => {
     expect(header?.classList.contains('workbench-header')).toBe(true);
     expect(container.querySelectorAll('.robotics-lab > header')).toHaveLength(1);
     expect(container.querySelector('.robotics-lab > .robotics-tabs')).toBeNull();
-    expect(header?.querySelector('.workbench-brand-mark')).not.toBeNull();
+    expect(header?.querySelector('.asa-brand-mark')).not.toBeNull();
     expect(header?.querySelector('.robotics-header-module-icon svg')).not.toBeNull();
     expect(
       header?.querySelector<HTMLInputElement>('input[aria-label="Название проекта"]')?.value,
@@ -559,7 +559,12 @@ describe('robotics UI integration with the common workbench port', () => {
     expect(isProjectSnapshotConfirmed(project.id, 1)).toBe(false);
     expect(publication).not.toHaveBeenCalled();
 
+    expect(control('Сохранить').hasAttribute('disabled')).toBe(true);
     await click('Сохранить');
+    expect(snapshot).not.toHaveBeenCalled();
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyS', ctrlKey: true }));
+    });
     expect(snapshot).toHaveBeenCalledTimes(1);
     expect(snapshot.mock.calls[0]?.[0]).toBe(project.id);
     expect(snapshot.mock.calls[0]?.[2]).toBe(1);

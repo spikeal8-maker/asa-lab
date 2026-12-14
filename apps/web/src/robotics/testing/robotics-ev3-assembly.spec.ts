@@ -102,7 +102,7 @@ it('ships the assembled EV3 with a renderable lift, wheels and sensors without a
   const cablePorts = rootChildren.find((node) => node?.name === 'EV3 cable routing')?.extras
     ?.ev3Ports;
   expect(assetNames).not.toContain('Gyro sensor');
-  expect(manifest.nodes.map((node) => node.extras?.ev3Port)).not.toContain(2);
+  expect(manifest.nodes.map((node) => node.extras?.ev3Port)).toContain(2);
   expect(cablePorts).toEqual(['A', 'B', 'C', 3, 4]);
 
   const { extensionsUsed = [], extensionsRequired = [] } = manifest;
@@ -249,6 +249,11 @@ it('places the real EV3 wheels and S3/S4 sensor rays in the ASA field frame', as
       carrier.updateMatrixWorld(true);
     };
     const s3 = part('Color sensor reference');
+    const s2 = part('Left color sensor reference');
+    expect(s2.userData.ev3Port).toBe(2);
+    expect(s2.getWorldPosition(new Vector3()).y).toBeCloseTo(0.059, 6);
+    expect(part('S2 wiring').parent).toBe(part('S2'));
+    expect(s2.parent?.parent).toBe(part('S2'));
     expect(s3.userData).toMatchObject({ ev3Port: 3, sourceFacing: [0, 0, -1] });
     const s3Direction = new Vector3(0, 0, -1);
     // The exported S3 reference is at the larger window. The smaller window is
@@ -428,6 +433,17 @@ it('loads the EV3 inspector model and restores the saved selection with the EV3 
     const restored = parseRoboticsProject(JSON.parse(JSON.stringify(save.mock.calls[0]![1])));
     if (!restored.ok) throw new Error(restored.message);
     expect(restored.project.studioAssembly).toEqual({ version: 1, selected: 'ev3', arms: {} });
+    const single = parseRoboticsProject({
+      ...restored.project,
+      studioAssembly: { ...restored.project.studioAssembly, ev3S2: false },
+    });
+    expect(single.ok && single.project.studioAssembly?.ev3S2).toBe(false);
+    expect(
+      parseRoboticsProject({
+        ...restored.project,
+        studioAssembly: { ...restored.project.studioAssembly, ev3S2: 'false' },
+      }).ok,
+    ).toBe(false);
     expect(restored.project.world).toEqual({
       ...initial.world,
       robot: expect.objectContaining({

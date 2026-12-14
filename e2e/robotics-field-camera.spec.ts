@@ -599,10 +599,10 @@ test.describe('FIELD-CAMERA-001 existing portal editor', () => {
     const beforeWorkers = await readWorkers();
     const beforeView = await viewBox(page);
     const save = page.getByRole('button', { name: 'Сохранить', exact: true });
-    await save.click();
+    await page.keyboard.press('Control+s');
     await expect.poll(() => evidence.sourceWrites.length).toBe(1);
     await expect.poll(() => evidence.snapshotWrites.length).toBe(1);
-    await expect(save).toBeEnabled();
+    await expect(save).toBeDisabled();
     expect(evidence.sourceWrites).toHaveLength(1);
     expect(evidence.snapshotWrites).toHaveLength(1);
     const snapshot = evidence.snapshotWrites[0]!;

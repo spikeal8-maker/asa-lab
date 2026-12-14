@@ -1,3 +1,4 @@
+import { EV3_PARK_ANGLE } from './studio-ev3-preview';
 import * as THREE from 'three';
 import type { RoboticsWorldState } from './world';
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
@@ -215,7 +216,7 @@ export class StudioAssemblyViewport {
   private readonly resizeObserver: ResizeObserver;
   private wheelObservation: RoboticsWorldState | undefined;
   private wheelTravel: [number, number] = [0, 0];
-  private liftDegrees = 0;
+  private liftDegrees: number = EV3_PARK_ANGLE;
   private ev3Lease: ReturnType<typeof acquireStudioEv3> | undefined;
   private readonly loaders = new Map<RoverPresetId, Promise<THREE.Group>>();
   private readonly assets = new Set<THREE.Group>();
@@ -648,6 +649,7 @@ export class StudioAssemblyViewport {
     roverSettings?: StudioRoverSettings,
     selectedSlot?: string,
     centerMass = false,
+    ev3S2 = true,
   ) {
     if (this.disposed) return;
     const serial = ++this.sequence;
@@ -709,6 +711,13 @@ export class StudioAssemblyViewport {
       delete this.canvas.dataset.armTool;
     }
     if (!this.current || this.disposed) return;
+    if (id === 'ev3') {
+      const s2 = this.current.getObjectByName('S2');
+      if (s2 && s2.visible !== ev3S2) {
+        s2.visible = ev3S2;
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    }
     this.canvas.dataset.assemblyPreset = id;
     this.updateModelBounds(needsFit);
     // Complete a new or reactivated model's first frame before exposing it

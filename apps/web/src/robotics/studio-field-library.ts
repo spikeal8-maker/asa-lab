@@ -162,3 +162,102 @@ export function studioScene(
     initialPose: { ...point(template.start), headingRadians: template.start[2]! },
   };
 }
+
+// Training courses, not certified competition layouts. Keep the imported
+// Studio identifiers intact so saved lessons can still resolve their fields.
+const trainingBase = {
+  width: 2.4,
+  depth: 1.8,
+  size: '2,4 × 1,8 м',
+  grid: 0.3,
+  circle: false,
+  color: '#ffffff',
+  texts: [],
+};
+export const trainingCourses: StudioField[] = [
+  {
+    ...trainingBase,
+    id: 'asa-sprint',
+    label: 'Линия · скоростная восьмёрка',
+    description:
+      'Пройдите оба кольца по чёрной линии шириной 20 мм. На пересечении продолжайте прямо. Отсчёт круга начинается с синей метки.',
+    start: [0.3, 0.9, Math.PI / 2],
+    objects: [],
+    strokes: [
+      {
+        width: 0.02,
+        color: '#182232',
+        points: Array.from({ length: 97 }, (_, i) => {
+          const t = (i * Math.PI) / 48;
+          return [1.2 - 0.9 * Math.cos(t), 0.9 + 0.61 * Math.sin(2 * t)];
+        }),
+      },
+      {
+        width: 0.015,
+        color: '#2479cc',
+        points: [
+          [0.15, 0.9],
+          [0.26, 0.9],
+        ],
+      },
+    ],
+  },
+  {
+    ...trainingBase,
+    id: 'asa-bowling',
+    label: 'Робобоулинг · шесть кеглей',
+    description:
+      'Сдвиньте мяч с линии подачи и выбейте как можно больше банок из треугольника. Робот должен остановиться перед красной чертой.',
+    start: [0.27, 0.9, 0],
+    objects: [
+      {
+        variant: 'ball-pool-70',
+        label: 'Мяч',
+        position: [0.61, 0.9],
+        base: 0,
+        angle: 0,
+        w: 0,
+        d: 0,
+        h: 0.07,
+        r: 0.035,
+        color: '#ef662f',
+        mass: 0.009,
+      },
+      ...[0, 1, 2].flatMap((row) =>
+        Array.from({ length: row + 1 }, (_, col) => ({
+          variant: 'can-330-empty',
+          label: 'Кегля ' + (1 + (row * (row + 1)) / 2 + col),
+          position: [1.36 + 0.105 * row, 0.9 + 0.12 * (col - row / 2)],
+          base: 0,
+          angle: 0,
+          w: 0,
+          d: 0,
+          h: 0.1152,
+          r: 0.03315,
+          color: '#70bccc',
+          mass: 0.013,
+        })),
+      ),
+    ],
+    strokes: [
+      {
+        width: 0.015,
+        color: '#cf374c',
+        points: [
+          [0.98, 0.35],
+          [0.98, 1.45],
+        ],
+      },
+      {
+        width: 0.012,
+        color: '#2465ad',
+        points: [
+          [1.23, 0.9],
+          [1.69, 0.6],
+          [1.69, 1.2],
+          [1.23, 0.9],
+        ],
+      },
+    ],
+  },
+];

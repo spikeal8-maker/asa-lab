@@ -37,7 +37,7 @@ export function StudioHardwarePanel({
 }) {
   const id = assembly.selected;
   const ev3 = id === 'ev3';
-  const surface = ev3 ? sampleEv3Floor(field, ev3SensorPoint(pose)) : null;
+
   const wheeled = ev3 || id === 'round';
   const report = id === 'round' ? assembly.rovers?.round : assembly.rovers?.user;
   const attached = (slot: string, label: string) =>
@@ -47,7 +47,8 @@ export function StudioHardwarePanel({
         ['A', 'Захват · ручная проверка'],
         ['B', 'Левое колесо'],
         ['C', 'Правое колесо'],
-        ['S3', 'Цвет'],
+        ['S3', 'Цвет · справа'],
+        ...(assembly.ev3S2 === false ? [] : [['S2', 'Цвет · слева']]),
         ['S4', 'Дальномер'],
       ]
     : id === 'round' || id === 'user'
@@ -95,41 +96,47 @@ export function StudioHardwarePanel({
         Ток, момент и обмен Serial не рассчитываются.
       </p>
       <dl>
-        {points.map(([key, label]) => (
-          <div key={key}>
-            <dt>{key}</dt>
-            <dd>
-              {label}
-              {(key === 'S4' || key === 'S') && label !== 'Снят' && distance && (
-                <output aria-label="Показание дальномера на поле">
-                  {' · '}
-                  {distance.status === 'ok'
-                    ? (distance.distanceMeters * 100).toLocaleString('ru-RU', {
-                        maximumFractionDigits: 1,
-                      }) + ' см'
-                    : distance.status === 'no-echo'
-                      ? 'Нет эха'
-                      : 'Вне диапазона'}
-                </output>
-              )}
-              {key === 'S3' && surface && (
-                <output aria-label="Цвет S3 на поле">
-                  {surface.kind === 'outside' ? (
-                    ' · вне поля'
-                  ) : (
-                    <>
-                      <span
-                        className="studio-s3-color"
-                        style={{ backgroundColor: surface.color }}
-                      />
-                      {surface.color} · {surface.kind === 'mark' ? 'разметка' : 'пол'}
-                    </>
-                  )}
-                </output>
-              )}
-            </dd>
-          </div>
-        ))}
+        {points.map(([key, label]) => {
+          const surface =
+            key === 'S3' || key === 'S2'
+              ? sampleEv3Floor(field, ev3SensorPoint(pose, key === 'S2' ? 1 : 0))
+              : null;
+          return (
+            <div key={key}>
+              <dt>{key}</dt>
+              <dd>
+                {label}
+                {(key === 'S4' || key === 'S') && label !== 'Снят' && distance && (
+                  <output aria-label="Показание дальномера на поле">
+                    {' · '}
+                    {distance.status === 'ok'
+                      ? (distance.distanceMeters * 100).toLocaleString('ru-RU', {
+                          maximumFractionDigits: 1,
+                        }) + ' см'
+                      : distance.status === 'no-echo'
+                        ? 'Нет эха'
+                        : 'Вне диапазона'}
+                  </output>
+                )}
+                {surface && (
+                  <output aria-label={`Цвет ${key} на поле`}>
+                    {surface.kind === 'outside' ? (
+                      ' · вне поля'
+                    ) : (
+                      <>
+                        <span
+                          className="studio-s3-color"
+                          style={{ backgroundColor: surface.color }}
+                        />
+                        {surface.color} · {surface.kind === 'mark' ? 'разметка' : 'пол'}
+                      </>
+                    )}
+                  </output>
+                )}
+              </dd>
+            </div>
+          );
+        })}
       </dl>
       <button type="button" className="robotics-button" onClick={onEdit}>
         Открыть сборку

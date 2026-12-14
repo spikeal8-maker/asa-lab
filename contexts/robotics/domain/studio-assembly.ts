@@ -166,6 +166,7 @@ interface StudioGarage {
 }
 
 export interface StudioAssemblyDocument {
+  readonly ev3S2?: boolean;
   readonly garage?: StudioGarage;
   readonly armProgram?: StudioArmProgram;
   readonly rovers?: Readonly<Partial<Record<StudioRoverPreset, StudioRoverSettings>>>;
@@ -255,8 +256,18 @@ function parseGarage(
 }
 
 export function parseStudioAssembly(value: unknown): StudioAssemblyDocument {
-  const source = record(value, ['version', 'selected', 'arms', 'rovers', 'garage', 'armProgram']);
+  const source = record(value, [
+    'version',
+    'selected',
+    'arms',
+    'rovers',
+    'garage',
+    'armProgram',
+    'ev3S2',
+  ]);
   const { selected, version } = source;
+  if ('ev3S2' in source && typeof source.ev3S2 !== 'boolean')
+    throw new Error('Неверная настройка датчика S2.');
   if (
     version !== 1 ||
     (selected !== 'user' &&
@@ -313,6 +324,7 @@ export function parseStudioAssembly(value: unknown): StudioAssemblyDocument {
   return {
     version,
     selected: selected as StudioAssemblyPreset,
+    ...(typeof source.ev3S2 === 'boolean' ? { ev3S2: source.ev3S2 } : {}),
     arms,
     ...(Object.keys(rovers).length ? { rovers } : {}),
     ...('armProgram' in source ? { armProgram: parseStudioArmProgram(source.armProgram) } : {}),
