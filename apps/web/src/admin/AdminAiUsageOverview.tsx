@@ -227,17 +227,21 @@ export function AdminAiUsageOverview({ onAccessDenied }: { readonly onAccessDeni
       aria-labelledby="ai-usage-title"
       aria-busy={state.kind === 'loading'}
     >
-      <header className="asa-ai-usage-heading">
-        <h2 id="ai-usage-title">Обзор</h2>
-        {state.kind === 'analytics' ? (
-          <p className="asa-ai-usage-period">
-            Обновлено{' '}
-            {new Date(state.data.generatedAt).toLocaleString('ru-RU', {
-              timeZone: 'Europe/Moscow',
-            })}{' '}
-            МСК
-          </p>
-        ) : null}
+      <header className={'asa-ai-usage-heading' + (!utc && !data ? ' aia-compact' : '')}>
+        <h2 id="ai-usage-title" hidden={!utc && !data}>
+          Обзор
+        </h2>
+        {utc ? null : data ? (
+          <p>Сервер поддерживает только недельный отчёт UTC.</p>
+        ) : (
+          <UsagePeriod
+            period={period}
+            change={(p) => {
+              setState({ kind: 'loading' });
+              setPeriod({ ...p });
+            }}
+          />
+        )}
         {data ? (
           <p className="asa-ai-usage-period">
             <span>
@@ -257,7 +261,15 @@ export function AdminAiUsageOverview({ onAccessDenied }: { readonly onAccessDeni
             className="asa-ai-usage-refresh asa-ai-usage-refresh-icon"
             type="button"
             aria-label="Обновить данные"
-            title="Обновить данные"
+            title={
+              state.kind === 'analytics'
+                ? 'Обновлено ' +
+                  new Date(state.data.generatedAt).toLocaleString('ru-RU', {
+                    timeZone: 'Europe/Moscow',
+                  }) +
+                  ' МСК'
+                : 'Обновить данные'
+            }
             disabled={state.kind === 'loading'}
             onClick={() => setRevision((current) => current + 1)}
           >
@@ -278,17 +290,6 @@ export function AdminAiUsageOverview({ onAccessDenied }: { readonly onAccessDeni
           </button>
         ) : null}
       </header>
-      {utc ? null : data ? (
-        <p>Сервер поддерживает только недельный отчёт UTC.</p>
-      ) : (
-        <UsagePeriod
-          period={period}
-          change={(p) => {
-            setState({ kind: 'loading' });
-            setPeriod({ ...p });
-          }}
-        />
-      )}
       {state.kind === 'analytics' ? <AiUsageAnalytics data={state.data} /> : null}
       {state.kind === 'loading' ? (
         <div className="asa-ai-usage-message" role="status">

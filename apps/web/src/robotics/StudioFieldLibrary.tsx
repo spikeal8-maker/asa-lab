@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { type RoboticsWorldDocument } from '@asa-lab/robotics/world-document';
 
-import { studioFields, studioScene } from './studio-field-library';
+import { studioFields, studioScene, trainingCourses } from './studio-field-library';
 import { StudioFieldThumbnail } from './StudioFieldThumbnail';
 import { FieldPanelIcon } from './FieldPanelIcon';
 
@@ -33,7 +33,20 @@ export default function StudioFieldLibrary({
   const modal = useRef<HTMLDialogElement>(null);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
-  const fields = useMemo(() => studioFields.map((t) => ({ ...t, scene: studioScene(t) })), []);
+  const [expanded, setExpanded] = useState<string>();
+  const fields = useMemo(
+    () =>
+      [
+        ...trainingCourses,
+        ...studioFields.filter(
+          (item) =>
+            item.id !== 'multilevel' &&
+            item.id !== 'campus-levels-v24' &&
+            !item.id.startsWith('arm-articulated-long'),
+        ),
+      ].map((t) => ({ ...t, scene: studioScene(t) })),
+    [],
+  );
   useEffect(() => {
     const el = modal.current!;
     el.showModal();
@@ -251,10 +264,27 @@ export default function StudioFieldLibrary({
                       <strong>{item.label}</strong>
                       <span className="fm-field-size">{item.size}</span>
                     </span>
-                    <small>{item.description}</small>
+                    <small
+                      id={'description-' + item.id}
+                      className={expanded === item.id ? '' : 'fm-summary'}
+                      title={item.description}
+                    >
+                      {item.description}
+                    </small>
                   </span>
                 </button>
-                {item.id !== 'empty' && (
+                {item.description && (
+                  <button
+                    type="button"
+                    className="fm-details-toggle"
+                    aria-expanded={expanded === item.id}
+                    aria-controls={'description-' + item.id}
+                    onClick={() => setExpanded(expanded === item.id ? undefined : item.id)}
+                  >
+                    {expanded === item.id ? 'Свернуть' : 'Подробнее'}
+                  </button>
+                )}
+                {item.id !== 'empty' && !item.id.startsWith('asa-') && (
                   <div className="fm-entry-tools fm-lesson-tools">
                     <button
                       type="button"

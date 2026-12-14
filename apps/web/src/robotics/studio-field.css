@@ -1560,3 +1560,56 @@
   padding: 7px 12px;
   min-height: 38px;
 }
+
+.fm-gallery .fm-field-description small.fm-summary {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.fm-gallery .fm-field-card > button.fm-details-toggle {
+  display: block;
+  width: fit-content;
+  min-height: 30px;
+  flex: none;
+  color: #3054b8;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 12px 6px;
+}
+
+.robotics-field-palette-art:has(.studio-item-spin[data-angle]) > :not(canvas) {
+  visibility: hidden;
+}
+.robotics-field-palette-art {
+  position: relative;
+}
+.robotics-field-palette-art .studio-item-spin {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.fm-gallery .fm-field-card > button[data-fm-preset],
+.fm-gallery .fm-field-card > button.fm-details-toggle {
+  height: auto;
+}
+
+@media (max-width: 600px) {
+  .fm-gallery .fm-field-title {
+    flex-direction: column;
+    gap: 4px;
+    align-items: flex-start;
+  }
+  .fm-gallery .fm-field-title > strong {
+    min-width: 0;
+    width: 100%;
+    word-break: normal;
+    overflow-wrap: break-word;
+  }
+  .fm-gallery .fm-field-size {
+    order: -1;
+  }
+}

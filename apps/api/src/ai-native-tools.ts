@@ -26,11 +26,32 @@ export interface NativeToolResult {
 }
 
 /** Server admission for acquisition tools; ordinary site requests search first. */
+export function isCapabilityQuestion(prompt: string): boolean {
+  const text = prompt.trim();
+  return (
+    /^(?:(?:ты|вы)\s+)?(?:можешь|можете|умеешь|умеете|сможешь|сможете)(?:\s+ли)?\s+(?:(?:ты|вы)\s+)?(?:сделать|создать|написать|сгенерировать|нарисовать|исправить|изменить|разработать|смоделировать)(?!\p{L})/iu.test(
+      text,
+    ) &&
+    !/(?:^|[^\p{L}])(?:сделай|создай|напиши|сгенерируй|нарисуй|исправь|измени|начинай|приступай)(?:те)?(?!\p{L})/iu.test(
+      text,
+    ) &&
+    (text.endsWith('?') || /^(?:ты|вы)\s+|ли\s+(?:ты|вы)\s+/iu.test(text))
+  );
+}
+
 export function imageGenerationRequested(prompt: string): boolean {
+  if (isCapabilityQuestion(prompt)) return false;
   const image =
     /изображени|картин|фотограф|фото|иллюстрац|баннер|логотип|\b(?:image|picture|photo|illustration|banner|logo)\b/iu.test(
       prompt,
     );
+  const siteRequest =
+    /(?:сгенерируй(?:те)?|generate)\s+(?:(?:мне|нам|a|the)\s+)?(?:сайт|страниц|лендинг|website|site|page)/iu;
+  if (
+    siteRequest.test(prompt) &&
+    !/сгенер|нарису|generat|draw/iu.test(prompt.replace(siteRequest, ''))
+  )
+    return false;
   const explicit = /сгенер|генерац|нарису|\b(?:generat(?:e|ed|ing)|draw|paint|render)\b/iu.test(
     prompt,
   );
@@ -45,6 +66,10 @@ export function imageGenerationRequested(prompt: string): boolean {
 }
 
 export function imageGenerationForbidden(prompt: string): boolean {
+  if (
+    /реальн\p{L}*\s+(?:фото|снимк)|(?:фото|картин|снимк)\p{L}*\s+реальн|real photos/iu.test(prompt)
+  )
+    return true;
   const russian =
     /(?:не\s+(?:(?:нужно|надо|следует|стоит|можно|хочу|нужн[аоы])\s+)?(?:(?:использовать|используй|применять|применяй|делать|запускать|запускай|включать|включай)\s+)?(?:(?:мне|нам|тебе|вообще|сейчас|снова|ничего|новую|новой|новые|никакую|самостоятельно|дополнительно)\s+){0,4}(?:с?генер\p{L}*|созда\p{L}*|рис\p{L}*)|без\s+(?:(?:новой|любой|дополнительной|самостоятельной)\s+){0,3}генерац\p{L}*)/iu;
   const english =
@@ -79,6 +104,7 @@ export function parseNativeToolBatch(
 
 export function artifactMutationRequested(prompt: string, hasFiles: boolean): boolean {
   const text = prompt.trim();
+  if (isCapabilityQuestion(text)) return false;
   // This guard only demands a save receipt. It cannot grant tool access.
   if (
     /^(?:объясни|расскажи|покажи как|как (?:мне |можно )?|why\b|how\b|explain\b)/iu.test(text) ||

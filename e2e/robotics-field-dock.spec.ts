@@ -53,7 +53,7 @@ async function readWorld(page: Page, projectId: string) {
 }
 
 async function save(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await page.keyboard.press('Control+s');
   await expect(page.getByTestId('robotics-account-editor')).toHaveAttribute(
     'data-server-revision',
     /^[1-9]\d*$/,

@@ -405,6 +405,12 @@ export async function boundedWebResponse(response: Response, limit = MAX_BODY): 
   }
 }
 
+export function googleNewsRequested(text: string) {
+  return /(?:google|гугл\p{L}*)\s+(?:news|новост\p{L}*)|новост\p{L}*\s+(?:в\s+)?(?:google|гугл\p{L}*)/iu.test(
+    text,
+  );
+}
+
 export class FreeInternetProvider {
   readonly searchBase: string | null;
   readonly geocoderBase: string | null;
@@ -462,13 +468,18 @@ export class FreeInternetProvider {
   async search(query: string, images: boolean, signal: AbortSignal, limit = 8) {
     if (!this.searchBase) throw new AiWebProviderError();
     const url = new URL('search', this.searchBase);
+    const googleNews = !images && googleNewsRequested(query);
     url.search = new URLSearchParams({
       q: query,
       format: 'json',
       language: 'ru-RU',
       safesearch: '2',
-      categories: images ? 'images' : 'general',
-      engines: images ? 'bing images,duckduckgo images' : 'bing,duckduckgo,wikipedia',
+      categories: images ? 'images' : googleNews ? 'news' : 'general',
+      engines: images
+        ? 'bing images,duckduckgo images'
+        : googleNews
+          ? 'google news'
+          : 'bing,duckduckgo,wikipedia',
     }).toString();
     return parseSearxResults(await this.json(await this.response(url.href, signal)), images, limit);
   }

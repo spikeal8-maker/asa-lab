@@ -1374,7 +1374,11 @@ function AccountCatalogRow({
         <UserSummary user={user} self={account.accountId === currentAccountId} />
       </button>
       {expanded ? (
-        <CrmUserDialog title={account.displayName} onClose={() => setExpanded(false)}>
+        <CrmUserDialog
+          avatarId={account.accountId}
+          title={account.displayName}
+          onClose={() => setExpanded(false)}
+        >
           <UserCrmPanel
             account={account}
             scope={scope}

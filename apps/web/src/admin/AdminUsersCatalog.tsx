@@ -3,7 +3,7 @@ import './ai-analytics.css';
 import { useState, useRef, useCallback, useEffect, type ReactNode, type FormEvent } from 'react';
 import { CatalogScopeFilters } from './CatalogScopeFilters';
 import { CatalogAnalytics } from './CatalogAnalytics';
-import { CrmIcon, CrmInfo, Initials } from './CrmIcons';
+import { CrmIcon, CrmInfo, CrmAvatar } from './CrmIcons';
 import './crm-directory.css';
 import { adminScopeResponsibilityKey } from './admin-model';
 import { AdminUserHistoryPanel } from './AdminUserHistory';
@@ -132,7 +132,7 @@ export function UserSummary({ user, self = false }: { user: AdminCatalogUser; se
   return (
     <>
       <span className="cp-who">
-        <Initials name={user.displayName} />
+        <CrmAvatar id={user.id} />
         <span>
           <strong title={user.displayName}>
             {user.displayName}

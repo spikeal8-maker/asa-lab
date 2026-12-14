@@ -277,3 +277,27 @@
     margin-inline: 8px;
   }
 }
+
+.asa-ai-usage-heading.aia-compact {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+.asa-ai-usage-heading.aia-compact .asa-ai-usage-refresh-icon {
+  grid-column: 2;
+}
+.aia-chart header .aia-legend {
+  flex: 1 1 auto;
+  margin: 0;
+  gap: 2px;
+}
+.aia-chart header .aia-legend button {
+  max-width: 100%;
+}
+.aia-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
