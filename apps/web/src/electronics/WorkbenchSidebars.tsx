@@ -25,7 +25,7 @@ import {
   type ComponentCategory,
 } from './component-catalog';
 import { ComponentPreview as ProductionPreview } from './component-preview';
-import { boardVariantFits } from './workbench-document';
+import { FOUR_AA_PACKS, boardVariantFits } from './workbench-document';
 import { PirSensorControls } from './PirSensorControls';
 import { UltrasonicDistanceControls } from './UltrasonicDistanceControls';
 import {
@@ -374,6 +374,7 @@ function projectVariantLabel(familyId: string, variantId: string, fallback: stri
   }
   if (familyId === 'battery-holder-aa') {
     const cells = Number(variantId.split('-').at(-1));
+    if (cells === 4) return '4 батареи AA';
     if (Number.isFinite(cells)) {
       return `${cells} ${cells === 1 ? 'батарея' : cells < 5 ? 'батареи' : 'батарей'} AA — ${cells * 1.5} В`;
     }
@@ -822,6 +823,23 @@ export function WorkbenchInspector({
   }, [controller.document, controller.selectedComponent, controller.selectedFamily]);
   const selectedIsArduino = c.selectedEntry?.key === 'arduino-uno';
   const selectedIsL298n = c.selectedEntry?.key === 'l298n-motor-driver';
+  const holder =
+    c.selectedComponent?.componentTypeId === 'battery-holder-aa-4' ? c.selectedComponent : null;
+  const cells = holder
+    ? FOUR_AA_PACKS.find(
+        (pack) =>
+          pack.value === holder.value &&
+          pack.resistance === Number(holder.stateProperties?.internalResistanceOhm ?? 0.9),
+      )
+    : null;
+  const driverRail = (pin: '+5V' | '+12V') =>
+    Number(measurement?.terminalVoltages[pin]) - Number(measurement?.terminalVoltages.GND);
+  const railLabel = (pin: '+5V' | '+12V') => {
+    const voltage = driverRail(pin);
+    if (!Number.isFinite(voltage)) return '—';
+    if (pin === '+5V' && voltage < 4.5 && voltage >= 4.495) return '< 4,50 В';
+    return voltage.toFixed(2).replace('.', ',') + ' В';
+  };
   const selectedIsPotentiometer = c.selectedComponent?.kind === 'potentiometer';
   const selectedIsAdjustableSource = c.selectedEntry?.key === 'regulated-power-supply';
   const selectedIsDcMotor = c.selectedEntry?.key === 'dc-motor';
@@ -1168,6 +1186,36 @@ export function WorkbenchInspector({
                   onChange={(event) => c.updateSelectedName(event.target.value)}
                 />
               </label>
+              {holder ? (
+                <label>
+                  <span>Батарейки</span>
+                  <select
+                    aria-label="Батарейки в отсеке 4 × AA"
+                    value={cells?.id ?? ''}
+                    disabled={c.simulationRunning}
+                    onChange={(event) =>
+                      c.setSelectedProperties({ aaPackPreset: event.target.value })
+                    }
+                  >
+                    {!cells ? (
+                      <option value="" disabled>
+                        Свои параметры
+                      </option>
+                    ) : null}
+                    {FOUR_AA_PACKS.map((pack) => (
+                      <option key={pack.id} value={pack.id}>
+                        {pack.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              {cells ? (
+                <p className="workbench-component-note">
+                  Без нагрузки {cells.value.toLocaleString('ru-RU')} В. Сопротивление отсека{' '}
+                  {cells.resistance.toLocaleString('ru-RU')} Ом.
+                </p>
+              ) : null}
               {selectedIsL298n ? (
                 <fieldset
                   className="workbench-state-controls workbench-primary-controls workbench-l298n-jumpers"
@@ -1199,14 +1247,13 @@ export function WorkbenchInspector({
                     отсоедините провод.
                   </p>
                   <p className="workbench-component-note">
-                    5V_EN работает при 7–12 В на +12V (VS). С батареей 6 В снимите 5V_EN, подайте
-                    отдельные 5 В на +5V и соедините GND.
+                    При питании от одного отсека 4 × AA выберите свежие батарейки и оставьте 5V_EN.
+                    Логике нужно не менее 4,5 В при пуске.
                   </p>
                   {c.simulationRunning && measurement ? (
                     <p className="workbench-component-note" data-testid="l298n-supply-status">
-                      {measurement.lit === true
-                        ? 'Логика 5 В: питание есть'
-                        : 'Логика 5 В: питания нет'}
+                      VS {railLabel('+12V')} · Логика {railLabel('+5V')}
+                      {measurement.lit !== true && ' · Недостаточно питания для запуска'}
                     </p>
                   ) : null}
                 </fieldset>

@@ -37,6 +37,7 @@ import {
   updateSelectionState,
   updateSelectionVariant,
   updateSelectionValue,
+  updateSelectionProperties,
   updateWiperPosition,
 } from '../workbench-document';
 import {
@@ -859,4 +860,32 @@ it('does not strand wires or mounted leads on missing holes after a board change
   expect(
     updateSelectionVariant(board, selection, 'breadboard-small')?.components[0]?.pinIds,
   ).toHaveLength(170);
+});
+
+it('changes four cells as one edit and only saves real source properties', () => {
+  const { document, component } = addComponentToDocument(
+    EMPTY,
+    'battery-holder-aa-4',
+    { x: 0, y: 0 },
+    'pack',
+  );
+  const selection = { kind: 'component' as const, id: 'pack', ids: ['pack'] };
+  const fresh = updateSelectionProperties(document, selection, { aaPackPreset: 'fresh' })!;
+  const weak = updateSelectionProperties(fresh, selection, { aaPackPreset: 'weak' })!;
+  expect(component.value).toBe(6);
+  expect(fresh.components[0]).toMatchObject({
+    value: 6.4,
+    stateProperties: { internalResistanceOhm: 0.4 },
+  });
+  expect(weak.components[0]).toMatchObject({
+    value: 5.6,
+    stateProperties: { internalResistanceOhm: 1.2 },
+  });
+  expect(JSON.stringify(weak)).not.toContain('aaPackPreset');
+  expect(parseElectronicsDocument(JSON.parse(JSON.stringify(fresh))).ok).toBe(true);
+  expect(updateSelectionProperties(document, selection, { aaPackPreset: 'invalid' })).toBeNull();
+  const other = addComponentToDocument(EMPTY, 'battery-holder-aa-2', { x: 0, y: 0 }, 'pack');
+  expect(
+    updateSelectionProperties(other.document, selection, { aaPackPreset: 'fresh' }),
+  ).toBeNull();
 });

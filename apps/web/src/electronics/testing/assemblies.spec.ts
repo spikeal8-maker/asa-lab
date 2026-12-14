@@ -55,6 +55,17 @@ it.each(assemblies)('$id', (recipe) => {
   const parsed = parseElectronicsDocument(JSON.parse(JSON.stringify(d)));
   if (!parsed.ok) throw Error(parsed.message);
   expect(() => buildAssembly(d, recipe)).toThrow();
+  const singlePack = recipe.id.startsWith('reverse-four-');
+  if (singlePack) {
+    expect(d.components.filter((c) => c.kind === 'source').map((c) => c.componentTypeId)).toEqual([
+      'battery-holder-aa-4',
+    ]);
+    expect(d.components.filter((c) => c.kind === 'button')).toHaveLength(2);
+    expect(d.components.some((c) => c.componentTypeId === 'arduino-uno')).toBe(false);
+    expect(
+      d.components.find((c) => c.id === 'driver')?.stateProperties?.regulatorJumperInstalled,
+    ).toBe(true);
+  }
   const states = recipe.id.startsWith('reverse') ? ['', 'left', 'right', 'both'] : ['', 'key'];
   for (const key of states) {
     const doc = {
@@ -67,6 +78,34 @@ it.each(assemblies)('$id', (recipe) => {
     expect(a.quality.passed).toBe(true);
     expect(a.status).toBe('solved');
     const part = (id: string) => a.components.find((x) => x.componentId === id)!;
+    if (singlePack) {
+      const rail = part('driver').terminalVoltages;
+      expect(Number(rail['+5V']) - Number(rail.GND)).toBeGreaterThanOrEqual(4.5);
+      expect(Number(rail['+5V']) - Number(rail.GND)).toBeLessThan(5);
+      expect(Number(rail['+12V']) - Number(rail.GND)).toBeLessThan(6.4);
+      expect(Math.sign(Number(rail.OUT1) - Number(rail.OUT2))).toBe(
+        key === 'left' ? 1 : key === 'right' ? -1 : 0,
+      );
+      expect(a.diagnostics.map((t) => t.code)).toEqual(['circuit_ok']);
+      const flat = analyseCircuit(
+        {
+          ...doc,
+          components: doc.components.map((c) =>
+            c.id === 'bat'
+              ? {
+                  ...c,
+                  value: 5.6,
+                  stateProperties: { ...c.stateProperties, internalResistanceOhm: 1.2 },
+                }
+              : c,
+          ),
+        },
+        { simulationTimeMs: 5 },
+      );
+      expect(flat.quality.passed).toBe(true);
+      expect(flat.components.find((c) => c.componentId === 'motor')?.motorRpm).toBe(0);
+      expect(flat.diagnostics.some((t) => t.code === 'l298n_logic_supply')).toBe(true);
+    }
     switch (recipe.id) {
       case 'reverse-four-vibration-motor':
       case 'reverse-four-gearmotor':

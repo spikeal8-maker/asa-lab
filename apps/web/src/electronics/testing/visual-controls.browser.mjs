@@ -41,6 +41,18 @@ async function demo({ open, out, errors }, width, id) {
     return doc;
   }
   const clip = page.video();
+  const singlePack = id.startsWith('reverse-four-');
+  const record = [];
+  if (singlePack) {
+    const doc = await currentScene(id);
+    assert.deepEqual(
+      doc.components.filter((c) => c.kind === 'source').map((c) => c.componentTypeId),
+      ['battery-holder-aa-4'],
+    );
+    assert.equal(doc.components.filter((c) => c.kind === 'button').length, 2);
+    assert.ok(!doc.components.some((c) => c.componentTypeId === 'arduino-uno'));
+    await writeFile(resolve(out, id + '.json'), JSON.stringify(doc, null, 2));
+  }
   const shot = (name) => page.screenshot({ path: resolve(out, name + '-' + width + '.png') });
   try {
     await show(page, id);
@@ -69,16 +81,22 @@ async function demo({ open, out, errors }, width, id) {
         await page.mouse.move(x, y);
         await page.mouse.down();
       }
-      await page.waitForTimeout(730);
+      await page.waitForTimeout(singlePack ? 1250 : 730);
       const motor = await page.evaluate(() => {
         const w = window.wb,
           r = w.result?.components.find((p) => p.componentId === 'motor');
+        const v = w.result?.components.find((p) => p.componentId === 'driver')?.terminalVoltages;
         return [
           r?.motorRpm,
           r?.outputRpm,
           w.simulationStatus,
           w.simulationMessage?.text,
           document.querySelector('[data-motor-rpm]')?.getAttribute('data-motor-rpm'),
+          v?.['+12V'] - v?.GND,
+          v?.['+5V'] - v?.GND,
+          v?.OUT1 - v?.OUT2,
+          r?.current,
+          w.result?.quality.passed,
         ];
       });
       console.log(id, width, part, motor);
@@ -87,6 +105,16 @@ async function demo({ open, out, errors }, width, id) {
         await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       } else await page.mouse.up();
       await page.waitForTimeout(480);
+      if (singlePack) {
+        const [rpm, outputRpm, status, , , vs, logic, bridge, current, passed] = motor;
+        assert.equal(status, 'running');
+        assert.equal(passed, true);
+        assert.ok(vs < 6.4 && logic >= 4.5 && logic < 5);
+        assert.equal(Math.sign(bridge), sign);
+        assert.equal(Math.sign(current), sign);
+        assert.equal(Math.sign(outputRpm), sign);
+        record.push({ part, rpm, outputRpm, vs, logic, bridge, current });
+      }
       assert.equal(Math.sign(motor[0]), sign);
       assert.equal(Math.sign(Number(motor[4])), sign);
     };
@@ -94,6 +122,16 @@ async function demo({ open, out, errors }, width, id) {
       await run();
       await press('left', 1);
       await press('right', -1);
+      if (singlePack) {
+        await writeFile(resolve(out, id + '-' + width + '.json'), JSON.stringify(record, null, 2));
+        await page.evaluate(() => window.wb.selectComponent('driver'));
+        const supply = page.getByTestId('l298n-supply-status');
+        await supply.waitFor({ state: 'visible', timeout: 2500 });
+        await page.waitForTimeout(450);
+        assert.match(await supply.innerText(), /Логика 4,\d+ В/);
+        await shot(id + '-supply');
+        await page.waitForTimeout(900);
+      }
     } else if (id === 'pir-sensor-meter') {
       await run();
       const c = await component('sensor').boundingBox();
@@ -180,7 +218,7 @@ async function demo({ open, out, errors }, width, id) {
 let scenesForMovies = [];
 
 export async function checkVisuals({ open, out, catalog, errors }) {
-  if (process.argv.includes('--demo')) {
+  if (process.argv.includes('--demo') || process.argv.includes('--motors')) {
     const p = await open(390, 844);
     scenesForMovies = await p.evaluate(() => window.cases);
     await p.close();
@@ -195,7 +233,10 @@ export async function checkVisuals({ open, out, catalog, errors }) {
       'reverse-load',
     ];
     for (const width of [390, 1440])
-      for (const id of names) await demo({ open, out, errors }, width, id);
+      for (const id of names) {
+        if (process.argv.includes('--motors') && !id.startsWith('reverse-four-')) continue;
+        await demo({ open, out, errors }, width, id);
+      }
     return;
   }
   const sample = process.argv.includes('--sample');
@@ -210,7 +251,36 @@ export async function checkVisuals({ open, out, catalog, errors }) {
     const shot = (name) => page.screenshot({ path: resolve(out, name + '-' + width + '.png') });
     try {
       const cases = await page.evaluate(() => window.cases);
-      if (suite) {
+      if (process.argv.includes('--cells')) {
+        await show(page, 'reverse-four-gearmotor-load');
+        const pack = page.getByLabel('Батарейки в отсеке 4 × AA');
+        for (const id of ['weak', 'nominal', 'fresh']) {
+          await page.evaluate(() => window.wb.selectComponent('bat'));
+          await pack.selectOption(id, { timeout: 3500 });
+          await page.waitForTimeout(300);
+          assert.equal(await pack.inputValue(), id);
+          await shot('cells-' + id);
+          await page.evaluate(() => window.wb.toggleSimulation());
+          await page.waitForFunction(() => window.wb.simulationTimeMs > 180, null, {
+            timeout: 7000,
+          });
+          const { rpm, logic, quality } = await page.evaluate(() => {
+            const r = window.wb.result;
+            const v = r.components.find((p) => p.componentId === 'driver').terminalVoltages;
+            return {
+              rpm: r.components.find((p) => p.componentId === 'motor').outputRpm,
+              logic: v['+5V'] - v.GND,
+              quality: r.quality.passed,
+            };
+          });
+          console.log(width, id, rpm, logic, quality);
+          assert.equal(quality, true);
+          assert.equal(Math.sign(rpm), id === 'fresh' ? 1 : 0);
+          if (id === 'weak') assert.ok(logic < 4.5);
+          await page.evaluate(() => window.wb.toggleSimulation());
+          await page.waitForFunction(() => !window.wb.simulationRunning);
+        }
+      } else if (suite) {
         for (const { componentId: type, displayName, pins } of catalog.components) {
           if (!pins.length) continue;
           const doc = cases.find(

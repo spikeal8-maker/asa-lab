@@ -1,5 +1,9 @@
 import type { SchematicDocument, SchematicComponent } from '../api';
-import { addComponentToDocument, terminalPositionInDocument } from './workbench-document';
+import {
+  FOUR_AA_PACKS,
+  addComponentToDocument,
+  terminalPositionInDocument,
+} from './workbench-document';
 import { assemblyRouter } from './assembly-routing';
 
 type Part = [
@@ -100,7 +104,7 @@ const sensor = (hc: boolean): Assembly => ({
   ],
 });
 // Position groups by function: power and logic on the left, motor above
-// OUT1/OUT2 and the two momentary switches below the logic supply.
+// OUT1/OUT2. Both switches use the module’s own logic rail, never raw VS.
 export function motorAssembly(
   motor: 'dc-motor' | 'gearmotor' | 'vibration-motor',
   four: boolean,
@@ -109,13 +113,24 @@ export function motorAssembly(
   const vibrates = motor === 'vibration-motor';
   const id = four ? 'reverse-four-' + motor : 'reverse';
   const parts: Part[] = [
-    ['bat', four ? 'battery-holder-aa-4' : 'battery-holder-aa-6', 265, 242],
+    four
+      ? [
+          'bat',
+          'battery-holder-aa-4',
+          265,
+          242,
+          {
+            value: FOUR_AA_PACKS[0].value,
+            stateProperties: { internalResistanceOhm: FOUR_AA_PACKS[0].resistance },
+          },
+        ]
+      : ['bat', 'battery-holder-aa-6', 265, 242],
     [
       'driver',
       'l298n-motor-driver',
       630,
       565,
-      { stateProperties: { regulatorJumperInstalled: !four } },
+      { stateProperties: { regulatorJumperInstalled: true } },
     ],
     [
       'motor',
@@ -129,14 +144,6 @@ export function motorAssembly(
     ['r1', 'resistor-axial', 261, 725, { value: 10000 }],
     ['r2', 'resistor-axial', 406, 725, { value: 10000 }],
   ];
-  if (four)
-    parts.push([
-      'logic',
-      'regulated-power-supply',
-      245,
-      475,
-      { state: true, stateProperties: { outputEnabled: true } },
-    ]);
   const wires: Wire[] = [
     pos('bat', 'BAT+', 'driver', '+12V'),
     neg('bat', 'BAT-', 'driver', 'GND'),
@@ -162,11 +169,6 @@ export function motorAssembly(
     wires[2] = ['driver', 'OUT1', 'limit', 'lead-2', blue];
     wires.push(['limit', 'lead-1', 'motor', 'positive', blue]);
   }
-  if (four)
-    wires.push(
-      pos('logic', 'positive', 'left', 'SW-A1'),
-      neg('logic', 'negative', 'driver', 'GND'),
-    );
   return {
     id,
     title:
@@ -175,7 +177,7 @@ export function motorAssembly(
       (four ? '4 × AA' : '6 × AA'),
     guide:
       (four
-        ? 'Четыре AA питают мотор. Логика получает отдельные 5 В, перемычка стабилизатора снята. '
+        ? 'Один отсек со свежими AA питает всю схему. Без нагрузки на нём 6,4 В. Оставьте 5V_EN и ENA на месте. При просадке питания логики ниже 4,5 В мотор остановится. '
         : 'Шесть AA питают мотор и встроенный стабилизатор. ') +
       (vibrates ? 'В цепи вибромотора установлен резистор 33 Ом, 0,5 Вт. ' : '') +
       'Запустите симуляцию. Удерживайте одну кнопку, отпустите её и нажмите вторую для реверса.',
@@ -184,10 +186,10 @@ export function motorAssembly(
   };
 }
 export const assemblies: Assembly[] = [
-  motorAssembly('dc-motor', false),
   motorAssembly('dc-motor', true),
   motorAssembly('gearmotor', true),
   motorAssembly('vibration-motor', true),
+  motorAssembly('dc-motor', false),
   {
     id: 'fet',
     title: 'Полевой транзистор · ключ',
@@ -411,15 +413,6 @@ export function buildAssembly(base: SchematicDocument, recipe: Assembly): Schema
         break;
       case 'limit:lead-1':
         turns = viaY(323);
-        break;
-      case 'logic:positive':
-        turns = viaY(555);
-        break;
-      case 'logic:negative':
-        turns = [
-          { x: 361, y: start.y },
-          { x: 361, y: end.y },
-        ];
         break;
       default:
         return route(start, end, a, b);

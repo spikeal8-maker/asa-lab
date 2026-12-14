@@ -3,6 +3,7 @@ import type { SchematicComponent } from '../domain/document.js';
 import { solveLinear } from '../domain/linear-system.js';
 import {
   L298N_DC_MODEL,
+  L298N_BOARD_PROFILE,
   L298N_FLYBACK_PROFILE,
   L298N_TERMINALS,
   type L298nOperatingPoint,
@@ -130,8 +131,9 @@ describe('L298N device model feeding the canonical ASA Lab MNA solver', () => {
     expect(L298N_DC_MODEL.validate(board())).toEqual([]);
     const regulated = board({ regulatorJumperInstalled: true });
     expect(L298N_DC_MODEL.validate(regulated)).toEqual([]);
-    expect(step(regulated, {}).state.regulatorOn).toBe(true);
-    expect(step(regulated, { '+12V': 6 }).state.regulatorOn).toBe(false);
+    expect(step(regulated, {}).state.regulatorMode).toBe('regulated');
+    expect(step(regulated, { '+12V': 6, '+5V': 4.52 }).state.regulatorMode).toBe('dropout');
+    expect(step(regulated, { '+12V': 4.4, '+5V': 0 }).state.regulatorMode).toBe('off');
     expect(L298N_DC_MODEL.validate({ ...board(), pinIds: ['GND'] }).map((x) => x.code)).toContain(
       'l298n_missing_pin',
     );
@@ -370,7 +372,11 @@ describe('L298N passive flyback in the shared MNA matrix', () => {
     expect(Object.values(currents).reduce((sum, value) => sum + value, 0)).toBeCloseTo(0, 11);
     const voltage = result.point.terminalVoltages[a] - result.point.terminalVoltages[b];
     expect(voltage).toBeCloseTo(-Math.sign(current) * (9 + 2 * (knee + magnitude * resistance)), 9);
-    expect(powerWatt).toBeCloseTo(25 / 1250 + 2 * magnitude * (knee + magnitude * resistance), 9);
+    expect(powerWatt).toBeCloseTo(
+      25 / L298N_BOARD_PROFILE.logicLoadResistanceOhm +
+        2 * magnitude * (knee + magnitude * resistance),
+      9,
+    );
     const terminalPower = Object.entries(currents).reduce(
       (sum, [terminal, amperes]) => sum + result.point.terminalVoltages[terminal] * amperes,
       0,
@@ -408,7 +414,7 @@ describe('L298N passive flyback in the shared MNA matrix', () => {
     expect(observation.terminalCurrents['OUT1']).toBe(0);
     expect(observation.terminalCurrents['OUT2']).toBe(0);
     expect(observation.supplyCurrentAmp).toBe(0);
-    expect(observation.powerWatt).toBeCloseTo(25 / 1250, 12);
+    expect(observation.powerWatt).toBeCloseTo(25 / L298N_BOARD_PROFILE.logicLoadResistanceOhm, 12);
   });
 
   it.each([2.1, -2.1])('does not waive the 2 A limit on a clamp path at %s A', (current) => {
@@ -613,7 +619,9 @@ describe('L298N regulator voltage boundary stability', () => {
     { voltage: 7, on: true, outOfRange: false },
     { voltage: 7 + Number.EPSILON * 4, on: true, outOfRange: false },
     { voltage: 12 + Number.EPSILON * 8, on: true, outOfRange: false },
-    { voltage: 6.9999999, on: false, outOfRange: false },
+    { voltage: 6.9999999, on: true, outOfRange: false },
+    { voltage: 6, on: true, outOfRange: false },
+    { voltage: 4.49, on: false, outOfRange: false },
     { voltage: 12.0000001, on: false, outOfRange: true },
     { voltage: Number.NaN, on: false, outOfRange: true },
     { voltage: Number.POSITIVE_INFINITY, on: false, outOfRange: true },
@@ -622,7 +630,7 @@ describe('L298N regulator voltage boundary stability', () => {
     'classifies VS=$voltage V without altering the MNA operating point',
     ({ voltage, on, outOfRange }) => {
       const evaluated = step(board({ regulatorJumperInstalled: true }), { '+12V': voltage });
-      expect(evaluated.state.regulatorOn).toBe(on);
+      expect(evaluated.state.regulatorMode !== 'off').toBe(on);
       expect(evaluated.state.voltageOutOfRange).toBe(outOfRange);
       expect(evaluated.point.terminalVoltages['+12V']).toBe(voltage);
     },
