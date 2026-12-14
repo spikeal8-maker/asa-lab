@@ -1,5 +1,6 @@
 import {
   nextRoboticsObjectId,
+  extendRoboticsWorld,
   type RoboticsFieldDecoration,
   type RoboticsWorldDocument,
 } from '@asa-lab/robotics/world-document';
@@ -13,6 +14,9 @@ export function exportRoboticsField(world: RoboticsWorldDocument): string {
   return JSON.stringify(
     {
       format: 'asa-lab/robotics-field/v1',
+      ...(world.physicsProfile === 'rigid-body-3d-v1'
+        ? { physicsProfile: world.physicsProfile }
+        : {}),
       field: world.field,
       // The saved source has no runtime positions or simulation traces.
     },
@@ -46,7 +50,9 @@ export function importRoboticsField(
   if (typeof field !== 'object' || field === null || Array.isArray(field))
     throw new Error('Не обнаружены размеры и объекты поля.');
   const proposal: RoboticsWorldDocument = {
-    ...current,
+    ...(sourceWorld.physicsProfile === 'rigid-body-3d-v1'
+      ? extendRoboticsWorld(current, 'spatial')
+      : current),
     field: field as RoboticsWorldDocument['field'],
   };
   const parsed = parseRoboticsWorldDocument(proposal);

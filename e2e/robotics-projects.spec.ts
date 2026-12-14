@@ -3778,10 +3778,15 @@ test('FIELD v3 authors tiled tracks and real objects, runs Arduino contacts, and
   await page.getByRole('textbox', { name: 'Название проекта', exact: true }).press('Tab');
   const initial = await readProject(page, projectId);
   expect(initial.draft.document.schemaVersion).toBe(3);
-  expect(initial.draft.document.world.physicsProfile).toBe('rigid-body-2d-v1');
+  expect(initial.draft.document.world.physicsProfile).toBe('rigid-body-3d-v1');
   await openFieldSettings(page);
-  await expect(page.getByRole('combobox', { name: 'Режим физики', exact: true })).toHaveValue(
-    'dynamic',
+  const physicsMode = page.getByRole('combobox', { name: 'Режим физики', exact: true });
+  await expect(physicsMode).toHaveValue('spatial');
+  // Exercise the previous profile explicitly, including its Arduino contact and reload contract.
+  await physicsMode.selectOption('dynamic');
+  await expect(physicsMode).toHaveValue('dynamic');
+  expect((await saved(page, projectId)).draft.document.world.physicsProfile).toBe(
+    'rigid-body-2d-v1',
   );
   expect(initial.draft.document.world.field.obstacles).toEqual([]);
   await fieldPrimaryButton(page, 'Сверху').click();

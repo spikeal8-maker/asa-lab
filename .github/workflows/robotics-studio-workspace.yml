@@ -74,6 +74,15 @@ jobs:
         run: pnpm exec tsc -p apps/web/tsconfig.json --noEmit
       - name: Check robotics physics, hardware, assemblies, programs and storage
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        # Frozen #1071 source and fixture hashes from docs/execution/current.yaml.
+        # These three read-only checks require no native engine or acquisition.
+        env:
+          ASA_TT_TERRAIN_SOURCE_SHA256: '04c2c1ed04200f179eeebee58bc0f8f8bf50913a4d8f9c5b802de9196cc823f4'
+          ASA_TT_TERRAIN_FIXTURE_SHA256: 'd6e7b291107eab02aba46ed301cd39df78e67d697a4ceb56ac24b2942c435271'
+          ASA_TT_UNION_SOURCE_SHA256: '04c2c1ed04200f179eeebee58bc0f8f8bf50913a4d8f9c5b802de9196cc823f4'
+          ASA_TT_UNION_FIXTURE_SHA256: 'eb1b88ef37a9589f0df23b91793a9d9197e8fd326361af8df3baf22dc07fd74f'
+          ASA_TT_UNION_RECOVERY_SOURCE_SHA256: '04c2c1ed04200f179eeebee58bc0f8f8bf50913a4d8f9c5b802de9196cc823f4'
+          ASA_TT_UNION_RECOVERY_FIXTURE_SHA256: 'eb1b88ef37a9589f0df23b91793a9d9197e8fd326361af8df3baf22dc07fd74f'
         run: |
           mkdir -p reports/robotics
           pnpm exec vitest run --maxWorkers=2 tests/robotics/ contexts/robotics/testing apps/web/src/robotics/testing \
@@ -125,6 +134,16 @@ jobs:
               failed = sum(c.find("failure") is not None or c.find("error") is not None for c in cases)
               skipped = sum(c.find("skipped") is not None for c in cases)
               print(f"| {label} | {len(cases) - failed - skipped} | {failed} | {skipped} |")
+          report = Path("reports/robotics/vitest.xml")
+          if report.exists():
+              from collections import Counter
+              omitted = Counter(c.get("classname", "") for c in ET.parse(report).findall(".//testcase") if c.find("skipped") is not None)
+              if omitted:
+                  print("\n### Пропущенные проверки")
+                  if any("field-core-qualification" in filename for filename in omitted):
+                      print("Проверки field-core-qualification по #1071 требуют архивов, эталонной сборки MuJoCo или отдельного запуска эксперимента. В обычной сборке Studio эти данные отсутствуют.")
+                  for filename, count in sorted(omitted.items()):
+                      print(f"- `{filename}` — {count}")
           stats = Path("e2e/artifacts/robotics-studio-workspace/robot-model-transfers.json")
           if stats.exists():
               samples = json.loads(stats.read_text())

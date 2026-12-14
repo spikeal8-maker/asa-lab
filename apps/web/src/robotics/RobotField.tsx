@@ -17,7 +17,14 @@ export type { RoboticsObjectKey } from '@asa-lab/robotics/world-document';
 
 type RoboticsBodyGeometry = Pick<
   RoboticsBody,
-  'id' | 'label' | 'appearance' | 'xMeters' | 'yMeters' | 'headingRadians' | 'heightMeters'
+  | 'id'
+  | 'label'
+  | 'appearance'
+  | 'xMeters'
+  | 'yMeters'
+  | 'headingRadians'
+  | 'heightMeters'
+  | 'baseHeightMeters'
 > &
   (
     | { readonly kind: 'can'; readonly radiusMeters: number; readonly massKg?: number }
@@ -29,7 +36,7 @@ export type RoboticsFieldGeometry = Pick<RoboticsWorldDocument, 'robot' | 'initi
   readonly field: Omit<RoboticsWorldDocument['field'], 'balls' | 'bodies'> & {
     readonly balls: readonly Pick<
       RoboticsWorldDocument['field']['balls'][number],
-      'id' | 'label' | 'appearance' | 'xMeters' | 'yMeters' | 'radiusMeters'
+      'id' | 'label' | 'appearance' | 'xMeters' | 'yMeters' | 'radiusMeters' | 'baseHeightMeters'
     >[];
     readonly bodies?: readonly RoboticsBodyGeometry[];
   };

@@ -1,4 +1,4 @@
-import { createStudioEmptyField } from './domain/world-document.js';
+import { createStudioEmptyField, setRoboticsPhysicsMode } from './domain/world-document.js';
 import { ELECTRONICS_MODULE } from '@asa-lab/electronics';
 import {
   defineModule,
@@ -350,7 +350,7 @@ export const ROBOTICS_MODULE = defineModule<RoboticsProject>(
     createEmptyProject: () => {
       const workspace = createStudioBlockWorkspace();
       return {
-        ...createStudioRoboticsProject(createStudioEmptyField()),
+        ...createStudioRoboticsProject(setRoboticsPhysicsMode(createStudioEmptyField(), 'spatial')),
         studioDrive: {
           active: true,
           mode: 'blocks',
