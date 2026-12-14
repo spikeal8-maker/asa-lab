@@ -225,7 +225,9 @@ export class S3AiAttachmentBlobStore implements AiAttachmentBlobStore {
       }
       throw new AiAttachmentStorageError('unknown');
     } finally {
-      body.destroy();
+      // An early S3 rejection can precede the asynchronous file open. The
+      // caller may unlink the temporary upload as soon as this method settles.
+      if (!body.closed) await new Promise<void>((resolve) => body.close(() => resolve()));
     }
     try {
       if (!(await this.verify(input))) throw new AiAttachmentStorageError('unknown');

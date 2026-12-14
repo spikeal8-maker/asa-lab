@@ -190,6 +190,19 @@ describe('immutable private AI S3 adapter', () => {
     expect(f.objects.size).toBe(0);
   });
 
+  it('closes the upload stream before returning an early rejection to temporary file cleanup', async () => {
+    const f = await fixture();
+    const closed = vi.fn();
+    f.send.mockImplementation(async (command) => {
+      if (command instanceof PutObjectCommand && command.input.Body instanceof Readable)
+        command.input.Body.once('close', closed);
+      throw Object.assign(new Error('rejected'), { $metadata: { httpStatusCode: 403 } });
+    });
+    await expect(f.store.putImmutable(f.input)).rejects.toMatchObject({ outcome: 'not_written' });
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect(f.send).toHaveBeenCalledTimes(1);
+  });
+
   it.each([400, 401, 403, 413, 415, 422])(
     'records an explicit rejected PUT (%i) as not written, without a hidden retry',
     async (status) => {
