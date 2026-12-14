@@ -317,6 +317,8 @@ function MobileCodeHandle({
         aria-valuemax={100}
         aria-valuenow={Math.round(height)}
         className="arduino-mobile-panel-grip"
+        title="Потяните, чтобы изменить высоту кода"
+        onDoubleClick={() => onHeightChange(50)}
         onPointerDown={(event) => {
           if (event.button !== 0) return;
           const available =
@@ -349,7 +351,6 @@ function MobileCodeHandle({
         }}
       >
         <span aria-hidden="true" />
-        Код Arduino
       </div>
       <button
         type="button"

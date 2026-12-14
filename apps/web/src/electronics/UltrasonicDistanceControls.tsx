@@ -293,7 +293,7 @@ export function UltrasonicTargetOverlay({
         fontWeight={600}
         pointerEvents="none"
       >
-        {'Цель: ' + formatUltrasonicTargetDistance(current.distanceMeters)}
+        {Math.round(current.distanceMeters * 100) + ' см'}
         {status ? (
           <tspan x={0} dy={16}>
             {status}
@@ -303,11 +303,12 @@ export function UltrasonicTargetOverlay({
       <circle
         cx={target.x}
         cy={target.y}
-        r={12 / screenScale}
+        r={19 / screenScale}
         fill="transparent"
         role="slider"
         tabIndex={0}
         aria-label="Расстояние до цели, см"
+        aria-description="Перетащите цель или используйте стрелки для изменения расстояния"
         aria-valuemin={minimumDistanceMeters * 100}
         aria-valuemax={maximumDistanceMeters * 100}
         aria-valuenow={current.distanceMeters * 100}

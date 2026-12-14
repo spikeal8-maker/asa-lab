@@ -1,14 +1,4 @@
-import type { InstallAssembly } from './AssemblyCatalog';
-import {
-  memo,
-  lazy,
-  Suspense,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { memo, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import {
   useCommittedWorkbenchPresentation,
   type WorkbenchInspectorController,
@@ -391,17 +381,11 @@ function projectVariantLabel(familyId: string, variantId: string, fallback: stri
 }
 
 const ComponentPreview = memo(ProductionPreview);
-const AssemblyCatalog = lazy(() =>
-  import('./AssemblyCatalog').then((m) => ({ default: m.AssemblyCatalog })),
-);
 export function WorkbenchSidebars({
-  install,
   controller: c,
 }: {
   controller: ElectronicsWorkbenchController;
-  install?: InstallAssembly;
 }): JSX.Element {
-  const [showAssemblies, setShowAssemblies] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const mobileSearchInputRef = useRef<HTMLInputElement>(null);
   const mobileSearchExpanded = mobileSearchOpen || c.libraryQuery.length > 0;
@@ -505,16 +489,13 @@ export function WorkbenchSidebars({
               <div>
                 <span>Компоненты</span>
                 <select
-                  value={showAssemblies ? 'assemblies' : c.category}
+                  value={c.category}
                   onChange={(event) => {
-                    const selected = event.target.value;
-                    setShowAssemblies(selected === 'assemblies');
                     c.setLibraryQuery('');
-                    if (selected !== 'assemblies') c.setCategory(selected as ComponentCategory);
+                    c.setCategory(event.target.value as ComponentCategory);
                   }}
                   aria-label="Категория компонентов"
                 >
-                  {install && <option value="assemblies">Сборки</option>}
                   {CATEGORY_OPTIONS.map((category) => (
                     <option key={category.id} value={category.id}>
                       {category.label}
@@ -554,199 +535,186 @@ export function WorkbenchSidebars({
               />
               <SearchIcon />
             </label>
-            {showAssemblies && install ? (
-              <Suspense fallback={<p>Загрузка сборок…</p>}>
-                <AssemblyCatalog
-                  install={install}
-                  running={c.simulationRunning || c.busy}
-                  empty={
-                    !!c.document && !c.document.components.length && !c.document.connections.length
-                  }
-                  query={c.libraryQuery}
-                />
-              </Suspense>
-            ) : (
-              <div
-                className={`workbench-catalog-grid${c.libraryView === 'list' ? ' list-view' : ''}`}
-                data-library-view={c.libraryView}
-              >
-                {c.filteredCatalog.map((family) => {
-                  const selectedVariant = selectedFamilyVariant(family, null);
-                  return (
-                    <article
-                      key={family.familyId}
-                      className={`workbench-catalog-card${family.enabled ? '' : ' disabled'}`}
-                      aria-disabled={!family.enabled}
-                      // Pressing a card picks the part up. It used to start the
-                      // browser's own drag and hand it a picture of the catalogue
-                      // thumbnail, so what followed the cursor was a snapshot of the
-                      // list entry rather than the component — and it was dropped
-                      // through a different code path than the one clicking uses.
-                      // Now both do the same thing: the component itself follows the
-                      // pointer and lands where it is put.
-                      onPointerDown={(event) => {
-                        if (
-                          !family.enabled ||
-                          event.button !== 0 ||
-                          ignoredShelfPointers.current.has(event.pointerId)
-                        )
-                          return;
-                        if (event.pointerType === 'touch') {
-                          if (shelfTouches.current.size > 0) {
-                            for (const [pointerId, touch] of shelfTouches.current) {
-                              if (touch.mode === 'dragging') c.cancelFamilyPlacement(pointerId);
-                            }
-                            shelfTouches.current.clear();
-                            return;
+            <div
+              className={`workbench-catalog-grid${c.libraryView === 'list' ? ' list-view' : ''}`}
+              data-library-view={c.libraryView}
+            >
+              {c.filteredCatalog.map((family) => {
+                const selectedVariant = selectedFamilyVariant(family, null);
+                return (
+                  <article
+                    key={family.familyId}
+                    className={`workbench-catalog-card${family.enabled ? '' : ' disabled'}`}
+                    aria-disabled={!family.enabled}
+                    // Pressing a card picks the part up. It used to start the
+                    // browser's own drag and hand it a picture of the catalogue
+                    // thumbnail, so what followed the cursor was a snapshot of the
+                    // list entry rather than the component — and it was dropped
+                    // through a different code path than the one clicking uses.
+                    // Now both do the same thing: the component itself follows the
+                    // pointer and lands where it is put.
+                    onPointerDown={(event) => {
+                      if (
+                        !family.enabled ||
+                        event.button !== 0 ||
+                        ignoredShelfPointers.current.has(event.pointerId)
+                      )
+                        return;
+                      if (event.pointerType === 'touch') {
+                        if (shelfTouches.current.size > 0) {
+                          for (const [pointerId, touch] of shelfTouches.current) {
+                            if (touch.mode === 'dragging') c.cancelFamilyPlacement(pointerId);
                           }
-                          shelfTouches.current.set(event.pointerId, {
-                            x: event.clientX,
-                            y: event.clientY,
-                            mode: 'pending',
-                          });
+                          shelfTouches.current.clear();
                           return;
                         }
+                        shelfTouches.current.set(event.pointerId, {
+                          x: event.clientX,
+                          y: event.clientY,
+                          mode: 'pending',
+                        });
+                        return;
+                      }
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                      c.beginFamilyPlacement(family.familyId, {
+                        pointerId: event.pointerId,
+                        clientX: event.clientX,
+                        clientY: event.clientY,
+                      });
+                      event.preventDefault();
+                    }}
+                    onPointerMove={(event) => {
+                      if (event.pointerType !== 'touch') {
+                        c.moveFamilyPlacement(event.pointerId, event.clientX, event.clientY);
+                        return;
+                      }
+                      const touch = shelfTouches.current.get(event.pointerId);
+                      if (!touch || touch.mode === 'scrolling') return;
+                      const dx = event.clientX - touch.x;
+                      const dy = event.clientY - touch.y;
+                      const travel = Math.hypot(dx, dy);
+                      if (touch.mode === 'pending' && travel >= 8) {
+                        const upwardToStage = dy < 0 && Math.abs(dy) >= 1.25 * Math.abs(dx);
+                        if (!upwardToStage) {
+                          touch.mode = 'scrolling';
+                          return;
+                        }
+                        touch.mode = 'dragging';
                         event.currentTarget.setPointerCapture(event.pointerId);
                         c.beginFamilyPlacement(family.familyId, {
                           pointerId: event.pointerId,
-                          clientX: event.clientX,
-                          clientY: event.clientY,
+                          clientX: touch.x,
+                          clientY: touch.y,
                         });
+                      }
+                      if (touch.mode === 'dragging') {
+                        c.moveFamilyPlacement(event.pointerId, event.clientX, event.clientY);
                         event.preventDefault();
-                      }}
-                      onPointerMove={(event) => {
-                        if (event.pointerType !== 'touch') {
-                          c.moveFamilyPlacement(event.pointerId, event.clientX, event.clientY);
-                          return;
-                        }
-                        const touch = shelfTouches.current.get(event.pointerId);
-                        if (!touch || touch.mode === 'scrolling') return;
-                        const dx = event.clientX - touch.x;
-                        const dy = event.clientY - touch.y;
-                        const travel = Math.hypot(dx, dy);
-                        if (touch.mode === 'pending' && travel >= 8) {
-                          const upwardToStage = dy < 0 && Math.abs(dy) >= 1.25 * Math.abs(dx);
-                          if (!upwardToStage) {
-                            touch.mode = 'scrolling';
-                            return;
-                          }
-                          touch.mode = 'dragging';
-                          event.currentTarget.setPointerCapture(event.pointerId);
-                          c.beginFamilyPlacement(family.familyId, {
-                            pointerId: event.pointerId,
-                            clientX: touch.x,
-                            clientY: touch.y,
-                          });
-                        }
-                        if (touch.mode === 'dragging') {
-                          c.moveFamilyPlacement(event.pointerId, event.clientX, event.clientY);
-                          event.preventDefault();
-                        }
-                      }}
-                      onPointerUp={(event) => {
-                        if (event.pointerType === 'touch') {
-                          const touch = shelfTouches.current.get(event.pointerId);
-                          shelfTouches.current.delete(event.pointerId);
-                          if (touch?.mode === 'dragging') {
-                            c.finishFamilyPlacement(event.pointerId, event.clientX, event.clientY);
-                          } else if (
-                            touch?.mode === 'pending' &&
-                            Math.hypot(event.clientX - touch.x, event.clientY - touch.y) < 10
-                          ) {
-                            c.selectFamilyByTouch(family.familyId);
-                          }
-                          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-                            event.currentTarget.releasePointerCapture(event.pointerId);
-                          }
-                          return;
-                        }
-                        c.finishFamilyPlacement(event.pointerId, event.clientX, event.clientY);
-                        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-                          event.currentTarget.releasePointerCapture(event.pointerId);
-                        }
-                      }}
-                      onPointerCancel={(event) => {
+                      }
+                    }}
+                    onPointerUp={(event) => {
+                      if (event.pointerType === 'touch') {
                         const touch = shelfTouches.current.get(event.pointerId);
                         shelfTouches.current.delete(event.pointerId);
-                        if (touch?.mode === 'dragging' || event.pointerType !== 'touch') {
-                          c.cancelFamilyPlacement(event.pointerId);
+                        if (touch?.mode === 'dragging') {
+                          c.finishFamilyPlacement(event.pointerId, event.clientX, event.clientY);
+                        } else if (
+                          touch?.mode === 'pending' &&
+                          Math.hypot(event.clientX - touch.x, event.clientY - touch.y) < 10
+                        ) {
+                          c.selectFamilyByTouch(family.familyId);
                         }
                         if (event.currentTarget.hasPointerCapture(event.pointerId)) {
                           event.currentTarget.releasePointerCapture(event.pointerId);
                         }
+                        return;
+                      }
+                      c.finishFamilyPlacement(event.pointerId, event.clientX, event.clientY);
+                      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                        event.currentTarget.releasePointerCapture(event.pointerId);
+                      }
+                    }}
+                    onPointerCancel={(event) => {
+                      const touch = shelfTouches.current.get(event.pointerId);
+                      shelfTouches.current.delete(event.pointerId);
+                      if (touch?.mode === 'dragging' || event.pointerType !== 'touch') {
+                        c.cancelFamilyPlacement(event.pointerId);
+                      }
+                      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                        event.currentTarget.releasePointerCapture(event.pointerId);
+                      }
+                    }}
+                    onLostPointerCapture={(event) => {
+                      // Native touch initially captures the child button. Its loss
+                      // bubbles when the card takes capture; that transfer is not
+                      // a cancellation of the card's active placement.
+                      if (event.currentTarget.hasPointerCapture(event.pointerId)) return;
+                      const touch = shelfTouches.current.get(event.pointerId);
+                      if (touch?.mode === 'dragging') {
+                        shelfTouches.current.delete(event.pointerId);
+                        c.cancelFamilyPlacement(event.pointerId);
+                      }
+                    }}
+                    data-family-id={family.familyId}
+                    data-catalog-tier={family.catalogTier}
+                    data-selected-variant={selectedVariant.variantId}
+                  >
+                    {family.enabled &&
+                    family.simulationStatus === 'not_yet_supported' &&
+                    selectedVariant.entry.blockReason ? (
+                      <span
+                        className="workbench-catalog-model-warning"
+                        role="img"
+                        aria-label="Математическая модель ещё не готова"
+                        title="Можно размещать и соединять. Математическая модель ещё не готова."
+                      >
+                        !
+                      </span>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="workbench-catalog-add"
+                      disabled={!family.enabled}
+                      // The card's pointerdown already picked the part up; this
+                      // stays so the catalogue is reachable from the keyboard,
+                      // where there is no pointer to press.
+                      onClick={(event) => {
+                        if (event.detail !== 0) return;
+                        c.beginFamilyPlacement(family.familyId);
                       }}
-                      onLostPointerCapture={(event) => {
-                        // Native touch initially captures the child button. Its loss
-                        // bubbles when the card takes capture; that transfer is not
-                        // a cancellation of the card's active placement.
-                        if (event.currentTarget.hasPointerCapture(event.pointerId)) return;
-                        const touch = shelfTouches.current.get(event.pointerId);
-                        if (touch?.mode === 'dragging') {
-                          shelfTouches.current.delete(event.pointerId);
-                          c.cancelFamilyPlacement(event.pointerId);
-                        }
-                      }}
-                      data-family-id={family.familyId}
-                      data-catalog-tier={family.catalogTier}
-                      data-selected-variant={selectedVariant.variantId}
+                      title={
+                        family.enabled
+                          ? `Добавить: ${family.familyLabel}`
+                          : (family.blockReason ?? 'Недоступно')
+                      }
+                      aria-label={family.familyLabel}
                     >
-                      {family.enabled &&
-                      family.simulationStatus === 'not_yet_supported' &&
-                      selectedVariant.entry.blockReason ? (
-                        <span
-                          className="workbench-catalog-model-warning"
-                          role="img"
-                          aria-label="Математическая модель ещё не готова"
-                          title="Можно размещать и соединять. Математическая модель ещё не готова."
-                        >
-                          !
+                      <span className="workbench-catalog-art">
+                        <ComponentPreview
+                          preview={selectedVariant.entry.preview}
+                          asset={visualAsset(selectedVariant.entry)}
+                          entry={selectedVariant.entry}
+                        />
+                      </span>
+                      <span className="workbench-catalog-copy">
+                        <span className="workbench-catalog-name">{family.familyLabel}</span>
+                        {c.libraryView === 'list' ? (
+                          <small>{selectedVariant.entry.description}</small>
+                        ) : null}
+                      </span>
+                      {c.libraryView === 'list' ? (
+                        <span className="workbench-catalog-chevron" aria-hidden="true">
+                          ›
                         </span>
                       ) : null}
-                      <button
-                        type="button"
-                        className="workbench-catalog-add"
-                        disabled={!family.enabled}
-                        // The card's pointerdown already picked the part up; this
-                        // stays so the catalogue is reachable from the keyboard,
-                        // where there is no pointer to press.
-                        onClick={(event) => {
-                          if (event.detail !== 0) return;
-                          c.beginFamilyPlacement(family.familyId);
-                        }}
-                        title={
-                          family.enabled
-                            ? `Добавить: ${family.familyLabel}`
-                            : (family.blockReason ?? 'Недоступно')
-                        }
-                        aria-label={family.familyLabel}
-                      >
-                        <span className="workbench-catalog-art">
-                          <ComponentPreview
-                            preview={selectedVariant.entry.preview}
-                            asset={visualAsset(selectedVariant.entry)}
-                            entry={selectedVariant.entry}
-                          />
-                        </span>
-                        <span className="workbench-catalog-copy">
-                          <span className="workbench-catalog-name">{family.familyLabel}</span>
-                          {c.libraryView === 'list' ? (
-                            <small>{selectedVariant.entry.description}</small>
-                          ) : null}
-                        </span>
-                        {c.libraryView === 'list' ? (
-                          <span className="workbench-catalog-chevron" aria-hidden="true">
-                            ›
-                          </span>
-                        ) : null}
-                      </button>
-                    </article>
-                  );
-                })}
-                {c.filteredCatalog.length === 0 ? (
-                  <p className="workbench-catalog-empty">Компоненты не найдены.</p>
-                ) : null}
-              </div>
-            )}
+                    </button>
+                  </article>
+                );
+              })}
+              {c.filteredCatalog.length === 0 ? (
+                <p className="workbench-catalog-empty">Компоненты не найдены.</p>
+              ) : null}
+            </div>
           </>
         ) : null}
       </aside>

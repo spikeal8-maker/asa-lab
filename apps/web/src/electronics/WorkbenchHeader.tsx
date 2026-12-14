@@ -449,11 +449,23 @@ export function WorkbenchEditingTools({
         <DuplicateIcon />
       </ToolButton>
       <ToolButton
+        className="workbench-tool workbench-duplicate"
         label="Дублировать"
         onClick={c.duplicateSelected}
         disabled={!hasComponentSelection && c.selection?.kind !== 'annotation'}
       >
-        <DuplicateIcon />
+        <svg
+          width="22"
+          height="22"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          aria-hidden="true"
+        >
+          <rect x="4" y="4" width="16" height="16" rx="3" />
+          <path d="M12 8v8M8 12h8" />
+        </svg>
       </ToolButton>
       <ToolButton label="Вставить (Ctrl+V)" onClick={c.pasteCopied} disabled={!c.hasClipboard}>
         <PasteIcon />
