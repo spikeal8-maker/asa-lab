@@ -14,7 +14,7 @@ const ev3ToField = new Matrix4().makeBasis(
   new Vector3(1, 0, 0),
 );
 const ev3Axle = new Vector3(0, 1, 0);
-type Spin = (left: number, right: number) => void;
+type Spin = (left: number, right: number, lift?: number) => void;
 interface Template {
   model: Group;
   release?: () => void;
@@ -73,7 +73,12 @@ async function buildTemplate(assembly: StudioAssemblyDocument): Promise<Template
           if (!pivot) throw new Error('В модели EV3 отсутствует колесо.');
           return { pivot, rest: pivot.quaternion.clone() };
         });
-        return (left, right) => {
+        let lastLift = EV3_PARK_ANGLE;
+        return (left, right, lift = EV3_PARK_ANGLE) => {
+          if (lift !== lastLift) {
+            poseStudioEv3Lift(instance, lift);
+            lastLift = lift;
+          }
           wheels.forEach(({ pivot, rest }, i) => {
             pivot.quaternion.copy(rest);
             pivot.rotateOnAxis(ev3Axle, i === 0 ? left : -right);

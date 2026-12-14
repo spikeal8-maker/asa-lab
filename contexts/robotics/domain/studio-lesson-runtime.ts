@@ -2,6 +2,7 @@ import type { StudioBlock as Block, StudioBlockWorkspace } from './studio-blocks
 import type { StudioArmSettings } from './studio-assembly.js';
 
 export interface LessonInput {
+  readonly serial?: number[];
   readonly keys: ReadonlySet<string>;
   readonly pointer?: { x: number; y: number } | undefined;
 }
@@ -30,6 +31,9 @@ const binary: Record<string, string> = {
   lesson_math_multiply: '*',
   lesson_math_divide: '/',
   lesson_logic_and: '&&',
+  lesson_logic_or: '||',
+  lesson_compare_eq: '==',
+  lesson_math_mod: '%',
 };
 const ops: Record<string, string> = { ADD: '+', SUB: '-', MUL: '*', DIV: '/' };
 const op = (b: Block) => (b.type === 'studio_math' ? ops[field(b, 'OP')] : binary[b.type]);
@@ -56,7 +60,15 @@ export function lessonSource(
     const v = (key: string): string => value(requireInput(b, key));
     const symbol = op(b);
     if (symbol)
-      return '(' + v('A') + ' ' + (symbol === '&&' && !cpp ? 'and' : symbol) + ' ' + v('B') + ')';
+      return (
+        '(' +
+        v('A') +
+        ' ' +
+        (cpp ? symbol : symbol === '&&' ? 'and' : symbol === '||' ? 'or' : symbol) +
+        ' ' +
+        v('B') +
+        ')'
+      );
     switch (b.type) {
       case 'asa_number':
         return parameter(b, 'VALUE', String(Number(field(b, 'VALUE'))));
@@ -65,13 +77,38 @@ export function lessonSource(
       case 'lesson_var_get':
       case 'studio_get':
         return field(b, 'NAME');
+      case 'lesson_available':
+        return 'Serial.available()';
+      case 'lesson_read':
+        return 'Serial.read()';
+      case 'lesson_boolean':
+        return field(b, 'VALUE') === 'TRUE' ? (cpp ? 'true' : 'True') : cpp ? 'false' : 'False';
+      case 'lesson_random':
+        return 'random_int(' + v('MIN') + ', ' + v('MAX') + ')';
       case 'lesson_millis':
         return 'millis()';
       case 'lesson_distance':
         return 'sensors.distance()';
+      case 'lesson_map':
+        return 'map_range(' + ['VALUE', 'MIN', 'MAX', 'LOW', 'HIGH'].map(v).join(', ') + ')';
+      case 'lesson_abs':
+        return 'abs(' + v('VALUE') + ')';
+      case 'lesson_lift_load':
+      case 'lesson_lift_blocked':
+      case 'lesson_lift_angle':
+        return 'motors.' + b.type.slice(7) + '()';
+      case 'lesson_motor_angle':
+      case 'lesson_motor_torque':
+      case 'lesson_motor_slip':
+      case 'lesson_motor_rpm':
+      case 'lesson_motor_power':
       case 'lesson_motor_turns':
         return (
-          'motors.turns(' + parameter(b, 'MOTOR', quote(field(b, 'MOTOR').toLowerCase())) + ')'
+          'motors.' +
+          b.type.slice(13) +
+          '(' +
+          parameter(b, 'MOTOR', quote(field(b, 'MOTOR').toLowerCase())) +
+          ')'
         );
       case 'lesson_line':
       case 'lesson_reflectance':
@@ -106,6 +143,9 @@ export function lessonSource(
       }
       statements++;
       if (
+        kind === 'lesson_if' ||
+        kind === 'lesson_for' ||
+        kind === 'lesson_forever' ||
         kind === 'lesson_if_else' ||
         kind === 'lesson_while' ||
         kind === 'asa_repeat' ||
@@ -114,6 +154,40 @@ export function lessonSource(
       ) {
         const loop = kind === 'lesson_while',
           i = 'i' + count++;
+        if (kind === 'lesson_for' || kind === 'lesson_forever') {
+          let control = cpp ? 'while (true)' : 'while True';
+          if (kind === 'lesson_for') {
+            const variable = field(b, 'NAME'),
+              up = field(b, 'DIRECTION') === 'UP',
+              start = v('FROM'),
+              end = v('TO');
+            names.add(variable);
+            control = cpp
+              ? 'for (' +
+                variable +
+                ' = ' +
+                start +
+                '; ' +
+                variable +
+                (up ? ' <= ' : ' >= ') +
+                end +
+                '; ' +
+                variable +
+                (up ? '++' : '--') +
+                ')'
+              : 'for ' +
+                variable +
+                ' in range(' +
+                start +
+                ', ' +
+                end +
+                (up ? ' + 1' : ' - 1, -1') +
+                ')';
+          }
+          lines.push(pad + control + (cpp ? ' {' : ':'), ...body(pick(b, 'DO'), depth + 1));
+          if (cpp) lines.push(pad + '}');
+          continue;
+        }
         const test =
           kind === 'studio_if_mark'
             ? 'sensors.mark()'
@@ -170,9 +244,24 @@ export function lessonSource(
         case 'asa_wait':
           write('wait(' + v('TIME') + (unit(b) === 1 ? '' : ' / ' + unit(b)) + ')');
           break;
+        case 'lesson_write':
         case 'asa_serial_print':
-        case 'lesson_serial_print':
-          write((cpp ? 'Serial.println' : 'print') + '(' + v('TEXT') + ')');
+        case 'lesson_serial_print': {
+          const same = b.fields?.ENDING === 'NONE';
+          write(
+            (cpp ? (same ? 'Serial.print' : 'Serial.println') : 'print') +
+              '(' +
+              v('TEXT') +
+              (same && !cpp ? ', end=""' : '') +
+              ')',
+          );
+          break;
+        }
+        case 'lesson_servo':
+          write('robot.servo(' + v('ANGLE') + ')');
+          break;
+        case 'lesson_lift':
+          write('motors.lift(' + v('ANGLE') + ')');
           break;
         case 'lesson_joint_set':
           write(
@@ -218,13 +307,19 @@ interface Observations {
   mark: () => boolean;
   input: LessonInput;
   rpm: number;
+  drive?: () => import('./studio-actuators.js').DriveSample | undefined;
+  servo?: (degrees: number) => void;
+  lift?: (degrees: number) => void;
   arm?: StudioArmSettings;
-  print?: (message: string) => void;
+  print?: (message: string, newline?: boolean) => void;
 }
 // Execution is cooperative on the Lab clock. Each loop yields at least once,
 // even for empty branches. There is no wall clock, JS eval or unbounded loop.
 export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations) {
   const values = new Map<string, number>();
+  // Seed the simulator per run so pause, reset and display frame rate do not
+  // change a lesson's sequence. Samples include both integer endpoints.
+  let randomState = 0x9e3779b9;
   let now = 0,
     left = 0,
     right = 0,
@@ -243,9 +338,17 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
       v = (k: string) => read(child, k),
       symbol = op(child);
     if (symbol) {
-      const a = v('A'),
-        c = v('B');
+      const a = v('A');
+      if (symbol === '&&' && !a) return 0;
+      if (symbol === '||' && a) return 1;
+      const c = v('B');
       switch (symbol) {
+        case '==':
+          return Number(a === c);
+        case '||':
+          return Number(!!a || !!c);
+        case '%':
+          return finite(a % c);
         case '+':
           return finite(a + c);
         case '-':
@@ -270,6 +373,25 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
         return values.get(field(child, 'NAME')) ?? 0;
       case 'lesson_distance':
         return obs.distance();
+      case 'lesson_available':
+        return obs.input.serial?.length ?? 0;
+      case 'lesson_read':
+        return obs.input.serial?.shift() ?? -1;
+      case 'lesson_boolean':
+        return Number(field(child, 'VALUE') === 'TRUE');
+      case 'lesson_random': {
+        const low = v('MIN'),
+          high = v('MAX');
+        if (
+          !Number.isSafeInteger(low) ||
+          !Number.isSafeInteger(high) ||
+          high < low ||
+          high - low >= 0x100000000
+        )
+          throw Error('Для случайного числа задайте целые границы по возрастанию.');
+        randomState = (Math.imul(randomState, 1664525) + 1013904223) >>> 0;
+        return low + Math.floor((randomState / 0x100000000) * (high - low + 1));
+      }
       case 'lesson_millis':
         return Math.round(now * 1000);
       case 'lesson_reflectance':
@@ -281,8 +403,42 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
         return Number(!v('VALUE'));
       case 'lesson_constrain':
         return floor(v('VALUE'), v('MIN'), v('MAX'));
-      case 'lesson_motor_turns':
-        return field(child, 'MOTOR') === 'LEFT' ? leftTurns : rightTurns;
+      case 'lesson_abs':
+        return Math.abs(v('VALUE'));
+      case 'lesson_map': {
+        const from = v('MIN'),
+          low = v('LOW');
+        return finite(low + ((v('VALUE') - from) * (v('HIGH') - low)) / (v('MAX') - from));
+      }
+      case 'lesson_lift_angle':
+      case 'lesson_lift_load':
+      case 'lesson_lift_blocked': {
+        if (!obs.lift) throw Error('Для этой команды нужен подъёмник EV3.');
+        const lift = obs.drive?.()?.lift;
+        if (child.type === 'lesson_lift_load') return (lift?.loadKg ?? 0) * 1000;
+        if (child.type === 'lesson_lift_blocked') return Number(lift?.blocked ?? false);
+        return lift?.degrees ?? 105;
+      }
+      case 'lesson_motor_angle':
+      case 'lesson_motor_torque':
+      case 'lesson_motor_slip':
+      case 'lesson_motor_rpm':
+      case 'lesson_motor_power':
+      case 'lesson_motor_turns': {
+        const leftSide = field(child, 'MOTOR') === 'LEFT';
+        const wheel = obs.drive?.()?.[leftSide ? 'left' : 'right'];
+        if (child.type === 'lesson_motor_rpm') return wheel?.rpm ?? (leftSide ? left : right);
+        if (
+          ['lesson_motor_power', 'lesson_motor_slip', 'lesson_motor_torque'].includes(child.type)
+        ) {
+          if (!wheel && now > 0) throw Error('Для показаний привода включите динамику поля.');
+          if (child.type === 'lesson_motor_torque') return (wheel?.torqueNm ?? 0) * 1000;
+          if (child.type === 'lesson_motor_slip') return Number(wheel?.slipping ?? false);
+          return wheel?.powerW ?? 0;
+        }
+        const turns = wheel?.turns ?? (leftSide ? leftTurns : rightTurns);
+        return child.type === 'lesson_motor_angle' ? turns * 360 : turns;
+      }
       case 'lesson_key_pressed':
         return Number(obs.input.keys.has(field(child, 'KEY')));
       case 'lesson_pointer_available':
@@ -305,9 +461,11 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
         case 'asa_comment':
           break;
         case 'lesson_serial_print':
+        case 'lesson_write':
         case 'asa_serial_print': {
           const child = requireInput(b, 'TEXT');
-          obs.print?.(child.type === 'asa_text' ? field(child, 'VALUE') : String(v('TEXT')));
+          const message = child.type === 'asa_text' ? field(child, 'VALUE') : String(v('TEXT'));
+          obs.print?.(message, b.fields?.ENDING !== 'NONE');
           break;
         }
         case 'asa_wait':
@@ -324,11 +482,34 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
           );
           break;
         }
+        case 'lesson_for': {
+          const from = v('FROM'),
+            to = v('TO'),
+            direction = field(b, 'DIRECTION') === 'UP' ? 1 : -1;
+          if (
+            !Number.isSafeInteger(from) ||
+            !Number.isSafeInteger(to) ||
+            Math.abs(to - from) >= 10000
+          )
+            throw Error('Задайте целые границы счётчика, до 10 000 шагов.');
+          for (let index = from; direction * (to - index) >= 0; index += direction) {
+            values.set(field(b, 'NAME'), index);
+            yield* run(pick(b, 'DO'));
+            yield 0;
+          }
+          break;
+        }
+        case 'lesson_forever':
+          while (true) {
+            yield* run(pick(b, 'DO'));
+            yield 0;
+          }
+        case 'lesson_if':
         case 'lesson_if_else':
         case 'studio_if_distance':
         case 'studio_if_mark': {
           const test = () => {
-            if (type === 'lesson_if_else') return !!v('CONDITION');
+            if (type === 'lesson_if' || type === 'lesson_if_else') return !!v('CONDITION');
             if (type === 'studio_if_mark') return obs.mark();
             const a = obs.distance(),
               c = v('CM');
@@ -372,6 +553,17 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
           left = rpm(v('SPEED') * (field(b, 'DIRECTION') === 'LEFT' ? -1 : 1));
           right = -left;
           break;
+        case 'lesson_servo': {
+          if (!obs.servo)
+            throw Error('Для этой команды нужен верхний толкатель SG90 на роботе TT.');
+          obs.servo(v('ANGLE'));
+          break;
+        }
+        case 'lesson_lift': {
+          if (!obs.lift) throw Error('Для этой команды нужен подъёмник EV3.');
+          obs.lift(v('ANGLE'));
+          break;
+        }
         case 'lesson_joint_set':
         case 'lesson_gripper':
         case 'lesson_tool':

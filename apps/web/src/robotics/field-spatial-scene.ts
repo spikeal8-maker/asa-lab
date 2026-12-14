@@ -1102,7 +1102,12 @@ export function createFieldSpatialScene(
 
   const outline = new THREE.Box3Helper(new THREE.Box3(), assembly ? 0x4863ff : 0x00697e);
   outline.visible = false;
-  scene.add(outline);
+  const selectionFrame = new THREE.Group();
+  selectionFrame.add(outline);
+  scene.add(selectionFrame);
+  outline.renderOrder = 10;
+  (outline.material as THREE.LineBasicMaterial).depthTest = false;
+  (outline.material as THREE.LineBasicMaterial).transparent = true;
   const poseBounds = new THREE.Box3();
   function applySnapshot(
     state: RoboticsWorldState | undefined,
@@ -1203,7 +1208,23 @@ export function createFieldSpatialScene(
     const selected = selection ? objects.get(selection) : null;
     outline.visible = Boolean(selected);
     if (selected) {
-      outline.box.setFromObject(selected);
+      // Dynamic bodies keep an oriented box even during a drag. A scene
+      // AABB would include the shadow and grow with every quarter turn.
+      const body = selection?.startsWith('body:')
+        ? field.bodies?.find((item) => selection === 'body:' + item.id)
+        : undefined;
+      if (body) {
+        const x = body.kind === 'can' ? body.radiusMeters : body.widthMeters / 2;
+        const y = body.kind === 'can' ? body.radiusMeters : body.depthMeters / 2;
+        selectionFrame.position.copy(selected.position);
+        selectionFrame.rotation.z = selected.rotation.z;
+        outline.box.min.set(-x, -y, 0);
+        outline.box.max.set(x, y, body.heightMeters);
+      } else {
+        selectionFrame.position.set(0, 0, 0);
+        selectionFrame.rotation.z = 0;
+        outline.box.setFromObject(selected);
+      }
       if (selection?.startsWith('mark-group:')) {
         for (const part of markingObjects) {
           if (objectKeys.get(part) === selection) outline.box.union(poseBounds.setFromObject(part));
