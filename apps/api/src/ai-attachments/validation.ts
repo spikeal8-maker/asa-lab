@@ -518,8 +518,10 @@ function validateJpeg(bytes: Buffer, limits: ImageLimits): { width: number; heig
         if (spectralEnd > 0 && !huffman.has(0x10 | ac)) imageInvalid();
         if (
           frameMarker === 0xc2 &&
-          ((spectralStart === 0 && ac !== 0) ||
-            (spectralStart > 0 && (dc !== 0 || component.progression[0] < 0)))
+          // Some progressive encoders repeat the active selector in the unused
+          // nibble (e.g. 0x11 on chroma scans). Only the active table is read.
+          ((spectralStart === 0 && ac !== 0 && ac !== dc) ||
+            (spectralStart > 0 && ((dc !== 0 && dc !== ac) || component.progression[0] < 0)))
         )
           imageInvalid();
         for (let coefficient = spectralStart; coefficient <= spectralEnd; coefficient += 1) {
