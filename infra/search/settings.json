@@ -1,7 +1,14 @@
 {
   "use_default_settings": {
     "engines": {
-      "keep_only": ["bing", "duckduckgo", "wikipedia", "bing images", "duckduckgo images"]
+      "keep_only": [
+        "bing",
+        "duckduckgo",
+        "wikipedia",
+        "bing images",
+        "duckduckgo images",
+        "google news"
+      ]
     }
   },
   "general": {
@@ -46,6 +53,10 @@
     },
     {
       "name": "duckduckgo images",
+      "disabled": false
+    },
+    {
+      "name": "google news",
       "disabled": false
     }
   ],

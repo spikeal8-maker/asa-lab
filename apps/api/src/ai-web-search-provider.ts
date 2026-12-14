@@ -84,8 +84,23 @@ export function parseSearxResults(
     const item = record(raw),
       url = publicWebUrl(item['url']);
     if (!url || seen.has(url)) continue;
-    seen.add(url);
     const title = plain(item['title'], 240) || new URL(url).hostname;
+    if (imageMode) {
+      const thumbnailUrl = searchThumbnailUrl(item['thumbnail_src']);
+      const originalUrl = publicWebUrl(item['img_src']);
+      const identity = originalUrl ?? thumbnailUrl;
+      // A later result from the same page can have a usable thumbnail.
+      if (!thumbnailUrl || !identity || seenImages.has(identity)) continue;
+      seenImages.add(identity);
+      images.push({
+        id: images.length + 1,
+        title,
+        sourceUrl: url,
+        thumbnailUrl,
+        ...(originalUrl ? { originalUrl } : {}),
+      });
+    }
+    seen.add(url);
     sources.push({
       id: sources.length + 1,
       title,
@@ -93,21 +108,6 @@ export function parseSearxResults(
       hostname: new URL(url).hostname,
       snippet: plain(item['content'], 1200),
     });
-    if (imageMode) {
-      const thumbnailUrl = searchThumbnailUrl(item['thumbnail_src']);
-      const originalUrl = publicWebUrl(item['img_src']);
-      const identity = originalUrl ?? thumbnailUrl;
-      if (thumbnailUrl && identity && !seenImages.has(identity)) {
-        seenImages.add(identity);
-        images.push({
-          id: images.length + 1,
-          title,
-          sourceUrl: url,
-          thumbnailUrl,
-          ...(originalUrl ? { originalUrl } : {}),
-        });
-      }
-    }
     if (!imageMode && sources.length === count) break;
   }
   if (!imageMode) return { sources: sources.slice(0, count), images };
@@ -406,7 +406,7 @@ export async function boundedWebResponse(response: Response, limit = MAX_BODY): 
 }
 
 export function googleNewsRequested(text: string) {
-  return /(?:google|гугл\p{L}*)\s+(?:news|новост\p{L}*)|новост\p{L}*\s+(?:в\s+)?(?:google|гугл\p{L}*)/iu.test(
+  return /(?:^|[^\p{L}\d])(?:(?:google|гугл\p{L}*)[\s-]+(?:news|новост\p{L}*)|новост\p{L}*[\s-]+(?:в\s+)?(?:google|гугл\p{L}*))(?![\p{L}\d])/iu.test(
     text,
   );
 }
@@ -469,19 +469,31 @@ export class FreeInternetProvider {
     if (!this.searchBase) throw new AiWebProviderError();
     const url = new URL('search', this.searchBase);
     const googleNews = !images && googleNewsRequested(query);
+    const engines = images
+      ? ['bing images', 'duckduckgo images']
+      : googleNews
+        ? ['google news']
+        : ['bing', 'duckduckgo', 'wikipedia'];
+    // The chat may prepend a routing marker to the model's topic.
+    const topic = googleNews ? query.replace(/^Google News\s+/iu, '').trim() : query;
     url.search = new URLSearchParams({
-      q: query,
+      q: topic || query,
       format: 'json',
       language: 'ru-RU',
       safesearch: '2',
       categories: images ? 'images' : googleNews ? 'news' : 'general',
-      engines: images
-        ? 'bing images,duckduckgo images'
-        : googleNews
-          ? 'google news'
-          : 'bing,duckduckgo,wikipedia',
+      engines: engines.join(','),
     }).toString();
-    return parseSearxResults(await this.json(await this.response(url.href, signal)), images, limit);
+    const payload = record(await this.json(await this.response(url.href, signal)));
+    const result = parseSearxResults(payload, images, limit);
+    const failed = payload['unresponsive_engines'];
+    if (
+      !result.sources.length &&
+      Array.isArray(failed) &&
+      engines.every((name) => failed.some((entry) => Array.isArray(entry) && entry[0] === name))
+    )
+      throw new AiWebProviderError();
+    return result;
   }
   async weather(
     cityInput: string,
