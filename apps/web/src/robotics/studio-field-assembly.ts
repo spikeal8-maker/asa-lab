@@ -1,3 +1,4 @@
+import { EV3_PARK_ANGLE } from './studio-ev3-preview';
 import { studioRobotGeometry, type StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import { InstancedMesh, Matrix4, Vector3, type Group } from 'three';
 import { disposeStudioModel } from './studio-model-resources';
@@ -55,7 +56,7 @@ async function buildTemplate(assembly: StudioAssemblyDocument): Promise<Template
     let model: Group;
     try {
       model = (await lease.ready).clone(true);
-      poseStudioEv3Lift(model, 0);
+      poseStudioEv3Lift(model, EV3_PARK_ANGLE);
       model.applyMatrix4(ev3ToField);
     } catch (error) {
       lease.release();

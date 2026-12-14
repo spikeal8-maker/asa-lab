@@ -6,6 +6,9 @@ import type {
 } from '@asa-lab/robotics/world-document';
 import { integrateRoboticsPose } from '@asa-lab/robotics/world-physics';
 
+// Park the fork folded toward the brick in both assembly and field views.
+export const EV3_PARK_ANGLE = 105;
+
 const wheelRadius = 0.028;
 const wheelTrack = 0.1312;
 const sensorForward = 0.04179;

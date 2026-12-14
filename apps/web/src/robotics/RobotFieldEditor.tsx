@@ -5,6 +5,7 @@ import { StudioFieldThumbnail } from './StudioFieldThumbnail';
 import { FieldPanelIcon } from './FieldPanelIcon';
 import { StudioIcon } from './StudioIcon';
 import {
+  CatalogPreview,
   InspectorGrip,
   StudioFieldOptions,
   StudioObjectCard,
@@ -595,6 +596,13 @@ export function RobotFieldEditor({
   const [selection, setSelection] = useState<RoboticsObjectKey | null>(null);
   const [objectEditorOpen, setObjectEditorOpen] = useState(false);
   const [dockTab, setDockTab] = useState<'objects' | 'tracks' | 'properties' | 'field'>('objects');
+  const [spinning, setSpinning] = useState<string>();
+  const hoverTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
+  function stopSpin() {
+    window.clearTimeout(hoverTimer.current);
+    setSpinning(undefined);
+  }
   const [catalogVariant, setCatalogVariant] = useState<FieldCatalogItem>();
   const [previewItem, setPreviewItem] = useState<FieldCatalogItem>();
   const pickedItem = physicalItem(world, selection);
@@ -2427,6 +2435,15 @@ export function RobotFieldEditor({
               aria-label="Полотно поля"
               data-pan={observation || pan || cameraControl.spacePressed}
               data-camera-gesturing={cameraControl.gesturing}
+              onPointerDownCapture={(event) => {
+                if (studioMode && topView && event.button === 2 && tool === 'select') {
+                  event.preventDefault();
+                  changeFieldView('orbit');
+                }
+              }}
+              onContextMenu={(event) => {
+                if (studioMode && tool === 'select') event.preventDefault();
+              }}
               onPointerEnter={cameraControl.enter}
               onPointerLeave={() => {
                 cameraControl.leave();
@@ -3224,6 +3241,21 @@ export function RobotFieldEditor({
                           key={card.id}
                           type="button"
                           className="robotics-field-palette-card"
+                          onPointerEnter={(event) => {
+                            stopSpin();
+                            if (
+                              event.pointerType === 'mouse' &&
+                              variant?.studio &&
+                              !running &&
+                              !matchMedia('(prefers-reduced-motion: reduce)').matches
+                            )
+                              hoverTimer.current = window.setTimeout(
+                                () => setSpinning(card.id),
+                                230,
+                              );
+                          }}
+                          onPointerLeave={stopSpin}
+                          onPointerDown={stopSpin}
                           data-robotics-palette-tool={card.id}
                           data-palette-kind={kind}
                           aria-label={card.label}
@@ -3295,6 +3327,9 @@ export function RobotFieldEditor({
                           }}
                         >
                           <span className="robotics-field-palette-art">
+                            {spinning === card.id && variant && active && !running && (
+                              <CatalogPreview item={variant} thumbnail />
+                            )}
                             {frame ? (
                               <span className="studio-field-atlas">
                                 <img

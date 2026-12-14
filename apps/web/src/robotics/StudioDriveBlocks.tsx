@@ -472,7 +472,7 @@ export const StudioDriveBlocks = forwardRef<
   const [slot, setSlot] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [command, setCommand] = useState<Command>(arm ? 'lesson_joint_set' : 'robot_motors');
-  const [palette, setPalette] = useState<Category | null>(null);
+  const [palette, setPalette] = useState<Category | null>('Движение');
   const [selected, setSelected] = useState<Category>('Движение');
   const [notice, setNotice] = useState('');
   const available = choices.filter(
@@ -559,7 +559,6 @@ export const StudioDriveBlocks = forwardRef<
     if (readOnly) return;
     setCommand(type);
     if (isAssignment(type)) setTarget('robot_start');
-    setPalette(null);
     if (isValue(type)) {
       if (menu.current) menu.current.open = true;
       return;
@@ -574,6 +573,7 @@ export const StudioDriveBlocks = forwardRef<
       media: new URL('.', new URL(scratchZoomInUrl, document.baseURI)).href,
       scratchTheme: Scratch.ScratchBlocksTheme.CLASSIC,
       theme: ARDUINO_SCRATCH_THEME,
+      toolboxPosition: 'end',
       toolbox: { kind: 'flyoutToolbox', contents: [] },
       trashcan: true,
       sounds: false,
@@ -589,7 +589,6 @@ export const StudioDriveBlocks = forwardRef<
     workspace.current = board;
     const flyout = board.getFlyout();
     flyout?.setVisible(false);
-    setPalette(null);
     restore(board, latest.current.value);
     const paletteBoard = flyout?.getWorkspace();
     const activate = (event: Scratch.Events.Abstract) => {
@@ -608,7 +607,11 @@ export const StudioDriveBlocks = forwardRef<
     const layout = () => {
       if (workspace.current !== board || !element.clientWidth || !element.clientHeight) return;
       const previous = loopAnchor.current;
-      loopAnchor.current = layoutHats(board, element.clientWidth, previous);
+      loopAnchor.current = layoutHats(
+        board,
+        element.clientWidth - (flyout?.getWidth() ?? 0),
+        previous,
+      );
       const stacked = (previous.x === 22) !== (loopAnchor.current.x === 22);
       if (!fitted || stacked) {
         const bounds = board.getBlocksBoundingBox();
@@ -617,12 +620,6 @@ export const StudioDriveBlocks = forwardRef<
       }
     };
     const publish = (event: Scratch.Events.Abstract) => {
-      // The visible flyout is itself a delete target over the two initial hats.
-      // Hide it as soon as the clone is dragged, leaving ordinary taps intact.
-      if (event instanceof Scratch.Events.BlockDrag && event.isStart && flyout?.isVisible()) {
-        flyout.setVisible(false);
-        setPalette(null);
-      }
       if (
         !event.isUiEvent &&
         workspace.current === board &&
@@ -659,7 +656,6 @@ export const StudioDriveBlocks = forwardRef<
     if (readOnly) {
       board.cancelCurrentGesture();
       board.hideChaff();
-      setPalette(null);
       if (menu.current) menu.current.open = false;
     }
     board.setIsReadOnly(readOnly);
@@ -673,7 +669,11 @@ export const StudioDriveBlocks = forwardRef<
       // Loading an example can change both stack widths without resizing the host.
       void Scratch.renderManagement.finishQueuedRenders().then(() => {
         if (workspace.current === board && host.current)
-          loopAnchor.current = layoutHats(board, host.current.clientWidth, loopAnchor.current);
+          loopAnchor.current = layoutHats(
+            board,
+            host.current.clientWidth - (board.getFlyout()?.getWidth() ?? 0),
+            loopAnchor.current,
+          );
       });
     }
   }, [value]);
@@ -691,7 +691,7 @@ export const StudioDriveBlocks = forwardRef<
   useLayoutEffect(() => {
     const flyout = workspace.current?.getFlyout();
     if (!flyout) return;
-    if (readOnly || !palette) {
+    if (!palette) {
       flyout.setVisible(false);
       return;
     }
@@ -701,11 +701,18 @@ export const StudioDriveBlocks = forwardRef<
         .map(([type]) => ({ kind: 'block', ...blockTemplate(type) })),
     );
     flyout.setVisible(true);
+    const panel = host.current?.querySelector<SVGElement>(
+      '.blocklyFlyout:not(.blocklyTrashcanFlyout)',
+    );
+    if (panel) {
+      panel.style.pointerEvents = readOnly ? 'none' : '';
+      panel.toggleAttribute('inert', readOnly);
+    }
     const items = flyout.getWorkspace();
     for (const block of items.getTopBlocks(false)) {
       const node = block.getSvgRoot();
       node.setAttribute('data-studio-command', block.type);
-      node.setAttribute('tabindex', '0');
+      node.setAttribute('tabindex', readOnly ? '-1' : '0');
       node.setAttribute('role', 'button');
       node.setAttribute('aria-label', 'Добавить блок «' + block.toString(90) + '»');
     }
@@ -756,13 +763,9 @@ export const StudioDriveBlocks = forwardRef<
   function togglePalette(category: Category) {
     const flyout = workspace.current?.getFlyout();
     if (!flyout || readOnly) return;
-    if (palette === category) {
-      setPalette(null);
-    } else {
-      if (menu.current) menu.current.open = false;
-      setSelected(category);
-      setPalette(category);
-    }
+    if (menu.current) menu.current.open = false;
+    setSelected(category);
+    setPalette(category);
   }
 
   return (
@@ -771,7 +774,6 @@ export const StudioDriveBlocks = forwardRef<
       aria-label="Блоки робота"
       onKeyDownCapture={(event) => {
         if (event.key === 'Escape') {
-          setPalette(null);
           if (menu.current) menu.current.open = false;
         }
         if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof Element) {
@@ -790,7 +792,7 @@ export const StudioDriveBlocks = forwardRef<
           ref={menu}
           onToggle={(event) => {
             setMenuOpen(event.currentTarget.open);
-            if (event.currentTarget.open) setPalette(null);
+            setPalette(event.currentTarget.open ? null : selected);
           }}
         >
           <summary

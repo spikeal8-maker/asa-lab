@@ -1,3 +1,4 @@
+import { AsaLabWordmark } from '../brand/AsaLabBrand';
 import { openStudioTask } from './studio-lessons';
 import {
   usesStudioLesson,
@@ -202,14 +203,23 @@ export function RoboticsHeader({
 }: RoboticsHeaderProps): JSX.Element {
   const skipNextTitleBlur = useRef(false);
   const help = useRef<HTMLDialogElement>(null);
-  const brand = (
-    <>
-      <StudioIcon className="workbench-brand-mark" name="cube" />
-      <span className="workbench-brand-name">
-        <span>ASA</span> LAB
-      </span>
-    </>
-  );
+  const brand = <AsaLabWordmark compact />;
+  useEffect(() => {
+    if (!navigation) return;
+    const shortcut = (event: KeyboardEvent) => {
+      if (
+        !(event.ctrlKey || event.metaKey) ||
+        event.code !== 'KeyS' ||
+        event.altKey ||
+        event.shiftKey
+      )
+        return;
+      event.preventDefault();
+      if (!event.repeat && !navigation.disabled && statusKind !== 'saving') onSave();
+    };
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [navigation, onSave, statusKind]);
   const navItems = navigation
     ? [
         { id: 'home', label: 'Главная', activate: navigation.onHome },
@@ -310,10 +320,18 @@ export function RoboticsHeader({
         type="button"
         className={'robotics-header-save is-' + statusKind}
         data-save-state={statusKind}
-        disabled={statusKind === 'saving' || (navigation?.disabled ?? false)}
+        disabled={
+          navigation ? navigation.disabled || statusKind !== 'error' : statusKind === 'saving'
+        }
         onClick={onSave}
         aria-label="Сохранить"
-        title={statusDetail ? statusLabel + ': ' + statusDetail : statusLabel}
+        title={
+          navigation && statusKind !== 'error'
+            ? 'Автосохранение раз в минуту. Сохранить сейчас — Ctrl+S или ⌘S'
+            : statusDetail
+              ? statusLabel + ': ' + statusDetail
+              : statusLabel
+        }
       >
         <SaveIcon />
         <span>{statusKind === 'saving' ? 'Сохраняем…' : 'Сохранить'}</span>

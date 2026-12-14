@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RoboticsWorldDocument } from '@asa-lab/robotics/world-document';
 import { StudioIcon } from './StudioIcon';
-import { ev3SensorPoint, sampleEv3Floor, stepEv3Preview } from './studio-ev3-preview';
+import {
+  EV3_PARK_ANGLE,
+  ev3SensorPoint,
+  sampleEv3Floor,
+  stepEv3Preview,
+} from './studio-ev3-preview';
 
 const wheelStep = 45;
 const firstRepeatDelay = 160;
@@ -120,10 +125,10 @@ export function StudioEv3Preview({
   const [drive, setDrive] = useState({ pose: world.initialPose, bDegrees: 0, cDegrees: 0 });
   const driveRef = useRef(drive);
   const { pose, bDegrees, cDegrees } = drive;
-  const [lift, setLift] = useState(0);
+  const [lift, setLift] = useState<number>(EV3_PARK_ANGLE);
   useEffect(() => {
     rotateWheels(0, 0);
-    rotateLift(0);
+    rotateLift(EV3_PARK_ANGLE);
   }, [rotateWheels, rotateLift]);
   const { field } = world;
 
@@ -192,7 +197,7 @@ export function StudioEv3Preview({
         <input
           type="range"
           min={0}
-          max={90}
+          max={EV3_PARK_ANGLE}
           value={lift}
           disabled={running}
           aria-label="Угол захвата EV3"
@@ -204,7 +209,7 @@ export function StudioEv3Preview({
         />
         <span className="studio-range-scale" aria-hidden="true">
           <span>0°</span>
-          <span>90°</span>
+          <span>{EV3_PARK_ANGLE}°</span>
         </span>
       </label>
     </section>

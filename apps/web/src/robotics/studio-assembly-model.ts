@@ -1,3 +1,4 @@
+import { EV3_PARK_ANGLE } from './studio-ev3-preview';
 import * as THREE from 'three';
 import type { RoboticsWorldState } from './world';
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
@@ -215,7 +216,7 @@ export class StudioAssemblyViewport {
   private readonly resizeObserver: ResizeObserver;
   private wheelObservation: RoboticsWorldState | undefined;
   private wheelTravel: [number, number] = [0, 0];
-  private liftDegrees = 0;
+  private liftDegrees: number = EV3_PARK_ANGLE;
   private ev3Lease: ReturnType<typeof acquireStudioEv3> | undefined;
   private readonly loaders = new Map<RoverPresetId, Promise<THREE.Group>>();
   private readonly assets = new Set<THREE.Group>();

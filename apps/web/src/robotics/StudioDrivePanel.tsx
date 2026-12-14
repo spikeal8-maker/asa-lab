@@ -130,6 +130,7 @@ export const StudioDrivePanel = forwardRef<
 ) {
   const inputId = useId();
   const errorId = useId();
+  const editor = useRef<HTMLTextAreaElement>(null);
   const gutter = useRef<HTMLPreElement>(null);
   const blocks = useRef<StudioBlocksHandle>(null);
   const mode = program.mode ?? 'python';
@@ -146,6 +147,32 @@ export const StudioDrivePanel = forwardRef<
         : showS3
           ? ev3Commands
           : commands;
+  function insertCommand(code: string) {
+    const target = editor.current;
+    if (!target || running || mode === 'blocks') return;
+    const firstBody =
+      mode === 'python'
+        ? /def (?:loop|setup)\(\):\n[ \t]+/.exec(source)
+        : /void (?:loop|setup)\(\)\s*\{\n[ \t]*/.exec(source);
+    const initial = target.selectionStart === 0 && target.selectionEnd === 0 && firstBody;
+    const start = initial ? initial.index + initial[0].length : target.selectionStart;
+    const before = source.slice(0, start);
+    const indent = before.slice(before.lastIndexOf('\n') + 1).match(/^\s*/)?.[0] ?? '';
+    const snippet = code.endsWith(':') ? code + '\n' + indent + '    motors.stop()' : code;
+    const addition = snippet + '\n' + indent;
+    const next = before + addition + source.slice(Math.max(start, target.selectionEnd));
+    if (next.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH) return;
+    onChange({
+      ...program,
+      ...(mode === 'cpp'
+        ? { cppEdited: true, cppSource: next }
+        : { pythonEdited: true, source: next }),
+    });
+    target.focus();
+    requestAnimationFrame(() =>
+      target.setSelectionRange(before.length + addition.length, before.length + addition.length),
+    );
+  }
   const [tool, setTool] = useState<Tool | null>(null);
   const dockId = useId();
   const lastTrigger = useRef<HTMLButtonElement | null>(null);
@@ -375,6 +402,17 @@ export const StudioDrivePanel = forwardRef<
             </pre>
             <textarea
               id={inputId}
+              ref={editor}
+              onDragOver={(event) => {
+                if (event.dataTransfer.types.includes('application/x-asa-command'))
+                  event.preventDefault();
+              }}
+              onDrop={(event) => {
+                const code = event.dataTransfer.getData('application/x-asa-command');
+                if (!code) return;
+                event.preventDefault();
+                if (reference.some(([command]) => command === code)) insertCommand(code);
+              }}
               value={source}
               onChange={(event) =>
                 onChange({
@@ -434,7 +472,23 @@ export const StudioDrivePanel = forwardRef<
           {reference.map(([code, description]) => (
             <div key={code}>
               <dt>
-                <code>{code}</code>
+                {mode === 'blocks' ? (
+                  <code>{code}</code>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={running}
+                    draggable={!running}
+                    onDragStart={(event) => {
+                      event.dataTransfer.setData('application/x-asa-command', code);
+                      event.dataTransfer.effectAllowed = 'copy';
+                    }}
+                    title={'Вставить в позицию курсора. ' + description}
+                    onClick={() => insertCommand(code)}
+                  >
+                    <code>{code}</code>
+                  </button>
+                )}
               </dt>
               <dd>{description}</dd>
             </div>

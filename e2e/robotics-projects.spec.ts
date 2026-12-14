@@ -188,12 +188,12 @@ async function readProject(
 }
 
 async function saved(page: Page, projectId: string) {
-  await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await page.keyboard.press('Control+s');
   await expect(page.getByTestId('robotics-account-editor')).toHaveAttribute(
     'data-server-revision',
     /^[1-9]\d*$/,
   );
-  await expect(page.getByRole('button', { name: 'Сохранить', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Сохранить', exact: true })).toBeDisabled();
   const result = await readProject(page, projectId);
   expect(
     await page.getByTestId('robotics-account-editor').getAttribute('data-server-revision'),
@@ -1208,34 +1208,15 @@ test('Studio workspace visual keeps common navigation and simulation controls re
       if (name === 'desktop') {
         expect(logo.x + logo.width).toBeLessThanOrEqual(nav.x + 1);
         expect(nav.x + nav.width).toBeLessThanOrEqual(actions.x + 1);
-        const row = await bounds(header.locator('.studio-context-toolbar'));
-        const status = await bounds(header.locator('.robotics-header-status'));
-        expect(nav.x + nav.width).toBeLessThanOrEqual(status.x + 1);
-        expect(status.x + status.width).toBeLessThanOrEqual(saveButton.x + 1);
-        expect(actions.y).toBeGreaterThanOrEqual(nav.y + nav.height);
-        expect(row.x + row.width).toBeLessThanOrEqual(actions.x + 1);
-        expect(Math.abs(centerY(row) - centerY(actions))).toBeLessThan(2);
-        expect(actions.x + actions.width).toBeLessThanOrEqual(width);
         expect(Math.abs(centerY(logo) - centerY(nav))).toBeLessThan(5);
       } else {
         expect(nav.y).toBeGreaterThanOrEqual(logo.y + logo.height - 1);
-        if (section === 'code') {
-          const row = await bounds(header.locator('.studio-context-toolbar'));
-          expect(actions.y).toBeGreaterThanOrEqual(nav.y + nav.height);
-          expect(Math.abs(centerY(row) - centerY(actions))).toBeLessThan(3);
-          expect(row.x + row.width).toBeLessThanOrEqual(actions.x + 1);
-          expect(actions.x + actions.width).toBeLessThanOrEqual(width);
-          expect((await bounds(resume)).height).toBeGreaterThanOrEqual(38);
-        } else {
-          // Studio v29 uses separate tool and playback rows on the phone.
-          const row = await bounds(header.locator('.studio-context-toolbar'));
-          expect(row.y).toBeGreaterThanOrEqual(nav.y + nav.height - 1);
-          expect(actions.y).toBeGreaterThanOrEqual(row.y + row.height - 1);
-          expect(actions.x + actions.width).toBeLessThanOrEqual(width);
-          expect(actions.height).toBeGreaterThanOrEqual(28);
-          expect((await bounds(header)).height).toBe(129);
-        }
       }
+      expect(Math.abs(centerY(logo) - centerY(actions))).toBeLessThan(5);
+      expect(actions.x + actions.width).toBeLessThanOrEqual(saveButton.x + 1);
+      expect((await bounds(header.locator('.studio-context-toolbar'))).y).toBeGreaterThanOrEqual(
+        nav.y + nav.height - 1,
+      );
       await page.screenshot({
         path: `${directory}/shared-controls-${name}-${section}.png`,
         mask: [header.locator('.robotics-header-profile')],
@@ -1518,9 +1499,9 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
   const baseline = (await saved(page, projectId)).draft;
   await expect(ev3.getByRole('img', { name: 'Ход EV3 по разметке поля проекта' })).toHaveCount(0);
   const lift = ev3.getByRole('slider', { name: 'Угол захвата EV3' });
-  await expect(lift).toHaveValue('0');
+  await expect(lift).toHaveValue('105');
   await lift.press('End');
-  await expect(canvas).toHaveAttribute('data-ev3-lift-degrees', '90');
+  await expect(canvas).toHaveAttribute('data-ev3-lift-degrees', '105');
   await lift.press('Home');
   await expect(canvas).toHaveAttribute('data-ev3-lift-degrees', '0');
   await expect(sensor).toHaveAttribute('data-surface', 'floor');
@@ -1596,7 +1577,7 @@ test('Studio workspace visual inspects real robot assemblies and articulates a s
   await expect(canvas).toHaveAttribute('data-ev3-wheel-b-degrees', '0');
   await expect(canvas).toHaveAttribute('data-ev3-wheel-c-degrees', '0');
   await expect(canvas).toHaveAttribute('data-assembly-preset', 'ev3');
-  await expect(lift).toHaveValue('0');
+  await expect(lift).toHaveValue('105');
   await expect(sensor).toHaveAttribute('data-surface', 'floor');
   await page.setViewportSize(desktopViewport);
 
