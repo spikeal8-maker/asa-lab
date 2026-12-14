@@ -180,6 +180,9 @@ export function StudioInstruments({ assembly, state, distance, field }: Instrume
                     Груз<b>{motorValue(grip.massKg * 1000)} г</b>
                   </p>
                   <p>
+                    Нагрузка<b>{motorValue(grip.requiredN, 2)} Н</b>
+                  </p>
+                  <p>
                     Предел удержания<b>{motorValue(grip.forceN, 2)} Н</b>
                   </p>
                 </>

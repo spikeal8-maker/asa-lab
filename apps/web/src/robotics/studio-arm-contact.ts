@@ -1,3 +1,4 @@
+import { STUDIO_ARM_TOOLS } from '@asa-lab/robotics/document';
 import type { RoboticsWorldState } from './world';
 import type { RoboticsProject } from './robotics-project';
 import { getManipulatorPose, type ArmConfig } from './studio-arm-model.js';
@@ -5,9 +6,11 @@ import { getManipulatorPose, type ArmConfig } from './studio-arm-model.js';
 // The pads, cup and tip use the same TCP as the drawing. Tabletop approximation:
 // vertical gravity, horizontal slip and impact, no stacking or 3D tumbling.
 const gravity = 9.81;
+type Grip = NonNullable<RoboticsWorldState['grasp']>;
 export function armTable({ world }: RoboticsProject) {
   const items = new Map(world.field.bodies?.map((body) => [body.id, body]));
   let missed: string | undefined;
+  let dropped: Grip | undefined;
   let held:
     | {
         id: string;
@@ -18,6 +21,9 @@ export function armTable({ world }: RoboticsProject) {
         dz: number;
         heading: number;
         gripYaw: number;
+        ax: number;
+        ay: number;
+        az: number;
       }
     | undefined;
   const falling = new Map<string, number>();
@@ -38,7 +44,9 @@ export function armTable({ world }: RoboticsProject) {
     const suction = arm.tool === 'suction';
     const vacuum = suction && arm.toolActive;
     const gap = 0.006 + 0.06 * arm.gripper;
-    let grasp: NonNullable<RoboticsWorldState['grasp']> = { massKg: 0, forceN: 0, overload: false };
+    const rating = STUDIO_ARM_TOOLS.find((t) => t.id === arm.tool)!.maxMass * gravity;
+    if (suction ? !vacuum : arm.tool !== 'gripper' || gap > previousGap) dropped = undefined;
+    let grasp: Grip = dropped ?? { massKg: 0, forceN: 0, requiredN: 0, overload: false };
     const bodies = state.bodies?.map((body) => {
       const shape = items.get(body.id);
       if (!shape || (shape.kind === 'box' && shape.fixed)) return body;
@@ -60,9 +68,10 @@ export function armTable({ world }: RoboticsProject) {
             Math.abs(dy * c - dx * s) <= shape.depthMeters / 2 - (suction ? 0.008 : 0);
       // A nominal 8 kPa pressure difference on a 16 mm cup, or two
       // 3 N pads limited by Coulomb friction. Limits are estimates.
-      const support = suction
-        ? 8000 * Math.PI * 0.008 ** 2
-        : 2 * 3 * shape.contactFrictionCoefficient;
+      const support = Math.min(
+        rating,
+        suction ? 8000 * Math.PI * 0.008 ** 2 : 2 * 3 * shape.contactFrictionCoefficient,
+      );
       const weight = shape.massKg * gravity;
       const closing =
         arm.tool === 'gripper' &&
@@ -75,6 +84,7 @@ export function armTable({ world }: RoboticsProject) {
         missed === body.id && (suction ? vacuum : arm.tool === 'gripper' && gap <= span);
       if (
         !held &&
+        !dropped &&
         centered &&
         touching &&
         ((vacuum && !previousVacuum) || closing || failedContact)
@@ -84,6 +94,7 @@ export function armTable({ world }: RoboticsProject) {
         grasp = {
           massKg: shape.massKg,
           forceN: support,
+          requiredN: weight,
           overload,
           ...(overload && !suction ? { opening: (span - 0.006) / 0.06 } : {}),
         };
@@ -97,6 +108,9 @@ export function armTable({ world }: RoboticsProject) {
             dz: z - tcp.y,
             heading: body.headingRadians,
             gripYaw: yaw,
+            ax: 0,
+            ay: 0,
+            az: 0,
           };
       }
       if (held?.id === body.id) {
@@ -108,23 +122,38 @@ export function armTable({ world }: RoboticsProject) {
           const vx = dt ? (nx - body.xMeters) / dt : 0,
             vy = dt ? (ny - body.yMeters) / dt : 0;
           const vz = dt ? (nz - z) / dt : 0;
-          falling.set(body.id, vz);
-          grasp = {
-            id: body.id,
-            massKg: shape.massKg,
-            forceN: support,
-            overload: false,
-            ...(!suction ? { opening: (held.opening - 0.006) / 0.06 } : {}),
-          };
-          return {
-            ...body,
-            xMeters: nx,
-            yMeters: ny,
-            headingRadians: held.heading + turn,
-            elevationMeters: nz,
-            velocityXMetersPerSecond: vx,
-            velocityYMetersPerSecond: vy,
-          };
+          // Estimate contact acceleration over 40 ms of pad/cup compliance.
+          // This filters discontinuous keyframe velocities on the 5 ms clock.
+          const gain = dt > 0 ? -Math.expm1(-dt / 0.04) : 0;
+          if (dt > 0) {
+            held.ax += gain * ((vx - body.velocityXMetersPerSecond) / dt - held.ax);
+            held.ay += gain * ((vy - body.velocityYMetersPerSecond) / dt - held.ay);
+            held.az += gain * ((vz - (falling.get(body.id) ?? 0)) / dt - held.az);
+          }
+          const requiredN = shape.massKg * Math.hypot(held.ax, held.ay, gravity + held.az);
+          if (requiredN <= support) {
+            falling.set(body.id, vz);
+            grasp = {
+              id: body.id,
+              massKg: shape.massKg,
+              forceN: support,
+              requiredN,
+              overload: false,
+              ...(!suction ? { opening: (held.opening - 0.006) / 0.06 } : {}),
+            };
+            return {
+              ...body,
+              xMeters: nx,
+              yMeters: ny,
+              headingRadians: held.heading + turn,
+              elevationMeters: nz,
+              velocityXMetersPerSecond: vx,
+              velocityYMetersPerSecond: vy,
+            };
+          }
+          // Retain the last free velocity and keep the peak visible until
+          // the jaws reopen or the vacuum is turned off.
+          dropped = grasp = { massKg: shape.massKg, forceN: support, requiredN, overload: true };
         }
         held = undefined;
       }

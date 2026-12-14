@@ -108,6 +108,8 @@ export function stepFork(angle: number, target: number, mass: number, seconds: n
   return {
     degrees: Math.abs(target - degrees) < 0.05 ? target : degrees,
     torqueNm: holding,
-    blocked: loadNm >= stall && direction >= 0,
+    // The torque curve approaches stall asymptotically. Report a stall if
+    // another half-second of motion would be smaller than our 0.05° tolerance.
+    blocked: direction >= 0 && (loadNm >= stall || (target - degrees > 0.05 && allowed < 0.1)),
   };
 }

@@ -9,7 +9,9 @@ import {
   type StudioAssemblyDocument,
 } from '@asa-lab/robotics/document';
 import { createMechanicalSession, mechanicalError } from '../use-mechanical-playback';
-import { createStudioEmptyField } from '../world';
+import { createStudioEmptyField, createRoboticsWorldState } from '../world';
+import { createManipulatorConfig, getManipulatorPose } from '../studio-arm-model.js';
+import { armTable } from '../studio-arm-contact';
 import { toRoboticsWebProject } from '../robotics-project';
 
 function project(assembly: StudioAssemblyDocument) {
@@ -241,6 +243,25 @@ describe('Dynamic EV3 chassis and geared fork', () => {
     });
     expect(() => trial('motors.lift(106)')).toThrow(/105/);
   });
+  it('detects an equilibrium below target and recovers when the lift reverses', () => {
+    const run = trial(
+      'motors.lift(0)\nwait(0.5)\nmotors.lift(70)\nwait(2.5)\nmotors.lift(0)\nwait(0.5)',
+      0.15,
+    );
+    const rising = run(600000).state.drive!.lift!;
+    expect(rising.degrees).toBeGreaterThan(0);
+    expect(rising.blocked).toBe(false);
+    const stalled = run(2950000).state.drive!.lift!;
+    expect(stalled.degrees).toBeGreaterThan(rising.degrees);
+    expect(stalled.degrees).toBeLessThan(stalled.target);
+    expect(stalled.torqueNm).toBeCloseTo(0.12, 4);
+    expect(stalled.blocked).toBe(true);
+    expect(run(3050000).state.drive!.lift!.blocked).toBe(false);
+    expect(run(3600000).state.drive!.lift).toMatchObject({ degrees: 0, loadKg: 0, blocked: false });
+    const stopped = trial('motors.lift(0)\nwait(0.5)\nmotors.lift(70)', 0.15)(4000000);
+    expect(stopped.finished).toBe(true);
+    expect(stopped.state.haltReason).toBeNull();
+  });
   it('reports travel, slip and shaft power independently from the speed request', () => {
     const full = 'motors.wheels(100, 100)\nwait(5)';
     const road = trial(full);
@@ -258,5 +279,68 @@ describe('Dynamic EV3 chassis and geared fork', () => {
     expect(wall.drive!.left.powerW).toBeCloseTo(
       (wall.drive!.left.torqueNm * wall.drive!.left.rpm * Math.PI) / 30,
     );
+  });
+});
+
+describe('Load at the moving tool centre', () => {
+  function pick(tool: 'gripper' | 'suction', massKg: number) {
+    const base = project({ version: 1, selected: 'arm-parallel', arms: {} });
+    const blank = createStudioEmptyField();
+    const shoulder = tool === 'suction' ? 70 : 56;
+    const pose = (delta: number) => ({
+      ...createManipulatorConfig('arm-parallel'),
+      tool,
+      toolActive: true,
+      angles: [0, shoulder - delta, 0, 0],
+      gripper: 0.1,
+    });
+    const { tcp } = getManipulatorPose({ manipulator: pose(0) });
+    const world = {
+      ...blank,
+      initialPose: { xMeters: 0.6, yMeters: 0.5, headingRadians: 0 },
+      field: {
+        ...blank.field,
+        bodies: [
+          {
+            id: 'load',
+            kind: 'box' as const,
+            widthMeters: 0.04,
+            depthMeters: 0.04,
+            heightMeters: 0.04,
+            massKg,
+            xMeters: 0.6 - tcp.z,
+            yMeters: 0.5 - tcp.x,
+            headingRadians: 0,
+            contactFrictionCoefficient: 0.9,
+            slidingFrictionCoefficient: 0.3,
+            restitution: 0,
+          },
+        ],
+      },
+    };
+    const update = armTable({ ...base, world });
+    let state = createRoboticsWorldState(world);
+    return (delta: number) => (state = update(state, pose(delta), state.atMicroseconds + 5000));
+  }
+  it.each([
+    ['suction', 0.12],
+    ['gripper', 0.18],
+  ] as const)('respects the %s rating even on a high friction surface', (tool, limit) => {
+    expect(pick(tool, limit)(0).grasp?.id).toBe('load');
+    const tooHeavy = pick(tool, limit + 0.005)(0).grasp!;
+    expect(tooHeavy.overload).toBe(true);
+    expect(tooHeavy.id).toBeUndefined();
+    expect(tooHeavy.forceN).toBeCloseTo(limit * 9.81);
+  });
+  it('carries a near-limit load slowly but drops it on a sudden acceleration', () => {
+    const move = pick('gripper', 0.175);
+    expect(move(0).grasp?.id).toBe('load');
+    for (let i = 1; i <= 200; i++) expect(move(i * 0.02).grasp?.id).toBe('load');
+    const lost = move(4.5);
+    expect(lost.grasp?.overload).toBe(true);
+    expect(lost.grasp?.id).toBeUndefined();
+    expect(lost.bodies![0]!.elevationMeters).toBeGreaterThan(0);
+    for (let i = 0; i < 150; i++) move(4.5);
+    expect(move(4.5).bodies![0]!.elevationMeters).toBe(0);
   });
 });

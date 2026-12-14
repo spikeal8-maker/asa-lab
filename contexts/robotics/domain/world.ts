@@ -34,6 +34,7 @@ export interface RoboticsWorldState {
     id?: string;
     massKg: number;
     forceN: number;
+    requiredN: number;
     overload: boolean;
     opening?: number;
   };
