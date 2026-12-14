@@ -60,7 +60,8 @@ export function RoboticsNumberField({
       );
       return;
     }
-    if (Math.abs(parsed - value) < 1e-9) {
+    // Tabbing through a rounded display must not overwrite precise CAD dimensions.
+    if (parsed === rounded(value) || Math.abs(parsed - value) < 1e-9) {
       setError(null);
       onValidityChange?.(true);
       return;

@@ -189,7 +189,8 @@ export function createMechanicalSession(
     const sample = (index: number) => {
       if (
         rover?.parts?.lineSensor === null ||
-        index >= (model === 'ev3' ? 1 : (rover?.lineSensorCount ?? 2))
+        index >=
+          (model === 'ev3' ? (assembly.ev3S2 === false ? 1 : 2) : (rover?.lineSensorCount ?? 2))
       )
         throw Error('Для этой программы установите датчик линии № ' + (index + 1) + '.');
       const pose = state.pose,
@@ -198,7 +199,7 @@ export function createMechanicalSession(
       const side = ((rover?.lineSensorCount ?? 2) - 1 - 2 * index) * 0.012;
       const point =
         model === 'ev3'
-          ? ev3SensorPoint(pose)
+          ? ev3SensorPoint(pose, index)
           : {
               xMeters: pose.xMeters + Math.cos(a) * forward - Math.sin(a) * side,
               yMeters: pose.yMeters + Math.sin(a) * forward + Math.cos(a) * side,

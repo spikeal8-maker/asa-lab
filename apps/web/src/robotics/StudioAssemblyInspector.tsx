@@ -367,13 +367,32 @@ export function StudioAssemblyInspector({
     if (!active || !viewer || lost.current) return;
     let current = true;
     setStatus(null);
-    void viewer.display(id, arm, roverSettings, roverSlot ?? undefined, centerMass).catch(() => {
-      if (current && !lost.current) setStatus('model');
-    });
+    void viewer
+      .display(
+        id,
+        arm,
+        roverSettings,
+        roverSlot ?? undefined,
+        centerMass,
+        ...(id === 'ev3' ? [value.ev3S2] : []),
+      )
+      .catch(() => {
+        if (current && !lost.current) setStatus('model');
+      });
     return () => {
       current = false;
     };
-  }, [id, arm, active, loadAttempt, rendererAttempt, roverSettings, roverSlot, centerMass]);
+  }, [
+    id,
+    arm,
+    active,
+    loadAttempt,
+    rendererAttempt,
+    roverSettings,
+    roverSlot,
+    centerMass,
+    value.ev3S2,
+  ]);
 
   useEffect(() => {
     const viewer = viewport.current;
@@ -1287,6 +1306,8 @@ export function StudioAssemblyInspector({
           )}
           {active && id === 'ev3' && world && (
             <StudioEv3Preview
+              second={value.ev3S2 !== false}
+              onSecond={(ev3S2) => onCommit({ ...value, ev3S2 })}
               key={`${world.initialPose.xMeters}/${world.initialPose.yMeters}/${world.initialPose.headingRadians}`}
               world={world}
               rotateWheels={rotateWheels}

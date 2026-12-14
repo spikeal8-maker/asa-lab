@@ -193,7 +193,7 @@ async function saved(page: Page, projectId: string) {
     'data-server-revision',
     /^[1-9]\d*$/,
   );
-  await expect(page.getByRole('button', { name: 'Сохранить', exact: true })).toBeDisabled();
+  await expect(page.locator('.robotics-header-save')).toHaveAttribute('data-save-state', 'saved');
   const result = await readProject(page, projectId);
   expect(
     await page.getByTestId('robotics-account-editor').getAttribute('data-server-revision'),
@@ -1110,9 +1110,29 @@ test('Studio workspace visual matches the field and code layout on desktop and r
     'Комментарии',
   ]);
   await page.screenshot({ path: `${directory}/lab-program.png` });
+  // ASA branding and playback share the top row. The fixed block palette
+  // occupies the right edge and leaves both initial stacks visible.
+  const palette = await requireBox(
+    blocks.locator('.blocklyFlyout:not(.blocklyTrashcanFlyout)').first(),
+  );
+  expect(
+    Math.abs(palette.x + palette.width - geometry.program.x - geometry.program.width),
+  ).toBeLessThanOrEqual(3);
+  expect(palette.width).toBeGreaterThanOrEqual(200);
+  expect(geometry.start.x).toBeGreaterThanOrEqual(geometry.program.x);
+  expect(geometry.start.x + geometry.start.width).toBeLessThan(geometry.loop.x);
+  expect(geometry.loop.x + geometry.loop.width).toBeLessThan(palette.x);
+  expect(geometry.play.x).toBeGreaterThanOrEqual(navigation.x + navigation.width - 1);
+  expect(geometry.play.y + geometry.play.height).toBeLessThanOrEqual(toolbar.y + 2);
   for (const [key, box] of Object.entries(expected)) {
     geometry['reference-' + key] = box;
     for (const axis of ['x', 'y', 'width', 'height'] as const) {
+      // Keep v29 sizing. Position depends on the new header and palette.
+      if (
+        (key === 'navigation' && axis === 'x') ||
+        (key === 'play' && (axis === 'x' || axis === 'y'))
+      )
+        continue;
       expect(Math.abs(geometry[key]![axis] - box[axis]), key + ' ' + axis).toBeLessThanOrEqual(2);
     }
   }

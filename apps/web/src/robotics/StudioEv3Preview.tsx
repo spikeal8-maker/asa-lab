@@ -115,11 +115,15 @@ export function StudioEv3Preview({
   world,
   rotateWheels,
   rotateLift,
+  second,
+  onSecond,
   running,
 }: {
   world: RoboticsWorldDocument;
   rotateWheels: (bDegrees: number, cDegrees: number) => void;
   rotateLift: (degrees: number) => void;
+  second: boolean;
+  onSecond: (enabled: boolean) => void;
   running: boolean;
 }) {
   const [drive, setDrive] = useState({ pose: world.initialPose, bDegrees: 0, cDegrees: 0 });
@@ -132,15 +136,28 @@ export function StudioEv3Preview({
   }, [rotateWheels, rotateLift]);
   const { field } = world;
 
-  const result = sampleEv3Floor(field, ev3SensorPoint(pose));
-  const markNames = { line: 'Линия', curve: 'Кривая', area: 'Цветная зона' };
-  const reading =
-    result.kind === 'outside'
-      ? 'Вне поля'
-      : result.kind === 'floor'
-        ? 'Покрытие поля'
-        : (result.mark.label ?? markNames[result.mark.kind]);
+  function sensor(port: 2 | 3) {
+    const result = sampleEv3Floor(field, ev3SensorPoint(pose, port === 2 ? 1 : 0));
+    const markNames = { line: 'Линия', curve: 'Кривая', area: 'Цветная зона' };
+    const reading =
+      result.kind === 'outside'
+        ? 'Вне поля'
+        : result.kind === 'floor'
+          ? 'Покрытие поля'
+          : (result.mark.label ?? markNames[result.mark.kind]);
 
+    return (
+      <span>
+        S{port}{' '}
+        <output aria-label={`Цвет под датчиком S${port}`} data-surface={result.kind}>
+          {'color' in result && (
+            <i className="studio-ev3-preview-swatch" style={{ backgroundColor: result.color }} />
+          )}
+          {reading}
+        </output>
+      </span>
+    );
+  }
   function move(bDelta: number, cDelta: number) {
     const previous = driveRef.current;
     const next = {
@@ -177,20 +194,19 @@ export function StudioEv3Preview({
           <span>
             C <output aria-label="Угол колеса C">{Math.round(cDegrees)}°</output>
           </span>
-          <span>
-            S3{' '}
-            <output aria-label="Цвет под датчиком S3" data-surface={result.kind}>
-              {'color' in result && (
-                <i
-                  className="studio-ev3-preview-swatch"
-                  style={{ backgroundColor: result.color }}
-                />
-              )}
-              {reading}
-            </output>
-          </span>
+          {sensor(3)}
+          {second && sensor(2)}
         </div>
       </div>
+      <label>
+        <input
+          type="checkbox"
+          checked={second}
+          disabled={running}
+          onChange={(event) => onSecond(event.currentTarget.checked)}
+        />{' '}
+        Левый датчик линии · S2
+      </label>
       <label className="studio-arm-angle">
         <span>Захват EV3</span>
         <output>{lift}°</output>

@@ -61,7 +61,8 @@ The two stock four-knob gears represent the right-angle transmission.
 Part placement follows the illustrated assembly steps. A complete
 mechanical sweep under load has not been validated.
 
-This assembly leaves inputs 1 and 2 free. The touch sensor and gyro,
+Studio adds a removable mirrored second optical assembly on input 2.
+Input 1 stays free. The touch sensor and gyro,
 their dedicated mounts and cables are omitted. The stock outboard 4L
 axle through the left white arm remains part of the Driving Base.
 The right outboard color sensor turns toward the right wheel with its
@@ -71,8 +72,9 @@ motor. Motor A raises the fork, B and C drive the wheels, and ports 3
 and 4 serve Color and Ultrasonic, respectively. Cable paths approximate
 the reference routing. Studio programs drive B and C using kinematic
 wheel speeds and sample range from S4 on the field. The manual preview
-moves the wheels and fork and samples field markings below the S3
-optical anchor. No EV3 firmware or electrical drive model is included.
+moves the wheels and fork and samples field markings below both
+optical anchors. The Studio park angle is 105 degrees. Plug positions
+follow the measured socket centres and contact ledges. No EV3 firmware or electrical drive model is included.
 
 LEGO Education assembly references:
 https://education.lego.com/en-us/product-resources/mindstorms-ev3/downloads/building-instructions/
@@ -140,4 +142,4 @@ a list of the individual LDraw source file authors and licenses:
   node tools/robotics/build-ev3-45544.mjs <source-directory> <destination.glb> [file-credits.txt]
 
 Output SHA-256:
-  d8ee9373b57e56c94529d43bcb1ca08fbefe458870941ddfd6ea9ad6e2c6e79a
+  be0f3bdd9451e313de8139326a9c3844c2a91fe32581ae2ff024af2007655ad7

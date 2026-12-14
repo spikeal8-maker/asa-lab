@@ -24,7 +24,7 @@ interface Template {
 
 export function studioFieldKey(assembly: StudioAssemblyDocument): string {
   const { selected } = assembly;
-  if (selected === 'ev3') return selected;
+  if (selected === 'ev3') return assembly.ev3S2 === false ? 'ev3-single' : selected;
   if (selected === 'user' || selected === 'round') {
     // Exploding the inspector never changes the assembled field model.
     const options = { ...assembly.rovers?.[selected] };
@@ -57,6 +57,8 @@ async function buildTemplate(assembly: StudioAssemblyDocument): Promise<Template
     try {
       model = (await lease.ready).clone(true);
       poseStudioEv3Lift(model, EV3_PARK_ANGLE);
+      const s2 = model.getObjectByName('S2');
+      if (s2) s2.visible = assembly.ev3S2 !== false;
       model.applyMatrix4(ev3ToField);
     } catch (error) {
       lease.release();
