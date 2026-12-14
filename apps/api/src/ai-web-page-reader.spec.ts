@@ -102,10 +102,25 @@ describe('bounded public page reading', () => {
     ).toBeNull();
     expect(connect).toHaveBeenCalledTimes(1);
   });
+  it('extracts article text after a large inline script without sending the script to the model', async () => {
+    const article = 'News article. '.repeat(12).trim();
+    const html = '<script>' + 'a'.repeat(600000) + '</script><article>' + article + '</article>';
+    expect(
+      await readPublicPage('https://example.org', signal(), () => true, {
+        resolve,
+        transport: async () => ({
+          status: 200,
+          type: 'text/html; charset=utf-8',
+          body: Buffer.from(html),
+        }),
+      }),
+    ).toBe(article);
+  });
   it('rejects binary or oversized responses and already cancelled operations', async () => {
     for (const reply of [
       { status: 200, type: 'application/pdf', body },
       { status: 200, type: 'text/plain', body: Buffer.alloc(512 * 1024 + 1) },
+      { status: 200, type: 'text/html', body: Buffer.alloc(2 * 1024 * 1024 + 1) },
     ]) {
       expect(
         await readPublicPage('https://example.org', signal(), () => true, {

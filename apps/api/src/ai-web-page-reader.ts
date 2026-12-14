@@ -143,7 +143,10 @@ function imageAttribute(tag: string, name: string): string {
   ).exec(tag);
   return (match?.[1] ?? match?.[2] ?? match?.[3] ?? '').replace(/&amp;/gi, '&');
 }
-const MAX_BYTES = 512 * 1024;
+// News articles often include large inline styles and scripts. Keep the
+// download bounded independently from the much smaller model text limit.
+const pageByteLimit = (type: string) =>
+  /^text\/html(?:;|$)/i.test(type) ? 2 * 1024 * 1024 : 512 * 1024;
 let active = 0;
 
 /** Pin validated DNS to the actual TLS connection; never use ambient cookies/proxy or follow redirects implicitly. */
@@ -153,7 +156,6 @@ function pinnedPage(
   signal: AbortSignal,
   image = false,
 ): Promise<PageReply> {
-  const byteLimit = image ? 8 * 1024 * 1024 : MAX_BYTES;
   return new Promise((resolve, reject) => {
     const req = request(
       url,
@@ -174,6 +176,7 @@ function pinnedPage(
       (res) => {
         const status = res.statusCode ?? 0;
         const type = res.headers['content-type'] ?? '';
+        const byteLimit = image ? 8 * 1024 * 1024 : pageByteLimit(type);
         if (status >= 300 && status < 400) {
           res.destroy();
           resolve({ status, type, location: res.headers.location, body: Buffer.alloc(0) });
@@ -242,7 +245,7 @@ export async function readPublicPage(
         }
         if (
           reply.status !== 200 ||
-          reply.body.length > MAX_BYTES ||
+          reply.body.length > pageByteLimit(reply.type) ||
           !/^text\/(?:html|plain)(?:;|$)/i.test(reply.type)
         )
           return null;

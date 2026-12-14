@@ -347,6 +347,26 @@ describe('llama.cpp completions, SSE, tools and usage', () => {
       false,
     );
   });
+  it('uses only unambiguous selected-model metadata when a gateway omits /props', async () => {
+    const current = { model: 'fixture:27b', capabilities: ['completion', 'multimodal'] };
+    const other = { ...current, model: 'other' };
+    for (const [status, models, ok] of [
+      [404, [other, current], true],
+      [404, [other], false],
+      [404, [current, current], false],
+      [404, [{ ...current, capabilities: ['completion'] }], false],
+      [403, [current], false],
+      [503, [current], false],
+    ] as const) {
+      const fetchImpl = vi.fn<typeof fetch>(async (url) =>
+        String(url).endsWith('/v1/models')
+          ? Response.json({ models })
+          : new Response(null, { status }),
+      );
+      expect(await llamaCppPageVision(args(fetchImpl))).toBe(ok);
+      expect(fetchImpl).toHaveBeenCalledTimes(status === 404 ? 2 : 1);
+    }
+  });
   it('keeps room for an answer on small local contexts', () => {
     expect([4096, 8192, 16384, 32768, 212992].map(llamaCppWebImageLimit)).toEqual([0, 1, 2, 4, 4]);
   });
@@ -377,6 +397,36 @@ describe('llama.cpp completions, SSE, tools and usage', () => {
       { type: 'image_url', image_url: { url } },
     ]);
     expect(body.max_tokens).toBe(760);
+  });
+  it('places search pixels after the matching result, without duplicating them in the original question', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (url) =>
+      String(url).endsWith('/input_tokens')
+        ? Response.json({ input_tokens: 700 })
+        : Response.json(completed()),
+    );
+    const pixels = ['data:image/png;base64,AAAA', 'data:image/jpeg;base64,BBBB'];
+    await generateLlamaCppText(
+      args(fetchImpl, {
+        contextTokens: 8192,
+        context: [{ role: 'user', content: 'Опиши фото' }],
+        pageImages: pixels,
+        toolResults: [
+          { call: { name: 'image_search', arguments: { query: 'cats' } }, content: '{}' },
+        ],
+      }),
+    );
+    const { messages } = JSON.parse(String(fetchImpl.mock.calls.at(-1)![1]!.body));
+    expect(messages.map((m: { role: string }) => m.role)).toEqual([
+      'system',
+      'user',
+      'assistant',
+      'tool',
+      'user',
+    ]);
+    expect(messages[1].content).toBe('Опиши фото');
+    expect(messages.at(-1).content.slice(0, 2)).toEqual(
+      pixels.map((url) => ({ type: 'image_url', image_url: { url } })),
+    );
   });
   it('never asks the model server to fetch a remote image or sends pixels to a text tokenizer', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async (url) =>
