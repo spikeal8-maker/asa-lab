@@ -356,6 +356,14 @@ export function applyCheckersMove(
     return { ok: false, message: 'the requested move is not legal in this position' };
   }
 
+  return { ok: true, value: applyGeneratedMove(document, legalMove) };
+}
+
+/** Search only. The caller must take the move directly from this position's legal list. */
+export function applyGeneratedMove(
+  document: CheckersDocument,
+  legalMove: CheckersLegalMove,
+): CheckersDocument {
   const destination = legalMove.path.at(-1)!;
   const captured = new Set(legalMove.capturedIds);
   const pieces = document.pieces
@@ -383,8 +391,5 @@ export function applyCheckersMove(
     ],
   };
   const status = getCheckersGameStatus(provisional);
-  return {
-    ok: true,
-    value: status.state === 'ongoing' ? provisional : { ...provisional, result: status.result },
-  };
+  return status.state === 'ongoing' ? provisional : { ...provisional, result: status.result };
 }

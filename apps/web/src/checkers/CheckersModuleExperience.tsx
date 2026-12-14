@@ -1,3 +1,4 @@
+import { Robot } from '../games/Robot';
 import { checkersSurfaceRoute, useCheckersSurface } from './use-checkers-surface';
 import { GameAccessBoundary } from '../games/GameAccessBoundary';
 import * as CheckersDomain from '@asa-lab/checkers';
@@ -1084,6 +1085,9 @@ function CheckersExperienceContent(props: CheckersModuleExperienceProps): JSX.El
             : document.activeMatch.mode === 'local'
               ? 'Игра вдвоём · одно устройство'
               : `${document.education.activeBotMode === 'free' ? 'Свободная игра' : 'Лестница ASA Bot'} · ${selectedBot.displayName}`,
+        ...(!activeClassGame && document.activeMatch.mode === 'bot'
+          ? { portrait: { name: selectedBot.id, tier: Math.ceil(selectedBot.rung / 2) } }
+          : {}),
         opponentLabel: activeClassGame
           ? activeClassGame.side === 'light'
             ? activeClassGame.darkPlayer.displayName
@@ -1378,7 +1382,7 @@ function CheckersExperienceContent(props: CheckersModuleExperienceProps): JSX.El
               <article key={bot.id} className={`checkers-bot-card${locked ? ' locked' : ''}`}>
                 <span className="checkers-bot-rung">Уровень {bot.rung}</span>
                 <div className="checkers-bot-token" aria-hidden="true">
-                  {bot.rung}
+                  <Robot name={bot.id} tier={Math.ceil(bot.rung / 2)} />
                 </div>
                 <h2>{bot.displayName}</h2>
                 <p>{bot.description}</p>
@@ -1610,7 +1614,22 @@ function CheckersExperienceContent(props: CheckersModuleExperienceProps): JSX.El
 
   return (
     <div className="checkers-experience">
-      {checkers.notice ? (
+      {checkers.conflict ? (
+        <div className="game-conflict" role="alert">
+          <span>
+            На сервере другая версия. Запись приостановлена.
+            {!checkers.project.privateClassroomCopy && ' Скачайте свою партию перед выходом.'}
+          </span>
+          {!checkers.project.privateClassroomCopy && (
+            <button type="button" onClick={checkers.downloadConflict}>
+              Скачать JSON
+            </button>
+          )}
+          <button type="button" onClick={checkers.openServer}>
+            Открыть с сервера
+          </button>
+        </div>
+      ) : checkers.notice ? (
         <div className="checkers-global-notice" role="status" aria-live="polite">
           <span>{checkers.notice}</span>
           <button

@@ -1,3 +1,4 @@
+import { Champions, HonorRings, useMatchHonors, honorLabel } from './Champions';
 import type { ApiResult } from '../api-call';
 import type { ChessNetworkMatch, CheckersNetworkPosition } from '@asa-lab/contracts';
 export type NetworkMove = string | readonly string[];
@@ -63,6 +64,7 @@ import { defaultAvatarForAccount } from '../creator-portal/default-avatars';
 import '../chess/chess-online.css';
 import '../chess/chess-network.css';
 import '../chess/chess-theme.css';
+import './game-hub.css';
 
 const SCOPE_LABEL: Record<ChessNetworkScope, string> = {
   classroom: 'Мой класс',
@@ -75,7 +77,11 @@ const TIMES = [
   { label: '10+5', initialMs: 600000, incrementMs: 5000 },
 ];
 
-function LobbyAvatar({ player }: { player: LobbySnapshot['players'][number] }) {
+function LobbyAvatar({
+  player,
+}: {
+  player: Pick<LobbySnapshot['players'][number], 'playerId' | 'displayAlias' | 'avatarUrl'>;
+}) {
   return (
     <img
       className="asa-network-avatar"
@@ -179,6 +185,7 @@ export function CasualNetworkLobby({
   const [lobby, setLobby] = useState<LobbySnapshot | null>(null);
   const [lobbyError, setLobbyError] = useState(false);
   const [lobbyRevision, setLobbyRevision] = useState(0);
+  const [query, setQuery] = useState('');
   const [scope, setScope] = useState<ChessNetworkScope>('classroom');
   const [time, setTime] = useState(2);
   const [color, setColor] = useState<'white' | 'black' | 'random'>('random');
@@ -277,12 +284,14 @@ export function CasualNetworkLobby({
         if (!isCurrent()) return;
         if (!activeMatch.current) setConnected(result.ok && !historyFailed.current);
         setLoading(false);
+        return result.ok;
       },
       10_000,
       () => {
         setConnected(false);
         setLoading(false);
       },
+      true,
     );
     return () => {
       stop();
@@ -291,7 +300,9 @@ export function CasualNetworkLobby({
       historyPending.current = false;
     };
   }, [refreshHistory]);
+  const gameKey = gameLabel === 'Шахматы' ? 'chess' : 'checkers';
   const matchId = match?.id;
+  const honors = useMatchHonors(gameKey, match?.status === 'active' ? matchId : undefined);
   const matchStatus = match?.status;
   const viewerPlayerId = access?.player.playerId;
   useEffect(() => {
@@ -330,9 +341,11 @@ export function CasualNetworkLobby({
         if (!isCurrent()) return;
         setConnected(result.ok);
         if (result.ok) adopt(result.data.match);
+        return result.ok;
       },
       800,
       () => setConnected(false),
+      true,
     );
   }, [matchId, matchStatus, adopt]);
   const inviteCode = invite?.code;
@@ -344,20 +357,22 @@ export function CasualNetworkLobby({
         const result = await api.invite(inviteCode);
         if (!isCurrent()) return;
         setConnected(result.ok);
-        if (!result.ok) return;
+        if (!result.ok) return false;
         if (result.data.invite.matchId) {
           const started = await api.match(result.data.invite.matchId);
           if (!isCurrent()) return;
           if (!started.ok) {
             setConnected(false);
-            return;
+            return false;
           }
           adopt(started.data.match);
         }
         setInvite(result.data.invite);
+        return true;
       },
       1200,
       () => setConnected(false),
+      true,
     );
   }, [inviteCode, inviteStatus, matchId, adopt]);
   useEffect(() => {
@@ -369,6 +384,7 @@ export function CasualNetworkLobby({
     return () => window.clearInterval(timer);
   }, [matchStatus]);
   useEffect(() => {
+    setQuery('');
     setLobby(null);
     setLobbyError(false);
     if (!access?.allowed || !access.scopes.includes(scope) || matchId) return;
@@ -384,14 +400,21 @@ export function CasualNetworkLobby({
           Array.isArray(result.data.outgoing);
         setLobby(valid && result.ok ? result.data : null);
         setLobbyError(!valid);
+        return valid;
       },
       5000,
       () => {
         setLobby(null);
         setLobbyError(true);
       },
+      true,
     );
   }, [scope, access?.allowed, access?.scopes?.join(','), matchId, user.id, lobbyRevision]);
+  const search = query.trim().toLocaleLowerCase('ru').replaceAll('ё', 'е');
+  const peers =
+    lobby?.players.filter((player) =>
+      player.displayAlias.toLocaleLowerCase('ru').replaceAll('ё', 'е').includes(search),
+    ) ?? [];
   const canMove = Boolean(
     access?.allowed &&
     match &&
@@ -463,6 +486,7 @@ export function CasualNetworkLobby({
   }
   function player(color: 'white' | 'black') {
     if (!match) return null;
+    const sports = honors?.[color] ?? [];
     // Smooth display between authoritative snapshots; no client-authored timeout/result.
     const elapsed =
       match.status === 'active' ? Math.max(0, performance.now() - receivedAt.current) : 0;
@@ -476,8 +500,25 @@ export function CasualNetworkLobby({
       <div
         className={`asa-live-player ${match.activeColor === color && match.status === 'active' ? 'active' : ''}`}
       >
-        <span className={`asa-live-avatar ${color}`} aria-hidden="true">
-          {gameLabel === 'Шахматы' ? (color === 'white' ? '♔' : '♚') : '●'}
+        <span
+          className={`asa-live-avatar honor-face ${color}`}
+          data-count={sports.length}
+          aria-hidden="true"
+        >
+          <LobbyAvatar
+            key={match.id + color}
+            player={{
+              ...match[color],
+              avatarUrl:
+                '/api/games/' +
+                gameKey +
+                '/players/' +
+                encodeURIComponent(match[color].playerId) +
+                '/avatar?scope=' +
+                match.scope,
+            }}
+          />
+          <HonorRings sports={sports} />
         </span>
         <span>
           <strong>
@@ -485,6 +526,20 @@ export function CasualNetworkLobby({
             {color === match.viewerColor ? ' · Вы' : ''}
           </strong>
           <small>{color === 'white' ? 'Белые' : 'Чёрные'}</small>
+          {sports.length > 0 && (
+            <span className="live-honor-label" title="В десятке лидеров за 30 дней">
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 20 20"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M4 2h12v2h4v2q0 5-6 6a6 6 0 0 1-3 2v2h4v2H5v-2h4v-2a6 6 0 0 1-3-2Q0 11 0 6V4h4ZM4 6H2q0 3 3 4Zm12 0-1 4q3-1 3-4Z" />
+              </svg>
+              {honorLabel(sports)}
+            </span>
+          )}
         </span>
         <time aria-label={color === 'white' ? 'Время белых' : 'Время чёрных'}>
           {formatChessClock(remaining)}
@@ -637,7 +692,9 @@ export function CasualNetworkLobby({
               <p role="status">Проверяем доступ…</p>
             ) : !access?.allowed ? (
               <p role="status">
-                Сетевая игра сейчас недоступна по настройкам учителя или состоянию входа.
+                {access
+                  ? 'Сетевая игра сейчас недоступна по настройкам учителя или состоянию входа.'
+                  : 'Не удалось проверить доступ. Повторим автоматически.'}
               </p>
             ) : (
               <>
@@ -659,7 +716,7 @@ export function CasualNetworkLobby({
                   </label>
                 ) : (
                   <p className="asa-network-scope-note">
-                    Соперники: {SCOPE_LABEL[access.scopes[0] ?? 'platform']}
+                    Круг соперников<strong>{SCOPE_LABEL[scope]}</strong>
                   </p>
                 )}
                 <div className="asa-network-match-settings">
@@ -673,7 +730,8 @@ export function CasualNetworkLobby({
                     >
                       {TIMES.map((value, index) => (
                         <option key={value.label} value={index}>
-                          {value.label}
+                          {value.initialMs / 60000} мин
+                          {value.incrementMs ? ' + ' + value.incrementMs / 1000 + ' с' : ''}
                         </option>
                       ))}
                     </select>
@@ -697,10 +755,21 @@ export function CasualNetworkLobby({
           </section>
           {access?.allowed && (
             <section className="asa-online-card asa-network-people" aria-label="Игроки в сети">
-              <h2>Игроки в сети · {SCOPE_LABEL[scope]}</h2>
+              <div className="game-roster-head">
+                <h2>Игроки в сети · {SCOPE_LABEL[scope]}</h2>
+                {lobby && lobby.available !== false && (
+                  <span aria-label="Доступно игроков">
+                    {search ? peers.length + ' / ' + lobby.players.length : lobby.players.length}
+                  </span>
+                )}
+              </div>
               <p>
-                Ваше имя в игре: {access.player.displayAlias}. Видны только доступные соперники в
-                игровом лобби.
+                Вы играете как <strong>{access.player.displayAlias}</strong>.{' '}
+                {scope === 'platform'
+                  ? 'Можно пригласить любого доступного игрока.'
+                  : scope === 'school'
+                    ? 'В списке игроки вашей школы.'
+                    : 'В списке только одноклассники.'}
               </p>
               {lobbyError ? (
                 <div role="status">
@@ -772,9 +841,26 @@ export function CasualNetworkLobby({
                       ))}
                     </section>
                   )}
-                  {lobby.available === false ? null : lobby.players.length ? (
+                  {lobby.available !== false && (lobby.players.length > 0 || query) && (
+                    <div className="game-find-player">
+                      <input
+                        type="search"
+                        aria-label="Поиск по игровому имени"
+                        placeholder="Найти по игровому имени"
+                        maxLength={80}
+                        value={query}
+                        onChange={(event) => setQuery(event.target.value)}
+                      />
+                      {query && (
+                        <button type="button" onClick={() => setQuery('')}>
+                          Все игроки
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {lobby.available === false ? null : peers.length ? (
                     <ul className="asa-network-player-list">
-                      {lobby.players.map((peer) => {
+                      {peers.map((peer) => {
                         const pending = lobby.outgoing.some(
                           (item) => item.to.playerId === peer.playerId,
                         );
@@ -783,7 +869,7 @@ export function CasualNetworkLobby({
                             <LobbyAvatar player={peer} />
                             <span>
                               <strong>{peer.displayAlias}</strong>
-                              <small>В игровом лобби</small>
+                              <small className="game-online-now">В сети</small>
                             </span>
                             <button
                               type="button"
@@ -807,8 +893,9 @@ export function CasualNetworkLobby({
                     </ul>
                   ) : (
                     <p>
-                      Пока нет доступных соперников. Другому игроку нужно войти на платформу и
-                      получить разрешение на сеть.
+                      {search
+                        ? 'В этом списке нет такого имени. Проверьте написание или очистите поиск.'
+                        : 'Пока нет доступных соперников. Попросите друга открыть сетевую игру или отправьте код приглашения.'}
                     </p>
                   )}
                   {lobby.available !== false && lobby.players.length >= lobby.limit && (
@@ -821,7 +908,7 @@ export function CasualNetworkLobby({
           {access?.allowed && !loading && lobby?.available !== false && (
             <section className="asa-online-card asa-network-code-entry">
               <h2>Приглашение по коду</h2>
-              <p>Отправьте код сопернику или введите его код.</p>
+              <p>Создайте код для друга или введите полученный код из 24 символов.</p>
               {loading ? (
                 <p role="status">Проверяем доступ…</p>
               ) : !access?.allowed ? (
@@ -930,6 +1017,7 @@ export function CasualNetworkLobby({
             </section>
           )}
           <section className="asa-online-card asa-network-history">
+            {access?.allowed && <Champions key={scope} game={gameKey} scope={scope} />}
             <h2>Мои сетевые партии</h2>
             {!history.length ? (
               <p>

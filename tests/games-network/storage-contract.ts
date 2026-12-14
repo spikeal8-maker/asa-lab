@@ -159,6 +159,39 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
     const second = await f.service.challenge(a.source, randomUUID(), bid, input);
     const game = (await f.service.accept(b.source, randomUUID(), second.invite!.code)).match!;
     expect(game.status).toBe('active');
+    expect(await f.service.matchHonors(a.source, 'chess', game.id)).toEqual({
+      white: [],
+      black: [],
+    });
+    const contestants = [teacherId, cid, bid, aid];
+    await f.admin.query(
+      `INSERT INTO games.bot_wins(player_id,game,fingerprint,opponent,points,affiliations,circles)
+       SELECT id,'chess','top-ten','test',(5-n)::int,
+         jsonb_build_array(jsonb_build_object('classroomId',$2::text)),ARRAY['classroom']
+       FROM unnest($1::uuid[]) WITH ORDINALITY AS p(id,n)`,
+      [contestants, f.classroomId],
+    );
+    expect(await f.service.matchHonors(b.source, 'chess', game.id)).toEqual({
+      white: ['chess-10'],
+      black: ['chess'],
+    });
+    await f.admin.query(
+      "DELETE FROM games.bot_wins WHERE player_id=ANY($1::uuid[]) AND fingerprint='top-ten'",
+      [contestants],
+    );
+    await expect(f.service.matchHonors(c.source, 'chess', game.id)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+    await f.admin.query(
+      "UPDATE games.chess_presence SET seen_at=clock_timestamp()-interval '1 minute' WHERE player_id=$1",
+      [bid],
+    );
+    expect(await f.service.avatar(a.source, bid, 'classroom')).toMatchObject({
+      defaultPath: '/assets/avatars/default/avatar-07.webp',
+    });
+    await expect(f.service.avatar(c.source, bid, 'classroom')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
     expect((await f.service.lobby(a.source, 'classroom')).available).toBe(false);
     await expect(f.service.challenge(a.source, randomUUID(), cid, input)).rejects.toMatchObject({
       code: 'INVALID_STATE',
@@ -183,6 +216,107 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
       termination: 'checkmate',
     });
     expect((await f.service.getMatch(b.source, game.id)).match.result).toBe('0-1');
+    expect(await f.service.champions(b.source, 'chess', 'classroom')).toMatchObject({
+      leaders: [
+        { alias: (await f.service.access(b.source)).player.displayAlias, score: 1, me: true },
+      ],
+    });
+    expect(await foreign.service.champions(outsider.source, 'chess', 'classroom')).toMatchObject({
+      leaders: [],
+    });
+    await expect(f.service.champions(a.source, 'chess', 'platform')).rejects.toMatchObject({
+      code: 'POLICY_DENIED',
+    });
+    const policy = await f.service.namePolicy(f.source, f.classroomId);
+    expect(policy).toEqual({ enabled: false, version: 0 });
+    await expect(f.service.namePolicy(a.source, f.classroomId, true, 0)).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+    await expect(f.service.renamePlayer(b.source, 'chess', 'Гроссмейстер')).rejects.toMatchObject({
+      code: 'POLICY_DENIED',
+    });
+    expect(await f.service.namePolicy(f.source, f.classroomId, true, 0)).toEqual({
+      enabled: true,
+      version: 1,
+    });
+    await f.service.renamePlayer(b.source, 'chess', 'Гроссмейстер');
+    const named = await f.service.champions(a.source, 'chess', 'classroom', 5, 7);
+    expect(named).toMatchObject({
+      leaders: [
+        {
+          alias: 'Гроссмейстер',
+          honors: ['chess'],
+          rank: 1,
+          games: 1,
+          avatar: '/assets/avatars/default/avatar-07.webp',
+        },
+      ],
+      self: { editable: true, games: 1, wins: 0 },
+    });
+    expect(JSON.stringify(named)).not.toContain(b.id);
+    expect(JSON.stringify(named)).not.toContain(bid);
+    expect((await f.service.access(b.source)).player.displayAlias).toBe('Гроссмейстер');
+    expect(await f.service.champions(b.source, 'schulte', 'classroom')).toMatchObject({
+      self: { custom: false },
+    });
+    await f.service.namePolicy(f.source, f.classroomId, false, 1);
+    expect((await f.service.access(b.source)).player.displayAlias).not.toBe('Гроссмейстер');
+    expect(await f.service.champions(b.source, 'chess', 'classroom')).toMatchObject({
+      self: { editable: false, rank: 1, avatarOnly: true },
+    });
+    const attempt = async () => {
+      const round = (await f.service.schulte(a.source, 'classroom')) as {
+        token: string;
+        board: number[];
+      };
+      expect(new Set(round.board).size).toBe(25);
+      await f.admin.query(
+        "UPDATE games.schulte_attempts SET started=started-interval '17 seconds' WHERE token=$1",
+        [round.token],
+      );
+      return {
+        token: round.token,
+        steps: Array.from({ length: 25 }, (_, i) => round.board.indexOf(i + 1)),
+      };
+    };
+    const bad = await attempt();
+    expect(await f.service.schulte(a.source, 'classroom', bad.token, bad.steps.reverse())).toEqual({
+      ranked: false,
+    });
+    const good = await attempt();
+    expect(await f.service.schulte(b.source, 'classroom', good.token, good.steps)).toEqual({
+      ranked: false,
+    });
+    expect(await f.service.schulte(a.source, 'classroom', good.token, good.steps)).toMatchObject({
+      ranked: true,
+    });
+    expect(await f.service.schulte(a.source, 'classroom', good.token, good.steps)).toEqual({
+      ranked: false,
+    });
+    expect(await f.service.champions(b.source, 'schulte', 'classroom')).toMatchObject({
+      leaders: [
+        {
+          me: false,
+          alias: (await f.service.access(a.source)).player.displayAlias,
+          honors: ['schulte'],
+          score: expect.any(Number),
+        },
+      ],
+    });
+    await f.admin.query(
+      "UPDATE games.schulte_times SET played_at=now()-interval '31 days' WHERE player_id=$1",
+      [aid],
+    );
+    expect(await f.service.champions(a.source, 'schulte', 'classroom')).toMatchObject({
+      leaders: [],
+      self: { honors: [] },
+      personal: expect.any(Number),
+      recent: null,
+    });
+    expect(await f.service.champions(a.source, 'schulte', 'classroom', 4)).toMatchObject({
+      leaders: [],
+      personal: null,
+    });
     await f.admin.query(
       "UPDATE games.chess_presence SET seen_at=clock_timestamp()-interval '1 minute' WHERE player_id=$1",
       [bid],

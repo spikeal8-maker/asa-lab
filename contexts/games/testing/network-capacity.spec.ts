@@ -1,0 +1,72 @@
+import { expect, it, vi } from 'vitest';
+import { GameReadBudget, GameSlots, networkCapacity } from '../infrastructure/network-capacity.js';
+
+it('admits new players after 10000 occupied windows expire', () => {
+  const budget = new GameReadBudget();
+  for (let i = 0; i < 10000; i++) budget.consume(String(i), 0);
+  expect(() => budget.consume('new', 59999)).toThrow();
+  expect(() => budget.consume('new', 60000)).not.toThrow();
+  for (let i = 1; i < 300; i++) budget.consume('new', 60001);
+  expect(() => budget.consume('new', 60002)).toThrow();
+});
+it('shares a bounded pool across games and reserves room for moves during a rankings burst', async () => {
+  const pool = {};
+  const { all, ranking } = networkCapacity(pool, 10);
+  expect(networkCapacity(pool, 10).all).toBe(all);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  let games = 0,
+    boards = 0;
+  const jobs = Array.from({ length: 20 }, () =>
+    ranking.run(() =>
+      all.run(async () => {
+        boards++;
+        await gate;
+      }),
+    ),
+  );
+  await new Promise((r) => setTimeout(r, 0));
+  jobs.push(
+    ...Array.from({ length: 10 }, () =>
+      all.run(async () => {
+        games++;
+        await gate;
+      }),
+    ),
+  );
+  await new Promise((r) => setTimeout(r, 0));
+  expect([boards, games]).toEqual([2, 3]);
+  release();
+  await Promise.all(jobs);
+  expect([boards, games]).toEqual([20, 10]);
+});
+it('sheds excess work before database checkout, expires queued work and recovers after failure', async () => {
+  vi.useFakeTimers();
+  try {
+    const slots = new GameSlots(1);
+    let release!: () => void;
+    const busy = slots.run(
+      () =>
+        new Promise<void>((r) => {
+          release = r;
+        }),
+    );
+    const operation = vi.fn(async () => 1);
+    const results = Promise.allSettled(Array.from({ length: 100 }, () => slots.run(operation)));
+    await vi.advanceTimersByTimeAsync(1201);
+    expect((await results).filter((r) => r.status === 'rejected')).toHaveLength(100);
+    expect(operation).not.toHaveBeenCalled();
+    release();
+    await busy;
+    await expect(
+      slots.run(async () => {
+        throw new Error('test');
+      }),
+    ).rejects.toThrow('test');
+    expect(await slots.run(operation)).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});

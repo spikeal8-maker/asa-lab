@@ -192,7 +192,7 @@ test('learner opens the original ASA puzzle trainer and solves a mate in one wit
   await page.getByRole('button', { name: 'Шахматные задачи', exact: true }).click();
   await expect(page).toHaveURL(/#\/chess\/[^/?#]+\/puzzles$/);
   await expect(page.getByRole('heading', { name: 'Мат в один ход' })).toBeVisible();
-  await expect(page.getByText('Прогресс этого проекта: 0 из 3')).toBeVisible();
+  await expect(page.getByText('Решено задач: 0 из 3')).toBeVisible();
 
   await page.getByRole('button', { name: 'Подсказка', exact: true }).click();
   await expect(page.getByText('Обратите внимание на фигуру на поле f7.')).toBeVisible();
@@ -206,7 +206,7 @@ test('learner opens the original ASA puzzle trainer and solves a mate in one wit
   await expect(page.getByText('Решено', { exact: true })).toBeVisible();
   await expect(page.getByText(/Ферзь встаёт на g7/)).toBeVisible();
   await expect(page.getByText('Прогресс сохранён', { exact: true })).toBeVisible();
-  await expect(page.getByText('Прогресс этого проекта: 1 из 3')).toBeVisible();
+  await expect(page.getByText('Решено задач: 1 из 3')).toBeVisible();
   await expect(page.getByLabel('Статистика попытки').locator('dd')).toHaveText([
     '2',
     '1',
@@ -229,7 +229,7 @@ test('learner opens the original ASA puzzle trainer and solves a mate in one wit
 
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Мат в один ход' })).toBeVisible();
-  await expect(page.getByText('Прогресс этого проекта: 1 из 3')).toBeVisible();
+  await expect(page.getByText('Решено задач: 1 из 3')).toBeVisible();
   await expect(page.getByText('Решено', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Статистика попытки').locator('dd')).toHaveText([
     '2',

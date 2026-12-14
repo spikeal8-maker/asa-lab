@@ -1,3 +1,5 @@
+import { useBotRanking } from '../games/Champions';
+import { Robot } from '../games/Robot';
 import { useState } from 'react';
 import type { CheckersBotDefinition, CheckersBotId, CheckersSide } from '@asa-lab/checkers';
 
@@ -28,6 +30,7 @@ export function CheckersBotSetup({
   onOpenCampaign: () => void;
   onBack: () => void;
 }): JSX.Element {
+  const ranking = useBotRanking('checkers');
   const [chosen, setChosen] = useState<CheckersBotId>(selectedBotId);
   const selected = bots.find((bot) => bot.id === chosen) ?? bots[0]!;
   return (
@@ -38,10 +41,10 @@ export function CheckersBotSetup({
         </button>
         <h1>Игра с компьютером</h1>
       </header>
-      <section className="checkers-setup-card">
+      <section className="checkers-setup-card checkers-bot-picker">
         <fieldset className="checkers-difficulty">
           <legend>Уровень сложности</legend>
-          {(['iskra', 'taktik', 'master'] as const).map((id, index) => (
+          {(['iskra', 'taktik', 'master', 'titan'] as const).map((id, index) => (
             <label key={id}>
               <input
                 type="radio"
@@ -49,12 +52,18 @@ export function CheckersBotSetup({
                 checked={chosen === id}
                 onChange={() => setChosen(id)}
               />
-              {['Лёгкий', 'Средний', 'Сложный'][index]}
+              <Robot name={id} tier={index + 1} size={32} />
+              {['Лёгкий', 'Средний', 'Сложный', 'Эксперт'][index]}
             </label>
           ))}
         </fieldset>
         <p>
-          <strong>{selected.displayName}</strong> · {selected.description}
+          <strong>
+            <Robot name={selected.id} tier={Math.ceil(selected.rung / 2)} />
+            {selected.displayName} · +{[0, 1, 2, 3, 4, 5, 7, 12][selected.rung]} очк.{' '}
+            {ranking.badge(selected.id)}
+          </strong>{' '}
+          · {selected.description}
         </p>
         <fieldset className="checkers-difficulty">
           <legend>Какими шашками играть?</legend>
@@ -73,6 +82,7 @@ export function CheckersBotSetup({
         <button type="button" className="checkers-primary-action" onClick={() => onStart(chosen)}>
           Начать партию
         </button>
+        {ranking.panel}
         <details>
           <summary>Все боты и учебная лестница</summary>
           {bots.map((bot) => (
@@ -82,7 +92,9 @@ export function CheckersBotSetup({
               aria-pressed={chosen === bot.id}
               onClick={() => setChosen(bot.id)}
             >
-              {bot.displayName} · уровень {bot.rung}
+              <Robot name={bot.id} tier={Math.ceil(bot.rung / 2)} />
+              {bot.displayName} · +{[0, 1, 2, 3, 4, 5, 7, 12][bot.rung]} очк.{' '}
+              {ranking.badge(bot.id)}
             </button>
           ))}
           <button type="button" onClick={onOpenCampaign}>

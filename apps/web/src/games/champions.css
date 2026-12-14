@@ -1,0 +1,730 @@
+.game-champions {
+  background: #f3f8fb;
+  border: 1px solid #d5e5ee;
+  border-radius: 14px;
+  padding: 14px 18px;
+  color: #183852;
+  margin: 10px 0;
+}
+.game-champions summary {
+  font-weight: 750;
+  cursor: pointer;
+}
+.game-champions[open] summary {
+  margin-bottom: 8px;
+}
+.game-champions ol {
+  padding: 0;
+  margin: 10px 0 0;
+}
+.game-champions li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 5px;
+  border-top: 1px solid #dce8ee;
+  font-variant-numeric: tabular-nums;
+}
+.game-champions li .gp-place {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  background: #dce7f1;
+  border-radius: 50%;
+  font-weight: 700;
+}
+.game-champions li:first-child .gp-place {
+  background: var(--asa-amber-500);
+}
+.game-champions .is-me {
+  color: var(--asa-cyan-600);
+}
+.game-champions li b {
+  margin-left: auto;
+}
+.asa-live-player .asa-live-avatar {
+  position: relative;
+}
+.asa-live-player .asa-live-avatar img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.asa-live-player .asa-live-avatar::after {
+  content: '';
+  position: absolute;
+  bottom: -2px;
+  right: -2px;
+  width: 11px;
+  height: 11px;
+  background: inherit;
+  border: 2px solid #bcc9d0;
+  border-radius: 50%;
+}
+.game-find-player {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.game-find-player input {
+  min-width: 0;
+  flex: 1;
+}
+.game-find-player button {
+  white-space: nowrap;
+}
+.game-online-now::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #12a576;
+  margin-right: 6px;
+}
+.asa-network-lobby .asa-network-player-list li:hover {
+  background: #eff9f7;
+}
+
+.game-empty {
+  font-size: 14px;
+  color: #516c7a;
+  text-align: center;
+  padding: 16px;
+  border: 1px dashed #c1d6dd;
+  border-radius: 12px;
+}
+.bot-stats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  margin: 12px 0;
+}
+.bot-beaten {
+  color: #067c61;
+  font-size: 12px;
+  font-weight: 650;
+}
+.bot-ranks {
+  font-size: 14px;
+  padding: 12px;
+  margin: 4px 0;
+}
+.bot-hint {
+  margin: 0;
+  line-height: 1.4;
+  font-size: 14px;
+}
+.asa-chess-bot-setup .asa-chess-difficulty,
+.checkers-bot-picker fieldset.checkers-difficulty:first-of-type {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.asa-chess-bot-profile-grid label[hidden] {
+  display: none;
+}
+@media (max-width: 650px) {
+  .asa-chess-setup-page .asa-chess-bot-setup .asa-chess-difficulty,
+  .checkers-bot-picker fieldset.checkers-difficulty:first-of-type {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .asa-chess-setup-page .asa-chess-difficulty button {
+    grid-template-columns: auto 1fr;
+    align-items: center;
+  }
+  .asa-chess-setup-page .asa-chess-difficulty button svg {
+    grid-row: span 2;
+    width: 32px;
+    height: 32px;
+  }
+  .asa-chess-setup-page .asa-chess-difficulty button strong {
+    overflow-wrap: anywhere;
+  }
+}
+
+.game-standings,
+.game-filters,
+.game-period,
+.game-podium,
+.gp-medals,
+.game-podium .gp-me {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.game-standings,
+.game-podium {
+  justify-content: space-between;
+  margin: 0 0 14px;
+  min-height: 64px;
+  color: var(--asa-ink-900);
+}
+.game-standings {
+  flex-wrap: wrap;
+}
+.game-standings .game-podium {
+  margin: 0;
+  flex: 1 1 330px;
+  gap: 16px;
+}
+.game-filters {
+  flex-wrap: wrap;
+}
+.game-filters select,
+.game-period button,
+.game-podium button {
+  cursor: pointer;
+  color: var(--asa-ink-900);
+  background: none;
+  border: none;
+  font: inherit;
+  font-weight: 650;
+  font-size: 13px;
+  padding: 0;
+  min-width: 0;
+}
+.game-period,
+.game-filters select {
+  background: var(--asa-slate-100);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 2px;
+}
+.game-filters select {
+  width: auto;
+  padding: 8px;
+}
+.game-period button {
+  border-radius: 8px;
+  padding: 6px 9px;
+}
+.game-period button[aria-pressed='true'] {
+  background: var(--asa-white);
+  color: var(--asa-cyan-600);
+  box-shadow: var(--asa-shadow-sm);
+}
+.game-podium .gp-me {
+  max-width: 42%;
+  text-align: left;
+}
+.game-podium img,
+.game-podium .gp-vacant {
+  display: block;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  object-fit: cover;
+  box-sizing: border-box;
+}
+.gp-me span {
+  min-width: 0;
+}
+.gp-me small {
+  color: var(--asa-slate-600);
+  font-size: 11px;
+}
+.game-podium strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gp-medals {
+  align-items: flex-start;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: min(60%, 260px);
+  text-align: center;
+  gap: 3px;
+}
+.gp-medals .gp-winner {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  font-size: 12px;
+  --ring: var(--asa-amber-500);
+}
+.gp-winner:nth-child(2) {
+  --ring: var(--asa-slate-400);
+}
+.gp-winner:nth-child(3) {
+  --ring: var(--asa-warning);
+}
+.gp-winner strong {
+  max-width: 100%;
+}
+.gp-winner span {
+  position: relative;
+}
+.gp-winner img {
+  padding: 2px;
+  border: 2px solid var(--ring);
+  background: white;
+}
+.game-podium button:hover img {
+  outline: 3px solid var(--asa-cyan-100);
+}
+.gp-winner b {
+  position: absolute;
+  bottom: -2px;
+  right: -4px;
+  background: var(--asa-white);
+  border: 2px solid var(--ring);
+  border-radius: 50%;
+  width: 18px;
+  line-height: 14px;
+  font-size: 11px;
+  box-sizing: border-box;
+}
+.game-podium .gp-vacant {
+  display: grid;
+  place-items: center;
+  margin: auto;
+  border: 1px dashed var(--asa-slate-300);
+  color: var(--asa-slate-600);
+  font-size: 13px;
+}
+.game-profile {
+  margin: auto;
+  box-sizing: border-box;
+  width: min(380px, 94vw);
+  padding: 24px;
+  color: var(--asa-ink-900);
+  background: var(--asa-white);
+  text-align: center;
+  border: 0;
+  border-radius: 18px;
+  box-shadow: var(--asa-shadow-md);
+}
+.game-profile::backdrop {
+  background: rgb(11 53 88 / 35%);
+}
+.game-profile img {
+  margin: 0 auto 10px;
+  width: 72px;
+  height: 72px;
+}
+.game-profile .gp-close {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  font-size: 24px;
+  width: 36px;
+  height: 36px;
+}
+.game-profile h2 {
+  overflow-wrap: anywhere;
+  margin: 0;
+  font-size: 22px;
+}
+.game-profile p {
+  font-size: 14px;
+  color: var(--asa-slate-600);
+  margin: 6px 0 14px;
+}
+.game-profile dl {
+  display: flex;
+  justify-content: space-around;
+  gap: 4px;
+  border-radius: 12px;
+  background: var(--asa-cyan-100);
+  padding: 12px 4px;
+  margin: 0;
+}
+.game-profile dt {
+  font-size: 12px;
+}
+.game-profile dd {
+  font-size: 17px;
+  font-weight: 750;
+  margin: 4px 0 0;
+}
+.game-nick {
+  margin-top: 20px;
+  text-align: left;
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.game-nick input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 6px;
+  border-radius: 10px;
+  padding: 10px;
+  font-size: 16px;
+  border: 1px solid var(--asa-slate-300);
+}
+.game-nick small {
+  color: var(--asa-slate-600);
+  line-height: 1.45;
+  font-weight: 400;
+}
+.game-profile .game-nick button {
+  background: var(--asa-cyan-600);
+  color: white;
+  border-radius: 10px;
+  padding: 12px;
+}
+.game-champions li strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.game-champions li b,
+.game-champions li .gp-place {
+  flex-shrink: 0;
+}
+@media (max-width: 640px) {
+  .game-standings .game-podium {
+    order: -1;
+    gap: 6px;
+  }
+  .game-podium .gp-me {
+    flex-direction: column;
+    text-align: center;
+    gap: 2px;
+    max-width: 34%;
+    font-size: 12px;
+  }
+  .gp-me span {
+    max-width: 100%;
+  }
+  .game-filters {
+    gap: 4px;
+  }
+  .game-period button,
+  .game-filters select {
+    font-size: 12px;
+    padding: 7px 5px;
+  }
+  .gp-medals {
+    width: 64%;
+  }
+  .game-standings {
+    gap: 5px;
+  }
+}
+
+/* The portrait stays still. Each qualifying sport contributes a distinct orbit. */
+.game-podium .honor-face {
+  display: block;
+  position: relative;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 50%;
+}
+.game-podium .honor-face img,
+.game-champions .honor-face img {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+.game-podium .honor-face:not([data-count='0']) img {
+  padding: 1px;
+  border: 1px solid white;
+}
+.game-profile .honor-face {
+  width: 86px;
+  height: 86px;
+  margin: 12px auto 26px;
+}
+.honor-face svg {
+  position: absolute;
+  inset: -18%;
+  width: 136%;
+  height: 136%;
+  pointer-events: none;
+  overflow: visible;
+}
+.honor-face g {
+  transform-origin: 32px 32px;
+  animation: honor-turn 14s linear infinite;
+}
+.honor-face circle {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+}
+.honor-face path {
+  fill: currentColor;
+  stroke: white;
+  stroke-width: 1;
+}
+.honor-chess {
+  color: var(--asa-amber-500);
+}
+.honor-chess circle {
+  stroke-dasharray: 10 2 3 2;
+}
+.honor-checkers {
+  color: var(--asa-ink-700);
+}
+.honor-face .honor-checkers {
+  animation-duration: 19s;
+  animation-direction: reverse;
+  animation-delay: -6s;
+}
+.honor-checkers circle {
+  stroke-dasharray: 1 5;
+  stroke-linecap: round;
+  stroke-width: 3.6;
+}
+.honor-schulte {
+  color: var(--asa-cyan-500);
+}
+.honor-face .honor-schulte {
+  animation-duration: 7s;
+  animation-delay: -4s;
+}
+.honor-schulte circle {
+  stroke-linecap: round;
+  stroke-dasharray: 38 8;
+  animation: honor-pulse 2.4s ease-in-out infinite alternate;
+}
+@keyframes honor-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes honor-pulse {
+  from {
+    stroke-opacity: 0.55;
+  }
+  to {
+    stroke-opacity: 1;
+    stroke-width: 4;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .honor-face g,
+  .honor-face circle {
+    animation: none;
+  }
+}
+.gp-winner b {
+  z-index: 1;
+}
+.gp-medals .gp-winner {
+  gap: 9px;
+}
+.game-podium .gp-me {
+  gap: 10px;
+}
+.gp-honors {
+  margin-top: 16px;
+  font-size: 13px;
+}
+.gp-honors div {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 8px 0;
+}
+.gp-honors span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--asa-slate-700);
+}
+.gp-honors span:before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--asa-cyan-500);
+}
+.gp-honors .honor-chess:before {
+  background: var(--asa-amber-500);
+  border-radius: 2px;
+}
+.gp-honors .honor-checkers:before {
+  background: var(--asa-ink-700);
+}
+@media (max-width: 400px) {
+  .gp-medals .honor-face {
+    width: 34px;
+    height: 34px;
+  }
+  .gp-medals .gp-winner {
+    font-size: 11px;
+  }
+}
+
+.asa-live-player .live-honor-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--asa-ink-700);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 650;
+}
+.live-honor-label svg {
+  color: var(--asa-amber-500);
+}
+.asa-live-player:has(.live-honor-label) small {
+  display: none;
+}
+.asa-live-player .asa-live-avatar.honor-face {
+  overflow: visible;
+  margin-inline: 4px;
+}
+.asa-live-player .asa-live-avatar.honor-face img {
+  position: absolute;
+  inset: 0;
+  min-width: 0;
+  min-height: 0;
+}
+.asa-live-player .asa-live-avatar.honor-face::after {
+  z-index: 1;
+}
+
+.honor-face g.honor-ten,
+.honor-face .honor-ten circle {
+  animation: none;
+}
+.honor-face .honor-ten circle {
+  stroke-width: 2.1;
+  stroke-opacity: 0.9;
+}
+.honor-face .honor-chess.honor-ten circle {
+  stroke-dasharray: 6 3;
+}
+.honor-face .honor-checkers.honor-ten circle {
+  stroke-dasharray: 1 5;
+}
+.honor-face .honor-schulte.honor-ten circle {
+  stroke-dasharray: 26 4;
+}
+.game-podium .gp-ten {
+  flex: none;
+  padding: 9px 10px;
+  background: var(--asa-cyan-100);
+  color: var(--asa-ink-700);
+  border-radius: 10px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.game-podium .gp-ten:hover {
+  background: var(--asa-ink-700);
+  color: white;
+}
+.game-podium .gp-medals {
+  margin-left: auto;
+}
+.game-podium .gp-table {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 16px 18px;
+  box-sizing: border-box;
+  width: min(410px, 95vw);
+  max-height: 92dvh;
+  background: var(--asa-white);
+  color: var(--asa-ink-900);
+  box-shadow: var(--asa-shadow-md);
+  border-radius: 18px;
+}
+.gp-table::backdrop {
+  background: rgb(11 53 88 / 35%);
+}
+.gp-table h2 {
+  margin: 0;
+  font-size: 21px;
+}
+.gp-table p {
+  margin: 3px 0 8px;
+  color: var(--asa-slate-600);
+  font-size: 13px;
+}
+.gp-table .gp-close {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  font-size: 24px;
+  width: 36px;
+  height: 36px;
+}
+.game-champions li {
+  position: relative;
+  min-height: 50px;
+  box-sizing: border-box;
+  gap: 12px;
+  padding: 8px 4px;
+  font-size: 14px;
+}
+.game-champions li .gp-place {
+  font-size: 13px;
+}
+.game-champions li:nth-child(2) .gp-place {
+  background: var(--asa-slate-300);
+}
+.game-champions li:nth-child(3) .gp-place {
+  background: #f2d5b9;
+}
+.game-champions li .honor-face {
+  position: relative;
+  display: block;
+  width: 32px;
+  height: 32px;
+  flex: none;
+}
+.game-champions li .honor-face img {
+  display: block;
+  box-sizing: border-box;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.game-champions li small {
+  display: block;
+  color: var(--asa-slate-600);
+  font-size: 11px;
+  font-weight: 500;
+}
+.game-champions li .gp-row-open {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  padding: 0;
+}
+.game-champions li:has(.gp-row-open:hover) {
+  background: var(--asa-cyan-100);
+}
+.game-champions li b {
+  white-space: nowrap;
+}
+.game-champions li.is-me {
+  background: var(--asa-cyan-100);
+}
+@media (max-width: 640px) {
+  .game-podium .gp-ten {
+    padding: 9px 6px;
+    font-size: 11px;
+  }
+  .game-podium .gp-me {
+    max-width: 26%;
+  }
+  .game-podium .gp-medals {
+    min-width: 0;
+    flex: 1;
+  }
+  .game-podium .gp-table {
+    padding: 14px;
+  }
+  .game-champions li {
+    gap: 9px;
+    font-size: 13px;
+  }
+}

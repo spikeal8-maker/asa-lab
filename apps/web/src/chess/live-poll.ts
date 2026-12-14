@@ -1,25 +1,44 @@
 /** One request at a time, with a full quiet interval after each response. */
 export function startLivePoll(
-  request: (isCurrent: () => boolean) => Promise<void>,
+  request: (isCurrent: () => boolean) => Promise<void | boolean>,
   intervalMs: number,
   onError: () => void,
+  foregroundOnly = false,
 ): () => void {
-  let stopped = false;
+  let stopped = false,
+    running = false,
+    failures = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const isCurrent = (): boolean => !stopped;
+  const isCurrent = () => !stopped;
+  const doc = foregroundOnly && typeof document !== 'undefined' ? document : undefined;
   async function run(): Promise<void> {
+    if (stopped || running || doc?.hidden) return;
+    running = true;
     try {
-      await request(isCurrent);
+      const result = await request(isCurrent);
+      failures = result === false ? failures + 1 : 0;
     } catch {
+      failures++;
       if (!stopped) onError();
     } finally {
-      if (!stopped) timer = setTimeout(() => void run(), intervalMs);
+      running = false;
+      if (!stopped && !doc?.hidden) {
+        const delay =
+          failures < 2 ? intervalMs : Math.min(30000, intervalMs * 2 ** Math.min(6, failures - 1));
+        timer = setTimeout(() => void run(), delay);
+      }
     }
   }
+  function visibility() {
+    clearTimeout(timer);
+    if (!doc?.hidden) void run();
+  }
+  doc?.addEventListener('visibilitychange', visibility);
   void run();
   return () => {
     stopped = true;
     clearTimeout(timer);
+    doc?.removeEventListener('visibilitychange', visibility);
   };
 }
 

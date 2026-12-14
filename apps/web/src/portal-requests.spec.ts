@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { call } from './api-call';
 import {
   beginPortalMutation,
+  portalRead,
   invalidatePortalSession,
   onPortalMutation,
   personalReadsPaused,
@@ -34,6 +35,29 @@ afterEach(async () => {
 });
 
 describe('session mutation personal-read admission', () => {
+  it('shares an in-flight project list across gameplay but separates real project writes', async () => {
+    const pending = deferred<number>();
+    const run = vi.fn(() => pending.promise);
+    const read = () => portalRead('/api/projects', {}, run);
+    const requests = [read()];
+    for (const path of [
+      '/api/games/chess/lobby',
+      '/api/games/checkers/matches/abc/commands',
+      '/api/games/schulte/round',
+    ]) {
+      const done = beginPortalMutation(path, { method: 'POST' });
+      requests.push(read());
+      done();
+      requests.push(read());
+    }
+    await settle();
+    expect(run).toHaveBeenCalledTimes(1);
+    beginPortalMutation('/api/projects', { method: 'POST' })();
+    requests.push(read());
+    pending.resolve(1);
+    await Promise.all(requests);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
   it('keeps the fence until both session mutations settle and releases each hold once', () => {
     const finishAuthor = beginPortalMutation('/api/capabilities/content-author/self-attest', {
       method: 'POST',
