@@ -1,7 +1,6 @@
 // Run through tools/access-a-sandbox.mjs. Compare both SQL versions in the
 // same transaction with identical inputs. Never use wall time as a CI gate.
 import process from 'node:process';
-import console from 'node:console';
 import { performance } from 'node:perf_hooks';
 import { URL } from 'node:url';
 import pg from 'pg';
@@ -64,11 +63,11 @@ ANALYZE games.bot_wins; ANALYZE games.schulte_times; ANALYZE games.players;`);
       }
       assert.deepEqual(rows[1], rows[0]);
     }
-    console.log(
-      game,
-      'median ms',
-      samples.map((a) => a.sort((x, y) => x - y)[2].toFixed(1)),
-      'identical',
+    const [baselineMs, optimizedMs] = samples.map((a) =>
+      Number(a.sort((x, y) => x - y)[2].toFixed(1)),
+    );
+    process.stdout.write(
+      JSON.stringify({ game, median: { baselineMs, optimizedMs }, identical: true }) + '\n',
     );
   }
 } finally {
