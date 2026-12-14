@@ -29,6 +29,16 @@ const choices = [
   ['studio_if_mark', 'Если S3 над разметкой', 'Датчики'],
   ['asa_serial_print', 'Вывести на монитор', 'Датчики'],
   ['asa_wait', 'Ожидание', 'Управление'],
+  ['lesson_if', 'Если', 'Управление'],
+  ['lesson_for', 'Цикл со счётчиком', 'Управление'],
+  ['lesson_forever', 'Бесконечный цикл', 'Управление'],
+  ['lesson_random', 'Случайное целое', 'Операторы'],
+  ['lesson_boolean', 'Истина или ложь', 'Операторы'],
+  ['asa_number', 'Число', 'Операторы'],
+  ['asa_text', 'Текст', 'Операторы'],
+  ['lesson_available', 'Байтов в очереди', 'Датчики'],
+  ['lesson_read', 'Считать байт', 'Датчики'],
+  ['lesson_write', 'Вывести текст', 'Датчики'],
   ['asa_repeat', 'Повторить', 'Управление'],
   ['studio_math', 'Вычисление', 'Операторы'],
   ['studio_get', 'Значение переменной', 'Переменные'],
@@ -155,6 +165,57 @@ function registerDriveBlocks() {
     reporter('distance', 'расстояние, см'),
     reporter('line', 'линия %1', [enumField('INDEX', ['0', '1', '2'])]),
     reporter('reflectance', 'отражение %1', [enumField('INDEX', ['0', '1', '2'])]),
+    reporter('available', 'байтов в очереди'),
+    reporter('read', 'считать байт'),
+    reporter(
+      'random',
+      'случайное от %1 до %2',
+      [numberSlot('MIN'), numberSlot('MAX')],
+      'operators',
+    ),
+    reporter(
+      'boolean',
+      '%1',
+      [
+        dropdown('VALUE', [
+          ['истина', 'TRUE'],
+          ['ложь', 'FALSE'],
+        ]),
+      ],
+      'operators',
+    ),
+    {
+      ...motion('lesson_write', 'вывести %1 %2', [
+        { type: 'input_value', name: 'TEXT', check: 'String' },
+        dropdown('ENDING', [
+          ['с новой строки', 'LINE'],
+          ['без переноса', 'NONE'],
+        ]),
+      ]),
+      style: 'sensing',
+    },
+    ...[
+      motion('lesson_for', 'считать %1 %2 от %3 до %4', [
+        dropdown('NAME', [
+          ['i', 'i'],
+          ['j', 'j'],
+          ['k', 'k'],
+        ]),
+        dropdown('DIRECTION', [
+          ['вверх', 'UP'],
+          ['вниз', 'DOWN'],
+        ]),
+        numberSlot('FROM'),
+        numberSlot('TO'),
+      ]),
+      motion('lesson_if', 'если %1 то', [numberSlot('CONDITION')]),
+      motion('lesson_forever', 'повторять всегда', []),
+    ].map((def) => ({
+      ...def,
+      style: 'control',
+      message1: '%1',
+      args1: [{ type: 'input_statement', name: 'DO' }],
+    })),
     reporter('millis', 'время, мс'),
     motion('lesson_servo', 'толкатель SG90 · угол %1 °', [numberSlot('ANGLE')]),
     motion('lesson_lift', 'подъёмник A · угол %1 °', [numberSlot('ANGLE')]),
@@ -191,7 +252,7 @@ function registerDriveBlocks() {
     reporter('abs', 'модуль %1', [numberSlot('VALUE')], 'operators'),
     reporter(
       'map',
-      'перевести %1 из %2 … %3 в %4 … %5',
+      '%1 из %2…%3 → %4…%5',
       ['VALUE', 'MIN', 'MAX', 'LOW', 'HIGH'].map(numberSlot),
       'operators',
     ),
@@ -245,7 +306,7 @@ function registerDriveBlocks() {
       dropdown('DIRECTION', bothDirections),
       numberSlot('SPEED'),
     ]),
-    motion('robot_motor', 'мотор %1 %2 · скорость %3 %', [
+    motion('robot_motor', 'мотор %1 %2 · %3 %', [
       dropdown('MOTOR', motorSides),
       dropdown('DIRECTION', bothDirections),
       numberSlot('SPEED'),
@@ -323,6 +384,24 @@ function registerDriveBlocks() {
 function blockTemplate(type: Command): Scratch.serialization.blocks.State {
   const shadow = (value: number) => ({ shadow: { type: 'asa_number', fields: { VALUE: value } } });
   switch (type) {
+    case 'asa_number':
+      return { type, fields: { VALUE: 0 } };
+    case 'asa_text':
+      return { type, fields: { VALUE: 'текст' } };
+    case 'lesson_boolean':
+      return { type, fields: { VALUE: 'TRUE' } };
+    case 'lesson_random':
+      return { type, inputs: { MIN: shadow(1), MAX: shadow(10) } };
+    case 'lesson_for':
+      return {
+        type,
+        fields: { NAME: 'i', DIRECTION: 'UP' },
+        inputs: { FROM: shadow(1), TO: shadow(10) },
+      };
+    case 'lesson_read':
+    case 'lesson_available':
+    case 'lesson_forever':
+      return { type };
     case 'lesson_servo':
       return { type, inputs: { ANGLE: shadow(110) } };
     case 'lesson_lift':
@@ -370,6 +449,7 @@ function blockTemplate(type: Command): Scratch.serialization.blocks.State {
     case 'lesson_pointer_x':
     case 'lesson_pointer_y':
       return { type };
+    case 'lesson_if':
     case 'lesson_while':
     case 'lesson_if_else':
       return { type, inputs: { CONDITION: shadow(0) } };
@@ -409,6 +489,7 @@ function blockTemplate(type: Command): Scratch.serialization.blocks.State {
       return { type, fields: { UNIT: 'SECONDS' }, inputs: { TIME: shadow(0.55) } };
     case 'asa_repeat':
       return { type, inputs: { COUNT: shadow(4) } };
+    case 'lesson_write':
     case 'asa_serial_print':
       return {
         type,
@@ -428,6 +509,10 @@ function blockTemplate(type: Command): Scratch.serialization.blocks.State {
 function isValue(command: Command) {
   if (command.startsWith('lesson_'))
     return ![
+      'lesson_for',
+      'lesson_forever',
+      'lesson_if',
+      'lesson_write',
       'lesson_servo',
       'lesson_lift',
       'lesson_serial_print',
@@ -440,7 +525,12 @@ function isValue(command: Command) {
       'lesson_var_set',
       'lesson_var_change',
     ].includes(command);
-  return command === 'studio_get' || command === 'studio_math';
+  return (
+    command === 'asa_number' ||
+    command === 'asa_text' ||
+    command === 'studio_get' ||
+    command === 'studio_math'
+  );
 }
 function isAssignment(command: Command) {
   return command === 'studio_set' || command === 'studio_change';
@@ -449,6 +539,8 @@ function isAssignment(command: Command) {
 const slotLabels: Record<string, string> = {
   ANGLE: 'угол',
   GRIPPER: 'раскрытие',
+  FROM: 'начало счёта',
+  TO: 'конец счёта',
   TEXT: 'значение',
   MIN: 'от',
   MAX: 'до',
@@ -487,7 +579,11 @@ function destinations(board: Scratch.WorkspaceSvg, type: Command) {
       if (!connection) continue;
       if (numeric) {
         const child = connection.targetBlock();
-        if (!connection.getCheck()?.includes('Number') || (child && !child.isShadow())) continue;
+        if (child && !child.isShadow()) continue;
+        if (type === 'asa_text') {
+          if (input.name !== 'TEXT' || !['lesson_write', 'asa_serial_print'].includes(block.type))
+            continue;
+        } else if (!connection.getCheck()?.includes('Number')) continue;
       } else if (input.name !== 'DO' && input.name !== 'ELSE') continue;
       targets.push({
         id: hat ? block.type : block.id + ':' + input.name,
@@ -567,7 +663,17 @@ export const StudioDriveBlocks = forwardRef<
       (type !== 'lesson_servo' || tt) &&
       (!type.startsWith('lesson_lift') || ev3) &&
       (type !== 'studio_if_mark' || ev3) &&
-      (type !== 'asa_serial_print' || hasSerial) &&
+      (type !== 'asa_serial_print' || (hasSerial && tt)) &&
+      (type !== 'lesson_write' || !tt) &&
+      (!arm ||
+        ![
+          'lesson_available',
+          'lesson_read',
+          'lesson_write',
+          'lesson_serial_print',
+          'asa_text',
+          'lesson_distance',
+        ].includes(type)) &&
       (arm
         ? !type.startsWith('robot_') &&
           ![
@@ -784,7 +890,8 @@ export const StudioDriveBlocks = forwardRef<
     if (
       (!tt && command === 'lesson_servo') ||
       (!ev3 && (command === 'studio_if_mark' || command.startsWith('lesson_lift'))) ||
-      (!hasSerial && command === 'asa_serial_print')
+      ((!hasSerial || !tt) && command === 'asa_serial_print') ||
+      (tt && command === 'lesson_write')
     )
       setCommand('studio_if_distance');
   }, [command, ev3, hasSerial, tt]);
@@ -923,7 +1030,13 @@ export const StudioDriveBlocks = forwardRef<
           </summary>
           <div className="robotics-studio-block-tools">
             <select
-              aria-label={numeric ? 'Числовой вход' : 'Стек программы'}
+              aria-label={
+                command === 'asa_text'
+                  ? 'Текстовый вход'
+                  : numeric
+                    ? 'Числовой вход'
+                    : 'Стек программы'
+              }
               value={numeric ? slot : target}
               disabled={readOnly || !options.length}
               onChange={(event) => (numeric ? setSlot : setTarget)(event.target.value)}
@@ -933,7 +1046,11 @@ export const StudioDriveBlocks = forwardRef<
                   {label}
                 </option>
               ))}
-              {!options.length && <option value="">Добавьте команду с числом</option>}
+              {!options.length && (
+                <option value="">
+                  {command === 'asa_text' ? 'Добавьте вывод текста' : 'Добавьте команду с числом'}
+                </option>
+              )}
             </select>
             <select
               aria-label="Команда"

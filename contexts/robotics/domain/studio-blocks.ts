@@ -3,6 +3,14 @@ import { lessonSource } from './studio-lesson-runtime.js';
 // program-scratch-adapter-v15. The domain can read native Scratch JSON on the
 // server without loading a browser renderer.
 const slots: Record<string, readonly string[]> = {
+  lesson_if: ['CONDITION', 'DO'],
+  lesson_for: ['FROM', 'TO', 'DO'],
+  lesson_forever: ['DO'],
+  lesson_random: ['MIN', 'MAX'],
+  lesson_boolean: [],
+  lesson_available: [],
+  lesson_read: [],
+  lesson_write: ['TEXT'],
   lesson_if_else: ['CONDITION', 'DO', 'ELSE'],
   lesson_while: ['CONDITION', 'DO'],
   lesson_var_set: ['VALUE'],
@@ -70,6 +78,9 @@ const slots: Record<string, readonly string[]> = {
 
 const variables = ['SPEED', 'POWER', 'TIME', 'COUNT'];
 export const lessonVariables = [
+  'i',
+  'j',
+  'k',
   'clear_samples',
   'correction',
   'dark_samples',
@@ -99,6 +110,9 @@ export const lessonVariables = [
 ];
 const comparisons = { LT: '<', LE: '<=', GT: '>', GE: '>=', EQ: '==' };
 const choices: Record<string, Record<string, readonly string[]>> = {
+  lesson_boolean: { VALUE: ['TRUE', 'FALSE'] },
+  lesson_for: { NAME: ['i', 'j', 'k'], DIRECTION: ['UP', 'DOWN'] },
+  lesson_write: { ENDING: ['LINE', 'NONE'] },
   lesson_var_get: { NAME: lessonVariables },
   lesson_var_set: { NAME: lessonVariables },
   lesson_var_change: { NAME: lessonVariables },
@@ -182,6 +196,10 @@ function isNumber(type: string) {
       'lesson_lift',
       'lesson_var_set',
       'lesson_var_change',
+      'lesson_if',
+      'lesson_for',
+      'lesson_forever',
+      'lesson_write',
       'lesson_if_else',
       'lesson_while',
       'lesson_serial_print',
@@ -292,7 +310,11 @@ export function parseStudioBlockWorkspace(value: unknown): StudioBlockWorkspace 
       object(block.inputs === undefined ? {} : block.inputs, slots[type]!),
     )) {
       const statement = name === 'DO' || name === 'ELSE';
-      const inputType = statement ? 'statement' : type === 'asa_serial_print' ? 'text' : 'number';
+      const inputType = statement
+        ? 'statement'
+        : type === 'asa_serial_print' || type === 'lesson_write'
+          ? 'text'
+          : 'number';
       const conn = object(input, statement ? ['block'] : ['block', 'shadow']);
       if (conn.shadow !== undefined) {
         visit(conn.shadow, inputType, depth + 1);

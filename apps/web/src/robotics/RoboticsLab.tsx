@@ -2087,6 +2087,7 @@ export function RoboticsWorkspace({
                 onHistory={updateBlockHistory}
                 ev3={selected === 'ev3'}
                 hasSerial={!mechanical || usesStudioLesson(local.robotProject)}
+                sendLesson={mechanicalRun.send}
                 lessonOutput={mechanical ? mechanicalRun.output : undefined}
                 toolsHost={section === 'program' ? toolsHost : null}
                 serial={controller.arduinoSerialByBoard[displayedProject.world.bindings.boardId]}

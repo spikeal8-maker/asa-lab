@@ -2287,6 +2287,7 @@
   inset: 0 0 auto auto;
   transform: none !important;
   transform-origin: top right;
+  width: 285px !important;
   background: #f6f8ff;
   border-left: 1px solid #dbe3f1;
 }
@@ -2294,14 +2295,12 @@
   .studio-v29 .robotics-studio-workspace .blocklyFlyout:not(.blocklyTrashcanFlyout) {
     scale: 0.68;
     height: 147.06%;
-    width: 285px !important;
   }
 }
 @container (max-width: 360px) {
   .studio-v29 .robotics-studio-workspace .blocklyFlyout:not(.blocklyTrashcanFlyout) {
     scale: 0.56;
     height: 178.58%;
-    width: 285px !important;
   }
 }
 .studio-v29 .robotics-studio-commands dt button[draggable] {
@@ -2375,6 +2374,13 @@
   }
 }
 
+/* Match the v29 control independently of option labels and the OS font. */
+@media (min-width: 1280px) {
+  .studio-v29[data-section='program'] .robotics-unified-header .studio-language-select {
+    width: 125px;
+  }
+}
+
 /* Studio program instrumentation shares one clock and one pair of live views. */
 .studio-v29
   .robotics-run-readout
@@ -2383,6 +2389,7 @@
   display: none;
 }
 .studio-v29 .studio-speed-value {
+  margin-inline-start: 4px;
   font-size: 11px;
   line-height: 1;
   font-weight: 650;
@@ -2760,4 +2767,38 @@
     width: 17px;
     height: 17px;
   }
+}
+
+.studio-v29 .studio-serial-input {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.studio-v29 .studio-serial-input :is(label, small) {
+  grid-column: 1/-1;
+  color: #4e6386;
+}
+.studio-v29 .studio-serial-input input {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 4px 8px;
+  border: 1px solid #c9d6ec;
+  border-radius: 6px;
+  font: inherit;
+}
+.studio-v29 .studio-serial-input button[type='submit'] {
+  height: 34px;
+  width: auto;
+  padding-inline: 9px;
+  color: white;
+  background: #345ac7;
+  border-radius: 6px;
+  font: inherit;
+}
+.studio-v29 .studio-serial-input button:disabled {
+  opacity: 0.55;
 }

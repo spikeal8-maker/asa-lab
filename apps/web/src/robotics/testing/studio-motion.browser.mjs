@@ -225,6 +225,39 @@ try {
       .getByRole('button', { name: 'Свернуть поле', exact: true })
       .click();
     assert(await p.locator('#robotics-panel-robot').isHidden());
+    for (const width of [320, 390, 1440]) {
+      await p.setViewportSize({ width, height: 800 });
+      await button('Операторы').click();
+      const map = p.locator('.blocklyFlyout [data-studio-command=lesson_map]').first();
+      await map.waitFor();
+      await p.waitForFunction((w) => {
+        const rect = document
+          .querySelector('.blocklyFlyout [data-studio-command=lesson_map]')
+          ?.getBoundingClientRect();
+        return rect && rect.width > 0 && rect.x >= 0 && rect.right <= w;
+      }, width);
+    }
+    await button('Управление').click();
+    await p.locator('[data-studio-command=lesson_forever]').first().press('Enter');
+    await p.locator('.studio-block-insert > summary').click();
+    const stack = p.getByLabel('Стек программы', { exact: true });
+    const command = p.getByLabel('Команда', { exact: true });
+    await command.selectOption('lesson_serial_print');
+    const loop = stack.locator('option[value$=":DO"]').last();
+    await loop.waitFor({ state: 'attached' });
+    await stack.selectOption(await loop.getAttribute('value'));
+    await button('Добавить блок').click();
+    await command.selectOption('lesson_read');
+    await button('Добавить блок').click();
+    await p.locator('.studio-block-insert > summary').click();
+    await button('Последовательный монитор').click();
+    await button('Запустить').click();
+    await p.locator('.studio-serial-input input').fill('ABC');
+    await button('Отправить').click();
+    await p.waitForFunction(() =>
+      document.querySelector('.studio-example-serial pre')?.textContent.includes('65\n66\n67'),
+    );
+    await button('Пауза').click();
     assert.deepEqual(errors, []);
     console.log('PASS live EV3 fork, speed selection, readings and mobile field + robot + blocks');
   } catch (e) {

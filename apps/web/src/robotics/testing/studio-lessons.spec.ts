@@ -445,3 +445,90 @@ it('cannot lift a heavy cube through a weak friction contact', () => {
   }
   expect(overloaded).toBe(true);
 });
+
+describe('Studio v29 control and monitor palette', () => {
+  const run = (ws: ReturnType<typeof lesson>, serial: number[] = []) => {
+    const output: string[] = [];
+    const sim = createLessonMachine(ws, {
+      input: { keys: new Set(), serial },
+      rpm: 140,
+      mark: () => false,
+      distance: () => 50,
+      reflection: () => 1023,
+      print: (v, newline) => output.push(v + (newline ? '↵' : '')),
+    });
+    for (let n = 0; n < 16; n++) {
+      if (sim.step(0.005).finished) break;
+    }
+    return output;
+  };
+  it('counts down inclusively, checks a condition and preserves the generated program', () => {
+    const ws = lesson({
+      type: 'lesson_for',
+      fields: { NAME: 'i', DIRECTION: 'DOWN' },
+      inputs: {
+        FROM: constant(3),
+        TO: constant(1),
+        DO: {
+          block: {
+            type: 'lesson_if',
+            inputs: {
+              CONDITION: { block: { type: 'lesson_boolean', fields: { VALUE: 'TRUE' } } },
+              DO: { block: printNumber('lesson_var_get', { fields: { NAME: 'i' } }) },
+            },
+          },
+        },
+      },
+    });
+    expect(run(ws)).toEqual(['3↵', '2↵', '1↵']);
+    for (const cpp of [false, true]) {
+      const src = (cpp ? generateStudioBlockCpp : generateStudioBlockPython)(ws);
+      const parsed = editedStudioLesson(ws, src, cpp);
+      expect(run(parsed!)).toEqual(['3↵', '2↵', '1↵']);
+    }
+  });
+  it('yields on every forever pass and repeats the seeded sequence on reset', () => {
+    const ws = lesson({
+      type: 'lesson_forever',
+      inputs: {
+        DO: {
+          block: printNumber('lesson_random', { inputs: { MIN: constant(3), MAX: constant(5) } }),
+        },
+      },
+    });
+    const result = run(ws);
+    expect(result).toHaveLength(16);
+    expect(new Set(result)).toEqual(new Set(['3↵', '4↵', '5↵']));
+    expect(run(ws)).toEqual(result);
+  });
+  it('reads bytes in order, distinguishes an empty queue, and honours text line endings', () => {
+    const workspace = lesson(
+      {
+        type: 'lesson_write',
+        fields: { ENDING: 'NONE' },
+        inputs: { TEXT: { shadow: { type: 'asa_text', fields: { VALUE: 'EV3' } } } },
+      },
+      printNumber('lesson_available'),
+      printNumber('lesson_read'),
+      printNumber('lesson_read'),
+      printNumber('lesson_read'),
+    );
+    expect(run(workspace, [65, 66])).toEqual(['EV3', '2↵', '65↵', '66↵', '-1↵']);
+    expect(generateStudioBlockCpp(workspace)).toContain('Serial.print("EV3");');
+    expect(generateStudioBlockPython(workspace)).toContain('Serial.available()');
+  });
+  it('rejects malformed or oversized ranges before starting a loop', () => {
+    expect(() =>
+      run(
+        lesson({
+          type: 'lesson_for',
+          fields: { NAME: 'i', DIRECTION: 'UP' },
+          inputs: { FROM: constant(0), TO: constant(12000) },
+        }),
+      ),
+    ).toThrow(/границы/);
+    expect(() =>
+      run(lesson(printNumber('lesson_random', { inputs: { MIN: constant(2), MAX: constant(1) } }))),
+    ).toThrow(/границы/);
+  });
+});

@@ -171,7 +171,7 @@ export function lineInstrument(
 export function createMechanicalSession(
   project: RoboticsProject,
   input: LessonInput = { keys: new Set() },
-  print?: (message: string) => void,
+  print?: (message: string, newline?: boolean) => void,
 ) {
   const { studioDrive, studioAssembly: assembly, world } = project;
   const graph = lessonGraph(project);
@@ -382,7 +382,11 @@ export function useMechanicalPlayback(
   const [active, setActive] = useState(false);
   const [pose, setPose] = useState<StudioAssemblyDocument>();
   const run = useRef<ReturnType<typeof createMechanicalSession>>();
-  const input = useRef({ keys: new Set<string>(), pointer: undefined as LessonInput['pointer'] });
+  const input = useRef({
+    serial: [] as number[],
+    keys: new Set<string>(),
+    pointer: undefined as LessonInput['pointer'],
+  });
   const [output, setOutput] = useState('');
   useLayoutEffect(() => {
     if (!active) return;
@@ -430,6 +434,7 @@ export function useMechanicalPlayback(
     stop();
     launched.current = undefined;
     setPose(undefined);
+    input.current.serial.length = 0;
   }, [stop]);
   useLayoutEffect(() => {
     return () => {
@@ -453,11 +458,12 @@ export function useMechanicalPlayback(
   const start = (project: RoboticsProject, rate: number, push = false) => {
     reset();
     setOutput('');
+    let messages = '';
     run.current = push
       ? createPusherSession(project)
-      : createMechanicalSession(project, input.current, (line) =>
-          setOutput((prev) => (prev + line + '\n').slice(-4096)),
-        );
+      : createMechanicalSession(project, input.current, (line, newline = true) => {
+          messages = (messages + line + (newline ? '\n' : '')).slice(-4096);
+        });
     launched.current = project;
     pacing.request(rate);
     lock(true);
@@ -479,6 +485,11 @@ export function useMechanicalPlayback(
         );
         try {
           const next = run.current(Math.floor(time));
+          if (messages) {
+            const batch = messages;
+            messages = '';
+            setOutput((prev) => (prev + batch).slice(-4096));
+          }
           if (next.assembly !== project.studioAssembly) setPose(next.assembly);
           display(next.state);
           if (next.finished || time >= ROBOTICS_RUN_LIMIT_MICROSECONDS) {
@@ -496,5 +507,12 @@ export function useMechanicalPlayback(
     };
     frame.current = requestAnimationFrame(update);
   };
-  return { active, start, stop, reset, pose, output };
+  function send(text: string) {
+    if (!run.current || text.length > 256) return false;
+    const bytes = new TextEncoder().encode(text);
+    if (bytes.length + input.current.serial.length > 1024) return false;
+    input.current.serial.push(...bytes);
+    return true;
+  }
+  return { active, start, stop, reset, pose, output, send };
 }
