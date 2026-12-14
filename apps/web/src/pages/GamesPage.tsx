@@ -1,17 +1,19 @@
 import { useGameInvitations } from '../games/game-notifications';
 import { GameInvitationBadge } from '../games/GameInvitationBadge';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { api, type ModuleSummary } from '../api';
 import { GAMES, type GameKey } from '../games/game-catalog';
 import { openGame } from '../games/open-game';
 import { gameAccessApi, gameAccessMessage, type GameAdmission } from '../games/game-access-api';
 import './games.css';
 
+const Schulte = lazy(() => import('../games/Schulte'));
 export function GamesPage({
   onOpenGame,
 }: {
   onOpenGame: (id: string, game: GameKey) => void;
 }): JSX.Element {
+  const [training, setTraining] = useState(false);
   const invitations = useGameInvitations();
   const invitesFor = (game: GameKey) =>
     invitations.incoming.filter((item) => (item.game ?? 'chess') === game).length;
@@ -77,6 +79,12 @@ export function GamesPage({
     }
   }
 
+  if (training)
+    return (
+      <Suspense fallback={<p>Загружаем поле…</p>}>
+        <Schulte back={() => setTraining(false)} />
+      </Suspense>
+    );
   return (
     <main className="portal-content games-page" id="main-content" tabIndex={-1}>
       <header className="games-heading">
@@ -169,6 +177,27 @@ export function GamesPage({
             </button>
           );
         })}
+        {admissions.chess?.granted && admissions.checkers?.granted && (
+          <button
+            type="button"
+            disabled={opening !== null}
+            className="game-card game-card--schulte"
+            onClick={() => setTraining(true)}
+          >
+            <span className="game-numbers" aria-hidden="true">
+              {[8, 1, 6, 3, 5, 7, 4, 9, 2].map((n) => (
+                <span key={n}>{n}</span>
+              ))}
+            </span>
+            <span className="game-card-body">
+              <span className="game-card-title">Таблица Шульте</span>
+              <span className="game-card-description">
+                Найдите 25 чисел по порядку. Тренируйте внимание и улучшайте свой рекорд.
+              </span>
+              <span className="game-card-action">Играть →</span>
+            </span>
+          </button>
+        )}
       </div>
     </main>
   );

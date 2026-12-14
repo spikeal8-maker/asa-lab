@@ -11,11 +11,11 @@ import { NewGameDialog } from '../ChessEditor';
 import { applyAsaBotProfile, botProfileUiSummary, resolveAsaBotProfile } from '../chess-ui';
 
 describe('ASA bot profile game setup UI', () => {
-  it('renders all 12 selectable original profiles and an explicit calibration warning', () => {
+  it('renders all 13 selectable original profiles and an explicit calibration warning', () => {
     const html = renderToStaticMarkup(
       createElement(NewGameDialog, { onClose: vi.fn(), onStart: vi.fn() }),
     );
-    expect(html.match(/name="asa-bot-profile"/g)).toHaveLength(12);
+    expect(html.match(/name="asa-bot-profile"/g)).toHaveLength(13);
     for (const profile of ASA_BOT_PROFILES) expect(html).toContain(profile.displayName);
     expect(html).toContain('Уровень локального движка');
     expect(html).toContain('Стиль');

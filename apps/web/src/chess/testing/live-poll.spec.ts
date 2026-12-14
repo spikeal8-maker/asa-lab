@@ -73,3 +73,41 @@ describe('online Chess synchronization', () => {
     expect(newestLiveSnapshot(current, null)).toBeNull();
   });
 });
+
+it('backs off repeated HTTP failures and restores cadence on success', async () => {
+  vi.useFakeTimers();
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(false)
+    .mockResolvedValueOnce(false)
+    .mockResolvedValueOnce(false)
+    .mockResolvedValue(true);
+  const stop = startLivePoll(request, 800, vi.fn());
+  await vi.advanceTimersByTimeAsync(5599);
+  expect(request).toHaveBeenCalledTimes(3);
+  await vi.advanceTimersByTimeAsync(801);
+  expect(request).toHaveBeenCalledTimes(5);
+  stop();
+});
+it('suspends background matches and resumes once on becoming visible', async () => {
+  vi.useFakeTimers();
+  const doc = Object.assign(new EventTarget(), { hidden: false });
+  vi.stubGlobal('document', doc);
+  try {
+    const request = vi.fn().mockResolvedValue(true);
+    const stop = startLivePoll(request, 800, vi.fn(), true);
+    await vi.advanceTimersByTimeAsync(1);
+    doc.hidden = true;
+    doc.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(request).toHaveBeenCalledTimes(1);
+    doc.hidden = false;
+    doc.dispatchEvent(new Event('visibilitychange'));
+    expect(request).toHaveBeenCalledTimes(2);
+    stop();
+    doc.dispatchEvent(new Event('visibilitychange'));
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

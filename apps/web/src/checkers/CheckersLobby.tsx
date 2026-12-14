@@ -1,3 +1,8 @@
+import { HomeLeaders } from '../games/Champions';
+import type { ChessNetworkScope } from '@asa-lab/contracts';
+import { useEffect, useState } from 'react';
+import { checkersNetworkApi } from './checkers-network-api';
+import { GameMode } from '../games/GameMode';
 import { createInitialCheckersDocument, type CheckersDocument } from '@asa-lab/checkers';
 import { CheckersBoardV2 } from './CheckersBoardV2';
 import './checkers-parity.css';
@@ -29,7 +34,6 @@ export interface CheckersLobbyViewModel {
 const initial = createInitialCheckersDocument('game');
 export function CheckersLobby({
   model,
-  projectTitle,
   position = initial,
   onBack,
   onOpen,
@@ -40,6 +44,30 @@ export function CheckersLobby({
   onBack(): void;
   onOpen(id: string): void;
 }): JSX.Element {
+  const [circles, setCircles] = useState<ChessNetworkScope[]>([]);
+  const networkAllowed = circles.length > 0;
+  useEffect(() => {
+    let active = true;
+    let pending = false;
+    const update = async () => {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        const result = await checkersNetworkApi.access();
+        if (active) setCircles(result.ok && result.data.allowed ? result.data.scopes : []);
+      } finally {
+        pending = false;
+      }
+    };
+    void update();
+    document.addEventListener('visibilitychange', update);
+    window.addEventListener('focus', update);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', update);
+      window.removeEventListener('focus', update);
+    };
+  }, []);
   return (
     <main className="checkers-compact-home" id="main-content" tabIndex={-1}>
       <header className="checkers-compact-heading">
@@ -48,25 +76,33 @@ export function CheckersLobby({
         </button>
         <h1>Шашки</h1>
       </header>
+      {networkAllowed && <HomeLeaders game="checkers" scopes={circles} />}
       <div className="checkers-compact-layout">
         <section className="checkers-compact-board" aria-label="Доска шашек">
           <CheckersBoardV2 pieces={position.pieces} disabled />
         </section>
         <section className="checkers-compact-actions" aria-label="Начать игру в шашки">
           <h2>С кем сыграем?</h2>
-          <button
-            className="checkers-primary-action"
-            type="button"
+          {networkAllowed && (
+            <GameMode
+              mode="online"
+              title="Играть с человеком"
+              detail="Найти соперника или ввести код"
+              onClick={() => onOpen('network')}
+            />
+          )}
+          <GameMode
+            mode="bot"
+            title="Играть с компьютером"
+            detail="Выбрать уровень и цвет шашек"
             onClick={() => onOpen('bot-play')}
-          >
-            Играть с компьютером
-          </button>
-          <button type="button" onClick={() => onOpen('network')}>
-            Играть с человеком
-          </button>
-          <button type="button" onClick={() => onOpen('local-play')}>
-            Вдвоём на одном устройстве
-          </button>
+          />
+          <GameMode
+            mode="local"
+            title="Вдвоём на одном устройстве"
+            detail="Ходите по очереди"
+            onClick={() => onOpen('local-play')}
+          />
           {model.resume && (
             <button type="button" onClick={() => onOpen(model.resume!.id)}>
               Продолжить партию · {model.resume.title}
@@ -81,7 +117,7 @@ export function CheckersLobby({
               {model.resume.detail}
             </p>
           )}
-          <p>Русские шашки · 64 клетки · обязательное взятие</p>
+          <p className="game-rules">Русские шашки · обязательное взятие</p>
           {model.teacherFeedback && <p>{model.teacherFeedback}</p>}
           <details>
             <summary>Обучение и задания</summary>
@@ -105,7 +141,6 @@ export function CheckersLobby({
               </article>
             ))}
           </details>
-          <small>{projectTitle}</small>
         </section>
       </div>
     </main>

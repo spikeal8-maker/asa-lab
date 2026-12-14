@@ -4,6 +4,12 @@ import { requestFailureKind, requestMethod, requestOperation } from './request-d
 
 describe('bounded request classifications', () => {
   it.each([
+    ['/api/games/chess/notifications', 'GET', 'chess', 'game_invitations'],
+    ['/api/games/checkers/notifications', 'GET', 'checkers', 'game_invitations'],
+    ['/api/games/checkers/access', 'GET', 'checkers', 'game_access'],
+    ['/api/games/chess/lobby', 'POST', 'chess', 'game_lobby'],
+    ['/api/games/chess/lobby', 'GET', 'chess', 'other_api'],
+    ['/api/games/chess/notifications/private', 'GET', 'chess', 'other_api'],
     ['/api/auth/me', 'GET', 'electronics', 'auth_me'],
     ['/api/auth/refresh', 'POST', 'electronics', 'auth_refresh'],
     ['/api/projects/private-user', 'GET', 'portal', 'project_read'],

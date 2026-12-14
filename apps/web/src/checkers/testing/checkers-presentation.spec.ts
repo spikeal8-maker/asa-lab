@@ -161,7 +161,8 @@ describe('Checkers presentation contract', () => {
 
     expect(markup).toContain('С кем сыграем?');
     expect(markup).toContain('Играть с компьютером');
-    expect(markup).toContain('Играть с человеком');
+    // Network play stays hidden until the server confirms the policy.
+    expect(markup).not.toContain('Играть с человеком');
     expect(markup).toContain('Вдвоём на одном устройстве');
     expect(markup).toContain('Открыть игры класса');
     expect(markup).toContain('Задачи и обучение');

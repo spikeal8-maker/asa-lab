@@ -6,6 +6,22 @@ import {
 } from '../use-checkers-project';
 
 describe('Checkers autosave queue', () => {
+  it('pauses queued and future stale writes after a revision conflict', async () => {
+    const q = createCheckersSaveQueue();
+    let calls = 0;
+    const write = async () => {
+      calls++;
+      return { ok: false, status: 409 };
+    };
+    const results = await Promise.all([q.draft(write), q.draft(write)]);
+    expect(results).toEqual([{ ok: false, status: 409 }, null]);
+    expect(await q.draft(write)).toBeNull();
+    expect(calls).toBe(1);
+    expect(q.conflict).toBe(true);
+    const other = createCheckersSaveQueue();
+    await other.draft(async () => ({ ok: false, status: 503 }));
+    expect(await other.draft(async () => ({ ok: true, status: 200 }))).toMatchObject({ ok: true });
+  });
   it('serializes writes and continues after a rejected request', async () => {
     const queue = createCheckersSaveQueue();
     const events: string[] = [];

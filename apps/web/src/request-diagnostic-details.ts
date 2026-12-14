@@ -10,6 +10,9 @@ export const REQUEST_OPERATIONS = [
   'electronics_draft_read',
   'electronics_draft_write',
   'blocks_runtime_session',
+  'game_invitations',
+  'game_lobby',
+  'game_access',
   'other_api',
 ] as const;
 export const REQUEST_METHODS = [
@@ -38,6 +41,12 @@ export function requestMethod(method: string): string {
 }
 
 export function requestOperation(path: string, method: string, module: string): string {
+  const gameRoute = /^\/api\/games\/(?:chess|checkers)\/(notifications|access|lobby)$/.exec(
+    path,
+  )?.[1];
+  if (method === 'GET' && gameRoute === 'notifications') return 'game_invitations';
+  if (method === 'GET' && gameRoute === 'access') return 'game_access';
+  if (method === 'POST' && gameRoute === 'lobby') return 'game_lobby';
   if (path === '/api/auth/me') return 'auth_me';
   if (path === '/api/auth/refresh') return 'auth_refresh';
   if (path.startsWith('/api/auth/')) return 'auth_other';

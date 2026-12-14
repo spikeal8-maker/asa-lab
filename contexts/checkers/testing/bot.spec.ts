@@ -25,7 +25,7 @@ function position(pieces: readonly CheckersPiece[]): CheckersDocument {
 }
 
 describe('calibrated Checkers bot ladder', () => {
-  it('declares six transparent rungs with increasing search envelopes', () => {
+  it('declares seven transparent rungs with increasing search envelopes', () => {
     expect(CHECKERS_BOTS.map((bot) => [bot.id, bot.displayName, bot.rung])).toEqual([
       ['iskra', 'Искра', 1],
       ['sledopyt', 'Следопыт', 2],
@@ -33,8 +33,9 @@ describe('calibrated Checkers bot ladder', () => {
       ['kombinator', 'Комбинатор', 4],
       ['strateg', 'Стратег', 5],
       ['master', 'Мастер', 6],
+      ['titan', 'Титан', 7],
     ]);
-    expect(CHECKERS_BOTS.map((bot) => bot.searchDepth)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(CHECKERS_BOTS.map((bot) => bot.searchDepth)).toEqual([0, 1, 2, 3, 4, 5, 7]);
   });
 
   it.each(CHECKERS_BOT_IDS)('%s always returns a legal deterministic move', (botId) => {

@@ -116,7 +116,8 @@ test('teacher class and individual controls govern real offline games and direct
     await expect(learner.getByRole('button', { name: 'Играть онлайн', exact: true })).toHaveCount(
       0,
     );
-    await learner.getByRole('button', { name: 'Открыть доску', exact: true }).click();
+    await learner.getByRole('button', { name: 'Двое на одном устройстве', exact: true }).click();
+    await learner.getByRole('button', { name: 'Начать партию', exact: true }).click();
     const board = learner.getByTestId('asa-chess-board');
     await expect(board.locator('[data-square="e2"]')).toBeEnabled();
     await board.locator('[data-square="e2"]').click();
@@ -144,14 +145,14 @@ test('teacher class and individual controls govern real offline games and direct
     await expect(
       learner.getByRole('button', { name: 'Вернуться к играм ASA Lab', exact: true }),
     ).toBeVisible();
-    for (const name of ['Играть с другом', 'Играть в классе']) {
-      await expect(
-        learner
-          .getByRole('article')
-          .filter({ has: learner.getByRole('heading', { name, exact: true }) })
-          .getByRole('button'),
-      ).toBeDisabled();
-    }
+    const checkersAccess = await learner.request.get('/api/games/checkers/access');
+    expect((await checkersAccess.json()).allowed).toBe(false);
+    await expect(
+      learner.getByRole('button', { name: 'Играть с человеком', exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      learner.getByRole('button', { name: 'Открыть игры класса', exact: true }),
+    ).toHaveCount(0);
     const savedCheckers = await learner.request.get('/api/projects?scope=personal&module=checkers');
     expect(savedCheckers.status(), await savedCheckers.text()).toBe(200);
     const checkersIds = (await savedCheckers.json()).items.map(
@@ -159,8 +160,8 @@ test('teacher class and individual controls govern real offline games and direct
     ) as string[];
     expect(checkersIds).toHaveLength(1);
     const checkersId = checkersIds[0]!;
-    await expect(learner).toHaveURL(`${origin}/#/games/checkers/${checkersId}`);
-    await learner.getByRole('button', { name: 'Играть на одном устройстве', exact: true }).click();
+    await expect(learner).toHaveURL(`${origin}/#/checkers/${checkersId}/home`);
+    await learner.getByRole('button', { name: 'Вдвоём на одном устройстве', exact: true }).click();
     await expect(
       learner.getByRole('heading', { name: 'Два игрока за одним устройством', exact: true }),
     ).toBeVisible();
@@ -203,11 +204,11 @@ test('teacher class and individual controls govern real offline games and direct
         },
       });
     await learner.reload();
-    await expect(learner).toHaveURL(`${origin}/#/games/checkers/${checkersId}`);
-    await expect(
-      learner.getByRole('heading', { name: 'Локальная партия', exact: true }),
-    ).toBeVisible();
-    await learner.getByRole('button', { name: 'Продолжить партию', exact: true }).click();
+    await expect(checkersBoard).toHaveAttribute('data-orientation', 'dark');
+    await learner.getByRole('button', { name: 'Вернуться в кабинет шашек', exact: true }).click();
+    await expect(learner).toHaveURL(`${origin}/#/checkers/${checkersId}/home`);
+    await expect(learner.getByText(/Игра вдвоём · ход тёмных/)).toBeVisible();
+    await learner.getByRole('button', { name: 'Продолжить партию' }).click();
     await expect(checkersBoard).toHaveAttribute('data-orientation', 'dark');
     await expect(checkersBoard.locator(`[data-piece-id="${movingChecker}"]`)).toHaveAttribute(
       'data-piece-square',
@@ -230,9 +231,18 @@ test('teacher class and individual controls govern real offline games and direct
       .click();
     const classSettings = page.getByRole('group', { name: 'Игры в классе', exact: true });
     await expect(classSettings.getByLabel('Доступ к играм', { exact: true })).toHaveValue('allow');
+    const names = page.getByLabel('Разрешить ученикам выбирать игровой ник');
+    await expect(names).toBeEnabled();
+    await expect(names).not.toBeChecked();
+    await names.click();
+    await expect(names).toBeChecked();
+    await names.click();
+    await expect(names).not.toBeChecked();
     await classSettings.getByLabel('Доступ к играм', { exact: true }).selectOption('deny');
     await classSettings.getByRole('button', { name: 'Сохранить доступ', exact: true }).click();
-    await expect(classSettings.getByRole('status')).toHaveText('Доступ к играм сохранён.');
+    await expect(page.locator('.system-feedback-ribbon.system-feedback-success')).toContainText(
+      'Доступ к играм сохранён.',
+    );
     await learner.getByRole('button', { name: 'Проверить доступ', exact: true }).click();
     await expect(learner.locator('.game-card')).toContainText([
       'Учитель отключил игры для класса.',
@@ -240,6 +250,7 @@ test('teacher class and individual controls govern real offline games and direct
     ]);
     await expect(learner.locator('.game-card').nth(0)).toBeDisabled();
     await expect(learner.locator('.game-card').nth(1)).toBeDisabled();
+    await expect(learner.getByRole('button', { name: /Таблица Шульте/ })).toHaveCount(0);
     await captureLayouts(learner, 'learner-class-denied');
     const rejected = await learner.request.get(`/api/projects/${chessId}`);
     expect(rejected.status(), await rejected.text()).toBe(403);
@@ -255,7 +266,9 @@ test('teacher class and individual controls govern real offline games and direct
       .selectOption('rating_threshold');
     await classSettings.getByLabel('Порог рейтинга для игр', { exact: true }).fill('100');
     await classSettings.getByRole('button', { name: 'Сохранить доступ', exact: true }).click();
-    await expect(classSettings.getByRole('status')).toHaveText('Доступ к играм сохранён.');
+    await expect(page.locator('.system-feedback-ribbon.system-feedback-success')).toContainText(
+      'Доступ к играм сохранён.',
+    );
     await captureLayouts(page, 'teacher-class-rating');
     await learner.getByRole('button', { name: 'Проверить доступ', exact: true }).click();
     await expect(learner.locator('.game-card').first()).toContainText(
@@ -267,13 +280,17 @@ test('teacher class and individual controls govern real offline games and direct
       .getByRole('button', { name: 'Ученики', exact: true })
       .click();
     await page.locator('.classroom-student-name').filter({ hasText: 'Ученик допуска' }).click();
+    await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+    await page.getByRole('button', { name: /^Игровые разрешения/ }).click();
     const individual = page.getByRole('group', { name: 'Игры ученика', exact: true });
     await expect(individual.getByLabel('Индивидуальный доступ', { exact: true })).toHaveValue(
       'inherit',
     );
     await individual.getByLabel('Индивидуальный доступ', { exact: true }).selectOption('allow');
     await individual.getByRole('button', { name: 'Сохранить доступ', exact: true }).click();
-    await expect(individual.getByRole('status')).toHaveText('Доступ к играм сохранён.');
+    await expect(page.locator('.system-feedback-ribbon.system-feedback-success')).toContainText(
+      'Доступ к играм сохранён.',
+    );
     await expect(individual).toContainText('Игры разрешены.');
     await captureLayouts(page, 'teacher-seat-allow');
     await learner.getByRole('button', { name: 'Проверить доступ', exact: true }).click();

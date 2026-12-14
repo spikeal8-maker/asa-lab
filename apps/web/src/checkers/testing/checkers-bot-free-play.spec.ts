@@ -28,7 +28,7 @@ describe('CK-102 bot free play', () => {
     );
     for (const bot of CHECKERS_BOTS) {
       expect(markup).toContain(bot.displayName);
-      expect(markup).toContain(`${bot.displayName} · уровень ${bot.rung}`);
+      expect(markup).toContain(`${bot.displayName} · +${[0, 1, 2, 3, 4, 5, 7, 12][bot.rung]} очк.`);
     }
     expect(markup).toContain('Случайный цвет');
     expect(markup).toContain('Открыть учебную лестницу');

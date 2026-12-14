@@ -172,7 +172,10 @@ export function ChessBoard({
                   aria-hidden="true"
                   data-piece-type={piece.type}
                 >
-                  <span className="asa-chess-piece-glyph">
+                  <span
+                    className="asa-chess-piece-glyph"
+                    data-fill={piece.color === 'white' ? PIECE_SYMBOL.black[piece.type] : undefined}
+                  >
                     {PIECE_SYMBOL[piece.color][piece.type]}
                   </span>
                 </span>

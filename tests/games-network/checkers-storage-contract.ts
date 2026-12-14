@@ -113,6 +113,16 @@ export function checkersNetworkStorageContract(
     const game = (await f.service.accept(b.source, acceptKey, invite.code)).match!;
     expect((await f.service.accept(b.source, acceptKey, invite.code)).match!.id).toBe(game.id);
     expect(game.position.pieces).toHaveLength(24);
+    await f.admin.query(
+      "UPDATE games.checkers_presence SET seen_at=clock_timestamp()-interval '1 minute' WHERE player_id=$1",
+      [bid],
+    );
+    expect(await f.service.avatar(a.source, bid, 'classroom')).toMatchObject({
+      defaultPath: '/assets/avatars/default/avatar-07.webp',
+    });
+    await expect(f.service.avatar(c.source, bid, 'classroom')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
     expect(game.viewerColor).toBe('black');
     await expect(
       f.service.action(b.source, randomUUID(), game.id, game.version, 'move', ['b6', 'a5']),
@@ -157,6 +167,9 @@ export function checkersNetworkStorageContract(
     const chess = new ChessNetworkService(clients().pool);
     expect((await chess.access(a.source)).player.playerId).toBe(aid);
     expect((await chess.history(a.source)).matches).toEqual([]);
+    expect(await chess.champions(b.source, 'checkers', 'classroom')).toMatchObject({
+      leaders: [{ me: true, alias: (await chess.access(b.source)).player.displayAlias, score: 1 }],
+    });
     await expect(chess.create(a.source, key, input)).rejects.toMatchObject({
       code: 'IDEMPOTENCY_CONFLICT',
     });

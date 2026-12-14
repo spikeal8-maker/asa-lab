@@ -1,3 +1,4 @@
+export { ASA_OPENING_BOOK } from './domain/opening-book.js';
 export {
   FILES,
   RANKS,

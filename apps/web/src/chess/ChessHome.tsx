@@ -1,3 +1,6 @@
+import { HomeLeaders } from '../games/Champions';
+import type { ChessNetworkScope } from '@asa-lab/contracts';
+import { GameMode } from '../games/GameMode';
 import {
   ASA_BOT_PROFILES,
   parseFen,
@@ -34,16 +37,17 @@ export function ChessHome(props: ChessHomeProps): JSX.Element {
   const [position, setPosition] = useState<ChessPosition | null>(null);
   const [notice, setNotice] = useState('');
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const [networkAllowed, setNetworkAllowed] = useState(false);
+  const [circles, setCircles] = useState<ChessNetworkScope[]>([]);
+  const networkAllowed = circles.length > 0;
   useEffect(
     () =>
       startLivePoll(
         async (isCurrent) => {
           const result = await chessNetworkApi.access();
-          if (isCurrent()) setNetworkAllowed(result.ok && result.data.allowed);
+          if (isCurrent()) setCircles(result.ok && result.data.allowed ? result.data.scopes : []);
         },
         5000,
-        () => setNetworkAllowed(false),
+        () => setCircles([]),
       ),
     [],
   );
@@ -108,49 +112,33 @@ export function ChessHome(props: ChessHomeProps): JSX.Element {
       <div className="asa-chess-home-title-row">
         <h1>Шахматы</h1>
         <button type="button" aria-label="Вернуться к играм" onClick={props.onBack}>
-          К играм
+          ← Игры
         </button>
       </div>
+      {networkAllowed && <HomeLeaders game="chess" scopes={circles} />}
       <div className="asa-chess-home-layout">
         <section className="asa-chess-home-modes" aria-label="Начать игру">
-          <button
-            type="button"
-            className="asa-chess-home-start"
-            aria-label="Играть с компьютером"
-            onClick={props.onOpenBot}
-          >
-            <span aria-hidden="true">♟</span>
-            <span>
-              <strong>Играть с компьютером</strong>
-              <small>3 уровня сложности · {ASA_BOT_PROFILES.length} ботов</small>
-            </span>
-          </button>
+          <h2>С кем сыграем?</h2>
           {networkAllowed && (
-            <button
-              type="button"
-              className="asa-chess-home-start"
-              aria-label="Играть с человеком"
+            <GameMode
+              mode="online"
+              title="Играть с человеком"
+              detail="Найти соперника или ввести код"
               onClick={props.onOpenOnline}
-            >
-              <span aria-hidden="true">♞</span>
-              <span>
-                <strong>Играть с человеком</strong>
-                <small>Пригласить соперника онлайн</small>
-              </span>
-            </button>
+            />
           )}
-          <button
-            type="button"
-            className="asa-chess-home-start is-secondary"
-            aria-label="Двое на одном устройстве"
+          <GameMode
+            mode="bot"
+            title="Играть с компьютером"
+            detail={`4 уровня сложности · ${ASA_BOT_PROFILES.length} ботов`}
+            onClick={props.onOpenBot}
+          />
+          <GameMode
+            mode="local"
+            title="Двое на одном устройстве"
+            detail="Ходите по очереди"
             onClick={props.onOpenLocal}
-          >
-            <span aria-hidden="true">♔</span>
-            <span>
-              <strong>Двое на одном устройстве</strong>
-              <small>Выберите время и начните партию</small>
-            </span>
-          </button>
+          />
           {!networkAllowed && (
             <p className="asa-chess-home-access-note">Онлайн-игра сейчас недоступна.</p>
           )}

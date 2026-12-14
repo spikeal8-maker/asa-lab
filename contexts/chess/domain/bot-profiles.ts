@@ -1,5 +1,11 @@
 import { chooseChessBotMove, evaluateChessPosition, type ChessBotChoice } from './bot.js';
-import { generateLegalMoves, moveToUci, type ChessMove, type ChessPosition } from './chess.js';
+import {
+  findLegalMoveBySan,
+  generateLegalMoves,
+  moveToUci,
+  type ChessMove,
+  type ChessPosition,
+} from './chess.js';
 import type { BotLevel } from './document.js';
 import { ASA_OPENING_BOOK } from './opening-book.js';
 
@@ -358,6 +364,22 @@ const PROFILE_FOUNDATION: AsaBotProfile[] = [
     policy: policy('off', 0, 'none', false, 'competitive', 0.92),
   },
   {
+    id: 'asa-bot-zenith',
+    displayName: 'Зенит ASA',
+    tier: 'advanced',
+    targetEloBand: { min: 2_000, max: 2_200 },
+    calibrationStatus: 'not-calibrated',
+    engine: { level: 3, depth: 3 },
+    style: {
+      weights: styleWeights(0.27, 0.14, 0.11, 0.25, 0.13, 0.1),
+      signals: ['tactics', 'defence'],
+    },
+    openingRepertoireIds: ['ruy-lopez', 'sicilian-defence', 'kings-indian', 'queens-gambit'],
+    mistakeModel: mistakeModel(0.018, 0.045, 0.027, 70, 10, 'zenith-v1'),
+    moveTimeModel: moveTimeModel(850, 2_300, 4_800, 560, 740, 420, 0.13),
+    policy: policy('off', 0, 'none', false, 'competitive', 0.92),
+  },
+  {
     id: 'asa-bot-horizon',
     displayName: 'Горизонт ASA',
     tier: 'adaptive',
@@ -399,7 +421,7 @@ function finiteInRange(value: unknown, min: number, max: number): boolean {
 export function validateAsaBotProfileCatalog(value: unknown): readonly string[] {
   const errors: string[] = [];
   if (!Array.isArray(value)) return ['catalog must be an array'];
-  if (value.length !== 12) errors.push('catalog must contain exactly 12 profiles');
+  if (value.length !== 13) errors.push('catalog must contain exactly 13 profiles');
 
   const ids = new Set<string>();
   const names = new Set<string>();
@@ -644,7 +666,7 @@ export function validateAsaBotProfileCatalog(value: unknown): readonly string[] 
   const expectedCounts: Record<AsaBotTier, number> = {
     beginner: 4,
     intermediate: 4,
-    advanced: 3,
+    advanced: 4,
     adaptive: 1,
   };
   for (const tier of TIERS) {
@@ -783,19 +805,39 @@ function fallbackChoice(
   };
 }
 
-/**
- * Maps a profile to the current deterministic 1..3 bot. Style, mistake and
- * timing models remain policy signals until a later calibrated move-ranker
- * explicitly consumes them.
- */
+/** Use a profile's opening repertoire only while every recorded move matches. */
 export function chooseMappedAsaBotMove(
   position: ChessPosition,
   profile: AsaBotProfile,
+  history?: readonly string[],
 ): AsaBotMappedChoice | null {
+  if (history && history.length < 16) {
+    for (const id of profile.openingRepertoireIds) {
+      const line = ASA_OPENING_BOOK.find((entry) => entry.id === id);
+      if (!line || !history.every((san, i) => line.sanMoves[i] === san)) continue;
+      const next = line.sanMoves[history.length];
+      if (!next) continue;
+      const move = findLegalMoveBySan(position, next);
+      if (move)
+        return {
+          move,
+          uci: moveToUci(move),
+          profileId: profile.id,
+          fallbackUsed: false,
+          depth: 0,
+          nodes: 0,
+          scoreCp: evaluateChessPosition(position),
+        };
+    }
+  }
   const legalMoves = generateLegalMoves(position);
   if (legalMoves.length === 0) return null;
   const legalUci = new Set(legalMoves.map(moveToUci));
-  const mapped = chooseChessBotMove(position, profile.engine.level);
+  const mapped = chooseChessBotMove(
+    position,
+    profile.engine.level,
+    profile.id === 'asa-bot-zenith',
+  );
   if (!mapped || !legalUci.has(mapped.uci)) return fallbackChoice(position, profile, legalMoves);
   return { ...mapped, profileId: profile.id, fallbackUsed: false };
 }
