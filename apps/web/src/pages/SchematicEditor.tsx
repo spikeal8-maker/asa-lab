@@ -8,11 +8,13 @@ import { WorkbenchStage } from '../electronics/WorkbenchStage';
 import type { WorkbenchView } from '../electronics/workbench-model';
 import { CloseIcon, CommentIcon, SaveIcon, ShareIcon } from '../electronics/workbench-icons';
 import {
-  useElectronicsWorkbench,
+  useElectronicsWorkbenchHost,
   type ElectronicsWorkbenchController,
 } from '../electronics/use-electronics-workbench';
 import '../electronics/workbench.css';
 import '../electronics/workbench-mobile-properties.css';
+import '../electronics/workbench-responsive.css';
+import { useWorkbenchProjectState } from '../electronics/use-workbench-project-state';
 import {
   registerProjectSnapshotSource,
   startProjectSnapshots,
@@ -149,6 +151,39 @@ function ShareDialog({
       </section>
     </div>
   );
+}
+
+function useElectronicsWorkbench(projectId: string, userId: string, seatLearner: boolean) {
+  const state = useWorkbenchProjectState(projectId, userId, seatLearner);
+  const host = useElectronicsWorkbenchHost(projectId, state);
+  const pendingFit = useRef(false);
+  useEffect(() => {
+    if (!pendingFit.current || !host.document?.components.length) return;
+    pendingFit.current = false;
+    host.fitSceneScaled(window.innerWidth <= 640 ? 0.78 : 0.9);
+  }, [host]);
+  return Object.assign(host, {
+    departure: state.departure,
+    installAssembly(
+      build: (base: NonNullable<typeof host.document>) => NonNullable<typeof host.document>,
+      title: string,
+    ) {
+      const current = state.getCurrentDocument();
+      if (
+        !current ||
+        host.simulationRunning ||
+        current.components.length ||
+        current.connections.length ||
+        host.busy
+      )
+        return;
+      const next = build(current);
+      pendingFit.current = true;
+      host.setSelection(null);
+      host.setLibraryOpen(false);
+      state.commitDocument(next, title + ' · сборка добавлена. Отмена — ↶');
+    },
+  });
 }
 
 export function SchematicEditor({
@@ -364,7 +399,7 @@ export function SchematicEditor({
             </Suspense>
           )}
           <Suspense fallback={<aside className="workbench-library" aria-hidden="true" />}>
-            <WorkbenchSidebars controller={controller} />
+            <WorkbenchSidebars controller={controller} install={controller.installAssembly} />
           </Suspense>
           {notesOpen ? (
             <NotesPanel

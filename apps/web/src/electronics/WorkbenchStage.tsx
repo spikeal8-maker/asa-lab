@@ -10,11 +10,9 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type Dispatch,
   type KeyboardEvent as ReactKeyboardEvent,
   type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
-  type SetStateAction,
 } from 'react';
 import type { SchematicComponent } from '../api';
 import { photoresistorIlluminanceLux, photoresistorResistanceOhm } from '@asa-lab/electronics';
@@ -84,10 +82,7 @@ const BreadboardTerminalOverlay = memo(function BreadboardTerminalOverlay({
   hidden,
   pendingHoleId,
   dropHoleId,
-  hoveredGroupId,
-  hoveredHoleId,
   controllerRef,
-  setHoveredBreadboardNet,
 }: {
   component: SchematicComponent;
   label: string;
@@ -95,11 +90,12 @@ const BreadboardTerminalOverlay = memo(function BreadboardTerminalOverlay({
   hidden: boolean;
   pendingHoleId: string | null;
   dropHoleId: string | null;
-  hoveredGroupId: string | null;
-  hoveredHoleId: string | null;
   controllerRef: MutableRefObject<ElectronicsWorkbenchController>;
-  setHoveredBreadboardNet: Dispatch<SetStateAction<BreadboardHover>>;
 }): JSX.Element {
+  // Hover is local to a single board and must not re-render the entire stage.
+  const [hover, setHoveredBreadboardNet] = useState<BreadboardHover>(null);
+  const hoveredHoleId = hover?.holeId;
+  const hoveredGroupId = hover?.groupId;
   // Idle holes need only their accessible hit targets. The decorative marker
   // and net ring exist only while their hole or group is active, so the large
   // board does not carry thousands of invisible SVG nodes through idle work.
@@ -156,65 +152,70 @@ const BreadboardTerminalOverlay = memo(function BreadboardTerminalOverlay({
           }}
         />
       );
-      return { hole, point, hitTarget };
+      // Reuse idle element identities. Only the highlighted electrical group
+      // and the two wire endpoints need new elements for a pointer transition.
+      const render = (
+        pending: boolean,
+        dropTarget: boolean,
+        connected: boolean,
+        active: boolean,
+      ) => {
+        return (
+          <g
+            key={hole.id}
+            className={`workbench-breadboard-terminal${pending ? ' pending' : ''}${
+              dropTarget ? ' drop-target' : ''
+            }${connected ? ' connected' : ''}`}
+            data-hole-id={hole.id}
+            data-group-id={hole.groupId}
+            onPointerEnter={() =>
+              setHoveredBreadboardNet({
+                boardId: component.id,
+                groupId: hole.groupId,
+                holeId: hole.id,
+              })
+            }
+            onPointerLeave={() => setHoveredBreadboardNet(null)}
+          >
+            {hitTarget}
+            {active ? (
+              <>
+                <rect
+                  className="workbench-contact-square"
+                  x={point.x - TERMINAL_MARKER_SIZE / 2}
+                  y={point.y - TERMINAL_MARKER_SIZE / 2}
+                  width={TERMINAL_MARKER_SIZE}
+                  height={TERMINAL_MARKER_SIZE}
+                  rx={1}
+                />
+                <circle className="workbench-breadboard-hole" cx={point.x} cy={point.y} r="2.3" />
+              </>
+            ) : null}
+            {connected ? (
+              <circle className="workbench-breadboard-net-ring" cx={point.x} cy={point.y} r="4.5" />
+            ) : null}
+          </g>
+        );
+      };
+      return { hole, render, idle: render(false, false, false, false) };
     });
   }, [hidden, component, label, controllerRef, setHoveredBreadboardNet]);
-  const holes = useMemo(() => {
-    return targets.map((target) => {
-      if (!target) return null;
-      const { hole, point, hitTarget } = target;
-      const dropTarget = dropHoleId === hole.id;
-      const pending = pendingHoleId === hole.id || dropTarget;
-      const connected = hoveredGroupId === hole.groupId;
-      const active = pending || hoveredHoleId === hole.id;
-      return (
-        <g
-          key={hole.id}
-          className={`workbench-breadboard-terminal${pending ? ' pending' : ''}${
-            dropTarget ? ' drop-target' : ''
-          }${connected ? ' connected' : ''}`}
-          data-hole-id={hole.id}
-          data-group-id={hole.groupId}
-          onPointerEnter={() =>
-            setHoveredBreadboardNet({
-              boardId: component.id,
-              groupId: hole.groupId,
-              holeId: hole.id,
-            })
-          }
-          onPointerLeave={() => setHoveredBreadboardNet(null)}
-        >
-          {hitTarget}
-          {active ? (
-            <>
-              <rect
-                className="workbench-contact-square"
-                x={point.x - TERMINAL_MARKER_SIZE / 2}
-                y={point.y - TERMINAL_MARKER_SIZE / 2}
-                width={TERMINAL_MARKER_SIZE}
-                height={TERMINAL_MARKER_SIZE}
-                rx={1}
-              />
-              <circle className="workbench-breadboard-hole" cx={point.x} cy={point.y} r="2.3" />
-            </>
-          ) : null}
-          {connected ? (
-            <circle className="workbench-breadboard-net-ring" cx={point.x} cy={point.y} r="4.5" />
-          ) : null}
-        </g>
-      );
-    });
-  }, [
-    hidden,
-    targets,
-    component.id,
-    hidden ? null : pendingHoleId,
-    hidden ? null : dropHoleId,
-    hidden ? null : hoveredGroupId,
-    hidden ? null : hoveredHoleId,
-    controllerRef,
-    setHoveredBreadboardNet,
-  ]);
+  const holes = useMemo(
+    () =>
+      targets.map((target) => {
+        if (!target) return null;
+        const { hole } = target;
+        const dropTarget = dropHoleId === hole.id;
+        const pending = pendingHoleId === hole.id || dropTarget;
+        const connected = hoveredGroupId === hole.groupId;
+        const active = pending || hoveredHoleId === hole.id;
+
+        return connected || active
+          ? target.render(pending, dropTarget, connected, active)
+          : target.idle;
+      }),
+    [targets, pendingHoleId, dropHoleId, hoveredGroupId, hoveredHoleId],
+  );
   return (
     <g
       className={selected ? 'workbench-component-selected' : undefined}
@@ -723,6 +724,105 @@ export function WorkbenchComponentBody({
   );
 }
 
+function InstrumentReadout({
+  controller,
+  id,
+}: {
+  controller: ElectronicsWorkbenchController;
+  id: string;
+}) {
+  const c = useCommittedWorkbenchPresentation(controller, (p) => {
+    const r = p.resultByComponent.get(id);
+    return [
+      r?.signalFrequencyHz,
+      r?.oscilloscopeFrequencyHz,
+      r?.oscilloscopeAmplitudeVpp,
+      r?.oscilloscopeTrace?.length,
+      r?.frequencyHz,
+      r?.soundLevel,
+      r?.servoAngleDegrees,
+    ].join('/');
+  });
+  const part = c.document?.components.find((item) => item.id === id);
+  const result = c.resultByComponent.get(id);
+  if (!result || !part) return null;
+  if (
+    part.componentTypeId === 'signal-generator' &&
+    part.stateProperties?.['outputEnabled'] === true &&
+    result.signalFrequencyHz !== undefined
+  ) {
+    const wave = part.stateProperties?.['waveform'];
+    const label =
+      wave === 'square' ? 'Импульсы' : wave === 'triangle' ? 'Треугольник' : 'Синусоида';
+    return (
+      <div className="instrument-readout">
+        <svg width="50" height="24" viewBox="0 0 50 24" aria-hidden="true">
+          <path
+            d={
+              wave === 'square'
+                ? 'M1 21V3H13V21H25V3H37V21H49'
+                : wave === 'triangle'
+                  ? 'M1 12L7 3L19 21L31 3L43 21L49 12'
+                  : 'M1 12Q7 -6 13 12T25 12T37 12T49 12'
+            }
+            stroke="#65ead1"
+            strokeWidth="2"
+            fill="none"
+          />
+        </svg>
+        <span>
+          Генератор · {label} · {result.signalFrequencyHz} Гц
+        </span>
+      </div>
+    );
+  }
+  if (
+    part.componentTypeId === 'oscilloscope' &&
+    result.oscilloscopeFrequencyHz !== undefined &&
+    part.stateProperties?.['displayEnabled'] !== false
+  ) {
+    return (
+      <div className="instrument-readout">
+        <b>Осциллограф · {result.oscilloscopeFrequencyHz} Гц</b>
+        {result.oscilloscopeAmplitudeVpp !== undefined ? (
+          <span>Размах {result.oscilloscopeAmplitudeVpp.toFixed(2)} В</span>
+        ) : null}
+        {!result.oscilloscopeTrace?.length ? <span>Нет отсчётов для графика</span> : null}
+      </div>
+    );
+  }
+  if (part.kind === 'piezo') {
+    const on = (result.soundLevel ?? 0) > 0 && (result.frequencyHz ?? 0) > 0;
+    return (
+      <div className="instrument-readout">
+        <b>Пьезо · {on ? Math.round(result.frequencyHz!) + ' Гц' : 'тишина'}</b>
+        {on ? (
+          <svg viewBox="0 0 62 24" width="62" height="24" aria-hidden="true">
+            {[6, 13, 21, 15, 9, 16, 23, 12, 5].map((h, i) => (
+              <rect
+                key={i}
+                x={7 * i}
+                width="4"
+                rx="2"
+                height={h}
+                y={(24 - h) / 2}
+                fill="currentColor"
+              />
+            ))}
+          </svg>
+        ) : null}
+      </div>
+    );
+  }
+  if (result.servoAngleDegrees !== undefined)
+    return (
+      <div className="instrument-readout">
+        <b>Сервопривод · {Math.round(result.servoAngleDegrees)}°</b>
+      </div>
+    );
+  return null;
+}
+
 export function WorkbenchStage({
   controller: c,
   showGrid,
@@ -733,7 +833,6 @@ export function WorkbenchStage({
   const document = c.document!;
   const selectedSensor = c.selectedComponent;
   const selectedSensorType = selectedSensor?.componentTypeId;
-  const [hoveredBreadboardNet, setHoveredBreadboardNet] = useState<BreadboardHover>(null);
   const switchClipId = useId().replace(/:/g, '');
   const [liveSupplySwitches, setLiveSupplySwitches] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -1163,14 +1262,7 @@ export function WorkbenchStage({
           dropHoleId={
             c.reconnectHover?.componentId === component.id ? c.reconnectHover.terminal : null
           }
-          hoveredGroupId={
-            hoveredBreadboardNet?.boardId === component.id ? hoveredBreadboardNet.groupId : null
-          }
-          hoveredHoleId={
-            hoveredBreadboardNet?.boardId === component.id ? hoveredBreadboardNet.holeId : null
-          }
           controllerRef={controllerRef}
-          setHoveredBreadboardNet={setHoveredBreadboardNet}
         />
       );
     }
@@ -1285,6 +1377,22 @@ export function WorkbenchStage({
   return (
     <section className="workbench-stage" aria-label="Рабочее поле электронной схемы">
       <PickedUpPart controller={c} />
+      {c.simulationRunning && (
+        <div className="instrument-readouts">
+          {document.components
+            .filter(
+              (part) =>
+                part.kind === 'piezo' ||
+                part.componentTypeId === 'signal-generator' ||
+                part.componentTypeId === 'oscilloscope' ||
+                part.componentTypeId === 'servo-motor',
+            )
+            .slice(0, 3)
+            .map((part) => (
+              <InstrumentReadout key={part.id} controller={c} id={part.id} />
+            ))}
+        </div>
+      )}
       <svg
         ref={c.stageRef}
         className={`workbench-canvas${c.panning ? ' panning' : ''}${

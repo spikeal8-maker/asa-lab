@@ -23,7 +23,7 @@ const opts = {
   jsx: 'automatic',
   loader: { '.css': 'empty', '.svg': 'dataurl', '.png': 'dataurl' },
   alias: Object.fromEntries(
-    ['', '/rendering', '/simulation', '/engine'].map((s) => [
+    ['/timed-state', '', '/rendering', '/simulation', '/engine'].map((s) => [
       '@asa-lab/electronics' + s,
       resolve('contexts/electronics/' + (s.slice(1) || 'index') + '.ts'),
     ]),
@@ -86,10 +86,15 @@ const ui = (
           }));
           builder.onLoad({ filter: /WorkbenchSidebars\.tsx$/ }, () => ({
             loader: 'tsx',
-            contents: sidebarSource.replace(
-              'const [helpOpen, setHelpOpen] = useState(false);',
-              'window.fixture.sidebarRenders++; c={...c,resultByComponent:window.fixture.stale}; const [helpOpen, setHelpOpen] = useState(false);',
-            ),
+            contents: sidebarSource
+              .replace(
+                'c.resultByComponent.get(c.selectedComponent.id)',
+                'window.fixture.stale.get(c.selectedComponent.id)',
+              )
+              .replace(
+                'const [helpOpen, setHelpOpen] = useState(false);',
+                'window.fixture.sidebarRenders++; const [helpOpen, setHelpOpen] = useState(false);',
+              ),
           }));
         },
       },

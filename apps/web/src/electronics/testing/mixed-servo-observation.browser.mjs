@@ -17,7 +17,7 @@ const opts = {
   jsx: 'automatic',
   loader: { '.css': 'empty', '.svg': 'dataurl', '.png': 'dataurl' },
   alias: Object.fromEntries(
-    ['', '/rendering', '/simulation', '/engine'].map((s) => [
+    ['/timed-state', '', '/rendering', '/simulation', '/engine'].map((s) => [
       '@asa-lab/electronics' + s,
       resolve('contexts/electronics/' + (s.slice(1) || 'index') + '.ts'),
     ]),
