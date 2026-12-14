@@ -1,0 +1,113 @@
+import type { RoboticsWorldV3Document } from './world-document.js';
+
+export type StudioChassis = 'user' | 'round' | 'ev3';
+export interface WheelSample {
+  rpm: number;
+  turns: number;
+  torqueNm: number;
+  powerW: number;
+  slipping: boolean;
+}
+export interface DriveSample {
+  left: WheelSample;
+  right: WheelSample;
+  lift?: {
+    degrees: number;
+    target: number;
+    loadKg: number;
+    torqueNm: number;
+    blocked: boolean;
+    carried?: string;
+  };
+}
+
+// EV3 User Guide, p. 13. Use the low end of the published free-speed range.
+// https://assets.education.lego.com/v3/assets/blt293eea581807678a/bltc5b2d4e8f6b6ccdc/5f8806d2f6a0a50f825b03da/ev3_user_guide_us.pdf
+// TT and N20 torque limits are estimates for the teaching builds. The project
+// can restrict force further. No electrical current is inferred from torque.
+const profiles = {
+  ev3: { rpm: 160, stallNm: 0.4 },
+  round: { rpm: 140, stallNm: 0.065 },
+  user: { rpm: 170, stallNm: 0.09 },
+};
+const clamp = (x: number, limit: number) => Math.max(-limit, Math.min(limit, x));
+export function createStudioAxle(model: StudioChassis, world: RoboticsWorldV3Document) {
+  const { rpm, stallNm } = profiles[model];
+  const radius = world.robot.wheelRadiusMeters;
+  const free = (rpm * Math.PI) / 30;
+  const maxTorque = Math.min(stallNm, world.physics.maxWheelForceNewton * radius);
+  // Effective inertia referred to a single wheel, including the reduction gear.
+  const inertia = 0.035 * radius * radius;
+  let omega = 0,
+    turns = 0,
+    torque = 0,
+    slipping = false;
+  return {
+    force(target: number, contactSpeed: number, traction: number, seconds: number) {
+      // DC motor, speed-proportional back EMF and saturating torque. Solve
+      // the wheel/contact impulse implicitly to keep light wheels stable.
+      const slope = stallNm / free;
+      const desired = clamp(target / radius, free);
+      const hub = contactSpeed / radius;
+      const available = clamp(slope * (desired - hub), maxTorque);
+      const force = (available + (inertia * (omega - hub)) / seconds) / radius;
+      const transmitted = clamp(force, traction);
+      slipping = Math.abs(force) > traction + 1e-8;
+      if (slipping) {
+        const next =
+          (inertia * omega + seconds * (slope * desired - transmitted * radius)) /
+          (inertia + seconds * slope);
+        torque = clamp(slope * (desired - next), maxTorque);
+        omega += (seconds * (torque - transmitted * radius)) / inertia;
+      } else {
+        torque = available;
+        omega = hub;
+      }
+      return transmitted;
+    },
+    observe(speed: number, seconds: number) {
+      if (!slipping) omega = speed / radius;
+      if (Math.abs(omega) < 1e-6) omega = 0;
+      turns += (omega * seconds) / (2 * Math.PI);
+      return {
+        rpm: (omega * 30) / Math.PI,
+        turns,
+        torqueNm: torque,
+        powerW: torque * omega,
+        slipping,
+      };
+    },
+  };
+}
+
+export const EV3_PARK = 105;
+// Side view of the 45544 fork, in metres relative to the axle centre.
+// A 64 x 32 mm bent lever rotates on a 1:1 pair of knob wheels.
+export function forkHeight(degrees: number) {
+  const theta = (degrees * Math.PI) / 180;
+  return 0.064 * Math.sin(theta) + 0.032 * (1 - Math.cos(theta));
+}
+export function stepFork(angle: number, target: number, mass: number, seconds: number) {
+  const theta = (angle * Math.PI) / 180;
+  const lever = 0.064 * Math.cos(theta) + 0.032 * Math.sin(theta);
+  const loadNm = 9.81 * (mass + 0.022) * lever;
+  const direction = Math.sign(target - angle);
+  const stall = 0.12;
+  // Gravity assists descent. Limit speed to 240 rpm, and slow the
+  // position controller on approach. Overload can back-drive the lift.
+  const free = 240 * 6;
+  const speed = clamp(direction * Math.min(free, Math.abs(target - angle) * 25), free);
+  const holding = clamp(loadNm, stall);
+  const rate = clamp(speed + ((holding - loadNm) * free) / stall, free);
+  const allowed = free * Math.max(0, 1 - Math.abs(holding) / stall);
+  const actual =
+    direction * loadNm > 0
+      ? direction * Math.min(Math.abs(speed), allowed) + ((holding - loadNm) * free) / stall
+      : rate;
+  const degrees = Math.max(0, Math.min(EV3_PARK, angle + clamp(actual, free) * seconds));
+  return {
+    degrees: Math.abs(target - degrees) < 0.05 ? target : degrees,
+    torqueNm: holding,
+    blocked: loadNm >= stall && direction >= 0,
+  };
+}

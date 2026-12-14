@@ -30,6 +30,9 @@ const binary: Record<string, string> = {
   lesson_math_multiply: '*',
   lesson_math_divide: '/',
   lesson_logic_and: '&&',
+  lesson_logic_or: '||',
+  lesson_compare_eq: '==',
+  lesson_math_mod: '%',
 };
 const ops: Record<string, string> = { ADD: '+', SUB: '-', MUL: '*', DIV: '/' };
 const op = (b: Block) => (b.type === 'studio_math' ? ops[field(b, 'OP')] : binary[b.type]);
@@ -56,7 +59,15 @@ export function lessonSource(
     const v = (key: string): string => value(requireInput(b, key));
     const symbol = op(b);
     if (symbol)
-      return '(' + v('A') + ' ' + (symbol === '&&' && !cpp ? 'and' : symbol) + ' ' + v('B') + ')';
+      return (
+        '(' +
+        v('A') +
+        ' ' +
+        (cpp ? symbol : symbol === '&&' ? 'and' : symbol === '||' ? 'or' : symbol) +
+        ' ' +
+        v('B') +
+        ')'
+      );
     switch (b.type) {
       case 'asa_number':
         return parameter(b, 'VALUE', String(Number(field(b, 'VALUE'))));
@@ -69,9 +80,26 @@ export function lessonSource(
         return 'millis()';
       case 'lesson_distance':
         return 'sensors.distance()';
+      case 'lesson_map':
+        return 'map_range(' + ['VALUE', 'MIN', 'MAX', 'LOW', 'HIGH'].map(v).join(', ') + ')';
+      case 'lesson_abs':
+        return 'abs(' + v('VALUE') + ')';
+      case 'lesson_lift_load':
+      case 'lesson_lift_blocked':
+      case 'lesson_lift_angle':
+        return 'motors.' + b.type.slice(7) + '()';
+      case 'lesson_motor_angle':
+      case 'lesson_motor_torque':
+      case 'lesson_motor_slip':
+      case 'lesson_motor_rpm':
+      case 'lesson_motor_power':
       case 'lesson_motor_turns':
         return (
-          'motors.turns(' + parameter(b, 'MOTOR', quote(field(b, 'MOTOR').toLowerCase())) + ')'
+          'motors.' +
+          b.type.slice(13) +
+          '(' +
+          parameter(b, 'MOTOR', quote(field(b, 'MOTOR').toLowerCase())) +
+          ')'
         );
       case 'lesson_line':
       case 'lesson_reflectance':
@@ -174,6 +202,12 @@ export function lessonSource(
         case 'lesson_serial_print':
           write((cpp ? 'Serial.println' : 'print') + '(' + v('TEXT') + ')');
           break;
+        case 'lesson_servo':
+          write('robot.servo(' + v('ANGLE') + ')');
+          break;
+        case 'lesson_lift':
+          write('motors.lift(' + v('ANGLE') + ')');
+          break;
         case 'lesson_joint_set':
           write(
             'robot.joint(' + parameter(b, 'JOINT', field(b, 'JOINT')) + ', ' + v('ANGLE') + ')',
@@ -218,6 +252,9 @@ interface Observations {
   mark: () => boolean;
   input: LessonInput;
   rpm: number;
+  drive?: () => import('./studio-actuators.js').DriveSample | undefined;
+  servo?: (degrees: number) => void;
+  lift?: (degrees: number) => void;
   arm?: StudioArmSettings;
   print?: (message: string) => void;
 }
@@ -243,9 +280,17 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
       v = (k: string) => read(child, k),
       symbol = op(child);
     if (symbol) {
-      const a = v('A'),
-        c = v('B');
+      const a = v('A');
+      if (symbol === '&&' && !a) return 0;
+      if (symbol === '||' && a) return 1;
+      const c = v('B');
       switch (symbol) {
+        case '==':
+          return Number(a === c);
+        case '||':
+          return Number(!!a || !!c);
+        case '%':
+          return finite(a % c);
         case '+':
           return finite(a + c);
         case '-':
@@ -281,8 +326,42 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
         return Number(!v('VALUE'));
       case 'lesson_constrain':
         return floor(v('VALUE'), v('MIN'), v('MAX'));
-      case 'lesson_motor_turns':
-        return field(child, 'MOTOR') === 'LEFT' ? leftTurns : rightTurns;
+      case 'lesson_abs':
+        return Math.abs(v('VALUE'));
+      case 'lesson_map': {
+        const from = v('MIN'),
+          low = v('LOW');
+        return finite(low + ((v('VALUE') - from) * (v('HIGH') - low)) / (v('MAX') - from));
+      }
+      case 'lesson_lift_angle':
+      case 'lesson_lift_load':
+      case 'lesson_lift_blocked': {
+        if (!obs.lift) throw Error('Для этой команды нужен подъёмник EV3.');
+        const lift = obs.drive?.()?.lift;
+        if (child.type === 'lesson_lift_load') return (lift?.loadKg ?? 0) * 1000;
+        if (child.type === 'lesson_lift_blocked') return Number(lift?.blocked ?? false);
+        return lift?.degrees ?? 105;
+      }
+      case 'lesson_motor_angle':
+      case 'lesson_motor_torque':
+      case 'lesson_motor_slip':
+      case 'lesson_motor_rpm':
+      case 'lesson_motor_power':
+      case 'lesson_motor_turns': {
+        const leftSide = field(child, 'MOTOR') === 'LEFT';
+        const wheel = obs.drive?.()?.[leftSide ? 'left' : 'right'];
+        if (child.type === 'lesson_motor_rpm') return wheel?.rpm ?? (leftSide ? left : right);
+        if (
+          ['lesson_motor_power', 'lesson_motor_slip', 'lesson_motor_torque'].includes(child.type)
+        ) {
+          if (!wheel && now > 0) throw Error('Для показаний привода включите динамику поля.');
+          if (child.type === 'lesson_motor_torque') return (wheel?.torqueNm ?? 0) * 1000;
+          if (child.type === 'lesson_motor_slip') return Number(wheel?.slipping ?? false);
+          return wheel?.powerW ?? 0;
+        }
+        const turns = wheel?.turns ?? (leftSide ? leftTurns : rightTurns);
+        return child.type === 'lesson_motor_angle' ? turns * 360 : turns;
+      }
       case 'lesson_key_pressed':
         return Number(obs.input.keys.has(field(child, 'KEY')));
       case 'lesson_pointer_available':
@@ -372,6 +451,17 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
           left = rpm(v('SPEED') * (field(b, 'DIRECTION') === 'LEFT' ? -1 : 1));
           right = -left;
           break;
+        case 'lesson_servo': {
+          if (!obs.servo)
+            throw Error('Для этой команды нужен верхний толкатель SG90 на роботе TT.');
+          obs.servo(v('ANGLE'));
+          break;
+        }
+        case 'lesson_lift': {
+          if (!obs.lift) throw Error('Для этой команды нужен подъёмник EV3.');
+          obs.lift(v('ANGLE'));
+          break;
+        }
         case 'lesson_joint_set':
         case 'lesson_gripper':
         case 'lesson_tool':

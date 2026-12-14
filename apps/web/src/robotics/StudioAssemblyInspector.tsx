@@ -1306,6 +1306,7 @@ export function StudioAssemblyInspector({
           )}
           {active && id === 'ev3' && world && (
             <StudioEv3Preview
+              liveState={liveState}
               second={value.ev3S2 !== false}
               onSecond={(ev3S2) => onCommit({ ...value, ev3S2 })}
               key={`${world.initialPose.xMeters}/${world.initialPose.yMeters}/${world.initialPose.headingRadians}`}

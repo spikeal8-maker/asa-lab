@@ -9,6 +9,7 @@ import scratchZoomInUrl from '../../node_modules/scratch-blocks/media/zoom-in.sv
 import { ARDUINO_SCRATCH_THEME } from '../electronics/arduino-block-appearance';
 import { registerArduinoBlockDefinitions } from '../electronics/arduino-block-definitions';
 import { migrateLegacyArduinoWorkspaceState } from '../electronics/arduino-block-schema';
+import { StudioIcon } from './StudioIcon';
 import './studio-drive-blocks.css';
 
 // The robot_* types, field names and DO inputs are Studio's simple drive vocabulary.
@@ -22,6 +23,8 @@ const choices = [
   ['robot_turn', 'Разворот', 'Движение'],
   ['robot_wheels', 'Скорость колёс', 'Движение'],
   ['robot_motor_stop', 'Остановка', 'Движение'],
+  ['lesson_servo', 'Верхний толкатель TT', 'Движение'],
+  ['lesson_lift', 'Подъёмник EV3', 'Движение'],
   ['studio_if_distance', 'Если расстояние', 'Датчики'],
   ['studio_if_mark', 'Если S3 над разметкой', 'Датчики'],
   ['asa_serial_print', 'Вывести на монитор', 'Датчики'],
@@ -35,6 +38,15 @@ const choices = [
   ['lesson_distance', 'Расстояние', 'Датчики'],
   ['lesson_reflectance', 'Отражение', 'Датчики'],
   ['lesson_line', 'Линия', 'Датчики'],
+  ['lesson_lift_angle', 'Угол подъёмника', 'Датчики'],
+  ['lesson_lift_load', 'Груз на вилке', 'Датчики'],
+  ['lesson_lift_blocked', 'Перегрузка подъёмника', 'Датчики'],
+  ['lesson_motor_angle', 'Угол мотора', 'Датчики'],
+  ['lesson_motor_power', 'Мощность на валу', 'Датчики'],
+  ['lesson_motor_slip', 'Пробуксовка колеса', 'Датчики'],
+  ['lesson_motor_torque', 'Момент на валу', 'Датчики'],
+  ['lesson_motor_rpm', 'Скорость колеса', 'Датчики'],
+  ['lesson_serial_print', 'Вывести число', 'Датчики'],
   ['lesson_motor_turns', 'Обороты', 'Датчики'],
   ['lesson_key_pressed', 'Клавиша нажата', 'Датчики'],
   ['lesson_pointer_available', 'Указатель на поле', 'Датчики'],
@@ -45,6 +57,11 @@ const choices = [
   ['lesson_while', 'Пока', 'Управление'],
   ['lesson_compare_lt', 'Меньше', 'Операторы'],
   ['lesson_compare_gt', 'Больше', 'Операторы'],
+  ['lesson_compare_eq', 'Равно', 'Операторы'],
+  ['lesson_logic_or', 'Или', 'Операторы'],
+  ['lesson_math_mod', 'Остаток от деления', 'Операторы'],
+  ['lesson_abs', 'Модуль', 'Операторы'],
+  ['lesson_map', 'Перевести диапазон', 'Операторы'],
   ['lesson_logic_and', 'И', 'Операторы'],
   ['lesson_logic_not', 'Не', 'Операторы'],
   ['lesson_constrain', 'Ограничить', 'Операторы'],
@@ -54,6 +71,14 @@ const choices = [
 ] as const;
 type Command = (typeof choices)[number][0];
 type Category = (typeof choices)[number][2];
+const symbols = {
+  Движение: 'rotate',
+  Датчики: 'gauge',
+  Комментарии: 'pencil',
+  Переменные: 'terminal',
+  Операторы: 'code',
+  Управление: 'flag',
+} as const;
 const categories = [...new Set(choices.map(([, , category]) => category))];
 const variableNames = [
   ['скорость', 'SPEED'],
@@ -131,6 +156,16 @@ function registerDriveBlocks() {
     reporter('line', 'линия %1', [enumField('INDEX', ['0', '1', '2'])]),
     reporter('reflectance', 'отражение %1', [enumField('INDEX', ['0', '1', '2'])]),
     reporter('millis', 'время, мс'),
+    motion('lesson_servo', 'толкатель SG90 · угол %1 °', [numberSlot('ANGLE')]),
+    motion('lesson_lift', 'подъёмник A · угол %1 °', [numberSlot('ANGLE')]),
+    reporter('lift_angle', 'угол подъёмника A, °'),
+    reporter('lift_load', 'нагрузка A, г'),
+    reporter('lift_blocked', 'перегрузка A?'),
+    reporter('motor_angle', 'угол %1 · °', [dropdown('MOTOR', motorSides)]),
+    reporter('motor_power', 'мощность %1 · Вт', [dropdown('MOTOR', motorSides)]),
+    reporter('motor_slip', 'буксует %1?', [dropdown('MOTOR', motorSides)]),
+    reporter('motor_torque', 'момент %1 · мН·м', [dropdown('MOTOR', motorSides)]),
+    reporter('motor_rpm', 'скорость %1 · об/мин', [dropdown('MOTOR', motorSides)]),
     reporter('motor_turns', 'обороты · %1 мотор', [dropdown('MOTOR', motorSides)]),
     reporter('key_pressed', 'клавиша %1 нажата?', [
       enumField('KEY', ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']),
@@ -150,6 +185,16 @@ function registerDriveBlocks() {
     operator('math_minus', '−'),
     operator('math_divide', '÷'),
     operator('math_multiply', '×'),
+    operator('logic_or', 'или'),
+    operator('compare_eq', '='),
+    operator('math_mod', 'mod'),
+    reporter('abs', 'модуль %1', [numberSlot('VALUE')], 'operators'),
+    reporter(
+      'map',
+      'перевести %1 из %2 … %3 в %4 … %5',
+      ['VALUE', 'MIN', 'MAX', 'LOW', 'HIGH'].map(numberSlot),
+      'operators',
+    ),
     operator('logic_and', 'и'),
     operator('compare_lt', '<'),
     operator('compare_gt', '>'),
@@ -278,6 +323,27 @@ function registerDriveBlocks() {
 function blockTemplate(type: Command): Scratch.serialization.blocks.State {
   const shadow = (value: number) => ({ shadow: { type: 'asa_number', fields: { VALUE: value } } });
   switch (type) {
+    case 'lesson_servo':
+      return { type, inputs: { ANGLE: shadow(110) } };
+    case 'lesson_lift':
+      return { type, inputs: { ANGLE: shadow(0) } };
+    case 'lesson_lift_angle':
+    case 'lesson_lift_load':
+    case 'lesson_lift_blocked':
+      return { type };
+    case 'lesson_serial_print':
+      return { type, inputs: { TEXT: shadow(0) } };
+    case 'lesson_map':
+      return {
+        type,
+        inputs: {
+          VALUE: shadow(0),
+          MIN: shadow(0),
+          MAX: shadow(1023),
+          LOW: shadow(0),
+          HIGH: shadow(100),
+        },
+      };
     case 'lesson_joint_set':
       return { type, fields: { JOINT: '1' }, inputs: { ANGLE: shadow(30) } };
     case 'lesson_gripper':
@@ -289,6 +355,11 @@ function blockTemplate(type: Command): Scratch.serialization.blocks.State {
     case 'lesson_line':
     case 'lesson_reflectance':
       return { type, fields: { INDEX: '0' } };
+    case 'lesson_motor_power':
+    case 'lesson_motor_slip':
+    case 'lesson_motor_torque':
+    case 'lesson_motor_rpm':
+    case 'lesson_motor_angle':
     case 'lesson_motor_turns':
       return { type, fields: { MOTOR: 'LEFT' } };
     case 'lesson_key_pressed':
@@ -302,10 +373,14 @@ function blockTemplate(type: Command): Scratch.serialization.blocks.State {
     case 'lesson_while':
     case 'lesson_if_else':
       return { type, inputs: { CONDITION: shadow(0) } };
+    case 'lesson_math_mod':
+    case 'lesson_compare_eq':
+    case 'lesson_logic_or':
     case 'lesson_logic_and':
     case 'lesson_compare_lt':
     case 'lesson_compare_gt':
       return { type, inputs: { A: shadow(0), B: shadow(1) } };
+    case 'lesson_abs':
     case 'lesson_logic_not':
       return { type, inputs: { VALUE: shadow(0) } };
     case 'lesson_constrain':
@@ -353,6 +428,9 @@ function blockTemplate(type: Command): Scratch.serialization.blocks.State {
 function isValue(command: Command) {
   if (command.startsWith('lesson_'))
     return ![
+      'lesson_servo',
+      'lesson_lift',
+      'lesson_serial_print',
       'lesson_joint_set',
       'lesson_gripper',
       'lesson_tool',
@@ -369,6 +447,14 @@ function isAssignment(command: Command) {
 }
 
 const slotLabels: Record<string, string> = {
+  ANGLE: 'угол',
+  GRIPPER: 'раскрытие',
+  TEXT: 'значение',
+  MIN: 'от',
+  MAX: 'до',
+  LOW: 'начало',
+  HIGH: 'конец',
+  CONDITION: 'условие',
   CM: 'расстояние',
   VALUE: 'значение',
   SPEED: 'скорость',
@@ -450,6 +536,7 @@ export const StudioDriveBlocks = forwardRef<
   {
     readonly value: StudioBlockWorkspace;
     readonly arm?: boolean;
+    readonly tt?: boolean;
     readonly readOnly: boolean;
     readonly ev3?: boolean | undefined;
     readonly hasSerial: boolean;
@@ -457,7 +544,7 @@ export const StudioDriveBlocks = forwardRef<
     readonly onChange: (value: StudioBlockWorkspace) => void;
   }
 >(function StudioDriveBlocks(
-  { value, arm = false, readOnly, onChange, ev3, hasSerial, onHistory },
+  { value, arm = false, tt = false, readOnly, onChange, ev3, hasSerial, onHistory },
   ref,
 ) {
   const host = useRef<HTMLDivElement>(null);
@@ -477,6 +564,8 @@ export const StudioDriveBlocks = forwardRef<
   const [notice, setNotice] = useState('');
   const available = choices.filter(
     ([type]) =>
+      (type !== 'lesson_servo' || tt) &&
+      (!type.startsWith('lesson_lift') || ev3) &&
       (type !== 'studio_if_mark' || ev3) &&
       (type !== 'asa_serial_print' || hasSerial) &&
       (arm
@@ -484,6 +573,11 @@ export const StudioDriveBlocks = forwardRef<
           ![
             'lesson_reflectance',
             'lesson_line',
+            'lesson_motor_power',
+            'lesson_motor_slip',
+            'lesson_motor_torque',
+            'lesson_motor_rpm',
+            'lesson_motor_angle',
             'lesson_motor_turns',
             'studio_if_distance',
           ].includes(type)
@@ -580,7 +674,7 @@ export const StudioDriveBlocks = forwardRef<
       zoom: {
         controls: true,
         wheel: true,
-        startScale: 0.82,
+        startScale: element.clientWidth < 380 ? 0.52 : element.clientWidth < 600 ? 0.62 : 0.82,
         minScale: 0.45,
         maxScale: 1.5,
       },
@@ -604,8 +698,16 @@ export const StudioDriveBlocks = forwardRef<
     };
     paletteBoard?.addChangeListener(activate);
     let fitted = false;
+    let scaleAtFit = board.scale;
     const layout = () => {
       if (workspace.current !== board || !element.clientWidth || !element.clientHeight) return;
+      const targetScale =
+        element.clientWidth < 380 ? 0.52 : element.clientWidth < 600 ? 0.62 : 0.82;
+      if (board.scale === scaleAtFit && targetScale !== scaleAtFit) {
+        scaleAtFit = targetScale;
+        board.setScale(targetScale);
+        fitted = false;
+      }
       const previous = loopAnchor.current;
       loopAnchor.current = layoutHats(
         board,
@@ -679,9 +781,13 @@ export const StudioDriveBlocks = forwardRef<
   }, [value]);
 
   useLayoutEffect(() => {
-    if ((!ev3 && command === 'studio_if_mark') || (!hasSerial && command === 'asa_serial_print'))
+    if (
+      (!tt && command === 'lesson_servo') ||
+      (!ev3 && (command === 'studio_if_mark' || command.startsWith('lesson_lift'))) ||
+      (!hasSerial && command === 'asa_serial_print')
+    )
       setCommand('studio_if_distance');
-  }, [command, ev3, hasSerial]);
+  }, [command, ev3, hasSerial, tt]);
 
   useLayoutEffect(() => {
     if (menuOpen && numeric)
@@ -716,7 +822,7 @@ export const StudioDriveBlocks = forwardRef<
       node.setAttribute('role', 'button');
       node.setAttribute('aria-label', 'Добавить блок «' + block.toString(90) + '»');
     }
-  }, [arm, ev3, hasSerial, palette, readOnly]);
+  }, [arm, ev3, hasSerial, palette, readOnly, tt]);
 
   function append(type: Command) {
     const board = workspace.current;
@@ -812,7 +918,7 @@ export const StudioDriveBlocks = forwardRef<
               strokeWidth="1.6"
               aria-hidden="true"
             >
-              <path d="M4 5h16M4 12h16M4 19h16" />
+              <path d="M4 4h6v3h4V4h6v6h-3v4h3v6H4zM8 13h5m-2.5-2.5v5" />
             </svg>
           </summary>
           <div className="robotics-studio-block-tools">
@@ -863,6 +969,29 @@ export const StudioDriveBlocks = forwardRef<
             </button>
           </div>
         </details>
+        <div className="studio-block-zoom">
+          <button
+            type="button"
+            aria-label="Уменьшить блоки"
+            onClick={() => workspace.current?.zoomCenter(-1)}
+          >
+            −
+          </button>
+          <button
+            type="button"
+            aria-label="Показать программу целиком"
+            onClick={() => workspace.current?.zoomToFit()}
+          >
+            ⊡
+          </button>
+          <button
+            type="button"
+            aria-label="Увеличить блоки"
+            onClick={() => workspace.current?.zoomCenter(1)}
+          >
+            +
+          </button>
+        </div>
         {categories.map((category) => (
           <button
             type="button"
@@ -873,6 +1002,7 @@ export const StudioDriveBlocks = forwardRef<
             disabled={readOnly}
             onClick={() => togglePalette(category)}
           >
+            <StudioIcon name={symbols[category]} width={14} height={14} />
             {category}
           </button>
         ))}

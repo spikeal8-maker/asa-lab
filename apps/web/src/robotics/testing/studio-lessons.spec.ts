@@ -240,12 +240,18 @@ it.each([
   const before = run(0).state.bodies![0]!;
   let top = 0,
     after = before;
+  let held = false;
   for (let us = 50000; us <= 38000000; us += 50000) {
     const step = run(us);
     after = step.state.bodies![0]!;
+    if (step.state.grasp?.id === before.id) {
+      held = true;
+      expect(step.state.grasp.forceN).toBeGreaterThanOrEqual(step.state.grasp.massKg * 9.81);
+    }
     top = Math.max(top, after.elevationMeters ?? 0);
     if (step.finished) break;
   }
+  expect(held).toBe(true);
   expect(top).toBeGreaterThan(0.015);
   expect(
     Math.hypot(after.xMeters - before.xMeters, after.yMeters - before.yMeters),
@@ -307,4 +313,135 @@ it('sweeps the supported ball off the cup without changing the saved scene or mo
     },
   };
   expect(createPusherSession(distant)(2000000).state.balls[0]?.xMeters).toBeCloseTo(0.25, 6);
+});
+
+const constant = (VALUE: number) => ({ shadow: { type: 'asa_number', fields: { VALUE } } });
+function lesson(...steps: Record<string, unknown>[]) {
+  const block = steps.reduceRight<Record<string, unknown> | null>(
+    (after, b) => (after ? { ...b, next: { block: after } } : b),
+    null,
+  );
+  return parseStudioBlockWorkspace({
+    blocks: {
+      languageVersion: 0,
+      blocks: [
+        { type: 'robot_start', id: 'studio-start', inputs: { DO: { block } } },
+        { type: 'robot_forever', id: 'studio-forever' },
+      ],
+    },
+  });
+}
+const waitFor = (seconds: number) => ({
+  type: 'asa_wait',
+  fields: { UNIT: 'SECONDS' },
+  inputs: { TIME: constant(seconds) },
+});
+const printNumber = (type: string, options = {}) => ({
+  type: 'lesson_serial_print',
+  inputs: { TEXT: { block: { type, ...options } } },
+});
+it('uses the same SG90 sweep for a TT block and the push button', () => {
+  const scene = studioScene(studioFields.find((f) => f.id === 'pusher')!);
+  const opened = openStudioTask(original, 'pusher', scene);
+  if (!opened.ok) throw Error(opened.message);
+  const workspace = lesson({ type: 'lesson_servo', inputs: { ANGLE: constant(110) } }, waitFor(2));
+  const project = {
+    ...opened.project,
+    studioDrive: { active: true, source: '', mode: 'blocks' as const, workspace },
+  };
+  const run = createMechanicalSession(project);
+  expect(run(100000).assembly.rovers?.user?.servoAngle).toBe(50);
+  const step = run(2000000);
+  expect(step.assembly.rovers?.user?.servoAngle).toBe(110);
+  expect(step.state.balls).toEqual(createPusherSession(opened.project)(2000000).state.balls);
+});
+it('executes motor feedback, geared lift and numeric output in the saved graph and both text views', () => {
+  const workspace = lesson(
+    { type: 'lesson_lift', inputs: { ANGLE: constant(22) } },
+    waitFor(0.5),
+    printNumber('lesson_lift_angle'),
+    printNumber('lesson_lift_load'),
+    printNumber('lesson_lift_blocked'),
+    printNumber('lesson_motor_torque', { fields: { MOTOR: 'RIGHT' } }),
+    printNumber('lesson_motor_slip', { fields: { MOTOR: 'LEFT' } }),
+    printNumber('lesson_motor_rpm', { fields: { MOTOR: 'RIGHT' } }),
+    printNumber('lesson_motor_power', { fields: { MOTOR: 'RIGHT' } }),
+    printNumber('lesson_motor_angle', { fields: { MOTOR: 'LEFT' } }),
+    printNumber('lesson_map', {
+      inputs: {
+        VALUE: constant(50),
+        MIN: constant(0),
+        MAX: constant(100),
+        LOW: constant(0),
+        HIGH: constant(10),
+      },
+    }),
+    printNumber('lesson_logic_or', {
+      inputs: {
+        A: { block: { type: 'lesson_compare_eq', inputs: { A: constant(2), B: constant(2) } } },
+        B: constant(0),
+      },
+    }),
+    printNumber('lesson_abs', {
+      inputs: {
+        VALUE: { block: { type: 'lesson_math_mod', inputs: { A: constant(-9), B: constant(5) } } },
+      },
+    }),
+  );
+  const assembly = { version: 1 as const, selected: 'ev3' as const, arms: {} };
+  for (const mode of ['blocks', 'python', 'cpp'] as const) {
+    const python = generateStudioBlockPython(workspace),
+      cpp = generateStudioBlockCpp(workspace);
+    expect(cpp).toContain('motors.lift(22)');
+    expect(python).toContain('motors.power("right")');
+    const output: number[] = [];
+    const run = createMechanicalSession(
+      {
+        ...original,
+        world: { ...createStudioEmptyField(), robot: studioRobotGeometry(assembly) },
+        studioAssembly: assembly,
+        studioDrive: {
+          active: true,
+          source: python,
+          cppSource: cpp,
+          mode,
+          workspace,
+          cppBlocks: workspace,
+          pythonBlocks: workspace,
+        },
+      },
+      undefined,
+      (v) => output.push(Number(v)),
+    );
+    run(600000);
+    expect(output).toEqual([22, 0, 0, 0, 0, 0, 0, 0, 5, 1, 4]);
+  }
+});
+it('cannot lift a heavy cube through a weak friction contact', () => {
+  const id = 'arm-parallel';
+  const opened = openStudioTask(original, id, studioScene(studioFields.find((f) => f.id === id)!));
+  if (!opened.ok) throw Error(opened.message);
+  const world = opened.project.world;
+  const run = createMechanicalSession({
+    ...opened.project,
+    world: {
+      ...world,
+      field: {
+        ...world.field,
+        bodies: world.field.bodies!.map((b) => ({
+          ...b,
+          massKg: 0.6,
+          contactFrictionCoefficient: 0.01,
+        })),
+      },
+    },
+  });
+  let overloaded = false;
+  for (let us = 0; us < 38000000; us += 5000) {
+    const step = run(us);
+    if (step.state.grasp?.overload) overloaded = true;
+    expect(step.state.bodies![0]!.elevationMeters ?? 0).toBe(0);
+    if (step.finished) break;
+  }
+  expect(overloaded).toBe(true);
 });

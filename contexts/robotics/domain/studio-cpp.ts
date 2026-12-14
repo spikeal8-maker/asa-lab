@@ -87,6 +87,9 @@ export function lowerStudioCpp(
         expect(',');
         args.push(number());
         break;
+      case 'lift':
+        args.push(number());
+        break;
       case 'stop':
         if (here().text !== ')') args.push(side());
         break;

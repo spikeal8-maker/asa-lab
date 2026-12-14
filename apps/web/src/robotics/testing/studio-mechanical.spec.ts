@@ -9,6 +9,7 @@ import {
   type StudioAssemblyDocument,
 } from '@asa-lab/robotics/document';
 import { createMechanicalSession, mechanicalError } from '../use-mechanical-playback';
+import { createStudioEmptyField } from '../world';
 import { toRoboticsWebProject } from '../robotics-project';
 
 function project(assembly: StudioAssemblyDocument) {
@@ -135,5 +136,127 @@ describe('Studio field clock and restored hardware', () => {
     expect(frame.state.pose).toEqual(input.world.initialPose);
     expect(session(1000000).finished).toBe(true);
     expect(input.studioAssembly?.arms).toEqual({});
+  });
+});
+
+describe('Dynamic EV3 chassis and geared fork', () => {
+  const ev3 = project({ version: 1, selected: 'ev3', arms: {} });
+  const blank = createStudioEmptyField();
+  const robot = ev3.world.robot;
+  function trial(
+    source: string,
+    massKg = 0,
+    lateral = 0,
+    tire = blank.physics.tireFrictionCoefficient,
+  ) {
+    const payload = {
+      id: 'cube',
+      kind: 'box' as const,
+      widthMeters: 0.04,
+      depthMeters: 0.04,
+      heightMeters: 0.04,
+      massKg,
+      xMeters: 0.6 + robot.bodyLengthMeters / 2 + 0.023,
+      yMeters: 0.5 + lateral,
+      headingRadians: 0,
+      contactFrictionCoefficient: 0.5,
+      slidingFrictionCoefficient: 0.3,
+      restitution: 0,
+    };
+    const world = {
+      ...blank,
+      robot,
+      initialPose: { xMeters: 0.6, yMeters: 0.5, headingRadians: 0 },
+      physics: { ...blank.physics, tireFrictionCoefficient: tire },
+      field: { ...blank.field, balls: [], bodies: massKg ? [payload] : [] },
+    };
+    return createMechanicalSession({
+      ...ev3,
+      world,
+      studioDrive: { active: true, mode: 'python', source },
+    });
+  }
+  const cycle = 'motors.lift(0)\nwait(0.5)\nmotors.lift(70)\nwait(1)\nmotors.lift(0)\nwait(0.5)';
+  it('runs the same direct C++ and Python lift commands through both parsers', () => {
+    const world = {
+      ...blank,
+      robot,
+      initialPose: { xMeters: 0.6, yMeters: 0.5, headingRadians: 0 },
+    };
+    const cpp = (n: number) =>
+      createMechanicalSession({
+        ...ev3,
+        world,
+        studioDrive: {
+          active: true,
+          mode: 'cpp',
+          source: '',
+          cppSource: 'void setup() { motors.lift(' + n + '); wait(1); } void loop() {}',
+        },
+      });
+    expect(cpp(32)(400000).state.drive?.lift).toEqual(
+      trial('motors.lift(32)\nwait(1)')(400000).state.drive?.lift,
+    );
+    expect(() => cpp(106)).toThrow(/105/);
+  });
+  it('transports a load through acceleration and releases it on the new spot', () => {
+    const carrying =
+      'motors.lift(0)\nwait(0.5)\nmotors.lift(70)\nwait(0.4)\nmotors.wheels(45, 45)\nwait(0.7)\nmotors.stop()\nwait(0.4)\nmotors.lift(0)\nwait(0.5)';
+    const run = trial(carrying, 0.06);
+    const start = run(0).state.bodies![0]!.xMeters;
+    const moving = run(1400000).state;
+    expect(moving.drive?.lift?.carried).toBe('cube');
+    expect(moving.bodies![0]!.xMeters - start).toBeGreaterThan(0.05);
+    expect(moving.pose.xMeters).toBeLessThan(trial(carrying)(1400000).state.pose.xMeters);
+    const finish = run(2500000).state;
+    expect(finish.drive?.lift?.carried).toBeUndefined();
+    expect(finish.bodies![0]!.xMeters - start).toBeGreaterThan(0.1);
+  });
+  it('picks up a centred load, raises it and puts it down on the same clock', () => {
+    const run = trial(cycle, 0.04);
+    expect(run(480000).state.drive?.lift?.degrees).toBe(0);
+    const raised = run(1000000).state;
+    expect(raised.drive?.lift).toMatchObject({
+      degrees: 70,
+      loadKg: 0.04,
+      carried: 'cube',
+      blocked: false,
+    });
+    expect(raised.bodies?.[0]?.elevationMeters).toBeGreaterThan(0.07);
+    expect(trial(cycle, 0.04)(1000000).state).toEqual(raised);
+    const lowered = run(2100000).state;
+    expect(lowered.drive?.lift).toMatchObject({ degrees: 0, loadKg: 0 });
+    expect(lowered.bodies?.[0]?.elevationMeters ?? 0).toBe(0);
+  });
+  it('stalls on an excessive load and misses a laterally displaced cube', () => {
+    expect(trial(cycle, 0.4)(1000000).state.drive?.lift).toMatchObject({
+      blocked: true,
+      degrees: 0,
+      loadKg: 0.4,
+    });
+    expect(trial(cycle, 0.04, 0.02)(1000000).state.drive?.lift).toMatchObject({
+      blocked: false,
+      degrees: 70,
+      loadKg: 0,
+    });
+    expect(() => trial('motors.lift(106)')).toThrow(/105/);
+  });
+  it('reports travel, slip and shaft power independently from the speed request', () => {
+    const full = 'motors.wheels(100, 100)\nwait(5)';
+    const road = trial(full);
+    const free = road(500000).state;
+    const ice = trial(full, 0, 0, 0.05)(50000).state;
+    expect(ice.drive?.left.slipping).toBe(true);
+    expect(ice.drive!.left.turns * 2 * Math.PI * robot.wheelRadiusMeters).toBeGreaterThan(
+      ice.pose.xMeters - 0.6,
+    );
+    expect(free.drive!.left.turns).toBeGreaterThan(0.1);
+    const wall = road(3000000).state;
+    expect(wall.drive!.left.torqueNm).toBeGreaterThan(0);
+    expect(wall.pose.xMeters).toBeCloseTo(blank.field.widthMeters - robot.bodyLengthMeters / 2, 2);
+    expect(wall.drive!.left.rpm).toBeLessThan(free.drive!.left.rpm);
+    expect(wall.drive!.left.powerW).toBeCloseTo(
+      (wall.drive!.left.torqueNm * wall.drive!.left.rpm * Math.PI) / 30,
+    );
   });
 });

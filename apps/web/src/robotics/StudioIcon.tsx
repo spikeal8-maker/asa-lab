@@ -6,6 +6,14 @@ const paths = {
   unlock: <path d="M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0m-4 7v3" />,
   pin: <path d="M7 3h10M9 3v7l-4 4v1h14v-1l-4-4V3m-3 12v7" />,
   tune: <path d="M4 6h9m4 0h3M4 12h3m4 0h9M4 18h10m4 0h2M15 3v6M9 9v6m7 0v6" />,
+  gauge: (
+    <>
+      <path d="M3 19a10 10 0 1 1 18 0H3Zm9-4 5-6M6 13h1m0-5 1 1m4-3v1m5 6h1" />
+      <circle cx="12" cy="15" r="1.25" />
+    </>
+  ),
+  split: <path d="M3 4h18v16H3zM3 12h18M8 8h8M8 16h8" />,
+  track: <path d="M3 4h18v16H3zM7 16h6a2 2 0 0 0 0-4h-2a2 2 0 0 1 0-4h6" />,
   info: (
     <>
       <circle cx="12" cy="12" r="9" />
