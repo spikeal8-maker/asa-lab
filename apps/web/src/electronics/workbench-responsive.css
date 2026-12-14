@@ -425,6 +425,14 @@
   container-type: inline-size;
   container-name: code-panel;
 }
+/* Keep the mode selector outside the 12px desktop resize handle. */
+@media (min-width: 981px) {
+  .workbench-shell
+    .arduino-code-panel.open
+    .arduino-code-toolbar:not(:has(.arduino-code-toolbar-actions)) {
+    padding-left: 14px;
+  }
+}
 .workbench-shell .arduino-code-panel .arduino-board-select[data-single='true'] {
   display: none;
 }
@@ -575,8 +583,41 @@
     --wb-header-height: 0px;
     --wb-toolbar-height: 42px;
   }
-  .workbench-shell .workbench-header {
+  /* Retain the live save status when the title and views collapse. The
+     full message remains available in the Project menu and to screen readers. */
+  .workbench-shell .workbench-header[data-menu-open='false'] {
+    display: contents;
+  }
+  .workbench-shell .workbench-header[data-menu-open='false'] > :not(.workbench-save-state) {
     display: none;
+  }
+  .workbench-shell .workbench-header[data-menu-open='false'] .workbench-save-state {
+    position: absolute;
+    top: 2px;
+    left: 29px;
+    z-index: 50;
+    width: 10px;
+    height: 10px;
+    margin: 0;
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid white;
+    background: #d78a04;
+    font-size: 0;
+    pointer-events: none;
+  }
+  .workbench-shell .workbench-header[data-menu-open='false'] .workbench-save-state.saved {
+    background: #22845a;
+  }
+  .workbench-shell .workbench-header[data-menu-open='false'] .workbench-save-state.error {
+    background: #bd2424;
+    width: 14px;
+    height: 14px;
+  }
+  .workbench-shell .workbench-header[data-menu-open='false'] .workbench-save-state.error::before {
+    content: '!';
+    color: white;
+    font: bold 11px/1 system-ui;
   }
   .workbench-shell .workbench-header[data-menu-open='true'] {
     display: grid;

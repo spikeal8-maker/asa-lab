@@ -636,7 +636,10 @@ async function runStopWithRealClock(page: Page, phase: string, testInfo: TestInf
   expect(geometry.buttonLeft).toBeGreaterThanOrEqual(-1);
   expect(geometry.buttonRight).toBeLessThanOrEqual(geometry.viewportWidth + 1);
   expect(geometry.buttonHit).toBe(true);
-  expect(geometry.caption.map((entry) => entry.text).join('')).toBe('Остановить моделирование');
+  await expect(page.locator('.workbench-pill.simulate')).toHaveAccessibleName(
+    'Остановить моделирование',
+  );
+  expect(geometry.caption.map((entry) => entry.text).join('')).toBe('Стоп');
   for (const caption of geometry.caption) {
     expect(caption.left).toBeGreaterThanOrEqual(geometry.buttonLeft - 1);
     expect(caption.right).toBeLessThanOrEqual(geometry.buttonRight + 1);

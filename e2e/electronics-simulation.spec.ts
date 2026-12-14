@@ -5128,7 +5128,7 @@ const compactControlSegments = [
   },
 ] as const;
 for (const { mode, segment, widths } of compactControlSegments) {
-  test(`compact controls retain full desktop captions and usable Code controls at actual drawer sizes — ${mode} — ${segment}`, async ({
+  test(`compact controls retain accessible names and usable Code controls at actual drawer sizes — ${mode} — ${segment}`, async ({
     page,
   }, testInfo) => {
     const failures = collectBrowserFailures(page, { allowAnonymousSessionProbe: true });
@@ -5241,6 +5241,14 @@ for (const { mode, segment, widths } of compactControlSegments) {
       mode: 'text' | 'blocks-text' | 'blocks' = 'text',
       expectedSource = source,
     ) {
+      // A breakpoint can resize Blockly and the drawer on the following frame.
+      // Let both layouts settle before taking the immutable intersection snapshot.
+      await page.evaluate(
+        () =>
+          new Promise<void>((ready) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => ready())),
+          ),
+      );
       // This union includes every control inspected below, including hidden popup controls.
       const intersectionSelector = [
         '.workbench-pill.simulate',
@@ -5470,7 +5478,7 @@ for (const { mode, segment, widths } of compactControlSegments) {
       expect(observation.codeBody.height).toBeGreaterThan(0);
       const caption = running ? 'Остановить моделирование' : 'Начать моделирование';
       expect(observation.primary.ariaLabel).toBe(caption);
-      expect(observation.primary.text).toBe(caption);
+      expect(observation.primary.text).toBe(running ? 'Стоп' : 'Пуск');
       function assertFits(control: typeof observation.primary, allowNativeMenuCorners = false) {
         expect(control.rect.left).toBeGreaterThanOrEqual(0);
         expect(control.rect.right).toBeLessThanOrEqual(observation.viewport.width + 1);
@@ -5513,7 +5521,14 @@ for (const { mode, segment, widths } of compactControlSegments) {
       if ([1180, 1181, 1373, 1374].includes(observation.viewport.width)) {
         expect(observation.toolbar.height).toBe(48);
         expect(observation.headerGroups).toHaveLength(2);
+        const collapsedTools =
+          observation.view.includes('breadboard') && observation.viewport.width <= 1220;
         for (const group of observation.headerGroups) {
+          if (collapsedTools && group.selector.includes('workbench-breadboard-tools')) {
+            expect(group.rect.width).toBe(0);
+            expect(group.rect.height).toBe(0);
+            continue;
+          }
           expect(group.rect.left).toBeGreaterThanOrEqual(0);
           expect(group.rect.right).toBeLessThanOrEqual(observation.viewport.width + 1);
           expect(group.rect.top).toBeGreaterThanOrEqual(observation.toolbar.top);
@@ -5521,12 +5536,31 @@ for (const { mode, segment, widths } of compactControlSegments) {
         }
         expect(observation.headerControls).toHaveLength(
           observation.view.includes('breadboard')
-            ? 17
+            ? collapsedTools
+              ? 3
+              : 15
             : observation.view.includes('schematic')
-              ? 8
-              : 6,
+              ? 7
+              : 5,
         );
-        if (observation.view.includes('breadboard')) {
+        if (collapsedTools) {
+          const edit = page.getByRole('button', { name: 'Правка', exact: true });
+          await expect(edit).toHaveAttribute('aria-expanded', 'false');
+          await edit.click();
+          await expect(edit).toHaveAttribute('aria-expanded', 'true');
+          const actions = page.locator('.workbench-breadboard-tools');
+          await expect(
+            actions.getByRole('button', { name: 'Дублировать', exact: true }),
+          ).toBeVisible();
+          await expect(
+            actions.getByRole('button', { name: 'Добавить текст на схему', exact: true }),
+          ).toBeVisible();
+          await expect(
+            actions.locator(':scope > button:visible, :scope > details > summary:visible'),
+          ).toHaveCount(12);
+          await edit.click();
+          await expect(actions).toBeHidden();
+        } else if (observation.view.includes('breadboard')) {
           expect(
             observation.headerControls.filter((control) => control.ariaLabel === 'Дублировать'),
           ).toHaveLength(1);
@@ -5575,7 +5609,18 @@ for (const { mode, segment, widths } of compactControlSegments) {
         assertFits(purple);
         expect(purple.points.every((point) => point.ownedByOpenNativeMenu)).toBe(true);
       }
-      for (const control of observation.codeControls) assertFits(control, true);
+      // One board is preselected, so no empty selector should consume the row.
+      const board = drawer.locator('.arduino-board-select');
+      await expect(board).toHaveAttribute('data-single', 'true');
+      await expect(board.locator('option')).toHaveCount(1);
+      await expect(board).toHaveValue('uno');
+      await expect(board).toBeHidden();
+      for (const control of observation.codeControls) {
+        if (control.ariaLabel === 'Программируемая плата') {
+          expect(control.rect.width).toBe(0);
+          expect(control.rect.height).toBe(0);
+        } else assertFits(control, true);
+      }
       if (mode !== 'blocks') {
         const fontControl = observation.codeControls.find(
           (control) => control.ariaLabel === 'Размер текста Arduino',
@@ -5589,7 +5634,7 @@ for (const { mode, segment, widths } of compactControlSegments) {
       for (const width of widths) {
         const desktop = width > 980;
         const maximum = Math.max(460, width - 420);
-        const minimum = Math.min(620, maximum);
+        const minimum = Math.min(480, maximum);
         const handle = page.getByRole('separator', {
           name: desktop ? 'Изменить ширину редактора кода' : 'Изменить высоту редактора кода',
           exact: true,
@@ -5603,11 +5648,15 @@ for (const { mode, segment, widths } of compactControlSegments) {
         await record(`${width}-stopped`, desktop, false);
         if (width === 981) {
           const nativeMenu = page.locator('.workbench-wire-color');
+          const edit = page.locator('.workbench-edit-toggle');
+          await edit.click();
           await nativeMenu.locator('summary').click();
           await expect(nativeMenu).toHaveAttribute('open', '');
           await record(`${width}-native-open`, desktop, false);
           await nativeMenu.locator('summary').click();
           await expect(nativeMenu).not.toHaveAttribute('open', '');
+          await edit.click();
+          await expect(edit).toHaveAttribute('aria-expanded', 'false');
           await record(`${width}-native-closed`, desktop, false);
         }
         const size = (await font.inputValue()) === '14' ? '16' : '14';
@@ -5726,7 +5775,7 @@ for (const { mode, segment, widths } of compactControlSegments) {
           const start = (await widthHandle.boundingBox())!;
           const initialWidth = (await drawer.boundingBox())!.width;
           const maximum = Math.max(460, width - 420);
-          const minimum = Math.min(620, maximum);
+          const minimum = Math.min(480, maximum);
           const grow = width === 1440 || initialWidth - minimum <= 16;
           const delta = grow ? -24 : 24;
           await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
@@ -6399,8 +6448,7 @@ test('native wire colour menu accepts Purple beside Code across desktop and mobi
     expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height);
   }
 
-  // At 1440 the drawer has room to change width; at 1024 its existing clamp
-  // fixes it at 604px. Exercise real resizing where the control permits it.
+  // Use the wide layout to resize with the inline palette open and closed.
   await summary.click();
   const openResize = await record('1440-open-before-resize');
   expect(openResize.menuOpen).toBe(true);
@@ -6441,6 +6489,8 @@ test('native wire colour menu accepts Purple beside Code across desktop and mobi
 
   for (const width of [1440, 1024, 981]) {
     await page.setViewportSize({ width, height: 900 });
+    const edit = page.locator('.workbench-edit-toggle');
+    if (width <= 1220) await edit.click();
     await summary.click();
     await blue.click();
     await summary.click();
@@ -6462,17 +6512,32 @@ test('native wire colour menu accepts Purple beside Code across desktop and mobi
     await expect(summary.locator('span')).toHaveCSS('background-color', 'rgb(141, 69, 199)');
     await expect(code).toHaveAttribute('aria-pressed', 'true');
     await expect(widthHandle).toBeVisible();
+    if (width <= 1220) await edit.click();
   }
 
-  // Native dropdown presentation is intentionally clipped on mobile. Check its
-  // actual toolbar/Code consumers and the bottom panel's real height gesture.
+  // On mobile the palette opens from Edit. Exercise actual swatches and
+  // resizing without dismissing the code drawer.
   for (const width of [980, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     const before = await record(`${width}-mobile-before-resize`);
     expect(before.menuOpen).toBe(false);
     expect(before.pageWidth).toBeLessThanOrEqual(before.clientWidth);
-    expect(before.toolbar.overflowX).toBe('hidden');
-    expect(before.tools.overflowX).toBe('auto');
+    expect(before.tools.display).toBe('none');
+    const edit = page.locator('.workbench-edit-toggle');
+    await edit.click();
+    await summary.click();
+    const open = await record(`${width}-mobile-palette`);
+    expect(open.menuOpen).toBe(true);
+    assertFits(open.menu.bounds);
+    assertFits(open.purple.bounds);
+    expect(open.purple.points.every((point) => point.owned)).toBe(true);
+    await blue.click();
+    await expect(blue).toHaveAttribute('aria-checked', 'true');
+    await summary.click();
+    await purple.click();
+    await expect(purple).toHaveAttribute('aria-checked', 'true');
+    await edit.click();
+    await expect(edit).toHaveAttribute('aria-expanded', 'false');
     expect(before.widthHandle.display).toBe('none');
     expect(before.code.pressed).toBe('true');
     assertFits(before.toolbar.bounds);
@@ -8693,6 +8758,14 @@ async function e01AffectedToolbarLayouts(
       expect(presentation.box.width).toBeGreaterThan(0);
       expect(presentation.box.height).toBeGreaterThan(0);
       expect(presentation.ariaHidden).toBeNull();
+      if (width <= 980) {
+        const project = page.locator('.workbench-project-toggle');
+        await project.click();
+        await expect(indicator).toBeVisible();
+        await expect(indicator).toHaveText(presentation.label!);
+        await expect(indicator).toHaveCSS('font-size', '12px');
+        await project.click();
+      }
       if (presentation.status === 'dirty') {
         expect(presentation.label).toBe('Ждёт отправки');
         expect(presentation.detail).toBe(
@@ -8724,7 +8797,7 @@ async function e01AffectedToolbarLayouts(
     for (const [label, caption] of [
       ['Закрыть редактор кода', 'Код'],
       ['Сохранить проект', 'Сохранить'],
-      [simulationLabel, simulationLabel],
+      [simulationLabel, state.running ? 'Стоп' : 'Пуск'],
       ...(state.emergencyCopy ? [['Получить аварийную копию проекта', 'Копия JSON']] : []),
     ]) {
       const action = layout.toolbarButtons.find((button) => button.label === label);
@@ -8747,11 +8820,14 @@ async function e01AffectedToolbarLayouts(
     }
     const wireSummary = page.locator('summary[aria-label="Цвет провода"]');
     if (width > 980 && (await wireSummary.count()) > 0) {
+      const edit = page.locator('.workbench-edit-toggle');
+      if (width <= 1220) await edit.click();
       const swatch = page.getByRole('menuitemradio', { name: 'Цвет провода: Фиолетовый' });
       await wireSummary.click();
       await expect(page.getByRole('menu').filter({ has: swatch })).toBeVisible();
       await swatch.click({ trial: true });
       await wireSummary.click();
+      if (width <= 1220) await edit.click();
     }
   }
   await page.setViewportSize({ width: 1440, height: 900 });
