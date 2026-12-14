@@ -189,3 +189,26 @@ it('cancels a pending scope before publishing any bytes', async () => {
     ),
   ).rejects.toMatchObject({ name: 'AbortError' });
 });
+
+it('embeds a verified gallery array in the preview and download while retaining source links', () => {
+  const unknown = 'https://invalid.example/cat.jpg';
+  const html =
+    '<a href="' +
+    url +
+    '">Источник</a><script>const photos=["' +
+    url +
+    '","' +
+    unknown +
+    '"];</script>';
+  expect(previewImageCandidates(html, [evidence])).toEqual([{ path, refs: [url] }]);
+  const data = 'data:image/jpeg;base64,AAAA';
+  const assets = new Map([[url, data]]);
+  const preview = codePreviewDocument(html, true, false, assets);
+  expect(preview).toContain(data);
+  expect(preview).toContain('img-src data:');
+  expect(preview).toContain('connect-src');
+  const download = embedPreviewImages(html, assets);
+  expect(download).toContain('<a href="' + url + '">');
+  expect(download).toContain('["' + data + '","' + unknown + '"]');
+  expect(embedPreviewImages(html, new Map([[url, 'data:image/svg+xml;base64,AAAA']]))).toBe(html);
+});
