@@ -1097,6 +1097,18 @@ export function sceneBounds(
     }),
     { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity },
   );
+  // Full-scene fitting includes routed wires. Selection bounds used when
+  // dragging or nudging parts must not include unrelated connections.
+  if (includeAnnotations) {
+    for (const wire of document.connections) {
+      for (const point of wire.vertices ?? []) {
+        annotationBounds.minX = Math.min(annotationBounds.minX, point.x);
+        annotationBounds.minY = Math.min(annotationBounds.minY, point.y);
+        annotationBounds.maxX = Math.max(annotationBounds.maxX, point.x);
+        annotationBounds.maxY = Math.max(annotationBounds.maxY, point.y);
+      }
+    }
+  }
   return placed.reduce((acc, component) => {
     const entry = catalogEntry(component);
     if (!entry) return acc;

@@ -7,7 +7,11 @@ import {
   type OwnerCatalogManifest,
 } from '../production-manifest-adapter';
 import { schematicLayout } from '../schematic-layout';
-import { addComponentToDocument, terminalPositionInDocument } from '../workbench-document';
+import {
+  addComponentToDocument,
+  terminalPositionInDocument,
+  sceneBounds,
+} from '../workbench-document';
 import { assemblies, buildAssembly } from '../assemblies';
 import type { SchematicDocument } from '../../api';
 beforeAll(() =>
@@ -39,6 +43,13 @@ it.each(assemblies)('$id', (recipe) => {
         b = path[i]!;
       expect(a.x === b.x || a.y === b.y).toBe(true);
       expect(a).not.toEqual(b);
+      const next = path[i + 1];
+      if (next) {
+        expect(
+          (b.x - a.x) * (next.x - b.x) + (b.y - a.y) * (next.y - b.y),
+          w.id,
+        ).toBeGreaterThanOrEqual(0);
+      }
     }
   }
   const parsed = parseElectronicsDocument(JSON.parse(JSON.stringify(d)));
@@ -125,4 +136,24 @@ it('draws separate contacts for both outputs of the driver and the two buttons',
   const layout = schematicLayout(d);
   expect(layout.nets).toHaveLength(7);
   expect(layout.rows.find((r) => r.component.id === 'driver')!.pins).toHaveLength(7);
+});
+
+it('fits outer wire bends without expanding component selection bounds', () => {
+  const d = buildAssembly(
+    blank,
+    assemblies.find((a) => a.id === 'light')!,
+  );
+  const before = sceneBounds(d);
+  const routed = {
+    ...d,
+    connections: d.connections.map((w) => ({
+      ...w,
+      vertices: [
+        { x: -470, y: -370 },
+        { x: 1710, y: 1350 },
+      ],
+    })),
+  };
+  expect(sceneBounds(routed)).toEqual(before);
+  expect(sceneBounds(routed, true)).toEqual({ minX: -470, minY: -370, maxX: 1710, maxY: 1350 });
 });

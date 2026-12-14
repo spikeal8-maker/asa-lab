@@ -60,3 +60,28 @@ it('keeps every driver pin and component on the drawing', () => {
       .sort(),
   ).toEqual(hub.pins.map((p) => p.pin).sort());
 });
+
+it('displays the solved sweep with a fixed parallel load but rejects a disconnected lead', () => {
+  const recipe = assemblies.find((a) => a.id === 'triangle')!;
+  const doc = buildAssembly(
+    { ...example('triangle'), components: [], connections: [] },
+    {
+      ...recipe,
+      parts: [...recipe.parts, ['r', 'resistor-axial', 615, 255, { value: 10000 }]],
+      wires: [...recipe.wires, ['r', 'lead-1', 'gen', 'signal'], ['gen', 'ground', 'r', 'lead-2']],
+    },
+  );
+  const sweep = instrumentSweep(doc, 'scope', 1);
+  expect(sweep?.d.split('L')).toHaveLength(161);
+  expect(sweep?.frequency).toBe(100);
+  expect(
+    instrumentSweep({ ...doc, connections: doc.connections.slice(0, 3) }, 'scope', 1),
+  ).toBeUndefined();
+  expect(
+    instrumentSweep(
+      { ...doc, connections: [...doc.connections.slice(0, 3), doc.connections[2]!] },
+      'scope',
+      1,
+    ),
+  ).toBeUndefined();
+});

@@ -58,6 +58,42 @@ export function assemblyRouter(parts: readonly SchematicComponent[]) {
         { x: a.x, y },
         { x: b.x, y },
       ]);
+    // Opposite-facing pins often require a detour around both bodies. Keep
+    // both short exit segments instead of folding a wire back across a part.
+    const xs = new Set(boxes.flatMap((r) => [r.left, r.right]));
+    const ys = new Set(boxes.flatMap((r) => [r.top, r.bottom]));
+    // Reserve separate outer lanes when two leads leave adjacent pins.
+    const left = Math.min(...xs),
+      right = Math.max(...xs),
+      top = Math.min(...ys),
+      bottom = Math.max(...ys);
+    xs.add(left - 10).add(right + 10);
+    ys.add(top - 10).add(bottom + 10);
+    for (const x of [left - 10, right + 10])
+      choices.push([
+        { x, y: a.y },
+        { x, y: b.y },
+      ]);
+    for (const y of [top - 10, bottom + 10])
+      choices.push([
+        { x: a.x, y },
+        { x: b.x, y },
+      ]);
+    for (const x of xs)
+      for (const y of ys) {
+        choices.push(
+          [
+            { x, y: a.y },
+            { x, y },
+            { x: b.x, y },
+          ],
+          [
+            { x: a.x, y },
+            { x, y },
+            { x, y: b.y },
+          ],
+        );
+      }
     const options = choices.map((v) => {
       const points = [start, a, ...v, b, end].filter(
         (p, i, ps) => !i || p.x !== ps[i - 1]!.x || p.y !== ps[i - 1]!.y,
@@ -73,6 +109,16 @@ export function assemblyRouter(parts: readonly SchematicComponent[]) {
       });
       const segments = path.slice(1).map((p, i): Segment => [path[i]!, p]);
       let cost = segments.length * 20;
+      for (let i = 1; i < path.length - 1; i++) {
+        const prev = path[i - 1]!,
+          corner = path[i]!,
+          next = path[i + 1]!;
+        if (
+          (prev.x === corner.x && corner.x === next.x) ||
+          (prev.y === corner.y && corner.y === next.y)
+        )
+          cost += 100000;
+      }
       for (const s of segments) {
         const [p, q] = s;
         cost += Math.abs(p.x - q.x) + Math.abs(p.y - q.y);
@@ -83,7 +129,8 @@ export function assemblyRouter(parts: readonly SchematicComponent[]) {
               : between(p.y, r.top, r.bottom) && overlap(p.x, q.x, r.left, r.right) > 0;
           if (
             through &&
-            ![p, q].some((t) => between(t.x, r.left, r.right) && between(t.y, r.top, r.bottom))
+            !(p === start && between(p.x, r.left, r.right) && between(p.y, r.top, r.bottom)) &&
+            !(q === end && between(q.x, r.left, r.right) && between(q.y, r.top, r.bottom))
           )
             cost += 50000;
         }

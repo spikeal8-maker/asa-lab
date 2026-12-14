@@ -1,0 +1,625 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Электроника · Проверка цепей</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        --ink: #132e45;
+        --quiet: #50687c;
+        --rule: #d8e2eb;
+        --sea: #006c67;
+        --surface: #fff;
+      }
+      body {
+        margin: 0 auto;
+        background: #f2f6f9;
+        color: var(--ink);
+        font:
+          15px/1.45 system-ui,
+          sans-serif;
+      }
+      header {
+        background: #102e42;
+        color: white;
+        padding: 14px max(16px, calc((100vw - 1520px) / 2));
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        flex-wrap: wrap;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 20px;
+        letter-spacing: -0.4px;
+      }
+      h2 {
+        font-size: clamp(20px, 2vw, 29px);
+        line-height: 1.16;
+      }
+      h3 {
+        font-size: 16px;
+      }
+      header span {
+        font-size: 14px;
+        color: #c3dfec;
+      }
+      header a {
+        color: white;
+        margin-left: auto;
+      }
+      main {
+        width: min(1552px, 100%);
+        margin: 18px auto;
+        display: grid;
+        grid-template-columns: 258px minmax(0, 1fr);
+        gap: 22px;
+        padding: 0 16px;
+      }
+      aside,
+      figure,
+      details {
+        margin: 0;
+        background: white;
+        min-width: 0;
+        border: 1px solid var(--rule);
+        border-radius: 14px;
+        overflow: hidden;
+      }
+      aside {
+        position: sticky;
+        top: 10px;
+        display: flex;
+        flex-direction: column;
+        max-height: calc(100dvh - 94px);
+        padding: 10px;
+      }
+      input,
+      select,
+      button,
+      a {
+        font: inherit;
+      }
+      button,
+      select,
+      input {
+        border-radius: 8px;
+        color: inherit;
+        background: white;
+        border: 1px solid var(--rule);
+        min-height: 40px;
+        padding: 8px 11px;
+        max-width: 100%;
+      }
+      button,
+      select,
+      summary {
+        cursor: pointer;
+      }
+      a {
+        color: var(--sea);
+        text-underline-offset: 3px;
+      }
+      button:hover {
+        background: #e8f3f5;
+      }
+      button[aria-pressed='true'] {
+        background: var(--sea);
+        color: white;
+        border-color: var(--sea);
+      }
+      #list {
+        overflow: auto;
+        margin-top: 8px;
+        scrollbar-width: thin;
+      }
+      #list button {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        text-align: left;
+        width: 100%;
+        border: 0;
+        font-size: 14px;
+        line-height: 1.3;
+        gap: 8px;
+      }
+      #list small {
+        font-size: 12px;
+        opacity: 0.8;
+      }
+      article {
+        min-width: 0;
+      }
+      .bar,
+      .switcher,
+      .caption,
+      .line,
+      .tabs {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .bar,
+      .caption,
+      .line {
+        justify-content: space-between;
+      }
+      .line {
+        margin: 14px 0 8px;
+      }
+      #cases {
+        flex: 1;
+        font-weight: 600;
+        min-width: 150px;
+      }
+      .tabs {
+        gap: 4px;
+      }
+      .tabs button {
+        font-size: 14px;
+      }
+      #guide {
+        color: var(--quiet);
+        margin-bottom: 12px;
+      }
+      #status {
+        background: #d9f3ea;
+        color: #075e49;
+        padding: 5px 10px;
+        border-radius: 20px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      #notice:not(:empty) {
+        border-radius: 10px;
+        padding: 10px 12px;
+        color: #803d0d;
+        background: #fff0d6;
+        margin-bottom: 12px;
+      }
+      #status.warn {
+        background: #ffe5ca;
+        color: #893c00;
+      }
+      #screens {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 3.46fr);
+        gap: 14px;
+        align-items: start;
+      }
+      .caption {
+        padding: 10px 12px;
+        font-size: 14px;
+        font-weight: 650;
+      }
+      .caption small {
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--quiet);
+      }
+      .media {
+        display: block;
+        width: 100%;
+        border-block: 1px solid var(--rule);
+        background: #f3f4f6;
+        overflow: hidden;
+      }
+      img,
+      video {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      img {
+        cursor: zoom-in;
+      }
+      .reading {
+        padding: 10px 12px;
+        display: flex;
+        gap: 5px 12px;
+        align-items: baseline;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        font-variant-numeric: tabular-nums;
+      }
+      .reading b {
+        font-size: 17px;
+        color: var(--sea);
+      }
+      small,
+      footer {
+        color: var(--quiet);
+        font-size: 13px;
+      }
+      details {
+        margin-top: 12px;
+        padding: 11px 15px;
+      }
+      summary {
+        font-weight: 600;
+      }
+      details p {
+        padding: 8px 0;
+      }
+      #parts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        padding-top: 10px;
+      }
+      #parts button {
+        font-size: 13px;
+        min-height: 32px;
+      }
+      footer {
+        padding: 12px 0;
+      }
+      #mobile {
+        display: none;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 1050px) {
+        aside {
+          display: none;
+        }
+        main {
+          display: block;
+        }
+        #mobile {
+          display: block;
+          width: 100%;
+          margin-bottom: 12px;
+        }
+        header {
+          gap: 5px 14px;
+        }
+        header span {
+          order: 3;
+          flex-basis: 100%;
+        }
+        #screens {
+          grid-template-columns: 1fr 3fr;
+        }
+      }
+      @media (max-width: 720px) {
+        header {
+          padding: 10px 12px;
+        }
+        header h1 {
+          font-size: 17px;
+        }
+        header a,
+        header span {
+          font-size: 12px;
+        }
+        main {
+          margin: 10px auto;
+          padding: 0 10px;
+        }
+        #screens {
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+        }
+        figure {
+          width: 100%;
+        }
+        figure:first-child .media {
+          width: min(100%, 29vh);
+          margin: auto;
+        }
+        #cases {
+          flex-basis: 100%;
+        }
+        .tabs {
+          width: 100%;
+        }
+        .tabs button {
+          flex: 1;
+          padding: 6px 4px;
+          font-size: 13px;
+        }
+        #guide {
+          font-size: 14px;
+        }
+        .line {
+          margin-top: 10px;
+        }
+        .caption,
+        .reading {
+          padding: 7px 10px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Электроника · Проверка цепей</h1>
+      <span id="summary"></span><a href="#issues" id="trouble">Замечания</a>
+    </header>
+    <main>
+      <aside>
+        <input
+          type="search"
+          placeholder="Найти деталь"
+          aria-label="Поиск по каталогу"
+          id="search"
+        />
+        <nav id="list"></nav>
+      </aside>
+      <article>
+        <select id="mobile" aria-label="Выберите деталь"></select>
+        <div class="bar">
+          <h2 id="name"></h2>
+          <span id="status"></span>
+        </div>
+        <div class="line">
+          <select id="cases" aria-label="Схема"></select>
+          <div class="tabs">
+            <button data-mode="off">До пуска</button><button data-mode="on">После пуска</button
+            ><button data-mode="video" id="film">Видео</button>
+          </div>
+        </div>
+        <p id="guide"></p>
+        <div id="notice"></div>
+        <div id="screens"></div>
+        <details id="composition">
+          <summary>Состав цепи и файл проекта</summary>
+          <div id="parts"></div>
+          <p><a id="download" download>Скачать схему JSON</a></p>
+        </details>
+        <details id="issues">
+          <summary>Что требует внимания</summary>
+          <p>Выберите схему, чтобы открыть соответствующий запуск.</p>
+          <div id="alerts" class="switcher"></div>
+        </details>
+        <footer>
+          Локальный редактор ASA Lab в Chromium. Телефон воспроизведён в сенсорном режиме. Клик по
+          снимку открывает оригинал. Значение под снимком взято при работе симулятора, время
+          отсчитывается от пуска. Показания двух запусков могут различаться по времени. Видео
+          записано без звука.
+        </footer>
+      </article>
+    </main>
+    <script id="data" type="application/json">
+      {}
+    </script>
+    <script>
+      const { catalog, scenes, clips } = JSON.parse(document.getElementById('data').textContent);
+      const el = (id) => document.getElementById(id);
+      const pick = (id) =>
+        scenes
+          .filter((s) => s.types.includes(id))
+          .sort((a, b) => warnings(a).length - warnings(b).length);
+      const lookup = new Map(catalog.map((c) => [c.id, c]));
+      const note = {
+        motor_overvoltage: 'Напряжение на моторе выше номинального.',
+        source_overload: 'Источник питания перегружен.',
+        soil_sensor_load: 'Нагрузка влияет на напряжение выхода датчика влажности.',
+      };
+      const warnings = (s) => [
+        ...new Set(
+          [390, 1440].flatMap((w) =>
+            s[w].message
+              ? [s[w].message]
+              : s[w].later
+                ? [
+                    'После пуска источник перегружается, затем расчёт останавливается. ' +
+                      s[w].later,
+                  ]
+                : s[w].diagnostics
+                    .filter((code) => code !== 'circuit_ok')
+                    .map((code) => note[code] || code),
+          ),
+        ),
+      ];
+      const button = (txt, fn) => {
+        const b = document.createElement('button');
+        b.textContent = txt;
+        b.onclick = fn;
+        return b;
+      };
+      const select = (id, scene) => {
+        location.hash = id + (scene ? '/' + scene : '');
+      };
+      const options = (node, items) =>
+        node.replaceChildren(...items.map(([id, label]) => new Option(label, id)));
+      let mode = 'on',
+        item,
+        current;
+      el('summary').textContent =
+        catalog.filter((c) => pick(c.id).length).length +
+        ' подключаемых деталей · ' +
+        scenes.length +
+        ' схем · 2 экрана';
+      el('trouble').onclick = (e) => {
+        e.preventDefault();
+        el('issues').open = true;
+        el('issues').scrollIntoView();
+      };
+      el('film').hidden = !clips;
+      options(
+        el('mobile'),
+        catalog.map((c) => [c.id, c.name + ' · ' + pick(c.id).length]),
+      );
+      el('mobile').onchange = (e) => select(e.target.value);
+      el('cases').onchange = (e) => select(item.id, e.target.value);
+      function list() {
+        const q = el('search').value.toLowerCase().trim();
+        const entries = catalog.filter((c) => (c.name + ' ' + c.id).toLowerCase().includes(q));
+        el('list').replaceChildren(
+          ...entries.map((c) => {
+            const b = button(c.name, () => select(c.id)),
+              n = document.createElement('small');
+            n.textContent = pick(c.id).length || '—';
+            b.append(n);
+            b.setAttribute('aria-pressed', String(c === item));
+            return b;
+          }),
+        );
+        if (!entries.length) el('list').textContent = 'Ничего не найдено';
+      }
+      el('search').oninput = list;
+      function number(s, r) {
+        if (r.status === 'stopped') return 'Остановлено';
+        const raw = s.metric === 'current' ? Math.abs(r.value) * 1000 : r.value;
+        const unit = {
+          measuredValue: 'В',
+          voltageDrop: 'В',
+          current: 'мА',
+          motorRpm: 'об/мин',
+          frequencyHz: 'Гц',
+          oscilloscopeFrequencyHz: 'Гц',
+          echo: 'мкс',
+          angle: '°',
+        }[s.metric];
+        return (
+          raw.toLocaleString('ru-RU', { maximumFractionDigits: s.metric === 'motorRpm' ? 0 : 3 }) +
+          ' ' +
+          unit
+        );
+      }
+      function render() {
+        document
+          .querySelectorAll('[data-mode]')
+          .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
+        const s = current;
+        el('screens').replaceChildren();
+        if (!s) return;
+        for (const width of [390, 1440]) {
+          const frame = s[width],
+            fig = document.createElement('figure'),
+            box = document.createElement('div'),
+            detail = document.createElement('div'),
+            cap = document.createElement('div');
+          cap.className = 'caption';
+          box.className = 'media';
+          detail.className = 'reading';
+          const title = width === 390 ? 'Телефон' : 'Компьютер',
+            dim = document.createElement('small');
+          cap.textContent = title;
+          dim.textContent = width === 390 ? '390 × 844' : '1440 × 900';
+          cap.append(dim);
+          const file = s.id + '-' + width;
+          if (mode === 'video') {
+            const v = document.createElement('video');
+            v.src = file + '.webm';
+            v.controls = true;
+            v.muted = true;
+            v.autoplay = true;
+            v.loop = true;
+            v.playsInline = true;
+            v.setAttribute('aria-label', title + ' · ' + s.title);
+            box.append(v);
+          } else {
+            const a = document.createElement('a'),
+              img = document.createElement('img');
+            img.src = file + '-' + mode + '.png';
+            img.alt = title + ' · ' + s.title;
+            a.href = img.src;
+            a.target = '_blank';
+            a.append(img);
+            box.append(a);
+          }
+          const value = document.createElement('b'),
+            at = document.createElement('small');
+          value.textContent = mode === 'off' ? 'До запуска' : number(s, frame);
+          at.textContent =
+            mode === 'off'
+              ? ''
+              : frame.ms
+                ? 'Замер на ' + Math.round(frame.ms) + ' мс'
+                : 'Сбой расчёта';
+          detail.append(value, at);
+          fig.append(cap, box, detail);
+          el('screens').append(fig);
+        }
+      }
+      for (const btn of document.querySelectorAll('[data-mode]'))
+        btn.onclick = () => {
+          mode = btn.dataset.mode;
+          render();
+        };
+      function view() {
+        const [id, scene] = location.hash.slice(1).split('/');
+        item = lookup.get(id) || lookup.get('seven-segment-display') || catalog[0];
+        const all = pick(item.id);
+        current = all.find((s) => s.id === scene) || all[0];
+        el('name').textContent = item.name;
+        el('mobile').value = item.id;
+        el('composition').hidden = !current;
+        document.querySelector('.line').hidden = !current;
+        list();
+        const selected = el('list').querySelector('[aria-pressed=true]');
+        if (selected) el('list').scrollTop = selected.offsetTop - el('list').clientHeight / 2;
+        if (current) {
+          const s = current;
+          options(
+            el('cases'),
+            all.map((a, i) => [
+              a.id,
+              i + 1 + ' / ' + all.length + '   ' + a.title + (warnings(a).length ? ' ⚠' : ''),
+            ]),
+          );
+          el('cases').value = s.id;
+          el('guide').textContent =
+            s.guide +
+            ' ' +
+            ({
+              measuredValue: 'Замер мультиметра.',
+              current: 'Показан ток через деталь «' + lookup.get(s.focus).name + '».',
+              voltageDrop: 'Измерено напряжение на детали «' + lookup.get(s.focus).name + '».',
+              echo: 'Под снимками приведена длительность эха из порта Arduino.',
+              angle: 'Под снимками указан угол рычага.',
+              motorRpm: 'Под снимками указаны обороты мотора при разгоне.',
+              frequencyHz: 'Под снимками указана частота сигнала.',
+              oscilloscopeFrequencyHz: 'Под снимками указана частота на входе осциллографа.',
+            }[s.metric] || '');
+          const alerts = warnings(s);
+          el('notice').textContent = alerts.join(' ');
+          el('status').className = alerts.length ? 'warn' : '';
+          el('status').textContent = [390, 1440].some(
+            (w) => s[w].status === 'stopped' || s[w].later,
+          )
+            ? 'Сбой расчёта'
+            : alerts.length
+              ? 'Предупреждение'
+              : 'Запуск на обоих экранах';
+          el('parts').replaceChildren(
+            ...s.types.map((t) => button(lookup.get(t).name, () => select(t, s.id))),
+          );
+          el('download').href = s.id + '.json';
+        } else {
+          el('guide').textContent =
+            'В каталоге нет контактов. Эту деталь нельзя подключить к цепи.';
+          el('notice').textContent = '';
+          el('status').textContent = 'Недоступно';
+          el('status').className = 'warn';
+        }
+        render();
+        window.scrollTo(0, 0);
+      }
+      for (const s of scenes.filter((s) => warnings(s).length)) {
+        el('alerts').append(button(s.title, () => select(s.focus, s.id)));
+      }
+      el('alerts').append(
+        button('Отсек 5 × AA без контактов', () => select('battery-holder-aa-5')),
+      );
+      window.addEventListener('hashchange', view);
+      view();
+    </script>
+  </body>
+</html>

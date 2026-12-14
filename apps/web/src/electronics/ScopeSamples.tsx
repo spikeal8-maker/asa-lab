@@ -51,7 +51,7 @@ export function ScopeSamples({
   useLayoutEffect(() => {
     const path = ref.current;
     if (!path || !enabled) return;
-    // Only the isolated, directly wired instrument pair is time invariant.
+    // A fixed parallel resistance also leaves the directly measured sweep stationary.
     // Ask the existing model for one full sweep per configuration, never per frame.
     const sweep = instrumentSweep(circuit, component.id, volts);
     const points = new Map<number, number>();
@@ -135,10 +135,31 @@ export function ScopeSamples({
 }
 
 export function instrumentSweep(doc: SchematicDocument, id: string, volts: number) {
+  const generator = doc.components.find((c) => c.componentTypeId === 'signal-generator');
+  const load = doc.components.find((c) => c.componentTypeId === 'resistor-axial');
+  const pair = doc.components.length === 2 && doc.connections.length === 2;
+  if (!pair) {
+    // Limit this fast path to one fixed resistor across the same two nodes.
+    // Reactive and switched circuits still use committed samples only.
+    if (!generator || !load || doc.components.length !== 3 || doc.connections.length !== 4) return;
+    const pins = new Map<string, string>();
+    for (const { from, to } of doc.connections) {
+      const [a, b] = from.componentId === generator.id ? [from, to] : [to, from];
+      if (a.componentId !== generator.id || (a.terminal !== 'signal' && a.terminal !== 'ground'))
+        return;
+      pins.set(b.componentId + ':' + b.terminal, a.terminal);
+    }
+    const ends = [pins.get(load.id + ':lead-1'), pins.get(load.id + ':lead-2')];
+    if (
+      pins.get(id + ':signal') !== 'signal' ||
+      pins.get(id + ':ground') !== 'ground' ||
+      !ends.includes('signal') ||
+      !ends.includes('ground')
+    )
+      return;
+  }
   if (
-    doc.components.length !== 2 ||
-    doc.connections.length !== 2 ||
-    !doc.components.some((c) => c.componentTypeId === 'signal-generator') ||
+    !generator ||
     !doc.components.some((c) => c.id === id && c.componentTypeId === 'oscilloscope') ||
     !(volts > 0)
   )
