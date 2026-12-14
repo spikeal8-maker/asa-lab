@@ -62,7 +62,7 @@ import { lazy, Suspense } from 'react';
 import { StudioIcon } from './StudioIcon';
 import { RobotFieldEditor } from './RobotFieldEditor';
 import { RoboticsElectronicsToolbar } from './RoboticsElectronicsToolbar';
-import { RobotAssemblyPanel } from './RobotAssemblyPanel';
+import { RobotAssemblyPanel, StudioInstruments } from './RobotAssemblyPanel';
 import { StudioDrivePanel, type StudioDrivePanelHandle } from './StudioDrivePanel';
 import { StudioProgramMonitor } from './StudioDriveBlocks';
 import {
@@ -557,6 +557,8 @@ export function RoboticsWorkspace({
   const mobileProgram = simpleProgram && studioCompact;
   const mobileField = section === 'field' && studioCompact;
   const [previewOpen, setPreviewOpen] = useStudioDisclosure(projectId, 'mobile-program-field');
+  const [previewRobot, setPreviewRobot] = useStudioDisclosure(projectId, 'mobile-program-robot');
+  const mobileBoth = mobileProgram && previewOpen && previewRobot;
   const [dockCollapsed, setDockCollapsed] = useStudioDisclosure(projectId, 'mobile-field-folded');
   const previewToggle = useRef<HTMLButtonElement>(null);
   const compactSplit = simple ? simpleProgram && studioCompact : split && workspaceWidth < 1024;
@@ -580,6 +582,7 @@ export function RoboticsWorkspace({
     (robotObserver && sideVisible) ||
     (observationVisible && (mobileProgram || observationSubject !== 'robot'));
   const robotVisible =
+    mobileBoth ||
     section === 'robot' ||
     (!mobileProgram && sideVisible && (!split || observationSubject !== 'field'));
   const editorMaximum = Math.max(ROBOTICS_EDITOR_MIN, workspaceWidth - ROBOTICS_FIELD_MIN);
@@ -766,6 +769,27 @@ export function RoboticsWorkspace({
       ?.componentTypeId === 'ultrasonic-sensor';
   const [worldState, setWorldState] = useState(() => createRoboticsWorldState(sourceWorld));
   const worldRef = useRef(worldState);
+  const modelClock = useMemo(() => {
+    let time = 0;
+    const subscriptions = new Set<() => void>();
+    return {
+      readClock: () => time,
+      subscribeClock(callback: () => void) {
+        subscriptions.add(callback);
+        return () => {
+          subscriptions.delete(callback);
+        };
+      },
+      commit(next: number) {
+        time = next;
+        subscriptions.forEach((callback) => callback());
+      },
+    };
+  }, []);
+  useLayoutEffect(
+    () => modelClock.commit(worldState.atMicroseconds),
+    [modelClock, worldState.atMicroseconds],
+  );
   const runtimeRef = useRef<RoboticsRuntime | null>(null);
   if (!runtimeRef.current) runtimeRef.current = createRoboticsRuntime(sourceWorld);
   const processedObservation = useRef<typeof observation>(null);
@@ -815,7 +839,15 @@ export function RoboticsWorkspace({
   const previousWorld = useRef(sourceWorld);
 
   const resetWorld = useCallback(() => {
-    runtimeRef.current = createRoboticsRuntime(local.getCurrentProject().world);
+    const current = local.getCurrentProject();
+    // In TT projects the board still supplies the wheel setpoints. Only the
+    // mechanical contact model changes, not the board or the Arduino program.
+    runtimeRef.current = createRoboticsRuntime(
+      current.world,
+      current.studioDrive?.active && current.studioAssembly?.selected === 'user'
+        ? 'user'
+        : undefined,
+    );
     const next = runtimeRef.current.read();
     worldRef.current = next;
     processedObservation.current = null;
@@ -1469,12 +1501,16 @@ export function RoboticsWorkspace({
                 selectProgramLanguage(mode);
             }}
           >
-            <option value="blocks">{mobileProgram ? 'Блоки' : 'Блоки · простое'}</option>
-            <option value="python">{mobileProgram ? 'Python' : 'Python · простое'}</option>
-            <option value="cpp">{mobileProgram ? 'C++' : 'C++ · простое'}</option>
-            <option value="arduino" disabled={mechanical}>
-              Arduino
-            </option>
+            <optgroup label="Управление роботом">
+              <option value="blocks">Блоки</option>
+              <option value="python">Python</option>
+              <option value="cpp">C++</option>
+            </optgroup>
+            <optgroup label="Программа платы">
+              <option value="arduino" disabled={mechanical && selected !== 'user'}>
+                Arduino
+              </option>
+            </optgroup>
           </select>
         )
       ) : null}
@@ -1557,7 +1593,11 @@ export function RoboticsWorkspace({
   const simulationControls = (
     <section className="robotics-run-bar" aria-label="Управление моделированием">
       <div className="robotics-run-readout">
-        <SimulationSpeedControl pacing={controller.simulationPacing} onChange={changeRate}>
+        <SimulationSpeedControl
+          committedClock={modelClock}
+          pacing={controller.simulationPacing}
+          onChange={changeRate}
+        >
           <output
             data-testid="robotics-time"
             data-microseconds={worldState.atMicroseconds}
@@ -1568,6 +1608,13 @@ export function RoboticsWorkspace({
               {number(worldState.atMicroseconds / 1_000_000)} с
             </span>
           </output>
+          {simple && (
+            <span className="studio-speed-value" title="Выбранная скорость моделирования">
+              {running && pace.rate === 0
+                ? 'Ⅱ'
+                : '×' + String(pace.rate || selectedRateRef.current).replace('.', ',')}
+            </span>
+          )}
         </SimulationSpeedControl>
       </div>
       <div className="robotics-run-buttons">
@@ -1735,6 +1782,7 @@ export function RoboticsWorkspace({
         data-simple-program={simpleProgram}
         data-mobile-program={mobileProgram}
         data-mobile-program-preview={mobileProgram && previewOpen}
+        data-mobile-both={mobileBoth}
         data-electronics-observer={electronicsObserver}
         data-observer-open={sideVisible}
         data-mobile-monitor={mobileMonitor}
@@ -1790,23 +1838,26 @@ export function RoboticsWorkspace({
           <button
             type="button"
             aria-pressed={observationSubject === 'field'}
+            title="Наблюдать за движением на поле"
             onClick={() => setObservationSubject('field')}
           >
-            Поле
+            {simpleProgram && <StudioIcon name="track" width={15} height={15} />}Поле
           </button>
           <button
             type="button"
             aria-pressed={observationSubject === 'robot'}
+            title="Рассмотреть устройство робота"
             onClick={() => setObservationSubject('robot')}
           >
-            Робот
+            {simpleProgram && <StudioIcon name="cube" width={15} height={15} />}Робот
           </button>
           <button
             type="button"
             aria-pressed={observationSubject === 'both'}
+            title="Поле и конструкция робота"
             onClick={() => setObservationSubject('both')}
           >
-            Оба вида
+            {simpleProgram && <StudioIcon name="split" width={15} height={15} />}Оба вида
           </button>
         </div>
         <section
@@ -1826,7 +1877,24 @@ export function RoboticsWorkspace({
         >
           {mobileProgram && (
             <div className="studio-program-preview-heading">
-              <span>Поле</span>
+              {previewOpen && (
+                <StudioInstruments
+                  assembly={fieldAssembly}
+                  state={worldState}
+                  distance={distance}
+                  field={sourceWorld.field}
+                />
+              )}
+              <button
+                type="button"
+                aria-controls="robotics-panel-robot"
+                aria-label="Показать модель рядом с полем"
+                aria-pressed={previewRobot}
+                title="Показать модель рядом с полем"
+                onClick={() => setPreviewRobot(!previewRobot)}
+              >
+                <StudioIcon name="cube" width={19} height={19} />
+              </button>
               <button
                 type="button"
                 aria-label="Свернуть поле"
@@ -1843,18 +1911,14 @@ export function RoboticsWorkspace({
           )}
           {simple && section !== 'field' && !mobileProgram && (
             <div className="studio-monitor-header">
-              <StudioIcon name="catalog" width={16} height={16} />
-              <span>
-                {sourceWorld.field.balls.length +
-                  sourceWorld.field.obstacles.length +
-                  (sourceWorld.field.bodies?.length ?? 0) +
-                  (sourceWorld.field.visuals?.length ?? 0) +
-                  new Set(sourceWorld.field.floorMarks.map((mark) => mark.groupId ?? mark.id))
-                    .size}{' '}
-                предм.
-              </span>
-              <span>{running ? 'Выполняется' : 'Готово'}</span>
-              <span>{number(worldState.atMicroseconds / 1_000_000)} с</span>
+              {fieldVisible && (
+                <StudioInstruments
+                  assembly={fieldAssembly}
+                  state={worldState}
+                  distance={distance}
+                  field={sourceWorld.field}
+                />
+              )}
               <button
                 type="button"
                 aria-label="Открыть редактор поля"
@@ -2023,6 +2087,7 @@ export function RoboticsWorkspace({
                 onHistory={updateBlockHistory}
                 ev3={selected === 'ev3'}
                 hasSerial={!mechanical || usesStudioLesson(local.robotProject)}
+                sendLesson={mechanicalRun.send}
                 lessonOutput={mechanical ? mechanicalRun.output : undefined}
                 toolsHost={section === 'program' ? toolsHost : null}
                 serial={controller.arduinoSerialByBoard[displayedProject.world.bindings.boardId]}
@@ -2079,7 +2144,7 @@ export function RoboticsWorkspace({
                 </Suspense>
               </div>
             ) : null}
-            <details className="robotics-status-popover">
+            <details className="robotics-status-popover" hidden={simpleProgram}>
               <summary>{simple ? 'Состояние робота' : 'Состояние и Serial'}</summary>
               {arm ? (
                 <p>Основание закреплено</p>
@@ -2100,14 +2165,20 @@ export function RoboticsWorkspace({
                   </div>
                   <div>
                     <dt>Левый мотор</dt>
-                    <dd data-testid="robotics-left-rpm" data-rpm={worldState.leftRpm}>
-                      {number(worldState.leftRpm, 0)} об/мин
+                    <dd
+                      data-testid="robotics-left-rpm"
+                      data-rpm={worldState.drive?.left.rpm ?? worldState.leftRpm}
+                    >
+                      {number(worldState.drive?.left.rpm ?? worldState.leftRpm, 0)} об/мин
                     </dd>
                   </div>
                   <div>
                     <dt>Правый мотор</dt>
-                    <dd data-testid="robotics-right-rpm" data-rpm={worldState.rightRpm}>
-                      {number(worldState.rightRpm, 0)} об/мин
+                    <dd
+                      data-testid="robotics-right-rpm"
+                      data-rpm={worldState.drive?.right.rpm ?? worldState.rightRpm}
+                    >
+                      {number(worldState.drive?.right.rpm ?? worldState.rightRpm, 0)} об/мин
                     </dd>
                   </div>
                 </dl>

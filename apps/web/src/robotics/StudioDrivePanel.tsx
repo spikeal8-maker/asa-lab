@@ -1,4 +1,12 @@
-import { forwardRef, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import {
+  forwardRef,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import {
   createStudioBlockWorkspace,
@@ -47,6 +55,8 @@ const ev3Commands = [
     'if sensors.color() == "#ff0000":',
     'Сравнить цвет под S3 с кодом #RRGGBB из панели «Устройства». Используйте == для совпадения или != для отличия.',
   ],
+  ['motors.lift(0)', 'Опустить вилку EV3. Подведите её вплотную к лёгкому грузу шириной до 56 мм.'],
+  ['motors.lift(105)', 'Поднять вилку к корпусу. Оставьте время на движение.'],
 ] as const;
 const cppCommands = [
   [
@@ -72,10 +82,15 @@ const cppSerialCommands = [
 
 const cppEv3Commands = [
   ...cppCommands,
+  ['motors.lift(0);', 'Опустить вилку EV3. Угол 105° поднимает её к корпусу.'],
+  ['motors.lift(105);', 'Поднять вилку. Оставьте время на движение.'],
   ['if (sensors.on_mark()) { motors.stop(); }', ev3Commands[6][1]],
 ] as const;
 const blockCommands = [
-  ['Движение', 'Задайте направление и скорость моторов. Для остановки добавьте блок остановки.'],
+  [
+    'Движение',
+    'У EV3 угол вилки меняется от 0 до 105°. Задайте направление и скорость моторов. Для остановки добавьте блок остановки.',
+  ],
   [
     'Датчики',
     'Если расстояние до препятствия в сантиметрах соответствует условию, выполняется первая ветвь. Иначе выполняется вторая.',
@@ -83,7 +98,7 @@ const blockCommands = [
   ['Управление', 'Повторите действия заданное число раз или добавьте ожидание.'],
   [
     'Операторы',
-    'Вставьте вычисление вместо числа. Доступны сложение, вычитание, умножение и деление.',
+    'Вставьте вычисление вместо числа. Можно сравнить числа, взять модуль или остаток и перевести значение в другой диапазон.',
   ],
   [
     'Переменные',
@@ -104,6 +119,7 @@ export const StudioDrivePanel = forwardRef<
     readonly onHistory: (canUndo: boolean, canRedo: boolean) => void;
     readonly ev3?: boolean;
     readonly model?: 'user' | 'round' | 'ev3' | undefined;
+    readonly sendLesson?: (text: string) => boolean;
     readonly lessonOutput?: string | undefined;
     readonly hasSerial?: boolean;
     readonly running: boolean;
@@ -119,6 +135,7 @@ export const StudioDrivePanel = forwardRef<
     ev3,
     hasSerial = true,
     lessonOutput,
+    sendLesson,
     running,
     error,
     toolsHost,
@@ -176,9 +193,20 @@ export const StudioDrivePanel = forwardRef<
   const [tool, setTool] = useState<Tool | null>(null);
   const dockId = useId();
   const lastTrigger = useRef<HTMLButtonElement | null>(null);
+  const [message, setMessage] = useState('');
+  const [queueFull, setQueueFull] = useState(false);
   const [largeText, setLargeText] = useState(false);
   const currentTool =
     (tool === 'preview' && mode !== 'blocks') || (tool === 'serial' && !hasSerial) ? null : tool;
+  const monitor = useRef<HTMLPreElement>(null);
+  const followOutput = useRef(true);
+  useLayoutEffect(() => {
+    if (lessonOutput === undefined) return;
+    if (currentTool !== 'serial' || !lessonOutput) followOutput.current = true;
+    const node = monitor.current;
+    if (node && currentTool === 'serial' && followOutput.current)
+      node.scrollTop = node.scrollHeight;
+  }, [currentTool, lessonOutput]);
   function closeTool() {
     setTool(null);
     lastTrigger.current?.focus({ preventScroll: true });
@@ -362,6 +390,7 @@ export const StudioDrivePanel = forwardRef<
           <StudioDriveBlocks
             ref={blocks}
             ev3={ev3}
+            tt={model === 'user'}
             hasSerial={hasSerial}
             onHistory={onHistory}
             value={graph}
@@ -520,13 +549,56 @@ export const StudioDrivePanel = forwardRef<
           className="studio-code-dock robotics-studio-commands studio-example-serial"
         >
           {dockTitle('Последовательный монитор')}
-          <pre role="log" aria-label="Вывод программы">
+          <pre
+            ref={monitor}
+            role="log"
+            aria-live={lessonOutput === undefined ? undefined : 'off'}
+            aria-label="Вывод программы"
+            onScroll={({ currentTarget: node }) => {
+              followOutput.current = node.scrollHeight - node.scrollTop - node.clientHeight < 4;
+            }}
+          >
             {lessonOutput !== undefined
               ? lessonOutput || 'Запустите программу с командой вывода на монитор.'
               : serial?.tx?.length
                 ? serial.tx.map((entry) => entry.text).join('')
                 : 'Запустите программу с командой вывода на монитор.'}
           </pre>
+          {lessonOutput !== undefined && sendLesson && (
+            <form
+              className="studio-serial-input"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!running || !message) return;
+                const ok = sendLesson(message);
+                setQueueFull(!ok);
+                if (ok) setMessage('');
+              }}
+            >
+              <label htmlFor={dockId + '-input'}>Ввод для программы · UTF-8</label>
+              <input
+                id={dockId + '-input'}
+                type="text"
+                maxLength={256}
+                placeholder="Сообщение"
+                value={message}
+                onChange={(event) => {
+                  setMessage(event.target.value);
+                  setQueueFull(false);
+                }}
+              />
+              <button type="submit" disabled={!running || !message}>
+                Отправить
+              </button>
+              <small>
+                {queueFull
+                  ? 'В очереди нет места. Дождитесь чтения данных.'
+                  : running
+                    ? 'Без перевода строки. Если очередь пуста, чтение вернёт −1.'
+                    : 'Запустите программу, чтобы отправить сообщение.'}
+              </small>
+            </form>
+          )}
         </section>
       )}
     </div>
