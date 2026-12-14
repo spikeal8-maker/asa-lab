@@ -47,22 +47,22 @@ type Scores = {
 };
 type Game = 'chess' | 'checkers' | 'schulte' | 'chess-bots' | 'checkers-bots';
 const names = { platform: 'Платформа', classroom: 'Класс', school: 'Школа' };
-export function useCircles(game: 'chess' | 'checkers' = 'chess') {
+export function useCircles(game: 'chess' | 'checkers' = 'chess', enabled = true) {
   const [unavailable, setUnavailable] = useState(false);
   const [scopes, setScopes] = useState<ChessNetworkScope[]>([]);
   const [scope, setScope] = useState<ChessNetworkScope>();
   const [ready, setReady] = useState(false);
   const [attempt, retry] = useState(0);
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     const refresh = () => retry((n) => n + 1);
-    window.addEventListener('online', refresh);
     void call<ChessNetworkAccess>('/api/games/' + game + '/access', {
       cache: 'no-store',
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
     }).then((result) => {
       if (controller.signal.aborted) return;
-      if (result.ok && result.data.allowed) {
+      if (result.ok && result.data?.allowed && Array.isArray(result.data.scopes)) {
         setScopes(result.data.scopes);
         setScope((previous) =>
           previous && result.data.scopes.includes(previous)
@@ -75,14 +75,16 @@ export function useCircles(game: 'chess' | 'checkers' = 'chess') {
         setScope(undefined);
         setScopes([]);
       }
-      setUnavailable(!result.ok && result.status !== 401 && result.status !== 403);
+      const transient = !result.ok && result.status !== 401 && result.status !== 403;
+      if (transient) window.addEventListener('online', refresh, { once: true });
+      setUnavailable(transient);
       setReady(true);
     });
     return () => {
       controller.abort();
       window.removeEventListener('online', refresh);
     };
-  }, [attempt, game]);
+  }, [attempt, game, enabled]);
   const picker =
     scopes.length > 1 ? (
       <select
@@ -126,42 +128,56 @@ export function useScores(game: Game, scope?: ChessNetworkScope, size = 5, revis
   };
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState('');
+  const requestedKey = useRef<string>();
+  const key = [game, scope, size, days].join('/');
   const [retry, setRetry] = useState(0);
   useEffect(() => {
-    if (!failed) return;
+    if (!scope || failed !== key || loading) return;
     const retryOnReconnect = () => setRetry((n) => n + 1);
     window.addEventListener('online', retryOnReconnect);
     return () => window.removeEventListener('online', retryOnReconnect);
-  }, [failed]);
-  const key = [game, scope, size, days].join('/');
+  }, [failed, key, loading, scope]);
   useEffect(() => {
     if (!scope) {
+      requestedKey.current = undefined;
+      setFailed('');
+      setLoading(false);
       setState(undefined);
       return;
     }
     const controller = new AbortController();
     setLoading(true);
-    void call<Scores>(
-      '/api/games/champions/' + game + '?scope=' + scope + '&size=' + size + '&days=' + days,
-      {
-        cache: 'no-store',
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
-      },
-    ).then((response) => {
-      if (controller.signal.aborted) return;
-      setLoading(false);
-      if (response.ok && Array.isArray(response.data?.leaders) && response.data.self) {
-        setState({ key, data: response.data });
-        setFailed('');
-      } else {
-        const denied = !response.ok && [401, 403].includes(response.status);
-        setState((prev) =>
-          !denied && prev?.key === key && prev.data ? prev : { key, data: null },
-        );
-        setFailed(key);
-      }
-    });
-    return () => controller.abort();
+    // Coalesce rapid filter changes before they reach the database. Never poll.
+    const load = () => {
+      requestedKey.current = key;
+      void call<Scores>(
+        '/api/games/champions/' + game + '?scope=' + scope + '&size=' + size + '&days=' + days,
+        {
+          cache: 'no-store',
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+        },
+      ).then((response) => {
+        if (controller.signal.aborted) return;
+        setLoading(false);
+        if (response.ok && Array.isArray(response.data?.leaders) && response.data.self) {
+          setState({ key, data: response.data });
+          setFailed('');
+        } else {
+          const denied = !response.ok && [401, 403].includes(response.status);
+          setState((prev) =>
+            !denied && prev?.key === key && prev.data ? prev : { key, data: null },
+          );
+          setFailed(key);
+        }
+      });
+    };
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    if (requestedKey.current && requestedKey.current !== key) pending = setTimeout(load, 220);
+    else load();
+    return () => {
+      clearTimeout(pending);
+      controller.abort();
+    };
   }, [game, scope, size, key, days, revision, retry]);
   return {
     game,
@@ -185,7 +201,7 @@ export function Results({
 }) {
   const rows = scores.data?.leaders;
   return scores.data === null ? (
-    <button type="button" onClick={scores.reload}>
+    <button type="button" disabled={scores.loading} onClick={scores.reload}>
       Повторить загрузку
     </button>
   ) : !rows ? (
@@ -260,9 +276,11 @@ function useBotRevision(game?: 'chess' | 'checkers') {
   }, [game]);
   return revision;
 }
-export function useBotRanking(game: 'chess' | 'checkers') {
-  const { scope, picker } = useCircles(game);
-  const revision = useBotRevision(game);
+export function useBotRanking(game: 'chess' | 'checkers', enabled = true) {
+  const circles = useCircles(game, enabled);
+  const scope = enabled ? circles.scope : undefined;
+  const picker = circles.picker;
+  const revision = useBotRevision(enabled ? game : undefined);
   const scores = useScores(game === 'chess' ? 'chess-bots' : 'checkers-bots', scope, 5, revision);
   const data = scores.data;
   const badge = (id: string) =>

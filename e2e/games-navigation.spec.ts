@@ -363,6 +363,10 @@ test('Chess entry buttons start the selected mode and preserve it after reload',
   await page.goto('/#/games');
   await page.getByRole('button', { name: 'Играть: Шахматы', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Открыть доску', exact: true })).toHaveCount(0);
+  const botReads: string[] = [];
+  page.on('request', (req) => {
+    if (req.url().includes('/champions/chess-bots')) botReads.push(req.url());
+  });
   await page.getByRole('button', { name: 'Двое на одном устройстве', exact: true }).click();
   await expect(page).toHaveURL(/\/local$/);
   await page.reload();
@@ -372,6 +376,7 @@ test('Chess entry buttons start the selected mode and preserve it after reload',
   await expect(page.getByRole('group', { name: 'Сложность бота' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Начать партию', exact: true }).click();
   await expect(page).toHaveURL(/\/play\/game$/);
+  expect(botReads).toEqual([]);
   expect(state.documents['old-chess']).toMatchObject({ mode: 'local', result: '*' });
   const board = page.getByTestId('asa-chess-board');
   for (const square of ['e2', 'e4', 'e7', 'e5'])

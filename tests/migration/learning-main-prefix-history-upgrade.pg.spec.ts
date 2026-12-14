@@ -662,7 +662,7 @@ const upgradeArtifacts = [
   [
     '0357',
     '0357_games_schulte_profiles.sql',
-    '79cb272f75da7095e649eea25c0623c88d94e0bd5e35167a72bc9ef389a7b620',
+    '0880a107c92450f5858ba82be0726e12e66eb347310eddb09d29d59c65e6d7c9',
   ],
 ] as const;
 

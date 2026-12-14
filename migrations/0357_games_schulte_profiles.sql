@@ -97,14 +97,22 @@ BEGIN
    UNION ALL
    SELECT game||'-bots',player_id,affiliations,points FROM games.bot_wins
    WHERE played_at>=since_time AND p_scope=ANY(circles)
- ), scores AS (
-   SELECT category,games.canonical(player_id) id,
+ ), by_player AS (
+   -- Filter each result before grouping. Membership can change between matches.
+   SELECT category,player_id,
      CASE WHEN category LIKE 'schulte-%' THEN min(points) ELSE sum(coalesce(points,0)) END score,
      count(*) total,count(*) FILTER(WHERE points>0) wins
    FROM results WHERE p_scope='platform' OR EXISTS (
      SELECT 1 FROM jsonb_array_elements(bindings) x CROSS JOIN jsonb_array_elements(a->'affiliations') y
      WHERE CASE WHEN p_scope='classroom' THEN x->>'classroomId'=y->>'classroomId' ELSE x->>'schoolId'=y->>'schoolId' END
    ) GROUP BY 1,2
+ ), scores AS (
+   -- Resolve merged accounts once per player and ladder, never per move or attempt.
+   -- Most IDs are already canonical and need no lineage traversal.
+   SELECT b.category, CASE WHEN p.canonical_id IS NULL THEN p.id ELSE games.canonical(p.id) END id,
+     CASE WHEN b.category LIKE 'schulte-%' THEN min(b.score) ELSE sum(b.score)::bigint END score,
+     sum(b.total)::bigint total, sum(b.wins)::bigint wins
+   FROM by_player b JOIN games.players p ON p.id=b.player_id GROUP BY 1,2
  )
  SELECT s.*,bool_or(s.id=actor AND s.score>0) OVER(PARTITION BY category) has_own,
    max(s.total) FILTER(WHERE s.id=actor) OVER(PARTITION BY category) own_total FROM scores s

@@ -235,7 +235,29 @@ test('Game hub: Schulte training, mobile ranking and no project writes', async (
     ).toBe(true);
     await page.screenshot({ path: info.outputPath('schulte-desktop.png') });
     await page.setViewportSize({ width: 320, height: 680 });
-    await page.getByRole('button', { name: '6×6' }).click();
+    const sizeReads: string[] = [];
+    page.on('request', (req) => {
+      const url = new URL(req.url());
+      if (url.pathname === '/api/games/champions/schulte')
+        sizeReads.push(url.searchParams.get('size')!);
+    });
+    const lastSize = page.waitForResponse(
+      (r) => r.url().includes('/champions/schulte?') && r.url().includes('size=6'),
+    );
+    await page.locator('.st-sizes').evaluate((el) => {
+      for (const size of [3, 4, 8, 6])
+        (el.querySelectorAll('button')[size - 3] as HTMLButtonElement).click();
+    });
+    await lastSize;
+    expect(sizeReads).toEqual(['6']);
+    await page.route(
+      '**/api/games/schulte/round',
+      (r) => r.fulfill({ json: { token: 'partial', board: Array(36).fill(1) } }),
+      { times: 1 },
+    );
+    await page.getByRole('button', { name: 'Начать игру' }).click();
+    await expect(page.getByText('Нет связи с рейтингом. Доступна тренировка.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Тренировка' })).toBeEnabled();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );

@@ -52,7 +52,14 @@ export default function Schulte({ back }: { back: () => void }) {
         body: JSON.stringify({ scope, size }),
         signal: AbortSignal.timeout(8000),
       });
-      if (!result.ok || !result.data.token || result.data.board.length !== size * size) {
+      if (
+        !result.ok ||
+        !result.data?.token ||
+        !Array.isArray(result.data.board) ||
+        result.data.board.length !== size * size ||
+        new Set(result.data.board).size !== size * size ||
+        result.data.board.some((n) => !Number.isInteger(n) || n < 1 || n > size * size)
+      ) {
         setBusy(false);
         setMessage('Нет связи с рейтингом. Доступна тренировка.');
         return;
@@ -92,7 +99,12 @@ export default function Schulte({ back }: { back: () => void }) {
         signal: AbortSignal.timeout(10000),
       },
     );
-    if (result.ok && result.data.ranked) {
+    if (
+      result.ok &&
+      result.data?.ranked &&
+      Number.isFinite(result.data.elapsed) &&
+      result.data.elapsed > 0
+    ) {
       setMessage(
         (result.data.best === result.data.elapsed ? 'Личный рекорд' : 'Ваше время') +
           ' · ' +
