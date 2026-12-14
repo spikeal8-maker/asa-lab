@@ -300,6 +300,17 @@ function MobileCodeHandle({
   onHeightChange: (value: number) => void;
   onClose: () => void;
 }): JSX.Element {
+  const [side, setSide] = useState(false);
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia(
+      '(max-width:980px) and (orientation:landscape) and (max-height:550px)',
+    );
+    const update = () => setSide(media.matches);
+    update();
+    media.addEventListener?.('change', update);
+    return () => media.removeEventListener?.('change', update);
+  }, []);
   const drag = useRef<{ id: number; y: number; height: number; available: number } | null>(null);
   const stop = (event: PointerEvent<HTMLDivElement>) => {
     drag.current = null;
@@ -311,19 +322,26 @@ function MobileCodeHandle({
       <div
         role="separator"
         tabIndex={0}
-        aria-label="Изменить высоту редактора кода"
-        aria-orientation="horizontal"
+        aria-label={side ? 'Изменить ширину редактора кода' : 'Изменить высоту редактора кода'}
+        aria-orientation={side ? 'vertical' : 'horizontal'}
         aria-valuemin={30}
         aria-valuemax={100}
         aria-valuenow={Math.round(height)}
         className="arduino-mobile-panel-grip"
-        title="Потяните, чтобы изменить высоту кода"
+        title="Потяните, чтобы изменить размер редактора"
         onDoubleClick={() => onHeightChange(50)}
         onPointerDown={(event) => {
           if (event.button !== 0) return;
           const available =
-            event.currentTarget.closest('.workbench-main')?.getBoundingClientRect().height ?? 1;
-          drag.current = { id: event.pointerId, y: event.clientY, height, available };
+            event.currentTarget.closest('.workbench-main')?.getBoundingClientRect()[
+              side ? 'width' : 'height'
+            ] || 1;
+          drag.current = {
+            id: event.pointerId,
+            y: side ? event.clientX : event.clientY,
+            height,
+            available,
+          };
           event.currentTarget.setPointerCapture(event.pointerId);
           event.preventDefault();
         }}
@@ -333,7 +351,11 @@ function MobileCodeHandle({
           onHeightChange(
             Math.max(
               30,
-              Math.min(100, start.height + ((start.y - event.clientY) / start.available) * 100),
+              Math.min(
+                100,
+                start.height +
+                  ((start.y - (side ? event.clientX : event.clientY)) / start.available) * 100,
+              ),
             ),
           );
         }}
@@ -343,11 +365,10 @@ function MobileCodeHandle({
           drag.current = null;
         }}
         onKeyDown={(event) => {
-          if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+          const increase = side ? 'ArrowLeft' : 'ArrowUp';
+          if (event.key !== increase && event.key !== (side ? 'ArrowRight' : 'ArrowDown')) return;
           event.preventDefault();
-          onHeightChange(
-            Math.max(30, Math.min(100, height + (event.key === 'ArrowUp' ? 10 : -10))),
-          );
+          onHeightChange(Math.max(30, Math.min(100, height + (event.key === increase ? 10 : -10))));
         }}
       >
         <span aria-hidden="true" />
@@ -1674,6 +1695,7 @@ export function ArduinoCodePanel({
           <span className="arduino-code-toolbar-spacer" />
           <select
             className="arduino-board-select"
+            data-single={boards.length === 1}
             value={selectedBoard.id}
             aria-label="Программируемая плата"
             title={`Активная плата: ${selectedBoard.name?.trim() || 'Arduino Uno R3'}`}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { SimulationSpeedControl } from './SimulationSpeedControl';
 import type { PublicUser } from '../api';
 import { EditorAvatar, useEditorAvatar } from '../components/editor-chrome/EditorAvatar';
@@ -220,6 +220,32 @@ export function WorkbenchHeader({
   const hasComponentSelection = c.selection?.kind === 'component';
   const toolbarRef = useRef<HTMLDivElement>(null);
   const avatar = useEditorAvatar(user);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const editToggle = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!toolsOpen) return;
+    const dismiss = (e: Event) => {
+      if (
+        !(e.target instanceof Element) ||
+        !e.target.closest('.workbench-breadboard-tools,.workbench-edit-toggle')
+      )
+        setToolsOpen(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setToolsOpen(false);
+        editToggle.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('focusin', dismiss);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [toolsOpen]);
 
   return (
     <>
@@ -293,11 +319,22 @@ export function WorkbenchHeader({
         aria-label="Инструменты редактора"
       >
         {view === 'breadboard' ? (
-          <WorkbenchEditingTools
-            controller={c}
-            notesOpen={notesOpen}
-            onToggleNotes={onToggleNotes}
-          />
+          <>
+            <button
+              type="button"
+              className="workbench-edit-toggle"
+              aria-expanded={toolsOpen}
+              ref={editToggle}
+              onClick={() => setToolsOpen((v) => !v)}
+            >
+              Правка <ChevronIcon />
+            </button>
+            <WorkbenchEditingTools
+              controller={c}
+              notesOpen={notesOpen}
+              onToggleNotes={onToggleNotes}
+            />
+          </>
         ) : (
           <div className="workbench-toolbar-group workbench-view-tools">
             <strong>{view === 'schematic' ? 'Схема' : 'Список компонентов'}</strong>

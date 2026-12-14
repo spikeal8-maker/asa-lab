@@ -2362,6 +2362,7 @@ export function ProductionComponentVisual({
             />
           ) : entry.key === 'servo-motor' ? (
             <OwnerServoVisual
+              running={simulationRunning && result?.servoAngleDegrees !== undefined}
               asset={asset}
               width={width}
               height={height}
