@@ -220,11 +220,18 @@ export function WorkbenchHeader({
   const hasComponentSelection = c.selection?.kind === 'component';
   const toolbarRef = useRef<HTMLDivElement>(null);
   const avatar = useEditorAvatar(user);
+  const [projectOpen, setProjectOpen] = useState(false);
+  const projectToggle = useRef<HTMLButtonElement>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
   const editToggle = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!toolsOpen) return;
+    if (!toolsOpen && !projectOpen) return;
     const dismiss = (e: Event) => {
+      if (
+        !(e.target instanceof Element) ||
+        !e.target.closest('.workbench-project-toggle,.workbench-header')
+      )
+        setProjectOpen(false);
       if (
         !(e.target instanceof Element) ||
         !e.target.closest('.workbench-breadboard-tools,.workbench-edit-toggle')
@@ -234,7 +241,8 @@ export function WorkbenchHeader({
     const escape = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setToolsOpen(false);
-        editToggle.current?.focus();
+        setProjectOpen(false);
+        (projectOpen ? projectToggle : editToggle).current?.focus();
       }
     };
     document.addEventListener('pointerdown', dismiss);
@@ -245,11 +253,11 @@ export function WorkbenchHeader({
       document.removeEventListener('focusin', dismiss);
       document.removeEventListener('keydown', escape);
     };
-  }, [toolsOpen]);
+  }, [toolsOpen, projectOpen]);
 
   return (
     <>
-      <header className="workbench-header">
+      <header className="workbench-header" data-menu-open={projectOpen}>
         <div className="workbench-brand-zone">
           <button type="button" className="workbench-brand" onClick={onBack} aria-label="ASA Lab">
             {/* The project's own mark — the flask that is also the favicon — and its
@@ -303,7 +311,10 @@ export function WorkbenchHeader({
               title={tab.label}
               aria-label={tab.label}
               aria-pressed={view === tab.id}
-              onClick={() => onViewChange(tab.id)}
+              onClick={() => {
+                setProjectOpen(false);
+                onViewChange(tab.id);
+              }}
             >
               {tab.icon}
               <span>{tab.label}</span>
@@ -318,16 +329,47 @@ export function WorkbenchHeader({
         role="toolbar"
         aria-label="Инструменты редактора"
       >
+        <button
+          type="button"
+          className="workbench-project-toggle"
+          ref={projectToggle}
+          aria-label="Проект и представления"
+          aria-expanded={projectOpen}
+          onClick={() => setProjectOpen((open) => !open)}
+        >
+          {view === 'breadboard' ? (
+            <CircuitIcon />
+          ) : view === 'schematic' ? (
+            <SchematicIcon />
+          ) : (
+            <ListIcon />
+          )}
+          <ChevronIcon />
+        </button>
         {view === 'breadboard' ? (
           <>
             <button
               type="button"
               className="workbench-edit-toggle"
+              aria-label="Правка"
               aria-expanded={toolsOpen}
               ref={editToggle}
               onClick={() => setToolsOpen((v) => !v)}
             >
-              Правка <ChevronIcon />
+              <span>Правка</span>
+              <svg
+                className="workbench-pencil"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                aria-hidden="true"
+              >
+                <path d="M4 16 16 4l4 4L8 20l-5 1zM13 7l4 4" />
+              </svg>
+              <ChevronIcon />
             </button>
             <WorkbenchEditingTools
               controller={c}

@@ -101,8 +101,11 @@ const BreadboardTerminalOverlay = memo(function BreadboardTerminalOverlay({
   // and net ring exist only while their hole or group is active, so the large
   // board does not carry thousands of invisible SVG nodes through idle work.
   const targets = useMemo(() => {
-    if (hidden) return [];
-    return (productionBreadboard(component.componentTypeId ?? '')?.holes ?? []).map((hole) => {
+    const points = new Map<string, { x: number; y: number; groupId: string }>();
+    const groups = new Map<string, string[]>();
+    const hits = (
+      hidden ? [] : (productionBreadboard(component.componentTypeId ?? '')?.holes ?? [])
+    ).map((hole) => {
       const point = componentPointPosition(
         component,
         component.position,
@@ -110,10 +113,21 @@ const BreadboardTerminalOverlay = memo(function BreadboardTerminalOverlay({
         component.rotation ?? 0,
       );
       if (!point) return null;
+      points.set(hole.id, { ...point, groupId: hole.groupId });
+      const ids = groups.get(hole.groupId) ?? [];
+      ids.push(hole.id);
+      groups.set(hole.groupId, ids);
+      const highlight = () =>
+        setHoveredBreadboardNet({ boardId: component.id, groupId: hole.groupId, holeId: hole.id });
       const terminalHitRadius = TERMINAL_HIT_RADIUS;
-      const hitTarget = (
+      return (
         <rect
+          key={hole.id}
           className="workbench-breadboard-hole-hit"
+          data-hole-id={hole.id}
+          data-group-id={hole.groupId}
+          onPointerEnter={highlight}
+          onPointerLeave={() => setHoveredBreadboardNet(null)}
           x={point.x - terminalHitRadius}
           y={point.y - terminalHitRadius}
           width={terminalHitRadius * 2}
@@ -124,13 +138,7 @@ const BreadboardTerminalOverlay = memo(function BreadboardTerminalOverlay({
           role="button"
           tabIndex={0}
           aria-label={`${label}: отверстие ${hole.id}`}
-          onFocus={() =>
-            setHoveredBreadboardNet({
-              boardId: component.id,
-              groupId: hole.groupId,
-              holeId: hole.id,
-            })
-          }
+          onFocus={highlight}
           onBlur={() => setHoveredBreadboardNet(null)}
           onPointerDown={(event) =>
             controllerRef.current.startWireTerminalPointer(event, component.id, hole.id)
@@ -153,70 +161,45 @@ const BreadboardTerminalOverlay = memo(function BreadboardTerminalOverlay({
           }}
         />
       );
-      // Reuse idle element identities. Only the highlighted electrical group
-      // and the two wire endpoints need new elements for a pointer transition.
-      const render = (
-        pending: boolean,
-        dropTarget: boolean,
-        connected: boolean,
-        active: boolean,
-      ) => {
-        return (
-          <g
-            key={hole.id}
-            className={`workbench-breadboard-terminal${pending ? ' pending' : ''}${
-              dropTarget ? ' drop-target' : ''
-            }${connected ? ' connected' : ''}`}
-            data-hole-id={hole.id}
-            data-group-id={hole.groupId}
-            onPointerEnter={() =>
-              setHoveredBreadboardNet({
-                boardId: component.id,
-                groupId: hole.groupId,
-                holeId: hole.id,
-              })
-            }
-            onPointerLeave={() => setHoveredBreadboardNet(null)}
-          >
-            {hitTarget}
-            {active ? (
-              <>
-                <rect
-                  className="workbench-contact-square"
-                  x={point.x - TERMINAL_MARKER_SIZE / 2}
-                  y={point.y - TERMINAL_MARKER_SIZE / 2}
-                  width={TERMINAL_MARKER_SIZE}
-                  height={TERMINAL_MARKER_SIZE}
-                  rx={1}
-                />
-                <circle className="workbench-breadboard-hole" cx={point.x} cy={point.y} r="2.3" />
-              </>
-            ) : null}
-            {connected ? (
-              <circle className="workbench-breadboard-net-ring" cx={point.x} cy={point.y} r="4.5" />
-            ) : null}
-          </g>
-        );
-      };
-      return { hole, render, idle: render(false, false, false, false) };
     });
-  }, [hidden, component, label, controllerRef, setHoveredBreadboardNet]);
-  const holes = useMemo(
-    () =>
-      targets.map((target) => {
-        if (!target) return null;
-        const { hole } = target;
-        const dropTarget = dropHoleId === hole.id;
-        const pending = pendingHoleId === hole.id || dropTarget;
-        const connected = hoveredGroupId === hole.groupId;
-        const active = pending || hoveredHoleId === hole.id;
-
-        return connected || active
-          ? target.render(pending, dropTarget, connected, active)
-          : target.idle;
-      }),
-    [targets, pendingHoleId, dropHoleId, hoveredGroupId, hoveredHoleId],
-  );
+    // Preserve the entire hit layer across hover and wiring changes.
+    return { hits: <g>{hits}</g>, points, groups };
+  }, [hidden, component, label, controllerRef]);
+  const activeIds = new Set(hoveredGroupId ? targets.groups.get(hoveredGroupId) : undefined);
+  if (pendingHoleId) activeIds.add(pendingHoleId);
+  if (dropHoleId) activeIds.add(dropHoleId);
+  const holes = Array.from(activeIds, (id) => {
+    const hole = targets.points.get(id);
+    if (!hole) return null;
+    const connected = hoveredGroupId === hole.groupId;
+    const dropTarget = dropHoleId === id;
+    const pending = pendingHoleId === id || dropTarget;
+    const active = pending || hoveredHoleId === id;
+    return (
+      <g
+        key={id}
+        pointerEvents="none"
+        className={`workbench-breadboard-terminal${pending ? ' pending' : ''}${dropTarget ? ' drop-target' : ''}${connected ? ' connected' : ''}`}
+        transform={`translate(${hole.x} ${hole.y})`}
+      >
+        {active && (
+          <>
+            <rect
+              className="workbench-contact-square"
+              x={-TERMINAL_MARKER_SIZE / 2}
+              y={-TERMINAL_MARKER_SIZE / 2}
+              width={TERMINAL_MARKER_SIZE}
+              height={TERMINAL_MARKER_SIZE}
+              rx={1}
+              style={{ opacity: 1 }}
+            />
+            <circle className="workbench-breadboard-hole" r="2.3" style={{ opacity: 1 }} />
+          </>
+        )}
+        {connected && <circle className="workbench-breadboard-net-ring" r="4.5" />}
+      </g>
+    );
+  });
   return (
     <g
       className={selected ? 'workbench-component-selected' : undefined}
@@ -224,6 +207,7 @@ const BreadboardTerminalOverlay = memo(function BreadboardTerminalOverlay({
       data-component-id={component.id}
       data-kind={component.kind}
     >
+      {targets.hits}
       {holes}
     </g>
   );
