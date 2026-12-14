@@ -44,7 +44,7 @@ export function StudioHardwarePanel({
     report?.parts?.[slot] === null ? 'Снят' : label;
   const points = ev3
     ? [
-        ['A', 'Захват · ручная проверка'],
+        ['A', 'Подъёмник · угол 0–105°'],
         ['B', 'Левое колесо'],
         ['C', 'Правое колесо'],
         ['S3', 'Цвет · справа'],
@@ -89,11 +89,11 @@ export function StudioHardwarePanel({
       {error && <p role="status">{error}</p>}
       <p>
         {wheeled
-          ? 'Кинематическая модель. При 100% мощности принято ' +
+          ? 'Скорость без нагрузки при полной мощности — ' +
             String(STUDIO_MOTION_RPM[id]) +
             ' об/мин.'
           : 'Программа управляет суставами. Основание закреплено.'}{' '}
-        Ток, момент и обмен Serial не рассчитываются.
+        Ток и обмен Serial в этой модели не рассчитываются.
       </p>
       <dl>
         {points.map(([key, label]) => {

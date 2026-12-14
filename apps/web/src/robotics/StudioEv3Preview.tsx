@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RoboticsWorldDocument } from '@asa-lab/robotics/world-document';
+import type { RoboticsWorldState } from './world';
 import { StudioIcon } from './StudioIcon';
 import {
   EV3_PARK_ANGLE,
@@ -112,6 +113,7 @@ export function StudioWheelControls({
 }
 
 export function StudioEv3Preview({
+  liveState,
   world,
   rotateWheels,
   rotateLift,
@@ -119,6 +121,7 @@ export function StudioEv3Preview({
   onSecond,
   running,
 }: {
+  liveState?: RoboticsWorldState | undefined;
   world: RoboticsWorldDocument;
   rotateWheels: (bDegrees: number, cDegrees: number) => void;
   rotateLift: (degrees: number) => void;
@@ -128,12 +131,27 @@ export function StudioEv3Preview({
 }) {
   const [drive, setDrive] = useState({ pose: world.initialPose, bDegrees: 0, cDegrees: 0 });
   const driveRef = useRef(drive);
-  const { pose, bDegrees, cDegrees } = drive;
+  const telemetry = liveState?.drive;
+  const [manual, setManual] = useState(false);
+  const hasTelemetry = !!telemetry;
+  const automatic = !!telemetry && (running || !manual);
+  const pose = automatic ? liveState!.pose : drive.pose;
+  const bDegrees = automatic ? telemetry.left.turns * 360 : drive.bDegrees;
+  const cDegrees = automatic ? telemetry.right.turns * 360 : drive.cDegrees;
   const [lift, setLift] = useState<number>(EV3_PARK_ANGLE);
+  const angle = automatic ? (telemetry.lift?.degrees ?? EV3_PARK_ANGLE) : lift;
   useEffect(() => {
+    if (running || !telemetry) setManual(false);
+  }, [running, telemetry]);
+  useEffect(() => {
+    if (running || hasTelemetry) return;
+    const home = { pose: world.initialPose, bDegrees: 0, cDegrees: 0 };
+    driveRef.current = home;
+    setDrive(home);
+    setLift(EV3_PARK_ANGLE);
     rotateWheels(0, 0);
     rotateLift(EV3_PARK_ANGLE);
-  }, [rotateWheels, rotateLift]);
+  }, [rotateWheels, rotateLift, running, hasTelemetry, world.initialPose]);
   const { field } = world;
 
   function sensor(port: 2 | 3) {
@@ -159,6 +177,7 @@ export function StudioEv3Preview({
     );
   }
   function move(bDelta: number, cDelta: number) {
+    setManual(true);
     const previous = driveRef.current;
     const next = {
       pose: stepEv3Preview(previous.pose, bDelta, cDelta),
@@ -179,6 +198,7 @@ export function StudioEv3Preview({
           className="studio-ev3-reset"
           disabled={running}
           onClick={() => {
+            setManual(true);
             const home = { pose: world.initialPose, bDegrees: 0, cDegrees: 0 };
             driveRef.current = home;
             setDrive(home);
@@ -209,16 +229,17 @@ export function StudioEv3Preview({
       </label>
       <label className="studio-arm-angle">
         <span>Захват EV3</span>
-        <output>{lift}°</output>
+        <output>{Math.round(angle)}°</output>
         <input
           type="range"
           min={0}
           max={EV3_PARK_ANGLE}
-          value={lift}
+          value={angle}
           disabled={running}
           aria-label="Угол захвата EV3"
           onChange={(event) => {
             const angle = event.currentTarget.valueAsNumber;
+            setManual(true);
             setLift(angle);
             rotateLift(angle);
           }}

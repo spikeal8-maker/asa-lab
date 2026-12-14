@@ -1,4 +1,4 @@
-import type { Group, Vector3 } from 'three';
+import type { Group, Vector3, Quaternion } from 'three';
 import type { StudioArmSensor, StudioArmTool } from '@asa-lab/robotics/document';
 
 export type ArmPresetId = 'arm-articulated' | 'arm-parallel' | 'arm-articulated-long';
@@ -24,7 +24,10 @@ export const MANIPULATOR_PRESETS: ReadonlyArray<{
 export const MANIPULATOR_LIMITS: ReadonlyArray<readonly [number, number]>;
 export function manipulatorJointLabels(kind: ArmConfig['kind']): readonly string[];
 export function createManipulatorConfig(id: ArmPresetId): ArmConfig;
-export function getManipulatorPose(robot: { manipulator: ArmConfig }): { tcp: Vector3 };
+export function getManipulatorPose(robot: { manipulator: ArmConfig }): {
+  tcp: Vector3;
+  toolRotation: Quaternion;
+};
 export function createManipulatorModel(
   robot: { manipulator: ArmConfig },
   options?: { decorative: boolean },

@@ -499,8 +499,17 @@ export class StudioAssemblyViewport {
         (previous.rightRpm + state.rightRpm) * 3 * seconds,
       );
     }
+    if (state?.drive)
+      this.wheelTravel = [
+        state.drive.left.turns * 2 * Math.PI,
+        state.drive.right.turns * 2 * Math.PI,
+      ];
     this.renderRoverWheels();
-    if (this.preset === 'ev3' && running) {
+    if (this.preset === 'ev3' && (state?.drive?.lift || previous?.drive?.lift)) {
+      const lift = state?.drive?.lift?.degrees ?? EV3_PARK_ANGLE;
+      if (lift !== this.liftDegrees) this.rotateEv3Lift(lift);
+    }
+    if (this.preset === 'ev3' && (running || state?.drive || previous?.drive)) {
       this.rotateEv3Wheels(
         THREE.MathUtils.radToDeg(this.wheelTravel[0]),
         THREE.MathUtils.radToDeg(this.wheelTravel[1]),

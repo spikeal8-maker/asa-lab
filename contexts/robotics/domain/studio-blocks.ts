@@ -3,6 +3,14 @@ import { lessonSource } from './studio-lesson-runtime.js';
 // program-scratch-adapter-v15. The domain can read native Scratch JSON on the
 // server without loading a browser renderer.
 const slots: Record<string, readonly string[]> = {
+  lesson_if: ['CONDITION', 'DO'],
+  lesson_for: ['FROM', 'TO', 'DO'],
+  lesson_forever: ['DO'],
+  lesson_random: ['MIN', 'MAX'],
+  lesson_boolean: [],
+  lesson_available: [],
+  lesson_read: [],
+  lesson_write: ['TEXT'],
   lesson_if_else: ['CONDITION', 'DO', 'ELSE'],
   lesson_while: ['CONDITION', 'DO'],
   lesson_var_set: ['VALUE'],
@@ -21,6 +29,21 @@ const slots: Record<string, readonly string[]> = {
   lesson_distance: [],
   lesson_line: [],
   lesson_reflectance: [],
+  lesson_motor_angle: [],
+  lesson_motor_power: [],
+  lesson_motor_slip: [],
+  lesson_motor_torque: [],
+  lesson_motor_rpm: [],
+  lesson_servo: ['ANGLE'],
+  lesson_lift: ['ANGLE'],
+  lesson_lift_angle: [],
+  lesson_lift_load: [],
+  lesson_lift_blocked: [],
+  lesson_math_mod: ['A', 'B'],
+  lesson_compare_eq: ['A', 'B'],
+  lesson_logic_or: ['A', 'B'],
+  lesson_abs: ['VALUE'],
+  lesson_map: ['VALUE', 'MIN', 'MAX', 'LOW', 'HIGH'],
   lesson_motor_turns: [],
   lesson_key_pressed: [],
   lesson_pointer_available: [],
@@ -55,6 +78,9 @@ const slots: Record<string, readonly string[]> = {
 
 const variables = ['SPEED', 'POWER', 'TIME', 'COUNT'];
 export const lessonVariables = [
+  'i',
+  'j',
+  'k',
   'clear_samples',
   'correction',
   'dark_samples',
@@ -84,9 +110,17 @@ export const lessonVariables = [
 ];
 const comparisons = { LT: '<', LE: '<=', GT: '>', GE: '>=', EQ: '==' };
 const choices: Record<string, Record<string, readonly string[]>> = {
+  lesson_boolean: { VALUE: ['TRUE', 'FALSE'] },
+  lesson_for: { NAME: ['i', 'j', 'k'], DIRECTION: ['UP', 'DOWN'] },
+  lesson_write: { ENDING: ['LINE', 'NONE'] },
   lesson_var_get: { NAME: lessonVariables },
   lesson_var_set: { NAME: lessonVariables },
   lesson_var_change: { NAME: lessonVariables },
+  lesson_motor_angle: { MOTOR: ['LEFT', 'RIGHT'] },
+  lesson_motor_power: { MOTOR: ['LEFT', 'RIGHT'] },
+  lesson_motor_slip: { MOTOR: ['LEFT', 'RIGHT'] },
+  lesson_motor_torque: { MOTOR: ['LEFT', 'RIGHT'] },
+  lesson_motor_rpm: { MOTOR: ['LEFT', 'RIGHT'] },
   lesson_motor_turns: { MOTOR: ['LEFT', 'RIGHT'] },
   lesson_line: { INDEX: ['0', '1', '2'] },
   lesson_reflectance: { INDEX: ['0', '1', '2'] },
@@ -158,8 +192,14 @@ function isHat(type: string) {
 function isNumber(type: string) {
   if (type.startsWith('lesson_'))
     return ![
+      'lesson_servo',
+      'lesson_lift',
       'lesson_var_set',
       'lesson_var_change',
+      'lesson_if',
+      'lesson_for',
+      'lesson_forever',
+      'lesson_write',
       'lesson_if_else',
       'lesson_while',
       'lesson_serial_print',
@@ -270,7 +310,11 @@ export function parseStudioBlockWorkspace(value: unknown): StudioBlockWorkspace 
       object(block.inputs === undefined ? {} : block.inputs, slots[type]!),
     )) {
       const statement = name === 'DO' || name === 'ELSE';
-      const inputType = statement ? 'statement' : type === 'asa_serial_print' ? 'text' : 'number';
+      const inputType = statement
+        ? 'statement'
+        : type === 'asa_serial_print' || type === 'lesson_write'
+          ? 'text'
+          : 'number';
       const conn = object(input, statement ? ['block'] : ['block', 'shadow']);
       if (conn.shadow !== undefined) {
         visit(conn.shadow, inputType, depth + 1);

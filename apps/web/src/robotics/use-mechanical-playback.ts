@@ -23,70 +23,24 @@ import {
 import type { RoboticsProject } from './robotics-project';
 import type { SimulationPacing } from '../electronics/simulation-pacing';
 
-import { getManipulatorPose, type ArmConfig } from './studio-arm-model.js';
+import { armTable } from './studio-arm-contact';
 import { studioArmConfig } from './studio-arm-config';
 const tick = 5000;
-// The end effector and the visible assembly use the same forward kinematics.
-// This contact model is limited to light blocks on the work table. It never
-// moves the authored scene, so Reset also releases anything held by the tool.
-function armTable(project: RoboticsProject) {
-  const { world } = project;
-  const items = world.field.bodies ?? [];
-  let held: string | undefined;
-  let previous = false;
-  let height = 0;
-  function update(state: RoboticsWorldState, arm: ArmConfig, us: number): RoboticsWorldState {
-    const { tcp } = getManipulatorPose({ manipulator: arm });
-    const { headingRadians: a, xMeters: x, yMeters: y } = state.pose;
-    const px = x - tcp.z * Math.cos(a) + tcp.x * Math.sin(a);
-    const py = y - tcp.z * Math.sin(a) - tcp.x * Math.cos(a);
-    const active =
-      arm.tool === 'suction' ? arm.toolActive : arm.tool === 'gripper' && arm.gripper < 0.15;
-    const bodies = state.bodies?.map((body) => {
-      const shape = items.find((item) => item.id === body.id);
-      if (!shape || shape.kind !== 'box' || shape.fixed) return body;
-      const z = body.elevationMeters ?? 0;
-      if (
-        active &&
-        !previous &&
-        !held &&
-        shape.massKg <= (arm.tool === 'suction' ? 0.12 : 0.18) &&
-        Math.abs(px - body.xMeters) <= shape.widthMeters / 2 &&
-        Math.abs(py - body.yMeters) <= shape.depthMeters / 2 &&
-        Math.abs(tcp.y - z - shape.heightMeters) < 0.012
-      )
-        held = body.id;
-      if (held !== body.id) return body;
-      if (!active) {
-        held = undefined;
-        return { ...body, elevationMeters: 0 };
-      }
-      return {
-        ...body,
-        xMeters: px,
-        yMeters: py,
-        elevationMeters: Math.max(0, tcp.y - shape.heightMeters),
-      };
-    });
-    previous = active;
-    height = tcp.y;
-    let trail = state.trail;
-    if (arm.tool === 'pen' && arm.toolActive && height <= 0.003 && height >= -0.006) {
-      const last = trail.at(-1);
-      if (!last || Math.hypot(last.xMeters - px, last.yMeters - py) > 0.0005)
-        trail = [...trail.slice(-799), { xMeters: px, yMeters: py, headingRadians: 0 }];
-    }
-    return {
-      ...state,
-      ...(bodies ? { bodies } : {}),
-      trail,
-      atMicroseconds: us,
-      physicsAtMicroseconds: us,
-    };
-  }
-  return update;
-}
 
+function settling(state: RoboticsWorldState) {
+  const lift = state.drive?.lift;
+  if (lift && lift.target !== lift.degrees && !lift.blocked) return true;
+  if (state.grasp)
+    return !!state.bodies?.some(
+      (b) =>
+        b.id !== state.grasp?.id &&
+        ((b.elevationMeters ?? 0) > 0 ||
+          Math.hypot(b.velocityXMetersPerSecond, b.velocityYMetersPerSecond) > 0.001),
+    );
+  return (
+    !!state.drive && Math.max(Math.abs(state.drive.left.rpm), Math.abs(state.drive.right.rpm)) > 0.1
+  );
+}
 function lessonGraph(project: RoboticsProject) {
   const d = project.studioDrive,
     id = project.studioAssembly?.selected;
@@ -120,7 +74,7 @@ export function isMechanical(project: RoboticsProject) {
     (project.studioAssembly.selected !== 'user' || usesStudioLesson(project))
   );
 }
-export function canTestPusher(project: RoboticsProject) {
+function hasUpperServo(project: RoboticsProject) {
   const assembly = project.studioAssembly;
   const rover = assembly?.rovers?.user;
   return (
@@ -130,7 +84,12 @@ export function canTestPusher(project: RoboticsProject) {
     (rover.parts?.['servo'] === undefined || rover.parts?.['servo'] === 'servo-sg90') &&
     !rover.placements?.['servo'] &&
     rover.powerSwitchOn !== false &&
-    rover.accessoryPowerOn !== false &&
+    rover.accessoryPowerOn !== false
+  );
+}
+export function canTestPusher(project: RoboticsProject) {
+  return (
+    hasUpperServo(project) &&
     project.world.field.obstacles.some((item) => item.appearance?.variantId === 'cup-support')
   );
 }
@@ -164,10 +123,55 @@ export function createPusherSession(project: RoboticsProject) {
   };
 }
 
+export function studioLineReading(
+  assembly: StudioAssemblyDocument,
+  pose: RoboticsWorldState['pose'],
+  field: RoboticsProject['world']['field'],
+  index: number,
+) {
+  const model = assembly.selected;
+  if (model === 'ev3') {
+    if (index > 0 && (index !== 1 || assembly.ev3S2 === false)) return;
+    return sampleEv3Floor(field, ev3SensorPoint(pose, index));
+  }
+  if (model !== 'user' && model !== 'round') return;
+  const rover = assembly.rovers?.[model],
+    count = rover?.lineSensorCount ?? 2;
+  if (index >= count || rover?.parts?.lineSensor === null) return;
+  const a = pose.headingRadians;
+  const forward = model === 'round' ? 0.066 : 0.082;
+  const side = (count - 1 - 2 * index) * 0.012;
+  return sampleEv3Floor(field, {
+    xMeters: pose.xMeters + Math.cos(a) * forward - Math.sin(a) * side,
+    yMeters: pose.yMeters + Math.sin(a) * forward + Math.cos(a) * side,
+  });
+}
+function reflectance(reading: ReturnType<typeof sampleEv3Floor>) {
+  if (reading.kind === 'outside') return 1023;
+  const rgb = parseInt(reading.color.slice(1), 16);
+  return Math.round(
+    ((0.299 * (rgb >> 16) + 0.587 * ((rgb >> 8) & 255) + 0.114 * (rgb & 255)) * 1023) / 255,
+  );
+}
+export function lineInstrument(
+  assembly: StudioAssemblyDocument,
+  pose: RoboticsWorldState['pose'],
+  field: RoboticsProject['world']['field'],
+  index: number,
+) {
+  const value = studioLineReading(assembly, pose, field, index);
+  if (!value) return;
+  return {
+    port: assembly.selected === 'ev3' ? (index === 0 ? 'S3' : 'S2') : 'Л' + (index + 1),
+    color: value.kind === 'outside' ? undefined : value.color,
+    mark: value.kind === 'mark',
+    level: reflectance(value),
+  };
+}
 export function createMechanicalSession(
   project: RoboticsProject,
   input: LessonInput = { keys: new Set() },
-  print?: (message: string) => void,
+  print?: (message: string, newline?: boolean) => void,
 ) {
   const { studioDrive, studioAssembly: assembly, world } = project;
   const graph = lessonGraph(project);
@@ -187,26 +191,37 @@ export function createMechanicalSession(
     if (error) throw Error(error);
     const ws = parseStudioBlockWorkspace(graph);
     const sample = (index: number) => {
-      if (
-        rover?.parts?.lineSensor === null ||
-        index >=
-          (model === 'ev3' ? (assembly.ev3S2 === false ? 1 : 2) : (rover?.lineSensorCount ?? 2))
-      )
-        throw Error('Для этой программы установите датчик линии № ' + (index + 1) + '.');
-      const pose = state.pose,
-        a = pose.headingRadians;
-      const forward = model === 'round' ? 0.066 : 0.082;
-      const side = ((rover?.lineSensorCount ?? 2) - 1 - 2 * index) * 0.012;
-      const point =
-        model === 'ev3'
-          ? ev3SensorPoint(pose, index)
-          : {
-              xMeters: pose.xMeters + Math.cos(a) * forward - Math.sin(a) * side,
-              yMeters: pose.yMeters + Math.sin(a) * forward + Math.cos(a) * side,
-            };
-      return sampleEv3Floor(world.field, point);
+      const value = studioLineReading(assembly, state.pose, world.field, index);
+      if (!value) throw Error('Для этой программы установите датчик линии № ' + (index + 1) + '.');
+      return value;
     };
+    const runtime = createRoboticsRuntime(
+      world,
+      model === 'ev3' || model === 'round' || model === 'user' ? model : undefined,
+    );
+    let liftCommand: number | undefined;
+    let servoAngle = rover?.servoAngle ?? 0,
+      servoTarget = servoAngle;
+    const servoEnabled = hasUpperServo(project) && !!runtime.sweepUpperServo;
     const machine = createLessonMachine(ws, {
+      drive: () => state.drive,
+      ...(servoEnabled
+        ? {
+            servo: (degrees: number) => {
+              if (!Number.isFinite(degrees) || degrees < 0 || degrees > 180)
+                throw Error('Для толкателя задайте угол от 0 до 180°.');
+              servoTarget = degrees;
+            },
+          }
+        : {}),
+      ...(model === 'ev3' && runtime.setLift
+        ? {
+            lift: (degrees: number) => {
+              runtime.setLift!(degrees);
+              liftCommand = degrees;
+            },
+          }
+        : {}),
       input,
       rpm: model === 'ev3' ? 160 : model === 'round' ? 140 : 170,
       ...(arm
@@ -229,16 +244,8 @@ export function createMechanicalSession(
         return range.distanceMeters * 100;
       },
       mark: () => sample(0).kind === 'mark',
-      reflection: (index) => {
-        const reading = sample(index);
-        if (reading.kind === 'outside') return 1023;
-        const rgb = parseInt(reading.color.slice(1), 16);
-        return Math.round(
-          ((0.299 * (rgb >> 16) + 0.587 * ((rgb >> 8) & 255) + 0.114 * (rgb & 255)) * 1023) / 255,
-        );
-      },
+      reflection: (index) => reflectance(sample(index)),
     });
-    const runtime = createRoboticsRuntime(world);
     let elapsed = -tick,
       finished = false,
       shown = assembly;
@@ -260,23 +267,56 @@ export function createMechanicalSession(
               },
               elapsed,
             );
-        } else
+          if (state.grasp?.opening !== undefined)
+            shown = {
+              ...assembly,
+              arms: { ...assembly.arms, [model]: { ...step.arm, gripper: state.grasp.opening } },
+            };
+        } else {
+          if (elapsed > 0 && servoAngle !== servoTarget) {
+            const limit = (500 * tick) / 1e6;
+            const next = servoAngle + Math.min(limit, Math.max(-limit, servoTarget - servoAngle));
+            runtime.sweepUpperServo!(servoAngle, next);
+            servoAngle = next;
+            shown = { ...assembly, rovers: { ...assembly.rovers, user: { ...rover, servoAngle } } };
+          }
           state = runtime.advance({
             atMicroseconds: elapsed,
             leftRpm: step.leftRpm,
             rightRpm: step.rightRpm,
           });
-        finished = step.finished || !!state.haltReason;
+        }
+        finished =
+          (step.finished &&
+            servoAngle === servoTarget &&
+            !(elapsed === 0 && liftCommand !== undefined) &&
+            !settling(state)) ||
+          !!state.haltReason;
       }
       return { assembly: shown, state, finished };
     };
   }
   if (model !== 'round' && model !== 'ev3' && model !== 'user') {
     const program = createStudioArmPlayback(assembly);
+    let elapsed = -tick,
+      shown = assembly,
+      finished = false;
     return (us: number) => {
-      const pose = program(us / 1e6);
-      state = contact(state, studioArmConfig(model, pose.assembly.arms[model]), us);
-      return { ...pose, state };
+      while (!finished && elapsed + tick <= us) {
+        elapsed += tick;
+        const pose = program(elapsed / 1e6);
+        const config = studioArmConfig(model, pose.assembly.arms[model]);
+        state = contact(state, config, elapsed);
+        shown =
+          state.grasp?.opening === undefined
+            ? pose.assembly
+            : {
+                ...assembly,
+                arms: { ...assembly.arms, [model]: { ...config, gripper: state.grasp.opening } },
+              };
+        finished = pose.finished && !settling(state);
+      }
+      return { assembly: shown, finished, state };
     };
   }
   if (model === 'user') throw Error('Проверьте программу.');
@@ -292,7 +332,7 @@ export function createMechanicalSession(
   const motion = createStudioMotion(studioDrive, model);
   const readS3 =
     model === 'ev3' ? () => sampleEv3Floor(world.field, ev3SensorPoint(state.pose)) : undefined;
-  const runtime = createRoboticsRuntime(world);
+  const runtime = createRoboticsRuntime(world, model);
   let elapsed = -tick;
   let finished = false;
   return (us: number) => {
@@ -302,6 +342,10 @@ export function createMechanicalSession(
       if (sample.status !== 'ok' && sample.status !== 'no-echo') throw new Error(sample.message);
       const reading = sample.status === 'ok' ? sample.distanceMeters * 100 : 999;
       const step = motion.step(elapsed === 0 ? 0 : tick / 1e6, reading, readS3);
+      if (step.lift !== undefined) {
+        if (!runtime.setLift) throw Error('Для подъёмника EV3 выберите поле с динамикой.');
+        runtime.setLift(step.lift);
+      }
       state = runtime.advance({
         atMicroseconds: elapsed,
         leftRpm: step.leftRpm,
@@ -312,7 +356,9 @@ export function createMechanicalSession(
         const error = pingRangeError(pending);
         if (error) state = { ...state, haltReason: error };
       }
-      finished = step.finished || !!state.haltReason;
+      finished =
+        (step.finished && !(elapsed === 0 && step.lift !== undefined) && !settling(state)) ||
+        !!state.haltReason;
     }
     return { assembly, state, finished };
   };
@@ -336,7 +382,11 @@ export function useMechanicalPlayback(
   const [active, setActive] = useState(false);
   const [pose, setPose] = useState<StudioAssemblyDocument>();
   const run = useRef<ReturnType<typeof createMechanicalSession>>();
-  const input = useRef({ keys: new Set<string>(), pointer: undefined as LessonInput['pointer'] });
+  const input = useRef({
+    serial: [] as number[],
+    keys: new Set<string>(),
+    pointer: undefined as LessonInput['pointer'],
+  });
   const [output, setOutput] = useState('');
   useLayoutEffect(() => {
     if (!active) return;
@@ -384,6 +434,7 @@ export function useMechanicalPlayback(
     stop();
     launched.current = undefined;
     setPose(undefined);
+    input.current.serial.length = 0;
   }, [stop]);
   useLayoutEffect(() => {
     return () => {
@@ -407,11 +458,12 @@ export function useMechanicalPlayback(
   const start = (project: RoboticsProject, rate: number, push = false) => {
     reset();
     setOutput('');
+    let messages = '';
     run.current = push
       ? createPusherSession(project)
-      : createMechanicalSession(project, input.current, (line) =>
-          setOutput((prev) => (prev + line + '\n').slice(-4096)),
-        );
+      : createMechanicalSession(project, input.current, (line, newline = true) => {
+          messages = (messages + line + (newline ? '\n' : '')).slice(-4096);
+        });
     launched.current = project;
     pacing.request(rate);
     lock(true);
@@ -433,6 +485,11 @@ export function useMechanicalPlayback(
         );
         try {
           const next = run.current(Math.floor(time));
+          if (messages) {
+            const batch = messages;
+            messages = '';
+            setOutput((prev) => (prev + batch).slice(-4096));
+          }
           if (next.assembly !== project.studioAssembly) setPose(next.assembly);
           display(next.state);
           if (next.finished || time >= ROBOTICS_RUN_LIMIT_MICROSECONDS) {
@@ -450,5 +507,12 @@ export function useMechanicalPlayback(
     };
     frame.current = requestAnimationFrame(update);
   };
-  return { active, start, stop, reset, pose, output };
+  function send(text: string) {
+    if (!run.current || text.length > 256) return false;
+    const bytes = new TextEncoder().encode(text);
+    if (bytes.length + input.current.serial.length > 1024) return false;
+    input.current.serial.push(...bytes);
+    return true;
+  }
+  return { active, start, stop, reset, pose, output, send };
 }
