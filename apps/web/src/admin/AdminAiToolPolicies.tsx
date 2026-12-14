@@ -188,7 +188,7 @@ export function AdminAiToolPolicies({
   function update(
     id: ToolId,
     field: 'enabled' | 'instructions' | 'outputTokens',
-    value: boolean | string | number,
+    value: boolean | string | number | undefined,
   ) {
     setEdits((previous) =>
       previous.map((tool) => (tool.id === id ? { ...tool, [field]: value } : tool)),
@@ -407,12 +407,17 @@ export function AdminAiToolPolicies({
                           Токенов на шаг
                           <select
                             aria-label={'Токенов на шаг · ' + TOOL_LABELS[id]}
-                            value={edit.outputTokens ?? 8192}
+                            value={edit.outputTokens ?? ''}
                             disabled={busy || !writable}
                             onChange={(event) =>
-                              update(id, 'outputTokens', Number(event.target.value))
+                              update(
+                                id,
+                                'outputTokens',
+                                event.target.value ? Number(event.target.value) : undefined,
+                              )
                             }
                           >
+                            <option value="">Авто</option>
                             {[2048, 4096, 8192, 16384, 32768].map((n) => (
                               <option key={n} value={n}>
                                 {n.toLocaleString('ru-RU')}
@@ -422,10 +427,11 @@ export function AdminAiToolPolicies({
                         </label>
                         <InfoHint label="Как применяется лимит ответа">
                           <p>
-                            Для облачных запросов на создание или правку файлов. Каждый шаг может
-                            оплачиваться отдельно. Для значений выше 8 192 обновите каталог Polza.
-                            ASA учитывает максимум модели, при неизвестном максимуме действует 8
-                            192. Локальные модели используют свои настройки.
+                            В режиме «Авто» для llama.cpp с подтверждённым контекстом от 65 536
+                            токенов доступно до 16 384 токенов на шаг. Учитываются предел модели и
+                            четверть контекста. Для облака по умолчанию до 8 192 токенов. Каждый шаг
+                            может оплачиваться отдельно. Для повышения лимита обновите каталог
+                            Polza. Ollama использует собственные настройки.
                           </p>
                         </InfoHint>
                       </div>

@@ -654,7 +654,7 @@ async function requestBody(
         (url) => !/^data:image\/(?:png|jpeg|webp);base64,[a-zA-Z0-9+/]+={0,2}$/u.test(url),
       ))
   )
-    throw invalid('Допустимы только проверенные изображения из поиска.');
+    throw invalid('Допустимы до четырёх изображений PNG, JPEG или WebP общим размером до 4 МБ.');
   const payload = {
     model: args.model,
     messages: [
@@ -842,6 +842,7 @@ function parsedCalls(
   calls: Map<number, PartialCall>,
   tools: readonly NativeToolDefinition[],
   reasoning: string,
+  usage?: AiProviderUsage,
 ): readonly NativeToolCall[] {
   try {
     const ordered = [...calls].sort(([a], [b]) => a - b);
@@ -860,6 +861,8 @@ function parsedCalls(
       'ai_tool_call_invalid',
       503,
       'llama.cpp вернул некорректный вызов инструмента.',
+      '',
+      usage,
     );
   }
 }
@@ -1106,7 +1109,7 @@ async function completion(args: LlamaCppStreamArgs, stream: boolean): Promise<Ll
         'llama.cpp не завершил вызов инструмента.',
       );
     const toolCalls =
-      finish === 'tool_calls' ? parsedCalls(calls, args.tools ?? [], reasoning) : undefined;
+      finish === 'tool_calls' ? parsedCalls(calls, args.tools ?? [], reasoning, usage) : undefined;
     if (!text.trim() && !toolCalls?.length && finish !== 'length')
       throw new LlamaCppError(
         'ai_llamacpp_response_empty',

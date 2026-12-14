@@ -47,6 +47,7 @@ let countedInput = 4500;
 let mode: 'normal' | 'auth' | 'tools' | 'cancel' | 'network' = 'normal';
 let modelList = [MODEL];
 let pageVision = false;
+let rejectNextFile = false;
 const packet = (value: unknown) => 'data: ' + JSON.stringify(value) + '\n\n';
 const sends = vi.fn<typeof fetch>(async (raw, options) => {
   const url = new URL(String(raw));
@@ -135,6 +136,8 @@ const sends = vi.fn<typeof fetch>(async (raw, options) => {
         (tool: { function: { name: string } }) => tool.function.name === 'create_working_file',
       ),
     ).toBe(true);
+    const malformed = rejectNextFile;
+    rejectNextFile = false;
     return new Response(
       packet({
         choices: [
@@ -147,10 +150,12 @@ const sends = vi.fn<typeof fetch>(async (raw, options) => {
                   type: 'function',
                   function: {
                     name: 'create_working_file',
-                    arguments: JSON.stringify({
-                      name: 'demo.txt',
-                      content: 'Файл создан локальной моделью.',
-                    }),
+                    arguments: malformed
+                      ? '{'
+                      : JSON.stringify({
+                          name: 'demo.txt',
+                          content: 'Файл создан локальной моделью.',
+                        }),
                   },
                 },
               ],
@@ -405,39 +410,58 @@ it('attaches search pixels in JSON and streaming chats only for the current visi
   }
 });
 
-it('runs native tools through the existing owner-bound executor, then streams the continuation', async () => {
-  mode = 'tools';
-  try {
-    const thread = await service.createThread(owner.principal_id);
-    const deltas: string[] = [];
-    const result = await service.sendStream(
-      owner.principal_id,
-      thread.id,
-      'Создай файл demo.txt',
-      randomUUID(),
-      (text) => deltas.push(text),
-      new AbortController().signal,
-      'llamacpp-local',
-    );
-    expect(result.stopped).toBe(false);
-    expect(deltas.join('')).toBe('Ответ локальной модели.');
-    expect(
-      (await service.workingFiles.read(owner.principal_id, thread.id, 'demo.txt')).content,
-    ).toBe('Файл создан локальной моделью.');
-    await expect(
-      service.workingFiles.read(stranger.principal_id, thread.id, 'demo.txt'),
-    ).rejects.toBeInstanceOf(Error);
-    expect(
-      sends.mock.calls.some(([, opts]) => {
-        const body = opts?.body ? JSON.parse(String(opts.body)) : {};
-        return body.messages?.some((message: { role: string }) => message.role === 'tool');
-      }),
-    ).toBe(true);
-  } finally {
-    mode = 'normal';
-  }
-});
+it.each([false, true])(
+  'runs native tools through the owner-bound executor, invalid first call %s',
+  async (malformed) => {
+    rejectNextFile = malformed;
+    mode = 'tools';
+    try {
+      const thread = await service.createThread(owner.principal_id);
+      const deltas: string[] = [];
+      const result = await service.sendStream(
+        owner.principal_id,
+        thread.id,
+        'Создай файл demo.txt',
+        randomUUID(),
+        (text) => deltas.push(text),
+        new AbortController().signal,
+        'llamacpp-local',
+      );
+      expect(result.stopped).toBe(false);
+      expect(deltas.join('')).toBe('Ответ локальной модели.');
+      expect(
+        (await service.workingFiles.read(owner.principal_id, thread.id, 'demo.txt')).content,
+      ).toBe('Файл создан локальной моделью.');
+      await expect(
+        service.workingFiles.read(stranger.principal_id, thread.id, 'demo.txt'),
+      ).rejects.toBeInstanceOf(Error);
+      expect(
+        sends.mock.calls.some(([, opts]) => {
+          const body = opts?.body ? JSON.parse(String(opts.body)) : {};
+          return body.messages?.some((message: { role: string }) => message.role === 'tool');
+        }),
+      ).toBe(true);
+    } finally {
+      mode = 'normal';
+    }
+  },
+);
 
+it('answers capability questions without invoking tools or claiming file changes', async () => {
+  const thread = await service.createThread(owner.principal_id);
+  const text: string[] = [];
+  await service.sendStream(
+    owner.principal_id,
+    thread.id,
+    'ты можешь сделать 3д игру?',
+    randomUUID(),
+    (piece) => text.push(piece),
+    new AbortController().signal,
+    'llamacpp-local',
+  );
+  expect(text.join('')).toBe('Ответ локальной модели.');
+  expect(JSON.parse(String(sends.mock.calls.at(-1)?.[1]?.body)).tools ?? []).toHaveLength(0);
+});
 it('cancels only the exact owner request, stores the partial answer and releases the slot', async () => {
   const thread = await service.createThread(owner.principal_id);
   const request = randomUUID();

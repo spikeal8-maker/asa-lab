@@ -76,7 +76,7 @@ export function CrmUserCardLauncher({
         {trigger ?? 'Полная карточка пользователя'}
       </button>
       {open ? (
-        <CrmUserDialog title={title} onClose={() => setOpen(false)}>
+        <CrmUserDialog avatarId={props.targetId} title={title} onClose={() => setOpen(false)}>
           <CrmUserCard {...props} />
           {children}
         </CrmUserDialog>
