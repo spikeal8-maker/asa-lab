@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory(prefix="asa-delivery-") as directory:
             metadata = json.loads(install.compose("exec", "-T", "search", "/usr/local/searxng/.venv/bin/python", "-c",
                 "import json; from asa_search_app import upstream_app; from searx import settings; from searx.engines import engines; print(json.dumps({'engines':list(engines),'formats':settings['search']['formats'],'safeSearch':settings['search']['safe_search'],'defaultLanguage':settings['search']['default_lang'],'supportsRussian': 'ru-RU' in settings['search']['languages']}))",
                 capture=True))
-            require(set(metadata["engines"]) == {"bing", "duckduckgo", "wikipedia", "bing images", "duckduckgo images"}
+            require(set(metadata["engines"]) == {"bing", "duckduckgo", "wikipedia", "bing images", "duckduckgo images", "google news"}
                     and metadata["formats"] == ["json"] and metadata["safeSearch"] == 2
                     and metadata["defaultLanguage"] == "ru-RU" and metadata["supportsRussian"] is True,
                     "SEARCH_COMPONENT", "Search runtime differs from the closed free-engine configuration.")

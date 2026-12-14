@@ -38,9 +38,10 @@ class SearchComponentTests(unittest.TestCase):
 
     def test_component_has_closed_free_engines_and_no_query_log_or_plugins(self):
         settings = json.loads((ROOT / "infra/search/settings.json").read_text())
-        names = ["bing", "duckduckgo", "wikipedia", "bing images", "duckduckgo images"]
+        names = ["bing", "duckduckgo", "wikipedia", "bing images", "duckduckgo images", "google news"]
         self.assertEqual(settings["use_default_settings"]["engines"]["keep_only"], names)
         self.assertEqual([x["name"] for x in settings["engines"]], names)
+        self.assertTrue(all(x["disabled"] is False for x in settings["engines"]))
         self.assertEqual(settings["search"]["safe_search"], 2)
         self.assertEqual(settings["search"]["formats"], ["json"])
         self.assertEqual(settings["search"]["default_lang"], "ru-RU")
