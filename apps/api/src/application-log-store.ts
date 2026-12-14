@@ -86,6 +86,9 @@ const REQUEST_CONTEXT: Readonly<Record<string, (value: unknown) => boolean>> = {
       'electronics_draft_read',
       'electronics_draft_write',
       'blocks_runtime_session',
+      'game_invitations',
+      'game_lobby',
+      'game_access',
       'other_api',
     ].includes(value),
   failureKind: (value) =>

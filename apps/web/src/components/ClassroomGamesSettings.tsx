@@ -1,3 +1,4 @@
+import { call } from '../api-call';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   gameAccessApi,
@@ -186,7 +187,7 @@ export function ClassroomGamesSettings({
               ? gameAccessMessage(policy.admission)
               : policy.state === 'revoked'
                 ? 'Доступ приостановлен. Сохраните правило, чтобы возобновить управление играми.'
-                : 'Самостоятельные шахматы и шашки. Безопасный режим настраивается отдельно.'}
+                : 'Шахматы, шашки и таблица Шульте. Безопасный режим настраивается отдельно.'}
           </p>
           {!seatId && mode === 'rating_threshold' ? (
             <p className="classroom-games-help">
@@ -196,6 +197,13 @@ export function ClassroomGamesSettings({
           ) : null}
         </>
       ) : null}
+      {!seatId && (
+        <NamePolicy
+          key={'nickname:' + classroomId}
+          classroomId={classroomId}
+          readOnly={!!readOnly}
+        />
+      )}
       {!seatId && (
         <ClassroomNetworkSettings
           key={classroomId}
@@ -356,5 +364,70 @@ function ClassroomNetworkSettings({
       )}
       {notice && <p role="status">{notice}</p>}
     </fieldset>
+  );
+}
+
+function NamePolicy({ classroomId, readOnly }: { classroomId: string; readOnly: boolean }) {
+  type Policy = { enabled: boolean; version: number };
+  const path = '/api/games/name-policy/' + encodeURIComponent(classroomId);
+  const [policy, setPolicy] = useState<Policy>();
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    void call<Policy>(path, { cache: 'no-store' }).then((r) => {
+      if (!active) return;
+      if (r.ok) {
+        setPolicy(r.data);
+        setNotice('');
+      } else setNotice('Не удалось проверить разрешение.');
+    });
+    return () => {
+      active = false;
+    };
+  }, [path, attempt]);
+  async function save() {
+    if (busy || readOnly || !policy) return;
+    setBusy(true);
+    const response = await call<Policy>(path, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled: !policy.enabled, version: policy.version }),
+    });
+    if (response.ok) {
+      setPolicy(response.data);
+      setNotice('Настройка ника сохранена.');
+    } else {
+      setPolicy(undefined);
+      setNotice('Обновите настройку перед повтором.');
+    }
+    setBusy(false);
+  }
+  return (
+    <div className="classroom-games-help">
+      <label>
+        <input
+          type="checkbox"
+          checked={policy?.enabled ?? false}
+          disabled={!policy || busy || readOnly}
+          onChange={() => void save()}
+        />{' '}
+        Разрешить ученикам выбирать игровой ник
+      </label>
+      <p>
+        Применяется сразу в шахматах, шашках и таблице Шульте. Без разрешения в рейтинге видна
+        только аватарка.
+      </p>
+      {notice && (
+        <small aria-live="polite">
+          {notice}
+          {!policy && (
+            <button type="button" onClick={() => setAttempt((a) => a + 1)}>
+              Обновить
+            </button>
+          )}
+        </small>
+      )}
+    </div>
   );
 }

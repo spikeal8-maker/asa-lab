@@ -98,7 +98,7 @@ describe('client diagnostics isolation', () => {
           code: 'request_failed',
           failureKind: 'network',
           clientAttemptId: headers.get('x-asa-client-attempt-id'),
-          operation: module === 'electronics' ? 'electronics_draft_read' : 'other_api',
+          operation: module === 'electronics' ? 'electronics_draft_read' : 'game_invitations',
         }),
       );
     }

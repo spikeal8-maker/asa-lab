@@ -1,7 +1,9 @@
 import type pg from 'pg';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import {
   FreeInternetProvider,
+  AiWebProviderError,
   boundedWebResponse,
   cityQuery,
   normalizeMetForecast,
@@ -523,12 +525,67 @@ it('rejects paid API keys and endpoints in free admin configuration', async () =
   expect(pool.query).not.toHaveBeenCalled();
 });
 
-it('selects Google News through SearxNG when explicitly requested', async () => {
-  const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ results: [] })));
-  await new FreeInternetProvider(fetchImpl, cache(), {
-    searchEndpoint: 'http://search:8080',
-  }).search('Новости в Гугле об ИИ', false, new AbortController().signal);
-  expect(
-    Object.fromEntries(new URL(String(fetchImpl.mock.calls[0]![0])).searchParams),
-  ).toMatchObject({ engines: 'google news', categories: 'news', safesearch: '2' });
+it('retains a later allowed thumbnail when an earlier match for the page was unusable', () => {
+  const url = 'https://example.org/cats';
+  const result = parseSearxResults(
+    {
+      results: [
+        { url, title: 'Нет миниатюры' },
+        { url, title: 'Фото', thumbnail_src: 'https://tse1.mm.bing.net/th?id=cat' },
+      ],
+    },
+    true,
+  );
+  expect(result.sources).toMatchObject([{ id: 1, title: 'Фото' }]);
+  expect(result.images).toMatchObject([{ id: 1, title: 'Фото', sourceUrl: url }]);
+});
+
+it.each([
+  ['Новости в Гугле об ИИ', false, 'news', 'google news', 'Новости в Гугле об ИИ'],
+  ['Google News развитие ИИ', false, 'news', 'google news', 'развитие ИИ'],
+  ['в Google-Новостях', false, 'news', 'google news', 'в Google-Новостях'],
+  ['фото котят', true, 'images', 'bing images,duckduckgo images', 'фото котят'],
+  ['новости дня', false, 'general', 'bing,duckduckgo,wikipedia', 'новости дня'],
+] as const)(
+  'routes %s only to engines enabled in the shipped search service',
+  async (query, images, categories, engines, q) => {
+    const settings = JSON.parse(
+      readFileSync(new URL('../../../infra/search/settings.json', import.meta.url), 'utf8'),
+    ) as {
+      use_default_settings: { engines: { keep_only: string[] } };
+      engines: { name: string; disabled: boolean }[];
+    };
+    const fetchImpl = vi.fn<typeof fetch>(
+      async () => new Response(JSON.stringify({ results: [] })),
+    );
+    await new FreeInternetProvider(fetchImpl, cache(), {
+      searchEndpoint: 'http://search:8080',
+    }).search(query, images, new AbortController().signal);
+    expect(
+      Object.fromEntries(new URL(String(fetchImpl.mock.calls[0]![0])).searchParams),
+    ).toMatchObject({ engines, categories, safesearch: '2', q });
+    for (const name of engines.split(',')) {
+      expect(settings.use_default_settings.engines.keep_only).toContain(name);
+      expect(settings.engines).toContainEqual({ name, disabled: false });
+    }
+  },
+);
+
+it('reports failed engines separately from an empty search and keeps partial results', async () => {
+  const search = (query: string, results: unknown[], failed: string[]) =>
+    new FreeInternetProvider(
+      async () =>
+        Response.json({
+          results,
+          unresponsive_engines: failed.map((name) => [name, 'timeout']),
+        }),
+      cache(),
+    ).search(query, false, new AbortController().signal);
+  await expect(search('Google News ИИ', [], ['google news'])).rejects.toThrow(AiWebProviderError);
+  await expect(search('Google News ИИ', [], [])).resolves.toEqual({ sources: [], images: [] });
+  await expect(
+    search('ИИ', [{ url: 'https://example.org/test' }], ['bing']),
+  ).resolves.toMatchObject({
+    sources: [{ id: 1, url: 'https://example.org/test' }],
+  });
 });

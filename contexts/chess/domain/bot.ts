@@ -111,6 +111,7 @@ function orderedMoves(position: ChessPosition): ChessMove[] {
 }
 
 interface SearchCounter {
+  limit: number;
   nodes: number;
 }
 
@@ -121,11 +122,27 @@ function alphaBeta(
   betaStart: number,
   plyFromRoot: number,
   counter: SearchCounter,
+  lastMove: ChessMove,
 ): number {
+  if (counter.nodes >= counter.limit) return 0;
   counter.nodes += 1;
   const terminal = terminalScore(position, plyFromRoot);
   if (terminal !== null) return terminal;
-  if (depth === 0) return positionalScore(position);
+  if (depth === 0) {
+    // At level three, look one reply further for immediate recaptures.
+    // The opponent may decline the exchange. No recursive extension.
+    let score = positionalScore(position);
+    if (plyFromRoot >= 3 && lastMove.isCapture) {
+      for (const reply of generateLegalMoves(position)) {
+        if (!reply.isCapture || reply.to !== lastMove.to) continue;
+        counter.nodes++;
+        const after = applyMoveUnchecked(position, reply);
+        const value = terminalScore(after, plyFromRoot + 1) ?? positionalScore(after);
+        score = position.turn === 'white' ? Math.max(score, value) : Math.min(score, value);
+      }
+    }
+    return score;
+  }
 
   let alpha = alphaStart;
   let beta = betaStart;
@@ -142,6 +159,7 @@ function alphaBeta(
           beta,
           plyFromRoot + 1,
           counter,
+          move,
         ),
       );
       alpha = Math.max(alpha, best);
@@ -161,6 +179,7 @@ function alphaBeta(
         beta,
         plyFromRoot + 1,
         counter,
+        move,
       ),
     );
     beta = Math.min(beta, best);
@@ -172,12 +191,13 @@ function alphaBeta(
 export function chooseChessBotMove(
   position: ChessPosition,
   level: BotLevel = 2,
+  expert = false,
 ): ChessBotChoice | null {
   const moves = orderedMoves(position);
   if (moves.length === 0) return null;
-  const depth = level;
+  const depth = expert ? 4 : level;
   const maximizing = position.turn === 'white';
-  const counter: SearchCounter = { nodes: 0 };
+  const counter: SearchCounter = { nodes: 0, limit: expert ? 6000 : Infinity };
   let bestMove = moves[0]!;
   let bestScore = maximizing ? -Infinity : Infinity;
 
@@ -185,11 +205,15 @@ export function chooseChessBotMove(
     const score = alphaBeta(
       applyMoveUnchecked(position, move),
       Math.max(0, depth - 1),
-      -Infinity,
-      Infinity,
+      // Scores are integral. Leave ties inside the window for the UCI tie-break.
+      maximizing ? bestScore - 1 : -Infinity,
+      maximizing ? Infinity : bestScore + 1,
       1,
       counter,
+      move,
     );
+    // Never choose a move based on a partially evaluated variation.
+    if (counter.nodes >= counter.limit) return chooseChessBotMove(position, level);
     const better = maximizing ? score > bestScore : score < bestScore;
     const equalButEarlier = score === bestScore && moveToUci(move) < moveToUci(bestMove);
     if (better || equalButEarlier) {

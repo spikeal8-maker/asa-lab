@@ -432,10 +432,17 @@
   --chess-ink-offset: 0.1633125em;
 }
 
-.asa-chess-piece.white {
+.asa-chess-piece.white .asa-chess-piece-glyph::before {
+  content: attr(data-fill);
+  position: absolute;
+  inset: 0;
   color: #fffef6;
-  -webkit-text-stroke: 0.18cqi #263a47;
-  text-shadow: 0 0.13cqi #263a47;
+  -webkit-text-stroke: 0.24cqi #fffef6;
+  z-index: -1;
+}
+.asa-chess-piece.white {
+  color: #203541;
+  -webkit-text-stroke: 0.04cqi #203541;
 }
 
 .asa-chess-piece.black {
@@ -654,9 +661,14 @@
 }
 
 .asa-chess-active-bot > div,
+.asa-chess-bot-profile-detail > div strong {
+  display: flex;
+  align-items: center;
+}
 .asa-chess-bot-profile-detail > div {
   display: flex;
-  align-items: baseline;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
 }

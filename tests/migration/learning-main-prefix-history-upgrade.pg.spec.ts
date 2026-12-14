@@ -629,6 +629,36 @@ const upgradeArtifacts = [
     '0350_crm_account_erasure.sql',
     'fc067d07da1e257f6fe972b07f2cd86f9df5942c00e1bc58aaa584703553e829',
   ],
+  [
+    '0351',
+    '0351_games_champions.sql',
+    'e191ba9d5a0b05a880e62df0b07d8f635d7713a4fdb633151f51e087683c7809',
+  ],
+  [
+    '0352',
+    '0352_games_rolling_scores.sql',
+    '0a74468e6d4a540fe0d1c856c4ad25bfd50881b7dd57beb3d9efa30cbde6a36f',
+  ],
+  [
+    '0353',
+    '0353_games_profiles.sql',
+    'c831007ade69eba95b95c38f8821b2a05922a9a7d296b98201ed0d830d70abf0',
+  ],
+  [
+    '0354',
+    '0354_games_podium_honors.sql',
+    '2f3c07d0bc4dcc88200584220fa4294e6f35833b68115f616b3e93e9af564c1b',
+  ],
+  [
+    '0355',
+    '0355_games_match_honors.sql',
+    '6c95cef962aa6bf9fee2cd9586a02f029bef28e664ba119cf30f28c9fc133c21',
+  ],
+  [
+    '0356',
+    '0356_games_top_ten.sql',
+    '00c13536441d3ca0584ae9c80b1189e2117301f55d5020dba81c82829f1e4922',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;

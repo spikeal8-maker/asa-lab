@@ -1,3 +1,4 @@
+import { GameReadBudget } from '../infrastructure/network-capacity.js';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import type {
@@ -62,25 +63,15 @@ function fingerprint(
 /** Casual invitation vertical. Rated/legacy Chess Live stays a separate boundary. */
 export class CheckersNetworkService {
   private readonly repository: PgChessNetworkRepository;
-  private readonly readBudget = new Map<string, { at: number; count: number }>();
+  private readonly readBudget = new GameReadBudget();
   constructor(
     pool: pg.Pool,
     private readonly now = () => Date.now(),
   ) {
     this.repository = new PgChessNetworkRepository(pool);
   }
-  private consumeRead(actor: string): void {
-    const now = this.now();
-    if (this.readBudget.size > 10_000) {
-      for (const [key, item] of this.readBudget)
-        if (now - item.at >= 60_000) this.readBudget.delete(key);
-    }
-    const old = this.readBudget.get(actor);
-    if (!old && this.readBudget.size >= 10000)
-      throw new ChessNetworkError('RATE_LIMITED', 'Слишком много активных запросов.', 429);
-    if (!old || now - old.at >= 60_000) this.readBudget.set(actor, { at: now, count: 1 });
-    else if (++old.count > 300)
-      throw new ChessNetworkError('RATE_LIMITED', 'Слишком много запросов.', 429);
+  private consumeRead(actor: string) {
+    this.readBudget.consume(actor, this.now());
   }
   async access(source: ChessNetworkSource): Promise<ChessNetworkAccess> {
     return this.repository.transaction(source, async (tx) => {

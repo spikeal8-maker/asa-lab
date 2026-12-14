@@ -18,9 +18,9 @@ const seedContext = {
 } as const;
 
 describe('ASA bot profile foundation', () => {
-  it('contains an immutable, strictly valid 4/4/3/1 catalog', () => {
+  it('contains an immutable, strictly valid 4/4/4/1 catalog', () => {
     expect(validateAsaBotProfileCatalog(ASA_BOT_PROFILES)).toEqual([]);
-    expect(ASA_BOT_PROFILES).toHaveLength(12);
+    expect(ASA_BOT_PROFILES).toHaveLength(13);
     expect(Object.isFrozen(ASA_BOT_PROFILES)).toBe(true);
     for (const profile of ASA_BOT_PROFILES) {
       expect(Object.isFrozen(profile)).toBe(true);
@@ -54,6 +54,16 @@ describe('ASA bot profile foundation', () => {
     });
   });
 
+  it('uses distinct legal first moves from the selected opening repertoire', () => {
+    const first = (id: string) =>
+      chooseMappedAsaBotMove(
+        createStartPosition(),
+        ASA_BOT_PROFILES.find((p) => p.id === id)!,
+        [],
+      )?.uci;
+    expect(first('asa-bot-brook')).toBe('c2c4');
+    expect(first('asa-bot-sprout')).toBe('e2e4');
+  });
   it('uses unique measurable style vectors and distinct signal pairs', () => {
     const vectors = new Set<string>();
     const signals = new Set<string>();
@@ -68,8 +78,8 @@ describe('ASA bot profile foundation', () => {
         expect(profile.style.weights[signal]).toBeGreaterThanOrEqual(0.2);
       }
     }
-    expect(vectors.size).toBe(12);
-    expect(signals.size).toBe(12);
+    expect(vectors.size).toBe(13);
+    expect(signals.size).toBe(13);
   });
 
   it('references only the existing curated opening book', () => {
@@ -92,8 +102,8 @@ describe('ASA bot profile foundation', () => {
       ids.add(profile.id);
       names.add(profile.displayName.toLocaleLowerCase('ru-RU'));
     }
-    expect(ids.size).toBe(12);
-    expect(names.size).toBe(12);
+    expect(ids.size).toBe(13);
+    expect(names.size).toBe(13);
   });
 
   it('rejects schema drift, duplicate identities and invented opening ids', () => {
