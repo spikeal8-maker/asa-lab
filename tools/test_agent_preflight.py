@@ -25,6 +25,9 @@ MODULE = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
 SPEC.loader.exec_module(MODULE)
 
+RESUME_REF = "refs/asa/resume/preflight-test-1"
+RESUME_PLAN = ["contexts/electronics/state.txt"]
+
 
 def git(root: Path, *args: str) -> str:
     result = subprocess.run(
@@ -886,6 +889,154 @@ class AgentPreflightTests(unittest.TestCase):
             startup = subprocess.run(startup_command, cwd=root, capture_output=True, text=True, check=False)
             self.assertEqual(startup.returncode, 2, startup.stderr)
             self.assertEqual(json.loads(startup.stdout)["mode"], "BLOCKED_PLAN")
+
+    def resume_repo(self, raw: str) -> Path:
+        root = Path(raw)
+        build_repo(root)
+        (root / RESUME_PLAN[0]).write_text("interrupted\n", encoding="utf-8")
+        MODULE.agent_recover.save_checkpoint(
+            root, "electronics", RESUME_PLAN, RESUME_REF, push=True
+        )
+        return root
+
+    def test_matching_checkpoint_without_provenance_is_refused(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.resume_repo(raw)
+            startup = self.build(root, planned_paths=RESUME_PLAN, resume_ref=RESUME_REF)
+            resumed = self.build(
+                root, planned_paths=RESUME_PLAN, resume_ref=RESUME_REF, check=True
+            )
+        self.assertEqual(startup["mode"], "RECOVERY_REQUIRED")
+        # A file-matching snapshot is diagnostic only: no independent source
+        # confirms its provenance, so preflight must refuse the resume.
+        self.assertEqual(resumed["mode"], "RECOVERY_REQUIRED")
+        self.assertEqual(resumed["operation"], "resume")
+        self.assertEqual(resumed["resume"]["status"], "UNCONFIRMED")
+        self.assertTrue(resumed["resume"]["snapshot_match"])
+        self.assertEqual(resumed["resume"]["provenance"]["status"], "UNCONFIRMED")
+        self.assertEqual(resumed["recovery_mode"], "RECOVERY_REQUIRED")
+        self.assertIn("provenance", resumed["safe_action"])
+
+    def test_late_snapshot_is_refused_by_preflight(self):
+        # resume_repo saves the snapshot after the interrupted edit already
+        # exists, so it cannot prove the snapshot predates the interruption.
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.resume_repo(raw)
+            resumed = self.build(
+                root, planned_paths=RESUME_PLAN, resume_ref=RESUME_REF, check=True
+            )
+        self.assertEqual(resumed["mode"], "RECOVERY_REQUIRED")
+        self.assertEqual(resumed["resume"]["status"], "UNCONFIRMED")
+        self.assertNotEqual(resumed["mode"], "SAFE_TO_RESUME")
+
+    def test_foreign_snapshot_for_another_task_is_refused(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.resume_repo(raw)
+            sha = git(root, "rev-parse", RESUME_REF)
+            message = git(root, "log", "-1", "--format=%B", sha).splitlines()
+            record = json.loads("\n".join(message[1:]))
+            record["task_id"] = "TASK-OTHER-SESSION-999"
+            forged = (
+                MODULE.agent_recover.RESUME_MARKER
+                + "\n"
+                + json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            )
+            tree = git(root, "rev-parse", "HEAD^{tree}")
+            commit = subprocess.run(
+                ["git", "commit-tree", tree, "-p", record["head"]],
+                cwd=root, input=forged.encode("utf-8"), capture_output=True, check=True,
+            ).stdout.decode("ascii").strip()
+            git(root, "update-ref", RESUME_REF, commit)
+            git(root, "push", "-q", "-f", "origin", RESUME_REF)
+            resumed = self.build(
+                root, planned_paths=RESUME_PLAN, resume_ref=RESUME_REF, check=True
+            )
+        self.assertEqual(resumed["mode"], "RECOVERY_REQUIRED")
+        self.assertEqual(resumed["resume"]["status"], "MISMATCH")
+        self.assertIn("task_id differs", resumed["resume"]["reason"])
+        self.assertNotEqual(resumed["mode"], "SAFE_TO_RESUME")
+
+    def test_checkpoint_one_byte_or_head_mismatch_refuses_resume(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.resume_repo(raw)
+            path = root / RESUME_PLAN[0]
+            path.write_bytes(path.read_bytes().replace(b"interrupted", b"Interrupted"))
+            changed = self.build(
+                root, planned_paths=RESUME_PLAN, resume_ref=RESUME_REF, check=True
+            )
+            path.write_bytes(path.read_bytes().replace(b"Interrupted", b"interrupted"))
+            git(root, "commit", "-q", "--allow-empty", "-m", "moved")
+            moved = self.build(
+                root, planned_paths=RESUME_PLAN, resume_ref=RESUME_REF, check=True
+            )
+        self.assertEqual(changed["mode"], "RECOVERY_REQUIRED")
+        self.assertIn("content differs", changed["resume"]["reason"])
+        self.assertEqual(moved["mode"], "RECOVERY_REQUIRED")
+        self.assertIn("head differs", moved["resume"]["reason"])
+
+    def test_checkpoint_out_of_plan_edit_and_overlap_refuse_resume(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.resume_repo(raw)
+            (root / "outside.txt").write_text("outside\n", encoding="utf-8")
+            outside = self.build(
+                root, planned_paths=RESUME_PLAN, resume_ref=RESUME_REF, check=True
+            )
+            (root / "outside.txt").unlink()
+            other = root.parent / f"{root.name}-other"
+            git(root, "branch", "other")
+            git(root, "worktree", "add", "-q", str(other), "other")
+            try:
+                (other / RESUME_PLAN[0]).write_text("parallel edit\n", encoding="utf-8")
+                overlap = self.build(
+                    root, planned_paths=RESUME_PLAN, resume_ref=RESUME_REF, check=True
+                )
+            finally:
+                git(root, "worktree", "remove", "--force", str(other))
+        self.assertEqual(outside["mode"], "BLOCKED_PLAN")
+        self.assertIn("outside.txt", outside["plan"]["unplanned_paths"])
+        self.assertEqual(overlap["mode"], "WAITING_HANDOFF")
+        self.assertEqual(
+            overlap["worktree_overlaps"][0]["overlap_paths"], RESUME_PLAN
+        )
+
+    def test_resume_cli_refuses_even_when_the_snapshot_matches(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.resume_repo(raw)
+            command = [
+                sys.executable, str(SCRIPT), "--root", str(root), "--scope", "electronics",
+                "--skip-control-plane", "--json", "--check",
+                "--resume-ref", RESUME_REF, "--planned-path", RESUME_PLAN[0],
+            ]
+            matched = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False)
+            path = root / RESUME_PLAN[0]
+            path.write_bytes(path.read_bytes().replace(b"interrupted", b"Interrupted"))
+            rejected = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False)
+            no_check = subprocess.run(
+                [part for part in command if part != "--check"],
+                cwd=root, capture_output=True, text=True, check=False,
+            )
+        # Even a byte-identical workspace cannot be resumed without an
+        # independent provenance source, and --resume-ref requires --check.
+        self.assertEqual(matched.returncode, 2, matched.stderr)
+        self.assertEqual(json.loads(matched.stdout)["mode"], "RECOVERY_REQUIRED")
+        self.assertNotEqual(json.loads(matched.stdout)["mode"], "SAFE_TO_RESUME")
+        self.assertEqual(json.loads(matched.stdout)["resume"]["status"], "UNCONFIRMED")
+        self.assertEqual(rejected.returncode, 2, rejected.stderr)
+        self.assertEqual(json.loads(rejected.stdout)["mode"], "RECOVERY_REQUIRED")
+        self.assertEqual(no_check.returncode, 2, no_check.stderr)
+
+    def test_resume_and_verify_plan_are_mutually_exclusive(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = self.resume_repo(raw)
+            with self.assertRaisesRegex(ValueError, "cannot be combined"):
+                self.build(
+                    root,
+                    planned_paths=RESUME_PLAN,
+                    resume_ref=RESUME_REF,
+                    check=True,
+                    verify_plan=True,
+                    diff_base="HEAD",
+                )
 
     def test_own_new_directory_is_expanded_to_exact_planned_files(self):
         with tempfile.TemporaryDirectory() as raw:
