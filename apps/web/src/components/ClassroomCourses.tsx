@@ -70,7 +70,8 @@ export function ClassroomCourses({
   const [dueAt, setDueAt] = useState('');
   const [audienceType, setAudienceType] = useState<'whole_class' | 'named_learners'>('whole_class');
   const [seatIds, setSeatIds] = useState<string[]>([]);
-  const [students, setStudents] = useState<{ id: string; displayLabel: string }[]>([]);
+  const [students, setStudents] = useState<{ id: string; displayLabel: string }[] | null>(null);
+  const selectedSeats = useMemo(() => new Set(seatIds), [seatIds]);
   const deliveryRequest = useRef<{ payload: string; id: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -87,6 +88,10 @@ export function ClassroomCourses({
   const [rosterError, setRosterError] = useState<string | null>(null);
   const [loadingOptions, setLoadingOptions] = useState(true);
   const [optionsRevision, setOptionsRevision] = useState(0);
+  const [rosterRevision, setRosterRevision] = useState(0);
+  const assigning = !archived && courses.length > 0 && (assignOpen ?? runs?.length === 0);
+  const openRun = runs?.find((run) => run.id === openRunId) ?? null;
+  const needsRoster = assigning && audienceType === 'named_learners' && !openRun;
   const generation = useRef(0);
   const time = useSchoolTime();
 
@@ -112,40 +117,52 @@ export function ClassroomCourses({
   useEffect(() => {
     let active = true;
     setLoadingOptions(true);
-    void Promise.all([api.listClassroomRoster(classroomId), api.listCourses()]).then(
-      ([roster, available]) => {
-        if (!active) return;
-        setLoadingOptions(false);
-        const eligible = roster.ok
-          ? roster.data.items.filter((student) => ['active', 'issued'].includes(student.status))
-          : [];
-        setStudents(eligible);
-        setSeatIds((ids) => ids.filter((id) => eligible.some((student) => student.id === id)));
-        setRosterError(
-          roster.ok ? null : roster.error.message || 'Не удалось загрузить список учеников.',
-        );
-        setLibraryError(
-          available.ok
-            ? null
-            : available.error.message || 'Не удалось загрузить опубликованные курсы.',
-        );
-        const published = available.ok
-          ? available.data.items.filter(
-              (course) => course.publishedVersion !== null && course.archivedAt === null,
-            )
-          : [];
-        setCourses(published);
-        setCourseId((current) =>
-          published.some((course) => course.id === current) ? current : (published[0]?.id ?? ''),
-        );
-      },
-    );
+    void api.listCourses().then((available) => {
+      if (!active) return;
+      setLoadingOptions(false);
+      setLibraryError(
+        available.ok
+          ? null
+          : available.error.message || 'Не удалось загрузить опубликованные курсы.',
+      );
+      const published = available.ok
+        ? available.data.items.filter(
+            (course) => course.publishedVersion !== null && course.archivedAt === null,
+          )
+        : [];
+      setCourses(published);
+      setCourseId((current) =>
+        published.some((course) => course.id === current) ? current : (published[0]?.id ?? ''),
+      );
+    });
     return () => {
       active = false;
     };
   }, [classroomId, optionsRevision]);
 
-  const openRun = runs?.find((run) => run.id === openRunId) ?? null;
+  useEffect(() => {
+    setStudents(null);
+    setRosterError(null);
+    if (!needsRoster) return;
+    let active = true;
+    void api.listClassroomRoster(classroomId).then((roster) => {
+      if (!active) return;
+      if (!roster.ok) {
+        setRosterError(roster.error.message || 'Не удалось загрузить список учеников.');
+        return;
+      }
+      const eligible = roster.data.items.filter((student) =>
+        ['active', 'issued'].includes(student.status),
+      );
+      const eligibleIds = new Set(eligible.map((student) => student.id));
+      setStudents(eligible);
+      setSeatIds((ids) => ids.filter((id) => eligibleIds.has(id)));
+    });
+    return () => {
+      active = false;
+    };
+  }, [classroomId, needsRoster, rosterRevision]);
+
   const returnLesson = useRef<HTMLLIElement>(null);
   useEffect(() => {
     if (!openRunId || openRunId !== destination.courseRun || !destination.lesson || reviewId)
@@ -186,26 +203,28 @@ export function ClassroomCourses({
     setBusy(true);
     setError(null);
     const selected = courses.find((course) => course.id === courseId);
-    if (!selected?.publishedVersion || (audienceType === 'named_learners' && !seatIds.length)) {
+    if (
+      !selected?.publishedVersion ||
+      (audienceType === 'named_learners' && (!students || !seatIds.length))
+    ) {
       setError('Выберите опубликованный курс и учеников.');
       setBusy(false);
       return;
     }
-    const payload = JSON.stringify({
-      courseId,
-      version: selected.publishedVersion,
-      dueAt,
+    // Use the same normalized fields for retry identity and the outgoing
+    // request. Hidden selections cannot change a whole-class delivery.
+    const delivery = {
+      versionNumber: selected.publishedVersion,
       audienceType,
-      seatIds: [...seatIds].sort(),
-    });
+      seatIds: audienceType === 'whole_class' ? [] : [...selectedSeats].sort(),
+      timeZone: date.timeZone,
+    };
+    const payload = JSON.stringify([classroomId, courseId, date.instant, delivery]);
     if (deliveryRequest.current?.payload !== payload)
       deliveryRequest.current = { payload, id: crypto.randomUUID() };
     const result = await api.assignCourseToClassroom(classroomId, courseId, date.instant, {
-      versionNumber: selected.publishedVersion,
-      audienceType,
-      seatIds: audienceType === 'whole_class' ? [] : seatIds,
+      ...delivery,
       requestId: deliveryRequest.current.id,
-      timeZone: date.timeZone,
     });
     setBusy(false);
     if (!result.ok) {
@@ -511,7 +530,6 @@ export function ClassroomCourses({
     );
   }
 
-  const assigning = courses.length > 0 && (assignOpen ?? runs?.length === 0);
   return (
     <section className="classroom-courses" data-testid="classroom-courses">
       <div className="classroom-learning-heading">
@@ -530,9 +548,9 @@ export function ClassroomCourses({
         </button>
       </div>
 
-      {libraryError || rosterError ? (
+      {libraryError ? (
         <p role="alert">
-          {libraryError ?? rosterError}{' '}
+          {libraryError}{' '}
           <button
             type="button"
             className="btn-secondary"
@@ -592,24 +610,39 @@ export function ClassroomCourses({
               />{' '}
               Выбранные ученики
             </label>
-            {audienceType === 'named_learners'
-              ? students.map((student) => (
-                  <label key={student.id}>
-                    <input
-                      type="checkbox"
-                      checked={seatIds.includes(student.id)}
-                      onChange={(event) =>
-                        setSeatIds((ids) =>
-                          event.target.checked
-                            ? [...ids, student.id]
-                            : ids.filter((id) => id !== student.id),
-                        )
-                      }
-                    />
-                    {student.displayLabel}
-                  </label>
-                ))
-              : null}
+            {needsRoster && rosterError ? (
+              <span role="alert">
+                {rosterError}{' '}
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setRosterRevision((value) => value + 1)}
+                >
+                  Повторить
+                </button>
+              </span>
+            ) : needsRoster && !students ? (
+              <span role="status">Загружаем список учеников…</span>
+            ) : needsRoster && students?.length === 0 ? (
+              <span>В классе пока нет учеников для назначения.</span>
+            ) : needsRoster && students ? (
+              students.map((student) => (
+                <label key={student.id}>
+                  <input
+                    type="checkbox"
+                    checked={selectedSeats.has(student.id)}
+                    onChange={(event) =>
+                      setSeatIds((ids) =>
+                        event.target.checked
+                          ? [...ids, student.id]
+                          : ids.filter((id) => id !== student.id),
+                      )
+                    }
+                  />
+                  {student.displayLabel}
+                </label>
+              ))
+            ) : null}
           </fieldset>
           <p className="classroom-course-hint">
             Срок указан по времени {Intl.DateTimeFormat().resolvedOptions().timeZone}. Назначается
@@ -629,7 +662,8 @@ export function ClassroomCourses({
                 busy ||
                 loadingOptions ||
                 !courseId ||
-                (audienceType === 'named_learners' && (!seatIds.length || !!rosterError))
+                (audienceType === 'named_learners' &&
+                  (!students || !seatIds.length || !!rosterError))
               }
               onClick={() => void assign()}
             >

@@ -2,7 +2,7 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { api, type Classroom, type GradebookEntry } from '../../api';
+import { api, type GradebookEntry } from '../../api';
 import { ClassroomGradebook } from '../../components/ClassroomGradebook';
 
 vi.mock('../../components/AssignLearningActivityDialog', () => ({
@@ -61,11 +61,6 @@ it('shows only waiting work in the review queue and restores the full gradebook'
       items: [entry('На проверку', 'submitted'), entry('Готово', 'completed')],
     },
   });
-  const classroom = vi.spyOn(api, 'getClassroom').mockResolvedValue({
-    ok: true,
-    status: 200,
-    data: { classroom: { status: 'archived' } as Classroom },
-  });
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -78,7 +73,7 @@ it('shows only waiting work in the review queue and restores the full gradebook'
   window.location.hash = '#/classrooms/class-1?assignment=pending';
   try {
     await act(async () =>
-      root.render(createElement(ClassroomGradebook, { classroomId: 'class-1' })),
+      root.render(createElement(ClassroomGradebook, { classroomId: 'class-1', canAssign: false })),
     );
     const button = (label: string) =>
       [...host.querySelectorAll('button')].find((element) => element.textContent === label)!;
@@ -108,7 +103,6 @@ it('shows only waiting work in the review queue and restores the full gradebook'
     window.location.hash = hash;
     environment.IS_REACT_ACT_ENVIRONMENT = previous;
     gradebook.mockRestore();
-    classroom.mockRestore();
     teacher.mockRestore();
     localStorage.removeItem(preferenceKey);
     localStorage.removeItem(otherTeacherKey);
@@ -159,11 +153,6 @@ it.each([
       status: 200,
       data: { authenticated: false },
     });
-    vi.spyOn(api, 'getClassroom').mockResolvedValue({
-      ok: true,
-      status: 200,
-      data: { classroom: { status: 'archived' } as Classroom },
-    });
     vi.spyOn(api, 'classroomGradebook').mockResolvedValue({
       ok: true,
       status: 200,
@@ -177,7 +166,9 @@ it.each([
     window.location.hash = '#/classrooms/class-1?assignment=task-1&learner=seat-1' + query;
     try {
       await act(async () =>
-        root.render(createElement(ClassroomGradebook, { classroomId: 'class-1' })),
+        root.render(
+          createElement(ClassroomGradebook, { classroomId: 'class-1', canAssign: false }),
+        ),
       );
       expect(read).toHaveBeenCalledWith('class-1', 'task-1', 'seat-1', undefined);
       expect(host.querySelector<HTMLSelectElement>('.gradebook-panel > label select')?.value).toBe(
@@ -199,16 +190,74 @@ it.each([
   },
 );
 
+it('coalesces slow passive reads, pauses while hidden and cancels work on leaving the journal', async () => {
+  const hash = window.location.hash;
+  window.location.hash = '#/classrooms/class-1?assignment=pending';
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.spyOn(api, 'me').mockResolvedValue({ ok: true, status: 200, data: { authenticated: false } });
+  const classroom = vi.spyOn(api, 'getClassroom');
+  const empty = { ok: true as const, status: 200, data: { scheme: null, items: [] } };
+  let release!: () => void;
+  const slow = new Promise<typeof empty>((resolve) => {
+    release = () => resolve(empty);
+  });
+  const load = vi
+    .spyOn(api, 'classroomGradebook')
+    .mockReturnValueOnce(slow)
+    .mockResolvedValue(empty);
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () =>
+      root.render(createElement(ClassroomGradebook, { classroomId: 'class-1', canAssign: true })),
+    );
+    await act(async () => {
+      for (let i = 0; i < 8; i++) window.dispatchEvent(new Event('focus'));
+      vi.advanceTimersByTime(30_000);
+    });
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(classroom).not.toHaveBeenCalled();
+    await act(async () => release());
+    await act(async () => {
+      visibility.mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      vi.advanceTimersByTime(60_000);
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(load).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      visibility.mockReturnValue('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(load).toHaveBeenCalledTimes(2);
+    load.mockImplementationOnce(() => new Promise(() => undefined));
+    await act(async () => {
+      vi.advanceTimersByTime(15_000);
+    });
+    expect(load).toHaveBeenCalledTimes(3);
+    const signal = load.mock.calls[2]![1];
+    expect(signal?.aborted).toBe(false);
+    await act(async () => root.render(null));
+    expect(signal?.aborted).toBe(true);
+    window.dispatchEvent(new Event('focus'));
+    vi.advanceTimersByTime(60_000);
+    expect(load).toHaveBeenCalledTimes(3);
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    window.location.hash = hash;
+  }
+});
+
 it('issues a first assignment from an empty gradebook and reloads after confirmation', async () => {
   const teacher = vi.spyOn(api, 'me').mockResolvedValue({
     ok: true,
     status: 200,
     data: { authenticated: false },
-  });
-  const classroom = vi.spyOn(api, 'getClassroom').mockResolvedValue({
-    ok: true,
-    status: 200,
-    data: { classroom: { status: 'active' } as Classroom },
   });
   const gradebook = vi.spyOn(api, 'classroomGradebook').mockResolvedValue({
     ok: true,
@@ -227,10 +276,26 @@ it('issues a first assignment from an empty gradebook and reloads after confirma
   window.location.hash = '#/classrooms/class-1?assignment=pending';
   try {
     await act(async () =>
-      root.render(createElement(ClassroomGradebook, { classroomId: 'class-1' })),
+      root.render(createElement(ClassroomGradebook, { classroomId: 'class-1', canAssign: true })),
     );
     expect(gradebook).toHaveBeenCalledTimes(1);
     expect(host.textContent).toContain('Здесь появятся работы и оценки.');
+    let late!: () => void;
+    gradebook.mockReturnValueOnce(
+      new Promise((resolve) => {
+        late = () =>
+          resolve({
+            ok: false,
+            status: 503,
+            error: { code: 'unavailable', message: 'Устаревший ответ' },
+          });
+      }),
+    );
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    const pending = gradebook.mock.calls[1]?.[1];
+    expect(pending?.aborted).toBe(false);
     const issue = [...host.querySelectorAll('button')].find(
       (element) => element.textContent === 'Выдать задание',
     );
@@ -241,14 +306,16 @@ it('issues a first assignment from an empty gradebook and reloads after confirma
     await act(async () => confirmation!.click());
     expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     expect(host.textContent).toContain('Первая работа');
-    expect(gradebook).toHaveBeenCalledTimes(2);
+    expect(gradebook).toHaveBeenCalledTimes(3);
+    expect(pending?.aborted).toBe(true);
+    await act(async () => late());
+    expect(host.textContent).not.toContain('Устаревший ответ');
   } finally {
     await act(async () => root.unmount());
     host.remove();
     window.location.hash = hash;
     environment.IS_REACT_ACT_ENVIRONMENT = previous;
     gradebook.mockRestore();
-    classroom.mockRestore();
     teacher.mockRestore();
   }
 });

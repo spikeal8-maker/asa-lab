@@ -1570,6 +1570,7 @@ function ClassroomPageContent({
           <ClassroomGradebook
             onChanged={reload}
             classroomId={classroomId}
+            canAssign={classroom.status === 'active'}
             onOpenStudent={openStudentProfile}
           />
         ) : null}

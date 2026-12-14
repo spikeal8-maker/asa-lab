@@ -6,6 +6,8 @@ import {
   api,
   type ClassroomAssignment,
   type ClassroomAssignmentProgress,
+  type ClassroomStudentSeat,
+  type Course,
   type SeatCourseRun,
   type SeatCourseRunLesson,
 } from '../api';
@@ -215,5 +217,73 @@ describe('classroom delivery', () => {
     expect(host.textContent).not.toContain('Опубликуйте');
     await click('Повторить');
     expect(host.textContent).toContain('Опубликуйте первый курс');
+  });
+
+  it('only reads the roster for named delivery and retries the exact sent audience', async () => {
+    const { host, click, props } = setup();
+    const library = vi.spyOn(api, 'listCourses').mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        items: [{ id: 'course', title: 'Свет', publishedVersion: 3, archivedAt: null } as Course],
+      },
+    });
+    const roster = vi
+      .spyOn(api, 'listClassroomRoster')
+      .mockResolvedValueOnce(failure)
+      .mockResolvedValue({
+        ok: true,
+        status: 200,
+        data: {
+          items: [
+            { id: 'b', displayLabel: 'Юра', status: 'issued' },
+            { id: 'a', displayLabel: 'Лена', status: 'active' },
+            { id: 'out', displayLabel: 'Ушёл', status: 'suspended' },
+          ] as ClassroomStudentSeat[],
+        },
+      });
+    vi.spyOn(api, 'listClassroomCourseRuns').mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [] },
+    });
+    const assign = vi.spyOn(api, 'assignCourseToClassroom').mockResolvedValue(failure);
+    await act(async () => root!.render(createElement(ClassroomCourses, props)));
+    const select = async (label: string) => {
+      const input = [...host.querySelectorAll('label')]
+        .find((item) => item.textContent?.trim() === label)
+        ?.querySelector('input');
+      expect(input).toBeDefined();
+      await act(async () => input!.click());
+    };
+    await click('Назначить курс');
+    expect(roster).not.toHaveBeenCalled();
+    await select('Выбранные ученики');
+    expect(host.textContent).toContain('Загрузка прервана');
+    await click('Назначить курс');
+    expect(assign).toHaveBeenCalledTimes(1);
+    await click('Повторить');
+    expect(library).toHaveBeenCalledTimes(1);
+    expect(roster).toHaveBeenCalledTimes(2);
+    expect(host.textContent).not.toContain('Ушёл');
+    await select('Юра');
+    await select('Весь класс, включая новых учеников');
+    await click('Назначить курс');
+    expect(assign.mock.calls[1]).toEqual(assign.mock.calls[0]);
+    expect(assign.mock.calls[0]?.[3]).toMatchObject({
+      audienceType: 'whole_class',
+      seatIds: [],
+      requestId: expect.any(String),
+    });
+    await select('Выбранные ученики');
+    await select('Лена');
+    await click('Назначить курс');
+    expect(assign.mock.calls[2]?.[3]?.seatIds).toEqual(['a', 'b']);
+    expect(assign.mock.calls[2]?.[3]?.requestId).not.toEqual(assign.mock.calls[0]?.[3]?.requestId);
+    await select('Юра');
+    await select('Юра');
+    await click('Назначить курс');
+    expect(assign.mock.calls[3]).toEqual(assign.mock.calls[2]);
+    expect(props.onChanged).not.toHaveBeenCalled();
   });
 });

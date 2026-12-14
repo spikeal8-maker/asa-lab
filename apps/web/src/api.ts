@@ -2590,7 +2590,7 @@ export const api = {
       awaitingReview: number;
       behindCount: number;
     }>(`/api/classrooms/${encodeURIComponent(classroomId)}/progress`),
-  classroomGradebook: (classroomId: string) =>
+  classroomGradebook: (classroomId: string, signal?: AbortSignal) =>
     call<{
       scheme: {
         title: string;
@@ -2598,7 +2598,7 @@ export const api = {
         bands: Array<{ minBasisPoints: number; label: string }>;
       } | null;
       items: GradebookEntry[];
-    }>(`/api/classrooms/${encodeURIComponent(classroomId)}/gradebook`),
+    }>(`/api/classrooms/${encodeURIComponent(classroomId)}/gradebook`, signal ? { signal } : {}),
   classroomGradingScheme: (classroomId: string) =>
     call<{
       title: string | null;
