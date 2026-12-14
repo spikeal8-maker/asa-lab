@@ -193,6 +193,37 @@ it('saves the newest revision at one minute, then supports immediate save and re
   expect(requests.createCheckpoint).not.toHaveBeenCalled();
 });
 
+it('flushes the current 3D draft on pagehide even without a visibility change', async () => {
+  const original = createEmptyThreeDDocument();
+  const edited = { ...original, nodes: [createThreeDNode('sphere', 'unsaved')] };
+  requests.openProject.mockResolvedValue({
+    ok: true,
+    data: { draft: { document: original, revision: 6 }, project: { title: 'Выход' }, versions: [] },
+  });
+  requests.saveDraft.mockResolvedValue({ ok: true, data: { draft: { revision: 7 } } });
+  let controller!: ThreeDProjectController;
+  function Editor() {
+    controller = useThreeDProject('on-exit');
+    return null;
+  }
+  await act(async () => root.render(createElement(Editor)));
+  await act(async () => {
+    controller.importDocument(edited);
+  });
+  expect(requests.saveDraft).not.toHaveBeenCalled();
+  await act(async () => {
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  expect(requests.saveDraft).toHaveBeenCalledExactlyOnceWith('on-exit', edited, 6);
+  expect(controller.serverRevision).toBe(7);
+  expect(readLocalThreeDDraft(window.localStorage, 'on-exit')).toBeNull();
+  await act(async () => {
+    window.dispatchEvent(new Event('pagehide'));
+    vi.advanceTimersByTime(60_000);
+  });
+  expect(requests.saveDraft).toHaveBeenCalledTimes(1);
+});
+
 it('ignores object key order but preserves node order and geometry in signatures', () => {
   const document = {
     ...createEmptyThreeDDocument(),

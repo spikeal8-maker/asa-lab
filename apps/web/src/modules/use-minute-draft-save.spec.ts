@@ -149,5 +149,19 @@ it.each(['chess', 'checkers'] as const)(
       vi.advanceTimersByTime(60_000);
     });
     expect(requests.saveDraft).toHaveBeenCalledTimes(2);
+    await act(async () => edit());
+    const pending = readLocalProjectDraft(window.localStorage, id, moduleKey);
+    expect(pending?.baseRevision).toBe(6);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(requests.saveDraft).toHaveBeenLastCalledWith(id, pending?.document, 6);
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'));
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(requests.saveDraft).toHaveBeenCalledTimes(3);
+    expect(readLocalProjectDraft(window.localStorage, id, moduleKey)).toBeNull();
   },
 );
