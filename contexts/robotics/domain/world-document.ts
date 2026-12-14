@@ -40,8 +40,9 @@ export interface RoboticsRectObstacle extends RoboticsPoint {
   readonly headingRadians?: number;
 }
 
-/** A translating planar disc, without spin, rolling inertia or vertical motion. */
+/** A sphere in spatial mode, a translating disc in earlier profiles. */
 export interface RoboticsBall extends RoboticsPoint {
+  readonly baseHeightMeters?: number;
   readonly editLocked?: boolean;
   readonly appearance?: RoboticsObjectAppearance;
   readonly id: string;
@@ -56,7 +57,7 @@ export interface RoboticsBall extends RoboticsPoint {
   readonly contactFrictionCoefficient?: number;
 }
 
-export type RoboticsPhysicsMode = 'educational' | 'dynamic';
+export type RoboticsPhysicsMode = 'educational' | 'dynamic' | 'spatial';
 export type RoboticsPhysicsAccuracy = 'balanced' | 'precise';
 export type RoboticsFieldSurface = 'smooth' | 'wood' | 'carpet';
 export interface RoboticsPhysicsParameters {
@@ -72,7 +73,8 @@ export interface RoboticsBodyBase extends RoboticsPose {
   readonly id: string;
   readonly label?: string;
   readonly massKg: number;
-  /** Physical size metadata; planar dynamics does not model tipping. */
+  /** Initial distance from Z=0 to the lower face in spatial mode. */
+  readonly baseHeightMeters?: number;
   readonly heightMeters: number;
   readonly slidingFrictionCoefficient: number;
   readonly contactFrictionCoefficient: number;
@@ -153,7 +155,10 @@ export type RoboticsObjectKey =
 
 export interface RoboticsWorldDocument {
   readonly physicsProfile:
-    'kinematic-rover-discs-v1' | 'kinematic-rover-bodies-v2' | 'rigid-body-2d-v1';
+    | 'kinematic-rover-discs-v1'
+    | 'kinematic-rover-bodies-v2'
+    | 'rigid-body-2d-v1'
+    | 'rigid-body-3d-v1';
   readonly physics?: RoboticsPhysicsParameters;
   readonly field: {
     readonly widthMeters: number;
@@ -190,7 +195,7 @@ export interface RoboticsWorldDocument {
 }
 
 export interface RoboticsWorldV3Document extends RoboticsWorldDocument {
-  readonly physicsProfile: 'kinematic-rover-bodies-v2' | 'rigid-body-2d-v1';
+  readonly physicsProfile: 'kinematic-rover-bodies-v2' | 'rigid-body-2d-v1' | 'rigid-body-3d-v1';
   readonly physics: RoboticsPhysicsParameters;
   readonly field: RoboticsWorldDocument['field'] & {
     readonly bodies: readonly RoboticsBody[];
@@ -201,7 +206,8 @@ export interface RoboticsWorldV3Document extends RoboticsWorldDocument {
 export function isRoboticsWorldV3(world: RoboticsWorldDocument): world is RoboticsWorldV3Document {
   return (
     world.physicsProfile === 'kinematic-rover-bodies-v2' ||
-    world.physicsProfile === 'rigid-body-2d-v1'
+    world.physicsProfile === 'rigid-body-2d-v1' ||
+    world.physicsProfile === 'rigid-body-3d-v1'
   );
 }
 
@@ -421,6 +427,7 @@ export function createStudioEmptyField(): RoboticsWorldV3Document {
 }
 
 export function getRoboticsPhysicsMode(world: RoboticsWorldDocument): RoboticsPhysicsMode {
+  if (world.physicsProfile === 'rigid-body-3d-v1') return 'spatial';
   return world.physicsProfile === 'rigid-body-2d-v1' ? 'dynamic' : 'educational';
 }
 
@@ -430,7 +437,12 @@ export function extendRoboticsWorld(
 ): RoboticsWorldV3Document {
   return {
     ...world,
-    physicsProfile: mode === 'dynamic' ? 'rigid-body-2d-v1' : 'kinematic-rover-bodies-v2',
+    physicsProfile:
+      mode === 'spatial'
+        ? 'rigid-body-3d-v1'
+        : mode === 'dynamic'
+          ? 'rigid-body-2d-v1'
+          : 'kinematic-rover-bodies-v2',
     physics: world.physics ?? {
       accuracy: 'balanced',
       robotMassKg: 0.5,
@@ -463,7 +475,15 @@ export function setRoboticsPhysicsMode(
   mode: RoboticsPhysicsMode,
 ): RoboticsWorldV3Document {
   if (!isRoboticsWorldV3(world)) throw new Error('Сначала включите расширенное поле.');
-  if (mode !== 'educational' && mode !== 'dynamic') throw new Error('Неизвестный режим физики.');
+  if (mode !== 'educational' && mode !== 'dynamic' && mode !== 'spatial')
+    throw new Error('Неизвестный режим физики.');
+  if (
+    mode !== 'spatial' &&
+    [...world.field.bodies, ...world.field.balls].some((o) => o.baseHeightMeters)
+  )
+    throw new Error(
+      'Сначала поставьте поднятые предметы на поле. В плоской модели высота не сохраняется.',
+    );
   return extendRoboticsWorld(world, mode);
 }
 
@@ -606,14 +626,24 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
   const source = record(value, 'поле и робот');
   if (
     source.physicsProfile !== undefined &&
-    !['kinematic-rover-discs-v1', 'kinematic-rover-bodies-v2', 'rigid-body-2d-v1'].includes(
-      String(source.physicsProfile),
-    )
+    ![
+      'kinematic-rover-discs-v1',
+      'kinematic-rover-bodies-v2',
+      'rigid-body-2d-v1',
+      'rigid-body-3d-v1',
+    ].includes(String(source.physicsProfile))
   )
     throw new Error('Неизвестный физический профиль поля.');
   const extended =
     source.physicsProfile === 'kinematic-rover-bodies-v2' ||
-    source.physicsProfile === 'rigid-body-2d-v1';
+    source.physicsProfile === 'rigid-body-2d-v1' ||
+    source.physicsProfile === 'rigid-body-3d-v1';
+  const baseHeight = (value: unknown) => {
+    if (value === undefined || value === 0) return {};
+    if (source.physicsProfile !== 'rigid-body-3d-v1')
+      throw new Error('Для предметов над полем нужна динамика 3D.');
+    return { baseHeightMeters: bounded(value, 'высота над полем', 0, 3) };
+  };
   const field = record(source.field, 'поле');
   const pose = record(source.initialPose, 'стартовая позиция');
   const bindings = record(source.bindings, 'привязки компонентов');
@@ -688,6 +718,7 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
       ...appearance(ball.appearance),
       ...(objectFlag(ball.editLocked, 'защита положения') && { editLocked: true }),
       ...point(ball, 'мяч'),
+      ...baseHeight(ball.baseHeightMeters),
       radiusMeters: limited(ball.radiusMeters, 'радиус мяча', ROBOTICS_BALL_LIMITS.radiusMeters),
       massKg: limited(ball.massKg, 'масса мяча', ROBOTICS_BALL_LIMITS.massKg),
       frictionCoefficient: limited(
@@ -871,6 +902,7 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
           ...appearance(body.appearance),
           ...(objectFlag(body.editLocked, 'защита положения') && { editLocked: true }),
           ...point(body, 'предмет'),
+          ...baseHeight(body.baseHeightMeters),
           headingRadians: bounded(body.headingRadians, 'угол предмета', -Math.PI, Math.PI),
           heightMeters: limited(
             body.heightMeters,

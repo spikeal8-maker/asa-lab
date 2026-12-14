@@ -1,5 +1,7 @@
 import {
   isRoboticsWorldV3,
+  terrainHeight,
+  setRoboticsPhysicsMode,
   ROBOTICS_BALL_LIMITS,
   ROBOTICS_BODY_LIMITS,
   ROBOTICS_FIELD_SURFACES,
@@ -11,6 +13,7 @@ import {
   type RoboticsRectObstacle,
   type RoboticsWorldDocument,
 } from '@asa-lab/robotics/world-document';
+import { parseRoboticsWorldDocument } from './world';
 import { translateRoboticsObject } from '@asa-lab/robotics/world-authoring';
 import { RoboticsNumberField } from './RoboticsNumberField';
 import {
@@ -107,6 +110,55 @@ export function RobotObjectInspector({
         bodies: world.field.bodies!.map((item) => (item === body ? next : item)),
       },
     });
+  const spatial = world.physicsProfile === 'rigid-body-3d-v1';
+  const load = ball ?? body;
+  const bottom = (item: RoboticsBody | RoboticsBall) =>
+    item.baseHeightMeters ?? terrainHeight(world.field.obstacles, item.xMeters, item.yMeters);
+  const top = (item: RoboticsBody) => bottom(item) + item.heightMeters;
+  function placeOn(support: RoboticsBody | undefined, baseHeightMeters: number, findFree = false) {
+    if (!load || !isRoboticsWorldV3(world)) return false;
+    const next = setRoboticsPhysicsMode(world, 'spatial');
+    const proposal = (xMeters: number, yMeters: number) => {
+      const position = { xMeters, yMeters, baseHeightMeters };
+      return {
+        ...next,
+        field: {
+          ...next.field,
+          bodies: next.field.bodies.map((item) =>
+            item.id === body?.id ? { ...item, ...position } : item,
+          ),
+          balls: next.field.balls.map((item) =>
+            item.id === ball?.id ? { ...item, ...position } : item,
+          ),
+        },
+      };
+    };
+    const target = proposal(support?.xMeters ?? load.xMeters, support?.yMeters ?? load.yMeters);
+    if (!findFree || parseRoboticsWorldDocument(target).ok) return onCommit(target);
+    // Taking an item off a stack must leave its support in place. Look for
+    // clearance beside that stack and validate the entire scene before moving.
+    const radius = (item: RoboticsBody | RoboticsBall) =>
+      'radiusMeters' in item
+        ? item.radiusMeters
+        : Math.hypot(item.widthMeters, item.depthMeters) / 2;
+    const below = next.field.bodies.filter(
+      (b) =>
+        b.id !== load.id &&
+        Math.hypot(b.xMeters - load.xMeters, b.yMeters - load.yMeters) < radius(b) + radius(load),
+    );
+    const distance = radius(load) + Math.max(0.01, ...below.map(radius)) + 0.005;
+    for (const scale of [1, 1.5, 2])
+      for (let i = 0; i < 8; i++) {
+        const angle = (Math.PI * i) / 4;
+        const candidate = proposal(
+          load.xMeters + distance * scale * Math.cos(angle),
+          load.yMeters + distance * scale * Math.sin(angle),
+        );
+        if (parseRoboticsWorldDocument(candidate).ok) return onCommit(candidate);
+      }
+    onError('Рядом нет свободного места. Сдвиньте предмет в сторону и выберите поле ещё раз.');
+    return false;
+  }
   const patchDecoration = (patch: Partial<RoboticsFieldDecoration>) =>
     onCommit({
       ...world,
@@ -263,29 +315,75 @@ export function RobotObjectInspector({
                 : ''}
         </p>
       ) : null}
-      {body && isRoboticsWorldV3(world) && world.physicsProfile === 'rigid-body-2d-v1' && (
-        <div className="studio-body-load">
-          {body.kind === 'box' && body.fixed ? (
-            <span>Закреплён</span>
-          ) : (
-            <>
-              <span>Подвижный</span>
-              <span title="Сила тяжести">Вес {format.format(body.massKg * 9.81)} Н</span>
-              <span title="Сопротивление при скольжении по покрытию поля">
-                Трение{' '}
-                {format.format(
-                  body.massKg *
-                    9.81 *
-                    body.slidingFrictionCoefficient *
-                    (ROBOTICS_FIELD_SURFACES.find((item) => item.id === world.field.surface)
-                      ?.resistanceMultiplier ?? 1),
-                )}{' '}
-                Н
-              </span>
-            </>
+      {load && isRoboticsWorldV3(world) && (
+        <fieldset className="studio-object-level" disabled={running}>
+          <legend>Размещение в 3D</legend>
+          <label className="robotics-select-field">
+            Поставить на
+            <select
+              aria-label="Поставить на"
+              value=""
+              onChange={(event) => {
+                const support = world.field.bodies.find(
+                  (item) => item.id === event.currentTarget.value,
+                );
+                placeOn(support, support ? top(support) : 0, !support);
+              }}
+            >
+              <option value="" disabled>
+                Выберите опору
+              </option>
+              <option value=":floor">Поле</option>
+              {world.field.bodies
+                .filter((item) => item.id !== load.id)
+                .map((item, i) => (
+                  <option key={item.id} value={item.id} disabled={top(item) > 3}>
+                    {i + 1}. {item.label ?? item.id} · {format.format(top(item) * 1000)} мм
+                  </option>
+                ))}
+            </select>
+          </label>
+          {numeric(
+            'Низ над полем',
+            bottom(load) * 1000,
+            0,
+            3000,
+            (v) => placeOn(undefined, v / 1000),
+            1,
+            'мм',
           )}
-        </div>
+          <p className="robotics-help">
+            {spatial
+              ? 'Высота до нижней грани. Без опоры предмет упадёт при запуске.'
+              : 'Размещение по высоте включит динамику 3D.'}
+          </p>
+        </fieldset>
       )}
+      {body &&
+        isRoboticsWorldV3(world) &&
+        (spatial || world.physicsProfile === 'rigid-body-2d-v1') && (
+          <div className="studio-body-load">
+            {body.kind === 'box' && body.fixed ? (
+              <span>Закреплён</span>
+            ) : (
+              <>
+                <span>Подвижный</span>
+                <span title="Сила тяжести">Вес {format.format(body.massKg * 9.81)} Н</span>
+                <span title="Сопротивление при скольжении по покрытию поля">
+                  Трение{' '}
+                  {format.format(
+                    body.massKg *
+                      9.81 *
+                      body.slidingFrictionCoefficient *
+                      (ROBOTICS_FIELD_SURFACES.find((item) => item.id === world.field.surface)
+                        ?.resistanceMultiplier ?? 1),
+                  )}{' '}
+                  Н
+                </span>
+              </>
+            )}
+          </div>
+        )}
       {sample ? (
         <p className="robotics-object-dimensions">Материал · {materialNames[sample.material]}</p>
       ) : null}
@@ -860,10 +958,9 @@ export function RobotObjectInspector({
             )}
           </div>
           <p className="robotics-help">
-            {body.kind === 'can'
-              ? 'Банка стоит вертикально и скользит основанием по полу.'
-              : 'Брусок скользит и поворачивается на плоскости.'}{' '}
-            Высота описывает реальную деталь; опрокидывание не рассчитывается.
+            {spatial
+              ? 'Чем выше центр массы и уже основание, тем легче опрокинуть предмет.'
+              : 'Для падения и опрокидывания выберите «Динамика 3D» в настройках поля.'}
           </p>
         </details>
       ) : null}

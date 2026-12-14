@@ -2,6 +2,7 @@ import { obstacleFootprints } from './world-terrain.js';
 import type { RoboticsBody, RoboticsPoint, RoboticsWorldV3Document } from './world-document.js';
 import {
   circleRectangle,
+  spatialBottom,
   rectangleBoundaryGap,
   rectangleGap,
   robotRectangle,
@@ -66,7 +67,8 @@ export function validateRoboticsWorldV3Geometry(
         mark.yMeters + mark.heightMeters > world.field.heightMeters + 1e-8)
     )
       return 'Цветная зона выходит за границы поля.';
-  const occupied: Shape[] = [
+  const spatial = world.physicsProfile === 'rigid-body-3d-v1';
+  const occupied: (Shape & { bottom?: number; top?: number })[] = [
     ...(placement === 'active'
       ? [{ kind: 'rect' as const, rectangle: robotRectangle(world, world.initialPose) }]
       : []),
@@ -78,6 +80,8 @@ export function validateRoboticsWorldV3Geometry(
       kind: 'circle' as const,
       point: ball,
       radius: ball.radiusMeters,
+      bottom: spatialBottom(world, ball),
+      top: spatialBottom(world, ball) + 2 * ball.radiusMeters,
     })),
   ];
   for (const body of world.field.bodies) {
@@ -92,9 +96,19 @@ export function validateRoboticsWorldV3Geometry(
             world.field.heightMeters - body.yMeters - shape.radius,
           );
     if (boundary < -1e-8) return `Предмет «${body.label ?? body.id}» выходит за границы поля.`;
-    if (occupied.some((other) => gap(shape, other) < -1e-8))
+    const bottom = spatialBottom(world, body),
+      top = bottom + body.heightMeters;
+    if (
+      occupied.some(
+        (other) =>
+          (!spatial ||
+            other.top === undefined ||
+            (bottom < other.top - 1e-8 && top > (other.bottom ?? 0) + 1e-8)) &&
+          gap(shape, other) < -1e-8,
+      )
+    )
       return `Предмет «${body.label ?? body.id}» пересекает другое тело.`;
-    occupied.push(shape);
+    occupied.push({ ...shape, bottom, top });
   }
   return null;
 }

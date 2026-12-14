@@ -1036,8 +1036,10 @@ export function createFieldSpatialScene(
         gl_FragColor = vec4(0.08, 0.14, 0.19, alpha);
       }`,
   });
+  const contactShadows = new Map<THREE.Group, THREE.Object3D>();
   function addShadow(parent: THREE.Group, halfWidth: number, halfDepth: number): void {
     const shadow = addMesh(parent, shadowGeometry, shadowMaterial, 0, 0, GROUND * 1.6);
+    contactShadows.set(parent, shadow);
     shadow.scale.set(halfWidth * 1.65, halfDepth * 1.65, 1);
     shadow.renderOrder = START_ORDER + 3;
   }
@@ -1109,6 +1111,22 @@ export function createFieldSpatialScene(
   (outline.material as THREE.LineBasicMaterial).depthTest = false;
   (outline.material as THREE.LineBasicMaterial).transparent = true;
   const poseBounds = new THREE.Box3();
+  function pose3d(
+    item: THREE.Group,
+    frame: NonNullable<RoboticsWorldState['chassis']>,
+    x: number,
+    y: number,
+    halfHeight: number,
+  ) {
+    item.quaternion.set(...frame.rotation);
+    item.position.set(x, y, frame.centerZMeters);
+    item.translateZ(-halfHeight);
+    const shadow = contactShadows.get(item);
+    if (shadow)
+      shadow.visible =
+        Math.abs(item.position.z) < 0.002 &&
+        Math.abs(item.quaternion.x) + Math.abs(item.quaternion.y) < 0.03;
+  }
   function applySnapshot(
     state: RoboticsWorldState | undefined,
     distance: RoboticsDistanceMeasurement | undefined,
@@ -1135,25 +1153,51 @@ export function createFieldSpatialScene(
       );
     const rise = sample(axle) - sample(-axle);
     if (rise) robot.rotateY(-Math.atan2(rise, 2 * axle));
+    const robotShadow = contactShadows.get(robot);
+    if (robotShadow) robotShadow.visible = true;
+    if (state?.chassis)
+      pose3d(
+        robot,
+        state.chassis,
+        pose.xMeters,
+        pose.yMeters,
+        Math.max(0.026, world.robot.wheelRadiusMeters * 1.25),
+      );
     const balls = new Map(state?.balls.map((ball) => [ball.id, ball]));
     const bodies = new Map(state?.bodies?.map((body) => [body.id, body]));
     for (const source of field.balls) {
       const current = balls.get(source.id) ?? source;
-      ballMeshes
-        .get(source.id)!
-        .position.set(
+      const item = ballMeshes.get(source.id)!;
+      const frame = balls.get(source.id)?.spatial;
+      if (frame) pose3d(item, frame, current.xMeters, current.yMeters, source.radiusMeters);
+      else {
+        item.quaternion.identity();
+        item.position.set(
           current.xMeters,
           current.yMeters,
-          terrainHeight(field.obstacles, current.xMeters, current.yMeters),
+          source.baseHeightMeters ??
+            terrainHeight(field.obstacles, current.xMeters, current.yMeters),
         );
+        const shadow = contactShadows.get(item);
+        if (shadow) shadow.visible = !source.baseHeightMeters;
+      }
     }
     for (const source of field.bodies ?? []) {
       const current = bodies.get(source.id) ?? source;
       const item = bodyMeshes.get(source.id)!;
+      const frame = bodies.get(source.id)?.spatial;
+      if (frame) {
+        pose3d(item, frame, current.xMeters, current.yMeters, source.heightMeters / 2);
+        continue;
+      }
+      item.quaternion.identity();
+      const shadow = contactShadows.get(item);
+      if (shadow) shadow.visible = !source.baseHeightMeters;
       item.position.set(
         current.xMeters,
         current.yMeters,
         bodies.get(source.id)?.elevationMeters ??
+          source.baseHeightMeters ??
           terrainHeight(field.obstacles, current.xMeters, current.yMeters),
       );
       item.rotation.z = current.headingRadians;
@@ -1217,12 +1261,12 @@ export function createFieldSpatialScene(
         const x = body.kind === 'can' ? body.radiusMeters : body.widthMeters / 2;
         const y = body.kind === 'can' ? body.radiusMeters : body.depthMeters / 2;
         selectionFrame.position.copy(selected.position);
-        selectionFrame.rotation.z = selected.rotation.z;
+        selectionFrame.quaternion.copy(selected.quaternion);
         outline.box.min.set(-x, -y, 0);
         outline.box.max.set(x, y, body.heightMeters);
       } else {
         selectionFrame.position.set(0, 0, 0);
-        selectionFrame.rotation.z = 0;
+        selectionFrame.quaternion.identity();
         outline.box.setFromObject(selected);
       }
       if (selection?.startsWith('mark-group:')) {
