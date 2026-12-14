@@ -1,3 +1,4 @@
+import { scriptImageLiterals } from './ai-script-images';
 import { parse, serialize, type DefaultTreeAdapterMap } from 'parse5';
 import type { AiGeneratedImage } from '@asa-lab/contracts';
 import { generatedImagePath, readGeneratedImage } from './read-generated-image';
@@ -31,6 +32,18 @@ export function previewImageCandidates(
   let nodes = 0;
   function visit(node: DefaultTreeAdapterMap['node'], depth: number): void {
     if (++nodes > 10_000 || depth > 64) return;
+    if ('tagName' in node && node.tagName === 'script') {
+      for (const child of node.childNodes)
+        if ('value' in child)
+          scriptImageLiterals(
+            child.value,
+            (url) => {
+              references.add(url);
+              return undefined;
+            },
+            () => undefined,
+          );
+    }
     if ('tagName' in node && node.tagName === 'img') {
       const src = node.attrs.find((a) => a.name === 'src' && !a.namespace)?.value;
       if (src) references.add(src);
@@ -81,6 +94,19 @@ export function embedPreviewImages(code: string, images: PreviewImages): string 
   let replaced = false;
   function visit(node: DefaultTreeAdapterMap['node'], depth: number): void {
     if (depth > 64) throw new Error('image_limit');
+    if ('tagName' in node && node.tagName === 'script') {
+      for (const child of node.childNodes)
+        if ('value' in child)
+          child.value = scriptImageLiterals(
+            child.value,
+            (url) => images.get(url),
+            (bytes) => {
+              total += bytes;
+              if (total > TOTAL_LIMIT) throw new Error('image_limit');
+              replaced = true;
+            },
+          );
+    }
     if ('tagName' in node && node.tagName === 'img') {
       const src = node.attrs.find((a) => a.name === 'src' && !a.namespace);
       const data = src && images.get(src.value);

@@ -1,3 +1,4 @@
+import { scriptImageLiterals } from './ai-script-images';
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
 import type { PreviewImages } from './ai-preview-images';
 
@@ -127,7 +128,16 @@ export function codePreviewDocument(
       tag === 'script'
         ? node.childNodes
             .filter((n) => n.nodeName === '#text')
-            .map((n) => (n as DefaultTreeAdapterMap['textNode']).value)
+            .map((n) =>
+              scriptImageLiterals(
+                (n as DefaultTreeAdapterMap['textNode']).value,
+                (url) => images.get(url),
+                (bytes) => {
+                  imageBytes += bytes;
+                  if (imageBytes > 6 * 1024 * 1024) throw new Error('preview_image_limit');
+                },
+              ),
+            )
             .join('')
         : tag === 'style'
           ? node.childNodes

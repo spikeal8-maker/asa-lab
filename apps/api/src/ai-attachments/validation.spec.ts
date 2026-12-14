@@ -620,6 +620,17 @@ describe('JPEG frame, table and scan boundaries', () => {
     ).toBe(2);
   });
 
+  it('accepts duplicated chroma selectors on progressive JPEG scans, not arbitrary unused tables', () => {
+    const bytes = aiAttachmentImageFixture('jpeg-progressive');
+    const scan = jpegMarker(bytes, 0xda);
+    const selector = scan + 8;
+    expect(bytes[selector]).toBe(0x10);
+    bytes[selector] = 0x11;
+    expect(validateAiAttachment(bytes, 'photo.jpg').kind).toBe('image');
+    bytes[selector] = 0x12;
+    invalid(bytes, 'photo.jpg');
+  });
+
   it('rejects duplicate frames and invalid progressive scan transitions', () => {
     const bytes = aiAttachmentImageFixture('jpeg');
     const frame = jpegMarker(bytes, 0xc0);
