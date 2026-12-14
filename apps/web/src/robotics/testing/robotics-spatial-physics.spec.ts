@@ -52,6 +52,20 @@ function vertical([x, y]: readonly number[]) {
   return 1 - 2 * (x! ** 2 + y! ** 2);
 }
 describe('Studio spatial contact and storage', () => {
+  it('retains the exact authored pose until the first physics tick, including after reset', () => {
+    for (const headingRadians of [Math.PI / 2, -Math.PI / 2, Math.PI, -Math.PI]) {
+      const world = {
+        ...scene([{ ...cube('block', 0.8), headingRadians }]),
+        initialPose: { xMeters: 0.4, yMeters: 1.2, headingRadians },
+      };
+      const run = createRoboticsRuntime(world);
+      expect(run.read().pose).toEqual(world.initialPose);
+      expect(run.advance(frame(4, 40)).bodies![0]!.headingRadians).toBe(headingRadians);
+      expect(run.advance(frame(500, 40)).pose).not.toEqual(world.initialPose);
+      const reset = createRoboticsRuntime(world);
+      expect(reset.advance(frame(0)).pose).toEqual(world.initialPose);
+    }
+  });
   it('drops under gravity before contact and then settles on a fixed support', () => {
     const base = { ...cube('a'), fixed: true };
     const world = scene([base, cube('b', 0.6, 0.32)]);

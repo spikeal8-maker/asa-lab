@@ -288,19 +288,17 @@ try {
       balls: [],
       bodies: [cube('base', 2.0), cube('top', 3.0)],
     };
-    await p
-      .getByLabel('Файл JSON поля', { exact: true })
-      .setInputFiles({
-        name: 'stack.json',
-        mimeType: 'application/json',
-        buffer: Buffer.from(
-          JSON.stringify({
-            format: 'asa-lab/robotics-field/v1',
-            physicsProfile: 'rigid-body-3d-v1',
-            field,
-          }),
-        ),
-      });
+    await p.getByLabel('Файл JSON поля', { exact: true }).setInputFiles({
+      name: 'stack.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(
+        JSON.stringify({
+          format: 'asa-lab/robotics-field/v1',
+          physicsProfile: 'rigid-body-3d-v1',
+          field,
+        }),
+      ),
+    });
     await button('Сверху').first().click();
     await p
       .locator('#robotics-panel-field [data-scene-key="body:top"]:not([data-vector-handle])')

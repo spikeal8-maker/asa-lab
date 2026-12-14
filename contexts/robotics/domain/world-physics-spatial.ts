@@ -416,7 +416,12 @@ export function createSpatialPhysics(
       (b) => b.mass > 0 && b.allowSleep && b.sleepState !== Body.SLEEPING,
     );
     return {
-      pose: { xMeters: c.xMeters, yMeters: c.yMeters, headingRadians: c.headingRadians },
+      // Reset is the original scene. Going through atan2 at time zero
+      // changes a quarter turn by one ULP and can swap +pi and -pi.
+      pose:
+        engine.stepnumber === 0
+          ? { ...p }
+          : { xMeters: c.xMeters, yMeters: c.yMeters, headingRadians: c.headingRadians },
       robotVelocity: {
         velocityXMetersPerSecond: c.velocityXMetersPerSecond,
         velocityYMetersPerSecond: c.velocityYMetersPerSecond,
@@ -429,6 +434,7 @@ export function createSpatialPhysics(
         return {
           id: spec.id,
           ...record(body),
+          ...(engine.stepnumber === 0 ? { headingRadians: spec.headingRadians } : {}),
           elevationMeters:
             Math.max(0, body.position.z - spec.heightMeters / 2) < 1e-6
               ? 0
