@@ -59,49 +59,6 @@
   gap: 10px;
   min-width: 0;
 }
-.asa-chess-home-start {
-  display: grid;
-  grid-template-columns: 32px minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-  min-height: 72px;
-  padding: 14px 16px;
-  border: 1px solid #087fa4;
-  border-radius: 10px;
-  background: #087fa4;
-  color: #fff;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.asa-chess-home-start:hover {
-  background: #066d8d;
-}
-.asa-chess-home-start > span:first-child {
-  font-size: 30px;
-}
-.asa-chess-home-start > span:last-child {
-  display: grid;
-  gap: 4px;
-}
-.asa-chess-home-start strong {
-  font-size: 16px;
-  line-height: 1.3;
-}
-.asa-chess-home-start small {
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 1.4;
-  opacity: 0.9;
-}
-.asa-chess-home-start.is-secondary {
-  background: #fff;
-  color: #0b3558;
-  border-color: #cbdbe3;
-}
-.asa-chess-home-start.is-secondary:hover {
-  background: #e6f5fa;
-}
 .asa-chess-home-access-note {
   margin: 0;
   font-size: 12px;
@@ -183,16 +140,5 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: 'modes' 'board' 'tools';
     gap: 16px;
-  }
-  .asa-chess-home-start {
-    min-height: 60px;
-    padding: 10px 12px;
-    gap: 10px;
-  }
-  .asa-chess-home-start strong {
-    font-size: 15px;
-  }
-  .asa-chess-home-start small {
-    font-size: 11px;
   }
 }

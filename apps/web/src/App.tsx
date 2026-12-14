@@ -1,3 +1,4 @@
+import { attachWinQueue } from './games/bot-score';
 import { usePortalGameNotifications } from './games/game-notifications';
 import {
   PresentationProvider,
@@ -203,6 +204,13 @@ function publicViewFromHash(): PublicView {
 export function App(): JSX.Element {
   const [session, setSession] = useState<SessionState>({ kind: 'checking' });
   const portalScope = portalSessionKey(session);
+  const winOwner =
+    session.kind === 'authenticated'
+      ? 'account:' + session.session.account.id
+      : session.kind === 'student'
+        ? 'student_seat:' + session.session.student.seatId
+        : '';
+  useEffect(() => attachWinQueue(winOwner), [winOwner]);
   usePresentationSessionLifetime(
     session.kind === 'checking'
       ? undefined
@@ -299,7 +307,7 @@ export function App(): JSX.Element {
       !(view.kind === 'editor' && view.moduleKey === 'robotics')
       ? portalScope
       : '',
-    view.kind === 'editor' && view.moduleKey === 'electronics',
+    view.kind === 'editor' && view.moduleKey !== 'chess' && view.moduleKey !== 'checkers',
   );
   const actor = telemetryActor(session);
   const actorIdentity =

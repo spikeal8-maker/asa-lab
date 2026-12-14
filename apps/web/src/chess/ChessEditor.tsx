@@ -1,4 +1,7 @@
+import { useBotRanking } from '../games/Champions';
+import { Robot } from '../games/Robot';
 import {
+  ASA_OPENING_BOOK,
   ASA_BOT_PROFILES,
   PIECE_SYMBOL as DOMAIN_PIECES,
   opposite,
@@ -80,6 +83,7 @@ function playerName(
 }
 
 function ChessPlayerBar({
+  portrait,
   color,
   name,
   milliseconds,
@@ -90,12 +94,13 @@ function ChessPlayerBar({
   name: string;
   milliseconds: number | null;
   active: boolean;
+  portrait: { name: string; tier: number } | null;
   thinking: boolean;
 }) {
   return (
     <div className={`asa-chess-player ${active ? 'active' : ''}`} data-color={color}>
       <span className={`asa-chess-player-piece ${color}`} aria-hidden="true">
-        {PIECE_SYMBOL[color].king}
+        {portrait ? <Robot {...portrait} size={32} /> : PIECE_SYMBOL[color].king}
       </span>
       <span className="asa-chess-player-copy">
         <strong>{name}</strong>
@@ -161,7 +166,10 @@ function NewGameSetup({
   const [playerColor, setPlayerColor] = useState<Color>('white');
   const [botProfileId, setBotProfileId] = useState('asa-bot-compass');
   const [timeIndex, setTimeIndex] = useState(2);
-  const [botDifficulty, setBotDifficulty] = useState<1 | 2 | 3>(
+  const ranking = useBotRanking('chess');
+  const tierOf = (profile: (typeof ASA_BOT_PROFILES)[number]) =>
+    profile.id === 'asa-bot-zenith' ? 4 : profile.engine.level;
+  const [botDifficulty, setBotDifficulty] = useState<1 | 2 | 3 | 4>(
     ASA_BOT_PROFILES.find((profile) => profile.id === 'asa-bot-compass')?.engine.level ?? 1,
   );
   const preset = TIME_PRESETS[timeIndex] ?? TIME_PRESETS[2]!;
@@ -264,7 +272,7 @@ function NewGameSetup({
           <fieldset className="asa-chess-bot-profile-picker">
             <legend>Сложность соперника</legend>
             <div className="asa-chess-difficulty" role="group" aria-label="Сложность бота">
-              {([1, 2, 3] as const).map((level) => (
+              {([1, 2, 3, 4] as const).map((level) => (
                 <button
                   type="button"
                   key={level}
@@ -272,12 +280,18 @@ function NewGameSetup({
                   className={botDifficulty === level ? 'selected' : ''}
                   onClick={() => {
                     setBotDifficulty(level);
-                    const profile = ASA_BOT_PROFILES.find((item) => item.engine.level === level);
+                    const profile = ASA_BOT_PROFILES.find((item) => tierOf(item) === level);
                     if (profile) setBotProfileId(profile.id);
                   }}
                 >
-                  <strong>{['Начальный', 'Средний', 'Продвинутый'][level - 1]}</strong>
-                  <small>Уровень {level} из 3</small>
+                  <Robot
+                    name={
+                      ASA_BOT_PROFILES.find((item) => tierOf(item) === level)?.id ?? String(level)
+                    }
+                    tier={level}
+                  />
+                  <strong>{['Начальный', 'Средний', 'Продвинутый', 'Эксперт'][level - 1]}</strong>
+                  <small>+{[0, 1, 3, 7, 12][level]} очк.</small>
                 </button>
               ))}
             </div>
@@ -287,7 +301,7 @@ function NewGameSetup({
                 {ASA_BOT_PROFILES.map((profile) => (
                   <label
                     key={profile.id}
-                    hidden={profile.engine.level !== botDifficulty}
+                    hidden={tierOf(profile) !== botDifficulty}
                     className={profile.id === selectedProfile.id ? 'selected' : ''}
                   >
                     <input
@@ -297,8 +311,13 @@ function NewGameSetup({
                       checked={profile.id === selectedProfile.id}
                       onChange={() => setBotProfileId(profile.id)}
                     />
-                    <strong>{profile.displayName}</strong>
-                    <small>Сложность {profile.engine.level} из 3</small>
+                    <strong>
+                      <Robot name={profile.id} tier={tierOf(profile)} />
+                      {profile.displayName}
+                    </strong>
+                    <small>
+                      +{[0, 1, 3, 7, 12][tierOf(profile)]} очк. {ranking.badge(profile.id)}
+                    </small>
                   </label>
                 ))}
               </div>
@@ -307,14 +326,35 @@ function NewGameSetup({
           <section className="asa-chess-bot-profile-detail" aria-live="polite">
             <div>
               <span>Выбранный соперник</span>
-              <strong>{selectedProfile.displayName}</strong>
+              <strong>
+                <Robot name={selectedProfile.id} tier={tierOf(selectedProfile)} />
+                {selectedProfile.displayName} {ranking.badge(selectedProfile.id)}
+              </strong>
             </div>
+            <p className="bot-hint">
+              <b>
+                {selectedProfile.openingRepertoireIds
+                  .slice(0, 2)
+                  .map((id) => ASA_OPENING_BOOK.find((line) => line.id === id)?.name)
+                  .join(' · ')}
+              </b>
+              <br />
+              {
+                [
+                  '',
+                  'Учитесь замечать незащищённые фигуры.',
+                  'Проверяет ваш ответ. Готовьте комбинации.',
+                  'Видит размены и ответные взятия.',
+                  'Зенит рассчитывает до четырёх полуходов и проверяет ответные взятия.',
+                ][botDifficulty]
+              }
+            </p>
             <details>
               <summary>Подробнее о сопернике</summary>
               <dl>
                 <div>
                   <dt>Уровень</dt>
-                  <dd>{profileSummary.levelLabel}</dd>
+                  <dd>{botDifficulty === 4 ? 'Эксперт' : profileSummary.levelLabel}</dd>
                 </div>
                 <div>
                   <dt>Стиль (проект)</dt>
@@ -332,6 +372,7 @@ function NewGameSetup({
               <p>{profileSummary.calibrationNote}</p>
             </details>
           </section>
+          {ranking.panel}
         </div>
       )}
       {embedded && mode === 'computer' ? (
@@ -434,8 +475,8 @@ function ImportDialog({
           </button>
         </div>
         <p>
-          Импорт создаёт анализ внутри текущего проекта. Текст проверяется доменным движком;
-          нелегальные ходы и дополнительные поля отклоняются.
+          Разбор сохранится в шахматах. Текст проверяется доменным движком; нелегальные ходы и
+          дополнительные поля отклоняются.
         </p>
         <textarea
           value={value}
@@ -580,6 +621,14 @@ export function ChessEditor({
       <div className="asa-chess-workspace">
         <section className="asa-chess-board-column" aria-label="Партия">
           <ChessPlayerBar
+            portrait={
+              botProfile && botColor === topColor
+                ? {
+                    name: botProfile.id,
+                    tier: botProfile.id === 'asa-bot-zenith' ? 4 : botProfile.engine.level,
+                  }
+                : null
+            }
             color={topColor}
             name={playerName(
               topColor,
@@ -613,6 +662,14 @@ export function ChessEditor({
             />
           </div>
           <ChessPlayerBar
+            portrait={
+              botProfile && botColor === bottomColor
+                ? {
+                    name: botProfile.id,
+                    tier: botProfile.id === 'asa-bot-zenith' ? 4 : botProfile.engine.level,
+                  }
+                : null
+            }
             color={bottomColor}
             name={playerName(
               bottomColor,
@@ -689,7 +746,13 @@ export function ChessEditor({
                 <section className="asa-chess-active-bot" aria-label="Профиль соперника">
                   <div>
                     <span>ASA соперник</span>
-                    <strong>{botProfile.displayName}</strong>
+                    <strong>
+                      <Robot
+                        name={botProfile.id}
+                        tier={botProfile.id === 'asa-bot-zenith' ? 4 : botProfile.engine.level}
+                      />
+                      {botProfile.displayName}
+                    </strong>
                   </div>
                   <dl>
                     <div>

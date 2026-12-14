@@ -157,7 +157,7 @@ async function fixture(page: Page, failList = false) {
   return { saves, documents, errors, creations: () => creations };
 }
 
-test('Games has two large cards and games disappear from project shelves and creation', async ({
+test('Games has three cards and games disappear from project shelves and creation', async ({
   page,
 }) => {
   const state = await fixture(page);
@@ -167,7 +167,8 @@ test('Games has two large cards and games disappear from project shelves and cre
     'aria-current',
     'page',
   );
-  await expect(page.locator('.game-card')).toHaveCount(2);
+  await expect(page.locator('.game-card')).toHaveCount(3);
+  await expect(page.getByRole('button', { name: /Таблица Шульте/ })).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Играть: Шахматы', exact: true })).toBeEnabled();
   const bounds = await page.locator('.game-card').evaluateAll((cards) =>
     cards.map((card) => {
@@ -180,12 +181,14 @@ test('Games has two large cards and games disappear from project shelves and cre
   mkdirSync('reports/games', { recursive: true });
   await page.screenshot({ path: 'reports/games/desktop.png', fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator('.game-card')).toHaveCount(2);
+  await expect(page.locator('.game-card')).toHaveCount(3);
+  await expect(page.getByRole('button', { name: /Таблица Шульте/ })).toBeEnabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const mobile = await page
     .locator('.game-card')
     .evaluateAll((cards) => cards.map((card) => card.getBoundingClientRect().y));
   expect(mobile[1]).toBeGreaterThan(mobile[0]!);
+  expect(mobile[2]).toBeGreaterThan(mobile[1]!);
   await page.screenshot({ path: 'reports/games/mobile.png', fullPage: true });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page
@@ -299,8 +302,13 @@ test('Chess uses the shared profile header and square board at every layout size
     const start = await page
       .getByRole('button', { name: 'Играть с компьютером', exact: true })
       .boundingBox();
-    expect(start!.y).toBeLessThan(160);
-    expect(start!.y + start!.height).toBeLessThan(260);
+    // With standings and the online mode above the bot, keep the full action
+    // in the first half of the viewport at every breakpoint.
+    expect(start!.y).toBeGreaterThanOrEqual(0);
+    expect(start!.y + start!.height).toBeLessThan(page.viewportSize()!.height / 2);
+    await expect(
+      page.getByRole('button', { name: 'Играть с компьютером', exact: true }),
+    ).toBeInViewport({ ratio: 1 });
     const board = page.getByTestId('asa-chess-home-position');
     const bounds = await board.boundingBox();
     expect(Math.abs(bounds!.width - bounds!.height)).toBeLessThan(1);
@@ -438,7 +446,9 @@ test('personal network entry has platform opponents without a school selector', 
     page.getByRole('button', { name: 'Создать приглашение', exact: true }),
   ).toBeEnabled();
   await expect(page.getByRole('combobox', { name: 'Круг соперников для партии' })).toHaveCount(0);
-  await expect(page.getByText('Соперники: Вся платформа', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Игроки в сети · Вся платформа', exact: true }),
+  ).toBeVisible();
   await expect(page.locator('.asa-network-shell .editor-header')).toHaveCount(0);
   await page.screenshot({
     path: 'reports/games/chess-redesign/network-personal-390.png',
@@ -677,7 +687,9 @@ test('Checkers compact home has direct modes and a calibrated square board on al
   await page.getByRole('button', { name: '← Шашки', exact: true }).click();
   await page.getByRole('button', { name: 'Играть с человеком', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Онлайн-шашки', exact: true })).toBeVisible();
-  await expect(page.getByText('Соперники: Вся платформа', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Игроки в сети · Вся платформа', exact: true }),
+  ).toBeVisible();
   await expect(page.getByLabel('Круг соперников', { exact: true })).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Онлайн-шашки', exact: true })).toBeVisible();

@@ -220,7 +220,13 @@ describe('Course Builder structure forward upgrade', () => {
         '0348', // 0348_ai_artifact_limits.sql
         '0349', // 0349_crm_history.sql
         '0350', // 0350_crm_account_erasure.sql
-        '0351', // 0351_teacher_course_practices.sql
+        '0351', // 0351_games_champions.sql
+        '0352', // 0352_games_rolling_scores.sql
+        '0353', // 0353_games_profiles.sql
+        '0354', // 0354_games_podium_honors.sql
+        '0355', // 0355_games_match_honors.sql
+        '0356', // 0356_games_top_ten.sql
+        '0357', // 0357_teacher_course_practices.sql
       ];
       const pre153 = plan.filter((item) => Number(item.version) <= 152);
       const upgradePlan = plan.filter((item) => Number(item.version) > 152);
@@ -600,7 +606,13 @@ describe('Course Builder structure forward upgrade', () => {
           '0348', // 0348_ai_artifact_limits.sql
           '0349', // 0349_crm_history.sql
           '0350', // 0350_crm_account_erasure.sql
-          '0351', // 0351_teacher_course_practices.sql
+          '0351', // 0351_games_champions.sql
+          '0352', // 0352_games_rolling_scores.sql
+          '0353', // 0353_games_profiles.sql
+          '0354', // 0354_games_podium_honors.sql
+          '0355', // 0355_games_match_honors.sql
+          '0356', // 0356_games_top_ten.sql
+          '0357', // 0357_teacher_course_practices.sql
         ]);
         expect(
           await applyIsolatedTestPlan(

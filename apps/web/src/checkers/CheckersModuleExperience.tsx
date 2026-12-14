@@ -16,11 +16,11 @@ import type { CheckersClassGame, CheckersTeacherFeedbackId, PublicUser } from '.
 import { newClientId } from '../client-id';
 import {
   CheckersBotSetup,
+  CheckersCampaignChoices,
   resolveCheckersBotSideChoice,
   type CheckersBotSideChoice,
 } from './CheckersBotSetup';
 import { CheckersClassPlay } from './CheckersClassPlay';
-import { CheckersPositionComposer } from './CheckersPositionComposer';
 import {
   CheckersLobby,
   type CheckersLobbyAssignment,
@@ -33,6 +33,11 @@ import {
   type CreateCheckersAssignmentInput,
 } from './use-checkers-project';
 import './checkers.css';
+
+const CheckersPositionComposer = lazy(async () => {
+  const module = await import('./CheckersPositionComposer');
+  return { default: module.CheckersPositionComposer };
+});
 
 const CheckersNetworkLobby = lazy(async () => {
   const module = await import('./CheckersNetworkLobby');
@@ -421,11 +426,13 @@ function AssignmentDialog({
                 onChange={(event) => setPositionInstruction(event.target.value)}
               />
             </label>
-            <CheckersPositionComposer
-              title={title}
-              instruction={positionInstruction}
-              onReferenceChange={setTargetRef}
-            />
+            <Suspense fallback={<p role="status">Загружаем редактор позиции…</p>}>
+              <CheckersPositionComposer
+                title={title}
+                instruction={positionInstruction}
+                onReferenceChange={setTargetRef}
+              />
+            </Suspense>
           </>
         ) : (
           <label>
@@ -1084,6 +1091,9 @@ function CheckersExperienceContent(props: CheckersModuleExperienceProps): JSX.El
             : document.activeMatch.mode === 'local'
               ? 'Игра вдвоём · одно устройство'
               : `${document.education.activeBotMode === 'free' ? 'Свободная игра' : 'Лестница ASA Bot'} · ${selectedBot.displayName}`,
+        ...(!activeClassGame && document.activeMatch.mode === 'bot'
+          ? { portrait: { name: selectedBot.id, tier: Math.ceil(selectedBot.rung / 2) } }
+          : {}),
         opponentLabel: activeClassGame
           ? activeClassGame.side === 'light'
             ? activeClassGame.darkPlayer.displayName
@@ -1353,55 +1363,16 @@ function CheckersExperienceContent(props: CheckersModuleExperienceProps): JSX.El
             </p>
           </div>
         </header>
-        <fieldset className="checkers-side-choice">
-          <legend>Какими шашками играть?</legend>
-          {(['light', 'dark', 'random'] as const).map((choice) => (
-            <label key={choice}>
-              <input
-                type="radio"
-                name="checkers-campaign-side"
-                value={choice}
-                checked={botSideChoice === choice}
-                onChange={() => setBotSideChoice(choice)}
-              />
-              {choice === 'light'
-                ? 'Светлыми — первый ход ваш'
-                : choice === 'dark'
-                  ? 'Тёмными — первым ходит бот'
-                  : 'Случайно — сторона выбирается при старте'}
-            </label>
-          ))}
-        </fieldset>
-        <section className="checkers-bot-grid" aria-label="Учебная лестница ASA Bot">
-          {CHECKERS_BOTS.map((bot) => {
-            const locked = bot.rung > document.education.unlockedBotRung;
-            return (
-              <article key={bot.id} className={`checkers-bot-card${locked ? ' locked' : ''}`}>
-                <span className="checkers-bot-rung">Уровень {bot.rung}</span>
-                <div className="checkers-bot-token" aria-hidden="true">
-                  {bot.rung}
-                </div>
-                <h2>{bot.displayName}</h2>
-                <p>{bot.description}</p>
-                <small>
-                  {locked
-                    ? 'Открой уровень победами и практикой в учебной кампании.'
-                    : 'Победа здесь учитывается в прогрессе лестницы.'}
-                </small>
-                <button
-                  type="button"
-                  disabled={locked}
-                  onClick={() => {
-                    const side = resolveCheckersBotSideChoice(botSideChoice);
-                    if (checkers.startBotGame(bot.id, side, 'campaign')) setSurface('play');
-                  }}
-                >
-                  {locked ? 'Сначала предыдущий уровень' : 'Начать учебную партию'}
-                </button>
-              </article>
-            );
-          })}
-        </section>
+        <CheckersCampaignChoices
+          bots={CHECKERS_BOTS}
+          sideChoice={botSideChoice}
+          onSideChoice={setBotSideChoice}
+          unlockedBotRung={document.education.unlockedBotRung}
+          onStart={(botId) => {
+            const side = resolveCheckersBotSideChoice(botSideChoice);
+            if (checkers.startBotGame(botId, side, 'campaign')) setSurface('play');
+          }}
+        />
       </main>
     );
   } else if (surface === 'learning') {
@@ -1611,7 +1582,22 @@ function CheckersExperienceContent(props: CheckersModuleExperienceProps): JSX.El
 
   return (
     <div className="checkers-experience">
-      {checkers.notice ? (
+      {checkers.conflict ? (
+        <div className="game-conflict" role="alert">
+          <span>
+            На сервере другая версия. Запись приостановлена.
+            {!checkers.project.privateClassroomCopy && ' Скачайте свою партию перед выходом.'}
+          </span>
+          {!checkers.project.privateClassroomCopy && (
+            <button type="button" onClick={checkers.downloadConflict}>
+              Скачать JSON
+            </button>
+          )}
+          <button type="button" onClick={checkers.openServer}>
+            Открыть с сервера
+          </button>
+        </div>
+      ) : checkers.notice ? (
         <div className="checkers-global-notice" role="status" aria-live="polite">
           <span>{checkers.notice}</span>
           <button

@@ -4,7 +4,7 @@ import {
   type CheckersSide,
 } from './document.js';
 import {
-  applyCheckersMove,
+  applyGeneratedMove,
   generateLegalCheckersMoves,
   getCheckersGameStatus,
   type CheckersLegalMove,
@@ -17,6 +17,7 @@ export const CHECKERS_BOT_IDS = [
   'kombinator',
   'strateg',
   'master',
+  'titan',
 ] as const;
 
 export type CheckersBotId = (typeof CHECKERS_BOT_IDS)[number];
@@ -56,6 +57,7 @@ export interface CheckersBotDecision {
 }
 
 interface SearchContext {
+  readonly resolveCaptures: boolean;
   nodes: number;
   aborted: boolean;
   readonly maxNodes: number;
@@ -74,7 +76,7 @@ export const CHECKERS_BOTS: readonly CheckersBotDefinition[] = [
     id: 'iskra',
     displayName: 'Искра',
     rung: 1,
-    description: 'Играет только допустимые ходы и выбирает их с управляемым разнообразием.',
+    description: 'Играет непредсказуемо. Попробуйте провести шашку в дамки.',
     searchDepth: 0,
     defaultNodeBudget: 1,
   },
@@ -100,23 +102,32 @@ export const CHECKERS_BOTS: readonly CheckersBotDefinition[] = [
     rung: 4,
     description: 'Ищет серии взятий, размены и короткие ловушки.',
     searchDepth: 3,
-    defaultNodeBudget: 4_000,
+    defaultNodeBudget: 1_500,
   },
   {
     id: 'strateg',
     displayName: 'Стратег',
     rung: 5,
-    description: 'Сочетает материал, мобильность, центр, темп и структуру.',
+    description: 'Борется за центр и старается ограничить ваши ходы.',
     searchDepth: 4,
-    defaultNodeBudget: 12_000,
+    defaultNodeBudget: 2_500,
   },
   {
     id: 'master',
     displayName: 'Мастер',
     rung: 6,
-    description: 'Использует углубляющийся поиск в строгом бюджете времени и узлов.',
+    description: 'Просчитывает размены на несколько ходов вперёд. Берегите дамку!',
     searchDepth: 5,
-    defaultNodeBudget: 30_000,
+    defaultNodeBudget: 4_000,
+  },
+  {
+    id: 'titan',
+    displayName: 'Титан',
+    rung: 7,
+    description:
+      'Смотрит до семи полуходов вперёд и разбирает обязательные взятия. Попробуйте отвлечь его жертвой.',
+    searchDepth: 7,
+    defaultNodeBudget: 7_000,
   },
 ] as const;
 
@@ -209,19 +220,23 @@ function search(
   if (shouldStop(context)) return evaluate(document, perspective);
   context.nodes += 1;
 
-  const status = getCheckersGameStatus(document);
-  if (depth === 0 || status.state !== 'ongoing') return evaluate(document, perspective);
+  if (document.result !== '*') return evaluate(document, perspective);
+  if (depth <= 0 && (!context.resolveCaptures || depth <= -2))
+    return evaluate(document, perspective);
+  const moves = generateLegalCheckersMoves(document);
+  // Strong bots follow compulsory exchanges for up to two extra turns,
+  // always inside the original node/time budget.
+  if (depth <= 0 && !moves[0]?.isCapture) return evaluate(document, perspective);
 
   const maximizing = document.sideToMove === perspective;
   let best = maximizing ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY;
   let alpha = alphaValue;
   let beta = betaValue;
 
-  for (const move of orderedMoves(generateLegalCheckersMoves(document), context.seed + depth)) {
+  for (const move of orderedMoves(moves, context.seed + depth)) {
     if (shouldStop(context)) break;
-    const applied = applyCheckersMove(document, { pieceId: move.pieceId, path: move.path });
-    if (!applied.ok) continue;
-    const score = search(applied.value, depth - 1, alpha, beta, perspective, context);
+    const applied = applyGeneratedMove(document, move);
+    const score = search(applied, depth - 1, alpha, beta, perspective, context);
 
     if (maximizing) {
       best = Math.max(best, score);
@@ -246,14 +261,13 @@ function rootSearch(
   const scored: ScoredMove[] = [];
   for (const move of orderedMoves(moves, context.seed + depth)) {
     if (shouldStop(context)) break;
-    const applied = applyCheckersMove(document, { pieceId: move.pieceId, path: move.path });
-    if (!applied.ok) continue;
+    const applied = applyGeneratedMove(document, move);
     scored.push({
       move,
       score: search(
-        applied.value,
+        applied,
         Math.max(0, depth - 1),
-        Number.NEGATIVE_INFINITY,
+        scored.reduce((best, row) => Math.max(best, row.score - 1), Number.NEGATIVE_INFINITY),
         Number.POSITIVE_INFINITY,
         perspective,
         context,
@@ -324,6 +338,7 @@ export function chooseCheckersBotMove(
   }
 
   const context: SearchContext = {
+    resolveCaptures: bot.rung >= 5,
     nodes: 0,
     aborted: false,
     maxNodes: Math.max(1, options.maxNodes ?? bot.defaultNodeBudget),

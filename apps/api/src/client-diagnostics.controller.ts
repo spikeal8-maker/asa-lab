@@ -105,6 +105,9 @@ export class ClientDiagnosticsController {
           'electronics_draft_read',
           'electronics_draft_write',
           'blocks_runtime_session',
+          'game_invitations',
+          'game_lobby',
+          'game_access',
           'other_api',
         ].includes(value['operation'] as string)) ||
       (value['method'] !== undefined &&

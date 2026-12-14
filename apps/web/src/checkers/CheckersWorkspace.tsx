@@ -1,3 +1,4 @@
+import { Robot } from '../games/Robot';
 import { CheckersMoveChoice } from './CheckersMoveChoice';
 import { useEffect, useMemo, useState } from 'react';
 import type { CheckersReviewInsight } from '@asa-lab/checkers';
@@ -26,6 +27,7 @@ export interface CheckersWorkspaceViewModel {
   readonly userName: string;
   readonly mode: 'learn' | 'play' | 'review';
   readonly modeLabel: string;
+  readonly portrait?: { name: string; tier: number };
   readonly opponentLabel: string;
   readonly sideToMove: 'light' | 'dark';
   readonly pieces: readonly CheckersBoardPiece[];
@@ -312,7 +314,10 @@ export function CheckersWorkspace({
                 <span className={`checkers-turn-dot ${model.sideToMove}`} aria-hidden="true" />
                 <span>
                   <strong>{model.sideToMove === 'light' ? 'Ход светлых' : 'Ход тёмных'}</strong>
-                  <small>{model.opponentLabel}</small>
+                  <small>
+                    {model.portrait && <Robot {...model.portrait} />}
+                    {model.opponentLabel}
+                  </small>
                 </span>
               </div>
               <div className="checkers-board-meta">

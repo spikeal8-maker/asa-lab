@@ -1,4 +1,7 @@
-import { randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { GameReadBudget } from '../infrastructure/network-capacity.js';
+import type { BotReplay } from '../domain/bot-verification.js';
+import { verifyBot } from '../infrastructure/verify-bot.js';
+import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import type {
   ChessNetworkAccess,
@@ -23,6 +26,31 @@ import {
   type ChessNetworkTransaction,
 } from '../infrastructure/pg-chess-network.js';
 
+interface RawCard {
+  honors: ('chess' | 'checkers' | 'schulte' | 'chess-10' | 'checkers-10' | 'schulte-10')[];
+  seed: string;
+  face: string | null;
+  alias: string;
+  rank?: number;
+  games: number;
+  wins: number;
+  me: boolean;
+  editable?: boolean;
+  avatarOnly: boolean;
+  custom: boolean;
+  score?: number;
+}
+function publicCard({ seed, face, ...data }: RawCard) {
+  let hash = 2166136261;
+  for (const char of seed) hash = Math.imul(hash ^ (char.codePointAt(0) ?? 0), 16777619);
+  const pick = Number(/^asa-avatar-(\d{2})$/.exec(face ?? '')?.[1]);
+  const index = pick >= 1 && pick <= 67 ? pick : (Math.abs(hash) % 67) + 1;
+  const avatar =
+    face && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(face)
+      ? face
+      : '/assets/avatars/default/avatar-' + String(index).padStart(2, '0') + '.webp';
+  return { ...data, avatar };
+}
 interface PrivateAccess {
   allowed: boolean;
   reason: string;
@@ -62,29 +90,21 @@ function fingerprint(
 /** Casual invitation vertical. Rated/legacy Chess Live stays a separate boundary. */
 export class ChessNetworkService {
   private readonly repository: PgChessNetworkRepository;
-  private readonly readBudget = new Map<string, { at: number; count: number }>();
+  private readonly readBudget = new GameReadBudget();
   constructor(
     pool: pg.Pool,
     private readonly now = () => Date.now(),
   ) {
     this.repository = new PgChessNetworkRepository(pool);
   }
-  private consumeRead(actor: string): void {
-    const now = this.now();
-    if (this.readBudget.size > 10_000) {
-      for (const [key, item] of this.readBudget)
-        if (now - item.at >= 60_000) this.readBudget.delete(key);
-    }
-    const old = this.readBudget.get(actor);
-    if (!old && this.readBudget.size >= 10000)
-      throw new ChessNetworkError('RATE_LIMITED', 'Слишком много активных запросов.', 429);
-    if (!old || now - old.at >= 60_000) this.readBudget.set(actor, { at: now, count: 1 });
-    else if (++old.count > 300)
-      throw new ChessNetworkError('RATE_LIMITED', 'Слишком много запросов.', 429);
+  private consumeRead(actor: string) {
+    this.readBudget.consume(actor, this.now());
   }
-  async access(source: ChessNetworkSource): Promise<ChessNetworkAccess> {
+  async access(source: ChessNetworkSource, owner?: string): Promise<ChessNetworkAccess> {
     return this.repository.transaction(source, async (tx) => {
       this.consumeRead(tx.actorId);
+      if (owner !== undefined && tx.owner !== owner)
+        throw new ChessNetworkError('UNAUTHORIZED', 'Сменился игрок.', 401);
       const value = await tx.query<{ player: ChessNetworkAccess['player']; access: PrivateAccess }>(
         "SELECT games.chess_read('access') data",
       );
@@ -103,6 +123,80 @@ export class ChessNetworkService {
             )
           : [],
       };
+    });
+  }
+  async botWin(source: ChessNetworkSource, replay: BotReplay, owner?: string) {
+    const player = await this.access(source, owner);
+    if (!player.allowed)
+      throw new ChessNetworkError('POLICY_DENIED', 'Сетевые игры недоступны.', 403);
+    const points = await verifyBot(replay);
+    if (!points) return { added: false, points: 0 };
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify([replay.first, replay.moves]))
+      .digest('hex');
+    return this.repository.transaction(source, async (tx) => {
+      if (tx.actorId !== player.player.playerId || (owner !== undefined && tx.owner !== owner))
+        throw new ChessNetworkError('UNAUTHORIZED', 'Войдите заново.', 401);
+      return tx.query('SELECT games.record_bot_win($1,$2,$3,$4) data', [
+        replay.game,
+        fingerprint,
+        replay.bot,
+        points,
+      ]);
+    });
+  }
+  async namePolicy(source: ChessNetworkSource, id: string, enabled?: boolean, version?: number) {
+    networkId(id);
+    return this.repository.transaction(source, (tx) =>
+      tx.query('SELECT games.nick_policy($1,$2,$3,$4,$5) data', [
+        source.kind,
+        source.sessionHash,
+        id,
+        enabled ?? null,
+        version ?? null,
+      ]),
+    );
+  }
+  async renamePlayer(source: ChessNetworkSource, game: string, nickname: string) {
+    return this.repository.transaction(source, (tx) =>
+      tx.query('SELECT games.rename_player($1,$2) data', [game, nickname]),
+    );
+  }
+  async matchHonors(source: ChessNetworkSource, game: 'chess' | 'checkers', id: string) {
+    networkId(id);
+    return this.repository.ranking(source, async (tx) => {
+      this.consumeRead(tx.actorId);
+      return tx.query<{ white: string[]; black: string[] }>(
+        'SELECT games.match_honors($1,$2) data',
+        [game, id],
+      );
+    });
+  }
+  async champions(source: ChessNetworkSource, game: string, scope: string, size = 5, days = 30) {
+    return this.repository.ranking(source, async (tx) => {
+      this.consumeRead(tx.actorId);
+      const board = await tx.query<{ self: RawCard; leaders: RawCard[] }>(
+        'SELECT games.champions($1,$2,$3,$4) data',
+        [game, scope, size, days],
+      );
+      return { ...board, self: publicCard(board.self), leaders: board.leaders.map(publicCard) };
+    });
+  }
+  async schulte(
+    source: ChessNetworkSource,
+    scope: string,
+    token?: string,
+    steps?: number[],
+    size = 5,
+  ) {
+    return this.repository.transaction(source, async (tx) => {
+      this.consumeRead(tx.actorId);
+      return tx.query('SELECT games.schulte_round($1,$2,$3,$4) data', [
+        scope,
+        token ?? null,
+        steps ?? null,
+        size,
+      ]);
     });
   }
   async notifications(
