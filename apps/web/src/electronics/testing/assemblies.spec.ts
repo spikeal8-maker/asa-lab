@@ -55,7 +55,7 @@ it.each(assemblies)('$id', (recipe) => {
   const parsed = parseElectronicsDocument(JSON.parse(JSON.stringify(d)));
   if (!parsed.ok) throw Error(parsed.message);
   expect(() => buildAssembly(d, recipe)).toThrow();
-  const states = recipe.id === 'reverse' ? ['', 'left', 'right', 'both'] : ['', 'key'];
+  const states = recipe.id.startsWith('reverse') ? ['', 'left', 'right', 'both'] : ['', 'key'];
   for (const key of states) {
     const doc = {
       ...parsed.document,
@@ -68,6 +68,9 @@ it.each(assemblies)('$id', (recipe) => {
     expect(a.status).toBe('solved');
     const part = (id: string) => a.components.find((x) => x.componentId === id)!;
     switch (recipe.id) {
+      case 'reverse-four-vibration-motor':
+      case 'reverse-four-gearmotor':
+      case 'reverse-four-dc-motor':
       case 'reverse':
         expect(Math.sign(part('motor').motorRpm!)).toBe(
           key === 'left' ? 1 : key === 'right' ? -1 : 0,

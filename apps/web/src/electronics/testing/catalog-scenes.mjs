@@ -388,29 +388,24 @@ export function galleryScenes() {
       'scope',
       'oscilloscopeFrequencyHz',
     );
-    const drive = recipe('reverse');
-    const positions = [
-      [355, 845],
-      [330, 290],
-      [605, 261],
-      [235, 485],
-      [435, 485],
-      [235, 605],
-      [435, 605],
-    ];
-    drive.parts.forEach((p, i) => p.splice(2, 2, ...positions[i]));
-    if (alt) drive.parts[2].splice(2, 2, 615, 265);
-    drive.parts.find((a) => a[0] === (alt ? 'right' : 'left'))[4] = pressed;
-    if (alt) drive.parts.find((a) => a[0] === 'motor')[1] = 'gearmotor';
-    scene(
-      'reverse-' + suffix,
-      alt ? 'L298N · реверс редуктора' : 'L298N · запуск двигателя',
-      'Без Arduino. Нажата ' + (alt ? 'правая кнопка, активен IN2.' : 'левая кнопка, активен IN1.'),
-      drive.parts,
-      drive.wires,
-      'motor',
-      'motorRpm',
-    );
+    for (const [index, driverId] of [
+      'reverse',
+      'reverse-four-gearmotor',
+      'reverse-four-dc-motor',
+      'reverse-four-vibration-motor',
+    ].entries()) {
+      const drive = recipe(driverId);
+      drive.parts.find((a) => a[0] === (alt ? 'right' : 'left'))[4] = pressed;
+      const doc = buildAssembly(blank, drive);
+      scenes.push({
+        id: index === 0 ? 'reverse-' + suffix : driverId + '-' + suffix,
+        title: drive.title + (alt ? ' · назад' : ' · вперёд'),
+        guide: drive.guide,
+        doc,
+        target: 'motor',
+        metric: 'motorRpm',
+      });
+    }
     for (const id of ['servo', 'hc', 'ping', 'tone']) {
       const sample = recipe(id),
         sensor = id === 'hc' || id === 'ping';

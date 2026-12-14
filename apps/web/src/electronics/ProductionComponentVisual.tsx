@@ -2004,6 +2004,11 @@ export function ProductionComponentVisual({
     simulationRunning &&
     ((simulationTimeMs >= 300 && simulationTimeMs < 420) ||
       (simulationTimeMs >= 740 && simulationTimeMs < 860));
+  const pirPowered =
+    entry.key === 'pir-sensor' && simulationRunning && result?.sensorPowerState === 'powered';
+  const pirActive =
+    pirPowered &&
+    Number(result?.terminalVoltages['signal']) - Number(result?.terminalVoltages['gnd']) > 2;
   const piezoFrequencyHz = entry.familyId === 'piezo' ? Number(result?.frequencyHz ?? 0) : 0;
   const piezoSoundLevel = entry.familyId === 'piezo' ? Number(result?.soundLevel ?? 0) : 0;
   const piezoActive =
@@ -2472,14 +2477,46 @@ export function ProductionComponentVisual({
         />
       ) : null}
 
-      {entry.key === 'piezo-passive-buzzer' ? (
+      {entry.key === 'pir-sensor' && pirPowered ? (
+        <g
+          pointerEvents="none"
+          data-testid="pir-lens"
+          data-detected={String(pirActive)}
+          transform={`translate(${width * 0.493} ${height * 0.405})`}
+        >
+          <circle
+            r={width * 0.221}
+            fill={pirActive ? '#20ce9b' : 'none'}
+            fillOpacity={0.19}
+            stroke={pirActive ? '#00946e' : '#467994'}
+            strokeWidth={2.2}
+          />
+          {pirActive ? (
+            <g
+              className="workbench-pir-motion"
+              fill="none"
+              stroke="#006a56"
+              strokeWidth="5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <circle cx="4" cy="-19" r="4" fill="currentColor" />
+              <path d="M-19 -1 L-8 -10 L2 -9 L12 1 H21 M2 -9 L-4 5 L-17 20 M-4 5 L8 11 L9 23" />
+            </g>
+          ) : null}
+        </g>
+      ) : null}
+      {entry.familyId === 'piezo' && piezoActive ? (
         <g
           className="workbench-piezo-waves"
           data-testid="piezo-sound-waves"
           opacity={piezoActive ? 1 : 0}
-          transform={`translate(${width * 0.76} ${height * 0.28})`}
+          transform={`translate(${width * 0.75} ${height * 0.23})`}
           pointerEvents="none"
         >
+          <path
+            d={`M${width * 0.12} ${-height * 0.08} Q${width * 0.31} ${height * 0.08} ${width * 0.12} ${height * 0.24}`}
+          />
           <path d={`M0 0 Q${width * 0.09} ${height * 0.08} 0 ${height * 0.16}`} />
           <path
             d={`M${width * 0.06} ${-height * 0.04} Q${width * 0.19} ${height * 0.08} ${width * 0.06} ${height * 0.2}`}

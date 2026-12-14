@@ -833,3 +833,30 @@ describe('Electronics M1 editor document operations', () => {
     expect(document.connections[0]?.vertices).toHaveLength(before + 1);
   });
 });
+
+it('does not strand wires or mounted leads on missing holes after a board change', () => {
+  const board = addComponentToDocument(
+    EMPTY,
+    'breadboard-large',
+    { x: 480, y: 260 },
+    'board',
+  ).document;
+  const mounted = addComponentToDocument(board, 'resistor-axial', { x: 100, y: 100 }, 'r');
+  mounted.component.holeBindings = { 'lead-1': { breadboardComponentId: 'board', holeId: 'A63' } };
+  const selection = { kind: 'component' as const, id: 'board', ids: ['board'] };
+  expect(updateSelectionVariant(mounted.document, selection, 'breadboard-small')).toBeNull();
+  const wired = {
+    ...board,
+    connections: [
+      {
+        id: 'w',
+        from: { componentId: 'board', terminal: 'A63' },
+        to: { componentId: 'board', terminal: 'E2' },
+      },
+    ],
+  };
+  expect(updateSelectionVariant(wired, selection, 'breadboard-small')).toBeNull();
+  expect(
+    updateSelectionVariant(board, selection, 'breadboard-small')?.components[0]?.pinIds,
+  ).toHaveLength(170);
+});

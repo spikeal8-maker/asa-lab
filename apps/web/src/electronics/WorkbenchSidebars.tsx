@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useMemo, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import {
   useCommittedWorkbenchPresentation,
   type WorkbenchInspectorController,
@@ -25,6 +25,7 @@ import {
   type ComponentCategory,
 } from './component-catalog';
 import { ComponentPreview as ProductionPreview } from './component-preview';
+import { boardVariantFits } from './workbench-document';
 import { PirSensorControls } from './PirSensorControls';
 import { UltrasonicDistanceControls } from './UltrasonicDistanceControls';
 import {
@@ -789,11 +790,36 @@ export function WorkbenchInspector({
   const [stateOpen, setStateOpen] = useState(false);
   const [mobilePropertiesOpen, setMobilePropertiesOpen] = useState(false);
   const propertiesId = useId();
+  // Reserve only the measured sheet height. Short variant pickers should
+  // leave as much of the circuit visible as possible.
+  useEffect(() => {
+    const panel = propertiesDisclosureRef.current?.parentElement;
+    const host = panel?.closest<HTMLElement>('.workbench-main');
+    if (!panel || !host || !mobilePropertiesOpen || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      host.style.setProperty('--wb-sheet-height', panel.offsetHeight + 'px');
+    });
+    observer.observe(panel);
+    return () => {
+      observer.disconnect();
+      host.style.removeProperty('--wb-sheet-height');
+    };
+  }, [mobilePropertiesOpen, c.selectedComponent?.id]);
   const propertiesDisclosureRef = useRef<HTMLButtonElement>(null);
   const [helpSections, setHelpSections] = useState<readonly HelpSection[] | null>(null);
   const measurement = c.selectedComponent
     ? c.resultByComponent.get(c.selectedComponent.id)
     : undefined;
+  const boardChoices = useMemo(() => {
+    const board = controller.selectedComponent;
+    const doc = controller.document;
+    if (!doc || board?.kind !== 'breadboard') return null;
+    return new Set(
+      controller.selectedFamily?.variants
+        .filter((v) => !boardVariantFits(doc, board.id, v.variantId))
+        .map((v) => v.variantId),
+    );
+  }, [controller.document, controller.selectedComponent, controller.selectedFamily]);
   const selectedIsArduino = c.selectedEntry?.key === 'arduino-uno';
   const selectedIsL298n = c.selectedEntry?.key === 'l298n-motor-driver';
   const selectedIsPotentiometer = c.selectedComponent?.kind === 'potentiometer';
@@ -893,7 +919,18 @@ export function WorkbenchInspector({
     : 0;
   useEffect(() => {
     setHelpSections(null);
-    setMobilePropertiesOpen(false);
+    setMobilePropertiesOpen(
+      Boolean(
+        c.selectedComponent &&
+        !(
+          c.simulationRunning &&
+          (c.selectedComponent.kind === 'button' || c.selectedComponent.kind === 'switch')
+        ) &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(max-width: 980px) and (pointer: coarse)').matches,
+      ),
+    );
+    propertiesDisclosureRef.current?.parentElement?.scrollTo?.(0, 0);
   }, [c.selectedComponent?.id]);
   useEffect(() => {
     if (!helpOpen || !c.selectedComponent || !c.selectedEntry) return;
@@ -1013,7 +1050,7 @@ export function WorkbenchInspector({
             >
               <span>
                 {mobilePropertiesOpen
-                  ? 'Свернуть свойства'
+                  ? (c.selectedComponent.name ?? c.selectedEntry?.label ?? 'Свойства')
                   : 'Свойства · ' +
                     (c.selectedComponent?.name ?? c.selectedEntry?.label ?? 'деталь')}
               </span>
@@ -1085,6 +1122,12 @@ export function WorkbenchInspector({
               className="workbench-inspector-body"
               data-testid="component-compact-properties"
             >
+              {c.selectedComponent.componentTypeId === 'pir-sensor' ? (
+                <PirSensorControls
+                  motionDetected={c.selectedComponent.stateProperties?.['motionDetected'] === true}
+                  onChange={(motionDetected) => c.setSelectedProperties({ motionDetected })}
+                />
+              ) : null}
               {c.selectedFamily &&
               c.selectedFamily.variants.length > 1 &&
               (!selectedIsPotentiometer || stateOpen) ? (
@@ -1092,6 +1135,10 @@ export function WorkbenchInspector({
                   <span>Вариант</span>
                   <select
                     aria-label={`Вариант ${c.selectedFamily.familyLabel} в проекте`}
+                    disabled={c.simulationRunning}
+                    title={
+                      c.simulationRunning ? 'Остановите симуляцию для замены детали' : undefined
+                    }
                     value={c.selectedComponent.variantId ?? c.selectedEntry.key}
                     onChange={(event) => c.setSelectedVariant(event.target.value)}
                   >
@@ -1099,13 +1146,14 @@ export function WorkbenchInspector({
                       <option
                         key={variant.variantId}
                         value={variant.variantId}
-                        disabled={!variant.enabled}
+                        disabled={!variant.enabled || boardChoices?.has(variant.variantId)}
                       >
                         {projectVariantLabel(
                           c.selectedFamily?.familyId ?? '',
                           variant.variantId,
                           variant.variantLabel,
                         )}
+                        {boardChoices?.has(variant.variantId) ? ' · нет нужных контактов' : ''}
                       </option>
                     ))}
                   </select>
@@ -1596,7 +1644,7 @@ export function WorkbenchInspector({
                   </label>
                 </>
               ) : null}
-              {c.selectedComponent.kind === 'switch' && stateOpen ? (
+              {c.selectedComponent.kind === 'switch' ? (
                 <fieldset className="workbench-state-controls workbench-contact-controls">
                   <legend>Положение ползункового переключателя</legend>
                   <div
@@ -1750,12 +1798,6 @@ export function WorkbenchInspector({
                     />
                   </label>
                 </>
-              ) : null}
-              {c.selectedComponent.componentTypeId === 'pir-sensor' ? (
-                <PirSensorControls
-                  motionDetected={c.selectedComponent.stateProperties?.['motionDetected'] === true}
-                  onChange={(motionDetected) => c.setSelectedProperties({ motionDetected })}
-                />
               ) : null}
               {c.selectedComponent.componentTypeId === 'ultrasonic-sensor' ||
               c.selectedComponent.componentTypeId === 'ultrasonic-hc-sr04' ? (

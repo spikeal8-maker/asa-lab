@@ -139,7 +139,7 @@ const errors = [];
 async function open(width, height, sample = null) {
   const page = await browser.newPage({
     viewport: { width, height },
-    hasTouch: width < 980,
+    hasTouch: width <= 980,
     ...(sample ? { recordVideo: { dir: resolve(out, 'raw'), size: { width, height } } } : {}),
   });
   page.on('pageerror', (e) => errors.push(e.message));
@@ -315,7 +315,10 @@ async function capture(page, s, width) {
   return frame;
 }
 try {
-  if (process.argv.includes('--index')) {
+  if (process.argv.includes('--visual')) {
+    const { checkVisuals } = await import('./visual-controls.browser.mjs');
+    await checkVisuals({ open, out, catalog, errors });
+  } else if (process.argv.includes('--index')) {
     await exportGallery(JSON.parse(await readFile(resolve(out, 'scenes.json'), 'utf8')), true);
   } else if (process.argv.includes('--clips')) {
     const fixture = await open(390, 844);

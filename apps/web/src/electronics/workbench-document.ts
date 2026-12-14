@@ -59,6 +59,9 @@ function variantTerminalReplacementMap(
     availableNextTerminals.delete(terminal);
   }
 
+  // Board holes are named electrical nodes. A nearby unused hole is not
+  // a valid substitute for one that disappears when a board shrinks.
+  if (currentEntry.kind === 'breadboard') return replacements;
   // A family variant is a physical replacement in the same place. When the
   // electrical names differ (B/C/E versus G/S/D), keep each wire and
   // breadboard binding on the nearest physical lead instead of deleting it.
@@ -139,6 +142,28 @@ export function addComponentToDocument(
   return { component, document: { ...document, components: [...document.components, component] } };
 }
 
+export function boardVariantFits(
+  document: SchematicDocument,
+  boardId: string,
+  nextType: string,
+): boolean {
+  const target = catalogEntry(nextType);
+  if (!target || target.kind !== 'breadboard') return false;
+  const has = (pin: string) => Object.hasOwn(target.terminals, pin);
+  return (
+    document.connections.every(
+      ({ from, to }) =>
+        (from.componentId !== boardId || has(from.terminal)) &&
+        (to.componentId !== boardId || has(to.terminal)),
+    ) &&
+    document.components.every((part) =>
+      Object.values(part.holeBindings ?? {}).every(
+        (binding) => binding.breadboardComponentId !== boardId || has(binding.holeId),
+      ),
+    )
+  );
+}
+
 export function updateSelectionVariant(
   document: SchematicDocument,
   selection: Selection,
@@ -150,6 +175,8 @@ export function updateSelectionVariant(
   const currentEntry = current ? catalogEntry(current) : null;
   if (!entry || !current || !currentEntry) return null;
 
+  if (current.kind === 'breadboard' && !boardVariantFits(document, current.id, componentTypeId))
+    return null;
   const terminals = new Set(Object.keys(entry.terminals));
   const replacementMap = variantTerminalReplacementMap(currentEntry, entry);
   const connectedTerminals = new Set<Terminal>();

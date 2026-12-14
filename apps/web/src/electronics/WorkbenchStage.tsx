@@ -96,29 +96,35 @@ const BreadboardTerminalOverlay = memo(function BreadboardTerminalOverlay({
   // Hover is local to a single board and must not re-render the entire stage.
   const [hover, setHoveredBreadboardNet] = useState<BreadboardHover>(null);
   const hoveredHoleId = hover?.holeId;
-  const hoveredGroupId = hover?.groupId;
+  const { id: boardId, componentTypeId, rotation = 0 } = component;
+  const mirrorX = component.stateProperties?.['mirrorX'] === true;
+  const mirrorY = component.stateProperties?.['mirrorY'] === true;
   // Idle holes need only their accessible hit targets. The decorative marker
   // and net ring exist only while their hole or group is active, so the large
   // board does not carry thousands of invisible SVG nodes through idle work.
   const targets = useMemo(() => {
     const points = new Map<string, { x: number; y: number; groupId: string }>();
     const groups = new Map<string, string[]>();
-    const hits = (
-      hidden ? [] : (productionBreadboard(component.componentTypeId ?? '')?.holes ?? [])
-    ).map((hole) => {
-      const point = componentPointPosition(
-        component,
-        component.position,
-        hole,
-        component.rotation ?? 0,
-      );
+    // Store local coordinates. Moving a board translates one SVG group and
+    // preserves focus and all the hit targets, including the 882-hole board.
+    const local = {
+      id: boardId,
+      kind: 'breadboard' as const,
+      componentTypeId: componentTypeId ?? '',
+      position: { x: 0, y: 0 },
+      rotation,
+      value: 0,
+      stateProperties: { mirrorX, mirrorY },
+    };
+    const hits = (productionBreadboard(componentTypeId ?? '')?.holes ?? []).map((hole) => {
+      const point = componentPointPosition(local, local.position, hole, rotation);
       if (!point) return null;
       points.set(hole.id, { ...point, groupId: hole.groupId });
       const ids = groups.get(hole.groupId) ?? [];
       ids.push(hole.id);
       groups.set(hole.groupId, ids);
       const highlight = () =>
-        setHoveredBreadboardNet({ boardId: component.id, groupId: hole.groupId, holeId: hole.id });
+        setHoveredBreadboardNet({ boardId: boardId, groupId: hole.groupId, holeId: hole.id });
       const terminalHitRadius = TERMINAL_HIT_RADIUS;
       return (
         <rect
@@ -133,7 +139,7 @@ const BreadboardTerminalOverlay = memo(function BreadboardTerminalOverlay({
           width={terminalHitRadius * 2}
           height={terminalHitRadius * 2}
           rx={TERMINAL_HIT_CORNER_RADIUS}
-          data-terminal-component-id={component.id}
+          data-terminal-component-id={boardId}
           data-terminal-id={hole.id}
           role="button"
           tabIndex={0}
@@ -141,13 +147,13 @@ const BreadboardTerminalOverlay = memo(function BreadboardTerminalOverlay({
           onFocus={highlight}
           onBlur={() => setHoveredBreadboardNet(null)}
           onPointerDown={(event) =>
-            controllerRef.current.startWireTerminalPointer(event, component.id, hole.id)
+            controllerRef.current.startWireTerminalPointer(event, boardId, hole.id)
           }
           onClick={(event) => {
             event.stopPropagation();
             const controller = controllerRef.current;
             if (!controller.consumeTerminalClick(event.detail)) {
-              controller.clickTerminal(component.id, hole.id, event.shiftKey, {
+              controller.clickTerminal(boardId, hole.id, event.shiftKey, {
                 x: event.clientX,
                 y: event.clientY,
               });
@@ -156,7 +162,7 @@ const BreadboardTerminalOverlay = memo(function BreadboardTerminalOverlay({
           onKeyDown={(event) => {
             if (event.key === 'Enter' || event.key === ' ') {
               event.preventDefault();
-              controllerRef.current.clickTerminal(component.id, hole.id);
+              controllerRef.current.clickTerminal(boardId, hole.id);
             }
           }}
         />
@@ -164,7 +170,9 @@ const BreadboardTerminalOverlay = memo(function BreadboardTerminalOverlay({
     });
     // Preserve the entire hit layer across hover and wiring changes.
     return { hits: <g>{hits}</g>, points, groups };
-  }, [hidden, component, label, controllerRef]);
+  }, [boardId, componentTypeId, rotation, mirrorX, mirrorY, label, controllerRef]);
+  const hoveredGroupId =
+    hover?.groupId ?? targets.points.get(dropHoleId ?? pendingHoleId ?? '')?.groupId;
   const activeIds = new Set(hoveredGroupId ? targets.groups.get(hoveredGroupId) : undefined);
   if (pendingHoleId) activeIds.add(pendingHoleId);
   if (dropHoleId) activeIds.add(dropHoleId);
@@ -207,8 +215,13 @@ const BreadboardTerminalOverlay = memo(function BreadboardTerminalOverlay({
       data-component-id={component.id}
       data-kind={component.kind}
     >
-      {targets.hits}
-      {holes}
+      <g
+        transform={`translate(${component.position.x} ${component.position.y})`}
+        display={hidden ? 'none' : undefined}
+      >
+        {targets.hits}
+        {holes}
+      </g>
     </g>
   );
 });
@@ -340,7 +353,8 @@ function MotorReadouts({
       {orderedComponents.flatMap((component) => {
         const isDirectMotor = component.componentTypeId === 'dc-motor';
         const isGearmotor = component.componentTypeId === 'gearmotor';
-        if (!isDirectMotor && !isGearmotor) return [];
+        const isVibration = component.componentTypeId === 'vibration-motor';
+        if (!isDirectMotor && !isGearmotor && !isVibration) return [];
         const entry = catalogEntry(component);
         if (!entry?.asset || !entry.terminals || !entry.simulationSupported) return [];
         const baseSize = renderedSize(entry, 0);
@@ -355,7 +369,8 @@ function MotorReadouts({
         const rpm = c.simulationRunning
           ? Number(isGearmotor ? (result?.outputRpm ?? 0) : (result?.motorRpm ?? 0))
           : 0;
-        const label = formatMotorRpm(rpm);
+        if (isVibration && Math.abs(rpm) < 0.5) return [];
+        const label = isVibration ? '' : formatMotorRpm(rpm);
         const gearmotorReadoutPoint = isGearmotor
           ? paintedComponentPoint(
               component,
@@ -370,18 +385,32 @@ function MotorReadouts({
             className={`workbench-stage-readout workbench-motor-rpm${
               isGearmotor ? ' workbench-gearmotor-rpm' : ''
             }`}
-            data-testid={isGearmotor ? 'gearmotor-output-rpm' : 'dc-motor-rpm'}
+            data-testid={
+              isVibration
+                ? 'vibration-direction'
+                : isGearmotor
+                  ? 'gearmotor-output-rpm'
+                  : 'dc-motor-rpm'
+            }
+            data-motor-rpm={isVibration ? rpm : undefined}
             data-screen-upright="true"
             data-placement={isGearmotor ? 'primary-body' : 'above-component'}
             data-component-id={component.id}
             x={gearmotorReadoutPoint?.x ?? (paintedBounds.minX + paintedBounds.maxX) / 2}
             y={gearmotorReadoutPoint?.y ?? paintedBounds.minY - readoutGeometry.gap}
-            fontSize={readoutGeometry.fontSize * (isGearmotor ? 1.4 : 1)}
+            fontSize={readoutGeometry.fontSize * (isGearmotor ? 1.5 : 1.35)}
             textAnchor="middle"
             dominantBaseline={isGearmotor ? 'middle' : 'auto'}
             pointerEvents="none"
-            aria-label={`${isGearmotor ? 'Скорость выходного вала' : 'Скорость двигателя'}: ${label}`}
+            aria-label={
+              isVibration
+                ? rpm > 0
+                  ? 'По часовой стрелке'
+                  : 'Против часовой стрелки'
+                : `${isGearmotor ? 'Скорость выходного вала' : 'Скорость двигателя'}: ${label}`
+            }
           >
+            {Math.abs(rpm) >= 0.5 ? (rpm > 0 ? '↻ ' : '↺ ') : ''}
             {label}
           </text>,
         ];
@@ -743,6 +772,55 @@ export function WorkbenchStage({
   }, []);
   const controllerRef = useRef(c);
   controllerRef.current = c;
+  // The sliced viewBox would otherwise shrink a wide circuit when the
+  // bottom sheet opens. Fit once per settled resize, not on live frames.
+  useLayoutEffect(() => {
+    const stage = controllerRef.current.stageRef.current;
+    if (!stage || typeof ResizeObserver === 'undefined') return;
+    let timer: number | undefined,
+      wasOpen = false;
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const w = controllerRef.current;
+        const open = !!stage
+          .closest('.workbench-main')
+          ?.querySelector('[data-mobile-properties-open="true"]');
+        const fit = open || wasOpen;
+        wasOpen = open;
+        if (
+          !fit ||
+          w.draggingComponents ||
+          w.pendingTerminal ||
+          stage.closest('.code-open') ||
+          !window.matchMedia('(max-width:980px)').matches ||
+          !stage.clientWidth ||
+          !stage.clientHeight
+        )
+          return;
+        w.fitScene();
+      }, 55);
+    });
+    observer.observe(stage);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+    };
+  }, []);
+  const previousVariant = useRef(c.selectedComponent?.componentTypeId);
+  const previousSelection = useRef(c.selectedComponent?.id);
+  useEffect(() => {
+    const current = c.selectedComponent;
+    if (
+      current &&
+      previousSelection.current === current.id &&
+      previousVariant.current !== current.componentTypeId
+    ) {
+      controllerRef.current.fitScene();
+    }
+    previousSelection.current = current?.id;
+    previousVariant.current = current?.componentTypeId;
+  }, [c.selectedComponent?.id, c.selectedComponent?.componentTypeId]);
   // React delegates wheel passively. Navigation must cancel the native default
   // on this SVG only; rebind after each commit to cover a replaced stage node.
   useLayoutEffect(() => {

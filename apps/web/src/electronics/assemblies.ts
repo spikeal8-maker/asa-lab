@@ -99,36 +99,95 @@ const sensor = (hc: boolean): Assembly => ({
     ...(hc ? [['sensor', 'echo', 'uno', 'd2', blue] as Wire] : []),
   ],
 });
-export const assemblies: Assembly[] = [
-  {
-    id: 'reverse',
-    title: 'Реверс двигателя · L298N',
+// Position groups by function: power and logic on the left, motor above
+// OUT1/OUT2 and the two momentary switches below the logic supply.
+export function motorAssembly(
+  motor: 'dc-motor' | 'gearmotor' | 'vibration-motor',
+  four: boolean,
+): Assembly {
+  const geared = motor === 'gearmotor';
+  const vibrates = motor === 'vibration-motor';
+  const id = four ? 'reverse-four-' + motor : 'reverse';
+  const parts: Part[] = [
+    ['bat', four ? 'battery-holder-aa-4' : 'battery-holder-aa-6', 265, 242],
+    [
+      'driver',
+      'l298n-motor-driver',
+      630,
+      565,
+      { stateProperties: { regulatorJumperInstalled: !four } },
+    ],
+    [
+      'motor',
+      motor,
+      geared ? 625 : 589,
+      geared ? 235 : vibrates ? 236 : 320,
+      { stateProperties: { mirrorX: !geared } },
+    ],
+    ['left', 'button-tactile-6mm', 248, 620],
+    ['right', 'button-tactile-6mm', 393, 620],
+    ['r1', 'resistor-axial', 261, 725, { value: 10000 }],
+    ['r2', 'resistor-axial', 406, 725, { value: 10000 }],
+  ];
+  if (four)
+    parts.push([
+      'logic',
+      'regulated-power-supply',
+      245,
+      475,
+      { state: true, stateProperties: { outputEnabled: true } },
+    ]);
+  const wires: Wire[] = [
+    pos('bat', 'BAT+', 'driver', '+12V'),
+    neg('bat', 'BAT-', 'driver', 'GND'),
+    ['driver', 'OUT1', 'motor', 'positive', blue],
+    ['driver', 'OUT2', 'motor', 'negative', orange],
+    pos('driver', '+5V', 'right', 'SW-A1'),
+    pos('right', 'SW-A1', 'left', 'SW-A1'),
+    ['left', 'SW-B1', 'driver', 'IN1', green],
+    ['right', 'SW-B1', 'driver', 'IN2', blue],
+    ['left', 'SW-B1', 'r1', 'lead-1', green],
+    ['right', 'SW-B1', 'r2', 'lead-1', blue],
+    neg('r1', 'lead-2', 'r2', 'lead-2'),
+    neg('r2', 'lead-2', 'driver', 'GND'),
+  ];
+  if (vibrates) {
+    parts.push([
+      'limit',
+      'resistor-axial',
+      577,
+      378,
+      { value: 33, stateProperties: { powerRatingWatt: 0.5 } },
+    ]);
+    wires[2] = ['driver', 'OUT1', 'limit', 'lead-2', blue];
+    wires.push(['limit', 'lead-1', 'motor', 'positive', blue]);
+  }
+  if (four)
+    wires.push(
+      pos('logic', 'positive', 'left', 'SW-A1'),
+      neg('logic', 'negative', 'driver', 'GND'),
+    );
+  return {
+    id,
+    title:
+      (geared ? 'Мотор-редуктор' : vibrates ? 'Вибромотор' : 'Двигатель') +
+      ' · L298N · ' +
+      (four ? '4 × AA' : '6 × AA'),
     guide:
-      'Запустите симуляцию. Удерживайте по очереди левую и правую кнопки. Мотор меняет направление. При отпускании он замедляется. Питание 6×AA, входы IN1 и IN2 подтянуты к земле через 10 кОм.',
-    parts: [
-      ['bat', 'battery-holder-aa-6', 295, 215],
-      ['driver', 'l298n-motor-driver', 870, 230],
-      ['motor', 'dc-motor', 1190, 230],
-      ['left', 'button-tactile-6mm', 470, 525],
-      ['right', 'button-tactile-6mm', 710, 525],
-      ['r1', 'resistor-axial', 470, 670, { value: 10000 }],
-      ['r2', 'resistor-axial', 710, 670, { value: 10000 }],
-    ],
-    wires: [
-      pos('bat', 'BAT+', 'driver', '+12V'),
-      neg('bat', 'BAT-', 'driver', 'GND'),
-      ['driver', 'OUT1', 'motor', 'positive', blue],
-      ['driver', 'OUT2', 'motor', 'negative', orange],
-      pos('driver', '+5V', 'left', 'SW-A1'),
-      pos('left', 'SW-A1', 'right', 'SW-A1'),
-      ['left', 'SW-B1', 'driver', 'IN1', green],
-      ['right', 'SW-B1', 'driver', 'IN2', blue],
-      ['left', 'SW-B1', 'r1', 'lead-1', green],
-      ['right', 'SW-B1', 'r2', 'lead-1', blue],
-      neg('r1', 'lead-2', 'r2', 'lead-2'),
-      neg('r2', 'lead-2', 'driver', 'GND'),
-    ],
-  },
+      (four
+        ? 'Четыре AA питают мотор. Логика получает отдельные 5 В, перемычка стабилизатора снята. '
+        : 'Шесть AA питают мотор и встроенный стабилизатор. ') +
+      (vibrates ? 'В цепи вибромотора установлен резистор 33 Ом, 0,5 Вт. ' : '') +
+      'Запустите симуляцию. Удерживайте одну кнопку, отпустите её и нажмите вторую для реверса.',
+    parts,
+    wires,
+  };
+}
+export const assemblies: Assembly[] = [
+  motorAssembly('dc-motor', false),
+  motorAssembly('dc-motor', true),
+  motorAssembly('gearmotor', true),
+  motorAssembly('vibration-motor', true),
   {
     id: 'fet',
     title: 'Полевой транзистор · ключ',
@@ -274,6 +333,99 @@ export function buildAssembly(base: SchematicDocument, recipe: Assembly): Schema
     if (!p) throw new Error('Нет координат ' + pin);
     return p;
   }
+  function bends(a: string, p: string, b: string, q: string) {
+    const start = point(a, p),
+      end = point(b, q);
+    if (
+      ![
+        'reverse',
+        'reverse-four-dc-motor',
+        'reverse-four-gearmotor',
+        'reverse-four-vibration-motor',
+      ].includes(recipe.id)
+    )
+      return route(start, end, a, b);
+    const viaX = (x: number) => [
+      { x, y: start.y },
+      { x, y: end.y },
+    ];
+    const viaY = (y: number) => [
+      { x: start.x, y },
+      { x: end.x, y },
+    ];
+    // Use staggered turns for adjacent header pins. No routes through the motor,
+    // power pack or button bodies, even for the wider six-cell holder.
+    let turns: (typeof start)[];
+    switch (a + ':' + p) {
+      case 'bat:BAT+':
+        turns = [
+          { x: start.x, y: 64 },
+          { x: recipe.id === 'reverse' ? 511 : 469, y: 64 },
+          { x: recipe.id === 'reverse' ? 511 : 469, y: end.y },
+        ];
+        break;
+      case 'bat:BAT-':
+        turns = [
+          { x: start.x, y: 42 },
+          { x: recipe.id === 'reverse' ? 18 : 46, y: 42 },
+          { x: recipe.id === 'reverse' ? 18 : 46, y: 405 },
+          { x: 361, y: 405 },
+          { x: 361, y: end.y },
+        ];
+        break;
+      case 'driver:OUT1':
+      case 'driver:OUT2':
+        turns =
+          recipe.parts.find((part) => part[0] === 'motor')?.[1] === 'gearmotor'
+            ? viaX(p === 'OUT1' ? 504 : 482)
+            : viaY(p === 'OUT1' ? 417 : 430);
+        break;
+      case 'driver:+5V':
+        turns = [{ x: end.x, y: start.y }];
+        break;
+      case 'right:SW-A1':
+        turns = viaY(566);
+        break;
+      case 'left:SW-B1':
+      case 'right:SW-B1':
+        turns =
+          b === 'driver'
+            ? [{ x: start.x, y: end.y }]
+            : [
+                { x: start.x + 24, y: start.y },
+                { x: start.x + 24, y: 668 },
+                { x: end.x, y: 668 },
+              ];
+        break;
+      case 'r1:lead-2':
+        turns = viaY(782);
+        break;
+      case 'r2:lead-2':
+        turns = [
+          { x: start.x, y: 782 },
+          { x: recipe.id === 'reverse' ? 18 : 46, y: 782 },
+          { x: recipe.id === 'reverse' ? 18 : 46, y: 405 },
+          { x: 361, y: 405 },
+          { x: 361, y: end.y },
+        ];
+        break;
+      case 'limit:lead-1':
+        turns = viaY(323);
+        break;
+      case 'logic:positive':
+        turns = viaY(555);
+        break;
+      case 'logic:negative':
+        turns = [
+          { x: 361, y: start.y },
+          { x: 361, y: end.y },
+        ];
+        break;
+      default:
+        return route(start, end, a, b);
+    }
+    return turns;
+  }
   return {
     ...doc,
     connections: recipe.wires.map(([a, p, b, q, color = blue], i) => ({
@@ -281,7 +433,7 @@ export function buildAssembly(base: SchematicDocument, recipe: Assembly): Schema
       from: { componentId: a, terminal: p },
       to: { componentId: b, terminal: q },
       color,
-      vertices: route(point(a, p), point(b, q), a, b),
+      vertices: bends(a, p, b, q),
     })),
   };
 }

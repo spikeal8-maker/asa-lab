@@ -1,4 +1,4 @@
-/* global URL,document,window,console,PointerEvent,requestAnimationFrame,performance */
+/* global URL, document, console,PointerEvent,requestAnimationFrame,performance */
 // Local Chromium regression, no server or database. Report timing without a
 // machine-dependent pass threshold; assert routing, focus and shared contacts.
 import assert from 'node:assert/strict';
@@ -131,6 +131,10 @@ try {
           { timeout: 3000 },
         );
         await first.press('Enter');
+        await first.evaluate((node) => node.blur());
+        await page.waitForFunction(
+          () => document.querySelectorAll('.workbench-breadboard-net-ring').length === 5,
+        );
         await page.locator('[data-terminal-id="A2"]').press('Enter');
         await page
           .locator('[data-testid="wire-segment"]')
