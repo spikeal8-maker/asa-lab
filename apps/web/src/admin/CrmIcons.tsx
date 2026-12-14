@@ -1,3 +1,4 @@
+import { defaultAvatarForAccount } from '../creator-portal/default-avatars';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import './crm-people.css';
 
@@ -45,19 +46,8 @@ export function CrmIcon({ name, size = 18 }: { name: CrmGlyph; size?: number }) 
     </svg>
   );
 }
-export function Initials({ name }: { name: string }) {
-  const words = name.split(/\s+/).filter((w) => /^[\p{L}\p{N}]/u.test(w));
-  const mark = words
-    .slice(0, 2)
-    .map((s) => Array.from(s)[0])
-    .join('')
-    .toLocaleUpperCase('ru-RU');
-  const tone = Array.from(name).reduce((n, c) => n + c.charCodeAt(0), 0) % 6;
-  return (
-    <span aria-hidden="true" className={'cp-avatar cp-tone-' + tone}>
-      {mark || <CrmIcon name="profile" />}
-    </span>
-  );
+export function CrmAvatar({ id }: { id: string }) {
+  return <img className="cp-avatar" alt="" loading="lazy" src={defaultAvatarForAccount(id).src} />;
 }
 export function CrmInfo({
   title,

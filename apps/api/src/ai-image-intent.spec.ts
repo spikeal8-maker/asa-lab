@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   artifactMutationRequested,
+  isCapabilityQuestion,
   imageGenerationRequested,
   imageGenerationForbidden,
 } from './ai-native-tools';
@@ -88,3 +89,16 @@ it.each([
   'Не меняй игру',
   'Объясни как добавить паузу',
 ])('allows read-only question %s', (q) => expect(artifactMutationRequested(q, true)).toBe(false));
+
+it('отличает вопрос о возможности от команды', () => {
+  const q = 'ты можешь сделать 3д игру?';
+  expect(isCapabilityQuestion(q)).toBe(true);
+  expect(artifactMutationRequested(q, false)).toBe(false);
+  expect(isCapabilityQuestion(q + ' Если да, сделай')).toBe(false);
+});
+it('сайт с реальными фото требует поиска, а не генерации изображений', () => {
+  const q = 'Сгенерируй мне сайт про котиков с картинками реальных котов';
+  expect(artifactMutationRequested(q, false)).toBe(true);
+  expect(imageGenerationRequested(q)).toBe(false);
+  expect(imageGenerationForbidden(q)).toBe(true);
+});

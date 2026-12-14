@@ -893,7 +893,10 @@ test(
         'aria-selected',
         'true',
       );
-      await expect(page.getByRole('heading', { name: 'Обзор', exact: true })).toBeVisible();
+      const compactHeader = page.locator('.asa-ai-usage-heading');
+      await expect(compactHeader.locator('h2')).toBeHidden();
+      await expect(compactHeader.getByRole('button', { name: 'Сегодня' })).toBeVisible();
+      await expect(compactHeader.getByRole('button', { name: 'Обновить данные' })).toBeVisible();
       await expect(page.getByText('Данных за период нет', { exact: true })).toBeVisible();
       await page.getByRole('button', { name: 'Недельный отчёт UTC' }).click();
       await expect(page.getByText('Данных за период нет', { exact: true })).toBeVisible();
@@ -977,6 +980,8 @@ test(
         String(moscow.rows[0]!.requests),
       );
       await expect(page.locator('.aia-plot')).toHaveCount(3);
+      await expect(page.locator('.aia-chart header .aia-legend')).toHaveCount(3);
+      await expect(page.locator('.aia-summary')).toHaveCount(3);
       await expect(page.getByRole('heading', { name: 'Последние запросы' })).toBeVisible();
       for (const width of [1440, 390, 320]) {
         await page.setViewportSize(viewportFor(width));

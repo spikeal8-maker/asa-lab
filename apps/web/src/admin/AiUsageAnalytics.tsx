@@ -1,3 +1,4 @@
+import { CrmInfo } from './CrmIcons';
 import { useState } from 'react';
 import { aiModelValid, aiPeriodValid, moscowDateKey, type AiAnalytics } from '@asa-lab/contracts';
 import { CrmRequests } from './CrmRequests';
@@ -70,9 +71,10 @@ const time = new Intl.DateTimeFormat('ru-RU', {
   second: '2-digit',
 });
 const colors = ['#287ee8', '#0a9c77', '#d87625', '#9755de', '#dc4777', '#569297'];
+const color = (i: number) => colors[i] ?? 'hsl(' + ((i * 137.508) % 360) + ' 62% 43%)';
 const number = (n: string | number | null) => (n === null ? '—' : fmt(String(n)));
 const compact = new Intl.NumberFormat('ru-RU', { notation: 'compact', maximumFractionDigits: 1 });
-type Line = { label: string; values: (string | number | null)[] };
+type Line = { total: string | number | null; label: string; values: (string | number | null)[] };
 function Chart({ title, data, lines }: { title: string; data: AiAnalytics; lines: Line[] }) {
   const hourly = data.from === data.to;
   const [index, select] = useState(() =>
@@ -88,33 +90,44 @@ function Chart({ title, data, lines }: { title: string; data: AiAnalytics; lines
   };
   const x = (i: number) => (i * 540) / (data.series.length - 1);
   const visible = lines.map((l, i) => ({ ...l, i })).filter((l) => !hidden.includes(l.i));
-  const max = Math.max(1, ...visible.flatMap((l) => l.values.map(Number)));
+  const max = visible.reduce(
+    (peak, l) => l.values.reduce<number>((n, v) => Math.max(n, Number(v)), peak),
+    1,
+  );
   const y = (n: string | number) => 144 - (134 * Number(n)) / max;
   return (
     <section className="aia-panel aia-chart" aria-label={title}>
       <header>
         <h3>{title}</h3>
+
+        <div className="aia-legend">
+          {lines.map((l, i) => (
+            <button
+              type="button"
+              key={i}
+              aria-pressed={!hidden.includes(i)}
+              onClick={() =>
+                hide(
+                  hidden.includes(i)
+                    ? hidden.filter((x) => x !== i)
+                    : visible.length > 1
+                      ? [...hidden, i]
+                      : hidden,
+                )
+              }
+            >
+              <span style={{ backgroundColor: color(i) }} />
+              {l.label} <b>{number(l.values[index] ?? null)}</b>
+            </button>
+          ))}
+        </div>
         <span>{label(index)}</span>
       </header>
-      <div className="aia-legend">
+      <div className="aia-summary">
         {lines.map((l, i) => (
-          <button
-            type="button"
-            key={i}
-            aria-pressed={!hidden.includes(i)}
-            onClick={() =>
-              hide(
-                hidden.includes(i)
-                  ? hidden.filter((x) => x !== i)
-                  : visible.length > 1
-                    ? [...hidden, i]
-                    : hidden,
-              )
-            }
-          >
-            <span style={{ backgroundColor: colors[i] }} />
-            {l.label} <b>{number(l.values[index] ?? null)}</b>
-          </button>
+          <span key={i}>
+            {l.label} за период <b>{number(l.total)}</b>
+          </span>
         ))}
       </div>
       <div
@@ -178,7 +191,7 @@ function Chart({ title, data, lines }: { title: string; data: AiAnalytics; lines
             strokeDasharray="4 3"
           />
           {visible.map(({ values, i }) => (
-            <g key={i} stroke={colors[i]} fill={colors[i]}>
+            <g key={i} stroke={color(i)} fill={color(i)}>
               <path
                 fill="none"
                 strokeWidth="2.3"
@@ -241,7 +254,7 @@ function duration(n: number | null) {
   return n === null ? '—' : (n / 1000).toLocaleString('ru-RU', { maximumFractionDigits: 2 }) + ' с';
 }
 export function AiUsageAnalytics({ data: d }: { data: AiAnalytics }) {
-  const [selected, setSelected] = useState(() => d.models.slice(0, 4).map((x) => x.name));
+  const [selected, setSelected] = useState(() => d.models.map((x) => x.name));
   const now = new Date(Date.parse(d.generatedAt) + 10800000)
     .toISOString()
     .slice(0, 16)
@@ -249,11 +262,13 @@ export function AiUsageAnalytics({ data: d }: { data: AiAnalytics }) {
   const plots = selected
     .map((name) => d.models.find((m) => m.name === name)!)
     .map((m) => ({
+      total: m.requests,
       label: m.name ?? 'Без модели',
       values: d.series.map((p) => (p.at > now ? null : (m.points[p.at] ?? 0))),
     }));
   const line = (label: string, key: 'requests' | 'failed' | 'people' | 'input' | 'output') => ({
     label,
+    total: d[key],
     values: d.series.map((p) => (p.at > now ? null : (p[key] ?? (p.requests ? null : 0)))),
   });
   const tokens = (value: string | null, unknown: number) =>
@@ -262,7 +277,23 @@ export function AiUsageAnalytics({ data: d }: { data: AiAnalytics }) {
     <div className="aia-body">
       <div className="aia-kpis">
         <div data-testid="ai-usage-requests">
-          Запросы<b className="asa-ai-usage-value">{number(d.requests)}</b>
+          Запросы{' '}
+          <CrmInfo title="Данные за период">
+            <p>Время указано по Москве. Легенда показывает значения выбранной точки.</p>{' '}
+            {d.unknownInput + d.unknownOutput > 0 && (
+              <p>* Расход известен не полностью. Пропуски на графике означают отсутствие данных.</p>
+            )}
+            {(!d.journalFrom || moscowDateKey(Date.parse(d.journalFrom)) > d.from) && (
+              <p>
+                {d.journalFrom
+                  ? 'Первая запись журнала за ' +
+                    moscowDateKey(Date.parse(d.journalFrom)) +
+                    '. За более ранние даты данных нет.'
+                  : 'Журнал ещё пуст.'}
+              </p>
+            )}
+          </CrmInfo>
+          <b className="asa-ai-usage-value">{number(d.requests)}</b>
           <small>
             Успешно {number(d.completed)} · в работе {number(d.pending)}
           </small>
@@ -284,18 +315,6 @@ export function AiUsageAnalytics({ data: d }: { data: AiAnalytics }) {
           <small>Среднее время {duration(d.durationMs)}</small>
         </div>
       </div>
-      {d.unknownInput + d.unknownOutput > 0 && (
-        <p>* Расход известен не полностью. Пропуски на графике означают отсутствие данных.</p>
-      )}
-      {(!d.journalFrom || moscowDateKey(Date.parse(d.journalFrom)) > d.from) && (
-        <p>
-          {d.journalFrom
-            ? 'Первая запись журнала за ' +
-              moscowDateKey(Date.parse(d.journalFrom)) +
-              '. За более ранние даты данных нет.'
-            : 'Журнал ещё пуст.'}
-        </p>
-      )}
       {!d.requests ? (
         <p role="status">Данных за период нет</p>
       ) : (
@@ -375,7 +394,7 @@ export function AiUsageAnalytics({ data: d }: { data: AiAnalytics }) {
             <header>
               <h3>Модели · {number(d.modelCount)}</h3>
               <small>
-                До 6 линий на графике{d.modelCount > 100 ? ' · первые 100 моделей по запросам' : ''}
+                {d.modelCount > d.models.length ? 'Показано моделей: ' + d.models.length : ''}
               </small>
             </header>
             <div className="aia-scroll" tabIndex={0}>
@@ -397,11 +416,7 @@ export function AiUsageAnalytics({ data: d }: { data: AiAnalytics }) {
                           <input
                             type="checkbox"
                             checked={selected.includes(m.name)}
-                            disabled={
-                              selected.includes(m.name)
-                                ? selected.length === 1
-                                : selected.length >= 6
-                            }
+                            disabled={selected.includes(m.name) ? selected.length === 1 : false}
                             onChange={() =>
                               setSelected(
                                 selected.includes(m.name)

@@ -254,7 +254,7 @@ it('saves separate response allowances for creation and revision without changin
     const field = host.querySelector<HTMLSelectElement>(
       'article:not([hidden]) select[aria-label^="Токенов на шаг"]',
     )!;
-    expect(field.value).toBe('8192');
+    expect(field.value).toBe('');
     await act(async () => {
       field.value = tokens;
       field.dispatchEvent(new Event('change', { bubbles: true }));

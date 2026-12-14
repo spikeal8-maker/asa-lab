@@ -1,6 +1,6 @@
 import { CrmSavedFile } from './CrmSavedFile';
 import { aiDiagnosticMessage } from './ai-error-message';
-import { CrmIcon, CrmInfo, Initials } from './CrmIcons';
+import { CrmIcon, CrmInfo, CrmAvatar } from './CrmIcons';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   crmApi,
@@ -286,7 +286,7 @@ function Feed({
                 onClick={() => open(item)}
                 aria-label={'Открыть карточку: ' + item.name}
               >
-                <Initials name={item.name} />
+                <CrmAvatar id={item.targetId} />
                 <span>
                   <strong>{item.name}</strong>
                   <small>
@@ -363,7 +363,7 @@ function Feed({
         </footer>
       ) : null}
       {person ? (
-        <CrmUserDialog title={person.name} onClose={close}>
+        <CrmUserDialog avatarId={person.targetId} title={person.name} onClose={close}>
           {platform.renderUser(person, close)}
         </CrmUserDialog>
       ) : null}
