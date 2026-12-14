@@ -1,3 +1,4 @@
+import { setEditToolsOpen } from './electronics-edit-tools';
 import { writeFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import {
@@ -422,7 +423,8 @@ async function journey(page: Page, info: TestInfo, phone: boolean) {
             node.parentElement?.getAttribute('data-component-type') === 'led-5mm' &&
             node.parentElement?.getAttribute('data-hit-mask-status') === 'ready' &&
             hit instanceof SVGPathElement &&
-            hit.classList.contains('workbench-wire-hit') &&
+            (hit.classList.contains('workbench-wire-hit') ||
+              hit.classList.contains('workbench-wire-segment-hit')) &&
             hit.closest('.workbench-canvas') === canvas &&
             !!hit.closest('.workbench-wire-hit-layer') &&
             incidentWireIds.includes(hit.getAttribute('data-wire-id') ?? '');
@@ -554,6 +556,7 @@ async function journey(page: Page, info: TestInfo, phone: boolean) {
     write();
     expect(actual.document).toEqual(doc);
     expect(layout.pageWidth).toBeLessThanOrEqual(layout.viewport.width);
+    expect(layout.canvas.y).toBeGreaterThanOrEqual(0);
     if (raw.local) expect(JSON.parse(raw.local).document).toEqual(doc);
     return layout;
   };
@@ -676,10 +679,19 @@ async function journey(page: Page, info: TestInfo, phone: boolean) {
       expect(actual.selected?.electricalModelId).toBe('resistor');
     };
     if (phone) {
+      await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+      await expect(value).toBeVisible();
+      await activate(disclosure);
       await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
       await expect(value).toBeHidden();
-      const folded = await checkpoint('default-folded', initial);
-      expect([folded.panel.width, folded.panel.height]).toEqual([48, 48]);
+      const folded = await checkpoint('folded', initial);
+      expect(folded.panel.width).toBeLessThanOrEqual(viewport.width - 68);
+      expect(folded.panel.height).toBeLessThanOrEqual(48);
+      await expect(disclosure).toBeInViewport();
+      const bounds = await disclosure.boundingBox();
+      expect(bounds!.x).toBeGreaterThanOrEqual(0);
+      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport.width);
+      expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(viewport.height);
       await activate(disclosure);
     } else {
       await expect(disclosure).toBeHidden();
@@ -774,9 +786,20 @@ async function journey(page: Page, info: TestInfo, phone: boolean) {
       await expect(page.getByText('Добавьте Arduino Uno R3', { exact: true })).toBeVisible();
       await expect(inspector).toBeVisible();
       await inspectLayout('partial-code-inspector');
-      await activate(page.getByRole('button', { name: 'Развернуть код', exact: true }));
-      await expect(inspector).toBeHidden();
-      await activate(page.getByRole('button', { name: 'Код на половину экрана', exact: true }));
+      if (viewport.width > viewport.height) {
+        const grip = page.getByRole('separator', { name: 'Изменить ширину редактора кода' });
+        await expect(grip).toHaveAttribute('aria-orientation', 'vertical');
+        await grip.press('ArrowLeft');
+        await checkpoint('wider-code-unchanged-circuit', initial);
+        await expect(grip).toHaveAttribute('aria-valuenow', '60');
+        await grip.press('ArrowRight');
+        await checkpoint('narrower-code-unchanged-circuit', initial);
+        await expect(grip).toHaveAttribute('aria-valuenow', '50');
+      } else {
+        await activate(page.getByRole('button', { name: 'Развернуть код', exact: true }));
+        await expect(inspector).toBeHidden();
+        await activate(page.getByRole('button', { name: 'Код на половину экрана', exact: true }));
+      }
       await expect(inspector).toBeVisible();
       await activate(page.getByRole('button', { name: 'Закрыть редактор кода', exact: true }));
     }
@@ -808,9 +831,13 @@ async function journey(page: Page, info: TestInfo, phone: boolean) {
       })),
     ).toEqual([{ status: 200, document: expected }]);
     expect((await server()).draft.document).toEqual(expected);
+    await setEditToolsOpen(page, true, phone);
     await activate(page.getByRole('button', { name: 'Отменить (Ctrl+Z)', exact: true }));
+    await setEditToolsOpen(page, false, phone);
     await checkpoint('undo', initial);
+    await setEditToolsOpen(page, true, phone);
     await activate(page.getByRole('button', { name: 'Повторить (Ctrl+Shift+Z)', exact: true }));
+    await setEditToolsOpen(page, false, phone);
     await checkpoint('redo', expected);
     if (phone) {
       await activate(disclosure);
@@ -832,13 +859,20 @@ async function journey(page: Page, info: TestInfo, phone: boolean) {
           p.id === 'resistor' ? { ...p, value: 681 } : p,
         ),
       });
+      await setEditToolsOpen(page, true, phone);
       await activate(page.getByRole('button', { name: 'Отменить (Ctrl+Z)', exact: true }));
+      await setEditToolsOpen(page, false, phone);
       await checkpoint('undo-pending-fold', expected);
     }
+    if (phone) await fitProject(page, 'after-fold');
     await selectPart(page, 'led', 'switch-to-led');
     await selectPart(page, 'resistor', 'reselect-resistor');
     await selected();
-    if (phone) await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+    if (phone) {
+      await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+      await activate(disclosure);
+      await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+    }
     await checkpoint('reselected', expected);
     if (phone) {
       const before = await geometry(page);
@@ -887,7 +921,7 @@ async function journey(page: Page, info: TestInfo, phone: boolean) {
       await fitProject(page, 'post-pinch');
       await selectPart(page, 'resistor', 'after-background-gesture');
       await selected();
-      await activate(disclosure);
+      await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
       await exposeField(page, value, 'post-pinch-field-hit');
       await expect(value).toHaveValue('680');
       await activate(disclosure);
@@ -954,12 +988,10 @@ async function journey(page: Page, info: TestInfo, phone: boolean) {
       await fitProject(reopened, 'fresh-reopen');
       await selectPart(reopened, 'resistor', 'fresh-reopen');
       if (phone) {
-        const open = reopened.getByRole('button', {
-          name: 'Открыть параметры компонента',
-          exact: true,
-        });
-        await expect(open).toHaveAttribute('aria-expanded', 'false');
-        await open.tap();
+        await expect(reopened.locator('.workbench-properties-disclosure')).toHaveAttribute(
+          'aria-expanded',
+          'true',
+        );
       }
       const reopenedValue = reopened
         .locator('.workbench-inspector .workbench-value-field input')

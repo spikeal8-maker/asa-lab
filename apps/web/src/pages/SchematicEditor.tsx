@@ -1,5 +1,13 @@
 import { NativeOpticalProvider } from '../electronics/NativeOpticalComponentVisual';
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import type { PublicUser } from '../api';
 import { catalogEntry } from '../electronics/component-catalog';
 import { WorkbenchHeader } from '../electronics/WorkbenchHeader';
@@ -176,31 +184,37 @@ export function SchematicEditor({
   const [shareOpen, setShareOpen] = useState(false);
   const wasSplit = useRef(false);
   const fitSplitView = useRef(controller.fitScene);
-  useEffect(() => {
+  useLayoutEffect(() => {
     fitSplitView.current = controller.fitScene;
   }, [controller.fitScene]);
-  // The SVG uses a sliced viewBox. A fit calculated before the split can crop
-  // both ends of a circuit. Refit once the divider settles, never on a frame.
-  useEffect(() => {
+  // The SVG uses a sliced viewBox. Fit the new bounds before the first paint
+  // on open/close, then debounce subsequent divider movement only.
+  useLayoutEffect(() => {
     const closing = wasSplit.current && !codeOpen;
     wasSplit.current = codeOpen;
-    if ((!closing && !codeOpen) || view !== 'breadboard' || typeof ResizeObserver === 'undefined')
-      return;
+    if ((!closing && !codeOpen) || view !== 'breadboard') return;
     const stage = controller.stageRef.current;
     if (!stage) return;
+    const refit = () => {
+      if (
+        stage.clientWidth &&
+        stage.clientHeight &&
+        shellRef.current?.dataset['keyboardOpen'] !== 'true' &&
+        getComputedStyle(stage).visibility !== 'hidden'
+      )
+        fitSplitView.current();
+    };
+    refit();
+    if (closing || typeof ResizeObserver === 'undefined') return;
+    let width = stage.clientWidth;
+    let height = stage.clientHeight;
     let timer: number | undefined;
     const observer = new ResizeObserver(() => {
+      if (stage.clientWidth === width && stage.clientHeight === height) return;
+      width = stage.clientWidth;
+      height = stage.clientHeight;
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        if (
-          stage.clientWidth &&
-          stage.clientHeight &&
-          shellRef.current?.dataset['keyboardOpen'] !== 'true' &&
-          getComputedStyle(stage).visibility !== 'hidden'
-        )
-          fitSplitView.current();
-        if (closing) observer.disconnect();
-      }, 85);
+      timer = window.setTimeout(refit, 85);
     });
     observer.observe(stage);
     return () => {

@@ -1,3 +1,4 @@
+import { setEditToolsOpen } from './electronics-edit-tools';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -1806,7 +1807,7 @@ async function selectLed(page: Page): Promise<void> {
 
 async function holeCenter(page: Page, holeId: string): Promise<{ x: number; y: number }> {
   const box = await page
-    .locator(`[data-hole-id="${holeId}"] .workbench-breadboard-hole-hit`)
+    .locator(`[data-hole-id="${holeId}"].workbench-breadboard-hole-hit`)
     .boundingBox();
   if (!box) throw new Error(`breadboard hole ${holeId} is not rendered`);
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -3998,12 +3999,14 @@ test.describe('ELECTRONICS-525 complete instrument mirror matrix', () => {
               for (const [index, id] of instrumentIds.entries())
                 await part(id).press(index ? 'Shift+Enter' : 'Enter');
               expect(await page.locator('.workbench-part.selected').count()).toBe(4);
+              await setEditToolsOpen(page, true, false);
               allowedRotations = [rotation - 90, rotation - 45];
               acknowledge('native-rotate', { target: rotation - 45 });
               await page.getByRole('button', { name: 'Повернуть на 45° (R)', exact: true }).click();
               allowedRotations = [rotation - 45, rotation];
               acknowledge('native-rotate', { target: rotation });
               await page.getByRole('button', { name: 'Повернуть на 45° (R)', exact: true }).click();
+              await setEditToolsOpen(page, false, false);
             }
             await assertGeometry(rotation);
             const previousGeneration = await page.evaluate(
@@ -4825,7 +4828,8 @@ test('standalone ultrasonic variants start silently and replace the old SVG befo
     await expect(canvas).not.toHaveClass(/panning/);
     return (await overlay.getAttribute('data-distance-m'))!;
   };
-  await expect(overlay).toContainText('100 см / 39,4 in');
+  await expect(overlay).toHaveText('100 см');
+  await expect(overlay).toHaveAttribute('data-distance-m', '1');
   const baseline = (await e01Server(page, projectId)).draft;
   const savedDistance = await dragTarget();
   const savedResponse = page.waitForResponse(
@@ -6607,6 +6611,9 @@ test('component inspector separates compact settings, live state and educational
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Свернуть библиотеку' }).click();
   await expect(inspector).toBeVisible();
+  await inspector
+    .getByRole('button', { name: 'Открыть параметры компонента', exact: true })
+    .click();
   for (const buttonName of ['Техническое состояние Резистор', 'Справка о компоненте Резистор']) {
     const box = await inspector.getByRole('button', { name: buttonName }).boundingBox();
     expect(box?.width).toBeGreaterThanOrEqual(44);
@@ -7705,9 +7712,12 @@ test('1:48 gearmotor exposes real settings, output RPM and runtime shaft control
 
   await page.getByRole('button', { name: 'Начать моделирование' }).click();
   await expect
-    .poll(async () => Number.parseInt((await readout.textContent()) ?? '0', 10), {
-      timeout: 10_000,
-    })
+    .poll(
+      async () => Number.parseInt(((await readout.textContent()) ?? '').replace(/^↻\s*/, ''), 10),
+      {
+        timeout: 10_000,
+      },
+    )
     .toBeGreaterThan(0);
   await expect(readout).toHaveAttribute('data-placement', 'primary-body');
   const phaseVisual = motor.getByTestId('gearmotor-phase');
@@ -7857,9 +7867,18 @@ test('23 V motor shows local overvoltage, accumulated damage and open failure', 
     '[data-testid="dc-motor-rpm"][data-component-id="motor"]',
   );
   await expect
-    .poll(async () => Number.parseInt((await failedMotorReadout.textContent()) ?? '', 10), {
-      timeout: 8_000,
-    })
+    .poll(
+      async () =>
+        Math.abs(
+          Number.parseInt(
+            ((await failedMotorReadout.textContent()) ?? '').replace(/^[↺↻]\s*/, ''),
+            10,
+          ),
+        ),
+      {
+        timeout: 8_000,
+      },
+    )
     .toBeLessThan(500);
   await page.screenshot({
     path: `${ARTIFACT_DIR}/electronics-dc-motor-overvoltage-failed.png`,
@@ -10757,7 +10776,9 @@ test('real editor recalculates SPDT, resistor and LED without waiting for persis
   await page.goto(`/#/home/${projectId}`);
   await page.getByRole('button', { name: 'Начать моделирование' }).click();
   await expect(page.getByRole('button', { name: 'Остановить моделирование' })).toBeVisible();
-  await expect(page.getByText(/Время моделирования:/)).toBeVisible();
+  const clock = page.locator('.workbench-simulation-time');
+  await expect(clock).toBeVisible();
+  await expect(clock).toHaveText(/^Время моделирования: \d{2}:\d{2}:\d{2}$/);
   const source = page.locator('[data-testid="schematic-component"][data-kind="source"]');
   await expect(source).toHaveAttribute('data-diagnostics', /short_circuit/);
   const sourceDiagnostic = page.locator(
@@ -12053,6 +12074,9 @@ for (const width of [1440, 1024, 390, 320]) {
         await catalogToggle.click();
         await expect(catalogToggle).toHaveAttribute('aria-pressed', 'false');
         await expect(inspector).toBeVisible();
+        await inspector
+          .getByRole('button', { name: 'Открыть параметры компонента', exact: true })
+          .click();
       }
       const voltage = inspector.getByLabel('Уставка напряжения лабораторного источника');
       const limit = inspector.getByLabel('Ограничение тока лабораторного источника');
@@ -13403,13 +13427,24 @@ for (const [width, height] of [
           // Close the selected part's inspector through the existing empty-field gesture.
           const clear = await page.locator('.workbench-canvas').evaluate((node) => {
             const box = node.getBoundingClientRect();
-            const point = { x: box.x + box.width * 0.12, y: box.y + box.height * 0.88 };
-            if (
-              !document.elementFromPoint(point.x, point.y)?.classList.contains('workbench-grid-hit')
-            ) {
-              throw new Error('Empty-field deselection point is obscured');
+            // Find space for a whole fingertip, including in short landscape layouts.
+            for (const fy of [0.25, 0.75, 0.5]) {
+              for (const fx of [0.5, 0.22, 0.8, 0.12]) {
+                const x = box.x + box.width * fx,
+                  y = box.y + box.height * fy;
+                if (
+                  [-16, 0, 16].every((dx) =>
+                    [-16, 0, 16].every((dy) =>
+                      document
+                        .elementFromPoint(x + dx, y + dy)
+                        ?.classList.contains('workbench-grid-hit'),
+                    ),
+                  )
+                )
+                  return { x, y };
+              }
             }
-            return point;
+            throw new Error('Empty-field deselection point is obscured');
           });
           await page.touchscreen.tap(clear.x, clear.y);
           await expect(page.locator('.workbench-inspector')).toHaveCount(0);
@@ -13436,12 +13471,14 @@ for (const [width, height] of [
           };
           expect(connected).toEqual({ ...pair, connections: [expectedWire] });
           await checkpoint('tap-wire', connected);
+          await setEditToolsOpen(page, true, true);
           await undo.tap();
           expect(await read()).toEqual(pair);
           await redo.tap();
           expect(await read()).toEqual(connected);
           await undo.tap();
           expect(await read()).toEqual(pair);
+          await setEditToolsOpen(page, false, true);
           const start = await source();
           await mobileNativeDrag(page, start, { x: start.x - 24, y: start.y - 24 }, true);
           await expect(page.locator('.workbench-wire-preview')).toHaveCount(0);

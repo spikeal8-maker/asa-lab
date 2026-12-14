@@ -246,6 +246,7 @@ function HorizontalResizeHandle({
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
+    event.stopPropagation();
     const increment = event.shiftKey ? shiftStep : step;
     onWidthChange(width + (event.key === 'ArrowRight' ? direction : -direction) * increment);
   }
@@ -368,6 +369,7 @@ function MobileCodeHandle({
           const increase = side ? 'ArrowLeft' : 'ArrowUp';
           if (event.key !== increase && event.key !== (side ? 'ArrowRight' : 'ArrowDown')) return;
           event.preventDefault();
+          event.stopPropagation();
           onHeightChange(Math.max(30, Math.min(100, height + (event.key === increase ? 10 : -10))));
         }}
       >

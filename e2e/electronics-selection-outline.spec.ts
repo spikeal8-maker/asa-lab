@@ -1,3 +1,4 @@
+import { setEditToolsOpen } from './electronics-edit-tools';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
@@ -258,7 +259,22 @@ async function selectedIds(page: Page) {
 async function neutralFocus(page: Page) {
   // A real pointer press outside the component removes SVG keyboard focus while
   // retaining selection. No CSS/DOM focus or selection state is injected.
-  await page.locator('.workbench-stage-controls span').click();
+  const point = await page.locator('.workbench-toolbar').evaluate((toolbar) => {
+    const box = toolbar.getBoundingClientRect();
+    for (const y of [box.top + box.height / 2, box.top + 1, box.bottom - 1]) {
+      for (let x = box.left + 2; x < box.right; x += 4) {
+        const node = document.elementFromPoint(x, y);
+        if (
+          node &&
+          toolbar.contains(node) &&
+          !node.closest('button,input,select,a,summary,[role="button"]')
+        )
+          return { x, y };
+      }
+    }
+    throw new Error('No neutral toolbar point');
+  });
+  await page.mouse.click(point.x, point.y);
   await page.mouse.move(2, 2);
   await frames(page);
 }
@@ -1653,10 +1669,12 @@ for (const width of [1440, 1024, 390, 320])
               component.id !== id ? component : transformed,
             ),
           };
+          await setEditToolsOpen(page, true, false);
           await page.getByRole('button', { name: 'Повернуть на 45° (R)', exact: true }).click();
           if (index === 0)
             await page.getByRole('button', { name: 'Повернуть на 45° (R)', exact: true }).click();
           if (index < 2) await page.getByRole('button', { name: 'Отразить', exact: true }).click();
+          await setEditToolsOpen(page, false, false);
           const whole = await localDocument(page, user, projectId);
           expect(whole).toEqual(expected);
           output.push({ phase: 'transformed', id, whole, geometry: await geometry(page, id) });

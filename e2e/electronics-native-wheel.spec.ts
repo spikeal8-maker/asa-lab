@@ -309,6 +309,10 @@ async function revealCompactInspector(
   await collapse.click();
   await expect(shell).toHaveClass(/(?:^|\s)library-collapsed(?:\s|$)/);
   await expect(page.getByRole('button', { name: 'Открыть библиотеку', exact: true })).toBeVisible();
+  const properties = page.locator('.workbench-properties-disclosure');
+  await expect(properties).toBeVisible();
+  if ((await properties.getAttribute('aria-expanded')) === 'false') await properties.click();
+  await expect(properties).toHaveAttribute('aria-expanded', 'true');
   const resistance = page
     .locator('.workbench-inspector label')
     .filter({ hasText: 'Сопротивление' })

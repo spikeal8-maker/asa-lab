@@ -1,3 +1,4 @@
+import { ToolButton } from './WorkbenchToolButton';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { SimulationSpeedControl } from './SimulationSpeedControl';
 import type { PublicUser } from '../api';
@@ -23,120 +24,10 @@ import {
   WireIcon,
 } from './workbench-icons';
 import { WorkbenchTooltip } from './WorkbenchTooltip';
-import {
-  WIRE_COLOR_NAMES,
-  WIRE_COLORS,
-  type ToolButtonProps,
-  type WorkbenchView,
-} from './workbench-model';
+import { WIRE_COLOR_NAMES, WIRE_COLORS, type WorkbenchView } from './workbench-model';
 import type { ElectronicsWorkbenchController } from './use-electronics-workbench';
 
 const MIRROR_KEY_HINT = 'Отразить (M)';
-
-function ToolButton({
-  label,
-  disabled = false,
-  active = false,
-  danger = false,
-  onClick,
-  children,
-  touchCommand = false,
-  className,
-  title = label,
-  'aria-label': ariaLabel = label,
-}: ToolButtonProps & {
-  touchCommand?: boolean;
-  className?: string;
-  title?: string;
-  'aria-label'?: string;
-}): JSX.Element {
-  const tap = useRef<{ id: number; x: number; y: number } | null>(null);
-  const suppressTouchClick = useRef(false);
-  useEffect(() => {
-    if (!touchCommand) return;
-    const cancel = () => {
-      tap.current = null;
-    };
-    const otherPointer = (event: PointerEvent) => {
-      if (tap.current && event.pointerId !== tap.current.id) cancel();
-    };
-    window.addEventListener('pointerdown', otherPointer, true);
-    window.addEventListener('blur', cancel);
-    document.addEventListener('visibilitychange', cancel);
-    return () => {
-      window.removeEventListener('pointerdown', otherPointer, true);
-      window.removeEventListener('blur', cancel);
-      document.removeEventListener('visibilitychange', cancel);
-    };
-  }, [touchCommand]);
-  return (
-    <button
-      type="button"
-      className={className ?? `workbench-tool${active ? ' active' : ''}${danger ? ' danger' : ''}`}
-      aria-label={ariaLabel}
-      data-workbench-tooltip={title}
-      disabled={disabled}
-      onPointerDown={(event) => {
-        suppressTouchClick.current = false;
-        tap.current =
-          touchCommand && event.pointerType === 'touch' && event.isPrimary
-            ? { id: event.pointerId, x: event.clientX, y: event.clientY }
-            : null;
-      }}
-      onPointerMove={(event) => {
-        const start = tap.current;
-        if (
-          start?.id === event.pointerId &&
-          Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5
-        ) {
-          tap.current = null;
-          suppressTouchClick.current = true;
-        }
-      }}
-      onPointerCancel={() => {
-        tap.current = null;
-      }}
-      onLostPointerCapture={() => {
-        tap.current = null;
-      }}
-      onPointerUp={(event) => {
-        if (!touchCommand || event.pointerType !== 'touch') return;
-        const start = tap.current;
-        tap.current = null;
-        // Chromium may omit click after a native drag. Activate one bounded
-        // touch tap, and consume its compatibility click when one is emitted.
-        // No capture here: native toolbar scrolling and cancellation stay native.
-        suppressTouchClick.current = true;
-        if (
-          !start ||
-          start.id !== event.pointerId ||
-          disabled ||
-          Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5
-        )
-          return;
-        const box = event.currentTarget.getBoundingClientRect();
-        if (
-          event.clientX < box.left ||
-          event.clientX > box.right ||
-          event.clientY < box.top ||
-          event.clientY > box.bottom
-        )
-          return;
-        onClick?.();
-      }}
-      onClick={(event) => {
-        if (touchCommand && suppressTouchClick.current && event.detail > 0) {
-          suppressTouchClick.current = false;
-          return;
-        }
-        suppressTouchClick.current = false;
-        onClick?.();
-      }}
-    >
-      {children}
-    </button>
-  );
-}
 
 function formatSimulationTime(totalSeconds: number): string {
   const hours = Math.floor(totalSeconds / 3600);
@@ -344,12 +235,13 @@ export function WorkbenchHeader({
         </button>
         {view === 'breadboard' ? (
           <>
-            <button
-              type="button"
+            <ToolButton
+              touchCommand
               className="workbench-edit-toggle"
-              aria-label="Правка"
-              aria-expanded={toolsOpen}
-              ref={editToggle}
+              label="Правка"
+              title=""
+              expanded={toolsOpen}
+              buttonRef={editToggle}
               onClick={() => setToolsOpen((v) => !v)}
             >
               <span>Правка</span>
@@ -366,7 +258,7 @@ export function WorkbenchHeader({
                 <path d="M4 16 16 4l4 4L8 20l-5 1zM13 7l4 4" />
               </svg>
               <ChevronIcon />
-            </button>
+            </ToolButton>
             <WorkbenchEditingTools
               controller={c}
               notesOpen={notesOpen}
