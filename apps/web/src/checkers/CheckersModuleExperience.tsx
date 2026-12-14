@@ -1,4 +1,3 @@
-import { Robot } from '../games/Robot';
 import { checkersSurfaceRoute, useCheckersSurface } from './use-checkers-surface';
 import { GameAccessBoundary } from '../games/GameAccessBoundary';
 import * as CheckersDomain from '@asa-lab/checkers';
@@ -17,6 +16,7 @@ import type { CheckersClassGame, CheckersTeacherFeedbackId, PublicUser } from '.
 import { newClientId } from '../client-id';
 import {
   CheckersBotSetup,
+  CheckersCampaignChoices,
   resolveCheckersBotSideChoice,
   type CheckersBotSideChoice,
 } from './CheckersBotSetup';
@@ -1356,55 +1356,16 @@ function CheckersExperienceContent(props: CheckersModuleExperienceProps): JSX.El
             </p>
           </div>
         </header>
-        <fieldset className="checkers-side-choice">
-          <legend>Какими шашками играть?</legend>
-          {(['light', 'dark', 'random'] as const).map((choice) => (
-            <label key={choice}>
-              <input
-                type="radio"
-                name="checkers-campaign-side"
-                value={choice}
-                checked={botSideChoice === choice}
-                onChange={() => setBotSideChoice(choice)}
-              />
-              {choice === 'light'
-                ? 'Светлыми — первый ход ваш'
-                : choice === 'dark'
-                  ? 'Тёмными — первым ходит бот'
-                  : 'Случайно — сторона выбирается при старте'}
-            </label>
-          ))}
-        </fieldset>
-        <section className="checkers-bot-grid" aria-label="Учебная лестница ASA Bot">
-          {CHECKERS_BOTS.map((bot) => {
-            const locked = bot.rung > document.education.unlockedBotRung;
-            return (
-              <article key={bot.id} className={`checkers-bot-card${locked ? ' locked' : ''}`}>
-                <span className="checkers-bot-rung">Уровень {bot.rung}</span>
-                <div className="checkers-bot-token" aria-hidden="true">
-                  <Robot name={bot.id} tier={Math.ceil(bot.rung / 2)} />
-                </div>
-                <h2>{bot.displayName}</h2>
-                <p>{bot.description}</p>
-                <small>
-                  {locked
-                    ? 'Открой уровень победами и практикой в учебной кампании.'
-                    : 'Победа здесь учитывается в прогрессе лестницы.'}
-                </small>
-                <button
-                  type="button"
-                  disabled={locked}
-                  onClick={() => {
-                    const side = resolveCheckersBotSideChoice(botSideChoice);
-                    if (checkers.startBotGame(bot.id, side, 'campaign')) setSurface('play');
-                  }}
-                >
-                  {locked ? 'Сначала предыдущий уровень' : 'Начать учебную партию'}
-                </button>
-              </article>
-            );
-          })}
-        </section>
+        <CheckersCampaignChoices
+          bots={CHECKERS_BOTS}
+          sideChoice={botSideChoice}
+          onSideChoice={setBotSideChoice}
+          unlockedBotRung={document.education.unlockedBotRung}
+          onStart={(botId) => {
+            const side = resolveCheckersBotSideChoice(botSideChoice);
+            if (checkers.startBotGame(botId, side, 'campaign')) setSurface('play');
+          }}
+        />
       </main>
     );
   } else if (surface === 'learning') {
