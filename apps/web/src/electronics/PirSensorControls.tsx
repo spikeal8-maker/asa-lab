@@ -11,7 +11,7 @@ export function PirSensorControls({
       <label className="workbench-toggle-property">
         <span>
           Движение
-          <small>{motionDetected ? 'Объект движется' : 'Нет движения'}</small>
+          <small>{motionDetected ? 'обнаружено' : 'нет'}</small>
         </span>
         <input
           type="checkbox"
