@@ -685,7 +685,7 @@ describe('native local internet tools', () => {
         [],
         'complete',
         true,
-        'Создай сайт про котиков с картинками',
+        'Сгенерируй мне сайт про котиков с картинками реальных котов',
         false,
         provider,
         true,

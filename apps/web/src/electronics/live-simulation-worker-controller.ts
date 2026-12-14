@@ -822,7 +822,7 @@ export class ElectronicsLiveSimulationWorkerController {
       // Use the same bounded host read as every existing dispatch. A timer
       // cannot force advancement to a model time that has not elapsed.
       if (proactive && isCurrent()) this.latestTarget = { requestedHorizonMicroseconds: committed };
-      this.pump();
+      this.pump('reserved-wake');
     });
     if (!cancel) return false;
     if (!ownsIdlePoll() || fired || this.wakeReservation) {
@@ -863,7 +863,7 @@ export class ElectronicsLiveSimulationWorkerController {
     return true;
   }
 
-  private pump(): void {
+  private pump(trigger: 'ordinary' | 'reserved-wake' = 'ordinary'): void {
     const generationId = this.generationId;
     const document = this.canonicalDocument;
     let pendingTarget =
@@ -934,11 +934,16 @@ export class ElectronicsLiveSimulationWorkerController {
         hostHorizon < 0
       )
         return;
+      // A scheduled wake replaces an earlier poll. Its presentation ceiling
+      // may have moved back since reservation, even if rearming is unavailable.
+      // Only ordinary polls accumulate demand. Inputs and continuations have
+      // their own targets and never enter this branch.
+      const currentHorizon = Math.max(0, hostHorizon - this.horizonOffsetMicroseconds);
       pendingTarget = {
-        requestedHorizonMicroseconds: Math.max(
-          pendingTarget.requestedHorizonMicroseconds,
-          hostHorizon - this.horizonOffsetMicroseconds,
-        ),
+        requestedHorizonMicroseconds:
+          trigger === 'reserved-wake'
+            ? currentHorizon
+            : Math.max(pendingTarget.requestedHorizonMicroseconds, currentHorizon),
       };
       this.latestTarget = pendingTarget;
     }

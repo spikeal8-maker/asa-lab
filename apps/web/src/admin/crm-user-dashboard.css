@@ -2,146 +2,224 @@
   display: grid;
   gap: 14px;
   min-width: 0;
-}
-.crm-person-presence {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 32px;
-  padding: 4px 0;
-}
-.crm-person-presence > div {
-  display: grid;
-  gap: 4px;
-}
-.crm-person-presence span,
-.crm-person-kpis dt {
-  color: #5c6e7a;
-  font-size: 12px;
-}
-.crm-person-presence strong {
+  color: var(--cp-text);
   font-size: 14px;
 }
-.crm-person-kpis {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  margin: 0;
-}
-.crm-person-kpis > div,
-.crm-person-chart,
-.crm-person-bottom > section {
-  padding: 12px;
-  border: 1px solid var(--border, #d5dfe7);
-  border-radius: 10px;
-  min-width: 0;
-  background: #fff;
-}
-.crm-person-kpis dd {
-  margin: 6px 0 0;
-  font-size: 24px;
-  font-weight: 700;
-}
-.crm-person-charts {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
+.crm-person-dashboard .cp-dash-top,
 .crm-person-chart header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
+.crm-person-dashboard h3,
+.crm-person-dashboard h4,
+.crm-person-dashboard p {
+  margin: 0;
+}
+.cp-dash-top h3 small {
+  font-size: 12px;
+  color: var(--cp-muted);
+  margin-left: 7px;
+  font-weight: 400;
+}
 .crm-person-dashboard h4 {
   font-size: 14px;
+}
+.crm-person-kpis,
+.cp-class-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-radius: 10px;
+  background: var(--cp-soft);
+  padding: 12px 0;
   margin: 0;
+}
+:is(.crm-person-kpis, .cp-class-stats) > div {
+  padding: 0 14px;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 3px;
+}
+:is(.crm-person-kpis, .cp-class-stats) > div + div {
+  border-left: 1px solid var(--cp-line);
+}
+:is(.crm-person-kpis, .cp-class-stats) dt {
+  font-size: 12px;
+  color: var(--cp-muted);
+  line-height: 1.3;
+}
+:is(.crm-person-kpis, .cp-class-stats) dd {
+  font-size: 21px;
+  color: var(--cp-text);
+  font-weight: 650;
+  margin: 0;
+  line-height: 1.1;
+}
+.crm-person-charts,
+.crm-person-bottom {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  min-width: 0;
+}
+.crm-person-chart {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--cp-line);
+  border-radius: 10px;
+  position: relative;
+  --plot: #007eb3;
+}
+.crm-person-chart:has(.crm-person-line-aiRequests) {
+  --plot: #8860cd;
 }
 .crm-person-chart svg {
   display: block;
   width: 100%;
-  margin-top: 8px;
   overflow: visible;
 }
-.crm-person-scale,
+.crm-person-chart header strong {
+  font-size: 14px;
+  color: var(--plot);
+}
+.crm-person-chart .crm-person-scale,
+.crm-person-dates {
+  font-size: 12px;
+  color: var(--cp-muted);
+}
 .crm-person-dates {
   display: flex;
   justify-content: space-between;
-  gap: 8px;
-  color: #637782;
-  font-size: 12px;
-}
-.crm-person-scale {
-  margin-top: 6px;
-}
-.crm-person-dates {
-  margin-top: -8px;
-  padding-left: 7.4%;
-  padding-right: 3.2%;
+  padding-left: 4%;
+  margin-top: -6px;
 }
 .crm-person-grid {
-  stroke: #e1e8ee;
+  stroke: var(--cp-line);
 }
 .crm-person-line {
+  stroke: var(--plot);
   fill: none;
-  stroke: #0877b3;
   stroke-width: 2;
 }
-.crm-person-line-aiRequests {
-  stroke: #7b55bc;
-}
 .crm-person-chart circle {
-  fill: #0877b3;
+  fill: var(--plot);
+  cursor: crosshair;
+  stroke: transparent;
+  stroke-width: 7;
+  paint-order: stroke;
 }
-.crm-person-chart circle:focus-visible {
-  outline: 2px solid #0877b3;
-  outline-offset: 2px;
-}
-.crm-person-bottom {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  gap: 12px;
+.crm-person-chart circle[data-selected='true'] {
+  stroke: color-mix(in srgb, var(--plot) 20%, transparent);
 }
 .crm-person-actions ol {
   list-style: none;
   padding: 0;
   margin: 10px 0 0;
-  display: grid;
-  gap: 8px;
 }
-.crm-person-actions li span {
+.crm-person-actions li {
+  border-left: 2px solid var(--cp-line);
+  margin-left: 4px;
+  position: relative;
+  padding: 0 0 12px 12px;
   font-size: 13px;
-  overflow-wrap: anywhere;
 }
-.crm-person-actions small {
+.crm-person-actions li:last-child {
+  padding-bottom: 0;
+}
+.crm-person-actions li::before {
+  content: '';
+  position: absolute;
+  top: 5px;
+  left: -4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cp-blue);
+}
+.crm-person-actions small,
+.crm-person-dashboard p {
   display: block;
-  color: #637782;
-  margin-top: 3px;
-}
-.crm-person-rating > strong {
-  display: block;
-  font-size: 24px;
-  margin-top: 12px;
-}
-.crm-person-rating p,
-.crm-person-rating small,
-.crm-person-chart small,
-.crm-person-coverage {
+  color: var(--cp-muted);
   font-size: 12px;
-  color: #637782;
-  overflow-wrap: anywhere;
+  margin: 4px 0 0;
 }
-.crm-person-coverage summary {
-  cursor: pointer;
+.crm-person-rating {
+  font-size: 13px;
+  display: grid;
+  gap: 6px;
+  align-content: start;
 }
-.crm-person-state {
-  padding: 16px;
+.crm-person-rating strong {
+  font-size: 22px;
 }
 @media (max-width: 620px) {
-  .crm-person-kpis {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .crm-person-dashboard {
+    gap: 12px;
   }
   .crm-person-charts,
   .crm-person-bottom {
     grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
   }
+  .crm-person-chart {
+    padding: 10px;
+  }
+  .crm-person-chart svg {
+    max-height: 100px;
+  }
+  :is(.crm-person-kpis, .cp-class-stats) > div {
+    padding: 0 6px;
+  }
+  :is(.crm-person-kpis, .cp-class-stats) dt {
+    font-size: 11px;
+  }
+  :is(.crm-person-kpis, .cp-class-stats) dd {
+    font-size: 18px;
+  }
+}
+@media (max-width: 370px) {
+  .crm-person-kpis,
+  .cp-class-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 10px;
+  }
+}
+
+.crm-person-axis {
+  font-size: 12px;
+  fill: var(--cp-muted);
+}
+.crm-person-chart svg {
+  overflow: visible;
+}
+
+.crm-person-dashboard .cp-period-button {
+  margin-left: auto;
+  padding: 6px 9px;
+  min-height: 34px;
+  border: 1px solid var(--cp-line, #ccd6e2);
+  background: var(--cp-soft);
+  border-radius: 8px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.crm-person-dashboard .cp-dash-top,
+.crm-person-dashboard .aia-period {
+  flex-wrap: wrap;
+}
+.crm-person-dashboard .aia-period {
+  min-width: 0;
+  gap: 6px;
+}
+.crm-person-dashboard .aia-period label {
+  min-width: 0;
+  max-width: 100%;
+}
+.crm-person-dashboard .aia-period input {
+  min-width: 0;
+  max-width: 100%;
 }

@@ -1,0 +1,424 @@
+.crq,
+.crm-classes {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  color: var(--cp-text);
+  font-size: 14px;
+  align-content: start;
+}
+.crq:not(.crq-compact) {
+  padding-block: 10px;
+}
+.crq > header,
+.crm-classes > header,
+.crq > footer,
+.crq-controls,
+.crq-detail > footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.crq > header,
+.crm-classes > header {
+  margin-bottom: 5px;
+}
+.crq h3,
+.crm-classes h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.crq.crq-compact h3 {
+  font-size: 14px;
+}
+.crq :is(small, footer),
+.crm-classes small {
+  font-size: 12px;
+  color: var(--cp-muted);
+}
+.crq-controls {
+  gap: 4px;
+}
+.crq-controls :is(select, button),
+.crm-classes > header > button,
+.crm-class-work button,
+.cp-class-link {
+  border: 1px solid var(--cp-line);
+  border-radius: 8px;
+  background: var(--cp-base);
+  min-height: 34px;
+  width: auto;
+  padding: 5px 10px;
+  color: var(--cp-blue);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.crq-controls button:disabled {
+  opacity: 0.5;
+}
+.crq-item {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  border-top: 1px solid var(--cp-line);
+  padding: 4px 0;
+}
+.crq-item.single {
+  grid-template-columns: minmax(0, 1fr);
+}
+.crq-item .crq-person,
+.crq-item .crq-body {
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 10px;
+  cursor: pointer;
+  padding: 9px 10px;
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  color: var(--cp-text);
+  border-radius: 8px;
+}
+.crq-item button:is(.crq-body, .crq-person):hover,
+.crq-body[aria-expanded='true'] {
+  background: var(--cp-soft);
+}
+.crq-item .crq-person strong {
+  color: var(--cp-blue);
+}
+.crq-person > span:last-child,
+.crq-chat {
+  min-width: 0;
+  flex: 1;
+}
+.crq-item :is(.crq-person, .crq-body) :is(strong, small) {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  line-height: 1.55;
+}
+.crq-chat small span {
+  margin-left: 12px;
+}
+.crq-kind,
+.cp-class-symbol {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  background: var(--cp-tint);
+  color: var(--cp-blue);
+  border-radius: 9px;
+}
+.crq-item .cp-state {
+  font-size: 12px;
+  padding: 4px 8px;
+  flex: none;
+}
+.crq-detail {
+  grid-column: 1/-1;
+  min-width: 0;
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.crq-detail section {
+  padding: 10px 12px;
+  max-width: 94%;
+  min-width: 0;
+  border-radius: 12px 12px 12px 2px;
+  background: var(--cp-soft);
+  justify-self: start;
+}
+.crq-detail section:first-child {
+  justify-self: end;
+  background: var(--cp-tint);
+  border-radius: 12px 12px 2px 12px;
+}
+.crq-detail section strong {
+  color: var(--cp-blue);
+  font-size: 12px;
+}
+.crq-detail p {
+  white-space: pre-wrap;
+  line-height: 1.5;
+  margin: 2px 0 0;
+  font-size: 14px;
+  max-height: 28rem;
+  overflow: auto;
+}
+.crq-detail img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: 420px;
+  object-fit: contain;
+  border-radius: 8px;
+}
+.crq-detail > footer {
+  justify-content: flex-start;
+  gap: 12px;
+}
+.crq-detail > footer .cp-icon-button {
+  margin-left: auto;
+}
+.crq-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.crq-files > .crq-file > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 13px;
+  background: var(--cp-soft);
+  border-radius: 7px;
+  padding: 7px 10px;
+}
+.crm-classes article {
+  border: 1px solid var(--cp-line);
+  border-radius: 12px;
+  min-width: 0;
+}
+.crm-classes .crm-class-title {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 12px;
+  text-align: left;
+  width: 100%;
+  min-width: 0;
+  cursor: pointer;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--cp-base);
+  font: inherit;
+  color: inherit;
+}
+.crm-classes article[data-open='true'] .crm-class-title,
+.crm-classes .crm-class-title:hover {
+  background: var(--cp-soft);
+}
+.crm-class-title strong {
+  font-size: 15px;
+}
+.crm-class-title small,
+.crm-class-work small {
+  display: block;
+  margin-top: 3px;
+}
+.crm-class-body {
+  padding: 14px;
+  min-width: 0;
+}
+.crm-class-body .cp-class-stats {
+  background: transparent;
+  padding: 4px 0 14px;
+  border-bottom: 1px solid var(--cp-line);
+  border-radius: 0;
+}
+.crm-class-body h4 {
+  margin: 18px 0 8px;
+  font-size: 14px;
+  color: var(--cp-text);
+}
+.crm-class-work {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--cp-line);
+}
+.crm-class-work:has([aria-label='Сохранённые данные проекта']) > div:last-child {
+  grid-column: 1/-1;
+}
+.crm-class-work:has([aria-label='Сохранённые данные проекта']) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.crm-class-body ol {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.crm-class-body li {
+  font-size: 13px;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  line-height: 1.5;
+  margin: 6px 0;
+}
+.crm-class-body time {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--cp-muted);
+  flex: none;
+}
+.crm-class-body .cp-class-link {
+  background: var(--cp-tint);
+  border: 0;
+  margin: 6px 0 8px;
+}
+.crm-class-body .crm-full-card {
+  padding: 10px 0;
+  min-width: 0;
+}
+@media (max-width: 680px) {
+  .crq-item {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 6px;
+  }
+  .crq-item .crq-person {
+    padding: 6px;
+  }
+  .crq-item .crq-person > span:last-child {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .crq-item .crq-person .cp-avatar {
+    width: 26px;
+    height: 26px;
+    font-size: 10px;
+  }
+  .crq-item .crq-body {
+    padding: 8px 6px;
+  }
+  .crq-kind {
+    display: none;
+  }
+  .crq-detail {
+    padding: 8px 2px;
+  }
+  .crq-item .cp-state {
+    font-size: 11px;
+  }
+  .crq h3 {
+    font-size: 14px;
+  }
+  .crq-controls :is(button, select) {
+    min-height: 36px;
+    padding: 5px 7px;
+  }
+  .crm-classes .crm-class-title {
+    display: flex;
+    gap: 9px;
+    align-items: center;
+    padding: 11px;
+  }
+  .crm-class-title > span:nth-child(2) {
+    flex: 1;
+    min-width: 0;
+  }
+  .crm-class-title .cp-state {
+    display: none;
+  }
+  .crm-class-title > span:nth-child(2) small {
+    overflow-wrap: anywhere;
+  }
+  .crm-class-title .cp-link {
+    padding: 0 2px;
+    font-size: 12px;
+  }
+  .crm-class-body {
+    padding: 10px;
+  }
+  .crm-class-work {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  .crm-class-work > div:last-child {
+    grid-column: 1/-1;
+  }
+  .crm-class-body li {
+    display: grid;
+    gap: 2px;
+  }
+  .crm-class-body li time {
+    order: 2;
+  }
+  .crm-class-body .cp-class-link {
+    width: 100%;
+  }
+}
+.crm-project-filter {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.crm-project-filter select {
+  max-width: 100%;
+  border: 1px solid #8797aa;
+}
+.crm-inspect {
+  padding: 16px;
+  border: 1px solid #8797aa;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+  scroll-margin-block: 82px;
+}
+.crm-inspect .crm-project-preview {
+  display: block;
+  max-height: 48vh;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.crq-file {
+  min-width: 0;
+  max-width: 100%;
+}
+.crq-file:has(button[aria-expanded='true']) {
+  width: 100%;
+}
+.crq-file button {
+  font: inherit;
+  color: var(--cp-accent, #1267a3);
+  background: var(--cp-soft, #f1f5fa);
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+  padding: 7px 10px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.crq-file pre {
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  padding: 12px;
+  background: var(--cp-soft, #f1f5fa);
+  border-radius: 8px;
+}
+.crq-file iframe {
+  border: 0;
+  width: 100%;
+  height: min(55vh, 480px);
+  background: white;
+}
+.crq-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+  font-size: 13px;
+}

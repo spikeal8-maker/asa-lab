@@ -5,6 +5,7 @@ import { EMPTY_DOCUMENT } from '../contexts/electronics/domain/document';
 import { createInitialRoboticsProject } from '../contexts/robotics/domain/document';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fixture, classId } from './fixtures/classroom-owner';
+import { expectFullCodePane, savedButtonCircuit } from './fixtures/electronics-preview';
 import { classroomTextDefects } from './classroom-readable-text';
 
 // Visual acceptance of the built React application. All data below is synthetic;
@@ -453,6 +454,46 @@ test('classroom name search filters cards without changing the teacher totals', 
   await expect(totalClasses).toHaveText('23');
 });
 
+function savedCircuit(): ClassroomElectronicsSimulation['simulation'] {
+  return {
+    schemaVersion: 3,
+    status: 'simulation',
+    viewerFamily: 'electronics',
+    capabilities: { readOnly: true, interactive: true, download: false },
+    solverIterations: 24,
+    components: [
+      {
+        id: 'battery',
+        kind: 'source',
+        componentTypeId: 'battery-3v',
+        pinIds: ['positive', 'negative'],
+        position: { x: 0, y: 0 },
+        value: 3,
+      },
+      {
+        id: 'resistor',
+        kind: 'resistor',
+        componentTypeId: 'resistor-axial',
+        pinIds: ['lead-1', 'lead-2'],
+        position: { x: 120, y: 0 },
+        value: 330,
+      },
+    ],
+    connections: [
+      {
+        id: 'w1',
+        from: { componentId: 'battery', terminal: 'positive' },
+        to: { componentId: 'resistor', terminal: 'lead-1' },
+      },
+      {
+        id: 'w2',
+        from: { componentId: 'battery', terminal: 'negative' },
+        to: { componentId: 'resistor', terminal: 'lead-2' },
+      },
+    ],
+  };
+}
+
 for (const width of [320, 390, 1440]) {
   test(`teacher copies the authorized exact version and opens it privately at ${width}px`, async ({
     page,
@@ -473,23 +514,12 @@ for (const width of [320, 390, 1440]) {
     const source = assigned
       ? { kind: 'submission', attemptId, submissionId, projectVersionId }
       : { kind: 'free', revision: 6 };
+    const savedElectronics = savedButtonCircuit(projectId, 6);
     const document = assigned
       ? { ...createEmptyThreeDDocument(), nodes: [createThreeDNode('box', 'copy-box')] }
       : robotics
         ? createInitialRoboticsProject()
-        : {
-            ...EMPTY_DOCUMENT,
-            components: [
-              {
-                id: 'copy-board',
-                kind: 'visual',
-                componentTypeId: 'arduino-uno',
-                variantId: 'arduino-uno',
-                position: { x: 80, y: 80 },
-                value: 0,
-              },
-            ],
-          };
+        : savedElectronics.document;
     const root = `/api/classrooms/${classId}`;
     const projectPath = `${root}/observation/learners/${pupil.id}/projects/${projectId}`;
     const copyPath = `${projectPath}/private-copy`;
@@ -544,7 +574,16 @@ for (const width of [320, 390, 1440]) {
         });
       if (url.pathname === projectPath + '/free-preview')
         return route.fulfill({
-          json: { projectId, revision: 6, moduleKey, document, preview: null },
+          json: {
+            projectId,
+            revision: 6,
+            moduleKey,
+            document,
+            preview: null,
+            ...(moduleKey === 'electronics'
+              ? { electronicsSimulation: savedElectronics.electronicsSimulation }
+              : {}),
+          },
         });
       if (url.pathname === projectPath + '/review')
         return route.fulfill({
@@ -616,23 +655,27 @@ for (const width of [320, 390, 1440]) {
     const card = page.getByRole('button', { name: 'Предпросмотр работы ' + title });
     const tile = card.locator('..');
     const openEditor = tile.locator('.classroom-work-card-editor');
+    await expect(openEditor).toBeVisible();
+    await expect(openEditor).toHaveCSS('opacity', '1');
     await card.focus();
     await expect(openEditor).toHaveCSS('opacity', '1');
     await expect
       .poll(() =>
         tile.evaluate((element) => {
-          const picture = element
-            .querySelector('.classroom-work-card-picture')
+          const preview = element
+            .querySelector('.classroom-work-card-preview')
             ?.getBoundingClientRect();
           const action = element
             .querySelector('.classroom-work-card-editor')
             ?.getBoundingClientRect();
           return Boolean(
-            picture &&
+            preview &&
             action &&
-            action.height > 0 &&
-            action.top >= picture.top &&
-            action.bottom <= picture.bottom,
+            action.height >= 44 &&
+            action.top >= preview.bottom - 1 &&
+            action.bottom <= element.getBoundingClientRect().bottom + 1 &&
+            action.left >= preview.left - 1 &&
+            action.right <= preview.right + 1,
           );
         }),
       )
@@ -654,8 +697,27 @@ for (const width of [320, 390, 1440]) {
     allowed = true;
     await card.press('Enter');
     await expect(copyAction).toBeVisible();
-    await expect(dialog.getByRole('button', { name: 'Открыть в редакторе' })).toBeVisible();
+    const dialogEditor = dialog.getByRole('button', { name: 'Открыть в редакторе' });
+    await expect(dialogEditor).toBeVisible();
+    const dismiss = dialog.getByRole('button', { name: 'Закрыть', exact: true });
+    await dismiss.press('Shift+Tab');
+    await expect(dialogEditor).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(dismiss).toBeFocused();
     if (assigned) await expect(dialog.getByRole('button', { name: 'Оценить сдачу' })).toBeVisible();
+    if (moduleKey === 'electronics') {
+      await expect(
+        dialog.locator('.work-preview-head').getByRole('button', { name: 'Перезапустить схему' }),
+      ).toBeInViewport();
+      await expect(dialog.getByTestId('public-electronics-wire')).toHaveCount(5);
+      await expect(dialog.getByTestId('public-input-b')).toBeVisible();
+      await dialog.getByRole('button', { name: 'Код', exact: true }).click();
+      await expectFullCodePane(dialog.locator('.public-electronics-code'));
+      await dialog.getByRole('button', { name: 'Закрыть программу' }).click();
+      await expect(dialog.getByTestId('classroom-electronics-start')).toHaveAccessibleName(
+        'Остановить',
+      );
+    }
     try {
       await copyAction.press('Enter');
       await expect(dialog.getByRole('button', { name: 'Копируем…' })).toHaveAttribute(
@@ -1472,43 +1534,7 @@ test('exact submitted project review keeps 3D, Arduino and Electronics playback 
   electronicsSimulation = {
     submissionId: submission,
     projectVersionId: version,
-    simulation: {
-      schemaVersion: 3,
-      status: 'simulation',
-      viewerFamily: 'electronics',
-      capabilities: { readOnly: true, interactive: true, download: false },
-      solverIterations: 24,
-      components: [
-        {
-          id: 'battery',
-          kind: 'source',
-          componentTypeId: 'battery-3v',
-          pinIds: ['positive', 'negative'],
-          position: { x: 0, y: 0 },
-          value: 3,
-        },
-        {
-          id: 'resistor',
-          kind: 'resistor',
-          componentTypeId: 'resistor-axial',
-          pinIds: ['lead-1', 'lead-2'],
-          position: { x: 120, y: 0 },
-          value: 330,
-        },
-      ],
-      connections: [
-        {
-          id: 'w1',
-          from: { componentId: 'battery', terminal: 'positive' },
-          to: { componentId: 'resistor', terminal: 'lead-1' },
-        },
-        {
-          id: 'w2',
-          from: { componentId: 'battery', terminal: 'negative' },
-          to: { componentId: 'resistor', terminal: 'lead-2' },
-        },
-      ],
-    },
+    simulation: savedCircuit(),
   };
   const playbackRequests: string[] = [];
   page.on('request', (request) => {
@@ -1524,27 +1550,26 @@ test('exact submitted project review keeps 3D, Arduino and Electronics playback 
       playbackRequests.push(request.method() + ' ' + path);
   });
 
-  await cell.click();
-  await expect(fixed).toHaveText(version);
   const toggle = detail.getByRole('button', { name: /^(Открыть|Скрыть) симуляцию$/ });
   const playback = detail.getByRole('region', { name: 'Сданная электрическая схема' });
   const start = playback.getByTestId('classroom-electronics-start');
   const stage = playback.getByTestId('public-electronics-scene');
   const isSimulationWorker = (worker: { url(): string }) =>
     worker.url().includes('simulation.worker');
-  const launch = async () => {
+  const launch = async (open: () => Promise<void>) => {
     const pending = page.waitForEvent('worker', { predicate: isSimulationWorker });
-    await start.click();
+    await open();
     const worker = await pending;
     return { closed: new Promise<void>((resolve) => worker.once('close', resolve)) };
   };
 
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(playback).toHaveCount(0);
-  await expect(detail.getByLabel('Точный снимок сданной работы')).toBeVisible();
-  await toggle.press('Enter');
-  await expect(playback).toBeVisible();
   expect(page.workers().filter(isSimulationWorker)).toHaveLength(0);
+  const workerForBlur = await launch(() => cell.click());
+  await expect(fixed).toHaveText(version);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(playback).toBeVisible();
+  expect(page.workers().filter(isSimulationWorker)).toHaveLength(1);
   for (const width of [1440, 1024, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     const bounds = (await stage.boundingBox())!;
@@ -1572,31 +1597,27 @@ test('exact submitted project review keeps 3D, Arduino and Electronics playback 
     await playback.screenshot({ path: out + '/exact-electronics-review-' + width + '.png' });
   }
 
-  const workerForBlur = await launch();
   await expect(page.locator('html')).toHaveAttribute(
     'data-solved-playback-session',
     'classroom-submission:' + submission + ':' + version,
   );
-  await expect(start).toHaveText('Остановить');
+  await expect(start).toHaveAccessibleName('Остановить');
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   await workerForBlur.closed;
-  await expect(start).toHaveText('Запустить');
+  await expect(start).toHaveAccessibleName('Запустить');
   await expect(playback.getByRole('status').filter({ hasText: 'потере фокуса' })).toBeVisible();
 
-  const workerForEscape = await launch();
+  const workerForEscape = await launch(() => start.click());
   await stage.press('Escape');
   await workerForEscape.closed;
   await expect(toggle).toBeFocused();
   await expect(playback).toHaveCount(0);
   await expect(detail.getByLabel('Точный снимок сданной работы')).toBeVisible();
 
-  await toggle.click();
-  const workerForAttemptSwitch = await launch();
+  const workerForAttemptSwitch = await launch(() => toggle.click());
   await detail.getByLabel('Попытка', { exact: true }).selectOption(nextAttempt);
   await workerForAttemptSwitch.closed;
   await expect(fixed).toHaveText(nextVersion);
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await toggle.click();
   await expect(
     detail.getByRole('status').filter({ hasText: 'Симуляция этой сдачи недоступна.' }),
   ).toBeVisible();
@@ -1611,8 +1632,10 @@ test('exact submitted project review keeps 3D, Arduino and Electronics playback 
   payload = { ...circuit, components: noCode };
   await cell.click();
   await expect(fixed).toHaveText(version);
-  await expect(detail.getByLabel('Точный снимок сданной работы')).toBeVisible();
+  await expect(playback).toBeVisible();
   await expect(sourceDisclosure).toHaveCount(0);
+  await toggle.click();
+  await expect(detail.getByLabel('Точный снимок сданной работы')).toBeVisible();
 
   await detail.getByRole('button', { name: 'Закрыть проверку' }).click();
   const savedWorkspace = {
@@ -1678,7 +1701,7 @@ test('exact submitted project review keeps 3D, Arduino and Electronics playback 
     simulation: { ...electronicsSimulation.simulation, components: [savedBoard], connections: [] },
   };
   await cell.click();
-  await toggle.click();
+  await expect(playback).toBeVisible();
   const showBlocks = playback.getByRole('button', { name: 'Блоки', exact: true });
   await expect(showBlocks).toHaveAttribute('aria-expanded', 'false');
   await expect(playback.locator('pre')).toHaveCount(0);
@@ -1868,6 +1891,15 @@ test('refreshing a reclassified classroom card retires its previous project prev
   const frozen = dialog.getByRole('region', { name: 'Сданная 3D-модель' });
   await card.click();
   await expect(free).toHaveAttribute('data-ready', 'true');
+  const dismiss = dialog.getByRole('button', { name: 'Закрыть', exact: true });
+  const openEditor = dialog.getByRole('button', { name: 'Открыть в редакторе', exact: true });
+  await expect(dismiss).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(openEditor).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(dismiss).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('button', { name: 'Повернуть модель влево' })).toBeFocused();
   const unexpected: string[] = [];
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname;
@@ -1906,6 +1938,94 @@ test('refreshing a reclassified classroom card retires its previous project prev
     finishSubmission();
   }
 });
+
+for (const [path, width] of [
+  ['home', 390],
+  ['projects', 1440],
+] as const) {
+  test(`own circuit starts in the ${path} preview with no edit or save requests`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await fixture(page, 2);
+    const project = {
+      id: '10000000-0000-4000-8000-000000000057',
+      moduleKey: 'electronics',
+      title: 'Батарея и резистор',
+      scope: 'personal',
+      classroomId: null,
+      status: 'active',
+      updatedAt: '2026-10-10T12:00:00Z',
+      createdAt: '2026-10-10T12:00:00Z',
+      preview: null,
+      snapshotRevision: null,
+      copiedFrom: null,
+    };
+    const simulation = savedCircuit();
+    const reads: string[] = [],
+      writes: string[] = [];
+    await page.route(/\/api\/projects(?:[/?]|$)/, (route) => {
+      const request = route.request(),
+        url = new URL(request.url());
+      if (request.method() !== 'GET') writes.push(request.method() + ' ' + url.pathname);
+      if (url.pathname === '/api/projects') {
+        const moduleKey = url.searchParams.get('module');
+        return route.fulfill({
+          json: { items: !moduleKey || moduleKey === 'electronics' ? [project] : [] },
+        });
+      }
+      if (url.pathname === `/api/projects/${project.id}/preview`) {
+        reads.push(request.method());
+        return route.fulfill({
+          json: {
+            projectId: project.id,
+            moduleKey: project.moduleKey,
+            revision: 6,
+            preview: null,
+            document: {
+              ...EMPTY_DOCUMENT,
+              components: simulation.components,
+              connections: simulation.connections,
+            },
+            electronicsSimulation: { projectId: project.id, revision: 6, simulation },
+          },
+        });
+      }
+      return route.fallback();
+    });
+    await page.goto('/#/' + path);
+    const card = page.getByRole('button', { name: 'Предпросмотр работы ' + project.title });
+    await expect(card).toBeVisible();
+    expect(reads).toEqual([]);
+    await card.click();
+    const dialog = page.getByRole('dialog', { name: 'Работа: ' + project.title });
+    const controls = dialog
+      .locator('.work-preview-head')
+      .getByRole('toolbar', { name: 'Просмотр схемы' });
+    await expect(controls.getByRole('button', { name: 'Перезапустить схему' })).toBeInViewport();
+    await expect(controls.getByRole('button', { name: 'Остановить' })).toBeVisible();
+    const scene = dialog.getByTestId('public-electronics-scene');
+    const box = await scene.getAttribute('viewBox');
+    await scene.hover();
+    await page.mouse.wheel(0, -190);
+    await expect(scene).not.toHaveAttribute('viewBox', box!);
+    const zoom = await scene.getAttribute('viewBox');
+    await controls.getByRole('button', { name: 'Перезапустить схему' }).click();
+    await expect(scene).toHaveAttribute('viewBox', zoom!);
+    await scene.press('Home');
+    await expect(scene).toHaveAttribute('viewBox', box!);
+    expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await expect(dialog.getByRole('link', { name: 'Открыть в редакторе' })).toBeVisible();
+    await dialog.screenshot({ path: out + '/electronics-' + path + '-' + width + '.png' });
+    await scene.press('Escape');
+    await expect(card).toBeFocused();
+    await expect
+      .poll(() => page.workers().filter((w) => w.url().includes('simulation.worker')).length)
+      .toBe(0);
+    expect(reads).toEqual(['GET']);
+    expect(writes).toEqual([]);
+  });
+}
 
 for (const width of [320, 390, 1024, 1440]) {
   test(`own work opens its saved model without entering the editor at ${width}px`, async ({

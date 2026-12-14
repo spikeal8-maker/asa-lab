@@ -8,7 +8,7 @@ import type { ElectronicsTimedState } from '../contexts/electronics/engine';
 import type { SimulationTimedAdvancePayload } from '../apps/web/src/electronics/simulation-worker-protocol';
 import type { ArduinoRuntimeState } from '../contexts/electronics/domain/arduino-program-runtime';
 import { collectBrowserFailures } from './browser-failures';
-import { loginWithOrganization } from './organization-login';
+import { isolateOptionalMaxSdk, loginWithOrganization } from './organization-login';
 import { e2eAdminPool, seedTeacher, type SeededTeacher } from './seed';
 
 const serialSketch = `void setup() {
@@ -2637,6 +2637,7 @@ for (const kind of ['serial', 'gpio'] as const) {
     const failures = collectBrowserFailures(page, { allowAnonymousSessionProbe: true });
     await page.setViewportSize({ width: 1600, height: 1000 });
     await observeRealWorkerAndUi(page);
+    await isolateOptionalMaxSdk(page.context());
     await loginWithOrganization(page, teacher);
     const origin = new URL(page.url()).origin;
     const created = await page.context().request.post('/api/projects', {
@@ -2712,6 +2713,7 @@ for (const kind of ['serial', 'gpio'] as const) {
     expect(originalAfterRun.draft.revision).toBe(after.draft.revision);
     const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
     try {
+      await isolateOptionalMaxSdk(context);
       const reopened = await context.newPage();
       const reopenFailures = collectBrowserFailures(reopened, { allowAnonymousSessionProbe: true });
       await observeRealWorkerAndUi(reopened);
@@ -4084,6 +4086,7 @@ test('Owner Arduino Blockly: visible default wait edits 100/50/1 ms, real light 
   await page.setViewportSize({ width: 1600, height: 1000 });
   await observeOwnerTemporal(page);
   const failures = collectBrowserFailures(page, { allowAnonymousSessionProbe: true });
+  await isolateOptionalMaxSdk(page.context());
   await loginWithOrganization(page, teacher);
   const origin = new URL(page.url()).origin;
   const created = await page.context().request.post('/api/projects', {
@@ -4309,6 +4312,7 @@ test('Owner Arduino Blockly: visible default wait edits 100/50/1 ms, real light 
     expect((await read()).draft).toEqual(saved.draft);
     const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
     try {
+      await isolateOptionalMaxSdk(context);
       await context.addCookies(await page.context().cookies());
       const reopened = await context.newPage();
       await reopened.goto(`${origin}/#/home/${id}`);

@@ -103,6 +103,10 @@ export type FieldCatalogItem = {
   can?: CanPresetId;
   fill?: CanFillId;
   box?: CubePresetId;
+  /** Counter-clockwise field yaw of an unplaced variant, never written to the catalogue. */
+  headingRadians?: number;
+  editLocked?: boolean;
+  fixed?: boolean;
   studio?: StudioFieldObject;
 };
 
@@ -209,6 +213,32 @@ const STUDIO_FIELD_CATALOG: readonly FieldCatalogItem[] = [
   studioCan(330, true, '#e5b56c'),
   studioCan(500, false, '#9dbacf'),
   studioCan(500, true, '#dd9d84'),
+  studioRect('wall', 'ramp-30', 'Заезд / съезд · 30 см', 300, 300, 30, 400, '#f4f4ee', 'plastic'),
+  studioRect('wall', 'platform-30', 'Подиум · 30 × 30 см', 300, 300, 30, 500, '#f4f4ee', 'plastic'),
+  studioRect('wall', 'pedestal-10', 'Коробка · 10 × 10 см', 100, 100, 60, 180, '#d6c3a0', 'paper'),
+  studioRect('wall', 'hill-30', 'Подъём и спуск · 30 см', 300, 300, 20, 400, '#f4f4ee', 'plastic'),
+  studioRect(
+    'wall',
+    'arch-garage',
+    'Арка · въезд в гараж',
+    300,
+    120,
+    200,
+    500,
+    '#f4f4ee',
+    'plastic',
+  ),
+  studioRect(
+    'box',
+    'cup-inverted',
+    'Кофейная чашка · вверх дном',
+    102,
+    72,
+    55,
+    180,
+    '#d9d9ce',
+    'clay',
+  ),
   studioRect('box', 'brick-solid', 'Керамический кирпич', 250, 120, 65, 3510, '#b56f54', 'clay'),
   studioRect('box', 'book-a4', 'Альбом · A4', 210, 297, 12, 320, '#af806e', 'paper'),
   studioRect('box', 'book-pocket', 'Карманная книга', 105, 165, 26, 220, '#768c77', 'paper'),
@@ -280,6 +310,8 @@ export function buildCatalogWall(id: string, position: RoboticsPoint, variant?: 
   if (!variant || spec?.kind !== 'wall') return wall;
   return {
     ...wall,
+    ...(variant.headingRadians !== undefined && { headingRadians: variant.headingRadians }),
+    ...(variant.editLocked && { editLocked: true }),
     label: variant.label,
     widthMeters: spec.widthMm / 1000,
     heightMeters: spec.depthMm / 1000,
@@ -296,6 +328,7 @@ export function buildCatalogBall(id: string, position: RoboticsPoint, variant?: 
     const material = materials[spec.appearance.material];
     return {
       ...ball,
+      ...(variant.editLocked && { editLocked: true }),
       label: variant.label,
       appearance: spec.appearance,
       radiusMeters: spec.diameterMm / 2000,
@@ -321,6 +354,8 @@ export function buildCatalogBody(
     const material = materials[spec.appearance.material];
     const common = {
       ...body,
+      ...(variant.headingRadians !== undefined && { headingRadians: variant.headingRadians }),
+      ...(variant.editLocked && { editLocked: true }),
       label: variant.label,
       appearance: spec.appearance,
       heightMeters: spec.heightMm / 1000,
@@ -334,6 +369,7 @@ export function buildCatalogBody(
     return {
       ...common,
       kind: 'box' as const,
+      ...(variant.fixed && { fixed: true }),
       widthMeters: spec.widthMm / 1000,
       depthMeters: spec.depthMm / 1000,
     };

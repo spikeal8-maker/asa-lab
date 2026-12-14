@@ -50,9 +50,12 @@ export type {
   AiCloudCatalogModel,
   AiGenerationPolicy,
   AiGenerationPolicyUpdate,
+  AiSystemPromptUpdate,
 } from './ai-generation-policy.js';
 export { adminDashboardDateBounds, moscowDateKey } from './admin-dashboard-period.js';
 export type { AdminDashboardPeriod, AdminDashboardRange } from './admin-dashboard-period.js';
+export type { AiAnalytics } from './ai-analytics.js';
+export { aiPeriodValid, aiModelValid, isAiAnalytics } from './ai-analytics.js';
 export type { AiDashboardUsage, AiUsageOverview, AiUsageTokenTotal } from './ai-usage-overview.js';
 export type {
   AiWebSearchMode,
@@ -78,6 +81,7 @@ export {
   ELECTRONICS_DISPLAY_LIMITS,
   PUBLIC_ELECTRONICS_PROPERTIES,
   PUBLIC_ELECTRONICS_EDITOR_PROPERTIES,
+  publicElectronicsDeviceInputs,
   validatePublicProjectDisplayArtifact,
   validateClassroomElectronicsSimulation,
   validateClassroomFreeElectronicsSimulation,
@@ -163,6 +167,7 @@ export { AI_IMAGE_RECIPES, AI_IMAGE_LEGACY_RECIPES } from './ai-image-generation
 export type { AiImageRecipe } from './ai-image-generation.js';
 export {
   AI_TEXT_UNAVAILABLE,
+  isAiChatNotice,
   AI_IMAGE_UNAVAILABLE,
   AI_SEARCH_UNAVAILABLE,
   aiPublicErrorMessage,

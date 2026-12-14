@@ -1,6 +1,9 @@
 import {
   Box3,
+  EdgesGeometry,
   Line,
+  LineBasicMaterial,
+  LineSegments,
   MathUtils,
   Mesh,
   Scene,
@@ -30,7 +33,8 @@ interface Instance {
   release?: () => void;
   assembly?: StudioAssemblyDocument;
   pose?: (value: StudioAssemblyDocument) => void;
-  spin?: (left: number, right: number) => void;
+  lift?: number | undefined;
+  spin?: (left: number, right: number, lift?: number) => void;
   stamp: number | undefined;
   rpm: [number, number];
   angle: [number, number];
@@ -152,7 +156,26 @@ function release(sourceModel: Object3D) {
 function loadTemplate(url: string) {
   const cached = templates.get(url);
   if (cached) return cached;
-  const pending = loader.loadAsync(url).then((gltf) => gltf.scene);
+  const pending = loader.loadAsync(url).then(({ scene }) => {
+    // The fitted exports keep coloured faces only. Restore Studio's CAD creases
+    // once per loaded level. Both views share the same buffers and material.
+    const ink = new LineBasicMaterial({
+      color: 0x233349,
+      transparent: true,
+      opacity: 0.66,
+      depthWrite: false,
+    });
+    const meshes: Mesh[] = [];
+    scene.traverse((node) => {
+      if (node instanceof Mesh) meshes.push(node);
+    });
+    for (const mesh of meshes) {
+      const edges = new LineSegments(new EdgesGeometry(mesh.geometry, 37), ink);
+      edges.name = 'studio-cad-edges';
+      mesh.add(edges);
+    }
+    return scene;
+  });
   templates.set(url, pending);
   void pending.catch(() => {
     if (templates.get(url) === pending) templates.delete(url);
@@ -182,12 +205,19 @@ function trackDetail(
     ),
   );
   // Capture bounds while the fitted model is detached, in the robot's local frame.
-  const parts: { mesh: Mesh; geometry: [Geometry?, Geometry?, Geometry?] }[] = [];
+  type Level = { faces: Geometry; lines: Geometry };
+  const parts: { mesh: Mesh; edges: LineSegments; levels: [Level?, Level?, Level?] }[] = [];
+  function outline(mesh: Mesh) {
+    const edges = mesh.children.find((node) => node.name === 'studio-cad-edges');
+    if (!(edges instanceof LineSegments)) throw new Error('Missing Studio CAD outline');
+    return edges;
+  }
   model.traverse((node) => {
     if (!(node instanceof Mesh)) return;
-    const geometry: [Geometry?, Geometry?, Geometry?] = [];
-    geometry[base] = node.geometry;
-    parts.push({ mesh: node, geometry });
+    const edges = outline(node);
+    const levels: [Level?, Level?, Level?] = [];
+    levels[base] = { faces: node.geometry, lines: edges.geometry };
+    parts.push({ mesh: node, edges, levels });
   });
   const requested = new Set<Detail>([base]);
   const ready = new Set<Detail>([base]);
@@ -200,8 +230,10 @@ function trackDetail(
     void loadTemplate(detailUrls[detail])
       .then((source) => {
         if (instances.get(group) !== local) return;
-        for (const part of parts)
-          part.geometry[detail] = requiredPart(source, part.mesh.name).geometry;
+        for (const part of parts) {
+          const mesh = requiredPart(source, part.mesh.name);
+          part.levels[detail] = { faces: mesh.geometry, lines: outline(mesh).geometry };
+        }
         ready.add(detail);
         invalidate();
       })
@@ -239,7 +271,11 @@ function trackDetail(
     if (!requested.has(wanted)) loadDetail(wanted);
     const next = ready.has(wanted) ? wanted : wanted === 2 && ready.has(1) ? 1 : base;
     if (next === displayed) return;
-    for (const { mesh, geometry } of parts) mesh.geometry = geometry[next]!;
+    for (const { mesh, edges, levels } of parts) {
+      const level = levels[next]!;
+      mesh.geometry = level.faces;
+      edges.geometry = level.lines;
+    }
     displayed = next;
   };
   scene.onBeforeRender = update;
@@ -275,7 +311,7 @@ export function attachStudioRobotModel(
         if (spin) local.spin = spin;
         if (pose) local.pose = pose;
         pose?.(local.assembly ?? assembly);
-        spin?.(...local.angle);
+        spin?.(...local.angle, local.lift);
         group.add(model);
         group.userData.studioCad = 'ready';
         group.userData.studioAssembly = assembly.selected;
@@ -350,9 +386,12 @@ export function updateStudioRobotWheels(group: Group, state?: RoboticsWorldState
       local.angle[side] = (local.angle[side] + radians) % (2 * Math.PI);
     }
   }
+  if (state?.drive)
+    local.angle = [state.drive.left.turns * 2 * Math.PI, state.drive.right.turns * 2 * Math.PI];
+  local.lift = state?.drive?.lift?.degrees;
   local.stamp = time;
   local.rpm = [...next];
-  local.spin?.(...local.angle);
+  local.spin?.(...local.angle, local.lift);
   local.fit?.wheels.forEach((wheel, i) => {
     wheel.rotation.y = local.angle[i]!;
   });

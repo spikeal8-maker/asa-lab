@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RoboticsWorldDocument } from '@asa-lab/robotics/world-document';
+import type { RoboticsWorldState } from './world';
 import { StudioIcon } from './StudioIcon';
-import { ev3SensorPoint, sampleEv3Floor, stepEv3Preview } from './studio-ev3-preview';
+import {
+  EV3_PARK_ANGLE,
+  ev3SensorPoint,
+  sampleEv3Floor,
+  stepEv3Preview,
+} from './studio-ev3-preview';
 
 const wheelStep = 45;
 const firstRepeatDelay = 160;
@@ -107,36 +113,71 @@ export function StudioWheelControls({
 }
 
 export function StudioEv3Preview({
+  liveState,
   world,
   rotateWheels,
   rotateLift,
+  second,
+  onSecond,
   running,
 }: {
+  liveState?: RoboticsWorldState | undefined;
   world: RoboticsWorldDocument;
   rotateWheels: (bDegrees: number, cDegrees: number) => void;
   rotateLift: (degrees: number) => void;
+  second: boolean;
+  onSecond: (enabled: boolean) => void;
   running: boolean;
 }) {
   const [drive, setDrive] = useState({ pose: world.initialPose, bDegrees: 0, cDegrees: 0 });
   const driveRef = useRef(drive);
-  const { pose, bDegrees, cDegrees } = drive;
-  const [lift, setLift] = useState(0);
+  const telemetry = liveState?.drive;
+  const [manual, setManual] = useState(false);
+  const hasTelemetry = !!telemetry;
+  const automatic = !!telemetry && (running || !manual);
+  const pose = automatic ? liveState!.pose : drive.pose;
+  const bDegrees = automatic ? telemetry.left.turns * 360 : drive.bDegrees;
+  const cDegrees = automatic ? telemetry.right.turns * 360 : drive.cDegrees;
+  const [lift, setLift] = useState<number>(EV3_PARK_ANGLE);
+  const angle = automatic ? (telemetry.lift?.degrees ?? EV3_PARK_ANGLE) : lift;
   useEffect(() => {
+    if (running || !telemetry) setManual(false);
+  }, [running, telemetry]);
+  useEffect(() => {
+    if (running || hasTelemetry) return;
+    const home = { pose: world.initialPose, bDegrees: 0, cDegrees: 0 };
+    driveRef.current = home;
+    setDrive(home);
+    setLift(EV3_PARK_ANGLE);
     rotateWheels(0, 0);
-    rotateLift(0);
-  }, [rotateWheels, rotateLift]);
+    rotateLift(EV3_PARK_ANGLE);
+  }, [rotateWheels, rotateLift, running, hasTelemetry, world.initialPose]);
   const { field } = world;
 
-  const result = sampleEv3Floor(field, ev3SensorPoint(pose));
-  const markNames = { line: 'Линия', curve: 'Кривая', area: 'Цветная зона' };
-  const reading =
-    result.kind === 'outside'
-      ? 'Вне поля'
-      : result.kind === 'floor'
-        ? 'Покрытие поля'
-        : (result.mark.label ?? markNames[result.mark.kind]);
+  function sensor(port: 2 | 3) {
+    const result = sampleEv3Floor(field, ev3SensorPoint(pose, port === 2 ? 1 : 0));
+    const markNames = { line: 'Линия', curve: 'Кривая', area: 'Цветная зона' };
+    const reading =
+      result.kind === 'outside'
+        ? 'Вне поля'
+        : result.kind === 'floor'
+          ? 'Покрытие поля'
+          : (result.mark.label ?? markNames[result.mark.kind]);
 
+    return (
+      <span>
+        S{port}{' '}
+        <output aria-label={`Цвет под датчиком S${port}`} data-surface={result.kind}>
+          {'color' in result && (
+            <i className="studio-ev3-preview-swatch" style={{ backgroundColor: result.color }} />
+          )}
+          {reading}
+        </output>
+      </span>
+    );
+  }
   function move(bDelta: number, cDelta: number) {
+    setManual(true);
     const previous = driveRef.current;
     const next = {
       pose: stepEv3Preview(previous.pose, bDelta, cDelta),
@@ -157,6 +198,7 @@ export function StudioEv3Preview({
           className="studio-ev3-reset"
           disabled={running}
           onClick={() => {
+            setManual(true);
             const home = { pose: world.initialPose, bDegrees: 0, cDegrees: 0 };
             driveRef.current = home;
             setDrive(home);
@@ -172,39 +214,39 @@ export function StudioEv3Preview({
           <span>
             C <output aria-label="Угол колеса C">{Math.round(cDegrees)}°</output>
           </span>
-          <span>
-            S3{' '}
-            <output aria-label="Цвет под датчиком S3" data-surface={result.kind}>
-              {'color' in result && (
-                <i
-                  className="studio-ev3-preview-swatch"
-                  style={{ backgroundColor: result.color }}
-                />
-              )}
-              {reading}
-            </output>
-          </span>
+          {sensor(3)}
+          {second && sensor(2)}
         </div>
       </div>
+      <label>
+        <input
+          type="checkbox"
+          checked={second}
+          disabled={running}
+          onChange={(event) => onSecond(event.currentTarget.checked)}
+        />{' '}
+        Левый датчик линии · S2
+      </label>
       <label className="studio-arm-angle">
         <span>Захват EV3</span>
-        <output>{lift}°</output>
+        <output>{Math.round(angle)}°</output>
         <input
           type="range"
           min={0}
-          max={90}
-          value={lift}
+          max={EV3_PARK_ANGLE}
+          value={angle}
           disabled={running}
           aria-label="Угол захвата EV3"
           onChange={(event) => {
             const angle = event.currentTarget.valueAsNumber;
+            setManual(true);
             setLift(angle);
             rotateLift(angle);
           }}
         />
         <span className="studio-range-scale" aria-hidden="true">
           <span>0°</span>
-          <span>90°</span>
+          <span>{EV3_PARK_ANGLE}°</span>
         </span>
       </label>
     </section>

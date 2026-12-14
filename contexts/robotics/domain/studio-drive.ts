@@ -15,6 +15,12 @@ export interface StudioDriveProgram {
   readonly cppEdited?: boolean;
   readonly mode?: 'blocks' | 'python' | 'cpp';
   readonly workspace?: StudioBlockWorkspace;
+  readonly pythonBlocks?: StudioBlockWorkspace;
+  readonly cppBlocks?: StudioBlockWorkspace;
+  readonly armWorkspaces?: Partial<
+    Record<import('./studio-assembly.js').StudioArmPreset, StudioBlockWorkspace>
+  >;
+  readonly savedFields?: readonly Pick<RoboticsProject['world'], 'field' | 'initialPose'>[];
 }
 
 export const STUDIO_DRIVE_MAX_SOURCE_LENGTH = 8192;

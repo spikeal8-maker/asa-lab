@@ -5,7 +5,10 @@ import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import { FieldPanelIcon } from './FieldPanelIcon';
 import { RobotField } from './RobotField';
 import { RoboticsNumberField } from './RobotFieldEditor';
+import { lineInstrument } from './use-mechanical-playback';
+import { studioArmConfig } from './studio-arm-config';
 import { StudioIcon } from './StudioIcon';
+import { StudioServo } from './StudioPanels';
 import { ev3SensorPoint, sampleEv3Floor } from './studio-ev3-preview';
 import './studio-robot-readout.css';
 import studioCadCredits from './assets/studio-tt-attribution.txt?url';
@@ -48,6 +51,7 @@ interface RobotAssemblyPanelProps {
   allowExport?: boolean;
   project: RoboticsProject;
   studioAssembly?: StudioAssemblyDocument | undefined;
+  onPush?: (() => void) | undefined;
   active?: boolean;
   observation?: boolean;
   studioInspector?: boolean;
@@ -61,6 +65,191 @@ interface RobotAssemblyPanelProps {
   onOpenElectronics: () => void;
 }
 
+type InstrumentProps = {
+  assembly: StudioAssemblyDocument | undefined;
+  state: ReturnType<typeof createRoboticsWorldState>;
+  distance: ReturnType<typeof measureRoboticsDistance>;
+  field: RoboticsWorldDocument['field'];
+};
+function motorValue(x: number, digits = 0) {
+  return x.toFixed(digits).replace('.', ',');
+}
+export function StudioInstruments({ assembly, state, distance, field }: InstrumentProps) {
+  const popup = useRef<HTMLDialogElement>(null);
+  const id = assembly?.selected ?? 'user';
+  const arm =
+    id !== 'round' && id !== 'user' && id !== 'ev3'
+      ? studioArmConfig(id, assembly?.arms[id])
+      : undefined;
+  const rover = id === 'round' || id === 'user' ? assembly?.rovers?.[id] : undefined;
+  const hasRange = !arm && rover?.parts?.sensor !== null;
+  const range =
+    distance.status === 'ok' ? motorValue(distance.distanceMeters * 100, 1) + ' см' : '—';
+  const lift = state.drive?.lift;
+  const grip = state.grasp;
+  const surfaces = useMemo(
+    () =>
+      !assembly
+        ? []
+        : (id === 'ev3' ? [1, 0] : [0, 1, 2]).flatMap(
+            (index) => lineInstrument(assembly, state.pose, field, index) ?? [],
+          ),
+    [assembly, state.pose, field, id],
+  );
+  const status =
+    lift?.blocked || grip?.overload
+      ? 'Перегрузка'
+      : lift?.carried || grip?.id
+        ? motorValue((lift?.loadKg ?? grip?.massKg ?? 0) * 1000) + ' г'
+        : state.drive?.left.slipping || state.drive?.right.slipping
+          ? 'Пробуксовка'
+          : '';
+  return (
+    <>
+      <button
+        className="studio-instruments"
+        type="button"
+        aria-label="Все показания датчиков"
+        aria-haspopup="dialog"
+        title="Все показания датчиков и нагрузка"
+        onClick={() => popup.current?.showModal()}
+      >
+        <StudioIcon name="gauge" width={16} height={16} />
+        {hasRange && <span>{range}</span>}
+        {surfaces.map(({ port, color, mark, level }) => (
+          <span key={port} data-mark={mark} title={port + ' · отражение ' + level + ' / 1023'}>
+            {port} <i style={{ backgroundColor: color }} />
+          </span>
+        ))}
+        {arm && !status && <span>Захват {motorValue(arm.gripper * 100)}%</span>}
+        {status && <strong>{status}</strong>}
+      </button>
+      <dialog
+        ref={popup}
+        className="studio-instrument-dialog"
+        aria-label="Датчики и приводы"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) popup.current?.close();
+        }}
+      >
+        <article>
+          <header>
+            <b>Датчики и приводы</b>
+            <button
+              type="button"
+              aria-label="Закрыть показания"
+              onClick={() => popup.current?.close()}
+            >
+              ×
+            </button>
+          </header>
+          {hasRange && (
+            <p>
+              Дальномер <b>{range}</b>
+            </p>
+          )}
+          {surfaces.map(({ port, color, mark, level }) => (
+            <p key={port}>
+              {port} · {level} / 1023
+              <b>
+                {color ? (
+                  <>
+                    <i style={{ backgroundColor: color }} />
+                    {mark ? 'Метка' : 'Пол'} · {color}
+                  </>
+                ) : (
+                  'Вне поля'
+                )}
+              </b>
+            </p>
+          ))}
+          {arm ? (
+            <>
+              {arm.angles.map((v, i) => (
+                <p key={i}>
+                  Ось J{i + 1}
+                  <b>{motorValue(v, 1)}°</b>
+                </p>
+              ))}
+              {grip?.massKg ? (
+                <>
+                  <p>
+                    Захват<b>{grip.overload ? 'Перегрузка' : grip.id ? 'Удержание' : 'Касание'}</b>
+                  </p>
+                  <p>
+                    Груз<b>{motorValue(grip.massKg * 1000)} г</b>
+                  </p>
+                  <p>
+                    Нагрузка<b>{motorValue(grip.requiredN, 2)} Н</b>
+                  </p>
+                  <p>
+                    Предел удержания<b>{motorValue(grip.forceN, 2)} Н</b>
+                  </p>
+                </>
+              ) : (
+                <p>
+                  Инструмент<b>Без нагрузки</b>
+                </p>
+              )}
+            </>
+          ) : (
+            <>
+              {(['left', 'right'] as const).map((side) => {
+                const left = side === 'left';
+                const m = state.drive?.[side];
+                if ((left ? rover?.parts?.motorLeft : rover?.parts?.motorRight) === null)
+                  return null;
+                return (
+                  <section key={side}>
+                    <p>
+                      {left ? 'Левый' : 'Правый'} двигатель
+                      <b>
+                        {motorValue(m?.rpm ?? (left ? state.leftRpm : state.rightRpm), 1)} об/мин
+                      </b>
+                    </p>
+                    {m && (
+                      <>
+                        <p>
+                          Угол поворота<b>{motorValue(m.turns * 360)}°</b>
+                        </p>
+                        <p>
+                          Момент на валу<b>{motorValue(m.torqueNm * 1000, 1)} мН·м</b>
+                        </p>
+                        <p>
+                          Мощность на валу<b>{motorValue(m.powerW, 3)} Вт</b>
+                        </p>
+                        {m.slipping && <strong>Пробуксовка</strong>}
+                      </>
+                    )}
+                  </section>
+                );
+              })}
+              {id === 'ev3' && (
+                <section>
+                  <p>
+                    A · Подъёмник<b>{motorValue(lift?.degrees ?? 105)}°</b>
+                  </p>
+                  {lift && (
+                    <p>
+                      Момент удержания<b>{motorValue(lift.torqueNm * 1000, 1)} мН·м</b>
+                    </p>
+                  )}
+                  <p>
+                    {lift?.blocked ? 'Перегрузка' : 'Груз на вилке'}
+                    <b>{motorValue((lift?.loadKg ?? 0) * 1000)} г</b>
+                  </p>
+                </section>
+              )}
+              {!state.drive && (
+                <small>Момент и мощность доступны при запуске с динамикой поля.</small>
+              )}
+            </>
+          )}
+        </article>
+      </dialog>
+    </>
+  );
+}
 function RobotReadings({
   assembly,
   state,
@@ -102,13 +291,13 @@ function RobotReadings({
     <div className="studio-readout-values">
       {left && (
         <output aria-label="Обороты левого колеса" aria-live="off" title="Левое колесо, об/мин">
-          Л {Math.round(state.leftRpm)}
+          Л {Math.round(state.drive?.left.rpm ?? state.leftRpm)}
           <span> об/мин</span>
         </output>
       )}
       {right && (
         <output aria-label="Обороты правого колеса" aria-live="off" title="Правое колесо, об/мин">
-          П {Math.round(state.rightRpm)}
+          П {Math.round(state.drive?.right.rpm ?? state.rightRpm)}
           <span> об/мин</span>
         </output>
       )}
@@ -166,7 +355,8 @@ export function RobotAssemblyPanel({
           />
         </Suspense>
       )}
-      {!showInspector && <LabRobotAssemblyPanel {...props} />}
+      {/* Keep the observation renderer alive while the construction editor owns this panel. */}
+      <LabRobotAssemblyPanel {...props} active={Boolean(props.active && !showInspector)} />
     </>
   );
 }
@@ -181,6 +371,8 @@ function LabRobotAssemblyPanel({
   liveDistance,
   running,
   onCommit,
+  onStudioAssemblyChange,
+  onPush,
   onOpenElectronics,
 }: RobotAssemblyPanelProps) {
   const world = project.world;
@@ -225,7 +417,10 @@ function LabRobotAssemblyPanel({
     component.name ? `${component.name} · ${component.id}` : component.id;
   return (
     <>
-      <div className="robotics-panel-toolbar robotics-robot-toolbar" hidden={observation}>
+      <div
+        className="robotics-panel-toolbar robotics-robot-toolbar"
+        hidden={observation || !active}
+      >
         <div className="robotics-robot-toolbar-tools">
           <h2>Робот</h2>
           <button type="button" className="robotics-button" onClick={onOpenElectronics}>
@@ -238,7 +433,7 @@ function LabRobotAssemblyPanel({
           Остановите моделирование, чтобы изменить конструкцию или назначение компонентов.
         </p>
       ) : null}
-      <div className="robotics-assembly-editor" data-observation={observation}>
+      <div className="robotics-assembly-editor" data-observation={observation} hidden={!active}>
         <div className="robotics-assembly-view">
           <div
             className="robotics-assembly-camera"
@@ -266,6 +461,14 @@ function LabRobotAssemblyPanel({
                 </div>
                 {active && (
                   <RobotReadings
+                    assembly={studioAssembly}
+                    state={state}
+                    distance={distance}
+                    field={world.field}
+                  />
+                )}
+                {active && studioAssembly && (
+                  <StudioInstruments
                     assembly={studioAssembly}
                     state={state}
                     distance={distance}
@@ -331,7 +534,7 @@ function LabRobotAssemblyPanel({
             ref={viewportRef}
             data-testid="robotics-assembly-viewport"
             data-active={active}
-            data-renderer={ready ? 'webgl' : 'svg'}
+            data-renderer={ready ? 'webgl' : studioAssembly ? 'pending' : 'svg'}
             data-view={view}
           >
             {visited ? (
@@ -351,23 +554,34 @@ function LabRobotAssemblyPanel({
                 />
               </Suspense>
             ) : null}
-            <div className="robotics-assembly-fallback" hidden={ready}>
-              <RobotField
-                world={world}
-                studioAssembly={studioAssembly}
-                state={state}
-                distance={distance}
-                showGrid={false}
-                view="robot"
-                testIdPrefix="robotics-assembly"
+            {active && observation && studioAssembly && (
+              <StudioServo
+                key={studioAssembly.selected}
+                assembly={studioAssembly}
+                running={running}
+                onPush={onPush}
+                onCommit={onStudioAssemblyChange}
               />
-              <span className="robotics-assembly-caption" role="status">
-                Вид сверху · SVG
-              </span>
-            </div>
+            )}
+            {!studioAssembly && (
+              <div className="robotics-assembly-fallback" hidden={ready}>
+                <RobotField
+                  world={world}
+                  studioAssembly={studioAssembly}
+                  state={state}
+                  distance={distance}
+                  showGrid={false}
+                  view="robot"
+                  testIdPrefix="robotics-assembly"
+                />
+                <span className="robotics-assembly-caption" role="status">
+                  Вид сверху · SVG
+                </span>
+              </div>
+            )}
           </div>
         </div>
-        <div className="robotics-assembly-settings" hidden={observation}>
+        <div className="robotics-assembly-settings" hidden={observation || !active}>
           {error || bindingError ? (
             <p role="alert" className="robotics-field-error robotics-scene-error">
               {error ?? bindingError}

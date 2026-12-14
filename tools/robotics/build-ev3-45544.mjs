@@ -499,7 +499,7 @@ const cableMaterial = new MeshStandardMaterial({ color: 0x101419, roughness: 0.7
 const cableRoutes = [
   {
     port: 'A',
-    start: [23, 22.8, 77.6],
+    start: [23.6, 22.8, 74],
     end: [-40.4, 0, 34],
     out: [1, 0, 0],
     into: [-1, 0, 0],
@@ -509,12 +509,12 @@ const cableRoutes = [
       [-5, 28, 57],
       [-46, 22, 50],
       [-60, 9, 36],
-      [-56, 1, 27],
+      [-56, 1, 40.8],
     ],
   },
   {
     port: 'B',
-    start: [23, 7.6, 77.6],
+    start: [23.6, 11.6, 74],
     end: [-95.6, 24, 16.8],
     out: [1, 0, 0],
     into: [-1, 0, 0],
@@ -524,12 +524,12 @@ const cableRoutes = [
       [-30, 45, 54],
       [-90, 43, 53],
       [-117, 36, 39],
-      [-113, 24, 18],
+      [-113, 24, 23.6],
     ],
   },
   {
     port: 'C',
-    start: [23, -7.6, 77.6],
+    start: [23.6, 0.4, 74],
     end: [-95.6, -24, 16.8],
     out: [1, 0, 0],
     into: [-1, 0, 0],
@@ -539,12 +539,12 @@ const cableRoutes = [
       [-30, -45, 52],
       [-90, -43, 50],
       [-114, -33, 37],
-      [-113, -24, 18],
+      [-113, -24, 23.6],
     ],
   },
   {
     port: 3,
-    start: [-87.6, -11.6, 77.6],
+    start: [-87.6, -7.6, 74],
     end: [48.4, -59, 25.6],
     out: [-1, 0, 0],
     into: [0, 0, 1],
@@ -553,14 +553,14 @@ const cableRoutes = [
       [-94, -46, 61],
       [-50, -57, 44],
       [29, -59, 40],
-      [45, -61, 43],
-      [48.4, -59, 42],
+      [34, -61, 49],
+      [41.6, -59, 42],
     ],
   },
   {
     port: 4,
-    start: [-87.6, -22.8, 77.6],
-    end: [13.24, 0, 2],
+    start: [-87.6, -22.8, 74],
+    end: [13.24, 0, -4.4],
     out: [-1, 0, 0],
     into: [-1, 0, 0],
     points: [
@@ -573,18 +573,43 @@ const cableRoutes = [
     ],
   },
 ];
+// Routes specify the bottom edge at the mouth of each socket in mm.
+// The body sits on a 3.2 mm ledge. The plug origin is 3.4 mm above
+// its base, 2.2 mm inside the 12.8 mm socket. Local +Z exits to the cable.
+function socketOrigin(edge, outward) {
+  const origin = new Vector3(...edge).multiplyScalar(0.001);
+  if (outward[2]) origin.x -= 0.0066;
+  else origin.z += 0.0066;
+  return origin.addScaledVector(new Vector3(...outward), -0.0022);
+}
 function plugAt(socket, outward) {
-  const z = new Vector3(...outward).negate();
-  const up = Math.abs(z.z) > 0.99 ? new Vector3(1, 0, 0) : new Vector3(0, 0, 1);
+  const z = new Vector3(...outward);
+  const up = Math.abs(z.z) > 0.99 ? new Vector3(-1, 0, 0) : new Vector3(0, 0, 1);
   const x = up.cross(z).normalize();
   const y = z.clone().cross(x);
   const rotation = new Matrix4().makeBasis(x, y, z).scale(new Vector3(ldu, ldu, ldu));
   return positioned('connector', ...socket.toArray(), rotation);
 }
 const wiring = [];
+const secondWire = [];
+cableRoutes.push({
+  port: 2,
+  start: [-87.6, 7.6, 74],
+  end: [48.4, 59, 25.6],
+  out: [-1, 0, 0],
+  into: [0, 0, 1],
+  points: [
+    [-105, 28, 75],
+    [-94, 46, 61],
+    [-50, 57, 44],
+    [29, 59, 40],
+    [34, 61, 49],
+    [41.6, 59, 42],
+  ],
+});
 for (const { port, start, end, out, into, points } of cableRoutes) {
-  const first = new Vector3(...start).multiplyScalar(0.001);
-  const last = new Vector3(...end).multiplyScalar(0.001);
+  const first = socketOrigin(start, out);
+  const last = socketOrigin(end, into);
   const curve = new CatmullRomCurve3([
     first.clone().addScaledVector(new Vector3(...out), 0.006),
     ...points.map((point) => new Vector3(...point).multiplyScalar(0.001)),
@@ -592,17 +617,45 @@ for (const { port, start, end, out, into, points } of cableRoutes) {
   ]);
   const sheath = new Mesh(new TubeGeometry(curve, 32, 0.0017, 6, false), cableMaterial);
   sheath.name = 'Cable ' + port;
-  wiring.push({ object: sheath }, plugAt(first, out), plugAt(last, into));
+  (port === 2 ? secondWire : wiring).push(
+    { object: sheath },
+    plugAt(first, out),
+    plugAt(last, into),
+  );
 }
 addNode(
   {
     name: 'EV3 cable routing',
     mesh: finishMesh('EV3 cable routing', wiring),
-    extras: { ev3Ports: cableRoutes.map(({ port }) => port) },
+    extras: { ev3Ports: cableRoutes.filter(({ port }) => port !== 2).map(({ port }) => port) },
   },
   root,
 );
 
+const second = addNode({ name: 'S2', extras: { ev3Port: 2 } }, root);
+const sensor = doc.nodes.find((node) => node.name === 'Color sensor');
+const sensor2 = addNode(
+  {
+    name: 'Left color sensor',
+    mesh: sensor.mesh,
+    translation: [0.06, 0.059, 0.014],
+    scale: [1, -1, 1],
+    extras: { ev3Port: 2 },
+  },
+  second,
+);
+addNode(
+  {
+    name: 'Left color sensor reference',
+    translation: [-0.0186, 0, -0.028],
+    extras: { sourceFacing: [0, 0, -1], ev3Port: 2 },
+  },
+  sensor2,
+);
+addNode(
+  { name: 'S2 wiring', mesh: finishMesh('S2 wiring', secondWire), extras: { ev3Ports: [2] } },
+  second,
+);
 addNode({ name: 'Rear caster center', translation: [-0.104, 0, -0.016] }, root);
 
 const binary = Buffer.concat(chunks, length);

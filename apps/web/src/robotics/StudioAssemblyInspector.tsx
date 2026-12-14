@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CheckIcon, SearchIcon } from '../electronics/workbench-icons';
 import { StudioIcon } from './StudioIcon';
+import { InspectorGrip, useStudioInspector } from './StudioPanels';
 import { studioArmConfig } from './studio-arm-config';
 import {
   STUDIO_ARM_SENSORS,
@@ -75,12 +76,21 @@ const mobilePresets = [
     description: 'Учебная сборка',
   },
 ] as const;
-const ready = [
+const shortName = {
+  user: 'TT',
+  round: 'N20',
+  ev3: 'EV3',
+  'arm-articulated': 'Угловой',
+  'arm-parallel': 'Паралл.',
+  'arm-articulated-long': 'Длинный',
+};
+// Retain the long-reach model for existing documents and lesson playback.
+const all = [
   ...mobilePresets.slice(0, 2),
   ...MANIPULATOR_PRESETS.filter((item) => item.profile === 'standard'),
   mobilePresets[2],
+  ...MANIPULATOR_PRESETS.filter((item) => item.profile === 'long-reach'),
 ];
-const all = [...mobilePresets, ...MANIPULATOR_PRESETS];
 const empty: StudioAssemblyDocument = { version: 1, selected: 'user', arms: {} };
 type Gesture = { base: StudioAssemblyDocument; pose?: ArmConfig };
 type RoverPlacement = NonNullable<ReturnType<ReturnType<typeof roverInspector>['placement']>>;
@@ -154,6 +164,7 @@ export function StudioAssemblyInspector({
   const rover = id === 'user' || id === 'round' ? id : null;
   const roverSettings = rover ? value.rovers?.[rover] : undefined;
   const roverDrag = useRef<RoverDrag | null>(null);
+  const [snapMounts, setSnapMounts] = useState(true);
   const pointerStart = useRef<{ x: number; y: number } | null>(null);
   const [categoryHost, setCategoryHost] = useState<HTMLDivElement | null>(null);
   const [partCardHost, setPartCardHost] = useState<HTMLDivElement | null>(null);
@@ -181,7 +192,10 @@ export function StudioAssemblyInspector({
   const [preview, setPreview] = useState<Gesture | null>(null);
   const [view, setView] = useState<StudioAssemblyView>('perspective');
   const requestedView = useRef(view);
-  const [dock, setDock] = useState(true);
+  const [dock, setDock, sharedPanels] = useStudioInspector(true);
+  useEffect(() => {
+    if (!dock) setFocusCard(null);
+  }, [dock]);
   const [libraryView, setLibraryView] = useState<'catalog' | 'assembly'>('catalog');
   const [status, setStatus] = useState<'webgl' | 'model' | null>(null);
   const [rendererAttempt, setRendererAttempt] = useState(0);
@@ -190,6 +204,7 @@ export function StudioAssemblyInspector({
     null,
   );
   const canvas = useRef<HTMLCanvasElement>(null);
+  const lost = useRef(false);
   const previews = useRef(new Map<StudioAssemblyId, HTMLCanvasElement>());
   const visiblePreviews = useRef(new Set<HTMLCanvasElement>());
   const viewport = useRef<StudioAssemblyViewport | null>(null);
@@ -241,15 +256,28 @@ export function StudioAssemblyInspector({
     () => (active && arm ? getManipulatorPose({ manipulator: arm }).tcp.toArray() : undefined),
     [active, arm],
   );
-  const choices = id === 'arm-articulated-long' || value.arms['arm-articulated-long'] ? all : ready;
-  const query = !rover && showSearch ? librarySearch.trim().toLocaleLowerCase('ru') : '';
+  const choices = useMemo(
+    () =>
+      all.filter(
+        (item) =>
+          item.id !== 'arm-articulated-long' ||
+          id === item.id ||
+          value.arms['arm-articulated-long'],
+      ),
+    [id, value.arms],
+  );
+  const query = showSearch ? librarySearch.trim().toLocaleLowerCase('ru') : '';
   const shownChoices = useMemo(
     () =>
       query
-        ? choices.filter(({ label, description }) =>
-            (label + ' ' + description).toLocaleLowerCase('ru').includes(query),
+        ? choices.filter(
+            ({ id: option, label, description }) =>
+              option !== 'arm-articulated-long' &&
+              (label + ' ' + description + ' ' + shortName[option] + ' ' + option)
+                .toLocaleLowerCase('ru')
+                .includes(query),
           )
-        : choices,
+        : choices.filter((item) => item.id !== 'arm-articulated-long'),
     [choices, query],
   );
   const installedNames = [
@@ -277,14 +305,26 @@ export function StudioAssemblyInspector({
   useEffect(() => {
     const element = canvas.current;
     if (!element) return;
+    lost.current = false;
     const restore = () => setRendererAttempt((attempt) => attempt + 1);
     const lose = (event: Event) => {
       event.preventDefault();
+      lost.current = true;
+      element.dataset.assemblyReady = 'false';
+      viewport.current?.setActive(false);
       setStatus('webgl');
     };
+    // A touch pointerup opens a part card under the finger. Suppress the
+    // browser's compatibility click on that newly inserted card only for
+    // touches that started on the model. The viewer uses Pointer Events.
+    const finishTouch = (event: TouchEvent) => {
+      if (event.cancelable) event.preventDefault();
+    };
+    element.addEventListener('touchend', finishTouch, { passive: false });
     element.addEventListener('webglcontextlost', lose);
     element.addEventListener('webglcontextrestored', restore);
     const removeListeners = () => {
+      element.removeEventListener('touchend', finishTouch);
       element.removeEventListener('webglcontextlost', lose);
       element.removeEventListener('webglcontextrestored', restore);
     };
@@ -306,6 +346,11 @@ export function StudioAssemblyInspector({
   }, [rendererAttempt]);
 
   useEffect(() => {
+    if (active && lost.current) {
+      // A discarded background context may never fire a restored event.
+      setRendererAttempt((attempt) => attempt + 1);
+      return;
+    }
     viewport.current?.setActive(active);
   }, [active, rendererAttempt]);
 
@@ -319,16 +364,35 @@ export function StudioAssemblyInspector({
 
   useEffect(() => {
     const viewer = viewport.current;
-    if (!active || !viewer) return;
+    if (!active || !viewer || lost.current) return;
     let current = true;
     setStatus(null);
-    void viewer.display(id, arm, roverSettings, roverSlot ?? undefined, centerMass).catch(() => {
-      if (current) setStatus('model');
-    });
+    void viewer
+      .display(
+        id,
+        arm,
+        roverSettings,
+        roverSlot ?? undefined,
+        centerMass,
+        ...(id === 'ev3' ? [value.ev3S2] : []),
+      )
+      .catch(() => {
+        if (current && !lost.current) setStatus('model');
+      });
     return () => {
       current = false;
     };
-  }, [id, arm, active, loadAttempt, rendererAttempt, roverSettings, roverSlot, centerMass]);
+  }, [
+    id,
+    arm,
+    active,
+    loadAttempt,
+    rendererAttempt,
+    roverSettings,
+    roverSlot,
+    centerMass,
+    value.ev3S2,
+  ]);
 
   useEffect(() => {
     const viewer = viewport.current;
@@ -450,6 +514,8 @@ export function StudioAssemblyInspector({
   }
   function choose(next: string) {
     if (running) return;
+    setLibrarySearch('');
+    setShowSearch(false);
     if (next === 'create') return showGarage('create');
     if (next.startsWith('custom-')) {
       changeRobot(openCopy(value, next));
@@ -570,8 +636,15 @@ export function StudioAssemblyInspector({
     const point = viewer.roverDragPoint(event.clientX, event.clientY, drag.start.y);
     if (!point) return;
     const { selected, bounds } = drag.placement;
-    const x = Math.max(bounds.minX, Math.min(bounds.maxX, selected.x + point.x - drag.start.x));
-    const z = Math.max(bounds.minZ, Math.min(bounds.maxZ, selected.z + point.z - drag.start.z));
+    const snap = (m: number) => (snapMounts ? Math.round(m / 0.005) * 0.005 : m);
+    const x = Math.max(
+      bounds.minX,
+      Math.min(bounds.maxX, snap(selected.x + point.x - drag.start.x)),
+    );
+    const z = Math.max(
+      bounds.minZ,
+      Math.min(bounds.maxZ, snap(selected.z + point.z - drag.start.z)),
+    );
     drag.next = { ...selected, x, z };
     viewer.previewRoverDrag(drag.slot, x - selected.x, z - selected.z);
   }
@@ -612,10 +685,11 @@ export function StudioAssemblyInspector({
       return;
     }
     const slot = viewport.current?.pickSlot(clientX, clientY);
+    setRoverSlot(slot ?? null);
     if (slot) {
-      setRoverSlot(slot);
       setDock(true);
-      showLibrary('assembly');
+      setShowSearch(false);
+      showLibrary(roverMode === 'move' ? 'assembly' : 'catalog');
     }
   }
 
@@ -760,20 +834,22 @@ export function StudioAssemblyInspector({
           </button>
         </div>
       </div>
-      <button
-        className="studio-assembly-dock-toggle"
-        type="button"
-        aria-expanded={dock}
-        aria-controls="studio-assembly-library"
-        aria-label="Показать или скрыть компоненты"
-        title="Показать или скрыть компоненты"
-        onClick={() => {
-          setFocusCard(null);
-          setDock((value) => !value);
-        }}
-      >
-        <StudioIcon name="panel" />
-      </button>
+      {!sharedPanels && (
+        <button
+          className="studio-assembly-dock-toggle"
+          type="button"
+          aria-expanded={dock}
+          aria-controls="studio-assembly-library"
+          aria-label="Показать или скрыть компоненты"
+          title="Показать или скрыть компоненты"
+          onClick={() => {
+            setFocusCard(null);
+            setDock((value) => !value);
+          }}
+        >
+          <StudioIcon name="panel" />
+        </button>
+      )}
     </div>
   );
 
@@ -931,6 +1007,7 @@ export function StudioAssemblyInspector({
           )}
           {active && <div ref={setPartCardHost} className="studio-part-card-host" />}
         </div>
+        {active && <InspectorGrip controls="studio-assembly-library" />}
         <aside
           id="studio-assembly-library"
           className="studio-assembly-library"
@@ -939,28 +1016,74 @@ export function StudioAssemblyInspector({
           tabIndex={0}
         >
           <div className="studio-assembly-library-heading">
-            <h2>Компоненты</h2>
+            <div className="studio-assembly-library-switch" role="group" aria-label="Компоненты">
+              <button
+                type="button"
+                aria-pressed={libraryView === 'catalog'}
+                onClick={() => {
+                  setRoverSlot(null);
+                  showLibrary('catalog');
+                }}
+              >
+                <StudioIcon name="catalog" />
+                Каталог
+              </button>
+              <button
+                type="button"
+                aria-pressed={libraryView === 'assembly'}
+                aria-label="Сборка"
+                onClick={() => {
+                  setRoverSlot(null);
+                  showLibrary('assembly');
+                }}
+              >
+                <StudioIcon name="spread" />
+                Сборка
+                {inspection && (
+                  <small aria-hidden="true">
+                    {inspection.slots.filter((slot) => slot.installed).length}
+                  </small>
+                )}
+              </button>
+              {rover && <div className="studio-assembly-category-host" ref={setCategoryHost} />}
+            </div>
+
             <button
               type="button"
               aria-label="Найти деталь"
               title="Найти деталь"
               aria-pressed={showSearch}
               onClick={() => {
-                if (rover) showLibrary('catalog');
+                showLibrary('catalog');
+                setLibrarySearch('');
+                setFocusCard(null);
                 setShowSearch((visible) => !visible);
               }}
             >
               <SearchIcon width={16} height={16} />
             </button>
+            <button
+              type="button"
+              className="studio-garage-create"
+              disabled={running}
+              aria-label="Новая сборка на основе шасси"
+              title="Создать своего робота"
+              onClick={() => showGarage('create')}
+            >
+              <span aria-hidden="true">+</span>
+            </button>
           </div>
-          {!rover && showSearch && (
+          {showSearch && (
             <input
               type="search"
               className="studio-assembly-search"
               aria-label="Поиск по моделям и деталям"
               placeholder="Поиск по моделям и деталям"
               value={librarySearch}
-              onChange={(event) => setLibrarySearch(event.currentTarget.value)}
+              onChange={(event) => {
+                setFocusCard(null);
+                setLibrarySearch(event.currentTarget.value);
+              }}
             />
           )}
           {libraryView === 'catalog' ? (
@@ -970,6 +1093,8 @@ export function StudioAssemblyInspector({
                   <button
                     type="button"
                     key={preset.id}
+                    data-model={preset.id}
+                    title={preset.label + ' · ' + preset.description}
                     aria-label={'Рассмотреть: ' + preset.label}
                     disabled={running}
                     aria-pressed={!copy && id === preset.id}
@@ -1005,20 +1130,31 @@ export function StudioAssemblyInspector({
                       />
                     )}
                     <strong>{preset.label}</strong>
+                    <span className="studio-assembly-short-name" aria-hidden="true">
+                      {shortName[preset.id]}
+                    </span>
                     <small>{preset.description}</small>
                   </button>
                 ))}
-                <button
-                  type="button"
-                  className="studio-garage-create"
-                  disabled={running}
-                  aria-label="Создать своего робота"
-                  onClick={() => showGarage('create')}
-                >
-                  <span aria-hidden="true">+</span>
-                  <strong>Создать своего</strong>
-                  <small>Шасси или копия</small>
-                </button>
+                {!query && (
+                  <button
+                    type="button"
+                    data-model="create"
+                    disabled={running}
+                    aria-label="Создать своего робота"
+                    onClick={() => showGarage('create')}
+                  >
+                    <span
+                      className="studio-assembly-card-preview studio-new-build"
+                      aria-hidden="true"
+                    >
+                      +
+                    </span>
+                    <strong>Своя сборка</strong>
+                    <span className="studio-assembly-short-name">Сборка</span>
+                    <small>TT или N20</small>
+                  </button>
+                )}
               </div>
             </section>
           ) : null}
@@ -1083,25 +1219,6 @@ export function StudioAssemblyInspector({
               )}
             </div>
           )}
-          <div className="studio-assembly-library-switch" role="group" aria-label="Компоненты">
-            <button
-              type="button"
-              aria-pressed={libraryView === 'catalog'}
-              onClick={() => showLibrary('catalog')}
-            >
-              <StudioIcon name="catalog" />
-              Каталог
-            </button>
-            <button
-              type="button"
-              aria-pressed={libraryView === 'assembly'}
-              onClick={() => showLibrary('assembly')}
-            >
-              <StudioIcon name="spread" />
-              Сборка
-            </button>
-            {rover && <div className="studio-assembly-category-host" ref={setCategoryHost} />}
-          </div>
           {!rover && (libraryView === 'assembly' || query) && (
             <section className="studio-assembly-parts" aria-label="Состав сборки">
               <h3>{selected.label}</h3>
@@ -1165,7 +1282,17 @@ export function StudioAssemblyInspector({
               onCenterMass={setCenterMass}
               thumbnail={partThumbnail}
               editingPlacement={roverMode === 'move'}
-              showSearch={showSearch}
+              snapMounts={snapMounts}
+              onSnapMounts={setSnapMounts}
+              onMovePart={() => {
+                setPlacing(null);
+                setRoverMode('move');
+                setMeasurementMode('points');
+                setDock(true);
+                showLibrary('assembly');
+              }}
+              search={query}
+              setSearch={setLibrarySearch}
             />
           )}
           {active && rover && (
@@ -1179,6 +1306,9 @@ export function StudioAssemblyInspector({
           )}
           {active && id === 'ev3' && world && (
             <StudioEv3Preview
+              liveState={liveState}
+              second={value.ev3S2 !== false}
+              onSecond={(ev3S2) => onCommit({ ...value, ev3S2 })}
               key={`${world.initialPose.xMeters}/${world.initialPose.yMeters}/${world.initialPose.headingRadians}`}
               world={world}
               rotateWheels={rotateWheels}

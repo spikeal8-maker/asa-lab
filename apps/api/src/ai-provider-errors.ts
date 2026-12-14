@@ -3,6 +3,7 @@
  * HTTP authentication failures belong to the provider, not the ASA session.
  */
 export type AiProviderFailureCode =
+  | 'ai_input_limit'
   | 'ai_provider_invalid_request'
   | 'ai_provider_authentication_failed'
   | 'ai_provider_access_denied'
@@ -52,6 +53,15 @@ export function classifyProviderHttpFailure(status: number): AiProviderFailure {
         status: 502,
         message: 'Модель или адрес API недоступны у провайдера. Проверьте настройки модели.',
       };
+    case 413:
+      return {
+        code: 'ai_input_limit',
+        status: 413,
+        message: 'Размер запроса превышает ограничение модели.',
+      };
+    case 408:
+    case 504:
+      return classifyProviderTransportFailure(true);
     case 422:
       return {
         code: 'ai_provider_invalid_parameters',

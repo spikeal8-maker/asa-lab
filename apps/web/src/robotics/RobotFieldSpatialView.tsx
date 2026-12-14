@@ -13,6 +13,7 @@ import {
 import {
   createFieldSpatialScene,
   type SpatialPlacement,
+  type FieldStroke,
   createRobotSpatialScene,
   SPATIAL_FIELD_BACKGROUND,
 } from './field-spatial-scene';
@@ -194,6 +195,52 @@ export function readSideMetricScale(
     camera.view?.enabled
   )
     return null;
+  return metricScale(metersPerPixel, [
+    camera.left,
+    camera.right,
+    camera.top,
+    camera.bottom,
+    camera.zoom,
+    width,
+    height,
+  ]);
+}
+
+/** One horizontal metre at the depth of the orbit target, in CSS pixels. */
+export function readOrbitMetricScale(
+  camera: THREE.PerspectiveCamera,
+  target: THREE.Vector3,
+  width: number,
+  height: number,
+): SideMetricScale | null {
+  const distance = camera.position.distanceTo(target);
+  const halfHeight = distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  if (
+    ![width, height, halfHeight, camera.zoom].every(Number.isFinite) ||
+    width <= 32 ||
+    height <= 0 ||
+    halfHeight <= 0 ||
+    camera.zoom <= 0 ||
+    camera.view?.enabled
+  )
+    return null;
+  const halfWidth = (halfHeight * width) / height;
+  return metricScale((2 * halfHeight) / (height * camera.zoom), [
+    -halfWidth,
+    halfWidth,
+    halfHeight,
+    -halfHeight,
+    camera.zoom,
+    width,
+    height,
+  ]);
+}
+
+function metricScale(
+  metersPerPixel: number,
+  projection: SideMetricScale['projection'],
+): SideMetricScale | null {
+  const width = projection[5];
   const maxPixels = Math.min(84, width - 32);
   const target = maxPixels * metersPerPixel;
   const power = 10 ** Math.floor(Math.log10(target));
@@ -208,7 +255,7 @@ export function readSideMetricScale(
     meters,
     cssPixels,
     label: metricFormat.format(value) + ' ' + unit,
-    projection: [camera.left, camera.right, camera.top, camera.bottom, camera.zoom, width, height],
+    projection,
   };
 }
 
@@ -398,7 +445,11 @@ export function bindSpatialFieldGestures(
   };
 }
 
+export type RobotCamera = 'follow' | 'pilot';
+
 interface SpatialViewProps {
+  autoFrameField?: boolean;
+  robotCamera?: RobotCamera | undefined;
   world: RoboticsFieldGeometry;
   roundRobot?: boolean;
   studioAssembly?: StudioAssemblyDocument | undefined;
@@ -413,6 +464,7 @@ interface SpatialViewProps {
   onSelect?: ((key: RoboticsObjectKey) => void) | undefined;
   edit?: SpatialEdit | undefined;
   placementPreview?: SpatialPlacement | null;
+  stroke?: FieldStroke | null;
   topMove?: SpatialObjectPreview | null;
   topProjection?: { camera: FieldCamera; viewport: FieldViewport } | undefined;
   onReady?: ((ready: boolean) => void) | undefined;
@@ -421,6 +473,8 @@ interface SpatialViewProps {
 }
 
 interface SceneProps {
+  autoFrameField: boolean;
+  robotCamera: RobotCamera | undefined;
   world: RoboticsFieldGeometry;
   roundRobot?: boolean;
   studioAssembly?: StudioAssemblyDocument | undefined;
@@ -435,6 +489,7 @@ interface SceneProps {
   onSelect: SpatialViewProps['onSelect'];
   edit: SpatialViewProps['edit'];
   placementPreview: SpatialPlacement | null;
+  stroke: FieldStroke | null;
   topMove: SpatialObjectPreview | null;
   topProjection: SpatialViewProps['topProjection'];
   onReady: SpatialViewProps['onReady'];
@@ -456,6 +511,31 @@ function createViewport(
   renderer.localClippingEnabled = true;
   renderer.setClearColor(SPATIAL_FIELD_BACKGROUND);
 
+  // A tracking view never changes the free camera or its OrbitControls target.
+  const tracking = new THREE.PerspectiveCamera(54, 1, 0.002, 100);
+  const aim = new THREE.Vector3();
+  tracking.up.set(0, 0, 1);
+  function frameCamera(): ViewportCamera {
+    const { robotCamera, state, world } = getProps();
+    if (!robotCamera || selectedView !== 'orbit') return camera();
+    const pose = state?.pose ?? world.initialPose;
+    const dx = Math.cos(pose.headingRadians);
+    const dy = Math.sin(pose.headingRadians);
+    const sizeMeters = Math.max(world.robot.bodyLengthMeters, world.robot.bodyWidthMeters);
+    const pilot = robotCamera === 'pilot';
+    const offset = pilot ? sizeMeters * 0.54 : -Math.max(0.52, sizeMeters * 2.4);
+    const height = pilot
+      ? Math.max(0.11, world.robot.wheelRadiusMeters * 3.6)
+      : Math.max(0.4, sizeMeters * 1.65);
+    const ahead = pilot ? 0.95 : sizeMeters * 0.65;
+    tracking.aspect = size.x / size.y;
+    tracking.fov = pilot ? 68 : 54;
+    tracking.position.set(pose.xMeters + dx * offset, pose.yMeters + dy * offset, height);
+    aim.set(pose.xMeters + dx * ahead, pose.yMeters + dy * ahead, 0.04);
+    tracking.lookAt(aim);
+    tracking.updateProjectionMatrix();
+    return tracking;
+  }
   const perspective = new THREE.PerspectiveCamera(
     getProps().subject === 'robot' ? 34 : getProps().studioAssembly ? 42 : 38,
     1,
@@ -614,7 +694,9 @@ function createViewport(
       frame = 0;
       if (disposed || contextLost || !visible || !getProps().active || !drawing) return;
       try {
-        renderer.render(drawing.scene, camera());
+        const renderedCamera = frameCamera();
+        renderer.render(drawing.scene, renderedCamera);
+        canvas.dataset.tracking = renderedCamera === tracking ? getProps().robotCamera : 'free';
         canvas.dataset.rendered = 'true';
         const robot = drawing.scene.getObjectByName('robot');
         canvas.dataset.studioCad = robot?.userData.studioCad ?? 'loading';
@@ -642,7 +724,7 @@ function createViewport(
         if (drawing.studioAxles) canvas.dataset.studioAxles = JSON.stringify(drawing.studioAxles);
         else delete canvas.dataset.studioAxles;
         canvas.dataset.renderCount = String(Number(canvas.dataset.renderCount ?? 0) + 1);
-        canvas.dataset.projection = JSON.stringify(camera().projectionMatrix.toArray());
+        canvas.dataset.projection = JSON.stringify(renderedCamera.projectionMatrix.toArray());
         getProps().onReady?.(true);
         if (getProps().subject === 'robot')
           getProps().onZoom?.(
@@ -660,20 +742,27 @@ function createViewport(
           );
         // Read-only browser evidence from the actual rendered camera, never an alternate transform.
         canvas.dataset.camera = JSON.stringify([
-          camera().position.toArray(),
-          camera().quaternion.toArray(),
-          controls?.target.toArray(),
+          renderedCamera.position.toArray(),
+          renderedCamera.quaternion.toArray(),
+          renderedCamera === tracking ? aim.toArray() : controls?.target.toArray(),
         ]);
         canvas.dataset.editPreview = JSON.stringify(preview);
         if (getProps().subject === 'field')
           canvas.dataset.placementPreview = JSON.stringify(drawing.readPlacementPreview());
         setScale(
-          readSideMetricScale(
-            camera(),
-            size.x,
-            size.y,
-            selectedView !== 'orbit' && selectedView === getProps().view,
-          ),
+          selectedView === 'orbit' &&
+            getProps().view === 'orbit' &&
+            getProps().subject === 'field' &&
+            getProps().studioAssembly &&
+            !getProps().robotCamera &&
+            controls
+            ? readOrbitMetricScale(perspective, controls.target, size.x, size.y)
+            : readSideMetricScale(
+                camera(),
+                size.x,
+                size.y,
+                selectedView !== 'orbit' && selectedView === getProps().view,
+              ),
         );
       } catch {
         fail();
@@ -732,8 +821,11 @@ function createViewport(
     releaseCameraPointers();
     selectedView = view;
     controls = new OrbitControls(camera(), canvas);
-    controls.enabled = view !== 'top' || getProps().subject === 'robot';
+    controls.enabled =
+      !getProps().robotCamera && (view !== 'top' || getProps().subject === 'robot');
     controls.enableRotate = view === 'orbit';
+    controls.mouseButtons.RIGHT = view === 'orbit' ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
+    controls.mouseButtons.MIDDLE = THREE.MOUSE.PAN;
     if (view === 'side' || view === 'front' || (view === 'top' && getProps().subject === 'robot')) {
       controls.mouseButtons.LEFT = THREE.MOUSE.PAN;
       controls.touches.ONE = THREE.TOUCH.PAN;
@@ -791,6 +883,23 @@ function createViewport(
       size.set(width, height);
       renderer.setSize(width, height, false);
       projection();
+      if (
+        getProps().subject === 'field' &&
+        getProps().autoFrameField &&
+        getProps().studioAssembly &&
+        fittedViews.has('orbit')
+      ) {
+        // Preserve the operator's orbit, pan and relative zoom across panel and orientation changes.
+        const target = selectedView === 'orbit' && controls ? controls.target : cameraTargets.orbit;
+        const overview = studioFieldOverview(getProps().world.field, width / height);
+        const nextFit = overview.position.distanceTo(overview.target);
+        perspective.position
+          .sub(target)
+          .multiplyScalar(nextFit / orbitFitDistance)
+          .add(target);
+        orbitFitDistance = nextFit;
+        perspective.updateMatrixWorld(true);
+      }
       if (selectedView && !fittedViews.has(selectedView)) fit();
     }
     if (!wasVisible) update();
@@ -826,7 +935,9 @@ function createViewport(
       if (!disposed) setScale(null);
       return;
     }
-    if (controls) controls.enabled = view !== 'top' || getProps().subject === 'robot';
+    if (controls)
+      controls.enabled =
+        !getProps().robotCamera && (view !== 'top' || getProps().subject === 'robot');
     const nextKey =
       sourceAssembly === studioAssembly
         ? sourceKey
@@ -886,8 +997,11 @@ function createViewport(
       selection,
       view === 'top' ? getProps().topMove : preview,
     );
+    drawing?.setStroke(view === 'top' ? getProps().stroke : null);
     if (getProps().subject === 'field')
-      drawing?.setPlacementPreview(view === 'orbit' ? getProps().placementPreview : null);
+      drawing?.setPlacementPreview(
+        view === 'orbit' || view === 'top' ? getProps().placementPreview : null,
+      );
     invalidate();
   }
 
@@ -968,7 +1082,9 @@ function createViewport(
       fit();
       return;
     }
-    if (!controls || !drawing || !interactive() || selectedView === 'top') return;
+    // The toolbar can focus the free camera in the very event that exits
+    // tracking. Pointer gestures stay blocked until React has changed the mode.
+    if (!controls || !drawing || !available() || selectedView === 'top') return;
     const key = requested ?? getProps().selection ?? 'robot';
     viewOffset.copy(camera().position).sub(controls.target);
     const span = Math.max(0.85, drawing.readFocus(key, controls.target) * 1.45);
@@ -990,8 +1106,11 @@ function createViewport(
     invalidate();
   }
 
-  function interactive(): boolean {
+  function available(): boolean {
     return !disposed && !renderFailed && !contextLost && visible && getProps().active;
+  }
+  function interactive(): boolean {
+    return available() && !getProps().robotCamera;
   }
   function fail(): void {
     // Invalidate ownership before publishing fallback. A late release can never commit
@@ -1018,6 +1137,29 @@ function createViewport(
     camera().updateMatrixWorld(true);
     return drawing.pickHit(point, camera());
   }
+  function lessonPointer(e: PointerEvent) {
+    const { world, subject, active } = getProps();
+    if (!active || subject !== 'field') return;
+    const point =
+      e.type === 'pointerleave' || e.type === 'pointercancel'
+        ? null
+        : spatialEditPoint(camera(), canvas.getBoundingClientRect(), e.clientX, e.clientY, 0);
+    const { widthMeters, heightMeters } = world.field;
+    const detail =
+      point &&
+      point.xMeters >= 0 &&
+      point.xMeters <= widthMeters &&
+      point.yMeters >= 0 &&
+      point.yMeters <= heightMeters
+        ? {
+            x: (point.xMeters - widthMeters / 2) * 100,
+            y: (point.yMeters - heightMeters / 2) * 100,
+          }
+        : null;
+    window.dispatchEvent(new CustomEvent('studio-field-pointer', { detail }));
+  }
+  const pointerEvents = ['pointerdown', 'pointermove', 'pointerleave', 'pointercancel'] as const;
+  for (const type of pointerEvents) canvas.addEventListener(type, lessonPointer);
   const gestures = bindSpatialFieldGestures(canvas, {
     current: () => ({
       world: getProps().world,
@@ -1077,7 +1219,9 @@ function createViewport(
   function restoreContext(): void {
     contextLost = false;
     renderFailed = false;
-    if (controls) controls.enabled = selectedView !== 'top' || getProps().subject === 'robot';
+    if (controls)
+      controls.enabled =
+        !getProps().robotCamera && (selectedView !== 'top' || getProps().subject === 'robot');
     setUnavailable(false);
     update();
   }
@@ -1094,6 +1238,7 @@ function createViewport(
 
   function dispose(): void {
     disposed = true;
+    for (const type of pointerEvents) canvas.removeEventListener(type, lessonPointer);
     gestures.dispose();
     if (frame) window.cancelAnimationFrame(frame);
     resize.disconnect();
@@ -1106,6 +1251,10 @@ function createViewport(
     releaseCameraPointers();
     drawing?.dispose();
     renderer.dispose();
+    // StrictMode can immediately reuse the same connected canvas.
+    queueMicrotask(() => {
+      if (!canvas.isConnected) renderer.forceContextLoss();
+    });
   }
 
   return {
@@ -1143,7 +1292,9 @@ function createViewport(
 export default function RobotFieldSpatialView({
   world,
   roundRobot = false,
+  robotCamera,
   studioAssembly,
+  autoFrameField = false,
   preview = false,
   subject = 'field',
   state,
@@ -1155,6 +1306,7 @@ export default function RobotFieldSpatialView({
   onSelect,
   edit,
   placementPreview = null,
+  stroke = null,
   topMove = null,
   topProjection,
   onReady,
@@ -1165,7 +1317,9 @@ export default function RobotFieldSpatialView({
   const props = useRef<SceneProps>({
     world,
     roundRobot,
+    robotCamera,
     studioAssembly,
+    autoFrameField,
     preview,
     subject,
     state,
@@ -1177,6 +1331,7 @@ export default function RobotFieldSpatialView({
     onSelect,
     edit,
     placementPreview,
+    stroke,
     topMove,
     topProjection,
     onReady,
@@ -1185,7 +1340,9 @@ export default function RobotFieldSpatialView({
   props.current = {
     world,
     roundRobot,
+    robotCamera,
     studioAssembly,
+    autoFrameField,
     preview,
     subject,
     state,
@@ -1197,6 +1354,7 @@ export default function RobotFieldSpatialView({
     onSelect,
     edit,
     placementPreview,
+    stroke,
     topMove,
     topProjection,
     onReady,
@@ -1256,7 +1414,9 @@ export default function RobotFieldSpatialView({
   }, [
     world,
     roundRobot,
+    robotCamera,
     studioAssembly,
+    autoFrameField,
     attempt,
     state,
     distance,
@@ -1266,6 +1426,7 @@ export default function RobotFieldSpatialView({
     active,
     Boolean(edit),
     placementPreview,
+    stroke,
     topMove,
     topProjection,
     subject,
@@ -1339,15 +1500,29 @@ export default function RobotFieldSpatialView({
               : 'Поле робота, объёмный вид'
         }
       />
-      {subject === 'field' && view !== 'orbit' && active && !unavailable && scale ? (
+      {subject === 'field' &&
+      (view !== 'orbit' || (studioAssembly && !robotCamera)) &&
+      active &&
+      !unavailable &&
+      scale ? (
         <div
           className="robotics-side-scale"
-          data-testid={view === 'side' ? 'robotics-side-scale' : 'robotics-top-scale'}
+          data-testid={
+            view === 'orbit'
+              ? 'robotics-orbit-scale'
+              : view === 'side'
+                ? 'robotics-side-scale'
+                : 'robotics-top-scale'
+          }
           data-meters={scale.meters}
           data-projection={JSON.stringify(scale.projection)}
           role="img"
           aria-label={
-            (view === 'side' ? 'Масштаб бокового вида: ' : 'Масштаб вида сверху: ') + scale.label
+            (view === 'orbit'
+              ? 'Масштаб в центре поля: '
+              : view === 'side'
+                ? 'Масштаб бокового вида: '
+                : 'Масштаб вида сверху: ') + scale.label
           }
         >
           <span

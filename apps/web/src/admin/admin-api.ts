@@ -139,6 +139,7 @@ export interface AdminCatalogUser {
   aiInputTokens?: string | null;
   aiOutputTokens?: string | null;
   aiPeriodDays?: number;
+  aiLastAt?: string | null;
   readonly account: AdminAccount | null;
 }
 export interface AdminCatalogPage {
@@ -154,11 +155,16 @@ export interface AdminCatalogPage {
     emailAbsent: number;
     sourceUnknown: number;
     activeObserved: number;
+    people?: number | null;
+    activePeople?: number | null;
+    activeInPeriod?: number;
     aiCoverage?: 'all_authorized' | 'students_only_accounts_unavailable';
     aiLegacyRequests?: number | null;
     aiRequests: number | null;
     aiTokenCovered: number | null;
     periodDays: number;
+    aiFrom?: string | null;
+    aiTo?: string | null;
     roles: Record<string, number>;
     referrers: Record<string, number>;
     aiInputTokens?: string | null;
@@ -224,6 +230,11 @@ export type CatalogFilters = Partial<
     | 'registeredAfter'
     | 'registeredBefore'
     | 'source'
+    | 'students'
+    | 'aiUse'
+    | 'aiModel'
+    | 'aiFrom'
+    | 'aiTo'
     | 'days',
     string
   >
@@ -238,7 +249,8 @@ export interface AdminCatalogInput {
   readonly search: string;
   readonly kind: 'all' | 'accounts' | 'students';
   readonly status: 'all' | 'active' | 'inactive';
-  readonly sort: 'name' | 'last_activity' | 'activity' | 'created';
+  readonly sort:
+    'name' | 'last_activity' | 'activity' | 'created' | 'ai_requests' | 'ai_last' | 'ai_tokens';
   readonly direction: 'asc' | 'desc';
   readonly limit: number;
   readonly cursor: string | null;

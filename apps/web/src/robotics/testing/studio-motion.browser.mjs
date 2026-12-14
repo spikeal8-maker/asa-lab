@@ -162,6 +162,104 @@ try {
     assert.equal(await x.inputValue(), '18.5');
     assert.deepEqual(errors, []);
     console.log('PASS custom N20, M3, save, switch, reopen, reload, field');
+    await model.selectOption('ev3');
+    await nav('Код');
+    const language = p.locator('.studio-language-select');
+    await language.selectOption('python');
+    const code = p.locator('.robotics-studio-source textarea');
+    await code.fill('motors.lift(35)\nwait(15)');
+    await code.blur();
+    await button('Изменить скорость моделирования').click();
+    const rate = p.locator('#electronics-simulation-rate');
+    await rate.press('Home');
+    await rate.press('ArrowRight');
+    await rate.press('End');
+    assert.equal(await rate.getAttribute('aria-valuetext'), '×10');
+    await rate.press('Home');
+    for (let i = 0; i < 5; i++) await rate.press('ArrowRight');
+    assert.equal(await rate.getAttribute('aria-valuetext'), '×0,5');
+    await rate.press('Escape');
+    await start.click();
+    await p.waitForFunction(
+      () =>
+        Number(document.querySelector('[data-testid=robotics-time]').dataset.microseconds) > 600000,
+    );
+    await button('Пауза').click();
+    await button('Продолжить').waitFor();
+    await p.locator('.studio-monitor-header .studio-instruments:visible').first().click();
+    const dialog = p.getByRole('dialog', { name: 'Датчики и приводы' });
+    assert.match(await dialog.innerText(), /Момент на валу/);
+    assert.match(await dialog.innerText(), /35°/);
+    assert.match(await dialog.innerText(), /S2/);
+    await button('Закрыть показания').click();
+    await nav('Робот');
+    await p.locator('canvas[data-ev3-lift-degrees="35"]').first().waitFor();
+    await button('Сбросить').click();
+    await nav('Код');
+    await p.setViewportSize({ width: 390, height: 844 });
+    await language.selectOption('blocks');
+    await p.locator('[data-studio-command=lesson_lift]').first().waitFor();
+    await button('Датчики').click();
+    await p.locator('[data-studio-command=lesson_motor_power]').first().waitFor();
+    await button('Показать поле').click();
+    await button('Показать модель рядом с полем').click();
+    for (const width of [390, 320]) {
+      await p.setViewportSize({ width, height: 760 });
+      const field = p.locator('#robotics-panel-field');
+      const robot = p.locator('#robotics-panel-robot');
+      await robot.locator('canvas:visible').first().waitFor();
+      const f = await field.boundingBox(),
+        r = await robot.boundingBox(),
+        editor = await p.locator('#robotics-panel-program').boundingBox();
+      assert(
+        f.x + f.width <= r.x + 1 && r.x + r.width <= width && editor.y + editor.height <= f.y + 1,
+      );
+      const canvas = await field
+        .locator('[data-testid=robotics-field-spatial]:visible')
+        .first()
+        .boundingBox();
+      assert(canvas.height > 150);
+    }
+    await p
+      .locator('#robotics-panel-field')
+      .getByRole('button', { name: 'Свернуть поле', exact: true })
+      .click();
+    assert(await p.locator('#robotics-panel-robot').isHidden());
+    for (const width of [320, 390, 1440]) {
+      await p.setViewportSize({ width, height: 800 });
+      await button('Операторы').click();
+      const map = p.locator('.blocklyFlyout [data-studio-command=lesson_map]').first();
+      await map.waitFor();
+      await p.waitForFunction((w) => {
+        const rect = document
+          .querySelector('.blocklyFlyout [data-studio-command=lesson_map]')
+          ?.getBoundingClientRect();
+        return rect && rect.width > 0 && rect.x >= 0 && rect.right <= w;
+      }, width);
+    }
+    await button('Управление').click();
+    await p.locator('[data-studio-command=lesson_forever]').first().press('Enter');
+    await p.locator('.studio-block-insert > summary').click();
+    const stack = p.getByLabel('Стек программы', { exact: true });
+    const command = p.getByLabel('Команда', { exact: true });
+    await command.selectOption('lesson_serial_print');
+    const loop = stack.locator('option[value$=":DO"]').last();
+    await loop.waitFor({ state: 'attached' });
+    await stack.selectOption(await loop.getAttribute('value'));
+    await button('Добавить блок').click();
+    await command.selectOption('lesson_read');
+    await button('Добавить блок').click();
+    await p.locator('.studio-block-insert > summary').click();
+    await button('Последовательный монитор').click();
+    await button('Запустить').click();
+    await p.locator('.studio-serial-input input').fill('ABC');
+    await button('Отправить').click();
+    await p.waitForFunction(() =>
+      document.querySelector('.studio-example-serial pre')?.textContent.includes('65\n66\n67'),
+    );
+    await button('Пауза').click();
+    assert.deepEqual(errors, []);
+    console.log('PASS live EV3 fork, speed selection, readings and mobile field + robot + blocks');
   } catch (e) {
     console.log((await p.locator('body').innerText()).slice(0, 430));
     throw e;

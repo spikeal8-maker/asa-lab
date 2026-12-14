@@ -183,7 +183,11 @@ export const PUBLIC_ELECTRONICS_PROPERTIES = Object.freeze([
   'coupling',
 ]);
 export const PUBLIC_ELECTRONICS_EDITOR_PROPERTIES = Object.freeze([
+  // Catalogue availability hint, never a physical input to the engine.
+  'simulationStatus',
   'arduinoWorkspace',
+  // Used when generating arduinoSource in the editor, never at playback.
+  'arduinoInputPins',
   'arduinoSerialOpen',
   'arduinoBaudRate',
   'ledBrightness',
@@ -195,6 +199,30 @@ export const PUBLIC_ELECTRONICS_EDITOR_PROPERTIES = Object.freeze([
   'contactState',
   'selectedThrow',
 ]);
+
+/** Device-specific inputs are not valid on unrelated components. */
+export function publicElectronicsDeviceInputs(
+  kind: unknown,
+  componentTypeId: unknown,
+): readonly string[] {
+  if (kind === 'photoresistor') return ['lightSourceComponentId', 'lightSourceDistanceCm'];
+  if (kind !== 'visual') return [];
+  switch (componentTypeId) {
+    case 'l298n-motor-driver':
+      return ['enaJumperInstalled', 'enbJumperInstalled', 'regulatorJumperInstalled'];
+    case 'ultrasonic-hc-sr04':
+      return ['echoAvailable'];
+    default:
+      return [];
+  }
+}
+
+// The editor stores a board's complete pin list and internal strips. Keep the
+// smaller per-component bound for other parts and the global payload budgets.
+function topologyLimit(kind: unknown): number {
+  return kind === 'breadboard' ? 1000 : 128;
+}
+
 export const ELECTRONICS_DISPLAY_LIMITS = Object.freeze({
   maxBytes: 524288,
   maxDepth: 8,
@@ -435,7 +463,8 @@ function isDisplayPayload(input: unknown, published: boolean): boolean {
           ![0, 45, 90, 135, 180, 225, 270, 315].includes(c.rotation))
       )
         throw Error();
-      if ('pinIds' in c && (!Array.isArray(c.pinIds) || c.pinIds.length > 128)) throw Error();
+      if ('pinIds' in c && (!Array.isArray(c.pinIds) || c.pinIds.length > topologyLimit(c.kind)))
+        throw Error();
       const pins = (c.pinIds ??
         (c.kind === 'potentiometer' ? ['a', 'b', 'wiper'] : ['a', 'b'])) as unknown[];
       pins.forEach((v) => str(v));
@@ -530,6 +559,8 @@ function isSimulationPayload(input: unknown, published: boolean): boolean {
       Number(a.solverIterations) > 100
     )
       throw Error();
+    const lampIds = new Set<string>();
+    const lightSources = new Set<string>();
     const components = a.components.map((raw) => {
       const c = object(
         raw,
@@ -552,6 +583,7 @@ function isSimulationPayload(input: unknown, published: boolean): boolean {
           'internalConnections',
         ],
       );
+      if (c.kind === 'lamp' && typeof c.id === 'string') lampIds.add(c.id);
       for (const key of ['electricalModelId', 'modelProfileId']) if (key in c) str(c[key]);
       for (const key of ['electricalModelVersion', 'modelProfileVersion'])
         if (key in c && (!Number.isSafeInteger(c[key]) || Number(c[key]) < 1)) throw Error();
@@ -561,7 +593,12 @@ function isSimulationPayload(input: unknown, published: boolean): boolean {
       )
         throw Error();
       if ('stateProperties' in c) {
-        const properties = object(c.stateProperties, [], [...PUBLIC_ELECTRONICS_PROPERTIES]);
+        const deviceInputs = publicElectronicsDeviceInputs(c.kind, c.componentTypeId);
+        const properties = object(
+          c.stateProperties,
+          [],
+          [...PUBLIC_ELECTRONICS_PROPERTIES, ...deviceInputs],
+        );
         if (
           ('arduinoSource' in properties ||
             'arduinoCodeMode' in properties ||
@@ -576,7 +613,16 @@ function isSimulationPayload(input: unknown, published: boolean): boolean {
         )
           throw Error();
         for (const [key, value] of Object.entries(properties)) {
-          if (key === 'arduinoBlocks') {
+          if (key === 'lightSourceComponentId') {
+            if (value !== '') {
+              str(value);
+              lightSources.add(value);
+            }
+          } else if (key === 'lightSourceDistanceCm') {
+            num(value);
+          } else if (deviceInputs.includes(key)) {
+            if (typeof value !== 'boolean') throw Error();
+          } else if (key === 'arduinoBlocks') {
             if (
               typeof value !== 'string' ||
               publicArduinoBlocks(value) !== value ||
@@ -616,7 +662,10 @@ function isSimulationPayload(input: unknown, published: boolean): boolean {
         }
       }
       if ('internalConnections' in c) {
-        if (!Array.isArray(c.internalConnections) || c.internalConnections.length > 128)
+        if (
+          !Array.isArray(c.internalConnections) ||
+          c.internalConnections.length > topologyLimit(c.kind)
+        )
           throw Error();
         for (const pair of c.internalConnections) {
           if (!Array.isArray(pair) || pair.length !== 2) throw Error();
@@ -637,6 +686,7 @@ function isSimulationPayload(input: unknown, published: boolean): boolean {
         delete display[key];
       return display;
     });
+    for (const source of lightSources) if (!lampIds.has(source)) throw Error();
     return isDisplayPayload(
       {
         viewerFamily: a.viewerFamily,

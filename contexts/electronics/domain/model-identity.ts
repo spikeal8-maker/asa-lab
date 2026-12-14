@@ -134,6 +134,11 @@ const EXACT_IDENTITIES: Readonly<Record<string, ElectricalModelIdentity>> = {
   oscilloscope: identity('oscilloscope', 'asa-two-terminal-oscilloscope'),
 };
 
+// Capture before callers can acquire the shared definition through the public registry.
+export const rawDisplayIdentityIsOriginal = captureDeviceModelDefinition([
+  EXACT_IDENTITIES['seven-segment-display'],
+]);
+
 const strictIdentityDefinitionsAreOriginal = captureDeviceModelDefinition([
   EXACT_IDENTITIES['arduino-uno'],
   EXACT_IDENTITIES['resistor-axial'],

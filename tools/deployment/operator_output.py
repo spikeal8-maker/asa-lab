@@ -201,7 +201,7 @@ class OperatorOutput:
             self.emit("Изменения в этом обновлении", "1")
             for note in notes:
                 self.emit(f"  • {note}")
-        elif _SHA.fullmatch(previous) and _SHA.fullmatch(selected):
+        if (not notes or len(notes) == 4) and _SHA.fullmatch(previous) and _SHA.fullmatch(selected):
             self.emit(f"Полный список изменений на GitHub\nhttps://github.com/{REPOSITORY}/compare/{previous[:12]}...{selected[:12]}")
         self.shown.add("available")
 
@@ -224,7 +224,11 @@ class OperatorOutput:
             self.emit("Можно устанавливать. Запустите sudo asa update.", "1;32")
             self.emit("Установка проверит план изменений базы и сделает резервную копию.")
 
-    def current(self):
+    def current(self, note=None):
+        if note:
+            self.emit("Сайт отвечает. Установлен последний доступный выпуск.")
+            self.emit(note, "1;33")
+            return
         self.emit("Установлен актуальный выпуск. Сайт отвечает. Обновление не требуется.", "1;32")
 
     def saved(self):

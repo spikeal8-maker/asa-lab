@@ -1,5 +1,15 @@
 /** Fixed public diagnostics: never render a provider response body or an unknown server message. */
 const AI_DIAGNOSTICS = {
+  ai_output_limit:
+    'Исчерпан лимит ответа. Проверьте выходные токены, лимит инструмента и каталог модели.',
+  ai_input_limit: 'Слишком большой запрос. Уменьшите контекст или вложения.',
+  ai_llamacpp_context_exceeded: 'Не хватает окна контекста для истории и ответа.',
+  ai_tool_call_invalid: 'Модель вернула некорректные параметры инструмента.',
+  ai_response_empty:
+    'Нет текста или вызова инструмента. Сравните выходные токены с лимитом модели.',
+  ai_stream_interrupted: 'Соединение прервано до завершения ответа.',
+  ai_budget_exhausted: 'Достигнут лимит токенов пользователя.',
+  ai_response_incomplete: 'Ответ не завершён.',
   ai_provider_invalid_request:
     'Провайдер отклонил формат запроса. Требуется проверка серверной интеграции.',
   ai_provider_authentication_failed:

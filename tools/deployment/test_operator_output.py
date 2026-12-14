@@ -98,11 +98,42 @@ class HumanOperatorTests(unittest.TestCase):
             patch.object(manager, "verify_running_release"), patch.object(manager, "assert_ci") as ci,
         ):
             rc, view = self.plain("check")
+            with (patch.object(manager.release_transport, "published_deployment_digest", return_value=DIGEST),
+                  patch.object(manager, "progress", return_value="Готовится обновление.") as progress):
+                result, pending = self.plain("check", pinned=False)
+                self.assertEqual(result, 0, pending)
+                progress.assert_called_once_with(PREVIOUS["revision"])
+                self.assertIn("Готовится обновление", pending)
+                self.assertNotIn("Обновление не требуется", pending)
+                self.assertNotIn("Можно устанавливать", pending)
         self.assertEqual(rc, 0, view)
         self.assertIn("04:40 МСК", view)
         self.assertIn("Обновление не требуется", view)
         self.assertNotIn("Можно устанавливать", view)
         ci.assert_not_called()
+
+    def test_portable_check_retains_available_release_while_next_build_is_pending(self):
+        for profile in ("dev", "staging", "production", "base"):
+            self.install.profile = self.install.settings["profile"] = profile
+            stream = io.StringIO()
+            with (
+                self.subTest(profile=profile), contextlib.redirect_stdout(stream),
+                patch.object(manager, "Installation", return_value=self.install),
+                patch.object(manager.application_rollback, "guard_update"),
+                patch.object(manager, "doctor"), patch.object(manager, "clean_checkout"),
+                patch.object(manager, "attest_editor_env"),
+                patch.object(manager, "discover_release", return_value=CANDIDATE),
+                patch.object(manager, "assert_ci", return_value="2026-11-15T19:12:12Z"),
+                patch.object(manager, "progress", return_value="Готовится обновление.") as progress,
+                patch.object(manager, "fetch_images") as fetch, patch.object(manager, "export_backup") as backup,
+            ):
+                rc = manager.main(["check", "--root", str(self.root), "--profile", profile])
+                self.assertEqual(rc, 0, stream.getvalue())
+                self.assertIn("AVAILABLE revision=" + CANDIDATE["revision"], stream.getvalue())
+                self.assertIn("Готовится обновление.", stream.getvalue())
+                progress.assert_called_once_with(CANDIDATE["revision"])
+                fetch.assert_not_called()
+                backup.assert_not_called()
 
     def test_school_check_reports_backup_plan_without_starting_backup(self):
         self.install.settings["updatePolicy"] = {"receipt": manager._SCHOOL_FULL_RECEIPT}
@@ -270,6 +301,15 @@ class HumanOperatorTests(unittest.TestCase):
         self.assertEqual(notes, ["Сохранение карточек"])
         self.assertIn("contexts", self.install.git.call_args.args)
         self.assertIn("migrations", self.install.git.call_args.args)
+
+    def test_four_change_summary_links_to_the_complete_release_diff(self):
+        self.install.git.return_value = "".join(f"Изменение {n}\x1f\x1e" for n in range(6))
+        stream = io.StringIO()
+        display = operator_output.OperatorOutput("check", stream)
+        display.installed(self.install, PREVIOUS, CANDIDATE)
+        display.available("2026-11-15T19:12:12Z")
+        self.assertEqual(stream.getvalue().count("  • "), 4)
+        self.assertIn("/compare/aaaaaaaaaaaa...bbbbbbbbbbbb", stream.getvalue())
 
     def test_stale_receipt_does_not_guess_install_date(self):
         self.assertIsNone(operator_output.installation_time(self.install, CANDIDATE))

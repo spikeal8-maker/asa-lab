@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AiAdminPage } from './AdminAiPage';
 import { AdminCloudCatalogConnection } from './AdminCloudCatalogConnection';
 import { AdminOllamaPage } from './AdminOllamaPage';
@@ -60,11 +60,19 @@ export function AiAdminWorkspace({
 
 function AiAdminWorkspaceSession({
   principalId,
-  onAccessDenied,
+  onAccessDenied: revokeAccess,
 }: {
   readonly principalId: string;
   readonly onAccessDenied: () => void;
 }) {
+  // The shell recreates its access callback on background updates. A new
+  // function is not a request to reload settings over the current draft.
+  // Changing principals still remounts this session and discards its edits.
+  const accessGuard = useRef(revokeAccess);
+  useLayoutEffect(() => {
+    accessGuard.current = revokeAccess;
+  }, [revokeAccess]);
+  const onAccessDenied = useCallback(() => accessGuard.current(), []);
   const [navigation, setNavigation] = useState(() => readAiAdminNavigation(principalId));
   const { section, provider } = navigation;
   const tabs = useRef<HTMLElement>(null);

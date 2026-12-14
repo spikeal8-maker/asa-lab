@@ -2,6 +2,42 @@ import type { SVGProps } from 'react';
 
 // Toolbar geometry from the published Studio v29 interface.
 const paths = {
+  lock: <path d="M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3" />,
+  unlock: <path d="M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0m-4 7v3" />,
+  pin: <path d="M7 3h10M9 3v7l-4 4v1h14v-1l-4-4V3m-3 12v7" />,
+  tune: <path d="M4 6h9m4 0h3M4 12h3m4 0h9M4 18h10m4 0h2M15 3v6M9 9v6m7 0v6" />,
+  gauge: (
+    <>
+      <path d="M3 19a10 10 0 1 1 18 0H3Zm9-4 5-6M6 13h1m0-5 1 1m4-3v1m5 6h1" />
+      <circle cx="12" cy="15" r="1.25" />
+    </>
+  ),
+  split: <path d="M3 4h18v16H3zM3 12h18M8 8h8M8 16h8" />,
+  track: <path d="M3 4h18v16H3zM7 16h6a2 2 0 0 0 0-4h-2a2 2 0 0 1 0-4h6" />,
+  info: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5m0-9v.5" />
+    </>
+  ),
+  rotate: <path d="M3 11a9 9 0 1 1 2.6 7.3M3 5v6h6" />,
+  side: <path d="M2 19h20M4 16h16V8H4zM8 5h8" />,
+  pencil: <path d="m4 16-1 5 5-1L20 8l-4-4L4 16Zm10-10 4 4" />,
+  erase: <path d="m3 14 10-11 8 8-8 10H9l-6-7Zm4-4 8 8M13 21h9" />,
+  flag: <path d="M5 22V3m0 0h14l-4 5 4 5H5" />,
+  paste: (
+    <>
+      <rect x="5" y="5" width="15" height="17" rx="2" />
+      <rect x="9" y="2" width="7" height="6" rx="2" />
+      <path d="M9 13h7M9 17h5" />
+    </>
+  ),
+  copy: (
+    <>
+      <rect x="8" y="8" width="13" height="13" rx="2" />
+      <path d="M16 8V3H3v13h5" />
+    </>
+  ),
   check: <path d="m4 12 5 5L20 6" />,
   more: <path strokeWidth={3} d="M12 5h.01M12 12h.01M12 19h.01" />,
   fontSize: <path d="M2 19 8 5l6 14m-9-5h6M16 7h6m-3 0v12m-3 0h6" />,

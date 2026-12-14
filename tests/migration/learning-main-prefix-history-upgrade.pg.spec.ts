@@ -586,7 +586,52 @@ const upgradeArtifacts = [
   ],
   [
     '0342',
-    '0342_teacher_course_practices.sql',
+    '0342_ai_web_retrieval.sql',
+    '57dc9f55c5a4b4399d0163df54688e56c9895210ab4de2d4bf0a44de4476fb62',
+  ],
+  [
+    '0343',
+    '0343_ai_analytics.sql',
+    '4c17f6e0d58210fd145521c244b198aab377b74d27035c3e35c7e746d2f351ae',
+  ],
+  [
+    '0344',
+    '0344_ai_prompt_settings.sql',
+    '503f560dcdda21382db45a9ebe24a35d9569d95117c1e2a5edda383056aa3ab5',
+  ],
+  [
+    '0345',
+    '0345_crm_account_access.sql',
+    '83dc1bfdd515115499cc6cdcf770e35e3b0f916a1434de320ea71bfc525ac98d',
+  ],
+  [
+    '0346',
+    '0346_crm_activity.sql',
+    'dc73460195195f56544fd42a19eee2822a9d03b474fe3b8f8b4980074adae8ff',
+  ],
+  [
+    '0347',
+    '0347_crm_activity_period.sql',
+    '0a251f8e81ba8d9819665f40ebcb786457af6bd4a1c5bcf0b7591d0dc27d7178',
+  ],
+  [
+    '0348',
+    '0348_ai_artifact_limits.sql',
+    '66a8eed8a21581ff5c06bc15bf2e55883e540798a4b8837048d802e506eb2be2',
+  ],
+  [
+    '0349',
+    '0349_crm_history.sql',
+    'ba17543e70c783dd1aa8c33a6111b753a5e14c014786de81831529b3b4a8760b',
+  ],
+  [
+    '0350',
+    '0350_crm_account_erasure.sql',
+    'fc067d07da1e257f6fe972b07f2cd86f9df5942c00e1bc58aaa584703553e829',
+  ],
+  [
+    '0351',
+    '0351_teacher_course_practices.sql',
     '6b976d4072dfd7fa153aab6f3269cd23d97b766500f01cae0697ee45b83b1ff8',
   ],
 ] as const;

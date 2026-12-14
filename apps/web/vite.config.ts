@@ -112,9 +112,15 @@ function renderedModuleEvidence({
 const root = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = resolve(root, '../..');
 // A shared content fingerprint keeps fixed upstream filenames cache-safe while
-// letting Blockly resolve all four existing media files from one directory.
+// letting Blockly resolve all editor media files from one directory.
 const scratchMediaHash = createHash('sha256');
-for (const name of ['sprites.png', 'zoom-in.svg', 'zoom-out.svg', 'zoom-reset.svg']) {
+for (const name of [
+  'sprites.png',
+  'zoom-in.svg',
+  'zoom-out.svg',
+  'zoom-reset.svg',
+  'handdelete.cur',
+]) {
   scratchMediaHash.update(name);
   scratchMediaHash.update(readFileSync(resolve(root, 'node_modules/scratch-blocks/media', name)));
 }
@@ -186,6 +192,16 @@ export default defineConfig(({ command }) => {
     },
     plugins: [
       react(),
+      {
+        name: 'asa-scratch-drag-cursor',
+        generateBundle() {
+          this.emitFile({
+            type: 'asset',
+            fileName: scratchMediaDirectory + '/handdelete.cur',
+            source: readFileSync(resolve(root, 'node_modules/scratch-blocks/media/handdelete.cur')),
+          });
+        },
+      },
       ...(process.env['ASA_CAPTURE_PUBLICATION_GRAPH'] === 'true'
         ? [
             renderedModuleEvidence({
@@ -325,6 +341,8 @@ export default defineConfig(({ command }) => {
             }
             // Keep optional Three.js tools in the chunks that actually use them.
             if (id.includes('/three/examples/jsm/')) return undefined;
+            // Keep the offline sandbox text separate from the portal's executable 3D bundle.
+            if (id.includes('/three/') && id.includes('?raw')) return 'ai-preview-three-source';
             if (id.includes('/node_modules/.pnpm/three@') || id.includes('/node_modules/three/')) {
               return 'three-vendor';
             }

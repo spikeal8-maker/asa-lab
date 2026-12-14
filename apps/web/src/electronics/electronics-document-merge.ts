@@ -42,6 +42,14 @@ export function electronicsDocumentPayloadsEqual(
   return same(left, right);
 }
 
+// Compare the entire payload. Older documents may gain model identities during
+// API validation. Only canonicalize the sent side, never a partial reply.
+export function confirmsDocument(sent: SchematicDocument, received: SchematicDocument): boolean {
+  if (electronicsDocumentPayloadsEqual(sent, received)) return true;
+  const parsed = parseElectronicsDocument(sent);
+  return parsed.ok && same(parsed.document, received);
+}
+
 export function electronicsDocumentsEqual(
   left: SchematicDocument,
   right: SchematicDocument,

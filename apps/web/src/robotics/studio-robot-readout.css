@@ -155,3 +155,93 @@
     min-width: 44px;
   }
 }
+
+.studio-preview-servo {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font: 500 11px/1.2 var(--studio-header-font, sans-serif);
+  color: #66789c;
+  padding: 5px 8px;
+  min-height: 32px;
+  box-sizing: border-box;
+}
+.studio-v29 .robotics-assembly-viewport > .studio-preview-servo {
+  position: absolute;
+  bottom: 3px;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  background: #edf1f7cc;
+}
+.studio-preview-servo input[type='range'] {
+  min-width: 0;
+  width: 0;
+  flex: 1;
+  height: 18px;
+  padding: 0;
+  accent-color: #8194fb;
+  touch-action: pan-y;
+}
+.studio-preview-servo output {
+  min-width: 30px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.studio-mobile-servo {
+  position: absolute;
+  bottom: 40px;
+  left: 7px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  color: #50618b;
+  background: #ffffffed;
+  border: 1px solid #d5def3;
+  border-radius: 8px;
+  box-shadow: 0 3px 8px #2437500e;
+}
+.studio-mobile-servo > summary {
+  list-style: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  cursor: pointer;
+}
+.studio-mobile-servo > summary::-webkit-details-marker {
+  display: none;
+}
+.studio-mobile-servo .studio-preview-servo {
+  width: min(235px, calc(100vw - 62px));
+}
+@media (min-width: 901px) {
+  .studio-v29 .robotics-assembly-camera .studio-robot-readout :is(select, button) {
+    min-height: 32px;
+  }
+}
+
+.studio-preview-servo > button {
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid #d9e3f2;
+  border-radius: 5px;
+  color: #3f65bb;
+  background: #f1f5fc;
+  cursor: pointer;
+}
+.studio-preview-servo > button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.studio-v29[data-studio='true']
+  .robotics-robot-panel:has(.studio-preview-servo)
+  .robotics-observation:has(.robotics-status-popover:not([open])) {
+  bottom: 38px;
+}
+.studio-preview-servo input[type='range'] {
+  color-scheme: light;
+}

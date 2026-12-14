@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { PGlite } from '@electric-sql/pglite';
 import type pg from 'pg';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { AiWebSearchService } from '../../apps/api/src/ai-web-search';
 import { AiChatService } from '../../apps/api/src/ai-chat.service';
 import { AI_DEFAULT_SYSTEM_PROMPT } from '../../apps/api/src/ai-generation-policy';
 import { applyPlan, planMigrations } from '../../tools/migrate.mjs';
@@ -45,6 +46,8 @@ let modelCounter: 'none' | 'native' | 'legacy' = 'none';
 let countedInput = 4500;
 let mode: 'normal' | 'auth' | 'tools' | 'cancel' | 'network' = 'normal';
 let modelList = [MODEL];
+let pageVision = false;
+let rejectNextFile = false;
 const packet = (value: unknown) => 'data: ' + JSON.stringify(value) + '\n\n';
 const sends = vi.fn<typeof fetch>(async (raw, options) => {
   const url = new URL(String(raw));
@@ -55,7 +58,11 @@ const sends = vi.fn<typeof fetch>(async (raw, options) => {
       data: modelList.map((id) => ({ id, meta: { n_ctx: modelContext, n_ctx_train: 262144 } })),
     });
   if (url.pathname === '/props')
-    return Response.json({ default_generation_settings: { n_ctx: modelContext }, total_slots: 1 });
+    return Response.json({
+      default_generation_settings: { n_ctx: modelContext },
+      total_slots: 1,
+      modalities: { vision: pageVision },
+    });
   const body = JSON.parse(String(options?.body));
   expect(body.model).toBe(MODEL);
   expect(new Headers(options?.headers).get('authorization')).toBe(
@@ -129,6 +136,8 @@ const sends = vi.fn<typeof fetch>(async (raw, options) => {
         (tool: { function: { name: string } }) => tool.function.name === 'create_working_file',
       ),
     ).toBe(true);
+    const malformed = rejectNextFile;
+    rejectNextFile = false;
     return new Response(
       packet({
         choices: [
@@ -141,10 +150,12 @@ const sends = vi.fn<typeof fetch>(async (raw, options) => {
                   type: 'function',
                   function: {
                     name: 'create_working_file',
-                    arguments: JSON.stringify({
-                      name: 'demo.txt',
-                      content: 'Файл создан локальной моделью.',
-                    }),
+                    arguments: malformed
+                      ? '{'
+                      : JSON.stringify({
+                          name: 'demo.txt',
+                          content: 'Файл создан локальной моделью.',
+                        }),
                   },
                 },
               ],
@@ -335,39 +346,122 @@ it('generates through the JSON chat path, persists history and settles truthful 
   expect(sends.mock.calls).toHaveLength(calls);
 });
 
-it('runs native tools through the existing owner-bound executor, then streams the continuation', async () => {
-  mode = 'tools';
+it('attaches search pixels in JSON and streaming chats only for the current vision-capable model', async () => {
+  const url = 'data:image/png;base64,AAAA';
+  const evidence = vi.spyOn(AiWebSearchService.prototype, 'prepare').mockResolvedValue({
+    provider: 'searxng',
+    schemaVersion: 1,
+    mode: 'images',
+    query: 'График',
+    retrievedAt: new Date().toISOString(),
+    status: 'ready',
+    images: [
+      {
+        id: 1,
+        title: 'График',
+        sourceUrl: 'https://example.org/',
+        thumbnailUrl: 'https://example.org/chart.png',
+      },
+    ],
+    sources: [],
+  });
+  const images = vi
+    .spyOn(AiWebSearchService.prototype, 'pageImageInput')
+    .mockResolvedValue({ raw: ['AAAA'], urls: [url], context: 'Диаграмма' });
   try {
-    const thread = await service.createThread(owner.principal_id);
-    const deltas: string[] = [];
-    const result = await service.sendStream(
-      owner.principal_id,
-      thread.id,
-      'Создай файл demo.txt',
-      randomUUID(),
-      (text) => deltas.push(text),
-      new AbortController().signal,
-      'llamacpp-local',
-    );
-    expect(result.stopped).toBe(false);
-    expect(deltas.join('')).toBe('Ответ локальной модели.');
-    expect(
-      (await service.workingFiles.read(owner.principal_id, thread.id, 'demo.txt')).content,
-    ).toBe('Файл создан локальной моделью.');
-    await expect(
-      service.workingFiles.read(stranger.principal_id, thread.id, 'demo.txt'),
-    ).rejects.toBeInstanceOf(Error);
-    expect(
-      sends.mock.calls.some(([, opts]) => {
-        const body = opts?.body ? JSON.parse(String(opts.body)) : {};
-        return body.messages?.some((message: { role: string }) => message.role === 'tool');
-      }),
-    ).toBe(true);
+    for (const stream of [false, true])
+      for (const vision of [false, true]) {
+        pageVision = vision;
+        images.mockClear();
+        const thread = await service.createThread(owner.principal_id);
+        const start = sends.mock.calls.length;
+        if (stream)
+          await service.sendStream(
+            owner.principal_id,
+            thread.id,
+            'Найди изображение графика',
+            randomUUID(),
+            () => {},
+            new AbortController().signal,
+            'llamacpp-local',
+            undefined,
+            [],
+            'images',
+          );
+        else
+          await service.send(
+            owner.principal_id,
+            thread.id,
+            'Найди изображение графика',
+            randomUUID(),
+            'images',
+          );
+        const requests = sends.mock.calls
+          .slice(start)
+          .filter(([path]) => String(path).endsWith('/v1/chat/completions'));
+        expect(requests).toHaveLength(1);
+        expect(images).toHaveBeenCalledTimes(vision ? 1 : 0);
+        expect(String(requests[0]![1]!.body).includes(url)).toBe(vision);
+      }
   } finally {
-    mode = 'normal';
+    pageVision = false;
+    images.mockRestore();
+    evidence.mockRestore();
   }
 });
 
+it.each([false, true])(
+  'runs native tools through the owner-bound executor, invalid first call %s',
+  async (malformed) => {
+    rejectNextFile = malformed;
+    mode = 'tools';
+    try {
+      const thread = await service.createThread(owner.principal_id);
+      const deltas: string[] = [];
+      const result = await service.sendStream(
+        owner.principal_id,
+        thread.id,
+        'Создай файл demo.txt',
+        randomUUID(),
+        (text) => deltas.push(text),
+        new AbortController().signal,
+        'llamacpp-local',
+      );
+      expect(result.stopped).toBe(false);
+      expect(deltas.join('')).toBe('Ответ локальной модели.');
+      expect(
+        (await service.workingFiles.read(owner.principal_id, thread.id, 'demo.txt')).content,
+      ).toBe('Файл создан локальной моделью.');
+      await expect(
+        service.workingFiles.read(stranger.principal_id, thread.id, 'demo.txt'),
+      ).rejects.toBeInstanceOf(Error);
+      expect(
+        sends.mock.calls.some(([, opts]) => {
+          const body = opts?.body ? JSON.parse(String(opts.body)) : {};
+          return body.messages?.some((message: { role: string }) => message.role === 'tool');
+        }),
+      ).toBe(true);
+    } finally {
+      mode = 'normal';
+    }
+  },
+);
+
+it('answers capability questions without invoking tools or claiming file changes', async () => {
+  const thread = await service.createThread(owner.principal_id);
+  const text: string[] = [];
+  await service.sendStream(
+    owner.principal_id,
+    thread.id,
+    'ты можешь сделать 3д игру?',
+    randomUUID(),
+    (piece) => text.push(piece),
+    new AbortController().signal,
+    'llamacpp-local',
+  );
+  expect(text.join('')).toBe('Ответ локальной модели.');
+  expect(JSON.parse(String(sends.mock.calls.at(-1)?.[1]?.body)).tools ?? []).toHaveLength(0);
+});
 it('cancels only the exact owner request, stores the partial answer and releases the slot', async () => {
   const thread = await service.createThread(owner.principal_id);
   const request = randomUUID();

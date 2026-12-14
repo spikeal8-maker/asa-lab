@@ -70,6 +70,7 @@ export function useHomeProjectActions(onChanged: () => void) {
       ...(!learning && !project.privateClassroomCopy
         ? [
             {
+              action: 'publication' as const,
               label: 'Публикация',
               disabled,
               onSelect: () => {

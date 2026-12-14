@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   artifactMutationRequested,
+  isCapabilityQuestion,
   imageGenerationRequested,
   imageGenerationForbidden,
 } from './ai-native-tools';
@@ -62,3 +63,42 @@ it.each([
     expect(imageGenerationRequested(prompt)).toBe(false);
   },
 );
+
+it.each([
+  'Сделай мне змейку',
+  'Сделай 3D игру',
+  'Сделает 1D-игру в 3D с кристаллами',
+  'Сгенерируй 3D модель распредвала',
+  'Сделайте дашборд',
+  'Создайте сайт',
+  'Напишите документацию',
+  'Напиши программу на HTML',
+  'Create a game',
+])('requires a real file for %s', (q) => expect(artifactMutationRequested(q, false)).toBe(true));
+it.each([
+  'Исправь в ней управление',
+  'Добавь паузу в змейку',
+  'Поменяй скорость',
+  'Добавьте регулятор оборотов',
+  'Доделай игру',
+])('recognizes follow-up %s', (q) => expect(artifactMutationRequested(q, true)).toBe(true));
+it.each([
+  'Сделает ли это игру быстрее?',
+  'Как исправить управление в игре?',
+  'Объясни, как сделать сайт',
+  'Не меняй игру',
+  'Объясни как добавить паузу',
+])('allows read-only question %s', (q) => expect(artifactMutationRequested(q, true)).toBe(false));
+
+it('отличает вопрос о возможности от команды', () => {
+  const q = 'ты можешь сделать 3д игру?';
+  expect(isCapabilityQuestion(q)).toBe(true);
+  expect(artifactMutationRequested(q, false)).toBe(false);
+  expect(isCapabilityQuestion(q + ' Если да, сделай')).toBe(false);
+});
+it('сайт с реальными фото требует поиска, а не генерации изображений', () => {
+  const q = 'Сгенерируй мне сайт про котиков с картинками реальных котов';
+  expect(artifactMutationRequested(q, false)).toBe(true);
+  expect(imageGenerationRequested(q)).toBe(false);
+  expect(imageGenerationForbidden(q)).toBe(true);
+});

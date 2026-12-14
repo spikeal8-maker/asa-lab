@@ -26,11 +26,32 @@ export interface NativeToolResult {
 }
 
 /** Server admission for acquisition tools; ordinary site requests search first. */
+export function isCapabilityQuestion(prompt: string): boolean {
+  const text = prompt.trim();
+  return (
+    /^(?:(?:ты|вы)\s+)?(?:можешь|можете|умеешь|умеете|сможешь|сможете)(?:\s+ли)?\s+(?:(?:ты|вы)\s+)?(?:сделать|создать|написать|сгенерировать|нарисовать|исправить|изменить|разработать|смоделировать)(?!\p{L})/iu.test(
+      text,
+    ) &&
+    !/(?:^|[^\p{L}])(?:сделай|создай|напиши|сгенерируй|нарисуй|исправь|измени|начинай|приступай)(?:те)?(?!\p{L})/iu.test(
+      text,
+    ) &&
+    (text.endsWith('?') || /^(?:ты|вы)\s+|ли\s+(?:ты|вы)\s+/iu.test(text))
+  );
+}
+
 export function imageGenerationRequested(prompt: string): boolean {
+  if (isCapabilityQuestion(prompt)) return false;
   const image =
     /изображени|картин|фотограф|фото|иллюстрац|баннер|логотип|\b(?:image|picture|photo|illustration|banner|logo)\b/iu.test(
       prompt,
     );
+  const siteRequest =
+    /(?:сгенерируй(?:те)?|generate)\s+(?:(?:мне|нам|a|the)\s+)?(?:сайт|страниц|лендинг|website|site|page)/iu;
+  if (
+    siteRequest.test(prompt) &&
+    !/сгенер|нарису|generat|draw/iu.test(prompt.replace(siteRequest, ''))
+  )
+    return false;
   const explicit = /сгенер|генерац|нарису|\b(?:generat(?:e|ed|ing)|draw|paint|render)\b/iu.test(
     prompt,
   );
@@ -45,6 +66,10 @@ export function imageGenerationRequested(prompt: string): boolean {
 }
 
 export function imageGenerationForbidden(prompt: string): boolean {
+  if (
+    /реальн\p{L}*\s+(?:фото|снимк)|(?:фото|картин|снимк)\p{L}*\s+реальн|real photos/iu.test(prompt)
+  )
+    return true;
   const russian =
     /(?:не\s+(?:(?:нужно|надо|следует|стоит|можно|хочу|нужн[аоы])\s+)?(?:(?:использовать|используй|применять|применяй|делать|запускать|запускай|включать|включай)\s+)?(?:(?:мне|нам|тебе|вообще|сейчас|снова|ничего|новую|новой|новые|никакую|самостоятельно|дополнительно)\s+){0,4}(?:с?генер\p{L}*|созда\p{L}*|рис\p{L}*)|без\s+(?:(?:новой|любой|дополнительной|самостоятельной)\s+){0,3}генерац\p{L}*)/iu;
   const english =
@@ -78,6 +103,30 @@ export function parseNativeToolBatch(
 }
 
 export function artifactMutationRequested(prompt: string, hasFiles: boolean): boolean {
+  const text = prompt.trim();
+  if (isCapabilityQuestion(text)) return false;
+  // This guard only demands a save receipt. It cannot grant tool access.
+  if (
+    /^(?:объясни|расскажи|покажи как|как (?:мне |можно )?|why\b|how\b|explain\b)/iu.test(text) ||
+    /(?:не\s+(?:нужно\s+|надо\s+)?(?:меняй|исправляй|редактируй|изменяй|создавай)|без (?:изменений|правок)|do not (?:edit|change|create))/iu.test(
+      text,
+    )
+  )
+    return false;
+  const action =
+    /(?:^|[^\p{L}])(?:(?:создай|сделай|сгенерируй|смоделируй|напиши|собери|разработай|добавь|исправь|поправь|измени|поменяй|замени|почини|обнови|переделай|убери|ускорь|замедли|реализуй|доработай|доделай|перепиши|сохрани)(?:те)?|сделать|создать|create|make|build|fix|implement|edit|change|add|update|remove)(?!\p{L})/iu;
+  if (
+    // Speech recognition sometimes transcribes the initial imperative as a future verb.
+    (action.test(text) || (/^(?:сделает|создаст)(?:\s|$)/iu.test(text) && !text.endsWith('?'))) &&
+    (/(?:^|[^\p{L}])(?:файл[аыу]?|сайт[аы]?|страниц[уаы]|html|website|site|page|3[dд][ -]?игр[ауые]|игр[ауые]|игрушк[ауи]|змейк[ауие]|программ[ауые]|анимаци[юя]|(?:3[дd][ -]?)?(?:сцен[ауые]|модел[ьи]|визуализаци[юя])|механизм|распредвал|приложени[ея]|симулятор|дашборд|документаци[юя]|таблиц[ауые]|отч[её]т|лендинг|инструкци[юя]|dashboard|documentation|simulation|веб-приложени[ея]|game|snake|app|animation)(?!\p{L})|\.(?:js|css|py|ts|svg|md|csv|json|txt|xml|ya?ml|sql)\b/iu.test(
+      text,
+    ) ||
+      (hasFiles &&
+        /(?:в (?:ней|нём|нем)|управлени|скорост|пауз[уа]|перезапуск|сч[её]тчик|камер|освещени|вращени|ползун(?:ок|ка)|регулятор|колонк|раздел|график|масштаб|этот файл|этот код|ос[ьи] |диаграмм|кристалл|уровень|переключател|ошибк[уи]|controls|restart|pause|speed)/iu.test(
+          text,
+        )))
+  )
+    return true;
   return (
     (/сайт|страниц|\.html\b|\b(?:website|page|site|html)\b/iu.test(prompt) ||
       (hasFiles &&

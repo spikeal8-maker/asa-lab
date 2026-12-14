@@ -186,7 +186,10 @@ export function AdminAiTokenBudgets({
             />
           </label>
         ))}
-        <BudgetUsage usage={usage} />
+        <div className="asa-ai-budget-spent">
+          <span>Расход</span>
+          <BudgetUsage usage={usage} />
+        </div>
       </div>
     );
   }

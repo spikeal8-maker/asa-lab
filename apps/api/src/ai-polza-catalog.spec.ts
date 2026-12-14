@@ -100,3 +100,23 @@ it('bounds transfer, pins the vendor origin and does not follow redirects', asyn
     discoverPolzaModels('test-only', async () => new Response('', { status: 401 })),
   ).rejects.toThrow('UNAVAILABLE');
 });
+
+it.each([
+  [65536, 32768, 32768],
+  [13000, 16384, 13000],
+  [undefined, 32768, 8192],
+  [32768, undefined, 8192],
+  [32768, 2048, 2048],
+] as const)(
+  'caps a file step by catalogue and tool policy (%s, %s)',
+  (maximum, configured, effective) => {
+    const items = parsePolzaModels({
+      data: [{ ...chat, top_provider: { ...chat.top_provider, max_completion_tokens: maximum } }],
+    });
+    installPolzaModelCatalog({ version: 2, checkedAt: null, credentialCurrent: true, items });
+    expect(
+      buildAiTextRequest('polza', 'polza/qwen/vision', [], '', true, [], configured).body
+        .max_tokens,
+    ).toBe(effective);
+  },
+);

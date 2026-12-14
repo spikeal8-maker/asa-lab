@@ -76,7 +76,7 @@ export function parsePolzaModels(raw: unknown): PolzaModel[] {
         top.supported_parameters.includes('tools'),
       maxOutputTokens:
         typeof maximum === 'number' && Number.isSafeInteger(maximum) && maximum > 0
-          ? Math.min(maximum, 8192)
+          ? Math.min(maximum, 32768)
           : 8192,
       active: true,
       selected: false,

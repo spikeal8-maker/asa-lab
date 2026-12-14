@@ -6,6 +6,9 @@ it('projects EV3 wheel travel and the right-hand optical anchor from the saved p
   const { initialPose } = createStudioEmptyField();
   const travel = (0.028 * Math.PI) / 4;
   const first = ev3SensorPoint(initialPose);
+  const second = ev3SensorPoint(initialPose, 1);
+  expect(second.xMeters).toBeCloseTo(initialPose.xMeters - 0.059, 6);
+  expect(second.yMeters).toBeCloseTo(first.yMeters, 6);
   expect(first.xMeters).toBeCloseTo(initialPose.xMeters + 0.059);
   expect(first.yMeters).toBeCloseTo(initialPose.yMeters + 0.04179);
   const ahead = stepEv3Preview(initialPose, 45, 45);

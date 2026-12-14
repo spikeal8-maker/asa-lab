@@ -10,7 +10,9 @@ import {
 } from './world-document.js';
 import { parseRoboticsWorldDocument } from './world.js';
 
-export type RoboticsTileStampKind = 'straight' | 'turn' | 'cross' | 't-junction';
+type TrackTile = 'straight' | 'turn' | 'cross' | 't-junction' | 'diagonal' | 'edge-corner';
+export type RoboticsTileStampKind =
+  TrackTile | `${TrackTile}-inverse` | 'zone-start' | 'zone-checkpoint' | 'zone-finish';
 const angle = (value: number): number => Math.atan2(Math.sin(value), Math.cos(value));
 // Canonical generated geometry, far below physical precision; never expands parser bounds.
 const metres = (value: number): number => Math.round(value * 1e12) / 1e12;
@@ -276,16 +278,27 @@ export function createRoboticsTileStamp(
   let result: RoboticsWorldDocument = world;
   const point = (x: number, y: number): RoboticsPoint =>
     rotated(moved(origin, size * x, size * y), pivot, (quarterTurns * Math.PI) / 2);
+  const inverse = kind.endsWith('-inverse');
+  const tile = kind.replace(/-inverse$/, '');
+  const zone =
+    tile === 'zone-start'
+      ? ['Старт', '#299b79']
+      : tile === 'zone-checkpoint'
+        ? ['Контрольная зона', '#6b8deb']
+        : tile === 'zone-finish'
+          ? ['Финиш', '#ce635f']
+          : undefined;
   const add = (start: RoboticsPoint, end: RoboticsPoint, control?: RoboticsPoint): void => {
     const common = {
       id: nextRoboticsObjectId(result, 'mark'),
-      label: 'Плитка трассы',
+      label: zone?.[0] ?? 'Плитка трассы',
+      ...(inverse && result === world ? { backingMeters: size } : {}),
       groupId,
       groupPivot: pivot,
       start,
       end,
-      widthMeters: 0.02,
-      color: '#1e293b',
+      widthMeters: zone ? 0.008 : 0.02,
+      color: zone?.[1] ?? (inverse ? '#ffffff' : '#1e293b'),
     };
     const mark: RoboticsFloorMark = control
       ? { ...common, kind: 'curve', control }
@@ -295,11 +308,16 @@ export function createRoboticsTileStamp(
       field: { ...result.field, floorMarks: [...result.field.floorMarks, mark] },
     };
   };
-  if (kind === 'turn') add(point(0, 0.5), point(0.5, 1), point(0.5, 0.5));
-  else if (kind === 'straight' || kind === 'cross' || kind === 't-junction') {
+  if (zone) {
+    const corners = [point(0, 0), point(1, 0), point(1, 1), point(0, 1)];
+    corners.forEach((start, i) => add(start, corners[(i + 1) % 4]!));
+  } else if (tile === 'diagonal') add(point(0, 0), point(1, 1));
+  else if (tile === 'edge-corner') add(point(0.5, 0), point(1, 1), point(0.5, 0.5));
+  else if (tile === 'turn') add(point(0, 0.5), point(0.5, 1), point(0.5, 0.5));
+  else if (tile === 'straight' || tile === 'cross' || tile === 't-junction') {
     add(point(0, 0.5), point(1, 0.5));
-    if (kind === 'cross') add(point(0.5, 0), point(0.5, 1));
-    if (kind === 't-junction') add(point(0.5, 0.5), point(0.5, 1));
+    if (tile === 'cross') add(point(0.5, 0), point(0.5, 1));
+    if (tile === 't-junction') add(point(0.5, 0.5), point(0.5, 1));
   } else throw new Error('Неизвестный штамп плитки.');
   return { world: checked(result), keys: [`mark-group:${groupId}`] };
 }

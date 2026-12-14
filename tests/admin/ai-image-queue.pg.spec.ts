@@ -73,7 +73,16 @@ const schoolPendingFiles = [
   '0339_student_project_publication_approval.sql',
   '0340_project_card_metadata.sql',
   '0341_ai_image_profiles.sql',
-  '0342_teacher_course_practices.sql',
+  '0342_ai_web_retrieval.sql',
+  '0343_ai_analytics.sql',
+  '0344_ai_prompt_settings.sql',
+  '0345_crm_account_access.sql',
+  '0346_crm_activity.sql',
+  '0347_crm_activity_period.sql',
+  '0348_ai_artifact_limits.sql',
+  '0349_crm_history.sql',
+  '0350_crm_account_erasure.sql',
+  '0351_teacher_course_practices.sql',
 ];
 // Published canonical SQL and the unchanged, renumbered unreleased queue SQL.
 // Normalize checkout line endings only; never permit an alternate DB checksum.
@@ -432,10 +441,10 @@ describe.skipIf(process.env.ASA_IMAGE_QUEUE_TEST !== '1')(
             migrations.filter((m) => m.version <= '0341'),
           ),
         ).toBe(1);
-        profileUpgradeAfter = await upgradeProfileSnapshot(client, true);
         expect(await applyPlan(client, migrations)).toBe(
           schoolPendingFiles.filter((file) => file.slice(0, 4) > '0341').length,
         );
+        profileUpgradeAfter = await upgradeProfileSnapshot(client, true);
         profileLedgerAfter = (
           await client.query(
             "SELECT to_jsonb(m) AS value FROM schema_migrations m WHERE version<='0340' ORDER BY version",

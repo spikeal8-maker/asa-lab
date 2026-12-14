@@ -244,3 +244,33 @@ it('keeps the real compact image settings draft across tool tabs and saves only 
   });
   expect(vi.mocked(call).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
 });
+
+it('saves separate response allowances for creation and revision without changing the other tools', async () => {
+  for (const [id, tokens] of [
+    ['create_working_file', '16384'],
+    ['edit_working_file', '32768'],
+  ] as const) {
+    await select(id);
+    const field = host.querySelector<HTMLSelectElement>(
+      'article:not([hidden]) select[aria-label^="Токенов на шаг"]',
+    )!;
+    expect(field.value).toBe('');
+    await act(async () => {
+      field.value = tokens;
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+  await select('weather');
+  await act(async () =>
+    host
+      .querySelector('.asa-ai-tools form')!
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
+  );
+  const writes = vi.mocked(call).mock.calls.filter(([, init]) => init?.method === 'PUT');
+  expect(writes).toHaveLength(1);
+  const { tools } = JSON.parse(String(writes[0]![1]!.body));
+  expect(tools.filter((tool: { outputTokens?: number }) => tool.outputTokens)).toEqual([
+    expect.objectContaining({ id: 'create_working_file', outputTokens: 16384 }),
+    expect.objectContaining({ id: 'edit_working_file', outputTokens: 32768 }),
+  ]);
+});

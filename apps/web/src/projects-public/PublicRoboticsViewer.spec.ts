@@ -81,6 +81,27 @@ it('changes the viewport with real zoom, fit, construction and grid controls wit
   const field = host.querySelector<SVGSVGElement>('[data-testid="public-robotics-field"]')!;
   const fieldViewBox = field.getAttribute('viewBox');
   expect(button('Отдалить поле').disabled).toBe(true);
+  const wheel = new WheelEvent('wheel', {
+    clientX: 120,
+    clientY: 100,
+    deltaY: -100,
+    cancelable: true,
+  });
+  await act(async () => {
+    stage.dispatchEvent(wheel);
+  });
+  expect(wheel.defaultPrevented).toBe(true);
+  expect(scene.style.width).toBe('125%');
+  expect(stage.scrollLeft).toBe(30);
+  expect(stage.scrollTop).toBe(25);
+  await act(async () => {
+    stage.dispatchEvent(
+      new WheelEvent('wheel', { clientX: 120, clientY: 100, deltaY: 100, cancelable: true }),
+    );
+  });
+  expect(scene.style.width).toBe('100%');
+  expect(stage.scrollLeft).toBe(0);
+  expect(stage.scrollTop).toBe(0);
   await act(async () => button('Приблизить поле').click());
   expect(scene.style.width).toBe('125%');
   expect(scene.style.height).toBe('125%');

@@ -2,6 +2,8 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+import { AI_TOOL_IDS, AI_TOOL_LABELS } from '@asa-lab/contracts';
+import { call } from '../admin-api';
 import { AiAdminWorkspace } from '../AiAdminWorkspace';
 
 vi.mock('../admin-api', () => ({
@@ -64,6 +66,72 @@ it('mounts the theme opt-in only for Connections and Settings and removes it on 
     expect(host.querySelector('.asa-ai-settings')).toBeNull();
     host.remove();
     localStorage.clear();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('retains the first tool edit through shell updates and uses the latest access guard on explicit reload', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  window.history.replaceState(null, '', '/#/admin/ai?section=settings');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const denied = vi.fn(),
+    latest = vi.fn();
+  const response = {
+    ok: true as const,
+    status: 200,
+    data: {
+      schemaVersion: 1,
+      configurationVersion: 2,
+      tools: AI_TOOL_IDS.map((id) => ({
+        id,
+        label: AI_TOOL_LABELS[id],
+        enabled: true,
+        instructions: '',
+        available: true,
+        reason: null,
+        parameters: [],
+        resultDescription: '',
+        hardLimits: [],
+      })),
+    },
+  };
+  const render = async (onAccessDenied: () => void, principalId = 'settings-editor') =>
+    act(async () => root.render(createElement(AiAdminWorkspace, { principalId, onAccessDenied })));
+  vi.mocked(call).mockClear().mockResolvedValue(response);
+  try {
+    await render(denied);
+    const weather = () =>
+      host.querySelector<HTMLInputElement>('article[aria-label="Погода"] input[type="checkbox"]')!;
+    expect(weather().checked).toBe(true);
+    await act(async () => weather().click());
+    expect(weather().checked).toBe(false);
+    // App creates a new callback when session or navigation data arrives.
+    await render(latest);
+    expect(weather().checked).toBe(false);
+    expect(vi.mocked(call).mock.calls.filter(([url]) => url.endsWith('/tool-policy'))).toHaveLength(
+      1,
+    );
+    vi.mocked(call).mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      error: { code: 'denied', message: 'Нет доступа' },
+    });
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('[aria-label="Обновить состояние инструментов"]')!
+        .click(),
+    );
+    expect(latest).toHaveBeenCalledOnce();
+    expect(denied).not.toHaveBeenCalled();
+    await render(latest, 'another-editor');
+    expect(weather().checked).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    localStorage.clear();
+    vi.mocked(call).mockReset();
     vi.unstubAllGlobals();
   }
 });

@@ -980,7 +980,12 @@ test('real 3D editor creates the Project and its raster, then UI publication sho
       if (new URL(request.url()).pathname.startsWith('/api/projects/'))
         privateReads.push(request.url());
     });
-    await guest.goto('/#/explore');
+    await guest.goto('/');
+    await guest
+      .locator('.public-home-hero')
+      .getByRole('link', { name: 'Смотреть проекты', exact: true })
+      .click();
+    await expect(guest).toHaveURL(/#\/explore$/);
     const publicCard = guest.getByTestId('public-project-card').filter({ hasText: title });
     await expect(publicCard).toBeVisible();
     await expect(guest.locator('.three-d-hover-live canvas')).toHaveCount(0);
@@ -1008,6 +1013,13 @@ test('real 3D editor creates the Project and its raster, then UI publication sho
     const liveModel = guest.getByTestId('public-three-d-viewer');
     await expect(liveModel.locator('.public-three-d-stage')).toHaveAttribute('data-ready', 'true');
     const canvas = liveModel.locator('canvas');
+    const presentation = liveModel.getByTestId('three-d-presentation');
+    await canvas.hover();
+    const beforeZoom = await presentation.getAttribute('data-camera-state');
+    expect(beforeZoom).toBeTruthy();
+    await guest.mouse.wheel(0, -180);
+    await expect(presentation).not.toHaveAttribute('data-camera-state', beforeZoom!);
+    await liveModel.getByRole('button', { name: 'Исходный вид', exact: true }).click();
     const cameraBefore = createHash('sha256')
       .update(await canvas.screenshot())
       .digest('hex');
@@ -1045,6 +1057,38 @@ test('real 3D editor creates the Project and its raster, then UI publication sho
       ).toHaveCount(0);
       await captureDetailViewport(guest, `detail-normal-viewport-${width}`);
     }
+    // On a phone, dragging the image must not follow the link. A tap still opens it.
+    await guest.setViewportSize({ width: 390, height: 844 });
+    const session = await guestContext.newCDPSession(guest);
+    await session.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    await guest.goto('/#/explore');
+    const cover = publicCard.getByTestId('three-d-hover-preview');
+    await cover.scrollIntoViewIfNeeded();
+    const box = (await cover.boundingBox())!;
+    const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', fraction = 0.5) =>
+      session.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints:
+          type === 'touchEnd'
+            ? []
+            : [{ x: box.x + box.width * fraction, y: box.y + box.height / 2 }],
+      });
+    await touch('touchStart', 0.25);
+    await touch('touchMove', 0.5);
+    await expect(publicCard.locator('.three-d-hover-live')).toHaveClass(/is-ready/);
+    const mobileModel = cover.getByTestId('three-d-presentation');
+    const beforeSwipe = await mobileModel.getAttribute('data-camera-state');
+    expect(beforeSwipe).toBeTruthy();
+    await touch('touchMove', 0.8);
+    await expect(mobileModel).not.toHaveAttribute('data-camera-state', beforeSwipe!);
+    await touch('touchEnd');
+    await expect(guest).toHaveURL(/#\/explore$/);
+    await expect(mobileModel).toBeVisible();
+    await touch('touchStart');
+    await touch('touchEnd');
+    await expect(guest).toHaveURL(new RegExp(`#/public-projects/${publicationId}$`));
+    await expect(liveModel).toHaveAttribute('data-ready', 'true');
+    expect(privateReads).toEqual([]);
   } finally {
     await guestContext.close();
   }
@@ -1134,6 +1178,25 @@ test('real 3D editor creates the Project and its raster, then UI publication sho
     await page.waitForTimeout(250);
     await expect(page.locator('.three-d-hover-live canvas')).toHaveCount(0);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const open = card.getByRole('button', { name: `Предпросмотр работы ${title}`, exact: true });
+    await open.click();
+    const preview = page.getByRole('dialog', { name: `Работа: ${title}`, exact: true });
+    const header = preview.locator('.work-preview-head');
+    await expect(header.getByRole('button', { name: 'Повернуть модель вправо' })).toBeEnabled();
+    await expect(preview.locator('.public-three-d-tools')).toHaveCount(1);
+    const titleBox = (await header.getByRole('heading').boundingBox())!;
+    const toolsBox = (await header.locator('.public-three-d-tools').boundingBox())!;
+    expect(titleBox.x + titleBox.width).toBeLessThanOrEqual(toolsBox.x);
+    expect(titleBox.y).toBeLessThan(toolsBox.y + toolsBox.height);
+    await preview.getByRole('button', { name: 'Опубликовать', exact: true }).click();
+    await expect(preview).toHaveCount(0);
+    const settings = page.getByRole('dialog', { name: 'Публикация проекта', exact: true });
+    await expect(settings.getByTestId('publication-publish')).toHaveText('Обновить публикацию');
+    await expect(settings.getByLabel('Имя проекта', { exact: true })).toBeInViewport();
+    await expect(settings.getByRole('button', { name: 'Сохранить свойства' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(settings).toHaveCount(0);
+    await expect(open).toBeFocused();
   }
   expect((await (await page.request.get(`/api/projects/${projectId}`)).json()).draft).toEqual(
     before,

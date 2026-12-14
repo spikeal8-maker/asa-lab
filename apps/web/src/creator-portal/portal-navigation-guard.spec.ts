@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createPortalHistoryGuard, requestPortalNavigation } from './portal-navigation-guard';
+import {
+  createPortalHistoryGuard,
+  registerEditorLeaveGuard,
+  requestPortalNavigation,
+} from './portal-navigation-guard';
 import type { CreatorPortalView } from './navigation';
 
 const settings = vi.hoisted(() => ({
@@ -100,6 +104,44 @@ function historyFixture(
 }
 
 describe('combined portal navigation approval', () => {
+  it.each([-1, 1])('waits for the mounted editor before accepting traversal %i', (direction) => {
+    const f = historyFixture('account');
+    let resume: (() => void) | null = null;
+    const request = vi.fn((proceed: () => void) => {
+      resume = proceed;
+    });
+    const unregister = registerEditorLeaveGuard({ needsSave: () => true, request });
+    try {
+      f.go(direction);
+      f.flush();
+      expect(f.apply).not.toHaveBeenCalled();
+      expect(request).toHaveBeenCalledExactlyOnceWith(expect.any(Function), true);
+      expect(window.location.href).toBe(f.accepted.location.current);
+      resume!();
+      f.flush();
+      expect(f.apply).toHaveBeenCalledOnce();
+      expect(f.accepted.index.current).toBe(1 + direction);
+    } finally {
+      unregister();
+    }
+  });
+
+  it('only routes through the latest mounted guard and releases it on unmount', () => {
+    const f = historyFixture('account');
+    const previous = registerEditorLeaveGuard({ needsSave: () => true, request: vi.fn() });
+    const request = vi.fn();
+    const release = registerEditorLeaveGuard({ needsSave: () => true, request });
+    previous();
+    try {
+      requestPortalNavigation(f.mayLeave, f.apply);
+      expect(request).toHaveBeenCalledExactlyOnceWith(expect.any(Function), false);
+      expect(f.apply).not.toHaveBeenCalled();
+    } finally {
+      release();
+    }
+    requestPortalNavigation(f.mayLeave, f.apply);
+    expect(f.apply).toHaveBeenCalledOnce();
+  });
   it.each(['dirty draft', 'frozen assignment', 'pending copy'])(
     'retains %s when Learning declines a click',
     () => {

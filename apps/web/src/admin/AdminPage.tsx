@@ -11,6 +11,7 @@ import {
 import {
   adminApi,
   type AdminAccount,
+  type AdminCatalogUser,
   type AdminAccountCrm,
   type AdminApiResult,
   type AdminAuditCursor,
@@ -33,9 +34,13 @@ import {
   adminScopeResponsibilityKey,
 } from './admin-model';
 import { AdminDashboard, IpActivitySection, VerificationMethodsSection } from './AdminDashboard';
-import { AdminUsersCatalog } from './AdminUsersCatalog';
+import { CrmAccountAccess } from './CrmAccountAccess';
+import { AdminUsersCatalog, UserSummary } from './AdminUsersCatalog';
+import { OrganizationClassBindings } from './OrganizationClassBindings';
+import { CrmIcon } from './CrmIcons';
 import { AdminUserHistoryPanel } from './AdminUserHistory';
-import { CrmUserCard, CrmContent } from './CrmUserCard';
+import { PlatformCrm } from './CrmRequests';
+import { CrmUserCard, CrmContent, CrmClassPanel, CrmCorrespondence } from './CrmUserCard';
 import { CrmUserDialog } from './CrmUserDialog';
 import { CrmUserDashboard } from './CrmUserDashboard';
 import {
@@ -130,6 +135,7 @@ function statusLabel(value: string): string {
 }
 
 function accountAccessLabel(status: string): string {
+  if (status === 'closed') return 'Аккаунт удалён';
   if (status === 'active') return 'Вход разрешён';
   if (status === 'suspended') return 'Вход заблокирован';
   return statusLabel(status);
@@ -576,7 +582,15 @@ function mutationMessage(result: Extract<AdminApiResult<unknown>, { ok: false }>
 }
 
 type AccountCrmTab =
-  'overview' | 'profile' | 'projects' | 'messages' | 'history' | 'activity' | 'security' | 'notes';
+  | 'overview'
+  | 'classes'
+  | 'profile'
+  | 'projects'
+  | 'messages'
+  | 'history'
+  | 'activity'
+  | 'security'
+  | 'notes';
 
 type AccountCrmState =
   | { readonly kind: 'loading' }
@@ -726,7 +740,7 @@ function UserCrmPanelBody({
   onChanged,
   onAccessDenied,
 }: {
-  readonly account: AdminAccount;
+  readonly account: Pick<AdminAccount, 'accountId' | 'status' | 'isPlatformAdmin'>;
   readonly scope: AdminScope;
   readonly currentAccountId: string;
   readonly canManage: boolean;
@@ -738,6 +752,7 @@ function UserCrmPanelBody({
   const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
   const [activeTab, setActiveTab] = useState<AccountCrmTab>('overview');
+  const [securityView, setSecurityView] = useState<string>();
   const [busy, setBusy] = useState<'access' | 'role' | 'max' | 'note' | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const live = useRef(true);
@@ -826,128 +841,64 @@ function UserCrmPanelBody({
   }
 
   const detail = state.detail;
+  const securitySections = [
+    ...(scope.kind === 'platform' && canManage && !isSelf && !account.isPlatformAdmin
+      ? ['Пароль']
+      : []),
+    ...(canManage && account.status !== 'closed' ? ['Вход'] : []),
+    ...(scope.kind === 'platform' ? ['Роли'] : []),
+    'IP-адреса',
+  ];
+  const section =
+    securityView && securitySections.includes(securityView) ? securityView : securitySections[0];
   return (
-    <div className="admin-crm-panel">
+    <div className="admin-crm-panel cp-profile">
       {failure ? <p role="alert">{failure}</p> : null}
-      {activeTab !== 'overview' ? (
-        <dl className="admin-crm-facts">
-          <div>
-            <dt>Регистрация</dt>
-            <dd>{dateTime(detail.createdAt)}</dd>
-          </div>
-          <div>
-            <dt>Первый вход</dt>
-            <dd>{dateTime(detail.firstAuthenticatedAt)}</dd>
-          </div>
-          <div>
-            <dt>Почта</dt>
-            <dd>
-              {detail.email} · {statusLabel(detail.emailVerificationState)}
-            </dd>
-          </div>
-          <div>
-            <dt>MAX</dt>
-            <dd>
-              {detail.max.linked
-                ? `Подключён · ${dateTime(detail.max.verifiedAt)}`
-                : 'Не подключён'}
-            </dd>
-          </div>
-        </dl>
-      ) : null}
-
-      <div
-        className="admin-user-tabs asa-system-tabs"
-        role="tablist"
-        aria-label="Карточка пользователя"
-      >
-        {
-          <button
-            type="button"
-            role="tab"
-            id={`admin-user-${account.accountId}-tab-overview`}
-            aria-controls={`admin-user-${account.accountId}-panel-overview`}
-            aria-selected={activeTab === 'overview'}
-            onClick={() => setActiveTab('overview')}
-          >
-            Обзор
-          </button>
-        }
-        {scope.kind === 'platform' ? (
-          <button
-            type="button"
-            role="tab"
-            id={`admin-user-${account.accountId}-tab-profile`}
-            aria-controls={`admin-user-${account.accountId}-panel-profile`}
-            aria-selected={activeTab === 'profile'}
-            onClick={() => setActiveTab('profile')}
-          >
-            Профиль
-          </button>
-        ) : null}
-        {scope.kind === 'platform'
-          ? (['projects', 'messages'] as const).map((pane) => (
-              <button
-                type="button"
-                role="tab"
-                key={pane}
-                id={`admin-user-${account.accountId}-tab-${pane}`}
-                aria-controls={`admin-user-${account.accountId}-panel-${pane}`}
-                aria-selected={activeTab === pane}
-                onClick={() => setActiveTab(pane)}
-              >
-                {pane === 'projects' ? 'Проекты' : 'Переписка с ИИ'}
-              </button>
-            ))
-          : null}
-        <button
-          type="button"
-          role="tab"
-          id={`admin-user-${account.accountId}-tab-history`}
-          aria-controls={`admin-user-${account.accountId}-panel-history`}
-          aria-selected={activeTab === 'history'}
-          onClick={() => setActiveTab('history')}
-        >
-          Публикации и история
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id={`admin-user-${account.accountId}-tab-activity`}
-          aria-controls={`admin-user-${account.accountId}-panel-activity`}
-          aria-selected={activeTab === 'activity'}
-          onClick={() => setActiveTab('activity')}
-        >
-          Входы и действия
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id={`admin-user-${account.accountId}-tab-security`}
-          aria-controls={`admin-user-${account.accountId}-panel-security`}
-          aria-selected={activeTab === 'security'}
-          onClick={() => setActiveTab('security')}
-        >
-          Безопасность и доступ
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id={`admin-user-${account.accountId}-tab-notes`}
-          aria-controls={`admin-user-${account.accountId}-panel-notes`}
-          aria-selected={activeTab === 'notes'}
-          onClick={() => setActiveTab('notes')}
-        >
-          Заметки
-        </button>
+      <div className="cp-rail" role="tablist" aria-label="Карточка пользователя">
+        {(
+          [
+            ['overview', 'Обзор', 'Обзор'],
+            ['profile', 'Профиль', 'Профиль'],
+            ['classes', 'Классы', 'Классы'],
+            ['projects', 'Проекты', 'Проекты'],
+            ['messages', 'Чаты ИИ', 'Переписка с ИИ'],
+            ['history', 'Публикации', 'Публикации и история'],
+            ['activity', 'Действия', 'Входы и действия'],
+            ['security', 'Доступ', 'Безопасность и доступ'],
+            ['notes', 'Заметки', 'Заметки'],
+          ] as const
+        ).map(([pane, label, full]) =>
+          scope.kind === 'platform' ||
+          !['profile', 'classes', 'projects', 'messages'].includes(pane) ? (
+            <button
+              type="button"
+              role="tab"
+              key={pane}
+              id={`admin-user-${account.accountId}-tab-${pane}`}
+              aria-controls={`admin-user-${account.accountId}-panel-${pane}`}
+              aria-selected={activeTab === pane}
+              aria-label={full}
+              title={full}
+              onClick={() => setActiveTab(pane)}
+            >
+              <CrmIcon name={pane} />
+              {label}
+            </button>
+          ) : null,
+        )}
       </div>
-
       {activeTab === 'overview' && scope.kind === 'platform' ? (
         <section
           role="tabpanel"
           id={`admin-user-${account.accountId}-panel-overview`}
           aria-labelledby={`admin-user-${account.accountId}-tab-overview`}
         >
+          <div className="cp-profile-status">
+            <strong>@{detail.username}</strong>
+            <span className="cp-state" data-state={detail.status}>
+              {accountAccessLabel(detail.status)}
+            </span>
+          </div>
           <CrmUserDashboard
             subject={{ kind: 'account', targetId: account.accountId }}
             onAccessDenied={revoke}
@@ -961,6 +912,31 @@ function UserCrmPanelBody({
           id={`admin-user-${account.accountId}-panel-${activeTab}`}
           aria-labelledby={`admin-user-${account.accountId}-tab-${activeTab}`}
         >
+          <dl className="admin-crm-facts">
+            <div>
+              <dt>Регистрация</dt>
+              <dd>{dateTime(detail.createdAt)}</dd>
+            </div>
+            <div>
+              <dt>Первый вход</dt>
+              <dd>{dateTime(detail.firstAuthenticatedAt)}</dd>
+            </div>
+            <div>
+              <dt>Почта</dt>
+              <dd>
+                {detail.email || 'Не указана'} · {statusLabel(detail.emailVerificationState)}
+              </dd>
+            </div>
+            <div>
+              <dt>MAX</dt>
+              <dd>
+                {detail.max.linked
+                  ? `Подключён · ${dateTime(detail.max.verifiedAt)}`
+                  : 'Не подключён'}
+              </dd>
+            </div>
+          </dl>
+          \n{' '}
           <div className="admin-crm-tab-panel admin-crm-grid">
             <section className="admin-crm-card">
               <h3>Организации</h3>
@@ -1031,18 +1007,36 @@ function UserCrmPanelBody({
         </section>
       ) : null}
 
+      {scope.kind === 'platform' && activeTab === 'classes' ? (
+        <section
+          role="tabpanel"
+          id={`admin-user-${account.accountId}-panel-classes`}
+          aria-labelledby={`admin-user-${account.accountId}-tab-classes`}
+        >
+          <CrmClassPanel
+            subject={{ kind: 'account', targetId: account.accountId }}
+            onAccessDenied={revoke}
+          />
+        </section>
+      ) : null}
       {scope.kind === 'platform' && (activeTab === 'projects' || activeTab === 'messages') ? (
         <section
           role="tabpanel"
           id={`admin-user-${account.accountId}-panel-${activeTab}`}
           aria-labelledby={`admin-user-${account.accountId}-tab-${activeTab}`}
         >
-          <CrmContent
-            key={activeTab}
-            subject={{ kind: 'account', targetId: account.accountId }}
-            category={activeTab}
-            onAccessDenied={revoke}
-          />
+          {activeTab === 'messages' ? (
+            <CrmCorrespondence
+              subject={{ kind: 'account', targetId: account.accountId }}
+              onAccessDenied={revoke}
+            />
+          ) : (
+            <CrmContent
+              subject={{ kind: 'account', targetId: account.accountId }}
+              category="projects"
+              onAccessDenied={revoke}
+            />
+          )}
         </section>
       ) : null}
       {activeTab === 'history' ? (
@@ -1110,49 +1104,28 @@ function UserCrmPanelBody({
           id={`admin-user-${account.accountId}-panel-security`}
           aria-labelledby={`admin-user-${account.accountId}-tab-security`}
         >
-          {scope.kind === 'platform' ? (
-            <CrmUserCard
-              kind="account"
-              targetId={account.accountId}
-              pane="access"
-              onAccessDenied={revoke}
-              onChanged={onChanged}
-            />
-          ) : null}
-          <h3>IP-адреса</h3>
-          {detail.ipAddresses.length ? (
-            <div className="admin-crm-ip-list">
-              {detail.ipAddresses.map((item) => (
-                <article key={item.address}>
-                  <div>
-                    <strong>{item.address}</strong>
-                    <span>
-                      {networkKindLabel(item.networkKind)} ·{' '}
-                      {item.device ?? 'Устройство не определено'} · последний раз{' '}
-                      {dateTime(item.lastSeenAt)} · событий: {item.eventCount}
-                    </span>
-                  </div>
-                  {canManage ? (
-                    <IpLabelEditor
-                      key={`${item.address}:${item.labelKind ?? ''}:${item.label ?? ''}`}
-                      accountId={account.accountId}
-                      item={item}
-                      onSaved={() => setVersion((value) => value + 1)}
-                      onAccessDenied={revoke}
-                    />
-                  ) : item.labelKind ? (
-                    <span className="admin-state-chip">
-                      {IP_LABELS.find((entry) => entry.value === item.labelKind)?.label}
-                      {item.label ? ` · ${item.label}` : ''}
-                    </span>
-                  ) : null}
-                </article>
+          {securitySections.length > 1 && (
+            <div className="cp-switch" role="group" aria-label="Управление доступом">
+              {securitySections.map((part) => (
+                <button
+                  key={part}
+                  type="button"
+                  aria-pressed={section === part}
+                  onClick={() => setSecurityView(part)}
+                >
+                  {part}
+                </button>
               ))}
             </div>
-          ) : (
-            <p>IP ещё не зафиксированы.</p>
           )}
-          {canManage ? (
+          {section === 'Пароль' ? (
+            <CrmAccountAccess
+              account={{ ...account, username: detail.username, email: detail.email ?? null }}
+              onChanged={onChanged}
+              onAccessDenied={revoke}
+            />
+          ) : null}
+          {section === 'Вход' ? (
             <div className="admin-crm-card admin-crm-access admin-crm-tab-panel">
               <h3>Вход в аккаунт и администратор платформы</h3>
               <label className="admin-reason-field">
@@ -1230,6 +1203,52 @@ function UserCrmPanelBody({
               </div>
             </div>
           ) : null}
+          {section === 'Роли' ? (
+            <CrmUserCard
+              kind="account"
+              targetId={account.accountId}
+              pane="access"
+              onAccessDenied={revoke}
+              onChanged={onChanged}
+            />
+          ) : null}
+          {section === 'IP-адреса' && (
+            <>
+              <h3>IP-адреса</h3>
+              {detail.ipAddresses.length ? (
+                <div className="admin-crm-ip-list">
+                  {detail.ipAddresses.map((item) => (
+                    <article key={item.address}>
+                      <div>
+                        <strong>{item.address}</strong>
+                        <span>
+                          {networkKindLabel(item.networkKind)} ·{' '}
+                          {item.device ?? 'Устройство не определено'} · последний раз{' '}
+                          {dateTime(item.lastSeenAt)} · событий: {item.eventCount}
+                        </span>
+                      </div>
+                      {canManage ? (
+                        <IpLabelEditor
+                          key={`${item.address}:${item.labelKind ?? ''}:${item.label ?? ''}`}
+                          accountId={account.accountId}
+                          item={item}
+                          onSaved={() => setVersion((value) => value + 1)}
+                          onAccessDenied={revoke}
+                        />
+                      ) : item.labelKind ? (
+                        <span className="admin-state-chip">
+                          {IP_LABELS.find((entry) => entry.value === item.labelKind)?.label}
+                          {item.label ? ` · ${item.label}` : ''}
+                        </span>
+                      ) : null}
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <p>IP ещё не зафиксированы.</p>
+              )}
+            </>
+          )}
         </section>
       ) : null}
 
@@ -1281,6 +1300,7 @@ function UserCrmPanelBody({
 }
 
 function AccountsCrmSection({
+  scopeControl,
   scope,
   currentAccountId,
   canManage,
@@ -1290,6 +1310,7 @@ function AccountsCrmSection({
 }: {
   scope: AdminScope;
   currentAccountId: string;
+  scopeControl: ReactNode;
   canManage: boolean;
   onChanged: () => void;
   onAccessDenied: () => void;
@@ -1297,14 +1318,15 @@ function AccountsCrmSection({
 }): JSX.Element {
   return (
     <AdminUsersCatalog
+      scopeControl={scopeControl}
       scope={scope}
       actorId={currentAccountId}
       version={version}
       onAccessDenied={onAccessDenied}
       renderAccount={(user, extra) => (
         <AccountCatalogRow
+          user={user}
           account={user.account!}
-          lastActivityAt={user.lastActivityAt}
           scope={scope}
           currentAccountId={currentAccountId}
           canManage={canManage}
@@ -1317,8 +1339,8 @@ function AccountsCrmSection({
   );
 }
 function AccountCatalogRow({
+  user,
   account,
-  lastActivityAt,
   scope,
   currentAccountId,
   canManage,
@@ -1326,8 +1348,8 @@ function AccountCatalogRow({
   onAccessDenied,
   extra,
 }: {
+  user: AdminCatalogUser;
   account: AdminAccount;
-  lastActivityAt: string | null;
   scope: AdminScope;
   currentAccountId: string;
   canManage: boolean;
@@ -1349,46 +1371,14 @@ function AccountCatalogRow({
         aria-haspopup="dialog"
         onClick={() => setExpanded(true)}
       >
-        <span className="admin-user-identity">
-          <strong>{account.displayName}</strong>
-          <small>
-            @{account.username} · {account.email ?? 'Почта не указана'}
-          </small>
-        </span>
-        <span>
-          <strong>{account.lastIpAddress ?? 'IP не зафиксирован'}</strong>
-          <small>
-            {account.lastIpAddress ? networkKindLabel(account.lastNetworkKind) : scope.title}
-            {account.lastDevice ? ` · ${account.lastDevice}` : ''}
-          </small>
-        </span>
-        <span>
-          <strong>
-            {lastActivityAt ? dateTime(lastActivityAt) : 'Активность не зафиксирована'}
-          </strong>
-          <small>
-            Последняя связь:{' '}
-            {account.lastSeenAt ? dateTime(account.lastSeenAt) : 'Не зафиксирована'}
-          </small>
-          <small>Событий за 30 дней: {account.recentActivityCount}</small>
-        </span>
-        <span>
-          <strong>{accountAccessLabel(account.status)}</strong>
-          <small>
-            {account.isPlatformAdmin
-              ? 'Администратор'
-              : account.organizationRole
-                ? adminRoleLabel(account.organizationRole)
-                : 'Пользователь'}
-            {account.accountId === currentAccountId ? ' · Вы' : ''}
-          </small>
-        </span>
-        <span className="admin-user-chevron" aria-hidden="true">
-          ⌄
-        </span>
+        <UserSummary user={user} self={account.accountId === currentAccountId} />
       </button>
       {expanded ? (
-        <CrmUserDialog title={account.displayName} onClose={() => setExpanded(false)}>
+        <CrmUserDialog
+          avatarId={account.accountId}
+          title={account.displayName}
+          onClose={() => setExpanded(false)}
+        >
           <UserCrmPanel
             account={account}
             scope={scope}
@@ -1690,6 +1680,30 @@ function AdminWorkspace({
     selectedScope.kind === 'platform' &&
     selectedScope.permissions.includes('administration.security.manage');
 
+  const scopeControl =
+    profile.scopes.length > 1 ? (
+      <label className="admin-scope-select">
+        <span className={visibleSection === 'accounts' ? '' : 'sr-only'}>Область управления</span>
+        <select
+          value={selectedScopeKey}
+          onChange={(event) => {
+            const nextKey = event.target.value;
+            setSelectedKey(nextKey);
+            const nextScope = profile.scopes.find((scope) => scopeKey(scope) === nextKey);
+            if (nextScope && !scopeSupportsAdminSection(nextScope, section)) {
+              onNavigate('overview');
+            }
+          }}
+        >
+          {profile.scopes.map((scope) => (
+            <option key={scopeKey(scope)} value={scopeKey(scope)}>
+              {adminScopeLabel(scope)}
+              {visibleSection === 'accounts' ? '' : ' · ' + adminRoleLabel(scope.role)}
+            </option>
+          ))}
+        </select>
+      </label>
+    ) : null;
   const heading = (
     <>
       <div className="admin-title-line">
@@ -1699,289 +1713,326 @@ function AdminWorkspace({
           <span>{adminSectionLabel(visibleSection)}</span>
         </h1>
       </div>
-      {profile.scopes.length > 1 ? (
-        <label className="admin-scope-select">
-          <span className="sr-only">Область управления</span>
-          <select
-            value={selectedScopeKey}
-            onChange={(event) => {
-              const nextKey = event.target.value;
-              setSelectedKey(nextKey);
-              const nextScope = profile.scopes.find((scope) => scopeKey(scope) === nextKey);
-              if (nextScope && !scopeSupportsAdminSection(nextScope, section)) {
-                onNavigate('overview');
-              }
-            }}
-          >
-            {profile.scopes.map((scope) => (
-              <option key={scopeKey(scope)} value={scopeKey(scope)}>
-                {adminScopeLabel(scope)} · {adminRoleLabel(scope.role)}
-              </option>
-            ))}
-          </select>
-        </label>
-      ) : null}
+      {scopeControl}
     </>
   );
 
   return (
-    <main
-      id="main-content"
-      className={`portal-content admin-page${visibleSection === 'overview' ? ' admin-overview-page' : ''}`}
-      tabIndex={-1}
-    >
-      {visibleSection !== 'overview' ? (
-        <header className="admin-heading admin-heading-compact">{heading}</header>
-      ) : null}
-
-      {visibleSection === 'overview' ? (
-        <AdminDashboard scope={selectedScope} onAccessDenied={onAccessDenied} heading={heading} />
-      ) : visibleSection === 'confirmations' ? (
-        <VerificationMethodsSection scope={selectedScope} onAccessDenied={onAccessDenied} />
-      ) : visibleSection === 'operations' ? (
-        <OperationsSection onAccessDenied={onAccessDenied} />
-      ) : visibleSection === 'ai' ? (
-        <AiAdminWorkspace principalId={profile.principalId} onAccessDenied={onAccessDenied} />
-      ) : visibleSection === 'publications' ? (
-        <AdminPublicationsPage key={selectedScopeKey} onAccessDenied={onAccessDenied} />
-      ) : visibleSection === 'logs' ? (
-        <AdminLogsPage onAccessDenied={onAccessDenied} />
-      ) : visibleSection === 'audit' ? (
-        <section className="admin-audit" aria-labelledby="admin-audit-title">
-          <div className="admin-section-heading admin-audit-heading">
-            <div>
-              <h2 id="admin-audit-title">История</h2>
-              <p>
-                По умолчанию показаны изменения и ошибки. Технические просмотры доступны отдельно.
-              </p>
-            </div>
-            {audit.kind === 'ready' && audit.items.length > 0 ? (
-              <div className="admin-audit-tools">
-                <div className="admin-segmented" aria-label="Вид истории">
-                  <button
-                    type="button"
-                    className={auditMode === 'important' ? 'active' : ''}
-                    onClick={() => setAuditMode('important')}
-                  >
-                    Важные
-                  </button>
-                  <button
-                    type="button"
-                    className={auditMode === 'all' ? 'active' : ''}
-                    onClick={() => setAuditMode('all')}
-                  >
-                    Все события
-                  </button>
-                </div>
-                <label className="admin-audit-search">
-                  <span className="sr-only">Поиск в истории</span>
-                  <input
-                    type="search"
-                    value={filter}
-                    placeholder="Найти событие"
-                    onChange={(event) => setFilter(event.target.value)}
+    <PlatformCrm.Provider
+      key={adminScopeResponsibilityKey(selectedScope) + ':' + profile.accountId}
+      value={
+        selectedScope.kind === 'platform' && selectedScope.role === 'platform_admin'
+          ? {
+              denied: onAccessDenied,
+              renderUser: (item, close) =>
+                item.kind === 'account' ? (
+                  <UserCrmPanel
+                    account={{
+                      accountId: item.targetId,
+                      status: item.status,
+                      isPlatformAdmin: item.isPlatformAdmin,
+                    }}
+                    scope={selectedScope}
+                    currentAccountId={profile.accountId}
+                    canManage={canManageAccounts}
+                    onChanged={() => {
+                      close();
+                      setAccountsVersion((n) => n + 1);
+                    }}
+                    onAccessDenied={() => {
+                      close();
+                      onAccessDenied();
+                    }}
                   />
-                </label>
+                ) : (
+                  <CrmUserCard
+                    kind="student"
+                    targetId={item.targetId}
+                    onAccessDenied={() => {
+                      close();
+                      onAccessDenied();
+                    }}
+                    onChanged={() => {
+                      close();
+                      setAccountsVersion((n) => n + 1);
+                    }}
+                  />
+                ),
+            }
+          : null
+      }
+    >
+      <main
+        id="main-content"
+        className={`portal-content admin-page${visibleSection === 'overview' ? ' admin-overview-page' : ''}`}
+        tabIndex={-1}
+      >
+        {visibleSection !== 'overview' && visibleSection !== 'accounts' ? (
+          <header className="admin-heading admin-heading-compact">{heading}</header>
+        ) : null}
+
+        {visibleSection === 'overview' ? (
+          <AdminDashboard scope={selectedScope} onAccessDenied={onAccessDenied} heading={heading} />
+        ) : visibleSection === 'confirmations' ? (
+          <VerificationMethodsSection scope={selectedScope} onAccessDenied={onAccessDenied} />
+        ) : visibleSection === 'operations' ? (
+          <OperationsSection onAccessDenied={onAccessDenied} />
+        ) : visibleSection === 'ai' ? (
+          <AiAdminWorkspace principalId={profile.principalId} onAccessDenied={onAccessDenied} />
+        ) : visibleSection === 'publications' ? (
+          <AdminPublicationsPage key={selectedScopeKey} onAccessDenied={onAccessDenied} />
+        ) : visibleSection === 'logs' ? (
+          <AdminLogsPage onAccessDenied={onAccessDenied} />
+        ) : visibleSection === 'audit' ? (
+          <section className="admin-audit" aria-labelledby="admin-audit-title">
+            <div className="admin-section-heading admin-audit-heading">
+              <div>
+                <h2 id="admin-audit-title">История</h2>
+                <p>
+                  По умолчанию показаны изменения и ошибки. Технические просмотры доступны отдельно.
+                </p>
+              </div>
+              {audit.kind === 'ready' && audit.items.length > 0 ? (
+                <div className="admin-audit-tools">
+                  <div className="admin-segmented" aria-label="Вид истории">
+                    <button
+                      type="button"
+                      className={auditMode === 'important' ? 'active' : ''}
+                      onClick={() => setAuditMode('important')}
+                    >
+                      Важные
+                    </button>
+                    <button
+                      type="button"
+                      className={auditMode === 'all' ? 'active' : ''}
+                      onClick={() => setAuditMode('all')}
+                    >
+                      Все события
+                    </button>
+                  </div>
+                  <label className="admin-audit-search">
+                    <span className="sr-only">Поиск в истории</span>
+                    <input
+                      type="search"
+                      value={filter}
+                      placeholder="Найти событие"
+                      onChange={(event) => setFilter(event.target.value)}
+                    />
+                  </label>
+                </div>
+              ) : null}
+            </div>
+
+            {audit.kind === 'idle' || audit.kind === 'loading' ? (
+              <div className="admin-audit-state" aria-busy="true">
+                <span className="admin-loading-mark" aria-hidden="true" />
+                <strong>Загружаем историю</strong>
               </div>
             ) : null}
-          </div>
-
-          {audit.kind === 'idle' || audit.kind === 'loading' ? (
-            <div className="admin-audit-state" aria-busy="true">
-              <span className="admin-loading-mark" aria-hidden="true" />
-              <strong>Загружаем историю</strong>
-            </div>
-          ) : null}
-          {audit.kind === 'error' ? (
-            <div className="admin-audit-state" role="alert">
-              <strong>История не загрузилась</strong>
-              <p>{audit.message}</p>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => void loadAudit(null, false)}
-              >
-                Повторить
-              </button>
-            </div>
-          ) : null}
-          {audit.kind === 'ready' && audit.items.length === 0 ? (
-            <div className="admin-audit-state">
-              <strong>Событий пока нет</strong>
-              <p>Первое административное действие появится здесь автоматически.</p>
-            </div>
-          ) : null}
-          {audit.kind === 'ready' && audit.items.length > 0 ? (
-            <>
-              <div className="admin-audit-table-wrap">
-                <table className="admin-audit-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Время</th>
-                      <th scope="col">Что произошло</th>
-                      <th scope="col">Результат</th>
-                      <th scope="col">
-                        <span className="sr-only">Подробности</span>
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {visibleAudit.map((event) => (
-                      <AuditRow key={event.id} event={event} />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              {visibleAudit.length === 0 ? (
-                <p className="admin-filter-empty">
-                  {auditMode === 'important' && !filter
-                    ? 'Важных изменений пока нет. Технические просмотры доступны во вкладке «Все события».'
-                    : 'В загруженных событиях ничего не найдено.'}
-                </p>
-              ) : null}
-              {audit.moreError ? (
-                <p className="admin-inline-error" role="alert">
-                  {audit.moreError}
-                </p>
-              ) : null}
-              {audit.next ? (
+            {audit.kind === 'error' ? (
+              <div className="admin-audit-state" role="alert">
+                <strong>История не загрузилась</strong>
+                <p>{audit.message}</p>
                 <button
                   type="button"
-                  className="btn-secondary admin-load-more"
-                  disabled={audit.loadingMore}
-                  onClick={() => void loadAudit(audit.next, true)}
+                  className="btn-secondary"
+                  onClick={() => void loadAudit(null, false)}
                 >
-                  {audit.loadingMore ? 'Загружаем…' : 'Показать более ранние события'}
+                  Повторить
                 </button>
-              ) : null}
-            </>
-          ) : null}
-        </section>
-      ) : visibleSection === 'accounts' ? (
-        <AccountsCrmSection
-          key={`accounts:${selectedScopeKey}`}
-          scope={selectedScope}
-          currentAccountId={profile.accountId}
-          canManage={canManageAccounts}
-          version={accountsVersion}
-          onChanged={() => setAccountsVersion((value) => value + 1)}
-          onAccessDenied={onAccessDenied}
-        />
-      ) : visibleSection === 'organizations' ? (
-        <DirectorySection
-          key={`organizations:${selectedScopeKey}`}
-          scope={selectedScope}
-          title="Организации"
-          description="Школы и другие рабочие пространства, их участники и администраторы."
-          searchPlaceholder="Название организации"
-          emptyMessage="Организаций в этой области пока нет"
-          privacyNote="На этом этапе раздел только показывает состав. Назначение участников и ролей организации — следующий блок разработки."
-          loader={loadOrganizations}
-          rowKey={(item) => item.workspaceId}
-          onAccessDenied={onAccessDenied}
-          header={
-            <tr>
-              <th scope="col">Организация</th>
-              <th scope="col">Состояние</th>
-              <th scope="col">Участники</th>
-              <th scope="col">Администраторы</th>
-              <th scope="col">Активные сессии</th>
-            </tr>
-          }
-          row={(item) => (
-            <tr>
-              <td>
-                <strong>{item.title}</strong>
-                <span className="admin-table-secondary">Создана: {dateTime(item.createdAt)}</span>
-              </td>
-              <td>
-                <span className={`admin-state-chip admin-state-chip-${item.status}`}>
-                  {statusLabel(item.status)}
-                </span>
-              </td>
-              <td>{item.memberCount}</td>
-              <td>{item.administratorCount}</td>
-              <td>{item.activeSessionCount}</td>
-            </tr>
-          )}
-        />
-      ) : visibleSection === 'security' ? (
-        <>
-          <IpActivitySection scope={selectedScope} onAccessDenied={onAccessDenied} />
-          <DirectorySection
-            key={`security:${selectedScopeKey}:${sessionsVersion}`}
+              </div>
+            ) : null}
+            {audit.kind === 'ready' && audit.items.length === 0 ? (
+              <div className="admin-audit-state">
+                <strong>Событий пока нет</strong>
+                <p>Первое административное действие появится здесь автоматически.</p>
+              </div>
+            ) : null}
+            {audit.kind === 'ready' && audit.items.length > 0 ? (
+              <>
+                <div className="admin-audit-table-wrap">
+                  <table className="admin-audit-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Время</th>
+                        <th scope="col">Что произошло</th>
+                        <th scope="col">Результат</th>
+                        <th scope="col">
+                          <span className="sr-only">Подробности</span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visibleAudit.map((event) => (
+                        <AuditRow key={event.id} event={event} />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {visibleAudit.length === 0 ? (
+                  <p className="admin-filter-empty">
+                    {auditMode === 'important' && !filter
+                      ? 'Важных изменений пока нет. Технические просмотры доступны во вкладке «Все события».'
+                      : 'В загруженных событиях ничего не найдено.'}
+                  </p>
+                ) : null}
+                {audit.moreError ? (
+                  <p className="admin-inline-error" role="alert">
+                    {audit.moreError}
+                  </p>
+                ) : null}
+                {audit.next ? (
+                  <button
+                    type="button"
+                    className="btn-secondary admin-load-more"
+                    disabled={audit.loadingMore}
+                    onClick={() => void loadAudit(audit.next, true)}
+                  >
+                    {audit.loadingMore ? 'Загружаем…' : 'Показать более ранние события'}
+                  </button>
+                ) : null}
+              </>
+            ) : null}
+          </section>
+        ) : visibleSection === 'accounts' ? (
+          <AccountsCrmSection
+            key={`accounts:${selectedScopeKey}`}
+            scopeControl={scopeControl}
             scope={selectedScope}
-            title="Сессии и устройства"
-            description="Здесь управляют отдельными входами. Блокировка самого аккаунта находится во вкладке «Пользователи»."
-            searchPlaceholder="Имя, почта или устройство"
-            emptyMessage="Сессий в этой области пока нет"
-            privacyNote="Пароли и токены в админку не передаются. IP показываются отдельно только для успешных входов и проверки безопасности."
-            loader={loadSecuritySessions}
-            rowKey={(item) => item.sessionId}
+            currentAccountId={profile.accountId}
+            canManage={canManageAccounts}
+            version={accountsVersion}
+            onChanged={() => setAccountsVersion((value) => value + 1)}
             onAccessDenied={onAccessDenied}
-            header={
-              <tr>
-                <th scope="col">Пользователь</th>
-                <th scope="col">Область</th>
-                <th scope="col">Состояние</th>
-                <th scope="col">Последняя активность</th>
-                <th scope="col">Устройство</th>
-                {canManageSessions ? (
-                  <th scope="col">
-                    <span className="sr-only">Действия</span>
-                  </th>
-                ) : null}
-              </tr>
-            }
-            row={(item) => (
-              <tr>
-                <td>
-                  <strong>{item.displayName}</strong>
-                  <span className="admin-table-secondary">{item.email}</span>
-                </td>
-                <td>{item.workspaceTitle}</td>
-                <td>
-                  <span className={`admin-state-chip admin-state-chip-${item.status}`}>
-                    {statusLabel(item.status)}
-                  </span>
-                  <span className="admin-table-secondary">
-                    Истекает: {dateTime(item.expiresAt)}
-                  </span>
-                </td>
-                <td>{dateTime(item.lastSeenAt)}</td>
-                <td>{item.userAgentSummary ?? 'Не определено'}</td>
-                {canManageSessions ? (
-                  <td>
-                    {item.status === 'active' && item.accountId !== profile.accountId ? (
-                      <button
-                        type="button"
-                        className="admin-row-action"
-                        onClick={() => setSelectedSession(item)}
-                      >
-                        Завершить
-                      </button>
-                    ) : (
-                      <span className="admin-table-secondary">
-                        {item.accountId === profile.accountId ? 'Ваша сессия' : 'Завершена'}
-                      </span>
-                    )}
-                  </td>
-                ) : null}
-              </tr>
-            )}
           />
-        </>
-      ) : null}
+        ) : visibleSection === 'organizations' ? (
+          <>
+            {' '}
+            <DirectorySection
+              key={`organizations:${selectedScopeKey}`}
+              scope={selectedScope}
+              title="Организации"
+              description="Школы и другие рабочие пространства, их участники и администраторы."
+              searchPlaceholder="Название организации"
+              emptyMessage="Организаций в этой области пока нет"
+              privacyNote="На этом этапе раздел только показывает состав. Назначение участников и ролей организации — следующий блок разработки."
+              loader={loadOrganizations}
+              rowKey={(item) => item.workspaceId}
+              onAccessDenied={onAccessDenied}
+              header={
+                <tr>
+                  <th scope="col">Организация</th>
+                  <th scope="col">Состояние</th>
+                  <th scope="col">Участники</th>
+                  <th scope="col">Администраторы</th>
+                  <th scope="col">Активные сессии</th>
+                </tr>
+              }
+              row={(item) => (
+                <tr>
+                  <td>
+                    <strong>{item.title}</strong>
+                    <span className="admin-table-secondary">
+                      Создана: {dateTime(item.createdAt)}
+                    </span>
+                  </td>
+                  <td>
+                    <span className={`admin-state-chip admin-state-chip-${item.status}`}>
+                      {statusLabel(item.status)}
+                    </span>
+                  </td>
+                  <td>{item.memberCount}</td>
+                  <td>{item.administratorCount}</td>
+                  <td>{item.activeSessionCount}</td>
+                </tr>
+              )}
+            />
+            {selectedScope.kind === 'platform' && (
+              <OrganizationClassBindings
+                key={profile.accountId}
+                onAccessDenied={onAccessDenied}
+                onChanged={() => setAccountsVersion((n) => n + 1)}
+              />
+            )}
+          </>
+        ) : visibleSection === 'security' ? (
+          <>
+            <IpActivitySection scope={selectedScope} onAccessDenied={onAccessDenied} />
+            <DirectorySection
+              key={`security:${selectedScopeKey}:${sessionsVersion}`}
+              scope={selectedScope}
+              title="Сессии и устройства"
+              description="Здесь управляют отдельными входами. Блокировка самого аккаунта находится во вкладке «Пользователи»."
+              searchPlaceholder="Имя, почта или устройство"
+              emptyMessage="Сессий в этой области пока нет"
+              privacyNote="Пароли и токены в админку не передаются. IP показываются отдельно только для успешных входов и проверки безопасности."
+              loader={loadSecuritySessions}
+              rowKey={(item) => item.sessionId}
+              onAccessDenied={onAccessDenied}
+              header={
+                <tr>
+                  <th scope="col">Пользователь</th>
+                  <th scope="col">Область</th>
+                  <th scope="col">Состояние</th>
+                  <th scope="col">Последняя активность</th>
+                  <th scope="col">Устройство</th>
+                  {canManageSessions ? (
+                    <th scope="col">
+                      <span className="sr-only">Действия</span>
+                    </th>
+                  ) : null}
+                </tr>
+              }
+              row={(item) => (
+                <tr>
+                  <td>
+                    <strong>{item.displayName}</strong>
+                    <span className="admin-table-secondary">{item.email}</span>
+                  </td>
+                  <td>{item.workspaceTitle}</td>
+                  <td>
+                    <span className={`admin-state-chip admin-state-chip-${item.status}`}>
+                      {statusLabel(item.status)}
+                    </span>
+                    <span className="admin-table-secondary">
+                      Истекает: {dateTime(item.expiresAt)}
+                    </span>
+                  </td>
+                  <td>{dateTime(item.lastSeenAt)}</td>
+                  <td>{item.userAgentSummary ?? 'Не определено'}</td>
+                  {canManageSessions ? (
+                    <td>
+                      {item.status === 'active' && item.accountId !== profile.accountId ? (
+                        <button
+                          type="button"
+                          className="admin-row-action"
+                          onClick={() => setSelectedSession(item)}
+                        >
+                          Завершить
+                        </button>
+                      ) : (
+                        <span className="admin-table-secondary">
+                          {item.accountId === profile.accountId ? 'Ваша сессия' : 'Завершена'}
+                        </span>
+                      )}
+                    </td>
+                  ) : null}
+                </tr>
+              )}
+            />
+          </>
+        ) : null}
 
-      {selectedSession ? (
-        <SessionRevokeDialog
-          session={selectedSession}
-          onClose={() => setSelectedSession(null)}
-          onChanged={() => setSessionsVersion((value) => value + 1)}
-          onAccessDenied={onAccessDenied}
-        />
-      ) : null}
-    </main>
+        {selectedSession ? (
+          <SessionRevokeDialog
+            session={selectedSession}
+            onClose={() => setSelectedSession(null)}
+            onChanged={() => setSessionsVersion((value) => value + 1)}
+            onAccessDenied={onAccessDenied}
+          />
+        ) : null}
+      </main>
+    </PlatformCrm.Provider>
   );
 }
 

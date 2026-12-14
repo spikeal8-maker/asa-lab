@@ -1,21 +1,25 @@
+import { CrmIcon, CrmInfo } from './CrmIcons';
 import { ClassroomWorkCard } from '../components/ClassroomWorkCard';
 import { publicModuleName } from '../projects-public/presentation';
 import { CrmResponsibilities } from './CrmResponsibilities';
 import { CrmSeatDetail } from './CrmSeatDetail';
 import { CrmEmailChange } from './CrmEmailChange';
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { CrmRequests, PlatformCrm } from './CrmRequests';
+import { CrmClasses } from './CrmClasses';
+import { useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   crmApi,
   crmProjectSnapshotUrl,
   type CrmSubject,
   type CrmProfile,
   type CrmContentPage,
-  type CrmDocument,
   type CrmContentCategory,
 } from './crm-user-api';
 import './crm-user-card.css';
 import { CrmUserDialog } from './CrmUserDialog';
 import { CrmUserDashboard } from './CrmUserDashboard';
+import { CrmProjectPreview } from './CrmProjectPreview';
+export { CrmDocumentView } from './CrmProjectPreview';
 const roleLabel: Record<string, string> = {
   creator: 'Автор',
   educator: 'Преподаватель',
@@ -38,7 +42,14 @@ const stateLabel: Record<string, string> = {
   co_teacher: 'Совместное преподавание',
 };
 type CrmPane =
-  'overview' | 'profile' | 'access' | 'history' | 'notes' | 'activity' | CrmContentCategory;
+  | 'classes'
+  | 'overview'
+  | 'profile'
+  | 'access'
+  | 'history'
+  | 'notes'
+  | 'activity'
+  | CrmContentCategory;
 type CrmCardProps = CrmSubject & {
   onAccessDenied: () => void;
   onChanged?: () => void;
@@ -65,7 +76,7 @@ export function CrmUserCardLauncher({
         {trigger ?? 'Полная карточка пользователя'}
       </button>
       {open ? (
-        <CrmUserDialog title={title} onClose={() => setOpen(false)}>
+        <CrmUserDialog avatarId={props.targetId} title={title} onClose={() => setOpen(false)}>
           <CrmUserCard {...props} />
           {children}
         </CrmUserDialog>
@@ -92,129 +103,55 @@ export function CrmProjectReader({
   versionId?: string | undefined;
   onAccessDenied: () => void;
 }) {
-  const [value, setValue] = useState<CrmDocument | null>(null),
-    [failure, setFailure] = useState<string | null>(null),
-    [busy, setBusy] = useState(false);
-  const sequence = useRef(0);
-  useEffect(
-    () => () => {
-      sequence.current++;
-    },
-    [],
-  );
-  async function read() {
-    const request = ++sequence.current;
-    setBusy(true);
-    setFailure(null);
-    const result = await crmApi.project(subject, projectId, versionId);
-    if (request !== sequence.current) return;
-    setBusy(false);
-    if (!result.ok) {
-      setFailure(result.error.message);
-      if (result.status === 401 || result.status === 403) {
-        setValue(null);
-        onAccessDenied();
-      }
-      return;
-    }
-    setValue(result.data);
-  }
+  const [opened, setOpened] = useState<string | null>(null);
+  const target = JSON.stringify([
+    subject.kind,
+    subject.targetId,
+    subject.classroomId,
+    projectId,
+    versionId,
+  ]);
+  useEffect(() => setOpened(null), [target]);
   return (
     <div>
-      <button type="button" disabled={busy} onClick={() => void read()}>
-        {busy
-          ? 'Загружаем проект…'
-          : versionId
-            ? 'Просмотр сохранённой версии'
-            : 'Просмотр проекта'}
+      <button type="button" aria-haspopup="dialog" onClick={() => setOpened(target)}>
+        {versionId ? 'Просмотр сохранённой версии' : 'Просмотр проекта'}
       </button>
-      {failure ? <p role="alert">{failure}</p> : null}
-      {value ? (
-        <div>
-          <CrmDocumentView value={value} />
-          <button type="button" onClick={() => setValue(null)}>
-            Закрыть данные проекта
-          </button>
-        </div>
-      ) : null}
+      {opened === target && (
+        <CrmProjectPreview
+          subject={subject}
+          projectId={projectId}
+          versionId={versionId}
+          onClose={() => setOpened(null)}
+          onAccessDenied={() => {
+            setOpened(null);
+            onAccessDenied();
+          }}
+        />
+      )}
     </div>
   );
 }
-export function CrmDocumentView({ value }: { value: CrmDocument }) {
-  const root =
-    value.document && typeof value.document === 'object'
-      ? (value.document as Record<string, unknown>)
-      : null;
-  const sections = root
-    ? Object.entries(root)
-        .slice(0, 12)
-        .map(([name, data]) => ({
-          name,
-          count: Array.isArray(data)
-            ? `${data.length} элементов`
-            : data && typeof data === 'object'
-              ? `${Object.keys(data).length} полей`
-              : typeof data,
-        }))
-    : [];
-  function download() {
-    const url = URL.createObjectURL(
-      new Blob([JSON.stringify(value.document, null, 2)], { type: 'application/json' }),
-    );
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `project-${value.projectId}-revision-${value.revision}.json`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
+export function CrmClassPanel({
+  subject,
+  onAccessDenied,
+}: {
+  subject: CrmSubject;
+  onAccessDenied: () => void;
+}) {
   return (
-    <section aria-label="Сохранённые данные проекта">
-      <h4>{value.title}</h4>
-      <p>
-        {value.module} · версия {value.revision} ·{' '}
-        {value.source === 'saved_version' ? 'сохранённая версия' : 'текущий черновик'} · только
-        просмотр
-      </p>
-      <p>
-        Сохранено:{' '}
-        <time dateTime={value.updatedAt}>{new Date(value.updatedAt).toLocaleString('ru-RU')}</time>
-      </p>
-      {value.source !== 'saved_version' && value.preview ? (
-        <figure>
-          <img
-            className="crm-project-preview"
-            src={value.preview.dataUrl}
-            alt={`Сохранённый вид проекта «${value.title}»`}
-          />
-          <figcaption>
-            Изображение сохранения № {value.preview.revision}
-            {value.preview.revision !== value.revision ? ' — может отличаться от документа' : ''}
-          </figcaption>
-        </figure>
-      ) : (
-        <p>Для этой версии изображение не сохранено.</p>
+    <CrmClasses
+      subject={subject}
+      denied={onAccessDenied}
+      seat={(value) => <CrmUserCard {...value} onAccessDenied={onAccessDenied} />}
+      project={(value, id) => (
+        <CrmProjectReader subject={value} projectId={id} onAccessDenied={onAccessDenied} />
       )}
-      {sections.length ? (
-        <dl>
-          {sections.map((section) => (
-            <div key={section.name}>
-              <dt>{section.name}</dt>
-              <dd>{section.count}</dd>
-            </div>
-          ))}
-        </dl>
-      ) : null}
-      <button type="button" onClick={download}>
-        Скачать документ JSON
-      </button>
-      <details>
-        <summary>Полные данные проекта — только просмотр</summary>
-        <pre className="crm-document">{JSON.stringify(value.document, null, 2)}</pre>
-      </details>
-    </section>
+    />
   );
 }
 function CrmCardBody(subject: CrmCardProps) {
+  const platform = useContext(PlatformCrm);
   const [profile, setProfile] = useState<CrmProfile | null>(null),
     [failure, setFailure] = useState<string | null>(null),
     [busy, setBusy] = useState(false),
@@ -340,7 +277,7 @@ function CrmCardBody(subject: CrmCardProps) {
   return (
     <section className="crm-full-card" aria-label="Полная карточка пользователя">
       <div className="crm-full-heading">
-        <h3>Карточка пользователя</h3>
+        <h3>{profile?.kind === 'student' ? 'Учебный профиль' : 'Профиль'}</h3>
         <button type="button" onClick={() => setReload((x) => x + 1)} disabled={busy}>
           Обновить карточку
         </button>
@@ -350,11 +287,12 @@ function CrmCardBody(subject: CrmCardProps) {
       {profile ? (
         <>
           {subject.pane === undefined ? (
-            <nav className="crm-full-nav" aria-label="Разделы CRM">
+            <nav className="crm-full-nav cp-rail" aria-label="Разделы CRM">
               {(
                 [
                   ['overview', 'Обзор'],
                   ['profile', 'Профиль'],
+                  ...(platform && !subject.classroomId ? [['classes', 'Классы'] as const] : []),
                   ['projects', 'Проекты'],
                   ...(subject.history || subject.kind === 'student'
                     ? [['history', 'Публикации и история'] as const]
@@ -369,12 +307,25 @@ function CrmCardBody(subject: CrmCardProps) {
                   type="button"
                   key={key}
                   aria-pressed={tab === key}
+                  aria-label={label}
                   onClick={() => setTab(key)}
                 >
-                  {label}
+                  <CrmIcon name={key === 'access' ? 'security' : key} />
+                  {key === 'messages'
+                    ? 'Чаты ИИ'
+                    : key === 'history'
+                      ? 'Публикации'
+                      : key === 'activity'
+                        ? 'Действия'
+                        : key === 'access'
+                          ? 'Доступ'
+                          : label}
                 </button>
               ))}
             </nav>
+          ) : null}
+          {tab === 'classes' && platform ? (
+            <CrmClassPanel subject={subject} onAccessDenied={revoke} />
           ) : null}
           {tab === 'overview' ? (
             <CrmUserDashboard subject={subject} onAccessDenied={revoke} />
@@ -406,7 +357,7 @@ function CrmCardBody(subject: CrmCardProps) {
                       (profile.kind === 'account'
                         ? profile.linkedIdentities.some((i) => i.kind === 'student') ||
                           profile.teachingClasses?.length
-                          ? 'Учебные места и преподавательские классы — в разделе «Безопасность и доступ»'
+                          ? 'Классы и учебные работы доступны в разделе «Классы»'
                           : 'Связанные учебные места и преподавательские классы не найдены'
                         : 'Не указан'))
                     )}
@@ -533,11 +484,6 @@ function CrmCardBody(subject: CrmCardProps) {
                   <a href="/#/admin/organizations">Каталог организаций (просмотр состава)</a>
                 </p>
               ) : null}
-              <p>
-                {profile.kind === 'account'
-                  ? 'Роли в организациях и классах можно просмотреть и изменить через форму выше в пределах ваших прав. Каталог организаций показывает состав.'
-                  : 'Ученическому месту не назначаются роли личного аккаунта в организациях. Ссылки классов открывают учебную область в пределах ваших прав.'}
-              </p>
               <ul>
                 {profile.memberships.map((item) => (
                   <li key={item.id}>
@@ -637,8 +583,7 @@ function CrmCardBody(subject: CrmCardProps) {
                     {profile.linkedIdentities.map((item) => (
                       <li key={`${item.kind}:${item.id}`}>
                         {item.kind === 'account' ? 'Аккаунт' : 'Ученическое место'}:{' '}
-                        {item.name ?? item.id}
-                        {item.classId ? ` · класс ${item.classId}` : ''}
+                        {item.name ?? 'Без имени'}
                       </li>
                     ))}
                   </ul>
@@ -677,48 +622,93 @@ function CrmCardBody(subject: CrmCardProps) {
               <CrmContent subject={subject} category="events" onAccessDenied={revoke} />
             </>
           ) : tab === 'projects' || tab === 'messages' ? (
-            <CrmContent key={tab} subject={subject} category={tab} onAccessDenied={revoke} />
+            <>
+              {tab === 'messages' ? (
+                <CrmCorrespondence subject={subject} onAccessDenied={revoke} />
+              ) : (
+                <CrmContent key={tab} subject={subject} category={tab} onAccessDenied={revoke} />
+              )}
+            </>
           ) : null}
         </>
       ) : null}
     </section>
   );
 }
-export function CrmContent({
+export function CrmCorrespondence({
   subject,
-  category,
   onAccessDenied,
 }: {
   subject: CrmSubject;
-  category: CrmContentCategory;
   onAccessDenied: () => void;
 }) {
+  const platform = useContext(PlatformCrm);
+  const [archive, setArchive] = useState(false);
+  return (
+    <>
+      {platform && (
+        <div className="cp-switch" role="group" aria-label="Вид переписки">
+          <button type="button" aria-pressed={!archive} onClick={() => setArchive(false)}>
+            По запросам
+          </button>
+          <button type="button" aria-pressed={archive} onClick={() => setArchive(true)}>
+            Все сообщения
+          </button>
+        </div>
+      )}
+      {platform && !archive ? (
+        <CrmRequests subject={subject} />
+      ) : (
+        <CrmContent subject={subject} category="messages" onAccessDenied={onAccessDenied} />
+      )}
+    </>
+  );
+}
+
+type ContentProps = {
+  subject: CrmSubject;
+  category: CrmContentCategory;
+  onAccessDenied: () => void;
+};
+export function CrmContent(props: ContentProps) {
+  const { kind, targetId, classroomId } = props.subject;
+  return (
+    <CrmContentPageView
+      key={JSON.stringify([kind, targetId, classroomId, props.category])}
+      {...props}
+    />
+  );
+}
+function CrmContentPageView({ subject, category, onAccessDenied }: ContentProps) {
+  const [moduleKey, chooseModule] = useState('');
   const [page, setPage] = useState<CrmContentPage | null>(null),
     [failure, setFailure] = useState<string | null>(null),
     [busy, setBusy] = useState(false),
-    [document, setDocument] = useState<CrmDocument | null>(null);
+    [selected, setSelected] = useState<string | null>(null);
   const sequence = useRef(0),
     mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
+    setPage(null);
+    setSelected(null);
     void load(null);
     return () => {
       mounted.current = false;
       sequence.current++;
     };
-  }, []);
+  }, [moduleKey, category, subject.targetId, subject.kind, subject.classroomId]);
   async function load(cursor: string | null) {
     const current = ++sequence.current;
     setBusy(true);
     setFailure(null);
-    const result = await crmApi.content(subject, category, cursor);
+    const result = await crmApi.content(subject, category, cursor, moduleKey);
     if (!mounted.current || current !== sequence.current) return;
     setBusy(false);
     if (!result.ok) {
       setFailure(result.error.message);
       if (result.status === 401 || result.status === 403) {
         setPage(null);
-        setDocument(null);
+        setSelected(null);
         onAccessDenied();
       }
       return;
@@ -727,24 +717,6 @@ export function CrmContent({
       ...result.data,
       items: cursor && old ? [...old.items, ...result.data.items] : result.data.items,
     }));
-  }
-  async function openProject(id: string) {
-    setDocument(null);
-    setFailure(null);
-    const current = ++sequence.current;
-    setBusy(true);
-    const result = await crmApi.project(subject, id);
-    if (!mounted.current || current !== sequence.current) return;
-    setBusy(false);
-    if (!result.ok) {
-      setFailure(result.error.message);
-      if (result.status === 401 || result.status === 403) {
-        setPage(null);
-        onAccessDenied();
-      }
-      return;
-    }
-    setDocument(result.data);
   }
   return (
     <section
@@ -767,12 +739,6 @@ export function CrmContent({
           }[category]
         }
       </h4>
-      {category === 'messages' ? (
-        <p>
-          Сохранённые сообщения. У каждого указаны диалог, запрос и время. Удалённые самим
-          пользователем диалоги восстановить нельзя; сведения об использовании остаются в истории.
-        </p>
-      ) : null}
       {busy ? <p role="status">Загружаем…</p> : null}
       {failure ? (
         <div role="alert">
@@ -791,7 +757,45 @@ export function CrmContent({
           </button>
         </div>
       ) : null}
+      {category === 'projects' && (page?.modules || moduleKey) ? (
+        <label className="crm-project-filter">
+          Направление проекта
+          <select value={moduleKey} onChange={(e) => chooseModule(e.target.value)}>
+            <option value="">
+              Все направления · {Object.values(page?.modules ?? {}).reduce((a, b) => a + b, 0)}
+            </option>
+            {[
+              ...new Set([
+                'electronics',
+                'robotics',
+                'blocks',
+                'three-d',
+                ...Object.keys(page?.modules ?? {}),
+              ]),
+            ].map((m) => (
+              <option value={m} key={m}>
+                {m === 'blocks' ? 'Scratch' : publicModuleName(m)} · {page?.modules?.[m] ?? 0}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
       {page && !page.items.length && !busy ? <p>Сохранившихся записей нет.</p> : null}
+      {selected && category === 'projects' && (
+        <CrmProjectPreview
+          key={selected}
+          subject={subject}
+          projectId={selected}
+          onClose={() => setSelected(null)}
+          onAccessDenied={() => {
+            sequence.current++;
+            setBusy(false);
+            setPage(null);
+            setSelected(null);
+            onAccessDenied();
+          }}
+        />
+      )}
       {category === 'projects' ? (
         <ul className="classroom-work-card-list" aria-busy={busy}>
           {page?.items.map((item) => (
@@ -810,20 +814,29 @@ export function CrmContent({
                   ? crmProjectSnapshotUrl(subject, item.id, item.snapshotRevision)
                   : null
               }
-              onPreview={() => void openProject(item.id)}
+              onPreview={() => setSelected(item.id)}
             />
           ))}
         </ul>
       ) : (
-        <ol className="crm-full-content">
+        <ol className="crm-full-content" data-content={category}>
           {page?.items.map((item) => (
-            <li key={item.id}>
+            <li key={item.id} data-author={item.role}>
               {category === 'messages' ? (
                 <>
+                  {item.title ? <div className="crq-thread">{item.title}</div> : null}
                   <strong>{item.role === 'user' ? 'Пользователь' : 'ИИ'}</strong>
                   <p className="crm-message-text">{item.text}</p>
                   <small>
-                    Диалог: {item.threadId} · Запрос: {item.requestId} · {item.state}
+                    {item.state === 'complete'
+                      ? 'Завершено'
+                      : item.state === 'stopped'
+                        ? 'Остановлено'
+                        : item.state}
+                    <CrmInfo title="Сведения о сообщении">
+                      <p>Диалог · {item.threadId}</p>
+                      <p>Запрос · {item.requestId}</p>
+                    </CrmInfo>
                   </small>
                 </>
               ) : category === 'sessions' ? (
@@ -863,19 +876,10 @@ export function CrmContent({
           ))}
         </ol>
       )}
-      {page ? <p>Показано записей: {page.items.length}.</p> : null}
       {page?.next && !failure ? (
         <button type="button" disabled={busy} onClick={() => void load(page.next)}>
           Ещё записи
         </button>
-      ) : null}
-      {document ? (
-        <section aria-label="Просмотр проекта">
-          <CrmDocumentView value={document} />
-          <button type="button" onClick={() => setDocument(null)}>
-            Закрыть просмотр
-          </button>
-        </section>
       ) : null}
     </section>
   );

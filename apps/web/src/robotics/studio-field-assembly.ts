@@ -1,3 +1,4 @@
+import { EV3_PARK_ANGLE } from './studio-ev3-preview';
 import { studioRobotGeometry, type StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import { InstancedMesh, Matrix4, Vector3, type Group } from 'three';
 import { disposeStudioModel } from './studio-model-resources';
@@ -13,7 +14,7 @@ const ev3ToField = new Matrix4().makeBasis(
   new Vector3(1, 0, 0),
 );
 const ev3Axle = new Vector3(0, 1, 0);
-type Spin = (left: number, right: number) => void;
+type Spin = (left: number, right: number, lift?: number) => void;
 interface Template {
   model: Group;
   release?: () => void;
@@ -23,11 +24,13 @@ interface Template {
 
 export function studioFieldKey(assembly: StudioAssemblyDocument): string {
   const { selected } = assembly;
-  if (selected === 'ev3') return selected;
+  if (selected === 'ev3') return assembly.ev3S2 === false ? 'ev3-single' : selected;
   if (selected === 'user' || selected === 'round') {
     // Exploding the inspector never changes the assembled field model.
     const options = { ...assembly.rovers?.[selected] };
     delete options.explode;
+    // Once the articulated SG90 is mounted, its angle is a pose, not a new mesh.
+    if (selected === 'user' && options.servoAngle !== undefined) options.servoAngle = 0;
     return selected + JSON.stringify(options);
   }
   const arm = assembly.arms[selected];
@@ -53,7 +56,9 @@ async function buildTemplate(assembly: StudioAssemblyDocument): Promise<Template
     let model: Group;
     try {
       model = (await lease.ready).clone(true);
-      poseStudioEv3Lift(model, 0);
+      poseStudioEv3Lift(model, EV3_PARK_ANGLE);
+      const s2 = model.getObjectByName('S2');
+      if (s2) s2.visible = assembly.ev3S2 !== false;
       model.applyMatrix4(ev3ToField);
     } catch (error) {
       lease.release();
@@ -68,7 +73,12 @@ async function buildTemplate(assembly: StudioAssemblyDocument): Promise<Template
           if (!pivot) throw new Error('В модели EV3 отсутствует колесо.');
           return { pivot, rest: pivot.quaternion.clone() };
         });
-        return (left, right) => {
+        let lastLift = EV3_PARK_ANGLE;
+        return (left, right, lift = EV3_PARK_ANGLE) => {
+          if (lift !== lastLift) {
+            poseStudioEv3Lift(instance, lift);
+            lastLift = lift;
+          }
           wheels.forEach(({ pivot, rest }, i) => {
             pivot.quaternion.copy(rest);
             pivot.rotateOnAxis(ev3Axle, i === 0 ? left : -right);
@@ -80,6 +90,30 @@ async function buildTemplate(assembly: StudioAssemblyDocument): Promise<Template
   if (selected === 'user' || selected === 'round') {
     const { bakeStudioRover } = await import('./studio-rover');
     const model = await bakeStudioRover(selected, assembly.rovers?.[selected]);
+    // The ordinary rover batches each part into a single static mesh. Keep
+    // the native servo hinge for the interactive model and share it across views.
+    const options = assembly.rovers?.user;
+    const baked = model.children.find((part) => part.userData.slot === 'servo');
+    if (selected === 'user' && options?.servoAngle !== undefined && baked) {
+      const native = await import('./assets/studio-constructor/native.js');
+      const base = native.robotPresetConfig('user');
+      const config = native.normalizeRobot({
+        ...base,
+        ...options,
+        explode: 0,
+        parts: { ...base.parts, ...options.parts },
+        placements: { ...options.placements },
+      });
+      const source = native.createRobotModel(config);
+      source.update({ robot: config }, false);
+      const servo = source.parts.get('servo');
+      if (servo?.getObjectByName('servo-hinge')) {
+        baked.removeFromParent();
+        disposeStudioModel(baked);
+        model.add(servo);
+      }
+      disposeStudioModel(source.group);
+    }
     model.applyMatrix4(studioToField);
     const wheel = (root: Group, slot: string) =>
       root.children.find((part) => part.userData.slot === slot)?.getObjectByName('spin');
@@ -95,6 +129,11 @@ async function buildTemplate(assembly: StudioAssemblyDocument): Promise<Template
     }
     return {
       model,
+      pose(instance, current) {
+        const hinge = instance.getObjectByName('servo-hinge');
+        if (hinge)
+          hinge.rotation.y = (((current.rovers?.user?.servoAngle ?? 0) - 90) * Math.PI) / 180;
+      },
       bind(instance) {
         const leftWheel = wheel(instance, 'wheelLeft');
         const rightWheel = wheel(instance, 'wheelRight');
@@ -202,6 +241,7 @@ export function acquireStudioFieldAssembly(assembly: StudioAssemblyDocument, rob
       instance = model.clone(true);
       if (robot && (assembly.selected === 'user' || assembly.selected === 'round'))
         fitRover(instance, assembly, robot);
+      if (assembly.selected === 'user') pose?.(instance, assembly);
       return { model: instance, spin: bind?.(instance), pose: pose?.bind(null, instance) };
     })
     .catch((error: unknown) => {

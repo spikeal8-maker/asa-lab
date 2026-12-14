@@ -11,6 +11,7 @@ export const TOOL_IDS = AI_TOOL_IDS;
 export type ToolId = AiToolId;
 export interface ToolRule {
   readonly id: ToolId;
+  readonly outputTokens?: number;
   readonly enabled: boolean;
   readonly instructions: string;
 }
@@ -110,19 +111,20 @@ export const toolMetadata: Record<
       'В режиме «Авто» выбранная подключённая модель с поддержкой tools может искать свежие сведения, когда сервер разрешил инструмент и источник готов. При явном выборе интернет-поиска ASA подготавливает ссылки до ответа модели.',
     parameters: ['query: запрос, до 400 символов'],
     resultDescription:
-      'До 8 ссылок и поисковые выдержки. В режиме «Авто» модель может вызвать read_page для выбранных источников и получить текст страницы либо явный отказ.',
+      'До 12 ссылок и поисковые выдержки. По настройкам ASA читает первые страницы в том числе в режиме «Авто». Если авточтение отключено, модель с поддержкой инструментов может вызвать read_page и получить текст выбранных страниц или явный отказ.',
     hardLimits: [
       'Только бесплатный SearxNG; доменные фильтры и защита приватных адресов обязательны.',
-      'Одна операция на запрос; действует общий часовой лимит.',
+      'Один поиск и резерв для чтения страниц в пределах часового лимита.',
       'read_page: ссылка пользователя либо страницы из поиска. Количество страниц (0–2) и текст (500–8000 символов) задаются в настройках. До двух доступных растровых изображений передаются только модели с Vision, в пределах общего бюджета вложений. 6 секунд и 512 КБ на HTML-страницу. Только публичный HTTPS; JavaScript сайта не выполняется.',
     ],
   },
   image_search: {
     label: AI_TOOL_LABELS.image_search,
     usageDescription:
-      'В режиме «Авто» выбранная подключённая модель с поддержкой tools может искать уже существующие изображения. При явном выборе поиска изображений ASA подготавливает результаты до ответа модели; пиксели найденных картинок модель не видит.',
+      'В режиме «Авто» выбранная подключённая модель с поддержкой tools может искать уже существующие изображения. При явном выборе поиска изображений ASA подготавливает результаты до ответа модели; модель с поддержкой изображений получает до четырёх проверенных картинок, если это разрешено в параметрах сети.',
     parameters: ['query: запрос, до 400 символов'],
-    resultDescription: 'Метаданные найденных изображений и приватный preview proxy.',
+    resultDescription:
+      'Метаданные, защищённый предпросмотр и проверенные изображения для моделей с поддержкой Vision.',
     hardLimits: [
       'Строгий safesearch и серверная проверка запроса обязательны.',
       'Метаданные не подтверждают содержимое пикселей; доменные фильтры и лимит обязательны.',
@@ -166,7 +168,12 @@ export function validateToolPolicyUpdate(raw: unknown): ToolPolicyUpdate {
       throw new AiToolPolicyError('ai_tool_policy_invalid', 400, 'Неверные настройки инструмента.');
     const rule = item as Record<string, unknown>;
     if (
-      Object.keys(rule).sort().join(',') !== 'enabled,id,instructions' ||
+      !['enabled,id,instructions', 'enabled,id,instructions,outputTokens'].includes(
+        Object.keys(rule).sort().join(','),
+      ) ||
+      (Object.hasOwn(rule, 'outputTokens') &&
+        (!['create_working_file', 'edit_working_file'].includes(String(rule.id)) ||
+          ![2048, 4096, 8192, 16384, 32768].includes(rule.outputTokens as number))) ||
       !TOOL_IDS.includes(rule.id as ToolId) ||
       typeof rule.enabled !== 'boolean' ||
       typeof rule.instructions !== 'string' ||

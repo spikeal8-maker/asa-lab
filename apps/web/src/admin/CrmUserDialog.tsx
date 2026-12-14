@@ -1,12 +1,15 @@
+import { CrmAvatar, CrmIcon } from './CrmIcons';
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import './crm-user-card.css';
 
 /** A single top-layer card: the directory keeps its position behind the dialog. */
 export function CrmUserDialog({
+  avatarId,
   title,
   onClose,
   children,
 }: {
+  avatarId: string;
   title: string;
   onClose: () => void;
   children: ReactNode;
@@ -33,11 +36,14 @@ export function CrmUserDialog({
     >
       <header className="crm-user-dialog-heading">
         <div>
-          <span>Карточка пользователя</span>
-          <h2 id={heading}>{title}</h2>
+          <CrmAvatar id={avatarId} />
+          <h2 id={heading} title={title}>
+            {title}
+          </h2>
         </div>
         <button type="button" onClick={onClose} aria-label="Закрыть карточку пользователя">
-          Закрыть ×
+          <CrmIcon name="close" />
+          <span className="sr-only">Закрыть</span>
         </button>
       </header>
       <div className="crm-user-dialog-content">{children}</div>

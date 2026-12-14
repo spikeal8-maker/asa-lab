@@ -13,9 +13,15 @@ import { createPlanckRoboticsPhysics } from './world-physics-planck.js';
 
 export interface RoboticsRuntime {
   read(): RoboticsWorldState;
+  setLift?: (degrees: number) => void;
   advance(frame: RoboticsDriveFrame): RoboticsWorldState;
+  /** Fixed-step, upper-deck TT lever. Available only for the Planck field. */
+  sweepUpperServo?: (fromDegrees: number, toDegrees: number) => void;
 }
-export function createRoboticsRuntime(input: RoboticsWorldDocument): RoboticsRuntime {
+export function createRoboticsRuntime(
+  input: RoboticsWorldDocument,
+  model?: import('./studio-actuators.js').StudioChassis,
+): RoboticsRuntime {
   const parsed = parseRoboticsWorldDocument(input);
   if (!parsed.ok) throw new Error(parsed.message);
   const world = parsed.world;
@@ -29,7 +35,7 @@ export function createRoboticsRuntime(input: RoboticsWorldDocument): RoboticsRun
         return read();
       },
     };
-  const physics = createPlanckRoboticsPhysics(world);
+  const physics = createPlanckRoboticsPhysics(world, model);
   const complete = 'Завершены 40 секунд модельного времени. Для нового опыта нажмите «Сбросить».';
   const fail = (message: string): RoboticsWorldState => {
     state = { ...state, haltReason: message };
@@ -37,6 +43,17 @@ export function createRoboticsRuntime(input: RoboticsWorldDocument): RoboticsRun
   };
   return {
     read,
+    ...(model === 'ev3' && world.physicsProfile === 'rigid-body-2d-v1'
+      ? { setLift: physics.setLift }
+      : {}),
+    sweepUpperServo(fromDegrees, toDegrees) {
+      if (!state.haltReason)
+        physics.sweepUpperServo(
+          fromDegrees,
+          toDegrees,
+          ROBOTICS_PHYSICS_LIMITS.stepMicroseconds / 1e6,
+        );
+    },
     advance: (frame) => {
       if (state.haltReason) return read();
       if (

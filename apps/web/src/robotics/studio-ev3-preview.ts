@@ -6,10 +6,12 @@ import type {
 } from '@asa-lab/robotics/world-document';
 import { integrateRoboticsPose } from '@asa-lab/robotics/world-physics';
 
+// Park the fork folded toward the brick in both assembly and field views.
+export const EV3_PARK_ANGLE = 105;
+
 const wheelRadius = 0.028;
 const wheelTrack = 0.1312;
 const sensorForward = 0.04179;
-const sensorLateral = -0.059;
 
 export function stepEv3Preview(pose: RoboticsPose, bDegrees: number, cDegrees: number) {
   const bTravel = (bDegrees * Math.PI * wheelRadius) / 180;
@@ -24,7 +26,9 @@ export function stepEv3Preview(pose: RoboticsPose, bDegrees: number, cDegrees: n
   );
 }
 
-export function ev3SensorPoint(pose: RoboticsPose): RoboticsPoint {
+export function ev3SensorPoint(pose: RoboticsPose, index = 0): RoboticsPoint {
+  // Index zero remains S3 for existing programs. S2 is its left counterpart.
+  const sensorLateral = index === 1 ? 0.059 : -0.059;
   const cosine = Math.cos(pose.headingRadians);
   const sine = Math.sin(pose.headingRadians);
   return {
@@ -102,6 +106,13 @@ export function sampleEv3Floor(field: RoboticsWorldDocument['field'], point: Rob
   for (let index = field.floorMarks.length - 1; index >= 0; index--) {
     const mark = field.floorMarks[index]!;
     if (covers(mark, point)) return { kind: 'mark', color: mark.color, mark } as const;
+    if (
+      mark.backingMeters &&
+      mark.groupPivot &&
+      Math.abs(point.xMeters - mark.groupPivot.xMeters) <= mark.backingMeters / 2 &&
+      Math.abs(point.yMeters - mark.groupPivot.yMeters) <= mark.backingMeters / 2
+    )
+      return { kind: 'floor', color: '#27323d' } as const;
   }
   return { kind: 'floor', color: ev3FloorColor(field) } as const;
 }

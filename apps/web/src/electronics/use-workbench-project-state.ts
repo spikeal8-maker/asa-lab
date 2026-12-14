@@ -1,5 +1,6 @@
 import { switchSelectedTerminal } from '@asa-lab/electronics';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { newClientId } from '../client-id';
 import { useReportProjectSaveEvidence } from '../modules/project-save-evidence';
 import {
   api,
@@ -21,6 +22,7 @@ import {
 } from './workbench-autosave';
 
 import {
+  confirmsDocument,
   electronicsDocumentPayloadsEqual,
   electronicsDocumentsEqual,
   mergeElectronicsDocuments,
@@ -44,6 +46,8 @@ interface PersistenceScope {
   conflictRebases: number;
   conflictRetryAt: number | null;
   confirmed: { revision: number; document: SchematicDocument } | null;
+  copy?: { key: string; title: string; document: SchematicDocument };
+  rejection?: number | undefined;
 }
 
 function createPersistenceScope(
@@ -632,8 +636,9 @@ export function useWorkbenchProjectState(projectId: string, userId: string, seat
   }
 
   const failSave = useCallback(
-    (issue: EditorPersistenceIssue, transient: boolean): void => {
+    (issue: EditorPersistenceIssue, transient: boolean, rejection?: number): void => {
       scope.blocked = !transient;
+      scope.rejection = rejection;
       if (!inScope()) return;
       if (documentRef.current) storeLocal(documentRef.current);
       saveFailedRef.current = true;
@@ -706,10 +711,18 @@ export function useWorkbenchProjectState(projectId: string, userId: string, seat
               nextDocument,
               baseRevision,
             );
-        // The editor moved to another project while this was in flight. The
-        // response describes the previous one and says nothing about what is on
-        // screen now.
+        // A successful HTTP response alone cannot retire a recovery draft.
         if (response.ok) {
+          const draft = response.data?.draft;
+          if (
+            draft?.projectId !== sentForProject ||
+            !Number.isSafeInteger(draft.revision) ||
+            draft.revision !== baseRevision + 1 ||
+            !confirmsDocument(nextDocument, draft.document)
+          ) {
+            failSave('server', false);
+            return null;
+          }
           scope.confirmed = { revision: response.data.draft.revision, document: nextDocument };
           scope.blocked = false;
           scope.conflictRebases = 0;
@@ -728,6 +741,8 @@ export function useWorkbenchProjectState(projectId: string, userId: string, seat
             const baseDocument = serverDocumentRef.current;
             if (
               latest.ok &&
+              latest.data.project.id === sentForProject &&
+              latest.data.draft.projectId === sentForProject &&
               Number.isSafeInteger(latest.data.draft.revision) &&
               latest.data.draft.revision > baseRevision &&
               baseDocument &&
@@ -786,6 +801,10 @@ export function useWorkbenchProjectState(projectId: string, userId: string, seat
               }
             }
             failSave('conflict', false);
+            reportClientDiagnostic('autosave_failed', 'electronics', {
+              phase: 'save',
+              httpStatus: 409,
+            });
             return null;
           }
           failSave(
@@ -795,6 +814,7 @@ export function useWorkbenchProjectState(projectId: string, userId: string, seat
                 ? 'auth'
                 : 'server',
             response.status === 0 || response.status === 408 || response.status >= 500,
+            response.status,
           );
           reportClientDiagnostic('autosave_failed', 'electronics', {
             phase: 'save',
@@ -992,12 +1012,117 @@ export function useWorkbenchProjectState(projectId: string, userId: string, seat
     if (inScope()) setBusy(false);
   }
 
+  const needsSave = () =>
+    inScope() &&
+    documentRef.current !== null &&
+    (saveFailedRef.current || documentRef.current !== savedDocumentRef.current);
+
+  // An intentional navigation can wait for an ACK. Unlike pagehide it must not
+  // treat a queued write, a local backup or a successful rebase as a server save.
   const saveBeforeLeave = async (): Promise<void> => {
+    if (pendingSavesRef.current) await saveQueueRef.current;
     const current = documentRef.current;
-    if (!current || !inScope() || simulationStatusRef.current === 'starting') return;
-    if (current !== savedDocumentRef.current && !saveFailedRef.current)
-      await persist(current, true, true);
+    const starting = () => simulationStatusRef.current === 'starting';
+    if (!current || !needsSave() || starting()) return;
+    await persist(current, true, false, false, true);
+    // A safe three-way merge changes the live document. Use the updated base,
+    // never the pre-merge snapshot. Bound this explicit flush to one follow-up.
+    const merged = documentRef.current;
+    if (
+      merged &&
+      needsSave() &&
+      !saveFailedRef.current &&
+      scope.conflictRetryAt !== null &&
+      !starting()
+    ) {
+      await persist(merged, true, false, false, true);
+    }
   };
+
+  const copyTitle =
+    scope.copy?.document === document
+      ? scope.copy.title
+      : (project?.title ?? 'Электроника').slice(0, 225) + ' — восстановленная копия';
+  const canCopy = !!project && !project.privateClassroomCopy && !project.isLearningWork;
+  async function saveConflictCopy(stillRequested: () => boolean = () => true): Promise<boolean> {
+    const current = documentRef.current;
+    if (
+      !current ||
+      !canCopy ||
+      !inScope() ||
+      saveIssueRef.current !== 'conflict' ||
+      pendingSavesRef.current ||
+      simulationStatusRef.current === 'starting'
+    )
+      return false;
+    const valid = () =>
+      stillRequested() &&
+      inScope() &&
+      documentRef.current === current &&
+      saveIssueRef.current === 'conflict' &&
+      pendingSavesRef.current === 0;
+    const sameActor = async () => {
+      const session = seatLearner ? await api.classroomStudentMe() : await api.me();
+      return (
+        valid() &&
+        session.ok &&
+        session.data.authenticated &&
+        ('student' in session.data ? session.data.student.seatId : session.data.user.id) === userId
+      );
+    };
+    if (!(await sameActor())) return false;
+    // The existing duplicate endpoint enforces classroom and Learning policy.
+    // Reuse the idempotency key even if either reply is lost. Never update an
+    // already edited copy or the original project to force a resolution.
+    if (scope.copy?.document !== current)
+      scope.copy = { key: newClientId(), document: current, title: copyTitle };
+    const created = await api.duplicateProject(projectId, scope.copy.title, scope.copy.key);
+    if (!created.ok || !valid()) return false;
+    const target = created.data.project;
+    if (
+      !target.id ||
+      target.id === projectId ||
+      target.moduleKey !== 'electronics' ||
+      !(await sameActor())
+    )
+      return false;
+    // The duplicate inherits the other computer's schema. Preserve the format
+    // without importing its annotations into the pupil's independent copy.
+    const snapshot = await api.openProject<SchematicDocument, SolveResult>(target.id);
+    if (
+      !snapshot.ok ||
+      !valid() ||
+      snapshot.data.project.id !== target.id ||
+      snapshot.data.draft.projectId !== target.id
+    )
+      return false;
+    const copyDocument = retainAnnotationVersion(snapshot.data.draft.document, current);
+    let readback = snapshot;
+    if (snapshot.data.draft.revision === 1) {
+      if (!(await sameActor())) return false;
+      const written = await api.saveDraft<SchematicDocument, SolveResult>(
+        target.id,
+        copyDocument,
+        1,
+      );
+      if (!valid() || (!written.ok && written.status !== 409 && written.status !== 0)) return false;
+      const checked = await api.openProject<SchematicDocument, SolveResult>(target.id);
+      if (!checked.ok) return false;
+      readback = checked;
+    }
+    if (
+      !valid() ||
+      readback.data.project.id !== target.id ||
+      readback.data.draft.projectId !== target.id ||
+      !Number.isSafeInteger(readback.data.draft.revision) ||
+      readback.data.draft.revision < 2 ||
+      !confirmsDocument(copyDocument, readback.data.draft.document)
+    )
+      return false;
+    recovery.clear(current);
+    setLocalDocument(null);
+    return true;
+  }
 
   async function toggleSimulation(): Promise<void> {
     if (!document || busy) return;
@@ -1108,6 +1233,14 @@ export function useWorkbenchProjectState(projectId: string, userId: string, seat
     commitDocument,
     saveNow,
     saveBeforeLeave,
+    departure: {
+      needsSave,
+      inScope,
+      canCopy,
+      copyTitle,
+      saveConflictCopy,
+      rejection: saveFailed ? scope.rejection : undefined,
+    },
     toggleSimulation,
     resetSimulation,
     checkpoint,

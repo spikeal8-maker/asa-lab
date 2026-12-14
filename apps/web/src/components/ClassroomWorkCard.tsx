@@ -62,7 +62,7 @@ export function ClassroomWorkCard({
         type="button"
         className="classroom-work-card-preview"
         aria-label={previewLabel}
-        aria-haspopup={editor ? 'dialog' : undefined}
+        aria-haspopup="dialog"
         onClick={onPreview}
       >
         <span className="classroom-work-card-picture">

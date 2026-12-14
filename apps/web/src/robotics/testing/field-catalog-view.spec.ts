@@ -5,6 +5,16 @@ import { fieldCatalogCards } from '../field-catalog-view';
 import { FIELD_CATALOG } from '../field-object-presets';
 
 describe('Studio field object palette', () => {
+  it('only offers calibrated Studio objects, including after a search', () => {
+    const studio = FIELD_CATALOG.filter((item) => item.studio);
+    expect(
+      fieldCatalogCards('', '', true)
+        .map((c) => c.id)
+        .sort(),
+    ).toEqual(studio.map((c) => c.id).sort());
+    expect(fieldCatalogCards('lab', '', true)).toEqual([]);
+    expect(fieldCatalogCards('ball', 'мяч', true).every((c) => c.studio)).toBe(true);
+  });
   it('orders the first rows as balls, cans and blocks without losing calibrated Lab samples', () => {
     const cards = fieldCatalogCards('', '');
     expect(cards.slice(0, 11).map(({ kind }) => kind)).toEqual([
@@ -29,10 +39,22 @@ describe('Studio field object palette', () => {
     const ids = [
       ...FIELD_CATALOG.map((item) => item.id),
       'stamp-straight',
+      'stamp-straight-inverse',
       'stamp-turn',
-      'stamp-t-junction',
+      'stamp-turn-inverse',
       'stamp-cross',
+      'stamp-cross-inverse',
+      'stamp-t-junction',
+      'stamp-t-junction-inverse',
+      'stamp-diagonal',
+      'stamp-diagonal-inverse',
+      'stamp-edge-corner',
+      'stamp-edge-corner-inverse',
+      'stamp-zone-start',
+      'stamp-zone-checkpoint',
+      'stamp-zone-finish',
     ];
+    expect(fieldCatalogCards('', '', true)).toHaveLength(26);
     expect([...atlas.ids].sort()).toEqual(ids.sort());
     expect(atlas.rows * atlas.columns).toBeGreaterThanOrEqual(ids.length);
     const webp = readFileSync(new URL('../assets/studio-field-catalog.webp', import.meta.url));

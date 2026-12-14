@@ -522,3 +522,13 @@ it('rejects paid API keys and endpoints in free admin configuration', async () =
   ).rejects.toMatchObject({ code: 'ai_web_config_invalid' });
   expect(pool.query).not.toHaveBeenCalled();
 });
+
+it('selects Google News through SearxNG when explicitly requested', async () => {
+  const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ results: [] })));
+  await new FreeInternetProvider(fetchImpl, cache(), {
+    searchEndpoint: 'http://search:8080',
+  }).search('Новости в Гугле об ИИ', false, new AbortController().signal);
+  expect(
+    Object.fromEntries(new URL(String(fetchImpl.mock.calls[0]![0])).searchParams),
+  ).toMatchObject({ engines: 'google news', categories: 'news', safesearch: '2' });
+});

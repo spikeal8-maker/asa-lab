@@ -1693,6 +1693,7 @@ for (const module of ['three-d', 'electronics'])
       await expect(evidence.locator('pre')).toHaveText(submittedDocument);
     } else {
       await saveArduinoReviewSketch(learner.page, revisedSketch);
+      await page.bringToFront();
       await expect(detail.getByTestId('submission-version-id')).toHaveText(firstVersion);
       await detail.getByRole('button', { name: 'Код', exact: true }).click();
       const source = detail.getByRole('region', { name: 'Arduino Uno', exact: true });
@@ -1731,13 +1732,18 @@ for (const module of ['three-d', 'electronics'])
       page.on('request', recordPlayback);
       const toggle = detail.getByRole('button', { name: /^(Открыть|Скрыть) симуляцию$/ });
       const playback = detail.getByRole('region', { name: 'Сданная электрическая схема' });
-      await expect(playback).toHaveCount(0);
+      await expect(playback).toBeVisible();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       await toggle.click();
-      await expect(playback).toBeVisible({ timeout: 15_000 });
+      await expect(playback).toHaveCount(0);
       const pendingWorker = page.waitForEvent('worker', {
         predicate: (worker) => worker.url().includes('simulation.worker'),
       });
-      await playback.getByTestId('classroom-electronics-start').click();
+      await toggle.click();
+      await expect(playback).toBeVisible({ timeout: 15_000 });
+      await expect(playback.getByTestId('classroom-electronics-start')).toHaveAccessibleName(
+        'Остановить',
+      );
       const worker = await pendingWorker;
       const workerClosed = new Promise<void>((resolve) => worker.once('close', resolve));
       await toggle.press('Escape');

@@ -1,0 +1,1247 @@
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { fitFieldImage } from './field-files';
+import { FieldPanelIcon } from './FieldPanelIcon';
+import { RoboticsNumberField } from './RoboticsNumberField';
+import {
+  ROBOTICS_BODY_LIMITS,
+  ROBOTICS_FIELD_LIMITS,
+  ROBOTICS_OBJECT_MATERIALS,
+  type RoboticsObjectMaterial,
+} from '@asa-lab/robotics/world-document';
+import type { FieldCatalogItem } from './field-object-presets';
+import type {
+  RoboticsWorldDocument,
+  RoboticsFieldDecoration,
+  RoboticsBall,
+  RoboticsBody,
+  RoboticsRectObstacle,
+} from '@asa-lab/robotics/world-document';
+import { StudioIcon } from './StudioIcon';
+import type { RoboticsProject } from './robotics-project';
+import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
+
+/** Send one assembly edit per drag. Rebuilding the CAD model on every input event
+ * would discard the currently visible model faster than it could be loaded. */
+export function StudioServo({
+  assembly,
+  running,
+  onCommit,
+  compact = false,
+  onPush,
+}: {
+  onPush?: (() => void) | undefined;
+  assembly: StudioAssemblyDocument;
+  running: boolean;
+  onCommit: (value: StudioAssemblyDocument) => boolean;
+  compact?: boolean;
+}) {
+  const saved = assembly.rovers?.user?.servoAngle ?? 0;
+  const [angle, setAngle] = useState<number>();
+  const rover = assembly.rovers?.user;
+  const part = rover?.parts?.['servo'];
+  if (assembly.selected !== 'user' || (part !== undefined && part !== 'servo-sg90')) return null;
+  const commit = (next: number) => {
+    setAngle(undefined);
+    if (running || next === saved) return;
+    onCommit({ ...assembly, rovers: { ...assembly.rovers, user: { ...rover, servoAngle: next } } });
+  };
+  const symbol = (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      aria-hidden="true"
+    >
+      <path d="M5 8h14v12H5zM2 11h3m14 0h3M12 8V4M5 4h14" />
+      <circle cx="12" cy="4" r="1.4" />
+    </svg>
+  );
+  const control = (
+    <div className="studio-preview-servo">
+      {symbol}Толкатель
+      <input
+        type="range"
+        min="0"
+        max="180"
+        step="1"
+        value={angle ?? saved}
+        aria-label="Угол толкателя"
+        disabled={running}
+        onChange={(event) => setAngle(event.currentTarget.valueAsNumber)}
+        onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)}
+        onPointerUp={(event) => commit(event.currentTarget.valueAsNumber)}
+        onKeyUp={(event) => commit(event.currentTarget.valueAsNumber)}
+        onPointerCancel={() => setAngle(undefined)}
+        onBlur={(event) => {
+          if (angle !== undefined) commit(event.currentTarget.valueAsNumber);
+        }}
+      />
+      <output>{angle ?? saved}°</output>
+      {onPush && (
+        <button
+          type="button"
+          aria-label="Толкнуть мяч"
+          title="Толкнуть · 110°"
+          disabled={running}
+          onClick={onPush}
+        >
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+            <path fill="currentColor" d="M2 1L11 6 2 11Z" />
+          </svg>
+        </button>
+      )}
+    </div>
+  );
+  return compact ? (
+    <details className="studio-mobile-servo">
+      <summary aria-label="Проверить толкатель" title="Проверить толкатель">
+        {symbol}
+      </summary>
+      {control}
+    </details>
+  ) : (
+    control
+  );
+}
+
+export function StudioImageCard({
+  image,
+  field,
+  onEdit,
+  onClose,
+  onRemove,
+  onReplace,
+}: {
+  image: RoboticsFieldDecoration;
+  field: RoboticsWorldDocument['field'];
+  onEdit: (image: RoboticsFieldDecoration) => boolean;
+  onClose: () => void;
+  onRemove: () => void;
+  onReplace: () => void;
+}) {
+  const [more, setMore] = useState(false);
+  const [error, setError] = useState('');
+  const { widthMeters: w, heightMeters: h, xMeters: x, yMeters: y } = image;
+  const angle = image.rotationRadians ?? 0;
+  const patch = (values: Partial<RoboticsFieldDecoration>) => {
+    setError('');
+    return onEdit({ ...image, ...values });
+  };
+  const resized = (widthMeters: number, heightMeters: number) =>
+    patch({
+      widthMeters,
+      heightMeters,
+      xMeters: Math.max(0, Math.min(field.widthMeters - widthMeters, x + (w - widthMeters) / 2)),
+      yMeters: Math.max(0, Math.min(field.heightMeters - heightMeters, y + (h - heightMeters) / 2)),
+    });
+  const rotate = (degrees: number) => {
+    const raw = (degrees * Math.PI) / 180;
+    return patch({ rotationRadians: Math.atan2(Math.sin(raw), Math.cos(raw)) });
+  };
+  const fit = () => {
+    try {
+      patch(fitFieldImage(field, w, h, angle));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  return (
+    <aside
+      className="studio-object-card studio-image-card"
+      aria-label="Изображение поля"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          onClose();
+        }
+      }}
+    >
+      <header>
+        <FieldPanelIcon name="image" />
+        <strong title={image.label}>{image.label ?? 'Изображение'}</strong>
+        <button
+          type="button"
+          aria-label="Положение и прозрачность"
+          title="Положение и прозрачность"
+          aria-expanded={more}
+          onClick={() => setMore(!more)}
+        >
+          <StudioIcon name="measure" />
+        </button>
+        <button
+          type="button"
+          aria-label="Удалить изображение"
+          title="Удалить изображение"
+          onClick={onRemove}
+        >
+          <FieldPanelIcon name="remove" />
+        </button>
+        <button type="button" aria-label="Закрыть карточку изображения" onClick={onClose}>
+          ×
+        </button>
+      </header>
+      <div className="studio-image-size">
+        <RoboticsNumberField
+          label="Ширина, м"
+          min={0.02}
+          max={field.widthMeters}
+          value={w}
+          onCommit={(value) => resized(value, h)}
+        />
+        <RoboticsNumberField
+          label="Длина, м"
+          min={0.02}
+          max={field.heightMeters}
+          value={h}
+          onCommit={(value) => resized(w, value)}
+        />
+        <RoboticsNumberField
+          label="Угол, °"
+          min={-360}
+          max={360}
+          step={1}
+          value={(angle * 180) / Math.PI}
+          onCommit={rotate}
+        />
+      </div>
+      {more && (
+        <div className="studio-image-size">
+          <RoboticsNumberField
+            label="X, см"
+            min={0}
+            max={Math.max(0, (field.widthMeters - w) * 100)}
+            value={x * 100}
+            onCommit={(v) => patch({ xMeters: v / 100 })}
+          />
+          <RoboticsNumberField
+            label="Y, см"
+            min={0}
+            max={Math.max(0, (field.heightMeters - h) * 100)}
+            value={y * 100}
+            onCommit={(v) => patch({ yMeters: v / 100 })}
+          />
+          <RoboticsNumberField
+            label="Непрозр., %"
+            min={0}
+            max={100}
+            step={1}
+            value={(image.imageOpacity ?? 1) * 100}
+            onCommit={(v) => patch({ imageOpacity: v / 100 })}
+          />
+        </div>
+      )}
+      {error && <p role="alert">{error}</p>}
+      <footer>
+        <button type="button" aria-label="Вписать изображение" title="Вписать" onClick={fit}>
+          <StudioIcon name="fit" />
+        </button>
+        <button
+          type="button"
+          aria-label="Повернуть изображение на 90°"
+          title="Повернуть на 90°"
+          onClick={() => rotate((angle * 180) / Math.PI + 90)}
+        >
+          <StudioIcon name="rotate" />
+        </button>
+        <button
+          type="button"
+          aria-label="Заменить изображение"
+          title="Заменить"
+          onClick={onReplace}
+        >
+          <FieldPanelIcon name="upload" />
+        </button>
+      </footer>
+    </aside>
+  );
+}
+
+const floorFinishes = [
+  ['#ffffff', 'Белый матовый'],
+  ['#dedfe3', 'Светло-серый'],
+  ['#464b55', 'Тёмный матовый'],
+] as const;
+
+export function StudioFieldOptions({
+  field,
+  onSize,
+  onEdit,
+  running,
+  showGrid,
+  onGrid,
+  snap,
+  onSnap,
+  radius,
+  onRadius,
+}: {
+  field: RoboticsWorldDocument['field'];
+  onSize: (width: number, height: number) => boolean;
+  onEdit: (field: RoboticsWorldDocument['field']) => boolean;
+  running: boolean;
+  showGrid: boolean;
+  onGrid: (value: boolean) => void;
+  snap: boolean;
+  onSnap: (value: boolean) => void;
+  radius: number;
+  onRadius: (value: number) => void;
+}) {
+  const color = field.floorColor?.toLowerCase();
+  const customColor = useRef<HTMLInputElement>(null);
+  return (
+    <div className="studio-field-options">
+      <fieldset className="studio-field-size" disabled={running}>
+        <legend>Размер поля</legend>
+        <div className="studio-field-metric">
+          <RoboticsNumberField
+            label="Ширина поля"
+            unit="м"
+            value={field.widthMeters}
+            {...ROBOTICS_FIELD_LIMITS.widthMeters}
+            onCommit={(value) => onSize(value, field.heightMeters)}
+          />
+          <RoboticsNumberField
+            label="Высота поля"
+            unit="м"
+            value={field.heightMeters}
+            {...ROBOTICS_FIELD_LIMITS.heightMeters}
+            onCommit={(value) => onSize(field.widthMeters, value)}
+          />
+        </div>
+        <div className="studio-grid-steps">
+          {[1.2, 2.4, 5].map((w) => (
+            <button
+              key={w}
+              type="button"
+              aria-pressed={field.widthMeters === w && field.heightMeters === w}
+              onClick={() => {
+                if (field.widthMeters !== w || field.heightMeters !== w) onSize(w, w);
+              }}
+            >
+              {w.toLocaleString('ru-RU')} × {w.toLocaleString('ru-RU')} м
+            </button>
+          ))}
+        </div>
+        <label className="studio-field-finish">
+          Поверхность
+          <select
+            aria-label="Цвет поверхности"
+            value={floorFinishes.find(([value]) => value === color)?.[0] ?? 'custom'}
+            onChange={(event) => {
+              if (event.target.value !== 'custom')
+                onEdit({ ...field, floorColor: event.target.value });
+              else customColor.current?.click();
+            }}
+          >
+            {floorFinishes.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+            <option value="custom">Свой цвет</option>
+          </select>
+          <input
+            type="color"
+            ref={customColor}
+            aria-label="Свой цвет поля"
+            value={color ?? '#ffffff'}
+            onChange={(event) => onEdit({ ...field, floorColor: event.target.value })}
+          />
+        </label>
+      </fieldset>
+      <details className="studio-grid-section" open>
+        <summary>
+          <FieldPanelIcon name="snap" />
+          Сетка и привязка
+        </summary>
+        <label>
+          <input
+            type="checkbox"
+            checked={showGrid}
+            onChange={(event) => onGrid(event.target.checked)}
+          />
+          Показывать сетку
+        </label>
+        <label>
+          Ячейка
+          <select
+            aria-label="Ячейка сетки"
+            disabled={running}
+            value={field.gridMeters}
+            onChange={(e) => onEdit({ ...field, gridMeters: Number(e.target.value) })}
+          >
+            {[...new Set([0.1, 0.3, 0.5, field.gridMeters])]
+              .sort((a, b) => a - b)
+              .map((v) => (
+                <option key={v} value={v}>
+                  {Number((v * 100).toFixed(3))} × {Number((v * 100).toFixed(3))} см
+                </option>
+              ))}
+          </select>
+        </label>
+        <RoboticsNumberField
+          label="Свой шаг, см"
+          disabled={running}
+          value={field.gridMeters * 100}
+          min={2}
+          max={50}
+          onCommit={(value) => onEdit({ ...field, gridMeters: value / 100 })}
+        />
+        <div className="studio-snap-radius">
+          <label title="Удерживайте Alt для свободного перемещения">
+            <input
+              type="checkbox"
+              checked={snap}
+              disabled={running}
+              onChange={(event) => onSnap(event.target.checked)}
+            />
+            Мягкая привязка
+          </label>
+          <select
+            aria-label="Радиус привязки"
+            title="Радиус привязки"
+            value={radius}
+            disabled={running || !snap}
+            onChange={(event) => onRadius(Number(event.target.value))}
+          >
+            <option value={0.01}>1 см</option>
+            <option value={0.015}>1,5 см</option>
+            <option value={0.02}>2 см</option>
+          </select>
+        </div>
+      </details>
+    </div>
+  );
+}
+
+const widthKey = 'asa-lab:robotics:inspector-width:v1';
+const initialWidth = 304;
+const minimum = 230;
+
+export function useStudioPanels(available: number, left: number) {
+  const [open, setOpen] = useState(true);
+  const [preferred, setPreferred] = useState(() => {
+    try {
+      const value = Number(localStorage.getItem(widthKey));
+      if (Number.isFinite(value) && value >= minimum) return value;
+    } catch {
+      /* The preference is optional. */
+    }
+    return initialWidth;
+  });
+  const maximum = Math.max(minimum, Math.min(540, Math.floor(available - left - 310)));
+  const width = Math.min(maximum, preferred);
+  function resize(value: number) {
+    const next = Math.min(maximum, Math.max(minimum, Math.round(value)));
+    setPreferred(next);
+    try {
+      localStorage.setItem(widthKey, String(next));
+    } catch {
+      /* Still usable without persistent storage. */
+    }
+  }
+  return { open, setOpen, width, maximum, resize };
+}
+
+export const StudioPanelContext = createContext<ReturnType<typeof useStudioPanels> | null>(null);
+export function useStudioInspector(initial: boolean, enabled = true) {
+  const shared = useContext(StudioPanelContext);
+  const [local, setLocal] = useState(initial);
+  return enabled && shared
+    ? ([shared.open, shared.setOpen, true] as const)
+    : ([local, setLocal, false] as const);
+}
+
+export function InspectorGrip({ controls }: { controls: string }) {
+  const panels = useContext(StudioPanelContext);
+  const drag = useRef<{ id: number; x: number; width: number } | null>(null);
+  if (!panels?.open) return null;
+  const { width, maximum, resize } = panels;
+  return (
+    <div
+      className="studio-inspector-grip"
+      role="separator"
+      aria-label="Ширина панели компонентов"
+      aria-orientation="vertical"
+      aria-controls={controls}
+      aria-valuenow={width}
+      aria-valuemin={minimum}
+      aria-valuemax={maximum}
+      title="Ширина панели компонентов. Двойной щелчок восстанавливает размер"
+      tabIndex={0}
+      onPointerDown={(event) => {
+        if (!event.isPrimary || event.button !== 0) return;
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = { id: event.pointerId, x: event.clientX, width };
+      }}
+      onPointerMove={(event) => {
+        const start = drag.current;
+        if (start?.id === event.pointerId) resize(start.width + start.x - event.clientX);
+      }}
+      onLostPointerCapture={() => {
+        drag.current = null;
+      }}
+      onPointerCancel={() => {
+        drag.current = null;
+      }}
+      onPointerUp={() => {
+        drag.current = null;
+      }}
+      onDoubleClick={() => resize(initialWidth)}
+      onKeyDown={(event) => {
+        const step = event.shiftKey ? 32 : 8;
+        if (event.key === 'Home') resize(minimum);
+        else if (event.key === 'End') resize(maximum);
+        else if (event.key === 'ArrowLeft') resize(width + step);
+        else if (event.key === 'ArrowRight') resize(width - step);
+        else return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+    />
+  );
+}
+
+function Connections({ title, rows }: { title: string; rows: string[][] }) {
+  return (
+    <section>
+      <h3>{title}</h3>
+      <dl>
+        {rows.map(([name, value]) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+export function StudioWiringInspector({
+  project,
+  onProgram,
+  onRobot,
+}: {
+  project: RoboticsProject;
+  onProgram: () => void;
+  onRobot: () => void;
+}) {
+  const { circuit, world, studioAssembly } = project;
+  const model = studioAssembly?.selected ?? 'user';
+  const { boardId, leftMotorId, rightMotorId, distanceSensorId } = world.bindings;
+  const component = (id: string) => circuit.components.find((c) => c.id === id);
+  const driver = circuit.components.find((c) => c.componentTypeId === 'l298n-motor-driver');
+  const pin = (id: string | undefined, ...pins: string[]) => {
+    if (!id) return '—';
+    const connected = circuit.connections.flatMap(({ from, to }) => [
+      [from, to] as const,
+      [to, from] as const,
+    ]);
+    return (
+      pins
+        .map((pin) =>
+          connected
+            .find(
+              ([device, board]) =>
+                device.componentId === id &&
+                device.terminal === pin &&
+                board.componentId === boardId,
+            )?.[1]
+            .terminal.toUpperCase(),
+        )
+        .filter(Boolean)
+        .join(' · ') || '—'
+    );
+  };
+  const attached = (id: string) => component(id)?.name ?? '—';
+  const arm = model === 'arm-parallel' || model === 'arm-articulated';
+  const ev3 = model === 'ev3';
+  const motors = studioAssembly?.rovers?.round;
+  const moduleName = (slot: string, name: string) =>
+    motors?.parts?.[slot] === null ? 'Снят' : name;
+  return (
+    <div className="studio-wiring-inspector" id="studio-wiring-inspector">
+      <header>
+        <h2>Схема робота</h2>
+        <button
+          type="button"
+          aria-label="К конструкции робота"
+          title="К конструкции робота"
+          onClick={onRobot}
+        >
+          <StudioIcon name="chassis" />
+        </button>
+      </header>
+      <section>
+        <p>
+          {arm
+            ? 'Команды программы задают углы суставов. Основание закреплено.'
+            : ev3 || model === 'round'
+              ? 'Программа управляет приводами и считывает показания датчиков.'
+              : 'Готовая схема связывает команды программы с установленными модулями.'}
+        </p>
+      </section>
+      {model === 'user' && (
+        <Connections
+          title="Подключения Arduino"
+          rows={[
+            ['Скорость колёс · PWM', pin(driver?.id, 'ENA', 'ENB')],
+            ['Направление слева', pin(driver?.id, 'IN1', 'IN2')],
+            ['Направление справа', pin(driver?.id, 'IN3', 'IN4')],
+            ['Дальномер', pin(distanceSensorId, 'trig', 'trigger', 'signal', 'echo')],
+          ]}
+        />
+      )}
+      <Connections
+        title={arm ? 'Суставы' : ev3 ? 'Подключения EV3' : 'Установленные модули'}
+        rows={
+          arm
+            ? ['Поворот основания', 'Плечо', 'Предплечье', 'Кисть', 'Поворот инструмента']
+                .slice(0, model === 'arm-parallel' ? 4 : 5)
+                .map((label, i) => [label, 'J' + (i + 1)])
+            : ev3
+              ? [
+                  ['Захват', 'A'],
+                  ['Левое колесо', 'B'],
+                  ['Правое колесо', 'C'],
+                  ['Цвет', 'S3'],
+                  ['Дальномер', 'S4'],
+                ]
+              : model === 'round'
+                ? [
+                    ['Контроллер', moduleName('controller', 'Arduino Uno')],
+                    ['Драйвер моторов', moduleName('driver', 'L298N')],
+                    ['Левый мотор', moduleName('motorLeft', 'N20')],
+                    ['Правый мотор', moduleName('motorRight', 'N20')],
+                    [
+                      'Дальномер',
+                      moduleName(
+                        'sensor',
+                        motors?.parts?.sensor === 'sensor-ping3' ? 'PING)))' : 'HC-SR04',
+                      ),
+                    ],
+                  ]
+                : [
+                    ['Контроллер', attached(boardId)],
+                    ['Драйвер моторов', driver?.name ?? '—'],
+                    ['Питание', attached('battery')],
+                    ['Левый мотор', attached(leftMotorId)],
+                    ['Правый мотор', attached(rightMotorId)],
+                    ['Дальномер', attached(distanceSensorId)],
+                  ]
+        }
+      />
+      <button
+        className="studio-wiring-program"
+        type="button"
+        aria-label="Открыть простой код"
+        onClick={onProgram}
+      >
+        <StudioIcon name="code" />
+        Открыть программу
+      </button>
+    </div>
+  );
+}
+
+const massFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
+const displayNumber = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });
+// Studio v29 material colours and solid densities (kg/m³). Contact
+// coefficients come from the same Lab builders as palette placement.
+const finishes = {
+  plastic: ['#8eabc9', 1240],
+  felt: ['#91a56c', 220],
+  rubber: ['#63717d', 1100],
+  foam: ['#abd8cf', 35],
+  wood: ['#c9a474', 600],
+  aluminium: ['#b8c7d3', 2700],
+  clay: ['#b56f54', 1800],
+  paper: ['#d6c3a0', 700],
+} as const satisfies Record<RoboticsObjectMaterial, readonly [string, number]>;
+type Centimeters = [number, number, number];
+
+const materialLabel = {
+  aluminium: 'Алюминий',
+  plastic: 'Пластик',
+  wood: 'Дерево',
+  paper: 'Картон',
+  clay: 'Керамический кирпич',
+  foam: 'Вспененный полимер',
+  felt: 'Войлок',
+  rubber: 'Резина',
+};
+
+export function CatalogPreview({
+  item,
+  thumbnail = false,
+}: {
+  item: FieldCatalogItem;
+  thumbnail?: boolean;
+}) {
+  const element = useRef<HTMLCanvasElement>(null);
+  const scene = useRef<ReturnType<
+    typeof import('./field-spatial-scene').createCatalogViewport
+  > | null>(null);
+  const drag = useRef<{ id: number; x: number; y: number } | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  useEffect(() => {
+    const canvas = element.current;
+    if (!canvas) return;
+    let active = true;
+    let frame = 0;
+    let last = 0;
+    function turn(time: number) {
+      if (!active) return;
+      if (time - last >= 40) {
+        scene.current?.orbit(-Math.min(60, time - last) * 0.055, 0);
+        last = time;
+      }
+      frame = requestAnimationFrame(turn);
+    }
+    void import('./field-spatial-scene')
+      .then(({ createCatalogViewport }) => {
+        if (active) {
+          scene.current = createCatalogViewport(canvas, item);
+          if (thumbnail) frame = requestAnimationFrame(turn);
+        }
+      })
+      .catch(() => {
+        if (active) setUnavailable(true);
+      });
+    return () => {
+      active = false;
+      cancelAnimationFrame(frame);
+      scene.current?.dispose();
+      scene.current = null;
+    };
+  }, [item, thumbnail]);
+  if (thumbnail)
+    return unavailable ? null : (
+      <canvas aria-hidden="true" className="studio-item-spin" ref={element} />
+    );
+  if (unavailable) return <p role="status">Не удалось открыть объёмный вид предмета.</p>;
+  return (
+    <canvas
+      tabIndex={0}
+      aria-label={'Предпросмотр предмета, ' + item.label}
+      ref={element}
+      title="Перетащите для поворота или используйте стрелки"
+      onPointerDown={(event) => {
+        if (!event.isPrimary || event.button !== 0) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      }}
+      onPointerMove={(event) => {
+        const start = drag.current;
+        if (start?.id !== event.pointerId) return;
+        scene.current?.orbit(event.clientX - start.x, event.clientY - start.y);
+        start.x = event.clientX;
+        start.y = event.clientY;
+      }}
+      onLostPointerCapture={() => {
+        drag.current = null;
+      }}
+      onKeyDown={(event) => {
+        const dx = event.key === 'ArrowRight' ? 12 : event.key === 'ArrowLeft' ? -12 : 0;
+        const dy = event.key === 'ArrowUp' ? 12 : event.key === 'ArrowDown' ? -12 : 0;
+        if (dx || dy) {
+          event.preventDefault();
+          event.stopPropagation();
+          scene.current?.orbit(dx, dy);
+        }
+      }}
+    />
+  );
+}
+
+function FieldRotationDialog({
+  onClose,
+  onApply,
+}: {
+  onClose: () => void;
+  onApply: (degrees: number) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const last = useRef<{ id: number; degrees: number } | null>(null);
+  const [angle, setAngle] = useState('0');
+  const current = Math.max(-3600, Math.min(3600, Number(angle)));
+  const update = (degrees: number) =>
+    setAngle(String(Math.max(-3600, Math.min(3600, Math.round(degrees)))));
+  useEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  function point(event: React.PointerEvent<HTMLDivElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX - rect.x - rect.width / 2,
+      y = rect.y + rect.height / 2 - event.clientY;
+    if (Math.hypot(x, y) < 10) return;
+    const degrees = (Math.atan2(x, y) * 180) / Math.PI;
+    const previous = last.current?.degrees ?? current;
+    // Unwrap across north. Keep the unrounded angle while Shift snaps to 15 degrees.
+    const delta = ((degrees - previous) * Math.PI) / 180;
+    const next = previous + (Math.atan2(Math.sin(delta), Math.cos(delta)) * 180) / Math.PI;
+    last.current = { id: event.pointerId, degrees: Math.max(-3600, Math.min(3600, next)) };
+    update(event.shiftKey ? Math.round(next / 15) * 15 : next);
+  }
+  return (
+    <dialog
+      ref={dialog}
+      className="studio-exact-turn"
+      aria-label="Точный поворот"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onKeyDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (current) onApply(current);
+          onClose();
+        }}
+      >
+        <header>
+          <strong>Точный поворот</strong>
+          <button type="button" aria-label="Отменить поворот" onClick={onClose}>
+            ×
+          </button>
+        </header>
+        <div className="studio-turn-inputs">
+          <label>
+            Ось
+            <input aria-label="Ось поворота" readOnly value="Z · по полю" />
+          </label>
+          <label>
+            Повернуть на, °
+            <input
+              type="number"
+              step="1"
+              min="-3600"
+              max="3600"
+              required
+              aria-label="Повернуть на, градусы"
+              value={angle}
+              onChange={(event) => setAngle(event.currentTarget.value)}
+            />
+          </label>
+        </div>
+        <div
+          className="studio-turn-dial"
+          role="slider"
+          tabIndex={0}
+          aria-label="Круговой регулятор угла"
+          aria-valuemin={-3600}
+          aria-valuemax={3600}
+          aria-valuenow={current}
+          aria-valuetext={current + ' градусов'}
+          onPointerDown={(event) => {
+            if (!event.isPrimary || event.button !== 0) return;
+            event.currentTarget.focus();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            point(event);
+          }}
+          onPointerMove={(event) => {
+            if (last.current?.id === event.pointerId) point(event);
+          }}
+          onPointerUp={() => {
+            last.current = null;
+          }}
+          onPointerCancel={() => {
+            last.current = null;
+            onClose();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Home') update(0);
+            else if (['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown'].includes(event.key))
+              update(
+                current +
+                  (['ArrowRight', 'ArrowUp'].includes(event.key) ? 1 : -1) *
+                    (event.shiftKey ? 15 : 1),
+              );
+            else return;
+            event.preventDefault();
+          }}
+        >
+          {[0, 90, 180, 270].map((deg) => (
+            <span
+              key={deg}
+              style={{
+                transform: 'rotate(' + deg + 'deg) translateY(-86px) rotate(' + -deg + 'deg)',
+              }}
+            >
+              {deg}°
+            </span>
+          ))}
+          <i style={{ transform: 'rotate(' + current + 'deg)' }} />
+          <output>{current}°</output>
+        </div>
+        <p>
+          Потяните точку по кругу. Стрелки — 1°, Shift — 15°. Угол отсчитывается от положения при
+          открытии.
+        </p>
+        <footer>
+          <button type="button" onClick={() => update(0)}>
+            Сбросить угол
+          </button>
+          <button type="submit">Применить</button>
+        </footer>
+      </form>
+    </dialog>
+  );
+}
+
+export function StudioObjectCard({
+  item,
+  selected,
+  onClose,
+  onPlace,
+  onSettings,
+  onRotate,
+  onChange,
+  onPaste,
+  onCopy,
+  onDuplicate,
+  onRemove,
+}: {
+  item: FieldCatalogItem;
+  selected?: RoboticsBall | RoboticsBody | RoboticsRectObstacle | undefined;
+  onClose: () => void;
+  onPlace: () => void;
+  onSettings: () => void;
+  onRotate: (angle: number) => void;
+  onChange: (variant: FieldCatalogItem) => boolean;
+  onPaste: (() => void) | undefined;
+  onCopy: () => void;
+  onDuplicate: () => void;
+  onRemove: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [info, setInfo] = useState(false);
+  const [error, setError] = useState('');
+  const [precise, setPrecise] = useState(false);
+  const spec = item.studio;
+  if (!spec) return null;
+  const locked = Boolean(selected ? selected.editLocked : item.editLocked);
+  const fixed =
+    item.kind === 'wall' ||
+    Boolean(
+      selected ? 'kind' in selected && selected.kind === 'box' && selected.fixed : item.fixed,
+    );
+  const protection = locked
+    ? 'Разблокировать редактирование'
+    : 'Защитить от случайного перемещения';
+  const motion =
+    item.kind === 'wall'
+      ? 'Неподвижная стенка'
+      : item.kind === 'box'
+        ? fixed
+          ? 'Разрешить роботу сдвигать предмет'
+          : 'Закрепить предмет в опыте'
+        : 'Подвижный предмет';
+  const turnInPlane = (degrees: number) => {
+    if (locked || !Number.isFinite(degrees) || Math.abs(degrees) > 3600) return;
+    const delta = (degrees * Math.PI) / 180;
+    if (selected) onRotate(delta);
+    else {
+      const yaw = (item.headingRadians ?? 0) + delta;
+      onChange({ ...item, headingRadians: Math.atan2(Math.sin(yaw), Math.cos(yaw)) });
+    }
+  };
+  const width = 'diameterMm' in spec ? spec.diameterMm : spec.widthMm;
+  const depth = 'depthMm' in spec ? spec.depthMm : width;
+  const height = spec.kind === 'ball' ? width : spec.heightMm;
+  const size: Centimeters = !selected
+    ? [width / 10, depth / 10, height / 10]
+    : 'radiusMeters' in selected
+      ? [
+          selected.radiusMeters * 200,
+          selected.radiusMeters * 200,
+          'heightMeters' in selected ? selected.heightMeters * 100 : selected.radiusMeters * 200,
+        ]
+      : 'depthMeters' in selected
+        ? [selected.widthMeters * 100, selected.depthMeters * 100, selected.heightMeters * 100]
+        : [
+            selected.widthMeters * 100,
+            selected.heightMeters * 100,
+            (selected.verticalHeightMeters ?? height / 1000) * 100,
+          ];
+  const name = selected?.label ?? item.label;
+  const finish = selected?.appearance ?? spec.appearance;
+  const mass = selected?.massKg ?? spec.massKg;
+  const editable = item.id === 'block-wood' || item.id === 'wall-board';
+  const canTip =
+    editable ||
+    item.id.startsWith('foam-') ||
+    item.id.startsWith('book-') ||
+    item.id === 'brick-solid';
+  const limits = [
+    ROBOTICS_BODY_LIMITS.widthMeters,
+    item.kind === 'wall' ? { min: 0.01, max: 1 } : ROBOTICS_BODY_LIMITS.depthMeters,
+    ROBOTICS_BODY_LIMITS.heightMeters,
+  ] as const;
+  const change = (
+    dimensions: Centimeters,
+    material = finish.material,
+    turning = false,
+    flags: Pick<FieldCatalogItem, 'editLocked' | 'fixed'> = {},
+  ) => {
+    const [w, d, h] = dimensions;
+    const appearance =
+      material === finish.material
+        ? finish
+        : {
+            ...finish,
+            material,
+            color: finishes[material][0],
+          };
+    let next = { ...spec, appearance, massKg: mass };
+    if ((editable || ((turning || selected) && canTip)) && 'widthMm' in spec) {
+      // Retain a custom specimen's density during resizing. A measurement
+      // on a sealed can or ball is independent of its surface finish.
+      const density =
+        material === finish.material
+          ? (mass * 1e6) / (size[0] * size[1] * size[2])
+          : finishes[material][1];
+      const massKg =
+        turning ||
+        !editable ||
+        (w === size[0] && d === size[1] && h === size[2] && material === finish.material)
+          ? mass
+          : Number(((w * d * h * density) / 1e6).toFixed(9));
+      if (massKg < ROBOTICS_BODY_LIMITS.massKg.min || massKg > ROBOTICS_BODY_LIMITS.massKg.max) {
+        setError('Допустимая масса предмета от 0,1 до 5000 г.');
+        return false;
+      }
+      next = { ...spec, widthMm: w * 10, depthMm: d * 10, heightMm: h * 10, massKg, appearance };
+    }
+    const accepted = onChange({ ...item, studio: next, editLocked: locked, fixed, ...flags });
+    setError(accepted ? '' : 'Проверьте границы поля и соседние предметы.');
+    return accepted;
+  };
+  const turn = (axis: 0 | 1) => {
+    const dimensions: Centimeters = [...size];
+    const other = axis === 0 ? 1 : 0;
+    [dimensions[other], dimensions[2]] = [size[2], size[other]];
+    if (
+      dimensions[other] > limits[other].max * 100 ||
+      dimensions[other] < limits[other].min * 100
+    ) {
+      setError('Размер предмета после поворота вне допустимых границ.');
+      return;
+    }
+    change(dimensions, finish.material, true);
+  };
+  return (
+    <aside
+      className="studio-object-card"
+      aria-label={name}
+      data-expanded={expanded}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !event.defaultPrevented) {
+          event.stopPropagation();
+          if (expanded) setExpanded(false);
+          else onClose();
+        }
+      }}
+    >
+      <header>
+        <strong title={name}>{name}</strong>
+        <small>{massFormat.format(mass * 1000)} г</small>
+        <button
+          type="button"
+          title={protection}
+          aria-label={protection}
+          aria-pressed={locked}
+          onClick={() => {
+            if (change(size, finish.material, false, { editLocked: !locked })) setPrecise(false);
+          }}
+        >
+          <StudioIcon name={locked ? 'lock' : 'unlock'} />
+        </button>
+        <button
+          type="button"
+          aria-pressed={info}
+          title="О предмете"
+          aria-label="О предмете"
+          onClick={() => setInfo(!info)}
+        >
+          <StudioIcon name="info" />
+        </button>
+        <button
+          type="button"
+          title={expanded ? 'Уменьшить карточку' : 'Увеличить карточку'}
+          aria-label={expanded ? 'Уменьшить карточку' : 'Увеличить карточку'}
+          onClick={() => setExpanded(!expanded)}
+        >
+          <StudioIcon name="expand" />
+        </button>
+        <button type="button" aria-label="Закрыть карточку предмета" onClick={onClose}>
+          ×
+        </button>
+      </header>
+      {!selected && <CatalogPreview item={item} />}
+      <div className="studio-object-dimensions">
+        {['Шир., см', 'Длин., см', 'Выс., см'].map((label, i) =>
+          editable ? (
+            <RoboticsNumberField
+              key={label}
+              label={label}
+              value={size[i]!}
+              disabled={locked}
+              min={limits[i]!.min * 100}
+              max={limits[i]!.max * 100}
+              step={0.5}
+              onValidationReset={() => setError('')}
+              onCommit={(value) => {
+                const dimensions: Centimeters = [...size];
+                dimensions[i] = value;
+                return change(dimensions);
+              }}
+            />
+          ) : (
+            <span key={label} title="Размер стандартного предмета">
+              {label}
+              <b>{displayNumber.format(size[i]!)}</b>
+            </span>
+          ),
+        )}
+        <label className="studio-object-material">
+          <span>Материал</span>
+          <i style={{ backgroundColor: finish.color }} />
+          <select
+            aria-label="Материал предмета"
+            value={finish.material}
+            onChange={(event) => change(size, event.target.value as RoboticsObjectMaterial)}
+          >
+            {ROBOTICS_OBJECT_MATERIALS.map((id) => (
+              <option key={id} value={id}>
+                {materialLabel[id]}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {info && (
+        <p>
+          {item.label} · {size.map((n) => displayNumber.format(n * 10)).join(' × ')} мм ·{' '}
+          {materialLabel[finish.material]}
+        </p>
+      )}
+      <div className="studio-object-turns">
+        <button
+          type="button"
+          aria-label={motion}
+          title={motion}
+          className="studio-object-motion"
+          aria-pressed={fixed}
+          disabled={item.kind !== 'box'}
+          onClick={() => change(size, finish.material, false, { fixed: !fixed })}
+        >
+          <StudioIcon name={fixed ? 'pin' : 'move'} />
+        </button>
+        {canTip &&
+          (['X', 'Y'] as const).map((axis) => (
+            <button
+              type="button"
+              key={axis}
+              aria-label={'Повернуть вокруг ' + axis + ' на 90°'}
+              title={'Повернуть вокруг ' + axis + ' на 90°'}
+              disabled={locked}
+              onClick={() => turn(axis === 'X' ? 0 : 1)}
+            >
+              <StudioIcon name="rotate" />
+              {axis}
+            </button>
+          ))}
+        {item.kind !== 'ball' && (
+          <button
+            type="button"
+            title="Повернуть в плоскости поля"
+            aria-label="Повернуть вокруг Z на 90°"
+            disabled={locked}
+            onClick={() => turnInPlane(90)}
+          >
+            <StudioIcon name="rotate" />Z
+          </button>
+        )}
+        {item.kind !== 'ball' && (
+          <button
+            type="button"
+            aria-label="Точный поворот"
+            title="Точный поворот в плоскости поля"
+            aria-expanded={precise}
+            disabled={locked}
+            onClick={() => setPrecise(!precise)}
+          >
+            <StudioIcon name="tune" />
+          </button>
+        )}
+        {selected && (
+          <button type="button" onClick={onSettings} title="Открыть свойства предмета">
+            <StudioIcon name="measure" />
+            Свойства
+          </button>
+        )}
+      </div>
+      {precise && !locked && item.kind !== 'ball' && (
+        <FieldRotationDialog onClose={() => setPrecise(false)} onApply={turnInPlane} />
+      )}
+      {selected ? (
+        <footer>
+          <span>
+            {locked
+              ? 'Положение защищено'
+              : item.kind === 'ball'
+                ? 'Размер стандартного предмета'
+                : 'Поворот — кнопками 90°'}
+          </span>
+          <button
+            type="button"
+            aria-label="Копировать предмет"
+            title="Копировать (Ctrl+C)"
+            onClick={onCopy}
+          >
+            <StudioIcon name="copy" />
+          </button>
+          <button
+            type="button"
+            aria-label="Вставить из буфера"
+            title="Вставить из буфера (Ctrl+V)"
+            disabled={!onPaste}
+            onClick={onPaste}
+          >
+            <StudioIcon name="paste" />
+          </button>
+          <button
+            type="button"
+            aria-label="Создать копию на поле"
+            title="Дублировать"
+            onClick={onDuplicate}
+          >
+            <FieldPanelIcon name="duplicate" />
+          </button>
+          <button type="button" aria-label="Убрать с поля" title="Удалить" onClick={onRemove}>
+            <FieldPanelIcon name="remove" />
+          </button>
+        </footer>
+      ) : (
+        <footer>
+          <button type="button" className="studio-place-object" onClick={onPlace}>
+            <span aria-hidden="true">＋</span>Поставить на поле
+          </button>
+        </footer>
+      )}
+    </aside>
+  );
+}

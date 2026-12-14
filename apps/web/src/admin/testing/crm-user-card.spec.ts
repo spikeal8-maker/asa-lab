@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { beforeEach, afterEach, it, expect, vi } from 'vitest';
-import { CrmUserCard, CrmDocumentView } from '../CrmUserCard';
+import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
+import { CrmUserCard, CrmDocumentView, CrmProjectReader } from '../CrmUserCard';
 import { crmApi, type CrmContentPage } from '../crm-user-api';
 import { crmProfileFixture, crmDashboardFixture, CRM_ID } from './crm-user.fixture';
 let host: HTMLDivElement, root: Root;
@@ -35,7 +35,9 @@ async function show(
 }
 async function button(text: string) {
   await act(async () =>
-    [...host.querySelectorAll('button')].find((item) => item.textContent === text)!.click(),
+    [...host.querySelectorAll('button')]
+      .find((item) => item.textContent === text || item.getAttribute('aria-label') === text)!
+      .click(),
   );
 }
 it('shows typed profile/age/roles; successful profile change updates from server and invalidates the directory', async () => {
@@ -223,7 +225,152 @@ it('never displays a latest snapshot as a saved version and keeps document data 
     ),
   );
   expect(host.querySelector('img')).toBeNull();
-  expect(host.querySelector('details')!.open).toBe(false);
+  expect(host.querySelector('pre')).toBeNull();
+  await button('Полные данные проекта — только просмотр');
+  expect(host.querySelector('pre')).not.toBeNull();
   expect(host.textContent).toContain('1 элементов');
   expect(host.textContent).toContain('Скачать документ JSON');
+});
+
+const record = {
+  projectId: 'private',
+  module: 'blocks',
+  title: 'Личная работа',
+  source: 'draft',
+  revision: 3,
+  updatedAt: '2026-10-25T10:00:00Z',
+  document: {},
+  preview: { dataUrl: 'data:image/png;base64,latest', revision: 3 },
+};
+async function reader(onAccessDenied = vi.fn(), versionId?: string, targetId = CRM_ID) {
+  await act(async () =>
+    root.render(
+      createElement(CrmProjectReader, {
+        subject: { kind: 'student', targetId, classroomId: 'class' },
+        projectId: 'private',
+        versionId,
+        onAccessDenied,
+      }),
+    ),
+  );
+}
+describe('scoped project previews', () => {
+  const methods = ['showModal', 'close'] as const;
+  const original = methods.map((key) =>
+    Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, key),
+  );
+  beforeEach(() => {
+    // jsdom has no top layer. The browser test exercises real dialog nesting.
+    Object.defineProperties(HTMLDialogElement.prototype, {
+      showModal: {
+        configurable: true,
+        value: function (this: HTMLDialogElement) {
+          this.open = true;
+        },
+      },
+      close: {
+        configurable: true,
+        value: function (this: HTMLDialogElement) {
+          this.open = false;
+        },
+      },
+    });
+  });
+  afterEach(() => {
+    methods.forEach((key, index) => {
+      const descriptor = original[index];
+      if (descriptor) Object.defineProperty(HTMLDialogElement.prototype, key, descriptor);
+      else Reflect.deleteProperty(HTMLDialogElement.prototype, key);
+    });
+  });
+  it('only reads on demand and drops late results when the subject changes', async () => {
+    let finish!: (value: Awaited<ReturnType<typeof crmApi.project>>) => void;
+    const read = vi.spyOn(crmApi, 'project').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await reader();
+    expect(read).not.toHaveBeenCalled();
+    await button('Просмотр проекта');
+    expect(document.querySelector('dialog[open]')?.textContent).toContain('Загружаем');
+    expect(read).toHaveBeenCalledExactlyOnceWith(
+      { kind: 'student', targetId: CRM_ID, classroomId: 'class' },
+      'private',
+      undefined,
+    );
+    await reader(vi.fn(), undefined, 'another');
+    await act(async () => finish(ok(record)));
+    await reader();
+    expect(document.querySelector('dialog')).toBeNull();
+    expect(document.body.textContent).not.toContain(record.title);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+  it('rejects a draft or another project in a saved version response and stops on denial', async () => {
+    const denied = vi.fn();
+    const read = vi
+      .spyOn(crmApi, 'project')
+      .mockResolvedValueOnce(ok(record))
+      .mockResolvedValueOnce(ok({ ...record, projectId: 'other', source: 'saved_version' }))
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 403,
+        error: { code: 'denied', message: 'Нет доступа' },
+      });
+    await reader(denied, 'version-1');
+    await button('Просмотр сохранённой версии');
+    expect(read).toHaveBeenCalledWith(
+      expect.objectContaining({ targetId: CRM_ID }),
+      'private',
+      'version-1',
+    );
+    for (let i = 0; i < 2; i++) {
+      expect(document.querySelector('dialog [role=alert]')?.textContent).toContain(
+        'выбранную версию',
+      );
+      expect(document.querySelector('dialog img, dialog pre')).toBeNull();
+      await act(async () =>
+        document.querySelector<HTMLButtonElement>('dialog [role=alert] button')!.click(),
+      );
+    }
+    expect(denied).toHaveBeenCalledOnce();
+    expect(document.querySelector('dialog')).toBeNull();
+  });
+  it('does not re-open a dialog after it was closed while loading', async () => {
+    let finish!: (value: Awaited<ReturnType<typeof crmApi.project>>) => void;
+    vi.spyOn(crmApi, 'project').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    document.body.style.overflow = 'hidden';
+    await reader();
+    await button('Просмотр проекта');
+    // The parent user card releases its lock while the child is closing.
+    document.body.style.overflow = '';
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('dialog .work-preview-close')!.click(),
+    );
+    expect(document.body.style.overflow).toBe('');
+    await act(async () => finish(ok(record)));
+    expect(document.querySelector('dialog')).toBeNull();
+    expect(document.body.textContent).not.toContain(record.title);
+  });
+  it('shows only a matching raster snapshot and keeps the raw document collapsed', async () => {
+    const render = async (dataUrl: string, revision: number) =>
+      act(async () =>
+        root.render(
+          createElement(CrmDocumentView, { value: { ...record, preview: { dataUrl, revision } } }),
+        ),
+      );
+    await render(record.preview.dataUrl, 4);
+    expect(host.querySelector('img')).toBeNull();
+    await render('data:image/svg+xml;base64,abc', 3);
+    expect(host.querySelector('img')).toBeNull();
+    await render(record.preview.dataUrl, 3);
+    expect(host.querySelector('img')?.src).toBe(record.preview.dataUrl);
+    expect(host.querySelector('pre')).toBeNull();
+  });
 });

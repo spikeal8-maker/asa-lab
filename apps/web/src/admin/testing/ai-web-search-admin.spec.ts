@@ -173,10 +173,41 @@ it('saves retrieval counts and text budget together and blocks out-of-range sett
   });
   const input = host.querySelector<HTMLInputElement>('[aria-label="Страниц для чтения"]')!;
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '3');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '5');
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   expect(host.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(true);
   await submit();
   expect(vi.mocked(call)).toHaveBeenCalledTimes(2);
+});
+
+it('saves controls for reading source pages and inspecting search images', async () => {
+  const data = {
+    ...config,
+    readSearchPages: true,
+    visionResults: 2,
+    resultsLimit: 8,
+    pagesLimit: 2,
+    pageCharLimit: 4500,
+  };
+  vi.mocked(call).mockResolvedValue({ ok: true, status: 200, data });
+  await act(async () => root.render(createElement(AdminAiWebSearch, { onAccessDenied: denied })));
+  const box = [...host.querySelectorAll('label')]
+    .find((l) => l.textContent?.includes('Читать первые страницы'))!
+    .querySelector('input')!;
+  const select = host.querySelector('select')!;
+  await act(async () => {
+    box.click();
+    const pages = host.querySelector<HTMLInputElement>('[aria-label="Страниц для чтения"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(pages, '4');
+    pages.dispatchEvent(new Event('input', { bubbles: true }));
+    select.value = '4';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await submit();
+  expect(JSON.parse(String(vi.mocked(call).mock.calls[1]?.[1]?.body))).toMatchObject({
+    readSearchPages: false,
+    visionResults: 4,
+    pagesLimit: 4,
+  });
 });

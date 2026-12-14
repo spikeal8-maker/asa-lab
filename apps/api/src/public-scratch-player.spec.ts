@@ -403,6 +403,80 @@ describe('public Scratch player authority', () => {
         await editor.verify({ token: b.runtimeToken, origin: ORIGIN, binding, permission }),
       ).toMatchObject({ ok: false });
   });
+  it.each([false, true])(
+    'pins private CRM assets to the subject and selected Scratch revision (saved=%s)',
+    async (saved) => {
+      const f = fixture(),
+        scope = {
+          actor: randomUUID(),
+          kind: 'account' as const,
+          target: randomUUID(),
+          classroom: null,
+          project: randomUUID(),
+          version: saved ? randomUUID() : null,
+          revision: 7,
+        };
+      const binding = { publicationId: scope.project, revisionId: scope.version ?? scope.project };
+      let allowed = true;
+      const query = vi.fn(async (sql: string, params: unknown[]) => {
+        expect(sql).toContain('crm_scratch_asset');
+        expect(params).toEqual([
+          scope.actor,
+          scope.kind,
+          scope.target,
+          null,
+          scope.project,
+          scope.version,
+          7,
+          f.input.ref.assetId,
+          'svg',
+        ]);
+        return {
+          rows: allowed
+            ? [
+                {
+                  tenant_id: randomUUID(),
+                  asset_id: f.input.ref.assetId,
+                  data_format: 'svg',
+                  sha256: f.input.ref.sha256,
+                  size_bytes: String(f.input.bytes.length),
+                },
+              ]
+            : [],
+        };
+      });
+      const service = new PublicScratchPlayerService({ query } as unknown as pg.Pool, env, {
+        blobs: { open: f.open },
+        now: () => 1000000,
+      });
+      const bootstrap = await service.issueCrmReview(scope, f.input.document);
+      expect(bootstrap).toMatchObject({ ...binding, sourceRevision: 7 });
+      await expect(service.verify(binding, bootstrap.runtimeToken, ORIGIN)).rejects.toMatchObject({
+        status: 404,
+      });
+      const read = (revisionId = binding.revisionId, origin = ORIGIN) =>
+        service.asset(
+          { ...binding, revisionId },
+          bootstrap.runtimeToken,
+          origin,
+          f.input.ref.assetId,
+          'svg',
+        );
+      await expect(read(randomUUID())).rejects.toMatchObject({ status: 404 });
+      await expect(read(undefined, 'https://other.invalid')).rejects.toMatchObject({ status: 404 });
+      expect(query).not.toHaveBeenCalled();
+      const asset = await read();
+      try {
+        for await (const part of asset.body) expect(part).toEqual(f.input.bytes);
+      } finally {
+        asset.release();
+      }
+      allowed = false;
+      await expect(read()).rejects.toMatchObject({ status: 404 });
+      expect(f.open).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('binds private review JWS to its pending role, exact source and asset without any public/editor authority', async () => {
     const f = fixture();
     const requestId = randomUUID();

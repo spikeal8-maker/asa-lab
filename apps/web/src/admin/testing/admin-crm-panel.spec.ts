@@ -62,7 +62,9 @@ async function show(denied = vi.fn(), selected = account) {
 }
 async function click(text: string) {
   await act(async () =>
-    [...host.querySelectorAll('button')].find((b) => b.textContent === text)!.click(),
+    [...host.querySelectorAll('button')]
+      .find((b) => b.textContent === text || b.getAttribute('aria-label') === text)!
+      .click(),
   );
 }
 async function input(node: HTMLTextAreaElement, value: string) {
@@ -104,7 +106,9 @@ it('keeps self administrative and login protections reachable together with scop
   await show();
   await show(vi.fn(), { ...account, isPlatformAdmin: true });
   await click('Безопасность и доступ');
+  await click('Роли');
   expect(host.textContent).toContain('Изменить право');
+  await click('Вход');
   expect(host.textContent).toContain('Вход в аккаунт и администратор платформы');
   const block = [...host.querySelectorAll('button')].find(
     (b) => b.textContent === 'Заблокировать вход',

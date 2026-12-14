@@ -475,6 +475,8 @@ export async function streamOllamaText(args: OllamaStreamArgs): Promise<{
   if (!done && !args.signal.aborted)
     throw new OllamaError('ai_ollama_interrupted', 503, 'Ollama прервала ответ.', text, usage);
   let toolCalls: readonly NativeToolCall[] | undefined;
+  if (!args.signal.aborted && lengthLimited && (!text.trim() || rawCalls.length))
+    throw new OllamaError('ai_output_limit', 422, 'Достигнут лимит ответа.', text, usage);
   if (rawCalls.length && !args.signal.aborted) {
     if (!done || lengthLimited)
       throw new OllamaError('ai_tool_call_invalid', 503, 'Вызов инструмента не завершён.');

@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { generationPolicyFixture } from '../apps/web/src/admin/testing/ai-generation-policy.fixture';
+import { codePreviewDocument } from '../apps/web/src/ai/ai-code-preview';
+import { htmlProject, offlineDownload } from '../apps/web/src/ai/ai-html-project';
 import { aiAdminFixture } from '../apps/web/src/admin/testing/ai-admin-config.fixture';
 
 const ACCOUNT_ID = '20000000-0000-4000-8000-000000000001';
@@ -2414,4 +2416,41 @@ test('AI keeps the next draft editable and preserves it when the current answer 
   await expect(
     page.getByRole('button', { name: 'Отправить сообщение', exact: true }),
   ).toBeEnabled();
+});
+
+test('AI bundled deferred scripts run after parsing in the sandbox and the offline HTML', async ({
+  page,
+}) => {
+  const project = htmlProject(
+    `<!doctype html><html><head>
+    <script>window.steps=[];document.addEventListener('DOMContentLoaded',()=>{document.querySelector('#board').textContent=window.steps.join('|')})</script>
+    <script src="first.js" defer></script>
+    <script type="module">window.steps.push('module')</script>
+    <script defer src="./next.js"></script>
+    </head><body><main id="board"></main><script>window.steps.push('body')</script></body></html>`,
+    new Map([
+      [
+        'first.js',
+        'var deferredBoard = document.querySelector("#board"); window.steps.push(deferredBoard.id, document.readyState);',
+      ],
+      [
+        'next.js',
+        'window.steps.push(window.deferredBoard === document.querySelector("#board") ? "global" : "missing", "</script>");',
+      ],
+    ]),
+  );
+  expect(project.problems).toEqual([]);
+  const preview = codePreviewDocument(project.html, true);
+  expect(preview).toBeTruthy();
+  const expected = 'body|board|interactive|module|global|</script>';
+  // Navigate a standalone document. setContent uses document.write and can
+  // report the previous document's readyState during deferred execution.
+  const open = (source: string) =>
+    page.goto('data:text/html;charset=utf-8,' + encodeURIComponent(source));
+  await open(offlineDownload(project.html, ''));
+  await expect(page.locator('#board')).toHaveText(expected);
+  await open(preview!);
+  await expect(page.frameLocator('iframe[title="Приложение"]').locator('#board')).toHaveText(
+    expected,
+  );
 });

@@ -1,0 +1,112 @@
+.modal.work-preview.work-preview-native {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(1040px, calc(100vw - clamp(12px, 4vw, 48px)));
+  color: var(--ink, #173349);
+}
+.work-preview-native:not([open]) {
+  visibility: hidden;
+}
+.work-preview-native::backdrop {
+  background: #102a4566;
+}
+.crm-project-content {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.crm-project-content .crm-project-preview {
+  margin-inline: auto;
+  width: 100%;
+  max-height: 55svh;
+}
+.crm-project-info {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-muted, #536a79);
+}
+.crm-project-content .crm-project-no-image {
+  padding: 18px;
+  margin: 0;
+  background: var(--asa-slate-100, #f1f5f8);
+  border-radius: 8px;
+  text-align: center;
+}
+.crm-project-data {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.crm-project-data-actions {
+  min-width: 0;
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.crm-project-content dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 8px;
+  font-size: 13px;
+}
+.crm-project-content dd {
+  margin: 4px 0;
+  color: var(--ink-muted, #536a79);
+}
+.crm-project-content .crm-project-data-actions > button {
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  font-size: 13px;
+  white-space: normal;
+  color: var(--asa-blue-700, #0067a1);
+  border-color: transparent;
+}
+.crm-project-content .crm-document {
+  max-height: 38svh;
+  overscroll-behavior: contain;
+}
+
+.crm-project-content .public-scratch-player {
+  position: relative;
+  min-width: 0;
+  width: 100%;
+}
+.crm-project-content .public-scratch-player iframe {
+  border: 0;
+  display: block;
+  width: 100%;
+  height: min(64vh, 640px);
+  min-height: 260px;
+}
+.crm-project-content .public-scratch-player:fullscreen iframe {
+  height: 100%;
+}
+.crm-project-content .public-scratch-tools {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+}
+.crm-project-content .public-scratch-tools button {
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  width: 36px;
+  height: 36px;
+  background: #fff;
+  color: #164767;
+}
+.crm-project-content .public-scratch-tools svg {
+  width: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2px;
+}

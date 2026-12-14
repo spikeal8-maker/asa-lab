@@ -1,12 +1,25 @@
+import { UsagePeriod, lastDays } from './AiUsageAnalytics';
+import { CrmInfo } from './CrmIcons';
 import { useEffect, useRef, useState } from 'react';
+import { CrmRequests } from './CrmRequests';
 import { crmApi, type CrmSubject, type CrmDashboard } from './crm-user-api';
 import './crm-user-dashboard.css';
 
 const stamp = (value: string | null) =>
-  value ? new Date(value).toLocaleString('ru-RU') : 'Не зафиксировано';
+  value
+    ? new Date(value).toLocaleString('ru-RU', {
+        timeZone: 'Europe/Moscow',
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        ...(new Date(value).getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}),
+      })
+    : 'Не зафиксировано';
 const modules: Record<string, string> = {
   electronics: 'Электроника',
   blocks: 'Scratch',
+  robotics: 'Робототехника',
   'three-d': '3D',
   chess: 'Шахматы',
   checkers: 'Шашки',
@@ -43,7 +56,7 @@ function MiniChart({
 }) {
   const maximumValue = Math.max(0, ...data.map((d) => d[field]));
   const peak = Math.max(1, maximumValue);
-  const [selected, setSelected] = useState(0);
+  const [selected, setSelected] = useState(Math.max(0, data.length - 1));
   const activePoint = Math.min(selected, Math.max(0, data.length - 1));
   const width = 380,
     left = 28,
@@ -62,14 +75,16 @@ function MiniChart({
         <h4>{title}</h4>
         <strong>{data.reduce((sum, day) => sum + day[field], 0).toLocaleString('ru-RU')}</strong>
       </header>
-      <div className="crm-person-scale">
-        <span>{field === 'events' ? 'События за день' : 'Запросы за день'}</span>
-        <span>0 — {maximumValue.toLocaleString('ru-RU')}</span>
-      </div>
+      {data[activePoint] && (
+        <div className="crm-person-scale" aria-live="polite">
+          {data[activePoint]!.date.slice(5).split('-').reverse().join('.')} ·{' '}
+          {data[activePoint]![field]}
+        </div>
+      )}
       <svg
         viewBox={`0 0 ${width} ${height}`}
         role="img"
-        aria-label={`${title} по дням UTC за 30 дней`}
+        aria-label={`${title} по дням, МСК · ${data.length} дн.`}
       >
         <line
           x1={left}
@@ -77,6 +92,25 @@ function MiniChart({
           y1={height - bottom}
           y2={height - bottom}
           className="crm-person-grid"
+        />
+        <text className="crm-person-axis" x={left - 6} y={14} textAnchor="end">
+          {peak.toLocaleString('ru-RU', { notation: 'compact' })}
+        </text>
+        <text className="crm-person-axis" x={left - 6} y={height - bottom + 3} textAnchor="end">
+          0
+        </text>
+        <line
+          x1={left}
+          x2={width - right}
+          y1={10}
+          y2={10}
+          className="crm-person-grid"
+          strokeDasharray="3 4"
+        />
+        <polygon
+          fill="var(--plot)"
+          opacity="0.07"
+          points={`${left},${y(0)} ${data.map((day, i) => `${x(i)},${y(day[field])}`).join(' ')} ${width - right},${y(0)}`}
         />
         <polyline
           points={data.map((day, i) => `${x(i)},${y(day[field])}`).join(' ')}
@@ -87,8 +121,11 @@ function MiniChart({
             key={day.date}
             cx={x(i)}
             cy={y(day[field])}
-            r="2.5"
+            r={i === activePoint ? 4 : 2.5}
+            data-selected={i === activePoint}
             tabIndex={i === activePoint ? 0 : -1}
+            onPointerEnter={() => setSelected(i)}
+            onClick={() => setSelected(i)}
             onFocus={() => setSelected(i)}
             onKeyDown={(event) => {
               const next =
@@ -108,15 +145,15 @@ function MiniChart({
                 event.currentTarget.ownerSVGElement?.querySelectorAll<SVGCircleElement>('circle');
               points?.[next]?.focus?.();
             }}
-            aria-label={`${day.date} UTC: ${day[field]}`}
+            aria-label={`${day.date} МСК · ${day[field]}`}
           >
             <title>
-              {day.date} UTC: {day[field]}
+              {day.date} МСК · {day[field]}
             </title>
           </circle>
         ))}
       </svg>
-      <div className="crm-person-dates" aria-label="Даты UTC">
+      <div className="crm-person-dates" aria-label="Даты МСК">
         {indexes.map((i) => (
           <span key={i}>{data[i]!.date.slice(5).split('-').reverse().join('.')}</span>
         ))}
@@ -136,7 +173,9 @@ export function CrmUserDashboard({
 }) {
   const denied = useRef(onAccessDenied);
   denied.current = onAccessDenied;
-  const key = `${subject.kind}:${subject.targetId}:${subject.classroomId ?? ''}`;
+  const [period, changePeriod] = useState(() => lastDays(30));
+  const [editing, edit] = useState(false);
+  const key = `${period.from}:${period.to}:${subject.kind}:${subject.targetId}:${subject.classroomId ?? ''}`;
   const [state, setState] = useState<{ key: string; value?: CrmDashboard; error?: string }>({
     key,
   });
@@ -145,7 +184,7 @@ export function CrmUserDashboard({
     let alive = true;
     setState({ key });
     void crmApi
-      .dashboard(subject)
+      .dashboard(subject, period)
       .then((result) => {
         if (!alive) return;
         if (!result.ok) {
@@ -173,37 +212,58 @@ export function CrmUserDashboard({
   if (!value) return <p role="status">Загружаем сводку пользователя…</p>;
   return (
     <section className="crm-person-dashboard" aria-label="Обзор пользователя">
-      <div className="crm-person-presence">
-        <div>
-          <span>Последняя связь</span>
-          <strong>{stamp(value.lastSeenAt)}</strong>
-        </div>
-        <div>
-          <span>Последнее действие</span>
-          <strong>{stamp(value.lastActionAt)}</strong>
-        </div>
-      </div>
+      <header className="cp-dash-top">
+        <h3>Активность</h3>
+        <button
+          type="button"
+          className="cp-period-button"
+          aria-label="Изменить период активности"
+          aria-expanded={editing}
+          onClick={() => edit(!editing)}
+        >
+          {period.from.split('-').reverse().join('.')} – {period.to.split('-').reverse().join('.')}
+        </button>
+        <CrmInfo title="О данных сводки">
+          <p>
+            События, действия и запросы за выбранный период показаны по Москве. Проекты и публикации
+            учитываются за всё время.
+          </p>
+          <p>Последняя связь · {stamp(value.lastSeenAt)}</p>
+          <p>Последнее действие · {stamp(value.lastActionAt)}</p>
+          <p>
+            Токены ИИ · вход {value.totals.inputTokens ?? '—'}, выход{' '}
+            {value.totals.outputTokens ?? '—'}. Измерено запросов · {value.coverage.tokenRequests}.
+          </p>
+          {value.rating.value === null && <p>{value.rating.label}</p>}
+        </CrmInfo>
+      </header>
+      {editing && (
+        <UsagePeriod
+          period={period}
+          change={(next) => {
+            changePeriod(next);
+            edit(false);
+          }}
+        />
+      )}
       <dl className="crm-person-kpis">
-        <div>
-          <dt>Проекты</dt>
-          <dd>{value.totals.projects}</dd>
-        </div>
-        <div>
-          <dt>Публикации в истории</dt>
-          <dd>{value.totals.publications}</dd>
-        </div>
-        <div>
-          <dt>Запросы ИИ · 30 дней</dt>
-          <dd>{value.totals.aiRequests}</dd>
-        </div>
-        <div>
-          <dt>Ошибки ИИ · 30 дней</dt>
-          <dd>{value.totals.aiErrors}</dd>
-        </div>
+        {(
+          [
+            ['Проекты', value.totals.projects],
+            ['Публикации', value.totals.publications],
+            ['Запросы ИИ', value.totals.aiRequests],
+            ['Ошибки ИИ', value.totals.aiErrors],
+          ] as const
+        ).map(([label, n]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{n ?? '—'}</dd>
+          </div>
+        ))}
       </dl>
       <div className="crm-person-charts">
-        <MiniChart data={value.activity} field="events" title="Активность" />
-        <MiniChart data={value.activity} field="aiRequests" title="Использование ИИ" />
+        <MiniChart data={value.activity} field="events" title="Действия" />
+        <MiniChart data={value.activity} field="aiRequests" title="Запросы ИИ" />
       </div>
       <div className="crm-person-bottom">
         <section className="crm-person-actions">
@@ -224,37 +284,27 @@ export function CrmUserDashboard({
             <p>Действия пока не зафиксированы.</p>
           )}
         </section>
-        <section className="crm-person-rating">
-          <h4>Рейтинг</h4>
-          <strong>
-            {value.rating.value === null
-              ? value.rating.kind === 'classroom'
-                ? 'Нет данных'
-                : 'Не настроен'
-              : value.rating.value.toLocaleString('ru-RU')}
-          </strong>
-          <p>{value.rating.label}</p>
-          {value.rating.rank !== null ? (
-            <p>
-              Место в классе: {value.rating.rank}
-              {value.rating.periodDays !== null ? ` · ${value.rating.periodDays} дней` : ''}
-            </p>
-          ) : null}
-          <small>Бонусы ИИ автоматически не начисляются.</small>
-        </section>
+        {value.rating.value !== null && (
+          <section className="crm-person-rating">
+            <h4>Рейтинг</h4>
+            <strong>
+              {value.rating.value === null
+                ? value.rating.kind === 'classroom'
+                  ? 'Нет данных'
+                  : 'Не настроен'
+                : value.rating.value.toLocaleString('ru-RU')}
+            </strong>
+            <p>{value.rating.label}</p>
+            {value.rating.rank !== null ? (
+              <p>
+                Место в классе: {value.rating.rank}
+                {value.rating.periodDays !== null ? ` · ${value.rating.periodDays} дней` : ''}
+              </p>
+            ) : null}
+          </section>
+        )}
+        <CrmRequests subject={subject} from={period.from} to={period.to} compact />
       </div>
-      <details className="crm-person-coverage">
-        <summary>О данных сводки</summary>
-        <p>
-          Дневные графики за 30 дней, время UTC. Учтены только сохранённые события
-          {value.coverage.activityFrom ? ` начиная с ${stamp(value.coverage.activityFrom)}` : ''};
-          отсутствие события не доказывает отсутствие действия. Проекты и публикации — все
-          сохранившиеся, запросы и ошибки ИИ — за 30 дней. Токены ИИ: входящие{' '}
-          {value.totals.inputTokens ?? 'неизвестно'}, исходящие{' '}
-          {value.totals.outputTokens ?? 'неизвестно'}; подтверждены для{' '}
-          {value.coverage.tokenRequests} запросов.
-        </p>
-      </details>
     </section>
   );
 }

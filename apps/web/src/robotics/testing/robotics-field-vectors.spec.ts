@@ -20,7 +20,12 @@ import {
   applyCanPreset,
   applyCubePreset,
 } from '../field-object-presets';
-import { createImageVisual, exportRoboticsField, importRoboticsField } from '../field-files';
+import {
+  createImageVisual,
+  fitFieldImage,
+  exportRoboticsField,
+  importRoboticsField,
+} from '../field-files';
 import { resizeRoboticsFieldHandle } from '../field-vector-resize';
 
 const rect: RoboticsFieldDecoration = {
@@ -141,6 +146,31 @@ describe('robotics 5m editor, pure drawing layer and physically sized objects', 
     expect(() => importRoboticsField(before, 'x'.repeat(550_000))).toThrow();
   });
 
+  it('fits Studio backgrounds without distortion, saves placement and validates opacity', () => {
+    const source = createRoboticsWorldV3Document('arena');
+    const world = { ...source, field: { ...source.field, widthMeters: 1.8, heightMeters: 1.8 } };
+    const data = 'data:image/png;base64,AAAA';
+    const image = createImageVisual(world, data, 160, 100, 'test.png');
+    expect(image.widthMeters).toBeCloseTo(1.8);
+    expect(image.heightMeters).toBeCloseTo(1.125);
+    expect(image.yMeters).toBeCloseTo(0.3375);
+    expect(image.xMeters).toBeCloseTo(0);
+    expect(image.label).toBe('test.png');
+    const portrait = fitFieldImage({ widthMeters: 1.2, heightMeters: 2.4 }, 100, 160);
+    expect(portrait.heightMeters).toBeCloseTo(1.92);
+    const rotated = fitFieldImage(world.field, 160, 100, Math.PI / 4);
+    expect((rotated.widthMeters + rotated.heightMeters) / Math.SQRT2).toBeCloseTo(1.8);
+    expect(() => fitFieldImage(world.field, 1, 1000)).toThrow();
+    const scene = (imageOpacity: number) => ({
+      ...source,
+      field: { ...source.field, visuals: [{ ...image, imageOpacity }] },
+    });
+    const saved = importRoboticsField(source, exportRoboticsField(scene(0.42)));
+    expect(saved.field.visuals?.[0]).toMatchObject({ ...image, imageOpacity: 0.42 });
+    expect(parseRoboticsWorldDocument(scene(1.001)).ok).toBe(false);
+    expect(parseRoboticsWorldDocument(scene(-0.1)).ok).toBe(false);
+    expect(createImageVisual(world, data, 160, 100).widthMeters).toBeCloseTo(0.72);
+  });
   it('keeps safe embedded images as project source and rejects external SVG files', () => {
     const world = createRoboticsWorldV3Document('arena');
     const img = createImageVisual(world, 'data:image/jpeg;base64,/9j/4AAQSkZJRg==', 120, 90);

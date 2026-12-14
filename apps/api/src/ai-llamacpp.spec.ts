@@ -6,6 +6,8 @@ import { workingFileTools } from './ai-working-files.js';
 import {
   createLlamaCppFetch,
   discoverLlamaCpp,
+  llamaCppPageVision,
+  llamaCppWebImageLimit,
   generateLlamaCppText,
   llamaCppPrivateAddress,
   LlamaCppError,
@@ -209,6 +211,15 @@ describe('llama.cpp endpoint and DNS boundary', () => {
         code: 'ai_llamacpp_url_denied',
       });
       expect(received).toHaveLength(2);
+      for (const counter of ['/v1/chat/completions/input_tokens', '/apply-template', '/tokenize']) {
+        const url = 'http://fixture.internal:' + port + counter;
+        await expect(fetchImpl(url)).rejects.toMatchObject({ code: 'ai_llamacpp_url_denied' });
+        await expect(fetchImpl(url + '?next=1', { method: 'POST' })).rejects.toMatchObject({
+          code: 'ai_llamacpp_url_denied',
+        });
+        await (await fetchImpl(url, { method: 'POST', body: '{}' })).json();
+      }
+      expect(received).toHaveLength(5);
     } finally {
       await new Promise<void>((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
@@ -315,6 +326,134 @@ describe('llama.cpp completions, SSE, tools and usage', () => {
       }),
     );
     expect(second.text).toBe('Файл создан.');
+  });
+  it('requires live vision metadata for the selected model without router autoload', async () => {
+    for (const [value, ok] of [
+      [true, true],
+      [false, false],
+      ['true', false],
+      [null, false],
+    ] as const) {
+      const fetchImpl = vi.fn<typeof fetch>(async () =>
+        Response.json({ modalities: { vision: value } }),
+      );
+      expect(await llamaCppPageVision(args(fetchImpl))).toBe(ok);
+      expect(fetchImpl).toHaveBeenCalledWith(
+        base + '/props?model=fixture%3A27b&autoload=false',
+        expect.objectContaining({ method: 'GET', redirect: 'error' }),
+      );
+    }
+    expect(await llamaCppPageVision(args(async () => new Response(null, { status: 404 })))).toBe(
+      false,
+    );
+  });
+  it('uses only unambiguous selected-model metadata when a gateway omits /props', async () => {
+    const current = { model: 'fixture:27b', capabilities: ['completion', 'multimodal'] };
+    const other = { ...current, model: 'other' };
+    for (const [status, models, ok] of [
+      [404, [other, current], true],
+      [404, [other], false],
+      [404, [current, current], false],
+      [404, [{ ...current, capabilities: ['completion'] }], false],
+      [403, [current], false],
+      [503, [current], false],
+    ] as const) {
+      const fetchImpl = vi.fn<typeof fetch>(async (url) =>
+        String(url).endsWith('/v1/models')
+          ? Response.json({ models })
+          : new Response(null, { status }),
+      );
+      expect(await llamaCppPageVision(args(fetchImpl))).toBe(ok);
+      expect(fetchImpl).toHaveBeenCalledTimes(status === 404 ? 2 : 1);
+    }
+  });
+  it('keeps room for an answer on small local contexts', () => {
+    expect([4096, 8192, 16384, 32768, 212992].map(llamaCppWebImageLimit)).toEqual([0, 1, 2, 4, 4]);
+  });
+  it('packs retrieved pixels once on the last user turn and reserves the measured input', async () => {
+    const url = 'data:image/png;base64,' + 'A'.repeat(48000);
+    const fetchImpl = vi.fn<typeof fetch>(async (url) =>
+      String(url).endsWith('/input_tokens')
+        ? Response.json({ input_tokens: 7400 })
+        : Response.json(completed()),
+    );
+    const result = await generateLlamaCppText(
+      args(fetchImpl, {
+        contextTokens: 8192,
+        pageImages: [url],
+        context: [
+          { role: 'user', content: 'Before' },
+          { role: 'assistant', content: 'OK' },
+          { role: 'user', content: 'Now' },
+        ],
+      }),
+    );
+    expect(result.text).toBe('OK');
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    const body = JSON.parse(String(fetchImpl.mock.calls[1]![1]!.body));
+    expect(body.messages[1].content).toBe('Before');
+    expect(body.messages[3].content).toEqual([
+      { type: 'text', text: 'Now' },
+      { type: 'image_url', image_url: { url } },
+    ]);
+    expect(body.max_tokens).toBe(760);
+  });
+  it('places search pixels after the matching result, without duplicating them in the original question', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (url) =>
+      String(url).endsWith('/input_tokens')
+        ? Response.json({ input_tokens: 700 })
+        : Response.json(completed()),
+    );
+    const pixels = ['data:image/png;base64,AAAA', 'data:image/jpeg;base64,BBBB'];
+    await generateLlamaCppText(
+      args(fetchImpl, {
+        contextTokens: 8192,
+        context: [{ role: 'user', content: 'Опиши фото' }],
+        pageImages: pixels,
+        toolResults: [
+          { call: { name: 'image_search', arguments: { query: 'cats' } }, content: '{}' },
+        ],
+      }),
+    );
+    const { messages } = JSON.parse(String(fetchImpl.mock.calls.at(-1)![1]!.body));
+    expect(messages.map((m: { role: string }) => m.role)).toEqual([
+      'system',
+      'user',
+      'assistant',
+      'tool',
+      'user',
+    ]);
+    expect(messages[1].content).toBe('Опиши фото');
+    expect(messages.at(-1).content.slice(0, 2)).toEqual(
+      pixels.map((url) => ({ type: 'image_url', image_url: { url } })),
+    );
+  });
+  it('never asks the model server to fetch a remote image or sends pixels to a text tokenizer', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (url) =>
+      String(url).endsWith('/input_tokens')
+        ? new Response(null, { status: 404 })
+        : Response.json(completed()),
+    );
+    for (const image of [
+      'https://example.org/file.jpg',
+      'data:image/svg+xml;base64,PGQ+',
+      'data:image/png;base64,not an image',
+    ]) {
+      await expect(
+        generateLlamaCppText(args(fetchImpl, { pageImages: [image] })),
+      ).rejects.toMatchObject({ code: 'ai_llamacpp_invalid' });
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+    await generateLlamaCppText(
+      args(fetchImpl, {
+        contextTokens: 8192,
+        pageImages: ['data:image/webp;base64,' + 'A'.repeat(48000)],
+      }),
+    );
+    expect(fetchImpl.mock.calls.map((c) => String(c[0]))).toEqual([
+      base + '/v1/chat/completions/input_tokens',
+      base + '/v1/chat/completions',
+    ]);
   });
   it('budgets all tool results and adapts the default output to a small confirmed context', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async (url) =>
@@ -529,21 +668,23 @@ describe('llama.cpp completions, SSE, tools and usage', () => {
     });
   });
   it('does not execute an incomplete tool call at the output limit', async () => {
-    const result = await streamLlamaCppText(
-      args(
-        async () =>
-          new Response(
-            delta({
-              tool_calls: [{ index: 0, function: { name: 'web_search', arguments: '{"query":' } }],
-            }) +
-              finish('length') +
-              'data: [DONE]\n\n',
-          ),
-        { tools: nativeTools({ search: true, weather: false }) },
+    await expect(
+      streamLlamaCppText(
+        args(
+          async () =>
+            new Response(
+              delta({
+                tool_calls: [
+                  { index: 0, function: { name: 'web_search', arguments: '{"query":' } },
+                ],
+              }) +
+                finish('length') +
+                'data: [DONE]\n\n',
+            ),
+          { tools: nativeTools({ search: true, weather: false }) },
+        ),
       ),
-    );
-    expect(result.stopped).toBe(true);
-    expect(result.toolCalls).toBeUndefined();
+    ).rejects.toMatchObject({ code: 'ai_output_limit' });
   });
   it('preserves partial text but rejects premature EOF, embedded errors and malformed tools', async () => {
     await expect(

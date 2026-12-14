@@ -152,16 +152,14 @@ test('published Scratch uses the real pinned player for guest and Seat, executes
       if (stage.data[i]! > 180 && stage.data[i + 1]! < 140 && stage.data[i + 2]! < 130) red++;
     expect(red, 'native canvas renders the actual red SVG asset').toBeGreaterThan(50);
     const counter = frame.locator('[class*="monitor_value"]').first();
-    // Native player-only Scratch starts the VM (and monitor updates) on the
-    // green flag, so assert the loaded source before starting the real program.
+    // The saved counter stays at zero even while the read-only player is running.
     const initialResponse = await initialBootstrap;
     expect(initialResponse.status()).toBe(200);
     expect((await initialResponse.json()).projectJson.targets[0].variables.counter[1]).toBe(0);
     await expect(frame.locator('[data-asa-host-shell]')).toHaveAttribute(
       'data-project-running',
-      'false',
+      'true',
     );
-    await frame.getByRole('button', { name: 'Start project', exact: true }).click();
     await expect.poll(async () => Number(await counter.innerText())).toBeGreaterThan(2);
     await frame.getByRole('button', { name: 'Stop project', exact: true }).click();
     await expect(frame.locator('[data-asa-host-shell]')).toHaveAttribute(
@@ -172,6 +170,9 @@ test('published Scratch uses the real pinned player for guest and Seat, executes
     // Five iterations of this real program would otherwise change the value.
     await guest.waitForTimeout(300);
     expect(Number(await counter.innerText())).toBe(stopped);
+    await frame.getByRole('button', { name: 'Start project', exact: true }).click();
+    await expect.poll(async () => Number(await counter.innerText())).not.toBe(stopped);
+    await frame.getByRole('button', { name: 'Stop project', exact: true }).click();
     const assertStageFits = async () => {
       const logo = frame.getByRole('img', { name: 'Scratch', exact: true });
       await expect(logo).toBeVisible();
@@ -328,8 +329,9 @@ test('published Scratch uses the real pinned player for guest and Seat, executes
     expect((await reopenedResponse.json()).projectJson.targets[0].variables.counter[1]).toBe(0);
     await expect(frame.locator('[data-asa-host-shell]')).toHaveAttribute(
       'data-project-running',
-      'false',
+      'true',
     );
+    await expect.poll(async () => Number(await counter.innerText())).toBeGreaterThan(0);
     expect(await frozen()).toEqual(before);
     const bootstrap = await guest.request.get(
       `/api/public-projects/${binding.publicationId}/scratch-player?revisionId=${binding.revisionId}`,
@@ -415,7 +417,10 @@ test('published Scratch uses the real pinned player for guest and Seat, executes
       'ready',
       { timeout: 45000 },
     );
-    await seatFrame.getByRole('button', { name: 'Start project', exact: true }).click();
+    await expect(seatFrame.locator('[data-asa-host-shell]')).toHaveAttribute(
+      'data-project-running',
+      'true',
+    );
     await expect
       .poll(async () =>
         Number(await seatFrame.locator('[class*="monitor_value"]').first().innerText()),
@@ -626,7 +631,10 @@ test('private Scratch review boots the same readonly host with sealed assets and
     );
     await expect(review.getByRole('button', { name: 'Одобрить', exact: true })).toBeEnabled();
     await expect(player.getByRole('tab', { name: 'Code', exact: true })).toHaveCount(0);
-    await player.getByRole('button', { name: 'Start project', exact: true }).click();
+    await expect(player.locator('[data-asa-host-shell]')).toHaveAttribute(
+      'data-project-running',
+      'true',
+    );
     await expect
       .poll(async () =>
         Number(await player.locator('[class*="monitor_value"]').first().innerText()),

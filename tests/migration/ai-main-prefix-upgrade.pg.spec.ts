@@ -120,7 +120,16 @@ const expectedPending = [
   '0339', // Private, exact StudentSeat publication review.
   '0340', // Project card dates, activity and scoped CRM previews.
   '0341', // Immutable ComfyUI profiles, frozen image jobs and guarded publication.
-  '0342', // Teacher course progress and practice-to-journal links.
+  '0342', // 0342_ai_web_retrieval.sql
+  '0343', // 0343_ai_analytics.sql
+  '0344', // 0344_ai_prompt_settings.sql
+  '0345', // 0345_crm_account_access.sql
+  '0346', // 0346_crm_activity.sql
+  '0347', // 0347_crm_activity_period.sql
+  '0348', // 0348_ai_artifact_limits.sql
+  '0349', // 0349_crm_history.sql
+  '0350', // 0350_crm_account_erasure.sql
+  '0351', // 0351_teacher_course_practices.sql
 ];
 
 interface Identity {

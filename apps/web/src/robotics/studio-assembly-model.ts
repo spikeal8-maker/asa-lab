@@ -1,3 +1,4 @@
+import { EV3_PARK_ANGLE } from './studio-ev3-preview';
 import * as THREE from 'three';
 import type { RoboticsWorldState } from './world';
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
@@ -215,7 +216,7 @@ export class StudioAssemblyViewport {
   private readonly resizeObserver: ResizeObserver;
   private wheelObservation: RoboticsWorldState | undefined;
   private wheelTravel: [number, number] = [0, 0];
-  private liftDegrees = 0;
+  private liftDegrees: number = EV3_PARK_ANGLE;
   private ev3Lease: ReturnType<typeof acquireStudioEv3> | undefined;
   private readonly loaders = new Map<RoverPresetId, Promise<THREE.Group>>();
   private readonly assets = new Set<THREE.Group>();
@@ -294,6 +295,7 @@ export class StudioAssemblyViewport {
   setActive(active: boolean) {
     if (this.active === active) return;
     this.active = active;
+
     this.controls.enabled = active;
     if (active) {
       this.resize();
@@ -319,17 +321,23 @@ export class StudioAssemblyViewport {
 
   private render = () => {
     if (this.disposed || !this.active || this.frame) return;
-    this.frame = requestAnimationFrame(() => {
-      this.frame = 0;
-      this.floor.group.visible = this.camera.position.y > this.floor.group.position.y + 0.002;
-      this.nativeRover?.outline(this.camera);
-      this.guide?.draw(this.nativeRover, this.camera, this.scene);
-      this.renderer.render(this.scene, this.camera);
-      this.canvas.dataset.orbit = this.camera.position
-        .toArray()
-        .map((v) => v.toFixed(5))
-        .join(',');
-    });
+    this.frame = requestAnimationFrame(this.drawFrame);
+  };
+
+  private drawFrame = () => {
+    this.frame = 0;
+    if (this.disposed || this.renderer.getContext?.().isContextLost()) return;
+    this.floor.group.visible = this.camera.position.y > this.floor.group.position.y + 0.002;
+    this.nativeRover?.outline(this.camera);
+    this.guide?.draw(this.nativeRover, this.camera, this.scene);
+    this.renderer.render(this.scene, this.camera);
+    if (this.current && !this.renderer.getContext?.().isContextLost()) {
+      this.canvas.dataset.assemblyReady = 'true';
+    }
+    this.canvas.dataset.orbit = this.camera.position
+      .toArray()
+      .map((v) => v.toFixed(5))
+      .join(',');
   };
 
   private cameraChanged = () => {
@@ -491,8 +499,17 @@ export class StudioAssemblyViewport {
         (previous.rightRpm + state.rightRpm) * 3 * seconds,
       );
     }
+    if (state?.drive)
+      this.wheelTravel = [
+        state.drive.left.turns * 2 * Math.PI,
+        state.drive.right.turns * 2 * Math.PI,
+      ];
     this.renderRoverWheels();
-    if (this.preset === 'ev3' && running) {
+    if (this.preset === 'ev3' && (state?.drive?.lift || previous?.drive?.lift)) {
+      const lift = state?.drive?.lift?.degrees ?? EV3_PARK_ANGLE;
+      if (lift !== this.liftDegrees) this.rotateEv3Lift(lift);
+    }
+    if (this.preset === 'ev3' && (running || state?.drive || previous?.drive)) {
       this.rotateEv3Wheels(
         THREE.MathUtils.radToDeg(this.wheelTravel[0]),
         THREE.MathUtils.radToDeg(this.wheelTravel[1]),
@@ -641,6 +658,7 @@ export class StudioAssemblyViewport {
     roverSettings?: StudioRoverSettings,
     selectedSlot?: string,
     centerMass = false,
+    ev3S2 = true,
   ) {
     if (this.disposed) return;
     const serial = ++this.sequence;
@@ -702,9 +720,21 @@ export class StudioAssemblyViewport {
       delete this.canvas.dataset.armTool;
     }
     if (!this.current || this.disposed) return;
+    if (id === 'ev3') {
+      const s2 = this.current.getObjectByName('S2');
+      if (s2 && s2.visible !== ev3S2) {
+        s2.visible = ev3S2;
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    }
     this.canvas.dataset.assemblyPreset = id;
-    this.canvas.dataset.assemblyReady = 'true';
     this.updateModelBounds(needsFit);
+    // Complete a new or reactivated model's first frame before exposing it
+    // as ready. Further orbit and animation updates remain frame-coalesced.
+    if (this.canvas.dataset.assemblyReady !== 'true') {
+      if (this.frame) cancelAnimationFrame(this.frame);
+      this.drawFrame();
+    }
   }
 
   fit(view = this.view) {
@@ -851,6 +881,7 @@ export class StudioAssemblyViewport {
     if (canvas.height !== height) canvas.height = height;
     if (renderer.domElement.width !== width || renderer.domElement.height !== height)
       renderer.setSize(width, height, false);
+    this.thumbnailScene.background = new THREE.Color('#f6f8fc');
     this.thumbnailScene.add(model);
     const camera = this.thumbnailCamera;
     camera.aspect = width / height;
@@ -892,6 +923,9 @@ export class StudioAssemblyViewport {
     // The main canvas can be mounted again by React or after switching tabs.
     // Forcing context loss here races the next renderer on that same canvas.
     this.renderer.dispose();
+    queueMicrotask(() => {
+      if (!this.canvas.isConnected) this.renderer.forceContextLoss?.();
+    });
     this.thumbnailRenderer?.dispose();
     this.thumbnailRenderer?.forceContextLoss();
   }

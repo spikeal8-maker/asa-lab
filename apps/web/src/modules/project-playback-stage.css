@@ -28,7 +28,7 @@
   height: var(--playback-height);
 }
 
-.project-playback-stage
+:is(.project-playback-stage, .work-preview-tools)
   :is(.public-three-d-tools, .public-electronics-tools, .public-robotics-tools) {
   display: flex;
   align-items: center;
@@ -40,7 +40,7 @@
   border-bottom: 1px solid var(--playback-line);
 }
 
-.project-playback-stage
+:is(.project-playback-stage, .work-preview-tools)
   :is(.public-three-d-tools, .public-electronics-tools, .public-robotics-tools)
   button {
   align-items: center;
@@ -60,13 +60,59 @@
   cursor: pointer;
 }
 
-.project-playback-stage
+:is(.project-playback-stage, .work-preview-tools)
   :is(.public-electronics-tools, .public-robotics-tools, .public-three-d-tools)
   button:is(:hover, [aria-pressed='true']) {
   background: var(--asa-slate-100, #eef4f6);
 }
 .project-playback-stage .public-three-d-tools button:last-child {
   margin-inline-start: auto;
+}
+
+/* Preserve the plain header for snapshots and viewers with their own tools. */
+.work-preview-tools:empty {
+  display: none;
+}
+.work-preview-head:has(> .work-preview-tools:not(:empty)) {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.work-preview-head:has(> .work-preview-tools:not(:empty)) > div:first-child {
+  flex: 1 1 0;
+}
+.work-preview-head > .work-preview-tools {
+  flex: none;
+  width: auto;
+  max-width: 100%;
+}
+.work-preview-head > .work-preview-tools :is(.public-three-d-tools, .public-electronics-tools) {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+.work-preview-tools .public-three-d-tools .project-playback-fit span {
+  display: none;
+}
+.work-preview-tools .public-three-d-tools .project-playback-fit svg {
+  display: inline;
+}
+.work-preview-head:has(> .work-preview-tools:not(:empty)) .work-preview-close {
+  margin-block: 0;
+  order: 1;
+}
+@media (max-width: 600px) {
+  .work-preview-head > .work-preview-tools {
+    order: 2;
+    width: 100%;
+  }
+  .work-preview-head > .work-preview-tools .public-three-d-tools {
+    justify-content: space-between;
+    gap: 0;
+  }
+  .work-preview-tools .public-three-d-tools button:last-child {
+    margin-inline-start: 0;
+  }
 }
 .project-playback-stage .public-three-d-stage canvas {
   cursor: grab;
@@ -100,8 +146,6 @@
   width: 100%;
   height: var(--playback-height);
   box-sizing: border-box;
-  overflow: auto;
-  padding: 0 8px;
 }
 
 @container playback (min-width: 640px) {
@@ -118,11 +162,53 @@
   }
 }
 
-.project-playback-stage .public-electronics-tools > .public-electronics-more {
+.project-playback-stage .public-electronics-tools > .public-electronics-more,
+.work-preview-tools .public-electronics-tools > .public-electronics-more {
   display: none;
+}
+.work-preview-tools .public-electronics-secondary-tools {
+  margin-inline-start: 4px;
+  padding-inline-start: 4px;
+  border-inline-start: 1px solid var(--asa-slate-200, #d6e1e7);
+}
+@media (max-width: 760px) {
+  .work-preview-tools .public-electronics-tools > .public-electronics-more {
+    display: inline-flex;
+    margin-inline-start: auto;
+  }
+  .work-preview-tools .public-electronics-secondary-tools {
+    display: none;
+  }
+  .work-preview-tools .public-electronics-secondary-tools.is-open {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    flex-basis: 100%;
+    padding: 0;
+    margin: 0;
+    border: 0;
+  }
+  .work-preview-head > .work-preview-tools:has(.public-electronics-secondary-tools.is-open) {
+    order: 2;
+    width: 100%;
+  }
+}
+.project-playback-stage .public-electronics-viewer:fullscreen {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.project-playback-stage
+  .public-electronics-viewer:fullscreen
+  > :is(.public-electronics-scene, .arduino-program-preview) {
+  height: 100%;
+  max-height: none;
+  min-height: 0;
 }
 
 @container playback (max-width: 600px) {
+  .project-playback-stage
+    .public-electronics-viewer[data-wide='true']:not(:has(> .arduino-program-preview)) {
+    --playback-height: clamp(216px, min(76cqw, 52svh), 380px);
+  }
   .project-playback-stage .public-electronics-tools > .public-electronics-more {
     display: inline-grid;
     place-items: center;
