@@ -259,13 +259,23 @@ export class ChessNetworkController {
   @Header('Cache-Control', 'private, no-store')
   async schulte(@Req() request: FastifyRequest, @Body() raw: unknown) {
     const source = await this.source(request);
-    const input = body(raw, ['scope', 'token', 'steps', 'size']);
-    const { scope, token, steps, size = 5 } = input;
+    const input = body(raw, ['scope', 'token', 'steps', 'size', 'localMs', 'owner']);
+    const { scope, token, steps, size = 5, localMs, owner } = input;
+    if (owner !== undefined && typeof owner !== 'string')
+      reject(400, 'INVALID_COMMAND', 'Проверьте игрока.');
     if (typeof size !== 'number' || ![3, 4, 5, 6, 7, 8].includes(size))
       reject(400, 'INVALID_COMMAND', 'Неверный размер поля.');
     if (typeof scope !== 'string' || !scopes.includes(scope))
       reject(400, 'INVALID_COMMAND', 'Проверьте круг игроков.');
-    if (token === undefined && steps === undefined)
+    if (
+      localMs !== undefined &&
+      (typeof localMs !== 'number' ||
+        !Number.isInteger(localMs) ||
+        localMs < 0 ||
+        localMs > 2147483647)
+    )
+      reject(400, 'INVALID_COMMAND', 'Проверьте время.');
+    if (token === undefined && steps === undefined && localMs === undefined)
       return this.run(() => this.service!.schulte(source, scope, undefined, undefined, size));
     if (
       typeof token !== 'string' ||
@@ -275,7 +285,7 @@ export class ChessNetworkController {
       steps.some((i) => !Number.isInteger(i) || i < 0 || i >= size * size)
     )
       reject(400, 'INVALID_COMMAND', 'Проверьте результат.');
-    return this.run(() => this.service!.schulte(source, scope, token, steps, size));
+    return this.run(() => this.service!.schulte(source, scope, token, steps, size, localMs, owner));
   }
 
   @Get('chess/access')

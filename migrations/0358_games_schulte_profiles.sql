@@ -19,35 +19,65 @@ BEGIN
     'custom',nick IS NOT NULL,'avatarOnly',seat IS NOT NULL AND nick IS NULL,'seed',coalesce(seat,source,p_id),'face',face);
 END $$;
 
-CREATE OR REPLACE FUNCTION games.schulte_round(p_scope text,p_token uuid,p_steps integer[],p_size int) RETURNS jsonb
+-- Keep distinct challenges across tabs and reconnects. A receipt and its score
+-- commit together. The original board uniquely determines the valid steps.
+ALTER TABLE games.schulte_attempts DROP CONSTRAINT schulte_attempts_pkey,
+ ADD PRIMARY KEY(player_id,token), ADD COLUMN receipt jsonb, ADD COLUMN local_ms int;
+CREATE INDEX schulte_attempt_age ON games.schulte_attempts(player_id,started);
+ALTER TABLE games.schulte_times ADD COLUMN local_ms int;
+
+CREATE FUNCTION games.schulte_round(p_scope text,p_token uuid,p_steps integer[],p_size int,p_local_ms int) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE actor uuid:=games.actor_id(); a jsonb; attempt games.schulte_attempts; ms integer; best integer;
+DECLARE actor uuid:=games.actor_id(); a jsonb; attempt games.schulte_attempts; ms integer; best integer; result jsonb;
 BEGIN
  IF actor IS NULL THEN RETURN '{"error":"UNAUTHORIZED"}'; END IF;
  a:=games.access(actor);
  IF games.chess_scope_allowed(a,p_scope) IS NOT TRUE THEN RETURN '{"error":"POLICY_DENIED"}'; END IF;
  IF p_size IS NULL OR p_size NOT BETWEEN 3 AND 8 THEN RETURN '{"error":"INVALID_COMMAND"}'; END IF;
  IF p_token IS NULL THEN
-   INSERT INTO games.schulte_attempts AS old VALUES(actor,gen_random_uuid(),
-    ARRAY(SELECT i FROM generate_series(1,p_size*p_size) i ORDER BY random()),clock_timestamp(),p_scope,a->'affiliations')
-   ON CONFLICT(player_id) DO UPDATE SET token=excluded.token,board=excluded.board,started=excluded.started,
-    circle=excluded.circle,affiliations=excluded.affiliations
-   RETURNING * INTO attempt;
+   DELETE FROM games.schulte_attempts WHERE player_id=actor AND started<now()-interval '336 hours';
+   INSERT INTO games.schulte_attempts(player_id,token,board,started,circle,affiliations)
+   VALUES(actor,gen_random_uuid(),ARRAY(SELECT i FROM generate_series(1,p_size*p_size) i ORDER BY random()),
+     clock_timestamp(),p_scope,a->'affiliations') RETURNING * INTO attempt;
    RETURN jsonb_build_object('token',attempt.token,'board',attempt.board);
  END IF;
- DELETE FROM games.schulte_attempts WHERE player_id=actor AND token=p_token AND circle=p_scope RETURNING * INTO attempt;
- IF NOT FOUND OR attempt.affiliations<>a->'affiliations' OR attempt.started<clock_timestamp()-interval '10 minutes'
+ SELECT * INTO attempt FROM games.schulte_attempts
+   WHERE player_id=actor AND token=p_token AND circle=p_scope FOR UPDATE;
+ IF NOT FOUND OR attempt.affiliations IS DISTINCT FROM a->'affiliations' OR attempt.started<clock_timestamp()-interval '336 hours'
  THEN RETURN '{"ranked":false}'; END IF;
- ms:=floor(extract(epoch FROM clock_timestamp()-attempt.started)*1000);
- IF ms<60*p_size*p_size OR cardinality(attempt.board)<>p_size*p_size OR cardinality(p_steps) IS DISTINCT FROM p_size*p_size OR EXISTS(
+ IF cardinality(attempt.board)<>p_size*p_size OR cardinality(p_steps) IS DISTINCT FROM p_size*p_size OR EXISTS(
    SELECT 1 FROM generate_series(1,p_size*p_size) i WHERE attempt.board[p_steps[i]+1] IS DISTINCT FROM i
- ) THEN RETURN '{"ranked":false}'; END IF;
+ ) THEN
+   DELETE FROM games.schulte_attempts WHERE player_id=actor AND token=p_token AND receipt IS NULL;
+   RETURN '{"ranked":false}';
+ END IF;
+ IF attempt.receipt IS NOT NULL THEN
+   IF attempt.local_ms IS DISTINCT FROM p_local_ms THEN RETURN '{"ranked":false}'; END IF;
+   RETURN attempt.receipt;
+ END IF;
+ -- Preserve the device time separately. An untrusted clock cannot lower the public score.
+ ms:=floor(extract(epoch FROM clock_timestamp()-attempt.started)*1000);
+ IF ms<60*p_size*p_size OR coalesce(p_local_ms,ms) NOT BETWEEN 60*p_size*p_size AND 600000
+   OR p_local_ms>ms+1000 THEN
+   DELETE FROM games.schulte_attempts WHERE player_id=actor AND token=p_token;
+   RETURN '{"ranked":false}';
+ END IF;
  DELETE FROM games.schulte_times WHERE player_id=actor AND played_at<now()-interval '720 hours';
- INSERT INTO games.schulte_times(player_id,size,elapsed,circle,affiliations) VALUES(actor,p_size,ms,p_scope,attempt.affiliations);
+ INSERT INTO games.schulte_times(player_id,size,elapsed,circle,affiliations,local_ms,played_at)
+ VALUES(actor,p_size,ms,p_scope,attempt.affiliations,p_local_ms,least(clock_timestamp(),attempt.started+coalesce(p_local_ms,ms)*interval '1 millisecond'));
  INSERT INTO games.schulte_records AS old VALUES(actor,p_size,ms) ON CONFLICT(player_id,size)
  DO UPDATE SET elapsed=least(old.elapsed,excluded.elapsed) RETURNING elapsed INTO best;
- RETURN jsonb_build_object('ranked',true,'elapsed',ms,'best',best);
+ result:=jsonb_build_object('ranked',true,'elapsed',ms,'best',best);
+ UPDATE games.schulte_attempts SET receipt=result,local_ms=p_local_ms WHERE player_id=actor AND token=p_token;
+ RETURN result;
 END $$;
+REVOKE ALL ON FUNCTION games.schulte_round(text,uuid,int[],int,int) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION games.schulte_round(text,uuid,int[],int,int) TO asalab_app;
+
+CREATE OR REPLACE FUNCTION games.schulte_round(p_scope text,p_token uuid,p_steps integer[],p_size int) RETURNS jsonb
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+ SELECT games.schulte_round(p_scope,p_token,p_steps,p_size,NULL)
+$$;
 
 CREATE OR REPLACE FUNCTION games.rank_data(p_game text,p_scope text,p_size int,p_days integer,p_live boolean) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$

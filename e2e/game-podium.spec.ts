@@ -9,6 +9,9 @@ test('Game podium: three different players, combined honors and read-only peer c
   page,
 }, info) => {
   test.setTimeout(120000);
+  await page.route('https://st.max.ru/js/max-web-app.js', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/javascript', body: '' }),
+  );
   const db = e2eAdminPool();
   const players: string[] = [];
   try {

@@ -12,8 +12,8 @@ interface NotificationTabEnvironment {
 /**
  * Safe independent-tab fallback: no inbox, player identity or actor-scoped
  * payload crosses tabs. A stale App actor cannot forward a different cookie's
- * response to another user. Hidden/offline tabs stop polling; visible inactive
- * windows poll slowly and catch up when focused. This is not leader election.
+ * response to another user. Hidden/offline tabs stop polling. Visible windows keep one cadence
+ * across focus changes. This is not leader election.
  */
 export function observeGameNotificationActivity(
   onActivity: (activity: GameNotificationActivity) => void,

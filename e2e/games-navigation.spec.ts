@@ -61,6 +61,9 @@ function savedGame(id: string, moduleKey: string) {
 }
 
 async function fixture(page: Page, failList = false) {
+  await page.route('https://st.max.ru/js/max-web-app.js', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/javascript', body: '' }),
+  );
   const saves = [savedGame('old-chess', 'chess'), savedGame('old-checkers', 'checkers')];
   const documents: Record<string, unknown> = {
     'old-chess': createEmptyChessDocument('analysis'),
@@ -592,7 +595,8 @@ test('scoped online lobby renders avatars and delivers targeted challenges witho
 test('game invitations reach the shared navigation and game card, ping once and survive reload without replay', async ({
   page,
 }) => {
-  test.setTimeout(45000);
+  test.setTimeout(90_000);
+  await page.clock.install();
   await page.addInitScript(() => {
     const original = AudioContext.prototype.createOscillator;
     (window as unknown as { gamePings: number }).gamePings = 0;
@@ -617,6 +621,7 @@ test('game invitations reach the shared navigation and game card, ping once and 
   await expect(page.locator('.portal-game-announcement')).toHaveAttribute('aria-live', 'polite');
   await page.getByRole('heading', { name: 'Игры', exact: true }).click();
   incoming = [{ id: 'new-real-invitation', expiresAt: Date.now() + 600000 }];
+  await page.clock.fastForward(30_100);
   const card = page.getByRole('button', { name: 'Посмотреть приглашения: Шахматы', exact: true });
   await expect(card).toContainText('Вас приглашают играть', { timeout: 12000 });
   await expect(
@@ -643,7 +648,7 @@ test('game invitations reach the shared navigation and game card, ping once and 
       fullPage: true,
     });
   }
-  await page.waitForTimeout(5500);
+  await page.clock.fastForward(30_100);
   expect(await page.evaluate(() => (window as unknown as { gamePings: number }).gamePings)).toBe(1);
   await page.reload();
   await expect(card).toContainText('Вас приглашают играть', { timeout: 12000 });
@@ -652,6 +657,7 @@ test('game invitations reach the shared navigation and game card, ping once and 
   await card.click();
   await expect(page).toHaveURL(/#\/chess\/old-chess\/network$/);
   incoming = [];
+  await page.clock.fastForward(30_100);
   await expect(page.locator('.portal-game-announcement')).toBeEmpty({ timeout: 12000 });
 });
 

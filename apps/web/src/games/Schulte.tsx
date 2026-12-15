@@ -1,3 +1,4 @@
+import { observeSchulte, submitSchulte } from './schulte-score';
 import { useEffect, useState } from 'react';
 import { call } from '../api-call';
 import { Podium, Period, useCircles, useScores, seconds } from './Champions';
@@ -11,7 +12,7 @@ function shuffle(size: number) {
   }
   return board;
 }
-type Round = { board: number[]; token?: string };
+type Round = { board: number[]; token?: string; scope?: string };
 function Timer({ start }: { start: number }) {
   const [ms, set] = useState(0);
   useEffect(() => {
@@ -32,6 +33,36 @@ export default function Schulte({ back }: { back: () => void }) {
   const [startTime, setStartTime] = useState(0);
   const [revision, setRevision] = useState(0);
   const scores = useScores('schulte', scope, size, revision);
+  useEffect(() => {
+    const refresh = () => setRevision((v) => v + 1);
+    window.addEventListener('schulte-score', refresh);
+    return () => window.removeEventListener('schulte-score', refresh);
+  }, []);
+  useEffect(
+    () =>
+      observeSchulte(({ token, localMs, temporary, receipt }) => {
+        if (token !== round.token) return;
+        const device = seconds(localMs);
+        if (!receipt) {
+          setMessage(
+            device +
+              ' · ' +
+              (temporary
+                ? 'Оставьте вкладку открытой до отправки.'
+                : 'Сохранено на устройстве. Отправим автоматически.'),
+          );
+        } else if (!receipt.ranked) setMessage(device + ' · Сервер не подтвердил результат');
+        else {
+          const label = receipt.best === receipt.elapsed ? 'Личный рекорд' : 'Ваше время';
+          setMessage(
+            (receipt.elapsed - localMs > 2000 ? 'На устройстве ' + device + ' · В зачёте' : label) +
+              ' · ' +
+              seconds(receipt.elapsed),
+          );
+        }
+      }),
+    [round.token],
+  );
   const playing = startTime > 0 && steps.length < size * size;
   const reset = (n: number) => {
     setSize(n);
@@ -64,7 +95,7 @@ export default function Schulte({ back }: { back: () => void }) {
         setMessage('Нет связи с рейтингом. Доступна тренировка.');
         return;
       }
-      game = result.data;
+      game = { ...result.data, ...(scope ? { scope } : {}) };
     }
     setSteps([]);
     setMistakes(0);
@@ -84,35 +115,13 @@ export default function Schulte({ back }: { back: () => void }) {
     const next = [...steps, i];
     setSteps(next);
     if (next.length < size * size) return;
-    const local = seconds(performance.now() - startTime);
-    if (!round.token) {
-      setMessage('Тренировка · ' + local);
+    const localMs = Math.round(performance.now() - startTime);
+    if (!round.token || !round.scope) {
+      setMessage('Тренировка · ' + seconds(localMs));
       return;
     }
-    setBusy(true);
-    setMessage('Проверяем время…');
-    const result = await call<{ ranked: boolean; elapsed: number; best: number }>(
-      '/api/games/schulte/round',
-      {
-        method: 'POST',
-        body: JSON.stringify({ scope, size, steps: next, token: round.token }),
-        signal: AbortSignal.timeout(10000),
-      },
-    );
-    if (
-      result.ok &&
-      result.data?.ranked &&
-      Number.isFinite(result.data.elapsed) &&
-      result.data.elapsed > 0
-    ) {
-      setMessage(
-        (result.data.best === result.data.elapsed ? 'Личный рекорд' : 'Ваше время') +
-          ' · ' +
-          seconds(result.data.elapsed),
-      );
-      setRevision((v) => v + 1);
-    } else setMessage(local + ' · Сервер не подтвердил результат');
-    setBusy(false);
+    if (!submitSchulte({ scope: round.scope, size, steps: next, token: round.token, localMs }))
+      setMessage(seconds(localMs) + ' · Войдите в свою учётную запись для зачёта.');
   }
   const record = (ms: number | null | undefined) => (ms ? seconds(ms) : '—');
   return (

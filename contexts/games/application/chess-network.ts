@@ -191,14 +191,19 @@ export class ChessNetworkService {
     token?: string,
     steps?: number[],
     size = 5,
+    localMs?: number,
+    owner?: string,
   ) {
     return this.repository.transaction(source, async (tx) => {
       this.consumeRead(tx.actorId);
-      return tx.query('SELECT games.schulte_round($1,$2,$3,$4) data', [
+      if (owner !== undefined && tx.owner !== owner)
+        throw new ChessNetworkError('UNAUTHORIZED', 'Сменился игрок.', 401);
+      return tx.query('SELECT games.schulte_round($1,$2,$3,$4,$5) data', [
         scope,
         token ?? null,
         steps ?? null,
         size,
+        localMs ?? null,
       ]);
     });
   }
