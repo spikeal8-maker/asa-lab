@@ -234,7 +234,7 @@ function forkLink(id, a, b, width, quaternion) {
     { span: length },
   );
 }
-function getAssemblyParts(robot, pose) {
+export function getAssemblyParts(robot, pose) {
   const p = pose || getManipulatorPose(robot);
   if (!p) return [];
   const { arm, rotation, toolRotation: q } = p,

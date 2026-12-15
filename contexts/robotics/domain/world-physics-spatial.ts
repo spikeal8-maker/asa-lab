@@ -6,7 +6,6 @@ import {
   GSSolver,
   Material,
   Plane,
-  PointToPointConstraint,
   Quaternion,
   Sphere,
   Vec3,
@@ -14,7 +13,6 @@ import {
   type Shape,
 } from 'cannon-es';
 import {
-  createStudioAxle,
   EV3_PARK,
   forkHeight,
   stepFork,
@@ -32,7 +30,9 @@ import {
   ROBOTICS_PHYSICS_LIMITS,
   type SpatialTransform,
 } from './world-physics.js';
-import { obstacleFootprints, terrainHeight } from './world-terrain.js';
+import { armMechanism, forkGrip, type ArmTarget, type ArmPart } from './studio-contact.js';
+import { buildDrive } from './studio-chassis.js';
+import { obstacleFootprints } from './world-terrain.js';
 import type { RoboticsWorldState } from './world.js';
 import type { RoboticsMechanicalSnapshot } from './world-physics-planck.js';
 
@@ -87,7 +87,6 @@ function transform(body: Body): SpatialTransform {
   };
 }
 type Snapshot = RoboticsMechanicalSnapshot & Pick<RoboticsWorldState, 'chassis' | 'movingIn3D'>;
-type ArmTarget = { id: string; x: number; y: number; z: number; angle: number; force: number };
 
 // Coordinate frame shared with Studio: metres, seconds, kg, Z up. Only the
 // clock in world-runtime advances time. Each session owns its solver.
@@ -121,10 +120,10 @@ export function createSpatialPhysics(
   solver.tolerance = 1e-8;
   const engine = new World({ gravity: vector(0, 0, -g), allowSleep: true, solver });
   const ground = new Material();
-  const floor = new Body({ material: ground, shape: new Plane() });
+  const floor = new Body({ material: ground, shape: new Plane(), collisionFilterMask: 1 });
   engine.addBody(floor);
   const surface = ROBOTICS_FIELD_SURFACES.find((s) => s.id === source.field.surface)!;
-  const { field, physics, robot, initialPose: p } = source;
+  const { field, robot, initialPose: p } = source;
   const { widthMeters: w, heightMeters: h } = field;
   const length = robotRectangle(source, p);
   const deck = new Set([floor]);
@@ -144,6 +143,7 @@ export function createSpatialPhysics(
     const orientation = yaw(angle).mult(new Quaternion().setFromAxisAngle(vector(1), incline));
     const b = new Body({
       shape: block(width, depth, height),
+      collisionFilterMask: 1,
       position: vector(x, y, z),
       quaternion: orientation,
       material: road ? ground : walls,
@@ -249,30 +249,9 @@ export function createSpatialPhysics(
   const bodies = [...field.bodies].sort(byId),
     balls = [...field.balls].sort(byId);
   for (const item of [...bodies, ...balls].sort(byId)) add(item);
-  const halfZ = Math.max(0.026, robot.wheelRadiusMeters * 1.25);
-  const chassis = new Body({
-    mass: arm ? 0 : physics.robotMassKg,
-    position: vector(
-      p.xMeters,
-      p.yMeters,
-      halfZ + terrainHeight(field.obstacles, p.xMeters, p.yMeters),
-    ),
-    quaternion: yaw(p.headingRadians),
-    shape: block(2 * length.halfX, 2 * length.halfY, 2 * halfZ),
-    material: material(0.35, 0, 0),
-    allowSleep: false,
-    linearDamping: 0.02,
-    angularDamping: 0.05,
-  });
-  if (!arm) engine.addBody(chassis);
-  const drives = model
-    ? ([createStudioAxle(model, source), createStudioAxle(model, source)] as const)
-    : undefined;
-  const offsets = [1, -1].map((side) => vector(0, (side * robot.wheelTrackMeters) / 2, -halfZ));
-  const wheelSpeed = (offset: Vec3) =>
-    chassis
-      .getVelocityAtWorldPoint(chassis.pointToWorldFrame(offset), vector())
-      .dot(chassis.vectorToWorldFrame(vector(1)));
+  const driveModel = buildDrive(source, model, engine, material(0.35, 0, 0));
+  const { chassis, halfZ, axle, actuate, observe, updateFork } = driveModel;
+  if (arm) engine.removeBody(chassis);
   function grounded(body: Body) {
     return engine.contacts.some(
       (c) => (c.bi === body && deck.has(c.bj)) || (c.bj === body && deck.has(c.bi)),
@@ -282,11 +261,10 @@ export function createSpatialPhysics(
   let degrees = EV3_PARK,
     target = EV3_PARK,
     liftRate = 0;
-  let held: { body: Body; id: string; joint: PointToPointConstraint } | undefined;
+  let held: { body: Body; id: string; joint: ReturnType<typeof forkGrip> } | undefined;
   function release() {
     if (held) {
-      held.body.allowSleep = true;
-      engine.removeConstraint(held.joint);
+      held.joint.release();
     }
     held = undefined;
   }
@@ -307,7 +285,7 @@ export function createSpatialPhysics(
           spec.kind === 'box'
             ? (spec.widthMeters * s + spec.depthMeters * c) / 2
             : spec.radiusMeters;
-        const gap = local.x - dx - length.halfX;
+        const gap = local.x - axle.x - dx - length.halfX;
         if (
           gap < -0.002 ||
           gap > 0.006 ||
@@ -318,11 +296,7 @@ export function createSpatialPhysics(
           continue;
         const initial = stepFork(0, target, body.mass, dt);
         if (initial.blocked) return { ...initial, target, loadKg: body.mass };
-        const joint = new PointToPointConstraint(chassis, local, body, vector(), 4);
-        joint.collideConnected = false;
-        engine.addConstraint(joint);
-        body.allowSleep = false;
-        body.wakeUp();
+        const joint = forkGrip(engine, chassis, body, dx, dy, spec.heightMeters);
         held = { id: spec.id, body, joint };
         break;
       }
@@ -344,16 +318,22 @@ export function createSpatialPhysics(
         speed === 0 || Math.sign(target - degrees) !== Math.sign(target - next)
           ? value.degrees
           : next;
-      held.joint.pivotA.z += forkHeight(value.degrees) - forkHeight(degrees);
-      if (
-        !value.degrees ||
-        chassis.pointToWorldFrame(held.joint.pivotA).distanceTo(held.body.position) > 0.014
-      ) {
+      const reach = (angle: number) =>
+        0.064 * Math.cos((angle * Math.PI) / 180) + 0.032 * Math.sin((angle * Math.PI) / 180);
+      held.joint.translate(
+        vector(
+          reach(value.degrees) - reach(degrees),
+          0,
+          forkHeight(value.degrees) - forkHeight(degrees),
+        ),
+      );
+      if (!value.degrees || held.joint.separated()) {
         release();
         liftRate = 0;
       }
     }
     if (value.degrees === target) liftRate = 0;
+    if (degrees !== value.degrees) updateFork(value.degrees);
     degrees = value.degrees;
     return {
       ...value,
@@ -361,43 +341,6 @@ export function createSpatialPhysics(
       loadKg: held?.body.mass ?? 0,
       ...(held ? { carried: held.id } : {}),
     };
-  }
-  function actuate(left: number, right: number, dt: number) {
-    const supported =
-      (engine.stepnumber === 0 || grounded(chassis)) && chassis.vectorToWorldFrame(Z).z > 0.65;
-    const grip = supported
-      ? (physics.tireFrictionCoefficient * surface.gripMultiplier * chassis.mass * g) / 2
-      : 0;
-    const forward = chassis.vectorToWorldFrame(vector(1)),
-      lateral = chassis.vectorToWorldFrame(vector(0, 1));
-    for (let i = 0; i < 2; i++) {
-      const offset = offsets[i]!,
-        speed = wheelSpeed(offset),
-        command = i ? right : left;
-      const fx = drives
-        ? drives[i]!.force(command, speed, grip, dt)
-        : Math.max(
-            -grip,
-            Math.min(
-              grip,
-              Math.sign(command - speed) *
-                Math.min(
-                  physics.maxWheelForceNewton,
-                  (Math.abs(command - speed) * chassis.mass) / 0.24,
-                ),
-            ),
-          );
-      const limit = Math.sqrt(Math.max(0, grip * grip - fx * fx));
-      const fy = Math.max(
-        -limit,
-        Math.min(limit, (-chassis.velocity.dot(lateral) * chassis.mass) / 0.05),
-      );
-      if (fx || fy)
-        chassis.applyForce(
-          forward.scale(fx).vadd(lateral.scale(fy)),
-          chassis.vectorToWorldFrame(offset),
-        );
-    }
   }
   function record(body: Body) {
     return {
@@ -412,6 +355,8 @@ export function createSpatialPhysics(
   }
   function snapshot(): Snapshot {
     const c = record(chassis);
+    const origin = driveModel.frame();
+    const velocity = chassis.getVelocityAtWorldPoint(origin, vector());
     const movingIn3D = [...objects.values()].some(
       (b) => b.mass > 0 && b.allowSleep && b.sleepState !== Body.SLEEPING,
     );
@@ -421,13 +366,13 @@ export function createSpatialPhysics(
       pose:
         engine.stepnumber === 0
           ? { ...p }
-          : { xMeters: c.xMeters, yMeters: c.yMeters, headingRadians: c.headingRadians },
+          : { xMeters: origin.x, yMeters: origin.y, headingRadians: c.headingRadians },
       robotVelocity: {
-        velocityXMetersPerSecond: c.velocityXMetersPerSecond,
-        velocityYMetersPerSecond: c.velocityYMetersPerSecond,
+        velocityXMetersPerSecond: velocity.x,
+        velocityYMetersPerSecond: velocity.y,
         angularVelocityRadiansPerSecond: c.angularVelocityRadiansPerSecond,
       },
-      ...(!arm ? { chassis: c.spatial } : {}),
+      ...(!arm ? { chassis: { ...c.spatial, centerZMeters: origin.z } } : {}),
       movingIn3D,
       bodies: bodies.map((spec) => {
         const body = objects.get(spec.id)!;
@@ -445,36 +390,7 @@ export function createSpatialPhysics(
       ...(drive ? { drive } : {}),
     };
   }
-  let tool: Body | undefined;
-  let anchor: PointToPointConstraint | undefined;
-  let attached: Body | undefined;
-  function follow(hand: ArmTarget | undefined) {
-    const body = hand ? objects.get(hand.id) : undefined;
-    if (anchor && attached !== body) {
-      if (attached) attached.allowSleep = true;
-      engine.removeConstraint(anchor);
-      anchor = undefined;
-      attached = undefined;
-    }
-    if (!hand || !body) return;
-    if (!tool) {
-      tool = new Body({ type: Body.KINEMATIC, collisionFilterMask: 0 });
-      engine.addBody(tool);
-    }
-    if (!anchor) {
-      body.allowSleep = false;
-      body.wakeUp();
-      anchor = new PointToPointConstraint(tool, vector(), body, vector(), hand.force);
-      engine.addConstraint(anchor);
-      attached = body;
-    }
-    tool.position.set(hand.x, hand.y, hand.z);
-    const delta = hand.angle - heading(body);
-    body.angularVelocity.z = Math.max(
-      -5,
-      Math.min(5, Math.atan2(Math.sin(delta), Math.cos(delta)) * 40),
-    );
-  }
+  const manipulator = arm ? armMechanism(engine, objects) : undefined;
   return {
     read: snapshot,
     setLift(angle: number) {
@@ -496,7 +412,7 @@ export function createSpatialPhysics(
       for (const spec of balls) {
         const body = objects.get(spec.id)!;
         const point = chassis.pointToLocalFrame(body.position);
-        const dx = point.x - 0.05924429438,
+        const dx = point.x - axle.x - 0.05924429438,
           dy = point.y;
         const reach = Math.min(0.07, Math.max(0, dx * Math.cos(rad) + dy * Math.sin(rad)));
         const normal = vector(
@@ -515,7 +431,7 @@ export function createSpatialPhysics(
         }
       }
     },
-    step(left: number, right: number, hand?: ArmTarget) {
+    step(left: number, right: number, hand?: ArmTarget, parts: readonly ArmPart[] = []) {
       if (
         !Number.isFinite(left + right) ||
         Math.max(Math.abs(left), Math.abs(right)) > 5 ||
@@ -523,10 +439,11 @@ export function createSpatialPhysics(
           ROBOTICS_PHYSICS_LIMITS.angularRadiansPerSecond
       )
         throw Error('Скорость колёс превышает предел физического профиля.');
-      if (arm) follow(hand);
+
       const tick = ROBOTICS_PHYSICS_LIMITS.stepMicroseconds / 1e6;
       // Bound the travel of falling loads on the thinnest (10 mm) decks.
       const speed = Math.max(
+        manipulator?.follow(hand, parts, tick) ?? 0,
         ...Array.from(objects.values(), (b) => b.velocity.length()),
         chassis.velocity.length(),
       );
@@ -535,19 +452,13 @@ export function createSpatialPhysics(
       for (let i = 0; i < n; i++) {
         const fork = model === 'ev3' ? lift(dt) : undefined;
         if (!arm) actuate(left, right, dt);
-        for (const link of engine.constraints) {
-          const max = link === anchor ? (hand?.force ?? 0) : 4;
-          for (const row of link.equations) {
-            row.setSpookParams(1e7, 1, dt);
-            row.minForce = -max * dt;
-            row.maxForce = max * dt;
-          }
-        }
+        held?.joint.limit(4, dt);
+        manipulator?.limit(hand?.force ?? 0, dt);
         engine.step(dt);
-        if (drives)
+        if (model)
           drive = {
-            left: drives[0].observe(wheelSpeed(offsets[0]!), dt),
-            right: drives[1].observe(wheelSpeed(offsets[1]!), dt),
+            left: observe(0, dt),
+            right: observe(1, dt),
             ...(fork ? { lift: fork } : {}),
           };
         for (const spec of balls) {

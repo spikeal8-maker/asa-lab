@@ -1,0 +1,228 @@
+import { Body, Box, Cylinder, Quaternion, Sphere, Vec3, type Shape, type World } from 'cannon-es';
+import { createStudioAxle, type StudioChassis, type WheelSample } from './studio-actuators.js';
+import { terrainHeight } from './world-terrain.js';
+import { ROBOTICS_FIELD_SURFACES, type RoboticsWorldV3Document } from './world-document.js';
+
+export const FORK_GROUP = 2;
+const v = (x = 0, y = 0, z = 0) => new Vec3(x, y, z);
+const Z = v(0, 0, 1);
+const pitch = (angle: number) => new Quaternion().setFromAxisAngle(v(0, 1), angle);
+const clamp = (value: number, limit: number) => Math.max(-limit, Math.min(limit, value));
+
+// The document and CAD are positioned at the drive axle. The physical
+// origin is behind it, inside the support triangle. All lengths are SI.
+// Chassis envelopes follow the constructor datums and the 45544 GLB.
+// Mass distribution and rolling losses are estimates, not measured CAD mass.
+export function buildDrive(
+  source: RoboticsWorldV3Document,
+  model: StudioChassis | undefined,
+  engine: World,
+  material: Body['material'],
+) {
+  const { robot, physics, initialPose: p, field } = source;
+  const road = ROBOTICS_FIELD_SURFACES.find((s) => s.id === source.field.surface)!;
+  const radius = robot.wheelRadiusMeters,
+    track = robot.wheelTrackMeters,
+    width = robot.wheelWidthMeters;
+  const length = robot.bodyLengthMeters,
+    span = robot.bodyWidthMeters;
+  const round = model === 'round',
+    ev3 = model === 'ev3';
+  const casterX = ev3 ? 0.104 : round ? 0.06 : length * 0.435;
+  const casterRadius = Math.min(radius * 0.45, ev3 ? 0.009 : 0.0105);
+  const eccentric = casterX * (ev3 ? 0.32 : 0.27);
+  const halfZ = Math.max(0.026, radius * 1.25);
+  const axle = v(eccentric);
+  const heading = new Quaternion().setFromAxisAngle(Z, p.headingRadians);
+  const position = v(
+    p.xMeters,
+    p.yMeters,
+    halfZ + terrainHeight(field.obstacles, p.xMeters, p.yMeters),
+  ).vsub(heading.vmult(axle));
+  const chassis = new Body({
+    mass: physics.robotMassKg,
+    position,
+    quaternion: heading,
+    allowSleep: false,
+    linearDamping: 0.02,
+    angularDamping: 0.05,
+    ...(material ? { material } : {}),
+  });
+  const local = (x: number, y: number, z: number) => v(x + eccentric, y, z - halfZ);
+  function add(shape: Shape, x: number, y: number, z: number, rotation?: Quaternion) {
+    chassis.addShape(shape, local(x, y, z), rotation);
+    return shape;
+  }
+  const box = (x: number, y: number, z: number, l: number, w: number, h: number) =>
+    add(new Box(v(l / 2, w / 2, h / 2)), x, y, z);
+  const capAxis = new Quaternion().setFromAxisAngle(v(1), Math.PI / 2);
+  if (ev3) {
+    box(-0.027, 0, 0.036, 0.16, 0.086, 0.038);
+    box(-0.043, 0, 0.088, 0.128, 0.088, 0.067);
+    box(0.01, 0, 0.065, 0.082, 0.076, 0.031);
+    box(0.049, 0, 0.034, 0.023, 0.055, 0.034);
+    for (const side of [-1, 1]) box(0.057, side * 0.059, 0.026, 0.023, 0.024, 0.032);
+  } else {
+    const deck = radius * 1.62;
+    if (round) {
+      const r = Math.min(length, span) / 2;
+      for (const z of [deck, deck + 0.031]) add(new Cylinder(r, r, 0.004, 32), 0, 0, z, capAxis);
+    } else {
+      for (const z of [deck, deck + 0.04]) box(0, 0, z, length, span * 0.93, 0.004);
+    }
+    const inside = Math.max(0.016, Math.min(track - width, span * 0.72));
+    box(-length * 0.09, 0, radius, length * 0.51, inside, radius * 0.79);
+    box(-length * 0.06, 0, deck + 0.016, length * 0.58, span * 0.53, 0.028);
+    const angle = robot.sensorHeadingRadians;
+    add(
+      new Box(v(0.0125, 0.022, 0.01)),
+      robot.sensorForwardMeters - 0.0125 * Math.cos(angle),
+      robot.sensorLateralMeters - 0.0125 * Math.sin(angle),
+      deck + 0.023,
+      new Quaternion().setFromAxisAngle(Z, angle),
+    );
+  }
+  const wheels = [1, -1].map((side) => ({
+    // A crowned tread bears on its centre. Separate shoulders resolve kerbs
+    // and side impacts without a spurious left/right force split on a plane.
+    tread: add(
+      new Sphere(Math.min(width / 2, radius)),
+      0,
+      (side * track) / 2,
+      Math.min(width / 2, radius),
+    ),
+    shape: add(
+      new Cylinder(radius * 0.985, radius * 0.985, width, 32),
+      0,
+      (side * track) / 2,
+      radius,
+    ),
+    hub: local(0, (side * track) / 2, radius),
+    motor: model ? createStudioAxle(model, source) : undefined,
+    load: 0,
+    traction: 0,
+    force: 0,
+    contact: false,
+    slip: 0,
+  }));
+  add(new Sphere(casterRadius), -casterX, 0, casterRadius);
+  // The caster post occupies the gap between the roller and rear deck.
+  box(-casterX, 0, (casterRadius + halfZ) / 2, 0.014, 0.014, halfZ - casterRadius);
+  const fork: { index: number; x: number; y: number; z: number }[] = [];
+  if (ev3) {
+    for (const side of [-1, 1]) {
+      for (const [x, y, z, l, w, h] of [
+        [0.008, 0.032, -0.016, 0.016, 0.008, 0.036],
+        [0.038, 0.032, -0.032, 0.047, 0.008, 0.007],
+        [0.061, 0.026, -0.032, 0.006, 0.02, 0.008],
+      ] as const) {
+        fork.push({ index: chassis.shapes.length, x, y: y * side, z });
+        box(0, 0, 0.05, l, w, h).collisionFilterGroup = FORK_GROUP;
+      }
+    }
+  }
+  function updateFork(degrees: number) {
+    const q = pitch((-degrees * Math.PI) / 180);
+    for (const part of fork) {
+      chassis.shapeOffsets[part.index]!.copy(
+        local(0.048, 0, 0.052).vadd(q.vmult(v(part.x, part.y, part.z))),
+      );
+      chassis.shapeOrientations[part.index]!.copy(q);
+    }
+    if (fork.length) {
+      chassis.updateBoundingRadius();
+      chassis.aabbNeedsUpdate = true;
+    }
+  }
+  updateFork(105);
+  chassis.updateMassProperties();
+  engine.addBody(chassis);
+  const velocity = (b: Body, point: Vec3) => b.getVelocityAtWorldPoint(point, v());
+  const frame = () => chassis.pointToWorldFrame(axle);
+  const speed = (wheel: (typeof wheels)[number]) =>
+    velocity(chassis, chassis.pointToWorldFrame(wheel.hub)).dot(chassis.vectorToWorldFrame(v(1)));
+  function actuate(left: number, right: number, dt: number) {
+    const up = chassis.vectorToWorldFrame(Z);
+    const axleAxis = chassis.vectorToWorldFrame(v(0, 1));
+    for (const [index, wheel] of wheels.entries()) {
+      let support: Body | undefined;
+      const normal = v(),
+        offset = v();
+      let load = 0;
+      for (const c of engine.contacts) {
+        if (!c.enabled || c.multiplier <= 0) continue;
+        // Narrowphase dispatch may reorder the shape pair independently
+        // from the body pair (e.g. cylinder vs plane).
+        if (
+          c.si !== wheel.tread &&
+          c.sj !== wheel.tread &&
+          c.si !== wheel.shape &&
+          c.sj !== wheel.shape
+        )
+          continue;
+        const first = c.bi === chassis;
+        const n = first ? c.ni.negate() : c.ni;
+        if (n.dot(up) < 0.45 || n.z < 0.3) continue;
+        const force = c.multiplier;
+        load += force;
+        normal.vadd(n.scale(force), normal);
+        offset.vadd((first ? c.ri : c.rj).scale(force), offset);
+        support = first ? c.bj : c.bi;
+      }
+      const contact = !!support && load > 1e-6 && up.z > 0.3;
+      if (contact) {
+        normal.normalize();
+        offset.scale(1 / load, offset);
+      } else {
+        normal.copy(up);
+        offset.copy(chassis.vectorToWorldFrame(wheel.hub));
+      }
+      const ahead = axleAxis.cross(normal);
+      ahead.normalize();
+      const lateral = normal.cross(ahead);
+      const point = chassis.position.vadd(offset);
+      const relative = velocity(chassis, point);
+      if (support) relative.vsub(velocity(support, point), relative);
+      const hub = relative.dot(ahead);
+      // Filter the previous substep's normal impulses over the tyre's response
+      // time. Contact loss cuts traction immediately, even with a spinning motor.
+      wheel.load = contact
+        ? wheel.contact
+          ? wheel.load + (load - wheel.load) * -Math.expm1(-dt / 0.009)
+          : load
+        : 0;
+      wheel.contact = contact;
+      const grip = wheel.load * physics.tireFrictionCoefficient * road.gripMultiplier;
+      const command = index ? right : left;
+      const fx = wheel.motor
+        ? wheel.motor.force(command, hub, grip, dt)
+        : clamp(
+            ((command - hub) * chassis.mass) / 0.24,
+            Math.min(grip, physics.maxWheelForceNewton),
+          );
+      const remaining = Math.sqrt(Math.max(0, grip * grip - fx * fx));
+      const fy = clamp((-relative.dot(lateral) * chassis.mass) / 0.055, remaining);
+      wheel.traction = grip;
+      wheel.force = fx;
+      wheel.slip = hub;
+      if (contact && support) {
+        const force = ahead.scale(fx).vadd(lateral.scale(fy));
+        chassis.applyForce(force, offset);
+        if (support.mass > 0) support.applyForce(force.negate(), point.vsub(support.position));
+      }
+    }
+  }
+  function observe(index: number, dt: number): WheelSample {
+    const wheel = wheels[index]!;
+    const sample = wheel.motor!.observe(speed(wheel), dt);
+    return {
+      ...sample,
+      contact: wheel.contact,
+      loadN: wheel.load,
+      tractionN: wheel.traction,
+      forceN: wheel.force,
+      slipMetersPerSecond: ((sample.rpm * Math.PI) / 30) * radius - wheel.slip,
+    };
+  }
+  return { chassis, axle, frame, actuate, observe, updateFork, halfZ };
+}
