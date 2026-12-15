@@ -15,7 +15,7 @@ import type { ElectronicsSimulationWorkerResponse } from '../apps/web/src/electr
 import { collectBrowserFailures } from './browser-failures';
 import { selectionStrokeDimensions } from '../tests/electronics/native-oracle-contracts';
 import { scanFiniteNumbers } from '../tests/electronics/finite-evidence';
-import { loginWithOrganization } from './organization-login';
+import { isolateOptionalMaxSdk, loginWithOrganization } from './organization-login';
 import { e2eAdminPool, seedTeacher } from './seed';
 
 configureProductionLibrary(
@@ -1071,6 +1071,7 @@ test.beforeAll(async ({ browser, baseURL }, info) => {
   admin = e2eAdminPool();
   const bootstrap = await browser.newContext({ baseURL });
   try {
+    await isolateOptionalMaxSdk(bootstrap);
     const loginPage = await bootstrap.newPage();
     const teacher = await seedTeacher(admin, `e11-outline-auth-${info.workerIndex}`);
     await loginWithOrganization(loginPage, teacher);
@@ -1320,12 +1321,13 @@ for (const width of [1440, 1024, 390, 320])
       try {
         writeFileSync(workerPath, '', 'utf8');
         writeRaw('before-auth-cookies');
+        // A pending deferred SDK can block Playwright's font wait even after the stage renders.
+        await isolateOptionalMaxSdk(page.context());
         await page.context().addCookies(authCookies);
         await observe(page, 'original');
         await page.setViewportSize({ width: 1440, height: 900 });
         lastCheckpoint = 'before-home';
         writeRaw(lastCheckpoint);
-        // The optional MAX SDK can hold the page load event after the portal is usable.
         await page.goto('/#/home', { waitUntil: 'commit' });
         const session = await page.context().request.get('/api/auth/me');
         expect(session.status()).toBe(200);
@@ -1721,6 +1723,7 @@ for (const width of [1440, 1024, 390, 320])
           deviceScaleFactor: 1,
         });
         try {
+          await isolateOptionalMaxSdk(fresh);
           await fresh.addCookies(await page.context().cookies());
           const freshOrigins = (await fresh.storageState()).origins;
           output.push({ phase: 'fresh-storage-origins', origins: freshOrigins });
