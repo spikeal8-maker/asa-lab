@@ -12,7 +12,6 @@ import { terminalPositionInDocument } from './circuit-presentation';
 export { terminalPositionInDocument };
 import {
   catalogEntry,
-  componentPointPosition,
   physicalTerminalOrder,
   renderedSize,
   terminalPosition,
@@ -22,6 +21,7 @@ import {
   PIN_ANCHOR_TOLERANCE_MM,
   WORLD_UNITS_PER_MM,
 } from './production-asset-contracts';
+import { breadboardHoleSearch } from './breadboard-spatial-index';
 import { productionBreadboard } from './production-manifest-adapter';
 import { paintedComponentBounds } from './component-presentation-geometry';
 import {
@@ -814,38 +814,20 @@ function snapPiezoLeadsToBreadboard(
       }
     | undefined;
   for (const boardComponent of document.components.filter((item) => item.kind === 'breadboard')) {
-    const board = productionBreadboard(boardComponent.componentTypeId ?? '');
-    if (!board) continue;
-    const holes = board.holes.flatMap((hole) => {
-      const point = componentPointPosition(
-        boardComponent,
-        boardComponent.position,
-        hole,
-        boardComponent.rotation ?? 0,
-      );
-      return point ? [{ hole, point }] : [];
-    });
-    for (const positiveCandidate of holes) {
-      const positiveDistance = Math.hypot(
-        positiveCandidate.point.x - positivePoint.x,
-        positiveCandidate.point.y - positivePoint.y,
-      );
-      if (positiveDistance > 45) continue;
-      for (const negativeCandidate of holes) {
+    const nearby = breadboardHoleSearch(boardComponent);
+    if (!nearby) continue;
+    const positives = nearby(positivePoint, 45);
+    if (!positives.length) continue;
+    const negatives = nearby(negativePoint, 45);
+    for (const positiveCandidate of positives) {
+      for (const negativeCandidate of negatives) {
         if (negativeCandidate.hole.id === positiveCandidate.hole.id) continue;
         const holeSpacing = Math.hypot(
           negativeCandidate.point.x - positiveCandidate.point.x,
           negativeCandidate.point.y - positiveCandidate.point.y,
         );
         if (Math.abs(holeSpacing - targetSpacing) > 0.5) continue;
-        const negativeDistance = Math.hypot(
-          negativeCandidate.point.x - negativePoint.x,
-          negativeCandidate.point.y - negativePoint.y,
-        );
-        if (negativeDistance > 45) continue;
-        // The positive lead is the placement anchor. Keep it in the hole the
-        // user aimed at, then flex the second lead to the shared 3-pitch base.
-        const score = positiveDistance * 4 + negativeDistance;
+        const score = positiveCandidate.distance * 4 + negativeCandidate.distance;
         if (!best || score < best.score) {
           best = {
             boardId: boardComponent.id,
@@ -905,20 +887,11 @@ function snapFlexibleLeadsToBreadboard(
         }
       | undefined;
     for (const boardComponent of document.components.filter((item) => item.kind === 'breadboard')) {
-      const board = productionBreadboard(boardComponent.componentTypeId ?? '');
-      if (!board) continue;
-      for (const hole of board.holes) {
-        const identity = `${boardComponent.id}:${hole.id}`;
-        if (used.has(identity)) continue;
-        const holePoint = componentPointPosition(
-          boardComponent,
-          boardComponent.position,
-          hole,
-          boardComponent.rotation ?? 0,
-        );
-        if (!holePoint) continue;
-        const distance = Math.hypot(holePoint.x - physicalPoint.x, holePoint.y - physicalPoint.y);
-        if (distance <= 30 && (!nearest || distance < nearest.distance)) {
+      const nearby = breadboardHoleSearch(boardComponent);
+      if (!nearby) continue;
+      for (const { hole, distance } of nearby(physicalPoint, 30)) {
+        if (used.has(`${boardComponent.id}:${hole.id}`)) continue;
+        if (!nearest || distance < nearest.distance) {
           nearest = { boardId: boardComponent.id, holeId: hole.id, distance };
         }
       }
@@ -1003,47 +976,26 @@ export function snapComponentToBreadboard(
     score: number;
   } | null = null;
   for (const boardComponent of document.components.filter((item) => item.kind === 'breadboard')) {
-    const board = productionBreadboard(boardComponent.componentTypeId ?? '');
-    if (!board) continue;
-    const holeWorld = new Map(
-      board.holes.flatMap((hole) => {
-        const point = componentPointPosition(
-          boardComponent,
-          boardComponent.position,
-          hole,
-          boardComponent.rotation ?? 0,
-        );
-        return point ? [[hole.id, point] as const] : [];
-      }),
-    );
-    for (const originHole of board.holes) {
-      const originWorld = holeWorld.get(originHole.id);
-      if (!originWorld) continue;
-      if (
-        Math.hypot(
-          originWorld.x - (pinPoints[0] as Point).x,
-          originWorld.y - (pinPoints[0] as Point).y,
-        ) > 30
-      )
-        continue;
-      const holes = footprintOffsets.flatMap((offset) => {
+    const nearby = breadboardHoleSearch(boardComponent);
+    if (!nearby) continue;
+    const tolerance = PIN_ANCHOR_TOLERANCE_MM * WORLD_UNITS_PER_MM;
+    for (const { point: originWorld } of nearby(pinPoints[0] as Point, 30)) {
+      const matches = [];
+      for (const offset of footprintOffsets) {
         const target = { x: originWorld.x + offset.x, y: originWorld.y + offset.y };
-        let nearest: { hole: (typeof board.holes)[number]; distance: number } | null = null;
-        for (const candidate of board.holes) {
-          const point = holeWorld.get(candidate.id);
-          if (!point) continue;
-          const distance = Math.hypot(point.x - target.x, point.y - target.y);
-          if (!nearest || distance < nearest.distance) nearest = { hole: candidate, distance };
-        }
-        return nearest && nearest.distance <= PIN_ANCHOR_TOLERANCE_MM * WORLD_UNITS_PER_MM
-          ? [{ id: nearest.hole.id, xMm: nearest.hole.xMm, yMm: nearest.hole.yMm }]
-          : [];
-      });
-      if (
-        holes.length === footprintOffsets.length &&
-        new Set(holes.map((hole) => hole.id)).size === holes.length
-      ) {
-        const targetPoints = holes.map((hole) => holeWorld.get(hole.id) as Point);
+        const candidates = nearby(target, tolerance);
+        if (!candidates.length) break;
+        // The nearest hole wins on irregular pitches. Equal distances keep catalog order.
+        matches.push(
+          candidates.reduce((best, candidate) =>
+            candidate.distance < best.distance ? candidate : best,
+          ),
+        );
+      }
+      if (matches.length !== footprintOffsets.length) continue;
+      const holes = matches.map(({ hole }) => hole);
+      if (new Set(holes.map((hole) => hole.id)).size === holes.length) {
+        const targetPoints = matches.map(({ point }) => point);
         const translationSum = targetPoints.reduce(
           (sum, target, index) => ({
             x: sum.x + target.x - (pinPoints[index] as Point).x,
