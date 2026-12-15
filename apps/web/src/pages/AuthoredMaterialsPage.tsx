@@ -1,3 +1,11 @@
+import {
+  AuthoringStart,
+  MaterialIcon,
+  materialKind,
+  materialNames,
+  type LessonSource,
+} from '../components/AuthoringStart';
+import { PortalLink } from '../components/PortalLink';
 import { QuizActivityEditor, type SaveQuizContent } from '../components/QuizActivityEditor';
 import { AuthorVersionHistory } from '../components/AuthorVersionHistory';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -159,6 +167,15 @@ function LearnerPreviewPanel({
   );
 }
 
+type AssignmentSelection = AssignmentDraft & { published?: AuthoredActivityLearnerPreview };
+
+interface DeliveredAssignment {
+  classroomId: string;
+  classroomTitle: string;
+  assignmentId: string;
+  count: number;
+}
+
 interface AssignmentAttempt {
   selected: Set<string>;
   seats: Map<string, string[]>;
@@ -166,7 +183,7 @@ interface AssignmentAttempt {
   timeZone?: string;
   dueDate: string;
   submittedDueAt: string | null | undefined;
-  completed: Map<string, number>;
+  completed: Map<string, DeliveredAssignment>;
   requestIds: Map<string, string>;
 }
 
@@ -301,10 +318,10 @@ function AssignmentAssignDialog({
   onPublished,
   onBusyChange,
 }: {
-  readonly draft: AssignmentDraft;
+  readonly draft: AssignmentSelection;
   readonly attempt: AssignmentAttempt;
   readonly onClose: () => void;
-  readonly onAssigned: (message: string) => void;
+  readonly onAssigned: (message: string, deliveries: DeliveredAssignment[]) => void;
   readonly onPublished: (versionId: string) => void;
   readonly onBusyChange: (busy: boolean) => void;
 }): JSX.Element {
@@ -405,14 +422,21 @@ function AssignmentAssignDialog({
         changeBusy(false);
         return;
       }
-      attempt.completed.set(classroomId, result.data.assignedCount);
+      attempt.completed.set(classroomId, {
+        classroomId,
+        classroomTitle: classrooms?.find((item) => item.id === classroomId)?.title ?? 'Класс',
+        assignmentId: result.data.assignmentId,
+        count: result.data.assignedCount,
+      });
     }
     changeBusy(false);
-    const assigned = [...attempt.completed.values()].reduce((sum, value) => sum + value, 0);
+    const deliveries = [...attempt.completed.values()];
+    const assigned = deliveries.reduce((sum, value) => sum + value.count, 0);
     onAssigned(
       attempt.completed.size === 1
         ? `Задание назначено. Учеников: ${assigned}.`
         : `Задание назначено в классы: ${attempt.completed.size}. Учеников: ${assigned}.`,
+      deliveries,
     );
   }
 
@@ -448,8 +472,16 @@ function AssignmentAssignDialog({
           <p className="teacher-muted">
             {locked
               ? 'Версия опубликована. Повторная выдача затронет только оставшиеся классы.'
-              : 'После подтверждения ученики получат сохранённую версию задания.'}
+              : draft.published
+                ? `Ученики получат опубликованную версию №${draft.published.source.versionNumber}. Изменения в черновике не попадут в класс.`
+                : 'После подтверждения ученики получат сохранённую версию задания.'}
           </p>
+          {draft.published ? (
+            <details className="author-version">
+              <summary>Посмотреть задание</summary>
+              <AssignmentView assignment={draft.published.assignment} />
+            </details>
+          ) : null}
           <fieldset disabled={busy}>
             <legend>Кому</legend>
             {loadError ? (
@@ -469,7 +501,10 @@ function AssignmentAssignDialog({
             ) : classrooms === null ? (
               <p role="status">Загружаем классы…</p>
             ) : classrooms.length === 0 ? (
-              <p className="teacher-muted">Нет активных классов.</p>
+              <p className="teacher-muted">
+                Нет активных классов.{' '}
+                <PortalLink href="#/classrooms">Перейти к созданию класса</PortalLink>
+              </p>
             ) : (
               <div className="teacher-class-picker">
                 {classrooms.map((classroom) => (
@@ -568,7 +603,13 @@ function AssignmentAssignDialog({
             disabled={busy || !valid}
             onClick={() => void assign()}
           >
-            {busy ? 'Назначаем…' : locked ? 'Повторить выдачу' : 'Опубликовать и назначить'}
+            {busy
+              ? 'Назначаем…'
+              : locked
+                ? 'Повторить выдачу'
+                : draft.published
+                  ? 'Назначить'
+                  : 'Опубликовать и назначить'}
           </button>
         </footer>
       </section>
@@ -598,6 +639,8 @@ function InlineCreationFields({
 export function AuthoredMaterialsPage({
   embedded = false,
   canTeach = true,
+  onAddToCourse,
+  startCreating = false,
   onChanged,
   onRegisterLeaveGuard,
   courseCreation,
@@ -614,13 +657,21 @@ export function AuthoredMaterialsPage({
     readonly onPrepared: (draft: AssignmentDraft) => void;
   };
   readonly embedded?: boolean;
+  readonly onAddToCourse?: (source: LessonSource) => void;
+  readonly startCreating?: boolean;
   readonly canTeach?: boolean;
   readonly onChanged?: () => void;
   readonly onRegisterLeaveGuard?: (guard: (() => boolean) | null) => void;
 }): JSX.Element {
   const inlineCreation = courseCreation ?? classroomCreation;
   const [items, setItems] = useState<
-    { id: string; title: string; draftRevision: number; currentPublishedVersionId: string | null }[]
+    {
+      id: string;
+      title: string;
+      kind: string;
+      draftRevision: number;
+      currentPublishedVersionId: string | null;
+    }[]
   >([]);
   const [loading, setLoading] = useState(true);
   const [modules, setModules] = useState<readonly ModuleSummary[]>([]);
@@ -654,11 +705,15 @@ export function AuthoredMaterialsPage({
   >(null);
   const [search, setSearch] = useState('');
   const [screen, setScreen] = useState<'list' | 'editor'>(
-    embedded && !inlineCreation ? 'list' : 'editor',
+    embedded && !inlineCreation && !startCreating ? 'list' : 'editor',
   );
   const [statusFilter, setStatusFilter] = useState<'all' | 'draft' | 'published'>('all');
   const [panel, setPanel] = useState<'settings' | 'preview' | 'history' | null>(null);
-  const [assignmentDraft, setAssignmentDraft] = useState<AssignmentDraft | null>(null);
+  const [assignmentDraft, setAssignmentDraft] = useState<AssignmentSelection | null>(null);
+  const [resume, setResume] = useState<AssignmentSelection | null>(null);
+  const [publication, setPublication] = useState<LessonSource | null>(null);
+  const [delivered, setDelivered] = useState<DeliveredAssignment[]>([]);
+  const [actionError, setActionError] = useState<string | null>(null);
   const assignmentAttempt = useRef<{ key: string; value: AssignmentAttempt } | null>(null);
   const request = useRef<{ payload: string; id: string } | null>(null);
   const savedPayload = useRef<string | null>(null);
@@ -700,6 +755,7 @@ export function AuthoredMaterialsPage({
     };
   }, [embedded, refreshModules, screen]);
   const open = useCallback(async (id: string) => {
+    setPublication(null);
     previewRequest.current += 1;
     setPreview(null);
     setPanel(null);
@@ -707,6 +763,8 @@ export function AuthoredMaterialsPage({
     assignmentAttempt.current = null;
     setBusy(true);
     setError(null);
+    setActionError(null);
+    setDelivered([]);
     setNotice(null);
     const result = await api.authoredActivity(id);
     if (result.ok) {
@@ -752,6 +810,9 @@ export function AuthoredMaterialsPage({
     if (classroomDraftId) void open(classroomDraftId);
   }, [classroomDraftId, open]);
   function startNew(): void {
+    setPublication(null);
+    setDelivered([]);
+    setActionError(null);
     previewRequest.current += 1;
     setPreview(null);
     setPanel(null);
@@ -809,6 +870,8 @@ export function AuthoredMaterialsPage({
     setBusy(true);
     setError(null);
     setNotice(null);
+    setDelivered([]);
+    setPublication(null);
 
     let saved = opened;
     if (textDirty) {
@@ -1123,6 +1186,12 @@ export function AuthoredMaterialsPage({
           'Опубликована версия ' + result.data.versionNumber + '. Материал остаётся закрытым.',
         );
         await open(saved.id);
+        setPublication({
+          versionId: result.data.id,
+          versionNumber: result.data.versionNumber,
+          title: draft.title,
+          manual: effectiveKind === 'manual',
+        });
         setNotice(
           'Опубликована версия ' + result.data.versionNumber + '. Материал остаётся закрытым.',
         );
@@ -1289,9 +1358,10 @@ export function AuthoredMaterialsPage({
 
   function canLeaveEditor(): boolean {
     if (inlineOperationRef.current) return false;
-    if (screen !== 'editor') return true;
     if (busy) return false;
-    if (hasUnsavedEditorChanges) {
+    if (screen !== 'editor' && assignmentAttempt.current?.value.submittedDueAt === undefined)
+      return true;
+    if (screen === 'editor' && hasUnsavedEditorChanges) {
       return window.confirm('Есть несохранённые изменения. Покинуть редактор без сохранения?');
     }
     if (assignmentAttempt.current?.value.submittedDueAt !== undefined) {
@@ -1310,11 +1380,10 @@ export function AuthoredMaterialsPage({
 
   useEffect(() => {
     if (
-      screen !== 'editor' ||
-      (!hasUnsavedEditorChanges &&
-        !busy &&
-        !inlineOperationBusy &&
-        assignmentAttempt.current?.value.submittedDueAt === undefined)
+      (screen !== 'editor' || !hasUnsavedEditorChanges) &&
+      !busy &&
+      !inlineOperationBusy &&
+      assignmentAttempt.current?.value.submittedDueAt === undefined
     )
       return;
     const warnBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -1336,9 +1405,101 @@ export function AuthoredMaterialsPage({
     setPanel(null);
     setAssignmentDraft(null);
     setError(null);
-    setNotice(null);
+    if (!delivered.length) setNotice(null);
+    assignmentAttempt.current = null;
+    setResume(null);
     setScreen('list');
   }
+
+  // A list title may already describe a newer draft. Read only the pinned
+  // publication on demand, before starting either teacher action.
+  async function usePublication(item: (typeof items)[number], action: 'assign' | 'lesson') {
+    const versionId = item.currentPublishedVersionId;
+    if (!versionId || busy || (action === 'assign' && !canTeach)) return;
+    setBusy(true);
+    setActionError(null);
+    setNotice(null);
+    setDelivered([]);
+    const result = await api.previewAuthoredActivityVersion(item.id, versionId);
+    setBusy(false);
+    if (!result.ok) {
+      setActionError(result.error.message || 'Не удалось открыть публикацию. Повторите попытку.');
+      return;
+    }
+    const published = result.data;
+    const source = published.source;
+    if (
+      source?.kind !== 'published' ||
+      source.id !== versionId ||
+      !source.versionNumber ||
+      (published.kind && published.kind !== item.kind)
+    ) {
+      setActionError('Не удалось подтвердить опубликованную версию. Обновите список заданий.');
+      return;
+    }
+    const title = published.assignment.title;
+    if (action === 'lesson') {
+      onAddToCourse?.({
+        versionId,
+        title,
+        versionNumber: source.versionNumber,
+        manual: item.kind === 'manual',
+      });
+      return;
+    }
+    assignmentAttempt.current = { key: versionId, value: { ...newAssignmentAttempt(), versionId } };
+    setAssignmentDraft({
+      id: item.id,
+      revision: item.draftRevision,
+      title,
+      instructions: published.assignment.brief,
+      published,
+    });
+  }
+
+  const pendingDelivery = assignmentAttempt.current?.value.submittedDueAt !== undefined;
+
+  const delivery =
+    canTeach && assignmentDraft && assignmentAttempt.current ? (
+      <AssignmentAssignDialog
+        draft={assignmentDraft}
+        attempt={assignmentAttempt.current.value}
+        onClose={() => {
+          if (assignmentAttempt.current?.value.submittedDueAt === undefined)
+            assignmentAttempt.current = null;
+          else if (screen === 'list') setResume(assignmentDraft);
+          setAssignmentDraft(null);
+        }}
+        onBusyChange={setBusy}
+        onPublished={(versionId) => {
+          setPublishedVersionId(versionId);
+          setNotice('Версия опубликована.');
+          void refresh();
+          onChanged?.();
+        }}
+        onAssigned={(message, deliveries) => {
+          setPublication(null);
+          setAssignmentDraft(null);
+          assignmentAttempt.current = null;
+          setResume(null);
+          setDelivered(deliveries);
+          setNotice(screen === 'list' ? `«${assignmentDraft.title}». ${message}` : message);
+        }}
+      />
+    ) : null;
+  const receipt =
+    canTeach && delivered.length > 0 ? (
+      <div className="author-actions">
+        {delivered.map(({ classroomId, classroomTitle, assignmentId }) => (
+          <PortalLink
+            key={classroomId}
+            href={`#/classrooms/${encodeURIComponent(classroomId)}?assignment=${encodeURIComponent(assignmentId)}`}
+          >
+            Открыть журнал · {classroomTitle}
+          </PortalLink>
+        ))}
+      </div>
+    ) : null;
 
   const Root = embedded ? 'section' : 'main';
 
@@ -1346,61 +1507,108 @@ export function AuthoredMaterialsPage({
     return (
       <Root className="authored-materials authored-assignment-list" aria-label="Задания">
         <section className="authored-assignment-workspace" aria-label="Список заданий">
-          <div className="authored-assignment-toolbar" aria-label="Поиск и фильтры заданий">
-            <label className="authored-assignment-search">
-              <span className="sr-only">Поиск заданий</span>
-              <input
-                type="search"
-                placeholder="Найти задание"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-              />
-            </label>
-
-            <div
-              className="authored-assignment-filter-group asa-system-tabs"
-              role="group"
-              aria-label="Фильтр по статусу"
-            >
+          {notice && delivered.length > 0 ? (
+            <div className="author-notice" role="status">
+              {notice}
+              {receipt}
+            </div>
+          ) : null}
+          {actionError ? (
+            <div role="alert" className="author-notice is-error">
+              {actionError}
               <button
                 type="button"
-                className={`authored-assignment-filter${statusFilter === 'all' ? ' is-active' : ''}`}
-                aria-pressed={statusFilter === 'all'}
-                onClick={() => setStatusFilter('all')}
+                className="btn-secondary"
+                disabled={busy}
+                onClick={() => {
+                  setActionError(null);
+                  void refresh();
+                }}
               >
-                Все <span>{items.length}</span>
-              </button>
-              <button
-                type="button"
-                className={`authored-assignment-filter${statusFilter === 'draft' ? ' is-active' : ''}`}
-                aria-pressed={statusFilter === 'draft'}
-                onClick={() => setStatusFilter('draft')}
-              >
-                Черновики <span>{items.length - publishedCount}</span>
-              </button>
-              <button
-                type="button"
-                className={`authored-assignment-filter${statusFilter === 'published' ? ' is-active' : ''}`}
-                aria-pressed={statusFilter === 'published'}
-                onClick={() => setStatusFilter('published')}
-              >
-                Опубликованные <span>{publishedCount}</span>
+                Обновить список
               </button>
             </div>
+          ) : null}
+          {resume && pendingDelivery ? (
+            <div role="status" className="author-notice">
+              Назначение «{resume.title}» не завершено.
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setAssignmentDraft(resume)}
+              >
+                Продолжить выдачу
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => {
+                  if (!canLeaveEditor()) return;
+                  assignmentAttempt.current = null;
+                  setResume(null);
+                }}
+              >
+                Завершить без повтора
+              </button>
+            </div>
+          ) : null}
+          {items.length > 0 && (
+            <div className="authored-assignment-toolbar" aria-label="Поиск и фильтры заданий">
+              <label className="authored-assignment-search">
+                <span className="sr-only">Поиск заданий</span>
+                <input
+                  type="search"
+                  placeholder="Найти задание"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                />
+              </label>
 
-            <button
-              type="button"
-              className="portal-create-button authored-assignment-create"
-              disabled={busy}
-              onClick={startNew}
-            >
-              + Новое задание
-            </button>
-          </div>
+              <div
+                className="authored-assignment-filter-group asa-system-tabs"
+                role="group"
+                aria-label="Фильтр по статусу"
+              >
+                <button
+                  type="button"
+                  className={`authored-assignment-filter${statusFilter === 'all' ? ' is-active' : ''}`}
+                  aria-pressed={statusFilter === 'all'}
+                  onClick={() => setStatusFilter('all')}
+                >
+                  Все <span>{items.length}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`authored-assignment-filter${statusFilter === 'draft' ? ' is-active' : ''}`}
+                  aria-pressed={statusFilter === 'draft'}
+                  onClick={() => setStatusFilter('draft')}
+                >
+                  Черновики <span>{items.length - publishedCount}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`authored-assignment-filter${statusFilter === 'published' ? ' is-active' : ''}`}
+                  aria-pressed={statusFilter === 'published'}
+                  onClick={() => setStatusFilter('published')}
+                >
+                  Опубликованные <span>{publishedCount}</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className="portal-create-button authored-assignment-create"
+                disabled={busy || pendingDelivery}
+                onClick={startNew}
+              >
+                + Новое задание
+              </button>
+            </div>
+          )}
 
           {error ? (
             <div className="authored-assignment-state is-error" role="alert">
-              <strong>Не удалось загрузить задания.</strong>
+              <strong>{error}</strong>
               <button
                 type="button"
                 className="btn-secondary"
@@ -1417,10 +1625,24 @@ export function AuthoredMaterialsPage({
               Загружаем задания…
             </div>
           ) : items.length === 0 ? (
-            <div className="authored-assignment-state">
-              <strong>Заданий пока нет.</strong>
-              <span>Создайте первое задание.</span>
-            </div>
+            <AuthoringStart
+              kind="essay"
+              title="Создайте первое задание"
+              description={
+                canTeach
+                  ? 'Выберите проект, текст, файл или тест. Готовое задание можно назначить классу или добавить в урок.'
+                  : 'Подготовьте материал, тест или практику для урока.'
+              }
+            >
+              <button
+                type="button"
+                className="portal-create-button"
+                disabled={busy}
+                onClick={startNew}
+              >
+                + Новое задание
+              </button>
+            </AuthoringStart>
           ) : visibleItems.length === 0 ? (
             <div className="authored-assignment-state">
               <strong>Ничего не найдено.</strong>
@@ -1438,34 +1660,64 @@ export function AuthoredMaterialsPage({
             </div>
           ) : (
             <div className="authored-assignment-table">
-              <div className="authored-assignment-columns" aria-hidden="true">
-                <span>Задание</span>
-                <span>Статус</span>
-                <span />
-              </div>
               <ul className="authored-assignment-rows">
                 {visibleItems.map((item) => {
                   const published = item.currentPublishedVersionId !== null;
+                  const kind = materialKind(item.kind);
+                  const disabled = busy || pendingDelivery;
                   return (
                     <li key={item.id}>
                       <button
                         type="button"
                         className="authored-assignment-row"
-                        disabled={busy}
+                        disabled={disabled}
                         aria-label={`Открыть задание «${item.title}»`}
                         onClick={() => void open(item.id)}
                       >
-                        <span className="authored-assignment-row-title">{item.title}</span>
-                        <span
-                          className={`authored-assignment-status ${published ? 'is-published' : 'is-draft'}`}
-                        >
-                          <span className="authored-assignment-status-dot" aria-hidden="true" />
-                          <span>{published ? 'Опубликовано' : 'Черновик'}</span>
-                        </span>
-                        <span className="authored-assignment-chevron" aria-hidden="true">
-                          ›
+                        <MaterialIcon kind={kind ?? 'file'} />
+                        <span className="author-row-copy">
+                          <strong className="authored-assignment-row-title">{item.title}</strong>
+                          <span className="author-meta">
+                            {kind ? materialNames[kind] : 'Задание'}
+                            <span
+                              className={`authored-assignment-status ${published ? 'is-published' : 'is-draft'}`}
+                            >
+                              <span className="authored-assignment-status-dot" aria-hidden="true" />
+                              <span>{published ? 'Опубликовано' : 'Черновик'}</span>
+                            </span>
+                          </span>
                         </span>
                       </button>
+                      <div className="author-actions">
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          disabled={disabled}
+                          onClick={() => void open(item.id)}
+                        >
+                          {published ? 'Изменить' : 'Продолжить'}
+                        </button>
+                        {published && kind && onAddToCourse ? (
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            disabled={disabled}
+                            onClick={() => void usePublication(item, 'lesson')}
+                          >
+                            Добавить в курс
+                          </button>
+                        ) : null}
+                        {canTeach && published && kind && kind !== 'manual' ? (
+                          <button
+                            type="button"
+                            className="portal-create-button"
+                            disabled={disabled}
+                            onClick={() => void usePublication(item, 'assign')}
+                          >
+                            Назначить классу
+                          </button>
+                        ) : null}
+                      </div>
                     </li>
                   );
                 })}
@@ -1473,6 +1725,7 @@ export function AuthoredMaterialsPage({
             </div>
           )}
         </section>
+        {delivery}
       </Root>
     );
   }
@@ -1645,7 +1898,22 @@ export function AuthoredMaterialsPage({
             ) : null}
             {notice ? (
               <div className="assignment-document-message is-success" role="status">
-                {notice}
+                <span>{notice}</span>
+                {receipt}
+                {publication &&
+                publication.versionId === publishedVersionId &&
+                onAddToCourse &&
+                !hasUnsavedEditorChanges &&
+                !pendingDelivery ? (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={busy}
+                    onClick={() => onAddToCourse(publication)}
+                  >
+                    Добавить в курс
+                  </button>
+                ) : null}
               </div>
             ) : null}
 
@@ -2070,29 +2338,7 @@ export function AuthoredMaterialsPage({
           </InlineCreationFields>
         </form>
 
-        {canTeach && assignmentDraft && assignmentAttempt.current ? (
-          <AssignmentAssignDialog
-            draft={assignmentDraft}
-            attempt={assignmentAttempt.current.value}
-            onClose={() => {
-              if (assignmentAttempt.current?.value.submittedDueAt === undefined)
-                assignmentAttempt.current = null;
-              setAssignmentDraft(null);
-            }}
-            onBusyChange={setBusy}
-            onPublished={(versionId) => {
-              setPublishedVersionId(versionId);
-              setNotice('Версия опубликована.');
-              void refresh();
-              onChanged?.();
-            }}
-            onAssigned={(message) => {
-              setAssignmentDraft(null);
-              assignmentAttempt.current = null;
-              setNotice(message);
-            }}
-          />
-        ) : null}
+        {delivery}
       </Root>
     );
   }

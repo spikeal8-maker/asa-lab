@@ -9,6 +9,8 @@ import {
 } from '../api';
 import { AssignmentEditorDialog } from '../components/AssignmentEditor';
 import { CataloguePanel } from '../components/CataloguePanel';
+import { TeacherHomeAttention } from '../components/TeacherHomeAttention';
+import type { LessonSource } from '../components/AuthoringStart';
 import { CoursesPanel } from '../components/CoursesPanel';
 import { ShareDialog } from '../components/ShareDialog';
 import { AuthoredMaterialsPage } from './AuthoredMaterialsPage';
@@ -173,8 +175,13 @@ export function AssignmentLibraryPage({
   const [sort, setSort] = useState<SortKey>('new');
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  /** Курсы — основной рабочий экран; банк заданий остаётся строительным материалом. */
-  const [tab, setTab] = useState<'materials' | 'bank' | 'courses' | 'catalogue'>('materials');
+  const [tab, setTab] = useState<'materials' | 'bank' | 'courses' | 'catalogue' | 'review'>(() =>
+    canTeach && new URLSearchParams(window.location.hash.split('?')[1]).get('view') === 'review'
+      ? 'review'
+      : 'materials',
+  );
+  const [lessonSource, setLessonSource] = useState<LessonSource | null>(null);
+  const [createOnOpen, setCreateOnOpen] = useState(false);
   const [copiedCourseId, setCopiedCourseId] = useState<string | null>(null);
   const [sharing, setSharing] = useState<LibraryAssignment | null>(null);
   const leaveGuard = useRef<(() => boolean) | null>(null);
@@ -204,19 +211,25 @@ export function AssignmentLibraryPage({
     setFolders(tree.ok ? tree.data.items : []);
   }, [canTeach]);
 
+  const needsBank = tab === 'catalogue' || tab === 'bank';
   useEffect(() => {
-    void reload();
-  }, [reload]);
+    if (needsBank) void reload();
+  }, [needsBank, reload]);
 
   useEffect(() => {
+    if (!needsBank) return;
+    let active = true;
     void api.listProjectModules().then((result) => {
-      if (result.ok) {
+      if (active && result.ok) {
         setModules(
           result.data.items.filter((entry) => entry.availability === 'active' && entry.creatable),
         );
       }
     });
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [needsBank]);
 
   const moduleName = (key: string): string =>
     modules.find((entry) => entry.moduleKey === key)?.displayName ?? key;
@@ -290,9 +303,14 @@ export function AssignmentLibraryPage({
     await reload();
   }
 
-  function selectTab(next: 'materials' | 'bank' | 'courses' | 'catalogue'): void {
-    if (next !== tab && !(leaveGuard.current?.() ?? true)) return;
-    if (next !== 'courses') setCopiedCourseId(null);
+  function selectTab(next: typeof tab, create = false): void {
+    if (tab === next) return;
+    if (!(leaveGuard.current?.() ?? true)) return;
+    if (tab === 'review' && window.location.hash === '#/challenges?view=review')
+      window.history.replaceState(window.history.state, '', '#/challenges');
+    setCopiedCourseId(null);
+    setLessonSource(null);
+    setCreateOnOpen(create);
     setTab(next);
     setNotice(null);
     setError(null);
@@ -313,15 +331,7 @@ export function AssignmentLibraryPage({
   return (
     <main id="main-content" className="portal-content" tabIndex={-1}>
       <header className="library-heading">
-        <div>
-          <h1>Курсы и задания</h1>
-          <p>
-            Собирайте программу из разделов, материалов и практики.{' '}
-            {canTeach
-              ? 'Назначайте готовые задания и курсы классу из редактора и проверяйте работы.'
-              : 'Сохраняйте свои материалы и добавляйте их в курсы.'}
-          </p>
-        </div>
+        <h1>Курсы и задания</h1>
         {tab === 'bank' ? (
           <button type="button" className="portal-create-button" onClick={() => setEditing('new')}>
             Новое задание
@@ -329,8 +339,6 @@ export function AssignmentLibraryPage({
         ) : null}
       </header>
 
-      {/* Три ответа на три разных вопроса: что у меня есть, в каком порядке я
-          это даю и что есть у коллег. */}
       <nav className="library-tabs asa-system-tabs" aria-label="Разделы курсов и заданий">
         <button
           type="button"
@@ -348,6 +356,16 @@ export function AssignmentLibraryPage({
         >
           Курсы
         </button>
+        {canTeach ? (
+          <button
+            type="button"
+            className={tab === 'review' ? 'is-active' : undefined}
+            aria-current={tab === 'review' ? 'page' : undefined}
+            onClick={() => selectTab('review')}
+          >
+            На проверку
+          </button>
+        ) : null}
         {canTeach ? (
           <button
             type="button"
@@ -371,40 +389,71 @@ export function AssignmentLibraryPage({
         </p>
       ) : null}
 
+      {canTeach && tab === 'review' ? <TeacherHomeAttention reviewsOnly /> : null}
       {tab === 'materials' ? (
         <AuthoredMaterialsPage
           embedded
+          startCreating={createOnOpen}
+          onAddToCourse={(source) => {
+            setCreateOnOpen(false);
+            setCopiedCourseId(null);
+            setLessonSource(source);
+            setTab('courses');
+          }}
           canTeach={canTeach}
-          onChanged={() => void reload()}
           onRegisterLeaveGuard={registerLeaveGuard}
         />
       ) : null}
       {tab === 'courses' ? (
         <CoursesPanel
           initialCourseId={copiedCourseId}
+          startCreating={createOnOpen}
+          lessonSource={lessonSource}
+          onSourceConsumed={() => setLessonSource(null)}
           assignments={all}
           canTeach={canTeach}
-          onChanged={() => void reload()}
+          onChanged={() => setNotice(null)}
           onRegisterLeaveGuard={registerLeaveGuard}
         />
       ) : null}
       {tab === 'catalogue' ? (
         <CataloguePanel
           modules={modules}
+          onCreateAssignment={() => selectTab('materials', true)}
+          onCreateCourse={() => selectTab('courses', true)}
+          onOpenBank={all.length ? () => selectTab('bank') : undefined}
           onRegisterLeaveGuard={registerLeaveGuard}
           onTaken={(kind, receipt) => {
-            void reload();
             if (kind === 'course') {
               setCopiedCourseId(receipt.id);
               setNotice(
                 `Скопирована опубликованная версия ${receipt.sourceVersionNumber}. Курс открыт для редактирования.`,
               );
               setTab('courses');
+            } else {
+              setSearch('');
+              setScope({ kind: 'all' });
+              setModuleFilter('');
+              setAgeFilter('');
+              setClassFilter('');
+              setYearFilter('');
+              setSort('new');
+              setTab('bank');
+              void reload();
+              setNotice('Копия сохранена в банке заданий. Её можно изменить или выдать классу.');
             }
           }}
         />
       ) : null}
 
+      {tab === 'bank' ? (
+        <div className="author-actions">
+          <h2>Банк заданий</h2>
+          <button type="button" className="btn-secondary" onClick={() => selectTab('catalogue')}>
+            Вернуться в библиотеку
+          </button>
+        </div>
+      ) : null}
       <div className="library-layout" hidden={tab !== 'bank'}>
         {/* Дерево отвечает на вопрос «куда я это положил». */}
         <aside className="library-tree" aria-label="Папки заданий">

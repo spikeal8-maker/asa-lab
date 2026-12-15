@@ -648,7 +648,15 @@
   background: #fbfcfd;
 }
 
+.authored-assignment-filter-group.asa-system-tabs {
+  margin-bottom: 0;
+  box-sizing: border-box;
+}
+.authored-assignment-filter-group.asa-system-tabs > button {
+  min-height: 34px;
+}
 .authored-assignment-search {
+  margin: 0;
   flex: 0 1 340px;
   min-width: 230px;
 }
@@ -748,87 +756,57 @@
   background: #fff;
 }
 
-.authored-assignment-columns {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 126px 18px;
-  gap: 12px;
-  align-items: center;
-  min-height: 31px;
-  padding: 0 12px;
-  border-bottom: 1px solid #e7ecef;
-  background: #f8fafb;
-  color: #7a8790;
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-}
-
 .authored-assignment-rows {
-  margin: 0;
-  padding: 0;
   list-style: none;
-}
-
-.authored-assignment-rows > li {
+  padding: 0;
   margin: 0;
-  border-bottom: 1px solid #edf1f3;
 }
-
-.authored-assignment-rows > li:last-child {
-  border-bottom: 0;
-}
-
-.authored-assignment-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 126px 18px;
-  gap: 12px;
+.authored-assignment-rows > li {
+  display: flex;
   align-items: center;
-  width: 100%;
-  min-height: 48px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 0;
-  background: #fff;
-  color: inherit;
-  font: inherit;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px;
+  border-bottom: 1px solid #e1e8ec;
+}
+.authored-assignment-rows > li:last-child {
+  border-bottom: none;
+}
+.authored-assignment-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1 1 235px;
+  gap: 12px;
+  border: none;
+  padding: 0;
+  background: transparent;
   text-align: left;
   cursor: pointer;
-  transition:
-    background-color 120ms ease,
-    color 120ms ease;
+  font: inherit;
 }
-
-.authored-assignment-row:hover:not(:disabled) {
-  background: #f7fafb;
-}
-
-.authored-assignment-row:focus-visible {
-  position: relative;
-  z-index: 1;
-  outline: 2px solid #0b82ba;
-  outline-offset: -2px;
-}
-
-.authored-assignment-row:disabled {
-  cursor: progress;
-  opacity: 0.65;
-}
-
-.authored-assignment-row-title {
-  display: -webkit-box;
+.author-row-copy {
+  display: grid;
   min-width: 0;
-  overflow: hidden;
-  color: #1a2831;
-  font-size: 13.5px;
-  font-weight: 670;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  gap: 5px;
 }
-
+.author-meta {
+  display: flex;
+  gap: 5px 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  color: #536978;
+  font-size: 13px;
+}
+.authored-assignment-row-title {
+  color: #152f3e;
+  font-size: 16px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
 .authored-assignment-row:hover:not(:disabled) .authored-assignment-row-title {
   color: #075f89;
+  text-decoration: underline;
 }
 
 .authored-assignment-status {
@@ -864,22 +842,6 @@
 
 .authored-assignment-status.is-published .authored-assignment-status-dot {
   background: #43a05d;
-}
-
-.authored-assignment-chevron {
-  color: #9ba6ac;
-  font-size: 18px;
-  font-weight: 500;
-  line-height: 1;
-  text-align: center;
-  transition:
-    color 120ms ease,
-    transform 120ms ease;
-}
-
-.authored-assignment-row:hover:not(:disabled) .authored-assignment-chevron {
-  color: #0a6f9c;
-  transform: translateX(1px);
 }
 
 .authored-assignment-state {
@@ -991,35 +953,19 @@
     margin-left: 0;
   }
 
-  .authored-assignment-columns {
-    display: none;
+  .authored-assignment-rows > li {
+    align-items: stretch;
+    padding: 12px;
   }
-
   .authored-assignment-row {
-    grid-template-areas:
-      'title chevron'
-      'status chevron';
-    grid-template-columns: minmax(0, 1fr) 18px;
-    gap: 4px 8px;
-    min-height: 62px;
-    padding: 8px 10px;
+    flex-basis: 100%;
   }
-
-  .authored-assignment-row-title {
-    grid-area: title;
-    font-size: 13.5px;
+  .authored-assignment-rows .author-actions {
+    width: 100%;
   }
-
-  .authored-assignment-status {
-    grid-area: status;
-    justify-self: start;
+  .authored-assignment-rows .author-actions > button {
+    flex: 1 1 auto;
   }
-
-  .authored-assignment-chevron {
-    grid-area: chevron;
-    align-self: center;
-  }
-
   .authored-assignment-state {
     align-items: flex-start;
     flex-direction: column;
@@ -1037,6 +983,176 @@
 
   .authored-assignment-filter span {
     margin-left: 2px;
+  }
+}
+
+/* List actions stay intrinsic, including inside the portal's mobile shell. */
+.author-start,
+.author-notice,
+.author-reviews {
+  box-sizing: border-box;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border-radius: 12px;
+  background: white;
+  border: 1px solid #dce5ea;
+}
+.author-start {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  padding: clamp(18px, 3vw, 36px);
+}
+.authored-assignment-workspace > .author-start {
+  border: none;
+}
+.author-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border-radius: 11px;
+  color: #126598;
+  background: #e8f4fc;
+}
+.author-start .author-icon {
+  width: 48px;
+  height: 48px;
+}
+.author-icon.is-quiz,
+.author-icon.is-library {
+  background: #f0edff;
+  color: #6045ad;
+}
+.author-icon.is-essay,
+.author-icon.is-course {
+  background: #e1f6f1;
+  color: #126d60;
+}
+.author-icon.is-file {
+  background: #fff1de;
+  color: #915009;
+}
+.author-start h2,
+.author-reviews h2 {
+  font-size: 19px;
+  margin: 0;
+  color: #152f3e;
+  line-height: 1.25;
+}
+.author-start p,
+.author-notice p {
+  margin: 6px 0 0;
+  max-width: 60ch;
+  line-height: 1.55;
+  font-size: 14px;
+  color: #506573;
+}
+.author-actions,
+.author-notice,
+.author-review {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.author-start .author-actions {
+  margin-top: 18px;
+}
+
+.author-actions > button,
+.author-notice > button,
+.authored-assignment-toolbar > button {
+  width: auto;
+  margin-top: 0;
+  box-sizing: border-box;
+  padding: 8px 13px;
+  min-height: 38px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  box-shadow: none;
+  cursor: pointer;
+}
+.author-actions > .btn-secondary,
+.author-notice > .btn-secondary {
+  color: #254c64;
+  border: 1px solid #cddce5;
+  background: white;
+}
+.author-actions > .btn-secondary:hover:not(:disabled),
+.author-notice > .btn-secondary:hover:not(:disabled) {
+  background: #f2f8fb;
+}
+.author-notice {
+  padding: 12px 16px;
+  color: #165a51;
+  border-color: #b7e0d0;
+  background: #effbf6;
+  justify-content: space-between;
+}
+.author-notice.is-error {
+  color: #99352d;
+  background: #fff4f3;
+  border-color: #eccac5;
+}
+.author-notice a,
+.author-actions a,
+.author-reviews a {
+  color: #075f89;
+  font-weight: 650;
+}
+.author-reviews > header,
+.author-reviews > p {
+  padding: 14px 16px;
+  margin: 0;
+  justify-content: space-between;
+}
+.author-reviews > header {
+  border-bottom: 1px solid #dce5ea;
+}
+.author-review {
+  width: 100%;
+  justify-content: space-between;
+  text-decoration: none;
+}
+.author-review:hover strong {
+  text-decoration: underline;
+}
+.author-review span {
+  font-size: 14px;
+}
+.author-version {
+  margin-bottom: 16px;
+}
+.author-version summary {
+  cursor: pointer;
+  color: #075f89;
+}
+@media (max-width: 580px) {
+  .author-start {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .author-start .author-actions > button,
+  .authored-assignment-toolbar > button {
+    width: 100%;
+  }
+  .library-tabs.asa-system-tabs {
+    box-sizing: border-box;
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px;
+  }
+  .library-tabs.asa-system-tabs > button {
+    padding: 7px 4px;
+    font-size: 13px;
+    justify-content: center;
+    min-width: 0;
   }
 }
 
@@ -1738,7 +1854,34 @@
 }
 .teacher-assign-dialog > footer {
   flex-wrap: wrap;
-  row-gap: 8px;
+  gap: 8px;
+}
+.teacher-assign-dialog > footer > button {
+  width: auto;
+  margin: 0;
+  max-width: 100%;
+  min-height: 40px;
+  padding: 8px 14px;
+  font-size: 14px;
+}
+.teacher-assign-dialog .teacher-muted {
+  margin: 0 0 12px;
+  color: #485e6e;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.teacher-assign-dialog .teacher-class-choice small {
+  font-size: 13px;
+}
+.teacher-assign-dialog .teacher-class-recipients {
+  margin-block: 4px;
+  padding-block: 6px;
+}
+.teacher-assign-dialog .teacher-field small {
+  font-size: 12px;
+}
+.teacher-assign-dialog .teacher-assign-body legend {
+  font-size: 14px;
 }
 .teacher-assign-body .teacher-field input {
   width: 100%;

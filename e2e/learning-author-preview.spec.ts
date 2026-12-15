@@ -300,6 +300,13 @@ test('exact saved and published learner preview ignores late responses and creat
   }
 
   await page.setViewportSize({ width: 1440, height: 900 });
+  // The list title comes from the newer draft. The course must receive the
+  // published practice, even for an author without classroom permissions.
+  await expect(page.getByRole('button', { name: 'Назначить классу' })).toHaveCount(0);
+  const beforeCourseChoice = [...mutations];
+  await page.getByRole('button', { name: 'Добавить в курс', exact: true }).click();
+  await expect(page.getByText('Добавьте «Published V1» в курс', { exact: true })).toBeVisible();
+  expect(mutations).toEqual(beforeCourseChoice);
   await openExistingAssignmentEditor(page, 'Saved draft r2');
   await page.getByLabel('Название задания', { exact: true }).fill('Unsaved navigation guard');
   page.once('dialog', (dialog) => dialog.dismiss());

@@ -22,6 +22,7 @@ import {
   type PublishedAuthorVersion,
 } from '../api';
 import { AuthorVersionHistory } from './AuthorVersionHistory';
+import { AuthoringStart, type LessonSource } from './AuthoringStart';
 import { CourseUsage } from './CourseUsage';
 import { CanonicalPracticePicker, PinnedPracticePreview } from './CanonicalPracticePicker';
 import { PinnedManualMaterialPreview } from './CanonicalManualMaterialPicker';
@@ -393,6 +394,8 @@ function LessonEditor({
   sections,
   sectionId,
   lesson,
+  source,
+  onDiscardSource,
   onSave,
   onDirty,
   onDelete,
@@ -403,6 +406,8 @@ function LessonEditor({
   readonly sections: readonly CourseSection[];
   readonly sectionId: string;
   readonly lesson: CourseLesson | null;
+  readonly source?: LessonSource | null;
+  readonly onDiscardSource?: () => void;
   readonly assignments: readonly LibraryAssignment[];
   readonly onSave: (input: CourseLessonInput) => Promise<void>;
   readonly onDelete: (() => Promise<void>) | null;
@@ -432,9 +437,17 @@ function LessonEditor({
     }
   }, [diagnosticFocus, lesson?.id]);
   const [targetSection, setTargetSection] = useState(sectionId);
-  const [title, setTitle] = useState(lesson?.title ?? '');
+  const [title, setTitle] = useState(lesson?.title ?? source?.title ?? '');
   const [summary, setSummary] = useState(lesson?.summary ?? '');
   const [blocks, setBlocks] = useState<LessonBlock[]>(() => {
+    if (source)
+      return [
+        {
+          id: 'published',
+          type: source.manual ? 'manual-material' : 'activity',
+          learningActivityVersionId: source.versionId,
+        },
+      ];
     if (lesson?.blocks.length) return lesson.blocks;
     if (lesson?.content) return [{ id: 'legacy', type: 'paragraph', text: lesson.content }];
     return lesson ? [] : [{ id: 'intro', type: 'paragraph', text: '' }];
@@ -497,6 +510,25 @@ function LessonEditor({
     }
   }
 
+  const sectionPicker = (
+    <label className="course-field">
+      <span>Раздел</span>
+      <select
+        value={targetSection}
+        onChange={(event) => {
+          setTargetSection(event.target.value);
+          onDirty();
+        }}
+      >
+        {sections.map((entry) => (
+          <option key={entry.id} value={entry.id}>
+            {entry.title}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+
   return (
     <form
       id={formId}
@@ -514,6 +546,19 @@ function LessonEditor({
         </button>
       </div>
 
+      {source ? (
+        <div className="course-source-actions">
+          {sectionPicker}
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={saving}
+            onClick={onDiscardSource}
+          >
+            Отменить добавление
+          </button>
+        </div>
+      ) : null}
       <CourseEditorDialog
         open={settingsOpen}
         title="Параметры урока"
@@ -521,22 +566,7 @@ function LessonEditor({
         onClose={() => setSettingsOpen(false)}
       >
         <div className="course-editor-grid">
-          <label className="course-field">
-            <span>Раздел</span>
-            <select
-              value={targetSection}
-              onChange={(event) => {
-                setTargetSection(event.target.value);
-                onDirty();
-              }}
-            >
-              {sections.map((entry) => (
-                <option key={entry.id} value={entry.id}>
-                  {entry.title}
-                </option>
-              ))}
-            </select>
-          </label>
+          {!source ? sectionPicker : null}
           <label className="course-field">
             <span>Тип урока</span>
             <select
@@ -805,7 +835,11 @@ function CourseEditor({
   onRegisterLeaveGuard,
   onSectionWorkChange,
   onEditorWorkChange,
+  initialAction,
+  onActionOpened,
 }: {
+  readonly initialAction: LessonSource | 'assign' | null;
+  readonly onActionOpened: () => void;
   readonly course: Course;
   readonly unavailableMessage: string | null;
   readonly assignments: readonly LibraryAssignment[];
@@ -818,6 +852,8 @@ function CourseEditor({
   readonly onSectionWorkChange: (value: boolean) => void;
   readonly onEditorWorkChange: (value: boolean) => void;
 }): JSX.Element {
+  const [newLessonSource, setNewLessonSource] = useState<LessonSource | null>(null);
+  const started = useRef(false);
   const [localDirty, setLocalDirty] = useState(false);
   const localDirtyRef = useRef(false);
   const editGeneration = useRef(0);
@@ -1412,6 +1448,7 @@ function CourseEditor({
         localDirtyRef.current = false;
         setLocalDirty(false);
         createdLessonIdRef.current = null;
+        setNewLessonSource(null);
         setNewLessonSectionId(null);
         setSelectedLessonId(result.data.id);
       }
@@ -1620,6 +1657,23 @@ function CourseEditor({
     }
   }
 
+  useEffect(() => {
+    // Wait for the real course outline. Never write a lesson or publish from a list click.
+    if (!initialAction || started.current || !sections || unavailableMessage) return;
+    started.current = true;
+    onActionOpened();
+    if (initialAction === 'assign') {
+      if (canTeach) void showPublished(true);
+    } else if (sections[0]) {
+      setNewLessonSource(initialAction);
+      setNewLessonSectionId(sections[0].id);
+      setSelectedLessonId(null);
+      markDirty();
+    } else {
+      setError('Сначала добавьте раздел, затем выберите задание ещё раз.');
+    }
+  });
+
   return (
     <fieldset disabled={restoreBusy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <section className="course-system course-document-editor" data-testid="course-editor">
@@ -1645,10 +1699,7 @@ function CourseEditor({
                 </span>
               </div>
               <p>
-                {(sections?.length ?? course.sectionCount) +
-                  ' разделов · ' +
-                  lessonCount +
-                  ' уроков'}
+                Разделов {sections?.length ?? course.sectionCount} · Уроков {lessonCount}
               </p>
             </div>
             <Dropdown
@@ -1756,6 +1807,16 @@ function CourseEditor({
               >
                 Предпросмотр
               </button>
+              {canTeach && course.publicationState === 'published' ? (
+                <button
+                  type="button"
+                  className="portal-create-button"
+                  disabled={hasWork || assignBusy || !!unavailableMessage}
+                  onClick={() => void showPublished(true)}
+                >
+                  Назначить классу
+                </button>
+              ) : null}
               {course.publicationState !== 'published' ? (
                 <button
                   type="button"
@@ -1908,7 +1969,7 @@ function CourseEditor({
                   <div className="course-outline-head">
                     <div>
                       <span>Содержание</span>
-                      <small>{lessonCount} уроков</small>
+                      <small>Уроков {lessonCount}</small>
                     </div>
                     <button
                       type="button"
@@ -2179,6 +2240,18 @@ function CourseEditor({
                     sections={sections}
                     sectionId={newLessonSectionId}
                     lesson={null}
+                    source={newLessonSource}
+                    onDiscardSource={() => {
+                      if (!canLeave()) return;
+                      localDirtyRef.current = false;
+                      setLocalDirty(false);
+                      setNewLessonSource(null);
+                      setNewLessonSectionId(null);
+                      createdLessonIdRef.current = null;
+                      setSelectedLessonId(
+                        sections.flatMap((entry) => entry.lessons)[0]?.id ?? null,
+                      );
+                    }}
                     assignments={assignments}
                     onSave={(input) => saveLesson(createdLessonIdRef.current, input)}
                     onDirty={markDirty}
@@ -2205,7 +2278,10 @@ function CourseEditor({
                   <div className="course-workspace-empty">
                     <span aria-hidden="true">＋</span>
                     <h3>Добавьте первый урок</h3>
-                    <p>Материал объясняет тему, а задание открывает практику из вашего банка.</p>
+                    <p>
+                      Добавьте объяснение и выберите готовое задание или создайте новое прямо в
+                      уроке.
+                    </p>
                     <button
                       type="button"
                       className="btn-primary"
@@ -2373,7 +2449,13 @@ export function CoursesPanel({
   onChanged,
   onRegisterLeaveGuard,
   initialCourseId,
+  startCreating = false,
+  lessonSource = null,
+  onSourceConsumed,
 }: {
+  readonly startCreating?: boolean;
+  readonly lessonSource?: LessonSource | null;
+  readonly onSourceConsumed?: () => void;
   readonly assignments: readonly LibraryAssignment[];
   readonly canTeach: boolean;
   readonly onChanged: () => void;
@@ -2383,7 +2465,8 @@ export function CoursesPanel({
   const [courses, setCourses] = useState<Course[] | null>(null);
   const [openId, setOpenId] = useState<string | null>(initialCourseId ?? null);
   const [openSnapshot, setOpenSnapshot] = useState<Course | null>(null);
-  const [courseForm, setCourseForm] = useState<Course | null | 'new'>(null);
+  const [courseForm, setCourseForm] = useState<Course | null | 'new'>(startCreating ? 'new' : null);
+  const [assignOnOpen, setAssignOnOpen] = useState(false);
   const [sharing, setSharing] = useState<Course | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -2401,6 +2484,7 @@ export function CoursesPanel({
   }, []);
   useEffect(() => {
     onRegisterLeaveGuard?.(() => {
+      if (creatingDemo) return false;
       if (formWork) {
         setError('Сохраните настройки курса или явно отмените изменения.');
         return false;
@@ -2408,7 +2492,7 @@ export function CoursesPanel({
       return editorGuard.current?.() ?? true;
     });
     return () => onRegisterLeaveGuard?.(null);
-  }, [formWork, onRegisterLeaveGuard]);
+  }, [formWork, creatingDemo, onRegisterLeaveGuard]);
   useEffect(() => {
     if (!formWork) return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -2490,8 +2574,8 @@ export function CoursesPanel({
     if (creatingDemo) return;
     setCreatingDemo(true);
     const result = await api.ensureDemoCourse();
-    setCreatingDemo(false);
     if (!result.ok) {
+      setCreatingDemo(false);
       setNotice(null);
       setError(result.error.message);
       return;
@@ -2503,6 +2587,7 @@ export function CoursesPanel({
         : 'Демо-курс уже есть в вашей библиотеке.',
     );
     await reload();
+    setCreatingDemo(false);
     setOpenId(result.data.id);
     onChanged();
   }
@@ -2541,7 +2626,15 @@ export function CoursesPanel({
           course={open}
           unavailableMessage={listedOpen ? null : unavailableMessage}
           assignments={assignments}
-          onBack={() => setOpenId(null)}
+          initialAction={assignOnOpen ? 'assign' : lessonSource}
+          onActionOpened={() => {
+            setAssignOnOpen(false);
+            onSourceConsumed?.();
+          }}
+          onBack={() => {
+            setAssignOnOpen(false);
+            setOpenId(null);
+          }}
           onEditCourse={() => setCourseForm(open)}
           onShare={() => setSharing(open)}
           onChanged={() => void reload()}
@@ -2573,52 +2666,69 @@ export function CoursesPanel({
     );
   }
 
+  const createActions = (
+    <>
+      <button
+        type="button"
+        className="portal-create-button"
+        disabled={creatingDemo}
+        onClick={() => setCourseForm('new')}
+      >
+        Создать курс
+      </button>
+      {canTeach && !lessonSource ? (
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={creatingDemo}
+          onClick={() => void ensureDemoCourse()}
+        >
+          {creatingDemo ? 'Добавляем…' : 'Добавить демо-курс'}
+        </button>
+      ) : null}
+    </>
+  );
+
   return (
     <section className="courses-panel">
-      <div className="courses-toolbar">
-        <div className="courses-toolbar-copy">
-          <strong>Ваши курсы</strong>
-          <span>
-            Собирайте уроки и материалы, затем назначайте опубликованный курс классу из редактора.
-          </span>
+      {lessonSource ? (
+        <div className="author-notice">
+          <div>
+            <strong>Добавьте «{lessonSource.title}» в курс</strong>
+            <p>
+              Выберите курс или создайте новый. Версия №{lessonSource.versionNumber} откроется в
+              новом уроке. Проверьте раздел и сохраните урок.
+            </p>
+          </div>
+          <button type="button" className="btn-secondary" onClick={onSourceConsumed}>
+            Отмена
+          </button>
         </div>
-        <div className="courses-toolbar-actions">
-          <button
-            type="button"
-            className={!showArchived ? 'btn-primary' : 'btn-secondary'}
-            aria-pressed={!showArchived}
-            onClick={() => setShowArchived(false)}
-          >
-            Активные
-          </button>
-          <button
-            type="button"
-            className={showArchived ? 'btn-primary' : 'btn-secondary'}
-            aria-pressed={showArchived}
-            onClick={() => setShowArchived(true)}
-          >
-            Архив
-          </button>
-          {canTeach && !showArchived ? (
+      ) : null}
+      <div className="courses-toolbar courses-toolbar-actions">
+        {!lessonSource ? (
+          <div className="author-switch" role="group" aria-label="Список курсов">
             <button
               type="button"
-              className="btn-secondary"
+              aria-pressed={!showArchived}
               disabled={creatingDemo}
-              onClick={() => void ensureDemoCourse()}
+              onClick={() => setShowArchived(false)}
             >
-              {creatingDemo ? 'Добавляем…' : 'Добавить демо-курс'}
+              Активные
             </button>
-          ) : null}
-          {!showArchived ? (
             <button
               type="button"
-              className="portal-create-button"
-              onClick={() => setCourseForm('new')}
+              aria-pressed={showArchived}
+              disabled={creatingDemo}
+              onClick={() => setShowArchived(true)}
             >
-              Создать курс
+              Архив
             </button>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
+        {!showArchived && visibleCourses.length > 0 ? (
+          <div className="author-actions">{createActions}</div>
+        ) : null}
       </div>
 
       {notice ? (
@@ -2627,42 +2737,42 @@ export function CoursesPanel({
         </p>
       ) : null}
       {error ? (
-        <p className="form-error" role="alert">
+        <div className="author-notice is-error" role="alert">
           {error}
-        </p>
+          <button type="button" className="btn-secondary" onClick={() => void reload()}>
+            Обновить список
+          </button>
+        </div>
       ) : null}
 
       {courses === null ? (
         <p role="status">Загружаем курсы…</p>
       ) : visibleCourses.length === 0 ? (
-        <div className="course-list-empty">
-          <span aria-hidden="true">＋</span>
-          <div>
-            <h3>{showArchived ? 'Архив пуст' : 'Создайте первый курс'}</h3>
-            <p>
-              {showArchived
-                ? 'Архивированные курсы появятся здесь.'
-                : 'Разделы задают порядок, уроки объединяют объяснение и практику.'}
-            </p>
-          </div>
-          {!showArchived ? (
-            <div className="course-list-empty-actions">
-              {canTeach ? (
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={creatingDemo}
-                  onClick={() => void ensureDemoCourse()}
-                >
-                  {creatingDemo ? 'Добавляем…' : 'Посмотреть готовый пример'}
-                </button>
-              ) : null}
-              <button type="button" className="btn-primary" onClick={() => setCourseForm('new')}>
-                Создать свой курс
-              </button>
-            </div>
-          ) : null}
-        </div>
+        error ? null : showArchived ? (
+          <AuthoringStart
+            kind="course"
+            title="Архив пуст"
+            description="Здесь можно восстановить курсы, которые вы убрали из активных."
+          >
+            <button type="button" className="btn-secondary" onClick={() => setShowArchived(false)}>
+              К активным курсам
+            </button>
+          </AuthoringStart>
+        ) : (
+          <AuthoringStart
+            kind="course"
+            title={lessonSource ? 'Пока нет активных курсов' : 'Создайте первый курс'}
+            description={
+              lessonSource
+                ? 'Начните курс с выбранного задания.'
+                : canTeach
+                  ? 'Соберите уроки из объяснений и заданий или добавьте готовый демо-курс. Он появится в списке опубликованным.'
+                  : 'Объедините материалы и практику в уроки, затем распределите их по разделам.'
+            }
+          >
+            {createActions}
+          </AuthoringStart>
+        )
       ) : (
         <ul className="courses-list" data-testid="courses-list">
           {visibleCourses.map((course) => (
@@ -2670,7 +2780,7 @@ export function CoursesPanel({
               <button
                 type="button"
                 className="course-row-main"
-                disabled={showArchived}
+                disabled={showArchived || creatingDemo}
                 onClick={() => setOpenId(course.id)}
               >
                 <span className="course-row-mark" aria-hidden="true">
@@ -2687,11 +2797,11 @@ export function CoursesPanel({
                 <span className="course-row-stats">
                   <span>
                     <strong>{course.sectionCount}</strong>
-                    <small>разделов</small>
+                    <small>Разделы</small>
                   </span>
                   <span>
                     <strong>{course.lessonCount}</strong>
-                    <small>уроков</small>
+                    <small>Уроки</small>
                   </span>
                   <span className="course-row-visibility">
                     {visibilityLabel(course.visibility)}
@@ -2713,58 +2823,76 @@ export function CoursesPanel({
                 </button>
               ) : (
                 <>
-                  <button
-                    type="button"
-                    className="btn-secondary course-open-button"
-                    onClick={() => setOpenId(course.id)}
-                  >
-                    Открыть
-                  </button>
-                  <Dropdown
-                    className="course-row-menu"
-                    ariaLabel={'Ещё: ' + course.title}
-                    label={<span aria-hidden="true">•••</span>}
-                  >
-                    {(close) => (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            close();
-                            setCourseForm(course);
-                          }}
-                        >
-                          Настройки
-                        </button>
-                        {canTeach ? (
+                  <div className="author-actions">
+                    <button
+                      type="button"
+                      className="btn-secondary course-open-button"
+                      disabled={creatingDemo}
+                      onClick={() => setOpenId(course.id)}
+                    >
+                      {lessonSource ? 'Добавить урок' : 'Открыть'}
+                    </button>
+                    {canTeach && !lessonSource && course.publishedVersion ? (
+                      <button
+                        type="button"
+                        className="portal-create-button"
+                        disabled={creatingDemo}
+                        onClick={() => {
+                          setAssignOnOpen(true);
+                          setOpenId(course.id);
+                        }}
+                      >
+                        Назначить классу
+                      </button>
+                    ) : null}
+                  </div>
+                  {!lessonSource && !creatingDemo ? (
+                    <Dropdown
+                      className="course-row-menu"
+                      ariaLabel={'Ещё: ' + course.title}
+                      label={<span aria-hidden="true">•••</span>}
+                    >
+                      {(close) => (
+                        <>
                           <button
                             type="button"
                             onClick={() => {
                               close();
-                              setSharing(course);
+                              setCourseForm(course);
                             }}
                           >
-                            Кому видно
+                            Настройки
                           </button>
-                        ) : null}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            close();
-                            if (!window.confirm('Архивировать курс «' + course.title + '»?'))
-                              return;
+                          {canTeach ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                close();
+                                setSharing(course);
+                              }}
+                            >
+                              Кому видно
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              close();
+                              if (!window.confirm('Архивировать курс «' + course.title + '»?'))
+                                return;
 
-                            void act(
-                              () => api.archiveCourse(course.id, true, course.draftRevision),
-                              'Курс «' + course.title + '» перемещён в архив.',
-                            );
-                          }}
-                        >
-                          Архивировать
-                        </button>
-                      </>
-                    )}
-                  </Dropdown>
+                              void act(
+                                () => api.archiveCourse(course.id, true, course.draftRevision),
+                                'Курс «' + course.title + '» перемещён в архив.',
+                              );
+                            }}
+                          >
+                            Архивировать
+                          </button>
+                        </>
+                      )}
+                    </Dropdown>
+                  ) : null}
                 </>
               )}
             </li>

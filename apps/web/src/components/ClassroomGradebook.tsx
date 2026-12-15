@@ -808,6 +808,8 @@ function AssignedClassroomGradebook({
     : source
       ? new URLSearchParams({ classwork: source.assignmentId })
       : null;
+  const fromReviews =
+    !!source && new URLSearchParams(window.location.hash.split('?')[1]).get('from') === 'reviews';
   function closeWork() {
     setOpened(null);
     if (openedFrom.current?.isConnected) openedFrom.current.focus();
@@ -852,22 +854,24 @@ function AssignedClassroomGradebook({
           <button onClick={() => void reload()}>Повторить</button>
         </p>
       ) : null}
-      <label>
-        Найти ученика{' '}
-        <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
-      </label>
-      <label>
-        Курс в журнале{' '}
-        <select value={course} onChange={(e) => setCourse(e.target.value)}>
-          <option value="">Все работы</option>
-          <option value="direct">Отдельные задания</option>
-          {courses.map(([id, title]) => (
-            <option key={id} value={id}>
-              {title}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="gradebook-filters">
+        <label>
+          Найти ученика{' '}
+          <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </label>
+        <label>
+          Курс в журнале{' '}
+          <select value={course} onChange={(e) => setCourse(e.target.value)}>
+            <option value="">Все работы</option>
+            <option value="direct">Отдельные задания</option>
+            {courses.map(([id, title]) => (
+              <option key={id} value={id}>
+                {title}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
       {!showQueue && columnsPreference && columns.length ? (
         <details className="gradebook-column-picker">
           <summary>
@@ -1022,8 +1026,18 @@ function AssignedClassroomGradebook({
         </div>
       )}
       {opened ? (
-        <div ref={detailRef} className="gradebook-detail-target" tabIndex={-1}>
-          {returnParams ? (
+        <div
+          ref={detailRef}
+          className={
+            fromReviews ? 'gradebook-detail-target from-reviews' : 'gradebook-detail-target'
+          }
+          tabIndex={-1}
+        >
+          {fromReviews ? (
+            <a className="classroom-back" href="#/challenges?view=review">
+              ← К работам на проверку
+            </a>
+          ) : returnParams ? (
             <a
               className="classroom-back"
               href={`#/classrooms/${encodeURIComponent(classroomId)}?${returnParams}`}

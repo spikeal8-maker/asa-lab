@@ -7,6 +7,7 @@ import {
   type CatalogueEntry,
   type ModuleSummary,
 } from '../api';
+import { AuthoringStart } from './AuthoringStart';
 import { CLASSROOM_AGE_OPTIONS } from './ClassroomFields';
 import { LessonBlocks } from './LessonBlocks';
 import { AssignmentView } from './AssignmentView';
@@ -27,9 +28,15 @@ import './courses-panel.css';
 export function CataloguePanel({
   modules,
   onTaken,
+  onCreateAssignment,
+  onCreateCourse,
+  onOpenBank,
   onRegisterLeaveGuard,
 }: {
   readonly modules: readonly ModuleSummary[];
+  readonly onCreateAssignment?: () => void;
+  readonly onCreateCourse?: () => void;
+  readonly onOpenBank?: (() => void) | undefined;
   readonly onTaken: (kind: 'course' | 'assignment', receipt: CatalogueCopyReceipt) => void;
   readonly onRegisterLeaveGuard?: (guard: (() => boolean) | null) => void;
 }): JSX.Element {
@@ -82,14 +89,20 @@ export function CataloguePanel({
     setPreview(entry);
   }
 
-  const reload = useCallback(async () => {
-    const result = await api.catalogue();
-    setItems(result.ok ? result.data.items : []);
-  }, []);
-
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
-    void reload();
-  }, [reload]);
+    let active = true;
+    setLoadError(null);
+    void api.catalogue().then((result) => {
+      if (!active) return;
+      if (result.ok) setItems(result.data.items);
+      else setLoadError(result.error.message || 'Не удалось загрузить библиотеку.');
+    });
+    return () => {
+      active = false;
+    };
+  }, [retry]);
 
   useEffect(() => {
     if (!preview || preview.kind !== 'course') {
@@ -207,44 +220,55 @@ export function CataloguePanel({
 
   return (
     <section className="catalogue-panel">
-      <p className="catalogue-intro">
-        Чужие курсы и задания, открытые вам: вашей школой, лично вам или всей платформе. Забранное
-        становится вашей копией — автор правит своё, вы своё.
-      </p>
-
-      <div className="library-filters">
-        <label className="library-search">
-          <span className="sr-only">Поиск в каталоге</span>
-          <input
-            type="search"
-            placeholder="Поиск по названию, описанию или автору"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        </label>
-        <label>
-          <span className="sr-only">Что показывать</span>
-          <select
-            value={kindFilter}
-            onChange={(event) => setKindFilter(event.target.value as '' | 'course' | 'assignment')}
-          >
-            <option value="">Курсы и задания</option>
-            <option value="course">Только курсы</option>
-            <option value="assignment">Только задания</option>
-          </select>
-        </label>
-        <label>
-          <span className="sr-only">Возраст</span>
-          <select value={ageFilter} onChange={(event) => setAgeFilter(event.target.value)}>
-            <option value="">Любой возраст</option>
-            {CLASSROOM_AGE_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+      {onOpenBank ? (
+        <div className="author-actions">
+          <button type="button" className="btn-secondary" onClick={onOpenBank}>
+            Мой банк заданий
+          </button>
+        </div>
+      ) : null}
+      {items?.length ? (
+        <>
+          <p className="catalogue-intro">
+            Материалы коллег. Сохраните копию, чтобы изменить её для своего класса.
+          </p>
+          <div className="library-filters">
+            <label className="library-search">
+              <span className="sr-only">Поиск в каталоге</span>
+              <input
+                type="search"
+                placeholder="Поиск по названию, описанию или автору"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </label>
+            <label>
+              <span className="sr-only">Что показывать</span>
+              <select
+                value={kindFilter}
+                onChange={(event) =>
+                  setKindFilter(event.target.value as '' | 'course' | 'assignment')
+                }
+              >
+                <option value="">Курсы и задания</option>
+                <option value="course">Только курсы</option>
+                <option value="assignment">Только задания</option>
+              </select>
+            </label>
+            <label>
+              <span className="sr-only">Возраст</span>
+              <select value={ageFilter} onChange={(event) => setAgeFilter(event.target.value)}>
+                <option value="">Любой возраст</option>
+                {CLASSROOM_AGE_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </>
+      ) : null}
 
       {notice ? (
         <p className="notice-success" role="status">
@@ -266,16 +290,50 @@ export function CataloguePanel({
         </button>
       ) : null}
 
-      {items === null ? (
-        <p role="status">Загружаем каталог…</p>
-      ) : visible.length === 0 ? (
-        <div className="classroom-roster-empty">
-          <h3>{needle ? 'Ничего не найдено' : 'Каталог пока пуст'}</h3>
-          <p>
-            Здесь появится то, чем поделятся коллеги. Вы тоже можете открыть свой курс школе или
-            всей платформе — в карточке курса есть «Кому видно».
-          </p>
+      {loadError ? (
+        <div className="author-notice is-error" role="alert">
+          {loadError}
+          <button type="button" className="btn-secondary" onClick={() => setRetry((n) => n + 1)}>
+            Повторить загрузку
+          </button>
         </div>
+      ) : items === null ? (
+        <p role="status">Загружаем каталог…</p>
+      ) : items.length === 0 ? (
+        <AuthoringStart
+          kind="library"
+          title="Коллеги пока не поделились материалами"
+          description="Здесь появятся доступные вам курсы и задания. Свой курс можно открыть коллегам после публикации в меню «Кому видно»."
+        >
+          {onCreateAssignment ? (
+            <button type="button" className="portal-create-button" onClick={onCreateAssignment}>
+              Создать задание
+            </button>
+          ) : null}
+          {onCreateCourse ? (
+            <button type="button" className="btn-secondary" onClick={onCreateCourse}>
+              Создать курс
+            </button>
+          ) : null}
+        </AuthoringStart>
+      ) : visible.length === 0 ? (
+        <AuthoringStart
+          kind="library"
+          title="Ничего не найдено"
+          description="Попробуйте другое название, тип материала или возраст."
+        >
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => {
+              setSearch('');
+              setKindFilter('');
+              setAgeFilter('');
+            }}
+          >
+            Сбросить фильтры
+          </button>
+        </AuthoringStart>
       ) : (
         <ul className="catalogue-list" data-testid="catalogue-list">
           {visible.map((entry) => (
