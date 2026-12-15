@@ -3,7 +3,9 @@ import { api, type TeacherHomeAttention as Attention } from '../api';
 import { PortalLink } from './PortalLink';
 import './teacher-home-attention.css';
 
-export function TeacherHomeAttention(): JSX.Element {
+export function TeacherHomeAttention({
+  reviewsOnly = false,
+}: { readonly reviewsOnly?: boolean } = {}): JSX.Element {
   const [data, setData] = useState<Attention | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -32,6 +34,7 @@ export function TeacherHomeAttention(): JSX.Element {
     ...(data?.reviews ?? []).map((item) => {
       const query = new URLSearchParams({ assignment: item.assignmentId, learner: item.seatId });
       if (item.attemptId) query.set('attempt', item.attemptId);
+      if (reviewsOnly) query.set('from', 'reviews');
       return {
         key: item.key,
         href: `#/classrooms/${encodeURIComponent(item.classroomId)}?${query}`,
@@ -39,13 +42,46 @@ export function TeacherHomeAttention(): JSX.Element {
         context: `Проверить работу · ${item.classroomTitle}`,
       };
     }),
-    ...(data?.joinRequests ?? []).map((item) => ({
+    ...(reviewsOnly ? [] : (data?.joinRequests ?? [])).map((item) => ({
       key: item.id,
       href: `#/classrooms/${encodeURIComponent(item.classroomId)}?joinRequest=${encodeURIComponent(item.id)}`,
       title: item.learnerName,
       context: `Рассмотреть заявку · ${item.classroomTitle}`,
     })),
   ];
+  if (reviewsOnly) {
+    return (
+      <section className="author-reviews" aria-label="Работы на проверку">
+        <header className="author-actions">
+          <h2>Работы на проверку{data && !error ? ` · ${actions.length}` : ''}</h2>
+          <button type="button" className="btn-secondary" onClick={() => setReload((n) => n + 1)}>
+            Обновить
+          </button>
+        </header>
+        {error ? (
+          <p role="alert">{error}</p>
+        ) : !data ? (
+          <p role="status">Загружаем работы…</p>
+        ) : actions.length ? (
+          <ul className="authored-assignment-rows">
+            {actions.map((item) => (
+              <li key={item.key}>
+                <PortalLink className="author-review" href={item.href}>
+                  <strong>{item.title}</strong>
+                  <span>{item.context} →</span>
+                </PortalLink>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p>
+            Пока нет работ, которые нужно проверить.{' '}
+            <PortalLink href="#/classrooms">Открыть классы</PortalLink>
+          </p>
+        )}
+      </section>
+    );
+  }
   return (
     <section className="teacher-home-attention" aria-labelledby="teacher-attention-title">
       <header>
