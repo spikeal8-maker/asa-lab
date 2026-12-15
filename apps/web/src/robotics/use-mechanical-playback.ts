@@ -395,37 +395,67 @@ export function useMechanicalPlayback(
   useLayoutEffect(() => {
     if (!active) return;
     const data = input.current;
+    const hardware = new Set<string>();
+    const keyboard = JSON.stringify(lessonGraph(source) ?? {}).includes('lesson_key_pressed');
+    let pad: string[] = [];
+    const sync = () => {
+      data.keys.clear();
+      for (const key of hardware) data.keys.add(key);
+      for (const key of pad) data.keys.add(key);
+    };
+    const screen = (e: Event) => {
+      pad = (e as CustomEvent<string[]>).detail;
+      sync();
+    };
     const down = (e: KeyboardEvent) => {
       if (
         e.target instanceof HTMLElement &&
-        e.target.closest('input,textarea,select,[contenteditable=true]')
+        e.target.closest(
+          'input,textarea,select,[contenteditable=true],.studio-field-pad,dialog,[role=dialog]',
+        )
       )
         return;
-      if (['ArrowLeft', 'ArrowUp', 'ArrowDown', 'ArrowRight', 'Space'].includes(e.code))
-        data.keys.add(e.code);
+      if (['ArrowLeft', 'ArrowUp', 'ArrowDown', 'ArrowRight', 'Space'].includes(e.code)) {
+        if (
+          keyboard &&
+          !(e.code === 'Space' && e.target instanceof HTMLElement && e.target.closest('button'))
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        hardware.add(e.code);
+        sync();
+      }
     };
     const up = (e: KeyboardEvent) => {
-      data.keys.delete(e.code);
+      hardware.delete(e.code);
+      sync();
     };
     const pointer = (e: Event) => {
       data.pointer = (e as CustomEvent<LessonInput['pointer']>).detail ?? undefined;
     };
     const clear = () => {
-      data.keys.clear();
+      hardware.clear();
+      pad = [];
+      sync();
       data.pointer = undefined;
     };
-    window.addEventListener('keydown', down);
+    window.addEventListener('studio-field-keys', screen);
+    document.addEventListener('visibilitychange', clear);
+    window.addEventListener('keydown', down, true);
     window.addEventListener('keyup', up);
     window.addEventListener('blur', clear);
     window.addEventListener('studio-field-pointer', pointer);
     return () => {
       clear();
-      window.removeEventListener('keydown', down);
+      window.removeEventListener('studio-field-keys', screen);
+      document.removeEventListener('visibilitychange', clear);
+      window.removeEventListener('keydown', down, true);
       window.removeEventListener('keyup', up);
       window.removeEventListener('blur', clear);
       window.removeEventListener('studio-field-pointer', pointer);
     };
-  }, [active]);
+  }, [active, source]);
   const frame = useRef(0);
   const launched = useRef<RoboticsProject>();
   const stop = useCallback(() => {

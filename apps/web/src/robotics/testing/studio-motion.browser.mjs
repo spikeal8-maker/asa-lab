@@ -191,6 +191,8 @@ try {
     const dialog = p.getByRole('dialog', { name: 'Датчики и приводы' });
     assert.match(await dialog.innerText(), /Момент на валу/);
     assert.match(await dialog.innerText(), /35°/);
+    assert.match(await dialog.innerText(), /Нагрузка на колесо/);
+    assert.match(await dialog.innerText(), /Тяга \/ предел/);
     assert.match(await dialog.innerText(), /S2/);
     await button('Закрыть показания').click();
     await nav('Робот');
@@ -262,6 +264,25 @@ try {
     await button('Сбросить').click();
     await p.setViewportSize({ width: 1440, height: 900 });
     await nav('Поле');
+    for (const vw of [1440, 390, 320]) {
+      await p.setViewportSize({ width: vw, height: vw === 1440 ? 900 : 760 });
+      const toggle = button('Экранные клавиши');
+      await toggle.click();
+      const upKey = p
+        .getByRole('group', { name: 'Управление программой' })
+        .getByRole('button', { name: 'Вверх', exact: true });
+      const rect = await upKey.boundingBox();
+      assert.ok(rect && rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= vw);
+      await upKey.click();
+      await upKey.focus();
+      await p.keyboard.down('Enter');
+      assert.equal(await upKey.getAttribute('aria-pressed'), 'true');
+      await p.keyboard.up('Enter');
+      assert.equal(await upKey.getAttribute('aria-pressed'), 'false');
+      await p.keyboard.press('Escape');
+      await upKey.waitFor({ state: 'hidden' });
+    }
+    await p.setViewportSize({ width: 1440, height: 900 });
     const cube = (id, xMeters) => ({
       id,
       kind: 'box',

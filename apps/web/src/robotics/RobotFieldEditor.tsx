@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import './studio-field.css';
 import { StudioFieldThumbnail } from './StudioFieldThumbnail';
 import { FieldPanelIcon } from './FieldPanelIcon';
+import { StudioFieldPad } from './StudioFieldPad';
 import { StudioIcon } from './StudioIcon';
 import {
   CatalogPreview,
@@ -2705,6 +2706,9 @@ export function RobotFieldEditor({
                 </span>
               </div>
             ) : null}
+            {active && studioMode && !drawingStroke && (!observation || running) && (
+              <StudioFieldPad running={running} />
+            )}
             {active && !running && drawingStroke && (
               <div className="studio-finish-stroke" role="group" aria-label="Рисование на поле">
                 {tool === 'line' && (
