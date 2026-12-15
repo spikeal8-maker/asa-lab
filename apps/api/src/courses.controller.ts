@@ -567,6 +567,7 @@ export class CoursesController {
     sql: string,
     values: unknown[],
     includeRevision = false,
+    requireCompleteMove = false,
   ) {
     if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 1) {
       throw new HttpException(
@@ -591,6 +592,12 @@ export class CoursesController {
           409,
         );
       const result = await client.query(sql, values);
+      if (requireCompleteMove && result.rows[0]?.ok !== true) {
+        throw new HttpException(
+          error('move_conflict', 'Не удалось переместить элемент. Обновите структуру курса.'),
+          409,
+        );
+      }
       const revision = includeRevision
         ? await client.query('SELECT course_draft_revision($1,$2) AS draft_revision', [
             context.principalId,
@@ -1389,6 +1396,42 @@ export class CoursesController {
     return { id, draftRevision: Number(result.draftRevision) };
   }
 
+  private async moveDraftNode(
+    context: ActiveContext,
+    courseId: string,
+    nodeId: string,
+    kind: 'section' | 'lesson',
+    rawBody: unknown,
+  ) {
+    const shape = checkBodyShape(rawBody, ['delta', 'expectedRevision']);
+    if (!shape.ok) throw new HttpException(error('validation_error', shape.message), 400);
+    const delta = shape.body['delta'];
+    if (
+      typeof delta !== 'number' ||
+      !Number.isInteger(delta) ||
+      delta === 0 ||
+      Math.abs(delta) > 100
+    )
+      throw new HttpException(
+        error('validation_error', 'Переместите элемент на расстояние от 1 до 100 позиций.'),
+        400,
+      );
+    // Reuse the authorized single-step writes under one revision lock. A
+    // missing neighbour aborts the transaction, including all earlier swaps.
+    await this.draftMutation(
+      context,
+      courseId,
+      shape.body['expectedRevision'],
+      kind === 'section'
+        ? 'SELECT bool_and(course_section_move($1,$2,$3,$4)) AS ok FROM generate_series(1,$5::integer)'
+        : 'SELECT bool_and(course_lesson_move($1,$2,$3,$4)) AS ok FROM generate_series(1,$5::integer)',
+      [context.principalId, courseId, nodeId, Math.sign(delta), Math.abs(delta)],
+      false,
+      true,
+    );
+    return { ok: true };
+  }
+
   @Post('courses/:courseId/sections/:sectionId/move')
   async moveSection(
     @Req() request: FastifyRequest,
@@ -1399,17 +1442,7 @@ export class CoursesController {
     const context = await this.requireAuthor(request);
     this.requireUuid(courseId, 'course');
     this.requireUuid(sectionId, 'section');
-    const shape = checkBodyShape(rawBody, ['delta', 'expectedRevision']);
-    if (!shape.ok) throw new HttpException(error('validation_error', shape.message), 400);
-    const delta = shape.ok && Number(shape.body['delta']) < 0 ? -1 : 1;
-    const result = await this.draftMutation(
-      context,
-      courseId,
-      shape.body['expectedRevision'],
-      'SELECT course_section_move($1, $2, $3, $4) AS ok',
-      [context.principalId, courseId, sectionId, delta],
-    );
-    return { ok: (result.rows[0] as { ok: boolean } | undefined)?.ok === true };
+    return this.moveDraftNode(context, courseId, sectionId, 'section', rawBody);
   }
 
   @Post('courses/:courseId/sections/:sectionId/duplicate')
@@ -1674,17 +1707,7 @@ export class CoursesController {
     const context = await this.requireAuthor(request);
     this.requireUuid(courseId, 'course');
     this.requireUuid(lessonId, 'lesson');
-    const shape = checkBodyShape(rawBody, ['delta', 'expectedRevision']);
-    if (!shape.ok) throw new HttpException(error('validation_error', shape.message), 400);
-    const delta = shape.ok && Number(shape.body['delta']) < 0 ? -1 : 1;
-    const result = await this.draftMutation(
-      context,
-      courseId,
-      shape.body['expectedRevision'],
-      'SELECT course_lesson_move($1, $2, $3, $4) AS ok',
-      [context.principalId, courseId, lessonId, delta],
-    );
-    return { ok: (result.rows[0] as { ok: boolean } | undefined)?.ok === true };
+    return this.moveDraftNode(context, courseId, lessonId, 'lesson', rawBody);
   }
 
   @Post('courses/:courseId/lessons/:lessonId/duplicate')

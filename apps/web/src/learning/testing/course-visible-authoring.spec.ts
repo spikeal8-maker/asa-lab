@@ -457,6 +457,30 @@ it('does not add a practice after navigating away while its selection is pending
   expect(change).not.toHaveBeenCalled();
 });
 
+it('moves a lesson block to the end without rewriting its identity or reacting to external drops', async () => {
+  const change = vi.fn();
+  const blocks = ['A', 'B', 'C'].map((id) => ({ id, type: 'paragraph' as const, text: id }));
+  await mount(createElement(LessonBlockEditor, { blocks, activities: [], onChange: change }));
+  const dispatch = (node: Element, type: string) =>
+    node.dispatchEvent(
+      Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+        dataTransfer: { setData: vi.fn() },
+      }),
+    );
+  const target = container!.querySelector('[data-course-block-id="C"]')!;
+  await act(async () => {
+    dispatch(target, 'drop');
+  });
+  expect(change).not.toHaveBeenCalled();
+  await act(async () => {
+    dispatch(container!.querySelector('.lesson-block-grip')!, 'dragstart');
+    dispatch(target, 'dragover');
+    dispatch(target, 'drop');
+  });
+  expect(change).toHaveBeenCalledTimes(1);
+  expect(change).toHaveBeenCalledWith([blocks[1], blocks[2], blocks[0]]);
+  expect(blocks.map(({ id }) => id)).toEqual(['A', 'B', 'C']);
+});
 it('keeps an already open add-content menu disabled when the lesson reaches its block limit', async () => {
   const change = vi.fn();
   const blocks = Array.from({ length: 40 }, (_, index) => ({
@@ -539,6 +563,55 @@ it('uses the current editor callback when a practice selection resolves after an
   });
   expect(stale).not.toHaveBeenCalled();
   expect(current).toHaveBeenCalledWith(versionId, 'Exact Electronics');
+});
+
+it('retry in a multi-class course preserves the failed request and never duplicates success', async () => {
+  vi.spyOn(api, 'listClassrooms').mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: {
+      items: [
+        { id: 'one', title: '5А', archivedAt: null } as never,
+        { id: 'two', title: '5Б', archivedAt: null } as never,
+      ],
+      meta: { total: 2 },
+    },
+  });
+  const assign = vi
+    .spyOn(api, 'assignCourseToClassroom')
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { runId: 'a', versionNumber: 1, reused: false },
+    })
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { runId: 'b', versionNumber: 1, reused: true },
+    });
+  const attempt: CourseAssignAttempt = { classroomId: 'one', dueDate: '' };
+  await mount(
+    createElement(CourseAssignDialog, {
+      courseId: 'course',
+      version,
+      attempt,
+      onClose: vi.fn(),
+      onBusyChange: vi.fn(),
+    }),
+  );
+  await act(async () =>
+    container!.querySelector<HTMLInputElement>('.course-batch-picker input')!.click(),
+  );
+  await act(async () => button('Назначить').click());
+  expect(attempt.completed).toBeUndefined();
+  expect(container!.textContent).toContain('Назначено классов: 1 из 2');
+  await act(async () => button('Повторить назначение').click());
+  expect(assign.mock.calls.map((call) => call[0])).toEqual(['one', 'two', 'two']);
+  expect(assign.mock.calls[0]?.[3]?.requestId).not.toBe(assign.mock.calls[1]?.[3]?.requestId);
+  expect(assign.mock.calls[1]).toEqual(assign.mock.calls[2]);
+  expect(container!.textContent).toContain('Назначено классов: 2 из 2');
+  expect(container!.querySelectorAll('.course-delivery-status a')).toHaveLength(2);
 });
 
 it('starts an explicit second assignment of the same version only after a confirmed success with a fresh request ID', async () => {

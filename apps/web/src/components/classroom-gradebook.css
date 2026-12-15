@@ -1,3 +1,77 @@
+.course-practice-summary {
+  border: 1px solid var(--border);
+  padding: 12px 16px;
+  border-radius: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.course-practice-summary summary {
+  font-weight: 600;
+  color: #155d89;
+  cursor: pointer;
+}
+.course-practice-summary ul {
+  padding: 0;
+  margin-bottom: 0;
+}
+.course-practice-summary li {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  border-top: 1px solid var(--border);
+  padding: 10px 0;
+  font-size: 14px;
+}
+.course-practice-summary li strong {
+  flex: 1 1 200px;
+}
+.course-review-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  min-width: 0;
+  background: #f2f7fc;
+  border: 1px solid #d8e6f0;
+  border-radius: 14px;
+  padding: 14px;
+  margin: 10px 0;
+  color: #1b394f;
+}
+.course-review-navigation strong {
+  flex: 1 0 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.course-review-navigation label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  flex: 1 1 190px;
+  min-width: 0;
+  font-size: 13px;
+}
+.course-review-navigation select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.course-review-navigation button,
+.gradebook-filters > button {
+  white-space: normal;
+  max-width: 100%;
+}
+@media (max-width: 580px) {
+  .course-review-navigation button {
+    flex: 1 1 120px;
+    font-size: 13px;
+    padding: 9px 5px;
+  }
+  .course-review-navigation label {
+    flex-basis: 100%;
+  }
+}
 .gradebook-panel {
   display: grid;
   min-width: 0;

@@ -4663,7 +4663,13 @@ paths:
                           'properties':
                             {
                               'expectedRevision': { 'type': 'integer', 'minimum': 1 },
-                              'delta': { 'type': 'integer', 'enum': [-1, 1] },
+                              'delta':
+                                {
+                                  'type': 'integer',
+                                  'minimum': -100,
+                                  'maximum': 100,
+                                  'not': { 'enum': [0] },
+                                },
                             },
                           'required': ['expectedRevision', 'delta'],
                         },
@@ -4891,7 +4897,13 @@ paths:
                           'properties':
                             {
                               'expectedRevision': { 'type': 'integer', 'minimum': 1 },
-                              'delta': { 'type': 'integer', 'enum': [-1, 1] },
+                              'delta':
+                                {
+                                  'type': 'integer',
+                                  'minimum': -100,
+                                  'maximum': 100,
+                                  'not': { 'enum': [0] },
+                                },
                             },
                           'required': ['expectedRevision', 'delta'],
                         },

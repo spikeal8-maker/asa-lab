@@ -37,6 +37,9 @@ export interface TaskImageSelection {
 }
 
 const taskFileTypes: Readonly<Record<string, string>> = {
+  mp3: 'audio/mpeg',
+  mp4: 'video/mp4',
+  wav: 'audio/wav',
   pdf: 'application/pdf',
   txt: 'text/plain',
   ino: 'text/plain',
@@ -54,6 +57,7 @@ function TaskFile({ block }: { readonly block: Extract<SafeTaskBlock, { type: 'f
   const [loading, setLoading] = useState(false);
   const extension = block.name.split('.').at(-1)?.toLowerCase() ?? '';
   const isPdf = extension === 'pdf';
+  const [failedPlayer, setFailedPlayer] = useState<string | null>(null);
   const src =
     block.src?.startsWith('/api/learning/activities/') === true ||
     block.src?.startsWith('/api/class-join/course-runs/') === true ||
@@ -88,6 +92,32 @@ function TaskFile({ block }: { readonly block: Extract<SafeTaskBlock, { type: 'f
   return (
     <div className="task-block-file">
       <span className="task-block-file-name">{block.name}</span>
+      {extension === 'mp4' || extension === 'mp3' || extension === 'wav' ? (
+        <div className="course-inline-media">
+          {failedPlayer === src ? (
+            <p role="status">Браузер не смог воспроизвести запись. Можно скачать файл.</p>
+          ) : extension === 'mp4' ? (
+            <video
+              key={src}
+              controls
+              playsInline
+              preload="none"
+              src={src}
+              aria-label={block.name}
+              onError={() => setFailedPlayer(src)}
+            />
+          ) : (
+            <audio
+              key={src}
+              controls
+              preload="none"
+              src={src}
+              aria-label={block.name}
+              onError={() => setFailedPlayer(src)}
+            />
+          )}
+        </div>
+      ) : null}
       <span className="account-hint">{extension.toUpperCase()}</span>
       <button
         type="button"

@@ -14,6 +14,16 @@ import { FrozenProjectPreview } from './ClassroomSubmittedProjectPreview';
 import { ClassroomPrivateCopyAction } from './ClassroomPrivateCopyAction';
 import { LegacyLearningReview } from './LegacyLearningReview';
 import { useLearningDestination } from '../learning/use-learning-destination';
+import {
+  courseJournalCsv,
+  courseJournalXlsx,
+  practiceSummary,
+  downloadCourseJournal,
+  reviewFilters,
+  reviewNeighbours,
+  reviewState,
+  type ReviewFilter,
+} from '../learning/course-journal';
 import './classroom-gradebook.css';
 import { ManualClassroomJournal } from './ManualClassroomJournal';
 import { useJournalMatrix } from './use-journal-matrix';
@@ -42,7 +52,9 @@ const POLICIES: Record<string, string> = {
   teacher_selected: 'выбор преподавателя',
 };
 function stateLabel(item: GradebookEntry) {
-  return item.canonicalState?.flags.includes('legacy_unresolved') ? 'Сдано' : LABELS[item.state];
+  return item.canonicalState?.flags.includes('legacy_unresolved')
+    ? 'Сдано'
+    : (LABELS[item.state] ?? 'Статус уточняется');
 }
 function score(item: GradebookEntry) {
   if (item.displayGrade) return item.displayGrade;
@@ -57,6 +69,7 @@ export function ReviewDetail({
   item,
   readOnly,
   pinned,
+  navigationGuard,
   onChanged,
   onClose,
 }: {
@@ -64,6 +77,7 @@ export function ReviewDetail({
   item: Pick<GradebookEntry, 'assignmentId' | 'seatId' | 'displayLabel' | 'assignmentTitle'>;
   readOnly: boolean;
   pinned?: ObservationProjectReview;
+  navigationGuard?: { current: (() => boolean) | null };
   onChanged?: (() => Promise<void>) | undefined;
   onClose: () => void;
 }) {
@@ -202,6 +216,22 @@ export function ReviewDetail({
     attempt?.state === 'closed' && latest !== null && latest.decision !== 'changes_requested';
   const canReview = attempt && (['submitted', 'evaluating'].includes(attempt.state) || terminal);
   const numeric = Number(points);
+  useEffect(() => {
+    if (!navigationGuard) return;
+    navigationGuard.current = () => {
+      if (busy) return false;
+      const changed =
+        canReview &&
+        frozen &&
+        (feedback !== (latest?.feedback ?? '') ||
+          reason !== '' ||
+          points !== (latest?.points == null ? '' : String(latest.points)));
+      return !changed || window.confirm('Перейти без сохранения оценки и отзыва?');
+    };
+    return () => {
+      navigationGuard.current = null;
+    };
+  });
   return (
     <section className="gradebook-detail" aria-label="Проверка сдачи">
       <header>
@@ -589,6 +619,10 @@ function AssignedClassroomGradebook({
   const [error, setError] = useState<string | null>(null);
   const [opened, setOpened] = useState<GradebookEntry | null>(null);
   const [detailEpoch, setDetailEpoch] = useState(0);
+  const reviewGuard = useRef<(() => boolean) | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState(false);
+  const [reviewFilter, setReviewFilter] = useState<ReviewFilter>('waiting');
   const [search, setSearch] = useState('');
   const [course, setCourse] = useState('');
   const [showQueue, setShowQueue] = useState(false);
@@ -663,6 +697,7 @@ function AssignedClassroomGradebook({
       (item) => item.assignmentId === destination.assignment && item.seatId === destination.seat,
     );
     if (match) {
+      setReviewFilter(reviewState(match) === 'waiting' ? 'waiting' : 'all');
       setOpened(match);
       setCourse(match.courseRunId ?? 'direct');
       setDetailEpoch((value) => value + 1);
@@ -786,7 +821,38 @@ function AssignedClassroomGradebook({
     [showQueue, awaiting, query, course],
   );
 
+  const showReports = !showQueue && rows.length > 0 && visibleColumns.length > 0 && !error;
+  const summary =
+    showReports && course && course !== 'direct'
+      ? practiceSummary(course, rows, visibleColumns, cells)
+      : [];
+  async function exportWorkbook() {
+    setExportError(false);
+    setExporting(true);
+    try {
+      downloadCourseJournal(await courseJournalXlsx(rows, visibleColumns, cells, stateLabel));
+    } catch {
+      setExportError(true);
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  const neighbours = useMemo(
+    () =>
+      opened && !opened.removedFromClass && opened.canonicalState?.activityRunId
+        ? reviewNeighbours(activeItems, opened, reviewFilter, query)
+        : null,
+    [activeItems, opened, reviewFilter, query],
+  );
+  function moveReview(item?: GradebookEntry) {
+    if (!item || !(reviewGuard.current?.() ?? true)) return;
+    setOpened(item);
+    setDetailEpoch((value) => value + 1);
+  }
   function openWork(item: GradebookEntry, trigger: HTMLButtonElement) {
+    if (!(reviewGuard.current?.() ?? true)) return;
+    setReviewFilter(reviewState(item) === 'waiting' ? 'waiting' : 'all');
     openedFrom.current = trigger;
     setOpened(item);
     setDetailEpoch((value) => value + 1);
@@ -794,10 +860,7 @@ function AssignedClassroomGradebook({
 
   // A URL is a focus hint. Only a row returned by the journal can supply
   // a class assignment or course identifier for the return link.
-  const source =
-    opened && destination.assignment === opened.assignmentId && destination.seat === opened.seatId
-      ? opened
-      : null;
+  const source = opened && destination.assignment === opened.assignmentId ? opened : null;
   const returnParams = source?.courseRunId
     ? new URLSearchParams({
         courseRun: source.courseRunId,
@@ -811,6 +874,7 @@ function AssignedClassroomGradebook({
   const fromReviews =
     !!source && new URLSearchParams(window.location.hash.split('?')[1]).get('from') === 'reviews';
   function closeWork() {
+    if (!(reviewGuard.current?.() ?? true)) return;
     setOpened(null);
     if (openedFrom.current?.isConnected) openedFrom.current.focus();
     openedFrom.current = null;
@@ -871,7 +935,57 @@ function AssignedClassroomGradebook({
             ))}
           </select>
         </label>
+        {showReports && canAssign ? (
+          <>
+            <button
+              type="button"
+              className="btn-secondary"
+              title="Только видимые ученики и работы"
+              onClick={() =>
+                downloadCourseJournal(courseJournalCsv(rows, visibleColumns, cells, stateLabel))
+              }
+            >
+              Скачать журнал CSV
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              title="Только видимые ученики и работы"
+              disabled={exporting}
+              onClick={() => void exportWorkbook()}
+            >
+              {exporting ? 'Готовим файл…' : 'Скачать XLSX'}
+            </button>
+          </>
+        ) : null}
       </div>
+      {exportError && (
+        <p role="alert">Не удалось создать файл Excel. Повторите или скачайте CSV.</p>
+      )}
+      {summary.length > 0 && (
+        <details className="course-practice-summary">
+          <summary>Сводка по практикам · учеников: {summary.length}</summary>
+          <p>
+            Показаны только видимые работы. Освобождения и чтение материалов в число обязательных
+            практик не входят.
+          </p>
+          <ul>
+            {summary.map((row) => (
+              <li key={row.seat}>
+                <strong>{row.name}</strong>
+                <span>
+                  {row.assigned
+                    ? `Выполнено: ${row.completed} из ${row.assigned}`
+                    : 'Нет обязательных практик'}
+                </span>
+                {row.waiting > 0 && <span>На проверке: {row.waiting}</span>}
+                {row.returned > 0 && <span>На доработке: {row.returned}</span>}
+                {row.excused > 0 && <span>Освобождений: {row.excused}</span>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {!showQueue && columnsPreference && columns.length ? (
         <details className="gradebook-column-picker">
           <summary>
@@ -1049,8 +1163,69 @@ function AssignedClassroomGradebook({
                   : '← К заданию'}
             </a>
           ) : null}
+          {neighbours &&
+          activeItems.some(
+            (row) =>
+              row.assignmentId === opened.assignmentId &&
+              row.seatId !== opened.seatId &&
+              reviewState(row) !== null,
+          ) ? (
+            <nav aria-label="Проверка одной работы" className="course-review-navigation">
+              <strong>{opened.assignmentTitle}</strong>
+              <label>
+                Статус работ
+                <select
+                  value={reviewFilter}
+                  onChange={(e) => setReviewFilter(e.target.value as ReviewFilter)}
+                >
+                  {Object.entries(reviewFilters).map(([id, label]) => (
+                    <option key={id} value={id}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Ученик · {neighbours.filtered.length}
+                <select
+                  value={opened.seatId}
+                  onChange={(e) =>
+                    moveReview(neighbours.filtered.find((item) => item.seatId === e.target.value))
+                  }
+                >
+                  {!neighbours.filtered.includes(opened) && (
+                    <option value={opened.seatId}>
+                      {opened.displayLabel} · {stateLabel(opened)}
+                    </option>
+                  )}
+                  {neighbours.filtered.map((row) => (
+                    <option value={row.seatId} key={row.seatId}>
+                      {row.displayLabel} · {stateLabel(row)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={!neighbours.previous}
+                onClick={() => moveReview(neighbours.previous)}
+              >
+                ← Предыдущая работа
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={!neighbours.next}
+                onClick={() => moveReview(neighbours.next)}
+              >
+                Следующая работа →
+              </button>
+            </nav>
+          ) : null}
           {opened.canonicalState?.activityRunId ? (
             <ReviewDetail
+              navigationGuard={reviewGuard}
               key={`${opened.seatId}:${opened.assignmentId}:${detailEpoch}`}
               classroomId={classroomId}
               item={opened}

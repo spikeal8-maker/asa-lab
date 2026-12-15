@@ -15,6 +15,8 @@ export interface CourseAssignAttempt {
   classroomId: string;
   dueDate: string;
   dueTime?: string;
+  otherClasses?: string[];
+  deliveries?: Array<{ classroomId: string; requestId: string; runId?: string }>;
   audienceType?: CourseAudience;
   seatIds?: string[];
   submitted?: {
@@ -54,6 +56,7 @@ export function CourseAssignDialog({
     attempt.audienceType ?? 'whole_class',
   );
   const [seatIds, setSeatIds] = useState(attempt.seatIds ?? []);
+  const [otherClasses, setOtherClasses] = useState(attempt.otherClasses ?? []);
   const [roster, setRoster] = useState<ClassroomStudentSeat[] | null>(null);
   const [rosterError, setRosterError] = useState<string | null>(null);
   const [rosterRetry, setRosterRetry] = useState(0);
@@ -124,37 +127,64 @@ export function CourseAssignDialog({
           audienceType === 'named_learners' ? selectedSeats.map((student) => student.id) : [],
       };
       attempt.submitted = submitted;
+      attempt.deliveries = [
+        { classroomId, requestId: submitted.requestId },
+        ...(audienceType === 'whole_class' ? otherClasses : []).map((id) => ({
+          classroomId: id,
+          requestId: crypto.randomUUID(),
+        })),
+      ];
     }
     setBusy(true);
     onBusyChange(true);
     setError(null);
     try {
-      const result = await api.assignCourseToClassroom(
-        submitted.classroomId,
-        courseId,
-        submitted.dueAt,
-        {
-          versionNumber: version.versionNumber,
-          audienceType: submitted.audienceType,
-          seatIds: submitted.seatIds,
-          requestId: submitted.requestId,
-          timeZone: submitted.timeZone,
-        },
-      );
-      if (!result.ok) {
-        setError(
-          result.error.message ||
-            'Ответ не подтверждён. Повторите назначение с теми же параметрами.',
-        );
+      // Every class has its own replay key. Never send a roster from another
+      // class, and never retry a delivery for which we have a confirmed run.
+      const deliveries = attempt.deliveries ?? [
+        { classroomId: submitted.classroomId, requestId: submitted.requestId },
+      ];
+      attempt.deliveries = deliveries;
+      let firstError: string | undefined;
+      let changed = false;
+      for (const target of deliveries) {
+        if (target.runId) continue;
+        try {
+          const result = await api.assignCourseToClassroom(
+            target.classroomId,
+            courseId,
+            submitted.dueAt,
+            {
+              versionNumber: version.versionNumber,
+              audienceType: submitted.audienceType,
+              seatIds: target.classroomId === submitted.classroomId ? submitted.seatIds : [],
+              requestId: target.requestId,
+              timeZone: submitted.timeZone,
+            },
+          );
+          if (!result.ok) {
+            firstError ??=
+              result.error.message ||
+              'Ответ не подтверждён. Повторите назначение с теми же параметрами.';
+          } else if (result.data.versionNumber !== version.versionNumber || !result.data.runId) {
+            firstError ??=
+              'Сервер не подтвердил выбранную версию. Назначение не считается завершённым.';
+          } else {
+            target.runId = result.data.runId;
+            changed = true;
+          }
+        } catch {
+          firstError ??= 'Нет подтверждения от сервера. Повторите назначение.';
+        }
+      }
+      if (changed) onAssigned?.();
+      const primary = deliveries[0];
+      if (firstError || !primary?.runId) {
+        setError(firstError ?? 'Сервер не подтвердил назначение.');
         return;
       }
-      if (result.data.versionNumber !== version.versionNumber) {
-        setError('Сервер не подтвердил выбранную версию. Назначение не считается завершённым.');
-        return;
-      }
-      attempt.completed = result.data;
-      setCompleted(result.data);
-      onAssigned?.();
+      attempt.completed = { runId: primary.runId, versionNumber: version.versionNumber };
+      setCompleted(attempt.completed);
     } finally {
       setBusy(false);
       onBusyChange(false);
@@ -165,6 +195,9 @@ export function CourseAssignDialog({
     // A confirmed receipt closes the old attempt. An ambiguous attempt is
     // never reset, including when this dialog is closed and reopened.
     delete attempt.submitted;
+    delete attempt.deliveries;
+    delete attempt.otherClasses;
+    setOtherClasses([]);
     delete attempt.completed;
     attempt.classroomId = '';
     attempt.dueDate = '';
@@ -196,7 +229,36 @@ export function CourseAssignDialog({
           <p>Ученики получат опубликованную версию. Новые правки останутся в черновике.</p>
         ) : null}
         {error ? <p role="alert">{error}</p> : null}
-        {completed ? (
+        {attempt.deliveries && attempt.deliveries.length > 1 ? (
+          <div role="status" className="course-delivery-status">
+            <strong>
+              Назначено классов: {attempt.deliveries.filter((item) => item.runId).length} из{' '}
+              {attempt.deliveries.length}
+            </strong>
+            <ul>
+              {attempt.deliveries.map((target) => {
+                const label =
+                  classrooms?.find((c) => c.id === target.classroomId)?.title || 'Класс';
+                return (
+                  <li key={target.classroomId}>
+                    {target.runId ? (
+                      <PortalLink
+                        href={`#/classrooms/${encodeURIComponent(target.classroomId)}?courseRun=${encodeURIComponent(target.runId)}`}
+                      >
+                        {label} · Открыть обучение класса
+                      </PortalLink>
+                    ) : (
+                      <span>
+                        {label} · {busy ? 'Отправляем…' : 'Нет подтверждения'}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            {!busy && !completed && <p>Повтор затронет только классы без подтверждения.</p>}
+          </div>
+        ) : completed ? (
           <div className="author-notice" role="status">
             <div>
               Курс назначен. Сервер подтвердил версию {completed.versionNumber}.
@@ -223,6 +285,8 @@ export function CourseAssignDialog({
               disabled={locked}
               onChange={(event) => {
                 attempt.classroomId = event.target.value;
+                setOtherClasses([]);
+                delete attempt.otherClasses;
                 attempt.seatIds = [];
                 setSeatIds([]);
                 setRoster(null);
@@ -279,6 +343,8 @@ export function CourseAssignDialog({
                 name={audienceName}
                 checked={audienceType === 'named_learners'}
                 onChange={() => {
+                  setOtherClasses([]);
+                  delete attempt.otherClasses;
                   attempt.audienceType = 'named_learners';
                   setAudienceType('named_learners');
                 }}
@@ -286,6 +352,38 @@ export function CourseAssignDialog({
               Выбранные ученики
             </label>
           </fieldset>
+          {audienceType === 'whole_class' &&
+          classroomId &&
+          classrooms &&
+          classrooms.length > 1 &&
+          !attempt.submitted ? (
+            <details className="course-batch-picker">
+              <summary>
+                Добавить другие классы{otherClasses.length ? ' · ' + otherClasses.length : ''}
+              </summary>
+              <fieldset className="learning-learner-picker" disabled={locked}>
+                <legend>Весь класс, общие срок и версия курса</legend>
+                {classrooms
+                  .filter((item) => item.id !== classroomId)
+                  .map((item) => (
+                    <label key={item.id}>
+                      <input
+                        type="checkbox"
+                        checked={otherClasses.includes(item.id)}
+                        onChange={(event) => {
+                          const next = event.target.checked
+                            ? [...otherClasses, item.id]
+                            : otherClasses.filter((id) => id !== item.id);
+                          attempt.otherClasses = next;
+                          setOtherClasses(next);
+                        }}
+                      />
+                      {item.title}
+                    </label>
+                  ))}
+              </fieldset>
+            </details>
+          ) : null}
           {classroomId && audienceType === 'named_learners' ? (
             attempt.submitted ? (
               <p>Выбрано учеников: {attempt.submitted.seatIds.length}.</p>
@@ -322,6 +420,15 @@ export function CourseAssignDialog({
               </fieldset>
             )
           ) : null}
+          {otherClasses.length > 0 && !attempt.submitted && (
+            <p className="course-batch-summary">
+              Получат курс целиком:{' '}
+              {classrooms
+                ?.filter((item) => item.id === classroomId || otherClasses.includes(item.id))
+                .map((c) => c.title)
+                .join(', ')}
+            </p>
+          )}
           <label className="course-field">
             Срок, если нужен
             <input

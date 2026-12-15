@@ -85,7 +85,7 @@ export function AssignmentView({
           <AssignmentGoal goal={assignment.goal} />
           {assignment.blocks === null ? (
             <p className="account-hint">Содержание откроется в назначенное время.</p>
-          ) : assignment.blocks !== undefined ? (
+          ) : assignment.blocks?.length ? (
             <TaskBlocks blocks={assignment.blocks} onPinImage={onPinTaskImage} />
           ) : assignment.brief ? (
             <BriefText text={assignment.brief} />

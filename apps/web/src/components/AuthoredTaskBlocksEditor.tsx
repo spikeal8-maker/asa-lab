@@ -164,7 +164,7 @@ export function AuthoredTaskBlocksEditor({
                   <input
                     className="task-file-input"
                     type="file"
-                    accept=".pdf,.docx,.pptx,.xlsx,.txt,.csv,.sb3,.stl,.ino,.zip"
+                    accept=".pdf,.docx,.pptx,.xlsx,.txt,.csv,.sb3,.stl,.ino,.zip,.mp4,.mp3,.wav"
                     aria-label={`Заменить ${block.name.toLowerCase().endsWith('.pdf') ? 'PDF' : 'файл'} блока ${index + 1}`}
                     disabled={disabled}
                     onChange={(event) => {
@@ -280,11 +280,11 @@ export function AuthoredTaskBlocksEditor({
             {!items.some((block) => block.type === 'file') ? (
               <label className="task-add-file-item">
                 <span aria-hidden="true">Файл</span>
-                Вложение · до 50 МБ (PDF до 25 МБ)
+                Вложение · до 50 МБ (PDF до 25 МБ) · MP4, MP3, WAV и документы
                 <input
                   className="task-file-input"
                   type="file"
-                  accept=".pdf,.docx,.pptx,.xlsx,.txt,.csv,.sb3,.stl,.ino,.zip"
+                  accept=".pdf,.docx,.pptx,.xlsx,.txt,.csv,.sb3,.stl,.ino,.zip,.mp4,.mp3,.wav"
                   aria-label="PDF файл задания"
                   disabled={disabled || items.length >= blockLimit}
                   onChange={(event) => {

@@ -136,6 +136,30 @@ afterAll(async () => {
   await Promise.all([admin.end(), app.end()]);
 });
 
+it('pins authored audio in the same version as its lesson content and rejects a conflicting type', async () => {
+  const activityId = await createActivity();
+  const bytes = Buffer.from(
+    '524946462600000057415645666d74201000000001000100401f0000803e00000200100064617461020000000000',
+    'hex',
+  );
+  const sql = 'SELECT * FROM learning_activity_draft_task_file_set($1,$2,$3,1,$4,$5,$6)';
+  const args = [principalId, owner.tenantId, activityId, bytes, 'Запись.wav'];
+  const bad = await admin.query(sql, [...args, 'video/mp4']);
+  expect(bad.rows[0].result_code).toBe('invalid_media');
+  const valid = await admin.query(sql, [...args, 'audio/wav']);
+  expect(valid.rows[0]).toMatchObject({ result_code: 'ok', draft_revision: 2 });
+  const version = await publish(activityId, 2);
+  const stored = await admin.query(
+    "SELECT content_type,bytes,content_hash FROM learning_activity_version_media WHERE activity_version_id=$1 AND role='task-file'",
+    [version.activity_version_id],
+  );
+  expect(stored.rows[0]).toMatchObject({
+    content_type: 'audio/wav',
+    content_hash: valid.rows[0].content_hash,
+    bytes,
+  });
+});
+
 describe('A6 immutable PDF task file', () => {
   it('pins exact direct learner bytes while draft replacement, removal and restore change future versions', async () => {
     const activityId = await createActivity();
