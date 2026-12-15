@@ -1,3 +1,4 @@
+import { studioRenderer, StudioCpuRenderer } from './studio-3d-renderer';
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import * as THREE from 'three';
@@ -18,6 +19,7 @@ import {
   SPATIAL_FIELD_BACKGROUND,
 } from './field-spatial-scene';
 import type { RoboticsDistanceMeasurement, RoboticsWorldState } from './world';
+import { prepareSoftwareDetail } from './studio-robot-model';
 import { studioFieldKey } from './studio-field-assembly';
 type AssemblyStatus = 'ready' | 'loading' | 'unavailable';
 
@@ -498,17 +500,21 @@ interface SceneProps {
 
 function createViewport(
   canvas: HTMLCanvasElement,
+  software: boolean,
+  recover: () => void,
   getProps: () => SceneProps,
   setUnavailable: (unavailable: boolean) => void,
   setAssemblyStatus: (status: AssemblyStatus) => void,
   setScale: (scale: SideMetricScale | null) => void,
 ) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+  const renderer = studioRenderer(canvas, { software });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, getProps().preview ? 1.25 : 2));
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1;
-  renderer.localClippingEnabled = true;
+  if (!(renderer instanceof StudioCpuRenderer)) {
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1;
+    renderer.localClippingEnabled = true;
+  }
   renderer.setClearColor(SPATIAL_FIELD_BACKGROUND);
 
   // A tracking view never changes the free camera or its OrbitControls target.
@@ -659,7 +665,8 @@ function createViewport(
       );
     }
     perspective.fov = getProps().studioAssembly ? 42 : 38;
-    renderer.toneMappingExposure = getProps().studioAssembly ? 1.05 : 1;
+    if (!(renderer instanceof StudioCpuRenderer))
+      renderer.toneMappingExposure = getProps().studioAssembly ? 1.05 : 1;
     perspective.aspect = aspect;
     perspective.updateProjectionMatrix();
     const verticalSpan = Math.max(1.25, width / Math.max(aspect, 0.01)) * 1.22;
@@ -695,6 +702,11 @@ function createViewport(
       if (disposed || contextLost || !visible || !getProps().active || !drawing) return;
       try {
         const renderedCamera = frameCamera();
+        if (renderer instanceof StudioCpuRenderer) {
+          drawing.scene.updateMatrixWorld();
+          renderedCamera.updateMatrixWorld();
+          prepareSoftwareDetail(drawing.scene, renderedCamera, size.x, size.y);
+        }
         renderer.render(drawing.scene, renderedCamera);
         canvas.dataset.tracking = renderedCamera === tracking ? getProps().robotCamera : 'free';
         canvas.dataset.rendered = 'true';
@@ -766,6 +778,7 @@ function createViewport(
         );
       } catch {
         fail();
+        if (!(renderer instanceof StudioCpuRenderer) && getProps().studioAssembly) recover();
       }
     });
   }
@@ -1204,11 +1217,18 @@ function createViewport(
     press = null;
   }
 
+  let recoveryTimer: number | undefined;
   function loseContext(event: Event): void {
     event.preventDefault();
     gestures.cancel();
     suspendRobotControls();
     contextLost = true;
+    window.clearTimeout(recoveryTimer);
+    if (!(renderer instanceof StudioCpuRenderer) && getProps().studioAssembly) {
+      recoveryTimer = window.setTimeout(() => {
+        if (!disposed && contextLost) recover();
+      }, 1200);
+    }
     clearPlacementPreview();
     canvas.dataset.rendered = 'false';
     setScale(null);
@@ -1217,6 +1237,7 @@ function createViewport(
   }
 
   function restoreContext(): void {
+    window.clearTimeout(recoveryTimer);
     contextLost = false;
     renderFailed = false;
     if (controls)
@@ -1238,6 +1259,7 @@ function createViewport(
 
   function dispose(): void {
     disposed = true;
+    window.clearTimeout(recoveryTimer);
     for (const type of pointerEvents) canvas.removeEventListener(type, lessonPointer);
     gestures.dispose();
     if (frame) window.cancelAnimationFrame(frame);
@@ -1253,7 +1275,8 @@ function createViewport(
     renderer.dispose();
     // StrictMode can immediately reuse the same connected canvas.
     queueMicrotask(() => {
-      if (!canvas.isConnected) renderer.forceContextLoss();
+      if (!canvas.isConnected && !(renderer instanceof StudioCpuRenderer))
+        renderer.forceContextLoss();
     });
   }
 
@@ -1361,6 +1384,8 @@ export default function RobotFieldSpatialView({
     onZoom,
   };
   const viewport = useRef<ReturnType<typeof createViewport> | null>(null);
+  const [software, setSoftware] = useState(false);
+  const [engine, setEngine] = useState('webgl');
   const [unavailable, setUnavailable] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [assemblyStatus, setAssemblyStatus] = useState<AssemblyStatus>('loading');
@@ -1373,6 +1398,8 @@ export default function RobotFieldSpatialView({
     try {
       viewport.current = createViewport(
         element,
+        software,
+        () => setSoftware(true),
         () => props.current,
         setUnavailable,
         setAssemblyStatus,
@@ -1387,13 +1414,15 @@ export default function RobotFieldSpatialView({
           });
         },
       );
+      setEngine(element.dataset.studioRenderer ?? 'webgl');
       setUnavailable(false);
       onControls?.(viewport.current);
     } catch {
       onReady?.(false);
       setUnavailable(true);
+      if (!software && element.dataset.studioRenderer === 'webgl') setSoftware(true);
     }
-  }, [active, attempt]);
+  }, [active, attempt, software]);
 
   useEffect(
     () => () => {
@@ -1402,7 +1431,7 @@ export default function RobotFieldSpatialView({
       viewport.current?.dispose();
       viewport.current = null;
     },
-    [attempt],
+    [attempt, software],
   );
 
   useEffect(() => {
@@ -1418,6 +1447,7 @@ export default function RobotFieldSpatialView({
     studioAssembly,
     autoFrameField,
     attempt,
+    software,
     state,
     distance,
     selection,
@@ -1475,7 +1505,7 @@ export default function RobotFieldSpatialView({
             ? 'robotics-assembly-spatial'
             : 'robotics-field-spatial'
       }
-      data-renderer={unavailable ? 'fallback' : 'webgl'}
+      data-renderer={unavailable ? 'fallback' : engine}
       data-field-view={view}
       data-coordinate-frame={subject === 'robot' ? 'construction-local' : 'world'}
       data-microseconds={subject === 'field' ? (state?.atMicroseconds ?? 0) : undefined}
@@ -1487,7 +1517,7 @@ export default function RobotFieldSpatialView({
       data-heading-radians={subject === 'field' ? pose.headingRadians : undefined}
     >
       <canvas
-        key={attempt}
+        key={String(software) + '-' + attempt}
         ref={canvas}
         tabIndex={unavailable || !active || (view === 'top' && subject === 'field') ? -1 : 0}
         onKeyDown={keyDown}
@@ -1539,7 +1569,13 @@ export default function RobotFieldSpatialView({
           {studioAssembly
             ? 'Объёмный вид недоступен.'
             : 'Объёмный вид недоступен. Выберите «Сверху» для работы с полем.'}{' '}
-          <button type="button" onClick={() => setAttempt((value) => value + 1)}>
+          <button
+            type="button"
+            onClick={() => {
+              setSoftware(false);
+              setAttempt((value) => value + 1);
+            }}
+          >
             Повторить
           </button>
         </div>

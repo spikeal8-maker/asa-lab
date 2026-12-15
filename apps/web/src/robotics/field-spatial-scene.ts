@@ -1,3 +1,4 @@
+import { studioRenderer, StudioCpuRenderer, contextLost } from './studio-3d-renderer';
 import {
   attachStudioRobotModel,
   disposeStudioRobotModel,
@@ -1580,7 +1581,7 @@ export function createCatalogViewport(
   canvas: HTMLCanvasElement,
   item: (typeof FIELD_CATALOG)[number],
 ) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  const renderer = studioRenderer(canvas, { alpha: true });
   const stage = new THREE.Scene();
   const origin = { xMeters: 0, yMeters: 0 };
   const subject =
@@ -1611,7 +1612,7 @@ export function createCatalogViewport(
   function draw() {
     const width = canvas.clientWidth,
       height = canvas.clientHeight;
-    if (!width || !height || renderer.getContext().isContextLost()) return;
+    if (!width || !height || contextLost(renderer)) return;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height, false);
     camera.top = Math.max(1, height / width) * radius;
@@ -1647,7 +1648,8 @@ export function createCatalogViewport(
       disposeSpatialResources(subject);
       renderer.dispose();
       queueMicrotask(() => {
-        if (!canvas.isConnected) renderer.forceContextLoss();
+        if (!canvas.isConnected && !(renderer instanceof StudioCpuRenderer))
+          renderer.forceContextLoss();
       });
     },
   };
