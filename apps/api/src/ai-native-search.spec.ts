@@ -765,6 +765,38 @@ describe('native local internet tools', () => {
     expect(f.fetchImpl).toHaveBeenCalledTimes(count);
   });
 
+  it('reads the admitted sources for a news article even if the model just returns text instead of calling read_page', async () => {
+    const read = vi
+      .spyOn(AiWebSearchService.prototype, 'readPages')
+      .mockImplementation(async (e) => ({
+        ...e,
+        sources: e.sources.map((s) => ({
+          ...s,
+          pageRead: 'read' as const,
+          pageText: 'Проверенный текст новости',
+        })),
+      }));
+    try {
+      const f = fixture(
+        'auto',
+        'web_search',
+        'Казань новости',
+        [],
+        'complete',
+        true,
+        'Найди новости и прочитай статью',
+      );
+      await f.send();
+      expect(read).toHaveBeenCalledOnce();
+      expect(
+        JSON.stringify(f.requests.filter((r) => r.url.endsWith('/api/chat')).at(-1)?.body),
+      ).toContain('Проверенный текст новости');
+      await f.send();
+      expect(read).toHaveBeenCalledOnce();
+    } finally {
+      read.mockRestore();
+    }
+  });
   it('lets the model select a page, persists its content once, then finishes without more tools', async () => {
     const read = vi
       .spyOn(AiWebSearchService.prototype, 'readPages')

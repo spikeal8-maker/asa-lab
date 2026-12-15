@@ -1507,9 +1507,10 @@ export function AdminComfyUiPage({
             <h3>Polza AI</h3>
             <p>API-провайдер генерации изображений</p>
           </div>
-          <span className="asa-image-state is-warning">Не подключён</span>
+          <span className="asa-image-state">
+            {polzaConnected ? 'Ключ сохранён' : 'Не подключён'}
+          </span>
         </div>
-        <p>Запуск генерации изображений через Polza AI из ASA Lab пока недоступен.</p>
         {tab === 'api' ? (
           <AdminPolzaCatalog
             kind="image"

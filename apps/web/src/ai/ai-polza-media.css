@@ -1,0 +1,86 @@
+.ai-media-dialog {
+  box-sizing: border-box;
+  width: min(460px, calc(100% - 24px));
+  max-height: 90dvh;
+  overflow: auto;
+  padding: 20px;
+  border: 1px solid #8794ab55;
+  border-radius: 18px;
+  background: Canvas;
+  color: CanvasText;
+  box-shadow: 0 12px 64px #16244325;
+}
+.ai-media-dialog[open],
+.ai-media-dialog label,
+.ai-media-entry {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.ai-media-dialog::backdrop {
+  background: #0b182c66;
+}
+.ai-media-dialog header,
+.ai-media-entry > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ai-media-dialog select,
+.ai-media-dialog textarea,
+.ai-media-dialog button,
+.ai-media-entry button {
+  border: 1px solid #8794ab66;
+  color: inherit;
+  background: transparent;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font: inherit;
+  min-width: 0;
+}
+.ai-media-dialog select,
+.ai-media-dialog textarea {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.ai-media-dialog .ai-media-order {
+  background: #09679b;
+  color: white;
+  cursor: pointer;
+}
+.ai-media-dialog button:disabled {
+  opacity: 0.55;
+}
+.ai-media-dialog [role='alert'] {
+  color: #b63627;
+}
+.ai-media-entry {
+  border-block-start: 1px solid #8794ab55;
+  padding: 16px 0;
+  overflow-wrap: anywhere;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ai-media-entry p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.ai-media-entry img,
+.ai-media-entry video {
+  display: block;
+  width: 100%;
+  max-height: 56vh;
+  object-fit: contain;
+  border-radius: 12px;
+}
+.ai-media-entry a {
+  color: inherit;
+  text-decoration: underline;
+}
+.ai-media-entry small,
+.ai-media-dialog small {
+  opacity: 0.78;
+}

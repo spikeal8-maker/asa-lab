@@ -57,6 +57,8 @@ it('uses explicit endpoint and modality metadata, never names, for Vision/tools 
 });
 it.each([
   ['image', ['text'], ['image'], '/api/v1/media', 'image'],
+  ['3d', ['text'], ['3d'], '/api/v1/media', '3d'],
+  ['3d', ['text'], ['image'], '/api/v1/media', 'other'],
   ['video', ['text'], ['video', 'text'], '/api/v1/media', 'video'],
   ['stt', ['audio'], ['transcription'], '/api/v1/audio/transcriptions', 'stt'],
   ['video', ['text'], ['video'], '/api/v1/chat/completions', 'other'],
