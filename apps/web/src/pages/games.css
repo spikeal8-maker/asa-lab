@@ -8,13 +8,9 @@
   margin: 0 0 8px;
   font-size: clamp(28px, 3vw, 38px);
 }
-.games-heading p {
-  margin: 0;
-  color: #536a78;
-}
 .games-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 24px;
 }
 .game-card {
@@ -67,14 +63,9 @@
   padding: 24px;
 }
 .game-card-title {
-  font-size: 27px;
+  font-size: clamp(18px, 2vw, 26px);
+  margin-bottom: 12px;
   font-weight: 750;
-}
-.game-card-description {
-  margin: 10px 0 24px;
-  color: #536a78;
-  font-size: 15px;
-  line-height: 1.6;
 }
 .game-card-action {
   display: flex;
@@ -125,14 +116,6 @@
   }
 }
 
-.games-heading-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-  margin-top: 12px;
-}
-
 .game-card-reason {
   display: block;
   line-height: 1.45;
@@ -140,38 +123,51 @@
   color: var(--text-muted, #526173);
 }
 
-.game-card--schulte {
-  grid-column: 1/-1;
-  flex-direction: row;
-  align-items: center;
+.game-card--schulte .game-card-art {
+  background: #faf6ef url('/social/schulte.webp') center / cover no-repeat;
 }
-.game-numbers {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 3px;
-  flex-shrink: 0;
-  background: var(--asa-cyan-100);
-  color: var(--asa-ink-900);
-  padding: 16px;
+.games-page .game-card:disabled {
+  opacity: 1;
 }
-.game-numbers span {
-  display: grid;
-  place-items: center;
-  background: var(--asa-white);
-  width: clamp(24px, 4vw, 48px);
-  aspect-ratio: 1;
-  border-radius: 6px;
-  font-weight: 700;
+.games-page .game-card:disabled .game-card-action {
+  color: var(--asa-slate-600);
 }
-.game-numbers span:nth-child(2) {
-  background: #8ff0cf;
-  color: #153845;
-}
-@media (max-width: 500px) {
-  .game-numbers {
-    padding: 7px;
+@media (max-width: 760px) {
+  .games-page .game-card-body {
+    padding: 14px 18px;
   }
-  .game-card--schulte .game-card-body {
-    padding: 14px;
+  .games-page .game-card-art {
+    aspect-ratio: 2;
+  }
+  .games-page .game-card-title {
+    margin-bottom: 4px;
+  }
+}
+
+@media (max-width: 540px) {
+  .games-page .games-heading {
+    margin-bottom: 14px;
+  }
+  .games-page .games-grid {
+    gap: 12px;
+  }
+  .games-page .game-card-body {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding: 9px 14px;
+  }
+  .games-page .game-card-title {
+    margin: 0;
+  }
+  .games-page .game-card-action {
+    margin: 0 0 0 auto;
+    gap: 6px;
+    font-size: 14px;
+  }
+  .games-page .game-card-invitation,
+  .games-page .game-card-reason {
+    flex-basis: 100%;
   }
 }

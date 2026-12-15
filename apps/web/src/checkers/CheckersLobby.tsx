@@ -1,7 +1,4 @@
-import { HomeLeaders } from '../games/Champions';
-import type { ChessNetworkScope } from '@asa-lab/contracts';
-import { useEffect, useState } from 'react';
-import { checkersNetworkApi } from './checkers-network-api';
+import { HomeLeaders, useCircles } from '../games/Champions';
 import { GameMode } from '../games/GameMode';
 import { createInitialCheckersDocument, type CheckersDocument } from '@asa-lab/checkers';
 import { CheckersBoardV2 } from './CheckersBoardV2';
@@ -44,39 +41,23 @@ export function CheckersLobby({
   onBack(): void;
   onOpen(id: string): void;
 }): JSX.Element {
-  const [circles, setCircles] = useState<ChessNetworkScope[]>([]);
+  const { scopes: circles, reconnect } = useCircles('checkers');
   const networkAllowed = circles.length > 0;
-  useEffect(() => {
-    let active = true;
-    let pending = false;
-    const update = async () => {
-      if (pending || document.hidden) return;
-      pending = true;
-      try {
-        const result = await checkersNetworkApi.access();
-        if (active) setCircles(result.ok && result.data.allowed ? result.data.scopes : []);
-      } finally {
-        pending = false;
-      }
-    };
-    void update();
-    document.addEventListener('visibilitychange', update);
-    window.addEventListener('focus', update);
-    return () => {
-      active = false;
-      document.removeEventListener('visibilitychange', update);
-      window.removeEventListener('focus', update);
-    };
-  }, []);
   return (
     <main className="checkers-compact-home" id="main-content" tabIndex={-1}>
-      <header className="checkers-compact-heading">
-        <button type="button" aria-label="Вернуться к играм ASA Lab" onClick={onBack}>
+      <header className="game-topbar">
+        <button
+          className="game-return"
+          type="button"
+          aria-label="Вернуться к играм ASA Lab"
+          onClick={onBack}
+        >
           ← Игры
         </button>
         <h1>Шашки</h1>
+        {reconnect}
+        <HomeLeaders game="checkers" scopes={circles} />
       </header>
-      {networkAllowed && <HomeLeaders game="checkers" scopes={circles} />}
       <div className="checkers-compact-layout">
         <section className="checkers-compact-board" aria-label="Доска шашек">
           <CheckersBoardV2 pieces={position.pieces} disabled />

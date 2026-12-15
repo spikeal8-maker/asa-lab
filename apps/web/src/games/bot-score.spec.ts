@@ -99,3 +99,21 @@ it('warns when private storage fails and still retries in the tab', async () => 
   await vi.advanceTimersByTimeAsync(0);
   expect(send).toHaveBeenCalledTimes(1);
 });
+
+it('coalesces restored results into a single leaderboard refresh per changed game', async () => {
+  net.onLine = false;
+  await win();
+  await win();
+  await submitBotWin('checkers', 'iskra', true, ['a3-b4']);
+  const refresh: string[] = [];
+  window.addEventListener('bot-score', (e) => refresh.push((e as CustomEvent<string>).detail));
+  send.mockResolvedValue(ok);
+  net.onLine = true;
+  window.dispatchEvent(new Event('online'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(refresh.sort()).toEqual(['checkers', 'chess']);
+  send.mockResolvedValue({ ...ok, data: { points: 3, added: false } });
+  await win();
+  expect(refresh).toHaveLength(2);
+});

@@ -61,6 +61,9 @@ function savedGame(id: string, moduleKey: string) {
 }
 
 async function fixture(page: Page, failList = false) {
+  await page.route('https://st.max.ru/js/max-web-app.js', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/javascript', body: '' }),
+  );
   const saves = [savedGame('old-chess', 'chess'), savedGame('old-checkers', 'checkers')];
   const documents: Record<string, unknown> = {
     'old-chess': createEmptyChessDocument('analysis'),
@@ -176,7 +179,10 @@ test('Games has three cards and games disappear from project shelves and creatio
       return { x, y, width };
     }),
   );
-  expect(bounds[0]!.width).toBeGreaterThan(350);
+  expect(bounds[0]!.width).toBeGreaterThan(250);
+  expect(bounds[2]!.y).toEqual(bounds[0]!.y);
+  expect(Math.abs(bounds[2]!.width - bounds[0]!.width)).toBeLessThan(1);
+  await expect(page.locator('.games-heading')).toHaveText('Игры');
   expect(bounds[0]!.y).toEqual(bounds[1]!.y);
   mkdirSync('reports/games', { recursive: true });
   await page.screenshot({ path: 'reports/games/desktop.png', fullPage: true });
@@ -360,6 +366,10 @@ test('Chess entry buttons start the selected mode and preserve it after reload',
   await page.goto('/#/games');
   await page.getByRole('button', { name: 'Играть: Шахматы', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Открыть доску', exact: true })).toHaveCount(0);
+  const botReads: string[] = [];
+  page.on('request', (req) => {
+    if (req.url().includes('/champions/chess-bots')) botReads.push(req.url());
+  });
   await page.getByRole('button', { name: 'Двое на одном устройстве', exact: true }).click();
   await expect(page).toHaveURL(/\/local$/);
   await page.reload();
@@ -369,6 +379,7 @@ test('Chess entry buttons start the selected mode and preserve it after reload',
   await expect(page.getByRole('group', { name: 'Сложность бота' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Начать партию', exact: true }).click();
   await expect(page).toHaveURL(/\/play\/game$/);
+  expect(botReads).toEqual([]);
   expect(state.documents['old-chess']).toMatchObject({ mode: 'local', result: '*' });
   const board = page.getByTestId('asa-chess-board');
   for (const square of ['e2', 'e4', 'e7', 'e5'])
@@ -584,7 +595,8 @@ test('scoped online lobby renders avatars and delivers targeted challenges witho
 test('game invitations reach the shared navigation and game card, ping once and survive reload without replay', async ({
   page,
 }) => {
-  test.setTimeout(45000);
+  test.setTimeout(90_000);
+  await page.clock.install();
   await page.addInitScript(() => {
     const original = AudioContext.prototype.createOscillator;
     (window as unknown as { gamePings: number }).gamePings = 0;
@@ -609,6 +621,7 @@ test('game invitations reach the shared navigation and game card, ping once and 
   await expect(page.locator('.portal-game-announcement')).toHaveAttribute('aria-live', 'polite');
   await page.getByRole('heading', { name: 'Игры', exact: true }).click();
   incoming = [{ id: 'new-real-invitation', expiresAt: Date.now() + 600000 }];
+  await page.clock.fastForward(30_100);
   const card = page.getByRole('button', { name: 'Посмотреть приглашения: Шахматы', exact: true });
   await expect(card).toContainText('Вас приглашают играть', { timeout: 12000 });
   await expect(
@@ -635,7 +648,7 @@ test('game invitations reach the shared navigation and game card, ping once and 
       fullPage: true,
     });
   }
-  await page.waitForTimeout(5500);
+  await page.clock.fastForward(30_100);
   expect(await page.evaluate(() => (window as unknown as { gamePings: number }).gamePings)).toBe(1);
   await page.reload();
   await expect(card).toContainText('Вас приглашают играть', { timeout: 12000 });
@@ -644,6 +657,7 @@ test('game invitations reach the shared navigation and game card, ping once and 
   await card.click();
   await expect(page).toHaveURL(/#\/chess\/old-chess\/network$/);
   incoming = [];
+  await page.clock.fastForward(30_100);
   await expect(page.locator('.portal-game-announcement')).toBeEmpty({ timeout: 12000 });
 });
 
@@ -820,5 +834,56 @@ test('a stalled Checkers inbox does not suppress a completed Chess invitation', 
     expect(state.errors).toEqual([]);
   } finally {
     release?.();
+  }
+});
+
+test('Chess and Checkers keep a stationary home screen free of access and leaderboard polls', async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.clock.install();
+  await page.route('**/api/games/chess/access', (route) =>
+    route.fulfill({
+      json: {
+        player: { playerId: 'fixture-player', displayAlias: 'Ваш игрок' },
+        allowed: true,
+        reason: 'allowed',
+        scopes: ['platform'],
+      },
+    }),
+  );
+  const leader = {
+    alias: 'Лис',
+    me: false,
+    wins: 4,
+    games: 5,
+    score: 4,
+    rank: 1,
+    seed: 'fixture-player',
+  };
+  await page.route('**/api/games/champions/*?*', (route) =>
+    route.fulfill({
+      json: {
+        leaders: [leader],
+        self: { ...leader, me: true, alias: 'Мой игрок', rank: 2 },
+      },
+    }),
+  );
+  for (const name of ['Шахматы', 'Шашки']) {
+    await page.goto('/#/games');
+    await page.getByRole('button', { name: 'Играть: ' + name, exact: true }).click();
+    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+    const urls: string[] = [];
+    const watch = (req: import('@playwright/test').Request) => {
+      if (/\/api\/games\/(?:champions\/|(?:chess|checkers)\/access)/.test(req.url()))
+        urls.push(req.url());
+    };
+    // A hash navigation can already be idle before the first ranking request.
+    await expect(page.getByRole('button', { name: /Место 1 · Лис/ })).toBeVisible();
+    page.on('request', watch);
+    await page.clock.fastForward(601000);
+    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+    page.off('request', watch);
+    expect(urls).toEqual([]);
   }
 });
