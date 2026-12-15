@@ -1,6 +1,7 @@
+import { observeSchulte, submitSchulte } from './schulte-score';
 import { useEffect, useState } from 'react';
 import { call } from '../api-call';
-import { Podium, Period, useCircles, useScores, Results, seconds } from './Champions';
+import { Podium, Period, useCircles, useScores, seconds } from './Champions';
 import './schulte.css';
 
 function shuffle(size: number) {
@@ -11,7 +12,7 @@ function shuffle(size: number) {
   }
   return board;
 }
-type Round = { board: number[]; token?: string };
+type Round = { board: number[]; token?: string; scope?: string };
 function Timer({ start }: { start: number }) {
   const [ms, set] = useState(0);
   useEffect(() => {
@@ -21,7 +22,7 @@ function Timer({ start }: { start: number }) {
   return <time>{seconds(ms)}</time>;
 }
 export default function Schulte({ back }: { back: () => void }) {
-  const { scope, picker, ready } = useCircles();
+  const { scope, picker, ready, reconnect } = useCircles();
   const [size, setSize] = useState(5);
   const [round, setRound] = useState<Round>(() => ({ board: shuffle(5) }));
   const [steps, setSteps] = useState<number[]>([]);
@@ -32,6 +33,36 @@ export default function Schulte({ back }: { back: () => void }) {
   const [startTime, setStartTime] = useState(0);
   const [revision, setRevision] = useState(0);
   const scores = useScores('schulte', scope, size, revision);
+  useEffect(() => {
+    const refresh = () => setRevision((v) => v + 1);
+    window.addEventListener('schulte-score', refresh);
+    return () => window.removeEventListener('schulte-score', refresh);
+  }, []);
+  useEffect(
+    () =>
+      observeSchulte(({ token, localMs, temporary, receipt }) => {
+        if (token !== round.token) return;
+        const device = seconds(localMs);
+        if (!receipt) {
+          setMessage(
+            device +
+              ' · ' +
+              (temporary
+                ? 'Оставьте вкладку открытой до отправки.'
+                : 'Сохранено на устройстве. Отправим автоматически.'),
+          );
+        } else if (!receipt.ranked) setMessage(device + ' · Сервер не подтвердил результат');
+        else {
+          const label = receipt.best === receipt.elapsed ? 'Личный рекорд' : 'Ваше время';
+          setMessage(
+            (receipt.elapsed - localMs > 2000 ? 'На устройстве ' + device + ' · В зачёте' : label) +
+              ' · ' +
+              seconds(receipt.elapsed),
+          );
+        }
+      }),
+    [round.token],
+  );
   const playing = startTime > 0 && steps.length < size * size;
   const reset = (n: number) => {
     setSize(n);
@@ -52,12 +83,19 @@ export default function Schulte({ back }: { back: () => void }) {
         body: JSON.stringify({ scope, size }),
         signal: AbortSignal.timeout(8000),
       });
-      if (!result.ok || !result.data.token || result.data.board.length !== size * size) {
+      if (
+        !result.ok ||
+        !result.data?.token ||
+        !Array.isArray(result.data.board) ||
+        result.data.board.length !== size * size ||
+        new Set(result.data.board).size !== size * size ||
+        result.data.board.some((n) => !Number.isInteger(n) || n < 1 || n > size * size)
+      ) {
         setBusy(false);
         setMessage('Нет связи с рейтингом. Доступна тренировка.');
         return;
       }
-      game = result.data;
+      game = { ...result.data, ...(scope ? { scope } : {}) };
     }
     setSteps([]);
     setMistakes(0);
@@ -77,45 +115,41 @@ export default function Schulte({ back }: { back: () => void }) {
     const next = [...steps, i];
     setSteps(next);
     if (next.length < size * size) return;
-    const local = seconds(performance.now() - startTime);
-    if (!round.token) {
-      setMessage('Тренировка · ' + local);
+    const localMs = Math.round(performance.now() - startTime);
+    if (!round.token || !round.scope) {
+      setMessage('Тренировка · ' + seconds(localMs));
       return;
     }
-    setBusy(true);
-    setMessage('Проверяем время…');
-    const result = await call<{ ranked: boolean; elapsed: number; best: number }>(
-      '/api/games/schulte/round',
-      {
-        method: 'POST',
-        body: JSON.stringify({ scope, size, steps: next, token: round.token }),
-        signal: AbortSignal.timeout(10000),
-      },
-    );
-    if (result.ok && result.data.ranked) {
-      setMessage(
-        (result.data.best === result.data.elapsed ? 'Личный рекорд' : 'Ваше время') +
-          ' · ' +
-          seconds(result.data.elapsed),
-      );
-      setRevision((v) => v + 1);
-    } else setMessage(local + ' · Сервер не подтвердил результат');
-    setBusy(false);
+    if (!submitSchulte({ scope: round.scope, size, steps: next, token: round.token, localMs }))
+      setMessage(seconds(localMs) + ' · Войдите в свою учётную запись для зачёта.');
   }
   const record = (ms: number | null | undefined) => (ms ? seconds(ms) : '—');
   return (
     <main className="portal-content" id="main-content">
       <div className="schulte">
-        <header>
-          <button type="button" onClick={back}>
+        <header className="game-topbar">
+          <button type="button" className="game-return" onClick={back}>
             ← Игры
           </button>
-          <span>/</span>
           <h1>Таблица Шульте</h1>
+          {reconnect}
+          <Podium scores={scores} title={'Шульте · ' + size + '×' + size}>
+            <div className="game-filters">
+              {!playing && !busy && picker}
+              <Period scores={scores} />
+            </div>
+            <div className="st-record">
+              <div>
+                <span>Личный рекорд</span>
+                <strong>{record(scores.data?.personal)}</strong>
+              </div>
+              <div>
+                <span>За {scores.days} дней</span>
+                <strong>{record(scores.data?.recent)}</strong>
+              </div>
+            </div>
+          </Podium>
         </header>
-        {scope && !playing && !busy && (
-          <Podium scores={scores} title={'Шульте · ' + size + '×' + size} />
-        )}
         <div className="st-layout">
           <section className="st-arena">
             <div className="st-head">
@@ -131,7 +165,7 @@ export default function Schulte({ back }: { back: () => void }) {
                 <>
                   <strong>От 1 до {size * size}</strong>
                   <div className="st-sizes">
-                    {[3, 4, 5, 6].map((n) => (
+                    {[3, 4, 5, 6, 7, 8].map((n) => (
                       <button
                         type="button"
                         disabled={busy}
@@ -177,6 +211,7 @@ export default function Schulte({ back }: { back: () => void }) {
             ) : (
               <div
                 className="schulte-grid"
+                data-size={size}
                 style={{ gridTemplateColumns: 'repeat(' + size + ',1fr)' }}
               >
                 {round.board.map((n, i) => (
@@ -231,47 +266,10 @@ export default function Schulte({ back }: { back: () => void }) {
                     Тренировка
                   </button>
                 </div>
-                <small>
-                  {scope
-                    ? 'Лучшее время автоматически попадает в зачёт.'
-                    : ready
-                      ? 'Без сетевого доступа доступна тренировка.'
-                      : 'Проверяем доступ…'}
-                </small>
+                {ready && !scope && <small>Доступна тренировка</small>}
               </>
             )}
           </section>
-          <aside>
-            <div className="st-record">
-              <div>
-                <span>Личный рекорд</span>
-                <strong>{record(scores.data?.personal)}</strong>
-              </div>
-              <div>
-                <span>За {scores.days} дней</span>
-                <strong>{record(scores.data?.recent)}</strong>
-              </div>
-            </div>
-            <section className="game-champions st-leaders">
-              <div>
-                <h2>Самые быстрые</h2>
-                {!playing && !busy && picker}
-              </div>
-              {!playing && scope && <Period scores={scores} />}
-              <small>
-                Топ-10 · {scores.days} дней · {size}×{size}
-              </small>
-              {scope ? (
-                <Results scores={scores} mode="time" />
-              ) : (
-                <p>Рейтинг доступен при разрешённой сетевой игре.</p>
-              )}
-            </section>
-            <p className="st-tip">
-              Нажимайте числа по порядку. Старайтесь держать взгляд в центре поля. На тренировке
-              время остаётся вне рейтинга.
-            </p>
-          </aside>
         </div>
       </div>
     </main>

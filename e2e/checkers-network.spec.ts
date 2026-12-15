@@ -181,14 +181,15 @@ test('real two-pupil Checkers, teacher controls, reconnect/history and all oppon
     expect(avatarSaved.ok(), await avatarSaved.text()).toBe(true);
     const bPlayer = (await (await b.page.request.get('/api/games/checkers/access')).json()).player;
     const peer = a.page.locator(`[data-player-id="${bPlayer.playerId}"]`);
-    await expect(peer.locator('img')).toBeVisible({ timeout: 15000 });
+    // Allow one 30 s lobby or inbox cycle plus transport time.
+    await expect(peer.locator('img')).toBeVisible({ timeout: 40_000 });
     const currentLobby = await (
       await post(a.page.request, origin, 'lobby', { scope: 'classroom' })
     ).json();
     const expectedAvatar = currentLobby.players.find(
       (p: { playerId: string }) => p.playerId === bPlayer.playerId,
     ).avatarUrl;
-    await expect(peer.locator('img')).toHaveAttribute('src', expectedAvatar, { timeout: 15000 });
+    await expect(peer.locator('img')).toHaveAttribute('src', expectedAvatar, { timeout: 40_000 });
 
     await expect(
       peer.getByRole('button', { name: 'Пригласить играть', exact: true }),
@@ -228,7 +229,7 @@ test('real two-pupil Checkers, teacher controls, reconnect/history and all oppon
       name: 'Посмотреть приглашения: Шашки',
       exact: true,
     });
-    await expect(invitedGame).toContainText('Вас приглашают играть', { timeout: 15000 });
+    await expect(invitedGame).toContainText('Вас приглашают играть', { timeout: 40_000 });
     await expect(
       b.page.getByRole('link', { name: 'Игры', exact: true }).locator('.game-invitation-badge'),
     ).toHaveText('1');
@@ -237,9 +238,9 @@ test('real two-pupil Checkers, teacher controls, reconnect/history and all oppon
     const received = b.page.getByRole('region', { name: 'Входящие вызовы' });
     await expect(received.locator('img')).toBeVisible({ timeout: 15000 });
     await received.getByRole('button', { name: 'Принять вызов', exact: true }).click();
-    await expect(
-      a.page.getByRole('grid', { name: 'Доска для русских шашек, 8 на 8' }),
-    ).toBeVisible();
+    await expect(a.page.getByRole('grid', { name: 'Доска для русских шашек, 8 на 8' })).toBeVisible(
+      { timeout: 15_000 },
+    );
     await a.page.locator('[data-square="a3"]').click();
     await a.page.locator('[data-square="b4"]').click();
     await expect(b.page.locator('[data-piece-square="b4"]')).toBeVisible();
@@ -474,7 +475,7 @@ test('two real pupils finish normal Checkers games for both sides with honest re
       for (const actor of [a, b])
         await expect(
           actor.page.getByRole('grid', { name: 'Доска для русских шашек, 8 на 8' }),
-        ).toBeVisible();
+        ).toBeVisible({ timeout: 15_000 });
       // No custom position or database edits: every move goes through a real board and server.
       for (let ply = 0; ply < 160 && match.status === 'active'; ply++) {
         const parsed = validateCheckersDocument(match.position);

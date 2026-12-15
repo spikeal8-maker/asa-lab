@@ -127,7 +127,7 @@ describe('game invitation delivery', () => {
 });
 
 describe('notification hook lifecycle', () => {
-  it('uses the existing 30s background cadence in an editor and restores 5s on exit', async () => {
+  it('keeps the same 30s cadence inside and outside an editor', async () => {
     await renderPortal('account:electronics', true);
     await advance(0);
     expect(request).toHaveBeenCalledTimes(2);
@@ -136,13 +136,13 @@ describe('notification hook lifecycle', () => {
     await advance(1);
     expect(request).toHaveBeenCalledTimes(4);
     await renderPortal('account:electronics');
-    await advance(4_999);
+    await advance(29_999);
     expect(request).toHaveBeenCalledTimes(4);
     await advance(1);
     expect(request).toHaveBeenCalledTimes(6);
   });
 
-  it('uses low-priority cancellable requests and keeps navigation on the same 5s cadence', async () => {
+  it('uses low-priority cancellable requests and keeps navigation on the same 30s cadence', async () => {
     await renderPortal('account:a');
     await advance(0);
     expect(request.mock.calls.map(([path]) => path)).toEqual([
@@ -159,7 +159,7 @@ describe('notification hook lifecycle', () => {
       });
     await advance(1000);
     await renderPortal('account:a');
-    await advance(3999);
+    await advance(28_999);
     expect(request).toHaveBeenCalledTimes(2);
     await advance(1);
     expect(request).toHaveBeenCalledTimes(4);
@@ -181,7 +181,7 @@ describe('notification hook lifecycle', () => {
     );
     await advance(0);
     expect(request).toHaveBeenCalledTimes(2);
-    await advance(5000);
+    await advance(30_000);
     expect(request).toHaveBeenCalledTimes(4);
     await act(async () => root!.unmount());
     root = undefined;
@@ -281,7 +281,9 @@ describe('notification hook lifecycle', () => {
     expect(request).toHaveBeenCalledTimes(2);
     vi.mocked(document.hasFocus).mockReturnValue(true);
     await act(async () => window.dispatchEvent(new Event('focus')));
-    await advance(0);
+    await advance(19_999);
+    expect(request).toHaveBeenCalledTimes(2);
+    await advance(1);
     expect(request).toHaveBeenCalledTimes(4);
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     await act(async () => document.dispatchEvent(new Event('visibilitychange')));

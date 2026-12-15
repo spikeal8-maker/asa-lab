@@ -14,7 +14,6 @@
 .st-head,
 .st-controls,
 .st-sizes,
-.st-leaders > div,
 .st-record {
   display: flex;
   align-items: center;
@@ -45,15 +44,9 @@
 .schulte button:disabled {
   cursor: default;
 }
-.schulte header button {
-  color: var(--asa-cyan-600);
-  font-size: 16px;
-}
 .st-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.42fr) minmax(290px, 1fr);
-  gap: 20px;
-  align-items: start;
+  max-width: 580px;
+  margin: 0 auto;
 }
 .st-arena {
   border-radius: 24px;
@@ -64,8 +57,7 @@
   box-shadow: var(--asa-shadow-sm);
 }
 .st-head,
-.st-controls,
-.st-leaders > div {
+.st-controls {
   justify-content: space-between;
 }
 .st-head {
@@ -117,7 +109,7 @@
 .schulte-grid {
   display: grid;
   gap: clamp(4px, 0.6vw, 8px);
-  width: min(100%, max(300px, 100dvh - 432px));
+  width: min(100%, max(300px, 100dvh - 368px));
   margin: 0 auto 16px;
 }
 .schulte-grid button {
@@ -179,8 +171,7 @@
   margin-top: 12px;
   font-size: 12px;
 }
-.st-record,
-.st-leaders {
+.st-record {
   background: white;
   border: 1px solid var(--asa-slate-200);
   border-radius: 20px;
@@ -204,33 +195,6 @@
   font-size: clamp(21px, 2vw, 27px);
   color: var(--asa-cyan-600);
 }
-.st-leaders h2 {
-  font-size: 19px;
-}
-.st-leaders select {
-  max-width: 118px;
-}
-.st-leaders .game-period button {
-  flex: 1;
-  min-height: 34px;
-}
-.st-leaders > div {
-  margin-bottom: 6px;
-}
-.st-leaders > div > span,
-.st-leaders select {
-  font-size: 12px;
-  background: var(--asa-cyan-100);
-  color: var(--asa-ink-700);
-  border-radius: 8px;
-  padding: 6px;
-}
-.st-tip {
-  color: var(--asa-slate-700);
-  font-size: 14px;
-  line-height: 1.55;
-  padding: 0 8px;
-}
 @container (max-width: 780px) {
   .st-layout {
     grid-template-columns: 1fr;
@@ -243,7 +207,6 @@
     margin: 4px 0 12px;
   }
   .st-arena,
-  .st-leaders,
   .st-record {
     border-radius: 16px;
     padding: 14px;
@@ -292,4 +255,37 @@
 .st-finish span {
   font-size: 14px;
   color: var(--asa-slate-600);
+}
+
+.schulte .st-sizes {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+}
+.schulte .st-sizes button {
+  padding: 8px 6px;
+}
+.schulte-grid:is([data-size='7'], [data-size='8']) {
+  gap: 3px;
+}
+.schulte-grid:is([data-size='7'], [data-size='8']) button {
+  font-size: clamp(15px, 4.7vw, 24px);
+  border-radius: 8px;
+}
+@media (max-width: 540px) {
+  .schulte .st-head:has(.st-sizes) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .schulte .st-head:has(.st-sizes) strong {
+    display: none;
+  }
+  .schulte .st-sizes button {
+    padding: 8px 1px;
+  }
+  .schulte .st-arena {
+    padding: 10px;
+  }
+  .schulte .st-controls {
+    flex-wrap: wrap;
+  }
 }
