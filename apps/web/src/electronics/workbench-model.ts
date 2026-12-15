@@ -29,6 +29,14 @@ export const MAX_ZOOM = 8;
  * of zoom until it swallowed the area the pointer was working in.
  */
 export const MAGNET_SCREEN_UNITS = 10;
+export const WIRE_COLOR_NAMES: Readonly<Record<string, string>> = {
+  '#e3212b': 'Красный',
+  '#2a3035': 'Чёрный',
+  '#149447': 'Зелёный',
+  '#2c62c9': 'Синий',
+  '#e7a400': 'Жёлтый',
+  '#8d45c7': 'Фиолетовый',
+};
 export const WIRE_COLORS = ['#e3212b', '#2a3035', '#149447', '#2c62c9', '#e7a400', '#8d45c7'];
 
 export type WorkbenchView = 'breadboard' | 'schematic' | 'bom';

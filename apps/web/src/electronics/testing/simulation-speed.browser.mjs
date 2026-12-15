@@ -558,7 +558,10 @@ async function sampleCommittedPace(page) {
       committed: window.fixture.wb.nativeOpticalPresentation.readClock(),
     });
     const first = read();
-    await new Promise((resolve) => window.setTimeout(resolve, 1900));
+    // Clock commits arrive in discrete windows. On slow machines a 1.9 s
+    // sample can contain just four commits, so a single boundary can mask
+    // the 15% difference. Measure both rates over the same longer interval.
+    await new Promise((resolve) => window.setTimeout(resolve, 6000));
     const last = read();
     const wallMs = last.wall - first.wall;
     const modelMicroseconds = last.committed - first.committed;

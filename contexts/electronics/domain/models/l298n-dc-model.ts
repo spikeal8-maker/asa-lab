@@ -41,7 +41,9 @@ export interface L298nIterationState {
   readonly logicPowered: boolean;
   readonly motorPowered: boolean;
   readonly inputKnown: boolean;
-  readonly regulatorOn: boolean;
+  readonly regulatorMode: 'off' | 'dropout' | 'regulated';
+  /** Failed start for this DC operating point only, never persisted across steps. */
+  readonly supplyCollapsed: boolean;
   readonly regulatorConflict: boolean;
   readonly voltageOutOfRange: boolean;
   /** Active external flyback diodes; immutable within one MNA iteration. */
@@ -83,7 +85,8 @@ const INITIAL: L298nIterationState = Object.freeze({
   logicPowered: false,
   motorPowered: false,
   inputKnown: true,
-  regulatorOn: false,
+  regulatorMode: 'off',
+  supplyCollapsed: false,
   regulatorConflict: false,
   voltageOutOfRange: false,
   flybackMask: 0,
@@ -116,7 +119,9 @@ export const L298N_BOARD_PROFILE = Object.freeze({
   profileId: 'l298n-red-43mm-v1',
   version: 1,
   outputOnResistanceOhm: 1.2,
-  logicLoadResistanceOhm: 1250,
+  // Equivalent enabled logic load at 5 V (ST L298 DS0218 table 4,
+  // ISS typical, Ven high, inputs low). No hidden supply at the logic pin.
+  logicLoadResistanceOhm: 5 / 0.024,
   maxChannelCurrentAmp: 2,
   minimumSupplyVoltageVolt: -0.3,
   logicOperatingMinimumVolt: 4.5,
@@ -126,7 +131,15 @@ export const L298N_BOARD_PROFILE = Object.freeze({
   input: L298N_INPUT_PROFILE,
   flyback: L298N_FLYBACK_PROFILE,
   regulator: Object.freeze({
+    // Guaranteed regulation range. Keep the external-source/backfeed
+    // checks conservative outside it, even if this light load can start.
     minimumInputVolt: 7,
+    // ST L78M DS0425 Rev 24, Fig. 9, typical at 25 °C. Fit the loaded
+    // curves at VS=6 V: VO ≈ 4.4 V at 40 mA and ≈ 4.0 V at 100 mA.
+    // VS - VO ≈ 1.333 V + I * 6.667 Ω. This is a local approximation
+    // near the low-headroom knee, not a guaranteed value for every module.
+    dropoutKneeVolt: 4 / 3,
+    dropoutConductanceSiemens: 0.15,
     maximumInputVolt: 12,
     // Switching comparisons only; MNA stamps and energy use unrounded voltages.
     inputVoltageDecimalPlaces: 12,
@@ -142,10 +155,42 @@ const MAX_CHANNEL_CURRENT_AMP = L298N_BOARD_PROFILE.maxChannelCurrentAmp;
 const REGULATOR_GAIN_SIEMENS = L298N_BOARD_PROFILE.regulator.gainSiemens;
 const REGULATOR_MAX_CURRENT_AMP = L298N_BOARD_PROFILE.regulator.maxCurrentAmp;
 
-function l298nRegulatorCurrent(on: boolean, logicVoltage: number): number {
-  return on
-    ? REGULATOR_GAIN_SIEMENS * (L298N_BOARD_PROFILE.regulator.outputVolt - logicVoltage)
-    : 0;
+const { dropoutKneeVolt, dropoutConductanceSiemens } = L298N_BOARD_PROFILE.regulator;
+
+function l298nRegulatorCurrent(
+  mode: L298nIterationState['regulatorMode'],
+  supplyVoltage: number,
+  logicVoltage: number,
+): number {
+  if (mode === 'off') return 0;
+  if (mode === 'dropout')
+    return dropoutConductanceSiemens * (supplyVoltage - logicVoltage - dropoutKneeVolt);
+  return REGULATOR_GAIN_SIEMENS * (L298N_BOARD_PROFILE.regulator.outputVolt - logicVoltage);
+}
+
+function regulatorMode(
+  enabled: boolean,
+  supplyVoltage: number,
+  logicVoltage: number,
+): L298nIterationState['regulatorMode'] {
+  const { minimumInputVolt, maximumInputVolt } = L298N_BOARD_PROFILE.regulator;
+  const input = l298nRegulatorInputVoltage(supplyVoltage);
+  if (
+    !enabled ||
+    !Number.isFinite(input) ||
+    // The series pass element can still carry current into an unpowered
+    // logic rail. Opening it at the bridge's 4.5 V threshold would make a
+    // current-limited source alternate between open circuit and overload.
+    input <= dropoutKneeVolt ||
+    input > maximumInputVolt
+  )
+    return 'off';
+  if (input >= minimumInputVolt) return 'regulated';
+  // Pick the limiting branch using the current operating point. Re-solve
+  // whenever this changes. Both branches take their entire current from VS.
+  const available = l298nRegulatorCurrent('dropout', supplyVoltage, logicVoltage);
+  const demand = l298nRegulatorCurrent('regulated', supplyVoltage, logicVoltage);
+  return available < demand - 1e-12 ? 'dropout' : 'regulated';
 }
 
 function regulatorOverCurrent(current: number): boolean {
@@ -279,7 +324,8 @@ export function l298nFailureMessage(
     if (
       regulatorOverCurrent(
         l298nRegulatorCurrent(
-          state.regulatorOn,
+          state.regulatorMode,
+          point.terminalVoltages['+12V'] - point.terminalVoltages['GND'],
           point.terminalVoltages['+5V'] - point.terminalVoltages['GND'],
         ),
       )
@@ -297,8 +343,8 @@ export function l298nFailureMessage(
  * the real motor model. Control inputs come from actual net voltages at this
  * physical-time step, including Arduino PWM transitions.
  *
- * 78M05 is a bounded KCL-conserving linear-pass approximation active only
- * for 7–12 V at VS with the regulator shunt fitted. It draws actual supply
+ * With 5V_EN fitted the 78M05 regulates at 7–12 V and can conduct in
+ * dropout below 7 V. Logic still needs at least 4.5 V. It draws actual supply
  * current from VS; simultaneous external +5 V supply is fail-closed.
  * External 4.5–5.5 V logic supply is used when the shunt is removed.
  */
@@ -366,7 +412,12 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
       context.node(component, 'GND'),
       1 / instance.parameters.logicLoadResistanceOhm,
     );
-    if (state.regulatorOn) {
+    if (state.regulatorMode === 'dropout') {
+      const vs = context.node(component, '+12V');
+      const logic = context.node(component, '+5V');
+      context.stampConductance(vs, logic, dropoutConductanceSiemens);
+      context.stampOffset(vs, logic, dropoutKneeVolt * dropoutConductanceSiemens);
+    } else if (state.regulatorMode === 'regulated') {
       // The internal linear pass element transfers KCL current from VS to the
       // +5V rail. A high-gain VCCS with 5 V setpoint is NOT a free source:
       // the same current is drawn from VS at each physical-time solve.
@@ -410,7 +461,20 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
     const logicVolt = v('+5V') - ground;
     const motorVolt = v('+12V') - ground;
     const regulatorInputVolt = l298nRegulatorInputVoltage(motorVolt);
+    // A weak pack can recover as soon as the bridge disconnects. Repeatedly
+    // reconnecting it in the same DC solve would oscillate between two invalid
+    // operating points. Report the failed start with both outputs coasting.
+    // Retry from the actual source on the next time step, never inject power.
+    const supplyCollapsed =
+      state.supplyCollapsed ||
+      (state.regulatorMode !== 'off' &&
+        state.logicPowered &&
+        (state.channelA.firstRail !== null || state.channelB.firstRail !== null) &&
+        (motorVolt < L298N_BOARD_PROFILE.motorOperatingMinimumVolt ||
+          (state.regulatorMode === 'dropout' &&
+            logicVolt < L298N_BOARD_PROFILE.logicOperatingMinimumVolt)));
     const logicPowered =
+      !supplyCollapsed &&
       logicVolt >= L298N_BOARD_PROFILE.logicOperatingMinimumVolt &&
       logicVolt <= L298N_BOARD_PROFILE.logicMaximumVolt;
     const motorPowered =
@@ -418,11 +482,18 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
       motorVolt <= L298N_BOARD_PROFILE.motorMaximumVolt;
     const regulatorConflict =
       instance.parameters.regulatorJumperInstalled && point.externalLogicSourcePresent === true;
-    const regulatorOn =
-      instance.parameters.regulatorJumperInstalled &&
-      !regulatorConflict &&
-      regulatorInputVolt >= L298N_BOARD_PROFILE.regulator.minimumInputVolt &&
-      regulatorInputVolt <= L298N_BOARD_PROFILE.regulator.maximumInputVolt;
+    const enabled = instance.parameters.regulatorJumperInstalled && !regulatorConflict;
+    // A CV → CC transition can drive the *trial* VS negative while the
+    // previous 5 V stamp demands more current than the source can supply.
+    // Re-solve with the finite pass resistance before deciding it is open.
+    // An actual reversed supply still fails the voltage limits below.
+    const mode =
+      enabled &&
+      state.regulatorMode === 'regulated' &&
+      Number.isFinite(motorVolt) &&
+      motorVolt <= dropoutKneeVolt
+        ? 'dropout'
+        : regulatorMode(enabled, motorVolt, logicVolt);
     const input = (terminal: string) =>
       l298nLogicLevel(v(terminal), ground, point.drivenTerminals.has(terminal));
     const config = instance.parameters;
@@ -498,7 +569,8 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
       inputKnown:
         (channelA.mode !== 'unknown' && channelB.mode !== 'unknown') ||
         l298nUnresolvedInputs(config, channelA, channelB, point).length === 0,
-      regulatorOn,
+      regulatorMode: mode,
+      supplyCollapsed,
       regulatorConflict,
       voltageOutOfRange,
       flybackMask,
@@ -511,7 +583,8 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
         next.logicPowered !== state.logicPowered ||
         next.motorPowered !== state.motorPowered ||
         next.inputKnown !== state.inputKnown ||
-        next.regulatorOn !== state.regulatorOn ||
+        next.regulatorMode !== state.regulatorMode ||
+        next.supplyCollapsed !== state.supplyCollapsed ||
         next.regulatorConflict !== state.regulatorConflict ||
         next.voltageOutOfRange !== state.voltageOutOfRange ||
         next.flybackMask !== state.flybackMask,
@@ -526,7 +599,11 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
     currents['+5V'] += iLogic;
     currents['GND'] -= iLogic;
     let powerWatt = iLogic * (v('+5V') - v('GND'));
-    const regulatorCurrent = l298nRegulatorCurrent(state.regulatorOn, v('+5V') - v('GND'));
+    const regulatorCurrent = l298nRegulatorCurrent(
+      state.regulatorMode,
+      v('+12V') - v('GND'),
+      v('+5V') - v('GND'),
+    );
     currents['+12V'] += regulatorCurrent;
     currents['+5V'] -= regulatorCurrent;
     powerWatt += regulatorCurrent * (v('+12V') - v('+5V'));

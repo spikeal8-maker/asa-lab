@@ -1,3 +1,4 @@
+import { setEditToolsOpen } from './electronics-edit-tools';
 import { installNativeSaveInputObserver } from '../tests/electronics/native-oracle-contracts';
 import { visibleControlOverflow } from './helpers/visible-control-overflow';
 import { createInterface } from 'node:readline';
@@ -2163,14 +2164,17 @@ test('large breadboard restores hole controls after board drag', async ({ page }
   await page.mouse.down();
   await page.mouse.move(grab.x + 7, grab.y + 5);
   await frames(page);
-  await expect(hole).toHaveCount(0);
+  // Drag hides the hit layer, preserving all accessible targets and their identity.
+  const before = await hole.elementHandle();
+  await expect(hole).toBeHidden();
   await page.mouse.move(grab.x + 77, grab.y + 45, { steps: 12 });
   await page.mouse.up();
   await frames(page);
   await expect(hole).toBeVisible();
+  expect(await hole.evaluate((node, previous) => node === previous, before)).toBe(true);
   await hole.focus();
   await page.keyboard.press('Enter');
-  await expect(page.locator('[data-hole-id="J1"]')).toHaveClass(/pending/);
+  await expect(boardMarker(page, 'board', 'J1')).toHaveClass(/pending/);
 });
 
 test.describe('interaction: document integrity', () => {
@@ -4910,20 +4914,40 @@ test.describe('interaction: electronics input and responsive layout', () => {
       await page.getByRole('button', { name: 'Открыть редактор кода', exact: true }).click();
       const code = page.getByRole('region', { name: 'Редактор кода Arduino' });
       await expect(code).toBeVisible();
-      const cb = await code.boundingBox();
-      expect(cb!.y + cb!.height).toBeLessThanOrEqual(height! + 1);
+      await expect
+        .poll(async () => {
+          const cb = await code.boundingBox();
+          return cb ? cb.y + cb.height : Infinity;
+        })
+        .toBeLessThanOrEqual(height! + 1);
       await page.screenshot({ path: 'reports/interactions/code-' + width + 'x' + height + '.png' });
       if (width! <= 980) {
         const stage = await page.locator('.workbench-stage').boundingBox();
         expect(stage!.height).toBeGreaterThan(100);
-        await page.getByRole('button', { name: 'Развернуть код', exact: true }).click();
-        await expect(shell).toHaveClass(/code-expanded/);
-        await page.getByRole('button', { name: 'Закрыть панель кода', exact: true }).click();
-        await expect(shell).not.toHaveClass(/code-expanded/);
-        await expect(page.locator('.workbench-stage')).toBeVisible();
-        await page.getByRole('button', { name: 'Открыть редактор кода', exact: true }).click();
-        await page.getByRole('button', { name: 'Код на половину экрана', exact: true }).click();
-        await page.getByRole('button', { name: 'Закрыть панель кода', exact: true }).click();
+        if (width! > height! && height! <= 550) {
+          const grip = page.getByRole('separator', { name: 'Изменить ширину редактора кода' });
+          await expect(grip).toHaveAttribute('aria-orientation', 'vertical');
+          const start = await locatorCenter(grip);
+          await page.mouse.move(start.x, start.y);
+          await page.mouse.down();
+          await page.mouse.move(start.x - 100, start.y, { steps: 6 });
+          await page.mouse.up();
+          await expect
+            .poll(async () => (await page.locator('.workbench-stage').boundingBox())?.width)
+            .toBeLessThan(stage!.width - 50);
+          await grip.dblclick();
+          await expect(grip).toHaveAttribute('aria-valuenow', '50');
+          await page.getByRole('button', { name: 'Закрыть редактор кода', exact: true }).click();
+        } else {
+          await page.getByRole('button', { name: 'Развернуть код', exact: true }).click();
+          await expect(shell).toHaveClass(/code-expanded/);
+          await page.getByRole('button', { name: 'Закрыть панель кода', exact: true }).click();
+          await expect(shell).not.toHaveClass(/code-expanded/);
+          await expect(page.locator('.workbench-stage')).toBeVisible();
+          await page.getByRole('button', { name: 'Открыть редактор кода', exact: true }).click();
+          await page.getByRole('button', { name: 'Код на половину экрана', exact: true }).click();
+          await page.getByRole('button', { name: 'Закрыть панель кода', exact: true }).click();
+        }
         await expect(page.locator('.workbench-library')).not.toHaveClass(/collapsed/);
         const grid = page.locator('.workbench-catalog-grid');
         expect(await grid.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
@@ -5146,6 +5170,15 @@ const wireTerminal = (page: Page, componentId: string, terminalId: string) =>
   page
     .locator(`[data-terminal-component-id="${componentId}"][data-terminal-id="${terminalId}"]`)
     .first();
+
+const boardMarker = (page: Page, boardId: string, hole: string) =>
+  page.locator(
+    '[data-testid="component-terminal-overlay"][data-component-id="' +
+      boardId +
+      '"] [data-marker-hole="' +
+      hole +
+      '"]',
+  );
 
 async function locatorCenter(locator: Locator) {
   const box = await locator.boundingBox();
@@ -5718,7 +5751,9 @@ wireVideoTest.describe('interaction: natural precise wire routing', () => {
         const componentDot = componentHit.locator('..').locator('.workbench-terminal-dot');
         const breadboardHit = wireTerminal(page, 'board', 'J20');
         await breadboardHit.focus();
-        const breadboardDot = breadboardHit.locator('..').locator('.workbench-contact-square');
+        const breadboardDot = boardMarker(page, 'board', 'J20').locator(
+          '.workbench-contact-square',
+        );
         await expect(breadboardDot).toHaveCount(1);
         const endpoint = page.getByTestId('wire-endpoint').first();
         const endpointVisible = page.getByTestId('wire-endpoint-visible').first();
@@ -6478,8 +6513,11 @@ wireVideoTest.describe('interaction: natural precise wire routing', () => {
       await page.mouse.move(sourcePoint.x, sourcePoint.y);
       await page.mouse.down();
       await page.mouse.move(targetPoint.x, targetPoint.y, { steps: 12 });
-      await expect(j20.locator('..')).toHaveClass(/drop-target/);
-      await expect(j21.locator('..')).not.toHaveClass(/drop-target/);
+      await expect(boardMarker(page, 'board', 'J20')).toHaveClass(/drop-target/);
+      await expect(boardMarker(page, 'board', 'J21').and(page.locator('.drop-target'))).toHaveCount(
+        0,
+      );
+      await expect(page.locator('.workbench-breadboard-terminal.drop-target')).toHaveCount(1);
       await page.mouse.up();
 
       await expect(page.getByTestId('schematic-wire')).toHaveCount(1);
@@ -7350,9 +7388,9 @@ test.describe('owner follow-up: edit mode, multi-select, clipboard and physical 
           fontWeight: style.fontWeight,
         };
       });
-      expect(runningStyle.background).toBe('rgb(234, 245, 252)');
+      expect(runningStyle.background).toBe('rgb(20, 84, 118)');
       expect(runningStyle.background).not.toBe('rgb(180, 35, 24)');
-      expect(runningStyle.color).toBe('rgb(33, 107, 157)');
+      expect(runningStyle.color).toBe('rgb(255, 255, 255)');
       expect(Number.parseInt(runningStyle.fontWeight, 10)).toBeGreaterThanOrEqual(700);
       await page.screenshot({ path: 'reports/interactions/d2-simulation-running.png' });
 
@@ -7636,6 +7674,8 @@ for (const [width, height] of [
             '[data-testid="schematic-component"] .workbench-part',
           ),
         ].map((element) => element.getBoundingClientRect());
+        // Chromium can retarget taps near an interactive edge to the nearest button.
+        const tools = stage.querySelector('.workbench-stage-controls')?.getBoundingClientRect();
         for (const fy of [0.08, 0.18, 0.32, 0.5, 0.68, 0.82, 0.92]) {
           for (const fx of [0.08, 0.18, 0.32, 0.5, 0.68, 0.82, 0.92]) {
             const point = { x: box.left + box.width * fx, y: box.top + box.height * fy };
@@ -7646,7 +7686,11 @@ for (const [width, height] of [
                 point.y >= part.top &&
                 point.y <= part.bottom,
             );
-            if (insideComponentBox) continue;
+            if (
+              insideComponentBox ||
+              (tools && point.x < tools.right + 24 && point.y < tools.bottom + 24)
+            )
+              continue;
             const topmost = document.elementFromPoint(point.x, point.y);
             if (topmost?.classList.contains('workbench-grid-hit')) return point;
           }
@@ -7655,8 +7699,23 @@ for (const [width, height] of [
       });
       await page.touchscreen.tap(clearPoint.x, clearPoint.y);
       await expect(page.getByTestId('component-compact-properties')).toHaveCount(0);
+      // The inspector releases part of the stage on close. Measure both terminals
+      // against the final SVG viewBox after ResizeObserver has run.
+      await frames(page);
       const source = wireTerminal(page, 'battery', 'BAT+');
       const target = wireTerminal(page, 'led', 'cathode');
+      for (const terminal of [source, target]) {
+        await expect
+          .poll(() =>
+            terminal.evaluate((node) => {
+              const box = node.getBoundingClientRect();
+              return (
+                document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === node
+              );
+            }),
+          )
+          .toBe(true);
+      }
       await gesture(await locatorCenter(source), await locatorCenter(target));
       await expect(page.getByTestId('schematic-wire')).toHaveCount(1);
       await expect(page.locator('.workbench-wire-preview')).toHaveCount(0);
@@ -7665,6 +7724,7 @@ for (const [width, height] of [
         name: 'Повторить (Ctrl+Shift+Z)',
         exact: true,
       });
+      await setEditToolsOpen(page, true, true);
       await expect(undo).toBeEnabled();
       if (width === 390 && height === 844) {
         const box = await undo.boundingBox();
@@ -7708,6 +7768,7 @@ for (const [width, height] of [
       await expect(page.getByTestId('schematic-wire')).toHaveCount(1);
       await expect(resistor).toHaveAttribute('data-x', movedX);
       await undo.tap();
+      await setEditToolsOpen(page, false, true);
       await expect(page.getByTestId('schematic-wire')).toHaveCount(0);
       if (width === 390 && height === 844) {
         await page.evaluate(() => {
@@ -7755,10 +7816,12 @@ for (const [width, height] of [
             to: { componentId: 'led', terminal: 'cathode' },
           },
         ]);
+      await setEditToolsOpen(page, true, true);
       await undo.tap();
       await expect(page.getByTestId('schematic-wire')).toHaveCount(0);
       await expect(resistor).toHaveAttribute('data-x', movedX);
       await redo.tap();
+      await setEditToolsOpen(page, false, true);
       await expect(page.getByTestId('schematic-wire')).toHaveCount(1);
       await expect(resistor).toHaveAttribute('data-x', movedX);
       await expect
@@ -8015,7 +8078,10 @@ test.describe('owner D3-D6 acceptance', () => {
     try {
       await mobilePage.setViewportSize({ width: 390, height: 844 });
       await openEditor(mobilePage, empty);
-      await expect(mobilePage.getByLabel('Масштаб 100 процентов')).toBeVisible();
+      const zoom = mobilePage.getByLabel('Масштаб 100 процентов');
+      await expect(zoom).toHaveText('100%');
+      await expect(zoom).toBeHidden();
+      await expect(mobilePage.locator('.workbench-stage-controls button').first()).toBeVisible();
     } finally {
       await mobilePage.close();
     }
@@ -8091,6 +8157,10 @@ test.describe('owner D3-D6 acceptance', () => {
     const panel = page.locator('.workbench-inspector:not(.wire-selected)');
     await expect(panel).toBeVisible();
     await expect(panel).toHaveAttribute('aria-label', 'Параметры выделения');
+    const disclosure = panel.locator('.workbench-properties-disclosure');
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+    await disclosure.click();
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
     await expect(panel.getByTestId('component-compact-properties')).toBeVisible();
 
     const panelBox = await panel.boundingBox();
@@ -8102,9 +8172,14 @@ test.describe('owner D3-D6 acceptance', () => {
       throw new Error('Missing mobile component inspector geometry');
     }
 
-    expect(panelBox.width).toBeLessThanOrEqual(230);
-    expect(panelBox.height).toBeLessThanOrEqual(420);
-    expect(stageBox.width - panelBox.width).toBeGreaterThanOrEqual(150);
+    expect(await panel.evaluate((element) => getComputedStyle(element).transitionDuration)).toBe(
+      '0s',
+    );
+    expect(panelBox.width).toBeLessThanOrEqual(340);
+    expect(panelBox.x).toBeGreaterThanOrEqual(0);
+    expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(390);
+    expect(panelBox.height).toBeLessThanOrEqual(844 * 0.42);
+    expect(panelBox.y - stageBox.y).toBeGreaterThanOrEqual(stageBox.height / 2);
     expect(headingBox.height).toBeLessThanOrEqual(46);
     expect(inputBox.height).toBeLessThanOrEqual(36);
 
@@ -8119,6 +8194,10 @@ test.describe('owner D3-D6 acceptance', () => {
 
     await page.screenshot({ path: 'reports/interactions/mobile-component-inspector-compact.png' });
 
+    await nameInput.focus();
+    await page.keyboard.press('Escape');
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+    await expect(nameInput).toBeHidden();
     await page.keyboard.press('Escape');
     await expect(panel).toHaveCount(0);
   });
@@ -8190,6 +8269,7 @@ test.describe('ELECTRONICS-E03 native field boundary real API', () => {
         page,
         browser,
       }, info) => {
+        await isolateOptionalMaxSdk(page.context());
         await page.context().addCookies(authCookies);
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.goto('/#/home');
@@ -8633,6 +8713,7 @@ test.describe('ELECTRONICS-E03 native field boundary real API', () => {
             hasTouch: true,
           });
           try {
+            await isolateOptionalMaxSdk(profile);
             await profile.addCookies(await page.context().cookies());
             const reopened = await profile.newPage();
             await observeInput(reopened);

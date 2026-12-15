@@ -18,6 +18,10 @@ import {
 
 const electronicsRoot = resolve(process.cwd(), 'apps/web/src/electronics');
 const stageSource = readFileSync(resolve(electronicsRoot, 'WorkbenchStage.tsx'), 'utf8');
+const breadboardSource = readFileSync(
+  resolve(electronicsRoot, 'BreadboardTerminalOverlay.tsx'),
+  'utf8',
+);
 const diagnosticSource = readFileSync(resolve(electronicsRoot, 'NativeLedDiagnostic.tsx'), 'utf8');
 const sidebarSource = readFileSync(resolve(electronicsRoot, 'WorkbenchSidebars.tsx'), 'utf8');
 const headerSource = readFileSync(resolve(electronicsRoot, 'WorkbenchHeader.tsx'), 'utf8');
@@ -153,15 +157,19 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(workbenchCss).toMatch(/\.workbench-terminal-dot\s*\{[^}]*opacity:\s*0;/s);
     expect(workbenchCss).toContain('.workbench-canvas.wiring .workbench-terminal-dot');
     expect(workbenchCss).toMatch(/\.workbench-breadboard-hole\s*\{[^}]*opacity:\s*0;/s);
-    expect(stageSource).toContain('hoveredGroupId === hole.groupId');
-    expect(stageSource).toContain('workbench-breadboard-net-ring');
+    expect(stageSource).toContain('<BreadboardTerminalOverlay');
+    expect(breadboardSource).toContain('hoveredGroupId === hole.groupId');
+    expect(breadboardSource).toContain('workbench-breadboard-net-ring');
     expect(workbenchCss).toContain('.workbench-breadboard-terminal.connected');
     expect(stageSource).not.toContain('selectedLandingHoles');
+    expect(breadboardSource).not.toContain('selectedLandingHoles');
     expect(workbenchCss).not.toContain('.workbench-breadboard-terminal.landing');
     expect(stageSource).toContain('workbench-terminal-tooltip');
     expect(stageSource).toContain('data-terminal-component-id');
     expect(stageSource).not.toContain('<title>{hole.id}</title>');
+    expect(breadboardSource).not.toContain('<title>{hole.id}</title>');
     expect(stageSource).not.toContain('tooltipWidth(hole.id');
+    expect(breadboardSource).not.toContain('tooltipWidth(hole.id');
     expect(stageSource).toContain('tooltipPlacement(label, point, c.viewBox');
     expect(stageSource).toContain('fontSize={12 / c.viewport.zoom}');
     expect(workbenchCss).not.toMatch(/\.workbench-terminal text\s*\{[^}]*font-size:/s);

@@ -1,5 +1,13 @@
 import { NativeOpticalProvider } from '../electronics/NativeOpticalComponentVisual';
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import type { PublicUser } from '../api';
 import { catalogEntry } from '../electronics/component-catalog';
 import { WorkbenchHeader } from '../electronics/WorkbenchHeader';
@@ -13,6 +21,7 @@ import {
 } from '../electronics/use-electronics-workbench';
 import '../electronics/workbench.css';
 import '../electronics/workbench-mobile-properties.css';
+import '../electronics/workbench-responsive.css';
 import {
   registerProjectSnapshotSource,
   startProjectSnapshots,
@@ -42,7 +51,7 @@ const BomView = lazy(() =>
 );
 
 const ARDUINO_DRAWER_STORAGE_KEY = 'asa-lab:electronics:arduino-drawer-width';
-const ARDUINO_DRAWER_MIN_WIDTH = 620;
+const ARDUINO_DRAWER_MIN_WIDTH = 480;
 const ARDUINO_CIRCUIT_MIN_WIDTH = 420;
 
 function clampArduinoDrawerWidth(width: number, viewportWidth = window.innerWidth): number {
@@ -59,7 +68,7 @@ function initialArduinoDrawerWidth(): number {
     // Storage denial must not prevent opening the document or obtaining a copy.
   }
   const preferred =
-    Number.isFinite(stored) && stored > 0 ? stored : Math.min(1040, innerWidth * 0.58);
+    Number.isFinite(stored) && stored > 0 ? stored : Math.min(1040, innerWidth * 0.46);
   return clampArduinoDrawerWidth(preferred);
 }
 
@@ -173,6 +182,46 @@ export function SchematicEditor({
   const [codeHeightPercent, setCodeHeightPercent] = useState(50);
   const shellRef = useRef<HTMLDivElement>(null);
   const [shareOpen, setShareOpen] = useState(false);
+  const wasSplit = useRef(false);
+  const fitSplitView = useRef(controller.fitScene);
+  useLayoutEffect(() => {
+    fitSplitView.current = controller.fitScene;
+  }, [controller.fitScene]);
+  // The SVG uses a sliced viewBox. Fit the new bounds before the first paint
+  // on open/close, then debounce subsequent divider movement only.
+  useLayoutEffect(() => {
+    const closing = wasSplit.current && !codeOpen;
+    wasSplit.current = codeOpen;
+    if ((!closing && !codeOpen) || view !== 'breadboard') return;
+    const stage = controller.stageRef.current;
+    if (!stage) return;
+    const refit = () => {
+      if (
+        stage.clientWidth &&
+        stage.clientHeight &&
+        shellRef.current?.dataset['keyboardOpen'] !== 'true' &&
+        getComputedStyle(stage).visibility !== 'hidden'
+      )
+        fitSplitView.current();
+    };
+    refit();
+    if (closing || typeof ResizeObserver === 'undefined') return;
+    let width = stage.clientWidth;
+    let height = stage.clientHeight;
+    let timer: number | undefined;
+    const observer = new ResizeObserver(() => {
+      if (stage.clientWidth === width && stage.clientHeight === height) return;
+      width = stage.clientWidth;
+      height = stage.clientHeight;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(refit, 85);
+    });
+    observer.observe(stage);
+    return () => {
+      window.clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [codeOpen, view, controller.stageRef]);
   // Student notes belong only to this browser session, not the shared device.
   // Existing Account-local notes are preserved; no historical notes are migrated.
   const notesStorageKey = seatLearner
@@ -213,18 +262,20 @@ export function SchematicEditor({
     return () => window.removeEventListener('resize', clampToViewport);
   }, []);
 
+  // Plain circuits need neither the blocks bundle nor a hidden code editor.
+  // Warm the import only for programmable projects. Mount on first open,
+  // then preserve the editor state across close/reopen.
+  const hasBoard = controller.document?.components.some((c) => c.componentTypeId === 'arduino-uno');
   useEffect(() => {
-    let cancelled = false;
+    if (!hasBoard || codePanelMounted) return;
     const warmup = window.setTimeout(() => {
-      void loadArduinoCodePanel().then(() => {
-        if (!cancelled) setCodePanelMounted(true);
-      });
-    }, 0);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(warmup);
-    };
-  }, []);
+      void loadArduinoCodePanel().then(
+        () => undefined,
+        () => undefined,
+      );
+    }, 500);
+    return () => window.clearTimeout(warmup);
+  }, [hasBoard, codePanelMounted]);
 
   function updateCodePanelWidth(width: number): void {
     const next = clampArduinoDrawerWidth(width);

@@ -1,0 +1,201 @@
+/* @vitest-environment jsdom */
+import { readFileSync } from 'node:fs';
+import { beforeAll, expect, it } from 'vitest';
+import { parseElectronicsDocument, analyseCircuit } from '@asa-lab/electronics';
+import {
+  configureProductionLibrary,
+  type OwnerCatalogManifest,
+} from '../production-manifest-adapter';
+import { schematicLayout } from '../schematic-layout';
+import {
+  addComponentToDocument,
+  terminalPositionInDocument,
+  sceneBounds,
+} from '../workbench-document';
+import { assemblies, buildAssembly } from '../assemblies';
+import type { SchematicDocument } from '../../api';
+beforeAll(() =>
+  configureProductionLibrary(
+    JSON.parse(
+      readFileSync('apps/web/public/assets/electronics/component-database/catalog.json', 'utf8'),
+    ) as OwnerCatalogManifest,
+  ),
+);
+const blank: SchematicDocument = {
+  schemaVersion: 4,
+  components: [],
+  connections: [],
+  simulation: { running: false, maxIterations: 24 },
+  viewport: { x: 0, y: 0, zoom: 1 },
+};
+it.each(assemblies)('$id', (recipe) => {
+  const d = buildAssembly(blank, recipe);
+  for (const w of d.connections) {
+    const point = (e: typeof w.from) =>
+      terminalPositionInDocument(
+        d,
+        d.components.find((c) => c.id === e.componentId)!,
+        e.terminal,
+      )!;
+    const path = [point(w.from), ...(w.vertices ?? []), point(w.to)];
+    for (let i = 1; i < path.length; i++) {
+      const a = path[i - 1]!,
+        b = path[i]!;
+      expect(a.x === b.x || a.y === b.y).toBe(true);
+      expect(a).not.toEqual(b);
+      const next = path[i + 1];
+      if (next) {
+        expect(
+          (b.x - a.x) * (next.x - b.x) + (b.y - a.y) * (next.y - b.y),
+          w.id,
+        ).toBeGreaterThanOrEqual(0);
+      }
+    }
+  }
+  const parsed = parseElectronicsDocument(JSON.parse(JSON.stringify(d)));
+  if (!parsed.ok) throw Error(parsed.message);
+  expect(() => buildAssembly(d, recipe)).toThrow();
+  const singlePack = recipe.id.startsWith('reverse-four-');
+  if (singlePack) {
+    expect(d.components.filter((c) => c.kind === 'source').map((c) => c.componentTypeId)).toEqual([
+      'battery-holder-aa-4',
+    ]);
+    expect(d.components.filter((c) => c.kind === 'button')).toHaveLength(2);
+    expect(d.components.some((c) => c.componentTypeId === 'arduino-uno')).toBe(false);
+    expect(
+      d.components.find((c) => c.id === 'driver')?.stateProperties?.regulatorJumperInstalled,
+    ).toBe(true);
+  }
+  const states = recipe.id.startsWith('reverse') ? ['', 'left', 'right', 'both'] : ['', 'key'];
+  for (const key of states) {
+    const doc = {
+      ...parsed.document,
+      components: parsed.document.components.map((c) =>
+        c.kind === 'button' ? { ...c, state: key === c.id || key === 'both' } : c,
+      ),
+    };
+    const a = analyseCircuit(doc, { simulationTimeMs: 5 });
+    expect(a.quality.passed).toBe(true);
+    expect(a.status).toBe('solved');
+    const part = (id: string) => a.components.find((x) => x.componentId === id)!;
+    if (singlePack) {
+      const rail = part('driver').terminalVoltages;
+      expect(Number(rail['+5V']) - Number(rail.GND)).toBeGreaterThanOrEqual(4.5);
+      expect(Number(rail['+5V']) - Number(rail.GND)).toBeLessThan(5);
+      expect(Number(rail['+12V']) - Number(rail.GND)).toBeLessThan(6.4);
+      expect(Math.sign(Number(rail.OUT1) - Number(rail.OUT2))).toBe(
+        key === 'left' ? 1 : key === 'right' ? -1 : 0,
+      );
+      expect(a.diagnostics.map((t) => t.code)).toEqual(['circuit_ok']);
+      const flat = analyseCircuit(
+        {
+          ...doc,
+          components: doc.components.map((c) =>
+            c.id === 'bat'
+              ? {
+                  ...c,
+                  value: 5.6,
+                  stateProperties: { ...c.stateProperties, internalResistanceOhm: 1.2 },
+                }
+              : c,
+          ),
+        },
+        { simulationTimeMs: 5 },
+      );
+      expect(flat.quality.passed).toBe(true);
+      expect(flat.components.find((c) => c.componentId === 'motor')?.motorRpm).toBe(0);
+      expect(flat.diagnostics.some((t) => t.code === 'l298n_logic_supply')).toBe(true);
+    }
+    switch (recipe.id) {
+      case 'reverse-four-vibration-motor':
+      case 'reverse-four-gearmotor':
+      case 'reverse-four-dc-motor':
+      case 'reverse':
+        expect(Math.sign(part('motor').motorRpm!)).toBe(
+          key === 'left' ? 1 : key === 'right' ? -1 : 0,
+        );
+        break;
+      case 'fet':
+        expect(part('fet').operatingRegion).toBe(key ? 'ohmic' : 'cutoff');
+        expect(part('led').current).toBeCloseTo(key ? 0.00859 : 0, 4);
+        break;
+      case 'light':
+      case 'blink':
+        expect(part('led').brightness).toBeGreaterThan(0);
+        break;
+      case 'supply':
+        expect(part('r').current).toBeCloseTo(0.005, 5);
+        break;
+      case 'tone':
+        expect(part('piezo').frequencyHz).toBe(440);
+        break;
+      case 'bell':
+        expect(part('bz').frequencyHz).toBe(key ? 2300 : 0);
+        break;
+      case 'square':
+      case 'sine':
+      case 'triangle':
+        expect(part('scope').oscilloscopeFrequencyHz).toBe(100);
+        break;
+    }
+    if (!doc.components.some((p) => p.kind === 'button')) break;
+  }
+});
+
+it('keeps distinct signal and ground and joins contacts through a board', () => {
+  const pair = buildAssembly(
+    blank,
+    assemblies.find((r) => r.id === 'sine')!,
+  );
+  const { document, component } = addComponentToDocument(
+    pair,
+    'breadboard-small',
+    { x: 300, y: 710 },
+    'board',
+  );
+  const [a, b] = component.internalConnections![0]!;
+  const [signal, ground] = pair.connections;
+  const layout = schematicLayout({
+    ...document,
+    connections: [
+      ground!,
+      { ...signal!, to: { componentId: 'board', terminal: a } },
+      { ...signal!, id: 'bridge', from: { componentId: 'board', terminal: b } },
+    ],
+  });
+  expect(layout.nets).toHaveLength(2);
+  expect(layout.rows).toHaveLength(2);
+  for (const pin of ['signal', 'ground']) {
+    const pins = layout.rows.map((row) => row.pins.find((p) => p.pin === pin)!.net);
+    expect(pins[0]).toBe(pins[1]);
+  }
+});
+it('draws separate contacts for both outputs of the driver and the two buttons', () => {
+  const d = buildAssembly(
+    blank,
+    assemblies.find((r) => r.id === 'reverse')!,
+  );
+  const layout = schematicLayout(d);
+  expect(layout.nets).toHaveLength(7);
+  expect(layout.rows.find((r) => r.component.id === 'driver')!.pins).toHaveLength(7);
+});
+
+it('fits outer wire bends without expanding component selection bounds', () => {
+  const d = buildAssembly(
+    blank,
+    assemblies.find((a) => a.id === 'light')!,
+  );
+  const before = sceneBounds(d);
+  const routed = {
+    ...d,
+    connections: d.connections.map((w) => ({
+      ...w,
+      vertices: [
+        { x: -470, y: -370 },
+        { x: 1710, y: 1350 },
+      ],
+    })),
+  };
+  expect(sceneBounds(routed)).toEqual(before);
+  expect(sceneBounds(routed, true)).toEqual({ minX: -470, minY: -370, maxX: 1710, maxY: 1350 });
+});

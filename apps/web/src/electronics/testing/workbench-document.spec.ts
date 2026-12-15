@@ -30,6 +30,7 @@ import {
   removeSelectionFromDocument,
   removeSelectedWireBends,
   rotateSelectionInDocument,
+  sceneBounds,
   snapComponentToBreadboard,
   terminalPositionInDocument,
   updateSelectedWireColor,
@@ -37,6 +38,7 @@ import {
   updateSelectionState,
   updateSelectionVariant,
   updateSelectionValue,
+  updateSelectionProperties,
   updateWiperPosition,
 } from '../workbench-document';
 import {
@@ -72,6 +74,36 @@ beforeAll(() => {
     JSON.parse(readFileSync(resolve(root, 'catalog.json'), 'utf8')) as OwnerCatalogManifest,
   );
 });
+
+it.each(['ultrasonic-sensor', 'ultrasonic-hc-sr04'])(
+  'fits the target sector without enlarging the drag bounds of %s',
+  (type) => {
+    const { component } = addComponentToDocument(EMPTY, type, { x: 400, y: 400 }, 'sensor');
+    for (const rotation of [0, 90, 180, 270] as const) {
+      for (const mirrorY of [true, false]) {
+        const part = { ...component, rotation, stateProperties: { mirrorY } };
+        const doc = { ...EMPTY, components: [part] };
+        const body = sceneBounds(doc)!;
+        const full = sceneBounds(doc, true)!;
+        const size = renderedSize(catalogEntry(type)!, rotation);
+        expect(body).toEqual({
+          minX: part.position.x,
+          minY: part.position.y,
+          maxX: part.position.x + size.width,
+          maxY: part.position.y + size.height,
+        });
+        const edge = (rotation / 90 + (mirrorY ? 2 : 0)) % 4;
+        const extensions = [
+          body.minY - full.minY,
+          full.maxX - body.maxX,
+          full.maxY - body.maxY,
+          body.minX - full.minX,
+        ];
+        expect(extensions[edge]).toBeGreaterThan(100);
+      }
+    }
+  },
+);
 
 it('preserves an optical link on reopen, remaps a copied pair and clears a deleted lamp', () => {
   const document: SchematicDocument = {
@@ -832,4 +864,59 @@ describe('Electronics M1 editor document operations', () => {
     document = insertWireVertex(created.document, 'wire-double-click', { x: 300, y: 210 });
     expect(document.connections[0]?.vertices).toHaveLength(before + 1);
   });
+});
+
+it('does not strand wires or mounted leads on missing holes after a board change', () => {
+  const board = addComponentToDocument(
+    EMPTY,
+    'breadboard-large',
+    { x: 480, y: 260 },
+    'board',
+  ).document;
+  const mounted = addComponentToDocument(board, 'resistor-axial', { x: 100, y: 100 }, 'r');
+  mounted.component.holeBindings = { 'lead-1': { breadboardComponentId: 'board', holeId: 'A63' } };
+  const selection = { kind: 'component' as const, id: 'board', ids: ['board'] };
+  expect(updateSelectionVariant(mounted.document, selection, 'breadboard-small')).toBeNull();
+  const wired = {
+    ...board,
+    connections: [
+      {
+        id: 'w',
+        from: { componentId: 'board', terminal: 'A63' },
+        to: { componentId: 'board', terminal: 'E2' },
+      },
+    ],
+  };
+  expect(updateSelectionVariant(wired, selection, 'breadboard-small')).toBeNull();
+  expect(
+    updateSelectionVariant(board, selection, 'breadboard-small')?.components[0]?.pinIds,
+  ).toHaveLength(170);
+});
+
+it('changes four cells as one edit and only saves real source properties', () => {
+  const { document, component } = addComponentToDocument(
+    EMPTY,
+    'battery-holder-aa-4',
+    { x: 0, y: 0 },
+    'pack',
+  );
+  const selection = { kind: 'component' as const, id: 'pack', ids: ['pack'] };
+  const fresh = updateSelectionProperties(document, selection, { aaPackPreset: 'fresh' })!;
+  const weak = updateSelectionProperties(fresh, selection, { aaPackPreset: 'weak' })!;
+  expect(component.value).toBe(6);
+  expect(fresh.components[0]).toMatchObject({
+    value: 6.4,
+    stateProperties: { internalResistanceOhm: 0.4 },
+  });
+  expect(weak.components[0]).toMatchObject({
+    value: 5.6,
+    stateProperties: { internalResistanceOhm: 1.2 },
+  });
+  expect(JSON.stringify(weak)).not.toContain('aaPackPreset');
+  expect(parseElectronicsDocument(JSON.parse(JSON.stringify(fresh))).ok).toBe(true);
+  expect(updateSelectionProperties(document, selection, { aaPackPreset: 'invalid' })).toBeNull();
+  const other = addComponentToDocument(EMPTY, 'battery-9v', { x: 0, y: 0 }, 'pack');
+  expect(
+    updateSelectionProperties(other.document, selection, { aaPackPreset: 'fresh' }),
+  ).toBeNull();
 });

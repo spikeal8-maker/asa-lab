@@ -1,109 +1,9 @@
+import { moduleDrawing, branches, CircuitSymbol, symbolOf } from './circuit-symbols';
 import { useMemo } from 'react';
-import type { SchematicComponent, SchematicDocument } from '../api';
+import type { SchematicDocument } from '../api';
 import { catalogEntry } from './component-catalog';
 import type { ElectronicsWorkbenchController } from './use-electronics-workbench';
-
-function SchematicSymbol({ component }: { component: SchematicComponent }): JSX.Element {
-  const commonLabel = (
-    <>
-      <text x="0" y="82" textAnchor="middle">
-        {component.name ?? component.kind}
-      </text>
-      {component.value ? (
-        <text x="0" y="98" textAnchor="middle" className="value">
-          {component.value}
-        </text>
-      ) : null}
-    </>
-  );
-  if (component.kind === 'resistor') {
-    return (
-      <>
-        <line x1="-105" y1="35" x2="-66" y2="35" />
-        <path d="M-66 35l12-18 18 36 18-36 18 36 18-36 18 36 12-18" />
-        <line x1="66" y1="35" x2="105" y2="35" />
-        {commonLabel}
-      </>
-    );
-  }
-  if (component.kind === 'source') {
-    return (
-      <>
-        <line x1="-105" y1="35" x2="-26" y2="35" />
-        <line x1="-26" y1="10" x2="-26" y2="60" />
-        <line x1="-9" y1="20" x2="-9" y2="50" />
-        <line x1="9" y1="10" x2="9" y2="60" />
-        <line x1="26" y1="20" x2="26" y2="50" />
-        <line x1="26" y1="35" x2="105" y2="35" />
-        <text x="-28" y="5">
-          +
-        </text>
-        <text x="20" y="5">
-          −
-        </text>
-        {commonLabel}
-      </>
-    );
-  }
-  if (component.kind === 'led' || component.kind === 'diode') {
-    return (
-      <>
-        <line x1="-105" y1="35" x2="-32" y2="35" />
-        <path className="symbol-body" d="M-32 12v46l52-23z" />
-        <line x1="20" y1="10" x2="20" y2="60" />
-        <line x1="20" y1="35" x2="105" y2="35" />
-        {component.kind === 'led' ? (
-          <g className="schematic-light-rays">
-            <path d="M35 8l17-13" />
-            <path d="M45 20l18-13" />
-          </g>
-        ) : null}
-        {commonLabel}
-      </>
-    );
-  }
-  if (component.kind === 'switch' || component.kind === 'button') {
-    return (
-      <>
-        <line x1="-105" y1="35" x2="-45" y2="35" />
-        <circle cx="-38" cy="35" r="6" />
-        <circle cx="38" cy="35" r="6" />
-        <line x1="45" y1="35" x2="105" y2="35" />
-        <line
-          x1="-32"
-          y1="31"
-          x2="31"
-          y2={
-            (component.componentTypeId === 'switch-spst' ? !component.state : component.state)
-              ? '35'
-              : '10'
-          }
-        />
-        {component.kind === 'button' ? <line x1="0" y1="-8" x2="0" y2="12" /> : null}
-        {commonLabel}
-      </>
-    );
-  }
-  if (component.kind === 'potentiometer') {
-    return (
-      <>
-        <line x1="-105" y1="35" x2="-66" y2="35" />
-        <path d="M-66 35l12-18 18 36 18-36 18 36 18-36 18 36 12-18" />
-        <line x1="66" y1="35" x2="105" y2="35" />
-        <path d="M0-2v27m0 0l-7-10m7 10l7-10" />
-        {commonLabel}
-      </>
-    );
-  }
-  return (
-    <>
-      <line x1="-105" y1="35" x2="-85" y2="35" />
-      <rect x="-85" y="0" width="170" height="70" rx="5" />
-      <line x1="85" y1="35" x2="105" y2="35" />
-      {commonLabel}
-    </>
-  );
-}
+import { schematicLayout } from './schematic-layout';
 
 export function SchematicView({
   document,
@@ -111,84 +11,226 @@ export function SchematicView({
 }: {
   document: SchematicDocument;
   controller: ElectronicsWorkbenchController;
-}): JSX.Element {
-  const components = document.components.filter(
-    (component) => component.kind !== 'wire' && component.kind !== 'breadboard',
+}) {
+  const { drawing, paths } = useMemo(() => {
+    const drawing = schematicLayout(document);
+    return { drawing, paths: branches(drawing.rows) };
+  }, [document]);
+  const modules = drawing.rows.filter((r) => !symbolOf(r));
+  const serial = new Map<string, number>();
+  const ref = new Map(
+    drawing.rows.map((r) => {
+      const code = symbolOf(r) || 'A';
+      const n = (serial.get(code) ?? 0) + 1;
+      serial.set(code, n);
+      return [r.component.id, code + n];
+    }),
   );
-  const positions = new Map(
-    components.map((component, index) => [
-      component.id,
-      { x: 180 + (index % 4) * 280, y: 180 + Math.floor(index / 4) * 180 },
-    ]),
-  );
-  return (
-    <section className="workbench-alternate-view workbench-schematic-view" aria-label="Схема">
-      <svg viewBox="0 0 1400 850" preserveAspectRatio="xMidYMid meet">
-        <defs>
-          <pattern id="schematic-grid" width="20" height="20" patternUnits="userSpaceOnUse">
-            <path d="M20 0H0V20" fill="none" stroke="#e7eaed" strokeWidth="1" />
-          </pattern>
-        </defs>
-        <rect width="1400" height="850" fill="url(#schematic-grid)" />
-        {document.connections.map((wire) => {
-          const from = positions.get(wire.from.componentId);
-          const to = positions.get(wire.to.componentId);
-          if (!from || !to) return null;
-          return (
-            <path
-              key={wire.id}
-              d={`M${from.x + 85} ${from.y + 35}H${(from.x + to.x) / 2}V${to.y + 35}H${to.x - 85}`}
-              className="workbench-schematic-wire"
-              style={{ stroke: wire.color ?? '#e3212b' }}
-            />
-          );
-        })}
-        {components.map((component) => {
-          const position = positions.get(component.id)!;
-          const entry = catalogEntry(component);
-          const selected =
-            controller.selection?.kind === 'component' &&
-            controller.selection.ids.includes(component.id);
-          return (
-            <g
-              key={component.id}
-              className={`workbench-schematic-symbol${selected ? ' selected' : ''}`}
-              transform={`translate(${position.x} ${position.y})`}
-              role="button"
-              tabIndex={0}
-              onClick={() => controller.selectComponent(component.id, false)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault();
-                  controller.selectComponent(component.id, false);
-                }
-              }}
-            >
-              <SchematicSymbol
-                component={{
-                  ...component,
-                  name: component.name ?? entry?.label ?? component.kind,
-                }}
-              />
-              {entry?.asset && !entry.simulationSupported && entry.blockReason ? (
+  const width = Math.max(340, ...paths.map((path) => path.length * 100 + 80));
+  let y = 10;
+  const node = (n: number) => 'N' + (n + 1);
+  const select = (id: string) => controller.selectComponent(id, false);
+  function clickable(id: string) {
+    return {
+      tabIndex: 0,
+      role: 'button',
+      className: 'circuit-device',
+      onClick: () => select(id),
+      onKeyDown: (e: React.KeyboardEvent) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          select(id);
+        }
+      },
+    };
+  }
+  function partValue(c: SchematicDocument['components'][number], kind: string) {
+    return kind === 'R'
+      ? c.value >= 1000
+        ? c.value / 1000 + ' кОм'
+        : c.value + ' Ом'
+      : kind === 'GB'
+        ? c.value + ' В'
+        : kind === 'C'
+          ? c.value + ' ' + (catalogEntry(c)?.unit ?? '')
+          : kind === 'G'
+            ? c.value + ' Гц'
+            : '';
+  }
+  const hub = modules.length === 1 ? modules[0]?.component : undefined;
+  const layout = hub ? moduleDrawing(paths, modules[0]!) : null;
+  if (hub && layout) {
+    const name = catalogEntry(hub)?.label ?? hub.name ?? hub.kind;
+    return (
+      <section
+        className="workbench-alternate-view workbench-schematic-view"
+        aria-label="Принципиальная схема"
+      >
+        <svg
+          className="circuit-print"
+          style={{ width: 320, height: layout.height }}
+          viewBox={`0 0 320 ${layout.height}`}
+          aria-label="Принципиальная схема"
+        >
+          <g {...clickable(hub.id)}>
+            <text x="160" y="26">
+              {ref.get(hub.id)} · {name}
+            </text>
+            <rect x="10" y="42" width="100" height={layout.height - 62} fill="white" />
+          </g>
+          {layout.nodes.map(({ net, pin, y, dot }, i) => (
+            <g key={i} transform={`translate(0 ${y})`}>
+              {pin ? (
+                <>
+                  <text x="98" y="4" style={{ textAnchor: 'end' }} fontSize="11">
+                    {pin}
+                  </text>
+                  <path d="M110 0H212" />
+                </>
+              ) : (
+                <path d="M192 0H212" />
+              )}
+              <text x="234" y="4">
+                {node(net)}
+              </text>
+              {dot && <circle cx="192" r="3" fill="currentColor" />}
+            </g>
+          ))}
+          {layout.parts.map(({ row, pin, y }) => {
+            const c = row.component;
+            const kind = symbolOf(row);
+            return (
+              <g {...clickable(c.id)} key={c.id} transform={`translate(192 ${y})`}>
+                <title>{catalogEntry(c)?.label ?? c.name}</title>
+                <path d="M0 -46V-30M0 30V46" />
                 <g
-                  className="workbench-schematic-model-warning"
-                  transform="translate(78 -7)"
-                  role="img"
-                  aria-label="Математическая модель ещё не готова"
+                  transform={
+                    /^(BAT-|negative|ground|cathode|minus|K|-)$/.test(pin)
+                      ? 'rotate(-90)'
+                      : 'rotate(90)'
+                  }
                 >
-                  <circle r="11" />
-                  <text y="4">!</text>
-                  <title>
-                    {entry.blockReason ??
-                      'Компонент участвует в схеме, но математическая модель ещё не готова.'}
-                  </title>
+                  <CircuitSymbol kind={kind} closed={!!c.state} vertical />
                 </g>
-              ) : null}
+                <text x="32" y="-3" style={{ textAnchor: 'start' }}>
+                  {ref.get(c.id)}
+                </text>
+                <text x="32" y="15" style={{ textAnchor: 'start' }}>
+                  {partValue(c, kind)}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      </section>
+    );
+  }
+  const lines = paths.map((path) => {
+    const first = path[0]!,
+      last = path[path.length - 1]!;
+    const loop = first.left.net === last.right.net && first.left.net.ys.length === 2;
+    const cy = y + 54;
+    y += loop ? 130 : 106;
+    const length = path.length * 100;
+    return (
+      <g key={first.row.component.id} transform={`translate(${(width - length) / 2} ${cy})`}>
+        {path.map(({ row, left }, i) => {
+          const c = row.component;
+          const kind = symbolOf(row);
+          const reverse = /^(BAT-|negative|ground|cathode|minus|K|-)$/.test(left.pin);
+          const label = catalogEntry(c)?.label ?? c.name;
+          const value = partValue(c, kind);
+          return (
+            <g key={c.id} {...clickable(c.id)} transform={`translate(${50 + 100 * i} 0)`}>
+              <title>{label}</title>
+              <rect x="-45" y="-50" width="90" height="88" fill="transparent" stroke="none" />
+              <text y="-30">{ref.get(c.id)}</text>
+              <text y="32">{value}</text>
+              <path d="M-50 0H-30M30 0H50" />
+              <g transform={reverse ? 'scale(-1 1)' : undefined}>
+                <CircuitSymbol kind={kind} closed={!!c.state} />
+              </g>
             </g>
           );
         })}
-      </svg>
+        {loop ? (
+          <path d={`M0 0V52H${length}V0`} />
+        ) : (
+          <>
+            <text x="-20" y="4">
+              {node(first.left.net.index)}
+            </text>
+            <text x={length + 20} y="4">
+              {node(last.right.net.index)}
+            </text>
+          </>
+        )}
+      </g>
+    );
+  });
+  const devices = modules.map(({ component: c, pins }) => {
+    const top = y + 30;
+    const entry = catalogEntry(c);
+    const label = entry?.label ?? c.name ?? c.kind;
+    const height = Math.max(46, Math.ceil(pins.length / 2) * 26 + 18);
+    y = top + height + 26;
+    return (
+      <g key={c.id} {...clickable(c.id)} transform={`translate(${width / 2} ${top})`}>
+        <title>{label}</title>
+        <text y="-12">
+          {ref.get(c.id)} · {label.length > 36 ? label.slice(0, 34) + '…' : label}
+        </text>
+        <rect x="-104" width="208" height={height} fill="white" />
+        {!pins.length && <text y="28">Нет подключений</text>}
+        {entry?.asset && !entry.simulationSupported && (
+          <g className="workbench-schematic-model-warning">
+            <title>{entry.blockReason}</title>
+            <circle cx="112" cy="-14" r="5" />
+          </g>
+        )}
+        {pins.map(({ pin, net }, i) => {
+          const side = i % 2 ? 1 : -1;
+          return (
+            <g key={pin} transform={`translate(0 ${22 + Math.floor(i / 2) * 26})`}>
+              <path d={`M${104 * side} 0h${27 * side}`} />
+              <text x={side * 150} y="4">
+                {node(net.index)}
+              </text>
+              <text
+                x={side * 94}
+                y="4"
+                style={{ textAnchor: side === 1 ? 'end' : 'start' }}
+                fontSize="11"
+              >
+                {pin}
+              </text>
+            </g>
+          );
+        })}
+      </g>
+    );
+  });
+  return (
+    <section
+      className="workbench-alternate-view workbench-schematic-view"
+      aria-label="Принципиальная схема"
+    >
+      {!drawing.rows.length ? (
+        <p>Добавьте компоненты на рабочее поле.</p>
+      ) : (
+        <svg
+          className="circuit-print"
+          style={{ width, height: y }}
+          viewBox={`0 0 ${width} ${y}`}
+          aria-label="Принципиальная схема"
+        >
+          {lines}
+          {devices}
+        </svg>
+      )}
+      {modules.length > 0 && drawing.nets.length > 0 ? (
+        <p>Одинаковые обозначения N1, N2 и т. д. указывают на общие узлы.</p>
+      ) : null}
     </section>
   );
 }
@@ -237,8 +279,8 @@ export function BomView({ document }: { document: SchematicDocument }): JSX.Elem
             {rows.map((row) => (
               <tr key={`${row.component}:${row.names.join(':')}`}>
                 <td>
-                  {row.names.map((name) => (
-                    <div key={name}>{name}</div>
+                  {row.names.map((name, index) => (
+                    <div key={index}>{name}</div>
                   ))}
                 </td>
                 <td>{row.count}</td>

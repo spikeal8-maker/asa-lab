@@ -23,7 +23,15 @@ import {
   WORLD_UNITS_PER_MM,
 } from './production-asset-contracts';
 import { productionBreadboard } from './production-manifest-adapter';
-import { moveWireSegmentVertices, snap, wirePoints, type Point } from './workbench-geometry';
+import { paintedComponentBounds } from './component-presentation-geometry';
+import {
+  moveWireSegmentVertices,
+  snap,
+  wirePoints,
+  ULTRASONIC_TARGET_GEOMETRY,
+  ultrasonicTransducerOrigin,
+  type Point,
+} from './workbench-geometry';
 import type { Selection, TerminalRef } from './workbench-model';
 
 function internalConnectionsForType(componentTypeId: string): [string, string][] {
@@ -59,6 +67,9 @@ function variantTerminalReplacementMap(
     availableNextTerminals.delete(terminal);
   }
 
+  // Board holes are named electrical nodes. A nearby unused hole is not
+  // a valid substitute for one that disappears when a board shrinks.
+  if (currentEntry.kind === 'breadboard') return replacements;
   // A family variant is a physical replacement in the same place. When the
   // electrical names differ (B/C/E versus G/S/D), keep each wire and
   // breadboard binding on the nearest physical lead instead of deleting it.
@@ -139,6 +150,28 @@ export function addComponentToDocument(
   return { component, document: { ...document, components: [...document.components, component] } };
 }
 
+export function boardVariantFits(
+  document: SchematicDocument,
+  boardId: string,
+  nextType: string,
+): boolean {
+  const target = catalogEntry(nextType);
+  if (!target || target.kind !== 'breadboard') return false;
+  const has = (pin: string) => Object.hasOwn(target.terminals, pin);
+  return (
+    document.connections.every(
+      ({ from, to }) =>
+        (from.componentId !== boardId || has(from.terminal)) &&
+        (to.componentId !== boardId || has(to.terminal)),
+    ) &&
+    document.components.every((part) =>
+      Object.values(part.holeBindings ?? {}).every(
+        (binding) => binding.breadboardComponentId !== boardId || has(binding.holeId),
+      ),
+    )
+  );
+}
+
 export function updateSelectionVariant(
   document: SchematicDocument,
   selection: Selection,
@@ -150,6 +183,8 @@ export function updateSelectionVariant(
   const currentEntry = current ? catalogEntry(current) : null;
   if (!entry || !current || !currentEntry) return null;
 
+  if (current.kind === 'breadboard' && !boardVariantFits(document, current.id, componentTypeId))
+    return null;
   const terminals = new Set(Object.keys(entry.terminals));
   const replacementMap = variantTerminalReplacementMap(currentEntry, entry);
   const connectedTerminals = new Set<Terminal>();
@@ -448,12 +483,62 @@ export function updateSelectionState(
   };
 }
 
+// Pack values add in series. Use integer millivolts and milliohms so
+// independent holders and a single holder have the same cell parameters.
+// Energizer Alkaline Handbook p. 9 and Microchip AN3506 Fig. 2 give
+// examples of the fresh voltage and pulse resistance, not universal ratings.
+const aaCells = [
+  { id: 'fresh', name: 'Свежие', mv: 1600, mohm: 100 },
+  { id: 'nominal', name: 'Номинал', mv: 1500, mohm: 225 },
+  { id: 'weak', name: 'Подсевшие', mv: 1400, mohm: 300 },
+] as const;
+function packsForCount(count: number) {
+  const pack = ({ id, name, mv, mohm }: (typeof aaCells)[number]) => {
+    const value = (mv * count) / 1000;
+    return {
+      id,
+      label: name + ' · ' + String(value).replace('.', ',') + ' В',
+      value,
+      resistance: (mohm * count) / 1000,
+    };
+  };
+  return [pack(aaCells[0]), pack(aaCells[1]), pack(aaCells[2])] as const;
+}
+const holderPacks = new Map(
+  [1, 2, 3, 4, 6, 8].map((n) => ['battery-holder-aa-' + n, packsForCount(n)] as const),
+);
+export function aaPackOptions(type?: string) {
+  return holderPacks.get(type ?? '');
+}
+export const FOUR_AA_PACKS = aaPackOptions('battery-holder-aa-4')!;
+
 export function updateSelectionProperties(
   document: SchematicDocument,
   selection: Selection,
   properties: Readonly<Record<string, ProductionStateValue>>,
 ): SchematicDocument | null {
   if (selection?.kind !== 'component') return null;
+  // Apply both physical parameters as one undoable edit. Keep the preset
+  // selector out of the saved circuit and of the electrical model.
+  if ('aaPackPreset' in properties) {
+    const battery = document.components.find((c) => c.id === selection.id);
+    const pack = aaPackOptions(battery?.componentTypeId)?.find(
+      (item) => item.id === properties.aaPackPreset,
+    );
+    if (!pack) return null;
+    return {
+      ...document,
+      components: document.components.map((item) =>
+        item.id === selection.id
+          ? {
+              ...item,
+              value: pack.value,
+              stateProperties: { ...item.stateProperties, internalResistanceOhm: pack.resistance },
+            }
+          : item,
+      ),
+    };
+  }
   return {
     ...document,
     components: document.components.map((item) =>
@@ -1097,10 +1182,41 @@ export function sceneBounds(
     }),
     { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity },
   );
+  // Full-scene fitting includes routed wires. Selection bounds used when
+  // dragging or nudging parts must not include unrelated connections.
+  if (includeAnnotations) {
+    for (const wire of document.connections) {
+      for (const point of wire.vertices ?? []) {
+        annotationBounds.minX = Math.min(annotationBounds.minX, point.x);
+        annotationBounds.minY = Math.min(annotationBounds.minY, point.y);
+        annotationBounds.maxX = Math.max(annotationBounds.maxX, point.x);
+        annotationBounds.maxY = Math.max(annotationBounds.maxY, point.y);
+      }
+    }
+  }
   return placed.reduce((acc, component) => {
     const entry = catalogEntry(component);
     if (!entry) return acc;
     const size = renderedSize(entry, component.rotation ?? 0);
+    const type = component.componentTypeId;
+    // Fit the whole interaction sector, even when changing to a smaller sensor
+    // body. Drag/nudge bounds must still describe only the physical part.
+    if (includeAnnotations && (type === 'ultrasonic-hc-sr04' || type === 'ultrasonic-sensor')) {
+      const base = renderedSize(entry, 0);
+      const origin = ultrasonicTransducerOrigin(type, base);
+      const { halfAngle, maximumRadius } = ULTRASONIC_TARGET_GEOMETRY;
+      const halfWidth = maximumRadius * Math.sin(halfAngle);
+      const sector = paintedComponentBounds(component, base, size, {
+        minX: origin.x - halfWidth,
+        maxX: origin.x + halfWidth,
+        minY: origin.y - maximumRadius,
+        maxY: origin.y,
+      });
+      acc.minX = Math.min(acc.minX, sector.minX);
+      acc.maxX = Math.max(acc.maxX, sector.maxX);
+      acc.minY = Math.min(acc.minY, sector.minY);
+      acc.maxY = Math.max(acc.maxY, sector.maxY);
+    }
     return {
       minX: Math.min(acc.minX, component.position.x),
       minY: Math.min(acc.minY, component.position.y),

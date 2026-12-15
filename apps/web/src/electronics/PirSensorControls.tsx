@@ -6,11 +6,11 @@ export function PirSensorControls({
   readonly onChange: (motionDetected: boolean) => void;
 }): JSX.Element {
   return (
-    <fieldset>
-      <legend>Движение</legend>
+    <fieldset className="workbench-pir-controls">
+      <legend>Состояние датчика</legend>
       <label className="workbench-toggle-property">
         <span>
-          Имитировать движение
+          Движение
           <small>{motionDetected ? 'обнаружено' : 'нет'}</small>
         </span>
         <input
@@ -20,6 +20,10 @@ export function PirSensorControls({
           onChange={(event) => onChange(event.target.checked)}
         />
       </label>
+      <small>
+        Включите симуляцию и отметьте движение. На линзе появится силуэт, а на выходе OUT изменится
+        напряжение.
+      </small>
     </fieldset>
   );
 }

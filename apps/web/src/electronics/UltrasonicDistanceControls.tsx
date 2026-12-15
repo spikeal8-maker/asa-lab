@@ -7,6 +7,7 @@ import { componentTransform } from './workbench-model';
 import {
   ULTRASONIC_TARGET_GEOMETRY,
   formatUltrasonicTargetDistance,
+  ultrasonicTransducerOrigin,
   ultrasonicTargetAtPoint,
   ultrasonicTargetPoint,
   type Point,
@@ -43,12 +44,6 @@ export function UltrasonicDistanceControls({
     </label>
   );
 }
-
-// Original owner SVG transducer centers, normalized by each artwork viewBox.
-const TRANSDUCER_CENTERS = {
-  'ultrasonic-hc-sr04': { left: 152 / 738, right: 585 / 738, y: 163 / 415 },
-  'ultrasonic-sensor': { left: 63 / 285, right: 221.5 / 285, y: 70 / 168 },
-} as const;
 
 type TargetController = Pick<
   ElectronicsWorkbenchController,
@@ -134,9 +129,7 @@ export function UltrasonicTargetOverlay({
   }, [c.viewport.zoom, component.rotation, distanceValid, entry]);
 
   if (!entry?.enabled || !distanceValid) return null;
-  const { left, right, y } = TRANSDUCER_CENTERS[componentTypeId];
-  const { width, height } = renderedSize(entry, 0);
-  const origin = { x: ((left + right) / 2) * width, y: y * height };
+  const origin = ultrasonicTransducerOrigin(componentTypeId, renderedSize(entry, 0));
   const current = preview ?? { angle, distanceMeters: rawDistance };
   const target = ultrasonicTargetPoint(origin, current, maximumDistanceMeters);
   const point = (distanceMeters: number, polarAngle: number) =>
@@ -267,10 +260,10 @@ export function UltrasonicTargetOverlay({
         pointerEvents="none"
         aria-hidden="true"
       />
-      {[left, right].map((transducer) => (
+      {[origin.leftX, origin.rightX].map((transducer) => (
         <line
           key={transducer}
-          x1={transducer * width}
+          x1={transducer}
           y1={origin.y}
           x2={target.x}
           y2={target.y}
@@ -293,7 +286,7 @@ export function UltrasonicTargetOverlay({
         fontWeight={600}
         pointerEvents="none"
       >
-        {'Цель: ' + formatUltrasonicTargetDistance(current.distanceMeters)}
+        {Math.round(current.distanceMeters * 100) + ' см'}
         {status ? (
           <tspan x={0} dy={16}>
             {status}
@@ -303,11 +296,12 @@ export function UltrasonicTargetOverlay({
       <circle
         cx={target.x}
         cy={target.y}
-        r={12 / screenScale}
+        r={19 / screenScale}
         fill="transparent"
         role="slider"
         tabIndex={0}
         aria-label="Расстояние до цели, см"
+        aria-description="Перетащите цель или используйте стрелки для изменения расстояния"
         aria-valuemin={minimumDistanceMeters * 100}
         aria-valuemax={maximumDistanceMeters * 100}
         aria-valuenow={current.distanceMeters * 100}

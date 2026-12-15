@@ -13,9 +13,11 @@ export const ULTRASONIC_OUTPUT_MODEL_SET_DIGEST =
 export const PRE_HC_SR04_V2_MODEL_SET_DIGEST =
   'sha256:fcb0f3241eef974a312c1fa1891b86aee92d5d3cd5a8e76475f53fcaa2b201d5';
 
-/** The accepted ultrasonic registry with the sole addition of the L298N v1 model. */
+/** Before the 78M05 dropout and logic load revision the model set was
+ * sha256:be5b82ac5a082cd65bcea86600d9a5947498b010fc7e00b76d5a61a8931b35b9.
+ * Component identities are unchanged. Old runtime state cannot be resumed. */
 export const L298N_MODEL_SET_DIGEST =
-  'sha256:be5b82ac5a082cd65bcea86600d9a5947498b010fc7e00b76d5a61a8931b35b9';
+  'sha256:c9d071a28f921d20755e9e46a3d241444996ab5f72304154b5be455c84d38084';
 /** The accepted 43-entry identity registry after the ultrasonic output repair. */
 export const PRE_L298N_REGISTRY_SHA256 =
   'sha256:034b43f0b12c97a0e5b19d7e33ff9af90c097733478bd754065f6e8967911783';

@@ -1,0 +1,1405 @@
+.workbench-shell .workbench-library,
+.workbench-shell .workbench-inspector,
+.workbench-shell .arduino-code-panel {
+  box-sizing: border-box;
+  background: #f8fafc;
+  color: #23394b;
+  border-color: #cbd8e1;
+}
+.workbench-shell .workbench-inspector.component-selected {
+  border-radius: 12px;
+  box-shadow: 0 6px 22px #132f4621;
+  overflow: auto;
+}
+.workbench-shell .workbench-inspector .workbench-inspector-heading {
+  background: #174964;
+  color: white;
+  min-height: 40px;
+  padding: 5px 10px;
+  box-sizing: border-box;
+}
+.workbench-shell .workbench-inspector input,
+.workbench-shell .workbench-inspector select,
+.workbench-shell .workbench-library select {
+  border: 1px solid #bbcdd8;
+  border-radius: 7px;
+  background: #fff;
+  color: #19384e;
+  padding-inline: 6px;
+}
+.workbench-shell .workbench-catalog-grid {
+  background: #f3f6f9;
+}
+.workbench-shell .workbench-catalog-card {
+  background: white;
+  border-radius: 10px;
+  border: 1px solid #dde6ed;
+  box-sizing: border-box;
+}
+.workbench-shell .workbench-catalog-card:hover {
+  border-color: #2785ba;
+}
+.workbench-shell .workbench-schematic-view {
+  display: block;
+  overflow: auto;
+  background: #f5f8fa;
+  touch-action: pan-x pan-y;
+  overscroll-behavior: contain;
+}
+.workbench-shell .workbench-schematic-view svg {
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  font: 13px system-ui;
+}
+.workbench-shell .workbench-bom-card {
+  box-sizing: border-box;
+  max-width: 960px;
+  width: 100%;
+  border-radius: 12px;
+  border: 1px solid #d6e2ea;
+  background: white;
+  overflow: auto;
+}
+.workbench-shell .workbench-bom-card th {
+  background: #174964;
+  color: #fff;
+  text-align: left;
+}
+.workbench-shell .workbench-bom-card td {
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+.workbench-shell .workbench-bom-card tr:nth-child(even) {
+  background: #edf4f8;
+}
+@media (max-width: 980px) {
+  .workbench-shell .workbench-library:not(.collapsed) {
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 -4px 20px #0d385318;
+  }
+  .workbench-shell .workbench-library-heading select {
+    font: 15px system-ui;
+  }
+  .workbench-shell .workbench-library-collapse {
+    background: #fff;
+    color: #164461;
+    font-weight: 600;
+  }
+  .workbench-shell .workbench-library-collapse:before {
+    content: '';
+    position: absolute;
+    top: 4px;
+    width: 42px;
+    height: 4px;
+    border-radius: 6px;
+    background: #b7c6d1;
+  }
+  /* Focusing a folded property must not scroll the entire canvas behind
+     the toolbar. Only the inspector and the library scroll internally. */
+  .workbench-shell,
+  .workbench-shell .workbench-main {
+    overflow: clip;
+  }
+  /* Keep the tap target and the sheet in sync during a resize. */
+  .workbench-shell .workbench-stage,
+  .workbench-shell .workbench-inspector.component-selected {
+    transition: none;
+  }
+  .workbench-shell .workbench-inspector.component-selected {
+    top: auto;
+    bottom: calc(var(--wb-library-open-height) + 6px);
+    right: 8px;
+    width: min(385px, calc(100% - 16px));
+    max-height: min(36dvh, calc(100% - var(--wb-library-open-height) - 12px));
+    background: white;
+  }
+  .workbench-shell.library-collapsed .workbench-inspector.component-selected {
+    bottom: calc(var(--wb-library-closed-height) + 6px);
+  }
+  .workbench-shell.code-open .workbench-inspector.component-selected {
+    bottom: calc(var(--wb-code-height) + 6px);
+  }
+  .workbench-shell .workbench-inspector.component-selected > .workbench-properties-disclosure {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    width: 100%;
+    height: 44px;
+    margin: 0;
+    padding: 0 12px;
+    border: 0;
+    background: #174964;
+    color: #fff;
+    cursor: pointer;
+  }
+  .workbench-shell .workbench-properties-disclosure svg {
+    width: 19px;
+    height: 19px;
+  }
+  .workbench-shell .workbench-inspector.component-selected[data-mobile-properties-open='false'] {
+    width: auto;
+    max-width: calc(100% - 68px);
+    height: 46px;
+    min-height: 46px;
+    overflow: hidden;
+  }
+  .workbench-shell
+    .workbench-inspector.component-selected[data-mobile-properties-open='false']
+    > :not(.workbench-properties-disclosure) {
+    display: none;
+  }
+  .workbench-shell .workbench-bom-card {
+    padding: 12px;
+  }
+  .workbench-shell .workbench-bom-card table {
+    width: 100%;
+    table-layout: fixed;
+    font-size: 13px;
+  }
+  .workbench-shell .workbench-bom-card td,
+  .workbench-shell .workbench-bom-card th {
+    padding: 8px 6px;
+    overflow-wrap: anywhere;
+  }
+  .workbench-shell .arduino-code-panel .arduino-code-toolbar {
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    align-items: center;
+    overflow-x: auto;
+    overflow-y: hidden;
+    gap: 4px;
+    min-height: 38px;
+    padding: 2px 6px;
+    scroll-padding: 8px;
+    overscroll-behavior-x: contain;
+  }
+  .workbench-shell .arduino-code-panel .arduino-code-toolbar > * {
+    flex-shrink: 0;
+  }
+  .workbench-shell .arduino-code-panel .arduino-code-toolbar-spacer {
+    display: none;
+  }
+  .workbench-shell .arduino-code-panel .arduino-mode-popover {
+    position: fixed;
+    z-index: 90;
+    left: 10px;
+    top: auto;
+    bottom: 12px;
+    max-height: 45dvh;
+    overflow: auto;
+  }
+  .workbench-shell .arduino-code-body {
+    min-height: 0;
+  }
+}
+@media (max-width: 980px) and (max-height: 550px) {
+  .workbench-shell.code-open .workbench-inspector.component-selected {
+    bottom: 8px;
+    right: calc(55% + 6px);
+    width: calc(45% - 16px);
+  }
+}
+.workbench-main:has(.workbench-alternate-view) > .workbench-inspector,
+.workbench-main:has(.workbench-alternate-view) > .workbench-library {
+  display: none !important;
+}
+.workbench-shell .workbench-main .workbench-alternate-view {
+  inset: 0;
+  right: 0;
+  bottom: 0;
+}
+.workbench-shell .workbench-properties-disclosure span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.workbench-shell .workbench-inspector.component-selected > .workbench-properties-disclosure {
+  border: 0;
+  padding: 0;
+}
+@media (min-width: 981px) {
+  .workbench-shell .workbench-inspector.component-selected > .workbench-properties-disclosure {
+    display: none;
+  }
+}
+@media (max-width: 980px) {
+  .workbench-shell .workbench-inspector.component-selected > .workbench-properties-disclosure {
+    padding: 0 12px;
+  }
+  .workbench-shell .workbench-library-collapse:before {
+    display: none;
+  }
+  .workbench-shell .arduino-code-panel .arduino-code-toolbar:has(.arduino-code-toolbar-scroll) {
+    overflow: visible;
+  }
+  .workbench-shell .arduino-code-panel .arduino-code-toolbar .arduino-code-toolbar-scroll {
+    display: flex;
+    flex: 1 1 0;
+    overflow-x: auto;
+    min-width: 0;
+    gap: 6px;
+    align-items: center;
+  }
+  .workbench-shell .arduino-code-toolbar-scroll > * {
+    flex-shrink: 0;
+  }
+}
+
+.workbench-shell .workbench-catalog-card {
+  content-visibility: auto;
+}
+.workbench-shell .workbench-library-search .sr-only {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+@media (min-width: 981px) {
+  .workbench-shell .workbench-library-heading select {
+    height: 34px;
+  }
+  .workbench-shell .workbench-library:not(.collapsed) .workbench-library-heading {
+    padding: 6px 14px;
+  }
+}
+
+@media (max-width: 640px) {
+  .workbench-shell .workbench-inspector.component-selected[data-mobile-properties-open='false'] {
+    right: 58px;
+  }
+}
+.workbench-shell .workbench-library .workbench-catalog-card {
+  contain-intrinsic-size: auto 88px;
+}
+.workbench-shell .workbench-library .workbench-catalog-card .workbench-catalog-add {
+  box-sizing: border-box;
+}
+
+@media (max-width: 980px) {
+  .workbench-shell .workbench-duplicate {
+    display: none;
+  }
+  .workbench-shell .arduino-mobile-panel-header {
+    flex: 0 0 30px;
+    min-height: 30px;
+    max-height: 30px;
+  }
+  .workbench-shell .arduino-mobile-panel-header > button {
+    height: 30px;
+    min-height: 30px;
+    width: 40px;
+    font-size: 19px;
+  }
+  .workbench-shell .arduino-mobile-panel-grip {
+    height: 30px;
+    touch-action: none;
+  }
+  .workbench-shell .arduino-mobile-panel-grip span {
+    width: 64px;
+    height: 5px;
+    background: #718493;
+  }
+  .workbench-shell .arduino-mobile-panel-grip:active span {
+    background: #0076a8;
+  }
+  .workbench-shell .arduino-code-panel .arduino-code-toolbar :is(button, select) {
+    min-height: 32px;
+    height: 32px;
+    font-size: 13px;
+  }
+}
+
+.workbench-shell .workbench-schematic-view {
+  background: white;
+  color: #1c2633;
+}
+.workbench-schematic-view p {
+  text-align: center;
+  font: 13px/1.5 system-ui;
+  margin: 16px;
+}
+.circuit-print {
+  stroke: currentColor;
+  stroke-width: 1.75;
+  fill: none;
+  stroke-linejoin: round;
+}
+.circuit-print text {
+  stroke: none;
+  fill: currentColor;
+  text-anchor: middle;
+  font-family: system-ui;
+  font-weight: 500;
+}
+.circuit-device {
+  cursor: pointer;
+}
+.circuit-device:hover,
+.circuit-device:focus-visible {
+  color: #006997;
+}
+@media print {
+  .workbench-shell .workbench-schematic-view {
+    overflow: visible;
+  }
+  .workbench-shell .workbench-schematic-view .circuit-print {
+    max-width: 100%;
+    height: auto !important;
+  }
+}
+
+.workbench-edit-toggle {
+  display: none;
+}
+@media (max-width: 1220px) {
+  .workbench-shell .workbench-toolbar.breadboard {
+    overflow: visible;
+  }
+  .workbench-edit-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 80px;
+    background: white;
+    border: 0;
+    border-right: 1px solid #d5dfe6;
+    color: #204460;
+    padding: 0 10px;
+    font: 600 13px system-ui;
+    cursor: pointer;
+    margin-right: auto;
+  }
+  .workbench-edit-toggle svg {
+    width: 14px;
+    height: 14px;
+  }
+  .workbench-edit-toggle[aria-expanded='true'] {
+    background: #e5f4fc;
+  }
+  .workbench-edit-toggle[aria-expanded='false'] + .workbench-breadboard-tools {
+    display: none;
+  }
+  .workbench-shell .workbench-edit-toggle[aria-expanded='true'] + .workbench-breadboard-tools {
+    display: grid;
+    position: absolute;
+    left: 4px;
+    top: calc(100% + 4px);
+    z-index: 53;
+    width: min(300px, calc(100vw - 8px));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-auto-rows: 46px;
+    gap: 4px;
+    padding: 8px;
+    box-sizing: border-box;
+    background: white;
+    box-shadow: 0 5px 20px #163c5930;
+    border: 1px solid #ccdae4;
+    border-radius: 12px;
+    overflow: visible;
+    touch-action: manipulation;
+  }
+  .workbench-shell
+    .workbench-edit-toggle
+    + .workbench-breadboard-tools
+    :is(.workbench-toolbar-gap, .workbench-toolbar-divider) {
+    display: none;
+  }
+  .workbench-shell
+    .workbench-edit-toggle
+    + .workbench-breadboard-tools
+    > :is(button, details, details > summary) {
+    height: 44px;
+    min-width: 0;
+    width: 100%;
+    border-radius: 7px;
+    box-sizing: border-box;
+    justify-content: center;
+  }
+  .workbench-shell .workbench-edit-toggle + .workbench-breadboard-tools .workbench-wire-color {
+    position: static;
+  }
+  .workbench-shell .workbench-edit-toggle + .workbench-breadboard-tools .workbench-wire-color-menu {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    flex-wrap: wrap;
+  }
+}
+.workbench-shell .arduino-code-panel {
+  container-type: inline-size;
+  container-name: code-panel;
+}
+/* Keep the mode selector outside the 12px desktop resize handle. */
+@media (min-width: 981px) {
+  .workbench-shell
+    .arduino-code-panel.open
+    .arduino-code-toolbar:not(:has(.arduino-code-toolbar-actions)) {
+    padding-left: 14px;
+  }
+}
+.workbench-shell .arduino-code-panel .arduino-board-select[data-single='true'] {
+  display: none;
+}
+@container code-panel (max-width: 850px) {
+  .workbench-shell
+    .arduino-code-panel
+    .arduino-code-toolbar:not(:has(.arduino-code-toolbar-actions)) {
+    display: flex;
+    flex-flow: row wrap;
+    gap: 4px;
+    min-height: 38px;
+    flex: 0 0 auto;
+    padding: 3px 6px;
+    overflow: visible;
+    box-sizing: border-box;
+  }
+  .workbench-shell .arduino-code-toolbar .arduino-mode-menu {
+    flex: 1 1 74px;
+    width: auto;
+    min-width: 0;
+    max-width: 170px;
+  }
+  .workbench-shell .arduino-code-toolbar .arduino-mode-menu summary {
+    height: 32px;
+    padding: 0 6px;
+    font-size: 13px;
+    gap: 3px;
+  }
+  .workbench-shell .arduino-mode-menu summary span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .workbench-shell
+    .arduino-code-panel
+    .arduino-code-toolbar
+    > :is(.arduino-toolbar-button, .arduino-square-button) {
+    display: flex;
+    flex: 0 0 34px;
+    width: 34px;
+    height: 32px;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 0;
+    align-items: center;
+    justify-content: center;
+  }
+  .workbench-shell .arduino-code-toolbar > .arduino-toolbar-button > span,
+  .workbench-shell .arduino-code-toolbar-spacer,
+  .workbench-shell .arduino-font-size-select > span {
+    display: none;
+  }
+  .workbench-shell .arduino-code-toolbar .arduino-font-size-select {
+    flex: 0 0 58px;
+    height: 32px;
+    box-sizing: border-box;
+  }
+  .workbench-shell .arduino-code-toolbar .arduino-font-size-select select {
+    width: 100%;
+    padding: 0 2px;
+    height: 30px;
+  }
+  .workbench-shell .arduino-code-toolbar .arduino-board-select {
+    flex: 1 1 135px;
+    min-width: 0;
+    height: 32px;
+    width: auto;
+  }
+  .workbench-shell .arduino-serial-title {
+    font-size: 12px;
+    gap: 6px;
+    padding: 0 8px;
+    line-height: 14px;
+  }
+  .workbench-shell .arduino-serial-title .arduino-serial-status {
+    max-width: 35%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+@container code-panel (max-width:359px) {
+  .workbench-shell .arduino-serial-title .arduino-serial-status {
+    display: none;
+  }
+  .workbench-shell .arduino-code-check-count:last-of-type {
+    display: none;
+  }
+  .workbench-shell
+    .arduino-code-panel
+    .arduino-code-toolbar
+    > :is(.arduino-toolbar-button, .arduino-square-button) {
+    flex-basis: 32px;
+    width: 32px;
+  }
+}
+@media (max-width: 980px) and (orientation: landscape) and (max-height: 550px) {
+  .workbench-shell.code-open .arduino-code-panel {
+    width: max(310px, var(--wb-code-height));
+  }
+  .workbench-shell.code-open .workbench-stage,
+  .workbench-shell.code-open .workbench-alternate-view {
+    right: max(310px, var(--wb-code-height));
+    bottom: 0;
+  }
+  .workbench-shell .arduino-mobile-panel-grip {
+    cursor: ew-resize;
+  }
+  .workbench-shell .arduino-mobile-panel-grip span {
+    height: 15px;
+    width: 4px;
+    box-shadow:
+      7px 0 #718493,
+      -7px 0 #718493;
+  }
+}
+
+@media (max-width: 360px) {
+  .workbench-shell .workbench-title-input {
+    margin-inline: 2px;
+    padding-inline: 4px;
+    text-overflow: ellipsis;
+  }
+  .workbench-shell .workbench-mode-buttons > button {
+    width: 36px;
+  }
+  .workbench-shell .workbench-brand {
+    width: 36px;
+    flex-basis: 36px;
+  }
+}
+@media (max-width: 980px) {
+  .workbench-shell .workbench-title-input:not(:focus) {
+    text-overflow: ellipsis;
+  }
+  .workbench-shell .arduino-code-panel .arduino-font-size-select select {
+    height: 29px;
+    min-height: 29px;
+  }
+}
+
+.workbench-project-toggle,
+.workbench-shell .workbench-edit-toggle .workbench-pencil {
+  display: none;
+}
+@media (max-width: 980px) {
+  .workbench-shell {
+    --wb-header-height: 0px;
+    --wb-toolbar-height: 42px;
+  }
+  /* Retain the live save status when the title and views collapse. The
+     full message remains available in the Project menu and to screen readers. */
+  .workbench-shell .workbench-header[data-menu-open='false'] {
+    display: contents;
+  }
+  .workbench-shell .workbench-header[data-menu-open='false'] > :not(.workbench-save-state) {
+    display: none;
+  }
+  .workbench-shell .workbench-header[data-menu-open='false'] .workbench-save-state {
+    position: absolute;
+    top: 2px;
+    left: 29px;
+    z-index: 50;
+    width: 10px;
+    height: 10px;
+    margin: 0;
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid white;
+    background: #d78a04;
+    font-size: 0;
+    pointer-events: none;
+  }
+  .workbench-shell .workbench-header[data-menu-open='false'] .workbench-save-state.saved {
+    background: #22845a;
+  }
+  .workbench-shell .workbench-header[data-menu-open='false'] .workbench-save-state.error {
+    background: #bd2424;
+    width: 14px;
+    height: 14px;
+  }
+  .workbench-shell .workbench-header[data-menu-open='false'] .workbench-save-state.error::before {
+    content: '!';
+    color: white;
+    font: bold 11px/1 system-ui;
+  }
+  .workbench-shell .workbench-header[data-menu-open='true'] {
+    display: grid;
+    position: absolute;
+    left: 4px;
+    top: calc(var(--wb-toolbar-height) + 4px);
+    width: min(360px, calc(100% - 8px));
+    height: auto;
+    padding: 8px;
+    grid-template-columns: 1fr;
+    grid-template-rows: 40px auto auto;
+    gap: 4px;
+    border: 1px solid #d5dfe6;
+    border-radius: 12px;
+    box-shadow: 0 6px 20px #163c5930;
+    box-sizing: border-box;
+  }
+  .workbench-shell .workbench-header .workbench-save-state {
+    position: static;
+    max-width: 100%;
+    margin-left: 44px;
+    font-size: 12px;
+  }
+  .workbench-shell .workbench-header .workbench-title-input {
+    margin-bottom: 0;
+  }
+  .workbench-shell .workbench-header .workbench-mode-buttons {
+    width: 100%;
+    margin: 0;
+    box-sizing: border-box;
+    justify-content: space-between;
+  }
+  .workbench-shell .workbench-header .workbench-mode-buttons > button {
+    width: auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    flex: 1;
+    align-items: center;
+  }
+  .workbench-shell .workbench-header .workbench-mode-buttons > button span {
+    display: inline;
+    font-size: 11px;
+  }
+  .workbench-shell .workbench-toolbar {
+    align-items: center;
+    background: white;
+    box-sizing: border-box;
+  }
+  .workbench-project-toggle,
+  .workbench-shell .workbench-edit-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    flex: 0 0 auto;
+    min-width: 42px;
+    height: 40px;
+    padding: 0 7px;
+    color: #23465b;
+    background: #fff;
+    border: 0;
+    border-right: 1px solid #e0e7eb;
+    cursor: pointer;
+  }
+  .workbench-project-toggle svg:first-child {
+    width: 20px;
+    height: 20px;
+  }
+  .workbench-project-toggle svg:last-child,
+  .workbench-shell .workbench-edit-toggle svg:last-child {
+    width: 10px;
+    height: 10px;
+  }
+  .workbench-project-toggle[aria-expanded='true'],
+  .workbench-shell .workbench-edit-toggle[aria-expanded='true'] {
+    background: #e5f4fc;
+  }
+  .workbench-shell
+    .workbench-toolbar-group.right
+    > :is(button.workbench-pill, button.workbench-mobile-library-toggle) {
+    min-width: 0;
+    min-height: 0;
+    height: 36px;
+    width: 38px;
+    flex: 0 0 38px;
+    box-sizing: border-box;
+    border-radius: 6px;
+  }
+  .workbench-shell .workbench-toolbar-group.right {
+    gap: 2px;
+    padding: 0 3px;
+  }
+  .workbench-shell .workbench-toolbar-group.right > button svg {
+    width: 18px;
+    height: 18px;
+  }
+  .workbench-shell .workbench-toolbar .workbench-simulation-clock-button {
+    max-height: 38px;
+    min-height: 0;
+  }
+  .workbench-shell .workbench-stage-controls {
+    left: 6px;
+    top: 6px;
+    width: 32px;
+    min-width: 0;
+    border-radius: 8px;
+    box-shadow: none;
+  }
+  .workbench-shell .workbench-stage-controls button {
+    width: 32px;
+    height: 32px;
+    min-height: 0;
+    border: 0;
+  }
+  .workbench-shell .workbench-stage-controls button svg {
+    width: 17px;
+    height: 17px;
+  }
+  .workbench-shell .workbench-stage-controls span {
+    display: none;
+  }
+  .workbench-shell .workbench-view-tools {
+    flex: 1;
+    min-width: 0;
+  }
+  .workbench-shell .workbench-view-tools strong {
+    display: none;
+  }
+  .workbench-shell .workbench-view-tools button.workbench-tool {
+    flex-basis: 36px;
+    width: 36px;
+    height: 36px;
+  }
+}
+@media (max-width: 420px) {
+  .workbench-shell .workbench-edit-toggle span {
+    display: none;
+  }
+  .workbench-shell .workbench-edit-toggle .workbench-pencil {
+    display: block;
+    width: 17px;
+    height: 17px;
+  }
+  .workbench-shell
+    .workbench-toolbar-group.right:has(.emergency-copy)
+    > :is(button.workbench-pill, button.workbench-mobile-library-toggle) {
+    width: 32px;
+    flex-basis: 32px;
+  }
+  .workbench-shell .workbench-toolbar-group.right:has(.emergency-copy) {
+    gap: 0;
+  }
+}
+@media (max-width: 980px) and (pointer: coarse), (max-width: 980px) and (max-height: 550px) {
+  .workbench-shell .workbench-stage-controls .workbench-stage-zoom-step {
+    display: none;
+  }
+}
+@media (max-width: 980px) and (orientation: landscape) and (max-height: 550px) {
+  .workbench-shell .arduino-code-panel {
+    padding-left: 16px;
+    box-sizing: border-box;
+  }
+  .workbench-shell .arduino-mobile-panel-header {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 16px;
+    flex-direction: column;
+    max-height: none;
+    z-index: 85;
+    border-right: 1px solid #ccd4da;
+  }
+  .workbench-shell .arduino-mobile-panel-header > button {
+    display: none;
+  }
+  .workbench-shell .arduino-mobile-panel-grip {
+    width: 100%;
+    height: auto;
+    flex: 1;
+  }
+  .workbench-shell .arduino-mobile-panel-grip span {
+    width: 4px;
+    height: 52px;
+    box-shadow: none;
+  }
+  .workbench-shell .arduino-serial-monitor:not(.open) {
+    flex: 0 0 28px;
+  }
+  .workbench-shell .arduino-serial-title {
+    height: 28px;
+  }
+  .workbench-shell .arduino-code-check-title {
+    min-height: 28px;
+    height: 28px;
+  }
+  .workbench-shell .arduino-serial-monitor.open {
+    max-height: 60%;
+  }
+}
+
+@media (max-width: 980px) {
+  .workbench-shell .arduino-code-check:not(.open),
+  .workbench-shell .arduino-code-check-title {
+    height: 29px;
+  }
+  .workbench-shell .arduino-code-check.open {
+    max-height: 100%;
+  }
+  .workbench-shell .arduino-serial-monitor.open {
+    max-height: 60%;
+  }
+  .workbench-shell
+    :is(.arduino-code-gutter, .arduino-code-highlight, .arduino-source-editor textarea) {
+    bottom: 29px;
+  }
+}
+
+@media (min-width: 981px) {
+  .workbench-shell.code-open .workbench-stage,
+  .workbench-shell.code-open .workbench-alternate-view {
+    right: var(--arduino-code-panel-width);
+    transition: none;
+  }
+  .workbench-shell.code-open .workbench-library,
+  .workbench-shell.code-open .workbench-inspector {
+    display: none;
+  }
+}
+@container code-panel (max-width:320px) {
+  .workbench-shell .arduino-code-check-title .arduino-code-check-count:not(.active) {
+    display: none;
+  }
+  .workbench-shell .arduino-code-check-title strong {
+    white-space: nowrap;
+  }
+  .workbench-shell .arduino-serial-title {
+    font-size: 11px;
+    gap: 4px;
+    padding: 0 6px;
+  }
+}
+
+.workbench-shell .workbench-pir-controls {
+  min-width: 0;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid #cee2ec;
+  border-radius: 9px;
+  background: #f4f9fc;
+}
+.workbench-pir-controls > small {
+  display: block;
+  color: #385269;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.workbench-pir-controls input[type='checkbox'] {
+  accent-color: #007f6d;
+  width: 23px;
+  height: 23px;
+}
+.workbench-shell .workbench-piezo-waves path {
+  stroke: #006f9b;
+  stroke-width: 2.6;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+.workbench-shell .workbench-piezo-waves path:nth-child(1) {
+  animation-delay: 260ms;
+}
+.workbench-shell .workbench-piezo-waves path:nth-child(2) {
+  animation-delay: 0ms;
+}
+.workbench-shell .workbench-piezo-waves path:nth-child(3) {
+  animation-delay: 130ms;
+}
+.workbench-shell .workbench-breadboard-terminal.connected .workbench-breadboard-net-ring {
+  fill: #009d84;
+  fill-opacity: 0.18;
+  stroke: #006a67;
+  stroke-width: 1.5;
+}
+@media (max-width: 980px) {
+  .workbench-shell .workbench-inspector.component-selected[data-mobile-properties-open='true'] {
+    overflow: auto;
+    overscroll-behavior: contain;
+    border-radius: 12px;
+    box-shadow: 0 6px 24px #102e4226;
+    width: min(340px, calc(100% - 16px));
+    max-height: min(42dvh, calc(100% - var(--wb-library-open-height) - 12px));
+  }
+  .workbench-shell.library-collapsed
+    .workbench-inspector.component-selected[data-mobile-properties-open='true'] {
+    max-height: min(42dvh, calc(100% - var(--wb-library-closed-height) - 12px));
+  }
+  .workbench-shell .workbench-inspector.component-selected > .workbench-properties-disclosure {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    min-height: 36px;
+    height: 36px;
+    gap: 8px;
+    justify-content: space-between;
+    font-size: 13px;
+  }
+  .workbench-shell
+    .workbench-inspector.component-selected
+    .workbench-inspector-heading
+    > div:first-child {
+    display: none;
+  }
+  .workbench-shell .workbench-inspector.component-selected .workbench-inspector-heading {
+    min-height: 0;
+    padding: 0 8px;
+  }
+  .workbench-shell .workbench-inspector.component-selected .workbench-inspector-body {
+    padding: 8px;
+    min-width: 0;
+  }
+}
+@media (max-width: 980px) and (max-height: 550px) and (orientation: landscape) {
+  .workbench-shell:not(.code-open)
+    .workbench-inspector.component-selected[data-mobile-properties-open='true'] {
+    top: 6px;
+    right: 6px;
+    bottom: auto;
+    width: min(310px, 44%);
+    max-height: calc(100% - 12px);
+  }
+}
+
+.workbench-shell .workbench-inspector.component-selected {
+  border: 1px solid #c9d6df;
+  border-radius: 12px;
+  box-shadow: 0 6px 24px #0e34491c;
+  background: #fff;
+  scrollbar-width: thin;
+}
+.workbench-shell .workbench-inspector.component-selected .workbench-inspector-body {
+  padding: 10px;
+  display: grid;
+  gap: 7px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.workbench-shell .workbench-inspector.component-selected .workbench-inspector-body > label,
+.workbench-shell
+  .workbench-inspector.component-selected
+  .workbench-state-controls
+  label:not(.workbench-toggle-property) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.workbench-shell .workbench-inspector.component-selected .workbench-inspector-body > label > span,
+.workbench-shell .workbench-inspector.component-selected .workbench-state-controls label > span {
+  background: transparent;
+  color: #314f64;
+  font-size: 12px;
+  font-weight: 600;
+  min-height: 16px;
+  line-height: 1.3;
+  padding: 0;
+}
+.workbench-shell
+  .workbench-inspector.component-selected
+  .workbench-inspector-body
+  :is(input:not([type='checkbox'], [type='range'], [type='radio']), select) {
+  border-radius: 6px;
+  border: 1px solid #c4d2dc;
+  background: #fff;
+  color: #123048;
+}
+.workbench-shell .workbench-inspector.component-selected .workbench-pir-controls label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 0 6px;
+}
+.workbench-pir-controls legend {
+  font-size: 12px;
+  font-weight: 600;
+  color: #2c5468;
+}
+.workbench-pir-controls label span {
+  display: grid;
+  font-size: 14px;
+}
+.workbench-pir-controls label small {
+  display: block;
+  color: #12695b;
+  font-size: 12px;
+}
+.workbench-shell .workbench-inspector.component-selected .workbench-pir-controls input {
+  height: 24px;
+  width: 24px;
+  min-height: 24px;
+  flex-shrink: 0;
+}
+.workbench-properties-disclosure svg {
+  flex-shrink: 0;
+}
+@media (max-width: 980px) {
+  .workbench-shell
+    .workbench-inspector.component-selected[data-mobile-properties-open='true']
+    > .workbench-properties-disclosure {
+    height: 44px;
+    padding-right: 104px;
+  }
+  .workbench-shell
+    .workbench-inspector.component-selected[data-mobile-properties-open='true']
+    .workbench-inspector-heading {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    width: 98px;
+    height: 44px;
+    min-height: 44px;
+    background: transparent;
+    border: 0;
+    padding: 0 3px;
+    margin: -44px 0 0 auto;
+  }
+  .workbench-shell
+    .workbench-inspector.component-selected
+    .workbench-inspector-information-actions
+    .workbench-inspector-help {
+    width: 44px;
+    height: 44px;
+  }
+  .workbench-shell .workbench-inspector.component-selected .workbench-inspector-body > label {
+    grid-template-columns: minmax(62px, 25%) minmax(0, 1fr);
+    align-items: center;
+  }
+}
+
+@media (max-width: 980px) {
+  .workbench-shell.library-collapsed:not(.code-open)
+    .workbench-inspector.component-selected[data-mobile-properties-open='true'] {
+    bottom: calc(var(--wb-library-closed-height) + 32px);
+  }
+  .workbench-shell .workbench-inspector.component-selected .workbench-inspector-body > label {
+    grid-template-columns: minmax(100px, 32%) minmax(0, 1fr);
+  }
+  /* A preset includes the voltage. Keep it readable in the narrow side sheet. */
+  .workbench-shell
+    .workbench-inspector.component-selected
+    .workbench-inspector-body
+    > label:has(> select) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workbench-shell
+    .workbench-inspector.component-selected
+    .workbench-inspector-body
+    > label
+    > span {
+    word-break: normal;
+    overflow-wrap: normal;
+    hyphens: auto;
+  }
+}
+@media (max-width: 980px) and (min-height: 551px), (max-width: 550px) and (orientation: portrait) {
+  .workbench-shell.library-collapsed:not(.code-open)
+    .workbench-main:has(.workbench-inspector.component-selected[data-mobile-properties-open='true'])
+    .workbench-stage {
+    bottom: calc(var(--wb-library-closed-height) + 38px + var(--wb-sheet-height, 0px));
+  }
+}
+@media (max-width: 980px) and (max-height: 550px) and (orientation: landscape) {
+  .workbench-shell.library-collapsed:not(.code-open)
+    .workbench-main:has(.workbench-inspector.component-selected[data-mobile-properties-open='true'])
+    .workbench-stage {
+    right: min(330px, 46%);
+  }
+}
+
+.workbench-shell .workbench-motor-rpm {
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: #ffffff;
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.workbench-shell .workbench-gearmotor-rpm {
+  stroke: #ffea71;
+}
+
+/* Keep tool groups compact and leave the middle of the canvas for editing. */
+.workbench-shell
+  .workbench-toolbar
+  .workbench-toolbar-group.right
+  > [aria-disabled='true'][disabled] {
+  display: none;
+}
+@media (min-width: 981px) {
+  .workbench-shell .workbench-toolbar.breadboard {
+    background: #fff;
+    padding: 0 10px;
+    box-sizing: border-box;
+    gap: 10px;
+    border-bottom: 1px solid #d5e0e8;
+    box-shadow: none;
+  }
+  .workbench-shell .workbench-toolbar.breadboard .workbench-toolbar-group.right {
+    gap: 6px;
+    padding: 0;
+  }
+  .workbench-shell .workbench-toolbar.breadboard .workbench-toolbar-group.right .workbench-pill {
+    min-width: 0;
+    width: auto;
+    padding: 0 13px;
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    height: 34px;
+    min-height: 34px;
+    gap: 7px;
+    border-radius: 8px;
+    font:
+      600 13px/1.1 system-ui,
+      sans-serif;
+    border: 1px solid #d7e2ea;
+    background: #fff;
+    color: #26475e;
+  }
+  .workbench-shell
+    .workbench-toolbar.breadboard
+    .workbench-toolbar-group.right
+    .workbench-pill.simulate {
+    background: #007459;
+    color: #fff;
+    border-color: #007459;
+  }
+  .workbench-shell
+    .workbench-toolbar.breadboard
+    .workbench-toolbar-group.right
+    .workbench-pill.simulate.running {
+    background: #145476;
+    border-color: #145476;
+    font-weight: 700;
+  }
+  .workbench-shell
+    .workbench-toolbar.breadboard
+    .workbench-toolbar-group.right
+    .workbench-pill[aria-disabled='true'][disabled] {
+    display: none;
+  }
+  .workbench-shell
+    .workbench-toolbar.breadboard
+    .workbench-toolbar-group.right
+    .workbench-pill:hover:not(:disabled) {
+    box-shadow: inset 0 0 0 2px #6997aa70;
+  }
+  .workbench-shell .workbench-toolbar.breadboard .workbench-pill svg {
+    width: 17px;
+    height: 17px;
+  }
+  .workbench-shell .workbench-toolbar.breadboard .workbench-simulation-time-prefix {
+    display: none;
+  }
+}
+@media (min-width: 1221px) {
+  .workbench-shell .workbench-toolbar.breadboard .workbench-breadboard-tools {
+    align-items: center;
+    gap: 2px;
+    padding: 0;
+  }
+  .workbench-shell
+    .workbench-toolbar.breadboard
+    .workbench-breadboard-tools
+    > :is(button, details, details > summary) {
+    height: 34px;
+    min-height: 34px;
+    box-sizing: border-box;
+    background: transparent;
+    border: 0;
+    border-radius: 7px;
+  }
+  .workbench-shell
+    .workbench-toolbar.breadboard
+    .workbench-breadboard-tools
+    > button
+    svg:not(:last-child),
+  .workbench-shell
+    .workbench-toolbar.breadboard
+    .workbench-breadboard-tools
+    > button
+    svg:only-child {
+    width: 19px;
+    height: 19px;
+  }
+  .workbench-shell
+    .workbench-toolbar.breadboard
+    .workbench-breadboard-tools
+    > :is(button:not(:disabled):hover, button.active, details[open]) {
+    background: #e9f4fa;
+    color: #115877;
+  }
+  .workbench-shell
+    .workbench-toolbar.breadboard
+    :is(.workbench-toolbar-gap, .workbench-toolbar-divider) {
+    display: block;
+    flex: 0 0 1px;
+    width: 1px;
+    height: 20px;
+    margin: 0 5px;
+    background: #d9e3ea;
+  }
+}
+@media (max-width: 980px) {
+  .workbench-shell .workbench-inspector.wire-selected .workbench-wire-swatches button {
+    border-radius: 50%;
+    border: 6px solid white;
+    box-shadow: 0 0 0 1px #e1eaf1;
+  }
+  .workbench-shell .workbench-inspector.wire-selected .workbench-wire-swatches button.active {
+    outline: 2px solid #20526e;
+    outline-offset: -2px;
+  }
+  .workbench-shell .workbench-inspector.wire-selected .workbench-wire-compact-actions {
+    justify-content: space-between;
+  }
+  .workbench-shell .workbench-inspector.wire-selected .workbench-wire-more-menu {
+    min-width: 210px;
+    max-height: min(185px, 42vh);
+    overflow: auto;
+    right: 0;
+    left: auto;
+    box-sizing: border-box;
+  }
+  .workbench-shell .workbench-inspector.wire-selected .workbench-wire-more-menu button {
+    min-height: 44px;
+  }
+  .workbench-shell.library-collapsed:not(.code-open) .workbench-inspector.wire-selected {
+    top: auto;
+    bottom: calc(var(--wb-library-closed-height) + 32px);
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    background: white;
+    border-radius: 14px;
+  }
+  .workbench-shell.library-collapsed:not(.code-open)
+    .workbench-inspector.wire-selected
+    .workbench-wire-more-menu {
+    bottom: calc(100% + 6px);
+    top: auto;
+  }
+  .workbench-shell .workbench-toolbar .workbench-edit-toggle > span {
+    display: none;
+  }
+  .workbench-shell .workbench-toolbar .workbench-edit-toggle > .workbench-pencil {
+    display: block;
+  }
+}
+@media (max-width: 469px) {
+  .workbench-shell .workbench-inspector.wire-selected .workbench-wire-compact-actions > button {
+    display: inline-flex;
+    gap: 4px;
+    width: auto;
+    padding: 0 8px;
+    white-space: nowrap;
+    font-size: 12px;
+    border: 0;
+  }
+  .workbench-shell .workbench-wire-compact-actions > button:first-child::after {
+    content: 'Выпрямить';
+  }
+  .workbench-shell .workbench-wire-compact-actions > button.workbench-wire-delete::after {
+    content: 'Удалить';
+  }
+  .workbench-shell
+    .workbench-inspector.wire-selected
+    .workbench-wire-compact-actions
+    > button.workbench-wire-delete {
+    color: #a53836;
+  }
+}
+@media (min-width: 470px) and (max-width: 980px) {
+  .workbench-shell .workbench-inspector.wire-selected {
+    width: 448px;
+    max-width: calc(100% - 16px);
+    max-height: 58px;
+  }
+  .workbench-shell .workbench-inspector.wire-selected .workbench-wire-inspector-compact {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    justify-content: center;
+  }
+  .workbench-shell .workbench-inspector.wire-selected .workbench-wire-compact-actions {
+    border-top: 0;
+    border-left: 1px solid #dbe5ed;
+    padding-top: 0;
+    padding-left: 6px;
+  }
+}
+
+/* On a short landscape screen keep the controls beside the circuit.
+   Three columns retain the 44 px touch targets and a clear central strip. */
+@media (min-width: 550px) and (max-width: 980px) and (max-height: 550px) {
+  .workbench-shell.library-collapsed:not(.code-open) .workbench-inspector.wire-selected {
+    left: 8px;
+    transform: none;
+    top: 50%;
+    bottom: auto;
+    margin-top: -55px;
+    width: 156px;
+    max-height: 165px;
+  }
+  .workbench-shell .workbench-inspector.wire-selected .workbench-wire-inspector-compact {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 4px;
+    justify-items: center;
+  }
+  .workbench-shell .workbench-inspector.wire-selected .workbench-wire-swatches {
+    grid-template-columns: repeat(3, 44px);
+  }
+  .workbench-shell .workbench-inspector.wire-selected .workbench-wire-compact-actions {
+    border-left: none;
+    padding: 0;
+  }
+  .workbench-shell.library-collapsed:not(.code-open)
+    .workbench-inspector.wire-selected
+    .workbench-wire-more-menu {
+    left: calc(100% + 12px);
+    right: auto;
+    bottom: 0;
+  }
+}
+
+@media (max-width: 980px) {
+  .workbench-shell:has(.workbench-edit-toggle[aria-expanded='true'])
+    .workbench-inspector.wire-selected {
+    visibility: hidden;
+  }
+}
+
+@media (max-width: 980px) {
+  .workbench-shell
+    .workbench-inspector.component-selected[data-mobile-properties-open='false']
+    > .workbench-properties-disclosure {
+    height: 44px;
+  }
+  .workbench-shell:not(.library-collapsed):not(.code-open)
+    .workbench-inspector.component-selected[data-mobile-properties-open='true'] {
+    bottom: calc(var(--wb-library-open-height) + 32px);
+    max-height: min(42dvh, calc(100% - var(--wb-library-open-height) - 38px));
+  }
+}
+@media (max-width: 980px) and (max-height: 550px) and (orientation: landscape) {
+  .workbench-shell:not(.code-open)
+    .workbench-main:has(.workbench-inspector.component-selected[data-mobile-properties-open='true'])
+    .workbench-library-collapse {
+    left: 8px;
+    right: auto;
+  }
+  .workbench-shell.library-collapsed:not(.code-open)
+    .workbench-inspector.component-selected[data-mobile-properties-open='true'],
+  .workbench-shell:not(.library-collapsed):not(.code-open)
+    .workbench-inspector.component-selected[data-mobile-properties-open='true'] {
+    bottom: auto;
+    height: fit-content;
+    max-height: min(48dvh, calc(100% - var(--wb-library-closed-height) - 12px));
+  }
+  .workbench-shell:not(.library-collapsed):not(.code-open)
+    .workbench-inspector.component-selected[data-mobile-properties-open='true'] {
+    max-height: min(48dvh, calc(100% - var(--wb-library-open-height) - 12px));
+  }
+}
