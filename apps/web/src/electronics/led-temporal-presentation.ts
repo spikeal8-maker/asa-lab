@@ -869,11 +869,20 @@ export class LedTemporalPresentation {
       return false;
     const withinOneRefresh = elapsed + FAST_PHASE_MICROSECONDS >= to - from;
     if (path === 'offer' && established) {
+      // Between two out-of-RAF commits compare like endpoints. The reserved
+      // refresh already displayed the previous vector. Do not charge its wait
+      // twice once the phase has occupied every nominal refresh and the actual
+      // commit interval is within one refresh, even on a faster screen.
+      const filledRefreshes =
+        this.i === this.elapsedAckSlot &&
+        this.h > this.i + 1 &&
+        (this.h - this.i + 1) * FAST_PHASE_MICROSECONDS >= to - from &&
+        sinceCommit + FAST_PHASE_MICROSECONDS >= to - from;
       // Keep the cold-start allowance. Later phases may defer a between-frame
       // offer only when their actual paint opportunity was materially shorter.
       if (
         (this.opticalTransitions !== 1 &&
-          (this.firstRafAfterCommit === null || withinOneRefresh)) ||
+          (this.firstRafAfterCommit === null || withinOneRefresh || filledRefreshes)) ||
         wall - transitionWall >= ELECTRONICS_CLASSROOM_LOOKAHEAD_MICROSECONDS
       )
         return false;

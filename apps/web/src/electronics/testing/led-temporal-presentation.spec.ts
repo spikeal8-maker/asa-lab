@@ -592,6 +592,44 @@ describe('one early elapsed optical phase', () => {
     expect(presenter.prepareElapsedFrame(166_700)?.brightness.get('led')).toBe(0);
   });
 
+  it.each([false, true])(
+    'counts the reserved refresh in a ten-second LOW with a missed frame = %s',
+    (missed) => {
+      const presenter = withDarkFrame();
+      const push = (samples: ElectronicsLedTemporalSample[]) => {
+        const observation = accepted(
+          samples[0]!.atMicroseconds,
+          samples.at(-1)!.atMicroseconds,
+          samples,
+        );
+        presenter.accept(solved(observation), observation);
+      };
+      // D13 delay(10000). Commits and refreshes are relative to the first
+      // confirmed electrical response. Each offer arrives between paints.
+      push([point(0, 0), point(2, 80), point(12_000, 80)]);
+      const high = presenter.prepareElapsedFrame(12_000)!;
+      expect(presenter.acknowledgeFrame(high, 12_000)).toBe(true);
+      expect(presenter.prepareFrame(22_000)).toBeNull();
+      push([point(12_000, 80), point(10_000_004, 0), point(10_000_800, 0)]);
+      drawFrame(presenter, 9_970_000);
+      drawFrame(presenter, 9_990_000);
+      const low = presenter.prepareElapsedFrame(10_006_000)!;
+      expect(low.brightness.get('led')).toBe(0);
+      expect(presenter.acknowledgeFrame(low, 10_006_000)).toBe(true);
+      push([point(10_000_800, 0), point(19_975_800, 0)]);
+      for (let slot = 0; slot < 600; slot++) {
+        if (missed && slot === 300) continue;
+        drawFrame(presenter, 10_021_700 + slot * 16_665);
+      }
+      push([point(19_975_800, 0), point(20_000_007, 80), point(20_000_800, 80)]);
+      const next = presenter.prepareElapsedFrame(20_004_600);
+      expect(next !== null).toBe(!missed);
+      const shown = next ?? presenter.prepareFrame(20_020_600)!;
+      expect(shown.brightness.get('led')).toBe(80);
+      expect(shown.arduinoLStates.get('uno')).toBe(true);
+    },
+  );
+
   it('keeps the usual early offer once steady cycling has begun', () => {
     const presenter = withDarkFrame();
     const observation = accepted(0, 310_000, [

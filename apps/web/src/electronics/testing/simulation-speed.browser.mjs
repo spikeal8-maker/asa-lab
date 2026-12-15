@@ -552,21 +552,45 @@ async function cpuCalibration(page) {
 }
 
 async function sampleCommittedPace(page) {
-  return page.evaluate(async () => {
-    const read = () => ({
-      wall: window.performance.now(),
-      committed: window.fixture.wb.nativeOpticalPresentation.readClock(),
-    });
-    const first = read();
-    // Clock commits arrive in discrete windows. On slow machines a 1.9 s
-    // sample can contain just four commits, so a single boundary can mask
-    // the 15% difference. Measure both rates over the same longer interval.
-    await new Promise((resolve) => window.setTimeout(resolve, 6000));
-    const last = read();
-    const wallMs = last.wall - first.wall;
-    const modelMicroseconds = last.committed - first.committed;
-    return { wallMs, modelMicroseconds, rate: modelMicroseconds / 1000 / wallMs };
-  });
+  return page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const clock = window.fixture.wb.nativeOpticalPresentation;
+        // A 25 ms model step can decide the 15% comparison if either timer
+        // samples part-way through a commit. Let the previous CPU setting and
+        // pending inputs drain, then time complete intervals on both runs.
+        const settleUntil = window.performance.now() + 1000;
+        const sampleMs = 6000;
+        let first;
+        let intervals = 0;
+        const unsubscribe = clock.subscribeClock(() => {
+          const wall = window.performance.now();
+          if (wall < settleUntil) return;
+          const committed = clock.readClock();
+          if (!first) {
+            first = { wall, committed };
+            return;
+          }
+          intervals++;
+          const wallMs = wall - first.wall;
+          if (wallMs < sampleMs) return;
+
+          unsubscribe();
+          window.clearTimeout(watchdog);
+          const modelMicroseconds = committed - first.committed;
+          resolve({
+            intervals,
+            wallMs,
+            modelMicroseconds,
+            rate: modelMicroseconds / 1000 / wallMs,
+          });
+        });
+        const watchdog = window.setTimeout(() => {
+          unsubscribe();
+          reject(new Error('Simulation did not complete the CPU pace sample'));
+        }, 2 * sampleMs);
+      }),
+  );
 }
 
 async function verifySlowCpu(page) {
