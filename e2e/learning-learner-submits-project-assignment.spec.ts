@@ -421,7 +421,7 @@ test('learner starts the real project editor and submits one immutable attempt',
   const assignmentRequest = page.waitForRequest(
     (request) => request.method() === 'POST' && request.url().endsWith('/learning/activity-runs'),
   );
-  await picker.getByRole('button', { name: 'Назначить', exact: true }).click();
+  await picker.getByRole('button', { name: 'Опубликовать и назначить', exact: true }).click();
   expect((await assignmentRequest).postDataJSON()).toMatchObject({
     audienceType: 'whole_class',
     dueAt: await page.evaluate(() => new Date('2027-05-30T18:00').toISOString()),

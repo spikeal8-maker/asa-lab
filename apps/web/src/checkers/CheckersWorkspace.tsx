@@ -95,6 +95,7 @@ function initials(name: string): string {
 export function CheckersWorkspace({
   model,
   onBack,
+  onSave,
   onRename,
   onModeChange,
   onMove,
@@ -111,6 +112,7 @@ export function CheckersWorkspace({
 }: {
   model: CheckersWorkspaceViewModel;
   onBack: () => void;
+  onSave?: () => void;
   onRename: (title: string) => void;
   onModeChange: (mode: CheckersWorkspaceViewModel['mode']) => void;
   onMove: (move: CheckersWorkspaceMove) => void;
@@ -262,6 +264,19 @@ export function CheckersWorkspace({
             },
           ],
         }}
+        actions={
+          onSave
+            ? [
+                {
+                  id: 'save',
+                  label: 'Сохранить',
+                  emphasis: 'primary',
+                  disabled: model.saveState === 'saved' || model.saveState === 'saving',
+                  onActivate: onSave,
+                },
+              ]
+            : []
+        }
         avatar={{ label: model.userName, text: initials(model.userName) }}
       />
 
