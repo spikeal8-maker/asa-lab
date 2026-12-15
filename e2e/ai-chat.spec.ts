@@ -62,6 +62,10 @@ async function fixture(page: Page, answer = 'Arduino — это платформ
   });
   const respond = (route: Route, json: unknown, status = 200) => route.fulfill({ status, json });
 
+  // The deferred MAX SDK can block page load even when the entire chat API is local.
+  await page.route('https://st.max.ru/js/max-web-app.js', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/javascript', body: '' }),
+  );
   await page.route('**/api/**', async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;

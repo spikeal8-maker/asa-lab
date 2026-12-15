@@ -236,7 +236,7 @@ function fixture(
               edits: [
                 {
                   oldText: '<h1>Cats</h1>',
-                  newText: '<h1>Cats</h1><img src="https://images.example.org/cat.jpg">',
+                  newText: '<h1>Cats</h1><img src="ASA_SEARCH_IMAGE_1">',
                 },
               ],
             },
@@ -392,8 +392,7 @@ function fixture(
                           name: 'create_working_file',
                           arguments: {
                             name: 'cats.html',
-                            content:
-                              '<h1>Котики</h1><img src="https://images.example.org/cat.jpg">',
+                            content: '<h1>Котики</h1><img src="ASA_SEARCH_IMAGE_1">',
                           },
                         },
                       },
@@ -717,7 +716,8 @@ describe('native local internet tools', () => {
       const generations = f.requests.filter((r) => isToolModelUrl(r.url));
       expect(generations).toHaveLength(3);
       expect(JSON.stringify(generations[1]?.body)).toContain('create_working_file');
-      expect(JSON.stringify(generations[1]?.body)).toContain('https://images.example.org/cat.jpg');
+      expect(JSON.stringify(generations[1]?.body)).toContain('ASA_SEARCH_IMAGE_1');
+      expect(JSON.stringify(generations[1]?.body)).toContain('htmlSrc');
       if (provider === 'ollama')
         expect(JSON.stringify(generations[1]?.body)).toContain('one_search_per_request');
       expect(JSON.stringify(generations[2]?.body)).toContain('previewUpdated');

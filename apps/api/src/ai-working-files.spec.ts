@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type pg from 'pg';
 import {
   WorkingFileStore,
+  applyFileEdits,
+  searchImageSources,
   fencedFiles,
   validateFileCall,
   workingFileTools,
@@ -9,6 +11,71 @@ import {
 import { parseNativeToolCalls } from './ai-native-tools';
 
 describe('working file tools', () => {
+  const photo = {
+    id: 2,
+    title: 'Фото',
+    sourceUrl: 'https://example.org/cats',
+    thumbnailUrl: 'https://tse1.mm.bing.net/th?id=2',
+    originalUrl: "https://images.example.org/photos/116032.jpg?q=1&name=cat's",
+  };
+  it('binds only newly inserted references and preserves exact URL attributes and old content', () => {
+    const sources = searchImageSources([
+      photo,
+      { ...photo, id: 1, originalUrl: 'https://localhost/a' },
+    ]);
+    expect([...sources.keys()]).toEqual(['ASA_SEARCH_IMAGE_2']);
+    const old = '<img src="ASA_SEARCH_IMAGE_2"><h1>Фото</h1>';
+    expect(
+      applyFileEdits(
+        old + 'x',
+        [
+          {
+            oldText: 'x',
+            newText:
+              '<img alt="Кот" src="ASA_SEARCH_IMAGE_2"><a href="ASA_SEARCH_IMAGE_2">Фото</a>',
+          },
+        ],
+        sources,
+      ),
+    ).toBe(
+      old +
+        '<img alt="Кот" src="https://images.example.org/photos/116032.jpg?q=1&#38;name=cat%27s"><a href="ASA_SEARCH_IMAGE_2">Фото</a>',
+    );
+  });
+
+  it('rejects unknown search references before writing and keeps non-HTML files literal', async () => {
+    const store = new WorkingFileStore({} as pg.Pool);
+    const write = vi.spyOn(store, 'write').mockResolvedValue({
+      id: 'file',
+      name: 'notes.txt',
+      version: 1,
+      anchorRequestId: 'request',
+      sourceMessageId: null,
+      sourceBlock: null,
+      updatedAt: '',
+    });
+    const create = (name: string, content: string) =>
+      store.execute(
+        'owner',
+        'thread',
+        'request',
+        { name: 'create_working_file', arguments: { name, content } },
+        0,
+        [],
+        new Map(),
+        searchImageSources([photo]),
+      );
+    await expect(create('a.html', '<img src="ASA_SEARCH_IMAGE_1">')).rejects.toMatchObject({
+      code: 'ai_file_image_missing',
+    });
+    await expect(
+      create('a.html', '<img src="ASA_SEARCH_IMAGE_2">'.repeat(1400)),
+    ).rejects.toMatchObject({ code: 'ai_file_invalid' });
+    expect(write).not.toHaveBeenCalled();
+    await create('notes.txt', '<img src="ASA_SEARCH_IMAGE_2">');
+    expect(write.mock.calls[0]?.[4]).toBe('<img src="ASA_SEARCH_IMAGE_2">');
+  });
+
   it.each([{}, { version: 2 }])(
     'requires a current read before patching and writes only the matched fragment %j',
     async (version) => {
