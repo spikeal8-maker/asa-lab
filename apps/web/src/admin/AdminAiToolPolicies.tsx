@@ -494,9 +494,11 @@ export function AdminAiToolPolicies({
                 );
               })}
               {presentation === 'all' ? (
-                <article className="asa-ai-tool-card asa-ai-tool-future" aria-label="Видео — скоро">
-                  <h3>Видео — скоро</h3>
-                  <span>Пока недоступен</span>
+                <article className="asa-ai-tool-card" aria-label="Видео и 3D">
+                  <h3>Видео и 3D</h3>
+                  <span>
+                    Модели и доступ в чате настраиваются в разделе «Видео» и в подключении Polza AI.
+                  </span>
                 </article>
               ) : null}
             </div>

@@ -29,6 +29,21 @@ const evidence = {
   ],
 };
 const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 1]);
+it('uses the owner-scoped original when a photo thumbnail expires and never fetches markup URLs', async () => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response('', { status: 404 }))
+    .mockResolvedValueOnce(new Response(png, { headers: { 'content-type': 'image/png' } }));
+  const images = await loadPreviewImages(
+    previewImageCandidates('<img src="' + url + '">', [evidence]),
+    'owner-seat',
+    new AbortController().signal,
+    fetcher,
+  );
+  expect(fetcher.mock.calls.map((c) => c[0])).toEqual([path, path + '?original=1']);
+  expect(fetcher.mock.calls[1]?.[1]?.headers).toEqual({ 'x-asa-ai-seat': 'owner-seat' });
+  expect(images.get(url)).toMatch(/^data:image\/png/);
+});
 
 it('retains byte-exact HTML without substitutions while still rejecting missing private assets', () => {
   const code =
@@ -200,7 +215,7 @@ it('embeds a verified gallery array in the preview and download while retaining 
     '","' +
     unknown +
     '"];</script>';
-  expect(previewImageCandidates(html, [evidence])).toEqual([{ path, refs: [url] }]);
+  expect(previewImageCandidates(html, [evidence])).toEqual([{ path, refs: [url], original: true }]);
   const data = 'data:image/jpeg;base64,AAAA';
   const assets = new Map([[url, data]]);
   const preview = codePreviewDocument(html, true, false, assets);

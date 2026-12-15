@@ -6,6 +6,7 @@ import {
   HttpException,
   HttpCode,
   Inject,
+  Param,
   Post,
   Put,
   Req,
@@ -23,6 +24,7 @@ import {
   requireAiSameOrigin,
 } from './ai-access.service.js';
 import { AiPolzaError, AiPolzaService } from './ai-polza.service.js';
+import { MediaError } from './ai-polza-media.js';
 
 export const AI_POLZA_SERVICE = 'AI_POLZA_SERVICE';
 
@@ -30,7 +32,7 @@ async function safe<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (error) {
-    if (error instanceof AiPolzaError)
+    if (error instanceof AiPolzaError || error instanceof MediaError)
       throw new HttpException(
         { error: { code: error.code, message: error.message } },
         error.status,
@@ -111,7 +113,7 @@ export class AdminPolzaController {
   }
 }
 
-@Controller('api/ai/stt')
+@Controller('api/ai')
 export class AiSttController {
   constructor(
     @Inject(TOKENS.activeContextUseCase) private readonly active: ActiveContextUseCase,
@@ -127,7 +129,39 @@ export class AiSttController {
     return { owner, allowed: admission.canGenerate };
   }
 
-  @Get('status')
+  @Get('media/models')
+  @Header('Cache-Control', 'private, no-store')
+  mediaModels(@Req() req: FastifyRequest) {
+    return safe(async () => ((await this.owner(req)).allowed ? this.polza.mediaModels() : []));
+  }
+  @Get('threads/:thread/media')
+  @Header('Cache-Control', 'private, no-store')
+  mediaHistory(@Req() req: FastifyRequest, @Param('thread') thread: string) {
+    return safe(async () => this.polza.mediaHistory((await this.owner(req)).owner, thread));
+  }
+  @Post('threads/:thread/media')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  mediaCreate(@Req() req: FastifyRequest, @Param('thread') thread: string, @Body() body: unknown) {
+    return safe(async () => {
+      requireAiSameOrigin(req);
+      const { owner, allowed } = await this.owner(req);
+      if (!allowed)
+        throw new MediaError('media_denied', 403, 'Генерация запрещена для этого профиля.');
+      return this.polza.submitMedia(owner, thread, body);
+    });
+  }
+  @Post('threads/:thread/media/:id/status')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  mediaPoll(@Req() req: FastifyRequest, @Param('thread') thread: string, @Param('id') id: string) {
+    return safe(async () => {
+      requireAiSameOrigin(req);
+      return this.polza.pollMedia((await this.owner(req)).owner, thread, id);
+    });
+  }
+
+  @Get('stt/status')
   @Header('Cache-Control', 'private, no-store')
   status(@Req() request: FastifyRequest) {
     return safe(async () => {
@@ -137,7 +171,7 @@ export class AiSttController {
     });
   }
 
-  @Post('transcribe')
+  @Post('stt/transcribe')
   @HttpCode(200)
   @Header('Cache-Control', 'private, no-store')
   transcribe(

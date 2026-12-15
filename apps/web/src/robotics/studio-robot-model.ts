@@ -9,6 +9,7 @@ import {
   Scene,
   Vector3,
   Vector4,
+  type Camera,
   type Group,
   type Object3D,
 } from 'three';
@@ -183,6 +184,16 @@ function loadTemplate(url: string) {
   return pending;
 }
 
+// Both renderers must choose the same CAD geometry for a given viewport.
+// The software path has no Three WebGL render hooks.
+const softwareDetail = new WeakMap<
+  Scene,
+  (camera: Camera, width: number, height: number) => void
+>();
+export function prepareSoftwareDetail(scene: Scene, camera: Camera, width: number, height: number) {
+  softwareDetail.get(scene)?.(camera, width, height);
+}
+
 function trackDetail(
   group: Group,
   model: Object3D,
@@ -243,10 +254,7 @@ function trackDetail(
         if (!ready.has(detail)) failed.add(detail);
       });
   }
-  const update: Scene['onBeforeRender'] = function (this: Scene, ...args) {
-    previous.apply(this, args);
-    const [renderer, , camera] = args;
-    renderer.getViewport(viewport);
+  const choose = (camera: Camera, width: number, height: number) => {
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
@@ -260,7 +268,7 @@ function trackDetail(
     }
     // Panning a zoomed field should not fetch a higher tier for an off-screen robot.
     if (maxX < -1 || minX > 1 || maxY < -1 || minY > 1) return;
-    const pixels = Math.max((maxX - minX) * viewport.z, (maxY - minY) * viewport.w) / 2;
+    const pixels = Math.max((maxX - minX) * width, (maxY - minY) * height) / 2;
     // The fitted observer spans ~205 CSS px. It shares the field's 29k triangles
     // until the user zooms in. Hysteresis avoids swapping tiers during small motions.
     const previousTier = wanted;
@@ -278,8 +286,16 @@ function trackDetail(
     }
     displayed = next;
   };
+  const update: Scene['onBeforeRender'] = function (this: Scene, ...args) {
+    previous.apply(this, args);
+    const [renderer, , camera] = args;
+    renderer.getViewport(viewport);
+    choose(camera, viewport.z, viewport.w);
+  };
+  softwareDetail.set(scene, choose);
   scene.onBeforeRender = update;
   return () => {
+    if (softwareDetail.get(scene) === choose) softwareDetail.delete(scene);
     if (scene.onBeforeRender === update) scene.onBeforeRender = previous;
   };
 }
@@ -292,7 +308,11 @@ export function attachStudioRobotModel(
   round = false,
   assembly?: StudioAssemblyDocument,
 ): void {
-  if (typeof WebGL2RenderingContext === 'undefined') return;
+  if (
+    typeof WebGL2RenderingContext === 'undefined' &&
+    typeof CanvasRenderingContext2D === 'undefined'
+  )
+    return;
   const local: Instance = { stamp: undefined, rpm: [0, 0], angle: [0, 0] };
   instances.set(group, local);
   if (assembly) {

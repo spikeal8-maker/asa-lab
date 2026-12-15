@@ -13,6 +13,7 @@ import {
   type CSSProperties,
 } from 'react';
 import { aiAdmissionMessage, aiScopeHeaders, createAiScopeCall } from './ai-scope-api';
+import { MediaMenu, MediaDialog, MediaResults, usePolzaMedia } from './AiPolzaMedia';
 import { AiStreamClientError, streamAiRegeneration, streamAiRequest } from './stream-ai-request';
 import { AiMessageContent } from './AiMessageContent';
 import { AiWorkingFiles, type WorkingFileInfo } from './AiWorkingFiles';
@@ -287,6 +288,7 @@ export function AiChatPage({
   const [threadActionBusy, setThreadActionBusy] = useState(false);
   const threadMutationBusy = useRef(false);
   const [currentId, setCurrentId] = useState<string | null>(null);
+  const media = usePolzaMedia(call, currentId);
   const [currentThread, setCurrentThread] = useState<AiThread | null>(null);
   const currentArchived = useRef(false);
   const [messages, setMessages] = useState<readonly AiMessage[]>([]);
@@ -1500,7 +1502,12 @@ export function AiChatPage({
     void refreshThreads();
   }
 
-  const empty = messages.length === 0 && pendingMessage === null && !streamedText && !imageUi.busy;
+  const empty =
+    !media.items.length &&
+    messages.length === 0 &&
+    pendingMessage === null &&
+    !streamedText &&
+    !imageUi.busy;
   const currentTitle = currentThread?.title || 'Новый диалог';
   const archived = !!currentThread?.archivedAt;
   const visibleError = error ?? historyError;
@@ -2143,6 +2150,12 @@ export function AiChatPage({
                   {busy ? (
                     <AiActivity responding={Boolean(streamedText)} activities={toolActivities} />
                   ) : null}
+                  {media.items.length ? (
+                    <MediaResults
+                      media={media}
+                      disabled={interactionBusy || archived || schoolPolicyDenied}
+                    />
+                  ) : null}
                   {imageUi.busy && imageJob?.threadId === currentId && imageJob.prompt ? (
                     <AiImagePrompt
                       prompt={imageJob.prompt}
@@ -2418,6 +2431,14 @@ export function AiChatPage({
                       <span aria-hidden="true">+</span>
                     </summary>
                     <div className="chat-tools-popup" role="group" aria-label="Добавить в чат">
+                      <MediaMenu
+                        media={media}
+                        disabled={
+                          interactionBusy || archived || !historyReady || schoolPolicyDenied
+                        }
+                        draft={draft}
+                        close={() => toolsMenu.current?.removeAttribute('open')}
+                      />
                       <button
                         type="button"
                         disabled={interactionBusy || archived}
@@ -2547,12 +2568,6 @@ export function AiChatPage({
                           }}
                           onSelect={() => composer.current?.focus()}
                         />
-                      </div>
-                      <div className="chat-tools-option-row chat-tools-video-row">
-                        <button type="button" disabled data-ai-tooltip="Видео — скоро">
-                          <AiChatIcon name="video" size={20} /> Видео
-                        </button>
-                        <span className="chat-tools-model-caption">Скоро</span>
                       </div>
                     </div>
                   </details>
@@ -2786,6 +2801,20 @@ export function AiChatPage({
                   </div>
                 ) : null}
               </form>
+              <MediaDialog
+                media={media}
+                disabled={interactionBusy || archived || !historyReady || schoolPolicyDenied}
+                create={() => newChat(true)}
+                submitted={() => {
+                  if (
+                    !attachments.length &&
+                    media.form?.prompt === draft &&
+                    media.models.find((m) => m.id === media.form?.model)?.source === 'prompt'
+                  )
+                    setDraft('');
+                  void refreshThreads();
+                }}
+              />
               <AiImageGeneration
                 headless
                 providedStatus={imageStatus}

@@ -128,7 +128,7 @@ it('loads actual server state and presents immutable limits alongside editable c
   );
   expect(document.querySelector('[role=tooltip]')?.textContent).toContain('Локальная Ollama');
   expect(card('Поиск изображений').querySelector('input')!.disabled).toBe(false);
-  expect(card('Видео — скоро').querySelector('input')).toBeNull();
+  expect(card('Видео и 3D').textContent).toContain('Polza AI');
 });
 
 it('saves every tool separately from global prompt with revision and request ID', async () => {

@@ -138,6 +138,7 @@ const expectedPending = [
   '0357', // 0357_teacher_course_practices.sql
   '0358', // 0358_games_schulte_profiles.sql
   '0359', // 0359_games_account_seats.sql
+  '0360', // 0360_ai_polza_media.sql
 ];
 
 interface Identity {

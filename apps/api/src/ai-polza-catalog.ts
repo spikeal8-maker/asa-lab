@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { mediaProfile, type MediaProfile, type MediaKind } from './ai-polza-media.js';
 import { installPolzaModelCatalog } from './ai-model-catalog.js';
 
 export interface PolzaModel {
@@ -12,8 +13,10 @@ export interface PolzaModel {
   active: boolean;
   selected: boolean;
   catalogMonth?: string | null;
+  media?: MediaProfile;
 }
 export interface PolzaCatalog {
+  mediaKinds?: MediaKind[];
   version: number;
   checkedAt: string | null;
   credentialCurrent: boolean;
@@ -54,6 +57,19 @@ export function parsePolzaModels(raw: unknown): PolzaModel[] {
       (endpoints.includes('/api/v1/media') || endpoints.includes('/api/v1/images/generations'));
     const video =
       m.type === 'video' && outputs.includes('video') && endpoints.includes('/api/v1/media');
+    const mesh = m.type === '3d' && outputs.includes('3d') && endpoints.includes('/api/v1/media');
+    const kind = chat
+      ? 'chat'
+      : transcription
+        ? 'stt'
+        : image
+          ? 'image'
+          : video
+            ? 'video'
+            : mesh
+              ? '3d'
+              : 'other';
+    const media = mediaProfile(kind, m.parameters, inputs, endpoints);
     const maximum = top?.max_completion_tokens ?? m.max_completion_tokens;
     const created = m.created;
     const catalogMonth =
@@ -68,7 +84,8 @@ export function parsePolzaModels(raw: unknown): PolzaModel[] {
       id: 'polza/' + m.id,
       upstream: m.id,
       label: typeof m.name === 'string' && m.name.trim() ? m.name.trim().slice(0, 120) : m.id,
-      kind: chat ? 'chat' : transcription ? 'stt' : image ? 'image' : video ? 'video' : 'other',
+      kind,
+      ...(media ? { media } : {}),
       vision: chat && inputs.includes('image'),
       tools:
         chat &&
