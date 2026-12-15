@@ -1,0 +1,184 @@
+import {
+  Body,
+  Box,
+  Cylinder,
+  PointToPointConstraint,
+  Quaternion,
+  Vec3,
+  type World,
+} from 'cannon-es';
+import { FORK_GROUP } from './studio-chassis.js';
+
+export const PAD_GROUP = 4;
+const zAxis = new Vec3(0, 0, 1);
+const yaw = (a: number) => new Quaternion().setFromAxisAngle(zAxis, a);
+
+export interface ArmTarget {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  angle: number;
+  force: number;
+  contact: { x: number; y: number; z: number; axis: number; span: number; cup: boolean };
+}
+export interface ArmPart {
+  id: string;
+  size: readonly [number, number, number];
+  center: readonly [number, number, number];
+  rotation: readonly [number, number, number, number];
+  pad: boolean;
+  round: boolean;
+}
+
+// The patches are material points of the load. A couple at separated
+// patches rotates it through impulses. Do not prescribe its angular speed.
+export function grip(engine: World, parent: Body, body: Body, points: Vec3[], group: number) {
+  const masks = body.shapes.map((s) => s.collisionFilterMask);
+  const sleep = body.allowSleep;
+  body.allowSleep = false;
+  body.wakeUp();
+  for (const s of body.shapes) s.collisionFilterMask &= ~group;
+  const links = points.map((point) => {
+    const link = new PointToPointConstraint(
+      parent,
+      parent.pointToLocalFrame(point),
+      body,
+      body.pointToLocalFrame(point),
+    );
+    engine.addConstraint(link);
+    return link;
+  });
+  return {
+    translate(offset: Vec3) {
+      for (const link of links) link.pivotA.vadd(offset, link.pivotA);
+    },
+    separated() {
+      return links.some(
+        (link) =>
+          parent.pointToWorldFrame(link.pivotA).distanceTo(body.pointToWorldFrame(link.pivotB)) >
+          0.014,
+      );
+    },
+    limit(force: number, dt: number) {
+      // The GS solver integrates impulse. Share one tool budget across all
+      // patches, including when solver substeps change during a fall.
+      const max = (force * dt) / links.length;
+      for (const link of links)
+        for (const row of link.equations) {
+          row.setSpookParams(1e7, 1, dt);
+          row.minForce = -max;
+          row.maxForce = max;
+        }
+    },
+    release() {
+      body.allowSleep = sleep;
+      body.wakeUp();
+      body.shapes.forEach((s, i) => (s.collisionFilterMask = masks[i]!));
+      for (const link of links) engine.removeConstraint(link);
+    },
+  };
+}
+export function forkGrip(
+  engine: World,
+  parent: Body,
+  body: Body,
+  dx: number,
+  dy: number,
+  height: number,
+) {
+  const point = parent.pointToLocalFrame(body.position);
+  // Two lips meet the near face. The contact patch is limited by the
+  // height and width of the face, even with a wide fork.
+  const points = [];
+  const spread = Math.min(0.019, dy * 0.94);
+  for (const side of [-1, 1])
+    for (const pad of [-1, 1]) {
+      const p = new Vec3(
+        point.x - dx,
+        point.y + side * spread,
+        point.z + Math.min(0.02, height / 2) - height / 2 + pad * Math.min(0.004, height / 3),
+      );
+      points.push(parent.pointToWorldFrame(p));
+    }
+  return grip(engine, parent, body, points, FORK_GROUP);
+}
+
+function move(body: Body, position: Vec3, q: Quaternion, dt: number) {
+  position.vsub(body.position, body.velocity);
+  body.velocity.scale(1 / dt, body.velocity);
+  const delta = q.mult(body.quaternion.conjugate());
+  const angle = 2 * Math.acos(Math.min(1, Math.abs(delta.w)));
+  body.angularVelocity.set(delta.x, delta.y, delta.z);
+  body.angularVelocity.normalize();
+  body.angularVelocity.scale(((delta.w < 0 ? -1 : 1) * angle) / dt, body.angularVelocity);
+  // Stationary kinematic bodies also need a current broadphase envelope.
+  body.aabbNeedsUpdate = true;
+  return body.velocity.length() + body.angularVelocity.length() * body.boundingRadius;
+}
+
+export function armMechanism(engine: World, objects: Map<string, Body>) {
+  const parts = new Map<string, Body>();
+  let held: { body: Body; patch: ReturnType<typeof grip> } | undefined;
+  const tool = new Body({ type: Body.KINEMATIC, allowSleep: false, collisionFilterMask: 0 });
+  engine.addBody(tool);
+  return {
+    follow(hand: ArmTarget | undefined, geometry: readonly ArmPart[], dt: number) {
+      let speed = 0;
+      const active = new Set(geometry.map((p) => p.id));
+      for (const [id, b] of parts)
+        if (!active.has(id)) {
+          engine.removeBody(b);
+          parts.delete(id);
+        }
+      for (const p of geometry) {
+        const position = new Vec3(...p.center),
+          q = new Quaternion(...p.rotation);
+        let part = parts.get(p.id);
+        if (!part) {
+          const [x, y, z] = p.size;
+          const shape = p.round
+            ? new Cylinder(x / 2, x / 2, y, 20)
+            : new Box(new Vec3(x / 2, y / 2, z / 2));
+          if (p.pad) shape.collisionFilterGroup = PAD_GROUP;
+          part = new Body({
+            type: Body.KINEMATIC,
+            allowSleep: false,
+            collisionFilterGroup: 8,
+            collisionFilterMask: 1,
+            position,
+            quaternion: q,
+            shape,
+          });
+          engine.addBody(part);
+          parts.set(p.id, part);
+        }
+        speed = Math.max(speed, move(part, position, q, dt));
+      }
+      const body = hand ? objects.get(hand.id) : undefined;
+      if (held && held.body !== body) {
+        held.patch.release();
+        held = undefined;
+      }
+      if (!hand || !body || body.mass === 0) return speed;
+      if (!held) {
+        tool.position.copy(body.position);
+        tool.quaternion.copy(body.quaternion);
+        const c = hand.contact;
+        const center = new Vec3(c.x, c.y, c.z);
+        const points = c.cup
+          ? [0, 1, 2].map((i) => center.vadd(yaw((i * 2 * Math.PI) / 3).vmult(new Vec3(0.006))))
+          : [-1, 1].flatMap((side) =>
+              [-1, 1].map((edge) =>
+                center.vadd(yaw(c.axis).vmult(new Vec3((side * c.span) / 2, edge * 0.006))),
+              ),
+            );
+        held = { body, patch: grip(engine, tool, body, points, PAD_GROUP) };
+      }
+      return Math.max(speed, move(tool, new Vec3(hand.x, hand.y, hand.z), yaw(hand.angle), dt));
+    },
+    limit(force: number, dt: number) {
+      held?.patch.limit(force, dt);
+    },
+  };
+}

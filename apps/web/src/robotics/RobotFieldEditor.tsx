@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import './studio-field.css';
 import { StudioFieldThumbnail } from './StudioFieldThumbnail';
 import { FieldPanelIcon } from './FieldPanelIcon';
+import { StudioFieldPad } from './StudioFieldPad';
 import { StudioIcon } from './StudioIcon';
 import {
   CatalogPreview,
@@ -2012,33 +2013,6 @@ export function RobotFieldEditor({
           <span>Импорт JSON</span>
         </button>
       </div>
-      <input
-        ref={imageInputRef}
-        type="file"
-        accept="image/png,image/jpeg,image/webp"
-        className="robotics-visually-hidden"
-        tabIndex={-1}
-        aria-label="Файл изображения поля"
-        onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = '';
-          if (file) void addImageFile(file, replaceImage.current);
-          replaceImage.current = undefined;
-        }}
-      />
-      <input
-        ref={jsonInputRef}
-        type="file"
-        accept=".json,application/json"
-        className="robotics-visually-hidden"
-        tabIndex={-1}
-        aria-label="Файл JSON поля"
-        onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = '';
-          if (file) void readFieldFile(file);
-        }}
-      />
     </section>
   );
   function chooseDrawingTool(kind: Tool, variant?: FieldCatalogItem, tile?: RoboticsTileStampKind) {
@@ -2405,6 +2379,35 @@ export function RobotFieldEditor({
               : 'Учебный'}
       </span>
       {toolbarHost ? createPortal(toolbar, toolbarHost) : toolbar}
+      {/* Keep the same native picker while the dock changes position at
+          the phone breakpoint, including during an OS file dialog. */}
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="robotics-visually-hidden"
+        tabIndex={-1}
+        aria-label="Файл изображения поля"
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) void addImageFile(file, replaceImage.current);
+          replaceImage.current = undefined;
+        }}
+      />
+      <input
+        ref={jsonInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="robotics-visually-hidden"
+        tabIndex={-1}
+        aria-label="Файл JSON поля"
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) void readFieldFile(file);
+        }}
+      />
       {error && !observation ? (
         <p className="robotics-field-error robotics-scene-error" role="alert">
           {error}
@@ -2705,6 +2708,9 @@ export function RobotFieldEditor({
                 </span>
               </div>
             ) : null}
+            {active && studioMode && !drawingStroke && (!observation || running) && (
+              <StudioFieldPad running={running} />
+            )}
             {active && !running && drawingStroke && (
               <div className="studio-finish-stroke" role="group" aria-label="Рисование на поле">
                 {tool === 'line' && (
