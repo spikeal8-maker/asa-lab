@@ -612,7 +612,19 @@ export interface CourseLessonInput {
   estimatedMinutes: number | null;
 }
 
+export interface ClassroomCoursePractice {
+  blockId: string;
+  learningActivityVersionId: string;
+  classroomAssignmentId: string | null;
+  title: string;
+  kind: string;
+  moduleKey: string | null;
+  startedCount: number;
+  submittedCount: number;
+}
+
 export interface ClassroomCourseRunLesson {
+  practices?: ClassroomCoursePractice[];
   id: string;
   sourceLessonId: string;
   title: string;
@@ -691,7 +703,7 @@ export interface CourseActivityOccurrence {
 
 export interface SeatCourseRunLesson extends Omit<
   ClassroomCourseRunLesson,
-  'seatCount' | 'startedCount' | 'submittedCount' | 'completedCount'
+  'seatCount' | 'startedCount' | 'submittedCount' | 'completedCount' | 'practices'
 > {
   /** Exact lesson-level Course ActivityRun; null when the origin is unprovable. */
   activityRunId?: string | null;
@@ -2578,7 +2590,7 @@ export const api = {
       awaitingReview: number;
       behindCount: number;
     }>(`/api/classrooms/${encodeURIComponent(classroomId)}/progress`),
-  classroomGradebook: (classroomId: string) =>
+  classroomGradebook: (classroomId: string, signal?: AbortSignal) =>
     call<{
       scheme: {
         title: string;
@@ -2586,7 +2598,7 @@ export const api = {
         bands: Array<{ minBasisPoints: number; label: string }>;
       } | null;
       items: GradebookEntry[];
-    }>(`/api/classrooms/${encodeURIComponent(classroomId)}/gradebook`),
+    }>(`/api/classrooms/${encodeURIComponent(classroomId)}/gradebook`, signal ? { signal } : {}),
   classroomGradingScheme: (classroomId: string) =>
     call<{
       title: string | null;

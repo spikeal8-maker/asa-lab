@@ -28,6 +28,7 @@ import {
   type Square,
 } from '@asa-lab/chess';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMinuteDraftSave } from '../modules/use-minute-draft-save';
 import { api, type Project, type ProjectVersion } from '../api';
 import {
   clearLocalProjectDraft,
@@ -78,8 +79,6 @@ export function useChessProject(projectId: string) {
   const [versions, setVersions] = useState<ProjectVersion[]>([]);
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [saveStatus, setSaveStatus] = useState<ChessSaveStatus>('saved');
-  const saveStatusRef = useRef<ChessSaveStatus>('saved');
-  saveStatusRef.current = saveStatus;
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
   const [promotion, setPromotion] = useState<PromotionRequest | null>(null);
@@ -88,7 +87,6 @@ export function useChessProject(projectId: string) {
   const [projectTitle, setProjectTitle] = useState('');
   const [clockTick, setClockTick] = useState(0);
 
-  const autosaveTimerRef = useRef<number | null>(null);
   const turnStartedAtRef = useRef(Date.now());
   const timeoutCommittedRef = useRef(false);
   const botTaskRef = useRef(0);
@@ -250,32 +248,9 @@ export function useChessProject(projectId: string) {
     [projectId],
   );
 
-  useEffect(() => {
-    if (!document || saveStatus !== 'dirty') return;
-    if (autosaveTimerRef.current !== null) window.clearTimeout(autosaveTimerRef.current);
-    autosaveTimerRef.current = window.setTimeout(() => {
-      void persist(document, true);
-    }, 1000);
-    return () => {
-      if (autosaveTimerRef.current !== null) window.clearTimeout(autosaveTimerRef.current);
-    };
-  }, [document, persist, saveStatus]);
-
-  useEffect(() => {
-    const flush = (): void => {
-      const current = documentRef.current;
-      if (current && saveStatusRef.current === 'dirty') void persist(current, true);
-    };
-    const onVisibility = (): void => {
-      if (globalThis.document.visibilityState === 'hidden') flush();
-    };
-    globalThis.document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('pagehide', flush);
-    return () => {
-      globalThis.document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('pagehide', flush);
-    };
-  }, [persist]);
+  useMinuteDraftSave(saveStatus === 'dirty' ? document : null, (latest) => {
+    void persist(latest, true);
+  });
 
   useEffect(() => {
     if (!document?.clock || document.result !== '*' || !position) return;

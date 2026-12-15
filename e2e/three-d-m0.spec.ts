@@ -647,7 +647,8 @@ test('teacher models, autosaves, reloads and versions an ASA 3D scene', async ({
   await page.getByRole('button', { name: 'Отменить (Ctrl+Z)' }).click();
   await expect(page.getByText('1 объект', { exact: true })).toBeVisible();
   await expect(page.getByText('Все изменения сохранены', { exact: true })).toBeVisible({
-    timeout: 30_000,
+    // Real minute deadline from the first edit, plus time for the server acknowledgement.
+    timeout: 75_000,
   });
   await dismissNotice(page);
 
@@ -902,7 +903,7 @@ test.describe('Boolean result recovery', () => {
     page,
     context,
   }) => {
-    test.setTimeout(150_000);
+    test.setTimeout(210_000);
     const failures = collectBrowserFailures(page, { allowAnonymousSessionProbe: true });
     // Hold real Worker replies, not the UI thread. Release is controlled by the
     // test, so every frame in the handoff window can be inspected deterministically.
@@ -1122,7 +1123,7 @@ test.describe('Boolean result recovery', () => {
     ]);
     expect(await download.failure()).toBeNull();
     expect(download.suggestedFilename()).toMatch(/\.stl$/);
-    await expect(page.locator('.asa3d-save-state')).toHaveClass(/save-saved/, { timeout: 20_000 });
+    await expect(page.locator('.asa3d-save-state')).toHaveClass(/save-saved/, { timeout: 75_000 });
     await page.reload();
     await expect(viewport).toHaveAttribute('data-runtime-ready', 'true');
     await expect(viewport).toHaveAttribute('data-geometry-worker-state', 'ready');

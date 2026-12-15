@@ -12,7 +12,9 @@ function prompt(item: QuestionBankItem): string {
 export function ClassroomQuizzes({
   classroomId,
   archived,
+  onChanged,
 }: {
+  readonly onChanged: () => void;
   readonly classroomId: string;
   readonly archived: boolean;
 }): JSX.Element {
@@ -101,6 +103,7 @@ export function ClassroomQuizzes({
   async function assign(quiz: QuizVersion): Promise<void> {
     setBusy(true);
     const result = await api.assignQuiz(classroomId, quiz.id, null);
+    if (result.ok) onChanged();
     setBusy(false);
     setMessage(
       result.ok

@@ -772,7 +772,9 @@ for (const identity of ['seat', 'account'] as const) {
     );
     await page.goto('/#/learning?courseRun=course-0&lesson=lesson-0');
     await expect(page.getByTestId('seat-course-player')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Отметить непройденным' })).toBeDisabled();
+    await expect(
+      page.getByRole('button', { name: 'Снять отметку о прочтении', exact: true }),
+    ).toBeDisabled();
     for (const width of [1440, 1024, 390, 320]) {
       await page.setViewportSize({ width, height: 960 });
       await layout(page);

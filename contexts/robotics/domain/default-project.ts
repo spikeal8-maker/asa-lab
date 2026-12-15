@@ -522,7 +522,7 @@ export function createInitialRoboticsProject(
 // A new Studio project starts on the actual TT chassis. Legacy manual Arduino
 // projects retain the dimensions and power supply authored in their documents.
 export function createStudioRoboticsProject(
-  world = createRoboticsWorldV3Document('arena', 'dynamic'),
+  world = createRoboticsWorldV3Document('arena', 'spatial'),
 ): RoboticsProject {
   const studioAssembly = { version: 1, selected: 'user', arms: {} } as const;
   return {

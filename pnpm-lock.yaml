@@ -424,6 +424,9 @@ importers:
       '@asa-lab/module-sdk':
         specifier: workspace:*
         version: link:../../packages/module-sdk
+      cannon-es:
+        specifier: 0.20.0
+        version: 0.20.0
       planck:
         specifier: 1.4.2
         version: 1.4.2(stage-js@1.0.1)
@@ -2570,6 +2573,9 @@ packages:
 
   caniuse-lite@1.0.30001806:
     resolution: {integrity: sha512-72Cuvd95zbSYPKq6Fhg8eDJRlzgWDf7/mtoZv6Qe/DYNCEBdNxoA3+rZAU2ZhGCpZlns3EssFavaZomckT5Uuw==}
+
+  cannon-es@0.20.0:
+    resolution: {integrity: sha512-eZhWTZIkFOnMAJOgfXJa9+b3kVlvG+FX4mdkpePev/w/rP5V8NRquGyEozcjPfEoXUlb+p7d9SUcmDSn14prOA==}
 
   ccount@2.0.1:
     resolution: {integrity: sha512-eyrF0jiFpY+3drT6383f1qhkbGsLSifNAjA61IUjZjmLCWjItY6LB9ft9YhoDgwfmclB2zhu51Lc7+95b8NRAg==}
@@ -6929,6 +6935,8 @@ snapshots:
   callsites@3.1.0: {}
 
   caniuse-lite@1.0.30001806: {}
+
+  cannon-es@0.20.0: {}
 
   ccount@2.0.1: {}
 

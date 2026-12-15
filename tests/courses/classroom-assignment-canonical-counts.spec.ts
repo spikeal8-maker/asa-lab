@@ -44,6 +44,36 @@ const request = {
 } as unknown as FastifyRequest;
 
 describe('classroom Direct assignment canonical counters', () => {
+  it('does not acknowledge a status update when the handout no longer exists', async () => {
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ rows: [{ updated: false }] })
+      .mockResolvedValueOnce({ rows: [{ updated: true }] });
+    const args = [
+      {
+        resolve: vi.fn(async () => ({
+          accountId: 'account-id',
+          principalId: 'principal-id',
+          tenantId: 'tenant-id',
+          schoolId: 'school-id',
+          workspaceKind: 'organization',
+          userId: 'user-id',
+        })),
+      },
+      { capabilities: vi.fn(async () => [{ capability: 'educator', state: 'verified' }]) },
+      {},
+      {},
+      { execute: vi.fn() },
+      { query },
+    ] as unknown as ConstructorParameters<typeof ClassroomsController>;
+    const controller = new ClassroomsController(...args);
+    const update = () =>
+      controller.setAssignmentStatus(request, CLASSROOM_ID, MODERN_ASSIGNMENT_ID, {
+        status: 'closed',
+      });
+    await expect(update()).rejects.toMatchObject({ status: 404 });
+    await expect(update()).resolves.toEqual({ ok: true });
+  });
   it('does not count a Seat outside the named audience or old work as a current start', async () => {
     const query = vi.fn(async (sql: string) => {
       if (sql.includes('classroom_management_summary')) {

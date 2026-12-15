@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
+import type { AiWebImage } from '@asa-lab/contracts';
 import type { NativeToolCall, NativeToolDefinition } from './ai-native-tools.js';
+import { publicWebUrl } from './ai-web-search-provider.js';
 
 export interface WorkingFile {
   id: string;
@@ -49,7 +51,46 @@ const invalid = (): never => {
   );
 };
 
-export function applyFileEdits(content: string, edits: unknown): string {
+/** Only this turn's search results can supply image references. Do not fetch model input. */
+export function searchImageSources(images: readonly AiWebImage[]): ReadonlyMap<string, string> {
+  const sources = new Map<string, string>();
+  for (const image of images.slice(0, 5)) {
+    const url = publicWebUrl(image.originalUrl);
+    if (url && Number.isSafeInteger(image.id) && image.id > 0)
+      sources.set('ASA_SEARCH_IMAGE_' + image.id, url);
+  }
+  return sources;
+}
+
+function bindSearchImages(text: string, sources?: ReadonlyMap<string, string>): string {
+  if (!sources || !text.includes('ASA_SEARCH_IMAGE_')) return text;
+  let length = text.length;
+  return text.replace(
+    /(\ssrc\s*=\s*)(["'])(ASA_SEARCH_IMAGE_\d+)\2/gu,
+    (match, prefix: string, quote: string, ref: string) => {
+      const url = sources.get(ref);
+      if (!url)
+        throw new WorkingFileError(
+          'ai_file_image_missing',
+          422,
+          'Выберите htmlSrc из текущего поиска изображений. Доступны ' +
+            [...sources.keys()].join(', '),
+        );
+      // HTML parsing restores the exact source URL, including query parameters.
+      const escaped = url.replace(/[&<>"'\x60$]/gu, (c) => '&#' + c.charCodeAt(0) + ';');
+      const replacement = prefix + quote + escaped + quote;
+      length += replacement.length - match.length;
+      if (length > 96_000) return invalid();
+      return replacement;
+    },
+  );
+}
+
+export function applyFileEdits(
+  content: string,
+  edits: unknown,
+  sources?: ReadonlyMap<string, string>,
+): string {
   if (!Array.isArray(edits) || edits.length < 1 || edits.length > 12) return invalid();
   let result = content;
   for (const item of edits) {
@@ -69,7 +110,10 @@ export function applyFileEdits(content: string, edits: unknown): string {
         409,
         'Фрагмент отсутствует или встречается несколько раз. Прочитайте файл и уточните изменение.',
       );
-    result = result.slice(0, at) + item.newText + result.slice(at + item.oldText.length);
+    result =
+      result.slice(0, at) +
+      bindSearchImages(item.newText, sources) +
+      result.slice(at + item.oldText.length);
     if (!validContent(result)) return invalid();
   }
   return result;
@@ -297,10 +341,12 @@ export class WorkingFileStore {
       state?: string;
     }[],
     reads: Map<string, number>,
+    searchImages?: ReadonlyMap<string, string>,
   ): Promise<string> {
     const a = call.arguments;
     if (!validateFileCall(call.name, a as Record<string, unknown>)) return invalid();
     const name = String(a.name);
+    const sources = /\.html$/i.test(name) ? searchImages : undefined;
     if (call.name === 'read_working_file') {
       const file = await this.read(owner, thread, name, a.version as number | undefined);
       // A numbered read is also current when the database confirms it is the head.
@@ -318,7 +364,7 @@ export class WorkingFileStore {
       source: string | null = null,
       block: number | null = null;
     if (call.name === 'create_working_file') {
-      if (typeof a.content === 'string') content = a.content;
+      if (typeof a.content === 'string') content = bindSearchImages(a.content, sources);
       else {
         const message = messages.find(
           (m) => m.id === a.sourceMessageId && m.role === 'assistant' && m.state !== 'stopped',
@@ -345,7 +391,7 @@ export class WorkingFileStore {
           409,
           'Версия изменилась. Прочитайте файл заново.',
         );
-      content = applyFileEdits(file.content!, a.edits);
+      content = applyFileEdits(file.content!, a.edits, sources);
     }
     const hex = createHash('sha256')
       .update(request + ':working-file:' + round)

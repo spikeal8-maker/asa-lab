@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import type { AssignmentDraft } from '../learning/prepare-assignment';
 import { onSessionLoggedOut } from '../session-fetch';
 import { AuthoredMaterialsPage } from '../pages/AuthoredMaterialsPage';
 import { AssignLearningActivityDialog } from './AssignLearningActivityDialog';
@@ -16,8 +17,7 @@ import {
 } from './classroom-assignment-lifetime';
 
 type AssignmentStep =
-  | { kind: 'pick'; prepared?: { draftId: string; versionId: string } }
-  | { kind: 'edit'; draftId?: string };
+  { kind: 'pick'; prepared?: AssignmentDraft } | { kind: 'edit'; draftId?: string };
 
 type AssignmentFlow = AssignmentStep & {
   readonly owner: object;
@@ -187,12 +187,12 @@ export function ClassroomAssignmentIssuer({
             <AssignLearningActivityDialog
               key={currentFlow.stage.sequence}
               classroomId={classroomId}
-              preparedVersionId={currentFlow.prepared?.versionId ?? null}
+              prepared={currentFlow.prepared ?? null}
               onClose={() => {
                 if (currentFlow.prepared) {
                   changeStep(currentFlow, {
                     kind: 'edit',
-                    draftId: currentFlow.prepared.draftId,
+                    draftId: currentFlow.prepared.id,
                   });
                 } else closeFlow(currentFlow);
               }}
@@ -239,11 +239,8 @@ export function ClassroomAssignmentIssuer({
                   classroomCreation={{
                     draftId: currentFlow.draftId ?? null,
                     onClose: () => closeFlow(currentFlow),
-                    onPublished: async (draftId, versionId) => {
-                      changeStep(currentFlow, {
-                        kind: 'pick',
-                        prepared: { draftId, versionId },
-                      });
+                    onPrepared: (prepared) => {
+                      changeStep(currentFlow, { kind: 'pick', prepared });
                     },
                   }}
                 />

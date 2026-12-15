@@ -1,13 +1,21 @@
-import { obstacleFootprints } from './world-terrain.js';
+import { obstacleFootprints, terrainHeight } from './world-terrain.js';
 import type {
   RoboticsBall,
+  RoboticsBody,
   RoboticsPoint,
   RoboticsPose,
   RoboticsRectObstacle,
   RoboticsWorldDocument,
 } from './world-document.js';
 
+export interface SpatialTransform {
+  readonly centerZMeters: number;
+  readonly rotation: readonly [number, number, number, number];
+  readonly velocityZMetersPerSecond: number;
+  readonly spin: readonly [number, number, number];
+}
 export interface RoboticsBallState extends RoboticsPoint {
+  readonly spatial?: SpatialTransform;
   readonly id: string;
   readonly velocityXMetersPerSecond: number;
   readonly velocityYMetersPerSecond: number;
@@ -217,7 +225,16 @@ export function validateRoboticsWorldGeometry(
       return `Мяч «${ball.label ?? ball.id}» пересекает стену.`;
     for (const other of world.field.balls.slice(index + 1))
       if (
-        Math.hypot(ball.xMeters - other.xMeters, ball.yMeters - other.yMeters) <
+        Math.hypot(
+          ball.xMeters - other.xMeters,
+          ball.yMeters - other.yMeters,
+          world.physicsProfile === 'rigid-body-3d-v1'
+            ? (ball.baseHeightMeters ?? 0) +
+                ball.radiusMeters -
+                (other.baseHeightMeters ?? 0) -
+                other.radiusMeters
+            : 0,
+        ) <
         ball.radiusMeters + other.radiusMeters - CONTACT_EPSILON
       )
         return 'Начальные положения мячей пересекаются.';
@@ -790,4 +807,64 @@ export function roboticsRayBall(
   const discriminant = projection * projection - squared;
   if (discriminant < 0 || projection >= 0) return null;
   return squared / (-projection + Math.sqrt(discriminant));
+}
+
+export function spatialBottom(world: RoboticsWorldDocument, item: RoboticsBall | RoboticsBody) {
+  return item.baseHeightMeters ?? terrainHeight(world.field.obstacles, item.xMeters, item.yMeters);
+}
+
+// The detector casts a horizontal ray. Intersect in the moving body's local
+// frame so that e.g. a tipped can can present its end cap to the sensor.
+export function spatialEcho(
+  world: RoboticsWorldDocument,
+  origin: RoboticsPoint,
+  dx: number,
+  dy: number,
+  height: number,
+  spec: RoboticsBody | RoboticsBall,
+  position: RoboticsPoint,
+  spatial?: SpatialTransform,
+) {
+  const ball = !('kind' in spec);
+  const half = ball ? spec.radiusMeters : spec.heightMeters / 2;
+  const z = height - (spatial?.centerZMeters ?? spatialBottom(world, spec) + half);
+  if (ball) {
+    const squared = half * half - z * z;
+    return squared < 0 ? null : roboticsRayBall(origin, dx, dy, position, Math.sqrt(squared));
+  }
+  const yaw =
+    'headingRadians' in position && typeof position.headingRadians === 'number'
+      ? position.headingRadians
+      : spec.headingRadians;
+  const [a, b, c, w] = spatial?.rotation ?? [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)];
+  const local = (x: number, y: number, h: number) =>
+    [
+      (1 - 2 * (b * b + c * c)) * x + 2 * (a * b + c * w) * y + 2 * (a * c - b * w) * h,
+      2 * (a * b - c * w) * x + (1 - 2 * (a * a + c * c)) * y + 2 * (b * c + a * w) * h,
+      2 * (a * c + b * w) * x + 2 * (b * c - a * w) * y + (1 - 2 * (a * a + b * b)) * h,
+    ] as const;
+  const [x, y, t] = local(origin.xMeters - position.xMeters, origin.yMeters - position.yMeters, z);
+  const [vx, vy, vt] = local(dx, dy, 0);
+  let near = 0,
+    far = Infinity;
+  function clip(at: number, velocity: number, radius: number) {
+    if (Math.abs(velocity) < 1e-12) return Math.abs(at) <= radius;
+    const start = (-radius - at) / velocity,
+      end = (radius - at) / velocity;
+    near = Math.max(near, Math.min(start, end));
+    far = Math.min(far, Math.max(start, end));
+    return near <= far;
+  }
+  if (!clip(t, vt, half)) return null;
+  if (spec.kind === 'box')
+    return clip(x, vx, spec.widthMeters / 2) && clip(y, vy, spec.depthMeters / 2) ? near : null;
+  const velocity = vx * vx + vy * vy,
+    offset = x * x + y * y - spec.radiusMeters ** 2;
+  if (velocity < 1e-14) return offset <= 0 ? near : null;
+  const projection = x * vx + y * vy;
+  const discriminant = projection * projection - velocity * offset;
+  if (discriminant < 0) return null;
+  near = Math.max(near, (-projection - Math.sqrt(discriminant)) / velocity);
+  far = Math.min(far, (-projection + Math.sqrt(discriminant)) / velocity);
+  return near <= far ? near : null;
 }

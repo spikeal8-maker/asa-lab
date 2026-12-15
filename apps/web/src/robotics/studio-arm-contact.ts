@@ -1,13 +1,19 @@
+import { createSpatialPhysics } from '@asa-lab/robotics/runtime';
+import { isRoboticsWorldV3 } from './world';
 import { STUDIO_ARM_TOOLS } from '@asa-lab/robotics/document';
 import type { RoboticsWorldState } from './world';
 import type { RoboticsProject } from './robotics-project';
 import { getManipulatorPose, type ArmConfig } from './studio-arm-model.js';
 
-// The pads, cup and tip use the same TCP as the drawing. Tabletop approximation:
-// vertical gravity, horizontal slip and impact, no stacking or 3D tumbling.
+// Contact detection uses the same tool centre as the drawing. The original
+// tabletop integrator remains available for earlier project profiles.
 const gravity = 9.81;
 type Grip = NonNullable<RoboticsWorldState['grasp']>;
 export function armTable({ world }: RoboticsProject) {
+  const spatial =
+    isRoboticsWorldV3(world) && world.physicsProfile === 'rigid-body-3d-v1'
+      ? createSpatialPhysics(world, undefined, true)
+      : undefined;
   const items = new Map(world.field.bodies?.map((body) => [body.id, body]));
   let missed: string | undefined;
   let dropped: Grip | undefined;
@@ -26,6 +32,8 @@ export function armTable({ world }: RoboticsProject) {
         az: number;
       }
     | undefined;
+  let previousTarget:
+    { x: number; y: number; z: number; vx: number; vy: number; vz: number } | undefined;
   const falling = new Map<string, number>();
   let previousGap = 0.066;
   let previousVacuum = false;
@@ -119,19 +127,31 @@ export function armTable({ world }: RoboticsProject) {
           const nx = px + held.dx * Math.cos(turn) - held.dy * Math.sin(turn);
           const ny = py + held.dx * Math.sin(turn) + held.dy * Math.cos(turn);
           const nz = Math.max(0, tcp.y + held.dz);
-          const vx = dt ? (nx - body.xMeters) / dt : 0,
-            vy = dt ? (ny - body.yMeters) / dt : 0;
-          const vz = dt ? (nz - z) / dt : 0;
+          const vx = dt ? (nx - (previousTarget?.x ?? body.xMeters)) / dt : 0,
+            vy = dt ? (ny - (previousTarget?.y ?? body.yMeters)) / dt : 0;
+          const vz = dt ? (nz - (previousTarget?.z ?? z)) / dt : 0;
           // Estimate contact acceleration over 40 ms of pad/cup compliance.
           // This filters discontinuous keyframe velocities on the 5 ms clock.
           const gain = dt > 0 ? -Math.expm1(-dt / 0.04) : 0;
           if (dt > 0) {
-            held.ax += gain * ((vx - body.velocityXMetersPerSecond) / dt - held.ax);
-            held.ay += gain * ((vy - body.velocityYMetersPerSecond) / dt - held.ay);
-            held.az += gain * ((vz - (falling.get(body.id) ?? 0)) / dt - held.az);
+            held.ax +=
+              gain * ((vx - (previousTarget?.vx ?? body.velocityXMetersPerSecond)) / dt - held.ax);
+            held.ay +=
+              gain * ((vy - (previousTarget?.vy ?? body.velocityYMetersPerSecond)) / dt - held.ay);
+            held.az +=
+              gain * ((vz - (previousTarget?.vz ?? falling.get(body.id) ?? 0)) / dt - held.az);
           }
           const requiredN = shape.massKg * Math.hypot(held.ax, held.ay, gravity + held.az);
-          if (requiredN <= support) {
+          const blocked =
+            spatial &&
+            previousTarget &&
+            Math.hypot(
+              previousTarget.x - body.xMeters,
+              previousTarget.y - body.yMeters,
+              previousTarget.z - z,
+            ) > 0.014;
+          if (requiredN <= support && !blocked) {
+            previousTarget = { x: nx, y: ny, z: nz, vx, vy, vz };
             falling.set(body.id, vz);
             grasp = {
               id: body.id,
@@ -156,8 +176,9 @@ export function armTable({ world }: RoboticsProject) {
           dropped = grasp = { massKg: shape.massKg, forceN: support, requiredN, overload: true };
         }
         held = undefined;
+        previousTarget = undefined;
       }
-      if (!falling.has(body.id) || !dt) return body;
+      if (spatial || !falling.has(body.id) || !dt) return body;
       const vz = falling.get(body.id)!;
       const nextZ = z + (vz - (gravity * dt) / 2) * dt;
       let speed = vz - gravity * dt;
@@ -204,9 +225,22 @@ export function armTable({ world }: RoboticsProject) {
       if (!last || Math.hypot(last.xMeters - px, last.yMeters - py) > 0.0005)
         trail = [...trail.slice(-799), { xMeters: px, yMeters: py, headingRadians: 0 }];
     }
+    const grip = grasp as Grip;
+    const goal = bodies?.find((b) => b.id === grip.id);
+    const hand = goal
+      ? {
+          id: goal.id,
+          x: goal.xMeters,
+          y: goal.yMeters,
+          z: (goal.elevationMeters ?? 0) + items.get(goal.id)!.heightMeters / 2,
+          angle: goal.headingRadians,
+          force: grip.forceN,
+        }
+      : undefined;
+    const result = spatial ? (dt ? spatial.step(0, 0, hand) : spatial.read()) : undefined;
     return {
       ...state,
-      ...(bodies ? { bodies } : {}),
+      ...(result ?? (bodies ? { bodies } : {})),
       grasp,
       trail,
       atMicroseconds: us,
