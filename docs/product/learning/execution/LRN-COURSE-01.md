@@ -4,6 +4,27 @@ Owner authorization: 2026-09-10, all of Э1 under integrated specification V1.2.
 Baseline: `b963ef828f0e10042adacba4199bba972526c0df`.
 Status: IN_PROGRESS. No candidate or browser acceptance is claimed yet.
 
+## Course continuity and author attachments — December 2026
+
+Scope of this repair is the existing author → lesson → class → practice → journal flow.
+A teacher attaches a file in a private authored material, publishes an exact version
+and adds that material to the lesson. Saving the lesson and publishing the course
+are separate actions. Preview uses local state and read-only version APIs.
+
+Migration `0361_course_author_media.sql` widens the two existing task-file MIME checks
+and replaces the format lists in `learning_safe_task_blocks_valid` and
+`learning_activity_draft_task_file_set`. It keeps the existing ownership and
+tenant checks, revision lock, immutable version media, digest and reader functions.
+No historical media or migration is edited. Only authors can upload MP4 (AVC),
+MP3 and uncompressed PCM WAV under the existing 50 MB limit. Validate the container
+before storing it. The learner file-answer allowlist remains separate.
+Classroom material access stays on authenticated, version-pinned reader routes.
+
+Verify rollback of multi-step moves, autosave after 60 seconds with continued typing,
+failed save, late acknowledgement, protected media, preview without participation,
+retry of failed classes only, visible journal export and mixed lesson completion.
+These checks do not constitute owner acceptance or authorization to deploy.
+
 ## Contract and checkpoints
 
 Normative scope: [integrated spec §§4–7, 14–19, 25–30](../../ASA_INTEGRATED_IMPLEMENTATION_SPEC.md).

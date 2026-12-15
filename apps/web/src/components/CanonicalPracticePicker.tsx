@@ -29,7 +29,13 @@ export async function loadPinnedPractice(
   return result.data;
 }
 
-export function PinnedPracticePreview({ versionId }: { readonly versionId: string }): JSX.Element {
+export function PinnedPracticePreview({
+  versionId,
+  renderRehearsal,
+}: {
+  readonly versionId: string;
+  readonly renderRehearsal?: (preview: AuthoredActivityLearnerPreview) => JSX.Element;
+}): JSX.Element {
   const [preview, setPreview] = useState<AuthoredActivityLearnerPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -70,17 +76,24 @@ export function PinnedPracticePreview({ versionId }: { readonly versionId: strin
         · опубликованная версия {preview.source.versionNumber}
       </small>
       <AssignmentView assignment={preview.assignment} compact />
+      {renderRehearsal?.(preview)}
     </div>
   );
+}
+
+function isResponse(kind: string | undefined) {
+  return kind === 'essay' || kind === 'quiz' || kind === 'file';
 }
 
 export function CanonicalPracticePicker({
   value,
   onChange,
   onRegisterNestedLeaveGuard,
-  allowEssay = false,
+  allowResponses = false,
+  materialOnly = false,
 }: {
-  readonly allowEssay?: boolean;
+  readonly allowResponses?: boolean;
+  readonly materialOnly?: boolean;
   readonly onRegisterNestedLeaveGuard?: (id: string, guard: (() => boolean) | null) => void;
   readonly value: string;
   readonly onChange: (versionId: string, title: string) => void;
@@ -153,10 +166,7 @@ export function CanonicalPracticePicker({
         setItems(
           result.data.items.filter(
             (item) =>
-              (item.kind === 'project' ||
-                (allowEssay && item.kind === 'essay') ||
-                item.kind === 'quiz' ||
-                item.kind === 'file') &&
+              (item.kind === 'project' || (allowResponses && isResponse(item.kind))) &&
               item.currentPublishedVersionId !== null,
           ),
         );
@@ -165,7 +175,7 @@ export function CanonicalPracticePicker({
     return () => {
       active = false;
     };
-  }, [open, allowEssay]);
+  }, [open, allowResponses]);
   return (
     <div className="course-practice-picker">
       {creating
@@ -176,7 +186,7 @@ export function CanonicalPracticePicker({
                 screen
                 showHeader={false}
                 returnFocusRef={createButtonRef}
-                title="Новое задание для урока"
+                title={materialOnly ? 'Новый материал урока' : 'Новое задание для урока'}
                 closeLabel="Вернуться к уроку"
                 className="course-inline-task-dialog"
                 onClose={closeAuthor}
@@ -188,7 +198,8 @@ export function CanonicalPracticePicker({
                     if (creationSession === sessionRef.current) authorLeaveGuard.current = guard;
                   }}
                   courseCreation={{
-                    allowEssay,
+                    allowResponses,
+                    materialOnly,
                     onClose: () => {
                       if (creationSession !== null) endCreation(creationSession);
                     },
@@ -200,10 +211,21 @@ export function CanonicalPracticePicker({
                       ]);
                       if (!mounted.current || creationSession !== sessionRef.current) return;
                       if (!result.ok) throw new Error(result.error.message);
+                      if (materialOnly) {
+                        if (
+                          result.data.kind !== 'manual' ||
+                          result.data.moduleKey !== null ||
+                          result.data.source.kind !== 'published' ||
+                          result.data.source.id !== versionId
+                        )
+                          throw new Error('Не удалось подтвердить опубликованный материал.');
+                        latestChange.current(versionId, result.data.assignment.title);
+                        endCreation(creationSession);
+                        return;
+                      }
                       const essay =
-                        (result.data.kind === 'quiz' ||
-                          result.data.kind === 'file' ||
-                          (allowEssay && result.data.kind === 'essay')) &&
+                        allowResponses &&
+                        isResponse(result.data.kind) &&
                         result.data.moduleKey === null;
                       if (!modules.ok && !essay) throw new Error(modules.error.message);
                       if (
@@ -234,21 +256,25 @@ export function CanonicalPracticePicker({
             document.body,
           )
         : null}
-      {value ? (
-        <PinnedPracticePreview versionId={value} />
-      ) : (
-        <p>Выберите свою опубликованную практику.</p>
+      {!materialOnly && (
+        <>
+          {value ? (
+            <PinnedPracticePreview versionId={value} />
+          ) : (
+            <p>Выберите свою опубликованную практику.</p>
+          )}
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => {
+              setOpen(true);
+              setError(null);
+            }}
+          >
+            {value ? 'Заменить практику' : 'Выбрать практику'}
+          </button>
+        </>
       )}
-      <button
-        type="button"
-        className="btn-secondary"
-        onClick={() => {
-          setOpen(true);
-          setError(null);
-        }}
-      >
-        {value ? 'Заменить практику' : 'Выбрать практику'}
-      </button>
       <button
         ref={createButtonRef}
         type="button"
@@ -260,7 +286,7 @@ export function CanonicalPracticePicker({
           setCreationSession(sessionRef.current);
         }}
       >
-        Создать задание для урока
+        {materialOnly ? 'Создать материал с вложением' : 'Создать задание для урока'}
       </button>
       {open ? (
         <div className="course-practice-options" aria-label="Выбор практики">
@@ -301,9 +327,8 @@ export function CanonicalPracticePicker({
                             if (!mounted.current) return;
                             const essay =
                               result.ok &&
-                              (result.data.kind === 'quiz' ||
-                                result.data.kind === 'file' ||
-                                (allowEssay && result.data.kind === 'essay')) &&
+                              allowResponses &&
+                              isResponse(result.data.kind) &&
                               result.data.moduleKey === null;
                             const supported =
                               essay ||

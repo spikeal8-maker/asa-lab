@@ -11,7 +11,12 @@ import {
 } from '../api';
 import { materialStatus, courseDestination } from '../learning/classroom-delivery';
 import { useLearningDestination } from '../learning/use-learning-destination';
-import { courseCompletion, lessonComplete, lessonExcused } from '../learning/course-completion';
+import {
+  courseCompletion,
+  coursePracticeProgress,
+  lessonComplete,
+  lessonExcused,
+} from '../learning/course-completion';
 import { AssignmentView } from './AssignmentView';
 import { TaskBlocks } from './TaskBlocks';
 import { AssignmentGoal } from './BriefText';
@@ -57,7 +62,23 @@ export function courseActivityOccurrenceForBlock(
   lesson: SeatCourseRunLesson,
   blockId: string,
 ): CourseActivityOccurrence | null {
-  return lesson.activityOccurrences.find((occurrence) => occurrence.blockId === blockId) ?? null;
+  const matches = lesson.activityOccurrences.filter((occurrence) => occurrence.blockId === blockId);
+  return matches.length === 1 ? (matches[0] ?? null) : null;
+}
+
+function visiblePinnedOccurrence(
+  lesson: SeatCourseRunLesson,
+  blockId: string,
+): CourseActivityOccurrence | null {
+  const pins = lesson.blocks.filter(
+    (block) => block.type === 'activity' && !block.hidden && block.id === blockId,
+  );
+  const pin = pins.length === 1 ? pins[0] : null;
+  if (pin?.type !== 'activity') return null;
+  const occurrence = courseActivityOccurrenceForBlock(lesson, blockId);
+  return occurrence && occurrence.learningActivityVersionId === pin.learningActivityVersionId
+    ? occurrence
+    : null;
 }
 
 /** Visible practices follow the published lesson block order and exact occurrence ID. */
@@ -66,7 +87,7 @@ export function visibleCourseLessonPractices(
 ): CourseActivityOccurrence[] {
   return lesson.blocks.flatMap((block) => {
     if (block.type !== 'activity' || block.hidden) return [];
-    const occurrence = courseActivityOccurrenceForBlock(lesson, block.id);
+    const occurrence = visiblePinnedOccurrence(lesson, block.id);
     return occurrence ? [occurrence] : [];
   });
 }
@@ -160,6 +181,20 @@ function SeatManualMaterial({
   );
 }
 
+function lessonSummary(lesson: SeatCourseRunLesson) {
+  if (lessonExcused(lesson)) return 'Освобождение';
+  if (lessonComplete(lesson)) return 'Пройдено';
+  const work = coursePracticeProgress([lesson]);
+  const pending = [];
+  if (lesson.kind === 'material' && !lesson.completedAt) pending.push('Прочитайте материал');
+  if (work.unavailable) pending.push('Уточните доступ у преподавателя');
+  if (work.changesRequested) pending.push('На доработке: ' + work.changesRequested);
+  if (work.waitingReview) pending.push('На проверке: ' + work.waitingReview);
+  const missing = work.total - work.completed - work.waitingReview - work.changesRequested;
+  if (missing > 0) pending.push('Осталось выполнить: ' + missing);
+  return pending.join(' · ') || 'Проверьте результаты';
+}
+
 export function SeatCourses({
   onOpenProject,
   source = 'seat',
@@ -250,6 +285,8 @@ export function SeatCourses({
     : -1;
   const completion = courseCompletion(lessons);
   const completedLessonCount = completion.completed;
+  const practice = useMemo(() => coursePracticeProgress(lessons), [lessons]);
+  const remaining = lessons.filter((item) => !lessonComplete(item) && !lessonExcused(item));
 
   useEffect(() => {
     if (
@@ -384,6 +421,71 @@ export function SeatCourses({
             </div>
           </div>
         </header>
+        <details className="course-results-summary" key={openRun.id}>
+          <summary>
+            <strong>
+              {completion.complete
+                ? 'Курс завершён'
+                : openRun.status === 'closed'
+                  ? 'Курс закрыт'
+                  : remaining.length
+                    ? 'Что осталось пройти'
+                    : 'Итоги курса'}
+            </strong>
+            <span>
+              {practice.total > 0
+                ? 'Выполнено практик: ' + practice.completed + ' из ' + practice.total
+                : 'Результаты по урокам'}
+              {practice.waitingReview > 0 ? ' · на проверке: ' + practice.waitingReview : ''}
+              {practice.changesRequested > 0 ? ' · на доработке: ' + practice.changesRequested : ''}
+            </span>
+          </summary>
+          <ol>
+            {lessons.map((lesson) => {
+              const result = lesson.canonicalState?.selectedResult;
+              return (
+                <li key={lesson.id}>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => {
+                      if (lesson.id !== openLesson.id && !mayLeaveResponse()) return;
+                      setPendingPractice(null);
+                      setOpenLessonId(lesson.id);
+                    }}
+                  >
+                    {lesson.title}
+                  </button>
+                  <span>{lessonSummary(lesson)}</span>
+                  {result ? (
+                    <small>
+                      {result.displayGrade ??
+                        (result.rawPoints != null && result.maxPoints != null
+                          ? result.rawPoints + ' / ' + result.maxPoints
+                          : '')}
+                    </small>
+                  ) : null}
+                  {visibleCourseLessonPractices(lesson).map((work) => {
+                    const grade = work.canonicalState?.selectedResult;
+                    return (
+                      <small key={work.blockId}>
+                        {work.title} ·{' '}
+                        {work.requirement === 'excused'
+                          ? 'Освобождение'
+                          : courseActivityStatus(work)}
+                        {grade?.displayGrade
+                          ? ' · ' + grade.displayGrade
+                          : grade?.rawPoints != null && grade.maxPoints != null
+                            ? ' · ' + grade.rawPoints + ' / ' + grade.maxPoints
+                            : ''}
+                      </small>
+                    );
+                  })}
+                </li>
+              );
+            })}
+          </ol>
+        </details>
         <div className="seat-course-layout">
           <aside aria-label="Содержание курса">
             {openRun.sections.map((section) => (
@@ -481,7 +583,7 @@ export function SeatCourses({
                 />
               )}
               renderActivity={(block) => {
-                const occurrence = courseActivityOccurrenceForBlock(openLesson, block.id);
+                const occurrence = visiblePinnedOccurrence(openLesson, block.id);
                 if (!occurrence) {
                   return (
                     <>
@@ -814,7 +916,7 @@ export function SeatCourses({
       <ul data-testid="seat-courses">
         {visibleRuns.map((run) => {
           const lessons = run.sections.flatMap((section) => section.lessons);
-          const assignments = lessons.filter((lesson) => lesson.kind === 'assignment');
+          const assignments = coursePracticeProgress(lessons);
           const completion = courseCompletion(lessons);
           const completed = completion.completed;
           return (
@@ -838,7 +940,10 @@ export function SeatCourses({
                     Пройдено {completed} из {completion.total}
                     {completion.excused > 0 ? ` · освобождено: ${completion.excused}` : ''}
                     {completion.total === 0 ? ' · нет обязательных уроков для расчёта' : ''}
-                    {assignments.length > 0 ? ` · практика ${assignments.length}` : ''}
+                    {assignments.total > 0
+                      ? ` · практика ${assignments.completed}/${assignments.total}`
+                      : ''}
+                    {completion.complete ? ' · Курс завершён' : ''}
                   </small>
                 </span>
                 <span>{run.dueAt ? `До ${time.date(run.dueAt)}` : 'Без срока'}</span>

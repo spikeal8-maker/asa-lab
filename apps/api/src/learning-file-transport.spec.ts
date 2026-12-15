@@ -11,6 +11,43 @@ import {
   validateLearningFile,
 } from './learning-file-transport.js';
 
+describe('teacher lesson media', () => {
+  it('accepts a PCM recording only in the author transport', async () => {
+    const bytes = Buffer.from(
+      '524946462600000057415645666d74201000000001000100401f0000803e00000200100064617461020000000000',
+      'hex',
+    );
+    const file = describeLearningFile('lesson.wav', 'author');
+    expect(file.contentType).toBe('audio/wav');
+    await expect(validateLearningFile(bytes, file, 'author')).resolves.toBeUndefined();
+    await expect(validateLearningFile(bytes, file)).rejects.toThrow();
+    await expect(validateLearningFile(bytes.subarray(0, -1), file, 'author')).rejects.toThrow();
+  });
+  it('checks every MP3 frame to the end of the stream', async () => {
+    const frame = Buffer.alloc(417);
+    frame.writeUInt32BE(0xfffb9000);
+    const bytes = Buffer.concat([frame, frame]);
+    const file = describeLearningFile('lesson.mp3', 'author');
+    await expect(validateLearningFile(bytes, file, 'author')).resolves.toBeUndefined();
+    await expect(validateLearningFile(bytes.subarray(0, -1), file, 'author')).rejects.toThrow();
+  });
+  it.each(['mp4', 'wav', 'mp3'])(
+    'denies learner uploads, mismatched and malformed %s attachments',
+    async (extension) => {
+      const name = 'lesson.' + extension;
+      expect(() => describeLearningFile(name)).toThrow();
+      const file = describeLearningFile(name, 'author');
+      for (const input of [
+        Buffer.from('not a recording'),
+        Buffer.from('000000106674797069736f6d00000000000000016d6f6f76ffffffffffffffff', 'hex'),
+        Buffer.from('000000106674797069736f6d00000000000000086d6f6f76', 'hex'),
+      ]) {
+        await expect(validateLearningFile(input, file, 'author')).rejects.toThrow();
+      }
+    },
+  );
+});
+
 describe('learner file transport', () => {
   it('exposes the vendor parser only on the precise learner draft and teacher PDF routes', async () => {
     const server = Fastify();

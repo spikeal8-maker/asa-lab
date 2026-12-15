@@ -10,8 +10,14 @@ export interface PracticeProgress {
   unavailable: number;
 }
 
+function rootExcused(lesson: SeatCourseRunLesson): boolean {
+  return lesson.kind === 'assignment' && lesson.canonicalState?.flags.includes('excused') === true;
+}
+
 export function lessonExcused(lesson: SeatCourseRunLesson): boolean {
-  return lesson.kind !== 'material' && lesson.canonicalState?.flags.includes('excused') === true;
+  if (!rootExcused(lesson)) return false;
+  const practices = lessonPracticeProgress(lesson);
+  return practices.total === 0 && practices.unavailable === 0;
 }
 
 export function lessonPracticeProgress(lesson: SeatCourseRunLesson): PracticeProgress {
@@ -23,7 +29,6 @@ export function lessonPracticeProgress(lesson: SeatCourseRunLesson): PracticePro
     changesRequested: 0,
     unavailable: 0,
   };
-  if (lesson.kind !== 'material') return result;
 
   // Lesson blocks come from the immutable version assigned to this learner.
   // Do not count hidden author blocks, a shared activity title, or an orphan run.
@@ -43,12 +48,20 @@ export function lessonPracticeProgress(lesson: SeatCourseRunLesson): PracticePro
     );
   }
   const seenBlockIds = new Set<string>();
+  const occurrenceCounts = new Map<string, number>();
+  for (const { blockId } of lesson.activityOccurrences ?? []) {
+    occurrenceCounts.set(blockId, (occurrenceCounts.get(blockId) ?? 0) + 1);
+  }
 
   for (const occurrence of lesson.activityOccurrences ?? []) {
     if (!visiblePins.has(occurrence.blockId) || seenBlockIds.has(occurrence.blockId)) continue;
     seenBlockIds.add(occurrence.blockId);
     const pinnedVersion = visiblePins.get(occurrence.blockId);
-    if (!pinnedVersion || occurrence.learningActivityVersionId !== pinnedVersion) {
+    if (
+      occurrenceCounts.get(occurrence.blockId) !== 1 ||
+      !pinnedVersion ||
+      occurrence.learningActivityVersionId !== pinnedVersion
+    ) {
       // Match immutable SQL0267: a result for another activity version cannot
       // satisfy this published occurrence, even if its block ID is unchanged.
       result.unavailable += 1;
@@ -101,15 +114,12 @@ export function lessonPracticeProgress(lesson: SeatCourseRunLesson): PracticePro
 }
 
 export function lessonComplete(lesson: SeatCourseRunLesson): boolean {
-  if (lesson.kind === 'material') {
-    if (!lesson.completedAt) return false;
-    const practices = lessonPracticeProgress(lesson);
-    // If a published visible Activity lacks its assigned runtime occurrence,
-    // completion is unproven. Do not manufacture a due practice in the counter,
-    // but also do not silently mark the whole lesson complete.
-    return practices.unavailable === 0 && practices.total === practices.completed;
-  }
-  // Historical submission timestamps are not selected academic results.
+  // Match learning_course_completion_internal. The root and every visible
+  // occurrence are independent obligations, including on project lessons.
+  const practices = lessonPracticeProgress(lesson);
+  if (practices.unavailable || practices.total !== practices.completed) return false;
+  if (lesson.kind === 'material') return !!lesson.completedAt;
+  if (rootExcused(lesson)) return practices.total > 0;
   return lesson.canonicalState?.selectedResult?.completionValue === true;
 }
 
@@ -139,12 +149,12 @@ export function coursePracticeProgress(lessons: SeatCourseRunLesson[]): Practice
       total[key] += progress[key];
     }
     if (lesson.kind !== 'assignment') continue;
-    if (lessonExcused(lesson)) {
+    if (rootExcused(lesson)) {
       total.excused += 1;
       continue;
     }
     total.total += 1;
-    if (lessonComplete(lesson)) {
+    if (lesson.canonicalState?.selectedResult?.completionValue === true) {
       total.completed += 1;
     } else if (
       lesson.canonicalState?.workflowState === 'submitted' ||

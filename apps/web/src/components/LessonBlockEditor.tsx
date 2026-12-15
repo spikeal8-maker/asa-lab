@@ -263,6 +263,12 @@ export function LessonBlockEditor({
   readonly onChange: (blocks: LessonBlock[]) => void;
 }): JSX.Element {
   const editorRef = useRef<HTMLElement>(null);
+  const draggedBlock = useRef<string | null>(null);
+  const [dropBlock, setDropBlock] = useState<string | null>(null);
+  function endDrag() {
+    draggedBlock.current = null;
+    setDropBlock(null);
+  }
   const [insertTarget, setInsertTarget] = useState<{
     blockId: string;
     placement: 'before' | 'after';
@@ -315,11 +321,49 @@ export function LessonBlockEditor({
             key={block.id}
             className={block.hidden ? 'lesson-block-card is-hidden' : 'lesson-block-card'}
             data-course-block-id={block.id}
+            data-drop-active={dropBlock === block.id || undefined}
+            onDragOver={(event) => {
+              if (!draggedBlock.current || draggedBlock.current === block.id) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = 'move';
+              setDropBlock(block.id);
+            }}
+            onDragLeave={(event) => {
+              if (!(
+                event.relatedTarget instanceof Node &&
+                event.currentTarget.contains(event.relatedTarget)
+              ))
+                setDropBlock(null);
+            }}
+            onDrop={(event) => {
+              if (!draggedBlock.current) return;
+              event.preventDefault();
+              const from = blocks.findIndex((entry) => entry.id === draggedBlock.current);
+              const source = blocks[from];
+              endDrag();
+              if (!source || from === index) return;
+              const reordered = [...blocks];
+              reordered.splice(from, 1);
+              reordered.splice(index, 0, source);
+              onChange(reordered);
+              focusBlock(source.id, index);
+            }}
             data-course-field="blocks"
             tabIndex={-1}
           >
             <header>
-              <span>
+              <span
+                draggable="true"
+                className="lesson-block-grip"
+                title="Перетащите блок или выберите «Поднять» и «Опустить» в меню"
+                onDragStart={(event) => {
+                  draggedBlock.current = block.id;
+                  event.dataTransfer.effectAllowed = 'move';
+                  event.dataTransfer.setData('application/x-asa-block', block.id);
+                }}
+                onDragEnd={endDrag}
+              >
+                <span aria-hidden="true">⠿ </span>
                 {blockLabel(block)}
                 {block.hidden ? <small className="lesson-block-hidden-state">Скрыт</small> : null}
               </span>
@@ -620,7 +664,7 @@ export function LessonBlockEditor({
             {block.type === 'activity' ? (
               <div data-course-field="learningActivityVersionId">
                 <CanonicalPracticePicker
-                  allowEssay
+                  allowResponses
                   {...(onRegisterNestedLeaveGuard ? { onRegisterNestedLeaveGuard } : {})}
                   value={block.learningActivityVersionId}
                   onChange={(versionId) =>
@@ -632,6 +676,14 @@ export function LessonBlockEditor({
 
             {block.type === 'manual-material' ? (
               <div data-course-field="learningActivityVersionId">
+                <CanonicalPracticePicker
+                  materialOnly
+                  {...(onRegisterNestedLeaveGuard ? { onRegisterNestedLeaveGuard } : {})}
+                  value={block.learningActivityVersionId}
+                  onChange={(versionId) =>
+                    onChange(setLessonActivityVersion(blocks, block.id, versionId))
+                  }
+                />
                 <CanonicalManualMaterialPicker
                   value={block.learningActivityVersionId}
                   onChange={(versionId) =>
@@ -770,8 +822,9 @@ export function LessonBlockEditor({
         )}
       </Dropdown>
       <small className="lesson-block-url-hint">
-        Файл и видео по HTTPS-ссылке открываются отдельно. Загрузка видео здесь недоступна.
-        Существующие медиа платформы сохраняются.
+        Для загрузки изображения, MP4 (H.264), MP3, WAV (PCM) или документа выберите «Материал из
+        библиотеки» и «Создать материал с вложением». Файлы до 50 МБ, PDF до 25 МБ. Ссылки HTTPS
+        открываются отдельно.
       </small>
     </section>
   );

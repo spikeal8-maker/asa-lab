@@ -75,7 +75,7 @@ function safeTaskBlocks(value: unknown): value is SafeTaskBlock[] {
         typeof block['name'] === 'string' &&
         block['name'].trim().length >= 5 &&
         block['name'].trim().length <= 160 &&
-        /\.(pdf|docx|pptx|xlsx|txt|csv|sb3|stl|ino|zip)$/iu.test(block['name']) &&
+        /\.(pdf|docx|pptx|xlsx|txt|csv|sb3|stl|ino|zip|mp4|mp3|wav)$/iu.test(block['name']) &&
         !block['name'].includes('/') &&
         !block['name'].includes('\\') &&
         !Array.from(block['name']).some(
@@ -761,7 +761,7 @@ export class LearningActivitiesController {
     ) {
       throw new HttpException(error('invalid_media', 'Проверьте формат вложения.'), 415);
     }
-    const file = describeLearningFile(request.headers['x-asa-file-name']);
+    const file = describeLearningFile(request.headers['x-asa-file-name'], 'author');
     if ((pdfOnly && file.extension !== 'pdf') || file.name.length > 160)
       throw new HttpException(error('invalid_media', 'Проверьте имя файла.'), 415);
     const rawLength = request.headers['content-length'];

@@ -1,3 +1,48 @@
+.course-results-summary {
+  overflow-wrap: anywhere;
+  min-width: 0;
+  border-radius: 12px;
+  background: #f0f7fc;
+  border: 1px solid #d5e5f1;
+  padding: 12px 16px;
+  font-size: 14px;
+  color: #20445d;
+}
+.course-results-summary summary {
+  cursor: pointer;
+}
+.course-results-summary summary span {
+  margin-inline-start: 12px;
+}
+.course-results-summary ol {
+  margin: 12px 0 0;
+  padding-left: 22px;
+}
+.course-results-summary li {
+  padding: 8px 0;
+  border-top: 1px solid #cbdfed;
+}
+.course-results-summary li button {
+  white-space: normal;
+  text-align: left;
+  max-width: 100%;
+  margin-right: 12px;
+}
+.course-results-summary small {
+  display: block;
+  line-height: 1.55;
+  margin: 5px 0 0;
+}
+.course-results-summary small:empty {
+  display: none;
+}
+@media (max-width: 620px) {
+  .course-results-summary summary span,
+  .course-results-summary li span {
+    display: block;
+    margin: 6px 0 0;
+  }
+}
 .seat-courses,
 .seat-course-player {
   display: grid;
@@ -26,7 +71,7 @@
 
 .seat-courses > ul {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   gap: 9px;
   margin: 0;
   padding: 0;

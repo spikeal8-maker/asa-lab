@@ -65,8 +65,11 @@ async function saveTaskImage(id: string, revision: number, file: File, dataUrl?:
 
 function checkTaskFile(file: File): string | null {
   const extension = file.name.split('.').at(-1)?.toLowerCase();
-  if (!extension || !/\.(pdf|docx|pptx|xlsx|txt|csv|sb3|stl|ino|zip)$/iu.test(file.name))
-    return 'Выберите PDF, DOCX, PPTX, XLSX, TXT, CSV, SB3, STL, INO или ZIP.';
+  if (
+    !extension ||
+    !/\.(pdf|docx|pptx|xlsx|txt|csv|sb3|stl|ino|zip|mp4|mp3|wav)$/iu.test(file.name)
+  )
+    return 'Выберите MP4 (H.264), MP3, WAV (PCM), PDF, DOCX, PPTX, XLSX, TXT, CSV, SB3, STL, INO или ZIP.';
   const limit = extension === 'pdf' ? 25 : 50;
   if (file.size < 1 || file.size > limit * 1_000_000) return `Файл должен быть до ${limit} МБ.`;
   if (file.name.length > 160 || /[/\\\p{Cc}\p{Cf}]/u.test(file.name)) return 'Проверьте имя файла.';
@@ -647,7 +650,8 @@ export function AuthoredMaterialsPage({
   classroomCreation,
 }: {
   readonly courseCreation?: {
-    readonly allowEssay?: boolean;
+    readonly allowResponses?: boolean;
+    readonly materialOnly?: boolean;
     readonly onClose: () => void;
     readonly onPublished: (rootId: string, versionId: string) => Promise<void>;
   };
@@ -682,8 +686,11 @@ export function AuthoredMaterialsPage({
   const [inlineOperationBusy, setInlineOperationBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const emptyDraft: AuthoredActivityDraft =
-    (embedded && canTeach) || inlineCreation ? { ...initial, kind: 'project' } : initial;
+  const emptyDraft: AuthoredActivityDraft = courseCreation?.materialOnly
+    ? { ...initial, kind: 'manual' }
+    : (embedded && canTeach) || inlineCreation
+      ? { ...initial, kind: 'project' }
+      : initial;
   const [draft, setDraft] = useState<AuthoredActivityDraft>(emptyDraft);
   const quizSave = useRef<SaveQuizContent | null>(null);
   const [quizDirty, setQuizDirty] = useState(false);
@@ -840,6 +847,7 @@ export function AuthoredMaterialsPage({
     if (
       !opened &&
       effectiveKind === 'manual' &&
+      !courseCreation?.materialOnly &&
       draft.moduleKey === null &&
       !window.confirm(
         'Сохранить как материал для курса без проектной среды? Для назначаемой практики сначала выберите среду в настройках.',
@@ -1320,12 +1328,15 @@ export function AuthoredMaterialsPage({
   const isQuiz = effectiveKind === 'quiz';
   const isFile = effectiveKind === 'file';
   const hasResponseKind = isEssay || isQuiz || isFile;
-  const canAssignDraftModule = hasResponseKind
-    ? draft.moduleKey === null
-    : !modulesLoading &&
-      (openedKind === null || openedKind === 'project') &&
-      draft.moduleKey !== null &&
-      assignableModules.some((module) => module.moduleKey === draft.moduleKey);
+  const courseMaterial =
+    courseCreation?.materialOnly === true && effectiveKind === 'manual' && draft.moduleKey === null;
+  const canAssignDraftModule =
+    courseMaterial || hasResponseKind
+      ? draft.moduleKey === null
+      : !modulesLoading &&
+        (openedKind === null || openedKind === 'project') &&
+        draft.moduleKey !== null &&
+        assignableModules.some((module) => module.moduleKey === draft.moduleKey);
   const canSaveDraftModule = hasResponseKind
     ? draft.moduleKey === null
     : draft.moduleKey === null
@@ -1334,7 +1345,7 @@ export function AuthoredMaterialsPage({
   const canPublish = hasResponseKind
     ? draft.moduleKey === null
     : draft.moduleKey === null
-      ? effectiveKind === 'manual' && opened !== null
+      ? effectiveKind === 'manual' && (opened !== null || courseMaterial)
       : canAssignDraftModule;
   const displayedDraftSample = pendingDraftSample ?? draftSampleImage;
   const normalizedSearch = search.trim().toLocaleLowerCase('ru-RU');
@@ -1923,7 +1934,7 @@ export function AuthoredMaterialsPage({
                 <select
                   aria-label="Тип задания"
                   value={effectiveKind}
-                  disabled={busy || opened !== null}
+                  disabled={busy || opened !== null || courseMaterial}
                   onChange={(event) => {
                     const kind = event.target.value as NonNullable<AuthoredActivityDraft['kind']>;
                     setDraft((current) => ({
@@ -1933,13 +1944,17 @@ export function AuthoredMaterialsPage({
                     }));
                   }}
                 >
-                  <option value="project">Проектная практика</option>
-                  {!courseCreation || courseCreation.allowEssay ? (
-                    <option value="essay">Письменный ответ</option>
+                  {!courseMaterial ? <option value="project">Проектная практика</option> : null}
+                  {!courseCreation || courseCreation.allowResponses ? (
+                    <>
+                      <option value="essay">Письменный ответ</option>
+                      <option value="quiz">Тест</option>
+                      <option value="file">Файловый ответ</option>
+                    </>
                   ) : null}
-                  <option value="quiz">Тест</option>
-                  <option value="file">Файловый ответ</option>
-                  {!inlineCreation ? <option value="manual">Материал курса</option> : null}
+                  {!inlineCreation || courseMaterial ? (
+                    <option value="manual">Материал курса</option>
+                  ) : null}
                 </select>
               </label>
               {effectiveKind === 'project' ? (
@@ -2064,11 +2079,13 @@ export function AuthoredMaterialsPage({
               </footer>
               {effectiveKind === 'manual' ? (
                 <p className="assignment-document-hint">
-                  {!canTeach
-                    ? 'Материал можно добавить в курс. Для проектной практики выберите тип задания и среду.'
-                    : openedKind === 'manual'
-                      ? 'Материал можно добавить в курс. Для отдельной практики создайте новое задание и выберите среду.'
-                      : 'Материал можно добавить в курс. Для выдачи классу выберите другой тип задания.'}
+                  {courseMaterial
+                    ? 'Укажите название и вложите файл или изображение через меню содержимого. «Добавить в урок» опубликует материал в вашей библиотеке. После возврата сохраните урок.'
+                    : !canTeach
+                      ? 'Материал можно добавить в курс. Для проектной практики выберите тип задания и среду.'
+                      : openedKind === 'manual'
+                        ? 'Материал можно добавить в курс. Для отдельной практики создайте новое задание и выберите среду.'
+                        : 'Материал можно добавить в курс. Для выдачи классу выберите другой тип задания.'}
                 </p>
               ) : null}
             </div>

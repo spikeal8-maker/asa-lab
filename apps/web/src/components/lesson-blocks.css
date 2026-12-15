@@ -1,3 +1,10 @@
+.lesson-block-grip {
+  cursor: grab;
+  user-select: none;
+}
+.lesson-block-grip:active {
+  cursor: grabbing;
+}
 .lesson-blocks {
   display: grid;
   gap: 14px;

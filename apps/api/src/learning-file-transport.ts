@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { validLessonMedia } from './learning-lesson-media.js';
 import { HttpException } from '@nestjs/common';
 import { addAbortSignal, Readable } from 'node:stream';
 import { validateLearningArchive, validateLearningStl } from './learning-file-containers.js';
@@ -13,6 +14,9 @@ const AUTHOR_ATTACHMENT_ROUTE =
 const UPLOAD_ROUTE =
   '/api/learning/file/runs/:activityRunId/draft/:attemptId/:expectedRevision/:requestId';
 const FORMATS = {
+  mp3: ['audio/mpeg', LEARNING_FILE_MAX_BYTES],
+  mp4: ['video/mp4', LEARNING_FILE_MAX_BYTES],
+  wav: ['audio/wav', LEARNING_FILE_MAX_BYTES],
   pdf: ['application/pdf', 25_000_000],
   txt: ['text/plain', LEARNING_FILE_MAX_BYTES],
   csv: ['text/csv', LEARNING_FILE_MAX_BYTES],
@@ -69,7 +73,7 @@ export function registerLearningFileTransport(fastify: FastifyInstance): void {
   });
 }
 
-export function describeLearningFile(raw: unknown) {
+export function describeLearningFile(raw: unknown, profile: 'learner' | 'author' = 'learner') {
   let name: string;
   try {
     if (typeof raw !== 'string' || raw.length > 3060) rejectLearningFile('file_name_invalid', 400);
@@ -81,7 +85,11 @@ export function describeLearningFile(raw: unknown) {
     rejectLearningFile('file_name_invalid', 400);
 
   const extension = name.slice(name.lastIndexOf('.') + 1).toLowerCase() as keyof typeof FORMATS;
-  if (!name.includes('.') || !Object.hasOwn(FORMATS, extension))
+  if (
+    !name.includes('.') ||
+    !Object.hasOwn(FORMATS, extension) ||
+    (profile !== 'author' && (extension === 'mp3' || extension === 'mp4' || extension === 'wav'))
+  )
     rejectLearningFile('file_format_unsupported', 415);
   const [contentType, maxBytes] = FORMATS[extension];
   return { name, extension, contentType, maxBytes };
@@ -149,6 +157,11 @@ export async function validateLearningFile(
   if (bytes.length === 0) rejectLearningFile('file_content_invalid', 415);
   if (bytes.length > file.maxBytes) rejectLearningFile('file_too_large', 413);
   const { extension } = file;
+  if (extension === 'mp3' || extension === 'mp4' || extension === 'wav') {
+    if (profile !== 'author' || !validLessonMedia(bytes, extension))
+      rejectLearningFile('file_content_invalid', 415);
+    return;
+  }
   if (extension === 'pdf') {
     validatePdf(bytes);
     return;

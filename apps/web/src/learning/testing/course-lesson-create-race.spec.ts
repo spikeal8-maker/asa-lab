@@ -115,6 +115,127 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+async function startEditableCourse() {
+  let revision = 1;
+  let title = 'Первый';
+  const save = vi
+    .spyOn(api, 'saveCourseLesson')
+    .mockImplementation(async (_course, _lesson, input) => {
+      title = input.title;
+      revision += 1;
+      return { ok: true, status: 200, data: { id: 'lesson-1', draftRevision: revision } };
+    });
+  vi.spyOn(api, 'listCourses').mockImplementation(async () => ({
+    ok: true,
+    status: 200,
+    data: { items: [{ ...course, lessonCount: 2, draftRevision: revision }] },
+  }));
+  vi.spyOn(api, 'courseOutline').mockImplementation(async () => ({
+    ok: true,
+    status: 200,
+    data: {
+      draftRevision: revision,
+      sections: [
+        testSection('section-1', [
+          testLesson(title),
+          { ...testLesson('Второй', 2), id: 'lesson-2' },
+        ]),
+      ],
+    },
+  }));
+  vi.spyOn(api, 'authorVersions').mockResolvedValue({ ok: true, status: 200, data: { items: [] } });
+  const host = document.createElement('div');
+  container = host;
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => {
+    root?.render(
+      createElement(CoursesPanel, {
+        assignments: [],
+        canTeach: true,
+        onChanged: vi.fn(),
+        initialCourseId: course.id,
+      }),
+    );
+    await flush();
+  });
+  const input = () => host.querySelector<HTMLTextAreaElement>('[aria-label="Название урока"]')!;
+  const next = () => host.querySelectorAll<HTMLButtonElement>('.course-lesson-link')[1]!.click();
+  return { save, host, input, next };
+}
+
+it('autosaves the latest valid edits once per minute without restarting on each keystroke or saving clean forms', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    const { save, input } = await startEditableCourse();
+    await act(async () => setInput(input(), 'А'));
+    await act(async () => vi.advanceTimersByTimeAsync(59_999).then(() => {}));
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => setInput(input(), 'АБ'));
+    await act(async () => vi.advanceTimersByTimeAsync(1).then(() => {}));
+    expect(save).toHaveBeenCalledWith(
+      course.id,
+      'lesson-1',
+      expect.objectContaining({ title: 'АБ', expectedRevision: 1 }),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(120_000).then(() => {}));
+    expect(save).toHaveBeenCalledTimes(1);
+    await act(async () => setInput(input(), ''));
+    await act(async () => vi.advanceTimersByTimeAsync(60_000).then(() => {}));
+    expect(save).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('stays on an invalid lesson, offers explicit discard and only then switches', async () => {
+  const { save, host, input, next } = await startEditableCourse();
+  await act(async () => setInput(input(), ''));
+  await act(async () => next());
+  await act(async () => button(host, 'Остаться в уроке').click());
+  expect(input().value).toBe('');
+  await act(async () => next());
+  await act(async () => button(host, 'Сохранить и перейти').click());
+  expect(input().value).toBe('');
+  await act(async () => button(host, 'Не сохранять').click());
+  expect(input().value).toBe('Второй');
+  expect(save).not.toHaveBeenCalled();
+});
+
+it('only navigates after a confirmed save, preserving text on rejection', async () => {
+  const { save, host, input, next } = await startEditableCourse();
+  save.mockResolvedValueOnce({
+    ok: false,
+    status: 409,
+    error: { code: 'draft_conflict', message: 'В другом окне' },
+  });
+  await act(async () => setInput(input(), 'Локальный текст'));
+  await act(async () => next());
+  await act(async () => button(host, 'Сохранить и перейти').click());
+  expect(input().value).toBe('Локальный текст');
+  expect(host.textContent).toContain('В другом окне');
+  await act(async () => next());
+  await act(async () => button(host, 'Сохранить и перейти').click());
+  expect(input().value).toBe('Второй');
+  expect(save).toHaveBeenCalledTimes(2);
+});
+
+it('does not navigate on a stale acknowledgement after further edits', async () => {
+  const { save, host, input, next } = await startEditableCourse();
+  const delayed = deferred<Awaited<ReturnType<typeof api.saveCourseLesson>>>();
+  save.mockReturnValueOnce(delayed.promise);
+  await act(async () => setInput(input(), 'Сохраняется'));
+  await act(async () => next());
+  await act(async () => button(host, 'Сохранить и перейти').click());
+  await act(async () => setInput(input(), 'Более новый текст'));
+  await act(async () => {
+    delayed.resolve({ ok: true, status: 200, data: { id: 'lesson-1', draftRevision: 2 } });
+    await flush();
+  });
+  expect(input().value).toBe('Более новый текст');
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
 it('creates a second lesson even when a late outline reload selects the first lesson', async () => {
   const lateOutline = deferred<Awaited<ReturnType<typeof api.courseOutline>>>();
   const lessons: CourseLesson[] = [];

@@ -230,6 +230,7 @@ describe('Course Builder structure forward upgrade', () => {
         '0358', // 0358_games_schulte_profiles.sql
         '0359', // 0359_games_account_seats.sql
         '0360', // 0360_ai_polza_media.sql
+        '0361', // 0361_course_author_media.sql
       ];
       const pre153 = plan.filter((item) => Number(item.version) <= 152);
       const upgradePlan = plan.filter((item) => Number(item.version) > 152);
@@ -619,6 +620,7 @@ describe('Course Builder structure forward upgrade', () => {
           '0358', // 0358_games_schulte_profiles.sql
           '0359', // 0359_games_account_seats.sql
           '0360', // 0360_ai_polza_media.sql
+          '0361', // 0361_course_author_media.sql
         ]);
         expect(
           await applyIsolatedTestPlan(

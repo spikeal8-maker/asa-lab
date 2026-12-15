@@ -18,13 +18,16 @@ export function LearningConditions({
   classroomId,
   assignmentId,
   seatId = null,
+  lazy = false,
   onChanged,
 }: {
   classroomId: string;
   assignmentId: string;
   seatId?: string | null;
+  lazy?: boolean;
   onChanged?: () => void;
 }) {
+  const [expanded, setExpanded] = useState(!lazy);
   const [current, setCurrent] = useState<Conditions | null>(null);
   const [draft, setDraft] = useState<Record<string, string | number | null>>({});
   const [reason, setReason] = useState('');
@@ -36,6 +39,7 @@ export function LearningConditions({
   const [excused, setExcused] = useState(false);
   const request = useRef<{ payload: string; id: string } | null>(null);
   useEffect(() => {
+    if (!expanded) return;
     let active = true;
     setCurrent(null);
     setError(null);
@@ -52,7 +56,7 @@ export function LearningConditions({
     return () => {
       active = false;
     };
-  }, [classroomId, assignmentId, seatId]);
+  }, [classroomId, assignmentId, seatId, expanded]);
   function mode(key: string, value: string) {
     const copy = { ...draft };
     if (value === 'inherit') delete copy[key];
@@ -138,7 +142,12 @@ export function LearningConditions({
     } else setError(fresh.error.message);
   }
   return (
-    <details className="learning-conditions">
+    <details
+      className="learning-conditions"
+      onToggle={(event) => {
+        if (event.currentTarget.open) setExpanded(true);
+      }}
+    >
       <summary>{seatId ? 'Индивидуальные условия' : 'Условия для класса'}</summary>
       <p>
         {seatId
@@ -166,7 +175,7 @@ export function LearningConditions({
                 : 'value';
             return (
               <label key={key} style={{ display: 'grid', gap: 4 }}>
-                {label}
+                {key.endsWith('At') ? label + ' (UTC)' : label}
                 <select
                   aria-label={label + ' — режим'}
                   value={selected}

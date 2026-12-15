@@ -178,10 +178,16 @@ export function AssignmentLibraryPage({
   const [tab, setTab] = useState<'materials' | 'bank' | 'courses' | 'catalogue' | 'review'>(() =>
     canTeach && new URLSearchParams(window.location.hash.split('?')[1]).get('view') === 'review'
       ? 'review'
-      : 'materials',
+      : new URLSearchParams(window.location.hash.split('?')[1]).get('view') === 'courses'
+        ? 'courses'
+        : 'materials',
   );
   const [lessonSource, setLessonSource] = useState<LessonSource | null>(null);
-  const [createOnOpen, setCreateOnOpen] = useState(false);
+  const [createOnOpen, setCreateOnOpen] = useState(
+    () =>
+      tab === 'courses' &&
+      new URLSearchParams(window.location.hash.split('?')[1]).get('create') === '1',
+  );
   const [copiedCourseId, setCopiedCourseId] = useState<string | null>(null);
   const [sharing, setSharing] = useState<LibraryAssignment | null>(null);
   const leaveGuard = useRef<(() => boolean) | null>(null);
@@ -306,7 +312,10 @@ export function AssignmentLibraryPage({
   function selectTab(next: typeof tab, create = false): void {
     if (tab === next) return;
     if (!(leaveGuard.current?.() ?? true)) return;
-    if (tab === 'review' && window.location.hash === '#/challenges?view=review')
+    if (
+      (tab === 'review' || tab === 'courses') &&
+      window.location.hash.startsWith('#/challenges?view=')
+    )
       window.history.replaceState(window.history.state, '', '#/challenges');
     setCopiedCourseId(null);
     setLessonSource(null);
