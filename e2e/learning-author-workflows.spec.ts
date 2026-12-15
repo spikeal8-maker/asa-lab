@@ -1,0 +1,472 @@
+import { expect, test, type Page } from '@playwright/test';
+import { classId, fixture, origin, seat } from './fixtures/classroom-owner';
+
+const activity = '41000000-0000-4000-8000-000000000001';
+const version = '42000000-0000-4000-8000-000000000002';
+const assignmentId = '43000000-0000-4000-8000-000000000003';
+const course = '44000000-0000-4000-8000-000000000004';
+const section = '45000000-0000-4000-8000-000000000005';
+const published = 'Ночник с датчиком света';
+const courseTitle = 'Основы электроники';
+const row = {
+  id: activity,
+  title: published,
+  kind: 'project',
+  draftRevision: 3,
+  currentPublishedVersionId: version,
+};
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+
+async function workspace(page: Page) {
+  const state = await fixture(page, 15);
+  const writes: Array<{ path: string; body: Record<string, unknown> }> = [];
+  let courses = false;
+  let catalogue: 'empty' | 'error' | 'ready' = 'empty';
+  let items = [row];
+  const lessons: Record<string, unknown>[] = [];
+  const outline = () => [
+    { id: section, title: 'Первые шаги', position: 0, hidden: false, lessons },
+  ];
+  const revision = () => 4 + lessons.length;
+  await page.route('**/api/**', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname;
+    const reply = (json: unknown, status = 200) => route.fulfill({ json, status });
+    if (path === '/api/learning/activities') return reply({ items });
+    if (path === `/api/learning/activities/${activity}/preview`) {
+      expect(url.searchParams.get('source')).toBe('published');
+      expect(url.searchParams.get('versionId')).toBe(version);
+      return reply({
+        kind: 'project',
+        source: { kind: 'published', id: version, versionNumber: 2 },
+        assignment: {
+          title: published,
+          brief: 'Соберите цепь и проверьте, когда включается светодиод.',
+          goal: null,
+          blocks: [],
+          sampleImage: null,
+        },
+        policies: {},
+        moduleKey: 'electronics',
+        resultMode: 'completion',
+        learnerRuntime: false,
+      });
+    }
+    if (path === '/api/classrooms/teacher-home-attention')
+      return reply({
+        reviews: [
+          {
+            key: 'review',
+            teacherId: null,
+            classroomId: classId,
+            classroomTitle: '7А Робототехника',
+            assignmentId,
+            assignmentTitle: published,
+            seatId: seat(0).id,
+            learnerName: 'Ученик 01',
+            attemptId: 'test-attempt',
+          },
+        ],
+        joinRequests: [],
+        classrooms: [],
+      });
+    if (path === '/api/courses')
+      return reply({
+        items: courses
+          ? [
+              {
+                id: course,
+                title: courseTitle,
+                summary: 'Практикум для 7 класса',
+                sectionCount: 1,
+                lessonCount: lessons.length,
+                visibility: 'private',
+                draftRevision: revision(),
+                archivedAt: null,
+                publishedVersion: 2,
+                publicationState: 'changed',
+              },
+            ]
+          : [],
+      });
+    if (path === `/api/courses/${course}/outline`)
+      return reply({ sections: outline(), draftRevision: revision() });
+    if (path === `/api/courses/${course}/versions`)
+      return reply({
+        items: [
+          {
+            id: 'course-v2',
+            versionNumber: 2,
+            outline: { course: { title: courseTitle }, sections: [] },
+          },
+        ],
+      });
+    if (path === '/api/catalogue') {
+      if (catalogue === 'error')
+        return reply(
+          { error: { code: 'unavailable', message: 'Библиотека временно недоступна.' } },
+          503,
+        );
+      return reply({
+        items:
+          catalogue === 'ready'
+            ? [
+                {
+                  kind: 'course',
+                  id: course,
+                  title: courseTitle,
+                  authorName: 'Методист',
+                  itemCount: 3,
+                  ageBand: null,
+                },
+              ]
+            : [],
+      });
+    }
+    if (
+      req.method() === 'POST' &&
+      (path === `/api/courses/${course}/lessons` ||
+        path.endsWith('/learning/activity-runs') ||
+        path.endsWith('/course-runs'))
+    ) {
+      const body = req.postDataJSON() as Record<string, unknown>;
+      writes.push({ path, body });
+      if (path.endsWith('/lessons')) {
+        lessons.push({ ...body, id: 'lesson', position: 0, hidden: false });
+        return reply({ id: 'lesson', draftRevision: revision() }, 201);
+      }
+      return reply(
+        path.endsWith('/course-runs')
+          ? { runId: 'course-run', versionNumber: 2 }
+          : { assignmentId, activityRunId: 'test-run', assignedCount: 15 },
+        201,
+      );
+    }
+    return route.fallback();
+  });
+  return {
+    state,
+    writes,
+    showCourses: () => {
+      courses = true;
+    },
+    showCatalogue: (mode: typeof catalogue) => {
+      catalogue = mode;
+    },
+    showDraft: () => {
+      items = [{ ...row, title: 'Следующая редакция' }];
+    },
+  };
+}
+
+async function shot(page: Page, name: string) {
+  await page.evaluate(() => document.fonts.ready);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    ),
+    name,
+  ).toBeLessThanOrEqual(0);
+  const dir = process.env['ASA_AUTHOR_SCREENSHOTS'];
+  if (dir) await page.screenshot({ path: `${dir}/${name}.png` });
+}
+
+test('published task from the list → selected classroom → journal, without a new publication', async ({
+  page,
+}) => {
+  const flow = await workspace(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(origin + '/#/challenges');
+  await expect(button(page, 'Назначить классу')).toBeVisible();
+  await shot(page, '01-assignments');
+  flow.showDraft();
+  await page.reload();
+  await expect(page.getByText('Следующая редакция')).toBeVisible();
+  await button(page, 'Назначить классу').click();
+  const dialog = page.getByRole('dialog', { name: published });
+  await dialog.getByRole('checkbox', { name: /7А/ }).check();
+  await expect(dialog).toContainText('версию №2');
+  await shot(page, '02-recipients');
+  await button(page, 'Отмена').click();
+  expect(flow.writes).toEqual([]);
+  await button(page, 'Назначить классу').click();
+  await dialog.getByRole('checkbox', { name: /7А/ }).check();
+  await dialog.getByRole('button', { name: 'Назначить', exact: true }).click();
+  const journal = page.getByRole('link', { name: /Открыть журнал · 7А/ });
+  await expect(journal).toBeVisible();
+  expect(flow.writes).toHaveLength(1);
+  expect(flow.writes[0]).toMatchObject({
+    path: `/api/classrooms/${classId}/learning/activity-runs`,
+    body: { activityVersionId: version, audienceType: 'whole_class', seatIds: [] },
+  });
+  await shot(page, '03-receipt');
+  await journal.click();
+  await expect(
+    page
+      .getByRole('navigation', { name: 'Режим журнала' })
+      .getByRole('button', { name: 'Задания' }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).toHaveURL(new RegExp(`/classrooms/${classId}.*assignment=${assignmentId}`));
+  expect(flow.state.errors).toEqual([]);
+});
+
+test('from an assignment to an editable, pinned lesson and from a published course to a class', async ({
+  page,
+}) => {
+  const flow = await workspace(page);
+  flow.showDraft();
+  flow.showCourses();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(origin + '/#/challenges');
+  await button(page, 'Добавить в курс').click();
+  await expect(page.getByText(/Добавьте «Ночник/)).toBeVisible();
+  await shot(page, '04-choose-course');
+  await button(page, 'Добавить урок').click();
+  await expect(page.getByLabel('Название урока')).toHaveValue(published);
+  expect(flow.writes).toHaveLength(0);
+  await shot(page, '05-lesson');
+  await button(page, 'Добавить урок').click();
+  await expect(page.getByText('Урок добавлен.', { exact: true })).toBeVisible();
+  expect(flow.writes[0]?.body).toMatchObject({
+    expectedRevision: 4,
+    sectionId: section,
+    blocks: [{ type: 'activity', learningActivityVersionId: version }],
+  });
+  await page.reload();
+  await button(page, 'Курсы').click();
+  await expect(button(page, 'Назначить классу')).toBeVisible();
+  await shot(page, '06-courses');
+  await button(page, 'Назначить классу').click();
+  const dialog = page.getByRole('dialog', { name: 'Назначить курс' });
+  await dialog.getByLabel('Класс для курса').selectOption(classId);
+  await dialog.getByRole('button', { name: 'Назначить', exact: true }).click();
+  await expect(dialog.getByRole('link', { name: 'Открыть обучение класса' })).toHaveAttribute(
+    'href',
+    `#/classrooms/${classId}?courseRun=course-run`,
+  );
+  expect(flow.writes).toHaveLength(2);
+  expect(flow.writes[1]?.body).toMatchObject({ courseId: course, versionNumber: 2 });
+  await shot(page, '07-course-receipt');
+  expect(flow.state.errors).toEqual([]);
+});
+
+test('empty courses and catalogue give a real next action at desktop and mobile widths', async ({
+  page,
+}) => {
+  const flow = await workspace(page);
+  await page.goto(origin + '/#/challenges');
+  for (const width of [1440, 1024, 390, 320]) {
+    await page.setViewportSize({ width, height: width < 600 ? 820 : 900 });
+    await button(page, 'Задания').click();
+    await expect(button(page, 'Назначить классу')).toBeVisible();
+    await shot(page, `assignments-${width}`);
+    await button(page, 'Курсы').click();
+    await expect(button(page, 'Создать курс')).toHaveCount(1);
+    await expect(button(page, 'Добавить демо-курс')).toHaveCount(1);
+    await shot(page, `courses-${width}`);
+    await button(page, 'Библиотека').click();
+    await expect(button(page, 'Создать задание')).toBeVisible();
+    await shot(page, `library-${width}`);
+  }
+  await button(page, 'Создать задание').click();
+  await expect(page.getByLabel('Название задания', { exact: true })).toBeVisible();
+  await button(page, 'Библиотека').click();
+  await button(page, 'Создать курс').click();
+  await expect(page.getByRole('dialog', { name: 'Новый курс' })).toBeVisible();
+  await button(page, 'Отмена').click();
+  await button(page, 'На проверку').click();
+  const review = page.getByRole('link', { name: /Проверить работу/ });
+  await expect(review).toHaveAttribute(
+    'href',
+    `#/classrooms/${classId}?assignment=${assignmentId}&learner=${seat(0).id}&attempt=test-attempt&from=reviews`,
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await shot(page, '08-reviews');
+  flow.showCatalogue('error');
+  await button(page, 'Библиотека').click();
+  await expect(button(page, 'Повторить загрузку')).toBeVisible();
+  await expect(button(page, 'Создать задание')).toHaveCount(0);
+  flow.showCatalogue('ready');
+  await button(page, 'Повторить загрузку').click();
+  await page.getByLabel('Что показывать').selectOption('assignment');
+  await button(page, 'Сбросить фильтры').click();
+  await expect(page.getByTestId('catalogue-list')).toContainText(courseTitle);
+  expect(flow.writes).toEqual([]);
+  expect(flow.state.errors).toEqual([]);
+});
+
+test('the review queue opens the linked attempt, even if a different attempt comes first', async ({
+  page,
+}) => {
+  const flow = await workspace(page);
+  const title = 'Почему светодиод загорается в темноте?';
+  const submittedAt = '2026-10-12T10:00:00Z';
+  await page.route('**/api/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const item = {
+      seatId: seat(0).id,
+      assignmentId,
+      assignmentTitle: title,
+      attemptId: 'test-attempt',
+    };
+    if (path === '/api/classrooms/teacher-home-attention')
+      return route.fulfill({
+        json: {
+          reviews: [
+            {
+              ...item,
+              key: 'response',
+              classroomId: classId,
+              classroomTitle: '7А Робототехника',
+              learnerName: 'Ученик 01',
+            },
+          ],
+          joinRequests: [],
+          classrooms: [],
+        },
+      });
+    if (path === `/api/classrooms/${classId}/gradebook`)
+      return route.fulfill({
+        json: {
+          scheme: null,
+          items: [
+            {
+              ...item,
+              displayLabel: 'Ученик 01',
+              state: 'submitted',
+              attemptNumber: 1,
+              submittedAt,
+              points: null,
+              maxPoints: null,
+              percentage: null,
+              displayGrade: null,
+              outcome: null,
+              feedback: null,
+              publishedAt: null,
+              canonicalState: {
+                activityRunId: 'activity',
+                workflowState: 'waiting_review',
+                flags: [],
+                selectedResult: null,
+                learnerMessageCode: null,
+              },
+              compatibilityDiagnostic: null,
+            },
+          ],
+        },
+      });
+    if (
+      path ===
+      `/api/classrooms/${classId}/assignments/${assignmentId}/students/${seat(0).id}/review-context`
+    )
+      return route.fulfill({
+        json: {
+          title,
+          participationId: 'participation',
+          activityRunId: 'activity',
+          instructions: 'Объясните, как работает датчик.',
+          resultMode: 'completion',
+          moduleKey: 'essay',
+          selectionPolicy: 'latest_accepted',
+          attempts: [
+            { id: 'later', number: 2, results: [], submissionId: null },
+            {
+              id: 'test-attempt',
+              number: 1,
+              results: [],
+              state: 'submitted',
+              submissionId: 'essay',
+              submittedAt,
+            },
+          ],
+        },
+      });
+    if (path === `/api/classrooms/${classId}/assignments/${assignmentId}/conditions`)
+      return route.fulfill({
+        json: {
+          runId: 'activity',
+          participationId: new URL(route.request().url()).searchParams.has('seatId')
+            ? 'participation'
+            : null,
+          impact: { participants: 15, activeAttempts: 1, submittedAttempts: 1, excused: false },
+          revision: 1,
+          overrides: {},
+          effective: {
+            values: {},
+            sources: {},
+            extraAttempts: 0,
+            teacherUnlocked: false,
+            timezone: 'Europe/Moscow',
+          },
+        },
+      });
+    if (path === `/api/classrooms/${classId}/attempts/test-attempt/submission`)
+      return route.fulfill({
+        json: {
+          kind: 'essay',
+          submissionId: 'essay',
+          sourceRevision: 2,
+          text: 'При слабом освещении сопротивление фоторезистора растёт.',
+        },
+      });
+    return route.fallback();
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(origin + '/#/challenges');
+  await button(page, 'На проверку').click();
+  await page.getByRole('link', { name: /Проверить работу/ }).click();
+  await expect(page.getByTestId('submission-essay-text')).toContainText(
+    'сопротивление фоторезистора',
+  );
+  await expect(page.getByLabel('Попытка', { exact: true })).toHaveValue('test-attempt');
+  await expect(page.getByTestId('submission-essay-text')).toBeInViewport();
+  await shot(page, '09-review-submission');
+  await page.getByRole('link', { name: '← К работам на проверку' }).click();
+  await expect(page.getByRole('link', { name: /Проверить работу/ })).toBeVisible();
+  expect(flow.state.errors).toEqual([]);
+});
+
+test('a lost response can be retried from the list without assigning successful classes twice', async ({
+  page,
+}) => {
+  const flow = await workspace(page);
+  let failed = true;
+  const calls: unknown[] = [];
+  await page.route('**/api/classrooms', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { id: classId, title: '7А', archivedAt: null, studentCount: 12 },
+          { id: 'parallel', title: '7Б', archivedAt: null, studentCount: 15 },
+        ],
+      },
+    }),
+  );
+  await page.route('**/api/classrooms/parallel/learning/activity-runs', (route) => {
+    calls.push(route.request().postDataJSON());
+    if (failed) {
+      failed = false;
+      return route.fulfill({
+        status: 503,
+        json: { error: { message: 'Задержка ответа', code: 'unavailable' } },
+      });
+    }
+    return route.fulfill({ json: { assignmentId: 'receipt', assignedCount: 15 } });
+  });
+  await page.goto(origin + '/#/challenges');
+  await button(page, 'Назначить классу').click();
+  const dialog = page.getByRole('dialog', { name: published });
+  await dialog.getByRole('checkbox', { name: /7А/ }).check();
+  await dialog.getByRole('checkbox', { name: /7Б/ }).check();
+  await button(page, 'Назначить').click();
+  await expect(dialog.getByRole('alert')).toContainText('Назначено в 1 из 2 классов');
+  await button(page, 'Закрыть').click();
+  await button(page, 'Продолжить выдачу').click();
+  await button(page, 'Повторить выдачу').click();
+  await expect(page.getByRole('link', { name: /Открыть журнал · 7/ })).toHaveCount(2);
+  expect(flow.writes).toHaveLength(1);
+  expect(calls).toHaveLength(2);
+  expect(calls[0]).toEqual(calls[1]);
+  expect(flow.state.errors).toEqual([]);
+});
