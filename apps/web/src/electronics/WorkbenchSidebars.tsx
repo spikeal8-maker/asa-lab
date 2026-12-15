@@ -935,7 +935,8 @@ export function WorkbenchInspector({
         >
           {c.selectedComponent ? (
             <ToolButton
-              touchCommand
+              // Wait for click before moving the hold control under a tapping finger.
+              touchCommand={!c.simulationRunning || c.selectedComponent.kind !== 'button'}
               title=""
               buttonRef={propertiesDisclosureRef}
               className="workbench-properties-disclosure"

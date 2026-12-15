@@ -176,7 +176,23 @@ describe('mobile component properties disclosure with the production controller'
     expect(hold()).not.toBeNull();
     await act(async () => hold()!.click());
     expect(states()).toEqual([true, false]);
-    await select('in3');
+    await act(async () => controller.selectComponent('in3'));
+    // Opening on pointerup moves the hold control under the finger before
+    // Chromium dispatches its click. Only that click may open the panel.
+    for (const type of ['pointerdown', 'pointerup']) {
+      const event = Object.assign(new MouseEvent(type, { bubbles: true }), {
+        pointerId: 7,
+        pointerType: 'touch',
+        isPrimary: true,
+      });
+      await act(async () => {
+        disclosure().dispatchEvent(event);
+      });
+    }
+    expect(disclosure().getAttribute('aria-expanded')).toBe('false');
+    await act(async () => disclosure().click());
+    expect(disclosure().getAttribute('aria-expanded')).toBe('true');
+    expect(states()).toEqual([true, false]);
     await act(async () => hold()!.click());
     expect(states()).toEqual([true, true]);
     await select('in1');
