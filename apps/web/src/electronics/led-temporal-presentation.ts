@@ -286,6 +286,7 @@ export class LedTemporalPresentation {
   private elapsedAckSlot = -1;
   private distinctCommitWallMicroseconds: number | null = null;
   private firstRafAfterCommit: number | null = null;
+  private paintDeferred = false;
   private opticalTransitions: 0 | 1 | 2 = 0;
 
   /** Reanchor only this host adapter; pending frames retain their original ACK. */
@@ -391,6 +392,7 @@ export class LedTemporalPresentation {
     this.i = -3;
     this.distinctCommitWallMicroseconds = null;
     this.firstRafAfterCommit = null;
+    this.paintDeferred = false;
     this.opticalTransitions = 0;
     this.g++;
   }
@@ -724,7 +726,20 @@ export class LedTemporalPresentation {
       ...values,
       token: `${this.g}:${++this.f}`,
     };
-    if (this.j && !sameOpticalFrame(this.j, frame) && !this.canPublishDistinctFrame) return null;
+    if (this.j && !sameOpticalFrame(this.j, frame)) {
+      if (!this.canPublishDistinctFrame) return null;
+      // Do not queue stale frames or suppress a recovered intermediate phase.
+      if (
+        !this.paintDeferred &&
+        this.opticalTransitions === 2 &&
+        this.c.size === 1 &&
+        frame.atMicroseconds === target &&
+        this.waitForPaint(target, wallMicroseconds, 'raf')
+      ) {
+        this.paintDeferred = true;
+        return null;
+      }
+    }
     this.k = frame;
     return frame;
   }
@@ -776,7 +791,7 @@ export class LedTemporalPresentation {
       }
       previous = candidate;
     }
-    if (!changed || this.waitForPaint(target, wallMicroseconds)) return null;
+    if (!changed || this.waitForPaint(target, wallMicroseconds, 'offer')) return null;
     const lastUnaveraged = this.o(this.d, false);
     if (!lastUnaveraged || !sameOpticalFrame(this.j, { ...lastUnaveraged, token: '' })) return null;
     const frame = { ...previous, token: `${this.g}:${++this.f}` };
@@ -791,8 +806,8 @@ export class LedTemporalPresentation {
     this.elapsedFrame = null;
   }
 
-  /** Defer only an early, between-paints offer. Always sample the normal RAF. */
-  private waitForPaint(target: number, wall: number): boolean {
+  /** A held phase must be confirmed by every LED and the onboard indicator. */
+  private waitForPaint(target: number, wall: number, path: 'offer' | 'raf'): boolean {
     const shown = this.j;
     if (
       !shown ||
@@ -811,7 +826,8 @@ export class LedTemporalPresentation {
     // actual RAF provides a lower bound on how long the phase has been visible.
     const established = sinceCommit >= ELECTRONICS_CLASSROOM_LOOKAHEAD_MICROSECONDS;
     const elapsed =
-      established && this.firstRafAfterCommit !== null
+      (path === 'raf' ? this.i === this.elapsedAckSlot : established) &&
+      this.firstRafAfterCommit !== null
         ? wall - this.firstRafAfterCommit
         : sinceCommit;
     const cursor = shown.atMicroseconds;
@@ -838,11 +854,23 @@ export class LedTemporalPresentation {
       }
       if (to - from < 2 * FAST_PHASE_MICROSECONDS || elapsed >= to - from) return false;
     }
+    // A between-paint commit cannot be seen until the reserved RAF. If a
+    // refresh was missed, protect the visible part of a long phase once.
+    // The next sample still uses the original wall epoch and solved history.
+    const transitionWall = this.e.w + (to - this.e.m);
+    // Two full observation intervals leave room for a missed refresh.
+    // Shorter pulses need every opportunity, even before the next edge is known.
+    if (
+      path === 'raf' &&
+      (to - from < 2 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS ||
+        elapsed * 2 >= to - from ||
+        wall - transitionWall >= ELECTRONICS_CLASSROOM_LOOKAHEAD_MICROSECONDS)
+    )
+      return false;
     const withinOneRefresh = elapsed + FAST_PHASE_MICROSECONDS >= to - from;
-    if (established) {
+    if (path === 'offer' && established) {
       // Keep the cold-start allowance. Later phases may defer a between-frame
       // offer only when their actual paint opportunity was materially shorter.
-      const transitionWall = this.e.w + (to - this.e.m);
       if (
         (this.opticalTransitions !== 1 &&
           (this.firstRafAfterCommit === null || withinOneRefresh)) ||
@@ -947,6 +975,7 @@ export class LedTemporalPresentation {
       this.paceFrame = null;
     }
     if (changed) {
+      this.paintDeferred = false;
       this.distinctCommitWallMicroseconds = wallMicroseconds;
       this.firstRafAfterCommit = null;
       const reserved = this.elapsedFrame?.proposal === frame ? this.elapsedFrame.slot : this.h;
