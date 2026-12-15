@@ -72,6 +72,7 @@ export function parseSearxResults(
   value: unknown,
   imageMode: boolean,
   limit = 8,
+  photoOnly = false,
 ): { sources: AiWebSource[]; images: AiWebImage[] } {
   const data = record(value);
   if (!Array.isArray(data['results'])) throw new AiWebProviderError();
@@ -86,6 +87,20 @@ export function parseSearxResults(
     if (!url || seen.has(url)) continue;
     const title = plain(item['title'], 240) || new URL(url).hostname;
     if (imageMode) {
+      if (photoOnly) {
+        const description = [
+          title,
+          url,
+          plain(item['content'], 1200),
+          publicWebUrl(item['img_src']),
+        ].join(' ');
+        if (
+          /(?:^|[^\p{L}\d])(?:generative[-_ ]?ai|ai[-_ ]?(?:generat\w*|art|image|photo|illustration)|generated[-_ ](?:with|by)[-_ ]ai|midjourney|stable[-_ ]diffusion|иллюстраци\p{L}*|(?:создан|сгенерирован)\p{L}*\s+(?:с помощью\s+)?(?:ии|нейросет\p{L}*))(?:[^\p{L}\d]|$)|(?:^|\.)((?:freepik|vecteezy)\.com)\/(?:free-)?ai-/iu.test(
+            description,
+          )
+        )
+          continue;
+      }
       const thumbnailUrl = searchThumbnailUrl(item['thumbnail_src']);
       const originalUrl = publicWebUrl(item['img_src']);
       const identity = originalUrl ?? thumbnailUrl;
@@ -410,6 +425,13 @@ export function googleNewsRequested(text: string) {
     text,
   );
 }
+export const NEWS_FALLBACK = 'Обычный веб-поиск вместо Google Новостей. ';
+export function photoRequested(text: string) {
+  return (
+    /фотограф|фото|снимк|\bphotos?\b|photographs?/iu.test(text) &&
+    !/фотореал|сгенерируй фото|ai[- ]generated|нейроарт/iu.test(text)
+  );
+}
 
 export class FreeInternetProvider {
   readonly searchBase: string | null;
@@ -475,7 +497,9 @@ export class FreeInternetProvider {
         ? ['google news']
         : ['bing', 'duckduckgo', 'wikipedia'];
     // The chat may prepend a routing marker to the model's topic.
-    const topic = googleNews ? query.replace(/^Google News\s+/iu, '').trim() : query;
+    const topic = googleNews
+      ? query.replace(/^(?:(?:только\s+)?Google News\s+)+/iu, '').trim()
+      : query;
     url.search = new URLSearchParams({
       q: topic || query,
       format: 'json',
@@ -484,16 +508,56 @@ export class FreeInternetProvider {
       categories: images ? 'images' : googleNews ? 'news' : 'general',
       engines: engines.join(','),
     }).toString();
-    const payload = record(await this.json(await this.response(url.href, signal)));
-    const result = parseSearxResults(payload, images, limit);
-    const failed = payload['unresponsive_engines'];
-    if (
-      !result.sources.length &&
-      Array.isArray(failed) &&
-      engines.every((name) => failed.some((entry) => Array.isArray(entry) && entry[0] === name))
-    )
-      throw new AiWebProviderError();
-    return result;
+    const lookup = async (selected: string[], deadline = signal) => {
+      const payload = record(await this.json(await this.response(url.href, deadline)));
+      const result = parseSearxResults(payload, images, limit, images && photoRequested(query));
+      const failed = payload['unresponsive_engines'];
+      if (
+        !result.sources.length &&
+        Array.isArray(failed) &&
+        selected.every((name) => failed.some((entry) => Array.isArray(entry) && entry[0] === name))
+      )
+        throw new AiWebProviderError();
+      return result;
+    };
+    if (!googleNews || /только\s+(?:в\s+)?(?:google|гугл)|google news only/iu.test(query))
+      return lookup(engines);
+    let failed = false;
+    try {
+      // Reserve time for a publisher search within the same 18 second deadline.
+      const news = await lookup(engines, AbortSignal.any([signal, AbortSignal.timeout(8500)]));
+      if (news.sources.length) return news;
+    } catch (error) {
+      if (
+        signal.aborted ||
+        !(
+          error instanceof AiWebProviderError ||
+          error instanceof TypeError ||
+          (error instanceof Error && error.name === 'TimeoutError')
+        )
+      )
+        throw error;
+      failed = true;
+    }
+    // Keep requests inside the configured search service and only use publisher links
+    // from the normal domain-filtered result pipeline.
+    const general = ['bing', 'duckduckgo'];
+    url.searchParams.set('engines', general.join(','));
+    url.searchParams.set('categories', 'general');
+    url.searchParams.set(
+      'q',
+      topic.replace(/(?:google|гугл\p{L}*)[-\s]+(?:новост\p{L}*|news)/giu, '').trim() + ' новости',
+    );
+    url.searchParams.set('time_range', 'day');
+    const alternative = await lookup(general);
+    if (failed && !alternative.sources.length) throw new AiWebProviderError();
+    return {
+      ...alternative,
+      sources: alternative.sources.map((source) => ({
+        ...source,
+        snippet: (NEWS_FALLBACK + source.snippet).slice(0, 1200),
+      })),
+    };
   }
   async weather(
     cityInput: string,

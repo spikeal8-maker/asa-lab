@@ -2068,6 +2068,97 @@ test('history title uses the full row until actions appear on hover or keyboard 
   await expect(rename).toHaveCSS('opacity', '0');
 });
 
+for (const width of [390, 1440]) {
+  test(
+    'Polza media in chat confirms once, uses a scoped image for 3D and resumes video at ' + width,
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await fixture(page);
+      const jobs: Record<string, unknown>[] = [];
+      const orders: Record<string, unknown>[] = [];
+      const models = ['image', 'video', '3d'].map((kind) => ({
+        kind,
+        id: 'polza/' + kind,
+        label: 'Test ' + kind,
+        source: kind === '3d' ? 'image_url' : 'prompt',
+        limit: 1024,
+        defaults: {},
+      }));
+      await page.route('**/api/ai/media/models', (route) => route.fulfill({ json: models }));
+      await page.route('https://cdn.example.org/**', (route) =>
+        route.fulfill({
+          contentType: 'image/png',
+          body: Buffer.from(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+            'base64',
+          ),
+        }),
+      );
+      await page.route(/\/api\/ai\/threads\/[^/]+\/media(?:\/[^/]+\/status)?$/, (route) => {
+        const request = route.request();
+        if (request.url().endsWith('/status')) {
+          Object.assign(jobs.at(-1)!, {
+            status: 'completed',
+            url: 'https://cdn.example.org/out.mp4',
+          });
+        } else if (request.method() === 'POST') {
+          const order = request.postDataJSON();
+          orders.push(order);
+          const model = models.find((m) => m.id === order.model)!;
+          jobs.push({
+            ...order,
+            kind: model.kind,
+            label: model.label,
+            createdAt: new Date().toISOString(),
+            ...(model.kind === 'video'
+              ? { status: 'processing' }
+              : {
+                  status: 'completed',
+                  url: 'https://cdn.example.org/out.' + (model.kind === 'image' ? 'png' : 'glb'),
+                }),
+          });
+        }
+        return route.fulfill({ json: jobs });
+      });
+      await page.goto('/#/ai');
+      const menu = page.locator('details.chat-tools-menu');
+      const order = page.getByRole('button', { name: 'Создать · платно' });
+      const dialog = page.getByRole('dialog', { name: 'Генерация Polza' });
+      await page.getByRole('textbox', { name: 'Сообщение ИИ' }).fill('Рыжий кот');
+      await menu.locator('summary').click();
+      await menu.getByRole('button', { name: 'Изображение · Polza' }).click();
+      await expect(dialog.getByRole('textbox')).toHaveValue('Рыжий кот');
+      expect(orders).toHaveLength(0);
+      await order.click();
+      await expect(page.getByRole('img', { name: 'Рыжий кот' })).toBeVisible();
+      await page.getByRole('button', { name: 'Создать 3D' }).click();
+      await expect(dialog.getByRole('combobox').last()).toHaveValue(String(orders[0].requestId));
+      await order.click();
+      await expect(page.locator('.ai-media-entry a').last()).toHaveAttribute(
+        'href',
+        'https://cdn.example.org/out.glb',
+      );
+      expect(orders[1]).toMatchObject({
+        model: 'polza/3d',
+        sourceId: orders[0].requestId,
+        prompt: '',
+      });
+      await menu.locator('summary').click();
+      await menu.getByRole('button', { name: 'Видео · Polza' }).click();
+      await dialog.getByRole('textbox').fill('Кот играет с мячом');
+      await order.click();
+      await page.getByRole('button', { name: 'Проверить статус' }).click();
+      await expect(page.locator('.ai-media-entry video')).toHaveAttribute(
+        'src',
+        'https://cdn.example.org/out.mp4',
+      );
+      await expectChatFits(page);
+      expect(orders).toHaveLength(3);
+      expect(new Set(orders.map((j) => j.requestId)).size).toBe(3);
+    },
+  );
+}
+
 test('AI composer keeps one centered input and shows only real attachment tools', async ({
   page,
 }) => {
@@ -2096,8 +2187,8 @@ test('AI composer keeps one centered input and shows only real attachment tools'
   await expect(tools.getByRole('button', { name: 'Фото и файлы' })).toBeVisible();
   await expect(tools.getByRole('button', { name: /Поиск в интернете/ })).toBeDisabled();
   await expect(tools.getByRole('button', { name: 'Изображение', exact: true })).toBeDisabled();
-  await expect(tools.getByRole('button', { name: 'Видео', exact: true })).toBeDisabled();
-  await expect(tools).toContainText('Скоро');
+  await expect(tools.getByRole('button', { name: /Видео|Polza/ })).toHaveCount(0);
+  await expect(tools).not.toContainText('Скоро');
   await page.getByRole('textbox', { name: 'Сообщение ИИ' }).click();
   await expect(tools).not.toHaveAttribute('open', '');
   await page.getByLabel('Выбрать файлы для ИИ').setInputFiles({

@@ -38,6 +38,31 @@ afterEach(async () => {
   host.remove();
   vi.unstubAllGlobals();
 });
+it('separately publishes a compatible paid model and preserves text and other media preferences', async () => {
+  const mesh = {
+    ...item,
+    id: 'polza/tripo3d/h3.1',
+    label: 'Tripo',
+    kind: '3d',
+    vision: false,
+    media: { source: 'prompt', limit: 1024 },
+  };
+  const data = { ...catalog, mediaKinds: [], items: [{ ...item, selected: true }, mesh] };
+  vi.mocked(call).mockResolvedValue({ ok: true, status: 200, data });
+  await act(async () =>
+    root.render(createElement(AdminPolzaCatalog, { kind: '3d', onAccessDenied: vi.fn() })),
+  );
+  const box = host.querySelectorAll<HTMLInputElement>('input[type=checkbox]');
+  expect(box).toHaveLength(2);
+  await act(async () => box[0]!.click());
+  await act(async () => box[1]!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>('.asa-polza-primary')!.click());
+  expect(JSON.parse(String(vi.mocked(call).mock.calls.at(-1)?.[1]?.body))).toEqual({
+    version: 4,
+    ids: [item.id, mesh.id],
+    mediaKinds: ['3d'],
+  });
+});
 it('shows Vision, preserves explicit selected IDs and sends no paid chat request when selecting models', async () => {
   const dirty = vi.fn();
   vi.mocked(call).mockResolvedValue({ ok: true, status: 200, data: catalog });

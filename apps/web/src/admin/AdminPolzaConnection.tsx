@@ -207,7 +207,7 @@ export function AdminPolzaConnection({
             {config.textConfigurationVersion !== undefined ? (
               <label
                 className="asa-polza-key asa-polza-hourly"
-                title="Общий лимит платных текстовых запросов всех облачных провайдеров. Ноль отключает платные запросы."
+                title="Общий лимит платных запросов к облачным моделям, включая изображения, видео и 3D Polza. Ноль отключает платные запросы."
               >
                 <span>Запросов в час</span>
                 <input
