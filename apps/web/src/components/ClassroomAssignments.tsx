@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { reviewTarget, useAssignmentProgress } from '../learning/classroom-delivery';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   api,
   type ClassroomAssignment,
@@ -71,10 +72,16 @@ function libraryShape(assignment: ClassroomAssignment): LibraryAssignment {
 export function ClassroomAssignments({
   classroomId,
   archived,
+  onChanged,
+  onReview,
+  focusAssignmentId,
   onOpenProject,
 }: {
   readonly classroomId: string;
   readonly archived: boolean;
+  readonly onChanged: () => void;
+  readonly onReview: (assignmentId: string, seatId: string) => void;
+  readonly focusAssignmentId?: string | null;
   readonly onOpenProject: (projectId: string, moduleKey: string) => void;
 }): JSX.Element {
   const [items, setItems] = useState<ClassroomAssignment[] | null>(null);
@@ -83,18 +90,58 @@ export function ClassroomAssignments({
   /** Какое задание правим той же формой. null — пишем новое. */
   const [editing, setEditing] = useState<LibraryAssignment | null>(null);
   const [open, setOpen] = useState<ClassroomAssignment | null>(null);
-  const [progress, setProgress] = useState<ClassroomAssignmentProgress[] | null>(null);
+  const focusedAssignment = useRef<string | null>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!focusAssignmentId) {
+      focusedAssignment.current = null;
+      return;
+    }
+    if (!items || focusedAssignment.current === focusAssignmentId) return;
+    const match = items.find((item) => item.id === focusAssignmentId);
+    if (match) {
+      focusedAssignment.current = focusAssignmentId;
+      setOpen(match);
+    }
+  }, [focusAssignmentId, items]);
+  const openId = open?.id;
+  useEffect(() => {
+    if (openId && openId === focusAssignmentId) back.current?.focus();
+  }, [openId, focusAssignmentId]);
+  const { progress, progressError, retryProgress } = useAssignmentProgress(
+    classroomId,
+    open?.id ?? null,
+  );
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const request = useRef(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState<ClassroomAssignmentProgress | null>(null);
   const time = useSchoolTime();
 
   const reload = useCallback(async () => {
+    const revision = ++request.current;
     const result = await api.listClassroomAssignments(classroomId);
-    setItems(result.ok ? result.data.items : []);
+    if (revision !== request.current) return;
+    if (!result.ok) {
+      setLoadError(result.error.message || 'Не удалось загрузить задания.');
+      setItems(null);
+      setOpen(null);
+      return;
+    }
+    setLoadError(null);
+    setItems(result.data.items);
+    setOpen((current) =>
+      current ? (result.data.items.find((item) => item.id === current.id) ?? null) : null,
+    );
   }, [classroomId]);
 
   useEffect(() => {
     void reload();
+    return () => {
+      request.current += 1;
+    };
   }, [reload]);
 
   useEffect(() => {
@@ -107,20 +154,11 @@ export function ClassroomAssignments({
     });
   }, []);
 
-  useEffect(() => {
-    if (!open) {
-      setProgress(null);
-      return;
-    }
-    let cancelled = false;
-    setProgress(null);
-    void api.classroomAssignmentProgress(classroomId, open.id).then((result) => {
-      if (!cancelled) setProgress(result.ok ? result.data.items : []);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [classroomId, open]);
+  function refreshAfterChange() {
+    onChanged();
+    retryProgress();
+    void reload();
+  }
 
   const moduleName = (key: string): string =>
     modules.find((entry) => entry.moduleKey === key)?.displayName ?? key;
@@ -157,13 +195,7 @@ export function ClassroomAssignments({
             ? `Задание «${draft.title}» сохранено.`
             : `Задание «${draft.title}» выдано классу.`,
         );
-        await reload();
-        if (open) {
-          const fresh = await api.listClassroomAssignments(classroomId);
-          if (fresh.ok) {
-            setOpen(fresh.data.items.find((item) => item.id === open.id) ?? null);
-          }
-        }
+        refreshAfterChange();
         return null;
       }}
     />
@@ -172,7 +204,16 @@ export function ClassroomAssignments({
   if (open) {
     return (
       <section className="classroom-tab-panel">
-        <button type="button" className="classroom-back" onClick={() => setOpen(null)}>
+        <button
+          type="button"
+          ref={back}
+          className="classroom-back"
+          onClick={() => {
+            setOpen(null);
+            if (focusAssignmentId)
+              window.location.hash = `/classrooms/${encodeURIComponent(classroomId)}`;
+          }}
+        >
           ← Все задания
         </button>
         <div className="assignment-detail-heading">
@@ -181,7 +222,7 @@ export function ClassroomAssignments({
             <button
               type="button"
               className="btn-secondary"
-              disabled={archived}
+              disabled={archived || busy}
               onClick={() => {
                 setEditing(libraryShape(open));
                 setCreating(true);
@@ -190,32 +231,44 @@ export function ClassroomAssignments({
               Изменить задание
             </button>
           ) : (
-            <p>
-              Опубликованный материал закреплён. Условия и аудитория этого назначения — ниже;
-              содержание редактируется отдельной версией в библиотеке.
-            </p>
+            <p>Ученики работают с выданной версией. Новую версию можно подготовить в библиотеке.</p>
           )}
           <p>
-            {moduleName(open.moduleKey)}
-            {open.dueAt ? ` · срок ${time.date(open.dueAt)}` : ''}
-            {open.status === 'closed' ? ' · закрыто' : ''}
+            {[
+              moduleName(open.moduleKey),
+              open.dueAt ? 'Срок ' + time.dateTime(open.dueAt) : 'Без срока',
+              open.status === 'closed' ? 'Закрыто' : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </p>
         </div>
         {/* Тот же вид, что видит ученик: преподаватель проверяет по тому же
             тексту, который читал ребёнок, а не по своей версии вёрстки. */}
         <AssignmentView assignment={open} />
         {open.audienceType ? (
-          <LearningConditions classroomId={classroomId} assignmentId={open.id} />
+          <LearningConditions
+            classroomId={classroomId}
+            assignmentId={open.id}
+            onChanged={refreshAfterChange}
+          />
         ) : null}
         {open.audienceType ? (
           <LearningAudience
             classroomId={classroomId}
             assignmentId={open.id}
-            onChanged={() => void reload()}
+            onChanged={refreshAfterChange}
           />
         ) : null}
 
-        {progress === null ? (
+        {progressError ? (
+          <p role="alert">
+            {progressError}{' '}
+            <button type="button" className="btn-secondary" onClick={retryProgress}>
+              Повторить
+            </button>
+          </p>
+        ) : progress === null ? (
           <p role="status">Загружаем…</p>
         ) : (
           <ul className="assignment-progress" data-testid="assignment-progress">
@@ -246,13 +299,12 @@ export function ClassroomAssignments({
                 </span>
                 {/* The picture first. Launching an editor to answer "is this
                     finished" thirty times is not marking, it is waiting. */}
-                {row.projectId ? (
+                {reviewTarget(row) ? (
                   <button
                     type="button"
                     className="btn-secondary"
                     onClick={() => {
-                      if (row.canonicalState?.activityRunId)
-                        window.location.hash = `/classrooms/${classroomId}?assignment=${open.id}&learner=${row.seatId}`;
+                      if (reviewTarget(row) === 'journal') onReview(open.id, row.seatId);
                       else setPreviewing(row);
                     }}
                   >
@@ -292,11 +344,7 @@ export function ClassroomAssignments({
             {...(archived
               ? { readOnly: true as const }
               : {
-                  onGraded: () => {
-                    void api.classroomAssignmentProgress(classroomId, open.id).then((result) => {
-                      if (result.ok) setProgress(result.data.items);
-                    });
-                  },
+                  onGraded: refreshAfterChange,
                 })}
           />
         ) : null}
@@ -310,7 +358,7 @@ export function ClassroomAssignments({
       <div className="assignment-heading">
         <div>
           <h2>Задания класса</h2>
-          <p>Каждый ученик получает свою копию работы. Прогресс виден сразу.</p>
+          <p>Откройте задание, чтобы увидеть ответы учеников и проверить работы.</p>
         </div>
       </div>
 
@@ -320,7 +368,19 @@ export function ClassroomAssignments({
         </p>
       ) : null}
 
-      {items === null ? (
+      {actionError ? (
+        <p role="alert" className="form-error">
+          {actionError}
+        </p>
+      ) : null}
+      {loadError ? (
+        <p role="alert">
+          {loadError}{' '}
+          <button type="button" className="btn-secondary" onClick={() => void reload()}>
+            Повторить
+          </button>
+        </p>
+      ) : items === null ? (
         <p role="status">Загружаем задания…</p>
       ) : items.length === 0 ? (
         <div className="classroom-roster-empty">
@@ -353,6 +413,7 @@ export function ClassroomAssignments({
                   <span className="assignment-row-sample is-empty" aria-hidden="true" />
                 )}
                 <button
+                  disabled={busy}
                   type="button"
                   className="assignment-title"
                   onClick={() => setOpen(assignment)}
@@ -371,12 +432,12 @@ export function ClassroomAssignments({
                   {' · '}Работают: {assignment.startedCount} · Сдали: {assignment.submittedCount}
                 </span>
                 <span className="assignment-due">
-                  {assignment.dueAt ? `Срок ${time.date(assignment.dueAt)}` : 'Без срока'}
+                  {assignment.dueAt ? `Срок ${time.dateTime(assignment.dueAt)}` : 'Без срока'}
                 </span>
                 <button
                   type="button"
                   className="btn-secondary"
-                  disabled={archived}
+                  disabled={archived || busy}
                   onClick={() => {
                     if (assignment.audienceType) {
                       setOpen(assignment);
@@ -391,21 +452,27 @@ export function ClassroomAssignments({
                 <button
                   type="button"
                   className="btn-secondary"
-                  disabled={archived}
+                  disabled={archived || busy}
                   onClick={async () => {
+                    setBusy(true);
+                    setNotice(null);
+                    setActionError(null);
                     const next = assignment.status === 'open' ? 'closed' : 'open';
                     const result = await api.setClassroomAssignmentStatus(
                       classroomId,
                       assignment.id,
                       next,
                     );
-                    if (result.ok) {
+                    setBusy(false);
+                    if (!result.ok)
+                      setActionError(result.error.message || 'Не удалось изменить статус задания.');
+                    else {
                       setNotice(
                         next === 'closed'
                           ? 'Задание закрыто. Начатые работы останутся у учеников.'
                           : 'Задание снова открыто.',
                       );
-                      await reload();
+                      refreshAfterChange();
                     }
                   }}
                 >
@@ -415,7 +482,7 @@ export function ClassroomAssignments({
                   type="button"
                   className="assignment-remove"
                   aria-label={`Удалить задание ${assignment.title}`}
-                  disabled={archived}
+                  disabled={archived || busy}
                   onClick={async () => {
                     if (
                       !window.confirm(
@@ -423,10 +490,16 @@ export function ClassroomAssignments({
                       )
                     )
                       return;
+                    setBusy(true);
+                    setNotice(null);
+                    setActionError(null);
                     const result = await api.deleteClassroomAssignment(classroomId, assignment.id);
-                    if (result.ok) {
+                    setBusy(false);
+                    if (!result.ok)
+                      setActionError(result.error.message || 'Не удалось удалить задание.');
+                    else {
                       setNotice(`Задание «${assignment.title}» удалено.`);
-                      await reload();
+                      refreshAfterChange();
                     }
                   }}
                 >

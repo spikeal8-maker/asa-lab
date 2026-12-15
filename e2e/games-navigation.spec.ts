@@ -381,6 +381,8 @@ test('Chess entry buttons start the selected mode and preserve it after reload',
   const board = page.getByTestId('asa-chess-board');
   for (const square of ['e2', 'e4', 'e7', 'e5'])
     await board.locator(`[data-square="${square}"]`).click();
+  await expect(page.getByLabel('Ходы партии')).toContainText('e5');
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
   await expect
     .poll(() => (state.documents['old-chess'] as { moves: unknown[] }).moves.length)
     .toBe(2);
@@ -394,14 +396,17 @@ test('Chess entry buttons start the selected mode and preserve it after reload',
   expect(state.documents['old-chess']).toMatchObject({ mode: 'computer', bot: { level: 1 } });
   await page.getByTestId('asa-chess-board').locator('[data-square="e2"]').click();
   await page.getByTestId('asa-chess-board').locator('[data-square="e4"]').click();
+  const firstPair = page.getByLabel('Ходы партии').getByRole('listitem').first();
+  await expect(firstPair).toHaveText(/^1\.\s*e4\s*\S+/, { timeout: 15_000 });
+  const played = await firstPair.textContent();
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
   await expect
-    .poll(() => (state.documents['old-chess'] as { moves: unknown[] }).moves.length, {
-      timeout: 15000,
-    })
+    .poll(() => (state.documents['old-chess'] as { moves: unknown[] }).moves.length)
     .toBe(2);
 
   await page.reload();
   await expect(page.getByTestId('asa-chess-board')).toBeVisible();
+  await expect(firstPair).toHaveText(played!);
   await expect(page.getByLabel('Профиль соперника')).toContainText('Росток ASA');
   expect(state.errors).toEqual([]);
 });

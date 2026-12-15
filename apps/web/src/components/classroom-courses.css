@@ -62,7 +62,7 @@
 
 .classroom-course-assign {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(190px, 0.65fr) auto;
+  grid-template-columns: minmax(200px, 1fr) minmax(190px, 0.65fr);
   gap: 10px;
   align-items: end;
   padding: 11px 12px;
@@ -96,12 +96,70 @@
   font-size: 12px;
 }
 
-.classroom-course-assign .portal-create-button {
+.classroom-course-confirm .portal-create-button {
   min-height: 36px;
   padding-inline: 13px;
   white-space: nowrap;
 }
 
+.classroom-course-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  font-size: 14px;
+}
+.classroom-courses .learning-assign-field {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+.classroom-courses .learning-assign-field label {
+  overflow-wrap: anywhere;
+}
+.classroom-course-detail
+  :is(.classroom-course-section, .classroom-course-lesson, .classroom-practice) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.classroom-course-detail .lesson-activity-block:has(.classroom-practice) {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.classroom-practice {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  background: #f3f8fb;
+  border: 1px solid #d5e5ee;
+  border-radius: 10px;
+}
+.classroom-practice > small {
+  color: #45616f;
+}
+.classroom-course-detail .classroom-course-assignment-summary {
+  flex-wrap: wrap;
+}
+.classroom-course-detail .classroom-course-assignment-summary button {
+  min-height: 40px;
+  font-size: 13px;
+}
+.classroom-course-detail
+  :is(.classroom-course-assignment-summary span, .classroom-course-material-summary) {
+  font-size: 13px;
+}
+@container classroom (max-width: 600px) {
+  .classroom-course-detail .classroom-course-section,
+  .classroom-courses .classroom-course-assign {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .classroom-course-confirm .portal-create-button {
+    width: 100%;
+    min-height: 44px;
+  }
+}
 .classroom-course-hint {
   margin: -6px 0 0;
   color: var(--ink-muted);
@@ -321,7 +379,7 @@
     grid-template-columns: minmax(0, 1fr) minmax(180px, 0.7fr);
   }
 
-  .classroom-course-assign .portal-create-button {
+  .classroom-course-confirm .portal-create-button {
     grid-column: 1 / -1;
     justify-self: end;
   }
@@ -345,7 +403,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .classroom-course-assign .portal-create-button {
+  .classroom-course-confirm .portal-create-button {
     grid-column: auto;
     width: 100%;
   }

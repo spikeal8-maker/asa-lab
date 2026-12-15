@@ -301,6 +301,16 @@ export function ThreeDEditor({ projectId, onBack, user }: ThreeDEditorProps): JS
             <span>{controller.requiresSignIn ? 'Сессия завершена' : 'Сохранение прервано'}</span>
             <strong>{controller.requiresSignIn ? 'Войти снова' : 'Повторить'}</strong>
           </button>
+        ) : controller.saveState === 'dirty' ? (
+          <button
+            type="button"
+            className="asa3d-save-state save-dirty"
+            onClick={controller.saveNow}
+            aria-label="Сохранить проект"
+            title={`${SAVE_LABELS.dirty}. Автосохранение раз в минуту`}
+          >
+            Сохранить
+          </button>
         ) : (
           <span className={`asa3d-save-state save-${controller.saveState}`}>
             {controller.saveState === 'saved' && <CheckIcon />}

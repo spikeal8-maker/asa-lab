@@ -123,6 +123,7 @@ test('teacher class and individual controls govern real offline games and direct
     await board.locator('[data-square="e2"]').click();
     await board.locator('[data-square="e4"]').click();
     await expect(board.locator('[data-square="e4"]')).toHaveAttribute('data-piece', 'white-pawn');
+    await learner.getByRole('button', { name: 'Сохранить', exact: true }).click();
     const savedGames = await learner.request.get('/api/projects?scope=personal&module=chess');
     expect(savedGames.status(), await savedGames.text()).toBe(200);
     const chessId = (await savedGames.json()).items[0].id as string;
@@ -183,6 +184,7 @@ test('teacher class and individual controls govern real offline games and direct
       'b4',
     );
     await expect(checkersBoard).toHaveAttribute('data-orientation', 'dark');
+    await learner.getByRole('button', { name: 'Сохранить', exact: true }).click();
     await expect
       .poll(
         async () => {

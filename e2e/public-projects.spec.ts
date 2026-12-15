@@ -895,6 +895,7 @@ test('real 3D editor creates the Project and its raster, then UI publication sho
     { timeout: 30_000 },
   );
   await page.getByRole('button', { name: 'Параллелепипед', exact: true }).click();
+  await page.getByRole('button', { name: 'Сохранить проект', exact: true }).click();
   await expect(viewport).toHaveAttribute('data-selected-node-id', /box-/);
   const saved = await savedResponse;
   expect(saved.status()).toBe(200);

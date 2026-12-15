@@ -1921,16 +1921,21 @@ test('class projects and learner profile show full-width project covers in a wra
       const coverBox = (await picture.boundingBox())!;
       const otherBox = (await cards.nth(1).boundingBox())!;
       const titleBox = (await card.locator('.classroom-work-card-title').boundingBox())!;
-      await picture.hover();
+      const previewBox = (await opener.boundingBox())!;
+      // The editor is a separate, persistent action below the work. A touch
+      // user must see it without hovering or covering the student's picture.
+      await expect(editor).toBeVisible();
       await expect(editor).toHaveCSS('opacity', '1');
       const editorBox = (await editor.boundingBox())!;
       expect(coverBox.width).toBeGreaterThanOrEqual(cardBox.width - 2);
-      expect(coverBox.height).toBeGreaterThan(cardBox.height / 2);
+      expect(Math.abs(coverBox.height - (coverBox.width * 3) / 4)).toBeLessThanOrEqual(1);
+      expect(coverBox.height).toBeGreaterThan(previewBox.height / 2);
       expect(coverBox.y + coverBox.height).toBeLessThanOrEqual(titleBox.y);
-      expect(editorBox.y).toBeGreaterThanOrEqual(coverBox.y);
-      expect(editorBox.y + editorBox.height).toBeLessThanOrEqual(coverBox.y + coverBox.height);
+      expect(editorBox.y).toBeGreaterThanOrEqual(previewBox.y + previewBox.height);
+      expect(editorBox.y + editorBox.height).toBeLessThanOrEqual(cardBox.y + cardBox.height);
       expect(editorBox.x).toBeGreaterThanOrEqual(coverBox.x);
       expect(editorBox.x + editorBox.width).toBeLessThanOrEqual(coverBox.x + coverBox.width);
+      expect(editorBox.width).toBeGreaterThanOrEqual(cardBox.width - 2);
       expect(editorBox.height).toBeGreaterThanOrEqual(44);
       const brokenWords = await card
         .locator('strong')

@@ -50,6 +50,119 @@ const completed = (content = 'OK') => ({
   usage: { prompt_tokens: 4, completion_tokens: 1 },
 });
 
+describe('llama.cpp search answers', () => {
+  const toolResults = [
+    {
+      call: { name: 'web_search' as const, arguments: { query: 'news' } },
+      content: '{"sources":[{"pageText":"article"}]}',
+    },
+  ];
+  const markup =
+    delta({ content: ' \n<too' }) +
+    delta({ content: 'l_call>\n<function=web_search>private</function></tool_call>' });
+  const end = finish() + usage + 'data: [DONE]\n\n';
+
+  it('uses the same evidence for one text-only correction without sending XML to the chat', async () => {
+    const outputs = [markup, delta({ content: 'Статья прочитана.' })];
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(outputs.shift() + end));
+    const onDelta = vi.fn();
+    const onInferenceStart = vi.fn();
+    const reply = await streamLlamaCppText(
+      args(fetchImpl, { toolResults, onDelta, onInferenceStart }),
+    );
+    expect(reply).toMatchObject({
+      text: 'Статья прочитана.',
+      stopped: false,
+      usage: { inputTokens: 400004, outputTokens: 10 },
+    });
+    expect(onDelta.mock.calls).toEqual([['Статья прочитана.']]);
+    expect(onInferenceStart).toHaveBeenCalledTimes(2);
+    const retry = JSON.parse(String(fetchImpl.mock.calls[1]?.[1]?.body));
+    expect(retry.tools).toBeUndefined();
+    expect(retry.messages.at(-1)).toMatchObject({ role: 'tool', content: toolResults[0]!.content });
+    expect(JSON.stringify(retry)).not.toContain('private');
+  });
+  it('stops after one correction and keeps both usage receipts', async () => {
+    const fetchImpl = vi.fn(async () => new Response(markup + end));
+    const onDelta = vi.fn();
+    await expect(
+      streamLlamaCppText(args(fetchImpl, { toolResults, onDelta })),
+    ).rejects.toMatchObject({
+      code: 'ai_llamacpp_response_empty',
+      partialText: '',
+      usage: { inputTokens: 400004, outputTokens: 10 },
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(onDelta).not.toHaveBeenCalled();
+  });
+  it('does not retry or publish tool syntax from an interrupted stream', async () => {
+    const fetchImpl = vi.fn(async () => new Response(markup));
+    const onDelta = vi.fn();
+    await expect(
+      streamLlamaCppText(args(fetchImpl, { toolResults, onDelta })),
+    ).rejects.toMatchObject({
+      code: 'ai_llamacpp_interrupted',
+      partialText: '',
+    });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(onDelta).not.toHaveBeenCalled();
+  });
+  it('respects output limits and leaves file proposals to the native file loop', async () => {
+    const limited = vi.fn(
+      async () => new Response(markup + finish('length') + usage + 'data: [DONE]\n\n'),
+    );
+    await expect(streamLlamaCppText(args(limited, { toolResults }))).rejects.toMatchObject({
+      code: 'ai_output_limit',
+      partialText: '',
+    });
+    expect(limited).toHaveBeenCalledOnce();
+    const writing = vi.fn(async () => new Response(markup + end));
+    await expect(
+      streamLlamaCppText(args(writing, { toolResults, tools: workingFileTools() })),
+    ).rejects.toMatchObject({
+      code: 'ai_tool_call_invalid',
+      partialText: '',
+    });
+    expect(writing).toHaveBeenCalledOnce();
+  });
+  it('never retries a cancelled answer or exposes its buffered markup', async () => {
+    const controller = new AbortController();
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(stream) {
+              stream.enqueue(new TextEncoder().encode(markup));
+            },
+            pull(stream) {
+              controller.abort();
+              stream.close();
+            },
+          }),
+        ),
+    );
+    const onDelta = vi.fn();
+    await expect(
+      streamLlamaCppText(args(fetchImpl, { toolResults, signal: controller.signal, onDelta })),
+    ).resolves.toMatchObject({ text: '', stopped: true });
+    expect(onDelta).not.toHaveBeenCalled();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+  it('keeps ordinary answers, including quoted examples and partial prefix matches', async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(
+          delta({ content: '<to' }) + delta({ content: 'pic> Пример <tool_call>' }) + end,
+        ),
+    );
+    const onDelta = vi.fn();
+    const reply = await streamLlamaCppText(args(fetchImpl, { toolResults, onDelta }));
+    expect(reply.text).toBe('<topic> Пример <tool_call>');
+    expect(onDelta.mock.calls.flat().join('')).toBe(reply.text);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+});
+
 describe('llama.cpp endpoint and DNS boundary', () => {
   it('cancels a stalled DNS lookup without opening a socket', async () => {
     const abort = new AbortController();

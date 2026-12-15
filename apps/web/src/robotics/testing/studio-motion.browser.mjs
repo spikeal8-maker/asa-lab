@@ -1,4 +1,5 @@
 /* global document,console,process */
+import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 import { resolve } from 'node:path';
@@ -258,6 +259,64 @@ try {
       document.querySelector('.studio-example-serial pre')?.textContent.includes('65\n66\n67'),
     );
     await button('Пауза').click();
+    await button('Сбросить').click();
+    await p.setViewportSize({ width: 1440, height: 900 });
+    await nav('Поле');
+    const cube = (id, xMeters) => ({
+      id,
+      kind: 'box',
+      label: id,
+      widthMeters: 0.15,
+      depthMeters: 0.15,
+      heightMeters: 0.15,
+      massKg: 0.08,
+      xMeters,
+      yMeters: 2.5,
+      headingRadians: 0,
+      contactFrictionCoefficient: 0.5,
+      slidingFrictionCoefficient: 0.3,
+      restitution: 0,
+    });
+    const field = {
+      widthMeters: 5,
+      heightMeters: 5,
+      gridMeters: 0.3,
+      tiles: { sizeMeters: 0.3, enabled: true },
+      surface: 'wood',
+      floorMarks: [],
+      obstacles: [],
+      balls: [],
+      bodies: [cube('base', 2.0), cube('top', 3.0)],
+    };
+    await p.getByLabel('Файл JSON поля', { exact: true }).setInputFiles({
+      name: 'stack.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(
+        JSON.stringify({
+          format: 'asa-lab/robotics-field/v1',
+          physicsProfile: 'rigid-body-3d-v1',
+          field,
+        }),
+      ),
+    });
+    await button('Сверху').first().click();
+    await p
+      .locator('#robotics-panel-field [data-scene-key="body:top"]:not([data-vector-handle])')
+      .first()
+      .click();
+    const support = p.getByRole('combobox', { name: 'Поставить на' });
+    await support.selectOption('base');
+    const height = p.getByLabel('Низ над полем', { exact: true });
+    assert.equal(await height.inputValue(), '150');
+
+    await button('Перспектива').first().click();
+    await p.setViewportSize({ width: 390, height: 844 });
+    await support.waitFor();
+    await support.selectOption(':floor');
+    assert.equal(await height.inputValue(), '0');
+    await support.selectOption('base');
+    assert.equal(await height.inputValue(), '150');
+    console.log('PASS desktop and mobile stack placement and removal');
     assert.deepEqual(errors, []);
     console.log('PASS live EV3 fork, speed selection, readings and mobile field + robot + blocks');
   } catch (e) {

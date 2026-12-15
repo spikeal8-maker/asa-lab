@@ -61,6 +61,7 @@ import {
 import {
   createRoboticsWorldState,
   measureRoboticsDistance,
+  worldForSavedField,
   parseRoboticsWorldDocument,
   type RoboticsDistanceMeasurement,
   type RoboticsWorldState,
@@ -1272,7 +1273,7 @@ export function RobotFieldEditor({
       const next = importRoboticsField(sourceWorld, source);
       if (
         !window.confirm(
-          'Заменить только размеры, рисунки и предметы поля из JSON? Электроника, код и конструкция робота останутся прежними.',
+          'Загрузить поле из JSON с его размерами, предметами и режимом 3D, если он задан? Электроника, код и конструкция робота останутся прежними.',
         )
       )
         return;
@@ -2397,9 +2398,11 @@ export function RobotFieldEditor({
       <span className="robotics-visually-hidden" data-testid="robotics-physics-mode">
         {!extended
           ? 'Прежняя модель'
-          : getRoboticsPhysicsMode(world) === 'dynamic'
-            ? 'Динамика 2D'
-            : 'Учебный'}
+          : getRoboticsPhysicsMode(world) === 'spatial'
+            ? 'Динамика 3D'
+            : getRoboticsPhysicsMode(world) === 'dynamic'
+              ? 'Динамика 2D'
+              : 'Учебный'}
       </span>
       {toolbarHost ? createPortal(toolbar, toolbarHost) : toolbar}
       {error && !observation ? (
@@ -2830,7 +2833,11 @@ export function RobotFieldEditor({
                 savedFields={studioFields?.saved}
                 save={studioFields?.save}
                 apply={(scene, task) => {
-                  if (task ? !studioFields?.load(task, scene) : !commit({ ...world, ...scene }))
+                  if (
+                    task
+                      ? !studioFields?.load(task, scene)
+                      : !commit({ ...worldForSavedField(world, scene.field), ...scene })
+                  )
                     return false;
                   resetPointerMode();
                   clearTrace();

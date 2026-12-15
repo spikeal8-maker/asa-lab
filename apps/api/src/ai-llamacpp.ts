@@ -6,6 +6,7 @@ import { BlockList, isIP } from 'node:net';
 import { Readable } from 'node:stream';
 import { AI_MAX_ANSWER_CHARS, AI_MAX_OUTPUT_TOKENS } from './ai-generation-limits.js';
 import {
+  addNativeUsage,
   parseNativeToolBatch,
   type NativeToolCall,
   type NativeToolDefinition,
@@ -984,6 +985,13 @@ async function completion(args: LlamaCppStreamArgs, stream: boolean): Promise<Ll
   let release: (() => void) | undefined;
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let text = '';
+  // Some llama.cpp templates emit a second search as XML in content. Hold just
+  // the possible opening marker across SSE chunks. Never interpret it as a call.
+  let checkingPrefix = !!args.toolResults?.some(({ call }) =>
+    ['web_search', 'read_page', 'image_search'].includes(call.name),
+  );
+  let toolMarkup = false;
+  let markerStart = 0;
   let usage: AiProviderUsage | undefined;
   try {
     const localQueue = queue(baseUrl);
@@ -1058,7 +1066,13 @@ async function completion(args: LlamaCppStreamArgs, stream: boolean): Promise<Ll
       if (typeof delta.content === 'string') {
         const next = delta.content.slice(0, AI_MAX_ANSWER_CHARS - text.length);
         text += next;
-        if (next) args.onDelta(next);
+        if (next && checkingPrefix) {
+          const start = text.slice(markerStart).trimStart();
+          markerStart = text.length - start.length;
+          toolMarkup = start.startsWith('<tool_call>');
+          checkingPrefix = !toolMarkup && '<tool_call>'.startsWith(start);
+          if (!checkingPrefix && !toolMarkup) args.onDelta(text);
+        } else if (next && !toolMarkup) args.onDelta(next);
       }
       if (delta.reasoning_content != null && typeof delta.reasoning_content !== 'string')
         throw invalid();
@@ -1132,10 +1146,11 @@ async function completion(args: LlamaCppStreamArgs, stream: boolean): Promise<Ll
       }
       if (buffer.length > MAX_FRAME) throw invalid();
     }
+    const reachedLimit = text.length >= AI_MAX_ANSWER_CHARS;
+    if (toolMarkup || checkingPrefix) text = '';
     if (args.signal.aborted) return { text, stopped: true, ...(usage ? { usage } : {}) };
     if (timeout.aborted) throw transportFailure(null, timeout);
-    if (text.length >= AI_MAX_ANSWER_CHARS)
-      return { text, stopped: true, ...(usage ? { usage } : {}) };
+    if (reachedLimit) return { text, stopped: true, ...(usage ? { usage } : {}) };
     if (!done || !finish)
       throw new LlamaCppError(
         'ai_llamacpp_interrupted',
@@ -1152,6 +1167,14 @@ async function completion(args: LlamaCppStreamArgs, stream: boolean): Promise<Ll
       );
     const toolCalls =
       finish === 'tool_calls' ? parsedCalls(calls, args.tools ?? [], reasoning, usage) : undefined;
+    if (toolMarkup && !toolCalls?.length && finish === 'stop')
+      throw new LlamaCppError(
+        'ai_llamacpp_tool_markup',
+        503,
+        'Вместо ответа получена разметка инструмента.',
+        '',
+        usage,
+      );
     if (!text.trim() && !toolCalls?.length && finish !== 'length')
       throw new LlamaCppError(
         'ai_llamacpp_response_empty',
@@ -1165,6 +1188,7 @@ async function completion(args: LlamaCppStreamArgs, stream: boolean): Promise<Ll
       ...(toolCalls ? { toolCalls } : {}),
     };
   } catch (error) {
+    if (toolMarkup || checkingPrefix) text = '';
     if (args.signal.aborted) return { text, stopped: true, ...(usage ? { usage } : {}) };
     const failure =
       reader && !timeout.aborted && !(error instanceof LlamaCppError)
@@ -1186,7 +1210,40 @@ async function completion(args: LlamaCppStreamArgs, stream: boolean): Promise<Ll
   }
 }
 
-export const streamLlamaCppText = (args: LlamaCppStreamArgs): Promise<LlamaCppTextResult> =>
-  completion(args, true);
+export async function streamLlamaCppText(args: LlamaCppStreamArgs): Promise<LlamaCppTextResult> {
+  try {
+    return await completion(args, true);
+  } catch (error) {
+    if (!(error instanceof LlamaCppError) || error.code !== 'ai_llamacpp_tool_markup') throw error;
+    // File proposals already have their own bounded, schema-checked recovery.
+    if (args.tools?.some((t) => t.function.name !== 'read_page'))
+      throw new LlamaCppError('ai_tool_call_invalid', 503, error.message, '', error.usage);
+    if (args.signal.aborted)
+      return { text: '', stopped: true, ...(error.usage ? { usage: error.usage } : {}) };
+    try {
+      const answer = await completion(
+        {
+          ...args,
+          tools: [],
+          instructions:
+            args.instructions +
+            '\nПоиск завершён. Больше не вызывай инструменты. Дай обычный текстовый ответ по уже полученным источникам без служебной разметки. Если материала за запрошенный период нет, скажи об этом прямо. Не выдумывай факты или ссылки.',
+        },
+        true,
+      );
+      return { ...answer, usage: addNativeUsage(error.usage, answer.usage) };
+    } catch (retry) {
+      if (!(retry instanceof LlamaCppError)) throw retry;
+      const markup = retry.code === 'ai_llamacpp_tool_markup';
+      throw new LlamaCppError(
+        markup ? 'ai_llamacpp_response_empty' : retry.code,
+        retry.status,
+        markup ? 'Модель не смогла составить ответ по найденным источникам.' : retry.message,
+        retry.partialText,
+        addNativeUsage(error.usage, retry.usage),
+      );
+    }
+  }
+}
 export const generateLlamaCppText = (args: LlamaCppStreamArgs): Promise<LlamaCppTextResult> =>
   completion(args, false);

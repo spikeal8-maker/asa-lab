@@ -9,6 +9,7 @@ import {
 } from '../api';
 import { seatAvatar } from '../creator-portal/default-avatars';
 import { AssignmentView } from './AssignmentView';
+import { reviewTarget, useAssignmentProgress } from '../learning/classroom-delivery';
 import { LessonBlocks } from './LessonBlocks';
 import { LearningAudience } from './LearningAudience';
 import { classroomWorkScope, WorkPreview } from './WorkPreview';
@@ -48,10 +49,18 @@ function assignmentShape(
 export function ClassroomCourses({
   classroomId,
   archived,
+  onChanged,
+  onReview,
   onOpenProject,
 }: {
   readonly classroomId: string;
   readonly archived: boolean;
+  readonly onChanged: () => void;
+  readonly onReview: (
+    assignmentId: string,
+    seatId: string,
+    lesson: { courseRun: string; lesson: string },
+  ) => void;
   readonly onOpenProject: (projectId: string, moduleKey: string) => void;
 }): JSX.Element {
   const [runs, setRuns] = useState<ClassroomCourseRun[] | null>(null);
@@ -61,7 +70,8 @@ export function ClassroomCourses({
   const [dueAt, setDueAt] = useState('');
   const [audienceType, setAudienceType] = useState<'whole_class' | 'named_learners'>('whole_class');
   const [seatIds, setSeatIds] = useState<string[]>([]);
-  const [students, setStudents] = useState<{ id: string; displayLabel: string }[]>([]);
+  const [students, setStudents] = useState<{ id: string; displayLabel: string }[] | null>(null);
+  const selectedSeats = useMemo(() => new Set(seatIds), [seatIds]);
   const deliveryRequest = useRef<{ payload: string; id: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -71,61 +81,117 @@ export function ClassroomCourses({
   useEffect(() => {
     if (destination.courseRun) setOpenRunId(destination.courseRun);
   }, [destination.courseRun]);
-  const [reviewLessonId, setReviewLessonId] = useState<string | null>(null);
-  const [progress, setProgress] = useState<ClassroomAssignmentProgress[] | null>(null);
+  const [reviewId, setReviewId] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState<ClassroomAssignmentProgress | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [libraryError, setLibraryError] = useState<string | null>(null);
+  const [rosterError, setRosterError] = useState<string | null>(null);
+  const [loadingOptions, setLoadingOptions] = useState(true);
+  const [optionsRevision, setOptionsRevision] = useState(0);
+  const [rosterRevision, setRosterRevision] = useState(0);
+  const assigning = !archived && courses.length > 0 && (assignOpen ?? runs?.length === 0);
+  const openRun = runs?.find((run) => run.id === openRunId) ?? null;
+  const needsRoster = assigning && audienceType === 'named_learners' && !openRun;
+  const generation = useRef(0);
   const time = useSchoolTime();
 
   const reload = useCallback(async () => {
+    const revision = ++generation.current;
     const result = await api.listClassroomCourseRuns(classroomId);
-    setRuns(result.ok ? result.data.items : []);
-    if (!result.ok) setError(result.error.message);
-  }, [classroomId]);
-
-  useEffect(() => {
-    void api.listClassroomRoster(classroomId).then((result) => {
-      if (result.ok)
-        setStudents(
-          result.data.items.filter((student) => ['active', 'issued'].includes(student.status)),
-        );
-      else setError(result.error.message);
-    });
-    void Promise.all([reload(), api.listCourses()]).then(([, available]) => {
-      if (!available.ok) return;
-      const published = available.data.items.filter(
-        (course) => course.publishedVersion !== null && course.archivedAt === null,
-      );
-      setCourses(published);
-      setCourseId((current) => current || published[0]?.id || '');
-    });
-  }, [reload]);
-
-  const openRun = runs?.find((run) => run.id === openRunId) ?? null;
-  const review = useMemo(() => {
-    if (!openRun || !reviewLessonId) return null;
-    for (const section of openRun.sections) {
-      const lesson = section.lessons.find((entry) => entry.id === reviewLessonId);
-      if (lesson) return lesson;
-    }
-    return null;
-  }, [openRun, reviewLessonId]);
-
-  useEffect(() => {
-    if (!openRun || !review?.classroomAssignmentId) {
-      setProgress(null);
+    if (revision !== generation.current) return;
+    if (!result.ok) {
+      setRuns(null);
+      setLoadError(result.error.message || 'Не удалось загрузить курсы класса.');
       return;
     }
-    let cancelled = false;
-    setProgress(null);
-    void api
-      .classroomAssignmentProgress(classroomId, review.classroomAssignmentId)
-      .then((result) => {
-        if (!cancelled) setProgress(result.ok ? result.data.items : []);
-      });
+    setLoadError(null);
+    setRuns(result.data.items);
+  }, [classroomId]);
+  useEffect(() => {
+    void reload();
     return () => {
-      cancelled = true;
+      generation.current += 1;
     };
-  }, [classroomId, openRun, review]);
+  }, [reload]);
+
+  useEffect(() => {
+    let active = true;
+    setLoadingOptions(true);
+    void api.listCourses().then((available) => {
+      if (!active) return;
+      setLoadingOptions(false);
+      setLibraryError(
+        available.ok
+          ? null
+          : available.error.message || 'Не удалось загрузить опубликованные курсы.',
+      );
+      const published = available.ok
+        ? available.data.items.filter(
+            (course) => course.publishedVersion !== null && course.archivedAt === null,
+          )
+        : [];
+      setCourses(published);
+      setCourseId((current) =>
+        published.some((course) => course.id === current) ? current : (published[0]?.id ?? ''),
+      );
+    });
+    return () => {
+      active = false;
+    };
+  }, [classroomId, optionsRevision]);
+
+  useEffect(() => {
+    setStudents(null);
+    setRosterError(null);
+    if (!needsRoster) return;
+    let active = true;
+    void api.listClassroomRoster(classroomId).then((roster) => {
+      if (!active) return;
+      if (!roster.ok) {
+        setRosterError(roster.error.message || 'Не удалось загрузить список учеников.');
+        return;
+      }
+      const eligible = roster.data.items.filter((student) =>
+        ['active', 'issued'].includes(student.status),
+      );
+      const eligibleIds = new Set(eligible.map((student) => student.id));
+      setStudents(eligible);
+      setSeatIds((ids) => ids.filter((id) => eligibleIds.has(id)));
+    });
+    return () => {
+      active = false;
+    };
+  }, [classroomId, needsRoster, rosterRevision]);
+
+  const returnLesson = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (!openRunId || openRunId !== destination.courseRun || !destination.lesson || reviewId)
+      return;
+    const target = returnLesson.current;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: 'center' });
+  }, [destination.courseRun, destination.lesson, openRunId, openRun?.id, reviewId]);
+  const review = useMemo(() => {
+    if (!openRun || !reviewId) return null;
+    for (const section of openRun.sections) {
+      for (const lesson of section.lessons) {
+        if (lesson.classroomAssignmentId === reviewId) return { lesson, practice: null };
+        const practice = lesson.practices?.find((item) => item.classroomAssignmentId === reviewId);
+        if (practice) return { lesson, practice };
+      }
+    }
+    return null;
+  }, [openRun, reviewId]);
+  const { progress, progressError, retryProgress } = useAssignmentProgress(
+    classroomId,
+    review ? reviewId : null,
+  );
+
+  function refreshAfterChange() {
+    onChanged();
+    retryProgress();
+    void reload();
+  }
 
   async function assign(): Promise<void> {
     if (!courseId || busy) return;
@@ -137,26 +203,28 @@ export function ClassroomCourses({
     setBusy(true);
     setError(null);
     const selected = courses.find((course) => course.id === courseId);
-    if (!selected?.publishedVersion || (audienceType === 'named_learners' && !seatIds.length)) {
+    if (
+      !selected?.publishedVersion ||
+      (audienceType === 'named_learners' && (!students || !seatIds.length))
+    ) {
       setError('Выберите опубликованный курс и учеников.');
       setBusy(false);
       return;
     }
-    const payload = JSON.stringify({
-      courseId,
-      version: selected.publishedVersion,
-      dueAt,
+    // Use the same normalized fields for retry identity and the outgoing
+    // request. Hidden selections cannot change a whole-class delivery.
+    const delivery = {
+      versionNumber: selected.publishedVersion,
       audienceType,
-      seatIds: [...seatIds].sort(),
-    });
+      seatIds: audienceType === 'whole_class' ? [] : [...selectedSeats].sort(),
+      timeZone: date.timeZone,
+    };
+    const payload = JSON.stringify([classroomId, courseId, date.instant, delivery]);
     if (deliveryRequest.current?.payload !== payload)
       deliveryRequest.current = { payload, id: crypto.randomUUID() };
     const result = await api.assignCourseToClassroom(classroomId, courseId, date.instant, {
-      versionNumber: selected.publishedVersion,
-      audienceType,
-      seatIds: audienceType === 'whole_class' ? [] : seatIds,
+      ...delivery,
       requestId: deliveryRequest.current.id,
-      timeZone: date.timeZone,
     });
     setBusy(false);
     if (!result.ok) {
@@ -169,15 +237,41 @@ export function ClassroomCourses({
         ? `Назначение курса «${selected?.title ?? 'Курс'}» подтверждено.`
         : `Курс «${selected?.title ?? 'Курс'}» · v${result.data.versionNumber} назначен классу.`,
     );
-    await reload();
+    onChanged();
+    setAssignOpen(false);
     setOpenRunId(result.data.runId);
+    await reload();
   }
 
-  if (openRun && review) {
-    const assignment = assignmentShape(openRun, review);
+  if (loadError)
+    return (
+      <section className="classroom-courses">
+        {notice ? <p role="status">{notice}</p> : null}
+        <p role="alert">
+          {loadError}{' '}
+          <button type="button" className="btn-secondary" onClick={() => void reload()}>
+            Повторить
+          </button>
+        </p>
+      </section>
+    );
+
+  if (openRun && review && reviewId) {
+    const assignment = review.practice
+      ? {
+          ...assignmentShape(openRun, review.lesson),
+          id: reviewId,
+          assignmentId: reviewId,
+          title: review.practice.title,
+          moduleKey: review.practice.moduleKey ?? review.practice.kind,
+          brief: null,
+          goal: null,
+          sampleImage: null,
+        }
+      : assignmentShape(openRun, review.lesson);
     return (
       <section className="classroom-course-detail">
-        <button type="button" className="classroom-back" onClick={() => setReviewLessonId(null)}>
+        <button type="button" className="classroom-back" onClick={() => setReviewId(null)}>
           ← К курсу
         </button>
         <div className="assignment-detail-heading">
@@ -187,8 +281,19 @@ export function ClassroomCourses({
             {openRun.dueAt ? ` · срок ${time.date(openRun.dueAt)}` : ''}
           </p>
         </div>
-        <AssignmentView assignment={assignment} />
-        {progress === null ? (
+        {review.practice ? (
+          <p>Урок «{review.lesson.title}»</p>
+        ) : (
+          <AssignmentView assignment={assignment} />
+        )}
+        {progressError ? (
+          <p role="alert">
+            {progressError}{' '}
+            <button className="btn-secondary" type="button" onClick={retryProgress}>
+              Повторить
+            </button>
+          </p>
+        ) : progress === null ? (
           <p role="status">Загружаем работы…</p>
         ) : (
           <ul className="assignment-progress" data-testid="course-assignment-progress">
@@ -214,13 +319,16 @@ export function ClassroomCourses({
                         ? `Работает с ${time.dateTime(row.startedAt)}`
                         : 'Не открывал')}
                 </span>
-                {row.projectId ? (
+                {reviewTarget(row) ? (
                   <button
                     type="button"
                     className="btn-secondary"
                     onClick={() => {
-                      if (row.canonicalState?.activityRunId)
-                        window.location.hash = `/classrooms/${classroomId}?assignment=${assignment.id}&learner=${row.seatId}`;
+                      if (reviewTarget(row) === 'journal')
+                        onReview(assignment.id, row.seatId, {
+                          courseRun: openRun.id,
+                          lesson: review.lesson.id,
+                        });
                       else setPreviewing(row);
                     }}
                   >
@@ -259,14 +367,7 @@ export function ClassroomCourses({
             {...(archived
               ? { readOnly: true as const }
               : {
-                  onGraded: () => {
-                    if (!review.classroomAssignmentId) return;
-                    void api
-                      .classroomAssignmentProgress(classroomId, review.classroomAssignmentId)
-                      .then((result) => {
-                        if (result.ok) setProgress(result.data.items);
-                      });
-                  },
+                  onGraded: refreshAfterChange,
                 })}
           />
         ) : null}
@@ -280,10 +381,18 @@ export function ClassroomCourses({
         <LearningAudience
           classroomId={classroomId}
           courseRunId={openRun.id}
-          onChanged={() => void reload()}
+          onChanged={refreshAfterChange}
         />
         <div className="classroom-course-detail-head">
-          <button type="button" className="classroom-back" onClick={() => setOpenRunId(null)}>
+          <button
+            type="button"
+            className="classroom-back"
+            onClick={() => {
+              setOpenRunId(null);
+              if (destination.courseRun)
+                window.location.hash = `/classrooms/${encodeURIComponent(classroomId)}`;
+            }}
+          >
             ← Все курсы
           </button>
           <div>
@@ -300,13 +409,15 @@ export function ClassroomCourses({
             disabled={archived || busy}
             onClick={async () => {
               setBusy(true);
+              setNotice(null);
+              setError(null);
               const next = openRun.status === 'open' ? 'closed' : 'open';
               const result = await api.setClassroomCourseRunStatus(classroomId, openRun.id, next);
               setBusy(false);
               if (result.ok) {
                 setNotice(next === 'closed' ? 'Курс закрыт.' : 'Курс снова открыт.');
-                await reload();
-              }
+                refreshAfterChange();
+              } else setError(result.error.message || 'Не удалось изменить статус курса.');
             }}
           >
             {openRun.status === 'open' ? 'Закрыть курс' : 'Открыть курс'}
@@ -317,6 +428,11 @@ export function ClassroomCourses({
             {notice}
           </p>
         ) : null}
+        {error ? (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        ) : null}
         {openRun.sections.map((section) => (
           <section key={section.id} className="classroom-course-section">
             <div>
@@ -325,14 +441,64 @@ export function ClassroomCourses({
             </div>
             <ol>
               {section.lessons.map((lesson) => (
-                <li key={lesson.id} className="classroom-course-lesson">
+                <li
+                  key={lesson.id}
+                  className="classroom-course-lesson"
+                  ref={lesson.id === destination.lesson ? returnLesson : undefined}
+                  tabIndex={-1}
+                >
                   <span className="classroom-course-lesson-kind">
                     {lesson.kind === 'assignment' ? 'Практика' : 'Материал'}
                   </span>
                   <div>
                     <strong>{lesson.title}</strong>
                     {lesson.summary ? <p>{lesson.summary}</p> : null}
-                    <LessonBlocks blocks={lesson.blocks} legacyContent={lesson.content} compact />
+                    <LessonBlocks
+                      blocks={lesson.blocks}
+                      legacyContent={lesson.content}
+                      compact
+                      renderActivity={(block) => {
+                        const matches = lesson.practices?.filter(
+                          (item) =>
+                            item.blockId === block.id &&
+                            item.learningActivityVersionId === block.learningActivityVersionId,
+                        );
+                        const practice = matches?.length === 1 ? matches[0] : null;
+                        if (!practice)
+                          return <span>Не удалось определить задание этой практики.</span>;
+                        const label =
+                          practice.kind === 'essay'
+                            ? 'Письменный ответ'
+                            : practice.kind === 'file'
+                              ? 'Файловый ответ'
+                              : practice.kind === 'quiz'
+                                ? 'Тест'
+                                : 'Проект';
+                        return (
+                          <div className="classroom-practice" data-testid="teacher-course-practice">
+                            <small>{label}</small>
+                            <strong>{practice.title}</strong>
+                            <div className="classroom-course-assignment-summary">
+                              <span>
+                                Начали {practice.startedCount} из {lesson.seatCount} · Сдали{' '}
+                                {practice.submittedCount}
+                              </span>
+                              {practice.classroomAssignmentId ? (
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  onClick={() => setReviewId(practice.classroomAssignmentId)}
+                                >
+                                  Проверить работы
+                                </button>
+                              ) : (
+                                <span>Для этой практики нет однозначной связи с работой.</span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      }}
+                    />
                     {lesson.kind === 'assignment' ? (
                       <div className="classroom-course-assignment-summary">
                         <span>
@@ -342,14 +508,15 @@ export function ClassroomCourses({
                         <button
                           type="button"
                           className="btn-secondary"
-                          onClick={() => setReviewLessonId(lesson.id)}
+                          disabled={!lesson.classroomAssignmentId}
+                          onClick={() => setReviewId(lesson.classroomAssignmentId)}
                         >
                           Проверить работы
                         </button>
                       </div>
                     ) : (
                       <div className="classroom-course-material-summary">
-                        Пройдено: {lesson.completedCount} из {lesson.seatCount}
+                        Материал прочитали {lesson.completedCount} из {lesson.seatCount}
                       </div>
                     )}
                   </div>
@@ -374,16 +541,27 @@ export function ClassroomCourses({
           type="button"
           className="btn-secondary"
           disabled={archived || courses.length === 0}
-          onClick={() =>
-            setAssignOpen((value) => !(value ?? (courses.length > 0 && runs?.length === 0)))
-          }
-          aria-expanded={assignOpen ?? (courses.length > 0 && runs?.length === 0)}
+          onClick={() => setAssignOpen(!assigning)}
+          aria-expanded={assigning}
         >
-          Добавить курс
+          {assigning ? 'Свернуть форму' : 'Добавить курс'}
         </button>
       </div>
 
-      {courses.length > 0 && (assignOpen ?? runs?.length === 0) ? (
+      {libraryError ? (
+        <p role="alert">
+          {libraryError}{' '}
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={loadingOptions}
+            onClick={() => setOptionsRevision((value) => value + 1)}
+          >
+            Повторить
+          </button>
+        </p>
+      ) : null}
+      {assigning ? (
         <>
           <div className="classroom-course-assign">
             <label>
@@ -411,14 +589,6 @@ export function ClassroomCourses({
                 onChange={(event) => setDueAt(event.target.value)}
               />
             </label>
-            <button
-              type="button"
-              className="portal-create-button"
-              disabled={archived || busy || !courseId}
-              onClick={() => void assign()}
-            >
-              {busy ? 'Назначаем…' : 'Назначить курс'}
-            </button>
           </div>
           <fieldset disabled={busy || archived} className="learning-assign-field">
             <legend>Аудитория курса</legend>
@@ -440,47 +610,89 @@ export function ClassroomCourses({
               />{' '}
               Выбранные ученики
             </label>
-            {audienceType === 'named_learners'
-              ? students.map((student) => (
-                  <label key={student.id}>
-                    <input
-                      type="checkbox"
-                      checked={seatIds.includes(student.id)}
-                      onChange={(event) =>
-                        setSeatIds((ids) =>
-                          event.target.checked
-                            ? [...ids, student.id]
-                            : ids.filter((id) => id !== student.id),
-                        )
-                      }
-                    />
-                    {student.displayLabel}
-                  </label>
-                ))
-              : null}
+            {needsRoster && rosterError ? (
+              <span role="alert">
+                {rosterError}{' '}
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setRosterRevision((value) => value + 1)}
+                >
+                  Повторить
+                </button>
+              </span>
+            ) : needsRoster && !students ? (
+              <span role="status">Загружаем список учеников…</span>
+            ) : needsRoster && students?.length === 0 ? (
+              <span>В классе пока нет учеников для назначения.</span>
+            ) : needsRoster && students ? (
+              students.map((student) => (
+                <label key={student.id}>
+                  <input
+                    type="checkbox"
+                    checked={selectedSeats.has(student.id)}
+                    onChange={(event) =>
+                      setSeatIds((ids) =>
+                        event.target.checked
+                          ? [...ids, student.id]
+                          : ids.filter((id) => id !== student.id),
+                      )
+                    }
+                  />
+                  {student.displayLabel}
+                </label>
+              ))
+            ) : null}
           </fieldset>
           <p className="classroom-course-hint">
             Срок указан по времени {Intl.DateTimeFormat().resolvedOptions().timeZone}. Назначается
             опубликованная версия курса.
           </p>
+          <div className="classroom-course-confirm">
+            <span>
+              {audienceType === 'whole_class'
+                ? 'Весь класс, включая новых учеников'
+                : `Выбрано учеников: ${seatIds.length}`}
+            </span>
+            <button
+              type="button"
+              className="portal-create-button"
+              disabled={
+                archived ||
+                busy ||
+                loadingOptions ||
+                !courseId ||
+                (audienceType === 'named_learners' &&
+                  (!students || !seatIds.length || !!rosterError))
+              }
+              onClick={() => void assign()}
+            >
+              {busy ? 'Назначаем…' : 'Назначить курс'}
+            </button>
+          </div>
         </>
       ) : null}
-      {courses.length === 0 && Boolean(runs?.length) ? (
+      {!loadingOptions && !libraryError && courses.length === 0 && Boolean(runs?.length) ? (
         <p className="classroom-course-hint">
           Сначала опубликуйте курс в разделе «Курсы и задания».
         </p>
       ) : null}
       {notice ? <p className="notice-success">{notice}</p> : null}
-      {error ? <p className="form-error">{error}</p> : null}
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
 
       {runs === null ? (
         <p role="status">Загружаем курсы…</p>
-      ) : runs.length === 0 ? (
+      ) : runs.length === 0 &&
+        (assigning || loadingOptions || libraryError) ? null : runs.length === 0 ? (
         <div className="classroom-roster-empty">
           <h3>Курсов пока нет</h3>
           <p>
             {courses.length
-              ? 'Выберите курс и учеников в форме назначения.'
+              ? 'Нажмите «Добавить курс», чтобы выбрать курс и учеников.'
               : 'Опубликуйте первый курс в разделе «Курсы и задания».'}
           </p>
           {!courses.length ? (
@@ -509,7 +721,8 @@ export function ClassroomCourses({
                       {run.status === 'closed' ? <em>закрыт</em> : null}
                     </span>
                     <small>
-                      {lessonCount} уроков · начали {run.startedCount} · сдали {run.submittedCount}
+                      Уроков: {lessonCount} · Начали: {run.startedCount} · Сдали хотя бы одну
+                      работу: {run.submittedCount}
                     </small>
                   </span>
                   <span>{run.dueAt ? `До ${time.date(run.dueAt)}` : 'Без срока'}</span>

@@ -573,6 +573,13 @@ describe('E1-FIX-11D3b Course Activity block materialization', () => {
     expect(published).toMatchObject({ result_code: 'ok', version_number: 1 });
 
     const { classroom, seat } = await classroomWithSeat();
+    // Another issued seat must not inflate a named audience.
+    await admin.query(
+      `INSERT INTO classroom_student_seats
+      (tenant_id,classroom_id,display_label,login_handle,normalized_login_handle,safe_mode,status,created_by)
+      VALUES($1,$2,'Observer',$3,$3,true,'issued',$4)`,
+      [author.tenantId, classroom, `observer-${++sequence}`, author.teacherId],
+    );
     const requestId = `d3b:course:assign:${++sequence}`;
     const assigned = await assignCourseRun(courseId, classroom, seat, requestId);
     expect(assigned).toMatchObject({ result_code: 'ok', reused: false });
@@ -612,6 +619,42 @@ describe('E1-FIX-11D3b Course Activity block materialization', () => {
       blockB.versionId,
     ]);
     expect(materialized.every((row) => row.source_course_lesson_id === runLesson.id)).toBe(true);
+    const teacherRead = 'SELECT * FROM learning_teacher_course_progress($1,$2)';
+    const teacher = await inTenant(author, (client) =>
+      client.query(teacherRead, [accountId, classroom]),
+    );
+    expect(teacher.rows).toEqual([
+      expect.objectContaining({
+        lesson_id: runLesson.id,
+        audience_count: 1,
+        read_count: 0,
+        learners_started: 0,
+        learners_submitted: 0,
+        practices: materialized.map((row) =>
+          expect.objectContaining({
+            blockId: row.source_course_block_id,
+            learningActivityVersionId: row.learning_activity_version_id,
+            classroomAssignmentId: row.source_classroom_assignment_id,
+            startedCount: 0,
+            submittedCount: 0,
+          }),
+        ),
+      }),
+    ]);
+    const journal = await inTenant(author, (client) =>
+      client.query('SELECT * FROM learning_gradebook_course_columns($1,$2)', [
+        accountId,
+        classroom,
+      ]),
+    );
+    expect(journal.rows.map((row) => row.assignment_id).sort()).toEqual(
+      materialized.map((row) => row.source_classroom_assignment_id).sort(),
+    );
+    const stranger = await identityFor(outsider);
+    const denied = await inTenant(outsider, (client) =>
+      client.query(teacherRead, [stranger.account_id, classroom]),
+    );
+    expect(denied.rows).toEqual([]);
     expect(new Set(materialized.map((row) => row.id)).size).toBe(2);
     expect(new Set(materialized.map((row) => row.source_classroom_assignment_id)).size).toBe(2);
     expect(
@@ -703,6 +746,16 @@ describe('E1-FIX-11D3b Course Activity block materialization', () => {
       ]),
     );
     expect(marked.rows[0].result_code).toBe('ok');
+
+    const readOnly = await inTenant(author, (client) =>
+      client.query('SELECT * FROM learning_teacher_course_progress($1,$2)', [accountId, classroom]),
+    );
+    expect(readOnly.rows[0]).toMatchObject({
+      audience_count: 1,
+      read_count: 1,
+      learners_started: 1,
+      learners_submitted: 0,
+    });
 
     const completion = async () =>
       (
