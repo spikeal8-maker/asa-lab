@@ -41,7 +41,7 @@ afterEach(async () => {
   vi.useRealTimers();
   window.localStorage.clear();
 });
-async function mount() {
+async function mount(withButtons = false) {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   vi.stubGlobal('requestAnimationFrame', () => 1);
   vi.stubGlobal('cancelAnimationFrame', () => undefined);
@@ -54,6 +54,20 @@ async function mount() {
   };
   initial = addComponentToDocument(initial, 'resistor-axial', { x: 100, y: 100 }, 'r1').document;
   initial = addComponentToDocument(initial, 'resistor-axial', { x: 200, y: 100 }, 'r2').document;
+  if (withButtons) {
+    initial = addComponentToDocument(
+      initial,
+      'button-tactile-6mm',
+      { x: 100, y: 200 },
+      'in1',
+    ).document;
+    initial = addComponentToDocument(
+      initial,
+      'button-tactile-6mm',
+      { x: 200, y: 200 },
+      'in3',
+    ).document;
+  }
   vi.spyOn(api, 'me').mockResolvedValue({
     ok: true,
     status: 200,
@@ -134,6 +148,45 @@ describe('mobile component properties disclosure with the production controller'
     expect(disclosure().getAttribute('aria-expanded')).toBe('false');
     expect(document.activeElement).toBe(disclosure());
     expect(controller.selectedComponent!.id).toBe('r1');
+  });
+  it('holds independent motor buttons across selection until released or stopped without saving the press', async () => {
+    // Exercise actual runtime overrides. The worker does not need to advance time here.
+    vi.stubGlobal(
+      'Worker',
+      class {
+        postMessage() {}
+        terminate() {}
+      },
+    );
+    await mount(true);
+    const hold = () => host.querySelector<HTMLButtonElement>('[data-testid="button-hold"]');
+    const select = async (id: string) => {
+      await act(async () => controller.selectComponent(id));
+      if (disclosure().getAttribute('aria-expanded') === 'false')
+        await act(async () => disclosure().click());
+    };
+    const states = () =>
+      controller
+        .document!.components.filter((c) => c.kind === 'button')
+        .map((c) => c.state === true);
+    await select('in1');
+    expect(hold()).toBeNull();
+    await act(async () => controller.toggleSimulation());
+    expect(controller.simulationRunning).toBe(true);
+    expect(hold()).not.toBeNull();
+    await act(async () => hold()!.click());
+    expect(states()).toEqual([true, false]);
+    await select('in3');
+    await act(async () => hold()!.click());
+    expect(states()).toEqual([true, true]);
+    await select('in1');
+    expect(hold()!.textContent).toContain('Отпустить');
+    await act(async () => hold()!.click());
+    expect(states()).toEqual([false, true]);
+    await act(async () => controller.toggleSimulation());
+    expect(hold()).toBeNull();
+    expect(states()).toEqual([false, false]);
+    expect(api.saveDraft).not.toHaveBeenCalled();
   });
   it('does not commit an empty invalid value and folds on a different selection', async () => {
     await mount();

@@ -1604,6 +1604,17 @@ export function WorkbenchInspector({
                   </p>
                 </fieldset>
               ) : null}
+              {c.selectedComponent.kind === 'button' && c.simulationRunning ? (
+                <button
+                  type="button"
+                  className="workbench-momentary-button"
+                  data-testid="button-hold"
+                  title="Для управления несколькими кнопками. При остановке симуляции все кнопки отпустятся."
+                  onClick={() => c.setSelectedState(c.selectedComponent?.state !== true)}
+                >
+                  {c.selectedComponent.state === true ? 'Отпустить' : 'Оставить нажатой'}
+                </button>
+              ) : null}
               {c.selectedComponent.kind === 'button' && stateOpen ? (
                 <fieldset className="workbench-state-controls workbench-contact-controls">
                   <legend>Состояние тактовой кнопки</legend>
