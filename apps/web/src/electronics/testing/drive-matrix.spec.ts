@@ -123,6 +123,39 @@ it('independent forward/reverse and brake on each channel with no external resis
   }
 });
 
+it('starts both TT shafts from one fresh 4×AA pack when the second button follows spin-up', () => {
+  const doc = parse(
+    driveDocument({
+      supply: ['fresh-4'],
+      controls: 'buttons',
+      motors: ['gearmotor', 'gearmotor'],
+      mask: 0,
+    }),
+  );
+  // A single running circuit, including the input changes and actual rotor inertia.
+  const session = createElectronicsAdvanceSession(doc, {
+    requestedHorizonMicroseconds: 750_000,
+    inputEvents: [
+      { atMicroseconds: 100, targetId: 'button1', operation: 'state', payload: true },
+      { atMicroseconds: 600_100, targetId: 'button3', operation: 'state', payload: true },
+    ],
+  });
+  try {
+    let frame = session.step();
+    for (let i = 0; !frame && i < 10000; i++) frame = session.step();
+    if (frame?.executionStatus !== 'ready') throw Error(JSON.stringify(frame?.diagnostics));
+    const result = frame.observation;
+    expect(result.quality.passed).toBe(true);
+    for (const id of ['m0', 'm1'])
+      expect(result.components.find((c) => c.componentId === id)!.outputRpm).toBeGreaterThan(200);
+    expect(
+      result.diagnostics.some((d) => d.severity === 'error' || d.code === 'l298n_logic_supply'),
+    ).toBe(false);
+  } finally {
+    session.dispose();
+  }
+});
+
 it('reopens an existing single jumper circuit and persists an explicit bare-input selection', () => {
   const doc = driveDocument({
     supply: ['battery-9v'],

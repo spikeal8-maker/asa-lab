@@ -1,3 +1,4 @@
+import type { SimulationResult } from '@asa-lab/electronics';
 import type { SolveResult } from '../api';
 import type {
   ElectronicsSimulationWorkerResponse,
@@ -141,7 +142,7 @@ export function simulationFailureMessage(failure: SimulationFailure): Simulation
 }
 
 export function circuitStateMessage(
-  result: SolveResult,
+  result: SolveResult | SimulationResult,
   previous?: SimulationStatusMessage | null,
 ): SimulationStatusMessage | null {
   if (!result.solved && result.status !== 'invalid') return null;

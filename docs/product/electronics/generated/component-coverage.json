@@ -10,7 +10,7 @@
     "inspectorProfilePath": "apps/web/src/electronics/component-information.ts",
     "inspectorProfileSha256": "703d733155a79817781cd97ca7b9034b4ba315c1479ff6e19901005ad630acd6",
     "helpContentPath": "apps/web/src/electronics/component-help-content.ts",
-    "helpContentSha256": "d825fb0e9aec48b530592282a6ccbfa9f1582f5e8eb8e5680ed8272add5fbfa3",
+    "helpContentSha256": "bdbdd62f27d974d42fd7454fc0bcb2cd7050625d2934653f86e985edcaeb347e",
     "componentInformationTestPath": "apps/web/src/electronics/testing/component-information.spec.ts",
     "componentInformationTestSha256": "ccb21a5621bf1e55b690a97c14eaaad71a5bf0e9e16948320d2cfe19055c41c3",
     "browserEvidencePath": "e2e/electronics-simulation.spec.ts",
