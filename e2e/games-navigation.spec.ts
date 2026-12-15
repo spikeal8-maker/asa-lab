@@ -842,6 +842,33 @@ test('Chess and Checkers keep a stationary home screen free of access and leader
 }) => {
   await fixture(page);
   await page.clock.install();
+  await page.route('**/api/games/chess/access', (route) =>
+    route.fulfill({
+      json: {
+        player: { playerId: 'fixture-player', displayAlias: 'Ваш игрок' },
+        allowed: true,
+        reason: 'allowed',
+        scopes: ['platform'],
+      },
+    }),
+  );
+  const leader = {
+    alias: 'Лис',
+    me: false,
+    wins: 4,
+    games: 5,
+    score: 4,
+    rank: 1,
+    seed: 'fixture-player',
+  };
+  await page.route('**/api/games/champions/*?*', (route) =>
+    route.fulfill({
+      json: {
+        leaders: [leader],
+        self: { ...leader, me: true, alias: 'Мой игрок', rank: 2 },
+      },
+    }),
+  );
   for (const name of ['Шахматы', 'Шашки']) {
     await page.goto('/#/games');
     await page.getByRole('button', { name: 'Играть: ' + name, exact: true }).click();
@@ -851,7 +878,8 @@ test('Chess and Checkers keep a stationary home screen free of access and leader
       if (/\/api\/games\/(?:champions\/|(?:chess|checkers)\/access)/.test(req.url()))
         urls.push(req.url());
     };
-    await page.waitForLoadState('networkidle');
+    // A hash navigation can already be idle before the first ranking request.
+    await expect(page.getByRole('button', { name: /Место 1 · Лис/ })).toBeVisible();
     page.on('request', watch);
     await page.clock.fastForward(601000);
     await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
