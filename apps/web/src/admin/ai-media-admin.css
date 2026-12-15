@@ -1,4 +1,28 @@
 /* Compact administrative surfaces for new media modalities; no simulated controls. */
+.asa-polza-media-switch {
+  display: grid;
+  gap: 5px;
+  margin-block: 8px 12px;
+}
+.asa-polza-media-switch label,
+.asa-polza-media-tabs {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.asa-polza-media-tabs button {
+  font: inherit;
+  padding: 7px 12px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid #8794ab55;
+  border-radius: 10px;
+}
+.asa-polza-media-tabs button[aria-pressed='true'] {
+  background: #09679b;
+  color: white;
+}
 .asa-ai-integration-panel {
   display: grid;
   gap: 14px;

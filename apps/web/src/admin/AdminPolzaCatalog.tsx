@@ -11,8 +11,10 @@ interface Model {
   active: boolean;
   selected: boolean;
   catalogMonth?: string | null;
+  media?: { source: string; limit: number } | null;
 }
 interface Catalog {
+  mediaKinds?: string[];
   version: number;
   credentialCurrent: boolean;
   checkedAt: string | null;
@@ -23,12 +25,14 @@ const GROUP_TABS = {
   image: 'Изображения',
   stt: 'Транскрибация',
   video: 'Видео',
+  '3d': '3D',
 } as const;
 const MODEL_GROUPS = {
   chat: 'Текстовые модели Polza AI',
   image: 'Модели изображений Polza AI',
   stt: 'Модели транскрибации Polza AI',
   video: 'Видеомодели Polza AI',
+  '3d': '3D-модели Polza AI',
 };
 function validCatalog(value: unknown): value is Catalog {
   const v = value as Catalog | null;
@@ -36,6 +40,9 @@ function validCatalog(value: unknown): value is Catalog {
     !!v &&
     Number.isSafeInteger(v.version) &&
     typeof v.credentialCurrent === 'boolean' &&
+    (v.mediaKinds === undefined ||
+      (Array.isArray(v.mediaKinds) &&
+        v.mediaKinds.every((k) => ['image', 'video', '3d'].includes(k)))) &&
     Array.isArray(v.items) &&
     v.items.length <= 1200 &&
     v.items.every(
@@ -73,8 +80,10 @@ export function AdminPolzaCatalog({
 }) {
   const [category, setCategory] = useState<keyof typeof GROUP_TABS>('chat');
   const kind = connection ? category : initialKind;
-  const selectable = connection || kind === 'chat';
+  const media = ['image', 'video', '3d'].includes(kind);
+  const [enabled, setEnabled] = useState<string[]>([]);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const selectable = connection || kind === 'chat' || (media && !!catalog?.mediaKinds);
   const [selected, setSelected] = useState<string[]>([]);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
@@ -82,6 +91,7 @@ export function AdminPolzaCatalog({
   const [notice, setNotice] = useState('');
   function apply(value: Catalog) {
     setCatalog(value);
+    setEnabled(value.mediaKinds ?? []);
     setSelected(value.items.filter((m) => m.active && m.selected).map((m) => m.id));
   }
   useEffect(() => {
@@ -108,7 +118,15 @@ export function AdminPolzaCatalog({
     try {
       const r = await call<Catalog>('/api/admin/v1/ai/polza/models' + (refresh ? '/refresh' : ''), {
         method: refresh ? 'POST' : 'PUT',
-        body: JSON.stringify(refresh ? {} : { version: catalog!.version, ids: selected }),
+        body: JSON.stringify(
+          refresh
+            ? {}
+            : {
+                version: catalog!.version,
+                ids: selected,
+                ...(catalog!.mediaKinds ? { mediaKinds: enabled } : {}),
+              },
+        ),
       });
       if (r.ok && validCatalog(r.data)) {
         apply(r.data);
@@ -140,12 +158,13 @@ export function AdminPolzaCatalog({
   );
   const dirty =
     !!catalog &&
-    [...selected].sort().join() !==
-      catalog.items
-        .filter((m) => m.active && m.selected)
-        .map((m) => m.id)
-        .sort()
-        .join();
+    (enabled.join() !== (catalog.mediaKinds ?? []).join() ||
+      [...selected].sort().join() !==
+        catalog.items
+          .filter((m) => m.active && m.selected)
+          .map((m) => m.id)
+          .sort()
+          .join());
   useEffect(() => {
     onDirtyChange?.(dirty);
     return () => onDirtyChange?.(false);
@@ -192,6 +211,27 @@ export function AdminPolzaCatalog({
       {notice ? <p role="status">{notice}</p> : null}
       {connected && catalog ? (
         <>
+          {media && catalog.credentialCurrent && catalog.mediaKinds ? (
+            <div className="asa-polza-media-switch">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={enabled.includes(kind)}
+                  disabled={busy || connectionDirty || !catalog.mediaKinds}
+                  onChange={(e) =>
+                    setEnabled(
+                      e.target.checked ? [...enabled, kind] : enabled.filter((k) => k !== kind),
+                    )
+                  }
+                />{' '}
+                Разрешить в чате · {GROUP_TABS[kind]}
+              </label>
+              <small>
+                Платно по тарифу Polza. Действует общий часовой лимит. Выберите модели ниже и
+                сохраните.
+              </small>
+            </div>
+          ) : null}
           <div className="asa-polza-catalog-filters">
             <label>
               Поиск
@@ -225,7 +265,12 @@ export function AdminPolzaCatalog({
                     type="checkbox"
                     aria-label={(kind === 'chat' ? 'В настройки: ' : 'Выбрать: ') + m.label}
                     checked={selected.includes(m.id)}
-                    disabled={busy || connectionDirty || !catalog.credentialCurrent}
+                    disabled={
+                      busy ||
+                      connectionDirty ||
+                      !catalog.credentialCurrent ||
+                      (media && !!catalog.mediaKinds && !m.media && !selected.includes(m.id))
+                    }
                     onChange={(e) => {
                       const checked = e.currentTarget.checked;
                       setSelected((p) => {
@@ -250,7 +295,19 @@ export function AdminPolzaCatalog({
                   ) : (
                     <span title="Провайдер не указал дату">Дата не указана</span>
                   )}
-                  {m.vision ? <span>Vision</span> : kind === 'chat' ? <span>Текст</span> : null}
+                  {media ? (
+                    <span>
+                      {m.media
+                        ? m.media.source === 'prompt'
+                          ? 'По тексту'
+                          : 'По изображению'
+                        : 'Нет профиля · обновите каталог или выберите другую модель'}
+                    </span>
+                  ) : m.vision ? (
+                    <span>Vision</span>
+                  ) : kind === 'chat' ? (
+                    <span>Текст</span>
+                  ) : null}
                   {m.tools ? <span>Инструменты</span> : null}
                   {kind === 'chat' && typeof m.maxOutputTokens === 'number' && (
                     <span title="Предел ответа в каталоге ASA">
@@ -269,7 +326,18 @@ export function AdminPolzaCatalog({
             <button
               type="button"
               className="asa-polza-primary"
-              disabled={busy || connectionDirty || !dirty || !catalog.credentialCurrent}
+              disabled={
+                busy ||
+                connectionDirty ||
+                !dirty ||
+                !catalog.credentialCurrent ||
+                enabled.some(
+                  (k) =>
+                    !catalog.items.some(
+                      (m) => m.kind === k && m.active && m.media && selected.includes(m.id),
+                    ),
+                )
+              }
               onClick={() => void request(false)}
             >
               Сохранить выбор моделей

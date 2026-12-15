@@ -18,6 +18,7 @@ export interface GeneratedPreviewAssets {
 interface PreviewImageCandidate {
   path: string;
   refs: string[];
+  original?: boolean;
   generated?: { image: AiGeneratedImage; threadId: string };
 }
 
@@ -61,7 +62,7 @@ export function previewImageCandidates(
       );
       if (!refs.length || seen.has(image.thumbnailUrl)) return [];
       seen.add(image.thumbnailUrl);
-      return [{ path: image.thumbnailUrl, refs }];
+      return [{ path: image.thumbnailUrl, refs, ...(image.originalUrl ? { original: true } : {}) }];
     })
     .slice(0, 5);
   // Only exact receipts from this selected thread may introduce private assets.
@@ -136,79 +137,87 @@ export async function loadPreviewImages(
   // Sequential, bounded requests to the existing owner-bound raster proxy only.
   for (const candidate of candidates.slice(0, 5)) {
     signal.throwIfAborted();
-    try {
-      const response = candidate.generated
-        ? new Response(
-            await readGeneratedImage(
-              candidate.generated.image,
-              candidate.generated.threadId,
-              seatId,
-              signal,
-            ),
-            { headers: { 'content-type': 'image/png' } },
-          )
-        : await fetchImpl(candidate.path, {
-            headers: aiScopeHeaders(seatId),
-            signal,
-            redirect: 'error',
-          });
-      const type = response.headers.get('content-type')?.split(';')[0]?.trim();
-      if (
-        !response.ok ||
-        !type ||
-        !['image/png', 'image/jpeg', 'image/webp'].includes(type) ||
-        !response.body
-      ) {
-        await response.body?.cancel();
-        continue;
-      }
-      const reader = response.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let size = 0;
+    // A thumbnail can expire before the next edit. Ask only the same scoped
+    // raster endpoint for its verified original, never the URL from HTML.
+    const variants =
+      candidate.original && !candidate.generated
+        ? [candidate.path, candidate.path + '?original=1']
+        : [candidate.path];
+    for (const path of variants)
       try {
-        while (true) {
-          signal.throwIfAborted();
-          const part = await reader.read();
-          if (part.done) break;
-          size += part.value.byteLength;
-          if (
-            size > (candidate.generated ? 4 * 1024 * 1024 : IMAGE_LIMIT) ||
-            total + size > TOTAL_LIMIT
-          )
-            throw new Error('image_limit');
-          chunks.push(part.value);
+        const response = candidate.generated
+          ? new Response(
+              await readGeneratedImage(
+                candidate.generated.image,
+                candidate.generated.threadId,
+                seatId,
+                signal,
+              ),
+              { headers: { 'content-type': 'image/png' } },
+            )
+          : await fetchImpl(path, {
+              headers: aiScopeHeaders(seatId),
+              signal,
+              redirect: 'error',
+            });
+        const type = response.headers.get('content-type')?.split(';')[0]?.trim();
+        if (
+          !response.ok ||
+          !type ||
+          !['image/png', 'image/jpeg', 'image/webp'].includes(type) ||
+          !response.body
+        ) {
+          await response.body?.cancel();
+          continue;
         }
-      } finally {
-        await reader.cancel().catch(() => undefined);
-        reader.releaseLock();
+        const reader = response.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let size = 0;
+        try {
+          while (true) {
+            signal.throwIfAborted();
+            const part = await reader.read();
+            if (part.done) break;
+            size += part.value.byteLength;
+            if (
+              size > (candidate.generated ? 4 * 1024 * 1024 : IMAGE_LIMIT) ||
+              total + size > TOTAL_LIMIT
+            )
+              throw new Error('image_limit');
+            chunks.push(part.value);
+          }
+        } finally {
+          await reader.cancel().catch(() => undefined);
+          reader.releaseLock();
+        }
+        if (!size) continue;
+        const bytes = new Uint8Array(size);
+        let offset = 0;
+        for (const chunk of chunks) {
+          bytes.set(chunk, offset);
+          offset += chunk.length;
+        }
+        // The proxy validates full containers; also reject MIME/byte disagreement here.
+        const signature =
+          type === 'image/png'
+            ? [137, 80, 78, 71, 13, 10, 26, 10].every((b, i) => bytes[i] === b)
+            : type === 'image/jpeg'
+              ? bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
+              : String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF' &&
+                String.fromCharCode(...bytes.slice(8, 12)) === 'WEBP';
+        if (!signature) continue;
+        let binary = '';
+        for (let start = 0; start < bytes.length; start += 8192)
+          binary += String.fromCharCode(...bytes.subarray(start, start + 8192));
+        signal.throwIfAborted();
+        total += size;
+        const data = `data:${type};base64,${btoa(binary)}`;
+        for (const reference of candidate.refs) images.set(reference, data);
+        break;
+      } catch {
+        signal.throwIfAborted();
+        // One missing image does not remove the rest of the artifact.
       }
-      if (!size) continue;
-      const bytes = new Uint8Array(size);
-      let offset = 0;
-      for (const chunk of chunks) {
-        bytes.set(chunk, offset);
-        offset += chunk.length;
-      }
-      // The proxy validates full containers; also reject MIME/byte disagreement here.
-      const signature =
-        type === 'image/png'
-          ? [137, 80, 78, 71, 13, 10, 26, 10].every((b, i) => bytes[i] === b)
-          : type === 'image/jpeg'
-            ? bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
-            : String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF' &&
-              String.fromCharCode(...bytes.slice(8, 12)) === 'WEBP';
-      if (!signature) continue;
-      let binary = '';
-      for (let start = 0; start < bytes.length; start += 8192)
-        binary += String.fromCharCode(...bytes.subarray(start, start + 8192));
-      signal.throwIfAborted();
-      total += size;
-      const data = `data:${type};base64,${btoa(binary)}`;
-      for (const reference of candidate.refs) images.set(reference, data);
-    } catch {
-      signal.throwIfAborted();
-      // One missing image does not remove the rest of the artifact.
-    }
   }
   return images;
 }

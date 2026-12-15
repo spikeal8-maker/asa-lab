@@ -571,6 +571,36 @@ it.each([
   },
 );
 
+it('excludes declared AI pictures before counting real photo slots', () => {
+  const results = ['AI Generated Cat', 'Кот, созданный нейросетью', 'Кот на окне'].map(
+    (title, i) => ({
+      title,
+      url: 'https://example.org/' + i,
+      thumbnail_src: 'https://th.bing.com/img-' + i,
+    }),
+  );
+  expect(parseSearxResults({ results }, true, 1, true).images.map((i) => i.title)).toEqual([
+    'Кот на окне',
+  ]);
+  expect(parseSearxResults({ results }, true, 1).images[0]?.title).toBe('AI Generated Cat');
+});
+it('marks a fallback from failed Google News and does not expand Google-only requests', async () => {
+  const fetcher = vi.fn<typeof fetch>(async (url) =>
+    new URL(String(url)).searchParams.get('categories') === 'news'
+      ? Response.json({ results: [], unresponsive_engines: [['google news', 'timeout']] })
+      : Response.json({
+          results: [{ url: 'https://example.org/publisher', title: 'Новости', content: 'Факт' }],
+        }),
+  );
+  const provider = new FreeInternetProvider(fetcher, cache());
+  const result = await provider.search('Google News роботы', false, new AbortController().signal);
+  expect(result.sources[0]?.snippet).toContain('Обычный веб-поиск');
+  expect(new URL(String(fetcher.mock.calls[1]?.[0])).searchParams.get('time_range')).toBe('day');
+  await expect(
+    provider.search('только Google News роботы', false, new AbortController().signal),
+  ).rejects.toThrow();
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
 it('reports failed engines separately from an empty search and keeps partial results', async () => {
   const search = (query: string, results: unknown[], failed: string[]) =>
     new FreeInternetProvider(

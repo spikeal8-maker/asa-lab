@@ -2,6 +2,20 @@ import { discoverPolzaModels, readPolzaCatalog } from './ai-polza-catalog.js';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { inspectPolzaAudioSeconds } from './ai-polza-audio.js';
+import {
+  MediaError,
+  mediaKinds,
+  mediaCall,
+  mediaRequest,
+  type MediaKind,
+} from './ai-polza-media.js';
+
+type MediaEntry = { requestId: string; kind: MediaKind; status: string; url?: string };
+function mediaId(value: unknown) {
+  if (typeof value !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value))
+    throw new MediaError('media_invalid', 400, 'Проверьте идентификатор чата или запроса.');
+  return value;
+}
 
 export const POLZA_API_BASE = 'https://polza.ai/api/v1';
 export const POLZA_STT_MODEL = 'ai-sage/gigaam-v3';
@@ -195,6 +209,28 @@ export class AiPolzaService {
     } catch (problem) {
       if (problem instanceof AiPolzaError) throw problem;
       const message = problem instanceof Error ? problem.message : '';
+      if (message.includes('AI_MEDIA_BUSY'))
+        throw new MediaError('media_busy', 409, 'Дождитесь завершения предыдущей генерации.');
+      if (message.includes('AI_MEDIA_CONFLICT'))
+        throw new MediaError(
+          'media_duplicate',
+          409,
+          'Этот запрос уже отправлен с другими параметрами.',
+        );
+      if (message.includes('AI_MEDIA_REFERENCE'))
+        throw new MediaError(
+          'media_reference',
+          400,
+          'Проверьте описание и исходное изображение в этом диалоге.',
+        );
+      if (message.includes('AI_PLATFORM_QUOTA_EXHAUSTED'))
+        throw new MediaError(
+          'media_limit',
+          429,
+          'Исчерпан часовой лимит платных запросов платформы.',
+        );
+      if (message.includes('AI_SCOPE_DENIED') || message.includes('AI_STUDENT_DENIED'))
+        throw new MediaError('media_denied', 403, 'В этом чате генерация недоступна.');
       if (message.includes('AI_ADMIN_DENIED'))
         throw new AiPolzaError('ai_polza_denied', 403, 'Доступ только администратору платформы.');
       if (message.includes('AI_CONFIG_CHANGED'))
@@ -390,7 +426,11 @@ export class AiPolzaService {
     await this.admin(actor);
     const v = textRecord(raw);
     if (
-      Object.keys(v).sort().join(',') !== 'ids,version' ||
+      !['ids,version', 'ids,mediaKinds,version'].includes(Object.keys(v).sort().join(',')) ||
+      (v.mediaKinds !== undefined &&
+        (!Array.isArray(v.mediaKinds) ||
+          v.mediaKinds.length > 3 ||
+          v.mediaKinds.some((k) => !mediaKinds.some((m) => m === k)))) ||
       !Number.isSafeInteger(v.version) ||
       Number(v.version) < 1 ||
       !Array.isArray(v.ids) ||
@@ -401,12 +441,128 @@ export class AiPolzaService {
       )
     )
       throw new AiPolzaError('ai_polza_invalid', 400, 'Выберите модели из актуального каталога.');
-    await this.sqlValue('SELECT ai_polza_models_select($1,$2,$3::jsonb) AS value', [
-      actor,
-      v.version,
-      JSON.stringify(v.ids),
-    ]);
+    if (v.mediaKinds !== undefined) {
+      await this.sqlValue(
+        'SELECT public.ai_polza_media_select($1,$2,$3::jsonb,$4::jsonb) AS value',
+        [actor, v.version, JSON.stringify(v.ids), JSON.stringify(v.mediaKinds)],
+      );
+    } else
+      await this.sqlValue('SELECT ai_polza_models_select($1,$2,$3::jsonb) AS value', [
+        actor,
+        v.version,
+        JSON.stringify(v.ids),
+      ]);
     return this.catalog(actor);
+  }
+
+  async mediaModels() {
+    const runtime = await this.runtime();
+    if (!runtime.enabled || !runtime.api_key_ciphertext || !this.key) return [];
+    const catalog = await readPolzaCatalog(this.pool);
+    if (!catalog.credentialCurrent) return [];
+    return catalog.items.flatMap((m) =>
+      m.active && m.selected && m.media && catalog.mediaKinds?.some((k) => k === m.kind)
+        ? [
+            {
+              id: m.id,
+              label: m.label,
+              kind: m.kind,
+              source: m.media.source,
+              limit: m.media.limit,
+              defaults: m.media.defaults,
+            },
+          ]
+        : [],
+    );
+  }
+
+  async mediaHistory(owner: string, thread: string) {
+    return this.sqlValue<MediaEntry[]>('SELECT public.ai_polza_media_list($1,$2) AS value', [
+      owner,
+      mediaId(thread),
+    ]);
+  }
+  async submitMedia(owner: string, thread: string, raw: unknown) {
+    const v = textRecord(raw);
+    const requestId = mediaId(v.requestId);
+    const source = v.sourceId === undefined ? null : mediaId(v.sourceId);
+    mediaId(thread);
+    if (
+      Object.keys(v).some((k) => !['model', 'prompt', 'sourceId', 'requestId'].includes(k)) ||
+      typeof v.model !== 'string' ||
+      typeof v.prompt !== 'string' ||
+      v.prompt.length > 3000
+    )
+      throw new MediaError('media_input', 400, 'Проверьте параметры генерации.');
+    const prompt = v.prompt.trim();
+    const state = await this.runtime();
+    const catalog = await readPolzaCatalog(this.pool);
+    const model = catalog.items.find(
+      (m) =>
+        m.id === v.model &&
+        m.media &&
+        m.active &&
+        m.selected &&
+        catalog.mediaKinds?.some((k) => k === m.kind),
+    );
+    if (!state.enabled || !catalog.credentialCurrent || !model?.media)
+      throw new MediaError('media_disabled', 409, 'Обновите список доступных моделей Polza.');
+    const key = this.decrypt(state);
+    const receipt = await this.sqlValue<{ dispatch: boolean; reference?: string }>(
+      'SELECT public.ai_polza_media_begin($1,$2,$3,$4,$5,$6,$7,$8) AS value',
+      [owner, thread, requestId, model.id, prompt, source, catalog.version, state.revision],
+    );
+    if (receipt.dispatch) {
+      let outcome;
+      try {
+        outcome = await mediaCall(
+          this.fetchImpl,
+          key,
+          model.kind as MediaKind,
+          mediaRequest(model, prompt, receipt.reference ?? undefined),
+        );
+      } catch {
+        // A lost response may have been billed. Do not retry POST, even on reconnect.
+        outcome = {
+          status: 'unknown',
+          reason: 'Polza не подтвердила приём. Перед новой генерацией проверьте историю расходов.',
+        };
+      }
+      await this.finishMedia(owner, thread, requestId, outcome);
+    }
+    return this.mediaHistory(owner, thread);
+  }
+  private async finishMedia(owner: string, thread: string, id: string, result: unknown) {
+    await this.pool.query('SELECT public.ai_polza_media_finish($1,$2,$3,$4::jsonb)', [
+      owner,
+      thread,
+      id,
+      JSON.stringify(result),
+    ]);
+  }
+  async pollMedia(owner: string, thread: string, requestId: string) {
+    mediaId(thread);
+    mediaId(requestId);
+    const state = await this.runtime();
+    if (!state.enabled) throw new MediaError('media_disabled', 409, 'Подключение Polza отключено.');
+    const claim = await this.sqlValue<{ remoteId?: string; kind: MediaKind }>(
+      'SELECT public.ai_polza_media_poll($1,$2,$3,$4) AS value',
+      [owner, thread, requestId, state.revision],
+    );
+    if (claim.remoteId) {
+      const key = this.decrypt(state);
+      const outcome = await mediaCall(this.fetchImpl, key, claim.kind, claim.remoteId).catch(
+        () => null,
+      );
+      if (!outcome)
+        throw new MediaError(
+          'media_poll',
+          503,
+          'Статус пока недоступен. Повторить проверку можно без нового заказа.',
+        );
+      await this.finishMedia(owner, thread, requestId, outcome);
+    }
+    return this.mediaHistory(owner, thread);
   }
 
   async check(actor: string): Promise<{ ready: true; latencyMs: number; checkedAt: string }> {

@@ -1,4 +1,5 @@
 import './ai-media-admin.css';
+import { useState } from 'react';
 import { AdminPolzaCatalog } from './AdminPolzaCatalog';
 
 export function AdminAiVideo({
@@ -8,18 +9,31 @@ export function AdminAiVideo({
   connected: boolean;
   onAccessDenied: () => void;
 }) {
+  const [kind, setKind] = useState<'video' | '3d'>('video');
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
   return (
     <section className="asa-ai-integration-panel" aria-label="Настройки видео">
-      <header className="asa-ai-integration-header">
-        <div>
-          <h2>Видео</h2>
-          <p>Каталог моделей видеогенерации Polza AI.</p>
-        </div>
-      </header>
-      <p className="asa-ai-integration-note" role="status">
-        Запуск генерации видео из ASA Lab пока недоступен.
-      </p>
-      <AdminPolzaCatalog kind="video" connected={connected} onAccessDenied={onAccessDenied} />
+      <div role="group" aria-label="Тип генерации" className="asa-polza-media-tabs">
+        {(['video', '3d'] as const).map((k) => (
+          <button
+            type="button"
+            key={k}
+            aria-pressed={kind === k}
+            disabled={busy || dirty}
+            onClick={() => setKind(k)}
+          >
+            {k === 'video' ? 'Видео' : '3D-модели'}
+          </button>
+        ))}
+      </div>
+      <AdminPolzaCatalog
+        kind={kind}
+        connected={connected}
+        onDirtyChange={setDirty}
+        onBusyChange={setBusy}
+        onAccessDenied={onAccessDenied}
+      />
     </section>
   );
 }
