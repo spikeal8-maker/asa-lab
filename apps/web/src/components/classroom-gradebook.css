@@ -5,6 +5,34 @@
   gap: 16px;
 }
 
+.gradebook-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+.gradebook-filters > label {
+  flex: 1 1 240px;
+  min-width: 0;
+  max-width: 420px;
+  margin: 0;
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+}
+.gradebook-filters > label :is(input, select) {
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  box-sizing: border-box;
+}
+.gradebook-panel > .gradebook-detail-target.from-reviews {
+  grid-row: 1;
+}
+.gradebook-panel > .gradebook-detail-target.from-reviews .classroom-back {
+  display: inline-flex;
+  margin-bottom: 12px;
+}
 .gradebook-matrix-scroll {
   --gradebook-name-width: 145px;
   --gradebook-work-width: 112px;

@@ -71,7 +71,7 @@ test('a teacher adds one complete published demo course', async ({ page }) => {
   const editor = page.getByTestId('course-editor');
   await expect(editor).toBeVisible();
   await expect(editor).toContainText('Основы 3D-моделирования: от формы к проекту');
-  await expect(editor).toContainText('4 разделов · 12 уроков');
+  await expect(editor).toContainText('Разделов 4 · Уроков 12');
   await expect(editor).toContainText('Опубликован · v1');
   await expect(editor.getByRole('button', { name: 'Опубликовать' })).toHaveCount(0);
   await editor.screenshot({ path: `${evidenceDir}/demo-course-published-desktop.png` });
@@ -663,7 +663,15 @@ test('named Library exact mixed v1 copy survives source v2 and lost response the
     });
   }
   await matePage.setViewportSize({ width: 1440, height: 900 });
-  await copiedCourseCard.click();
+  const quickAssign = matePage
+    .getByTestId('courses-list')
+    .getByRole('listitem')
+    .filter({ hasText: title })
+    .getByRole('button', { name: 'Назначить классу', exact: true });
+  await quickAssign.click();
+  const firstPicker = matePage.getByRole('dialog', { name: 'Назначить курс', exact: true });
+  await expect(firstPicker).toContainText('опубликованная версия 1');
+  await firstPicker.getByRole('button', { name: 'Закрыть назначение', exact: true }).click();
   await openCourseActions(matePage);
   await ownEditor.getByRole('button', { name: 'Назначить курс', exact: true }).click();
   const assign = matePage.getByRole('dialog', { name: 'Назначить курс', exact: true });
