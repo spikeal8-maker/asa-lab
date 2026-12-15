@@ -5,6 +5,7 @@ import {
   type ClassroomStudentSeat,
   type PublishedAuthorVersion,
 } from '../api';
+import { PortalLink } from './PortalLink';
 import { assignmentDateTime } from '../learning/assignment-date-time';
 import './classroom-assignments.css';
 
@@ -43,6 +44,8 @@ export function CourseAssignDialog({
   readonly onAssigned?: () => void;
 }): JSX.Element {
   const [classrooms, setClassrooms] = useState<Classroom[] | null>(null);
+  const [classError, setClassError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
   const [classroomId, setClassroomId] = useState(attempt.classroomId);
   const [dueDate, setDueDate] = useState(attempt.dueDate);
   const [dueTime, setDueTime] = useState(attempt.dueTime ?? '');
@@ -63,12 +66,12 @@ export function CourseAssignDialog({
     void api.listClassrooms().then((result) => {
       if (!active) return;
       if (result.ok) setClassrooms(result.data.items.filter((item) => item.archivedAt === null));
-      else setError(result.error.message);
+      else setClassError(result.error.message || 'Не удалось загрузить классы.');
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [retry]);
   useEffect(() => {
     if (!classroomId || audienceType !== 'named_learners' || attempt.submitted) return;
     let active = true;
@@ -189,136 +192,168 @@ export function CourseAssignDialog({
           <strong>{version.outline?.course.title}</strong> · опубликованная версия{' '}
           {version.versionNumber}
         </p>
-        <p>
-          Ученики получат содержание показанной версии. Последующие правки не изменят это
-          назначение.
-        </p>
+        {!completed ? (
+          <p>Ученики получат опубликованную версию. Новые правки останутся в черновике.</p>
+        ) : null}
         {error ? <p role="alert">{error}</p> : null}
         {completed ? (
-          <p role="status">Курс назначен. Сервер подтвердил версию {completed.versionNumber}.</p>
-        ) : null}
-        <label className="course-field">
-          Класс
-          <select
-            aria-label="Класс для курса"
-            value={classroomId}
-            disabled={locked}
-            onChange={(event) => {
-              attempt.classroomId = event.target.value;
-              attempt.seatIds = [];
-              setSeatIds([]);
-              setRoster(null);
-              setRosterError(null);
-              setClassroomId(event.target.value);
-            }}
-          >
-            <option value="">Выберите класс…</option>
-            {classrooms?.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.title}
-              </option>
-            ))}
-          </select>
-        </label>
-        {classrooms === null ? (
-          <p role="status">Загружаем классы…</p>
-        ) : classrooms.length === 0 ? (
-          <p>Создайте класс, чтобы назначить курс.</p>
-        ) : null}
-        <fieldset className="learning-audience-options" disabled={locked || !classroomId}>
-          <legend>Кому</legend>
-          <label>
-            <input
-              type="radio"
-              name={audienceName}
-              checked={audienceType === 'whole_class'}
-              onChange={() => {
-                attempt.audienceType = 'whole_class';
-                setAudienceType('whole_class');
-              }}
-            />
-            Весь класс, включая новых учеников
-          </label>
-          <label>
-            <input
-              type="radio"
-              name={audienceName}
-              checked={audienceType === 'named_learners'}
-              onChange={() => {
-                attempt.audienceType = 'named_learners';
-                setAudienceType('named_learners');
-              }}
-            />
-            Выбранные ученики
-          </label>
-        </fieldset>
-        {classroomId && audienceType === 'named_learners' ? (
-          attempt.submitted ? (
-            <p>Выбрано учеников: {attempt.submitted.seatIds.length}.</p>
-          ) : rosterError ? (
-            <div role="alert">
-              {rosterError}{' '}
-              <button type="button" onClick={() => setRosterRetry((value) => value + 1)}>
-                Повторить
-              </button>
+          <div className="author-notice" role="status">
+            <div>
+              Курс назначен. Сервер подтвердил версию {completed.versionNumber}.
+              <p>
+                {classrooms?.find((item) => item.id === classroomId)?.title} ·{' '}
+                {audienceType === 'whole_class'
+                  ? 'Весь класс'
+                  : `Выбрано учеников: ${attempt.submitted?.seatIds.length ?? 0}`}
+              </p>
             </div>
-          ) : roster === null ? (
-            <p role="status">Загружаем список учеников…</p>
-          ) : roster.length === 0 ? (
-            <p>В классе пока нет доступных учеников.</p>
-          ) : (
-            <fieldset className="learning-learner-picker" disabled={locked}>
-              <legend>Ученики</legend>
-              {roster.map((student) => (
-                <label key={student.id}>
-                  <input
-                    type="checkbox"
-                    checked={seatIds.includes(student.id)}
-                    onChange={(event) => {
-                      const next = event.target.checked
-                        ? [...seatIds, student.id]
-                        : seatIds.filter((id) => id !== student.id);
-                      attempt.seatIds = next;
-                      setSeatIds(next);
-                    }}
-                  />
-                  {student.displayLabel}
-                </label>
-              ))}
-            </fieldset>
-          )
+            <PortalLink
+              href={`#/classrooms/${encodeURIComponent(classroomId)}?courseRun=${encodeURIComponent(completed.runId)}`}
+            >
+              Открыть обучение класса
+            </PortalLink>
+          </div>
         ) : null}
-        <label className="course-field">
-          Срок, если нужен
-          <input
-            type="date"
-            value={dueDate}
-            disabled={locked}
-            onChange={(event) => {
-              attempt.dueDate = event.target.value;
-              setDueDate(event.target.value);
-              if (!event.target.value) {
-                delete attempt.dueTime;
-                setDueTime('');
-              }
-            }}
-          />
-        </label>
-        {dueDate ? (
+        <div hidden={!!completed}>
           <label className="course-field">
-            Время сдачи
-            <input
-              type="time"
-              value={dueTime}
+            Класс
+            <select
+              aria-label="Класс для курса"
+              value={classroomId}
               disabled={locked}
               onChange={(event) => {
-                attempt.dueTime = event.target.value;
-                setDueTime(event.target.value);
+                attempt.classroomId = event.target.value;
+                attempt.seatIds = [];
+                setSeatIds([]);
+                setRoster(null);
+                setRosterError(null);
+                setClassroomId(event.target.value);
+              }}
+            >
+              <option value="">Выберите класс…</option>
+              {classrooms?.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          {classError ? (
+            <p role="alert">
+              {classError}{' '}
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => {
+                  setClassError(null);
+                  setRetry((n) => n + 1);
+                }}
+              >
+                Повторить загрузку
+              </button>
+            </p>
+          ) : classrooms === null ? (
+            <p role="status">Загружаем классы…</p>
+          ) : classrooms.length === 0 ? (
+            <p>
+              <PortalLink href="#/classrooms">Создайте класс</PortalLink>, чтобы назначить курс.
+            </p>
+          ) : null}
+          <fieldset className="learning-audience-options" disabled={locked || !classroomId}>
+            <legend>Кому</legend>
+            <label>
+              <input
+                type="radio"
+                name={audienceName}
+                checked={audienceType === 'whole_class'}
+                onChange={() => {
+                  attempt.audienceType = 'whole_class';
+                  setAudienceType('whole_class');
+                }}
+              />
+              Весь класс, включая новых учеников
+            </label>
+            <label>
+              <input
+                type="radio"
+                name={audienceName}
+                checked={audienceType === 'named_learners'}
+                onChange={() => {
+                  attempt.audienceType = 'named_learners';
+                  setAudienceType('named_learners');
+                }}
+              />
+              Выбранные ученики
+            </label>
+          </fieldset>
+          {classroomId && audienceType === 'named_learners' ? (
+            attempt.submitted ? (
+              <p>Выбрано учеников: {attempt.submitted.seatIds.length}.</p>
+            ) : rosterError ? (
+              <div role="alert">
+                {rosterError}{' '}
+                <button type="button" onClick={() => setRosterRetry((value) => value + 1)}>
+                  Повторить
+                </button>
+              </div>
+            ) : roster === null ? (
+              <p role="status">Загружаем список учеников…</p>
+            ) : roster.length === 0 ? (
+              <p>В классе пока нет доступных учеников.</p>
+            ) : (
+              <fieldset className="learning-learner-picker" disabled={locked}>
+                <legend>Ученики</legend>
+                {roster.map((student) => (
+                  <label key={student.id}>
+                    <input
+                      type="checkbox"
+                      checked={seatIds.includes(student.id)}
+                      onChange={(event) => {
+                        const next = event.target.checked
+                          ? [...seatIds, student.id]
+                          : seatIds.filter((id) => id !== student.id);
+                        attempt.seatIds = next;
+                        setSeatIds(next);
+                      }}
+                    />
+                    {student.displayLabel}
+                  </label>
+                ))}
+              </fieldset>
+            )
+          ) : null}
+          <label className="course-field">
+            Срок, если нужен
+            <input
+              type="date"
+              value={dueDate}
+              disabled={locked}
+              onChange={(event) => {
+                attempt.dueDate = event.target.value;
+                setDueDate(event.target.value);
+                if (!event.target.value) {
+                  delete attempt.dueTime;
+                  setDueTime('');
+                }
               }}
             />
-            <small>{timeZone}. Если оставить время пустым, срок — до конца выбранного дня.</small>
           </label>
-        ) : null}
+          {dueDate ? (
+            <label className="course-field">
+              Время сдачи
+              <input
+                type="time"
+                value={dueTime}
+                disabled={locked}
+                onChange={(event) => {
+                  attempt.dueTime = event.target.value;
+                  setDueTime(event.target.value);
+                }}
+              />
+              <small>{timeZone}. Если оставить время пустым, срок — до конца выбранного дня.</small>
+            </label>
+          ) : null}
+        </div>
         <div className="modal-actions">
           {completed ? (
             <button
@@ -336,6 +371,7 @@ export function CourseAssignDialog({
           <button
             type="button"
             className="btn-primary"
+            hidden={!!completed}
             disabled={!canAssign}
             onClick={() => void assign()}
           >

@@ -381,6 +381,109 @@ describe('V-UX2A authored assignment list', () => {
     expect(container.textContent).toContain('Сохранено');
   });
 
+  it('does not request classes for an author or offer a manual page as a standalone assignment', async () => {
+    const source = {
+      id: draftId,
+      title: 'Теория',
+      kind: 'manual',
+      draftRevision: 5,
+      currentPublishedVersionId: publishedId,
+    };
+    vi.spyOn(api, 'authoredActivities').mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [source, { ...source, id: 'practice', kind: 'essay', title: 'Текст' }] },
+    });
+    const classes = vi.spyOn(api, 'listClassrooms');
+    const onAddToCourse = vi.fn();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () =>
+      root?.render(
+        createElement(AuthoredMaterialsPage, { embedded: true, canTeach: false, onAddToCourse }),
+      ),
+    );
+    expect(findButton('Назначить классу')).toBeUndefined();
+    expect(findButton('Добавить в курс')).toBeDefined();
+    await act(async () =>
+      root?.render(
+        createElement(AuthoredMaterialsPage, { embedded: true, canTeach: true, onAddToCourse }),
+      ),
+    );
+    expect(container.querySelector('.authored-assignment-rows > li')?.textContent).not.toContain(
+      'Назначить классу',
+    );
+    expect(findButton('Назначить классу')).toBeDefined();
+    expect(classes).not.toHaveBeenCalled();
+  });
+
+  it('rejects a mismatched preview before showing recipients or handing a publication to the lesson editor', async () => {
+    vi.spyOn(api, 'authoredActivities').mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        items: [
+          {
+            id: draftId,
+            title: 'Обновлённый черновик',
+            kind: 'essay',
+            draftRevision: 5,
+            currentPublishedVersionId: publishedId,
+          },
+        ],
+      },
+    });
+    const preview = vi.spyOn(api, 'previewAuthoredActivityVersion').mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        kind: 'essay',
+        source: {
+          kind: 'published',
+          id: 'other',
+          draftRevision: null,
+          versionNumber: 1,
+          contentDigest: 'v1',
+        },
+        assignment: {
+          title: 'Старая версия',
+          brief: null,
+          blocks: [],
+          goal: null,
+          sampleImage: null,
+        },
+        moduleKey: null,
+        resultMode: 'completion',
+        maxPoints: null,
+        policies: {},
+        learnerRuntime: false,
+      },
+    });
+    const classes = vi.spyOn(api, 'listClassrooms');
+    const publish = vi.spyOn(api, 'publishAuthoredActivity');
+    const onAddToCourse = vi.fn();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () =>
+      root?.render(
+        createElement(AuthoredMaterialsPage, { embedded: true, canTeach: true, onAddToCourse }),
+      ),
+    );
+    expect(preview).not.toHaveBeenCalled();
+    await act(async () => findButton('Назначить классу')?.click());
+    expect(preview).toHaveBeenCalledWith(draftId, publishedId);
+    expect(container.querySelector('[role=alert]')?.textContent).toContain(
+      'подтвердить опубликованную версию',
+    );
+    await act(async () => findButton('Добавить в курс')?.click());
+    expect(preview).toHaveBeenCalledTimes(2);
+    expect(onAddToCourse).not.toHaveBeenCalled();
+    expect(classes).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+  });
+
   it('shows a compact list first and filters only by canonical list data', async () => {
     const listModules = vi.spyOn(api, 'listModules');
     vi.spyOn(api, 'authoredActivities').mockResolvedValue({
@@ -949,5 +1052,10 @@ describe('V-UX2A authored assignment list', () => {
     expect(assign.mock.calls[2]?.[1].dueAt).toBe(assign.mock.calls[1]?.[1].dueAt);
     expect(container.querySelector('.teacher-assign-dialog')).toBeNull();
     expect(container.textContent).toContain('Задание назначено в классы: 2. Учеников: 4.');
+    const journals = [...container.querySelectorAll('a[href*="?assignment="]')];
+    expect(journals).toHaveLength(2);
+    expect(journals[1]?.getAttribute('href')).toContain(
+      '#/classrooms/88888888-8888-4888-8888-888888888888?assignment=',
+    );
   });
 });

@@ -171,7 +171,7 @@ it.each([
         ),
       );
       expect(read).toHaveBeenCalledWith('class-1', 'task-1', 'seat-1', undefined);
-      expect(host.querySelector<HTMLSelectElement>('.gradebook-panel > label select')?.value).toBe(
+      expect(host.querySelector<HTMLSelectElement>('.gradebook-filters select')?.value).toBe(
         courseRunId ?? 'direct',
       );
       expect(host.querySelector('.gradebook-detail-target a')?.getAttribute('href')).toBe(

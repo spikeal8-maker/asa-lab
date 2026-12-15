@@ -9,38 +9,62 @@
 
 .courses-toolbar {
   display: flex;
-  gap: 16px;
   align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
   justify-content: space-between;
-  min-height: 42px;
 }
-
-.courses-toolbar-copy {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
+.courses-toolbar:empty {
+  display: none;
 }
-
-.courses-toolbar-actions,
-.course-list-empty-actions {
+.author-switch {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: #edf3f7;
+}
+.author-switch > button {
+  min-height: 34px;
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 13px;
+  font: inherit;
+  font-weight: 600;
+  font-size: 14px;
+  color: #456073;
+  background: transparent;
+  cursor: pointer;
+}
+.author-switch > button[aria-pressed='true'] {
+  background: white;
+  box-shadow: 0 1px 3px #18345321;
+  color: #075f89;
+}
+.courses-panel,
+.catalogue-panel,
+.author-reviews {
+  max-width: 1080px;
+}
+.catalogue-panel .library-filters {
   display: flex;
-  gap: 8px;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-start;
 }
-
-.courses-toolbar-actions {
-  flex: 0 0 auto;
+.catalogue-panel .library-search {
+  flex: 0 1 420px;
+  min-width: 0;
+  margin: 0;
 }
-
-.courses-toolbar strong {
-  color: #16232c;
-  font-size: 15px;
+.catalogue-panel .library-search input {
+  width: 100%;
+  border-radius: 8px;
 }
-
-.courses-toolbar span,
 .catalogue-intro {
   color: var(--ink-muted);
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .catalogue-intro {
@@ -263,44 +287,6 @@
 .course-outline-menu .dropdown-menu button:disabled {
   opacity: 0.4;
   cursor: default;
-}
-
-.course-list-empty {
-  display: grid;
-  grid-template-columns: 38px minmax(0, 1fr) auto;
-  gap: 12px;
-  align-items: center;
-  padding: 16px;
-  border: 1px dashed #bfd2dc;
-  border-radius: 12px;
-  background: #fbfdfe;
-}
-
-.course-list-empty > span {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
-  background: #e7f5fb;
-  color: #0878a9;
-  font-size: 20px;
-}
-
-.course-list-empty h3,
-.course-list-empty p {
-  margin: 0;
-}
-
-.course-list-empty h3 {
-  color: #1f313b;
-  font-size: 15px;
-}
-
-.course-list-empty p {
-  margin-top: 2px;
-  color: var(--ink-muted);
-  font-size: 13px;
 }
 
 .course-form-dialog {
@@ -1333,22 +1319,36 @@
 }
 
 @media (max-width: 760px) {
-  .courses-toolbar {
-    align-items: stretch;
-  }
-
-  .courses-toolbar > div span {
-    display: none;
-  }
-
   .courses-list > li {
     grid-template-columns: minmax(0, 1fr) 36px;
   }
-
-  .course-open-button {
-    display: none;
+  .courses-list > li > .course-row-menu {
+    grid-column: 2;
+    grid-row: 1;
   }
-
+  .courses-list > li > .author-actions,
+  .courses-list > li > .course-open-button {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .courses-list > li > .author-actions button,
+  .courses-toolbar > .author-actions button {
+    flex: 1 1 auto;
+  }
+  .courses-list > li > .author-actions .course-open-button {
+    display: inline-flex;
+  }
+  .courses-toolbar > .author-actions {
+    width: 100%;
+  }
+  .catalogue-panel .library-filters > label {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .catalogue-panel .library-filters select {
+    width: 100%;
+  }
   .course-row-main {
     grid-template-columns: 38px minmax(0, 1fr);
   }
@@ -1432,35 +1432,13 @@
 }
 
 @media (max-width: 520px) {
-  .courses-toolbar {
-    align-items: stretch;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .courses-toolbar > div strong {
-    font-size: 14px;
-  }
-
-  .courses-toolbar-actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .courses-toolbar-actions > button {
-    min-width: 0;
-    min-height: 36px;
-    padding: 6px 10px;
-    font-size: 12px;
-  }
-
   .courses-list > li {
     min-height: 62px;
     padding: 7px;
   }
 
   .course-row-copy em {
-    display: none;
+    white-space: normal;
   }
 
   .course-row-copy small {
@@ -1473,16 +1451,6 @@
 
   .course-row-visibility {
     display: none;
-  }
-
-  .course-list-empty {
-    grid-template-columns: 34px minmax(0, 1fr);
-  }
-
-  .course-list-empty-actions {
-    grid-column: 1 / -1;
-    align-items: stretch;
-    flex-direction: column;
   }
 
   .course-back-button > span:last-child {
@@ -1546,7 +1514,19 @@
 }
 .course-pinned-practice,
 .course-pinned-material {
+  display: grid;
+  gap: 5px;
+  margin-bottom: 12px;
   overflow-wrap: anywhere;
+}
+.course-practice-picker > button,
+.course-manual-material-picker > button {
+  margin: 4px 8px 4px 0;
+  width: auto;
+  max-width: 100%;
+  padding: 8px 12px;
+  min-height: 38px;
+  font-size: 14px;
 }
 .course-practice-options {
   margin-top: 12px;
@@ -1620,14 +1600,77 @@
   background: #fff;
   border-radius: 12px;
 }
-.course-assign-dialog {
-  width: min(560px, calc(100vw - 24px));
+.modal.course-assign-dialog {
+  width: min(540px, calc(100vw - 24px));
+  min-width: 0;
+  font-size: 14px;
+  box-sizing: border-box;
   max-height: calc(100dvh - 24px);
   overflow-y: auto;
 }
 .course-assign-dialog p {
   overflow-wrap: anywhere;
 }
+.course-assign-dialog .learning-audience-options {
+  display: grid;
+  min-width: 0;
+  gap: 0;
+  margin-block: 12px;
+}
+.course-assign-dialog :is(.learning-audience-options, .learning-learner-picker) label {
+  display: flex;
+  min-height: 36px;
+  margin: 0;
+  gap: 9px;
+  align-items: center;
+  font-size: 14px;
+}
+.course-assign-dialog input:is([type='checkbox'], [type='radio']) {
+  width: 16px;
+  min-width: 16px;
+  height: 16px;
+  min-height: 16px;
+  flex: none;
+  margin: 0;
+}
+.course-assign-dialog .modal-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.course-assign-dialog .modal-actions button {
+  width: auto;
+  min-height: 40px;
+  padding: 8px 12px;
+  font-size: 14px;
+  flex: 0 1 auto;
+  margin: 0;
+  overflow-wrap: normal;
+}
+.course-assign-dialog .modal-actions button[hidden] {
+  display: none;
+}
+.course-assign-dialog .course-field {
+  margin-top: 12px;
+}
+.course-assign-dialog .author-notice {
+  margin: 16px 0 8px;
+}
+.course-assign-dialog .course-field input {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+}
+.course-source-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.course-source-actions label {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
 @media (max-width: 520px) {
   .lesson-block-add [role='menu'] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1709,6 +1752,7 @@
 }
 
 .course-document-editor .course-header-actions button {
+  margin: 0;
   width: auto;
   padding: 8px 14px;
   font-size: 14px;
