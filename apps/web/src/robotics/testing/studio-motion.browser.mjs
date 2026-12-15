@@ -1,4 +1,4 @@
-/* global document,console,process */
+/* global document,console,process,HTMLCanvasElement,window */
 import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
@@ -356,6 +356,106 @@ try {
     console.log('PASS desktop and mobile stack placement and removal');
     assert.deepEqual(errors, []);
     console.log('PASS live EV3 fork, speed selection, readings and mobile field + robot + blocks');
+    // A machine may have a working Canvas 2D context but no WebGL 2 at all.
+    // Require painted geometry on BOTH canvases, not just a successful model fetch.
+    const cpu = await browser.newPage();
+    await cpu.setViewportSize({ width: 1366, height: 768 });
+    cpu.setDefaultTimeout(30000);
+    cpu.on('pageerror', (e) => errors.push(e.message));
+    await cpu.addInitScript(() => {
+      const original = HTMLCanvasElement.prototype.getContext;
+      Object.defineProperty(window, 'WebGL2RenderingContext', {
+        configurable: true,
+        value: undefined,
+      });
+      HTMLCanvasElement.prototype.getContext = function (name, ...args) {
+        return name.includes('webgl') ? null : original.call(this, name, ...args);
+      };
+    });
+    const fieldView = '#robotics-panel-field [data-testid=robotics-field-spatial]';
+    const preview = '[data-testid=robotics-assembly-spatial]';
+    const canvasFor = (container, id) =>
+      container +
+      ' canvas[data-studio-renderer=cpu][data-studio-cad=ready][data-studio-assembly="' +
+      id +
+      '"]';
+    const painted = async (page, selector) => {
+      const canvas = page.locator(selector);
+      await canvas.waitFor();
+      const colors = await canvas.evaluate((el) => {
+        const rgba = el.getContext('2d').getImageData(0, 0, el.width, el.height).data;
+        const shades = new Set();
+        let dark = 0;
+        for (let i = 0; i < rgba.length; i += 4) {
+          if (rgba[i + 3] < 180 || rgba[i + 1] > 175) continue;
+          dark++;
+          shades.add(rgba[i] * 65536 + rgba[i + 1] * 256 + rgba[i + 2]);
+        }
+        return [dark, shades.size];
+      });
+      assert(colors[0] > 100 && colors[1] > 5, selector + ' has no 3D geometry ' + colors);
+    };
+    const tab = (name) => cpu.getByRole('tab', { name, exact: true }).click();
+    await cpu.goto(url, { timeout: 90000 });
+    await tab('Поле');
+    await painted(cpu, canvasFor(fieldView, 'user'));
+    await painted(cpu, canvasFor(preview, 'user'));
+    await tab('Робот');
+    const select = cpu.getByRole('combobox', { name: 'Модель робота', exact: true });
+    for (const id of ['round', 'arm-articulated', 'arm-parallel', 'ev3']) {
+      await select.selectOption(id);
+      await painted(
+        cpu,
+        'canvas[data-studio-renderer=cpu][data-assembly-ready="true"][data-assembly-preset="' +
+          id +
+          '"]',
+      );
+    }
+    await tab('Поле');
+    const ev3 = canvasFor(fieldView, 'ev3');
+    await painted(cpu, ev3);
+    await painted(cpu, canvasFor(preview, 'ev3'));
+    const rect = await cpu.locator(ev3).boundingBox();
+    const previous = await cpu.locator(ev3).getAttribute('data-camera');
+    await cpu.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    await cpu.mouse.down({ button: 'right' });
+    await cpu.mouse.move(rect.x + rect.width / 2 + 90, rect.y + rect.height / 2 + 22, { steps: 4 });
+    await cpu.mouse.up({ button: 'right' });
+    await cpu.waitForFunction(
+      ([selector, before]) => document.querySelector(selector)?.dataset.camera !== before,
+      [ev3, previous],
+    );
+    const startX = Number(await cpu.locator(fieldView).getAttribute('data-x-meters'));
+    await cpu.getByRole('button', { name: 'Запустить', exact: true }).click();
+    await cpu.waitForFunction(
+      ([selector, x]) => Number(document.querySelector(selector).dataset.xMeters) > x,
+      [fieldView, startX],
+    );
+    await cpu.getByRole('button', { name: 'Пауза', exact: true }).click();
+    await cpu.setViewportSize({ width: 390, height: 844 });
+    await cpu.waitForFunction((selector) => document.querySelector(selector)?.width <= 390, ev3);
+    await painted(cpu, ev3);
+    await cpu.close();
+    console.log('PASS no WebGL: field, preview, TT, N20, both arms, EV3, orbit, drive and mobile');
+
+    // A transient loss gets a grace period. A permanent one needs a fresh
+    // canvas, as a WebGL canvas cannot be reused for putImageData.
+    await p.setViewportSize({ width: 1366, height: 768 });
+    await nav('Поле');
+    const accelerated = p.locator(
+      fieldView + ' canvas[data-studio-renderer=webgl][data-studio-cad=ready]',
+    );
+    await accelerated.waitFor();
+    const id = await accelerated.getAttribute('data-studio-assembly');
+    await accelerated.dispatchEvent('webglcontextlost', { cancelable: true });
+    await painted(p, canvasFor(fieldView, id));
+    await nav('Робот');
+    const bench = p.locator('canvas[data-studio-renderer=webgl][data-assembly-ready="true"]');
+    await bench.waitFor();
+    await bench.dispatchEvent('webglcontextlost', { cancelable: true });
+    await painted(p, 'canvas[data-studio-renderer=cpu][data-assembly-ready="true"]');
+    assert.deepEqual(errors, []);
+    console.log('PASS permanent WebGL loss recovers the open field and assembly');
   } catch (e) {
     console.log((await p.locator('body').innerText()).slice(0, 430));
     throw e;

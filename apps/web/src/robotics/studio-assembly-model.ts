@@ -1,3 +1,9 @@
+import {
+  studioRenderer,
+  StudioCpuRenderer,
+  contextLost,
+  type StudioRenderer,
+} from './studio-3d-renderer';
 import { EV3_PARK_ANGLE } from './studio-ev3-preview';
 import * as THREE from 'three';
 import type { RoboticsWorldState } from './world';
@@ -57,7 +63,8 @@ function litScene() {
   return { scene, sun };
 }
 
-function configureRenderer(renderer: THREE.WebGLRenderer) {
+function configureRenderer(renderer: StudioRenderer) {
+  if (renderer instanceof StudioCpuRenderer) return;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
@@ -211,7 +218,7 @@ export class StudioAssemblyViewport {
   private readonly floor = createFloor();
   private readonly ruler = new THREE.Group();
   private readonly camera = new THREE.PerspectiveCamera(34, 1, 0.001, 12);
-  private readonly renderer: THREE.WebGLRenderer;
+  private readonly renderer: StudioRenderer;
   private readonly controls: OrbitControls;
   private readonly resizeObserver: ResizeObserver;
   private wheelObservation: RoboticsWorldState | undefined;
@@ -224,7 +231,7 @@ export class StudioAssemblyViewport {
   private readonly thumbnailScene = litScene().scene;
   private readonly thumbnailCamera = new THREE.PerspectiveCamera(32, 1, 0.001, 12);
   private readonly thumbnailBounds = new WeakMap<THREE.Group, THREE.Box3>();
-  private thumbnailRenderer: THREE.WebGLRenderer | undefined;
+  private thumbnailRenderer: StudioRenderer | undefined;
   private current: THREE.Group | undefined;
   private arm: ReturnType<typeof createManipulatorModel> | undefined;
   private nativeRover: Awaited<ReturnType<typeof createStudioRover>> | undefined;
@@ -255,18 +262,19 @@ export class StudioAssemblyViewport {
   private changingCamera = false;
   private view: StudioAssemblyView = 'perspective';
 
-  constructor(private readonly canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: true,
-      alpha: false,
-      powerPreference: 'low-power',
-    });
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    software = false,
+    private readonly onFailure?: () => void,
+  ) {
+    this.renderer = studioRenderer(canvas, { software, lowPower: true });
     configureRenderer(this.renderer);
-    this.renderer.shadowMap.enabled = true;
-    // Orbiting the camera reuses the map. Only assembly geometry dirties it.
-    this.renderer.shadowMap.autoUpdate = false;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    if (!(this.renderer instanceof StudioCpuRenderer)) {
+      this.renderer.shadowMap.enabled = true;
+      // Orbiting the camera reuses the map. Only assembly geometry dirties it.
+      this.renderer.shadowMap.autoUpdate = false;
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    }
     const { sun } = this.lighting;
     sun.castShadow = true;
     const resolution = window.matchMedia('(pointer: coarse)').matches ? 512 : 1024;
@@ -326,12 +334,18 @@ export class StudioAssemblyViewport {
 
   private drawFrame = () => {
     this.frame = 0;
-    if (this.disposed || this.renderer.getContext?.().isContextLost()) return;
+    if (this.disposed || contextLost(this.renderer)) return;
     this.floor.group.visible = this.camera.position.y > this.floor.group.position.y + 0.002;
     this.nativeRover?.outline(this.camera);
     this.guide?.draw(this.nativeRover, this.camera, this.scene);
-    this.renderer.render(this.scene, this.camera);
-    if (this.current && !this.renderer.getContext?.().isContextLost()) {
+    try {
+      this.renderer.render(this.scene, this.camera);
+    } catch (error) {
+      if (!this.onFailure) throw error;
+      this.onFailure();
+      return;
+    }
+    if (this.current && !contextLost(this.renderer)) {
       this.canvas.dataset.assemblyReady = 'true';
     }
     this.canvas.dataset.orbit = this.camera.position
@@ -379,7 +393,8 @@ export class StudioAssemblyViewport {
     this.renderer.setSize(width, height, false);
     // Three rounds its viewport and floors the backing size at fractional DPR.
     // Align them so a newly opened canvas frames the same pixels as a resized one.
-    this.renderer.setViewport(0, 0, this.canvas.width / ratio, this.canvas.height / ratio);
+    if (!(this.renderer instanceof StudioCpuRenderer))
+      this.renderer.setViewport(0, 0, this.canvas.width / ratio, this.canvas.height / ratio);
     this.camera.aspect = width / height;
     this.projectPan();
     if (this.current && this.fitted) this.fit(this.view);
@@ -454,7 +469,7 @@ export class StudioAssemblyViewport {
         this.bounds.set(new THREE.Vector3(-0.06, 0, -0.06), new THREE.Vector3(0.06, 0.04, 0.06));
     } else this.bounds.setFromObject(this.current);
     this.bounds.getCenter(this.center);
-    this.renderer.shadowMap.needsUpdate = true;
+    if (!(this.renderer instanceof StudioCpuRenderer)) this.renderer.shadowMap.needsUpdate = true;
     if (resetCamera) {
       // The stationary arm is authored with its base plane at its local origin.
       this.floor.group.position.y = this.arm ? this.arm.group.position.y : this.bounds.min.y;
@@ -540,7 +555,7 @@ export class StudioAssemblyViewport {
     if (this.preset !== 'ev3' || !this.current) return;
     poseStudioEv3Lift(this.current, degrees);
     this.canvas.dataset.ev3LiftDegrees = String(degrees);
-    this.renderer.shadowMap.needsUpdate = true;
+    if (!(this.renderer instanceof StudioCpuRenderer)) this.renderer.shadowMap.needsUpdate = true;
     this.render();
   }
 
@@ -594,7 +609,7 @@ export class StudioAssemblyViewport {
     if (!active && this.dragPreview) {
       this.dragPreview.node.position.copy(this.dragPreview.start);
       this.dragPreview = undefined;
-      this.renderer.shadowMap.needsUpdate = true;
+      if (!(this.renderer instanceof StudioCpuRenderer)) this.renderer.shadowMap.needsUpdate = true;
       this.render();
     }
   }
@@ -606,7 +621,7 @@ export class StudioAssemblyViewport {
     if (this.dragPreview.node !== node) return;
     const { start } = this.dragPreview;
     node.position.set(start.x + dx, start.y, start.z + dz);
-    this.renderer.shadowMap.needsUpdate = true;
+    if (!(this.renderer instanceof StudioCpuRenderer)) this.renderer.shadowMap.needsUpdate = true;
     this.render();
   }
 
@@ -668,7 +683,7 @@ export class StudioAssemblyViewport {
     if (switching) {
       this.canvas.dataset.assemblyReady = 'false';
       this.dropCurrent();
-      this.renderer.shadowMap.needsUpdate = true;
+      if (!(this.renderer instanceof StudioCpuRenderer)) this.renderer.shadowMap.needsUpdate = true;
       this.render();
     }
     if (isArm(id) && config) {
@@ -724,7 +739,8 @@ export class StudioAssemblyViewport {
       const s2 = this.current.getObjectByName('S2');
       if (s2 && s2.visible !== ev3S2) {
         s2.visible = ev3S2;
-        this.renderer.shadowMap.needsUpdate = true;
+        if (!(this.renderer instanceof StudioCpuRenderer))
+          this.renderer.shadowMap.needsUpdate = true;
       }
     }
     this.canvas.dataset.assemblyPreset = id;
@@ -869,10 +885,9 @@ export class StudioAssemblyViewport {
     const height = Math.round(canvas.clientHeight * ratio);
     if (width < 1 || height < 1) return;
     if (!this.thumbnailRenderer) {
-      this.thumbnailRenderer = new THREE.WebGLRenderer({
-        antialias: true,
-        alpha: false,
-        powerPreference: 'low-power',
+      this.thumbnailRenderer = studioRenderer(document.createElement('canvas'), {
+        software: this.renderer instanceof StudioCpuRenderer,
+        lowPower: true,
       });
       configureRenderer(this.thumbnailRenderer);
     }
@@ -893,7 +908,7 @@ export class StudioAssemblyViewport {
     placeCamera(camera, bounds, view, zoom, yaw);
     outlineStudioPart(model, camera);
     renderer.render(this.thumbnailScene, camera);
-    canvas.getContext('2d')?.drawImage(renderer.domElement, 0, 0);
+    canvas.getContext('2d')?.drawImage(renderer.domElement, 0, 0, width, height);
     canvas.dataset.previewYaw = String(yaw);
     this.thumbnailScene.remove(model);
   }
@@ -924,9 +939,11 @@ export class StudioAssemblyViewport {
     // Forcing context loss here races the next renderer on that same canvas.
     this.renderer.dispose();
     queueMicrotask(() => {
-      if (!this.canvas.isConnected) this.renderer.forceContextLoss?.();
+      if (!this.canvas.isConnected && !(this.renderer instanceof StudioCpuRenderer))
+        this.renderer.forceContextLoss?.();
     });
     this.thumbnailRenderer?.dispose();
-    this.thumbnailRenderer?.forceContextLoss();
+    if (!(this.thumbnailRenderer instanceof StudioCpuRenderer))
+      this.thumbnailRenderer?.forceContextLoss();
   }
 }
