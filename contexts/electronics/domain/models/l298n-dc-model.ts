@@ -29,6 +29,7 @@ export interface L298nParameters {
   readonly regulatorJumperInstalled: boolean;
   readonly outputOnResistanceOhm: number;
   readonly logicLoadResistanceOhm: number;
+  readonly inputPullDowns: boolean;
 }
 export interface L298nChannelState {
   readonly mode: L298nBridgeMode;
@@ -149,6 +150,17 @@ export const L298N_BOARD_PROFILE = Object.freeze({
     reverseCurrentToleranceAmp: 0.001,
   }),
 });
+// Optional resistor pack on the educational module, not a property of the
+// bare L298 IC. ENA/ENB retain their own jumper and external-drive semantics.
+const DIRECTION_INPUTS: readonly string[] = ['IN1', 'IN2', 'IN3', 'IN4'];
+const INPUT_PULL_DOWN_OHM = 10_000;
+
+function inputReferenced(config: L298nParameters, point: L298nOperatingPoint, pin: string) {
+  return (
+    point.drivenTerminals.has(pin) || (config.inputPullDowns && DIRECTION_INPUTS.includes(pin))
+  );
+}
+
 const OUTPUT_ON_RESISTANCE_OHM = L298N_BOARD_PROFILE.outputOnResistanceOhm;
 const LOGIC_LOAD_RESISTANCE_OHM = L298N_BOARD_PROFILE.logicLoadResistanceOhm;
 const MAX_CHANNEL_CURRENT_AMP = L298N_BOARD_PROFILE.maxChannelCurrentAmp;
@@ -224,6 +236,7 @@ export function l298nConfiguration(component: SchematicComponent) {
     enaJumperInstalled: props['enaJumperInstalled'] !== false,
     enbJumperInstalled: props['enbJumperInstalled'] !== false,
     regulatorJumperInstalled: props['regulatorJumperInstalled'] !== false,
+    inputPullDowns: props['inputPullDowns'] === true,
   };
 }
 /** Prevent matrix roundoff from toggling the pass element at exactly 7 or 12 V. */
@@ -285,7 +298,7 @@ export function l298nUnresolvedInputs(
       l298nLogicLevel(
         point.terminalVoltages[pin],
         point.terminalVoltages['GND'],
-        point.drivenTerminals.has(pin),
+        inputReferenced(config, point, pin),
       ) === 'unknown',
   );
 }
@@ -334,7 +347,12 @@ export function l298nFailureMessage(
     return 'L298N: ток силового канала превышает 2 А. Проверьте нагрузку и соединения выходов.';
   }
   const pins = l298nUnresolvedInputs(config, state.channelA, state.channelB, point);
-  return `L298N: не определён уровень ${pins.join(', ')}. Подключите входы к GND или +5V. При управлении от Arduino соедините земли плат.`;
+  const names = pins.join(', ');
+  if (pins.some((pin) => pin === 'ENA' || pin === 'ENB'))
+    return `L298N: нет сигнала на ${names}. Установите перемычку нужного канала или подключите его EN к управляющему выходу с общим GND.`;
+  if (!config.inputPullDowns && pins.every((pin) => !point.drivenTerminals.has(pin)))
+    return `L298N: входы ${names} без сигнала. Для кнопок включите подтяжку к GND в свойствах драйвера. Для Arduino соедините GND обеих плат.`;
+  return `L298N: на ${names} промежуточный уровень. Проверьте общий GND и напряжение входов. Для 0 нужно не более 1,5 В, для 1 — от 2,3 В.`;
 }
 
 /**
@@ -368,7 +386,12 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
         issues.push({ code: 'l298n_missing_pin', message: 'Нет контакта ' + id + '.' });
     }
     const state = component.stateProperties ?? {};
-    for (const key of ['enaJumperInstalled', 'enbJumperInstalled', 'regulatorJumperInstalled']) {
+    for (const key of [
+      'enaJumperInstalled',
+      'enbJumperInstalled',
+      'regulatorJumperInstalled',
+      'inputPullDowns',
+    ]) {
       if (state[key] !== undefined && typeof state[key] !== 'boolean') {
         issues.push({
           code: 'l298n_invalid_jumper',
@@ -412,6 +435,11 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
       context.node(component, 'GND'),
       1 / instance.parameters.logicLoadResistanceOhm,
     );
+    if (instance.parameters.inputPullDowns) {
+      const ground = context.node(component, 'GND');
+      for (const pin of DIRECTION_INPUTS)
+        context.stampConductance(context.node(component, pin), ground, 1 / INPUT_PULL_DOWN_OHM);
+    }
     if (state.regulatorMode === 'dropout') {
       const vs = context.node(component, '+12V');
       const logic = context.node(component, '+5V');
@@ -494,9 +522,9 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
       motorVolt <= dropoutKneeVolt
         ? 'dropout'
         : regulatorMode(enabled, motorVolt, logicVolt);
-    const input = (terminal: string) =>
-      l298nLogicLevel(v(terminal), ground, point.drivenTerminals.has(terminal));
     const config = instance.parameters;
+    const input = (terminal: string) =>
+      l298nLogicLevel(v(terminal), ground, inputReferenced(config, point, terminal));
     const ena: L298nLogic = config.enaJumperInstalled ? 'high' : input('ENA');
     const enb: L298nLogic = config.enbJumperInstalled ? 'high' : input('ENB');
     const channelA =
@@ -599,6 +627,15 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
     currents['+5V'] += iLogic;
     currents['GND'] -= iLogic;
     let powerWatt = iLogic * (v('+5V') - v('GND'));
+    if (instance.parameters.inputPullDowns) {
+      for (const pin of DIRECTION_INPUTS) {
+        const voltage = v(pin) - v('GND');
+        const current = voltage / INPUT_PULL_DOWN_OHM;
+        currents[pin] += current;
+        currents['GND'] -= current;
+        powerWatt += voltage * current;
+      }
+    }
     const regulatorCurrent = l298nRegulatorCurrent(
       state.regulatorMode,
       v('+12V') - v('GND'),

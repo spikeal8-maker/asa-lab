@@ -119,8 +119,9 @@ function technicalFailureText(code: string, detail = ''): string {
 export function simulationFailureMessage(failure: SimulationFailure): SimulationStatusMessage {
   const detail = failure.message.trim();
   if (
-    failure.category === 'unsupported' &&
-    failure.code === 'unsupported_topology' &&
+    ((failure.category === 'unsupported' && failure.code === 'unsupported_topology') ||
+      (failure.category === 'electrical' && failure.code === 'electrical_sample_failed') ||
+      (failure.category === 'physical' && failure.code === 'physical_advance_failed')) &&
     detail.startsWith('L298N:')
   )
     return { category: failure.category, code: failure.code, text: detail };
@@ -150,11 +151,25 @@ export function circuitStateMessage(
       )
     : result.diagnostics.find((entry) => entry.severity === 'error' && entry.code !== 'no_source');
   if (!diagnostic) return null;
+  let text = diagnostic.message;
+  if (diagnostic.code === 'l298n_logic_supply') {
+    const driver = result.components.find((c) => c.componentId === diagnostic.componentIds?.[0]);
+    if (driver?.lit === false && driver.energized) {
+      const rail = Number(driver.terminalVoltages['+5V']) - Number(driver.terminalVoltages.GND);
+      // A stalled start can recover its unloaded voltage after the bridge opens.
+      if (Number.isFinite(rail) && rail >= 4.5)
+        text =
+          'L298N: при пуске просело питание. Попробуйте запустить моторы по очереди или уменьшить нагрузку.';
+      else if (rail > 0 && rail < 4.5)
+        text =
+          'L298N: на +5V меньше 4,5 В. Для отсека 4 × AA выберите «Свежие». Проверьте питание логики и 5V_EN.';
+    }
+  }
   if (
     previous?.category === 'circuit-state' &&
     previous.code === diagnostic.code &&
-    previous.text === diagnostic.message
+    previous.text === text
   )
     return previous;
-  return { category: 'circuit-state', code: diagnostic.code, text: diagnostic.message };
+  return { category: 'circuit-state', code: diagnostic.code, text };
 }

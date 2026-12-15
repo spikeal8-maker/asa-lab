@@ -8,7 +8,9 @@ import {
   type OwnerCatalogManifest,
 } from '../production-manifest-adapter';
 import { driveDocument, motors } from './drive-fixtures';
-import { addComponentToDocument } from '../workbench-document';
+import { circuitStateMessage } from '../simulation-failure';
+import { normalizeLoadedDocument } from '../use-workbench-project-state';
+import { addComponentToDocument, updateSelectionProperties } from '../workbench-document';
 import type { SchematicDocument } from '../../api';
 
 beforeAll(() =>
@@ -33,6 +35,157 @@ function solve(doc: SchematicDocument) {
   const v = (id: string) => Number(rail[id]) - Number(rail.GND);
   return { result, component, v };
 }
+
+function timedDrive(document: SchematicDocument) {
+  const session = createElectronicsAdvanceSession(parse(document), {
+    requestedHorizonMicroseconds: 25_000,
+  });
+  try {
+    let frame = session.step();
+    for (let n = 0; !frame && n < 1000; n++) frame = session.step();
+    if (frame?.executionStatus !== 'ready') throw Error(JSON.stringify(frame?.diagnostics));
+    expect(frame.observation.quality.passed).toBe(true);
+    return frame.observation;
+  } finally {
+    session.dispose();
+  }
+}
+
+it.each([
+  ['fresh-4', 'buttons'],
+  ['battery-9v', 'jumper'],
+] as const)('two TT motors on %s with only %s to the onboard rail', (source, controls) => {
+  for (const [mask, expected] of [
+    [0, [0, 0]],
+    [1, [1, 0]],
+    [2, [-1, 0]],
+    [4, [0, 1]],
+    [8, [0, -1]],
+    [3, [0, 0]],
+    [12, [0, 0]],
+  ] as const) {
+    const doc = driveDocument({
+      supply: [source],
+      controls,
+      motors: ['gearmotor', 'gearmotor'],
+      mask,
+    });
+    expect(doc.components.filter((c) => c.kind === 'source')).toHaveLength(1);
+    expect(doc.components.some((c) => c.kind === 'resistor')).toBe(false);
+    const { component, v } = solve(doc);
+    const driver = component('driver');
+    for (let n = 1; n <= 4; n++) {
+      const pin = 'IN' + n;
+      const active = (mask & (1 << (n - 1))) !== 0;
+      expect(v(pin)).toBeCloseTo(active ? v('+5V') : 0, 3);
+      expect(driver.terminalCurrents?.[pin]).toBeCloseTo(v(pin) / 10_000, 7);
+    }
+    const observed = timedDrive(doc);
+    for (const [index, direction] of expected.entries()) {
+      const id = 'm' + index;
+      expect(Math.sign(component(id).outputRpm!)).toBe(direction);
+      expect(Math.sign(observed.components.find((c) => c.componentId === id)!.outputRpm!)).toBe(
+        direction,
+      );
+    }
+  }
+});
+
+it('distinguishes low logic voltage from a failed simultaneous start on a fresh pack', () => {
+  const pair = { motors: ['gearmotor', 'gearmotor'], controls: 'buttons' } as const;
+  const nominal = solve(driveDocument({ ...pair, supply: ['battery-holder-aa-4'], mask: 1 }));
+  expect(nominal.v('+5V')).toBeLessThan(4.5);
+  expect(circuitStateMessage(nominal.result)?.text).toContain('Свежие');
+  const stalled = solve(driveDocument({ ...pair, supply: ['fresh-4'], mask: 5 }));
+  expect(stalled.v('+5V')).toBeGreaterThan(4.5);
+  expect(stalled.component('driver').lit).toBe(false);
+  expect(circuitStateMessage(stalled.result)?.text).toContain('при пуске');
+  expect(
+    circuitStateMessage(solve(driveDocument({ ...pair, supply: ['fresh-4'], mask: 1 })).result),
+  ).toBeNull();
+});
+
+it('independent forward/reverse and brake on each channel with no external resistor pack', () => {
+  for (let mask = 0; mask < 16; mask++) {
+    const doc = driveDocument({
+      supply: ['battery-9v'],
+      controls: 'buttons',
+      motors: ['gearmotor', 'gearmotor'],
+      mask,
+    });
+    const result = timedDrive(doc);
+    for (const i of [0, 1]) {
+      const bits = (mask >> (i * 2)) & 3;
+      const rpm = result.components.find((c) => c.componentId === 'm' + i)!.outputRpm!;
+      expect(Math.sign(rpm)).toBe(bits === 1 ? 1 : bits === 2 ? -1 : 0);
+    }
+    if (mask === 5) expect(result.diagnostics.some((d) => d.code === 'source_overload')).toBe(true);
+  }
+});
+
+it('reopens an existing single jumper circuit and persists an explicit bare-input selection', () => {
+  const doc = driveDocument({
+    supply: ['battery-9v'],
+    controls: 'jumper',
+    motors: ['gearmotor', 'gearmotor'],
+  });
+  const saved = JSON.parse(JSON.stringify(doc));
+  delete saved.components.find((part: { id: string }) => part.id === 'driver').stateProperties
+    .inputPullDowns;
+  const opened = normalizeLoadedDocument(saved);
+  expect(opened.connections).toEqual(doc.connections);
+  expect(solve(opened).component('m0').outputRpm).toBeGreaterThan(0);
+  const strict = updateSelectionProperties(
+    opened,
+    { kind: 'component', id: 'driver', ids: ['driver'] },
+    { inputPullDowns: false },
+  )!;
+  const reopened = normalizeLoadedDocument(JSON.parse(JSON.stringify(strict)));
+  const result = analyseCircuit(parse(reopened), { simulationTimeMs: 5 });
+  expect(result.solved).toBe(false);
+  expect(result.diagnostics.find((d) => d.code === 'unsupported_topology')?.message).toContain(
+    'IN2, IN3, IN4',
+  );
+  expect(result.diagnostics.find((d) => d.code === 'unsupported_topology')?.message).toContain(
+    'подтяжку',
+  );
+});
+
+it('does not mask an overvoltage or create a missing enable signal with the resistor pack', () => {
+  const doc = driveDocument({
+    supply: ['battery-9v'],
+    controls: 'jumper',
+    motors: ['gearmotor', 'gearmotor'],
+  });
+  const over = {
+    ...doc,
+    connections: doc.connections.map((w) =>
+      w.to.terminal === 'IN1' ? { ...w, from: { ...w.from, terminal: '+12V' } } : w,
+    ),
+  };
+  const missing = {
+    ...doc,
+    components: doc.components.map((c) =>
+      c.id !== 'driver'
+        ? c
+        : {
+            ...c,
+            pinIds: [...c.pinIds!, 'ENA'],
+            stateProperties: { ...c.stateProperties, enaJumperInstalled: false },
+          },
+    ),
+  };
+  for (const [invalid, detail] of [
+    [over, 'напряжение'],
+    [missing, 'ENA'],
+  ] as const) {
+    const result = analyseCircuit(parse(invalid), { simulationTimeMs: 5 });
+    expect(result.solved).toBe(false);
+    expect(result.diagnostics.find((d) => d.code === 'unsupported_topology')?.message).toContain(
+      detail,
+    );
+  }
+});
 
 const sources = [
   ['battery-3v', false],

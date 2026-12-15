@@ -1113,7 +1113,7 @@ export function WorkbenchInspector({
                   data-testid="l298n-jumper-controls"
                   disabled={c.simulationRunning}
                 >
-                  <legend>Перемычки L298N</legend>
+                  <legend>Управление L298N</legend>
                   {(
                     [
                       ['enaJumperInstalled', 'ENA — разрешение канала A'],
@@ -1133,13 +1133,25 @@ export function WorkbenchInspector({
                       />
                     </label>
                   ))}
+                  <label className="workbench-toggle-property">
+                    <span>IN1–IN4 · подтяжка к GND по 10 кОм</span>
+                    <input
+                      type="checkbox"
+                      data-testid="l298n-input-pull-downs"
+                      checked={c.selectedComponent?.stateProperties?.inputPullDowns === true}
+                      onChange={(event) =>
+                        c.setSelectedProperties({ inputPullDowns: event.target.checked })
+                      }
+                    />
+                  </label>
                   <p className="workbench-component-note">
-                    Для внешнего ШИМ снимите ENA или ENB. Чтобы вернуть перемычку, сначала
-                    отсоедините провод.
+                    {c.selectedComponent?.stateProperties?.inputPullDowns === true
+                      ? 'Модель добавляет четыре резистора. Кнопки от +5V к IN1 и IN2 управляют мотором A, к IN3 и IN4 — мотором B.'
+                      : 'Без подтяжки задайте уровень каждого входа. Для кнопок подключите каждый IN через 10 кОм к GND.'}
                   </p>
                   <p className="workbench-component-note">
-                    При питании от одного отсека 4 × AA выберите свежие батарейки и оставьте 5V_EN.
-                    Логике нужно не менее 4,5 В при пуске.
+                    Для 4 × AA выберите «Свежие» и оставьте 5V_EN. Для внешнего ШИМ снимите ENA или
+                    ENB.
                   </p>
                   {c.simulationRunning && measurement ? (
                     <p className="workbench-component-note" data-testid="l298n-supply-status">

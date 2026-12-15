@@ -77,6 +77,16 @@ describe('simulation failure presentation', () => {
     ).toBeNull();
   });
 
+  it('keeps actionable driver feedback when the timed engine reports a wiring error', () => {
+    const message = 'L298N: входы IN2, IN3, IN4 без сигнала.';
+    const failure = timedAdvanceFailure(fault('electrical_sample_failed', message));
+    expect(simulationFailureMessage(failure)).toEqual({
+      category: 'electrical',
+      code: 'electrical_sample_failed',
+      text: message,
+    });
+  });
+
   it('shows the exact L298N wiring instruction from preflight', () => {
     const message = 'L298N: проверьте нагрузку канала. Ток превышает 2 А.';
     const failure = preflightFailure({
