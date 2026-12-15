@@ -209,7 +209,12 @@ export function publicElectronicsDeviceInputs(
   if (kind !== 'visual') return [];
   switch (componentTypeId) {
     case 'l298n-motor-driver':
-      return ['enaJumperInstalled', 'enbJumperInstalled', 'regulatorJumperInstalled'];
+      return [
+        'enaJumperInstalled',
+        'enbJumperInstalled',
+        'regulatorJumperInstalled',
+        'inputPullDowns',
+      ];
     case 'ultrasonic-hc-sr04':
       return ['echoAvailable'];
     default:

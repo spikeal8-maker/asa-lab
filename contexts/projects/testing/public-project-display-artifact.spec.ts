@@ -137,6 +137,7 @@ describe('public V3 execution projection', () => {
     ['l298n-motor-driver', 'enaJumperInstalled'],
     ['l298n-motor-driver', 'enbJumperInstalled'],
     ['l298n-motor-driver', 'regulatorJumperInstalled'],
+    ['l298n-motor-driver', 'inputPullDowns'],
     ['ultrasonic-hc-sr04', 'echoAvailable'],
   ] as const)('limits %s input %s to a boolean on the correct device', (componentTypeId, key) => {
     const valid = (type: string, value: unknown) =>
