@@ -177,7 +177,7 @@ export function CanonicalPracticePicker({
     };
   }, [open, allowResponses]);
   return (
-    <div className="course-practice-picker">
+    <div className={materialOnly ? 'course-material-creator' : 'course-practice-picker'}>
       {creating
         ? createPortal(
             <div onSubmit={(event) => event.stopPropagation()}>

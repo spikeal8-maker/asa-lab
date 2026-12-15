@@ -1603,6 +1603,14 @@
   margin-bottom: 12px;
   overflow-wrap: anywhere;
 }
+.course-material-creator {
+  margin-bottom: 8px;
+  min-width: 0;
+}
+.course-material-creator > button {
+  white-space: normal;
+}
+.course-material-creator > button,
 .course-practice-picker > button,
 .course-manual-material-picker > button {
   margin: 4px 8px 4px 0;

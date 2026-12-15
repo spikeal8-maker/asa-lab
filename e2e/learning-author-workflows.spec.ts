@@ -290,6 +290,66 @@ test('from an assignment to an editable, pinned lesson and from a published cour
   expect(flow.state.errors).toEqual([]);
 });
 
+test('divider keeps its own name while reordering a lesson by its grip', async ({ page }) => {
+  const flow = await workspace(page);
+  flow.showDraft();
+  flow.showCourses();
+  await page.goto(origin + '/#/challenges');
+  await button(page, 'Добавить в курс').click();
+  await button(page, 'Добавить урок').click();
+  const editor = page.getByTestId('course-editor');
+  await editor.getByRole('button', { name: '+ Добавить содержимое', exact: true }).click();
+  await editor.getByRole('menuitem', { name: '+ Разделитель', exact: true }).click();
+  const cards = editor.locator('.lesson-block-card');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.last().getByText('Разделитель', { exact: true })).toBeVisible();
+  await cards
+    .last()
+    .locator('.lesson-block-grip')
+    .dragTo(cards.first().locator('.lesson-block-grip'));
+  await expect(cards.first().getByText('Разделитель', { exact: true })).toBeVisible();
+  await button(page, 'Добавить урок').click();
+  await expect(page.getByText('Урок добавлен.', { exact: true })).toBeVisible();
+  await expect(cards.first().getByText('Разделитель', { exact: true })).toBeVisible();
+  expect(flow.writes[0]?.body).toMatchObject({
+    blocks: [{ type: 'divider' }, { type: 'activity', learningActivityVersionId: version }],
+  });
+  expect(flow.state.errors).toEqual([]);
+});
+
+test('a material between two practices keeps each practice selector attached to the right block', async ({
+  page,
+}) => {
+  const flow = await workspace(page);
+  flow.showDraft();
+  flow.showCourses();
+  await page.goto(origin + '/#/challenges');
+  await button(page, 'Добавить в курс').click();
+  await button(page, 'Добавить урок').click();
+  const editor = page.getByTestId('course-editor');
+  for (const name of ['Материал из библиотеки', 'Задание']) {
+    await editor.getByRole('button', { name: '+ Добавить содержимое', exact: true }).click();
+    await editor.getByRole('menuitem', { name: '+ ' + name, exact: true }).click();
+  }
+  const blocks = editor.locator('.lesson-block-card');
+  await expect(blocks).toHaveCount(3);
+  const material = blocks.nth(1);
+  await expect(
+    material.getByRole('button', { name: 'Выбрать материал', exact: true }),
+  ).toBeVisible();
+  await expect(
+    material.getByRole('button', { name: 'Создать материал с вложением', exact: true }),
+  ).toBeVisible();
+  await expect(material.locator('.course-practice-picker')).toHaveCount(0);
+  const practices = editor.locator('.course-practice-picker');
+  await expect(practices).toHaveCount(2);
+  await practices.nth(1).getByRole('button', { name: 'Выбрать практику', exact: true }).click();
+  await expect(blocks.last().getByLabel('Найти практику', { exact: true })).toBeVisible();
+  await expect(practices.first()).toContainText(published);
+  expect(flow.writes).toEqual([]);
+  expect(flow.state.errors).toEqual([]);
+});
+
 test('pinned recording can play in preview without starting a learner attempt', async ({
   page,
 }) => {

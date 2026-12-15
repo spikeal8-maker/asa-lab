@@ -364,7 +364,7 @@ export function LessonBlockEditor({
                 onDragEnd={endDrag}
               >
                 <span aria-hidden="true">⠿ </span>
-                {blockLabel(block)}
+                <span>{blockLabel(block)}</span>
                 {block.hidden ? <small className="lesson-block-hidden-state">Скрыт</small> : null}
               </span>
               <Dropdown
