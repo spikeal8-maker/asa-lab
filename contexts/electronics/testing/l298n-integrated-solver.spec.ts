@@ -267,8 +267,39 @@ describe('L298N real ASA Lab netlist -> shared DC solver', () => {
     },
   );
 
-  it('keeps a 6 V holder solved at regulator dropout and explains why the motor is stopped', () => {
-    const result = analyseCircuit(oneMotor(6, false), { simulationTimeMs: 500 });
+  it.each([false, true])('starts from a single 4-AA holder in dropout, reverse=%s', (reverse) => {
+    const holder = oneMotor(6, false, reverse);
+    const result = analyseCircuit(
+      {
+        ...holder,
+        components: holder.components.map((c) =>
+          c.id === 'battery'
+            ? { ...c, value: 6.4, stateProperties: { internalResistanceOhm: 0.4 } }
+            : c,
+        ),
+      },
+      { simulationTimeMs: 500 },
+    );
+    expect(result.quality.passed, JSON.stringify(result.diagnostics)).toBe(true);
+    const driver = result.components.find((c) => c.componentId === 'driver')!;
+    const motor = result.components.find((c) => c.componentId === 'motor')!;
+    expect(driver.lit).toBe(true);
+    expect(driver.terminalVoltages['+5V']).toBeGreaterThanOrEqual(4.5);
+    expect(driver.terminalVoltages['+5V']).toBeLessThan(5);
+    expect(driver.terminalVoltages['+12V']).toBeLessThan(6.4);
+    expect((reverse ? -1 : 1) * (motor.motorRpm ?? 0)).toBeGreaterThan(0);
+    expect((reverse ? -1 : 1) * motor.current).toBeGreaterThan(0);
+  });
+
+  it.each([5.8, 6])('keeps a sagging %s V holder solved and reports failed starts', (value) => {
+    const doc = oneMotor(6, false);
+    const result = analyseCircuit(
+      {
+        ...doc,
+        components: doc.components.map((c) => (c.id === 'battery' ? { ...c, value } : c)),
+      },
+      { simulationTimeMs: 500 },
+    );
     expect(result.quality.passed).toBe(true);
     expect(result.diagnostics).toContainEqual(
       expect.objectContaining({
@@ -385,11 +416,37 @@ describe('L298N real ASA Lab netlist -> shared DC solver', () => {
     expect(result.numericalResidual).toBeLessThanOrEqual(result.numericalTolerance);
   });
 
-  it('turns off regulator when VS drops below its 7 V headroom', () => {
-    const { result, driver } = solve({ regulatorJumperInstalled: true, motorVolt: 6 });
-    expect(result.status).not.toBe('unsupported');
-    expect(driver?.lit).toBe(false);
-    expect(driver?.terminalVoltages['+5V']).toBeLessThan(4.5);
+  it.each([
+    [5.8, 4.33, false],
+    [6, 4.52, true],
+    [6.8, 5, true],
+    [7, 5, true],
+  ] as const)('uses the loaded logic rail at VS=%s', (motorVolt, expected, lit) => {
+    const { result, driver } = solve({ regulatorJumperInstalled: true, motorVolt });
+    expect(result.status, JSON.stringify(result.diagnostics)).toBe('solved');
+    expect(driver?.lit).toBe(lit);
+    expect(driver?.terminalVoltages['+5V']).toBeCloseTo(expected, 2);
+    expect(result.numericalResidual).toBeLessThanOrEqual(result.numericalTolerance);
+  });
+
+  it('turns both bridges off under extra load on the shared logic rail at 6 V', () => {
+    const doc = harness({ regulatorJumperInstalled: true, motorVolt: 6 });
+    const result = solveCircuit({
+      ...doc,
+      components: [...doc.components, base('load', 'resistor', 220)],
+      connections: [
+        ...doc.connections,
+        wire('load-in', 'driver', '+5V', 'load', 'a'),
+        wire('load-out', 'load', 'b', 'driver', 'GND'),
+      ],
+    });
+    const driver = result.components.find((c) => c.componentId === 'driver')!;
+    expect(result.status, JSON.stringify(result.diagnostics)).toBe('solved');
+    expect(driver.terminalVoltages['+5V']).toBeCloseTo(4.39, 2);
+    expect(driver.lit).toBe(false);
+    expect(driver.terminalCurrents?.['+12V']).toBeCloseTo(0.041, 3);
+    for (const id of ['motor-a', 'motor-b'])
+      expect(result.components.find((c) => c.componentId === id)?.current).toBeCloseTo(0, 7);
   });
 
   it('rejects simultaneous external 5 V when 5V_EN is installed', () => {

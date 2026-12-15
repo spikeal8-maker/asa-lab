@@ -1,7 +1,7 @@
+import { ScopeSamples } from './ScopeSamples';
 import { SPST_COMPONENT_TYPE } from './component-catalog';
 import { computeSupplySwitchClipGeometry } from './supply-switch-hit-geometry';
 import {
-  memo,
   useCallback,
   useId,
   useEffect,
@@ -10,17 +10,13 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type Dispatch,
   type KeyboardEvent as ReactKeyboardEvent,
-  type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
-  type SetStateAction,
 } from 'react';
 import type { SchematicComponent } from '../api';
 import { photoresistorIlluminanceLux, photoresistorResistanceOhm } from '@asa-lab/electronics';
 import {
   catalogEntry,
-  componentPointPosition,
   l298nExternalEnablePad,
   renderedSize,
   terminalPosition,
@@ -39,7 +35,7 @@ import {
   paintedComponentPoint,
   topRightBadgeAnchor,
 } from './component-presentation-geometry';
-import { productionBreadboard } from './production-manifest-adapter';
+import { BreadboardTerminalOverlay } from './BreadboardTerminalOverlay';
 import {
   diagnosticBadgeGeometry,
   roundedWirePath,
@@ -74,158 +70,6 @@ import {
 } from './component-hit-testing';
 import type { ElectronicsWorkbenchController } from './use-electronics-workbench';
 import { formatIlluminanceLux, photoresistorLightCondition } from './photoresistor-presentation';
-
-type BreadboardHover = { boardId: string; groupId: string; holeId: string } | null;
-
-const BreadboardTerminalOverlay = memo(function BreadboardTerminalOverlay({
-  component,
-  label,
-  selected,
-  hidden,
-  pendingHoleId,
-  dropHoleId,
-  hoveredGroupId,
-  hoveredHoleId,
-  controllerRef,
-  setHoveredBreadboardNet,
-}: {
-  component: SchematicComponent;
-  label: string;
-  selected: boolean;
-  hidden: boolean;
-  pendingHoleId: string | null;
-  dropHoleId: string | null;
-  hoveredGroupId: string | null;
-  hoveredHoleId: string | null;
-  controllerRef: MutableRefObject<ElectronicsWorkbenchController>;
-  setHoveredBreadboardNet: Dispatch<SetStateAction<BreadboardHover>>;
-}): JSX.Element {
-  // Idle holes need only their accessible hit targets. The decorative marker
-  // and net ring exist only while their hole or group is active, so the large
-  // board does not carry thousands of invisible SVG nodes through idle work.
-  const targets = useMemo(() => {
-    if (hidden) return [];
-    return (productionBreadboard(component.componentTypeId ?? '')?.holes ?? []).map((hole) => {
-      const point = componentPointPosition(
-        component,
-        component.position,
-        hole,
-        component.rotation ?? 0,
-      );
-      if (!point) return null;
-      const terminalHitRadius = TERMINAL_HIT_RADIUS;
-      const hitTarget = (
-        <rect
-          className="workbench-breadboard-hole-hit"
-          x={point.x - terminalHitRadius}
-          y={point.y - terminalHitRadius}
-          width={terminalHitRadius * 2}
-          height={terminalHitRadius * 2}
-          rx={TERMINAL_HIT_CORNER_RADIUS}
-          data-terminal-component-id={component.id}
-          data-terminal-id={hole.id}
-          role="button"
-          tabIndex={0}
-          aria-label={`${label}: отверстие ${hole.id}`}
-          onFocus={() =>
-            setHoveredBreadboardNet({
-              boardId: component.id,
-              groupId: hole.groupId,
-              holeId: hole.id,
-            })
-          }
-          onBlur={() => setHoveredBreadboardNet(null)}
-          onPointerDown={(event) =>
-            controllerRef.current.startWireTerminalPointer(event, component.id, hole.id)
-          }
-          onClick={(event) => {
-            event.stopPropagation();
-            const controller = controllerRef.current;
-            if (!controller.consumeTerminalClick(event.detail)) {
-              controller.clickTerminal(component.id, hole.id, event.shiftKey, {
-                x: event.clientX,
-                y: event.clientY,
-              });
-            }
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              controllerRef.current.clickTerminal(component.id, hole.id);
-            }
-          }}
-        />
-      );
-      return { hole, point, hitTarget };
-    });
-  }, [hidden, component, label, controllerRef, setHoveredBreadboardNet]);
-  const holes = useMemo(() => {
-    return targets.map((target) => {
-      if (!target) return null;
-      const { hole, point, hitTarget } = target;
-      const dropTarget = dropHoleId === hole.id;
-      const pending = pendingHoleId === hole.id || dropTarget;
-      const connected = hoveredGroupId === hole.groupId;
-      const active = pending || hoveredHoleId === hole.id;
-      return (
-        <g
-          key={hole.id}
-          className={`workbench-breadboard-terminal${pending ? ' pending' : ''}${
-            dropTarget ? ' drop-target' : ''
-          }${connected ? ' connected' : ''}`}
-          data-hole-id={hole.id}
-          data-group-id={hole.groupId}
-          onPointerEnter={() =>
-            setHoveredBreadboardNet({
-              boardId: component.id,
-              groupId: hole.groupId,
-              holeId: hole.id,
-            })
-          }
-          onPointerLeave={() => setHoveredBreadboardNet(null)}
-        >
-          {hitTarget}
-          {active ? (
-            <>
-              <rect
-                className="workbench-contact-square"
-                x={point.x - TERMINAL_MARKER_SIZE / 2}
-                y={point.y - TERMINAL_MARKER_SIZE / 2}
-                width={TERMINAL_MARKER_SIZE}
-                height={TERMINAL_MARKER_SIZE}
-                rx={1}
-              />
-              <circle className="workbench-breadboard-hole" cx={point.x} cy={point.y} r="2.3" />
-            </>
-          ) : null}
-          {connected ? (
-            <circle className="workbench-breadboard-net-ring" cx={point.x} cy={point.y} r="4.5" />
-          ) : null}
-        </g>
-      );
-    });
-  }, [
-    hidden,
-    targets,
-    component.id,
-    hidden ? null : pendingHoleId,
-    hidden ? null : dropHoleId,
-    hidden ? null : hoveredGroupId,
-    hidden ? null : hoveredHoleId,
-    controllerRef,
-    setHoveredBreadboardNet,
-  ]);
-  return (
-    <g
-      className={selected ? 'workbench-component-selected' : undefined}
-      data-testid="component-terminal-overlay"
-      data-component-id={component.id}
-      data-kind={component.kind}
-    >
-      {holes}
-    </g>
-  );
-});
 
 /** A single owner-art preview across the shelf, canvas and viewport edges. */
 function PickedUpPart({
@@ -354,7 +198,8 @@ function MotorReadouts({
       {orderedComponents.flatMap((component) => {
         const isDirectMotor = component.componentTypeId === 'dc-motor';
         const isGearmotor = component.componentTypeId === 'gearmotor';
-        if (!isDirectMotor && !isGearmotor) return [];
+        const isVibration = component.componentTypeId === 'vibration-motor';
+        if (!isDirectMotor && !isGearmotor && !isVibration) return [];
         const entry = catalogEntry(component);
         if (!entry?.asset || !entry.terminals || !entry.simulationSupported) return [];
         const baseSize = renderedSize(entry, 0);
@@ -369,7 +214,8 @@ function MotorReadouts({
         const rpm = c.simulationRunning
           ? Number(isGearmotor ? (result?.outputRpm ?? 0) : (result?.motorRpm ?? 0))
           : 0;
-        const label = formatMotorRpm(rpm);
+        if (isVibration && Math.abs(rpm) < 0.5) return [];
+        const label = isVibration ? '' : formatMotorRpm(rpm);
         const gearmotorReadoutPoint = isGearmotor
           ? paintedComponentPoint(
               component,
@@ -384,18 +230,32 @@ function MotorReadouts({
             className={`workbench-stage-readout workbench-motor-rpm${
               isGearmotor ? ' workbench-gearmotor-rpm' : ''
             }`}
-            data-testid={isGearmotor ? 'gearmotor-output-rpm' : 'dc-motor-rpm'}
+            data-testid={
+              isVibration
+                ? 'vibration-direction'
+                : isGearmotor
+                  ? 'gearmotor-output-rpm'
+                  : 'dc-motor-rpm'
+            }
+            data-motor-rpm={isVibration ? rpm : undefined}
             data-screen-upright="true"
             data-placement={isGearmotor ? 'primary-body' : 'above-component'}
             data-component-id={component.id}
             x={gearmotorReadoutPoint?.x ?? (paintedBounds.minX + paintedBounds.maxX) / 2}
             y={gearmotorReadoutPoint?.y ?? paintedBounds.minY - readoutGeometry.gap}
-            fontSize={readoutGeometry.fontSize * (isGearmotor ? 1.4 : 1)}
+            fontSize={readoutGeometry.fontSize * (isGearmotor ? 1.5 : 1.35)}
             textAnchor="middle"
             dominantBaseline={isGearmotor ? 'middle' : 'auto'}
             pointerEvents="none"
-            aria-label={`${isGearmotor ? 'Скорость выходного вала' : 'Скорость двигателя'}: ${label}`}
+            aria-label={
+              isVibration
+                ? rpm > 0
+                  ? 'По часовой стрелке'
+                  : 'Против часовой стрелки'
+                : `${isGearmotor ? 'Скорость выходного вала' : 'Скорость двигателя'}: ${label}`
+            }
           >
+            {Math.abs(rpm) >= 0.5 ? (rpm > 0 ? '↻ ' : '↺ ') : ''}
             {label}
           </text>,
         ];
@@ -640,6 +500,15 @@ export function WorkbenchComponentBody({
               : undefined
           }
         />
+        {entry.key === 'oscilloscope' && c.simulationRunning && c.nativeOpticalPresentation ? (
+          <ScopeSamples
+            circuit={document}
+            port={c.nativeOpticalPresentation}
+            component={component}
+            width={baseSize.width}
+            height={baseSize.height}
+          />
+        ) : null}
         {component.kind === 'potentiometer' && c.simulationRunning ? (
           <circle
             className="workbench-potentiometer-hit"
@@ -733,7 +602,6 @@ export function WorkbenchStage({
   const document = c.document!;
   const selectedSensor = c.selectedComponent;
   const selectedSensorType = selectedSensor?.componentTypeId;
-  const [hoveredBreadboardNet, setHoveredBreadboardNet] = useState<BreadboardHover>(null);
   const switchClipId = useId().replace(/:/g, '');
   const [liveSupplySwitches, setLiveSupplySwitches] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -749,6 +617,49 @@ export function WorkbenchStage({
   }, []);
   const controllerRef = useRef(c);
   controllerRef.current = c;
+  // Fit the sliced viewBox when the properties sheet changes the canvas.
+  // A deferred fit can move a part between touch-down and touch-up, causing
+  // a tap on its body to start a wire on a nearby terminal instead.
+  useLayoutEffect(() => {
+    const stage = controllerRef.current.stageRef.current;
+    if (!stage || typeof ResizeObserver === 'undefined') return;
+    let wasOpen = false;
+    const observer = new ResizeObserver(() => {
+      const w = controllerRef.current;
+      const open = !!stage
+        .closest('.workbench-main')
+        ?.querySelector('[data-mobile-properties-open="true"]');
+      const fit = open || wasOpen;
+      wasOpen = open;
+      if (
+        !fit ||
+        w.draggingComponents ||
+        w.pendingTerminal ||
+        stage.closest('.code-open') ||
+        !window.matchMedia('(max-width:980px)').matches ||
+        !stage.clientWidth ||
+        !stage.clientHeight
+      )
+        return;
+      w.fitScene();
+    });
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, []);
+  const previousVariant = useRef(c.selectedComponent?.componentTypeId);
+  const previousSelection = useRef(c.selectedComponent?.id);
+  useEffect(() => {
+    const current = c.selectedComponent;
+    if (
+      current &&
+      previousSelection.current === current.id &&
+      previousVariant.current !== current.componentTypeId
+    ) {
+      controllerRef.current.fitScene();
+    }
+    previousSelection.current = current?.id;
+    previousVariant.current = current?.componentTypeId;
+  }, [c.selectedComponent?.id, c.selectedComponent?.componentTypeId]);
   // React delegates wheel passively. Navigation must cancel the native default
   // on this SVG only; rebind after each commit to cover a replaced stage node.
   useLayoutEffect(() => {
@@ -760,6 +671,7 @@ export function WorkbenchStage({
   });
   const [, setHitMaskRevision] = useState(0);
   const pointerSequenceRef = useRef(0);
+  const touchedPart = useRef<Element | null>(null);
   const lastWireClick = useRef<{
     wireId: string;
     x: number;
@@ -793,7 +705,11 @@ export function WorkbenchStage({
     // is valid only when its two wire presses are adjacent in that global
     // sequence. Any toolbar, inspector, canvas, or other-pointer press breaks
     // the pair even if it does not mutate the document.
-    const advancePointerSequence = (): void => {
+    const advancePointerSequence = (event: PointerEvent): void => {
+      touchedPart.current =
+        event.pointerType === 'touch' && event.target instanceof Element
+          ? event.target.closest('.workbench-part')
+          : null;
       pointerSequenceRef.current += 1;
     };
     globalThis.document.addEventListener('pointerdown', advancePointerSequence, true);
@@ -1071,16 +987,21 @@ export function WorkbenchStage({
     ...orderedComponents.filter(wiresAboveComponentBody),
     ...orderedComponents.filter((part) => part.kind !== 'wire' && !wiresAboveComponentBody(part)),
   ];
-  const { switchClips, hitDomain } = computeSupplySwitchClipGeometry({
-    bodyPaintOrder,
-    liveSupplySwitches,
-    pendingTerminal: c.pendingTerminal,
-    hitDomainPoints: routedWires.flatMap(({ points }) => points),
-    viewBox: c.viewBox,
-    stageBounds: c.stageRef.current?.getBoundingClientRect(),
-    projectPoint: paintedComponentPoint,
-    projectBounds: paintedComponentBounds,
-  });
+  // Without an active supply switch there is no hole in the wire hit
+  // layer. Skip the synchronous layout read and wire-point allocation.
+  const { switchClips, hitDomain } =
+    liveSupplySwitches.size && !c.pendingTerminal && routedWires.length
+      ? computeSupplySwitchClipGeometry({
+          bodyPaintOrder,
+          liveSupplySwitches,
+          pendingTerminal: c.pendingTerminal,
+          hitDomainPoints: routedWires.flatMap(({ points }) => points),
+          viewBox: c.viewBox,
+          stageBounds: c.stageRef.current?.getBoundingClientRect(),
+          projectPoint: paintedComponentPoint,
+          projectBounds: paintedComponentBounds,
+        })
+      : { switchClips: [], hitDomain: null };
   const badgeGeometry = diagnosticBadgeGeometry(c.viewport.zoom);
   const motorReadouts = <MotorReadouts controller={c} components={orderedComponents} />;
   // One compact marker per component renders above wires. Detailed values stay
@@ -1163,14 +1084,7 @@ export function WorkbenchStage({
           dropHoleId={
             c.reconnectHover?.componentId === component.id ? c.reconnectHover.terminal : null
           }
-          hoveredGroupId={
-            hoveredBreadboardNet?.boardId === component.id ? hoveredBreadboardNet.groupId : null
-          }
-          hoveredHoleId={
-            hoveredBreadboardNet?.boardId === component.id ? hoveredBreadboardNet.holeId : null
-          }
           controllerRef={controllerRef}
-          setHoveredBreadboardNet={setHoveredBreadboardNet}
         />
       );
     }
@@ -1292,6 +1206,17 @@ export function WorkbenchStage({
         }${c.catalogPlacement ? ' placing' : ''}`}
         viewBox={`${c.viewBox.x} ${c.viewBox.y} ${c.viewBox.width} ${c.viewBox.height}`}
         preserveAspectRatio="xMidYMid slice"
+        onClickCapture={(event) => {
+          // A touch selects on pointerdown. The new inspector can resize the
+          // stage before the browser dispatches its compatibility click.
+          // Never send that click to a different part, wire or terminal.
+          const origin = touchedPart.current;
+          touchedPart.current = null;
+          if (origin && event.detail > 0 && !origin.contains(event.target as Node)) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }}
         onPointerDownCapture={(event) => {
           if ((event.target as Element).closest('[data-testid="ultrasonic-target"]')) return;
           c.beginStagePointer(event);

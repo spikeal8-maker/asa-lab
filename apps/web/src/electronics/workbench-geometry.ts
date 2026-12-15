@@ -3,6 +3,25 @@ export interface Point {
   readonly y: number;
 }
 
+// Original owner SVG transducer centers, normalized by each artwork viewBox.
+const TRANSDUCER_CENTERS = {
+  'ultrasonic-hc-sr04': { left: 152 / 738, right: 585 / 738, y: 163 / 415 },
+  'ultrasonic-sensor': { left: 63 / 285, right: 221.5 / 285, y: 70 / 168 },
+} as const;
+
+export function ultrasonicTransducerOrigin(
+  type: keyof typeof TRANSDUCER_CENTERS,
+  size: { width: number; height: number },
+): Point & { leftX: number; rightX: number } {
+  const { left, right, y } = TRANSDUCER_CENTERS[type];
+  return {
+    x: ((left + right) / 2) * size.width,
+    y: y * size.height,
+    leftX: left * size.width,
+    rightX: right * size.width,
+  };
+}
+
 export const ULTRASONIC_TARGET_GEOMETRY = Object.freeze({
   minimumRadius: 105,
   maximumRadius: 300,

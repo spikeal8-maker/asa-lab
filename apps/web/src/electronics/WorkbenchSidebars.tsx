@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { ToolButton } from './WorkbenchToolButton';
+import { memo, useMemo, useEffect, useLayoutEffect, useId, useRef, useState } from 'react';
 import {
   useCommittedWorkbenchPresentation,
   type WorkbenchInspectorController,
@@ -13,8 +14,6 @@ import {
   photoresistorResistanceOhm,
   PHOTORESISTOR_PROFILE,
   resolveBrushedMotorProfileSelection,
-  SEVEN_SEGMENT_COMMON_TERMINALS,
-  SEVEN_SEGMENT_TERMINALS,
   spdtThrowFromState,
   type ComponentResult,
 } from '@asa-lab/electronics';
@@ -24,7 +23,8 @@ import {
   visualAsset,
   type ComponentCategory,
 } from './component-catalog';
-import { ComponentPreview } from './component-preview';
+import { ComponentPreview as ProductionPreview } from './component-preview';
+import { aaPackOptions, boardVariantFits } from './workbench-document';
 import { PirSensorControls } from './PirSensorControls';
 import { UltrasonicDistanceControls } from './UltrasonicDistanceControls';
 import {
@@ -35,7 +35,7 @@ import {
   SearchIcon,
   WireIcon,
 } from './workbench-icons';
-import { WIRE_COLORS } from './workbench-model';
+import { WIRE_COLOR_NAMES, WIRE_COLORS } from './workbench-model';
 import {
   defaultResistanceUnit,
   RESISTANCE_UNITS,
@@ -45,7 +45,7 @@ import {
 } from './workbench-values';
 import { SEVEN_SEGMENT_COLOUR_OPTIONS } from './production-asset-contracts';
 import type { ElectronicsWorkbenchController } from './use-electronics-workbench';
-import type { NativeOpticalPresentation } from './native-optical-presentation';
+import { RgbLedMeasurements, SevenSegmentMeasurements } from './IndicatorMeasurements';
 import {
   componentInformationProfile,
   readMetricBinding,
@@ -248,123 +248,6 @@ function GearmotorMeasurements({
   );
 }
 
-const RGB_CHANNELS = [
-  ['red', 'Красный R'],
-  ['green', 'Зелёный G'],
-  ['blue', 'Синий B'],
-] as const;
-
-const SEVEN_SEGMENT_IDS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'dp'] as const;
-const idleSubscribe = () => () => {};
-const noMeasurement = () => undefined;
-
-function RgbLedMeasurements({
-  measurement,
-  isConnected,
-}: {
-  readonly measurement: ComponentResult | undefined;
-  readonly isConnected: (terminal: string) => boolean;
-}): JSX.Element {
-  return (
-    <dl
-      className="workbench-measurements workbench-junction-measurements"
-      data-profile-family="rgb-led"
-      data-testid="rgb-led-channel-measurements"
-      aria-label="Токи и яркость каналов RGB-светодиода"
-    >
-      {RGB_CHANNELS.map(([channel, label]) => (
-        <div key={channel}>
-          <dt>{label}</dt>
-          <dd className={`workbench-terminal-status${isConnected(channel) ? ' connected' : ''}`}>
-            {isConnected(channel) ? 'Подключён' : 'Свободен'} ·{' '}
-            {(Math.abs(measurement?.branchCurrents?.[channel] ?? 0) * 1_000).toFixed(2)} мА ·{' '}
-            {(measurement?.branchBrightness?.[channel] ?? 0).toFixed(0)}%
-          </dd>
-        </div>
-      ))}
-      <div>
-        <dt>Общий (COM)</dt>
-        <dd className={`workbench-terminal-status${isConnected('common') ? ' connected' : ''}`}>
-          {isConnected('common') ? 'Подключён' : 'Свободен'}
-        </dd>
-      </div>
-      <div>
-        <dt>Общая мощность</dt>
-        <dd>{(measurement?.power ?? 0).toFixed(3)} Вт</dd>
-      </div>
-    </dl>
-  );
-}
-
-function SevenSegmentMeasurements({
-  measurement: fallback,
-  isConnected,
-  nativePort,
-  componentId,
-}: {
-  readonly measurement: ComponentResult | undefined;
-  readonly isConnected: (terminal: string) => boolean;
-  readonly nativePort: NativeOpticalPresentation | null;
-  readonly componentId: string;
-}): JSX.Element {
-  // Only this readout follows accepted physics; proposals cannot refresh its values.
-  const committedMeasurement = useSyncExternalStore(
-    nativePort?.subscribe ?? idleSubscribe,
-    nativePort ? () => nativePort.resultMap().get(componentId) : noMeasurement,
-    noMeasurement,
-  );
-  const measurement = nativePort ? committedMeasurement : fallback;
-  const active = SEVEN_SEGMENT_IDS.filter(
-    (segment) => (measurement?.branchBrightness?.[segment] ?? 0) > 0,
-  );
-  return (
-    <>
-      <p className="workbench-junction-summary" data-testid="seven-segment-active-mask">
-        <strong>Светятся:</strong>{' '}
-        {active.length > 0 ? active.map((id) => id.toUpperCase()).join(', ') : 'нет'}
-      </p>
-      <dl
-        className="workbench-measurements workbench-junction-measurements"
-        data-profile-family="seven-segment"
-        data-testid="seven-segment-junction-measurements"
-        aria-label="Токи и яркость сегментов индикатора"
-      >
-        {SEVEN_SEGMENT_IDS.map((segment) => {
-          const terminal = SEVEN_SEGMENT_TERMINALS[segment];
-          const connected = isConnected(terminal);
-          return (
-            <div key={segment}>
-              <dt>{segment.toUpperCase()}</dt>
-              <dd className={`workbench-terminal-status${connected ? ' connected' : ''}`}>
-                {connected ? 'Подключён' : 'Свободен'} ·{' '}
-                {(Math.abs(measurement?.branchCurrents?.[segment] ?? 0) * 1_000).toFixed(2)} мА ·{' '}
-                {(measurement?.branchBrightness?.[segment] ?? 0).toFixed(0)}%
-              </dd>
-            </div>
-          );
-        })}
-        <div>
-          <dt>Общий вывод</dt>
-          <dd className="workbench-common-terminal-status">
-            {SEVEN_SEGMENT_COMMON_TERMINALS.map((terminal, index) => (
-              <span
-                key={terminal}
-                className={`workbench-terminal-status${isConnected(terminal) ? ' connected' : ''}`}
-              >
-                {index === 0 ? 'COM2' : 'COM1'} {isConnected(terminal) ? 'подключён' : 'свободен'}
-              </span>
-            ))}
-          </dd>
-        </div>
-        <div>
-          <dt>Общий ток сегментов</dt>
-          <dd>{(Math.abs(measurement?.current ?? 0) * 1_000).toFixed(2)} мА</dd>
-        </div>
-      </dl>
-    </>
-  );
-}
-
 function projectVariantLabel(familyId: string, variantId: string, fallback: string): string {
   if (familyId === 'breadboard') {
     if (variantId === 'breadboard-small') return 'Малая — 170 точек';
@@ -373,6 +256,7 @@ function projectVariantLabel(familyId: string, variantId: string, fallback: stri
   }
   if (familyId === 'battery-holder-aa') {
     const cells = Number(variantId.split('-').at(-1));
+    if (aaPackOptions(variantId)) return cells + ' × AA';
     if (Number.isFinite(cells)) {
       return `${cells} ${cells === 1 ? 'батарея' : cells < 5 ? 'батареи' : 'батарей'} AA — ${cells * 1.5} В`;
     }
@@ -380,6 +264,7 @@ function projectVariantLabel(familyId: string, variantId: string, fallback: stri
   return fallback;
 }
 
+const ComponentPreview = memo(ProductionPreview);
 export function WorkbenchSidebars({
   controller: c,
 }: {
@@ -489,7 +374,10 @@ export function WorkbenchSidebars({
                 <span>Компоненты</span>
                 <select
                   value={c.category}
-                  onChange={(event) => c.setCategory(event.target.value as ComponentCategory)}
+                  onChange={(event) => {
+                    c.setLibraryQuery('');
+                    c.setCategory(event.target.value as ComponentCategory);
+                  }}
                   aria-label="Категория компонентов"
                 >
                   {CATEGORY_OPTIONS.map((category) => (
@@ -720,23 +608,126 @@ export function WorkbenchSidebars({
   );
 }
 
+function InspectorDiagnostics({
+  controller,
+  stateOpen,
+  onClick,
+}: {
+  controller: WorkbenchInspectorController;
+  stateOpen: boolean;
+  onClick?: () => void;
+}) {
+  const id = onClick || stateOpen ? controller.selectedComponent?.id : undefined;
+  const c = useCommittedWorkbenchPresentation(controller, (projection) =>
+    id ? JSON.stringify(projection.diagnosticsByComponent.get(id) ?? []) : '',
+  );
+  const selectedDiagnostics = c.selectedComponent
+    ? (c.diagnosticsByComponent.get(c.selectedComponent.id) ?? [])
+    : [];
+  const selectedDiagnosticSeverity = selectedDiagnostics.some(
+    (diagnostic) => diagnostic.severity === 'error',
+  )
+    ? 'error'
+    : selectedDiagnostics.some((diagnostic) => diagnostic.severity === 'warning')
+      ? 'warning'
+      : undefined;
+  if (onClick)
+    return (
+      <button
+        type="button"
+        className="workbench-inspector-help"
+        onClick={onClick}
+        aria-label={`Техническое состояние ${
+          c.selectedFamily?.familyLabel ?? c.selectedEntry?.label ?? 'компонента'
+        }`}
+        aria-expanded={stateOpen}
+        data-diagnostic-severity={selectedDiagnosticSeverity}
+      >
+        i
+      </button>
+    );
+  return stateOpen && selectedDiagnostics.length > 0 ? (
+    <div className="workbench-component-diagnostics" data-testid="component-diagnostics">
+      <strong>Диагностика схемы</strong>
+      {selectedDiagnostics.map((diagnostic) => (
+        <div key={`${diagnostic.code}:${diagnostic.message}`}>
+          <span data-severity={diagnostic.severity}>{diagnostic.message}</span>
+          {diagnostic.suggestedAction ? <small>{diagnostic.suggestedAction}</small> : null}
+        </div>
+      ))}
+    </div>
+  ) : null;
+}
+
 export function WorkbenchInspector({
   controller,
 }: {
   controller: WorkbenchInspectorController;
 }): JSX.Element {
-  const c = useCommittedWorkbenchPresentation(controller);
+  // The display's readout and diagnostics subscribe independently below.
+  const c = useCommittedWorkbenchPresentation(
+    controller,
+    controller.selectedEntry?.key === 'seven-segment-display' ? () => '' : undefined,
+  );
   const [helpOpen, setHelpOpen] = useState(false);
   const [stateOpen, setStateOpen] = useState(false);
   const [mobilePropertiesOpen, setMobilePropertiesOpen] = useState(false);
   const propertiesId = useId();
+  // Reserve only the measured sheet height. Short variant pickers should
+  // leave as much of the circuit visible as possible.
+  useLayoutEffect(() => {
+    const panel = propertiesDisclosureRef.current?.parentElement;
+    const host = panel?.closest<HTMLElement>('.workbench-main');
+    if (!panel || !host || !mobilePropertiesOpen || typeof ResizeObserver === 'undefined') return;
+    // Set the new height before paint. An intermediate zero-height sheet
+    // moves the canvas underneath the finger when switching components.
+    const measure = () => host.style.setProperty('--wb-sheet-height', panel.offsetHeight + 'px');
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(panel);
+    return () => {
+      observer.disconnect();
+      host.style.removeProperty('--wb-sheet-height');
+    };
+  }, [mobilePropertiesOpen, c.selectedComponent?.id]);
   const propertiesDisclosureRef = useRef<HTMLButtonElement>(null);
   const [helpSections, setHelpSections] = useState<readonly HelpSection[] | null>(null);
   const measurement = c.selectedComponent
     ? c.resultByComponent.get(c.selectedComponent.id)
     : undefined;
+  const boardChoices = useMemo(() => {
+    const board = controller.selectedComponent;
+    const doc = controller.document;
+    if (!doc || board?.kind !== 'breadboard') return null;
+    return new Set(
+      controller.selectedFamily?.variants
+        .filter((v) => !boardVariantFits(doc, board.id, v.variantId))
+        .map((v) => v.variantId),
+    );
+  }, [controller.document, controller.selectedComponent, controller.selectedFamily]);
   const selectedIsArduino = c.selectedEntry?.key === 'arduino-uno';
   const selectedIsL298n = c.selectedEntry?.key === 'l298n-motor-driver';
+  const holder = c.selectedComponent;
+  const packs = aaPackOptions(holder?.componentTypeId);
+  const cells =
+    holder && packs
+      ? packs.find(
+          (pack) =>
+            pack.value === holder.value &&
+            Math.abs(
+              pack.resistance -
+                Number(holder.stateProperties?.internalResistanceOhm ?? packs[1]!.resistance),
+            ) < 1e-9,
+        )
+      : null;
+  const driverRail = (pin: '+5V' | '+12V') =>
+    Number(measurement?.terminalVoltages[pin]) - Number(measurement?.terminalVoltages.GND);
+  const railLabel = (pin: '+5V' | '+12V') => {
+    const voltage = driverRail(pin);
+    if (!Number.isFinite(voltage)) return '—';
+    if (pin === '+5V' && voltage < 4.5 && voltage >= 4.495) return '< 4,50 В';
+    return voltage.toFixed(2).replace('.', ',') + ' В';
+  };
   const selectedIsPotentiometer = c.selectedComponent?.kind === 'potentiometer';
   const selectedIsAdjustableSource = c.selectedEntry?.key === 'regulated-power-supply';
   const selectedIsDcMotor = c.selectedEntry?.key === 'dc-motor';
@@ -756,16 +747,6 @@ export function WorkbenchInspector({
     c.selectedComponent && (selectedIsDcMotor || selectedIsGearmotor || selectedIsVibrationMotor)
       ? resolveBrushedMotorProfileSelection(c.selectedComponent)
       : null;
-  const selectedDiagnostics = c.selectedComponent
-    ? (c.diagnosticsByComponent.get(c.selectedComponent.id) ?? [])
-    : [];
-  const selectedDiagnosticSeverity = selectedDiagnostics.some(
-    (diagnostic) => diagnostic.severity === 'error',
-  )
-    ? 'error'
-    : selectedDiagnostics.some((diagnostic) => diagnostic.severity === 'warning')
-      ? 'warning'
-      : undefined;
   const selectedLedColour =
     c.selectedComponent?.kind === 'led'
       ? String(c.selectedComponent.stateProperties?.['ledColour'] ?? 'red')
@@ -844,7 +825,18 @@ export function WorkbenchInspector({
     : 0;
   useEffect(() => {
     setHelpSections(null);
-    setMobilePropertiesOpen(false);
+    setMobilePropertiesOpen(
+      Boolean(
+        c.selectedComponent &&
+        !(
+          c.simulationRunning &&
+          (c.selectedComponent.kind === 'button' || c.selectedComponent.kind === 'switch')
+        ) &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(max-width: 980px) and (pointer: coarse)').matches,
+      ),
+    );
+    propertiesDisclosureRef.current?.parentElement?.scrollTo?.(0, 0);
   }, [c.selectedComponent?.id]);
   useEffect(() => {
     if (!helpOpen || !c.selectedComponent || !c.selectedEntry) return;
@@ -949,21 +941,28 @@ export function WorkbenchInspector({
           aria-label={c.selectedWire ? 'Параметры выбранного провода' : 'Параметры выделения'}
         >
           {c.selectedComponent ? (
-            <button
-              type="button"
-              ref={propertiesDisclosureRef}
+            <ToolButton
+              touchCommand
+              title=""
+              buttonRef={propertiesDisclosureRef}
               className="workbench-properties-disclosure"
-              aria-label={
+              label={
                 mobilePropertiesOpen
                   ? 'Свернуть параметры компонента'
                   : 'Открыть параметры компонента'
               }
-              aria-expanded={mobilePropertiesOpen}
-              aria-controls={propertiesId}
+              expanded={mobilePropertiesOpen}
+              controls={propertiesId}
               onClick={() => setMobilePropertiesOpen((open) => !open)}
             >
+              <span>
+                {mobilePropertiesOpen
+                  ? (c.selectedComponent.name ?? c.selectedEntry?.label ?? 'Свойства')
+                  : 'Свойства · ' +
+                    (c.selectedComponent?.name ?? c.selectedEntry?.label ?? 'деталь')}
+              </span>
               {mobilePropertiesOpen ? <CollapseIcon /> : <ExpandIcon />}
-            </button>
+            </ToolButton>
           ) : null}
           {c.selectedWire ? null : (
             <div className="workbench-inspector-heading">
@@ -978,21 +977,14 @@ export function WorkbenchInspector({
               </div>
               {c.selectedComponent ? (
                 <div className="workbench-inspector-information-actions">
-                  <button
-                    type="button"
-                    className="workbench-inspector-help"
+                  <InspectorDiagnostics
+                    controller={controller}
+                    stateOpen={stateOpen}
                     onClick={() => {
                       setStateOpen((value) => !value);
                       setHelpOpen(false);
                     }}
-                    aria-label={`Техническое состояние ${
-                      c.selectedFamily?.familyLabel ?? c.selectedEntry?.label ?? 'компонента'
-                    }`}
-                    aria-expanded={stateOpen}
-                    data-diagnostic-severity={selectedDiagnosticSeverity}
-                  >
-                    i
-                  </button>
+                  />
                   <button
                     type="button"
                     className="workbench-inspector-help"
@@ -1037,6 +1029,12 @@ export function WorkbenchInspector({
               className="workbench-inspector-body"
               data-testid="component-compact-properties"
             >
+              {c.selectedComponent.componentTypeId === 'pir-sensor' ? (
+                <PirSensorControls
+                  motionDetected={c.selectedComponent.stateProperties?.['motionDetected'] === true}
+                  onChange={(motionDetected) => c.setSelectedProperties({ motionDetected })}
+                />
+              ) : null}
               {c.selectedFamily &&
               c.selectedFamily.variants.length > 1 &&
               (!selectedIsPotentiometer || stateOpen) ? (
@@ -1044,6 +1042,10 @@ export function WorkbenchInspector({
                   <span>Вариант</span>
                   <select
                     aria-label={`Вариант ${c.selectedFamily.familyLabel} в проекте`}
+                    disabled={c.simulationRunning}
+                    title={
+                      c.simulationRunning ? 'Остановите симуляцию для замены детали' : undefined
+                    }
                     value={c.selectedComponent.variantId ?? c.selectedEntry.key}
                     onChange={(event) => c.setSelectedVariant(event.target.value)}
                   >
@@ -1051,13 +1053,14 @@ export function WorkbenchInspector({
                       <option
                         key={variant.variantId}
                         value={variant.variantId}
-                        disabled={!variant.enabled}
+                        disabled={!variant.enabled || boardChoices?.has(variant.variantId)}
                       >
                         {projectVariantLabel(
                           c.selectedFamily?.familyId ?? '',
                           variant.variantId,
                           variant.variantLabel,
                         )}
+                        {boardChoices?.has(variant.variantId) ? ' · нет нужных контактов' : ''}
                       </option>
                     ))}
                   </select>
@@ -1072,6 +1075,38 @@ export function WorkbenchInspector({
                   onChange={(event) => c.updateSelectedName(event.target.value)}
                 />
               </label>
+              {packs && holder ? (
+                <label>
+                  <span>Батарейки</span>
+                  <select
+                    aria-label={
+                      'Батарейки в отсеке ' + holder.componentTypeId?.split('-').at(-1) + ' × AA'
+                    }
+                    value={cells?.id ?? ''}
+                    disabled={c.simulationRunning}
+                    onChange={(event) =>
+                      c.setSelectedProperties({ aaPackPreset: event.target.value })
+                    }
+                  >
+                    {!cells ? (
+                      <option value="" disabled>
+                        Свои параметры
+                      </option>
+                    ) : null}
+                    {packs.map((pack) => (
+                      <option key={pack.id} value={pack.id}>
+                        {pack.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              {cells ? (
+                <p className="workbench-component-note">
+                  Без нагрузки {cells.value.toLocaleString('ru-RU')} В. Сопротивление отсека{' '}
+                  {cells.resistance.toLocaleString('ru-RU')} Ом.
+                </p>
+              ) : null}
               {selectedIsL298n ? (
                 <fieldset
                   className="workbench-state-controls workbench-primary-controls workbench-l298n-jumpers"
@@ -1103,14 +1138,13 @@ export function WorkbenchInspector({
                     отсоедините провод.
                   </p>
                   <p className="workbench-component-note">
-                    5V_EN работает при 7–12 В на +12V (VS). С батареей 6 В снимите 5V_EN, подайте
-                    отдельные 5 В на +5V и соедините GND.
+                    При питании от одного отсека 4 × AA выберите свежие батарейки и оставьте 5V_EN.
+                    Логике нужно не менее 4,5 В при пуске.
                   </p>
                   {c.simulationRunning && measurement ? (
                     <p className="workbench-component-note" data-testid="l298n-supply-status">
-                      {measurement.lit === true
-                        ? 'Логика 5 В: питание есть'
-                        : 'Логика 5 В: питания нет'}
+                      VS {railLabel('+12V')} · Логика {railLabel('+5V')}
+                      {measurement.lit !== true && ' · Недостаточно питания для запуска'}
                     </p>
                   ) : null}
                 </fieldset>
@@ -1548,7 +1582,7 @@ export function WorkbenchInspector({
                   </label>
                 </>
               ) : null}
-              {c.selectedComponent.kind === 'switch' && stateOpen ? (
+              {c.selectedComponent.kind === 'switch' ? (
                 <fieldset className="workbench-state-controls workbench-contact-controls">
                   <legend>Положение ползункового переключателя</legend>
                   <div
@@ -1702,12 +1736,6 @@ export function WorkbenchInspector({
                     />
                   </label>
                 </>
-              ) : null}
-              {c.selectedComponent.componentTypeId === 'pir-sensor' ? (
-                <PirSensorControls
-                  motionDetected={c.selectedComponent.stateProperties?.['motionDetected'] === true}
-                  onChange={(motionDetected) => c.setSelectedProperties({ motionDetected })}
-                />
               ) : null}
               {c.selectedComponent.componentTypeId === 'ultrasonic-sensor' ||
               c.selectedComponent.componentTypeId === 'ultrasonic-hc-sr04' ? (
@@ -2561,22 +2589,7 @@ export function WorkbenchInspector({
                   </div>
                 </dl>
               ) : null}
-              {stateOpen && selectedDiagnostics.length > 0 ? (
-                <div
-                  className="workbench-component-diagnostics"
-                  data-testid="component-diagnostics"
-                >
-                  <strong>Диагностика схемы</strong>
-                  {selectedDiagnostics.map((diagnostic) => (
-                    <div key={`${diagnostic.code}:${diagnostic.message}`}>
-                      <span data-severity={diagnostic.severity}>{diagnostic.message}</span>
-                      {diagnostic.suggestedAction ? (
-                        <small>{diagnostic.suggestedAction}</small>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              ) : null}
+              <InspectorDiagnostics controller={controller} stateOpen={stateOpen} />
             </div>
           ) : null}
 
@@ -2593,8 +2606,10 @@ export function WorkbenchInspector({
                     className={(c.selectedWire?.color ?? '#e3212b') === color ? 'active' : ''}
                     style={{ background: color }}
                     onClick={() => c.setWireColor(color)}
-                    aria-label={`Цвет ${color}`}
-                    title={`Цвет ${color}`}
+                    aria-label={`Цвет провода: ${WIRE_COLOR_NAMES[color]}`}
+                    title={WIRE_COLOR_NAMES[color]}
+                    aria-pressed={(c.selectedWire?.color ?? '#e3212b') === color}
+                    disabled={c.simulationRunning}
                   />
                 ))}
               </div>

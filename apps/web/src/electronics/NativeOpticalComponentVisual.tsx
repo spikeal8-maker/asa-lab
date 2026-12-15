@@ -108,7 +108,10 @@ function CommittedComponentVisual(props: ComponentProps<typeof OwnerVisual>) {
   const port = useContext(Context);
   // This existing asset has no runtime-result branch in OwnerVisual. Unknown
   // assets keep the live subscription, including future dynamic components.
-  const passiveAsset = props.entry.key === 'resistor-axial';
+  // Hole focus and wire state live in WorkbenchStage. Static board artwork
+  // has no result-driven state, even when hundreds of holes are available.
+  const passiveAsset =
+    props.entry.key === 'resistor-axial' || props.component.kind === 'breadboard';
   const observation = useCommittedObservation(
     props.simulationRunning && !passiveAsset ? port : null,
   );

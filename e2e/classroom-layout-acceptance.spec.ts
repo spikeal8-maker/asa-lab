@@ -773,7 +773,15 @@ for (const width of [320, 390, 1440]) {
         await expect(editor.getByTitle('Скачать .ino')).toHaveCount(0);
         await expect(editor.getByTestId('learning-work-context-state')).toHaveCount(0);
       } else {
-        await expect(page.locator('.workbench-shell')).toBeVisible();
+        const openProjectHeader = async () => {
+          await expect(page.locator('.workbench-shell')).toBeVisible();
+          if (width <= 980) {
+            const menu = page.getByRole('button', { name: 'Проект и представления', exact: true });
+            await menu.click();
+            await expect(menu).toHaveAttribute('aria-expanded', 'true');
+          }
+        };
+        await openProjectHeader();
         const titleField = page.getByRole('textbox', { name: 'Название проекта', exact: true });
         const renamedTitle = `${copyTitle} — переименована`;
         const renamed = page.waitForResponse(
@@ -789,6 +797,7 @@ for (const width of [320, 390, 1440]) {
           page.getByRole('button', { name: 'Отправить — пока недоступно', includeHidden: true }),
         ).toHaveCount(0);
         await page.reload();
+        await openProjectHeader();
         await expect(titleField).toHaveValue(renamedTitle);
         await expect(
           page.getByRole('button', { name: 'Отправить — пока недоступно', includeHidden: true }),

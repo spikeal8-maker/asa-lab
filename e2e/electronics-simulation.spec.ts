@@ -1,3 +1,4 @@
+import { setEditToolsOpen } from './electronics-edit-tools';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -1806,7 +1807,7 @@ async function selectLed(page: Page): Promise<void> {
 
 async function holeCenter(page: Page, holeId: string): Promise<{ x: number; y: number }> {
   const box = await page
-    .locator(`[data-hole-id="${holeId}"] .workbench-breadboard-hole-hit`)
+    .locator(`[data-hole-id="${holeId}"].workbench-breadboard-hole-hit`)
     .boundingBox();
   if (!box) throw new Error(`breadboard hole ${holeId} is not rendered`);
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -3998,12 +3999,14 @@ test.describe('ELECTRONICS-525 complete instrument mirror matrix', () => {
               for (const [index, id] of instrumentIds.entries())
                 await part(id).press(index ? 'Shift+Enter' : 'Enter');
               expect(await page.locator('.workbench-part.selected').count()).toBe(4);
+              await setEditToolsOpen(page, true, false);
               allowedRotations = [rotation - 90, rotation - 45];
               acknowledge('native-rotate', { target: rotation - 45 });
               await page.getByRole('button', { name: 'Повернуть на 45° (R)', exact: true }).click();
               allowedRotations = [rotation - 45, rotation];
               acknowledge('native-rotate', { target: rotation });
               await page.getByRole('button', { name: 'Повернуть на 45° (R)', exact: true }).click();
+              await setEditToolsOpen(page, false, false);
             }
             await assertGeometry(rotation);
             const previousGeneration = await page.evaluate(
@@ -4286,6 +4289,13 @@ test.describe('ELECTRONICS-525 complete instrument mirror matrix', () => {
               expect(String(afterClose.shellClass)).toContain('library-collapsed');
             }
             const inspector = page.getByRole('complementary', { name: 'Параметры выделения' });
+            const collapse = inspector.getByRole('button', {
+              name: 'Свернуть параметры компонента',
+              exact: true,
+            });
+            await expect(collapse).toHaveAttribute('aria-expanded', 'true');
+            await expect(frequency).toBeVisible();
+            await collapse.tap();
             const disclosure = inspector.getByRole('button', {
               name: 'Открыть параметры компонента',
               exact: true,
@@ -4293,9 +4303,7 @@ test.describe('ELECTRONICS-525 complete instrument mirror matrix', () => {
             await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
             await expect(frequency).toBeHidden();
             await disclosure.tap();
-            await expect(
-              inspector.getByRole('button', { name: 'Свернуть параметры компонента', exact: true }),
-            ).toHaveAttribute('aria-expanded', 'true');
+            await expect(collapse).toHaveAttribute('aria-expanded', 'true');
           }
           acknowledge('final-input-visibility', {
             beforeEnter,
@@ -4825,7 +4833,8 @@ test('standalone ultrasonic variants start silently and replace the old SVG befo
     await expect(canvas).not.toHaveClass(/panning/);
     return (await overlay.getAttribute('data-distance-m'))!;
   };
-  await expect(overlay).toContainText('100 см / 39,4 in');
+  await expect(overlay).toHaveText('100 см');
+  await expect(overlay).toHaveAttribute('data-distance-m', '1');
   const baseline = (await e01Server(page, projectId)).draft;
   const savedDistance = await dragTarget();
   const savedResponse = page.waitForResponse(
@@ -5128,6 +5137,8 @@ const compactControlSegments = [
   },
 ] as const;
 for (const { mode, segment, widths } of compactControlSegments) {
+  // This historical title is part of the frozen Playwright roster. The full
+  // command is exposed by aria-label, with a shorter caption on the button.
   test(`compact controls retain full desktop captions and usable Code controls at actual drawer sizes — ${mode} — ${segment}`, async ({
     page,
   }, testInfo) => {
@@ -5241,6 +5252,14 @@ for (const { mode, segment, widths } of compactControlSegments) {
       mode: 'text' | 'blocks-text' | 'blocks' = 'text',
       expectedSource = source,
     ) {
+      // A breakpoint can resize Blockly and the drawer on the following frame.
+      // Let both layouts settle before taking the immutable intersection snapshot.
+      await page.evaluate(
+        () =>
+          new Promise<void>((ready) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => ready())),
+          ),
+      );
       // This union includes every control inspected below, including hidden popup controls.
       const intersectionSelector = [
         '.workbench-pill.simulate',
@@ -5470,7 +5489,7 @@ for (const { mode, segment, widths } of compactControlSegments) {
       expect(observation.codeBody.height).toBeGreaterThan(0);
       const caption = running ? 'Остановить моделирование' : 'Начать моделирование';
       expect(observation.primary.ariaLabel).toBe(caption);
-      expect(observation.primary.text).toBe(caption);
+      expect(observation.primary.text).toBe(running ? 'Стоп' : 'Пуск');
       function assertFits(control: typeof observation.primary, allowNativeMenuCorners = false) {
         expect(control.rect.left).toBeGreaterThanOrEqual(0);
         expect(control.rect.right).toBeLessThanOrEqual(observation.viewport.width + 1);
@@ -5513,7 +5532,14 @@ for (const { mode, segment, widths } of compactControlSegments) {
       if ([1180, 1181, 1373, 1374].includes(observation.viewport.width)) {
         expect(observation.toolbar.height).toBe(48);
         expect(observation.headerGroups).toHaveLength(2);
+        const collapsedTools =
+          observation.view.includes('breadboard') && observation.viewport.width <= 1220;
         for (const group of observation.headerGroups) {
+          if (collapsedTools && group.selector.includes('workbench-breadboard-tools')) {
+            expect(group.rect.width).toBe(0);
+            expect(group.rect.height).toBe(0);
+            continue;
+          }
           expect(group.rect.left).toBeGreaterThanOrEqual(0);
           expect(group.rect.right).toBeLessThanOrEqual(observation.viewport.width + 1);
           expect(group.rect.top).toBeGreaterThanOrEqual(observation.toolbar.top);
@@ -5521,12 +5547,31 @@ for (const { mode, segment, widths } of compactControlSegments) {
         }
         expect(observation.headerControls).toHaveLength(
           observation.view.includes('breadboard')
-            ? 17
+            ? collapsedTools
+              ? 3
+              : 15
             : observation.view.includes('schematic')
-              ? 8
-              : 6,
+              ? 7
+              : 5,
         );
-        if (observation.view.includes('breadboard')) {
+        if (collapsedTools) {
+          const edit = page.getByRole('button', { name: 'Правка', exact: true });
+          await expect(edit).toHaveAttribute('aria-expanded', 'false');
+          await edit.click();
+          await expect(edit).toHaveAttribute('aria-expanded', 'true');
+          const actions = page.locator('.workbench-breadboard-tools');
+          await expect(
+            actions.getByRole('button', { name: 'Дублировать', exact: true }),
+          ).toBeVisible();
+          await expect(
+            actions.getByRole('button', { name: 'Добавить текст на схему', exact: true }),
+          ).toBeVisible();
+          await expect(
+            actions.locator(':scope > button:visible, :scope > details > summary:visible'),
+          ).toHaveCount(12);
+          await edit.click();
+          await expect(actions).toBeHidden();
+        } else if (observation.view.includes('breadboard')) {
           expect(
             observation.headerControls.filter((control) => control.ariaLabel === 'Дублировать'),
           ).toHaveLength(1);
@@ -5575,7 +5620,18 @@ for (const { mode, segment, widths } of compactControlSegments) {
         assertFits(purple);
         expect(purple.points.every((point) => point.ownedByOpenNativeMenu)).toBe(true);
       }
-      for (const control of observation.codeControls) assertFits(control, true);
+      // One board is preselected, so no empty selector should consume the row.
+      const board = drawer.locator('.arduino-board-select');
+      await expect(board).toHaveAttribute('data-single', 'true');
+      await expect(board.locator('option')).toHaveCount(1);
+      await expect(board).toHaveValue('uno');
+      await expect(board).toBeHidden();
+      for (const control of observation.codeControls) {
+        if (control.ariaLabel === 'Программируемая плата') {
+          expect(control.rect.width).toBe(0);
+          expect(control.rect.height).toBe(0);
+        } else assertFits(control, true);
+      }
       if (mode !== 'blocks') {
         const fontControl = observation.codeControls.find(
           (control) => control.ariaLabel === 'Размер текста Arduino',
@@ -5589,7 +5645,7 @@ for (const { mode, segment, widths } of compactControlSegments) {
       for (const width of widths) {
         const desktop = width > 980;
         const maximum = Math.max(460, width - 420);
-        const minimum = Math.min(620, maximum);
+        const minimum = Math.min(480, maximum);
         const handle = page.getByRole('separator', {
           name: desktop ? 'Изменить ширину редактора кода' : 'Изменить высоту редактора кода',
           exact: true,
@@ -5603,11 +5659,15 @@ for (const { mode, segment, widths } of compactControlSegments) {
         await record(`${width}-stopped`, desktop, false);
         if (width === 981) {
           const nativeMenu = page.locator('.workbench-wire-color');
+          const edit = page.locator('.workbench-edit-toggle');
+          await edit.click();
           await nativeMenu.locator('summary').click();
           await expect(nativeMenu).toHaveAttribute('open', '');
           await record(`${width}-native-open`, desktop, false);
           await nativeMenu.locator('summary').click();
           await expect(nativeMenu).not.toHaveAttribute('open', '');
+          await edit.click();
+          await expect(edit).toHaveAttribute('aria-expanded', 'false');
           await record(`${width}-native-closed`, desktop, false);
         }
         const size = (await font.inputValue()) === '14' ? '16' : '14';
@@ -5726,7 +5786,7 @@ for (const { mode, segment, widths } of compactControlSegments) {
           const start = (await widthHandle.boundingBox())!;
           const initialWidth = (await drawer.boundingBox())!.width;
           const maximum = Math.max(460, width - 420);
-          const minimum = Math.min(620, maximum);
+          const minimum = Math.min(480, maximum);
           const grow = width === 1440 || initialWidth - minimum <= 16;
           const delta = grow ? -24 : 24;
           await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
@@ -6399,8 +6459,7 @@ test('native wire colour menu accepts Purple beside Code across desktop and mobi
     expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height);
   }
 
-  // At 1440 the drawer has room to change width; at 1024 its existing clamp
-  // fixes it at 604px. Exercise real resizing where the control permits it.
+  // Use the wide layout to resize with the inline palette open and closed.
   await summary.click();
   const openResize = await record('1440-open-before-resize');
   expect(openResize.menuOpen).toBe(true);
@@ -6441,6 +6500,8 @@ test('native wire colour menu accepts Purple beside Code across desktop and mobi
 
   for (const width of [1440, 1024, 981]) {
     await page.setViewportSize({ width, height: 900 });
+    const edit = page.locator('.workbench-edit-toggle');
+    if (width <= 1220) await edit.click();
     await summary.click();
     await blue.click();
     await summary.click();
@@ -6462,17 +6523,32 @@ test('native wire colour menu accepts Purple beside Code across desktop and mobi
     await expect(summary.locator('span')).toHaveCSS('background-color', 'rgb(141, 69, 199)');
     await expect(code).toHaveAttribute('aria-pressed', 'true');
     await expect(widthHandle).toBeVisible();
+    if (width <= 1220) await edit.click();
   }
 
-  // Native dropdown presentation is intentionally clipped on mobile. Check its
-  // actual toolbar/Code consumers and the bottom panel's real height gesture.
+  // On mobile the palette opens from Edit. Exercise actual swatches and
+  // resizing without dismissing the code drawer.
   for (const width of [980, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     const before = await record(`${width}-mobile-before-resize`);
     expect(before.menuOpen).toBe(false);
     expect(before.pageWidth).toBeLessThanOrEqual(before.clientWidth);
-    expect(before.toolbar.overflowX).toBe('hidden');
-    expect(before.tools.overflowX).toBe('auto');
+    expect(before.tools.display).toBe('none');
+    const edit = page.locator('.workbench-edit-toggle');
+    await edit.click();
+    await summary.click();
+    const open = await record(`${width}-mobile-palette`);
+    expect(open.menuOpen).toBe(true);
+    assertFits(open.menu.bounds);
+    assertFits(open.purple.bounds);
+    expect(open.purple.points.every((point) => point.owned)).toBe(true);
+    await blue.click();
+    await expect(blue).toHaveAttribute('aria-checked', 'true');
+    await summary.click();
+    await purple.click();
+    await expect(purple).toHaveAttribute('aria-checked', 'true');
+    await edit.click();
+    await expect(edit).toHaveAttribute('aria-expanded', 'false');
     expect(before.widthHandle.display).toBe('none');
     expect(before.code.pressed).toBe('true');
     assertFits(before.toolbar.bounds);
@@ -6542,6 +6618,9 @@ test('component inspector separates compact settings, live state and educational
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Свернуть библиотеку' }).click();
   await expect(inspector).toBeVisible();
+  await inspector
+    .getByRole('button', { name: 'Открыть параметры компонента', exact: true })
+    .click();
   for (const buttonName of ['Техническое состояние Резистор', 'Справка о компоненте Резистор']) {
     const box = await inspector.getByRole('button', { name: buttonName }).boundingBox();
     expect(box?.width).toBeGreaterThanOrEqual(44);
@@ -7640,9 +7719,12 @@ test('1:48 gearmotor exposes real settings, output RPM and runtime shaft control
 
   await page.getByRole('button', { name: 'Начать моделирование' }).click();
   await expect
-    .poll(async () => Number.parseInt((await readout.textContent()) ?? '0', 10), {
-      timeout: 10_000,
-    })
+    .poll(
+      async () => Number.parseInt(((await readout.textContent()) ?? '').replace(/^↻\s*/, ''), 10),
+      {
+        timeout: 10_000,
+      },
+    )
     .toBeGreaterThan(0);
   await expect(readout).toHaveAttribute('data-placement', 'primary-body');
   const phaseVisual = motor.getByTestId('gearmotor-phase');
@@ -7792,9 +7874,18 @@ test('23 V motor shows local overvoltage, accumulated damage and open failure', 
     '[data-testid="dc-motor-rpm"][data-component-id="motor"]',
   );
   await expect
-    .poll(async () => Number.parseInt((await failedMotorReadout.textContent()) ?? '', 10), {
-      timeout: 8_000,
-    })
+    .poll(
+      async () =>
+        Math.abs(
+          Number.parseInt(
+            ((await failedMotorReadout.textContent()) ?? '').replace(/^[↺↻]\s*/, ''),
+            10,
+          ),
+        ),
+      {
+        timeout: 8_000,
+      },
+    )
     .toBeLessThan(500);
   await page.screenshot({
     path: `${ARTIFACT_DIR}/electronics-dc-motor-overvoltage-failed.png`,
@@ -8693,6 +8784,14 @@ async function e01AffectedToolbarLayouts(
       expect(presentation.box.width).toBeGreaterThan(0);
       expect(presentation.box.height).toBeGreaterThan(0);
       expect(presentation.ariaHidden).toBeNull();
+      if (width <= 980) {
+        const project = page.locator('.workbench-project-toggle');
+        await project.click();
+        await expect(indicator).toBeVisible();
+        await expect(indicator).toHaveText(presentation.label!);
+        await expect(indicator).toHaveCSS('font-size', '12px');
+        await project.click();
+      }
       if (presentation.status === 'dirty') {
         expect(presentation.label).toBe('Ждёт отправки');
         expect(presentation.detail).toBe(
@@ -8724,7 +8823,7 @@ async function e01AffectedToolbarLayouts(
     for (const [label, caption] of [
       ['Закрыть редактор кода', 'Код'],
       ['Сохранить проект', 'Сохранить'],
-      [simulationLabel, simulationLabel],
+      [simulationLabel, state.running ? 'Стоп' : 'Пуск'],
       ...(state.emergencyCopy ? [['Получить аварийную копию проекта', 'Копия JSON']] : []),
     ]) {
       const action = layout.toolbarButtons.find((button) => button.label === label);
@@ -8747,11 +8846,14 @@ async function e01AffectedToolbarLayouts(
     }
     const wireSummary = page.locator('summary[aria-label="Цвет провода"]');
     if (width > 980 && (await wireSummary.count()) > 0) {
+      const edit = page.locator('.workbench-edit-toggle');
+      if (width <= 1220) await edit.click();
       const swatch = page.getByRole('menuitemradio', { name: 'Цвет провода: Фиолетовый' });
       await wireSummary.click();
       await expect(page.getByRole('menu').filter({ has: swatch })).toBeVisible();
       await swatch.click({ trial: true });
       await wireSummary.click();
+      if (width <= 1220) await edit.click();
     }
   }
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -10681,7 +10783,9 @@ test('real editor recalculates SPDT, resistor and LED without waiting for persis
   await page.goto(`/#/home/${projectId}`);
   await page.getByRole('button', { name: 'Начать моделирование' }).click();
   await expect(page.getByRole('button', { name: 'Остановить моделирование' })).toBeVisible();
-  await expect(page.getByText(/Время моделирования:/)).toBeVisible();
+  const clock = page.locator('.workbench-simulation-time');
+  await expect(clock).toBeVisible();
+  await expect(clock).toHaveText(/^Время моделирования: \d{2}:\d{2}:\d{2}$/);
   const source = page.locator('[data-testid="schematic-component"][data-kind="source"]');
   await expect(source).toHaveAttribute('data-diagnostics', /short_circuit/);
   const sourceDiagnostic = page.locator(
@@ -11977,6 +12081,9 @@ for (const width of [1440, 1024, 390, 320]) {
         await catalogToggle.click();
         await expect(catalogToggle).toHaveAttribute('aria-pressed', 'false');
         await expect(inspector).toBeVisible();
+        await inspector
+          .getByRole('button', { name: 'Открыть параметры компонента', exact: true })
+          .click();
       }
       const voltage = inspector.getByLabel('Уставка напряжения лабораторного источника');
       const limit = inspector.getByLabel('Ограничение тока лабораторного источника');
@@ -12908,6 +13015,7 @@ async function mobilePlacementJourney(
     const targetViewport = page.viewportSize();
     expect(targetViewport).not.toBeNull();
     journal['targetViewport'] = targetViewport;
+    await isolateOptionalMaxSdk(page.context());
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginWithOrganization(page, teacher);
     const session = await page.context().request.get('/api/auth/me');
@@ -12999,6 +13107,7 @@ async function mobilePlacementJourney(
         .context()
         .browser()!
         .newContext({ baseURL: new URL(page.url()).origin, viewport, hasTouch: true });
+      await isolateOptionalMaxSdk(fresh);
       await fresh.addCookies(await page.context().cookies());
       const freshOrigins = (await fresh.storageState()).origins;
       journal['freshStorageOrigins'] = freshOrigins;
@@ -13327,13 +13436,24 @@ for (const [width, height] of [
           // Close the selected part's inspector through the existing empty-field gesture.
           const clear = await page.locator('.workbench-canvas').evaluate((node) => {
             const box = node.getBoundingClientRect();
-            const point = { x: box.x + box.width * 0.12, y: box.y + box.height * 0.88 };
-            if (
-              !document.elementFromPoint(point.x, point.y)?.classList.contains('workbench-grid-hit')
-            ) {
-              throw new Error('Empty-field deselection point is obscured');
+            // Find space for a whole fingertip, including in short landscape layouts.
+            for (const fy of [0.25, 0.75, 0.5]) {
+              for (const fx of [0.5, 0.22, 0.8, 0.12]) {
+                const x = box.x + box.width * fx,
+                  y = box.y + box.height * fy;
+                if (
+                  [-16, 0, 16].every((dx) =>
+                    [-16, 0, 16].every((dy) =>
+                      document
+                        .elementFromPoint(x + dx, y + dy)
+                        ?.classList.contains('workbench-grid-hit'),
+                    ),
+                  )
+                )
+                  return { x, y };
+              }
             }
-            return point;
+            throw new Error('Empty-field deselection point is obscured');
           });
           await page.touchscreen.tap(clear.x, clear.y);
           await expect(page.locator('.workbench-inspector')).toHaveCount(0);
@@ -13360,12 +13480,14 @@ for (const [width, height] of [
           };
           expect(connected).toEqual({ ...pair, connections: [expectedWire] });
           await checkpoint('tap-wire', connected);
+          await setEditToolsOpen(page, true, true);
           await undo.tap();
           expect(await read()).toEqual(pair);
           await redo.tap();
           expect(await read()).toEqual(connected);
           await undo.tap();
           expect(await read()).toEqual(pair);
+          await setEditToolsOpen(page, false, true);
           const start = await source();
           await mobileNativeDrag(page, start, { x: start.x - 24, y: start.y - 24 }, true);
           await expect(page.locator('.workbench-wire-preview')).toHaveCount(0);

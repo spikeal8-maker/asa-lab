@@ -1,4 +1,5 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { ToolButton } from './WorkbenchToolButton';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { SimulationSpeedControl } from './SimulationSpeedControl';
 import type { PublicUser } from '../api';
 import { EditorAvatar, useEditorAvatar } from '../components/editor-chrome/EditorAvatar';
@@ -20,127 +21,13 @@ import {
   SchematicIcon,
   StopIcon,
   UndoIcon,
-  ViewIcon,
   WireIcon,
 } from './workbench-icons';
 import { WorkbenchTooltip } from './WorkbenchTooltip';
-import { WIRE_COLORS, type ToolButtonProps, type WorkbenchView } from './workbench-model';
+import { WIRE_COLOR_NAMES, WIRE_COLORS, type WorkbenchView } from './workbench-model';
 import type { ElectronicsWorkbenchController } from './use-electronics-workbench';
 
-const WIRE_COLOR_NAMES: Readonly<Record<string, string>> = {
-  '#e3212b': 'Красный',
-  '#2a3035': 'Чёрный',
-  '#149447': 'Зелёный',
-  '#2c62c9': 'Синий',
-  '#e7a400': 'Жёлтый',
-  '#8d45c7': 'Фиолетовый',
-};
 const MIRROR_KEY_HINT = 'Отразить (M)';
-
-function ToolButton({
-  label,
-  disabled = false,
-  active = false,
-  danger = false,
-  onClick,
-  children,
-  touchCommand = false,
-  className,
-  title = label,
-  'aria-label': ariaLabel = label,
-}: ToolButtonProps & {
-  touchCommand?: boolean;
-  className?: string;
-  title?: string;
-  'aria-label'?: string;
-}): JSX.Element {
-  const tap = useRef<{ id: number; x: number; y: number } | null>(null);
-  const suppressTouchClick = useRef(false);
-  useEffect(() => {
-    if (!touchCommand) return;
-    const cancel = () => {
-      tap.current = null;
-    };
-    const otherPointer = (event: PointerEvent) => {
-      if (tap.current && event.pointerId !== tap.current.id) cancel();
-    };
-    window.addEventListener('pointerdown', otherPointer, true);
-    window.addEventListener('blur', cancel);
-    document.addEventListener('visibilitychange', cancel);
-    return () => {
-      window.removeEventListener('pointerdown', otherPointer, true);
-      window.removeEventListener('blur', cancel);
-      document.removeEventListener('visibilitychange', cancel);
-    };
-  }, [touchCommand]);
-  return (
-    <button
-      type="button"
-      className={className ?? `workbench-tool${active ? ' active' : ''}${danger ? ' danger' : ''}`}
-      aria-label={ariaLabel}
-      data-workbench-tooltip={title}
-      disabled={disabled}
-      onPointerDown={(event) => {
-        suppressTouchClick.current = false;
-        tap.current =
-          touchCommand && event.pointerType === 'touch' && event.isPrimary
-            ? { id: event.pointerId, x: event.clientX, y: event.clientY }
-            : null;
-      }}
-      onPointerMove={(event) => {
-        const start = tap.current;
-        if (
-          start?.id === event.pointerId &&
-          Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5
-        ) {
-          tap.current = null;
-          suppressTouchClick.current = true;
-        }
-      }}
-      onPointerCancel={() => {
-        tap.current = null;
-      }}
-      onLostPointerCapture={() => {
-        tap.current = null;
-      }}
-      onPointerUp={(event) => {
-        if (!touchCommand || event.pointerType !== 'touch') return;
-        const start = tap.current;
-        tap.current = null;
-        // Chromium may omit click after a native drag. Activate one bounded
-        // touch tap, and consume its compatibility click when one is emitted.
-        // No capture here: native toolbar scrolling and cancellation stay native.
-        suppressTouchClick.current = true;
-        if (
-          !start ||
-          start.id !== event.pointerId ||
-          disabled ||
-          Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5
-        )
-          return;
-        const box = event.currentTarget.getBoundingClientRect();
-        if (
-          event.clientX < box.left ||
-          event.clientX > box.right ||
-          event.clientY < box.top ||
-          event.clientY > box.bottom
-        )
-          return;
-        onClick?.();
-      }}
-      onClick={(event) => {
-        if (touchCommand && suppressTouchClick.current && event.detail > 0) {
-          suppressTouchClick.current = false;
-          return;
-        }
-        suppressTouchClick.current = false;
-        onClick?.();
-      }}
-    >
-      {children}
-    </button>
-  );
-}
 
 function formatSimulationTime(totalSeconds: number): string {
   const hours = Math.floor(totalSeconds / 3600);
@@ -220,10 +107,44 @@ export function WorkbenchHeader({
   const hasComponentSelection = c.selection?.kind === 'component';
   const toolbarRef = useRef<HTMLDivElement>(null);
   const avatar = useEditorAvatar(user);
+  const [projectOpen, setProjectOpen] = useState(false);
+  const projectToggle = useRef<HTMLButtonElement>(null);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const editToggle = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!toolsOpen && !projectOpen) return;
+    const dismiss = (e: Event) => {
+      if (
+        !(e.target instanceof Element) ||
+        !e.target.closest('.workbench-project-toggle,.workbench-header')
+      )
+        setProjectOpen(false);
+      if (
+        !(e.target instanceof Element) ||
+        !e.target.closest('.workbench-breadboard-tools,.workbench-edit-toggle')
+      )
+        setToolsOpen(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setToolsOpen(false);
+        setProjectOpen(false);
+        (projectOpen ? projectToggle : editToggle).current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('focusin', dismiss);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [toolsOpen, projectOpen]);
 
   return (
     <>
-      <header className="workbench-header">
+      <header className="workbench-header" data-menu-open={projectOpen}>
         <div className="workbench-brand-zone">
           <button type="button" className="workbench-brand" onClick={onBack} aria-label="ASA Lab">
             {/* The project's own mark — the flask that is also the favicon — and its
@@ -277,7 +198,10 @@ export function WorkbenchHeader({
               title={tab.label}
               aria-label={tab.label}
               aria-pressed={view === tab.id}
-              onClick={() => onViewChange(tab.id)}
+              onClick={() => {
+                setProjectOpen(false);
+                onViewChange(tab.id);
+              }}
             >
               {tab.icon}
               <span>{tab.label}</span>
@@ -292,12 +216,55 @@ export function WorkbenchHeader({
         role="toolbar"
         aria-label="Инструменты редактора"
       >
+        <button
+          type="button"
+          className="workbench-project-toggle"
+          ref={projectToggle}
+          aria-label="Проект и представления"
+          aria-expanded={projectOpen}
+          onClick={() => setProjectOpen((open) => !open)}
+        >
+          {view === 'breadboard' ? (
+            <CircuitIcon />
+          ) : view === 'schematic' ? (
+            <SchematicIcon />
+          ) : (
+            <ListIcon />
+          )}
+          <ChevronIcon />
+        </button>
         {view === 'breadboard' ? (
-          <WorkbenchEditingTools
-            controller={c}
-            notesOpen={notesOpen}
-            onToggleNotes={onToggleNotes}
-          />
+          <>
+            <ToolButton
+              touchCommand
+              className="workbench-edit-toggle"
+              label="Правка"
+              title=""
+              expanded={toolsOpen}
+              buttonRef={editToggle}
+              onClick={() => setToolsOpen((v) => !v)}
+            >
+              <span>Правка</span>
+              <svg
+                className="workbench-pencil"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                aria-hidden="true"
+              >
+                <path d="M4 16 16 4l4 4L8 20l-5 1zM13 7l4 4" />
+              </svg>
+              <ChevronIcon />
+            </ToolButton>
+            <WorkbenchEditingTools
+              controller={c}
+              notesOpen={notesOpen}
+              onToggleNotes={onToggleNotes}
+            />
+          </>
         ) : (
           <div className="workbench-toolbar-group workbench-view-tools">
             <strong>{view === 'schematic' ? 'Схема' : 'Список компонентов'}</strong>
@@ -381,7 +348,7 @@ export function WorkbenchHeader({
             } (Ctrl/⌘+Enter)`}
           >
             {c.simulationRunning ? <StopIcon /> : <PlayIcon />}
-            {c.simulationRunning ? 'Остановить моделирование' : 'Начать моделирование'}
+            {c.simulationRunning ? 'Стоп' : 'Пуск'}
           </button>
           <ToolButton
             className="workbench-pill save"
@@ -449,11 +416,23 @@ export function WorkbenchEditingTools({
         <DuplicateIcon />
       </ToolButton>
       <ToolButton
+        className="workbench-tool workbench-duplicate"
         label="Дублировать"
         onClick={c.duplicateSelected}
         disabled={!hasComponentSelection && c.selection?.kind !== 'annotation'}
       >
-        <DuplicateIcon />
+        <svg
+          width="22"
+          height="22"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          aria-hidden="true"
+        >
+          <rect x="4" y="4" width="16" height="16" rx="3" />
+          <path d="M12 8v8M8 12h8" />
+        </svg>
       </ToolButton>
       <ToolButton label="Вставить (Ctrl+V)" onClick={c.pasteCopied} disabled={!c.hasClipboard}>
         <PasteIcon />
@@ -489,11 +468,6 @@ export function WorkbenchEditingTools({
           T
         </span>
       </ToolButton>
-      {showNotes ? (
-        <ToolButton label="Показать или скрыть заметки" active={notesOpen} onClick={onToggleNotes}>
-          <ViewIcon />
-        </ToolButton>
-      ) : null}
       <span className="workbench-toolbar-gap small" />
       <details className="workbench-wire-color" ref={wireColorMenuRef}>
         <summary aria-label="Цвет провода" data-workbench-tooltip="Цвет провода">

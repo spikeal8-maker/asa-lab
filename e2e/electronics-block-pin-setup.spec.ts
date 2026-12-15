@@ -1,3 +1,4 @@
+import { setEditToolsOpen } from './electronics-edit-tools';
 import { readFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -795,14 +796,18 @@ for (const viewport of [
         assertModes(await generated(page), ['12', 'A0']);
         await receipt(info, 'desired-request-server', { expected, ...changed });
 
+        await setEditToolsOpen(page, true, touchPages.has(page));
         await activate(page.getByRole('button', { name: 'Отменить (Ctrl+Z)', exact: true }));
+        await setEditToolsOpen(page, false, touchPages.has(page));
         expect(await generated(page)).toBe(initialSource);
         dialog = await settings(page);
         await expect(
           dialog.getByRole('checkbox', { name: 'Входной порт 12', exact: true }),
         ).not.toBeChecked();
         await activate(dialog.getByRole('button', { name: 'Отмена', exact: true }));
+        await setEditToolsOpen(page, true, touchPages.has(page));
         await activate(page.getByRole('button', { name: 'Повторить (Ctrl+Shift+Z)', exact: true }));
+        await setEditToolsOpen(page, false, touchPages.has(page));
         expect(await generated(page)).toBe(source(expected));
         dialog = await settings(page);
         for (const pin of ['12', 'A0'])
@@ -974,6 +979,12 @@ for (const viewport of [
         for (const host of ['code-tab', 'electronics-drawer']) {
           if (host === 'code-tab') {
             await activate(page.getByRole('tab', { name: 'Код', exact: true }));
+            const language = page.getByRole('combobox', {
+              name: 'Режим программирования',
+              exact: true,
+            });
+            await language.selectOption('arduino');
+            await expect(language).toHaveValue('arduino');
             await expect(panel).toHaveAttribute('role', 'tabpanel');
             await expect(panel).toHaveAttribute('data-drawer-open', 'false');
           } else {
