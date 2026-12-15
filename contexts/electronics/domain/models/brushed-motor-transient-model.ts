@@ -565,6 +565,19 @@ export function observeBrushedMotorTransientState(
   };
 }
 
+// The circuit clock accepts less than 10 ps of skew. Keep the existing
+// floating-point trajectory while drift is below 1 ps. Re-align accumulated
+// roundoff only on whole nanosecond steps, never an adaptive fractional step.
+function motorStepTime(previous: number, step: number): number {
+  const next = previous + step;
+  if (Math.round(step * 1e9) / 1e9 !== step) return next;
+  const ticks = Math.round(next * 1e9);
+  if (!Number.isSafeInteger(ticks)) return next;
+  const aligned = ticks / 1e9;
+  const skew = Math.abs(aligned - next);
+  return skew >= 1e-12 && skew < 1e-11 ? aligned : next;
+}
+
 /** Pure accepted-step transition. Calling code owns adaptive rejection. */
 export function advanceBrushedMotorTransientState(
   profile: BrushedMotorAssemblyProfile,
@@ -629,7 +642,7 @@ export function advanceBrushedMotorTransientState(
   );
   const state: BrushedMotorTransientStateEntry = {
     ...previousState,
-    simulationTimeSeconds: previousState.simulationTimeSeconds + stepSeconds,
+    simulationTimeSeconds: motorStepTime(previousState.simulationTimeSeconds, stepSeconds),
     currentAmp: winding.currentAmp,
     motorAngularVelocityRadPerSecond,
     motorAngularPhaseRadian,
