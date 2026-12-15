@@ -135,7 +135,6 @@ const expectedPending = [
   '0354', // 0354_games_podium_honors.sql
   '0355', // 0355_games_match_honors.sql
   '0356', // 0356_games_top_ten.sql
-  '0357', // 0357_games_schulte_profiles.sql
 ];
 
 interface Identity {
