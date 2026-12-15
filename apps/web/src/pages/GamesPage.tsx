@@ -34,28 +34,48 @@ export function GamesPage({
 
   useEffect(() => {
     let active = true;
-    setModules(null);
+    const fail = () => {
+      if (active) setError('Не удалось загрузить игры. Попробуйте ещё раз.');
+    };
     setError(null);
-    setAdmissions({});
-    void Promise.all([
-      api.listModules(),
-      gameAccessApi.read('chess'),
-      gameAccessApi.read('checkers'),
-    ]).then(([result, chess, checkers]) => {
+    void api.listModules().then((result) => {
       if (!active) return;
-      if (result.ok && chess.ok && checkers.ok) {
-        setModules(result.data.items);
-        setAdmissions({ chess: chess.data, checkers: checkers.data });
-      } else {
-        setModules([]);
-        setError('Не удалось загрузить игры. Попробуйте ещё раз.');
+      if (result.ok) setModules(result.data.items);
+      else {
+        setModules((prev) => prev ?? []);
+        fail();
       }
-    });
+    }, fail);
+    for (const { key } of GAMES) {
+      void gameAccessApi.read(key).then((result) => {
+        if (!active) return;
+        if (result.ok) {
+          if (!result.data.granted) setTraining(false);
+          setAdmissions((previous) => ({ ...previous, [key]: result.data }));
+        } else {
+          if (result.status === 401 || result.status === 403)
+            setAdmissions((previous) => ({ ...previous, [key]: undefined }));
+          fail();
+        }
+      }, fail);
+    }
     return () => {
       active = false;
     };
   }, [loadAttempt]);
 
+  useEffect(() => {
+    const refresh = () => {
+      if (!document.hidden && !busy.current) setLoadAttempt((n) => n + 1);
+    };
+    window.addEventListener('online', refresh);
+    window.addEventListener('focus', refresh);
+
+    return () => {
+      window.removeEventListener('online', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, []);
   async function play(game: GameKey): Promise<void> {
     if (busy.current) return;
     busy.current = true;
@@ -79,7 +99,7 @@ export function GamesPage({
     }
   }
 
-  if (training)
+  if (training && admissions.chess?.granted && admissions.checkers?.granted)
     return (
       <Suspense fallback={<p>Загружаем поле…</p>}>
         <Schulte back={() => setTraining(false)} />
@@ -89,25 +109,11 @@ export function GamesPage({
     <main className="portal-content games-page" id="main-content" tabIndex={-1}>
       <header className="games-heading">
         <h1>Игры</h1>
-        <p>Играйте с компьютером, друзьями или вдвоём на одном устройстве.</p>
-        <div className="games-heading-actions">
-          <a href="#/learning">Моё обучение</a>
-          {modules !== null && modules.length > 0 ? (
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={opening !== null}
-              onClick={() => setLoadAttempt((attempt) => attempt + 1)}
-            >
-              Проверить доступ
-            </button>
-          ) : null}
-        </div>
       </header>
       {error ? (
         <p className="games-error" role="alert">
           {error}
-          {modules?.length === 0 ? (
+          {(!modules?.length || !admissions.chess || !admissions.checkers) && (
             <button
               type="button"
               className="btn-secondary"
@@ -115,7 +121,7 @@ export function GamesPage({
             >
               Повторить
             </button>
-          ) : null}
+          )}
         </p>
       ) : null}
       <div className="games-grid">
@@ -134,7 +140,7 @@ export function GamesPage({
           const label =
             opening === game.key
               ? 'Открываем…'
-              : modules === null
+              : (modules === null || !admission) && !error
                 ? 'Загрузка…'
                 : enabled
                   ? invited
@@ -163,7 +169,7 @@ export function GamesPage({
                     Вас приглашают играть
                   </span>
                 )}
-                <span className="game-card-description">{game.description}</span>
+
                 {admission && !admission.granted ? (
                   <span className="game-card-reason" id={`game-${game.key}-admission-reason`}>
                     {gameAccessMessage(admission)}
@@ -177,27 +183,27 @@ export function GamesPage({
             </button>
           );
         })}
-        {admissions.chess?.granted && admissions.checkers?.granted && (
-          <button
-            type="button"
-            disabled={opening !== null}
-            className="game-card game-card--schulte"
-            onClick={() => setTraining(true)}
-          >
-            <span className="game-numbers" aria-hidden="true">
-              {[8, 1, 6, 3, 5, 7, 4, 9, 2].map((n) => (
-                <span key={n}>{n}</span>
-              ))}
+        <button
+          type="button"
+          disabled={opening !== null || !admissions.chess?.granted || !admissions.checkers?.granted}
+          className="game-card game-card--schulte"
+          onClick={() => setTraining(true)}
+        >
+          <span className="game-card-art" aria-hidden="true" />
+          <span className="game-card-body">
+            <span className="game-card-title">Таблица Шульте</span>
+            <span className="game-card-action">
+              {!admissions.chess || !admissions.checkers
+                ? error
+                  ? 'Сейчас недоступно'
+                  : 'Загрузка…'
+                : admissions.chess.granted && admissions.checkers.granted
+                  ? 'Играть'
+                  : 'Сейчас недоступно'}
+              <span aria-hidden="true">→</span>
             </span>
-            <span className="game-card-body">
-              <span className="game-card-title">Таблица Шульте</span>
-              <span className="game-card-description">
-                Найдите 25 чисел по порядку. Тренируйте внимание и улучшайте свой рекорд.
-              </span>
-              <span className="game-card-action">Играть →</span>
-            </span>
-          </button>
-        )}
+          </span>
+        </button>
       </div>
     </main>
   );

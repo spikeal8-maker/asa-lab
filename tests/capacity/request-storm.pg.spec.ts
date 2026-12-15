@@ -598,7 +598,7 @@ describe.skipIf(process.env.ASA_REQUEST_STORM !== '1')(
                 .notifications()
                 .some((value) => value.id === id && value.game === game),
             { id: invite.id, game },
-            { timeout: 12000 },
+            { timeout: 40_000 },
           );
           correctness.gameNotifications++;
           const accepted = await pages[1]!.evaluate(

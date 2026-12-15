@@ -1,10 +1,9 @@
 import { lifecycleCancellation } from '../auth-request';
 import type { GameKey } from './game-catalog';
 
-export const GAME_NOTIFICATION_INTERVAL_MS = 5000;
 // Invitations live for 30 minutes; successful 30s polls also keep the server's
 // 45s presence lease alive in a visible window that is not being used.
-export const GAME_NOTIFICATION_BACKGROUND_MS = 30_000;
+export const GAME_NOTIFICATION_INTERVAL_MS = 30_000;
 export const GAME_NOTIFICATION_TIMEOUT_MS = 12_000;
 export const GAME_NOTIFICATION_BACKOFF_MAX_MS = 60_000;
 
@@ -153,7 +152,7 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
     channel.settledAt = clock.now();
     const exponential = Math.min(
       GAME_NOTIFICATION_BACKOFF_MAX_MS,
-      GAME_NOTIFICATION_INTERVAL_MS * 2 ** channel.failures,
+      40_000 * 2 ** (channel.failures - 1),
     );
     const randomFraction = Math.max(0, Math.min(1, random()));
     const jitter = 0.75 + randomFraction * 0.25;
@@ -208,11 +207,11 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
     clock.clearTimeout(channel.timer);
     channel.timer = undefined;
     if (stopped || activity === 'paused' || channel.flight) return;
-    const interval =
-      activity === 'active' ? GAME_NOTIFICATION_INTERVAL_MS : GAME_NOTIFICATION_BACKGROUND_MS;
     const dueAt = Math.max(
       channel.retryAt,
-      channel.settledAt === undefined ? clock.now() : channel.settledAt + interval,
+      channel.settledAt === undefined
+        ? clock.now()
+        : channel.settledAt + GAME_NOTIFICATION_INTERVAL_MS,
     );
     channel.timer = clock.setTimeout(
       () => {

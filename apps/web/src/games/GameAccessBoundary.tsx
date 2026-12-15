@@ -28,19 +28,24 @@ export function GameAccessBoundary({
     const stop = startLivePoll(
       async (isCurrent) => {
         const result = await gameAccessApi.read(game);
-        if (!isCurrent()) return;
+        if (!isCurrent()) return true;
+        if (!result.ok && result.status !== 401 && result.status !== 403) {
+          setNotice('Связь прервалась. Повторяем проверку доступа…');
+          return false;
+        }
         setAllowed(result.ok && result.data.granted);
         setNotice(
           result.ok
             ? gameAccessMessage(result.data)
             : 'Не удалось проверить доступ. Повторите проверку или войдите в класс заново.',
         );
+        return result.ok;
       },
       2000,
       () => {
-        setAllowed(false);
         setNotice('Не удалось проверить доступ к играм.');
       },
+      true,
     );
     const focus = () => setAttempt((value) => value + 1);
     window.addEventListener('focus', focus);

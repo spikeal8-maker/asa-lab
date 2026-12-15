@@ -178,7 +178,7 @@ test('cold offline module and cached API lobby recover invitation and live game 
     await expect(page.getByLabel('Ваш код приглашения')).toHaveText(code);
     const accepted = await post(opponent.request, origin, `invites/${code}/accept`, {});
     expect(accepted.status(), await accepted.text()).toBe(201);
-    await expect(page.getByTestId('asa-chess-board')).toBeVisible();
+    await expect(page.getByTestId('asa-chess-board')).toBeVisible({ timeout: 15_000 });
     await page.getByRole('button', { name: 'Главная', exact: true }).click();
     await page.context().setOffline(true);
     await page.evaluate((hash) => {
@@ -532,7 +532,8 @@ test('real two-pupil Chess, teacher controls, reconnect/history and all opponent
     const bPlayer = (await (await b.page.request.get('/api/games/chess/access')).json()).player;
     const peer = a.page.locator(`[data-player-id="${bPlayer.playerId}"]`);
     // Opening the network screen does not wait for its initial presence heartbeat.
-    await expect(peer.locator('img')).toBeVisible({ timeout: 15000 });
+    // Allow one 30 s lobby or inbox cycle plus transport time.
+    await expect(peer.locator('img')).toBeVisible({ timeout: 40_000 });
     const lobbyResponse = await post(a.page.request, origin, 'lobby', { scope: 'classroom' });
     expect(lobbyResponse.ok()).toBe(true);
     const currentLobby = await lobbyResponse.json();
@@ -540,7 +541,7 @@ test('real two-pupil Chess, teacher controls, reconnect/history and all opponent
       (p: { playerId: string }) => p.playerId === bPlayer.playerId,
     )?.avatarUrl;
     expect(expectedAvatar).toEqual(expect.any(String));
-    await expect(peer.locator('img')).toHaveAttribute('src', expectedAvatar, { timeout: 15000 });
+    await expect(peer.locator('img')).toHaveAttribute('src', expectedAvatar, { timeout: 40_000 });
 
     await expect(
       peer.getByRole('button', { name: 'Пригласить играть', exact: true }),
@@ -580,7 +581,7 @@ test('real two-pupil Chess, teacher controls, reconnect/history and all opponent
       name: 'Посмотреть приглашения: Шахматы',
       exact: true,
     });
-    await expect(invitedGame).toContainText('Вас приглашают играть', { timeout: 15000 });
+    await expect(invitedGame).toContainText('Вас приглашают играть', { timeout: 40_000 });
     await expect(
       b.page.getByRole('link', { name: 'Игры', exact: true }).locator('.game-invitation-badge'),
     ).toHaveText('1');
@@ -589,7 +590,7 @@ test('real two-pupil Chess, teacher controls, reconnect/history and all opponent
     const received = b.page.getByRole('region', { name: 'Входящие вызовы' });
     await expect(received.locator('img')).toBeVisible({ timeout: 15000 });
     await received.getByRole('button', { name: 'Принять вызов', exact: true }).click();
-    await expect(a.page.getByTestId('asa-chess-board')).toBeVisible();
+    await expect(a.page.getByTestId('asa-chess-board')).toBeVisible({ timeout: 15_000 });
     await a.page.locator('[data-square="e2"]').click();
     await a.page.locator('[data-square="e4"]').click();
     await expect(b.page.locator('[data-square="e4"]')).toHaveAttribute('data-piece', 'white-pawn');
@@ -822,7 +823,7 @@ test('two pupils finish white and black checkmates with personal outcomes on des
       await black.page.getByLabel('Код приглашения', { exact: true }).fill(code);
       await black.page.getByRole('button', { name: 'Принять приглашение', exact: true }).tap();
       for (const learner of [white, black])
-        await expect(learner.page.getByTestId('asa-chess-board')).toBeVisible();
+        await expect(learner.page.getByTestId('asa-chess-board')).toBeVisible({ timeout: 15_000 });
       const history = await (await white.page.request.get('/api/games/chess/history')).json();
       const active = history.matches.find((match: { status: string }) => match.status === 'active');
       expect(active).toBeTruthy();

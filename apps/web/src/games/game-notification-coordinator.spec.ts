@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 describe('production notification coordinator', () => {
-  it('finds a new invitation on the next 5s poll after both shared-player inboxes were empty', async () => {
+  it('finds a new invitation on the next 30s poll after both shared-player inboxes were empty', async () => {
     let incoming: { id: string; expiresAt: number }[] = [];
     const snapshots: GameNotificationSnapshot[] = [];
     const coordinator = startGameNotificationCoordinator({
@@ -51,7 +51,7 @@ describe('production notification coordinator', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(snapshots.at(-1)).toEqual({ playerId: 'fixture-player', incoming: [] });
     incoming = [{ id: 'new-real-invitation', expiresAt: 60_000 }];
-    await vi.advanceTimersByTimeAsync(4999);
+    await vi.advanceTimersByTimeAsync(29_999);
     expect(snapshots.at(-1)?.incoming).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
     expect(snapshots.at(-1)).toEqual({
@@ -80,14 +80,14 @@ describe('production notification coordinator', () => {
     ]);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(request.mock.calls.filter(([game]) => game === 'chess')).toHaveLength(1);
-    expect(request.mock.calls.filter(([game]) => game === 'checkers')).toHaveLength(3);
+    expect(request.mock.calls.filter(([game]) => game === 'checkers')).toHaveLength(1);
     slow.resolve(ok([{ id: 'chess-later', expiresAt: 60_000 }]));
     await vi.advanceTimersByTimeAsync(0);
     expect(snapshots.at(-1)?.incoming.map((item) => item.id)).toEqual([
       'chess-later',
       'checkers-now',
     ]);
-    await vi.advanceTimersByTimeAsync(4999);
+    await vi.advanceTimersByTimeAsync(29_999);
     expect(request.mock.calls.filter(([game]) => game === 'chess')).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(request.mock.calls.filter(([game]) => game === 'chess')).toHaveLength(2);
@@ -96,7 +96,7 @@ describe('production notification coordinator', () => {
   });
 
   it.each([0, 429, 503])(
-    'backs off resolved !ok status %s per channel and restores the healthy 5s cadence',
+    'backs off resolved !ok status %s per channel and restores the healthy 30s cadence',
     async (status) => {
       const chessAttempts: number[] = [];
       const checkersAttempts: number[] = [];
@@ -113,17 +113,17 @@ describe('production notification coordinator', () => {
         activity: 'active',
         random: () => 0,
       });
-      await vi.advanceTimersByTimeAsync(7499);
+      await vi.advanceTimersByTimeAsync(29_999);
       expect(chessAttempts).toEqual([0]);
-      expect(checkersAttempts).toEqual([0, 5000]);
+      expect(checkersAttempts).toEqual([0]);
       await vi.advanceTimersByTimeAsync(1);
-      expect(chessAttempts).toEqual([0, 7500]);
-      await vi.advanceTimersByTimeAsync(14_999);
+      expect(chessAttempts).toEqual([0, 30_000]);
+      await vi.advanceTimersByTimeAsync(44_999);
       expect(chessAttempts).toHaveLength(2);
       await vi.advanceTimersByTimeAsync(1);
-      expect(chessAttempts).toEqual([0, 7500, 22_500]);
-      await vi.advanceTimersByTimeAsync(5000);
-      expect(chessAttempts).toEqual([0, 7500, 22_500, 27_500]);
+      expect(chessAttempts).toEqual([0, 30_000, 75_000]);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(chessAttempts).toEqual([0, 30_000, 75_000, 105_000]);
       coordinator.stop();
     },
   );
@@ -138,7 +138,7 @@ describe('production notification coordinator', () => {
       activity: 'active',
       random: () => 0,
     });
-    await vi.advanceTimersByTimeAsync(7499);
+    await vi.advanceTimersByTimeAsync(29_999);
     expect(request).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(1);
     expect(request).toHaveBeenCalledTimes(4);
@@ -156,14 +156,14 @@ describe('production notification coordinator', () => {
       activity: 'active',
       random: () => 0,
     });
-    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(30_000);
     for (let index = 0; index < 50; index += 1) {
       coordinator.setActivity('background');
       coordinator.setActivity('active');
       coordinator.setActivity('paused');
       coordinator.setActivity('active');
     }
-    await vi.advanceTimersByTimeAsync(39_999);
+    await vi.advanceTimersByTimeAsync(14_999);
     expect(attempts).toEqual([0]);
     await vi.advanceTimersByTimeAsync(1);
     expect(attempts).toEqual([0, 45_000]);
@@ -185,9 +185,9 @@ describe('production notification coordinator', () => {
         random: () => random,
       }),
     );
-    await vi.advanceTimersByTimeAsync(190_000);
-    expect(attempts[0]!.slice(0, 5)).toEqual([0, 7500, 22_500, 52_500, 97_500]);
-    expect(attempts[1]!.slice(0, 5)).toEqual([0, 10_000, 30_000, 70_000, 130_000]);
+    await vi.advanceTimersByTimeAsync(220_000);
+    expect(attempts[0]!.slice(0, 5)).toEqual([0, 30_000, 75_000, 120_000, 165_000]);
+    expect(attempts[1]!.slice(0, 5)).toEqual([0, 40_000, 100_000, 160_000, 220_000]);
     for (const client of attempts)
       for (let index = 1; index < client.length; index += 1)
         expect(client[index]! - client[index - 1]!).toBeLessThanOrEqual(60_000);
@@ -239,7 +239,7 @@ describe('production notification coordinator', () => {
     expect(isLifecycleCancellation(stalledSignal.reason)).toBe(false);
     await vi.advanceTimersByTimeAsync(120_000);
     expect(request.mock.calls.filter(([game]) => game === 'chess')).toHaveLength(1);
-    expect(request.mock.calls.filter(([game]) => game === 'checkers').length).toBeGreaterThan(20);
+    expect(request.mock.calls.filter(([game]) => game === 'checkers').length).toBe(5);
     coordinator.stop();
     const published = snapshots.length;
     expect(vi.getTimerCount()).toBe(0);
@@ -280,7 +280,7 @@ describe('production notification coordinator', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('reduces inactive-window traffic to 30s and catches up stale data on focus', async () => {
+  it('keeps a single 30s cadence across focus storms', async () => {
     const attempts: number[] = [];
     const coordinator = startGameNotificationCoordinator({
       request: async (game) => {
@@ -294,20 +294,17 @@ describe('production notification coordinator', () => {
     expect(attempts).toEqual([0]);
     coordinator.setActivity('active');
     await vi.advanceTimersByTimeAsync(0);
-    expect(attempts).toEqual([0, 10_000]);
-    for (let index = 0; index < 10; index += 1) {
+    for (let index = 0; index < 10; index++) {
       coordinator.setActivity('background');
       coordinator.setActivity('active');
     }
-    await vi.advanceTimersByTimeAsync(4999);
-    expect(attempts).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(attempts).toEqual([0]);
     await vi.advanceTimersByTimeAsync(1);
-    expect(attempts).toEqual([0, 10_000, 15_000]);
+    expect(attempts).toEqual([0, 30_000]);
     coordinator.setActivity('background');
-    await vi.advanceTimersByTimeAsync(29_999);
-    expect(attempts).toHaveLength(3);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(attempts).toEqual([0, 10_000, 15_000, 45_000]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(attempts).toEqual([0, 30_000, 60_000]);
     coordinator.stop();
   });
 
@@ -316,7 +313,7 @@ describe('production notification coordinator', () => {
     const coordinator = startGameNotificationCoordinator({
       request: async (game) =>
         game === 'chess' && Date.now() === 0
-          ? ok([{ id: 'expires-offline', expiresAt: 14_000 }])
+          ? ok([{ id: 'expires-offline', expiresAt: 39_000 }])
           : game === 'chess'
             ? failure(503)
             : ok(),
@@ -324,7 +321,7 @@ describe('production notification coordinator', () => {
       activity: 'active',
       random: () => 0,
     });
-    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(snapshots.at(-1)?.incoming).toHaveLength(1);
     coordinator.setActivity('paused');
     await vi.advanceTimersByTimeAsync(9000);
@@ -365,14 +362,14 @@ describe('production notification coordinator', () => {
     });
     const publish = vi.fn();
     const coordinator = startGameNotificationCoordinator({ request, publish, activity: 'active' });
-    await vi.advanceTimersByTimeAsync(4999);
+    await vi.advanceTimersByTimeAsync(29_999);
     expect(attempts).toEqual([0]);
     expect(publish).toHaveBeenLastCalledWith({ playerId: '', incoming: [] });
     await vi.advanceTimersByTimeAsync(1);
-    expect(attempts).toEqual([0, 5000]);
+    expect(attempts).toEqual([0, 30_000]);
     expect(publish).toHaveBeenLastCalledWith({ playerId: 'player-a', incoming: [] });
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(attempts).toEqual([0, 5000, 10_000]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(attempts).toEqual([0, 30_000, 60_000]);
     coordinator.stop();
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -384,7 +381,7 @@ describe('production notification coordinator', () => {
       request: async (game) => {
         if (game === 'chess') {
           attempts.push(Date.now());
-          return failure(429, 45_000);
+          return failure(429, 60_000);
         }
         checkersAttempts += 1;
         return checkersAttempts === 2
@@ -395,10 +392,10 @@ describe('production notification coordinator', () => {
       activity: 'active',
       random: () => 0,
     });
-    await vi.advanceTimersByTimeAsync(44_999);
+    await vi.advanceTimersByTimeAsync(59_999);
     expect(attempts).toEqual([0]);
     await vi.advanceTimersByTimeAsync(1);
-    expect(attempts).toEqual([0, 45_000]);
+    expect(attempts).toEqual([0, 60_000]);
     coordinator.stop();
   });
 
@@ -415,12 +412,12 @@ describe('production notification coordinator', () => {
       activity: 'active',
       random: () => 0,
     });
-    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(publish.mock.calls.at(-1)?.[0].incoming).toEqual([]);
     await vi.advanceTimersByTimeAsync(29_999);
-    expect(times).toEqual([0, 5000]);
+    expect(times).toEqual([0, 30_000]);
     await vi.advanceTimersByTimeAsync(1);
-    expect(times).toEqual([0, 5000, 35_000]);
+    expect(times).toEqual([0, 30_000, 60_000]);
     coordinator.stop();
   });
 });
