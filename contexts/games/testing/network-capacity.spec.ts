@@ -1,3 +1,5 @@
+import type pg from 'pg';
+import { PgChessNetworkRepository } from '../infrastructure/pg-chess-network.js';
 import { expect, it, vi } from 'vitest';
 import { GameReadBudget, GameSlots, networkCapacity } from '../infrastructure/network-capacity.js';
 
@@ -88,4 +90,59 @@ it('buffers two inboxes per pupil on reconnect without consuming the whole datab
   release();
   await Promise.all([...held, inboxes, remaining]);
   expect(read).toHaveBeenCalledTimes(128);
+});
+
+it('queues the second inbox before checkout, lets peers through and releases the session on rollback', async () => {
+  const query = vi.fn(async () => ({
+    rows: [{ data: { playerId: 'player', sourceId: 'account' } }],
+  }));
+  const connect = vi.fn(async () => ({ query, release: vi.fn() }));
+  const pool = { options: { max: 4 }, connect } as unknown as pg.Pool;
+  const chess = new PgChessNetworkRepository(pool);
+  const checkers = new PgChessNetworkRepository(pool);
+  const actor = { kind: 'account' as const, sessionHash: 'session-a' };
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const first = chess.transaction(actor, async () => {
+    await gate;
+    throw Error('rollback');
+  });
+  const next = vi.fn(async () => true);
+  const inbox = checkers.transaction(actor, next);
+  const peer = await checkers.transaction({ ...actor, sessionHash: 'session-b' }, async () => 42);
+  expect(peer).toBe(42);
+  expect(connect).toHaveBeenCalledTimes(2);
+  expect(next).not.toHaveBeenCalled();
+  release();
+  await expect(first).rejects.toThrow('rollback');
+  await expect(inbox).resolves.toBe(true);
+  expect(connect).toHaveBeenCalledTimes(3);
+  expect(next).toHaveBeenCalledTimes(1);
+});
+
+it('keeps waiting bounded for one session and never revives expired work', async () => {
+  vi.useFakeTimers();
+  try {
+    const slots = new GameSlots(2, 1, 100);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const held = slots.run(() => gate, 'a');
+    const read = vi.fn(async () => true);
+    const expired = expect(slots.run(read, 'a')).rejects.toMatchObject({ status: 503 });
+    await expect(slots.run(read, 'a')).rejects.toMatchObject({ status: 503 });
+    await expect(slots.run(async () => 42, 'b')).resolves.toBe(42);
+    await vi.advanceTimersByTimeAsync(101);
+    await expired;
+    release();
+    await held;
+    expect(read).not.toHaveBeenCalled();
+    await expect(slots.run(read, 'a')).resolves.toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });

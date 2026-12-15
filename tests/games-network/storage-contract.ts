@@ -860,10 +860,19 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
       "INSERT INTO learner_identity_links(id,tenant_id,school_id,learner_identity_id,link_kind,account_id) VALUES($1,$2,$3,$4,'account',$5)",
       [randomUUID(), f.teacher.tenantId, f.teacher.schoolId, learner, f.identity['account_id']],
     );
+    const verifySeats = async () => {
+      const result = await f.admin.query(
+        "SELECT ARRAY(SELECT games.unique_seats_for_account($1)) seats, has_function_privilege('asalab_app','games.unique_seats_for_account(uuid)','EXECUTE') exposed",
+        [f.identity['account_id']],
+      );
+      expect(result.rows).toEqual([{ seats: [seat.id], exposed: false }]);
+    };
+    await verifySeats();
     // The independently persisted verified learner link remains authoritative.
     await f.admin.query('UPDATE classroom_student_seats SET account_id=NULL WHERE id=$1', [
       seat.id,
     ]);
+    await verifySeats();
     expect(await f.service.legacyAllowed(f.source)).toBe(false);
     const linked = await f.service.access(seat.source);
     expect(linked.player.playerId).toBe(personal.player.playerId);
