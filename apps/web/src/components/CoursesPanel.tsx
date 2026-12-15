@@ -1,11 +1,14 @@
 import {
   useCallback,
+  useLayoutEffect,
+  type MutableRefObject,
   useEffect,
   useId,
   useMemo,
   useRef,
   useState,
   type FormEvent,
+  type DragEvent,
   type JSX,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -39,6 +42,7 @@ import {
   focusCourseDiagnostic,
   type CourseDiagnosticFocus,
 } from '../learning/course-prepublication-diagnostic';
+import { CourseStudentPreview } from './CourseStudentPreview';
 import './courses-panel.css';
 
 type MutationResult = Promise<{ ok: boolean; error?: { message: string } }>;
@@ -402,6 +406,7 @@ function LessonEditor({
   saveBlockedMessage,
   diagnosticFocus,
   saveTarget,
+  saveRef,
 }: {
   readonly sections: readonly CourseSection[];
   readonly sectionId: string;
@@ -409,7 +414,8 @@ function LessonEditor({
   readonly source?: LessonSource | null;
   readonly onDiscardSource?: () => void;
   readonly assignments: readonly LibraryAssignment[];
-  readonly onSave: (input: CourseLessonInput) => Promise<void>;
+  readonly onSave: (input: CourseLessonInput) => Promise<boolean>;
+  readonly saveRef: MutableRefObject<(() => Promise<boolean>) | null>;
   readonly onDelete: (() => Promise<void>) | null;
   readonly onRegisterNestedLeaveGuard: (id: string, guard: (() => boolean) | null) => void;
   readonly onDirty: () => void;
@@ -482,17 +488,18 @@ function LessonEditor({
     }
   }
 
-  async function submit(event: FormEvent): Promise<void> {
-    event.preventDefault();
-    if (!valid) return;
+  const submitting = useRef(false);
+  async function save(): Promise<boolean> {
+    if (!valid || submitting.current) return false;
     if (minutesRef.current && !minutesRef.current.validity.valid) {
       setMinutesInvalid(true);
       correctMinutes();
-      return;
+      return false;
     }
+    submitting.current = true;
     setSaving(true);
     try {
-      await onSave({
+      return await onSave({
         sectionId: targetSection,
         title: title.trim(),
         summary: summary.trim() || null,
@@ -506,9 +513,17 @@ function LessonEditor({
         estimatedMinutes: minutes ? Number(minutes) : null,
       });
     } finally {
+      submitting.current = false;
       setSaving(false);
     }
   }
+
+  useLayoutEffect(() => {
+    saveRef.current = valid && !minutesInvalid ? save : null;
+    return () => {
+      saveRef.current = null;
+    };
+  });
 
   const sectionPicker = (
     <label className="course-field">
@@ -534,7 +549,10 @@ function LessonEditor({
       id={formId}
       ref={formRef}
       className="course-lesson-editor"
-      onSubmit={(event) => void submit(event)}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
     >
       <div className="course-editor-title">
         <span className="course-eyebrow">
@@ -668,6 +686,10 @@ function LessonEditor({
       {kind === 'assignment' ? (
         <div className="course-field" data-course-field="learningActivityVersionId">
           <span>Практика</span>
+          <small>
+            Здесь выберите проект. Для теста, письменного или файлового ответа добавьте блок
+            «Задание» в содержание урока. Если проект не нужен, выберите тип «Материал».
+          </small>
           {assignmentId && !assignmentId.startsWith('lav:') ? (
             <p role="alert">
               Сохранённое задание: {lesson?.assignmentTitle || 'название недоступно'}. Исходная
@@ -721,6 +743,7 @@ function CoursePreview({
   readonly draftRevision: number;
   readonly version?: PublishedAuthorVersion;
 }): JSX.Element {
+  const [rehearsing, setRehearsing] = useState(false);
   let number = 0;
   const visibleSections = sections
     .filter((section) => !section.hidden)
@@ -730,7 +753,7 @@ function CoursePreview({
     }));
   return (
     <article
-      className="course-preview-page"
+      className={rehearsing ? 'course-preview-page is-rehearsing' : 'course-preview-page'}
       data-testid="course-preview-page"
       data-course-version-id={version?.id}
       data-draft-revision={version ? undefined : draftRevision}
@@ -746,52 +769,61 @@ function CoursePreview({
           <p>{version ? version.outline?.course.summary : course.summary}</p>
         ) : null}
       </header>
-      {visibleSections.map((section) => (
-        <section key={section.id}>
-          <div className="course-preview-section-head">
-            <h3>{section.title}</h3>
-            <span>{section.lessons.length} уроков</span>
-          </div>
-          {section.summary ? <p>{section.summary}</p> : null}
-          <ol>
-            {section.lessons.map((lesson) => {
-              number += 1;
-              return (
-                <li key={lesson.id}>
-                  <span className="course-preview-number">{number}</span>
-                  <div>
-                    <strong>{lesson.title}</strong>
-                    <small>
-                      {lesson.kind === 'assignment' ? 'Практическое задание' : 'Материал'}
-                      {lesson.estimatedMinutes ? ' · ' + lesson.estimatedMinutes + ' мин' : ''}
-                    </small>
-                    {lesson.summary ? <p>{lesson.summary}</p> : null}
-                    <LessonBlocks
-                      blocks={lesson.blocks}
-                      legacyContent={lesson.content}
-                      compact
-                      renderActivity={(block) => (
-                        <PinnedPracticePreview versionId={block.learningActivityVersionId} />
-                      )}
-                      renderMaterial={(block) => (
-                        <PinnedManualMaterialPreview versionId={block.learningActivityVersionId} />
-                      )}
-                    />
-                    {lesson.learningActivityVersionId ? (
-                      <PinnedPracticePreview versionId={lesson.learningActivityVersionId} />
-                    ) : lesson.assignmentTitle ? (
-                      <div className="course-preview-assignment">
-                        <span>Задание</span>
-                        <strong>{lesson.assignmentTitle}</strong>
-                      </div>
-                    ) : null}
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
-        </section>
-      ))}
+      <button type="button" className="btn-secondary" onClick={() => setRehearsing(!rehearsing)}>
+        {rehearsing ? 'Вернуться к обзору' : 'Пройти как ученик'}
+      </button>
+      {rehearsing ? (
+        <CourseStudentPreview sections={visibleSections} />
+      ) : (
+        visibleSections.map((section) => (
+          <section className="course-preview-outline" key={section.id}>
+            <div className="course-preview-section-head">
+              <h3>{section.title}</h3>
+              <span>{section.lessons.length} уроков</span>
+            </div>
+            {section.summary ? <p>{section.summary}</p> : null}
+            <ol>
+              {section.lessons.map((lesson) => {
+                number += 1;
+                return (
+                  <li key={lesson.id}>
+                    <span className="course-preview-number">{number}</span>
+                    <div>
+                      <strong>{lesson.title}</strong>
+                      <small>
+                        {lesson.kind === 'assignment' ? 'Практическое задание' : 'Материал'}
+                        {lesson.estimatedMinutes ? ' · ' + lesson.estimatedMinutes + ' мин' : ''}
+                      </small>
+                      {lesson.summary ? <p>{lesson.summary}</p> : null}
+                      <LessonBlocks
+                        blocks={lesson.blocks}
+                        legacyContent={lesson.content}
+                        compact
+                        renderActivity={(block) => (
+                          <PinnedPracticePreview versionId={block.learningActivityVersionId} />
+                        )}
+                        renderMaterial={(block) => (
+                          <PinnedManualMaterialPreview
+                            versionId={block.learningActivityVersionId}
+                          />
+                        )}
+                      />
+                      {lesson.learningActivityVersionId ? (
+                        <PinnedPracticePreview versionId={lesson.learningActivityVersionId} />
+                      ) : lesson.assignmentTitle ? (
+                        <div className="course-preview-assignment">
+                          <span>Задание</span>
+                          <strong>{lesson.assignmentTitle}</strong>
+                        </div>
+                      ) : null}
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+        ))
+      )}
     </article>
   );
 }
@@ -855,12 +887,18 @@ function CourseEditor({
   const [newLessonSource, setNewLessonSource] = useState<LessonSource | null>(null);
   const started = useRef(false);
   const [localDirty, setLocalDirty] = useState(false);
+  const lessonSaver = useRef<(() => Promise<boolean>) | null>(null);
+  const autosave = useRef<() => void>(() => undefined);
+  const [pendingNavigation, setPendingNavigation] = useState<{ go: () => void } | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const navigationRef = useRef<HTMLDivElement>(null);
   const localDirtyRef = useRef(false);
   const editGeneration = useRef(0);
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [editorEpoch, setEditorEpoch] = useState(0);
   const markDirty = () => {
     editGeneration.current += 1;
+    setPendingNavigation(null);
     localDirtyRef.current = true;
     setDiagnosticFocus(null);
     setLocalDirty(true);
@@ -1240,6 +1278,130 @@ function CourseEditor({
     }
     return null;
   }, [sections, selectedLessonId]);
+  // Keep the cadence from the first edit. Further typing only replaces the
+  // save callback, never the timer. A proposed library insertion is explicit.
+  useLayoutEffect(() => {
+    autosave.current = () => {
+      if (
+        !localDirtyRef.current ||
+        writing ||
+        publishing ||
+        restoreBusy ||
+        previewBusy ||
+        assignBusy ||
+        sectionWork ||
+        sectionForm ||
+        pendingNavigation ||
+        leaving ||
+        newLessonSource ||
+        nestedLeaveGuards.current.size ||
+        revisionRefreshRef.current ||
+        publicationRefreshRef.current ||
+        visibilityWriteRef.current ||
+        lessonSaveBlock
+      )
+        return;
+      void lessonSaver.current?.();
+    };
+  });
+  useEffect(() => {
+    if (!localDirty) return;
+    const id = window.setInterval(() => autosave.current(), 60_000);
+    return () => window.clearInterval(id);
+  }, [localDirty]);
+  useEffect(() => {
+    if (pendingNavigation) navigationRef.current?.focus();
+  }, [pendingNavigation]);
+
+  async function finishNavigation(save: boolean) {
+    if (!pendingNavigation || leaving || writing || sectionWork || publishing) return;
+    const destination = pendingNavigation;
+    setLeaving(true);
+    setPendingNavigation(null);
+    setError(null);
+    try {
+      if (save) {
+        const commit = lessonSaver.current;
+        if (!commit) {
+          setError('Заполните название и обязательные поля урока или выберите «Не сохранять».');
+          setPendingNavigation(destination);
+          return;
+        }
+        if (!(await commit()) || localDirtyRef.current) return;
+      } else {
+        localDirtyRef.current = false;
+        setLocalDirty(false);
+        setNewLessonSource(null);
+        setNewLessonSectionId(null);
+        setEditorEpoch((v) => v + 1);
+        const savedId = createdLessonIdRef.current;
+        createdLessonIdRef.current = null;
+        if (savedId) {
+          setSelectedLessonId(savedId);
+          if (!(await loadOutline(true)) || localDirtyRef.current) return;
+        }
+      }
+      destination.go();
+    } finally {
+      setLeaving(false);
+    }
+  }
+  const outlineDrag = useRef<{ group: string; id: string; index: number; revision: number } | null>(
+    null,
+  );
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  function dragNode(group: string, id: string, index: number) {
+    const canMove = !hasWork && !assignBusy && !leaving && !unavailableMessage && !sectionForm;
+    function clear() {
+      outlineDrag.current = null;
+      setDropTarget(null);
+    }
+    return {
+      draggable: canMove,
+      'data-drop-active': dropTarget === id || undefined,
+      onDragStart: (event: DragEvent<HTMLButtonElement>) => {
+        if (!canMove) {
+          event.preventDefault();
+          return;
+        }
+        outlineDrag.current = { group, id, index, revision: draftRevision };
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('application/x-asa-course-node', id);
+      },
+      onDragEnd: clear,
+      onDragOver: (event: DragEvent<HTMLButtonElement>) => {
+        const drag = outlineDrag.current;
+        if (!canMove || !drag || drag.group !== group || drag.id === id) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        setDropTarget(id);
+      },
+      onDragLeave: () => {
+        if (dropTarget === id) setDropTarget(null);
+      },
+      onDrop: (event: DragEvent<HTMLButtonElement>) => {
+        const drag = outlineDrag.current;
+        clear();
+        if (
+          !canMove ||
+          !drag ||
+          drag.group !== group ||
+          drag.id === id ||
+          drag.revision !== draftRevisionRef.current
+        )
+          return;
+        event.preventDefault();
+        const delta = index - drag.index;
+        void act(
+          () =>
+            group === 'sections'
+              ? api.moveCourseSection(course.id, drag.id, delta, drag.revision)
+              : api.moveCourseLesson(course.id, drag.id, delta, drag.revision),
+          group === 'sections' ? 'Раздел перемещён.' : 'Урок перемещён.',
+        );
+      },
+    };
+  }
   function withSavedDraft(action: () => void): void {
     if (!nestedCanLeave()) return;
     if (unavailableMessage) {
@@ -1260,7 +1422,17 @@ function CourseEditor({
       setError('Сначала подтвердите редакцию после публикации: повторите обновление.');
       return;
     }
-    if (localDirtyRef.current || sectionWork || writing || publishing || assignBusy) {
+    if (localDirtyRef.current || sectionWork || writing || publishing || assignBusy || leaving) {
+      if (
+        localDirtyRef.current &&
+        !writing &&
+        !sectionWork &&
+        !publishing &&
+        !assignBusy &&
+        !leaving
+      ) {
+        setPendingNavigation({ go: action });
+      }
       setNotice(null);
       setError('Сначала сохраните изменения урока. Переход не выполнен, данные не потеряны.');
       return;
@@ -1383,15 +1555,15 @@ function CourseEditor({
       setNotice(done + ' Последние изменения урока ещё не сохранены.');
   }
 
-  async function saveLesson(lessonId: string | null, input: CourseLessonInput): Promise<void> {
+  async function saveLesson(lessonId: string | null, input: CourseLessonInput): Promise<boolean> {
     if (publishing || publicationRefreshRef.current) {
       setError('Сначала подтвердите редакцию после публикации: повторите обновление.');
-      return;
+      return false;
     }
     if (unavailableMessage) {
       setNotice(null);
       setError(unavailableMessage);
-      return;
+      return false;
     }
     if (visibilityWriteRef.current) {
       setError(
@@ -1399,8 +1571,9 @@ function CourseEditor({
           ? unconfirmedVisibilityMessage
           : 'Дождитесь подтверждения изменения видимости.',
       );
-      return;
+      return false;
     }
+    setPendingNavigation(null);
     setWriting(true);
     try {
       const savingGeneration = editGeneration.current;
@@ -1419,7 +1592,7 @@ function CourseEditor({
       });
       if (!result.ok) {
         setError(result.error.message);
-        return;
+        return false;
       }
       if (
         !Number.isSafeInteger(result.data.draftRevision) ||
@@ -1429,7 +1602,7 @@ function CourseEditor({
         setError(
           'Не удалось подтвердить версию курса. Обновите страницу перед повторным сохранением.',
         );
-        return;
+        return false;
       }
       draftRevisionRef.current = result.data.draftRevision;
       setDraftRevision(result.data.draftRevision);
@@ -1455,12 +1628,20 @@ function CourseEditor({
       setWriting(false);
       const refresh = loadOutline(true);
       revisionRefreshRef.current = refresh;
+      let confirmed = false;
       try {
-        await refresh;
+        confirmed = await refresh;
       } finally {
         if (revisionRefreshRef.current === refresh) revisionRefreshRef.current = null;
       }
       onChanged();
+      return confirmed && !editedSinceSave && !localDirtyRef.current;
+    } catch {
+      setNotice(null);
+      setError(
+        'Не удалось подтвердить сохранение урока. Проверьте соединение и повторите сохранение.',
+      );
+      return false;
     } finally {
       setWriting(false);
     }
@@ -1881,6 +2062,43 @@ function CourseEditor({
             </p>
           ) : null}
 
+          {pendingNavigation ? (
+            <div
+              className="course-navigation-choice"
+              role="group"
+              aria-label="Несохранённые изменения урока"
+              ref={navigationRef}
+              tabIndex={-1}
+            >
+              <strong>Сохранить изменения перед переходом?</strong>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={writing || leaving}
+                onClick={() => void finishNavigation(true)}
+              >
+                Сохранить и перейти
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={writing || leaving}
+                onClick={() => void finishNavigation(false)}
+              >
+                Не сохранять
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => {
+                  setPendingNavigation(null);
+                  setError(null);
+                }}
+              >
+                Остаться в уроке
+              </button>
+            </div>
+          ) : null}
           {usageOpen ? (
             <CourseUsage
               courseId={course.id}
@@ -1940,7 +2158,7 @@ function CourseEditor({
           {sections === null ? (
             <p role="status">Загружаем содержание…</p>
           ) : (
-            <div className="course-builder" onChange={markDirty}>
+            <div className="course-builder">
               <button
                 type="button"
                 className="btn-secondary course-structure-button"
@@ -1988,6 +2206,7 @@ function CourseEditor({
                           <button
                             type="button"
                             className="course-section-name"
+                            {...dragNode('sections', section.id, sectionIndex)}
                             onClick={() => withSavedDraft(() => setSectionForm(section))}
                           >
                             <span>{sectionIndex + 1}</span>
@@ -2102,6 +2321,7 @@ function CourseEditor({
                             <li key={lesson.id}>
                               <button
                                 type="button"
+                                {...dragNode(section.id, lesson.id, lessonIndex)}
                                 className={
                                   selectedLessonId === lesson.id && !newLessonSectionId
                                     ? 'course-lesson-link is-active'
@@ -2236,6 +2456,7 @@ function CourseEditor({
                 {newLessonSectionId ? (
                   <LessonEditor
                     onRegisterNestedLeaveGuard={registerNestedLeaveGuard}
+                    saveRef={lessonSaver}
                     key={'new-' + newLessonSectionId}
                     sections={sections}
                     sectionId={newLessonSectionId}
@@ -2262,6 +2483,7 @@ function CourseEditor({
                 ) : selected ? (
                   <LessonEditor
                     onRegisterNestedLeaveGuard={registerNestedLeaveGuard}
+                    saveRef={lessonSaver}
                     key={selected.lesson.id + '-' + selected.lesson.position + '-' + editorEpoch}
                     sections={sections}
                     sectionId={selected.section.id}
@@ -2346,6 +2568,7 @@ function CourseEditor({
           {preview && error ? <p role="alert">{error}</p> : null}
           {preview && sections ? (
             <CoursePreview
+              key={publishedPreview?.id ?? 'draft-' + draftRevision}
               course={course}
               draftRevision={draftRevision}
               sections={publishedPreview ? publishedCourseSections(publishedPreview) : sections}

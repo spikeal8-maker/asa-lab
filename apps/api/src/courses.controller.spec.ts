@@ -59,6 +59,41 @@ function controller(
   return { value: new CoursesController(activeContext, accounts, pool), query, accounts };
 }
 
+describe('transactional draft reordering', () => {
+  it('uses one expected revision for all swaps', async () => {
+    const { value, query } = controller([{ ok: true }]);
+    await expect(
+      value.moveLesson(request(), COURSE_ID, LESSON_ID, { delta: -3, expectedRevision: 7 }),
+    ).resolves.toEqual({ ok: true });
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('bool_and(course_lesson_move'), [
+      'principal-id',
+      COURSE_ID,
+      LESSON_ID,
+      -1,
+      3,
+    ]);
+    expect(query).toHaveBeenLastCalledWith('COMMIT');
+  });
+  it('rolls back the entire move when any neighbour is missing', async () => {
+    const { value, query } = controller([{ ok: false }]);
+    await expect(
+      value.moveSection(request(), COURSE_ID, SECTION_ID, { delta: 2, expectedRevision: 7 }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(query).toHaveBeenLastCalledWith('ROLLBACK');
+    expect(query).not.toHaveBeenCalledWith('COMMIT');
+  });
+  it.each([null, '1', 0, -101, 101, 1.5])(
+    'rejects invalid displacement %s without writing',
+    async (delta) => {
+      const { value, query } = controller();
+      await expect(
+        value.moveLesson(request(), COURSE_ID, LESSON_ID, { delta, expectedRevision: 7 }),
+      ).rejects.toMatchObject({ status: 400 });
+      expect(query).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe('structured course prepublication diagnostics', () => {
   it('reads usage through the actor-scoped readers and returns only delivery metadata', async () => {
     const target = controller([

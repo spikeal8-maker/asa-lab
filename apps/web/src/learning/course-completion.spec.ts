@@ -116,6 +116,36 @@ describe('LRN-UX-02 pinned mixed-lesson completion', () => {
   const unstarted = { blockId: '3d-block', workflow: 'not_started' } as const;
   const accepted = { blockId: 'electronics-block', workflow: 'completed', accepted: true } as const;
 
+  it('requires both the project and the extra activities in a practice lesson', () => {
+    const combined = {
+      ...mixedLesson(false, [{ blockId: 'q', workflow: 'waiting_review' }]),
+      ...lesson('assignment', true),
+    };
+    expect(courseCompletion([combined]).complete).toBe(false);
+    expect(coursePracticeProgress([combined])).toMatchObject({
+      total: 2,
+      completed: 1,
+      waitingReview: 1,
+    });
+    combined.activityOccurrences = [];
+    expect(lessonComplete(combined)).toBe(false);
+    const complete = { ...mixedLesson(false, [accepted]), ...lesson('assignment', true) };
+    expect(lessonComplete(complete)).toBe(true);
+    complete.activityOccurrences.push({ ...complete.activityOccurrences[0]! });
+    expect(lessonComplete(complete)).toBe(false);
+  });
+
+  it('excuses the root independently from pinned blocks', () => {
+    const root = lesson('assignment', false, true);
+    const combined = { ...mixedLesson(false, [unstarted]), ...root };
+    expect(courseCompletion([combined])).toMatchObject({ total: 1, excused: 0, complete: false });
+    expect(coursePracticeProgress([combined])).toMatchObject({ total: 1, excused: 1 });
+    expect(courseCompletion([{ ...mixedLesson(false, [accepted]), ...root }]).complete).toBe(true);
+    expect(
+      courseCompletion([{ ...mixedLesson(false, [{ ...unstarted, excused: true }]), ...root }]),
+    ).toMatchObject({ total: 0, excused: 1, complete: false });
+  });
+
   it('does not credit a result for another or missing frozen activity version', () => {
     for (const runtimeVersion of ['another-version', undefined]) {
       const historical = mixedLesson(true, [accepted]);

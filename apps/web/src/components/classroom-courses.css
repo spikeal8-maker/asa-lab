@@ -374,6 +374,55 @@
   font-size: 10px;
 }
 
+.classroom-course-detail {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+.classroom-course-detail > * {
+  min-width: 0;
+}
+.classroom-course-detail > .classroom-back {
+  align-self: flex-start;
+}
+.classroom-course-detail > .assignment-progress,
+.classroom-course-detail .learning-conditions {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  justify-self: stretch;
+}
+.classroom-course-detail > .assignment-progress {
+  grid-template-columns: minmax(0, 1fr);
+}
+.classroom-course-detail > .assignment-progress > li {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.classroom-course-detail .learning-conditions {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.classroom-course-detail .learning-conditions summary {
+  cursor: pointer;
+  padding: 6px 0;
+  color: #155d89;
+  font-weight: 600;
+}
+.classroom-course-detail .learning-conditions :is(input, select, fieldset, button, label) {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: normal;
+}
+.classroom-course-detail .learning-conditions[open] {
+  background: #f5f9fc;
+  padding: 12px;
+  border-radius: 10px;
+}
 @media (max-width: 820px) {
   .classroom-course-assign {
     grid-template-columns: minmax(0, 1fr) minmax(180px, 0.7fr);

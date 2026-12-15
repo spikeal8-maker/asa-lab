@@ -1,3 +1,20 @@
+.task-block-file:has(.course-inline-media) {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.course-inline-media {
+  grid-column: 1/-1;
+  flex: 1 0 100%;
+  min-width: 0;
+  order: 5;
+}
+.course-inline-media :is(video, audio) {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  max-height: 65vh;
+  border-radius: 10px;
+}
 .task-blocks {
   display: grid;
   gap: 0.75rem;

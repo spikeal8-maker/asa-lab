@@ -11,6 +11,7 @@ import { seatAvatar } from '../creator-portal/default-avatars';
 import { AssignmentView } from './AssignmentView';
 import { reviewTarget, useAssignmentProgress } from '../learning/classroom-delivery';
 import { LessonBlocks } from './LessonBlocks';
+import { LearningConditions } from './LearningConditions';
 import { LearningAudience } from './LearningAudience';
 import { classroomWorkScope, WorkPreview } from './WorkPreview';
 import { useSchoolTime } from './school-time';
@@ -81,6 +82,9 @@ export function ClassroomCourses({
   useEffect(() => {
     if (destination.courseRun) setOpenRunId(destination.courseRun);
   }, [destination.courseRun]);
+  const [conditionNotice, setConditionNotice] = useState<{ id: string; label: string } | null>(
+    null,
+  );
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState<ClassroomAssignmentProgress | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -286,6 +290,18 @@ export function ClassroomCourses({
         ) : (
           <AssignmentView assignment={assignment} />
         )}
+        {!archived && openRun.status === 'open' && (
+          <LearningConditions
+            key={reviewId}
+            lazy
+            classroomId={classroomId}
+            assignmentId={reviewId}
+            onChanged={retryProgress}
+          />
+        )}
+        {conditionNotice?.id === reviewId && (
+          <p role="status">Условия для ученика «{conditionNotice.label}» сохранены.</p>
+        )}
         {progressError ? (
           <p role="alert">
             {progressError}{' '}
@@ -337,6 +353,23 @@ export function ClassroomCourses({
                 ) : (
                   <span />
                 )}
+                {!archived &&
+                  openRun.status === 'open' &&
+                  row.canonicalState?.activityRunId &&
+                  row.canonicalState.workflowState !== 'not_applicable' &&
+                  !row.canonicalState.flags.includes('legacy_unresolved') && (
+                    <LearningConditions
+                      key={reviewId + ':' + row.seatId}
+                      lazy
+                      classroomId={classroomId}
+                      assignmentId={reviewId}
+                      seatId={row.seatId}
+                      onChanged={() => {
+                        setConditionNotice({ id: reviewId, label: row.displayLabel });
+                        retryProgress();
+                      }}
+                    />
+                  )}
               </li>
             ))}
           </ul>
@@ -696,8 +729,8 @@ export function ClassroomCourses({
               : 'Опубликуйте первый курс в разделе «Курсы и задания».'}
           </p>
           {!courses.length ? (
-            <a className="btn-secondary" href="#/challenges">
-              Курсы и задания
+            <a className="btn-secondary" href="#/challenges?view=courses&create=1">
+              Создать курс
             </a>
           ) : null}
         </div>

@@ -17,7 +17,7 @@ const row = {
 };
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
-async function workspace(page: Page) {
+async function workspace(page: Page, withAudio = false) {
   const state = await fixture(page, 15);
   const writes: Array<{ path: string; body: Record<string, unknown> }> = [];
   let courses = false;
@@ -44,7 +44,16 @@ async function workspace(page: Page) {
           title: published,
           brief: 'Соберите цепь и проверьте, когда включается светодиод.',
           goal: null,
-          blocks: [],
+          blocks: withAudio
+            ? [
+                {
+                  type: 'file',
+                  name: 'Объяснение.wav',
+                  contentHash: 'a'.repeat(64),
+                  src: `/api/learning/activities/${activity}/versions/${version}/task-file?v=${'a'.repeat(64)}`,
+                },
+              ]
+            : [],
           sampleImage: null,
         },
         policies: {},
@@ -233,6 +242,36 @@ test('from an assignment to an editable, pinned lesson and from a published cour
     sectionId: section,
     blocks: [{ type: 'activity', learningActivityVersionId: version }],
   });
+  await button(page, 'Предпросмотр').click();
+  await button(page, 'Пройти как ученик').click();
+  const rehearsal = page.getByRole('region', { name: 'Пробное прохождение' });
+  await rehearsal.getByRole('button', { name: 'Материал прочитан', exact: true }).click();
+  await expect(rehearsal.getByText('Пройдено в примере: 0 из 1')).toBeVisible();
+  await rehearsal.getByRole('button', { name: 'Отметить практику выполненной в примере' }).click();
+  await expect(rehearsal.getByText('Все уроки пройдены в примере')).toBeVisible();
+  await expect(
+    rehearsal.getByText('Соберите цепь и проверьте, когда включается светодиод.'),
+  ).toBeVisible();
+  const title = rehearsal.locator('aside li button > span:last-child').first();
+  for (const width of [1440, 1024, 320, 390]) {
+    await page.setViewportSize({ width, height: width > 720 ? 900 : 844 });
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
+      )
+      .toBe(true);
+    await expect
+      .poll(() => title.evaluate((el) => el.getBoundingClientRect().width))
+      .toBeGreaterThan(110);
+    await expect
+      .poll(() => title.evaluate((el) => el.getBoundingClientRect().height))
+      .toBeLessThan(110);
+    await rehearsal.locator('aside').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    if (width === 1440) await shot(page, '10-course-rehearsal');
+    if (width === 390) await shot(page, '11-course-rehearsal-mobile');
+  }
+  expect(flow.writes).toHaveLength(1);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.reload();
   await button(page, 'Курсы').click();
   await expect(button(page, 'Назначить классу')).toBeVisible();
@@ -251,6 +290,112 @@ test('from an assignment to an editable, pinned lesson and from a published cour
   expect(flow.state.errors).toEqual([]);
 });
 
+test('divider keeps its own name while reordering a lesson by its grip', async ({ page }) => {
+  const flow = await workspace(page);
+  flow.showDraft();
+  flow.showCourses();
+  await page.goto(origin + '/#/challenges');
+  await button(page, 'Добавить в курс').click();
+  await button(page, 'Добавить урок').click();
+  const editor = page.getByTestId('course-editor');
+  await editor.getByRole('button', { name: '+ Добавить содержимое', exact: true }).click();
+  await editor.getByRole('menuitem', { name: '+ Разделитель', exact: true }).click();
+  const cards = editor.locator('.lesson-block-card');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.last().getByText('Разделитель', { exact: true })).toBeVisible();
+  await cards
+    .last()
+    .locator('.lesson-block-grip')
+    .dragTo(cards.first().locator('.lesson-block-grip'));
+  await expect(cards.first().getByText('Разделитель', { exact: true })).toBeVisible();
+  await button(page, 'Добавить урок').click();
+  await expect(page.getByText('Урок добавлен.', { exact: true })).toBeVisible();
+  await expect(cards.first().getByText('Разделитель', { exact: true })).toBeVisible();
+  expect(flow.writes[0]?.body).toMatchObject({
+    blocks: [{ type: 'divider' }, { type: 'activity', learningActivityVersionId: version }],
+  });
+  expect(flow.state.errors).toEqual([]);
+});
+
+test('a material between two practices keeps each practice selector attached to the right block', async ({
+  page,
+}) => {
+  const flow = await workspace(page);
+  flow.showDraft();
+  flow.showCourses();
+  await page.goto(origin + '/#/challenges');
+  await button(page, 'Добавить в курс').click();
+  await button(page, 'Добавить урок').click();
+  const editor = page.getByTestId('course-editor');
+  for (const name of ['Материал из библиотеки', 'Задание']) {
+    await editor.getByRole('button', { name: '+ Добавить содержимое', exact: true }).click();
+    await editor.getByRole('menuitem', { name: '+ ' + name, exact: true }).click();
+  }
+  const blocks = editor.locator('.lesson-block-card');
+  await expect(blocks).toHaveCount(3);
+  const material = blocks.nth(1);
+  await expect(
+    material.getByRole('button', { name: 'Выбрать материал', exact: true }),
+  ).toBeVisible();
+  await expect(
+    material.getByRole('button', { name: 'Создать материал с вложением', exact: true }),
+  ).toBeVisible();
+  await expect(material.locator('.course-practice-picker')).toHaveCount(0);
+  const practices = editor.locator('.course-practice-picker');
+  await expect(practices).toHaveCount(2);
+  await practices.nth(1).getByRole('button', { name: 'Выбрать практику', exact: true }).click();
+  await expect(blocks.last().getByLabel('Найти практику', { exact: true })).toBeVisible();
+  await expect(practices.first()).toContainText(published);
+  expect(flow.writes).toEqual([]);
+  expect(flow.state.errors).toEqual([]);
+});
+
+test('pinned recording can play in preview without starting a learner attempt', async ({
+  page,
+}) => {
+  const flow = await workspace(page, true);
+  flow.showDraft();
+  flow.showCourses();
+  const wav = Buffer.alloc(8044);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8000, 24);
+  wav.writeUInt32LE(8000, 28);
+  wav.writeUInt16LE(1, 32);
+  wav.writeUInt16LE(8, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(8000, 40);
+  wav.fill(128, 44);
+  await page.route('**/task-file?*', (route) =>
+    route.fulfill({
+      body: wav,
+      contentType: 'audio/wav',
+      headers: { 'Content-Disposition': 'attachment', 'X-Content-Type-Options': 'nosniff' },
+    }),
+  );
+  await page.goto(origin + '/#/challenges');
+  await button(page, 'Добавить в курс').click();
+  await button(page, 'Добавить урок').click();
+  await button(page, 'Добавить урок').click();
+  await expect(page.getByText('Урок добавлен.', { exact: true })).toBeVisible();
+  await button(page, 'Предпросмотр').click();
+  await button(page, 'Пройти как ученик').click();
+  const audio = page.locator('.course-rehearsal audio');
+  await expect(audio).toHaveAttribute('preload', 'none');
+  await audio.evaluate(async (element: HTMLAudioElement) => {
+    element.muted = true;
+    await element.play();
+  });
+  await expect
+    .poll(() => audio.evaluate((element: HTMLAudioElement) => element.currentTime))
+    .toBeGreaterThan(0);
+  expect(flow.writes).toHaveLength(1);
+  expect(flow.state.errors).toEqual([]);
+});
 test('empty courses and catalogue give a real next action at desktop and mobile widths', async ({
   page,
 }) => {
@@ -333,6 +478,8 @@ test('the review queue opens the linked attempt, even if a different attempt com
           items: [
             {
               ...item,
+              courseRunId: 'course-run',
+              courseTitle: courseTitle,
               displayLabel: 'Ученик 01',
               state: 'submitted',
               attemptNumber: 1,
@@ -353,7 +500,67 @@ test('the review queue opens the linked attempt, even if a different attempt com
               },
               compatibilityDiagnostic: null,
             },
+            {
+              ...item,
+              courseRunId: 'course-run',
+              courseTitle: courseTitle,
+              seatId: seat(1).id,
+              displayLabel: 'Ученик 02',
+              state: 'submitted',
+              attemptId: 'second-attempt',
+              attemptNumber: 1,
+              submittedAt,
+              points: null,
+              maxPoints: null,
+              percentage: null,
+              displayGrade: null,
+              outcome: null,
+              feedback: null,
+              publishedAt: null,
+              canonicalState: {
+                activityRunId: 'activity',
+                workflowState: 'waiting_review',
+                flags: [],
+                selectedResult: null,
+                learnerMessageCode: null,
+              },
+              compatibilityDiagnostic: null,
+            },
           ],
+        },
+      });
+    if (
+      path ===
+      `/api/classrooms/${classId}/assignments/${assignmentId}/students/${seat(1).id}/review-context`
+    )
+      return route.fulfill({
+        json: {
+          title,
+          participationId: 'participation2',
+          activityRunId: 'activity',
+          instructions: 'Задание второго ученика',
+          resultMode: 'completion',
+          moduleKey: 'essay',
+          selectionPolicy: 'latest_accepted',
+          attempts: [
+            {
+              id: 'second-attempt',
+              number: 1,
+              results: [],
+              state: 'submitted',
+              submissionId: 'second-essay',
+              submittedAt,
+            },
+          ],
+        },
+      });
+    if (path === `/api/classrooms/${classId}/attempts/second-attempt/submission`)
+      return route.fulfill({
+        json: {
+          kind: 'essay',
+          submissionId: 'second-essay',
+          sourceRevision: 1,
+          text: 'Второй ученик проверил датчик.',
         },
       });
     if (
@@ -422,8 +629,159 @@ test('the review queue opens the linked attempt, even if a different attempt com
   await expect(page.getByLabel('Попытка', { exact: true })).toHaveValue('test-attempt');
   await expect(page.getByTestId('submission-essay-text')).toBeInViewport();
   await shot(page, '09-review-submission');
+  await button(page, 'Следующая работа →').click();
+  await expect(page.getByTestId('submission-essay-text')).toHaveText(
+    'Второй ученик проверил датчик.',
+  );
+  await button(page, '← Предыдущая работа').click();
+  await expect(page.getByLabel('Попытка', { exact: true })).toHaveValue('test-attempt');
+  await page.getByText('Сводка по практикам', { exact: false }).click();
+  await expect(page.locator('.course-practice-summary li')).toHaveCount(2);
+  await page.getByRole('searchbox', { name: /Найти ученика/ }).fill('02');
+  await expect(page.locator('.course-practice-summary li')).toHaveCount(1);
+  const xlsx = page.waitForEvent('download');
+  await button(page, 'Скачать XLSX').click();
+  const file = await xlsx;
+  expect(file.suggestedFilename()).toMatch(/\.xlsx$/u);
+  expect(await file.failure()).toBeNull();
+  if (process.env['ASA_AUTHOR_SCREENSHOTS'])
+    await file.saveAs(process.env['ASA_AUTHOR_SCREENSHOTS'] + '/practice-example.xlsx');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1))
+    .toBe(true);
+  await page
+    .locator('.course-practice-summary')
+    .evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await expect(page.locator('.course-practice-summary')).toBeInViewport({ ratio: 0.9 });
+  await shot(page, '12-course-practices');
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole('link', { name: '← К работам на проверку' }).click();
   await expect(page.getByRole('link', { name: /Проверить работу/ })).toBeVisible();
+  expect(flow.state.errors).toEqual([]);
+});
+
+test('change one learner deadline before any submission from a course practice without a roster of API calls', async ({
+  page,
+}) => {
+  const flow = await workspace(page);
+  const target = seat(0).id;
+  const answers: Record<string, unknown>[] = [];
+  const reads: string[] = [];
+  const run = '46000000-0000-4000-8000-000000000001';
+  const delivery = `/api/classrooms/${classId}/assignments/${assignmentId}`;
+  await page.route('**/api/**', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname;
+    const respond = (json: unknown) => route.fulfill({ json });
+    if (path === `/api/classrooms/${classId}/course-runs`)
+      return respond({
+        items: [
+          {
+            id: run,
+            title: courseTitle,
+            versionNumber: 2,
+            status: 'open',
+            dueAt: null,
+            sections: [
+              {
+                id: section,
+                title: 'Введение',
+                lessons: [
+                  {
+                    id: 'lesson',
+                    title: 'Проверяем датчик',
+                    kind: 'assignment',
+                    blocks: [],
+                    classroomAssignmentId: assignmentId,
+                    assignmentTitle: published,
+                    assignmentBrief: 'Соберите схему.',
+                    seatCount: 2,
+                    startedCount: 0,
+                    submittedCount: 0,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    if (path === delivery + '/progress')
+      return respond({
+        items: [0, 1].map((i) => ({
+          seatId: seat(i).id,
+          displayLabel: 'Ученик 0' + (i + 1),
+          avatarKey: null,
+          projectId: null,
+          startedAt: null,
+          submittedAt: null,
+          canonicalState: {
+            workflowState: 'not_started',
+            activityRunId: 'activity',
+            selectedResult: null,
+            flags: [],
+            learnerMessageCode: null,
+          },
+        })),
+      });
+    if (path === delivery + '/conditions') {
+      if (req.method() === 'POST') {
+        answers.push(req.postDataJSON() as Record<string, unknown>);
+        return respond({ ok: true });
+      }
+      reads.push(url.searchParams.get('seatId') ?? 'class');
+      return respond({
+        runId: 'activity',
+        participationId: 'participation',
+        revision: 1 + answers.length,
+        overrides: answers[0]?.overrides ?? {},
+        impact: { participants: 1, activeAttempts: 0, submittedAttempts: 0, excused: false },
+        effective: {
+          values: {},
+          sources: {},
+          extraAttempts: 0,
+          teacherUnlocked: false,
+          timezone: 'Europe/Moscow',
+        },
+      });
+    }
+    return route.fallback();
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(origin + '/#/classrooms/' + classId + '?courseRun=' + run);
+  await button(page, 'Проверить работы').click();
+  const panel = page.getByTestId('course-assignment-progress').locator('li').first();
+  await expect(panel).toContainText('Ученик 01');
+  expect(reads).toEqual([]);
+  await panel.getByText('Индивидуальные условия', { exact: true }).click();
+  await panel.getByLabel('Срок сдачи — режим', { exact: true }).selectOption('value');
+  await panel.getByLabel('Срок сдачи — значение UTC', { exact: true }).fill('2027-01-20T14:30');
+  await panel.getByLabel('Причина изменения условий').fill('Продление для ученика');
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1))
+    .toBe(true);
+  await panel
+    .getByLabel('Срок сдачи — значение UTC', { exact: true })
+    .evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await expect
+    .poll(() =>
+      panel
+        .getByLabel('Срок сдачи — значение UTC', { exact: true })
+        .evaluate((el) => el.getBoundingClientRect().width),
+    )
+    .toBeGreaterThan(240);
+  await shot(page, '13-personal-deadline');
+  await panel.getByRole('button', { name: 'Сохранить условия', exact: true }).click();
+  await expect(page.getByText('Условия для ученика «Ученик 01» сохранены.')).toBeVisible();
+  expect(answers).toHaveLength(1);
+  expect(answers[0]).toMatchObject({
+    seatId: target,
+    expectedRevision: 1,
+    overrides: { dueAt: '2027-01-20T14:30:00.000Z' },
+    reason: 'Продление для ученика',
+  });
+  expect(reads).toEqual([target, target]);
   expect(flow.state.errors).toEqual([]);
 });
 
