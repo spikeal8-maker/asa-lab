@@ -3,7 +3,7 @@ import { isRoboticsWorldV3 } from './world';
 import { STUDIO_ARM_TOOLS } from '@asa-lab/robotics/document';
 import type { RoboticsWorldState } from './world';
 import type { RoboticsProject } from './robotics-project';
-import { getManipulatorPose, type ArmConfig } from './studio-arm-model.js';
+import { getAssemblyParts, getManipulatorPose, type ArmConfig } from './studio-arm-model.js';
 
 // Contact detection uses the same tool centre as the drawing. The original
 // tabletop integrator remains available for earlier project profiles.
@@ -43,7 +43,8 @@ export function armTable({ world }: RoboticsProject) {
     us: number,
   ): RoboticsWorldState {
     const dt = (us - state.atMicroseconds) / 1e6;
-    const { tcp, toolRotation } = getManipulatorPose({ manipulator: arm });
+    const pose = getManipulatorPose({ manipulator: arm });
+    const { tcp, toolRotation } = pose;
     const { headingRadians: a, xMeters: x, yMeters: y } = state.pose;
     const px = x - tcp.z * Math.cos(a) + tcp.x * Math.sin(a);
     const py = y - tcp.z * Math.sin(a) - tcp.x * Math.cos(a);
@@ -69,6 +70,12 @@ export function armTable({ world }: RoboticsProject) {
           ? shape.radiusMeters * 2
           : Math.abs(Math.cos(alignment)) * shape.widthMeters +
             Math.abs(Math.sin(alignment)) * shape.depthMeters;
+      const across = dx * Math.cos(yaw) + dy * Math.sin(yaw);
+      const along = dy * Math.cos(yaw) - dx * Math.sin(yaw);
+      const upright =
+        !body.spatial ||
+        1 - 2 * (body.spatial.rotation[0] ** 2 + body.spatial.rotation[1] ** 2) > 0.995;
+      const vertical = tcp.clone().set(0, 1, 0).applyQuaternion(toolRotation).y;
       const centered =
         shape.kind === 'can'
           ? Math.hypot(dx, dy) <= shape.radiusMeters - 0.008
@@ -87,7 +94,19 @@ export function armTable({ world }: RoboticsProject) {
         gap <= span &&
         previousGap >= span &&
         span <= 0.066;
-      const touching = Math.abs(tcp.y - z - shape.heightMeters) < 0.012;
+      const clearance = tcp.y - z - shape.heightMeters;
+      // Both opposed pads must reach the part. A suction cup also needs
+      // its entire lip on a face and the approach normal to that face.
+      const touching = !spatial
+        ? Math.abs(clearance) < 0.012
+        : upright &&
+          vertical > 0.99 &&
+          (suction
+            ? Math.abs(clearance) <= 0.002
+            : Math.abs(across) <= 0.003 &&
+              Math.abs(along) <= 0.009 &&
+              clearance <= 0.001 &&
+              clearance >= -0.028);
       const failedContact =
         missed === body.id && (suction ? vacuum : arm.tool === 'gripper' && gap <= span);
       if (
@@ -235,9 +254,57 @@ export function armTable({ world }: RoboticsProject) {
           z: (goal.elevationMeters ?? 0) + items.get(goal.id)!.heightMeters / 2,
           angle: goal.headingRadians,
           force: grip.forceN,
+          contact: {
+            x: px,
+            y: py,
+            z: Math.min(
+              tcp.y + (suction ? 0 : 0.008),
+              (goal.elevationMeters ?? 0) + items.get(goal.id)!.heightMeters,
+            ),
+            axis: yaw,
+            span: held?.opening ?? gap,
+            cup: suction,
+          },
         }
       : undefined;
-    const result = spatial ? (dt ? spatial.step(0, 0, hand) : spatial.read()) : undefined;
+    const frame = toolRotation
+      .clone()
+      .setFromAxisAngle(tcp.clone().set(0, 0, 1), a)
+      .multiply(toolRotation.clone().set(0.5, -0.5, -0.5, 0.5));
+    const visible =
+      grip.opening === undefined
+        ? pose
+        : getManipulatorPose({ manipulator: { ...arm, gripper: grip.opening } });
+    const parts =
+      spatial && dt
+        ? getAssemblyParts({ manipulator: arm }, visible)
+            .filter((p) =>
+              /^arm-(?:base|turret|shoulder|upper|fore|elbow|wrist|tool|finger-left|finger-right|suction-cup|suction-neck|pen-shaft)$/.test(
+                p.id,
+              ),
+            )
+            .map((part) => {
+              const [u, v, w] = part.center;
+              return {
+                id: part.id,
+                size: part.size,
+                center: [
+                  x - w * Math.cos(a) + u * Math.sin(a),
+                  y - w * Math.sin(a) - u * Math.cos(a),
+                  v,
+                ] as const,
+                rotation: frame
+                  .clone()
+                  .multiply(toolRotation.clone().fromArray(part.quaternion))
+                  .toArray(),
+                pad: part.style === 'finger' || part.style === 'suction-cup',
+                round: ['base', 'turret', 'suction-cup', 'suction-neck', 'pen-shaft'].includes(
+                  part.style,
+                ),
+              };
+            })
+        : [];
+    const result = spatial ? (dt ? spatial.step(0, 0, hand, parts) : spatial.read()) : undefined;
     return {
       ...state,
       ...(result ?? (bodies ? { bodies } : {})),

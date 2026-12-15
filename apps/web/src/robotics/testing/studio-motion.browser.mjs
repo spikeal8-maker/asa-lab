@@ -191,6 +191,8 @@ try {
     const dialog = p.getByRole('dialog', { name: 'Датчики и приводы' });
     assert.match(await dialog.innerText(), /Момент на валу/);
     assert.match(await dialog.innerText(), /35°/);
+    assert.match(await dialog.innerText(), /Нагрузка на колесо/);
+    assert.match(await dialog.innerText(), /Тяга \/ предел/);
     assert.match(await dialog.innerText(), /S2/);
     await button('Закрыть показания').click();
     await nav('Робот');
@@ -262,6 +264,36 @@ try {
     await button('Сбросить').click();
     await p.setViewportSize({ width: 1440, height: 900 });
     await nav('Поле');
+    for (const vw of [1440, 390, 320]) {
+      await p.setViewportSize({ width: vw, height: vw === 1440 ? 900 : 760 });
+      const toggle = button('Экранные клавиши');
+      await toggle.click();
+      const upKey = p
+        .getByRole('group', { name: 'Управление программой' })
+        .getByRole('button', { name: 'Вверх', exact: true });
+      const rect = await upKey.boundingBox();
+      assert.ok(rect && rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= vw);
+      await upKey.click();
+      await upKey.focus();
+      await p.keyboard.down('Enter');
+      assert.equal(await upKey.getAttribute('aria-pressed'), 'true');
+      await p.keyboard.up('Enter');
+      assert.equal(await upKey.getAttribute('aria-pressed'), 'false');
+      await p.keyboard.press('Escape');
+      await upKey.waitFor({ state: 'hidden' });
+    }
+    // Start picking a file on the phone and finish after switching to
+    // desktop. Resizing must not detach the native input during selection.
+    const input = p.getByLabel('Файл JSON поля', { exact: true });
+    const picker = await input.elementHandle();
+    await p.setViewportSize({ width: 1440, height: 900 });
+    await p
+      .locator('#robotics-panel-field .robotics-field-editor-body:not([data-mobile-dock])')
+      .waitFor();
+    assert.ok(
+      await input.evaluate((current, original) => current === original, picker),
+      'The field picker was replaced on resize',
+    );
     const cube = (id, xMeters) => ({
       id,
       kind: 'box',
@@ -288,7 +320,10 @@ try {
       balls: [],
       bodies: [cube('base', 2.0), cube('top', 3.0)],
     };
-    await p.getByLabel('Файл JSON поля', { exact: true }).setInputFiles({
+    const confirmation = p.waitForEvent('dialog', {
+      predicate: (dialog) => dialog.type() === 'confirm' && dialog.message().includes('JSON'),
+    });
+    await input.setInputFiles({
       name: 'stack.json',
       mimeType: 'application/json',
       buffer: Buffer.from(
@@ -299,11 +334,13 @@ try {
         }),
       ),
     });
-    await button('Сверху').first().click();
-    await p
+    await confirmation;
+    const topCube = p
       .locator('#robotics-panel-field [data-scene-key="body:top"]:not([data-vector-handle])')
-      .first()
-      .click();
+      .first();
+    await topCube.waitFor({ state: 'attached' });
+    await button('Сверху').first().click();
+    await topCube.click();
     const support = p.getByRole('combobox', { name: 'Поставить на' });
     await support.selectOption('base');
     const height = p.getByLabel('Низ над полем', { exact: true });

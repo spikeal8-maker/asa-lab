@@ -218,6 +218,20 @@ export function StudioInstruments({ assembly, state, distance, field }: Instrume
                         <p>
                           Мощность на валу<b>{motorValue(m.powerW, 3)} Вт</b>
                         </p>
+                        {m.contact !== undefined && (
+                          <>
+                            <p>
+                              Нагрузка на колесо
+                              <b>{m.contact ? motorValue(m.loadN ?? 0, 2) + ' Н' : 'Нет опоры'}</b>
+                            </p>
+                            <p>
+                              Тяга / предел
+                              <b>
+                                {motorValue(m.forceN ?? 0, 2)} / {motorValue(m.tractionN ?? 0, 2)} Н
+                              </b>
+                            </p>
+                          </>
+                        )}
                         {m.slipping && <strong>Пробуксовка</strong>}
                       </>
                     )}

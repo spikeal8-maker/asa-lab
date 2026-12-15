@@ -7,6 +7,11 @@ export interface WheelSample {
   torqueNm: number;
   powerW: number;
   slipping: boolean;
+  contact?: boolean;
+  loadN?: number;
+  forceN?: number;
+  tractionN?: number;
+  slipMetersPerSecond?: number;
 }
 export interface DriveSample {
   left: WheelSample;

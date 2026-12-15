@@ -28,6 +28,16 @@ export function getManipulatorPose(robot: { manipulator: ArmConfig }): {
   tcp: Vector3;
   toolRotation: Quaternion;
 };
+export function getAssemblyParts(
+  robot: { manipulator: ArmConfig },
+  pose: ReturnType<typeof getManipulatorPose>,
+): Array<{
+  id: string;
+  style: string;
+  center: [number, number, number];
+  size: [number, number, number];
+  quaternion: [number, number, number, number];
+}>;
 export function createManipulatorModel(
   robot: { manipulator: ArmConfig },
   options?: { decorative: boolean },

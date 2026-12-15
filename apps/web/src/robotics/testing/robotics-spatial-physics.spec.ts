@@ -97,10 +97,23 @@ describe('Studio spatial contact and storage', () => {
     expect(Math.abs(vertical(upper.spatial!.rotation))).toBeLessThan(0.1);
   });
   it('transfers EV3 impact into a real change of attitude, including pitch or roll', () => {
-    const impact = run(tower(), 1800, 150);
+    // On centre the raised fork supports the second level. Strike the
+    // bottom cube with the outboard sensor housing, clear of the tines.
+    const source = tower();
+    const impact = run(
+      { ...source, initialPose: { ...source.initialPose, yMeters: 0.58 } },
+      1800,
+      150,
+    );
     expect(impact.pose.xMeters).toBeGreaterThan(0.6);
     expect(impact.bodies![0]!.xMeters).toBeGreaterThan(0.8);
     expect(Math.abs(vertical(impact.bodies![2]!.spatial!.rotation))).toBeLessThan(0.5);
+  });
+  it('also resolves a centred impact against the raised tines at the second level', () => {
+    const impact = run(tower(), 1800, 150);
+    expect(impact.pose.xMeters).toBeGreaterThan(0.6);
+    for (const body of impact.bodies!) expect(body.xMeters).toBeGreaterThan(0.8);
+    expect(impact.bodies![1]!.spatial!.centerZMeters).toBeGreaterThan(0.08);
   });
   it('keeps gravity and contacts independent of the display frame rate', () => {
     const world = scene([cube('a'), cube('b', 0.648, 0.06)]);
