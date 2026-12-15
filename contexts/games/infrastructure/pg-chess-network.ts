@@ -56,7 +56,10 @@ export class PgChessNetworkRepository {
     operation: (tx: ChessNetworkTransaction) => Promise<T>,
     ranking = false,
   ): Promise<T> {
-    return this.capacity.all.run(() => this.execute(source, operation, ranking));
+    return this.capacity.all.run(
+      () => this.execute(source, operation, ranking),
+      source.kind + ':' + source.sessionHash,
+    );
   }
   private async execute<T>(
     source: ChessNetworkSource,

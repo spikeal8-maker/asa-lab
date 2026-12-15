@@ -370,7 +370,7 @@ export function CasualNetworkLobby({
         setInvite(result.data.invite);
         return true;
       },
-      1200,
+      10_000,
       () => setConnected(false),
       true,
     );
@@ -402,7 +402,7 @@ export function CasualNetworkLobby({
         setLobbyError(!valid);
         return valid;
       },
-      5000,
+      30_000,
       () => {
         setLobby(null);
         setLobbyError(true);

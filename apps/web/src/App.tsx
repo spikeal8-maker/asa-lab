@@ -1,4 +1,4 @@
-import { attachWinQueue } from './games/bot-score';
+import { attachSchulteQueue } from './games/schulte-score';
 import { usePortalGameNotifications } from './games/game-notifications';
 import {
   PresentationProvider,
@@ -210,7 +210,29 @@ export function App(): JSX.Element {
       : session.kind === 'student'
         ? 'student_seat:' + session.session.student.seatId
         : '';
-  useEffect(() => attachWinQueue(winOwner), [winOwner]);
+  useEffect(() => {
+    if (!winOwner) return;
+    const stopSchulte = attachSchulteQueue(winOwner);
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    const start = () => {
+      void import('./games/bot-score')
+        .then(({ attachWinQueue }) => {
+          if (!disposed && !stop) stop = attachWinQueue(winOwner);
+        })
+        .catch(() => {
+          /* Retry loading the bot queue on reconnect. */
+        });
+    };
+    start();
+    window.addEventListener('online', start);
+    return () => {
+      disposed = true;
+      stopSchulte();
+      window.removeEventListener('online', start);
+      stop?.();
+    };
+  }, [winOwner]);
   usePresentationSessionLifetime(
     session.kind === 'checking'
       ? undefined

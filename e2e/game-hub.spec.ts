@@ -5,6 +5,13 @@ import { loginWithOrganization } from './organization-login';
 import { openChessGame } from './open-chess-game';
 import { openCheckersGame } from './open-checkers-game';
 
+// Keep reload and retry timing independent of the external messenger SDK.
+test.beforeEach(async ({ page }) => {
+  await page.route('https://st.max.ru/js/max-web-app.js', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/javascript', body: '' }),
+  );
+});
+
 for (const game of ['chess', 'checkers'] as const) {
   test(
     'Game hub: ' + game + ' platform players can find each other across organizations',
@@ -19,6 +26,10 @@ for (const game of ['chess', 'checkers'] as const) {
       });
       try {
         const other = await ctx.newPage();
+        await other.route('https://st.max.ru/js/max-web-app.js', (route) =>
+          route.fulfill({ status: 200, contentType: 'application/javascript', body: '' }),
+        );
+
         const open = game === 'chess' ? openChessGame : openCheckersGame;
         const players = [page, other];
         for (const [index, p] of players.entries()) {
@@ -85,7 +96,7 @@ for (const game of ['chess', 'checkers'] as const) {
           [peer.playerId],
         );
         const row = page.locator('[data-player-id="' + peer.playerId + '"]');
-        await expect(row).toBeVisible({ timeout: 20000 });
+        await expect(row).toBeVisible({ timeout: 40_000 });
         const search = page.getByRole('searchbox', { name: 'Поиск по игровому имени' });
         await search.fill('nonexistent-xyz');
         await expect(row).toHaveCount(0);
@@ -108,7 +119,7 @@ for (const game of ['chess', 'checkers'] as const) {
         await expect(page.getByRole('button', { name: 'Повторить загрузку' })).toBeVisible();
         await row.getByRole('button', { name: 'Пригласить играть' }).click();
         await expect(other.getByRole('heading', { name: 'Вас приглашают' })).toBeVisible({
-          timeout: 15000,
+          timeout: 40_000,
         });
         await other.getByRole('button', { name: 'Принять вызов' }).first().click();
         for (const participant of players) {
@@ -237,13 +248,35 @@ test('Game hub: Schulte training, mobile ranking and no project writes', async (
     ).toBe(true);
     await page.screenshot({ path: info.outputPath('schulte-desktop.png') });
     await page.setViewportSize({ width: 320, height: 680 });
-    await page.getByRole('button', { name: '6×6' }).click();
+    const sizeReads: string[] = [];
+    page.on('request', (req) => {
+      const url = new URL(req.url());
+      if (url.pathname === '/api/games/champions/schulte')
+        sizeReads.push(url.searchParams.get('size')!);
+    });
+    const lastSize = page.waitForResponse(
+      (r) => r.url().includes('/champions/schulte?') && r.url().includes('size=6'),
+    );
+    await page.locator('.st-sizes').evaluate((el) => {
+      for (const size of [3, 4, 8, 6])
+        (el.querySelectorAll('button')[size - 3] as HTMLButtonElement).click();
+    });
+    await lastSize;
+    expect(sizeReads).toEqual(['6']);
+    await page.route(
+      '**/api/games/schulte/round',
+      (r) => r.fulfill({ json: { token: 'partial', board: Array(36).fill(1) } }),
+      { times: 1 },
+    );
+    await page.getByRole('button', { name: 'Начать игру' }).click();
+    await expect(page.getByText('Нет связи с рейтингом. Доступна тренировка.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Тренировка' })).toBeEnabled();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
     await page.screenshot({ path: info.outputPath('schulte-small.png'), fullPage: true });
     await page.setViewportSize({ width: 360, height: 800 });
-    for (const n of [3, 4, 6, 5]) {
+    for (const n of [3, 4, 6, 7, 8, 5]) {
       await page.getByRole('button', { name: n + '×' + n }).click();
       await expect(page.locator('.schulte-grid button')).toHaveCount(n * n);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
@@ -255,6 +288,7 @@ test('Game hub: Schulte training, mobile ranking and no project writes', async (
     await expect(page.getByText(/Ошибок 1/)).toBeVisible();
     await page.getByRole('button', { name: 'Прервать попытку' }).click();
     await page.getByRole('button', { name: 'Начать игру' }).click();
+    await expect(page.getByText('На время', { exact: true })).toBeVisible();
     await expect(page.locator('.schulte-grid button')).toHaveCount(25);
     await page.screenshot({ path: info.outputPath('schulte-board.png') });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
@@ -263,30 +297,52 @@ test('Game hub: Schulte training, mobile ranking and no project writes', async (
     for (let i = 1; i <= 25; i++)
       await page.getByRole('button', { name: String(i), exact: true }).click({ delay: 140 });
     await expect(page.getByText(/Личный рекорд ·/)).toBeVisible();
+    await page.getByRole('button', { name: 'Достижения' }).click();
     await expect(page.getByText('Самые быстрые')).toBeVisible();
     await expect(page.locator('.game-champions .is-me')).toBeVisible();
-    await page.screenshot({ path: info.outputPath('schulte-best.png') });
+    await page.screenshot({ path: info.outputPath('schulte-best.png'), animations: 'disabled' });
+    await expect(page.locator('.gp-me strong')).toHaveText('Педагог schulte-champion');
     await page.getByRole('button', { name: 'Мой игровой профиль' }).click();
     await page.getByLabel('Ник для этой игры').fill('Лис_17');
     await page.getByRole('button', { name: 'Сохранить ник' }).click();
+    await page.getByRole('button', { name: 'Закрыть карточку' }).click();
     await expect(page.locator('.gp-me strong')).toHaveText('Лис_17');
     await page.getByRole('button', { name: '7 дней', exact: true }).click();
+    await page.getByRole('button', { name: 'Закрыть рейтинг' }).click();
     await page.locator('.gp-winner').first().click();
     await expect(page.locator('.game-profile')).toContainText('7 дней');
     await page.screenshot({ path: info.outputPath('schulte-profile.png') });
     await page.getByRole('button', { name: 'Закрыть карточку' }).click();
+    await page.getByRole('button', { name: 'Достижения' }).click();
     const best = await page.locator('.st-record strong').first().textContent();
     await page.setViewportSize({ width: 1280, height: 840 });
     await page.screenshot({ path: info.outputPath('schulte-result-desktop.png') });
+    await page.getByRole('button', { name: 'Закрыть рейтинг' }).click();
     await page.getByRole('button', { name: '3×3' }).click();
     await expect(page.locator('.game-champions .is-me')).toHaveCount(0);
     await page.getByRole('button', { name: 'Начать игру' }).click();
+    await expect(page.getByText('На время', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: '2', exact: true }).click();
     for (let i = 1; i <= 9; i++)
       await page.getByRole('button', { name: String(i), exact: true }).click({ delay: 100 });
-    await expect(page.locator('.game-champions .is-me')).toBeVisible();
+    await expect(page.locator('.gp-winner').first()).toBeVisible();
+    await page.getByRole('button', { name: '8×8' }).click();
+    await page.getByRole('button', { name: 'Начать игру' }).click();
+    await expect(page.getByText('На время', { exact: true })).toBeVisible();
+    await expect(page.locator('.schulte-grid button')).toHaveCount(64);
+    for (let n = 1; n <= 64; n++)
+      await page
+        .locator('.schulte-grid')
+        .getByRole('button', { name: String(n), exact: true })
+        .click({ delay: 65 });
+    await expect(page.getByText(/Личный рекорд ·/)).toBeVisible();
     await page.reload();
     await page.getByRole('button', { name: /Таблица Шульте/ }).click();
+    await page.getByRole('button', { name: 'Достижения' }).click();
+    await expect(page.getByRole('button', { name: '7 дней' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     await expect(page.locator('.st-record strong').first()).toHaveText(best!);
     expect(writes).toEqual([]);
   } finally {
@@ -338,7 +394,7 @@ for (const game of ['chess', 'checkers'] as const) {
       const failed = page.waitForEvent('requestfailed', (request) =>
         request.url().endsWith('/api/games/bot-win'),
       );
-      await page.reload();
+      await page.reload({ waitUntil: 'commit' });
       await failed;
       expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBeTruthy();
       const resent = page.waitForResponse((r) => r.url().endsWith('/api/games/bot-win'));
@@ -355,7 +411,10 @@ for (const game of ['chess', 'checkers'] as const) {
         expect(await submit('titan', harder)).toMatchObject({ added: false, points: 0 });
       }
       await (game === 'chess' ? openChessGame : openCheckersGame)(page, 'Expert');
+      await page.getByRole('button', { name: 'Достижения' }).click();
+      await expect(page.getByLabel('Круг рейтинга')).toHaveCount(0);
       await page.getByLabel('Вид рейтинга').selectOption('bots');
+      await page.getByRole('button', { name: 'Закрыть рейтинг' }).click();
       await expect(page.locator('.gp-winner').first()).toBeVisible();
       for (const width of [1280, 360]) {
         await page.setViewportSize({ width, height: 840 });
@@ -393,3 +452,63 @@ for (const game of ['chess', 'checkers'] as const) {
     }
   });
 }
+
+test('Schulte retries after offline finish and lost receipt across a reload exactly once', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const db = e2eAdminPool();
+  try {
+    await loginWithOrganization(page, await seedTeacher(db, 'schulte-retry'));
+    await page.goto('/#/games');
+    await page.getByRole('button', { name: /Таблица Шульте/ }).click();
+    await page.getByRole('button', { name: '3×3' }).click();
+    const sent: string[] = [];
+    const pending = () =>
+      page.evaluate(
+        () =>
+          Object.keys(localStorage).filter((key) => key.startsWith('asa:pending-schulte:1:'))
+            .length,
+      );
+    await page.route('**/api/games/schulte/round', async (route) => {
+      const data = route.request().postDataJSON();
+      if (!data.token) return route.continue();
+      sent.push(route.request().postData()!);
+      if (sent.length === 1) {
+        const result = await route.fetch();
+        expect((await result.json()).ranked).toBe(true);
+        await route.abort('failed');
+      } else await route.continue();
+    });
+    await page.getByRole('button', { name: 'Начать игру' }).click();
+    await expect(page.getByText('На время', { exact: true })).toBeVisible();
+    for (let i = 1; i <= 9; i++) {
+      if (i === 9) await page.context().setOffline(true);
+      await page
+        .locator('.schulte-grid')
+        .getByRole('button', { name: String(i), exact: true })
+        .click({ delay: 100 });
+    }
+    await expect(page.getByText(/Сохранено на устройстве/)).toBeVisible();
+    expect(sent).toHaveLength(0);
+    expect(await pending()).toBe(1);
+    const failed = page.waitForEvent('requestfailed', (req) =>
+      req.url().includes('/schulte/round'),
+    );
+    await page.context().setOffline(false);
+    await failed;
+    expect(await pending()).toBe(1);
+    await page.reload();
+    await expect.poll(pending, { timeout: 15000 }).toBe(0);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toBe(sent[0]);
+    const body = JSON.parse(sent[0]!);
+    const result = await db.query(
+      'SELECT t.local_ms FROM games.schulte_times t JOIN games.schulte_attempts a USING (player_id) WHERE a.token=$1',
+      [body.token],
+    );
+    expect(result.rows).toEqual([{ local_ms: body.localMs }]);
+  } finally {
+    await db.end();
+  }
+});

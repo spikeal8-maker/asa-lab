@@ -166,7 +166,7 @@ function NewGameSetup({
   const [playerColor, setPlayerColor] = useState<Color>('white');
   const [botProfileId, setBotProfileId] = useState('asa-bot-compass');
   const [timeIndex, setTimeIndex] = useState(2);
-  const ranking = useBotRanking('chess');
+  const ranking = useBotRanking('chess', mode === 'computer');
   const tierOf = (profile: (typeof ASA_BOT_PROFILES)[number]) =>
     profile.id === 'asa-bot-zenith' ? 4 : profile.engine.level;
   const [botDifficulty, setBotDifficulty] = useState<1 | 2 | 3 | 4>(

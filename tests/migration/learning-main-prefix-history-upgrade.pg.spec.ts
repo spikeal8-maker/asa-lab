@@ -666,7 +666,17 @@ const upgradeArtifacts = [
   ],
   [
     '0358',
-    '0358_ai_polza_media.sql',
+    '0358_games_schulte_profiles.sql',
+    '3a5b793c3d936dae7bd719f486f5ad156c29e45477051c08e6b911550d645384',
+  ],
+  [
+    '0359',
+    '0359_games_account_seats.sql',
+    '433d4d4dbfef7b28430db9aee2e3e987b00bd82a330a6e6f956720d6ca45264e',
+  ],
+  [
+    '0360',
+    '0360_ai_polza_media.sql',
     '1b852112d419696e4e7d686dd16e31ffaece7fc910651935c384ad8fda851c6b',
   ],
 ] as const;

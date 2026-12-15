@@ -287,12 +287,39 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
     expect(await f.service.schulte(b.source, 'classroom', good.token, good.steps)).toEqual({
       ranked: false,
     });
-    expect(await f.service.schulte(a.source, 'classroom', good.token, good.steps)).toMatchObject({
-      ranked: true,
-    });
-    expect(await f.service.schulte(a.source, 'classroom', good.token, good.steps)).toEqual({
-      ranked: false,
-    });
+    await f.admin.query(
+      "UPDATE games.schulte_attempts SET started=started-interval '2 hours' WHERE token=$1",
+      [good.token],
+    );
+    await attempt(); // A second tab or a new round must not invalidate an offline finish.
+    const replay = () => f.service.schulte(a.source, 'classroom', good.token, good.steps, 5, 16000);
+    await expect(
+      f.service.schulte(a.source, 'classroom', good.token, good.steps, 5, 16000, 'account:other'),
+    ).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    const [first, duplicate] = await Promise.all([replay(), replay()]);
+    expect(first).toMatchObject({ ranked: true, elapsed: expect.any(Number) });
+    expect(duplicate).toEqual(first);
+    expect(await replay()).toEqual(first);
+    expect(
+      await f.service.schulte(
+        a.source,
+        'classroom',
+        good.token,
+        [...good.steps].reverse(),
+        5,
+        16000,
+      ),
+    ).toEqual({ ranked: false });
+    expect(await f.service.schulte(a.source, 'classroom', good.token, good.steps, 5, 9000)).toEqual(
+      { ranked: false },
+    );
+    const rows = await f.admin.query(
+      'SELECT elapsed,local_ms FROM games.schulte_times WHERE player_id=$1',
+      [aid],
+    );
+    expect(rows.rows).toHaveLength(1);
+    expect(rows.rows[0]!['local_ms']).toBe(16000);
+    expect(rows.rows[0]!['elapsed']).toBeGreaterThan(7200000);
     expect(await f.service.champions(b.source, 'schulte', 'classroom')).toMatchObject({
       leaders: [
         {
@@ -833,10 +860,19 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
       "INSERT INTO learner_identity_links(id,tenant_id,school_id,learner_identity_id,link_kind,account_id) VALUES($1,$2,$3,$4,'account',$5)",
       [randomUUID(), f.teacher.tenantId, f.teacher.schoolId, learner, f.identity['account_id']],
     );
+    const verifySeats = async () => {
+      const result = await f.admin.query(
+        "SELECT ARRAY(SELECT games.unique_seats_for_account($1)) seats, has_function_privilege('asalab_app','games.unique_seats_for_account(uuid)','EXECUTE') exposed",
+        [f.identity['account_id']],
+      );
+      expect(result.rows).toEqual([{ seats: [seat.id], exposed: false }]);
+    };
+    await verifySeats();
     // The independently persisted verified learner link remains authoritative.
     await f.admin.query('UPDATE classroom_student_seats SET account_id=NULL WHERE id=$1', [
       seat.id,
     ]);
+    await verifySeats();
     expect(await f.service.legacyAllowed(f.source)).toBe(false);
     const linked = await f.service.access(seat.source);
     expect(linked.player.playerId).toBe(personal.player.playerId);

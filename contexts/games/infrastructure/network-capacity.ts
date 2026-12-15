@@ -24,44 +24,55 @@ function busy() {
   return new ChessNetworkError('UNAVAILABLE', 'Игровой сервер занят. Повторите чуть позже.', 503);
 }
 
-// Queue outside PostgreSQL. Hand a released slot directly to the oldest waiter.
+// Queue outside PostgreSQL. Authentication locks a game source until COMMIT.
+// Do not park a second connection on the same session while other users wait.
 export class GameSlots {
   private active = 0;
-  private waiting = new Set<() => void>();
+  private sessions = new Set<string>();
+  private waiting = new Map<() => void, string | undefined>();
   constructor(
     private readonly max: number,
     private readonly queueLimit = 32,
     private readonly waitMs = 1200,
   ) {}
-  private async enter() {
-    if (this.active < this.max) {
+  private async enter(session?: string) {
+    if (this.active < this.max && (session === undefined || !this.sessions.has(session))) {
       this.active++;
+      if (session !== undefined) this.sessions.add(session);
       return;
     }
     if (this.waiting.size >= this.queueLimit) throw busy();
     await new Promise<void>((resolve, reject) => {
       const grant = () => {
         clearTimeout(timer);
+        if (session !== undefined) this.sessions.add(session);
         resolve();
       };
       const timer = setTimeout(() => {
         this.waiting.delete(grant);
         reject(busy());
       }, this.waitMs);
-      this.waiting.add(grant);
+      this.waiting.set(grant, session);
     });
   }
-  async run<T>(operation: () => Promise<T>): Promise<T> {
-    await this.enter();
+  async run<T>(operation: () => Promise<T>, session?: string): Promise<T> {
+    await this.enter(session);
     try {
       return await operation();
     } finally {
-      const first = this.waiting.values().next().value;
-      if (first) {
-        this.waiting.delete(first);
-        first();
-      } else this.active--;
+      if (session !== undefined) this.sessions.delete(session);
+      this.release();
     }
+  }
+  private release() {
+    // FIFO among eligible requests. Reserve the key before waking the waiter.
+    for (const [grant, session] of this.waiting) {
+      if (session !== undefined && this.sessions.has(session)) continue;
+      this.waiting.delete(grant);
+      grant();
+      return;
+    }
+    this.active--;
   }
 }
 const pools = new WeakMap<object, { all: GameSlots; ranking: GameSlots }>();
