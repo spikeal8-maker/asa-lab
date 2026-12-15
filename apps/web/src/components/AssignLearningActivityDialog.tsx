@@ -1,24 +1,25 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, type ClassroomStudentSeat, type LearningAssignableActivity } from '../api';
+import { publishForAssignment, type AssignmentDraft } from '../learning/prepare-assignment';
 import { newClientId } from '../client-id';
 import { assignmentDateTime } from '../learning/assignment-date-time';
 
 export function AssignLearningActivityDialog({
   classroomId,
-  preparedVersionId,
+  prepared,
   onClose,
   onCreate,
   onAssigned,
 }: {
   readonly classroomId: string;
-  readonly preparedVersionId: string | null;
+  readonly prepared: AssignmentDraft | null;
   readonly onClose: () => void;
   readonly onCreate: (draftId?: string) => void;
   readonly onAssigned: (title: string, count: number, wholeClass: boolean) => void;
 }): JSX.Element {
   const [activities, setActivities] = useState<LearningAssignableActivity[] | null>(null);
   const [students, setStudents] = useState<ClassroomStudentSeat[] | null>(null);
-  const [activityVersionId, setActivityVersionId] = useState(preparedVersionId ?? '');
+  const [activityVersionId, setActivityVersionId] = useState('');
   const [drafts, setDrafts] = useState<{ id: string; title: string }[]>([]);
   const [draftError, setDraftError] = useState(false);
   const [draftId, setDraftId] = useState('');
@@ -27,12 +28,22 @@ export function AssignLearningActivityDialog({
   const [dueAt, setDueAt] = useState('');
   const request = useRef<{ payload: string; id: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [published, setPublished] = useState<string | null>(null);
+  const activeStage = useRef(false);
+  useEffect(() => {
+    activeStage.current = true;
+    return () => {
+      activeStage.current = false;
+    };
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => closeButton.current?.focus(), []);
   useEffect(() => {
-    if (preparedVersionId) return;
+    if (prepared) return;
     let active = true;
     void api.authoredActivities().then((result) => {
       if (!active) return;
@@ -54,28 +65,34 @@ export function AssignLearningActivityDialog({
     return () => {
       active = false;
     };
-  }, [preparedVersionId]);
+  }, [prepared]);
 
   useEffect(() => {
     let cancelled = false;
     void Promise.all([
-      api.listAssignableLearningActivities(classroomId),
+      prepared
+        ? Promise.resolve({ ok: true as const, data: { items: [] } })
+        : api.listAssignableLearningActivities(classroomId),
       api.listClassroomRoster(classroomId),
     ]).then(([library, roster]) => {
       if (cancelled) return;
-      if (!library.ok || !roster.ok)
-        setError(!library.ok ? library.error.message : !roster.ok ? roster.error.message : null);
-      setActivities(library.ok ? library.data.items : []);
+      if (!library.ok || !roster.ok) {
+        setLoadError(
+          (!library.ok ? library.error.message : !roster.ok ? roster.error.message : '') ||
+            'Не удалось загрузить данные класса.',
+        );
+        return;
+      }
+      setLoadError(null);
+      setActivities(library.data.items);
       setStudents(
-        roster.ok
-          ? roster.data.items.filter((student) => ['issued', 'active'].includes(student.status))
-          : [],
+        roster.data.items.filter((student) => ['issued', 'active'].includes(student.status)),
       );
     });
     return () => {
       cancelled = true;
     };
-  }, [classroomId]);
+  }, [classroomId, prepared, revision]);
 
   const activity = useMemo(
     () => activities?.find((entry) => entry.versionId === activityVersionId) ?? null,
@@ -84,7 +101,12 @@ export function AssignLearningActivityDialog({
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
-    if (!activity || (audienceType === 'named_learners' && selectedSeats.length === 0)) return;
+    if (
+      busy ||
+      (!prepared && !activity) ||
+      (audienceType === 'named_learners' && selectedSeats.length === 0)
+    )
+      return;
     const date = assignmentDateTime(dueAt);
     if (!date.ok) {
       setError(date.message);
@@ -92,29 +114,47 @@ export function AssignLearningActivityDialog({
     }
     setBusy(true);
     setError(null);
-    const payload = JSON.stringify({
-      activityVersionId,
+    let version = published ?? activity?.versionId;
+    if (prepared && !version) {
+      const result = await publishForAssignment(prepared);
+      if (!activeStage.current) return;
+      if (!result.ok) {
+        setBusy(false);
+        setError(result.error.message || 'Не удалось опубликовать задание.');
+        return;
+      }
+      version = result.data.id;
+      setPublished(version);
+    }
+    if (!version) {
+      setBusy(false);
+      return;
+    }
+    const input = {
+      activityVersionId: version,
       audienceType,
-      selectedSeats,
+      seatIds: audienceType === 'named_learners' ? [...selectedSeats].sort() : [],
       dueAt: date.instant,
       timeZone: date.timeZone,
-    });
+    };
+    const payload = JSON.stringify(input);
     if (request.current?.payload !== payload)
       request.current = { payload, id: `assign:${newClientId()}` };
     const result = await api.assignLearningActivity(classroomId, {
-      activityVersionId: activity.versionId,
-      audienceType,
-      seatIds: audienceType === 'named_learners' ? selectedSeats : [],
-      dueAt: date.instant,
-      timeZone: date.timeZone,
+      ...input,
       requestId: request.current.id,
     });
+    if (!activeStage.current) return;
     setBusy(false);
     if (!result.ok) {
       setError(result.error.message || 'Не удалось назначить задание.');
       return;
     }
-    onAssigned(activity.title, result.data.assignedCount, audienceType === 'whole_class');
+    onAssigned(
+      prepared?.title ?? activity?.title ?? 'Задание',
+      result.data.assignedCount,
+      audienceType === 'whole_class',
+    );
   }
 
   return (
@@ -133,8 +173,12 @@ export function AssignLearningActivityDialog({
           <div>
             <h2 id="learning-assign-title">Назначить задание</h2>
             <p>
-              {preparedVersionId
-                ? 'Выберите получателей и срок.'
+              {prepared
+                ? published
+                  ? busy
+                    ? 'Идёт выдача задания.'
+                    : 'Версия опубликована. Повторите выдачу.'
+                  : 'Версия будет опубликована только после подтверждения выдачи.'
                 : 'Создайте новое или выберите готовое задание для класса.'}
             </p>
           </div>
@@ -149,7 +193,7 @@ export function AssignLearningActivityDialog({
             ×
           </button>
         </header>
-        {preparedVersionId ? null : (
+        {prepared ? null : (
           <div className="classroom-assignment-issue">
             <button
               type="button"
@@ -197,22 +241,35 @@ export function AssignLearningActivityDialog({
             {error}
           </p>
         ) : null}
-        {activities === null || students === null ? (
+        {loadError ? (
+          <p role="alert">
+            {loadError}{' '}
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => {
+                setLoadError(null);
+                setRevision((value) => value + 1);
+              }}
+            >
+              Повторить
+            </button>
+          </p>
+        ) : activities === null || students === null ? (
           <p role="status">Загружаем материалы и класс…</p>
-        ) : preparedVersionId && !activity ? (
-          <p role="alert">Подготовленная версия недоступна. Вернитесь к редактору.</p>
-        ) : activities.length === 0 ? (
+        ) : !prepared && activities.length === 0 ? (
           <div className="classroom-roster-empty">
             <p>Готовых заданий пока нет. Создайте первое прямо здесь.</p>
           </div>
         ) : (
           <form onSubmit={(event) => void submit(event)}>
-            {preparedVersionId ? (
-              <strong>{activity?.title}</strong>
+            {prepared ? (
+              <strong>{prepared.title}</strong>
             ) : (
               <label className="learning-assign-field">
                 <span>Задание</span>
                 <select
+                  disabled={busy}
                   value={activityVersionId}
                   onChange={(event) => setActivityVersionId(event.target.value)}
                 >
@@ -227,10 +284,10 @@ export function AssignLearningActivityDialog({
                 </select>
               </label>
             )}
-            {activity?.instructions ? (
-              <p className="learning-assign-preview">{activity.instructions}</p>
+            {(prepared ?? activity)?.instructions ? (
+              <p className="learning-assign-preview">{(prepared ?? activity)?.instructions}</p>
             ) : null}
-            <fieldset className="learning-audience-options">
+            <fieldset disabled={busy} className="learning-audience-options">
               <legend>Кому</legend>
               <label>
                 <input
@@ -253,10 +310,12 @@ export function AssignLearningActivityDialog({
             </fieldset>
             {audienceType === 'named_learners' ? (
               <div className="learning-learner-picker" aria-label="Ученики">
+                {!students.length ? <p>В классе нет доступных учеников.</p> : null}
                 {students.map((student) => (
                   <label key={student.id}>
                     <input
                       type="checkbox"
+                      disabled={busy}
                       checked={selectedSeats.includes(student.id)}
                       onChange={(event) =>
                         setSelectedSeats((current) =>
@@ -274,6 +333,7 @@ export function AssignLearningActivityDialog({
             <label className="learning-assign-field">
               <span>Срок</span>
               <input
+                disabled={busy}
                 aria-label="Срок"
                 type="datetime-local"
                 value={dueAt}
@@ -285,18 +345,22 @@ export function AssignLearningActivityDialog({
             </label>
             <footer>
               <button type="button" className="btn-secondary" onClick={onClose} disabled={busy}>
-                {preparedVersionId ? 'К редактору' : 'Отмена'}
+                {prepared ? 'К редактору' : 'Отмена'}
               </button>
               <button
                 type="submit"
                 className="portal-create-button"
                 disabled={
                   busy ||
-                  !activity ||
+                  (!activity && !prepared) ||
                   (audienceType === 'named_learners' && selectedSeats.length === 0)
                 }
               >
-                {busy ? 'Назначаем…' : 'Назначить'}
+                {busy
+                  ? 'Назначаем…'
+                  : prepared && !published
+                    ? 'Опубликовать и назначить'
+                    : 'Назначить'}
               </button>
             </footer>
           </form>

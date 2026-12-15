@@ -192,8 +192,10 @@ test('Game hub: Checkers pauses stale writes and keeps the latest local move dow
       await page.locator('[data-square="' + to + '"]').click();
     };
     await move('c3', 'b4');
+    await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
     const restore = page.getByRole('button', { name: 'Открыть с сервера' });
     await expect(restore).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole('button', { name: 'Сохранить', exact: true })).toHaveCount(0);
     await move('b6', 'a5');
     const download = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Скачать JSON' }).click();

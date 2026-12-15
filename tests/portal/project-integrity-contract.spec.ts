@@ -16,17 +16,26 @@ describe('project integrity contract', () => {
   });
 
   it('keeps a local journal and flush trigger in every project editor', () => {
+    const electronics = 'apps/web/src/electronics/use-workbench-project-state.ts';
+    const minuteSave = 'apps/web/src/modules/use-minute-draft-save.ts';
     const editors = [
-      'apps/web/src/electronics/use-workbench-project-state.ts',
       'apps/web/src/chess/use-chess-project.ts',
       'apps/web/src/checkers/use-checkers-project.ts',
       'apps/web/src/three-d/use-three-d-project.ts',
     ];
+    expect(source(electronics)).toContain('localStorage');
     for (const editor of editors) {
       const code = source(editor);
       expect(code, editor).toContain('localStorage');
-      expect(code, editor).toContain(".addEventListener('visibilitychange'");
-      expect(code, editor).toContain("window.addEventListener('pagehide'");
+      expect(code, editor).toContain("from '../modules/use-minute-draft-save'");
+      expect(code, editor).toContain('useMinuteDraftSave(');
+    }
+    for (const owner of [electronics, minuteSave]) {
+      const code = source(owner);
+      for (const method of ['addEventListener', 'removeEventListener']) {
+        expect(code, owner).toContain(`document.${method}('visibilitychange'`);
+        expect(code, owner).toContain(`window.${method}('pagehide'`);
+      }
     }
   });
 

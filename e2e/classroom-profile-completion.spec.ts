@@ -727,6 +727,7 @@ test('assigned without a project stays one row through start, submission and rev
         response.url().includes(`/api/projects/${started.projectId}/draft`),
     );
     await pupil.getByRole('button', { name: 'Параллелепипед', exact: true }).click();
+    await pupil.getByRole('button', { name: 'Сохранить проект', exact: true }).click();
     expect((await saved).ok()).toBe(true);
     const stored = await get<{ draft: { revision: number } }>(
       pupil,

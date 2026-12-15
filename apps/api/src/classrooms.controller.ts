@@ -1753,12 +1753,14 @@ export class ClassroomsController {
     if (status !== 'open' && status !== 'closed') {
       throw new HttpException(error('validation_error', 'Неизвестное состояние задания.'), 400);
     }
-    await this.requirePool().query(`SELECT classroom_assignment_set_status($1, $2, $3, $4)`, [
-      context.accountId,
-      classroomId,
-      assignmentId,
-      status,
-    ]);
+    this.requireUuid(classroomId, 'classroom');
+    const result = await this.requirePool().query(
+      `SELECT classroom_assignment_set_status($1, $2, $3, $4) AS updated`,
+      [context.accountId, classroomId, assignmentId, status],
+    );
+    if (result.rows[0]?.['updated'] !== true) {
+      throw new HttpException(error('assignment_not_found', 'Задание не найдено.'), 404);
+    }
     return { ok: true as const };
   }
 
@@ -1801,7 +1803,8 @@ export class ClassroomsController {
       this.requirePool().query(
         `SELECT seat_id, display_label, avatar_key, project_id, snapshot_revision,
               started_at, submitted_at, badge
-         FROM classroom_assignment_progress($1, $2, $3)`,
+         FROM classroom_assignment_progress($1, $2, $3)
+        WHERE learning_direct_assignment_seat_visible(seat_id, $3)`,
         [context.accountId, classroomId, assignmentId],
       ),
       this.canonical().forTeacher(context.accountId, classroomId),

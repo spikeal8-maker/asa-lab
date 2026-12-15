@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useMinuteDraftSave } from '../modules/use-minute-draft-save';
 import { useReportProjectSaveEvidence } from '../modules/project-save-evidence';
 import {
   alignDocumentNodes,
@@ -106,6 +107,7 @@ export interface ThreeDProjectController {
   readonly undo: () => void;
   readonly redo: () => void;
   readonly createCheckpoint: () => Promise<void>;
+  readonly saveNow: () => void;
   readonly retrySave: () => void;
   readonly signInAgain: () => void;
   readonly importDocument: (value: unknown) => boolean;
@@ -154,8 +156,7 @@ export function useThreeDProject(projectId: string): ThreeDProjectController {
   const [error, setError] = useState<string | null>(null);
   const [title, setTitle] = useState('Новый 3D-проект');
   const [saveState, setSaveState] = useState<SaveState>('saved');
-  const saveStateRef = useRef<SaveState>('saved');
-  saveStateRef.current = saveState;
+
   const [saveError, setSaveError] = useState<string | null>(null);
   const [requiresSignIn, setRequiresSignIn] = useState(false);
   const [saveRetry, setSaveRetry] = useState(0);
@@ -239,7 +240,12 @@ export function useThreeDProject(projectId: string): ThreeDProjectController {
     (document: ThreeDDocument, signature: string): void => {
       autosaveQueueRef.current = autosaveQueueRef.current.then(async () => {
         const current = historyRef.current?.present;
-        if (!current || threeDDocumentSignature(current) !== signature) return;
+        if (
+          !current ||
+          threeDDocumentSignature(current) !== signature ||
+          signature === lastSavedRef.current
+        )
+          return;
         setSaveState('saving');
         const baseRevision = serverRevisionRef.current;
         if (baseRevision === null) {
@@ -294,29 +300,18 @@ export function useThreeDProject(projectId: string): ThreeDProjectController {
     setSaveState('dirty');
     setSaveError(null);
     setRequiresSignIn(false);
-    const timer = window.setTimeout(() => {
-      enqueueAutosave(document, signature);
-    }, 650);
-    return () => window.clearTimeout(timer);
-  }, [enqueueAutosave, history?.present, loading, projectId, saveRetry]);
+  }, [history?.present, loading, projectId, saveRetry]);
 
-  useEffect(() => {
-    const flush = (): void => {
-      const current = historyRef.current?.present;
-      if (current && saveStateRef.current === 'dirty') {
-        enqueueAutosave(current, threeDDocumentSignature(current));
-      }
-    };
-    const onVisibility = (): void => {
-      if (document.visibilityState === 'hidden') flush();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('pagehide', flush);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('pagehide', flush);
-    };
-  }, [enqueueAutosave]);
+  const saveDraft = useCallback(
+    (document: ThreeDDocument) => {
+      enqueueAutosave(document, threeDDocumentSignature(document));
+    },
+    [enqueueAutosave],
+  );
+  const saveNow = useMinuteDraftSave(
+    !loading && saveState === 'dirty' ? (history?.present ?? null) : null,
+    saveDraft,
+  );
 
   const execute = useCallback(
     (command: ThreeDCommand): void => {
@@ -828,10 +823,12 @@ export function useThreeDProject(projectId: string): ThreeDProjectController {
   }, [projectId]);
 
   const retrySave = useCallback((): void => {
+    const current = historyRef.current?.present;
     setSaveError(null);
     setRequiresSignIn(false);
-    setSaveRetry((current) => current + 1);
-  }, []);
+    if (current && threeDDocumentSignature(current) !== lastSavedRef.current) saveDraft(current);
+    else setSaveRetry((value) => value + 1);
+  }, [saveDraft]);
 
   const signInAgain = useCallback((): void => {
     const document = historyRef.current?.present;
@@ -972,6 +969,7 @@ export function useThreeDProject(projectId: string): ThreeDProjectController {
     undo,
     redo,
     createCheckpoint,
+    saveNow,
     retrySave,
     signInAgain,
     importDocument,

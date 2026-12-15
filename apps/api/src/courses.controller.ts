@@ -255,7 +255,19 @@ interface CoursePublishRow {
   problem_reason: string | null;
 }
 
+interface TeacherPractice {
+  blockId: string;
+  learningActivityVersionId: string;
+  classroomAssignmentId: string | null;
+  title: string;
+  kind: string;
+  moduleKey: string | null;
+  startedCount: number;
+  submittedCount: number;
+}
+
 interface ClassroomCourseRunRow {
+  practices: TeacherPractice[];
   run_id: string;
   course_id: string;
   course_version_id: string;
@@ -332,6 +344,7 @@ function classroomCourseRuns(
         startedCount: number;
         submittedCount: number;
         completedCount: number;
+        practices: TeacherPractice[];
         canonicalCounts: null | {
           notStarted: number;
           inProgress: number;
@@ -405,6 +418,7 @@ function classroomCourseRuns(
       summary: row.lesson_summary,
       content: row.lesson_content,
       blocks: row.lesson_blocks,
+      practices: row.practices ?? [],
       kind: row.lesson_kind,
       estimatedMinutes: row.estimated_minutes === null ? null : Number(row.estimated_minutes),
       position: Number(row.lesson_position),
@@ -952,13 +966,17 @@ export class CoursesController {
     const [result, projections] = await Promise.all([
       this.requirePool().query(
         `SELECT run_id, course_id, course_version_id, version_number, run_title, run_summary,
-              due_at, run_status, published_at, started_count, submitted_count,
+              due_at, run_status, published_at,
+              progress.learners_started AS started_count, progress.learners_submitted AS submitted_count,
               lesson_id, source_lesson_id, section_title, section_summary, section_position,
               lesson_title, lesson_summary, lesson_content, lesson_blocks, lesson_kind, estimated_minutes,
               lesson_position, classroom_assignment_id, assignment_title, assignment_goal,
-              assignment_brief, module_key, sample_image, seat_count,
-              lesson_started_count, lesson_submitted_count, lesson_completed_count
-         FROM classroom_course_runs_for_teacher_v2($1, $2)`,
+              assignment_brief, module_key, sample_image, progress.audience_count AS seat_count,
+              lesson_started_count, lesson_submitted_count, progress.read_count AS lesson_completed_count,
+              progress.practices
+         FROM classroom_course_runs_for_teacher_v2($1, $2) frozen
+         JOIN learning_teacher_course_progress($1, $2) progress USING (lesson_id)
+        ORDER BY published_at DESC, run_id, section_position, lesson_position, lesson_id`,
         [context.accountId, classroomId],
       ),
       this.canonical().forTeacher(context.accountId, classroomId),

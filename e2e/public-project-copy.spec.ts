@@ -195,6 +195,7 @@ for (const { width, seat } of [
           new URL(response.url()).pathname === `/api/projects/${target.projectId}/draft`,
       );
       await reader.getByRole('button', { name: 'Параллелепипед', exact: true }).click();
+      await reader.getByRole('button', { name: 'Сохранить проект', exact: true }).click();
       const saved = await savedResponse;
       expect(saved.status()).toBe(200);
       const intended = saved.request().postDataJSON().document;
