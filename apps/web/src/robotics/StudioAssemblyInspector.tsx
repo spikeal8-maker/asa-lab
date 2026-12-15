@@ -198,6 +198,7 @@ export function StudioAssemblyInspector({
   }, [dock]);
   const [libraryView, setLibraryView] = useState<'catalog' | 'assembly'>('catalog');
   const [status, setStatus] = useState<'webgl' | 'model' | null>(null);
+  const software = useRef(false);
   const [rendererAttempt, setRendererAttempt] = useState(0);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [focusCard, setFocusCard] = useState<{ id: StudioAssemblyId; keyboard: boolean } | null>(
@@ -306,10 +307,24 @@ export function StudioAssemblyInspector({
     const element = canvas.current;
     if (!element) return;
     lost.current = false;
-    const restore = () => setRendererAttempt((attempt) => attempt + 1);
+    let recoveryTimer: number | undefined;
+    const restore = () => {
+      window.clearTimeout(recoveryTimer);
+      setRendererAttempt((attempt) => attempt + 1);
+    };
+    const fallback = () => {
+      if (software.current || element.dataset.studioRenderer === 'cpu') {
+        setStatus('webgl');
+        return;
+      }
+      software.current = true;
+      restore();
+    };
     const lose = (event: Event) => {
       event.preventDefault();
       lost.current = true;
+      window.clearTimeout(recoveryTimer);
+      recoveryTimer = window.setTimeout(fallback, 1200);
       element.dataset.assemblyReady = 'false';
       viewport.current?.setActive(false);
       setStatus('webgl');
@@ -324,18 +339,19 @@ export function StudioAssemblyInspector({
     element.addEventListener('webglcontextlost', lose);
     element.addEventListener('webglcontextrestored', restore);
     const removeListeners = () => {
+      window.clearTimeout(recoveryTimer);
       element.removeEventListener('touchend', finishTouch);
       element.removeEventListener('webglcontextlost', lose);
       element.removeEventListener('webglcontextrestored', restore);
     };
     let viewer: StudioAssemblyViewport;
     try {
-      viewer = new StudioAssemblyViewport(element);
+      viewer = new StudioAssemblyViewport(element, software.current, fallback);
       viewer.fit(requestedView.current);
       viewport.current = viewer;
       setStatus(null);
     } catch {
-      setStatus('webgl');
+      fallback();
       return removeListeners;
     }
     return () => {
@@ -987,7 +1003,13 @@ export function StudioAssemblyInspector({
               />
               <div role="status" className="studio-assembly-status">
                 <p>Предпросмотр сборки</p>
-                <button type="button" onClick={() => setRendererAttempt((attempt) => attempt + 1)}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    software.current = false;
+                    setRendererAttempt((attempt) => attempt + 1);
+                  }}
+                >
                   Восстановить 3D
                 </button>
               </div>
