@@ -70,6 +70,30 @@ describe('MATH-5B brushed motor transient model', () => {
   const direct = requiredProfile('pololu-1117-130-6v');
   const gear48 = requiredProfile('adafruit-3777-tt-48to1');
 
+  it('keeps accepted TT steps on the circuit clock across a saved motor checkpoint', () => {
+    let state = createBrushedMotorTransientState('motor', gear48);
+    for (let i = 1; i <= 30_000; i++) {
+      state = advanceBrushedMotorTransientState(gear48, state, {
+        voltageVolt: i <= 15_000 ? 4 : -4,
+        stepSeconds: 0.001,
+      }).state;
+      if (i === 15_000) state = structuredClone(state);
+      if (i === 26_999 || i === 30_000) {
+        expect(Math.abs(state.simulationTimeSeconds * 1000 - i)).toBeLessThan(1e-8);
+      }
+    }
+  });
+
+  it('preserves fractional intervals off the nanosecond grid', () => {
+    const previous = createBrushedMotorTransientState('motor', direct);
+    const stepSeconds = 1 / 3000;
+    const next = advanceBrushedMotorTransientState(direct, previous, {
+      voltageVolt: 0,
+      stepSeconds,
+    });
+    expect(next.state.simulationTimeSeconds).toBe(stepSeconds);
+  });
+
   it('builds a finite backward-Euler companion for the shared nodal solver', () => {
     const state = createBrushedMotorTransientState('motor', direct);
     const companion = brushedMotorCompanion(direct, state, {

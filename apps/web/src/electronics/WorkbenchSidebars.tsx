@@ -25,6 +25,7 @@ import {
 } from './component-catalog';
 import { ComponentPreview as ProductionPreview } from './component-preview';
 import { aaPackOptions, boardVariantFits } from './workbench-document';
+import { L298nControls } from './L298nControls';
 import { PirSensorControls } from './PirSensorControls';
 import { UltrasonicDistanceControls } from './UltrasonicDistanceControls';
 import {
@@ -720,14 +721,6 @@ export function WorkbenchInspector({
             ) < 1e-9,
         )
       : null;
-  const driverRail = (pin: '+5V' | '+12V') =>
-    Number(measurement?.terminalVoltages[pin]) - Number(measurement?.terminalVoltages.GND);
-  const railLabel = (pin: '+5V' | '+12V') => {
-    const voltage = driverRail(pin);
-    if (!Number.isFinite(voltage)) return '—';
-    if (pin === '+5V' && voltage < 4.5 && voltage >= 4.495) return '< 4,50 В';
-    return voltage.toFixed(2).replace('.', ',') + ' В';
-  };
   const selectedIsPotentiometer = c.selectedComponent?.kind === 'potentiometer';
   const selectedIsAdjustableSource = c.selectedEntry?.key === 'regulated-power-supply';
   const selectedIsDcMotor = c.selectedEntry?.key === 'dc-motor';
@@ -942,7 +935,8 @@ export function WorkbenchInspector({
         >
           {c.selectedComponent ? (
             <ToolButton
-              touchCommand
+              // Wait for click before moving the hold control under a tapping finger.
+              touchCommand={!c.simulationRunning || c.selectedComponent.kind !== 'button'}
               title=""
               buttonRef={propertiesDisclosureRef}
               className="workbench-properties-disclosure"
@@ -1113,7 +1107,7 @@ export function WorkbenchInspector({
                   data-testid="l298n-jumper-controls"
                   disabled={c.simulationRunning}
                 >
-                  <legend>Перемычки L298N</legend>
+                  <legend>Управление L298N</legend>
                   {(
                     [
                       ['enaJumperInstalled', 'ENA — разрешение канала A'],
@@ -1133,20 +1127,11 @@ export function WorkbenchInspector({
                       />
                     </label>
                   ))}
-                  <p className="workbench-component-note">
-                    Для внешнего ШИМ снимите ENA или ENB. Чтобы вернуть перемычку, сначала
-                    отсоедините провод.
-                  </p>
-                  <p className="workbench-component-note">
-                    При питании от одного отсека 4 × AA выберите свежие батарейки и оставьте 5V_EN.
-                    Логике нужно не менее 4,5 В при пуске.
-                  </p>
-                  {c.simulationRunning && measurement ? (
-                    <p className="workbench-component-note" data-testid="l298n-supply-status">
-                      VS {railLabel('+12V')} · Логика {railLabel('+5V')}
-                      {measurement.lit !== true && ' · Недостаточно питания для запуска'}
-                    </p>
-                  ) : null}
+                  <L298nControls
+                    pullDowns={c.selectedComponent?.stateProperties?.inputPullDowns === true}
+                    onPullDowns={(inputPullDowns) => c.setSelectedProperties({ inputPullDowns })}
+                    measurement={c.simulationRunning ? measurement : undefined}
+                  />
                 </fieldset>
               ) : null}
               {selectedIsPiezo ? (
@@ -1619,6 +1604,17 @@ export function WorkbenchInspector({
                       : `Общий контакт соединён с ${c.selectedComponent.state ? 'правым' : 'левым'} выводом.`}
                   </p>
                 </fieldset>
+              ) : null}
+              {c.selectedComponent.kind === 'button' && c.simulationRunning ? (
+                <button
+                  type="button"
+                  className="workbench-momentary-button"
+                  data-testid="button-hold"
+                  title="Для управления несколькими кнопками. При остановке симуляции все кнопки отпустятся."
+                  onClick={() => c.setSelectedState(c.selectedComponent?.state !== true)}
+                >
+                  {c.selectedComponent.state === true ? 'Отпустить' : 'Оставить нажатой'}
+                </button>
               ) : null}
               {c.selectedComponent.kind === 'button' && stateOpen ? (
                 <fieldset className="workbench-state-controls workbench-contact-controls">

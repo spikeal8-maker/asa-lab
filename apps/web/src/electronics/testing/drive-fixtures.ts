@@ -12,6 +12,8 @@ type DriveOptions = {
   uno?: boolean;
   servos?: boolean;
   omitInput?: number;
+  /** Default fixtures include four physical 10 kΩ resistors. */
+  controls?: 'buttons' | 'jumper';
 };
 export function driveDocument(options: DriveOptions = {}) {
   const {
@@ -65,7 +67,13 @@ export function driveDocument(options: DriveOptions = {}) {
       ],
     };
   }
-  add('driver', 'l298n-motor-driver', { stateProperties: { regulatorJumperInstalled: true } });
+  // Keep the existing external bias / bare GPIO circuits electrically unchanged.
+  add('driver', 'l298n-motor-driver', {
+    stateProperties: {
+      regulatorJumperInstalled: true,
+      ...(options.controls ? {} : { inputPullDowns: false }),
+    },
+  });
   let node = 'driver',
     terminal = 'GND';
   for (const [index, type] of supply.entries()) {
@@ -121,14 +129,17 @@ export function driveDocument(options: DriveOptions = {}) {
             (high ? 'HIGH' : 'LOW') +
             ');',
         );
+      } else if (options.controls === 'jumper') {
+        if (high) wire('driver', '+5V', 'driver', 'IN' + pin);
       } else {
         add('button' + pin, 'button-tactile-6mm', {
           state: high,
           stateProperties: { contactState: high ? 'pressed' : 'released' },
         });
-        add('r' + pin, 'resistor-axial', { value: 10000 });
         wire('driver', '+5V', 'button' + pin, 'SW-A1');
         wire('button' + pin, 'SW-B1', 'driver', 'IN' + pin);
+        if (options.controls === 'buttons') continue;
+        add('r' + pin, 'resistor-axial', { value: 10000 });
         wire('button' + pin, 'SW-B1', 'r' + pin, 'lead-1');
         wire('r' + pin, 'lead-2', 'driver', 'GND');
       }

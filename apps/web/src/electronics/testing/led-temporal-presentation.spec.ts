@@ -352,6 +352,54 @@ describe('one early elapsed optical phase', () => {
     return presenter;
   }
 
+  it.each(['between paints', 'at paint'])(
+    'does not cut a confirmed long LOW after a delayed commit %s',
+    (delivery) => {
+      const presenter = withDarkFrame();
+      const push = (
+        from: number,
+        to: number,
+        wall: number,
+        samples: ElectronicsLedTemporalSample[],
+      ) => {
+        const observation = accepted(from, to, samples);
+        presenter.accept(solved(observation), observation, wall);
+      };
+      // Replay the irregular refresh intervals from the Blockly 50 ms blink.
+      push(0, 15_600, 27_600, [point(0, 0), point(15_435, 80), point(15_600, 80)]);
+      const high = presenter.prepareElapsedFrame(27_600)!;
+      expect(presenter.acknowledgeFrame(high, 27_600)).toBe(true);
+      expect(presenter.prepareFrame(34_200)).toBeNull();
+      push(15_600, 40_600, 60_500, [point(15_600, 80), point(40_600, 80)]);
+      expect(presenter.acknowledgeFrame(presenter.prepareFrame(68_200)!, 68_200)).toBe(true);
+      expect(presenter.acknowledgeFrame(presenter.prepareFrame(84_400)!, 84_400)).toBe(true);
+      push(40_600, 65_600, 84_800, [point(40_600, 80), point(65_438, 0), point(65_600, 0)]);
+      if (delivery === 'between paints') {
+        const early = presenter.prepareElapsedFrame(84_800)!;
+        expect(early.brightness.get('led')).toBe(0);
+        expect(presenter.acknowledgeFrame(early, 84_800)).toBe(true);
+      }
+      push(65_600, 90_600, 101_200, [point(65_600, 0), point(90_600, 0)]);
+      const low = presenter.prepareFrame(109_000);
+      if (delivery === 'between paints') expect(low).toBeNull();
+      else expect(presenter.acknowledgeFrame(low!, 109_000)).toBe(true);
+      expect(presenter.sample().get('led')).toBe(0);
+      expect(presenter.acknowledgeFrame(presenter.prepareFrame(119_800)!, 119_800)).toBe(true);
+      push(90_600, 115_600, 120_700, [point(90_600, 0), point(115_441, 80), point(115_600, 80)]);
+      expect(presenter.prepareElapsedFrame(120_700)).toBeNull();
+      expect(presenter.prepareFrame(132_100)).toBeNull();
+      expect(presenter.presentedMicroseconds).toBe(90_600);
+      expect(presenter.arduinoLStates().get('uno')).toBe(false);
+      const next = presenter.prepareFrame(148_400)!;
+      expect(next.brightness.get('led')).toBe(80);
+      expect(next.arduinoLStates.get('uno')).toBe(true);
+      expect(presenter.acknowledgeFrame(next, 148_400)).toBe(true);
+      push(115_600, 165_600, 173_000, [point(115_600, 80), point(165_444, 0), point(165_600, 0)]);
+      expect(presenter.prepareFrame(182_000)?.brightness.get('led')).toBe(0);
+      expect(presenter.reanchorCount).toBe(0);
+    },
+  );
+
   it('defers an early LED/L offer after a late native commit until the next paint', () => {
     const presenter = withDarkFrame();
     const observation = accepted(0, 85_000, [
@@ -543,6 +591,44 @@ describe('one early elapsed optical phase', () => {
     expect(presenter.acknowledgeFrame(high, 90_000)).toBe(true);
     expect(presenter.prepareElapsedFrame(166_700)?.brightness.get('led')).toBe(0);
   });
+
+  it.each([false, true])(
+    'counts the reserved refresh in a ten-second LOW with a missed frame = %s',
+    (missed) => {
+      const presenter = withDarkFrame();
+      const push = (samples: ElectronicsLedTemporalSample[]) => {
+        const observation = accepted(
+          samples[0]!.atMicroseconds,
+          samples.at(-1)!.atMicroseconds,
+          samples,
+        );
+        presenter.accept(solved(observation), observation);
+      };
+      // D13 delay(10000). Commits and refreshes are relative to the first
+      // confirmed electrical response. Each offer arrives between paints.
+      push([point(0, 0), point(2, 80), point(12_000, 80)]);
+      const high = presenter.prepareElapsedFrame(12_000)!;
+      expect(presenter.acknowledgeFrame(high, 12_000)).toBe(true);
+      expect(presenter.prepareFrame(22_000)).toBeNull();
+      push([point(12_000, 80), point(10_000_004, 0), point(10_000_800, 0)]);
+      drawFrame(presenter, 9_970_000);
+      drawFrame(presenter, 9_990_000);
+      const low = presenter.prepareElapsedFrame(10_006_000)!;
+      expect(low.brightness.get('led')).toBe(0);
+      expect(presenter.acknowledgeFrame(low, 10_006_000)).toBe(true);
+      push([point(10_000_800, 0), point(19_975_800, 0)]);
+      for (let slot = 0; slot < 600; slot++) {
+        if (missed && slot === 300) continue;
+        drawFrame(presenter, 10_021_700 + slot * 16_665);
+      }
+      push([point(19_975_800, 0), point(20_000_007, 80), point(20_000_800, 80)]);
+      const next = presenter.prepareElapsedFrame(20_004_600);
+      expect(next !== null).toBe(!missed);
+      const shown = next ?? presenter.prepareFrame(20_020_600)!;
+      expect(shown.brightness.get('led')).toBe(80);
+      expect(shown.arduinoLStates.get('uno')).toBe(true);
+    },
+  );
 
   it('keeps the usual early offer once steady cycling has begun', () => {
     const presenter = withDarkFrame();
