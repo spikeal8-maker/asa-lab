@@ -232,12 +232,10 @@ test('real two-pupil Checkers, teacher controls, reconnect/history and all oppon
       exact: true,
     });
     await expect(invitedGame).toContainText('Вас приглашают играть', { timeout: 8_000 });
-    await test
-      .info()
-      .attach('checkers invitation visible ms', {
-        body: String(Date.now() - sentAt),
-        contentType: 'text/plain',
-      });
+    await test.info().attach('checkers invitation visible ms', {
+      body: String(Date.now() - sentAt),
+      contentType: 'text/plain',
+    });
     await expect(
       b.page.getByRole('link', { name: 'Игры', exact: true }).locator('.game-invitation-badge'),
     ).toHaveText('1');
@@ -260,22 +258,18 @@ test('real two-pupil Checkers, teacher controls, reconnect/history and all oppon
     await expect(b.page.getByRole('grid', { name: 'Доска для русских шашек, 8 на 8' })).toBeVisible(
       { timeout: 15000 },
     );
-    await test
-      .info()
-      .attach('Checkers accept to both boards ms', {
-        body: String(Date.now() - started),
-        contentType: 'text/plain',
-      });
+    await test.info().attach('Checkers accept to both boards ms', {
+      body: String(Date.now() - started),
+      contentType: 'text/plain',
+    });
     await a.page.locator('[data-square="a3"]').click();
     const moveStarted = Date.now();
     await a.page.locator('[data-square="b4"]').click();
     await expect(b.page.locator('[data-piece-square="b4"]')).toBeVisible();
-    await test
-      .info()
-      .attach('Checkers move to peer ms', {
-        body: String(Date.now() - moveStarted),
-        contentType: 'text/plain',
-      });
+    await test.info().attach('Checkers move to peer ms', {
+      body: String(Date.now() - moveStarted),
+      contentType: 'text/plain',
+    });
     await b.page.locator('[data-square="b6"]').click();
     await b.page.locator('[data-square="a5"]').click();
     await expect(a.page.getByLabel('Ходы сетевой партии')).toContainText('a5');

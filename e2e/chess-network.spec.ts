@@ -600,22 +600,18 @@ test('real two-pupil Chess, teacher controls, reconnect/history and all opponent
     await direct.click();
     await expect(b.page.getByTestId('asa-chess-board')).toBeVisible({ timeout: 15000 });
     await expect(a.page.getByTestId('asa-chess-board')).toBeVisible({ timeout: 15_000 });
-    await test
-      .info()
-      .attach('Chess accept to both boards ms', {
-        body: String(Date.now() - started),
-        contentType: 'text/plain',
-      });
+    await test.info().attach('Chess accept to both boards ms', {
+      body: String(Date.now() - started),
+      contentType: 'text/plain',
+    });
     await a.page.locator('[data-square="e2"]').click();
     const moveStarted = Date.now();
     await a.page.locator('[data-square="e4"]').click();
     await expect(b.page.locator('[data-square="e4"]')).toHaveAttribute('data-piece', 'white-pawn');
-    await test
-      .info()
-      .attach('Chess move to peer ms', {
-        body: String(Date.now() - moveStarted),
-        contentType: 'text/plain',
-      });
+    await test.info().attach('Chess move to peer ms', {
+      body: String(Date.now() - moveStarted),
+      contentType: 'text/plain',
+    });
     await b.page.locator('[data-square="e7"]').click();
     await b.page.locator('[data-square="e5"]').click();
     await expect(a.page.getByLabel('Ходы сетевой партии')).toContainText('e5');
