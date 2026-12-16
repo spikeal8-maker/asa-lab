@@ -1,0 +1,97 @@
+.game-call {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--asa-cyan-100);
+  color: var(--asa-ink-700);
+}
+.game-call button.primary-button {
+  cursor: pointer;
+  min-height: 44px;
+  padding: 10px 20px;
+  border: none;
+  border-radius: 12px;
+  background: #076f84;
+  color: white;
+  font: inherit;
+  font-weight: 700;
+}
+.game-call button.primary-button:hover:not(:disabled) {
+  background: #07566d;
+}
+.game-call button.primary-button:focus-visible {
+  outline: 3px solid var(--asa-amber-500);
+  outline-offset: 3px;
+}
+.game-call button.primary-button:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+.game-call img {
+  border-radius: 50%;
+  object-fit: cover;
+}
+.game-call > div {
+  display: grid;
+  flex: 1 1 130px;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.game-call span {
+  font-size: 0.875rem;
+}
+@media (max-width: 480px) {
+  .game-call button.primary-button {
+    flex: 1 1 170px;
+  }
+  .game-call > div {
+    flex-basis: calc(100% - 60px);
+  }
+  .game-call {
+    padding: 12px;
+    gap: 8px;
+  }
+}
+.game-calls-floating {
+  position: fixed;
+  top: calc(68px + env(safe-area-inset-top));
+  right: 12px;
+  z-index: 90;
+  width: min(380px, calc(100vw - 24px));
+  max-height: calc(100dvh - 90px);
+  overflow: auto;
+  border-radius: 16px;
+  background: white;
+  box-shadow: 0 6px 26px #073f5826;
+}
+.game-calls-floating .game-call {
+  margin: 0;
+}
+.game-calls-floating [role='alert'] {
+  padding: 12px;
+}
+.game-call-dismiss {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  color: var(--asa-ink-700);
+  min-height: 40px;
+  font: inherit;
+}
+body:has(.asa-network-shell, .games-page) .game-calls-floating {
+  display: none;
+}
+
+.game-calls-floating .game-call > div {
+  flex-basis: calc(100% - 60px);
+}
+.game-calls-floating .primary-button {
+  flex: 1 1 auto;
+}
+.game-call-dismiss:focus-visible {
+  outline: 3px solid var(--asa-amber-500);
+}

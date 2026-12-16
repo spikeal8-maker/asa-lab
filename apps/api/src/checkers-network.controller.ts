@@ -1,3 +1,4 @@
+import { changed, readOnChange, readInbox } from './game-change';
 import {
   Body,
   Controller,
@@ -109,7 +110,13 @@ export class CheckersNetworkController {
       reject(403, 'FORBIDDEN', 'Откройте уведомления на странице ASA Lab.');
     body(request.query ?? {}, []);
     const source = await this.source(request);
-    return this.run(() => this.service!.notifications(source));
+    if (request.headers['x-game-cards'] === 'wait')
+      return this.run(() => readInbox('checkers', () => this.service!.notifications(source, true)));
+    return this.run(() =>
+      request.headers['x-game-cards'] === '1'
+        ? this.service!.notifications(source, true)
+        : this.service!.notifications(source),
+    );
   }
   @Post('lobby')
   @Header('Cache-Control', 'private, no-store')
@@ -167,9 +174,11 @@ export class CheckersNetworkController {
       typeof input['incrementMs'] !== 'number'
     )
       reject(400, 'INVALID_COMMAND', 'Некорректный вызов.');
-    return this.run(() =>
+    const result = await this.run(() =>
       this.service!.challenge(source, key(command), target, input as unknown as NetworkInviteInput),
     );
+    changed('checkers:player:' + target);
+    return result;
   }
   @Post('challenges/:inviteId/decline')
   async decline(
@@ -180,9 +189,11 @@ export class CheckersNetworkController {
   ) {
     const source = await this.source(request);
     const input = body(raw, ['expectedVersion']);
-    return this.run(() =>
+    const result = await this.run(() =>
       this.service!.decline(source, key(command), id, version(input['expectedVersion'])),
     );
+    changed('checkers:invitation:' + id);
+    return result;
   }
   @Get('policy/:classroomId')
   @Header('Cache-Control', 'private, no-store')
@@ -246,7 +257,18 @@ export class CheckersNetworkController {
   @Header('Cache-Control', 'private, no-store')
   async invite(@Req() request: FastifyRequest, @Param('code') code: string) {
     const source = await this.source(request);
-    return this.run(() => this.service!.getInvite(source, code));
+    const read = () => this.service!.getInvite(source, code);
+    if (request.headers?.['x-game-after'] !== 'open') return this.run(read);
+    return this.run(() =>
+      readOnChange(
+        'checkers:invitation:' + code,
+        read,
+        ({ invite }) =>
+          invite.status === 'open' ? Math.min(10000, invite.expiresAt - Date.now()) : 0,
+        ({ invite }) =>
+          [invite.id, invite.pin].filter(Boolean).map((value) => 'checkers:invitation:' + value),
+      ),
+    );
   }
   @Post('invites/:code/accept')
   async accept(
@@ -257,7 +279,9 @@ export class CheckersNetworkController {
   ) {
     const source = await this.source(request);
     body(raw, []);
-    return this.run(() => this.service!.accept(source, key(command), code));
+    const result = await this.run(() => this.service!.accept(source, key(command), code));
+    changed('checkers:invitation:' + code);
+    return result;
   }
   @Post('invites/:id/cancel')
   async cancel(
@@ -276,7 +300,17 @@ export class CheckersNetworkController {
   @Header('Cache-Control', 'private, no-store')
   async match(@Req() request: FastifyRequest, @Param('id') id: string) {
     const source = await this.source(request);
-    return this.run(() => this.service!.getMatch(source, id));
+    const read = () => this.service!.getMatch(source, id);
+    const after = request.headers?.['x-game-after'];
+    if (!after) return this.run(read);
+    return this.run(() =>
+      readOnChange('checkers:match:' + id, read, ({ match }) => {
+        if (match.status !== 'active' || String(match.version) !== after) return 0;
+        const left =
+          match.activeColor === 'white' ? match.whiteRemainingMs : match.blackRemainingMs;
+        return Math.max(100, Math.min(3500, left + 30));
+      }),
+    );
   }
   @Post('matches/:id/commands')
   async action(
@@ -293,7 +327,7 @@ export class CheckersNetworkController {
       (input['action'] === 'move' ? !Array.isArray(input['path']) : input['path'] !== undefined)
     )
       reject(400, 'INVALID_COMMAND', 'Некорректная команда.');
-    return this.run(() =>
+    const result = await this.run(() =>
       this.service!.action(
         source,
         key(command),
@@ -303,6 +337,8 @@ export class CheckersNetworkController {
         input['path'] as string[] | undefined,
       ),
     );
+    changed('checkers:match:' + id);
+    return result;
   }
   @Get('history')
   @Header('Cache-Control', 'private, no-store')

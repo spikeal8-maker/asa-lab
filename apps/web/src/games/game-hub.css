@@ -380,3 +380,17 @@ button.game-mode-online small {
 .asa-network-lobby .network-calls .asa-network-incoming article > div {
   flex-wrap: wrap;
 }
+
+.asa-network-people .network-edit-name {
+  background: transparent;
+  color: var(--asa-ink-700);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  border: none;
+  padding: 4px;
+}
+.asa-network-people .game-nick {
+  margin-bottom: 12px;
+}

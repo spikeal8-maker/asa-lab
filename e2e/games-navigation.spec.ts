@@ -440,11 +440,18 @@ test('personal network entry has platform opponents without a school selector', 
   const state = await fixture(page);
   await page.setViewportSize({ width: 390, height: 900 });
   let scopes = ['platform'];
+  let nickname = 'Игрок abc123';
+  await page.route('**/api/games/profile/chess', (route) => {
+    expect(route.request().method()).toBe('PUT');
+    nickname = route.request().postDataJSON().nickname;
+    return route.fulfill({ json: { ok: true } });
+  });
   let createdScope = '';
   await page.route('**/api/games/chess/access', (route) =>
     route.fulfill({
       json: {
-        player: { playerId: 'personal-player', displayAlias: 'Игрок' },
+        player: { playerId: 'personal-player', displayAlias: nickname },
+        editable: true,
         allowed: true,
         reason: 'allowed',
         scopes,
@@ -498,6 +505,17 @@ test('personal network entry has platform opponents without a school selector', 
   expect(createdScope).toBe('platform');
   await expect(page.getByLabel('Ваш код приглашения')).toHaveText('0123');
   await expect(page.locator('body')).not.toContainText('PLATFORM1234');
+  scopes = ['classroom', 'school', 'platform'];
+  await page.reload();
+  await expect(page.getByRole('combobox', { name: 'Круг соперников для партии' })).toHaveValue(
+    'platform',
+  );
+  await expect(page.locator('.asa-network-people')).not.toContainText('Игрок abc123');
+  await page.getByRole('button', { name: 'Изменить ник', exact: true }).click();
+  await page.getByLabel('Ник для этой игры').fill('Лисёнок');
+  await page.getByRole('button', { name: 'Сохранить ник' }).click();
+  await expect(page.locator('.asa-network-people strong').first()).toHaveText('Лисёнок');
+  expect(nickname).toBe('Лисёнок');
   scopes = ['classroom', 'school'];
   await page.reload();
   await expect(page.getByRole('combobox', { name: 'Круг соперников для партии' })).toBeVisible();
@@ -602,7 +620,9 @@ test('scoped online lobby renders avatars and delivers targeted challenges witho
   }
   const calls = page.getByRole('region', { name: 'Входящие вызовы', exact: true });
   await expect(calls.getByRole('button', { name: 'Принять вызов', exact: true })).toBeEnabled();
-  await expect(calls).toContainText(sender.displayAlias);
+  await expect(calls).not.toContainText(sender.displayAlias);
+  await expect(player).not.toContainText(peer.displayAlias);
+  await expect(calls).toContainText('Синий Лис');
   await calls.getByRole('button', { name: 'Отклонить', exact: true }).click();
   await expect(calls).toHaveCount(0);
   expect(incoming).toBe(false);
@@ -612,7 +632,7 @@ test('scoped online lobby renders avatars and delivers targeted challenges witho
   expect(chosen).toBe('school');
   await expect(player.getByRole('button', { name: 'Вызов отправлен', exact: true })).toBeDisabled();
   await expect(page.getByRole('region', { name: 'Отправленные вызовы' })).toContainText(
-    peer.displayAlias,
+    'Солнечный Пингвин',
   );
   await expect(page.locator('body')).not.toContainText(invite.code);
   await expect(page.getByLabel('Ваш код приглашения')).toHaveCount(0);
@@ -699,9 +719,14 @@ test('Checkers compact home has direct modes and a calibrated square board on al
   page,
 }) => {
   const state = await fixture(page);
+  let projectReads = 0;
+  page.on('request', (req) => {
+    if (req.method() === 'GET' && req.url().endsWith('/api/projects/old-checkers')) projectReads++;
+  });
   await page.goto('/#/games');
   await page.getByRole('button', { name: 'Играть: Шашки', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Шашки', exact: true })).toBeVisible();
+  expect(projectReads).toBe(1);
   mkdirSync('reports/games/checkers-redesign', { recursive: true });
   for (const width of [1440, 1024, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
@@ -812,7 +837,12 @@ test('pending invitations distinguish both games and Checkers capture paths requ
     route.fulfill({ json: { match } }),
   );
   const submitted: unknown[] = [];
-  await page.route('**/api/games/checkers/matches/path-match/commands', (route) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/games/checkers/matches/path-match/commands', async (route) => {
+    await gate;
     submitted.push(route.request().postDataJSON());
     return route.fulfill({
       json: { match: { ...match, version: 2, sequence: 2 }, replayed: false },
@@ -827,7 +857,14 @@ test('pending invitations distinguish both games and Checkers capture paths requ
   expect(submitted).toEqual([]);
   await expect(choice.getByRole('button', { name: 'a1 × c3 × h8', exact: true })).toBeVisible();
   await choice.getByRole('button', { name: 'a1 × d4 × h8', exact: true }).click();
+  const piece = page.locator('[data-piece-id="p0"]');
+  try {
+    await expect(piece).toHaveAttribute('data-piece-square', 'h8', { timeout: 1500 });
+  } finally {
+    release();
+  }
   await expect.poll(() => submitted.length).toBe(1);
+  await expect(piece).toHaveAttribute('data-piece-square', 'a1');
   expect(submitted[0]).toMatchObject({
     action: 'move',
     path: ['a1', 'd4', 'h8'],

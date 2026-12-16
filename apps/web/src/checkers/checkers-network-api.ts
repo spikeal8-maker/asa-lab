@@ -93,13 +93,15 @@ export const checkersNetworkApi = {
     }>(`${path}/history${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`, {
       cache: 'no-store',
     }),
-  match: (id: string) =>
+  match: (id: string, after?: number) =>
     request<{ match: CheckersNetworkMatch }>(`${path}/matches/${encodeURIComponent(id)}`, {
       cache: 'no-store',
+      ...(after !== undefined ? { headers: { 'x-game-after': String(after) } } : {}),
     }),
-  invite: (code: string) =>
+  invite: (code: string, after?: 'open') =>
     request<{ invite: ChessNetworkInvite }>(`${path}/invites/${encodeURIComponent(code)}`, {
       cache: 'no-store',
+      ...(after !== undefined ? { headers: { 'x-game-after': String(after) } } : {}),
     }),
   create: (input: {
     scope: ChessNetworkScope;

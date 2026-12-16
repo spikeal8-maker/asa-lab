@@ -1,4 +1,4 @@
-import type { ChessNetworkLobby } from '@asa-lab/contracts';
+import { GameCalls } from '../games/GameCalls';
 import { useGameInvitations } from '../games/game-notifications';
 import { GameInvitationBadge } from '../games/GameInvitationBadge';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
@@ -10,74 +10,6 @@ import './games.css';
 
 const Schulte = lazy(() => import('../games/Schulte'));
 
-async function network(game: GameKey) {
-  return game === 'chess'
-    ? (await import('../chess/chess-network-api')).chessNetworkApi
-    : (await import('../checkers/checkers-network-api')).checkersNetworkApi;
-}
-type CallCard = ChessNetworkLobby['incoming'][number];
-function InvitationCards({
-  game,
-  ids,
-  busy,
-  onAccept,
-}: {
-  game: GameKey;
-  ids: string;
-  busy: boolean;
-  onAccept: (card: CallCard) => void;
-}) {
-  const [cards, setCards] = useState<CallCard[]>([]);
-  useEffect(() => {
-    let current = true;
-    async function read() {
-      const client = await network(game);
-      if (!current) return;
-      const access = await client.access();
-      if (!current || !access.ok || !access.data.allowed) return;
-      const scope = access.data.scopes[0];
-      if (!scope) return;
-      const lobby = await client.lobby(scope);
-      if (current && lobby.ok && lobby.data.available) setCards(lobby.data.incoming);
-    }
-    void read().catch(() => {
-      /* The game card still opens the inbox. */
-    });
-    return () => {
-      current = false;
-    };
-  }, [game, ids]);
-  return (
-    <>
-      {cards
-        .filter((card) => ids.split(',').includes(card.invite.id))
-        .map((card) => (
-          <article key={card.invite.id} className="game-call">
-            <img src={card.from.avatarUrl} alt="" width={44} height={44} />
-            <div>
-              <strong>
-                {/^Игрок [0-9a-f]{6}$/i.test(card.from.displayAlias)
-                  ? 'Вас приглашают играть'
-                  : card.from.displayAlias + ' приглашает играть'}
-              </strong>
-              <span>
-                {game === 'chess' ? 'Шахматы' : 'Шашки'} · {card.invite.initialMs / 60000} мин
-                {card.invite.incrementMs > 0 ? ' + ' + card.invite.incrementMs / 1000 + ' с' : ''}
-              </span>
-            </div>
-            <button
-              className="primary-button"
-              disabled={busy}
-              type="button"
-              onClick={() => onAccept(card)}
-            >
-              Принять и играть
-            </button>
-          </article>
-        ))}
-    </>
-  );
-}
 export function GamesPage({
   onOpenGame,
 }: {
@@ -146,7 +78,7 @@ export function GamesPage({
       window.removeEventListener('focus', refresh);
     };
   }, []);
-  async function play(game: GameKey, card?: CallCard): Promise<void> {
+  async function play(game: GameKey): Promise<void> {
     if (busy.current) return;
     busy.current = true;
     setOpening(game);
@@ -154,18 +86,7 @@ export function GamesPage({
     try {
       const save = await openGame(game);
       if (mounted.current) {
-        if (card) {
-          const client = await network(game);
-          if (!mounted.current) return;
-          const accepted = await client.accept(card.invite.code);
-          if (!mounted.current) return;
-          if (!accepted.ok && accepted.status >= 400 && accepted.status < 500) {
-            setError(accepted.error.message);
-            return;
-          }
-          // History recovers the active game even when the accept response was lost.
-        }
-        if (card || invitesFor(game) > 0)
+        if (invitesFor(game) > 0)
           window.location.hash = `#/${game}/${encodeURIComponent(save.id)}/network`;
         else onOpenGame(save.id, game);
       }
@@ -205,22 +126,7 @@ export function GamesPage({
           )}
         </p>
       ) : null}
-      {GAMES.map(({ key }) => {
-        const ids = invitations.incoming
-          .filter((item) => (item.game ?? 'chess') === key)
-          .map((item) => item.id)
-          .sort()
-          .join(',');
-        return ids && admissions[key]?.granted ? (
-          <InvitationCards
-            key={key + invitations.actor}
-            game={key}
-            ids={ids}
-            busy={opening !== null}
-            onAccept={(card) => void play(key, card)}
-          />
-        ) : null;
-      })}
+      <GameCalls key={invitations.actor} />
       <div className="games-grid">
         {GAMES.map((game) => {
           const admission = admissions[game.key];

@@ -1,4 +1,5 @@
 import {
+  applyMoveUnchecked,
   generateLegalMoves,
   moveToUci,
   parseFen,
@@ -17,12 +18,14 @@ export function ChessNetworkBoard({
 }: {
   match: ChessNetworkMatch;
   disabled: boolean;
-  onMove(move: string): void;
+  onMove(move: string): void | Promise<void>;
 }) {
   const [selected, setSelected] = useState<Square | null>(null);
+  const [preview, setPreview] = useState<{ version: number; move: ChessMove } | null>(null);
   const [promotion, setPromotion] = useState<ChessMove[]>([]);
   useEffect(() => {
     setSelected(null);
+    setPreview(null);
     setPromotion([]);
   }, [match.id, match.version]);
   const parsed = useMemo(() => parseFen(match.currentFen), [match.currentFen]);
@@ -32,7 +35,9 @@ export function ChessNetworkBoard({
   function play(move: ChessMove) {
     if (!disabled) {
       setPromotion([]);
-      onMove(moveToUci(move));
+      setSelected(null);
+      setPreview({ version: match.version, move });
+      void Promise.resolve(onMove(moveToUci(move))).finally(() => setPreview(null));
     }
   }
   function choose(from: Square, to: Square) {
@@ -45,7 +50,9 @@ export function ChessNetworkBoard({
   return (
     <>
       <ChessBoard
-        position={position}
+        position={
+          preview?.version === match.version ? applyMoveUnchecked(position, preview.move) : position
+        }
         orientation={match.viewerColor}
         selectedSquare={selected}
         legalMoves={selected ? legal.filter((move) => move.from === selected) : []}

@@ -6,6 +6,7 @@ export interface ChessNetworkPolicy {
   version: number;
 }
 export interface ChessNetworkAccess {
+  editable?: boolean;
   player: { playerId: string; displayAlias: string };
   allowed: boolean;
   reason: string;

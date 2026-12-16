@@ -578,25 +578,44 @@ test('real two-pupil Chess, teacher controls, reconnect/history and all opponent
     }
     await a.page.setViewportSize({ width: 1440, height: 900 });
     // Recipient can be elsewhere on the portal; the common header owns delivery.
-    await b.page.goto(`${origin}/#/games`);
-    await peer.getByRole('button', { name: 'Пригласить играть', exact: true }).click();
-    const invitedGame = b.page.getByRole('button', {
-      name: 'Посмотреть приглашения: Шахматы',
-      exact: true,
+    await b.page.goto(`${origin}/#/home`);
+    const inboxScans: string[] = [];
+    b.page.on('request', (req) => {
+      if (req.url().endsWith('/api/games/chess/lobby')) inboxScans.push(req.url());
     });
-    await expect(invitedGame).toContainText('Вас приглашают играть', { timeout: 40_000 });
-    await expect(
-      b.page.getByRole('link', { name: 'Игры', exact: true }).locator('.game-invitation-badge'),
-    ).toHaveText('1');
-    await invitedGame.click();
-
-    const received = b.page.getByRole('region', { name: 'Входящие вызовы' });
-    await expect(received.locator('img')).toBeVisible({ timeout: 15000 });
-    await received.getByRole('button', { name: 'Принять вызов', exact: true }).click();
+    await peer.getByRole('button', { name: 'Пригласить играть', exact: true }).click();
+    const direct = b.page.getByRole('button', { name: 'Принять и играть', exact: true });
+    await expect(direct).toBeVisible({ timeout: 40000 });
+    await expect(b.page.getByRole('region', { name: 'Приглашения в игры' })).toContainText(
+      'Шахматы',
+    );
+    expect(inboxScans).toHaveLength(0);
+    await expect(b.page.getByRole('region', { name: 'Приглашения в игры' })).toHaveCSS(
+      'position',
+      'fixed',
+    );
+    await expect(direct).toBeInViewport();
+    await b.page.screenshot({ path: test.info().outputPath('chess-invite.png') });
+    const started = Date.now();
+    await direct.click();
+    await expect(b.page.getByTestId('asa-chess-board')).toBeVisible({ timeout: 15000 });
     await expect(a.page.getByTestId('asa-chess-board')).toBeVisible({ timeout: 15_000 });
+    await test
+      .info()
+      .attach('Chess accept to both boards ms', {
+        body: String(Date.now() - started),
+        contentType: 'text/plain',
+      });
     await a.page.locator('[data-square="e2"]').click();
+    const moveStarted = Date.now();
     await a.page.locator('[data-square="e4"]').click();
     await expect(b.page.locator('[data-square="e4"]')).toHaveAttribute('data-piece', 'white-pawn');
+    await test
+      .info()
+      .attach('Chess move to peer ms', {
+        body: String(Date.now() - moveStarted),
+        contentType: 'text/plain',
+      });
     await b.page.locator('[data-square="e7"]').click();
     await b.page.locator('[data-square="e5"]').click();
     await expect(a.page.getByLabel('Ходы сетевой партии')).toContainText('e5');

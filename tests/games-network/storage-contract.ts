@@ -145,6 +145,19 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
     expect((await f.service.notifications(b.source)).incoming.map((i) => i.id)).toEqual([
       sent.invite!.id,
     ]);
+    expect((await f.service.notifications(b.source, true)).incoming).toMatchObject([
+      {
+        id: sent.invite!.id,
+        card: {
+          invite: { code: sent.invite!.code, direct: true },
+          from: { playerId: expect.any(String) },
+        },
+      },
+    ]);
+    expect((await f.service.notifications(c.source, true)).incoming).toEqual([]);
+    expect(JSON.stringify(await f.service.notifications(b.source))).not.toContain(
+      sent.invite!.code,
+    );
     expect((await f.service.notifications(c.source)).incoming).toEqual([]);
     expect((await f.service.lobby(c.source, 'classroom')).incoming).toHaveLength(0);
     await expect(f.service.accept(c.source, randomUUID(), sent.invite!.code)).rejects.toMatchObject(

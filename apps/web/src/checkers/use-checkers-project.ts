@@ -213,7 +213,11 @@ function progressionAfterWin(
   };
 }
 
-export function useCheckersProject(projectId: string, user: PublicUser) {
+export type CheckersStart = Awaited<
+  ReturnType<typeof api.openProject<CheckersProjectDocument, CheckersAnalysisSummary>>
+>;
+export function useCheckersProject(projectId: string, user: PublicUser, initial?: CheckersStart) {
+  const opening = useRef(initial);
   const [project, setProject] = useState<Project | null>(null);
   const [projectTitle, setProjectTitle] = useState('');
   const [document, setDocument] = useState<CheckersProjectDocument | null>(null);
@@ -240,12 +244,16 @@ export function useCheckersProject(projectId: string, user: PublicUser) {
     async (useServer = false) => {
       const previous = documentRef.current;
       setLoadState('loading');
-      const [response, sessionResponse] = await Promise.all([
-        api.openProject<CheckersProjectDocument, CheckersAnalysisSummary>(projectId),
-        api.me(),
-      ]);
+      const first = opening.current;
+      opening.current = undefined;
+      const response =
+        first?.ok && first.data.project.id === projectId && !previous && !useServer
+          ? first
+          : await api.openProject<CheckersProjectDocument, CheckersAnalysisSummary>(projectId);
+      const sessionResponse =
+        response.ok && response.data.project.scope === 'classroom' ? await api.me() : null;
       const canManage =
-        sessionResponse.ok &&
+        !!sessionResponse?.ok &&
         sessionResponse.data.authenticated &&
         sessionResponse.data.navigation.classroomManagement;
       setCanManageClassroom(canManage);

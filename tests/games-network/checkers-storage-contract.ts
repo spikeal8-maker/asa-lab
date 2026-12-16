@@ -105,6 +105,17 @@ export function checkersNetworkStorageContract(
     expect((await f.service.notifications(b.source)).incoming.map((i) => i.id)).toEqual([
       invite.id,
     ]);
+    expect((await f.service.notifications(b.source, true)).incoming).toMatchObject([
+      {
+        id: invite.id,
+        card: {
+          invite: { code: invite.code, direct: true },
+          from: { playerId: expect.any(String) },
+        },
+      },
+    ]);
+    expect((await f.service.notifications(c.source, true)).incoming).toEqual([]);
+    expect(JSON.stringify(await f.service.notifications(b.source))).not.toContain(invite.code);
     expect((await f.service.notifications(c.source)).incoming).toEqual([]);
     await expect(f.service.accept(c.source, randomUUID(), invite.code)).rejects.toMatchObject({
       code: 'NOT_FOUND',

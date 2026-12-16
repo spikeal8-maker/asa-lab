@@ -136,30 +136,33 @@ function AvatarVisual({
 }
 
 // Load optional animation and its stylesheet only when a medal exists.
-const AvatarMedals = lazy(async () => {
-  // A missing decoration must not trigger the portal's full reload and lose drafts.
-  const keepLocal = (event: Event) => {
-    const reason = (event as CustomEvent<unknown>).detail;
-    if (!(reason instanceof Error)) return;
-    const address = reason.message.match(/https?:\/\/[^\s]+|\/assets\/[^\s]+/)?.[0];
-    if (!address || !URL.canParse(address, location.href)) return;
-    const url = new URL(address, location.href);
-    if (
-      url.origin === location.origin &&
-      /^\/assets\/(?:AvatarHonors|HonorRings)-[\w-]+\.(?:js|css)$/.test(url.pathname)
-    )
-      event.preventDefault();
-  };
-  window.addEventListener('asa-optional-preload-error', keepLocal);
-  try {
-    return { default: (await import('../games/AvatarHonors')).AvatarMedals };
-  } catch {
-    return { default: () => null };
-  } finally {
-    window.removeEventListener('asa-optional-preload-error', keepLocal);
-  }
-});
-
+function optional<P extends object>(load: () => Promise<React.ComponentType<P>>) {
+  return lazy(async () => {
+    // A missing decoration must not trigger the portal's full reload and lose drafts.
+    const keepLocal = (event: Event) => {
+      const reason = (event as CustomEvent<unknown>).detail;
+      if (!(reason instanceof Error)) return;
+      const address = reason.message.match(/https?:\/\/[^\s]+|\/assets\/[^\s]+/)?.[0];
+      if (!address || !URL.canParse(address, location.href)) return;
+      const url = new URL(address, location.href);
+      if (
+        url.origin === location.origin &&
+        /^\/assets\/(?:AvatarHonors|HonorRings|GameCalls)-[\w-]+\.(?:js|css)$/.test(url.pathname)
+      )
+        event.preventDefault();
+    };
+    window.addEventListener('asa-optional-preload-error', keepLocal);
+    try {
+      return { default: await load() };
+    } catch {
+      return { default: () => null };
+    } finally {
+      window.removeEventListener('asa-optional-preload-error', keepLocal);
+    }
+  });
+}
+const AvatarMedals = optional(async () => (await import('../games/AvatarHonors')).AvatarMedals);
+const GameCalls = optional(async () => (await import('../games/GameCalls')).GameCalls);
 const SidebarProfileMetrics = lazy(() =>
   import('../creator-portal/PersonalProgress').then((module) => ({
     default: module.SidebarProfileMetrics,
@@ -500,6 +503,11 @@ export function PortalHeader({
 
   return (
     <>
+      {gameInvitations.incoming.some((item) => item.card) && window.location.hash !== '#/games' && (
+        <Suspense fallback={null}>
+          <GameCalls key={gameInvitations.actor} floating />
+        </Suspense>
+      )}
       <span className="portal-game-announcement" aria-live="polite">
         {gameCount ? `Вас приглашают играть. Приглашений: ${gameCount}. Откройте Игры.` : ''}
       </span>

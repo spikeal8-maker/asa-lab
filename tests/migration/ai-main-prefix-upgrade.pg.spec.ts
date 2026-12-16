@@ -142,6 +142,7 @@ const expectedPending = [
   '0361', // 0361_course_author_media.sql
   '0362', // 0362_games_friend_pins.sql
   '0363', // 0363_games_avatar_honors.sql
+  '0364', // 0364_games_direct_inbox.sql
 ];
 
 interface Identity {
