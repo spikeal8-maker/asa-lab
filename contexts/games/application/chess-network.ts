@@ -91,6 +91,7 @@ function fingerprint(
 export class ChessNetworkService {
   private readonly repository: PgChessNetworkRepository;
   private readonly readBudget = new GameReadBudget();
+  private readonly pinBudget = new GameReadBudget(5);
   constructor(
     pool: pg.Pool,
     private readonly now = () => Date.now(),
@@ -175,12 +176,33 @@ export class ChessNetworkService {
       );
     });
   }
-  async champions(source: ChessNetworkSource, game: string, scope: string, size = 5, days = 30) {
+  async avatarHonors(source: ChessNetworkSource, classroom?: string) {
+    if (classroom !== undefined) networkId(classroom);
+    return this.repository.ranking(source, async (tx) => {
+      this.consumeRead(tx.actorId);
+      return tx.query<{
+        self: string[];
+        seats: Record<string, string[]>;
+        teachers: Record<string, string[]>;
+      }>('SELECT games.avatar_honors($1) data', [classroom ?? null]);
+    });
+  }
+  async champions(
+    source: ChessNetworkSource,
+    game: string,
+    scope: string,
+    size = 5,
+    days = 30,
+    classroom?: string,
+  ) {
+    if (classroom !== undefined) networkId(classroom);
     return this.repository.ranking(source, async (tx) => {
       this.consumeRead(tx.actorId);
       const board = await tx.query<{ self: RawCard; leaders: RawCard[] }>(
-        'SELECT games.champions($1,$2,$3,$4) data',
-        [game, scope, size, days],
+        scope === 'classroom'
+          ? 'SELECT games.class_board($1,$2,$3,$4) data'
+          : 'SELECT games.champions($1,$2,$3,$4) data',
+        scope === 'classroom' ? [game, size, days, classroom ?? null] : [game, scope, size, days],
       );
       return { ...board, self: publicCard(board.self), leaders: board.leaders.map(publicCard) };
     });
@@ -410,16 +432,19 @@ export class ChessNetworkService {
     return this.repository.transaction(source, async (tx) =>
       this.result(
         tx,
-        await tx.query<RefResult>('SELECT games.chess_create($1,$2,$3,$4,$5,$6,$7,$8) data', [
-          command,
-          fingerprint('create', null, null, input),
-          randomUUID(),
-          randomBytes(12).toString('hex').toUpperCase(),
-          input.scope,
-          input.initialMs,
-          input.incrementMs,
-          input.colorPreference,
-        ]),
+        await tx.query<RefResult>(
+          "SELECT games.friend_create('chess',$1,$2,$3,$4,$5,$6,$7,$8) data",
+          [
+            command,
+            fingerprint('create', null, null, input),
+            randomUUID(),
+            randomBytes(12).toString('hex').toUpperCase(),
+            input.scope,
+            input.initialMs,
+            input.incrementMs,
+            input.colorPreference,
+          ],
+        ),
       ),
     );
   }
@@ -438,7 +463,8 @@ export class ChessNetworkService {
     );
   }
   async accept(source: ChessNetworkSource, command: string, code: string) {
-    if (!/^[A-F0-9]{24}$/.test(code))
+    const byPin = /^\d{4}$/.test(code);
+    if (!byPin && !/^[A-F0-9]{24}$/.test(code))
       throw new ChessNetworkError('INVALID_COMMAND', 'Некорректный код приглашения.', 400);
     return this.repository.transaction(source, async (tx) => {
       const hash = fingerprint('accept', code, null, {});
@@ -447,8 +473,13 @@ export class ChessNetworkService {
         hash,
       ]);
       if (replay) return this.result(tx, replay);
+      // A first failed redemption rolls back the newly allocated game player.
+      // The authenticated source stays stable across retries and new sessions.
+      if (byPin) this.pinBudget.consume(tx.owner, this.now());
       const context = await tx.query<{ invite: ChessNetworkInvite; matchId?: string }>(
-        'SELECT games.chess_redeem_context($1) data',
+        byPin
+          ? "SELECT games.friend_context('chess',$1) data"
+          : 'SELECT games.chess_redeem_context($1) data',
         [code],
       );
       if (context.matchId) throw new ChessNetworkError('INVALID_STATE', 'Приглашение уже принято.');
@@ -459,7 +490,7 @@ export class ChessNetworkService {
         await tx.query<RefResult>('SELECT games.chess_accept($1,$2,$3,$4,$5,$6::jsonb) data', [
           command,
           hash,
-          code,
+          invite.code,
           randomUUID(),
           invite.colorPreference === 'white' ||
             (invite.colorPreference === 'random' && randomInt(2) === 0),

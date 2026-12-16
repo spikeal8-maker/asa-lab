@@ -2,6 +2,7 @@ import { ChessNetworkError } from '../domain/chess-network.js';
 
 // Ordered by the start of each fixed window. Requests inside it never move the entry.
 export class GameReadBudget {
+  constructor(private readonly limit = 300) {}
   private windows = new Map<string, { at: number; count: number }>();
   consume(actor: string, now: number) {
     for (const [id, window] of this.windows) {
@@ -10,7 +11,7 @@ export class GameReadBudget {
     }
     const old = this.windows.get(actor);
     if (old) {
-      if (++old.count > 300)
+      if (++old.count > this.limit)
         throw new ChessNetworkError('RATE_LIMITED', 'Слишком много запросов.', 429);
     } else {
       if (this.windows.size >= 10000)

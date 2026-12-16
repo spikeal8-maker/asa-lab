@@ -167,6 +167,14 @@ for (const game of ['chess', 'checkers'] as const) {
         }
         expect(snapshots).toBe(1);
         await page.screenshot({ path: info.outputPath(game + '-versus.png') });
+        // The global shell is shared with the classroom and account settings.
+        await other.goto(new URL('/#/account', other.url()).href);
+        await other.reload();
+        await expect(other.locator('.portal-user-avatar .avatar-medals svg g')).toHaveCount(3);
+        await expect(
+          other.locator('.account-avatar-preview-button .avatar-medals svg g'),
+        ).toHaveCount(3);
+        await other.screenshot({ path: info.outputPath(game + '-profile.png') });
       } finally {
         await ctx.close();
         await db.query(

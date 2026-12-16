@@ -4,26 +4,8 @@ import type { ChessNetworkScope, ChessNetworkAccess } from '@asa-lab/contracts';
 import './champions.css';
 import './game-header.css';
 export const seconds = (ms: number) => (ms / 1000).toFixed(2).replace('.', ',') + ' с';
-const disciplines = { chess: 'Шахматы', checkers: 'Шашки', schulte: 'Шульте' };
-type Discipline = keyof typeof disciplines;
-type Award = Discipline | `${Discipline}-10`;
-const games = Object.keys(disciplines) as Discipline[];
-function orderedAwards(items?: Award[]): Award[] {
-  if (!Array.isArray(items)) return [];
-  const result: Award[] = [];
-  for (const game of games) {
-    if (items.includes(game)) result.push(game);
-    else if (items.includes(`${game}-10`)) result.push(`${game}-10`);
-  }
-  return result;
-}
-export function honorLabel(items: Award[]) {
-  const podium = items.filter((a) => !a.endsWith('-10')).length;
-  if (podium && podium < items.length) return 'Топ-3 и топ-10';
-  return (
-    (podium ? 'Топ-3' : 'Топ-10') + ' · ' + (items.length === 1 ? '1 игра' : items.length + ' игры')
-  );
-}
+import { disciplines, orderedAwards, HonorRings, type Award, type Discipline } from './HonorRings';
+export { HonorRings, honorLabel } from './HonorRings';
 type Leader = {
   honors?: Award[];
   alias: string;
@@ -38,6 +20,8 @@ type Leader = {
   avatarOnly: boolean;
 };
 type Scores = {
+  rooms?: { id: string; title: string; teacher: boolean }[];
+  room?: string;
   leaders: Leader[];
   self: Leader;
   recent: number | null;
@@ -129,7 +113,9 @@ export function useScores(game: Game, scope?: ChessNetworkScope, size = 5, revis
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState('');
   const requestedKey = useRef<string>();
-  const key = [game, scope, size, days].join('/');
+  const [selectedRoom, selectRoom] = useState<string>();
+  const room = scope === 'classroom' ? selectedRoom : undefined;
+  const key = [game, scope, size, days, room].join('/');
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     if (!scope || failed !== key || loading) return;
@@ -151,7 +137,15 @@ export function useScores(game: Game, scope?: ChessNetworkScope, size = 5, revis
     const load = () => {
       requestedKey.current = key;
       void call<Scores>(
-        '/api/games/champions/' + game + '?scope=' + scope + '&size=' + size + '&days=' + days,
+        '/api/games/champions/' +
+          game +
+          '?scope=' +
+          scope +
+          '&size=' +
+          size +
+          '&days=' +
+          days +
+          (room ? '&classroom=' + encodeURIComponent(room) : ''),
         {
           cache: 'no-store',
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
@@ -178,7 +172,7 @@ export function useScores(game: Game, scope?: ChessNetworkScope, size = 5, revis
       clearTimeout(pending);
       controller.abort();
     };
-  }, [game, scope, size, key, days, revision, retry]);
+  }, [game, scope, size, key, days, revision, retry, room]);
   return {
     game,
     scope,
@@ -186,6 +180,7 @@ export function useScores(game: Game, scope?: ChessNetworkScope, size = 5, revis
     stale: failed === key,
     days,
     setDays,
+    selectRoom,
     data: state?.key === key ? state.data : undefined,
     reload: () => setRetry((n) => n + 1),
   };
@@ -242,13 +237,21 @@ export function Results({
 }
 export function Champions({
   game,
-  scope,
+  scopes,
 }: {
   game: 'chess' | 'checkers';
-  scope: ChessNetworkScope;
+  scopes: ChessNetworkScope[];
 }) {
+  const [circle, setCircle] = useState<ChessNetworkScope>();
+  const scope =
+    circle && scopes.includes(circle)
+      ? circle
+      : scopes.includes('platform')
+        ? 'platform'
+        : scopes[0];
   const [open, setOpen] = useState(false);
   const scores = useScores(game, open ? scope : undefined);
+  if (!scope) return null;
   return (
     <details className="game-champions" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
@@ -256,7 +259,21 @@ export function Champions({
       </summary>
       {open && (
         <>
+          {scopes.length > 1 && (
+            <select
+              aria-label="Круг рейтинга"
+              value={scope}
+              onChange={(e) => setCircle(e.target.value as ChessNetworkScope)}
+            >
+              {scopes.map((s) => (
+                <option key={s} value={s}>
+                  {names[s]}
+                </option>
+              ))}
+            </select>
+          )}
           <Period scores={scores} />
+          <RoomPicker scores={scores} />
           <small>Победы в сетевых партиях · Топ-10</small>
           <Results scores={scores} mode="wins" />
         </>
@@ -291,6 +308,7 @@ export function useBotRanking(game: 'chess' | 'checkers', enabled = true) {
         Против ботов · {scores.days} дней {data ? ' · ' + (data.recent ?? 0) + ' очк.' : ''}
       </summary>
       <Period scores={scores} />
+      <RoomPicker scores={scores} />
       <div className="bot-stats">
         {picker}
         <b>
@@ -305,6 +323,34 @@ export function useBotRanking(game: 'chess' | 'checkers', enabled = true) {
 }
 
 type Board = ReturnType<typeof useScores>;
+function RoomPicker({ scores }: { scores: Board }) {
+  if (scores.scope !== 'classroom') return null;
+  const rooms = scores.data?.rooms;
+  const current = rooms?.find((r) => r.id === scores.data?.room);
+  if (!current || !rooms) return null;
+  return (
+    <div className="gp-room">
+      {rooms.length > 1 ? (
+        <select
+          aria-label="Класс для рейтинга"
+          value={current.id}
+          onChange={(event) => scores.selectRoom(event.target.value)}
+        >
+          {rooms.map((room) => (
+            <option key={room.id} value={room.id}>
+              {room.title}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <strong>{current.title}</strong>
+      )}
+      {current.teacher && (
+        <small>Вы участвуете как педагог. Учитываются результаты этого класса.</small>
+      )}
+    </div>
+  );
+}
 export function Period({ scores }: { scores: Board }) {
   return (
     <div className="game-period" role="group" aria-label="Период рейтинга">
@@ -426,26 +472,6 @@ function NicknameForm({ card, scores }: { card: Leader; scores: Board }) {
   );
 }
 
-export function HonorRings({ sports }: { sports: Award[] }) {
-  return sports.length ? (
-    <svg viewBox="0 0 64 64" aria-hidden="true">
-      {sports.map((sport, i) => (
-        <g
-          key={sport}
-          className={'honor-' + sport.split('-')[0] + (sport.endsWith('-10') ? ' honor-ten' : '')}
-        >
-          <circle cx="32" cy="32" r={sports.length === 1 ? 27 : 23 + 4 * i} />
-          {!sport.endsWith('-10') && (
-            <path
-              d="M32 0 L33.5 4.5 L38 6 L33.5 7.5 L32 12 L30.5 7.5 L26 6 L30.5 4.5Z"
-              transform={'translate(0 ' + (sports.length === 1 ? -1 : 3 - 4 * i) + ')'}
-            />
-          )}
-        </g>
-      ))}
-    </svg>
-  ) : null;
-}
 export function useMatchHonors(game: 'chess' | 'checkers', id?: string) {
   const [state, setState] = useState<{ key: string; white: Award[]; black: Award[] }>();
   const key = game + '/' + id;
@@ -566,6 +592,7 @@ export function Podium({
         </button>
         <h2>Достижения</h2>
         {children}
+        <RoomPicker scores={scores} />
         {self && (
           <button
             className="gp-me"

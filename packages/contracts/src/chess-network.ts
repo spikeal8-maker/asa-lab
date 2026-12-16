@@ -14,6 +14,8 @@ export interface ChessNetworkAccess {
 export interface ChessNetworkInvite {
   id: string;
   code: string;
+  pin?: string;
+  direct?: boolean;
   scope: ChessNetworkScope;
   status: 'open' | 'accepted' | 'cancelled' | 'expired';
   initialMs: number;

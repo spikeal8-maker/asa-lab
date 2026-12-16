@@ -1,0 +1,248 @@
+-- Narrow both historical results and current eligibility to the selected classroom.
+-- Keep the five-argument entry point for matches and old clients.
+CREATE FUNCTION games.rank_for_circle(p_game text,p_scope text,p_size int,p_days integer,p_live boolean,p_class uuid) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE actor uuid:=games.actor_id(); a jsonb; peer jsonb; candidate record; leaders jsonb:='[]';
+ -- Only award names leave this function, never the map of internal player IDs.
+ awards jsonb:='{}'; ladder text; place_no int; sport text; decorated jsonb;
+ -- Reuse the eligibility decision across ladders within this single request.
+ eligibility jsonb:='{}'; allowed boolean;
+ selected text:=CASE WHEN p_game='schulte' THEN 'schulte-'||p_size ELSE p_game END;
+ since_time timestamptz:=now()-make_interval(hours=>24*p_days);
+ since_ms bigint:=floor(extract(epoch FROM since_time)*1000);
+ own jsonb; rank_no integer:=0; base_game text:=split_part(p_game,'-',1); personal int; recent bigint; badges jsonb; own_wins bigint;
+BEGIN
+ IF actor IS NULL THEN RETURN '{"error":"UNAUTHORIZED"}'; END IF;
+ IF p_days NOT IN(7,30) OR p_size NOT BETWEEN 3 AND 8 OR p_game NOT IN('chess','checkers','chess-bots','checkers-bots','schulte') THEN RETURN '{"error":"INVALID_COMMAND"}'; END IF;
+ a:=games.access(actor);
+ IF games.chess_scope_allowed(a,p_scope) IS NOT TRUE THEN RETURN '{"error":"POLICY_DENIED"}'; END IF;
+ IF p_class IS NOT NULL THEN
+   IF p_scope<>'classroom' OR NOT (a->'affiliations' @> jsonb_build_array(jsonb_build_object('classroomId',p_class))) THEN
+     RETURN '{"error":"POLICY_DENIED"}';
+   END IF;
+   a:=jsonb_set(a,'{affiliations}',(SELECT jsonb_agg(x) FROM jsonb_array_elements(a->'affiliations') x WHERE x->>'classroomId'=p_class::text));
+ END IF;
+ IF p_live THEN
+   selected:='live';
+ ELSE
+ own:=games.profile_face(actor,base_game)||jsonb_build_object('editable',games.can_name(actor),'me',true,'wins',0,'games',0);
+ IF p_game='schulte' THEN
+   SELECT min(elapsed) INTO personal FROM games.schulte_records WHERE player_id IN(SELECT games.lineage(actor)) AND size=p_size;
+   SELECT min(elapsed) INTO recent FROM games.schulte_times WHERE player_id IN(SELECT games.lineage(actor))
+    AND size=p_size AND circle=p_scope AND played_at>=since_time
+    AND (p_class IS NULL OR affiliations @> jsonb_build_array(jsonb_build_object('classroomId',p_class)));
+ ELSIF p_game IN ('chess-bots','checkers-bots') THEN
+   SELECT sum(points),count(*),jsonb_agg(DISTINCT opponent) INTO recent,own_wins,badges
+    FROM games.bot_wins WHERE game=split_part(p_game,'-',1) AND player_id IN(SELECT games.lineage(actor))
+    AND played_at>=since_time AND p_scope=ANY(circles) AND (p_scope='platform' OR
+      CASE WHEN p_class IS NULL THEN affiliations=a->'affiliations'
+           ELSE affiliations @> jsonb_build_array(jsonb_build_object('classroomId',p_class)) END);
+ END IF;
+ END IF;
+ FOR candidate IN
+ -- Process other ladders first. One pass over each source for the same scope and time window.
+ WITH results AS (
+   SELECT 'chess' category,p.player_id, m.scope_bindings bindings,
+     (m.state#>>'{document,result}'=CASE p.color WHEN 'white' THEN '1-0' ELSE '0-1' END) ::int points
+   FROM games.chess_matches m JOIN games.chess_participants p ON p.match_id=m.id
+   WHERE m.status='finished' AND m.scope=p_scope AND m.updated_at>=since_ms
+   UNION ALL
+   SELECT 'checkers',p.player_id,m.scope_bindings,
+     (m.state#>>'{document,result}'=CASE p.color WHEN 'white' THEN '1-0' ELSE '0-1' END)::int
+   FROM games.checkers_matches m JOIN games.checkers_participants p ON p.match_id=m.id
+   WHERE m.status='finished' AND m.scope=p_scope AND m.updated_at>=since_ms
+   UNION ALL
+   SELECT 'schulte-'||size,player_id,affiliations,elapsed FROM games.schulte_times
+   WHERE played_at>=since_time AND circle=p_scope
+   UNION ALL
+   SELECT game||'-bots',player_id,affiliations,points FROM games.bot_wins
+   WHERE played_at>=since_time AND p_scope=ANY(circles)
+ ), by_player AS (
+   -- Filter each result before grouping. Membership can change between matches.
+   SELECT category,player_id,
+     CASE WHEN category LIKE 'schulte-%' THEN min(points) ELSE sum(coalesce(points,0)) END score,
+     count(*) total,count(*) FILTER(WHERE points>0) wins
+   FROM results WHERE p_scope='platform' OR EXISTS (
+     SELECT 1 FROM jsonb_array_elements(bindings) x CROSS JOIN jsonb_array_elements(a->'affiliations') y
+     WHERE CASE WHEN p_scope='classroom' THEN x->>'classroomId'=y->>'classroomId' ELSE x->>'schoolId'=y->>'schoolId' END
+   ) GROUP BY 1,2
+ ), scores AS (
+   -- Resolve merged accounts once per player and ladder, never per move or attempt.
+   -- Most IDs are already canonical and need no lineage traversal.
+   SELECT b.category, CASE WHEN p.canonical_id IS NULL THEN p.id ELSE games.canonical(p.id) END id,
+     CASE WHEN b.category LIKE 'schulte-%' THEN min(b.score) ELSE sum(b.score)::bigint END score,
+     sum(b.total)::bigint total, sum(b.wins)::bigint wins
+   FROM by_player b JOIN games.players p ON p.id=b.player_id GROUP BY 1,2
+ )
+ SELECT s.*,bool_or(s.id=actor AND s.score>0) OVER(PARTITION BY category) has_own,
+   max(s.total) FILTER(WHERE s.id=actor) OVER(PARTITION BY category) own_total FROM scores s
+ ORDER BY (category=selected),category,CASE WHEN category LIKE 'schulte-%' THEN s.score ELSE -s.score END,
+   CASE WHEN category NOT LIKE 'schulte-%' THEN -s.wins END,s.id
+ LOOP
+   IF ladder IS DISTINCT FROM candidate.category THEN
+     ladder:=candidate.category; place_no:=0; sport:=split_part(ladder,'-',1);
+     IF ladder=selected AND candidate.own_total IS NOT NULL THEN
+       own:=own||jsonb_build_object('games',candidate.own_total);
+     END IF;
+   END IF;
+   IF candidate.score=0 OR (ladder<>selected AND place_no>=10) THEN CONTINUE; END IF;
+   allowed:=(eligibility->>(candidate.id::text))::boolean;
+   IF allowed IS NULL THEN
+     peer:=games.access(candidate.id);
+     allowed:=coalesce(games.chess_scope_allowed(peer,p_scope) AND games.can_pair(a,peer,p_scope),false);
+     IF place_no<10 AND allowed THEN
+       eligibility:=jsonb_set(eligibility,ARRAY[candidate.id::text],'true'::jsonb);
+     END IF;
+   END IF;
+   IF allowed THEN
+     IF place_no<10 THEN
+       place_no:=place_no+1;
+       decorated:=coalesce(awards->(candidate.id::text),'[]'::jsonb);
+       -- One tier per sport. A podium supersedes a top-ten finish in any other mode.
+       IF NOT (decorated ? sport) THEN
+         decorated:=decorated - (sport||'-10');
+         awards:=jsonb_set(awards,ARRAY[candidate.id::text],decorated||
+           jsonb_build_array(CASE WHEN place_no<=3 THEN sport ELSE sport||'-10' END));
+       END IF;
+     END IF;
+     IF ladder<>selected THEN CONTINUE; END IF;
+     rank_no:=rank_no+1;
+     IF candidate.id=actor THEN
+       own:=own||jsonb_build_object('rank',rank_no,'score',candidate.score,'games',candidate.total,'wins',candidate.wins);
+     END IF;
+     IF rank_no<=10 THEN
+       leaders:=leaders||jsonb_build_array((CASE WHEN candidate.id=actor THEN own ELSE games.profile_face(candidate.id,base_game) END)||
+          jsonb_build_object('honors',coalesce(awards->(candidate.id::text),'[]'::jsonb),'score',candidate.score,'me',candidate.id=actor,'wins',candidate.wins,'games',candidate.total,'rank',rank_no));
+     END IF;
+     EXIT WHEN rank_no>=10 AND (NOT candidate.has_own OR own ? 'rank');
+   END IF;
+ END LOOP;
+ IF p_live THEN RETURN awards; END IF;
+ own:=own||jsonb_build_object('honors',coalesce(awards->(actor::text),'[]'::jsonb));
+ RETURN jsonb_build_object('self',own,'leaders',leaders,'personal',personal,'recent',recent,'badges',badges,'wins',own_wins);
+END $$;
+
+REVOKE ALL ON FUNCTION games.rank_for_circle(text,text,int,int,boolean,uuid) FROM PUBLIC,asalab_app;
+CREATE OR REPLACE FUNCTION games.rank_data(p_game text,p_scope text,p_size int,p_days integer,p_live boolean) RETURNS jsonb
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+ SELECT games.rank_for_circle(p_game,p_scope,p_size,p_days,p_live,NULL)
+$$;
+
+CREATE FUNCTION games.class_board(p_game text,p_size int,p_days int,p_class uuid) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE actor uuid:=games.actor_id(); a jsonb; rooms jsonb; selected uuid; board jsonb;
+BEGIN
+ IF actor IS NULL THEN RETURN '{"error":"UNAUTHORIZED"}'; END IF;
+ a:=games.access(actor);
+ IF games.chess_scope_allowed(a,'classroom') IS NOT TRUE THEN RETURN '{"error":"POLICY_DENIED"}'; END IF;
+ SELECT jsonb_agg(jsonb_build_object('id',c.id,'title',c.title,'teacher',
+   EXISTS(SELECT 1 FROM public.principals p WHERE p.kind='account'
+     AND current_setting('app.games_source_kind',true)='account'
+     AND p.account_id=current_setting('app.games_source_id',true)::uuid
+     AND public.classroom_games_teacher(p.id,c.tenant_id,c.id))) ORDER BY c.title,c.id)
+ INTO rooms FROM public.classrooms c WHERE c.status='active' AND c.id IN (
+   SELECT (x->>'classroomId')::uuid FROM jsonb_array_elements(a->'affiliations') x)
+   AND (current_setting('app.games_source_kind',true)='account' OR EXISTS(
+     SELECT 1 FROM public.classroom_student_seats s WHERE s.classroom_id=c.id AND s.status='active'
+       AND s.id=current_setting('app.games_source_id',true)::uuid));
+ selected:=coalesce(p_class,(rooms#>>'{0,id}')::uuid);
+ IF selected IS NULL OR NOT (rooms @> jsonb_build_array(jsonb_build_object('id',selected))) THEN RETURN '{"error":"POLICY_DENIED"}'; END IF;
+ board:=games.rank_for_circle(p_game,'classroom',p_size,p_days,false,selected);
+ IF board ? 'error' THEN RETURN board; END IF;
+ IF jsonb_array_length(rooms)=1 AND NOT (rooms#>>'{0,teacher}')::boolean THEN RETURN board; END IF;
+ RETURN board||jsonb_build_object('rooms',rooms,'room',selected);
+END $$;
+
+-- The eligible platform population is independent of the requesting player.
+-- Cache only the internal award map, never player cards, identities or policies.
+CREATE TABLE games.platform_medals (
+ singleton boolean PRIMARY KEY CHECK(singleton), computed_at timestamptz NOT NULL, medals jsonb NOT NULL
+);
+ALTER TABLE games.platform_medals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE games.platform_medals FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON games.platform_medals FROM PUBLIC,asalab_app;
+CREATE FUNCTION games.platform_awards() RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE result jsonb; viewer uuid:=games.actor_id();
+BEGIN
+ -- A returning scorer can refresh a stale snapshot immediately. These probes
+ -- use player keys and never take locks or add writes to a game transaction.
+ SELECT medals INTO result FROM games.platform_medals c WHERE computed_at>now()-interval '5 minutes'
+   AND NOT EXISTS(SELECT 1 FROM games.bot_wins WHERE player_id=viewer AND played_at>c.computed_at AND 'platform'=ANY(circles))
+   AND NOT EXISTS(SELECT 1 FROM games.schulte_times WHERE player_id=viewer AND played_at>c.computed_at AND circle='platform')
+   AND NOT EXISTS(SELECT 1 FROM games.chess_matches m JOIN games.chess_participants p ON p.match_id=m.id
+     WHERE p.player_id=viewer AND m.status='finished' AND m.scope='platform' AND m.updated_at>=extract(epoch FROM c.computed_at)*1000)
+   AND NOT EXISTS(SELECT 1 FROM games.checkers_matches m JOIN games.checkers_participants p ON p.match_id=m.id
+     WHERE p.player_id=viewer AND m.status='finished' AND m.scope='platform' AND m.updated_at>=extract(epoch FROM c.computed_at)*1000);
+ IF FOUND THEN RETURN result; END IF;
+ IF NOT pg_try_advisory_xact_lock(hashtextextended('games:platform-medals',0)) THEN
+   RETURN coalesce((SELECT medals FROM games.platform_medals),'{}'::jsonb);
+ END IF;
+ result:=games.rank_data('chess','platform',5,30,true);
+ IF result ? 'error' THEN RETURN '{}'::jsonb; END IF;
+ INSERT INTO games.platform_medals VALUES(true,statement_timestamp(),result)
+ ON CONFLICT(singleton) DO UPDATE SET computed_at=excluded.computed_at,medals=excluded.medals;
+ RETURN result;
+END $$;
+REVOKE ALL ON FUNCTION games.platform_awards() FROM PUBLIC,asalab_app;
+
+CREATE FUNCTION games.avatar_honors(p_class uuid) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE actor uuid:=games.actor_id(); a jsonb; room jsonb:='{}'; global_awards jsonb:='{}';
+ seats jsonb:='{}'; teachers jsonb:='{}'; own jsonb; tenant uuid; source uuid:=current_setting('app.games_source_id',true)::uuid;
+BEGIN
+ IF actor IS NULL THEN RETURN '{"error":"UNAUTHORIZED"}'; END IF;
+ -- Header opens for every portal user. Non-players have no leaderboard to compute.
+ IF p_class IS NULL AND NOT EXISTS (
+   SELECT 1 FROM games.lineage(actor) AS owned(owner_id) WHERE
+     EXISTS (SELECT 1 FROM games.bot_wins WHERE player_id=owned.owner_id AND played_at>=now()-interval '720 hours')
+     OR EXISTS (SELECT 1 FROM games.schulte_times WHERE player_id=owned.owner_id AND played_at>=now()-interval '720 hours')
+     OR EXISTS (SELECT 1 FROM games.chess_participants WHERE player_id=owned.owner_id)
+     OR EXISTS (SELECT 1 FROM games.checkers_participants WHERE player_id=owned.owner_id)
+ ) THEN RETURN '{"self":[],"seats":{},"teachers":{}}'; END IF;
+ a:=games.access(actor);
+ IF p_class IS NOT NULL THEN
+   SELECT c.tenant_id INTO tenant FROM public.classrooms c WHERE c.id=p_class AND c.status='active';
+   IF tenant IS NULL OR current_setting('app.games_source_kind',true)<>'account'
+     OR NOT EXISTS(SELECT 1 FROM public.principals p WHERE p.account_id=source AND p.kind='account'
+       AND public.classroom_games_teacher(p.id,tenant,p_class)) THEN RETURN '{"error":"POLICY_DENIED"}'; END IF;
+ END IF;
+ IF games.chess_scope_allowed(a,'platform') THEN
+   global_awards:=games.platform_awards();
+ ELSIF p_class IS NULL AND games.chess_scope_allowed(a,'school') THEN
+   room:=games.rank_data('chess','school',5,30,true);
+ ELSIF p_class IS NULL AND games.chess_scope_allowed(a,'classroom') THEN
+   room:=games.rank_data('chess','classroom',5,30,true);
+ END IF;
+ IF p_class IS NOT NULL AND games.chess_scope_allowed(a,'classroom') THEN
+   room:=games.rank_for_circle('chess','classroom',5,30,true,p_class);
+   IF room ? 'error' THEN RETURN room; END IF;
+   -- Project onto the authorized roster. Never return the internal player map.
+   WITH members AS MATERIALIZED (
+     SELECT s.id, games.canonical(src.player_id) player FROM public.classroom_student_seats s
+     JOIN games.player_sources src ON src.source_kind='student_seat' AND src.source_id=s.id
+     WHERE s.classroom_id=p_class AND s.tenant_id=tenant AND s.status='active'
+   ), decorated AS MATERIALIZED (
+     SELECT id,player,games.access(player) peer FROM members
+      WHERE room ? player::text OR global_awards ? player::text
+   )
+   SELECT coalesce(jsonb_object_agg(id,
+     CASE WHEN games.chess_scope_allowed(peer,'platform') THEN coalesce(global_awards->player::text,'[]') ELSE '[]'::jsonb END
+       ||coalesce(room->player::text,'[]')),'{}')
+   INTO seats FROM decorated WHERE games.can_pair(a,peer,'classroom')
+     AND (room ? player::text OR games.chess_scope_allowed(peer,'platform'));
+   -- Start from at most ten decorated players per ladder, not the account directory.
+   WITH winners AS (
+     SELECT key::uuid player FROM jsonb_object_keys(global_awards||room) AS k(key)
+   )
+   SELECT coalesce(jsonb_object_agg(src.source_id,
+      coalesce(global_awards->player::text,'[]')||coalesce(room->player::text,'[]')),'{}')
+   INTO teachers FROM winners JOIN games.player_sources src ON src.player_id=player AND src.source_kind='account'
+   JOIN public.principals p ON p.kind='account' AND p.account_id=src.source_id
+   WHERE public.classroom_games_teacher(p.id,tenant,p_class);
+ END IF;
+ own:=coalesce(global_awards->actor::text,'[]')||coalesce(room->actor::text,'[]');
+ RETURN jsonb_build_object('self',own,'seats',seats,'teachers',teachers);
+END $$;
+REVOKE ALL ON FUNCTION games.class_board(text,int,int,uuid),games.avatar_honors(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION games.class_board(text,int,int,uuid),games.avatar_honors(uuid) TO asalab_app;

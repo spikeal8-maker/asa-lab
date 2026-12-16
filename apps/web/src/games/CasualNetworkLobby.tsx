@@ -178,6 +178,7 @@ export function CasualNetworkLobby({
   const [access, setAccess] = useState<ChessNetworkAccess | null>(null);
   const [history, setHistory] = useState<NetworkGameMatch[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [retryAccess, setRetryAccess] = useState(0);
   const [historyError, setHistoryError] = useState(false);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [match, setMatch] = useState<NetworkGameMatch | null>(null);
@@ -190,6 +191,7 @@ export function CasualNetworkLobby({
   const [time, setTime] = useState(2);
   const [color, setColor] = useState<'white' | 'black' | 'random'>('random');
   const [code, setCode] = useState('');
+  const [friendOpen, setFriendOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [connected, setConnected] = useState(false);
@@ -224,7 +226,7 @@ export function CasualNetworkLobby({
     });
   }, []);
   const refreshHistory = useCallback(
-    async (cursor?: string) => {
+    async (cursor?: string, recoverStart = false) => {
       if (historyPending.current) return;
       historyPending.current = true;
       const generation = ++historyGeneration.current;
@@ -237,7 +239,6 @@ export function CasualNetworkLobby({
         setHistoryError(!saved.ok);
         if (!saved.ok) {
           setConnected(false);
-          setNotice('Не удалось загрузить приглашения и историю. Повторите загрузку.');
           return;
         }
         setHistory((current) =>
@@ -248,9 +249,12 @@ export function CasualNetworkLobby({
           ),
         );
         setNextCursor(saved.data.nextCursor);
-        if (bootstrapPending.current) {
+        if (bootstrapPending.current || recoverStart) {
           bootstrapPending.current = false;
-          if (navigation.current === navigationAtStart && navigation.current === 0) {
+          if (
+            navigation.current === navigationAtStart &&
+            (navigation.current === 0 || recoverStart)
+          ) {
             setInvite(saved.data.invites[0] ?? null);
             const active = saved.data.matches.find((item) => item.status === 'active');
             if (active) {
@@ -299,7 +303,7 @@ export function CasualNetworkLobby({
       historyGeneration.current++;
       historyPending.current = false;
     };
-  }, [refreshHistory]);
+  }, [refreshHistory, retryAccess]);
   const gameKey = gameLabel === 'Шахматы' ? 'chess' : 'checkers';
   const matchId = match?.id;
   const honors = useMatchHonors(gameKey, match?.status === 'active' ? matchId : undefined);
@@ -314,6 +318,7 @@ export function CasualNetworkLobby({
       !celebrated.current.has(match.id)
     ) {
       celebrated.current.add(match.id);
+      window.dispatchEvent(new Event('network-victory'));
       if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
         setVictoryEffect(match.id);
     } else if (!match || networkResultPresentation(match, viewerPlayerId).kind !== 'win') {
@@ -359,6 +364,8 @@ export function CasualNetworkLobby({
         setConnected(result.ok);
         if (!result.ok) return false;
         if (result.data.invite.matchId) {
+          setFriendOpen(false);
+          setCode('');
           const started = await api.match(result.data.invite.matchId);
           if (!isCurrent()) return;
           if (!started.ok) {
@@ -367,7 +374,15 @@ export function CasualNetworkLobby({
           }
           adopt(started.data.match);
         }
-        setInvite(result.data.invite);
+        setInvite(result.data.invite.status === 'open' ? result.data.invite : null);
+        if (result.data.invite.status !== 'open' && !result.data.invite.matchId) {
+          setNotice(
+            result.data.invite.status === 'expired'
+              ? 'Время приглашения истекло.'
+              : 'Приглашение закрыто.',
+          );
+          setLobbyRevision((n) => n + 1);
+        }
         return true;
       },
       10_000,
@@ -410,10 +425,13 @@ export function CasualNetworkLobby({
       true,
     );
   }, [scope, access?.allowed, access?.scopes?.join(','), matchId, user.id, lobbyRevision]);
+  const waiting = invite?.status === 'open' || !!lobby?.outgoing.length;
   const search = query.trim().toLocaleLowerCase('ru').replaceAll('ё', 'е');
   const peers =
-    lobby?.players.filter((player) =>
-      player.displayAlias.toLocaleLowerCase('ru').replaceAll('ё', 'е').includes(search),
+    lobby?.players.filter(
+      (player) =>
+        !lobby.incoming.some((item) => item.from.playerId === player.playerId) &&
+        player.displayAlias.toLocaleLowerCase('ru').replaceAll('ё', 'е').includes(search),
     ) ?? [];
   const canMove = Boolean(
     access?.allowed &&
@@ -424,7 +442,10 @@ export function CasualNetworkLobby({
     !busy,
   );
 
-  async function command(operation: () => Promise<ApiResult<NetworkCommandResult>>): Promise<void> {
+  async function command(
+    operation: () => Promise<ApiResult<NetworkCommandResult>>,
+    joining = false,
+  ): Promise<void> {
     if (commandPending.current) return;
     navigation.current++;
     commandPending.current = true;
@@ -433,8 +454,17 @@ export function CasualNetworkLobby({
       const result = await operation();
       if (!mounted.current) return;
       if (result.ok) {
-        if (result.data.invite) setInvite(result.data.invite);
+        if (result.data.invite) {
+          const updated = result.data.invite;
+          setInvite((previous) =>
+            updated.status === 'open' ? updated : previous?.id === updated.id ? null : previous,
+          );
+          if (updated.status === 'open') setFriendOpen(false);
+        }
         if (result.data.match) {
+          setInvite(null);
+          setCode('');
+          setFriendOpen(false);
           adopt(result.data.match);
         }
         setConnected(true);
@@ -442,18 +472,21 @@ export function CasualNetworkLobby({
           result.data.match
             ? 'Партия обновлена.'
             : result.data.invite?.status === 'open'
-              ? 'Приглашение создано.'
+              ? ''
               : 'Приглашение закрыто.',
         );
       } else {
-        setNotice(result.error.message);
+        setNotice(
+          joining && code.length === 4 && result.status === 404
+            ? 'Код не найден или срок приглашения истёк.'
+            : result.error.message,
+        );
         if (matchId) {
           const current = await api.match(matchId);
           if (mounted.current && current.ok) adopt(current.data.match);
         } else {
-          // A lost accept reply may already have created a match. Refresh owned
-          // history without forcing navigation away from the lobby.
-          await refreshHistory();
+          // Only a lost acceptance can navigate from the lobby to a recovered match.
+          await refreshHistory(undefined, joining && (!result.status || result.status >= 500));
         }
       }
     } finally {
@@ -570,7 +603,15 @@ export function CasualNetworkLobby({
       {historyError && (
         <section className="asa-online-card">
           <p role="alert">Приглашения и история не загружены.</p>
-          <button type="button" disabled={historyBusy} onClick={() => void refreshHistory()}>
+          <button
+            type="button"
+            disabled={historyBusy || loading}
+            onClick={() => {
+              setNotice('');
+              setLoading(true);
+              setRetryAccess((n) => n + 1);
+            }}
+          >
             Повторить загрузку
           </button>
         </section>
@@ -684,6 +725,110 @@ export function CasualNetworkLobby({
         </div>
       ) : (
         <div className="asa-network-lobby">
+          {access?.allowed && lobby && (lobby.incoming.length > 0 || lobby.outgoing.length > 0) && (
+            <div className="network-calls">
+              {lobby.incoming.length > 0 && (
+                <section className="asa-network-incoming" aria-label="Входящие вызовы">
+                  <h3>Вас приглашают</h3>
+                  {lobby.incoming.map((item) => (
+                    <article key={item.invite.id} data-invite-id={item.invite.id}>
+                      <LobbyAvatar player={item.from} />
+                      <strong>{item.from.displayAlias}</strong>
+                      <small>
+                        {SCOPE_LABEL[item.invite.scope]} · {item.invite.initialMs / 60000}+
+                        {item.invite.incrementMs / 1000}
+                      </small>
+                      <div>
+                        <button
+                          type="button"
+                          disabled={busy || lobby.available === false}
+                          onClick={() => void command(() => api.accept(item.invite.code), true)}
+                        >
+                          Принять вызов
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void command(() => api.decline(item.invite.id, item.invite.version))
+                          }
+                        >
+                          Отклонить
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </section>
+              )}
+              {lobby.outgoing.length > 0 && (
+                <section className="asa-network-incoming" aria-label="Отправленные вызовы">
+                  <h3>Ожидаем ответа</h3>
+                  {lobby.outgoing.map((item) => (
+                    <article key={item.invite.id}>
+                      <LobbyAvatar player={item.to} />
+                      <strong>{item.to.displayAlias}</strong>
+                      <small>{SCOPE_LABEL[item.invite.scope]}</small>
+                      <div>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void command(() => api.cancel(item.invite.id, item.invite.version))
+                          }
+                        >
+                          Отменить вызов
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </section>
+              )}
+            </div>
+          )}
+          {access?.allowed &&
+            invite?.status === 'open' &&
+            !lobby?.outgoing.some((item) => item.invite.id === invite.id) && (
+              <section className="asa-online-card network-waiting">
+                <strong>Ожидаем соперника</strong>
+                {invite.pin && (
+                  <>
+                    <output className="asa-network-code" aria-label="Ваш код приглашения">
+                      {invite.pin}
+                    </output>
+                    <span>
+                      Код для друга · до{' '}
+                      {new Date(invite.expiresAt).toLocaleTimeString('ru-RU', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void navigator.clipboard
+                          ?.writeText(invite.pin!)
+                          .then(() => setNotice('Код скопирован.'))
+                          .catch(() => setNotice('Выделите код вручную.'))
+                      }
+                    >
+                      Скопировать код
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void command(() => api.cancel(invite.id, invite.version))}
+                >
+                  Отменить приглашение
+                </button>
+              </section>
+            )}
+          {notice && (
+            <p className="asa-network-notice" role="status">
+              {notice}
+            </p>
+          )}
           <section
             className="asa-online-card asa-network-options"
             aria-label="Настройки сетевой партии"
@@ -750,6 +895,59 @@ export function CasualNetworkLobby({
                     </select>
                   </label>
                 </div>
+                {!waiting && !lobby?.incoming.length && lobby?.available !== false && (
+                  <details
+                    className="asa-network-code-entry"
+                    open={friendOpen}
+                    onToggle={(e) => setFriendOpen(e.currentTarget.open)}
+                  >
+                    <summary>Игра по коду</summary>
+                    <div className="network-pin">
+                      <button
+                        type="button"
+                        className="primary-button"
+                        disabled={busy || !access.scopes.includes(scope)}
+                        onClick={() =>
+                          void command(() =>
+                            api.create({
+                              scope,
+                              colorPreference: color,
+                              initialMs: TIMES[time]!.initialMs,
+                              incrementMs: TIMES[time]!.incrementMs,
+                            }),
+                          )
+                        }
+                      >
+                        Создать приглашение
+                      </button>
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (code.length === 4 && !busy)
+                            void command(() => api.accept(code), true);
+                        }}
+                      >
+                        <label>
+                          Код приглашения
+                          <input
+                            aria-label="Код приглашения"
+                            type="text"
+                            inputMode="numeric"
+                            pattern="[0-9]{4}"
+                            autoComplete="off"
+                            placeholder="4 цифры"
+                            maxLength={4}
+                            value={code}
+                            onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                          />
+                        </label>
+                        <button type="submit" disabled={busy || code.length !== 4}>
+                          Принять приглашение
+                        </button>
+                      </form>
+                    </div>
+                  </details>
+                )}
               </>
             )}
           </section>
@@ -769,7 +967,7 @@ export function CasualNetworkLobby({
                   ? 'Можно пригласить любого доступного игрока.'
                   : scope === 'school'
                     ? 'В списке игроки вашей школы.'
-                    : 'В списке только одноклассники.'}
+                    : 'В списке ученики и педагоги из ваших классов.'}
               </p>
               {lobbyError ? (
                 <div role="status">
@@ -784,62 +982,6 @@ export function CasualNetworkLobby({
                 <>
                   {lobby.available === false && (
                     <p>У вас уже идёт партия. Вернитесь к ней через историю.</p>
-                  )}
-                  {lobby.incoming.length > 0 && (
-                    <section className="asa-network-incoming" aria-label="Входящие вызовы">
-                      <h3>Вас приглашают</h3>
-                      {lobby.incoming.map((item) => (
-                        <article key={item.invite.id} data-invite-id={item.invite.id}>
-                          <LobbyAvatar player={item.from} />
-                          <strong>{item.from.displayAlias}</strong>
-                          <small>
-                            {SCOPE_LABEL[item.invite.scope]} · {item.invite.initialMs / 60000}+
-                            {item.invite.incrementMs / 1000}
-                          </small>
-                          <div>
-                            <button
-                              type="button"
-                              disabled={busy || lobby.available === false}
-                              onClick={() => void command(() => api.accept(item.invite.code))}
-                            >
-                              Принять вызов
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() =>
-                                void command(() => api.decline(item.invite.id, item.invite.version))
-                              }
-                            >
-                              Отклонить
-                            </button>
-                          </div>
-                        </article>
-                      ))}
-                    </section>
-                  )}
-                  {lobby.outgoing.length > 0 && (
-                    <section className="asa-network-incoming" aria-label="Отправленные вызовы">
-                      <h3>Ожидаем ответа</h3>
-                      {lobby.outgoing.map((item) => (
-                        <article key={item.invite.id}>
-                          <LobbyAvatar player={item.to} />
-                          <strong>{item.to.displayAlias}</strong>
-                          <small>{SCOPE_LABEL[item.invite.scope]}</small>
-                          <div>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() =>
-                                void command(() => api.cancel(item.invite.id, item.invite.version))
-                              }
-                            >
-                              Отменить вызов
-                            </button>
-                          </div>
-                        </article>
-                      ))}
-                    </section>
                   )}
                   {lobby.available !== false && (lobby.players.length > 0 || query) && (
                     <div className="game-find-player">
@@ -873,7 +1015,7 @@ export function CasualNetworkLobby({
                             </span>
                             <button
                               type="button"
-                              disabled={busy || pending || lobby.available === false}
+                              disabled={busy || waiting || pending || lobby.available === false}
                               onClick={() =>
                                 void command(() =>
                                   api.challenge(peer.playerId, {
@@ -895,7 +1037,7 @@ export function CasualNetworkLobby({
                     <p>
                       {search
                         ? 'В этом списке нет такого имени. Проверьте написание или очистите поиск.'
-                        : 'Пока нет доступных соперников. Попросите друга открыть сетевую игру или отправьте код приглашения.'}
+                        : 'Попросите друга открыть сетевую игру. Когда он появится в списке, нажмите «Пригласить играть».'}
                     </p>
                   )}
                   {lobby.available !== false && lobby.players.length >= lobby.limit && (
@@ -905,119 +1047,8 @@ export function CasualNetworkLobby({
               )}
             </section>
           )}
-          {access?.allowed && !loading && lobby?.available !== false && (
-            <section className="asa-online-card asa-network-code-entry">
-              <h2>Приглашение по коду</h2>
-              <p>Создайте код для друга или введите полученный код из 24 символов.</p>
-              {loading ? (
-                <p role="status">Проверяем доступ…</p>
-              ) : !access?.allowed ? (
-                <p role="status">
-                  Сетевая игра сейчас недоступна по настройкам учителя или состоянию входа.
-                </p>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className="primary-button"
-                    disabled={busy || invite?.status === 'open' || !access.scopes.includes(scope)}
-                    onClick={() =>
-                      void command(() =>
-                        api.create({
-                          scope,
-                          colorPreference: color,
-                          initialMs: TIMES[time]!.initialMs,
-                          incrementMs: TIMES[time]!.incrementMs,
-                        }),
-                      )
-                    }
-                  >
-                    Создать приглашение
-                  </button>
-                  <label>
-                    Код приглашения
-                    <input
-                      aria-label="Код приглашения"
-                      autoComplete="off"
-                      maxLength={24}
-                      value={code}
-                      onChange={(event) =>
-                        setCode(event.target.value.toUpperCase().replace(/\s/g, ''))
-                      }
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    disabled={busy || code.length !== 24 || invite?.status === 'open'}
-                    onClick={() => void command(() => api.accept(code))}
-                  >
-                    Принять приглашение
-                  </button>
-                </>
-              )}
-              <p className="asa-network-notice" role="status">
-                {notice}
-              </p>
-            </section>
-          )}
-          {invite && !lobby?.outgoing.some((item) => item.invite.id === invite.id) && (
-            <section className="asa-online-card" aria-live="polite">
-              <h2>{invite?.status === 'open' ? 'Ожидаем соперника' : 'Приглашение'}</h2>
-              {invite ? (
-                <>
-                  <output className="asa-network-code" aria-label="Ваш код приглашения">
-                    {invite.code}
-                  </output>
-                  <p>
-                    {SCOPE_LABEL[invite.scope]} · {invite.initialMs / 60000}+
-                    {invite.incrementMs / 1000}
-                  </p>
-                  {invite.status === 'open' ? (
-                    <>
-                      <p>Отправьте код другу. Он действует 30 минут.</p>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void navigator.clipboard
-                            ?.writeText(invite.code)
-                            .then(() => setNotice('Код скопирован.'))
-                            .catch(() => setNotice('Выделите и скопируйте код вручную.'))
-                        }
-                      >
-                        Скопировать приглашение
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void command(() => api.cancel(invite.id, invite.version))}
-                      >
-                        Отменить приглашение
-                      </button>
-                    </>
-                  ) : (
-                    <p>
-                      {invite.status === 'expired'
-                        ? 'Срок действия приглашения истёк.'
-                        : invite.status === 'cancelled'
-                          ? 'Приглашение отменено.'
-                          : 'Приглашение принято.'}
-                    </p>
-                  )}
-                </>
-              ) : loading || historyBusy || historyError ? (
-                <p>
-                  {historyError ? 'Приглашения временно недоступны.' : 'Загружаем приглашения…'}
-                </p>
-              ) : (
-                <p>
-                  Создайте код для друга или примите его приглашение. Личные данные и список
-                  учеников другим игрокам не показываются.
-                </p>
-              )}
-            </section>
-          )}
           <section className="asa-online-card asa-network-history">
-            {access?.allowed && <Champions key={scope} game={gameKey} scope={scope} />}
+            {access?.allowed && <Champions game={gameKey} scopes={access.scopes} />}
             <h2>Мои сетевые партии</h2>
             {!history.length ? (
               <p>

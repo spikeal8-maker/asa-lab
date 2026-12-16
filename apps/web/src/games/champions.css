@@ -435,79 +435,7 @@
   height: 86px;
   margin: 12px auto 26px;
 }
-.honor-face svg {
-  position: absolute;
-  inset: -18%;
-  width: 136%;
-  height: 136%;
-  pointer-events: none;
-  overflow: visible;
-}
-.honor-face g {
-  transform-origin: 32px 32px;
-  animation: honor-turn 14s linear infinite;
-}
-.honor-face circle {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 3;
-}
-.honor-face path {
-  fill: currentColor;
-  stroke: white;
-  stroke-width: 1;
-}
-.honor-chess {
-  color: var(--asa-amber-500);
-}
-.honor-chess circle {
-  stroke-dasharray: 10 2 3 2;
-}
-.honor-checkers {
-  color: var(--asa-ink-700);
-}
-.honor-face .honor-checkers {
-  animation-duration: 19s;
-  animation-direction: reverse;
-  animation-delay: -6s;
-}
-.honor-checkers circle {
-  stroke-dasharray: 1 5;
-  stroke-linecap: round;
-  stroke-width: 3.6;
-}
-.honor-schulte {
-  color: var(--asa-cyan-500);
-}
-.honor-face .honor-schulte {
-  animation-duration: 7s;
-  animation-delay: -4s;
-}
-.honor-schulte circle {
-  stroke-linecap: round;
-  stroke-dasharray: 38 8;
-  animation: honor-pulse 2.4s ease-in-out infinite alternate;
-}
-@keyframes honor-turn {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@keyframes honor-pulse {
-  from {
-    stroke-opacity: 0.55;
-  }
-  to {
-    stroke-opacity: 1;
-    stroke-width: 4;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .honor-face g,
-  .honor-face circle {
-    animation: none;
-  }
-}
+
 .gp-winner b {
   z-index: 1;
 }
@@ -587,23 +515,6 @@
   z-index: 1;
 }
 
-.honor-face g.honor-ten,
-.honor-face .honor-ten circle {
-  animation: none;
-}
-.honor-face .honor-ten circle {
-  stroke-width: 2.1;
-  stroke-opacity: 0.9;
-}
-.honor-face .honor-chess.honor-ten circle {
-  stroke-dasharray: 6 3;
-}
-.honor-face .honor-checkers.honor-ten circle {
-  stroke-dasharray: 1 5;
-}
-.honor-face .honor-schulte.honor-ten circle {
-  stroke-dasharray: 26 4;
-}
 .game-podium .gp-ten {
   flex: none;
   padding: 9px 10px;
@@ -727,4 +638,15 @@
     gap: 9px;
     font-size: 13px;
   }
+}
+
+.gp-room {
+  display: grid;
+  gap: 6px;
+  margin-block: 10px;
+  overflow-wrap: anywhere;
+}
+.gp-room select {
+  max-width: 100%;
+  min-width: 0;
 }

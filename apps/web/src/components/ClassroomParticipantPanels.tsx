@@ -1,3 +1,4 @@
+import { ClassAvatar } from '../games/AvatarHonors';
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   participantsApi,
@@ -1912,7 +1913,11 @@ export function ClassroomStaffProfile({
       ) : (
         <>
           <header>
-            {data.avatarUrl ? <img src={data.avatarUrl} alt="" width={64} height={64} /> : null}
+            {data.avatarUrl ? (
+              <ClassAvatar id={accountId} kind="teachers">
+                <img src={data.avatarUrl} alt="" width={64} height={64} />
+              </ClassAvatar>
+            ) : null}
             <h2>{data.name}</h2>
           </header>
           <p>Действующие роли в классах, доступных вам обоим.</p>

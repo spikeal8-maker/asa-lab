@@ -171,3 +171,55 @@
     flex-basis: 100%;
   }
 }
+
+.game-call {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--asa-cyan-100);
+  color: var(--asa-ink-700);
+}
+.game-call button.primary-button {
+  cursor: pointer;
+  min-height: 44px;
+  padding: 10px 20px;
+  border: none;
+  border-radius: 12px;
+  background: #076f84;
+  color: white;
+  font: inherit;
+  font-weight: 700;
+}
+.game-call button.primary-button:hover:not(:disabled) {
+  background: #07566d;
+}
+.game-call button.primary-button:focus-visible {
+  outline: 3px solid var(--asa-amber-500);
+  outline-offset: 3px;
+}
+.game-call button.primary-button:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+.game-call img {
+  border-radius: 50%;
+  object-fit: cover;
+}
+.game-call > div {
+  display: grid;
+  flex: 1 1 130px;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.game-call span {
+  font-size: 0.875rem;
+}
+@media (max-width: 480px) {
+  .game-call button {
+    width: 100%;
+  }
+}

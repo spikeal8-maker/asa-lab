@@ -233,11 +233,18 @@ test('real two-pupil Checkers, teacher controls, reconnect/history and all oppon
     await expect(
       b.page.getByRole('link', { name: 'Игры', exact: true }).locator('.game-invitation-badge'),
     ).toHaveText('1');
-    await invitedGame.click();
-
-    const received = b.page.getByRole('region', { name: 'Входящие вызовы' });
-    await expect(received.locator('img')).toBeVisible({ timeout: 15000 });
-    await received.getByRole('button', { name: 'Принять вызов', exact: true }).click();
+    await expect(a.page.getByLabel('Ваш код приглашения')).toHaveCount(0);
+    const quick = b.page.getByRole('button', { name: 'Принять и играть', exact: true });
+    await expect(quick).toBeVisible();
+    for (const width of [390, 1280]) {
+      await b.page.setViewportSize({ width, height: 840 });
+      expect(await b.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+      await b.page.screenshot({ path: test.info().outputPath('invite-' + width + '.png') });
+    }
+    await b.page.getByRole('button', { name: 'Принять и играть', exact: true }).click();
+    await expect(b.page.getByLabel('Код приглашения', { exact: true })).toHaveCount(0);
     await expect(a.page.getByRole('grid', { name: 'Доска для русских шашек, 8 на 8' })).toBeVisible(
       { timeout: 15_000 },
     );
@@ -269,6 +276,46 @@ test('real two-pupil Checkers, teacher controls, reconnect/history and all oppon
     expect(aHistory.matches[0]).toMatchObject({ status: 'finished', result: '0-1' });
     expect(bHistory.matches[0].id).toBe(aHistory.matches[0].id);
     expect(bHistory.matches[0].result).toBe('0-1');
+    // The roster receives one batch. Only the winner has a checkers ring.
+    const honorReads: string[] = [];
+    page.on('request', (req) => {
+      if (req.url().includes('avatar-honors?classroom=')) honorReads.push(req.url());
+    });
+    // The teacher left this same URL open on the Settings tab before the game.
+    // Re-enter the actual roster so its one-shot batch includes the final score.
+    await page.reload();
+    await page
+      .getByRole('navigation', { name: 'Разделы класса' })
+      .getByRole('button', { name: 'Ученики', exact: true })
+      .click();
+    const winner = page
+      .locator('.classroom-student-name')
+      .filter({ hasText: 'Второй игрок в шашки' });
+    await expect(winner.locator('.avatar-medals .honor-checkers')).toHaveCount(1, {
+      timeout: 10000,
+    });
+    await expect(
+      page
+        .locator('.classroom-student-name')
+        .filter({ hasText: 'Первый игрок в шашки' })
+        .locator('.avatar-medals'),
+    ).toHaveCount(0);
+    expect(honorReads).toHaveLength(1);
+    await winner.screenshot({ path: test.info().outputPath('class-winner.png') });
+    await openCheckersGame(page, 'Рейтинг педагога');
+    await page.getByRole('button', { name: 'Достижения', exact: true }).click();
+    const circle = page.getByLabel('Круг рейтинга');
+    await expect(circle).toHaveValue('platform');
+    await circle.selectOption('classroom');
+    const rooms = page.getByLabel('Класс для рейтинга');
+    await rooms.selectOption(aClass.id);
+    await expect(page.getByText('Вы участвуете как педагог.', { exact: false })).toBeVisible();
+    await expect(page.locator('.gp-table li .honor-checkers')).toHaveCount(1);
+    await page.screenshot({ path: test.info().outputPath('teacher-rank.png') });
+    await rooms.selectOption(bClass.id);
+    await expect(page.getByLabel('Класс для рейтинга')).toHaveValue(bClass.id);
+    await expect(page.locator('.gp-table li')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Закрыть рейтинг' }).click();
     const input = {
       scope: 'classroom',
       initialMs: 600000,
@@ -460,8 +507,11 @@ test('two real pupils finish normal Checkers games for both sides with honest re
           await actor.page.getByRole('button', { name: 'К приглашениям', exact: true }).click();
       }
       await a.page.getByLabel('Ваш цвет', { exact: true }).selectOption('white');
+      await a.page.getByText('Игра по коду', { exact: true }).click();
+      await b.page.getByText('Игра по коду', { exact: true }).click();
       await a.page.getByRole('button', { name: 'Создать приглашение', exact: true }).click();
       const code = (await a.page.getByLabel('Ваш код приглашения').innerText()).trim();
+      expect(code).toMatch(/^\d{4}$/);
       await b.page.getByLabel('Код приглашения', { exact: true }).fill(code);
       const acceptance = b.page.waitForResponse(
         (response) =>

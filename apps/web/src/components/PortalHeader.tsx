@@ -1,3 +1,4 @@
+import { AvatarMedals, useAvatarHonors } from '../games/AvatarHonors';
 import { useGameInvitations } from '../games/game-notifications';
 import { GameInvitationBadge } from '../games/GameInvitationBadge';
 import { usePresentation } from './PresentationPreferences';
@@ -220,6 +221,7 @@ export function PortalHeader({
   const avatarReturnFocus = useRef<HTMLElement | null>(null);
   const avatarActor: AvatarActor = { kind: seatLearner ? 'seat' : 'account', id: session.user.id };
   const avatarActorKey = `${avatarActor.kind}:${avatarActor.id}`;
+  const medals = useAvatarHonors(avatarActorKey);
   const gameInvitations = useGameInvitations();
   const gameCount = gameInvitations.incoming.length;
   const currentActorKey = useRef(avatarActorKey);
@@ -540,6 +542,7 @@ export function PortalHeader({
           >
             <span className="portal-user-avatar" aria-hidden="true">
               <AvatarVisual avatarDataUrl={effectiveAvatarUrl} initials={initials} />
+              <AvatarMedals awards={medals?.self} />
               {maxVerificationDue ? <span className="portal-attention-dot" /> : null}
             </span>
             <span className="portal-user-copy">
@@ -558,6 +561,7 @@ export function PortalHeader({
                 onClick={openAvatar}
               >
                 <AvatarVisual avatarDataUrl={effectiveAvatarUrl} initials={initials} />
+                <AvatarMedals awards={medals?.self} />
                 <span className="portal-account-avatar-edit" aria-hidden="true">
                   <PlusIcon />
                 </span>
@@ -748,6 +752,7 @@ export function PortalHeader({
               onClick={openAvatar}
             >
               <AvatarVisual avatarDataUrl={effectiveAvatarUrl} initials={initials} />
+              <AvatarMedals awards={medals?.self} />
             </button>
           </div>
           <span className="portal-sidebar-profile-copy">
