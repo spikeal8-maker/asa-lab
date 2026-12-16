@@ -1,3 +1,4 @@
+import { changed, readOnChange, readInbox } from './game-change';
 import {
   Body,
   Catch,
@@ -314,7 +315,13 @@ export class ChessNetworkController {
       reject(403, 'FORBIDDEN', 'Откройте уведомления на странице ASA Lab.');
     body(request.query ?? {}, []);
     const source = await this.source(request);
-    return this.run(() => this.service!.notifications(source));
+    if (request.headers['x-game-cards'] === 'wait')
+      return this.run(() => readInbox('chess', () => this.service!.notifications(source, true)));
+    return this.run(() =>
+      request.headers['x-game-cards'] === '1'
+        ? this.service!.notifications(source, true)
+        : this.service!.notifications(source),
+    );
   }
   @Post('chess/lobby')
   @Header('Cache-Control', 'private, no-store')
@@ -372,9 +379,11 @@ export class ChessNetworkController {
       typeof input['incrementMs'] !== 'number'
     )
       reject(400, 'INVALID_COMMAND', 'Некорректный вызов.');
-    return this.run(() =>
+    const result = await this.run(() =>
       this.service!.challenge(source, key(command), target, input as unknown as NetworkInviteInput),
     );
+    changed('chess:player:' + target);
+    return result;
   }
   @Post('chess/challenges/:inviteId/decline')
   async decline(
@@ -385,9 +394,11 @@ export class ChessNetworkController {
   ) {
     const source = await this.source(request);
     const input = body(raw, ['expectedVersion']);
-    return this.run(() =>
+    const result = await this.run(() =>
       this.service!.decline(source, key(command), id, version(input['expectedVersion'])),
     );
+    changed('chess:invitation:' + id);
+    return result;
   }
   @Get('chess/policy/:classroomId')
   @Header('Cache-Control', 'private, no-store')
@@ -451,7 +462,18 @@ export class ChessNetworkController {
   @Header('Cache-Control', 'private, no-store')
   async invite(@Req() request: FastifyRequest, @Param('code') code: string) {
     const source = await this.source(request);
-    return this.run(() => this.service!.getInvite(source, code));
+    const read = () => this.service!.getInvite(source, code);
+    if (request.headers?.['x-game-after'] !== 'open') return this.run(read);
+    return this.run(() =>
+      readOnChange(
+        'chess:invitation:' + code,
+        read,
+        ({ invite }) =>
+          invite.status === 'open' ? Math.min(10000, invite.expiresAt - Date.now()) : 0,
+        ({ invite }) =>
+          [invite.id, invite.pin].filter(Boolean).map((value) => 'chess:invitation:' + value),
+      ),
+    );
   }
   @Post('chess/invites/:code/accept')
   async accept(
@@ -462,7 +484,9 @@ export class ChessNetworkController {
   ) {
     const source = await this.source(request);
     body(raw, []);
-    return this.run(() => this.service!.accept(source, key(command), code));
+    const result = await this.run(() => this.service!.accept(source, key(command), code));
+    changed('chess:invitation:' + code);
+    return result;
   }
   @Post('chess/invites/:id/cancel')
   async cancel(
@@ -481,7 +505,17 @@ export class ChessNetworkController {
   @Header('Cache-Control', 'private, no-store')
   async match(@Req() request: FastifyRequest, @Param('id') id: string) {
     const source = await this.source(request);
-    return this.run(() => this.service!.getMatch(source, id));
+    const read = () => this.service!.getMatch(source, id);
+    const after = request.headers?.['x-game-after'];
+    if (!after) return this.run(read);
+    return this.run(() =>
+      readOnChange('chess:match:' + id, read, ({ match }) => {
+        if (match.status !== 'active' || String(match.version) !== after) return 0;
+        const left =
+          match.activeColor === 'white' ? match.whiteRemainingMs : match.blackRemainingMs;
+        return Math.max(100, Math.min(3500, left + 30));
+      }),
+    );
   }
   @Post('chess/matches/:id/commands')
   async action(
@@ -498,7 +532,7 @@ export class ChessNetworkController {
       (input['action'] === 'move' ? typeof input['uci'] !== 'string' : input['uci'] !== undefined)
     )
       reject(400, 'INVALID_COMMAND', 'Некорректная команда.');
-    return this.run(() =>
+    const result = await this.run(() =>
       this.service!.action(
         source,
         key(command),
@@ -508,6 +542,8 @@ export class ChessNetworkController {
         input['uci'] as string | undefined,
       ),
     );
+    changed('chess:match:' + id);
+    return result;
   }
   @Get('chess/history')
   @Header('Cache-Control', 'private, no-store')

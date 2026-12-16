@@ -111,3 +111,26 @@ it('suspends background matches and resumes once on becoming visible', async () 
     vi.unstubAllGlobals();
   }
 });
+
+it('recovers once on reconnection without restarting healthy reads', async () => {
+  vi.useFakeTimers();
+  const defaultView = new EventTarget();
+  const doc = Object.assign(new EventTarget(), { hidden: false, defaultView });
+  vi.stubGlobal('document', doc);
+  try {
+    const request = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    const stop = startLivePoll(request, 30000, vi.fn(), true);
+    await vi.advanceTimersByTimeAsync(1);
+    for (let n = 0; n < 9; n++) defaultView.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(501);
+    expect(request).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(6000);
+    defaultView.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(600);
+    expect(request).toHaveBeenCalledTimes(2);
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

@@ -1,3 +1,4 @@
+import type { ChessNetworkLobby } from '@asa-lab/contracts';
 import type { GameKey } from './game-catalog';
 import { useEffect, useSyncExternalStore } from 'react';
 import { call } from '../api-call';
@@ -10,6 +11,7 @@ import {
 import { observeGameNotificationActivity } from './game-notification-tabs';
 
 interface Invitation {
+  card?: ChessNetworkLobby['incoming'][number];
   game?: GameKey;
   id: string;
   expiresAt: number;
@@ -38,6 +40,7 @@ let audio: AudioContext | undefined;
 interface NotificationOwner {
   actor: string;
   subscribers: number;
+  resolved: string[];
   setBackground(background: boolean): void;
   stop(): void;
 }
@@ -102,7 +105,10 @@ function claimBatch(playerId: string, incoming: Invitation[]): Invitation[] {
   ];
   const seen = new Set(active.map(invitationKey));
   const fresh = incoming.filter((item) => !seen.has(invitationKey(item)));
-  const next = [...active, ...fresh].slice(-256);
+  // Never persist the private acceptance token or another user's card.
+  const next = [...active, ...fresh]
+    .slice(-256)
+    .map(({ game, id, expiresAt }) => ({ game: game ?? 'chess', id, expiresAt }));
   memory.set(key, next);
   try {
     localStorage.setItem(key, JSON.stringify(next));
@@ -115,6 +121,13 @@ export function claimNewInvitations(playerId: string, incoming: Invitation[]): b
   return claimBatch(playerId, incoming).length > 0;
 }
 
+export function resolveCall(game: GameKey, id: string) {
+  if (owner) owner.resolved = [...owner.resolved.slice(-15), game + id];
+  publish({
+    ...snapshot,
+    incoming: snapshot.incoming.filter((item) => item.game !== game || item.id !== id),
+  });
+}
 export function useGameInvitations(): Snapshot {
   return useSyncExternalStore(
     subscribe,
@@ -134,6 +147,7 @@ function createOwner(actor: string): NotificationOwner {
     const version = ++deliveryVersion;
     // Each tab uses its own HTTP response. Only the existing sound-delivery
     // receipts are shared, keyed by the server playerId rather than App actor.
+    incoming = incoming.filter((item) => !entry.resolved.includes(item.game + item.id));
     publish({ ...snapshot, actor, incoming });
     if (!playerId || !incoming.length) return;
     const alert = () => {
@@ -158,12 +172,14 @@ function createOwner(actor: string): NotificationOwner {
     } else alert();
   };
   const coordinator = startGameNotificationCoordinator({
-    request: (game, signal) =>
+    watch: (game) => location.hash === '#/games' || location.hash.startsWith('#/' + game + '/'),
+    request: (game, signal, watch) =>
       call<GameNotificationInbox>(`/api/games/${game}/notifications`, {
         method: 'GET',
-        headers: { 'x-game-presence': '1' },
+        headers: { 'x-game-presence': '1', 'x-game-cards': watch ? 'wait' : '1' },
         cache: 'no-store',
-        priority: 'low',
+        // Leave a background slot for assignment counts even with both games open.
+        priority: watch && game === 'chess' ? 'auto' : 'low',
         signal,
       }),
     publish: deliver,
@@ -174,11 +190,13 @@ function createOwner(actor: string): NotificationOwner {
     activity = next;
     updateCadence();
   });
+  window.addEventListener('hashchange', coordinator.enterGames);
   window.addEventListener('pointerdown', unlockAudio);
   window.addEventListener('keydown', unlockAudio);
   const entry: NotificationOwner = {
     actor,
     subscribers: 0,
+    resolved: [],
     setBackground(next) {
       background = next;
       updateCadence();
@@ -188,6 +206,7 @@ function createOwner(actor: string): NotificationOwner {
       lifetime.abort();
       coordinator.stop();
       unobserve();
+      window.removeEventListener('hashchange', coordinator.enterGames);
       window.removeEventListener('pointerdown', unlockAudio);
       window.removeEventListener('keydown', unlockAudio);
       if (owner === entry) {

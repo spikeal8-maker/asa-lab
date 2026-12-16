@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   claimNewInvitations,
+  resolveCall,
   useGameInvitations,
   usePortalGameNotifications,
 } from './game-notifications';
@@ -72,6 +73,27 @@ function pendingResult() {
 }
 
 describe('game invitation delivery', () => {
+  it('persists only delivery ids, never the challenge or player identity', () => {
+    let last = '';
+    vi.stubGlobal('localStorage', {
+      getItem: () => null,
+      setItem: (_: string, s: string) => {
+        last = s;
+      },
+    });
+    const item = {
+      id: 'once',
+      expiresAt: Date.now() + 60000,
+      game: 'chess' as const,
+      card: { invite: { code: 'token' }, from: { displayAlias: 'private' } },
+    };
+    expect(
+      claimNewInvitations('local-test', [
+        item as unknown as Parameters<typeof claimNewInvitations>[1][number],
+      ]),
+    ).toBe(true);
+    expect(JSON.parse(last)).toEqual([{ id: item.id, game: 'chess', expiresAt: item.expiresAt }]);
+  });
   it('deduplicates polling, reloads and different tabs through persistent player-specific delivery ids', () => {
     const data = new Map<string, string>();
     vi.stubGlobal('localStorage', {
@@ -127,6 +149,49 @@ describe('game invitation delivery', () => {
 });
 
 describe('notification hook lifecycle', () => {
+  it('starts a single immediate watch when navigating to games, even on repeated hash changes', async () => {
+    const old = location.href;
+    try {
+      await renderPortal('account:upgrade');
+      await advance(0);
+      history.replaceState(null, '', '#/games');
+      for (let n = 0; n < 10; n++) {
+        window.dispatchEvent(new Event('hashchange'));
+        await advance(50);
+      }
+      expect(request).toHaveBeenCalledTimes(4);
+      expect(request.mock.calls[2]![1].headers).toHaveProperty('x-game-cards', 'wait');
+    } finally {
+      history.replaceState(null, '', old);
+    }
+  });
+  it('keeps presence on a 30s cadence after a held response and never revives a resolved card', async () => {
+    const old = location.href;
+    history.replaceState(null, '', '#/games');
+    try {
+      const later = pendingResult();
+      request
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          data: { playerId: 'player-a', incoming: [{ id: 'one', expiresAt: Date.now() + 60000 }] },
+        })
+        .mockReturnValueOnce(later.promise);
+      await renderPortal('account:live');
+      await advance(0);
+      expect(request.mock.calls[0]![1].headers).toHaveProperty('x-game-cards', 'wait');
+      await act(async () => resolveCall('chess', 'one'));
+      await advance(26000);
+      later.resolve({ ok: true, status: 200, data: { playerId: 'player-a', incoming: [] } });
+      await advance(0);
+      expect(JSON.parse(container!.textContent!).incoming).toEqual([]);
+      expect(request).toHaveBeenCalledTimes(2);
+      await advance(4000);
+      expect(request).toHaveBeenCalledTimes(4);
+    } finally {
+      history.replaceState(null, '', old);
+    }
+  });
   it('keeps the same 30s cadence inside and outside an editor', async () => {
     await renderPortal('account:electronics', true);
     await advance(0);
@@ -152,7 +217,7 @@ describe('notification hook lifecycle', () => {
     for (const [, init] of request.mock.calls)
       expect(init).toEqual({
         method: 'GET',
-        headers: { 'x-game-presence': '1' },
+        headers: { 'x-game-presence': '1', 'x-game-cards': '1' },
         cache: 'no-store',
         priority: 'low',
         signal: expect.any(AbortSignal),

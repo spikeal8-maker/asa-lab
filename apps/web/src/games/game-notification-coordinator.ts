@@ -1,5 +1,8 @@
+import type { ChessNetworkLobby } from '@asa-lab/contracts';
 import { lifecycleCancellation } from '../auth-request';
 import type { GameKey } from './game-catalog';
+
+type CallCard = ChessNetworkLobby['incoming'][number];
 
 // Invitations live for 30 minutes; successful 30s polls also keep the server's
 // 45s presence lease alive in a visible window that is not being used.
@@ -10,6 +13,7 @@ export const GAME_NOTIFICATION_BACKOFF_MAX_MS = 60_000;
 export type GameNotificationActivity = 'active' | 'background' | 'paused';
 
 export interface GameInvitation {
+  card?: CallCard;
   game: GameKey;
   id: string;
   expiresAt: number;
@@ -17,7 +21,7 @@ export interface GameInvitation {
 
 export interface GameNotificationInbox {
   playerId: string;
-  incoming: { id: string; expiresAt: number }[];
+  incoming: { id: string; expiresAt: number; card?: CallCard }[];
 }
 
 export type GameNotificationResult =
@@ -37,7 +41,8 @@ interface Clock {
 }
 
 export interface GameNotificationCoordinatorOptions {
-  request(game: GameKey, signal: AbortSignal): Promise<GameNotificationResult>;
+  watch?(game: GameKey): boolean;
+  request(game: GameKey, signal: AbortSignal, watch?: boolean): Promise<GameNotificationResult>;
   publish(snapshot: GameNotificationSnapshot): void;
   activity?: GameNotificationActivity;
   random?: () => number;
@@ -57,6 +62,7 @@ interface Channel {
   failures: number;
   retryAt: number;
   settledAt?: number;
+  watchedAt?: number;
   timer: Timer | undefined;
   flight: Flight | undefined;
 }
@@ -68,6 +74,7 @@ interface Channel {
  * AbortSignal. Its result can never publish or create another timer after stop.
  */
 export function startGameNotificationCoordinator(options: GameNotificationCoordinatorOptions): {
+  enterGames(): void;
   setActivity(activity: GameNotificationActivity): void;
   stop(): void;
 } {
@@ -199,7 +206,16 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
           item.expiresAt > clock.now(),
       )
       .slice(0, 8)
-      .map((item) => ({ game: channel.game, id: item.id, expiresAt: item.expiresAt }));
+      .map((item) => ({
+        game: channel.game,
+        id: item.id,
+        expiresAt: item.expiresAt,
+        ...(item.card?.invite?.id === item.id &&
+        item.card.from &&
+        typeof item.card.invite.code === 'string'
+          ? { card: item.card }
+          : {}),
+      }));
     publish();
   }
 
@@ -231,20 +247,31 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
       timedOut: false,
     };
     channel.flight = flight;
-    flight.deadline = clock.setTimeout(() => {
-      flight.deadline = undefined;
-      if (stopped || flight.cancelled) return;
-      flight.timedOut = true;
-      failed(channel, 0);
-      flight.controller.abort(
-        new DOMException('Notification request deadline exceeded', 'TimeoutError'),
-      );
-    }, GAME_NOTIFICATION_TIMEOUT_MS);
+    const watch = !channel.incoming.length && options.watch?.(channel.game);
+    const started = clock.now();
+    if (watch) channel.watchedAt = started;
+    flight.deadline = clock.setTimeout(
+      () => {
+        flight.deadline = undefined;
+        if (stopped || flight.cancelled) return;
+        flight.timedOut = true;
+        failed(channel, 0);
+        flight.controller.abort(
+          new DOMException('Notification request deadline exceeded', 'TimeoutError'),
+        );
+      },
+      watch ? 34000 : GAME_NOTIFICATION_TIMEOUT_MS,
+    );
     try {
-      const result = await options.request(channel.game, flight.controller.signal);
+      const result = await options.request(channel.game, flight.controller.signal, watch);
       if (stopped || flight.cancelled || flight.timedOut) return;
-      if (result.ok) succeeded(channel, result.data);
-      else if (result.error.code === 'request_cancelled' || result.error.code === 'auth_cancelled')
+      if (result.ok) {
+        succeeded(channel, result.data);
+        if (watch && !channel.failures) channel.settledAt = started;
+      } else if (
+        result.error.code === 'request_cancelled' ||
+        result.error.code === 'auth_cancelled'
+      )
         cancelledScope();
       else failed(channel, result.status, result.error.retryAfterMs);
     } catch {
@@ -258,6 +285,21 @@ export function startGameNotificationCoordinator(options: GameNotificationCoordi
 
   channels.forEach(schedule);
   return {
+    // At most one upgrade on entering the games area. Navigation must not
+    // restart a watch, overlap a transport, or bypass a server backoff.
+    enterGames() {
+      for (const channel of channels) {
+        if (
+          !channel.flight &&
+          !channel.incoming.length &&
+          options.watch?.(channel.game) &&
+          clock.now() - (channel.watchedAt ?? -Infinity) >= GAME_NOTIFICATION_INTERVAL_MS
+        ) {
+          delete channel.settledAt;
+          schedule(channel);
+        }
+      }
+    },
     setActivity(nextActivity) {
       if (stopped || nextActivity === activity) return;
       activity = nextActivity;

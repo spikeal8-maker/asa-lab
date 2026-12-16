@@ -1,3 +1,4 @@
+import { playerName } from './player-name';
 import { useEffect, useState, useRef } from 'react';
 import { call } from '../api-call';
 import type { ChessNetworkScope, ChessNetworkAccess } from '@asa-lab/contracts';
@@ -208,7 +209,7 @@ export function Results({
           <span className="gp-place">{i + 1}</span>
           <MedalAvatar player={r} />
           <strong>
-            {r.avatarOnly ? (r.me ? 'Вы' : 'Игрок') : r.alias + (r.me ? ' · Вы' : '')}
+            {r.avatarOnly ? (r.me ? 'Вы' : 'Игрок') : playerName(r.alias) + (r.me ? ' · Вы' : '')}
             {mode === 'bots' && <small>Побед {r.wins}</small>}
           </strong>
           <b>{mode === 'time' ? seconds(r.score ?? 0) : r.score}</b>
@@ -216,7 +217,7 @@ export function Results({
             <button
               type="button"
               className="gp-row-open"
-              aria-label={'Место ' + (i + 1) + (r.avatarOnly ? '' : ' · ' + r.alias)}
+              aria-label={'Место ' + (i + 1) + (r.avatarOnly ? '' : ' · ' + playerName(r.alias))}
               onClick={() => onSelect(i)}
             />
           )}
@@ -420,19 +421,27 @@ export function HomeLeaders({
   );
 }
 
-function NicknameForm({ card, scores }: { card: Leader; scores: Board }) {
+export function NicknameForm({
+  card,
+  game,
+  saved,
+}: {
+  card: { alias: string; custom?: boolean | undefined };
+  game: string;
+  saved: (name: string) => void;
+}) {
   const [name, setName] = useState(card.custom ? card.alias : '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function save() {
     if (busy) return;
     setBusy(true);
-    const response = await call('/api/games/profile/' + scores.game.split('-')[0], {
+    const response = await call('/api/games/profile/' + game.split('-')[0], {
       method: 'PUT',
       body: JSON.stringify({ nickname: name.trim() }),
     });
     if (response.ok) {
-      scores.reload();
+      saved(name.trim());
     } else {
       setError(
         response.status === 403
@@ -453,7 +462,7 @@ function NicknameForm({ card, scores }: { card: Leader; scores: Board }) {
       <label>
         Ник для этой игры
         <input
-          placeholder={card.alias}
+          placeholder={playerName(card.alias)}
           value={name}
           onChange={(e) => setName(e.target.value)}
           minLength={2}
@@ -537,10 +546,14 @@ export function Podium({
               type="button"
               key={i}
               className="gp-winner"
-              title={(r.avatarOnly ? 'Место ' + (i + 1) : r.alias) + ' · ' + value(r)}
+              title={(r.avatarOnly ? 'Место ' + (i + 1) : playerName(r.alias)) + ' · ' + value(r)}
               onClick={() => open(i)}
               aria-label={
-                'Место ' + (i + 1) + (r.avatarOnly ? '' : ' · ' + r.alias) + ' · ' + value(r)
+                'Место ' +
+                (i + 1) +
+                (r.avatarOnly ? '' : ' · ' + playerName(r.alias)) +
+                ' · ' +
+                value(r)
               }
             >
               <span>
@@ -602,7 +615,7 @@ export function Podium({
           >
             <MedalAvatar player={self} />
             <span>
-              <strong>{self.avatarOnly ? 'Вы' : self.alias}</strong>
+              <strong>{self.avatarOnly ? 'Вы' : playerName(self.alias)}</strong>
               <small>
                 {self.rank ? 'Место ' + self.rank : 'Мой профиль'} {self.editable ? '✎' : ''}
               </small>
@@ -639,7 +652,7 @@ export function Podium({
               ×
             </button>
             <MedalAvatar player={card} />
-            <h2>{card.avatarOnly ? (card.me ? 'Вы' : 'Игрок') : card.alias}</h2>
+            <h2>{card.avatarOnly ? (card.me ? 'Вы' : 'Игрок') : playerName(card.alias)}</h2>
             <p>
               {title} · {scores.days} дней
             </p>
@@ -673,7 +686,9 @@ export function Podium({
                 </div>
               </div>
             )}
-            {card.me && self?.editable && <NicknameForm card={self} scores={scores} />}
+            {card.me && self?.editable && (
+              <NicknameForm card={self} game={scores.game} saved={scores.reload} />
+            )}
           </>
         )}
       </dialog>

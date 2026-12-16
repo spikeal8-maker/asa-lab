@@ -1,5 +1,6 @@
 import { CheckersMoveChoice } from './CheckersMoveChoice';
 import {
+  applyCheckersGameMove,
   generateLegalCheckersMoves,
   validateCheckersDocument,
   type CheckersLegalMove,
@@ -18,12 +19,14 @@ export function CheckersNetworkBoard({
 }: {
   match: CheckersNetworkMatch;
   disabled: boolean;
-  onMove(path: readonly string[]): void;
+  onMove(path: readonly string[]): void | Promise<void>;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
+  const [preview, setPreview] = useState<(CheckersLegalMove & { version: number }) | null>(null);
   const [choices, setChoices] = useState<CheckersLegalMove[]>([]);
   useEffect(() => {
     setSelected(null);
+    setPreview(null);
     setChoices([]);
   }, [match.id, match.version]);
   const parsed = useMemo(() => validateCheckersDocument(match.position), [match.position]);
@@ -33,7 +36,9 @@ export function CheckersNetworkBoard({
   const selectedMoves = legal.filter((move) => move.pieceId === selected);
   function play(move: CheckersLegalMove) {
     if (!disabled) {
-      onMove(move.path);
+      setSelected(null);
+      setPreview({ ...move, version: match.version });
+      void Promise.resolve(onMove(move.path)).finally(() => setPreview(null));
       setChoices([]);
     }
   }
@@ -54,11 +59,16 @@ export function CheckersNetworkBoard({
     setSelected(piece?.id ?? null);
     setChoices([]);
   }
-  const last = document.moveHistory.at(-1);
+  const moved =
+    preview?.version === match.version
+      ? applyCheckersGameMove(document, { pieceId: preview.pieceId, path: preview.path })
+      : null;
+  const shown = moved?.ok ? moved.value : document;
+  const last = shown.moveHistory.at(-1);
   return (
     <div className="checkers-network-board">
       <CheckersBoardV2
-        pieces={document.pieces}
+        pieces={shown.pieces}
         orientation={match.viewerColor === 'white' ? 'light' : 'dark'}
         selectedPieceId={selected}
         movablePieceIds={legal.map((move) => move.pieceId)}

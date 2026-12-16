@@ -106,12 +106,17 @@ export class ChessNetworkService {
       this.consumeRead(tx.actorId);
       if (owner !== undefined && tx.owner !== owner)
         throw new ChessNetworkError('UNAUTHORIZED', 'Сменился игрок.', 401);
-      const value = await tx.query<{ player: ChessNetworkAccess['player']; access: PrivateAccess }>(
-        "SELECT games.chess_read('access') data",
+      const value = await tx.query<{
+        player: ChessNetworkAccess['player'];
+        editable: boolean;
+        access: PrivateAccess;
+      }>(
+        "SELECT games.chess_read('access') || jsonb_build_object('editable',games.may_edit_nick()) data",
       );
       const scopes: ChessNetworkScope[] = ['classroom', 'school', 'platform'];
       return {
         player: value.player,
+        editable: value.editable,
         allowed: value.access.allowed,
         reason: value.access.reason,
         scopes: value.access.allowed
@@ -231,10 +236,15 @@ export class ChessNetworkService {
   }
   async notifications(
     source: ChessNetworkSource,
+    withCards = false,
   ): Promise<{ playerId: string; incoming: { id: string; expiresAt: number }[] }> {
     return this.repository.transaction(source, async (tx) => {
       this.consumeRead(tx.actorId);
-      return tx.query('SELECT games.chess_notifications() data');
+      return tx.query(
+        withCards
+          ? "SELECT games.inbox_cards('chess') data"
+          : 'SELECT games.chess_notifications() data',
+      );
     });
   }
   async lobby(source: ChessNetworkSource, scope: ChessNetworkScope): Promise<ChessNetworkLobby> {

@@ -1,4 +1,7 @@
-import { Champions, HonorRings, useMatchHonors, honorLabel } from './Champions';
+import { playerName } from './player-name';
+import { resolveCall, useGameInvitations } from './game-notifications';
+import { takeMatch } from './invitation-route';
+import { NicknameForm, Champions, HonorRings, useMatchHonors, honorLabel } from './Champions';
 import type { ApiResult } from '../api-call';
 import type { ChessNetworkMatch, CheckersNetworkPosition } from '@asa-lab/contracts';
 export type NetworkMove = string | readonly string[];
@@ -22,8 +25,8 @@ export interface NetworkGameApi {
       nextCursor: string | null;
     }>
   >;
-  match(id: string): Promise<ApiResult<{ match: NetworkGameMatch }>>;
-  invite(code: string): Promise<ApiResult<{ invite: ChessNetworkInvite }>>;
+  match(id: string, after?: number): Promise<ApiResult<{ match: NetworkGameMatch }>>;
+  invite(code: string, after?: 'open'): Promise<ApiResult<{ invite: ChessNetworkInvite }>>;
   create(input: {
     scope: ChessNetworkScope;
     initialMs: number;
@@ -86,7 +89,7 @@ function LobbyAvatar({
     <img
       className="asa-network-avatar"
       src={player.avatarUrl || defaultAvatarForAccount(player.playerId).src}
-      alt={`Аватар ${player.displayAlias}`}
+      alt={`Аватар ${playerName(player.displayAlias)}`}
       width={44}
       height={44}
       loading="lazy"
@@ -146,6 +149,34 @@ export function isNewNetworkVictory(
   );
 }
 
+function PlayerClock({
+  match,
+  color,
+  receivedAt,
+}: {
+  match: NetworkGameMatch;
+  color: 'white' | 'black';
+  receivedAt: number;
+}) {
+  const running = match.status === 'active' && match.activeColor === color;
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => tick((v) => v + 1), 250);
+    return () => window.clearInterval(timer);
+  }, [running]);
+  const remaining = Math.max(
+    0,
+    (color === 'white' ? match.whiteRemainingMs : match.blackRemainingMs) -
+      (running ? Math.max(0, performance.now() - receivedAt) : 0),
+  );
+  return (
+    <time aria-label={color === 'white' ? 'Время белых' : 'Время чёрных'}>
+      {formatChessClock(remaining)}
+    </time>
+  );
+}
+
 export function CasualNetworkLobby({
   user,
   onExit,
@@ -165,7 +196,7 @@ export function CasualNetworkLobby({
   renderBoard(props: {
     match: NetworkGameMatch;
     disabled: boolean;
-    onMove(move: NetworkMove): void;
+    onMove(move: NetworkMove): Promise<void>;
   }): ReactNode;
   renderMatchHeader?(props: {
     title: string;
@@ -175,6 +206,9 @@ export function CasualNetworkLobby({
     onHome(): void;
   }): ReactNode;
 }) {
+  const gameKey = gameLabel === 'Шахматы' ? 'chess' : 'checkers';
+  const hints = useGameInvitations();
+  const [editing, setEditing] = useState(false);
   const [access, setAccess] = useState<ChessNetworkAccess | null>(null);
   const [history, setHistory] = useState<NetworkGameMatch[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -187,7 +221,7 @@ export function CasualNetworkLobby({
   const [lobbyError, setLobbyError] = useState(false);
   const [lobbyRevision, setLobbyRevision] = useState(0);
   const [query, setQuery] = useState('');
-  const [scope, setScope] = useState<ChessNetworkScope>('classroom');
+  const [scope, setScope] = useState<ChessNetworkScope>('platform');
   const [time, setTime] = useState(2);
   const [color, setColor] = useState<'white' | 'black' | 'random'>('random');
   const [code, setCode] = useState('');
@@ -196,7 +230,7 @@ export function CasualNetworkLobby({
   const [busy, setBusy] = useState(false);
   const [connected, setConnected] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [clockTick, setClockTick] = useState(0);
+
   const [victoryEffect, setVictoryEffect] = useState<string | null>(null);
   const observedMatch = useRef<NetworkGameMatch | null>(null);
   const celebrated = useRef(new Set<string>());
@@ -280,6 +314,16 @@ export function CasualNetworkLobby({
         if (!isCurrent()) return;
         if (result.ok) {
           setAccess(result.data);
+          if (result.data.allowed && bootstrapPending.current && !activeMatch.current) {
+            const ready = takeMatch(gameKey, result.data.player.playerId);
+            if (ready) {
+              bootstrapPending.current = false;
+              adopt(ready);
+              setConnected(true);
+              setLoading(false);
+              historyFailed.current = false;
+            }
+          }
           setScope((current) =>
             result.data.scopes.includes(current) ? current : (result.data.scopes[0] ?? 'classroom'),
           );
@@ -288,9 +332,9 @@ export function CasualNetworkLobby({
         if (!isCurrent()) return;
         if (!activeMatch.current) setConnected(result.ok && !historyFailed.current);
         setLoading(false);
-        return result.ok;
+        return result.ok && !historyFailed.current;
       },
-      10_000,
+      30_000,
       () => {
         setConnected(false);
         setLoading(false);
@@ -303,8 +347,7 @@ export function CasualNetworkLobby({
       historyGeneration.current++;
       historyPending.current = false;
     };
-  }, [refreshHistory, retryAccess]);
-  const gameKey = gameLabel === 'Шахматы' ? 'chess' : 'checkers';
+  }, [refreshHistory, retryAccess, gameKey, adopt]);
   const matchId = match?.id;
   const honors = useMatchHonors(gameKey, match?.status === 'active' ? matchId : undefined);
   const matchStatus = match?.status;
@@ -342,14 +385,18 @@ export function CasualNetworkLobby({
     if (!matchId || matchStatus !== 'active') return;
     return startLivePoll(
       async (isCurrent) => {
-        const result = await api.match(matchId);
+        const previous = currentMatch.current;
+        const result = await api.match(matchId, previous?.version);
         if (!isCurrent()) return;
+        if (!result.ok && (commandPending.current || currentMatch.current !== previous))
+          return false;
         setConnected(result.ok);
         if (result.ok) adopt(result.data.match);
         return result.ok;
       },
       800,
       () => setConnected(false),
+      true,
       true,
     );
   }, [matchId, matchStatus, adopt]);
@@ -359,7 +406,7 @@ export function CasualNetworkLobby({
     if (!inviteCode || inviteStatus !== 'open' || matchId) return;
     return startLivePoll(
       async (isCurrent) => {
-        const result = await api.invite(inviteCode);
+        const result = await api.invite(inviteCode, 'open');
         if (!isCurrent()) return;
         setConnected(result.ok);
         if (!result.ok) return false;
@@ -385,19 +432,15 @@ export function CasualNetworkLobby({
         }
         return true;
       },
-      10_000,
+      10000,
       () => setConnected(false),
+      true,
       true,
     );
   }, [inviteCode, inviteStatus, matchId, adopt]);
   useEffect(() => {
     if (matchStatus && matchStatus !== 'active') void refreshHistory();
   }, [matchId, matchStatus, refreshHistory]);
-  useEffect(() => {
-    if (matchStatus !== 'active') return;
-    const timer = window.setInterval(() => setClockTick((value) => value + 1), 200);
-    return () => window.clearInterval(timer);
-  }, [matchStatus]);
   useEffect(() => {
     setQuery('');
     setLobby(null);
@@ -425,13 +468,32 @@ export function CasualNetworkLobby({
       true,
     );
   }, [scope, access?.allowed, access?.scopes?.join(','), matchId, user.id, lobbyRevision]);
+  const incoming = Array.from(
+    new Map(
+      [
+        ...hints.incoming.filter((x) => x.game === gameKey && x.card).map((x) => x.card!),
+        ...(lobby?.incoming ?? []),
+      ].map((item) => [item.invite.id, item]),
+    ).values(),
+  );
+  const ownName = access
+    ? playerName(
+        access.player.displayAlias,
+        user.identityKind === 'student' ? undefined : user.displayName,
+      )
+    : 'Вы';
+  const labelFor = (p: { playerId: string; displayAlias: string }) =>
+    p.playerId === viewerPlayerId ? ownName : playerName(p.displayAlias);
   const waiting = invite?.status === 'open' || !!lobby?.outgoing.length;
   const search = query.trim().toLocaleLowerCase('ru').replaceAll('ё', 'е');
   const peers =
     lobby?.players.filter(
       (player) =>
-        !lobby.incoming.some((item) => item.from.playerId === player.playerId) &&
-        player.displayAlias.toLocaleLowerCase('ru').replaceAll('ё', 'е').includes(search),
+        !incoming.some((item) => item.from.playerId === player.playerId) &&
+        playerName(player.displayAlias)
+          .toLocaleLowerCase('ru')
+          .replaceAll('ё', 'е')
+          .includes(search),
     ) ?? [];
   const canMove = Boolean(
     access?.allowed &&
@@ -493,11 +555,11 @@ export function CasualNetworkLobby({
       commandPending.current = false;
       if (mounted.current) {
         setBusy(false);
-        setLobbyRevision((value) => value + 1);
+        if (!matchId && !activeMatch.current) setLobbyRevision((value) => value + 1);
       }
     }
   }
-  function play(move: NetworkMove): void {
+  async function play(move: NetworkMove): Promise<void> {
     if (
       !canMove ||
       !match ||
@@ -505,7 +567,7 @@ export function CasualNetworkLobby({
       currentMatch.current.status !== 'active'
     )
       return;
-    void command(() => api.action(match.id, match.version, 'move', move));
+    await command(() => api.action(match.id, match.version, 'move', move));
   }
   function control(action: ChessNetworkAction): void {
     if (
@@ -520,15 +582,6 @@ export function CasualNetworkLobby({
   function player(color: 'white' | 'black') {
     if (!match) return null;
     const sports = honors?.[color] ?? [];
-    // Smooth display between authoritative snapshots; no client-authored timeout/result.
-    const elapsed =
-      match.status === 'active' ? Math.max(0, performance.now() - receivedAt.current) : 0;
-    void clockTick;
-    const remaining = Math.max(
-      0,
-      (color === 'white' ? match.whiteRemainingMs : match.blackRemainingMs) -
-        (match.activeColor === color ? elapsed : 0),
-    );
     return (
       <div
         className={`asa-live-player ${match.activeColor === color && match.status === 'active' ? 'active' : ''}`}
@@ -555,7 +608,7 @@ export function CasualNetworkLobby({
         </span>
         <span>
           <strong>
-            {match[color].displayAlias}
+            {labelFor(match[color])}
             {color === match.viewerColor ? ' · Вы' : ''}
           </strong>
           <small>{color === 'white' ? 'Белые' : 'Чёрные'}</small>
@@ -574,9 +627,7 @@ export function CasualNetworkLobby({
             </span>
           )}
         </span>
-        <time aria-label={color === 'white' ? 'Время белых' : 'Время чёрных'}>
-          {formatChessClock(remaining)}
-        </time>
+        <PlayerClock match={match} color={color} receivedAt={receivedAt.current} />
       </div>
     );
   }
@@ -725,15 +776,15 @@ export function CasualNetworkLobby({
         </div>
       ) : (
         <div className="asa-network-lobby">
-          {access?.allowed && lobby && (lobby.incoming.length > 0 || lobby.outgoing.length > 0) && (
+          {access?.allowed && (incoming.length > 0 || !!lobby?.outgoing.length) && (
             <div className="network-calls">
-              {lobby.incoming.length > 0 && (
+              {incoming.length > 0 && (
                 <section className="asa-network-incoming" aria-label="Входящие вызовы">
                   <h3>Вас приглашают</h3>
-                  {lobby.incoming.map((item) => (
+                  {incoming.map((item) => (
                     <article key={item.invite.id} data-invite-id={item.invite.id}>
                       <LobbyAvatar player={item.from} />
-                      <strong>{item.from.displayAlias}</strong>
+                      <strong>{playerName(item.from.displayAlias)}</strong>
                       <small>
                         {SCOPE_LABEL[item.invite.scope]} · {item.invite.initialMs / 60000}+
                         {item.invite.incrementMs / 1000}
@@ -741,8 +792,14 @@ export function CasualNetworkLobby({
                       <div>
                         <button
                           type="button"
-                          disabled={busy || lobby.available === false}
-                          onClick={() => void command(() => api.accept(item.invite.code), true)}
+                          disabled={busy || lobby?.available === false}
+                          onClick={() =>
+                            void command(async () => {
+                              const result = await api.accept(item.invite.code);
+                              if (result.ok) resolveCall(gameKey, item.invite.id);
+                              return result;
+                            }, true)
+                          }
                         >
                           Принять вызов
                         </button>
@@ -750,7 +807,11 @@ export function CasualNetworkLobby({
                           type="button"
                           disabled={busy}
                           onClick={() =>
-                            void command(() => api.decline(item.invite.id, item.invite.version))
+                            void command(async () => {
+                              const result = await api.decline(item.invite.id, item.invite.version);
+                              if (result.ok) resolveCall(gameKey, item.invite.id);
+                              return result;
+                            })
                           }
                         >
                           Отклонить
@@ -760,13 +821,13 @@ export function CasualNetworkLobby({
                   ))}
                 </section>
               )}
-              {lobby.outgoing.length > 0 && (
+              {!!lobby?.outgoing.length && (
                 <section className="asa-network-incoming" aria-label="Отправленные вызовы">
                   <h3>Ожидаем ответа</h3>
                   {lobby.outgoing.map((item) => (
                     <article key={item.invite.id}>
                       <LobbyAvatar player={item.to} />
-                      <strong>{item.to.displayAlias}</strong>
+                      <strong>{playerName(item.to.displayAlias)}</strong>
                       <small>{SCOPE_LABEL[item.invite.scope]}</small>
                       <div>
                         <button
@@ -895,13 +956,17 @@ export function CasualNetworkLobby({
                     </select>
                   </label>
                 </div>
-                {!waiting && !lobby?.incoming.length && lobby?.available !== false && (
+                {!waiting && !incoming.length && lobby?.available !== false && (
                   <details
                     className="asa-network-code-entry"
                     open={friendOpen}
                     onToggle={(e) => setFriendOpen(e.currentTarget.open)}
                   >
                     <summary>Игра по коду</summary>
+                    <p>
+                      Если друга нет в списке, создайте код и сообщите ему четыре цифры. Для прямого
+                      вызова код не нужен.
+                    </p>
                     <div className="network-pin">
                       <button
                         type="button"
@@ -962,13 +1027,42 @@ export function CasualNetworkLobby({
                 )}
               </div>
               <p>
-                Вы играете как <strong>{access.player.displayAlias}</strong>.{' '}
+                Ваше имя здесь — <strong>{ownName}</strong>.{' '}
+                {access.editable && (
+                  <button
+                    type="button"
+                    className="network-edit-name"
+                    onClick={() => setEditing((v) => !v)}
+                  >
+                    {editing ? 'Закрыть' : 'Изменить ник'}
+                  </button>
+                )}{' '}
                 {scope === 'platform'
                   ? 'Можно пригласить любого доступного игрока.'
                   : scope === 'school'
                     ? 'В списке игроки вашей школы.'
                     : 'В списке ученики и педагоги из ваших классов.'}
               </p>
+              {editing && access.editable && (
+                <NicknameForm
+                  card={{
+                    alias: ownName,
+                    custom: !/^Игрок [0-9a-f]{6}$/i.test(access.player.displayAlias),
+                  }}
+                  game={gameKey}
+                  saved={(name) => {
+                    setEditing(false);
+                    setAccess({
+                      ...access,
+                      player: {
+                        ...access.player,
+                        displayAlias: name || 'Игрок ' + access.player.playerId.slice(0, 6),
+                      },
+                    });
+                    setRetryAccess((v) => v + 1);
+                  }}
+                />
+              )}
               {lobbyError ? (
                 <div role="status">
                   <p>Не удалось обновить список игроков.</p>
@@ -980,7 +1074,7 @@ export function CasualNetworkLobby({
                 <p role="status">Ищем доступных игроков…</p>
               ) : (
                 <>
-                  {lobby.available === false && (
+                  {lobby?.available === false && (
                     <p>У вас уже идёт партия. Вернитесь к ней через историю.</p>
                   )}
                   {lobby.available !== false && (lobby.players.length > 0 || query) && (
@@ -1000,7 +1094,7 @@ export function CasualNetworkLobby({
                       )}
                     </div>
                   )}
-                  {lobby.available === false ? null : peers.length ? (
+                  {lobby?.available === false ? null : peers.length ? (
                     <ul className="asa-network-player-list">
                       {peers.map((peer) => {
                         const pending = lobby.outgoing.some(
@@ -1010,12 +1104,12 @@ export function CasualNetworkLobby({
                           <li key={peer.playerId} data-player-id={peer.playerId}>
                             <LobbyAvatar player={peer} />
                             <span>
-                              <strong>{peer.displayAlias}</strong>
+                              <strong>{playerName(peer.displayAlias)}</strong>
                               <small className="game-online-now">В сети</small>
                             </span>
                             <button
                               type="button"
-                              disabled={busy || waiting || pending || lobby.available === false}
+                              disabled={busy || waiting || pending || lobby?.available === false}
                               onClick={() =>
                                 void command(() =>
                                   api.challenge(peer.playerId, {
@@ -1075,7 +1169,7 @@ export function CasualNetworkLobby({
                   }
                 >
                   <strong>
-                    {item.white.displayAlias} — {item.black.displayAlias}
+                    {labelFor(item.white)} — {labelFor(item.black)}
                   </strong>
                   <span>
                     {item.status === 'aborted'

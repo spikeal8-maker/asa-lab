@@ -1,3 +1,4 @@
+import type { CheckersStart } from '../checkers/use-checkers-project';
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from 'react';
 import { api, type PublicUser } from '../api';
 import { loadChessEditor } from '../chess/load-chess-editor';
@@ -20,6 +21,7 @@ import { trackInputActivity } from '../activity-lifecycle';
 import { useEditorAvatar } from '../components/editor-chrome/EditorAvatar';
 
 interface ModuleEditorProps {
+  initialCheckers?: CheckersStart | undefined;
   projectId: string;
   onBack: () => void;
   user: PublicUser;
@@ -86,7 +88,12 @@ const EDITORS: Readonly<Record<string, ComponentType<ModuleEditorProps>>> = {
 type HostState =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
-  | { kind: 'ready'; moduleKey: string; projectTitle: string | null };
+  | {
+      kind: 'ready';
+      moduleKey: string;
+      projectTitle: string | null;
+      initialCheckers?: CheckersStart | undefined;
+    };
 
 function canonicalEditorHash(
   moduleKey: string,
@@ -122,7 +129,7 @@ function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
   // A nested Chess URL reconstructs this navigation object without changing
   // the admitted project or identity. Other destinations retain their behavior.
   const returnToDependency =
-    props.moduleKey === 'chess' && props.returnTo.kind === 'games' ? 'chess-games' : props.returnTo;
+    isGameModule(props.moduleKey) && props.returnTo.kind === 'games' ? 'games' : props.returnTo;
   const [state, setState] = useState<HostState>(() =>
     props.moduleKey && !isGameModule(props.moduleKey)
       ? { kind: 'ready', moduleKey: props.moduleKey, projectTitle: null }
@@ -172,7 +179,16 @@ function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
       if (canonicalHash && window.location.hash !== canonicalHash) {
         window.history.replaceState(null, '', canonicalHash);
       }
-      setState({ kind: 'ready', moduleKey, projectTitle: result.data.project.title });
+      setState({
+        kind: 'ready',
+        moduleKey,
+        projectTitle: result.data.project.title,
+        // The ACL-checked response belongs only to this keyed editor and identity.
+        initialCheckers:
+          moduleKey === 'checkers' && result.data.project.scope === 'personal'
+            ? (result as CheckersStart)
+            : undefined,
+      });
     };
     void open().catch(() => {
       if (active)
@@ -293,6 +309,7 @@ function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
         <AssignmentBrief projectId={props.projectId} />
         <Suspense fallback={<AppBootShell label="Открываем рабочую среду" />}>
           <Editor
+            initialCheckers={state.initialCheckers}
             projectId={props.projectId}
             onBack={props.onBack}
             user={props.user}

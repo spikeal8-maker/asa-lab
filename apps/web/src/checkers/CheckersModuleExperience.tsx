@@ -30,9 +30,11 @@ import { CheckersWorkspace, type CheckersWorkspaceMove } from './CheckersWorkspa
 import {
   useCheckersProject,
   type CheckersClassroomOverview,
+  type CheckersStart,
   type CreateCheckersAssignmentInput,
 } from './use-checkers-project';
 import './checkers.css';
+import './checkers-portal.css';
 
 const CheckersPositionComposer = lazy(async () => {
   const module = await import('./CheckersPositionComposer');
@@ -72,6 +74,7 @@ const {
 } = CheckersDomain;
 
 interface CheckersModuleExperienceProps {
+  initialCheckers?: CheckersStart | undefined;
   projectId: string;
   onBack: () => void;
   user: PublicUser;
@@ -811,7 +814,7 @@ export function CheckersModuleExperience(props: CheckersModuleExperienceProps): 
 }
 
 function CheckersExperienceContent(props: CheckersModuleExperienceProps): JSX.Element {
-  const checkers = useCheckersProject(props.projectId, props.user);
+  const checkers = useCheckersProject(props.projectId, props.user, props.initialCheckers);
   const [surface, setSurface] = useCheckersSurface<CheckersSurface>(props.projectId);
   const [explicitEntry] = useState(
     () => checkersSurfaceRoute(props.projectId, window.location.hash) !== null,
@@ -848,8 +851,7 @@ function CheckersExperienceContent(props: CheckersModuleExperienceProps): JSX.El
         <div className="checkers-loading-brand">
           <img src="/asa-lab-mark.svg" alt="" aria-hidden="true" />
           <span className="checkers-kicker">ASA Шашки</span>
-          <h1>Собираем твой шашечный кабинет…</h1>
-          <p>Загружаем партию, задания педагога и учебный прогресс.</p>
+          <h1>Открываем шашки…</h1>
         </div>
         <div className="checkers-loading-preview" aria-hidden="true">
           <div className="checkers-loading-board">
