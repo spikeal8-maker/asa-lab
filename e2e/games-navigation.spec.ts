@@ -442,6 +442,7 @@ test('personal network entry has platform opponents without a school selector', 
         invite: {
           id: 'invite',
           code: 'PLATFORM1234',
+          pin: '0123',
           scope: input.scope,
           status: 'open',
           version: 1,
@@ -458,9 +459,7 @@ test('personal network entry has platform opponents without a school selector', 
   await page.goto('/#/games');
   await page.getByRole('button', { name: 'Играть: Шахматы', exact: true }).click();
   await page.getByRole('button', { name: 'Играть с человеком', exact: true }).click();
-  await expect(
-    page.getByRole('button', { name: 'Создать приглашение', exact: true }),
-  ).toBeEnabled();
+  await expect(page.getByLabel('Код приглашения', { exact: true })).toBeHidden();
   await expect(page.getByRole('combobox', { name: 'Круг соперников для партии' })).toHaveCount(0);
   await expect(
     page.getByRole('heading', { name: 'Игроки в сети · Вся платформа', exact: true }),
@@ -470,9 +469,15 @@ test('personal network entry has platform opponents without a school selector', 
     path: 'reports/games/chess-redesign/network-personal-390.png',
     fullPage: true,
   });
+  await page.getByText('Игра по коду', { exact: true }).click();
+  await expect(page.getByLabel('Код приглашения', { exact: true })).toHaveAttribute(
+    'maxlength',
+    '4',
+  );
   await page.getByRole('button', { name: 'Создать приглашение', exact: true }).click();
   expect(createdScope).toBe('platform');
-  await expect(page.locator('.asa-network-code')).toContainText('PLATFORM1234');
+  await expect(page.getByLabel('Ваш код приглашения')).toHaveText('0123');
+  await expect(page.locator('body')).not.toContainText('PLATFORM1234');
   scopes = ['classroom', 'school'];
   await page.reload();
   await expect(page.getByRole('combobox', { name: 'Круг соперников для партии' })).toBeVisible();
@@ -575,13 +580,22 @@ test('scoped online lobby renders avatars and delivers targeted challenges witho
       fullPage: true,
     });
   }
-  await list.getByRole('button', { name: 'Отклонить', exact: true }).click();
-  await expect(list.getByRole('region', { name: 'Входящие вызовы', exact: true })).toHaveCount(0);
+  const calls = page.getByRole('region', { name: 'Входящие вызовы', exact: true });
+  await expect(calls.getByRole('button', { name: 'Принять вызов', exact: true })).toBeEnabled();
+  await expect(calls).toContainText(sender.displayAlias);
+  await calls.getByRole('button', { name: 'Отклонить', exact: true }).click();
+  await expect(calls).toHaveCount(0);
+  expect(incoming).toBe(false);
   await page.getByRole('combobox', { name: 'Круг соперников для партии' }).selectOption('school');
   await expect(list.getByRole('heading', { name: 'Игроки в сети · Моя школа' })).toBeVisible();
   await player.getByRole('button', { name: 'Пригласить играть', exact: true }).click();
   expect(chosen).toBe('school');
   await expect(player.getByRole('button', { name: 'Вызов отправлен', exact: true })).toBeDisabled();
+  await expect(page.getByRole('region', { name: 'Отправленные вызовы' })).toContainText(
+    peer.displayAlias,
+  );
+  await expect(page.locator('body')).not.toContainText(invite.code);
+  await expect(page.getByLabel('Ваш код приглашения')).toHaveCount(0);
   available = false;
   pending = false;
   await page.reload();
