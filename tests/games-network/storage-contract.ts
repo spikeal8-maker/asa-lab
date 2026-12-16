@@ -138,6 +138,8 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
     };
     const key = randomUUID();
     const sent = await f.service.challenge(a.source, key, bid, input);
+    expect(sent.invite?.direct).toBe(true);
+    expect(sent.invite?.pin).toBeUndefined();
     expect((await f.service.challenge(a.source, key, bid, input)).invite?.id).toBe(sent.invite!.id);
     expect((await f.service.lobby(b.source, 'classroom')).incoming).toHaveLength(1);
     expect((await f.service.notifications(b.source)).incoming.map((i) => i.id)).toEqual([
@@ -221,6 +223,25 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
         { alias: (await f.service.access(b.source)).player.displayAlias, score: 1, me: true },
       ],
     });
+    const roster = await f.service.avatarHonors(f.source, f.classroomId);
+    expect(roster.seats[b.id]).toContain('chess');
+    expect((await f.service.avatarHonors(b.source)).self).toContain('chess');
+    expect((await f.service.avatarHonors(f.source, otherClass)).seats[b.id]).toBeUndefined();
+    await expect(f.service.avatarHonors(outsider.source, f.classroomId)).rejects.toMatchObject({
+      code: 'POLICY_DENIED',
+    });
+    await expect(f.service.avatarHonors(a.source, f.classroomId)).rejects.toMatchObject({
+      code: 'POLICY_DENIED',
+    });
+    expect(
+      await f.service.champions(f.source, 'chess', 'classroom', 5, 30, otherClass),
+    ).toMatchObject({ leaders: [], room: otherClass });
+    expect(
+      await f.service.champions(f.source, 'chess', 'classroom', 5, 30, f.classroomId),
+    ).toMatchObject({ leaders: [{ score: 1 }], room: f.classroomId });
+    await expect(
+      f.service.champions(f.source, 'chess', 'classroom', 5, 30, foreign.classroomId),
+    ).rejects.toMatchObject({ code: 'POLICY_DENIED' });
     expect(await foreign.service.champions(outsider.source, 'chess', 'classroom')).toMatchObject({
       leaders: [],
     });
@@ -484,6 +505,10 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
     const client = await clients().pool.connect();
     try {
       for (const query of [
+        'SELECT * FROM games.friend_pins',
+        'SELECT * FROM games.award_snapshots',
+        'SELECT games.cached_awards(NULL,NULL)',
+        "SELECT games.rank_for_circle('chess','platform',5,30,true,NULL)",
         'SELECT * FROM games.chess_presence',
         'SELECT * FROM games.chess_challenges',
         "SELECT games.chess_redeem_context_v1('')",
@@ -541,6 +566,49 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
       code: 'FORBIDDEN',
     });
   });
+  it('limits four-digit attempts per player, retains leading zeros and never grants another class access', async () => {
+    const f = await fixture();
+    const a = await f.seat('Host');
+    const b = await f.seat('Guest');
+    const c = await f.seat('Other room', await f.classroom());
+    await f.service.policy(
+      f.source,
+      f.classroomId,
+      { enabled: true, scope: 'classroom', expectedVersion: 0 },
+      randomUUID(),
+    );
+    expect((await f.service.avatarHonors(b.source)).self).toEqual([]);
+    const input = {
+      scope: 'classroom' as const,
+      initialMs: 600000,
+      incrementMs: 0,
+      colorPreference: 'white' as const,
+    };
+    const invite = (await f.service.create(a.source, randomUUID(), input)).invite!;
+    const second = (await f.service.create(a.source, randomUUID(), input)).invite!;
+    expect(second.pin).not.toEqual(invite.pin);
+    await f.service.cancel(a.source, randomUUID(), second.id, second.version);
+    await expect(f.service.accept(b.source, randomUUID(), second.pin!)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+    for (let n = 0; n < 5; n++)
+      await expect(f.service.accept(c.source, randomUUID(), invite.pin!)).rejects.toMatchObject({
+        code: 'POLICY_DENIED',
+      });
+    await expect(f.service.accept(c.source, randomUUID(), invite.pin!)).rejects.toMatchObject({
+      code: 'RATE_LIMITED',
+    });
+    await expect(f.service.accept(b.source, randomUUID(), '00000')).rejects.toMatchObject({
+      code: 'INVALID_COMMAND',
+    });
+    const pin = (
+      await f.admin.query(
+        "SELECT lpad(n::text,4,'0') pin FROM generate_series(0,999) n WHERE NOT EXISTS(SELECT 1 FROM games.friend_pins WHERE game='chess' AND pin=lpad(n::text,4,'0')) LIMIT 1",
+      )
+    ).rows[0]!['pin'] as string;
+    await f.admin.query('UPDATE games.friend_pins SET pin=$1 WHERE invite_id=$2', [pin, invite.id]);
+    expect((await f.service.accept(b.source, randomUUID(), pin)).match?.status).toBe('active');
+  });
   it('real migrated runtime completes a two-pupil game with replay, reconnect and durable history/outbox', async () => {
     const f = await fixture();
     const a = await f.seat('First');
@@ -573,7 +641,13 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
     });
     expect(replay.invite?.id).toBe(created.invite!.id);
     expect(replay.replayed).toBe(true);
-    const accepted = await f.service.accept(b.source, randomUUID(), created.invite!.code);
+    expect(created.invite?.pin).toMatch(/^\d{4}$/);
+    expect(replay.invite?.pin).toBe(created.invite!.pin);
+    const acceptKey = randomUUID();
+    const accepted = await f.service.accept(b.source, acceptKey, created.invite!.pin!);
+    expect((await f.service.accept(b.source, acceptKey, created.invite!.pin!)).match?.id).toBe(
+      accepted.match?.id,
+    );
     const match = accepted.match!;
     const firstMove = randomUUID();
     const moved = await f.service.action(

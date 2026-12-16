@@ -130,15 +130,71 @@ button.game-mode-online small {
   min-width: 0;
 }
 .asa-network-shell .asa-network-options {
+  grid-template-columns: minmax(0, 1fr);
+  container-type: inline-size;
   background: #edf6f5;
 }
 .asa-network-lobby .asa-network-people {
   grid-column: 1;
-  grid-row: 2 / span 2;
+  grid-row: auto;
 }
-.asa-network-lobby .asa-network-code-entry {
-  grid-column: 2;
+
+.asa-network-lobby .network-calls,
+.asa-network-lobby .network-waiting,
+.asa-network-lobby > .asa-network-notice {
+  grid-column: 1 / -1;
 }
+.network-calls .asa-network-incoming {
+  border-radius: 16px;
+  padding: 14px;
+  background: var(--asa-cyan-100);
+}
+.network-calls h3 {
+  margin: 0 0 8px;
+}
+.network-calls .asa-network-incoming article {
+  background: white;
+  padding: 12px;
+  border-radius: 12px;
+}
+.network-calls button:first-child:not(:disabled) {
+  background: var(--hub-accent);
+  color: white;
+}
+.asa-network-lobby .network-waiting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.network-waiting output {
+  letter-spacing: 0.18em;
+  font-size: 1.55rem;
+}
+.asa-network-options details {
+  border-top: 1px solid var(--hub-line);
+  padding-top: 12px;
+}
+.asa-network-options summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.network-pin,
+.network-pin form {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+@media (min-width: 801px) {
+  .asa-network-lobby .asa-network-options {
+    grid-column: 2;
+    grid-row: auto;
+  }
+  .asa-network-lobby {
+    grid-auto-flow: row dense;
+  }
+}
+
 .asa-network-lobby .asa-network-history {
   grid-column: 1/-1;
 }
@@ -314,4 +370,13 @@ button.game-mode-online small {
   .asa-network-shell .asa-network-setup-heading {
     padding: 10px 12px;
   }
+}
+
+@container (max-width: 290px) {
+  .asa-network-lobby .asa-network-match-settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.asa-network-lobby .network-calls .asa-network-incoming article > div {
+  flex-wrap: wrap;
 }

@@ -1,3 +1,4 @@
+import { AvatarMedals, useAvatarHonors } from '../games/AvatarHonors';
 import { LearningInbox } from '../components/LearningInbox';
 import { AccountSignInMethods } from '../components/AccountSignInMethods';
 import { PresentationControls, usePresentation } from '../components/PresentationPreferences';
@@ -78,6 +79,7 @@ export function AccountPage({
   onOpenClasses: () => void;
   initialPanel?: SettingsPanel;
 }): JSX.Element {
+  const medals = useAvatarHonors('account:' + session.user.id);
   const [panel, setPanel] = useState<SettingsPanel>(() =>
     window.location.hash.startsWith('#/account/') ? settingsPanelFromLocation() : initialPanel,
   );
@@ -590,6 +592,7 @@ export function AccountPage({
                   onClick={() => requestAvatarChooser({ kind: 'account', id: session.user.id })}
                 >
                   <img src={effectiveAvatarUrl} alt="Аватар" />
+                  <AvatarMedals awards={medals?.self} />
                 </button>
                 <InfoHint label="Информация об аватаре">
                   Выберите изображение и подтвердите «Использовать». Можно загрузить PNG, JPEG или

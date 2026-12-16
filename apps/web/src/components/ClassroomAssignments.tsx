@@ -1,3 +1,4 @@
+import { ClassAvatar } from '../games/AvatarHonors';
 import { reviewTarget, useAssignmentProgress } from '../learning/classroom-delivery';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -274,12 +275,14 @@ export function ClassroomAssignments({
           <ul className="assignment-progress" data-testid="assignment-progress">
             {progress.map((row) => (
               <li key={row.seatId}>
-                <img
-                  src={seatAvatar(row.seatId, row.avatarKey).src}
-                  alt=""
-                  width={36}
-                  height={36}
-                />
+                <ClassAvatar id={row.seatId}>
+                  <img
+                    src={seatAvatar(row.seatId, row.avatarKey).src}
+                    alt=""
+                    width={36}
+                    height={36}
+                  />
+                </ClassAvatar>
                 <span className="assignment-progress-name">{row.displayLabel}</span>
                 <span
                   className={`assignment-state ${

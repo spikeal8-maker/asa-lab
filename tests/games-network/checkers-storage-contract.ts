@@ -412,7 +412,8 @@ export function checkersNetworkStorageContract(
       incrementMs: 0,
       colorPreference: 'white',
     });
-    const started = (await f.service.accept(b.source, randomUUID(), invite.invite!.code)).match!;
+    expect(invite.invite?.pin).toMatch(/^\d{4}$/);
+    const started = (await f.service.accept(b.source, randomUUID(), invite.invite!.pin!)).match!;
     await f.admin.query(
       "CREATE FUNCTION games.fail_test_checkers_outbox() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected finalizer failure'; END $$; CREATE TRIGGER test_checkers_outbox_failure BEFORE INSERT ON games.checkers_outbox FOR EACH ROW EXECUTE FUNCTION games.fail_test_checkers_outbox();",
     );

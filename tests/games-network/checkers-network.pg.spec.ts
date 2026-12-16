@@ -104,7 +104,7 @@ describe.skipIf(!enabled)(
       });
       const accepted = await Promise.allSettled([
         f.service.accept(b.source, randomUUID(), invite.invite!.code),
-        f.service.accept(c.source, randomUUID(), invite.invite!.code),
+        f.service.accept(c.source, randomUUID(), invite.invite!.pin!),
       ]);
       expect(accepted.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
       const game = accepted.find(

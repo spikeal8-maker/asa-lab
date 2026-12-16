@@ -1,3 +1,4 @@
+import { AvatarMedals, type AvatarAwards } from '../games/AvatarHonors';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { api, type ClassroomStudentSeat, type ModuleSummary, type ProjectFeedback } from '../api';
 import {
@@ -70,6 +71,7 @@ type Tab = (typeof TABS)[number]['key'];
 type SettingsCategory = 'identity' | 'access' | 'safety' | 'games' | 'projects';
 
 export function ClassroomStudentPage({
+  gameAwards,
   classroomId,
   classroomTitle,
   classSafeMode,
@@ -82,6 +84,7 @@ export function ClassroomStudentPage({
   seatActions,
 }: {
   readonly classroomId: string;
+  readonly gameAwards?: AvatarAwards | undefined;
   readonly classroomTitle: string;
   readonly classSafeMode?: boolean;
   readonly seatId: string;
@@ -518,16 +521,19 @@ export function ClassroomStudentPage({
                     }
                   }}
                 >
-                  <img
-                    className="classroom-student-avatar"
-                    src={
-                      profile?.metrics.avatarUrl ??
-                      seatAvatar(activeStudent.id, activeStudent.avatarKey).src
-                    }
-                    alt=""
-                    width={48}
-                    height={48}
-                  />
+                  <span className="game-award-host">
+                    <img
+                      className="classroom-student-avatar"
+                      src={
+                        profile?.metrics.avatarUrl ??
+                        seatAvatar(activeStudent.id, activeStudent.avatarKey).src
+                      }
+                      alt=""
+                      width={48}
+                      height={48}
+                    />
+                    <AvatarMedals awards={gameAwards?.seats?.[activeStudent.id]} />
+                  </span>
                   <span className="classroom-student-picker-text">
                     <span
                       className="classroom-student-picker-name"
@@ -625,13 +631,18 @@ export function ClassroomStudentPage({
                                 onNavigateStudent(entry.id);
                               }}
                             >
-                              <img
-                                src={seatAvatar(entry.id, entry.avatarKey).src}
-                                alt=""
-                                width={28}
-                                height={28}
-                              />
-                              <span>{entry.displayLabel}</span>
+                              <span className="game-award-host">
+                                <img
+                                  src={seatAvatar(entry.id, entry.avatarKey).src}
+                                  alt=""
+                                  width={28}
+                                  height={28}
+                                />
+                                <AvatarMedals awards={gameAwards?.seats?.[entry.id]} />
+                              </span>
+                              <span className="classroom-student-picker-label">
+                                {entry.displayLabel}
+                              </span>
                               {entry.id === seatId ? (
                                 <span
                                   className="classroom-student-picker-active"

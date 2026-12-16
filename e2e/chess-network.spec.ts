@@ -126,7 +126,8 @@ test('cold offline module and cached API lobby recover invitation and live game 
       colorPreference: 'white',
     });
     expect(created.status(), await created.text()).toBe(201);
-    const code = (await created.json()).invite.code;
+    const { code, pin } = (await created.json()).invite;
+    expect(pin).toMatch(/^\d{4}$/);
     await openChessGame(page, 'Восстановление сетевой игры');
     // Keep the real application loaded while disconnecting its actual transport.
     // Adult fixtures avoid the separate pupil offline-admission guard unmounting the module.
@@ -146,7 +147,7 @@ test('cold offline module and cached API lobby recover invitation and live game 
     await expect(page.getByTestId('asa-chess-board')).toHaveCount(0);
     await expect(page.getByText('Подключено', { exact: true })).toHaveCount(0);
     await page.context().setOffline(false);
-    await expect(page.getByLabel('Ваш код приглашения')).toHaveText(code);
+    await expect(page.getByLabel('Ваш код приглашения')).toHaveText(pin);
     // The chunk is now cached: a second offline entry exercises the original API/history
     // bootstrap failure and explicit retry, separately from initial module loading.
     await page.getByRole('button', { name: '← Шахматы', exact: true }).click();
@@ -175,7 +176,7 @@ test('cold offline module and cached API lobby recover invitation and live game 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.context().setOffline(false);
     await page.getByRole('button', { name: 'Повторить загрузку', exact: true }).click();
-    await expect(page.getByLabel('Ваш код приглашения')).toHaveText(code);
+    await expect(page.getByLabel('Ваш код приглашения')).toHaveText(pin);
     const accepted = await post(opponent.request, origin, `invites/${code}/accept`, {});
     expect(accepted.status(), await accepted.text()).toBe(201);
     await expect(page.getByTestId('asa-chess-board')).toBeVisible({ timeout: 15_000 });
@@ -222,7 +223,8 @@ test('failed optional network chunk stays local until explicit user reload resto
       colorPreference: 'white',
     });
     expect(created.status(), await created.text()).toBe(201);
-    const code = (await created.json()).invite.code;
+    const { pin } = (await created.json()).invite;
+    expect(pin).toMatch(/^\d{4}$/);
     await openChessGame(page, 'Восстановление загрузки сетевых шахмат');
     const projectHash = await page.evaluate(() => location.hash.split('/').slice(0, 3).join('/'));
     const documentRequests: string[] = [];
@@ -262,7 +264,7 @@ test('failed optional network chunk stays local until explicit user reload resto
       .getByRole('button', { name: 'Повторить загрузку сетевых шахмат', exact: true })
       .click();
     await reloaded;
-    await expect(page.getByLabel('Ваш код приглашения')).toHaveText(code);
+    await expect(page.getByLabel('Ваш код приглашения')).toHaveText(pin);
     expect(documentRequests).toHaveLength(1);
     expect(await page.evaluate(() => location.hash)).toBe(`${projectHash}/network`);
   } finally {
@@ -299,7 +301,8 @@ test('stalled optional network chunk reaches a finite local deadline and explici
       colorPreference: 'white',
     });
     expect(created.status(), await created.text()).toBe(201);
-    const code = (await created.json()).invite.code;
+    const { pin } = (await created.json()).invite;
+    expect(pin).toMatch(/^\d{4}$/);
     await openChessGame(page, 'Ограниченное ожидание сетевых шахмат');
     const projectHash = await page.evaluate(() => location.hash.split('/').slice(0, 3).join('/'));
     const documentRequests: string[] = [];
@@ -348,7 +351,7 @@ test('stalled optional network chunk reaches a finite local deadline and explici
     const reloaded = page.waitForEvent('domcontentloaded');
     await retry.click();
     await reloaded;
-    await expect(page.getByLabel('Ваш код приглашения')).toHaveText(code);
+    await expect(page.getByLabel('Ваш код приглашения')).toHaveText(pin);
     expect(documentRequests).toHaveLength(1);
     expect(await page.evaluate(() => location.hash)).toBe(`${projectHash}/network`);
   } finally {
@@ -818,8 +821,11 @@ test('two pupils finish white and black checkmates with personal outcomes on des
     }
     async function start() {
       await white.page.getByLabel('Ваш цвет', { exact: true }).selectOption('white');
+      await white.page.getByText('Игра по коду', { exact: true }).click();
+      await black.page.getByText('Игра по коду', { exact: true }).click();
       await white.page.getByRole('button', { name: 'Создать приглашение', exact: true }).tap();
       const code = (await white.page.getByLabel('Ваш код приглашения').innerText()).trim();
+      expect(code).toMatch(/^\d{4}$/);
       await black.page.getByLabel('Код приглашения', { exact: true }).fill(code);
       await black.page.getByRole('button', { name: 'Принять приглашение', exact: true }).tap();
       for (const learner of [white, black])

@@ -1,3 +1,4 @@
+import { AvatarMedals, useAvatarHonors } from '../../games/AvatarHonors';
 import { useEffect, useState } from 'react';
 import { api, type PublicUser } from '../../api';
 import {
@@ -6,6 +7,7 @@ import {
 } from '../../creator-portal/default-avatars';
 
 export interface EditorAvatarModel {
+  readonly actor?: string;
   readonly src: string;
   readonly text: string;
   readonly title: string;
@@ -72,7 +74,10 @@ export function useEditorAvatar(user: PublicUser): EditorAvatarModel {
     };
   }, [user.identityKind, user.id]);
 
-  return createEditorAvatarModel(user, uploadedAvatarDataUrl);
+  const model = createEditorAvatarModel(user, uploadedAvatarDataUrl);
+  return user.identityKind
+    ? { ...model, actor: (user.identityKind === 'student' ? 'seat:' : 'account:') + user.id }
+    : model;
 }
 
 export function EditorAvatar({
@@ -83,15 +88,22 @@ export function EditorAvatar({
   readonly className?: string;
 }): JSX.Element {
   const [failedSource, setFailedSource] = useState<string | null>(null);
+  const medals = useAvatarHonors(avatar.actor ?? '');
   const imageFailed = failedSource === avatar.src;
 
   return (
-    <span className={className} title={avatar.title} aria-label={avatar.label}>
+    <span
+      data-editor-avatar=""
+      className={className}
+      title={avatar.title}
+      aria-label={avatar.label}
+    >
       {imageFailed ? (
         <span aria-hidden="true">{avatar.text}</span>
       ) : (
         <img src={avatar.src} alt="" onError={() => setFailedSource(avatar.src)} />
       )}
+      <AvatarMedals awards={medals?.self} />
     </span>
   );
 }

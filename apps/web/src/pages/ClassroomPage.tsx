@@ -1,3 +1,4 @@
+import { RosterAwards, AvatarMedals, useAvatarHonors } from '../games/AvatarHonors';
 import {
   lazy,
   Suspense,
@@ -444,6 +445,10 @@ function ClassroomPageContent({
   onOpenProject,
 }: ClassroomPageProps): JSX.Element {
   const [page, setPage] = useState<PageState>({ kind: 'loading' });
+  const gameAwards = useAvatarHonors(
+    page.kind === 'ready' && page.classroom.status === 'active' ? 'teacher' : '',
+    classroomId,
+  );
   const loadScope = useRef({ active: false, request: 0 });
   const [participants, setParticipants] = useState<ParticipantRoster | null>(null);
   const [participantsError, setParticipantsError] = useState<string | null>(null);
@@ -1325,17 +1330,20 @@ function ClassroomPageContent({
                         className="classroom-student-name"
                         onClick={() => openStudentProfile(student.id)}
                       >
-                        <img
-                          className="classroom-seat-avatar"
-                          src={
-                            participantMetrics.get(student.id)?.avatarUrl ??
-                            seatAvatar(student.id, student.avatarKey).src
-                          }
-                          alt=""
-                          width={38}
-                          height={38}
-                          loading="lazy"
-                        />
+                        <span className="game-award-host">
+                          <img
+                            className="classroom-seat-avatar"
+                            src={
+                              participantMetrics.get(student.id)?.avatarUrl ??
+                              seatAvatar(student.id, student.avatarKey).src
+                            }
+                            alt=""
+                            width={38}
+                            height={38}
+                            loading="lazy"
+                          />
+                          <AvatarMedals awards={gameAwards?.seats?.[student.id]} />
+                        </span>
                         <span>
                           <strong>
                             {student.displayLabel}
@@ -1558,13 +1566,15 @@ function ClassroomPageContent({
           </>
         ) : null}
         {tab === 'activities' ? (
-          <ClassroomLearning
-            classroomId={classroomId}
-            onChanged={reload}
-            onReview={() => setTab('gradebook')}
-            archived={archived}
-            onOpenProject={(projectId, moduleKey) => onOpenProject(projectId, moduleKey)}
-          />
+          <RosterAwards.Provider value={gameAwards}>
+            <ClassroomLearning
+              classroomId={classroomId}
+              onChanged={reload}
+              onReview={() => setTab('gradebook')}
+              archived={archived}
+              onOpenProject={(projectId, moduleKey) => onOpenProject(projectId, moduleKey)}
+            />
+          </RosterAwards.Provider>
         ) : null}
         {tab === 'gradebook' ? (
           <ClassroomGradebook
@@ -1660,11 +1670,13 @@ function ClassroomPageContent({
             {teacherTeam.kind === 'ready' ? (
               <>
                 {staffProfile ? (
-                  <ClassroomStaffProfile
-                    classroomId={classroomId}
-                    accountId={staffProfile}
-                    onClose={() => setStaffProfile(null)}
-                  />
+                  <RosterAwards.Provider value={gameAwards}>
+                    <ClassroomStaffProfile
+                      classroomId={classroomId}
+                      accountId={staffProfile}
+                      onClose={() => setStaffProfile(null)}
+                    />
+                  </RosterAwards.Provider>
                 ) : null}
                 {classroom.workspaceKind !== 'personal' ? (
                   <ClassroomParticipantManagers
@@ -1682,6 +1694,7 @@ function ClassroomPageContent({
                           }
                           alt=""
                         />
+                        <AvatarMedals awards={gameAwards?.teachers?.[teacher.accountId]} />
                       </span>
                       <div>
                         <button
@@ -1936,6 +1949,7 @@ function ClassroomPageContent({
       ) : null}
       {openStudent !== null && studentNavigation !== null ? (
         <ClassroomStudentPage
+          gameAwards={gameAwards}
           classSafeMode={classroom.safeModeDefault}
           classroomId={classroomId}
           classroomTitle={classroom.title}

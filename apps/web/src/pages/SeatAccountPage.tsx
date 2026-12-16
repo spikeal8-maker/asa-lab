@@ -1,3 +1,4 @@
+import { AvatarMedals, useAvatarHonors } from '../games/AvatarHonors';
 import { LearningInbox } from '../components/LearningInbox';
 import { PresentationControls, usePresentation } from '../components/PresentationPreferences';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -29,6 +30,7 @@ import '../components/seat-avatar.css';
  * in a product like this.
  */
 export function SeatAccountPage({ seat }: { readonly seat: ClassroomStudentSession }): JSX.Element {
+  const medals = useAvatarHonors('seat:' + seat.student.seatId);
   const [awards, setAwards] = useState<SeatAward[] | null>(null);
   const [awardsError, setAwardsError] = useState(false);
   const [panel, setPanel] = useState(() => settingsPanelFromLocation());
@@ -166,6 +168,7 @@ export function SeatAccountPage({ seat }: { readonly seat: ClassroomStudentSessi
                     width={72}
                     height={72}
                   />
+                  <AvatarMedals awards={medals?.self} />
                 </button>
                 <InfoHint label="Информация об аватаре">
                   Нажмите на аватар, выберите картинку и подтвердите кнопкой «Использовать». Её

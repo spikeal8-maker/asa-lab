@@ -233,6 +233,12 @@ export class ChessNetworkController {
     if (game !== 'chess' && game !== 'checkers') reject(400, 'INVALID_COMMAND', 'Проверьте игру.');
     return this.run(() => this.service!.matchHonors(source, game, id));
   }
+  @Get('avatar-honors')
+  @Header('Cache-Control', 'private, no-store')
+  async avatarHonors(@Req() request: FastifyRequest, @Query('classroom') classroom?: string) {
+    const source = await this.source(request);
+    return this.run(() => this.service!.avatarHonors(source, classroom));
+  }
   @Get('champions/:game')
   @Header('Cache-Control', 'private, no-store')
   async champions(
@@ -241,6 +247,7 @@ export class ChessNetworkController {
     @Query('scope') scope: string,
     @Query('size') rawSize?: string,
     @Query('days') rawDays?: string,
+    @Query('classroom') classroom?: string,
   ) {
     const source = await this.source(request);
     const size = Number(rawSize ?? 5);
@@ -252,7 +259,7 @@ export class ChessNetworkController {
       !scopes.includes(scope)
     )
       reject(400, 'INVALID_COMMAND', 'Проверьте игру и круг игроков.');
-    return this.run(() => this.service!.champions(source, game, scope, size, days));
+    return this.run(() => this.service!.champions(source, game, scope, size, days, classroom));
   }
 
   @Post('schulte/round')

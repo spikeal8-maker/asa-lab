@@ -56,6 +56,7 @@ export function picker(page: Page) {
 export async function createProjectCollectionsFixture(page: Page) {
   const dist = realpathSync(resolve('apps/web/dist'));
   const unexpected: string[] = [];
+  let honorReads = 0;
   const pageErrors: string[] = [];
   const requests: RequestRecord[] = [];
   const completed: RequestRecord[] = [];
@@ -160,6 +161,10 @@ export async function createProjectCollectionsFixture(page: Page) {
       return reply({ accepted: true }, 202);
     }
     if (method === 'GET') {
+      if (path === '/api/games/avatar-honors' && url.search === '') {
+        honorReads++;
+        return reply({ self: [], seats: {}, teachers: {} });
+      }
       // The shared portal polls its private game inbox even outside Games.
       if (
         (path === '/api/games/chess/notifications' ||
@@ -401,6 +406,9 @@ export async function createProjectCollectionsFixture(page: Page) {
       return picker(page);
     },
     assertClean() {
+      expect(honorReads, 'The header shares a single personal awards request').toBeLessThanOrEqual(
+        1,
+      );
       expect(
         unexpected,
         'Every request must stay in the fixture and have an explicit handler',
