@@ -1235,7 +1235,9 @@ it.each(['switch', 'logout'] as const)(
       await click('Выбрать ученика: seat-b');
       const menu = host.querySelector('[role="dialog"][aria-label="Ученики класса"]')!;
       expect(menu.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
-      expect(menu.querySelector('[aria-current="page"] > span')?.textContent).toBe('seat-b');
+      expect(
+        menu.querySelector('[aria-current="page"] > .classroom-student-picker-label')?.textContent,
+      ).toBe('seat-b');
       expect(menu.textContent).not.toContain('PRIVATE');
     } else {
       expect(host.querySelector('[aria-label="Роль ученика в настройках"]')).toBeNull();
@@ -1298,9 +1300,9 @@ it.each(['api error', 'rejection'] as const)(
     expect(roster).toHaveBeenLastCalledWith('class');
     const menu = host.querySelector('[role="dialog"]')!;
     expect(menu.querySelector('[role="alert"]')).toBeNull();
-    expect(menu.querySelector('[aria-current="page"] > span')?.textContent).toBe(
-      profile().student.displayLabel,
-    );
+    expect(
+      menu.querySelector('[aria-current="page"] > .classroom-student-picker-label')?.textContent,
+    ).toBe(profile().student.displayLabel);
     expect(menu.textContent).not.toContain('PRIVATE');
     await click(open);
     await click(open);

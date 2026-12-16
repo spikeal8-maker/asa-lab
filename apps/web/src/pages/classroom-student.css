@@ -901,7 +901,7 @@
   text-align: left;
   cursor: pointer;
 }
-.classroom-student-picker-popup button > img {
+.classroom-student-picker-popup .game-award-host > img {
   flex-shrink: 0;
   border-radius: 50%;
 }
@@ -909,7 +909,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.classroom-student-picker-popup button > span:first-of-type {
+.classroom-student-picker-popup .classroom-student-picker-label {
   flex: 1 1 auto;
   text-align: left;
 }

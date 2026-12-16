@@ -153,38 +153,54 @@ BEGIN
  RETURN board||jsonb_build_object('rooms',rooms,'room',selected);
 END $$;
 
--- The eligible platform population is independent of the requesting player.
--- Cache only the internal award map, never player cards, identities or policies.
-CREATE TABLE games.platform_medals (
- singleton boolean PRIMARY KEY CHECK(singleton), computed_at timestamptz NOT NULL, medals jsonb NOT NULL
+-- Shared snapshots contain award names keyed by internal player ID, never profiles.
+-- Only the definer can use these maps. Public calls project onto the current
+-- authenticated player or a separately authorized teacher roster.
+CREATE TABLE games.award_snapshots (
+ circle_key text PRIMARY KEY, computed_at timestamptz NOT NULL, medals jsonb NOT NULL
 );
-ALTER TABLE games.platform_medals ENABLE ROW LEVEL SECURITY;
-ALTER TABLE games.platform_medals FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON games.platform_medals FROM PUBLIC,asalab_app;
-CREATE FUNCTION games.platform_awards() RETURNS jsonb
+ALTER TABLE games.award_snapshots ENABLE ROW LEVEL SECURITY;
+ALTER TABLE games.award_snapshots FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON games.award_snapshots FROM PUBLIC,asalab_app;
+CREATE FUNCTION games.cached_awards(p_scope text,a jsonb) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE result jsonb; viewer uuid:=games.actor_id();
+DECLARE result jsonb; viewer uuid:=games.actor_id(); bucket text; prior timestamptz; lock_id bigint;
 BEGIN
- -- A returning scorer can refresh a stale snapshot immediately. These probes
- -- use player keys and never take locks or add writes to a game transaction.
- SELECT medals INTO result FROM games.platform_medals c WHERE computed_at>now()-interval '5 minutes'
-   AND NOT EXISTS(SELECT 1 FROM games.bot_wins WHERE player_id=viewer AND played_at>c.computed_at AND 'platform'=ANY(circles))
-   AND NOT EXISTS(SELECT 1 FROM games.schulte_times WHERE player_id=viewer AND played_at>c.computed_at AND circle='platform')
-   AND NOT EXISTS(SELECT 1 FROM games.chess_matches m JOIN games.chess_participants p ON p.match_id=m.id
-     WHERE p.player_id=viewer AND m.status='finished' AND m.scope='platform' AND m.updated_at>=extract(epoch FROM c.computed_at)*1000)
-   AND NOT EXISTS(SELECT 1 FROM games.checkers_matches m JOIN games.checkers_participants p ON p.match_id=m.id
-     WHERE p.player_id=viewer AND m.status='finished' AND m.scope='platform' AND m.updated_at>=extract(epoch FROM c.computed_at)*1000);
- IF FOUND THEN RETURN result; END IF;
- IF NOT pg_try_advisory_xact_lock(hashtextextended('games:platform-medals',0)) THEN
-   RETURN coalesce((SELECT medals FROM games.platform_medals),'{}'::jsonb);
+ IF viewer IS NULL OR games.chess_scope_allowed(a,p_scope) IS NOT TRUE THEN RETURN '{}'::jsonb; END IF;
+ IF p_scope='platform' THEN bucket:='platform';
+ ELSIF jsonb_array_length(a->'affiliations')=1 AND jsonb_array_length(a->'rules')=1
+   AND a#>>'{rules,0,scope}'=p_scope THEN
+   -- Single-seat peers with the same scope share eligibility. Never pool
+   -- different classrooms or the combined circles of linked identities.
+   bucket:=p_scope||':'||(a#>>'{affiliations,0,classroomId}');
  END IF;
- result:=games.rank_data('chess','platform',5,30,true);
+ IF bucket IS NULL THEN RETURN games.rank_data('chess',p_scope,5,30,true); END IF;
+ SELECT computed_at,medals INTO prior,result FROM games.award_snapshots WHERE circle_key=bucket;
+ IF prior>now()-interval '5 minutes'
+   AND NOT EXISTS(SELECT 1 FROM games.bot_wins WHERE player_id=viewer AND played_at>prior AND p_scope=ANY(circles))
+   AND NOT EXISTS(SELECT 1 FROM games.schulte_times WHERE player_id=viewer AND played_at>prior AND circle=p_scope)
+   AND NOT EXISTS(SELECT 1 FROM games.chess_matches m JOIN games.chess_participants p ON p.match_id=m.id
+     WHERE p.player_id=viewer AND m.status='finished' AND m.scope=p_scope AND m.updated_at>=extract(epoch FROM prior)*1000)
+   AND NOT EXISTS(SELECT 1 FROM games.checkers_matches m JOIN games.checkers_participants p ON p.match_id=m.id
+     WHERE p.player_id=viewer AND m.status='finished' AND m.scope=p_scope AND m.updated_at>=extract(epoch FROM prior)*1000)
+ THEN RETURN result; END IF;
+ lock_id:=hashtextextended('games:medals:'||bucket,0);
+ IF NOT pg_try_advisory_xact_lock(lock_id) THEN
+   IF prior IS NOT NULL THEN RETURN result; END IF;
+   -- Only on the first fill, share the in-flight calculation instead of
+   -- returning a false empty podium. The ranking lock timeout bounds the wait.
+   PERFORM pg_advisory_xact_lock(lock_id);
+ END IF;
+ SELECT medals INTO result FROM games.award_snapshots WHERE circle_key=bucket
+   AND (prior IS NULL OR computed_at>prior);
+ IF FOUND THEN RETURN result; END IF;
+ result:=games.rank_data('chess',p_scope,5,30,true);
  IF result ? 'error' THEN RETURN '{}'::jsonb; END IF;
- INSERT INTO games.platform_medals VALUES(true,statement_timestamp(),result)
- ON CONFLICT(singleton) DO UPDATE SET computed_at=excluded.computed_at,medals=excluded.medals;
+ INSERT INTO games.award_snapshots VALUES(bucket,statement_timestamp(),result)
+ ON CONFLICT(circle_key) DO UPDATE SET computed_at=excluded.computed_at,medals=excluded.medals;
  RETURN result;
 END $$;
-REVOKE ALL ON FUNCTION games.platform_awards() FROM PUBLIC,asalab_app;
+REVOKE ALL ON FUNCTION games.cached_awards(text,jsonb) FROM PUBLIC,asalab_app;
 
 CREATE FUNCTION games.avatar_honors(p_class uuid) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
@@ -208,11 +224,11 @@ BEGIN
        AND public.classroom_games_teacher(p.id,tenant,p_class)) THEN RETURN '{"error":"POLICY_DENIED"}'; END IF;
  END IF;
  IF games.chess_scope_allowed(a,'platform') THEN
-   global_awards:=games.platform_awards();
+   global_awards:=games.cached_awards('platform',a);
  ELSIF p_class IS NULL AND games.chess_scope_allowed(a,'school') THEN
-   room:=games.rank_data('chess','school',5,30,true);
+   room:=games.cached_awards('school',a);
  ELSIF p_class IS NULL AND games.chess_scope_allowed(a,'classroom') THEN
-   room:=games.rank_data('chess','classroom',5,30,true);
+   room:=games.cached_awards('classroom',a);
  END IF;
  IF p_class IS NOT NULL AND games.chess_scope_allowed(a,'classroom') THEN
    room:=games.rank_for_circle('chess','classroom',5,30,true,p_class);

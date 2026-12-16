@@ -85,7 +85,8 @@ export function networkCapacity(pool: object, size: number) {
       // Reconnecting 60 pupils request two inboxes each. Buffer the burst outside
       // PostgreSQL without increasing the number of concurrent transactions.
       all: new GameSlots(slots, 128, 2400),
-      ranking: new GameSlots(Math.min(2, Math.max(1, slots - 1))),
+      // Two classes may open the portal together. Buffer reads in memory only.
+      ranking: new GameSlots(Math.min(2, Math.max(1, slots - 1)), 64, 2400),
     };
     pools.set(pool, capacity);
   }

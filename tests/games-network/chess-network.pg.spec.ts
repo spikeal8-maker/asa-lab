@@ -50,6 +50,52 @@ describe.skipIf(!enabled)(
       }
     });
     const fixture = chessNetworkStorageContract(() => ({ admin, pool }));
+    it('shares a cold award snapshot only within one authorized classroom', async () => {
+      const f = await fixture();
+      const rooms = [f.classroomId, await f.classroom('Another room')];
+      const players: Array<{
+        id: string;
+        room: string;
+        source: Awaited<ReturnType<typeof f.seat>>['source'];
+      }> = [];
+      for (const room of rooms) {
+        await f.service.policy(
+          f.source,
+          room,
+          { enabled: true, scope: 'classroom', expectedVersion: 0 },
+          randomUUID(),
+        );
+        for (const label of ['First', 'Second']) {
+          const pupil = await f.seat(label, room);
+          const id = (await f.service.access(pupil.source)).player.playerId;
+          await admin.query(
+            `INSERT INTO games.schulte_times(player_id,size,elapsed,circle,affiliations)
+             VALUES($1,5,17000,'classroom',jsonb_build_array(jsonb_build_object('classroomId',$2::uuid)))`,
+            [id, room],
+          );
+          players.push({ id, room, source: pupil.source });
+        }
+      }
+      const snapshots = () =>
+        admin.query<{ circle_key: string; ids: string[]; version: string }>(
+          `SELECT circle_key,ARRAY(SELECT jsonb_object_keys(medals) ORDER BY 1) ids,xmin::text AS version
+         FROM games.award_snapshots WHERE circle_key=ANY($1) ORDER BY circle_key`,
+          [rooms.map((r) => 'classroom:' + r)],
+        );
+      const read = () => Promise.all(players.map((p) => f.service.avatarHonors(p.source)));
+      for (const result of await read()) expect(result.self).toContain('schulte');
+      const first = await snapshots();
+      expect(first.rows).toHaveLength(2);
+      for (const row of first.rows)
+        expect(row.ids).toEqual(
+          players
+            .filter((p) => 'classroom:' + p.room === row.circle_key)
+            .map((p) => p.id)
+            .sort(),
+        );
+      await read();
+      expect((await snapshots()).rows).toEqual(first.rows);
+    }, 60000);
     it('concurrent directed accepts admit only one live duel for the recipient', async () => {
       const f = await fixture();
       const a = await f.seat('Direct A');

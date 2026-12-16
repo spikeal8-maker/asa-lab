@@ -506,8 +506,8 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
     try {
       for (const query of [
         'SELECT * FROM games.friend_pins',
-        'SELECT * FROM games.platform_medals',
-        'SELECT games.platform_awards()',
+        'SELECT * FROM games.award_snapshots',
+        'SELECT games.cached_awards(NULL,NULL)',
         "SELECT games.rank_for_circle('chess','platform',5,30,true,NULL)",
         'SELECT * FROM games.chess_presence',
         'SELECT * FROM games.chess_challenges',

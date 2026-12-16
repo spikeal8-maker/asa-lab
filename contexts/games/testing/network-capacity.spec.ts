@@ -21,7 +21,7 @@ it('shares a bounded pool across games and reserves room for moves during a rank
   });
   let games = 0,
     boards = 0;
-  const jobs = Array.from({ length: 20 }, () =>
+  const jobs = Array.from({ length: 60 }, () =>
     ranking.run(() =>
       all.run(async () => {
         boards++;
@@ -42,7 +42,7 @@ it('shares a bounded pool across games and reserves room for moves during a rank
   expect([boards, games]).toEqual([2, 3]);
   release();
   await Promise.all(jobs);
-  expect([boards, games]).toEqual([20, 10]);
+  expect([boards, games]).toEqual([60, 10]);
 });
 it('sheds excess work before database checkout, expires queued work and recovers after failure', async () => {
   vi.useFakeTimers();

@@ -640,7 +640,9 @@ export function ClassroomStudentPage({
                                 />
                                 <AvatarMedals awards={gameAwards?.seats?.[entry.id]} />
                               </span>
-                              <span>{entry.displayLabel}</span>
+                              <span className="classroom-student-picker-label">
+                                {entry.displayLabel}
+                              </span>
                               {entry.id === seatId ? (
                                 <span
                                   className="classroom-student-picker-active"
