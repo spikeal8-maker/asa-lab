@@ -692,7 +692,7 @@ const upgradeArtifacts = [
   [
     '0363',
     '0363_games_avatar_honors.sql',
-    'd302cb2e372716d0d5a2f2cf702de84b6f871de9fc9136432e717057ee9bbcd5',
+    '4317a80da23b487dfb6c4ac8bed20ee5fa3b711840ad51fa2b6593030cd40ff8',
   ],
 ] as const;
 
