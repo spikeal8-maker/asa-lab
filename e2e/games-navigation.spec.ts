@@ -160,6 +160,26 @@ async function fixture(page: Page, failList = false) {
   return { saves, documents, errors, creations: () => creations };
 }
 
+test('a failed optional medal download leaves the portal running without a reload', async ({
+  page,
+}) => {
+  const state = await fixture(page);
+  await page.route('**/api/games/avatar-honors', (r) =>
+    r.fulfill({ json: { self: ['chess'], seats: {}, teachers: {} } }),
+  );
+  await page.route('**/AvatarHonors-*.js', (r) => r.abort());
+  await page.addInitScript(() => {
+    window.addEventListener('asa-optional-preload-error', () => {
+      document.documentElement.dataset['optionalFailure'] = 'yes';
+    });
+  });
+  await page.goto('/#/games');
+  await expect(page.locator('html')).toHaveAttribute('data-optional-failure', 'yes');
+  await expect(page.locator('.game-card')).toHaveCount(3);
+  expect(await page.evaluate(() => sessionStorage.getItem('asa-vite-preload-recovery'))).toBeNull();
+  expect(state.errors).toEqual([]);
+});
+
 test('Games has three cards and games disappear from project shelves and creation', async ({
   page,
 }) => {

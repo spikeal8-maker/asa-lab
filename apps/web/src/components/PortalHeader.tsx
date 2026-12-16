@@ -1,4 +1,4 @@
-import { AvatarMedals, useAvatarHonors } from '../games/AvatarHonors';
+import { useAvatarHonors } from '../games/use-avatar-honors';
 import { useGameInvitations } from '../games/game-notifications';
 import { GameInvitationBadge } from '../games/GameInvitationBadge';
 import { usePresentation } from './PresentationPreferences';
@@ -135,6 +135,31 @@ function AvatarVisual({
   return avatarDataUrl ? <img src={avatarDataUrl} alt="" /> : <span>{initials}</span>;
 }
 
+// Load optional animation and its stylesheet only when a medal exists.
+const AvatarMedals = lazy(async () => {
+  // A missing decoration must not trigger the portal's full reload and lose drafts.
+  const keepLocal = (event: Event) => {
+    const reason = (event as CustomEvent<unknown>).detail;
+    if (!(reason instanceof Error)) return;
+    const address = reason.message.match(/https?:\/\/[^\s]+|\/assets\/[^\s]+/)?.[0];
+    if (!address || !URL.canParse(address, location.href)) return;
+    const url = new URL(address, location.href);
+    if (
+      url.origin === location.origin &&
+      /^\/assets\/(?:AvatarHonors|HonorRings)-[\w-]+\.(?:js|css)$/.test(url.pathname)
+    )
+      event.preventDefault();
+  };
+  window.addEventListener('asa-optional-preload-error', keepLocal);
+  try {
+    return { default: (await import('../games/AvatarHonors')).AvatarMedals };
+  } catch {
+    return { default: () => null };
+  } finally {
+    window.removeEventListener('asa-optional-preload-error', keepLocal);
+  }
+});
+
 const SidebarProfileMetrics = lazy(() =>
   import('../creator-portal/PersonalProgress').then((module) => ({
     default: module.SidebarProfileMetrics,
@@ -222,6 +247,11 @@ export function PortalHeader({
   const avatarActor: AvatarActor = { kind: seatLearner ? 'seat' : 'account', id: session.user.id };
   const avatarActorKey = `${avatarActor.kind}:${avatarActor.id}`;
   const medals = useAvatarHonors(avatarActorKey);
+  const decorations = medals?.self?.length ? (
+    <Suspense fallback={null}>
+      <AvatarMedals awards={medals.self} />
+    </Suspense>
+  ) : null;
   const gameInvitations = useGameInvitations();
   const gameCount = gameInvitations.incoming.length;
   const currentActorKey = useRef(avatarActorKey);
@@ -542,7 +572,7 @@ export function PortalHeader({
           >
             <span className="portal-user-avatar" aria-hidden="true">
               <AvatarVisual avatarDataUrl={effectiveAvatarUrl} initials={initials} />
-              <AvatarMedals awards={medals?.self} />
+              {decorations}
               {maxVerificationDue ? <span className="portal-attention-dot" /> : null}
             </span>
             <span className="portal-user-copy">
@@ -561,7 +591,7 @@ export function PortalHeader({
                 onClick={openAvatar}
               >
                 <AvatarVisual avatarDataUrl={effectiveAvatarUrl} initials={initials} />
-                <AvatarMedals awards={medals?.self} />
+                {decorations}
                 <span className="portal-account-avatar-edit" aria-hidden="true">
                   <PlusIcon />
                 </span>
@@ -752,7 +782,7 @@ export function PortalHeader({
               onClick={openAvatar}
             >
               <AvatarVisual avatarDataUrl={effectiveAvatarUrl} initials={initials} />
-              <AvatarMedals awards={medals?.self} />
+              {decorations}
             </button>
           </div>
           <span className="portal-sidebar-profile-copy">

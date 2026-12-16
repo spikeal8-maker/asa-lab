@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_AVATARS } from '../creator-portal/default-avatars';
 import './avatar-chooser.css';
+import './avatar-selection.css';
 
 export interface AvatarPreview {
   readonly src: string;
