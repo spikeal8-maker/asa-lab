@@ -862,7 +862,13 @@ test('Studio custom assembly keeps its field model, fittings and program across 
   await button('Запустить').click();
   await expect.poll(async () => (await displacement()).forward).toBeGreaterThan(0.01);
   await expect(button('Запустить')).toBeEnabled({ timeout: 10000 });
-  expect((await displacement()).sideways).toBeCloseTo(0, 5);
+  // The N20 catalogue has a 0.305 mm lateral mass offset. Its two equal
+  // wheel commands produce a short yaw transient on acceleration and braking.
+  // Keep the 5 µm tolerance, including the sign. The mirrored and centred
+  // controls in studio-dynamics.spec.ts isolate this effect from solver bias.
+  const stopped = await displacement();
+  expect(stopped.forward).toBeCloseTo(0.08539, 4);
+  expect(stopped.sideways).toBeCloseTo(0.000033, 5);
   await button('Сбросить').click();
   await expect.poll(displacement).toEqual({ forward: 0, sideways: 0 });
   await fieldPrimaryButton(page, 'Сверху').click();

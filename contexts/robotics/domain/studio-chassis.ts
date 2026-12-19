@@ -1,5 +1,7 @@
 import { Body, Box, Cylinder, Quaternion, Sphere, Vec3, type Shape, type World } from 'cannon-es';
 import { createStudioAxle, type StudioChassis, type WheelSample } from './studio-actuators.js';
+import { assemblyInertia, chassisFrameHeight, type DriveAssembly } from './studio-dynamics.js';
+import { usesAssemblyMass } from './world-document.js';
 import { terrainHeight } from './world-terrain.js';
 import { ROBOTICS_FIELD_SURFACES, type RoboticsWorldV3Document } from './world-document.js';
 
@@ -18,6 +20,7 @@ export function buildDrive(
   model: StudioChassis | undefined,
   engine: World,
   material: Body['material'],
+  assembly?: DriveAssembly,
 ) {
   const { robot, physics, initialPose: p, field } = source;
   const road = ROBOTICS_FIELD_SURFACES.find((s) => s.id === source.field.surface)!;
@@ -31,8 +34,11 @@ export function buildDrive(
   const casterX = ev3 ? 0.104 : round ? 0.06 : length * 0.435;
   const casterRadius = Math.min(radius * 0.45, ev3 ? 0.009 : 0.0105);
   const eccentric = casterX * (ev3 ? 0.32 : 0.27);
-  const halfZ = Math.max(0.026, radius * 1.25);
-  const axle = v(eccentric);
+  const halfZ = chassisFrameHeight(radius);
+  const center = assembly?.center ?? { x: -eccentric, y: 0, z: halfZ };
+  // Cannon integrates the centre of mass. Documents and renderers continue
+  // to track the axle reference frame, even when pitch or roll changes.
+  const axle = v(-center.x, -center.y, halfZ - center.z);
   const heading = new Quaternion().setFromAxisAngle(Z, p.headingRadians);
   const position = v(
     p.xMeters,
@@ -40,7 +46,7 @@ export function buildDrive(
     halfZ + terrainHeight(field.obstacles, p.xMeters, p.yMeters),
   ).vsub(heading.vmult(axle));
   const chassis = new Body({
-    mass: physics.robotMassKg,
+    mass: assembly && usesAssemblyMass(physics) ? assembly.mass : physics.robotMassKg,
     position,
     quaternion: heading,
     allowSleep: false,
@@ -48,7 +54,7 @@ export function buildDrive(
     angularDamping: 0.05,
     ...(material ? { material } : {}),
   });
-  const local = (x: number, y: number, z: number) => v(x + eccentric, y, z - halfZ);
+  const local = (x: number, y: number, z: number) => v(x - center.x, y - center.y, z - center.z);
   function add(shape: Shape, x: number, y: number, z: number, rotation?: Quaternion) {
     chassis.addShape(shape, local(x, y, z), rotation);
     return shape;
@@ -56,7 +62,23 @@ export function buildDrive(
   const box = (x: number, y: number, z: number, l: number, w: number, h: number) =>
     add(new Box(v(l / 2, w / 2, h / 2)), x, y, z);
   const capAxis = new Quaternion().setFromAxisAngle(v(1), Math.PI / 2);
-  if (ev3) {
+  if (assembly) {
+    for (const part of assembly.elements) {
+      if (!part.surface) continue;
+      if (part.surface === 'disc') {
+        const r = Math.min(part.length, part.width) / 2;
+        add(new Cylinder(r, r, part.height, 32), part.x, part.y, part.z, capAxis);
+      } else {
+        add(
+          new Box(v(part.length / 2, part.width / 2, part.height / 2)),
+          part.x,
+          part.y,
+          part.z,
+          new Quaternion().setFromAxisAngle(Z, part.yaw),
+        );
+      }
+    }
+  } else if (ev3) {
     box(-0.027, 0, 0.036, 0.16, 0.086, 0.038);
     box(-0.043, 0, 0.088, 0.128, 0.088, 0.067);
     box(0.01, 0, 0.065, 0.082, 0.076, 0.031);
@@ -98,16 +120,26 @@ export function buildDrive(
       radius,
     ),
     hub: local(0, (side * track) / 2, radius),
-    motor: model ? createStudioAxle(model, source) : undefined,
+    motor: model
+      ? createStudioAxle(model, source, assembly?.wheelInertia[side === 1 ? 0 : 1])
+      : undefined,
     load: 0,
     traction: 0,
     force: 0,
     contact: false,
+    surfaceSpeed: 0,
     slip: 0,
   }));
-  add(new Sphere(casterRadius), -casterX, 0, casterRadius);
-  // The caster post occupies the gap between the roller and rear deck.
-  box(-casterX, 0, (casterRadius + halfZ) / 2, 0.014, 0.014, halfZ - casterRadius);
+  if (assembly?.caster) {
+    const c = assembly.caster;
+    add(new Sphere(c.radius), c.x, c.y, c.z + c.radius);
+    const top = assembly.elements.find((p) => p.surface)?.z ?? halfZ;
+    if (top > c.z + c.radius)
+      box(c.x, c.y, (top + c.z + c.radius) / 2, 0.014, 0.014, top - c.z - c.radius);
+  } else if (!assembly) {
+    add(new Sphere(casterRadius), -casterX, 0, casterRadius);
+    box(-casterX, 0, (casterRadius + halfZ) / 2, 0.014, 0.014, halfZ - casterRadius);
+  }
   const fork: { index: number; x: number; y: number; z: number }[] = [];
   if (ev3) {
     for (const side of [-1, 1]) {
@@ -136,16 +168,25 @@ export function buildDrive(
   }
   updateFork(105);
   chassis.updateMassProperties();
+  if (assembly) {
+    const I = assemblyInertia(assembly, chassis.mass);
+    if (Math.min(I.x, I.y, I.z) > 0) {
+      chassis.inertia.set(I.x, I.y, I.z);
+      chassis.invInertia.set(1 / I.x, 1 / I.y, 1 / I.z);
+      chassis.updateInertiaWorld(true);
+    }
+  }
   engine.addBody(chassis);
   const velocity = (b: Body, point: Vec3) => b.getVelocityAtWorldPoint(point, v());
   const frame = () => chassis.pointToWorldFrame(axle);
   const speed = (wheel: (typeof wheels)[number]) =>
-    velocity(chassis, chassis.pointToWorldFrame(wheel.hub)).dot(chassis.vectorToWorldFrame(v(1)));
+    velocity(chassis, chassis.pointToWorldFrame(wheel.hub)).dot(chassis.vectorToWorldFrame(v(1))) -
+    wheel.surfaceSpeed;
   function actuate(left: number, right: number, dt: number) {
     const up = chassis.vectorToWorldFrame(Z);
     const axleAxis = chassis.vectorToWorldFrame(v(0, 1));
     for (const [index, wheel] of wheels.entries()) {
-      let support: Body | undefined;
+      const supports: { body: Body; offset: Vec3; force: number }[] = [];
       const normal = v(),
         offset = v();
       let load = 0;
@@ -167,9 +208,9 @@ export function buildDrive(
         load += force;
         normal.vadd(n.scale(force), normal);
         offset.vadd((first ? c.ri : c.rj).scale(force), offset);
-        support = first ? c.bj : c.bi;
+        supports.push({ body: first ? c.bj : c.bi, offset: first ? c.ri : c.rj, force });
       }
-      const contact = !!support && load > 1e-6 && up.z > 0.3;
+      const contact = load > 1e-6 && up.z > 0.3;
       if (contact) {
         normal.normalize();
         offset.scale(1 / load, offset);
@@ -182,7 +223,17 @@ export function buildDrive(
       const lateral = normal.cross(ahead);
       const point = chassis.position.vadd(offset);
       const relative = velocity(chassis, point);
-      if (support) relative.vsub(velocity(support, point), relative);
+      // A tyre can straddle two bodies. Share the velocity and the opposite
+      // reaction by normal load instead of selecting the last contact.
+      const surface = v();
+      if (contact)
+        for (const patch of supports) {
+          if (patch.body.type === Body.STATIC) continue;
+          const at = chassis.position.vadd(patch.offset);
+          surface.vadd(velocity(patch.body, at).scale(patch.force / load), surface);
+        }
+      wheel.surfaceSpeed = surface.dot(ahead);
+      relative.vsub(surface, relative);
       const hub = relative.dot(ahead);
       // Filter the previous substep's normal impulses over the tyre's response
       // time. Contact loss cuts traction immediately, even with a spinning motor.
@@ -205,10 +256,14 @@ export function buildDrive(
       wheel.traction = grip;
       wheel.force = fx;
       wheel.slip = hub;
-      if (contact && support) {
+      if (contact) {
         const force = ahead.scale(fx).vadd(lateral.scale(fy));
         chassis.applyForce(force, offset);
-        if (support.mass > 0) support.applyForce(force.negate(), point.vsub(support.position));
+        for (const patch of supports) {
+          if (patch.body.mass <= 0) continue;
+          const at = chassis.position.vadd(patch.offset);
+          patch.body.applyForce(force.scale(-patch.force / load), at.vsub(patch.body.position));
+        }
       }
     }
   }

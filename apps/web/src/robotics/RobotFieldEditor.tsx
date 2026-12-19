@@ -1,3 +1,4 @@
+import { driveAssembly, fittedDrive, rangeMount } from './studio-dynamics';
 import { studioRangeReading, type StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import { createPortal } from 'react-dom';
 import './studio-field.css';
@@ -1904,6 +1905,8 @@ export function RobotFieldEditor({
           renderDraft.initialPose,
           previewState.balls,
           previewState.bodies,
+          rangeMount(studioAssembly, fittedDrive(studioAssembly, renderDraft.robot)),
+          previewState.chassis,
         ),
         circuitPing,
       )
@@ -3458,6 +3461,12 @@ export function RobotFieldEditor({
               )}
 
               <RobotFieldSettings
+                assemblyMass={
+                  (studioMode || studioAssembly?.selected === 'user') &&
+                  world.physicsProfile === 'rigid-body-3d-v1'
+                    ? driveAssembly(studioAssembly)?.mass
+                    : undefined
+                }
                 compactStudio={studioMode}
                 world={world}
                 running={running}

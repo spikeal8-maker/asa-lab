@@ -1,0 +1,248 @@
+import { studioRobotGeometry, type StudioAssemblyDocument } from '@asa-lab/robotics/document';
+import type { DriveAssembly, MassElement } from '@asa-lab/robotics/runtime';
+import type { RoboticsWorldDocument } from './world';
+import * as studio from './assets/studio-constructor/native.js';
+
+type CatalogueMass = {
+  slot: string;
+  x: number;
+  y: number;
+  z: number;
+  mass: number;
+};
+type CatalogueContact = { slot: string; x: number; y: number; z: number };
+const cache = new WeakMap<StudioAssemblyDocument, DriveAssembly>();
+const solids = new Set([
+  'chassis',
+  'topPlate',
+  'motorLeft',
+  'motorRight',
+  'battery',
+  'sensor',
+  'driver',
+  'controller',
+  'breadboard',
+  'servo',
+  'powerSwitch',
+  'auxSwitch',
+  'casterRiser',
+]);
+const underside = (deck: string) => deck === 'underside' || deck === 'underUpper';
+
+// Studio v29 reports metres in a right/up/back frame. Use the same normalized
+// placements and catalogue estimates as the balance display in the inspector.
+export function driveAssembly(assembly?: StudioAssemblyDocument): DriveAssembly | undefined {
+  if (!assembly) return;
+  const id = assembly.selected;
+  if (id !== 'user' && id !== 'round') return;
+  const cached = cache.get(assembly);
+  if (cached) return cached;
+  const base = studio.robotPresetConfig(id);
+  const settings = assembly.rovers?.[id];
+  const config = studio.normalizeRobot({
+    ...base,
+    ...settings,
+    parts: { ...base.parts, ...settings?.parts },
+    placements: { ...settings?.placements },
+  });
+  const stability = studio.getRobotStability(config);
+  // The imported Studio declaration exposes only the inspector's scalar fields.
+  const { parts } = stability as typeof stability & { parts: CatalogueMass[] };
+  const contacts = stability.contacts as readonly CatalogueContact[];
+  const left = contacts.find((p) => p.slot === 'wheelLeft'),
+    right = contacts.find((p) => p.slot === 'wheelRight');
+  if (
+    !left ||
+    !right ||
+    !config.parts.chassis ||
+    !Number.isFinite(stability.totalMass) ||
+    stability.totalMass <= 0
+  )
+    return;
+  const ax = (left.x + right.x) / 2,
+    az = (left.z + right.z) / 2;
+  const local = (p: { x: number; y: number; z: number }) => ({ x: az - p.z, y: ax - p.x, z: p.y });
+  const elements: MassElement[] = [];
+  const wheelInertia: [number, number] = [0, 0];
+  for (const part of parts) {
+    const key = config.parts[part.slot];
+    const spec = key ? studio.PART_CATALOG[key] : undefined;
+    const pose = key ? studio.resolvedPlacement(config, part.slot) : null;
+    const length = spec?.depth ?? 0,
+      width = spec?.width ?? 0,
+      height = spec?.height ?? 0;
+    if (part.slot === 'wheelLeft' || part.slot === 'wheelRight')
+      wheelInertia[part.slot === 'wheelLeft' ? 0 : 1] = (part.mass * height * height) / 8;
+    const plate = part.slot === 'chassis' || part.slot === 'topPlate';
+    const solid = solids.has(part.slot) && Math.min(length, width, height) > 0;
+    elements.push({
+      ...local(part),
+      slot: part.slot,
+      mass: part.mass,
+      length,
+      width,
+      height,
+      yaw: pose?.rotation ?? 0,
+      ...(solid ? { surface: id === 'round' && plate ? ('disc' as const) : ('box' as const) } : {}),
+    });
+  }
+  const roller = contacts.find((p) => p.slot === 'caster');
+  const sonar = studio.resolvedPlacement(config, 'sensor');
+  const pusher = studio.getRobotPusherPose(config, 90);
+  const servo = studio.resolvedPlacement(config, 'servo');
+  // Front optical packages lie along the board, relative to their mounting
+  // holes. The catalogue already resolves deck, mounting shift, yaw and spacing.
+  const lineMount = studio.resolvedPlacement(config, 'lineSensor');
+  const line = parts
+    .filter((p) => /^lineSpacer\d+$/.test(p.slot))
+    .map((hole, index, holes) => {
+      const side =
+        holes.length === 1 || (holes.length === 3 && index === 1) ? 0 : index === 0 ? -1 : 1;
+      const wide =
+        id === 'round' ? config.roundLineLayout === 'wide' : config.lineSensorLayout === 'wide';
+      const tilt = wide
+        ? Math.PI / 2
+        : id === 'round' && config.roundLineLayout === 'terrain'
+          ? (22 * Math.PI) / 180
+          : 0;
+      const angle = (lineMount?.rotation ?? 0) - side * tilt;
+      const qtr = config.parts.lineSensor === 'lineSensor-qtr1a',
+        smart = config.parts.lineSensor === 'lineSensor-tcrt5000-analog';
+      const offset = qtr ? -0.01415 : smart ? -0.009 : -0.012;
+      return local({
+        x: hole.x + Math.sin(angle) * offset,
+        z: hole.z + Math.cos(angle) * offset,
+        y: (lineMount?.y ?? 0) - (qtr ? 0.00254 : smart ? 0.0086 : 0.00805),
+      });
+    });
+  const result: DriveAssembly = {
+    model: id,
+    mass: stability.totalMass,
+    center: local(stability.center),
+    elements,
+    wheelInertia,
+    line,
+    ...(roller ? { caster: { ...local(roller), radius: id === 'round' ? 0.007 : 0.0105 } } : {}),
+    ...(sonar && config.parts.sensor
+      ? {
+          rangeHeight:
+            sonar.y +
+            (underside(sonar.deck) ? -1 : 1) *
+              (config.parts.sensor === 'sensor-ping3' ? 0.0176 : 0.017),
+        }
+      : {}),
+    ...(pusher.active && servo
+      ? {
+          pusher: {
+            ...local(pusher.pivot),
+            z: pusher.arm.center.y,
+            yaw: servo.rotation,
+            sign: underside(servo.deck) ? -1 : 1,
+            length:
+              2 *
+              Math.hypot(
+                pusher.arm.center.x - pusher.pivot.x,
+                pusher.arm.center.z - pusher.pivot.z,
+              ),
+          },
+        }
+      : {}),
+  };
+  cache.set(assembly, result);
+  return result;
+}
+
+type Calibration = RoboticsWorldDocument['robot'];
+const fitted = new WeakMap<DriveAssembly, WeakMap<Calibration, DriveAssembly>>();
+
+// Mirror fitRover in studio-field-assembly. Arduino projects can calibrate
+// wheel track and dimensions independently from the saved construction.
+export function fittedDrive(assembly: StudioAssemblyDocument | undefined, robot: Calibration) {
+  const build = driveAssembly(assembly);
+  if (!build || !assembly) return;
+  const known = fitted.get(build) ?? new WeakMap<Calibration, DriveAssembly>();
+  const found = known.get(robot);
+  if (found) return found;
+  fitted.set(build, known);
+  const nominal = studioRobotGeometry(assembly);
+  if ((Object.keys(nominal) as (keyof Calibration)[]).every((key) => nominal[key] === robot[key])) {
+    known.set(robot, build);
+    return build;
+  }
+  const x = robot.bodyLengthMeters / nominal.bodyLengthMeters;
+  const y = robot.bodyWidthMeters / nominal.bodyWidthMeters;
+  const z = robot.wheelRadiusMeters / nominal.wheelRadiusMeters;
+  const scale = <T extends { x: number; y: number; z: number }>(v: T) => ({
+    ...v,
+    x: v.x * x,
+    y: v.y * y,
+    z: v.z * z,
+  });
+  const inner =
+    (robot.wheelTrackMeters -
+      robot.wheelWidthMeters -
+      y * (nominal.wheelTrackMeters - nominal.wheelWidthMeters)) /
+    2;
+  const yaw = robot.sensorHeadingRadians;
+  const elements = build.elements.map((e) => {
+    const side = e.slot.endsWith('Left') ? 1 : -1;
+    if (e.slot === 'wheelLeft' || e.slot === 'wheelRight')
+      return {
+        ...e,
+        y: (side * robot.wheelTrackMeters) / 2,
+        z: robot.wheelRadiusMeters,
+        width: robot.wheelWidthMeters,
+        length: 2 * robot.wheelRadiusMeters,
+        height: 2 * robot.wheelRadiusMeters,
+      };
+    if (e.slot === 'sensor')
+      return {
+        ...e,
+        x: robot.sensorForwardMeters - 0.0125 * Math.cos(yaw),
+        y: robot.sensorLateralMeters - 0.0125 * Math.sin(yaw),
+        z: e.z * z,
+        yaw,
+      };
+    const part = { ...scale(e), length: e.length * x, width: e.width * y, height: e.height * z };
+    if (e.slot === 'motorLeft' || e.slot === 'motorRight') part.y += side * inner;
+    return part;
+  });
+  const center = { x: 0, y: 0, z: 0 };
+  for (const e of elements) {
+    center.x += (e.mass * e.x) / build.mass;
+    center.y += (e.mass * e.y) / build.mass;
+    center.z += (e.mass * e.z) / build.mass;
+  }
+  const adjusted: DriveAssembly = {
+    ...build,
+    elements,
+    center,
+    line: build.line.map(scale),
+    wheelInertia: [build.wheelInertia[0] * z * z, build.wheelInertia[1] * z * z],
+    ...(build.rangeHeight !== undefined ? { rangeHeight: build.rangeHeight * z } : {}),
+    ...(build.caster
+      ? { caster: { ...scale(build.caster), radius: build.caster.radius * z } }
+      : {}),
+    ...(build.pusher
+      ? { pusher: { ...scale(build.pusher), length: build.pusher.length * x } }
+      : {}),
+  };
+  known.set(robot, adjusted);
+  return adjusted;
+}
+
+export function projectDrive(project: {
+  world: RoboticsWorldDocument;
+  studioDrive?: { active: boolean } | undefined;
+  studioAssembly?: StudioAssemblyDocument | undefined;
+}) {
+  if (project.world.physicsProfile !== 'rigid-body-3d-v1') return;
+  if (project.studioDrive?.active) return driveAssembly(project.studioAssembly);
+  if (project.studioAssembly?.selected === 'user')
+    return fittedDrive(project.studioAssembly, project.world.robot);
+  return undefined;
+}
+
+export function rangeMount(assembly: StudioAssemblyDocument | undefined, build?: DriveAssembly) {
+  return assembly?.selected === 'ev3' ? 0.029749 : build?.rangeHeight;
+}

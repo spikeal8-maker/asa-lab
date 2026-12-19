@@ -6742,7 +6742,9 @@ parallel_lanes:
         or bulk branch closure. On 2026-12-19 the owner requested repair of the verified electronics faults
         (dual TT startup on nominal 4 AA, supply diagnostics, vibration motor startup, PIR, seven-segment warnings and servo travel),
         testing, independent review and publication to main. The owner explicitly approved isolated work on
-        the three paths below. No peer changes, deployment, live projects or data changes are authorized.
+        the three original paths and subsequently authorized simulation.ts for the PIR power balance,
+        with independent review and publication to main. No peer changes, deployment, live projects
+        or data changes are authorized.
       shared_path_coordination:
         status: owner_approved
         purpose: isolated_development_only
@@ -6758,10 +6760,12 @@ parallel_lanes:
             contexts/electronics/domain/solver.ts: d0b00295156be9bd9af3b16c3170a9e65f6620cd7a73502dd17c460433f7daff
             contexts/electronics/domain/arduino-circuit-scheduler.ts: f5329a2190cab8486a16de4317a1195e444d0810d98588aa10eb8bc4d76e8c8b
             contexts/electronics/domain/models/l298n-input-network.ts: f5cbff9ea61322f996068d94bc30711fc88663af0f7b55f9288009421525f5c9
+            contexts/electronics/domain/simulation.ts: f9e7fba20b6b2a14820c8d7d38a827fde5a5fa46ab23384242b5335249845cc4
         paths:
         - contexts/electronics/domain/solver.ts
         - contexts/electronics/domain/arduino-circuit-scheduler.ts
         - contexts/electronics/domain/models/l298n-input-network.ts
+        - contexts/electronics/domain/simulation.ts
       selection_authority: Programme controller accepts independently reviewed R00 and GOV015 sources and selects only
         R10. This transition becomes authoritative on accepted main; neither the R00 author nor a feature branch selects
         product work. A NEW author starts only after fresh main preflight and required integration CI.

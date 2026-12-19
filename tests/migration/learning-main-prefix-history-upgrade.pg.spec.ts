@@ -704,6 +704,11 @@ const upgradeArtifacts = [
     '0365_ai_chat_media_options.sql',
     'a29881602ca93b07134e151bf1549af1183adbe6575fcb8e84aa4923b4fadbdd',
   ],
+  [
+    '0366',
+    '0366_ai_media_profile_upgrade.sql',
+    '3efb47e9d3da8159735b440340854d67ae1bd46d2ee9cac14a75609af3ffcfd5',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;

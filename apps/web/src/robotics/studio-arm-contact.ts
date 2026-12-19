@@ -305,6 +305,19 @@ export function armTable({ world }: RoboticsProject) {
             })
         : [];
     const result = spatial ? (dt ? spatial.step(0, 0, hand, parts) : spatial.read()) : undefined;
+    // A blocked part can slip out while the programmed TCP continues.
+    // Release the constraints before the next substep and require reopening.
+    if (hand && spatial?.releaseIfSeparated()) {
+      dropped = grasp = {
+        massKg: grip.massKg,
+        forceN: grip.forceN,
+        requiredN: grip.requiredN,
+        overload: true,
+      };
+      held = undefined;
+      previousTarget = undefined;
+      missed = undefined;
+    }
     return {
       ...state,
       ...(result ?? (bodies ? { bodies } : {})),

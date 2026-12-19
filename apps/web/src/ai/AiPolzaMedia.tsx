@@ -1,5 +1,14 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createAiScopeCall } from './ai-scope-api';
+import { AiImageIntent } from './AiImageIntent';
+import { AiActivity } from './AiActivity';
+import {
+  mediaImageSizes,
+  previewRatio,
+  type MediaSettingsMap as Settings,
+  type MediaOption as Option,
+  type MediaValue as Value,
+} from './ai-media-size';
 import { AiChatIcon } from './AiChatIcon';
 import { AiCompactSelect } from './AiCompactSelect';
 import { AiImagePrompt } from './AiImagePrompt';
@@ -15,9 +24,6 @@ const modelLabels = {
   audio: 'Модель звука',
 };
 type Kind = keyof typeof titles;
-type Value = string | number | boolean;
-type Settings = Record<string, Value>;
-type Option = { key: string; label: string; values: Value[]; initial?: Value; labels?: string[] };
 type Model = {
   id: string;
   kind: Kind;
@@ -87,7 +93,8 @@ export function useChatMedia(call: Call, thread: string | null, draft: string) {
   const [models, setModels] = useState<Model[]>([]);
   const [data, setData] = useState<{ thread: string; items: Entry[] } | null>(null);
   const [form, setForm] = useState<Form | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [pending, setPending] = useState<Entry | null>(null);
+  const submitting = pending !== null;
   const [issue, setIssue] = useState('');
   const [paused, setPaused] = useState(false);
   const lock = useRef(false);
@@ -250,7 +257,14 @@ export function useChatMedia(call: Call, thread: string | null, draft: string) {
       ...(parent ? { editId: parent.requestId } : source ? { sourceId: source.requestId } : {}),
     };
     lock.current = true;
-    setSubmitting(true);
+    setPending({
+      ...body,
+      requestId: 'pending',
+      kind: active.kind,
+      label: active.label,
+      status: 'submitting',
+      createdAt: new Date().toISOString(),
+    });
     setIssue('');
     try {
       const id = thread ?? (await create());
@@ -287,11 +301,11 @@ export function useChatMedia(call: Call, thread: string | null, draft: string) {
       submitted(id);
     } catch {
       setIssue(
-        'Связь прервалась. Повтор с теми же параметрами проверит этот запрос без второго списания.',
+        'Связь прервалась. Повторите с теми же параметрами, чтобы проверить исходный запрос.',
       );
     } finally {
       lock.current = false;
-      setSubmitting(false);
+      setPending(null);
     }
   }
 
@@ -317,6 +331,7 @@ export function useChatMedia(call: Call, thread: string | null, draft: string) {
     parent,
     submit,
     submitting,
+    pending,
     issue,
     warning,
     canSend,
@@ -413,72 +428,104 @@ export function MediaSettings({
 }) {
   const { form, active: m, photos, fromImage, parent, source, setForm } = media;
   if (!form) return null;
+  const revision = parent ? (
+    <button
+      type="button"
+      disabled={disabled}
+      className="chat-media-parent"
+      title={parent.prompt}
+      aria-label="Убрать связь с предыдущей версией"
+      onClick={() => setForm({ ...form, editId: undefined, fresh: true })}
+    >
+      {parent.kind === 'image' && m?.images ? 'Правка по фото' : 'Версия по описанию'} ×
+    </button>
+  ) : null;
+  if (m?.kind === 'image') {
+    const { choices, value } = mediaImageSizes(m.options ?? [], form.settings);
+    return (
+      <div className="chat-image-context">
+        <AiImageIntent
+          options={choices}
+          value={value}
+          disabled={disabled}
+          onSize={(id) => {
+            const choice = choices.find((c) => c.value === id);
+            if (choice) setForm({ ...form, settings: choice.settings });
+          }}
+          close={close}
+        />
+        {revision}
+        {!parent && source ? (
+          <button
+            type="button"
+            className="chat-media-parent"
+            disabled={disabled}
+            title={source.prompt}
+            aria-label="Убрать исходное фото"
+            onClick={() => setForm({ ...form, sourceId: undefined, fresh: true })}
+          >
+            По фото ×
+          </button>
+        ) : null}
+      </div>
+    );
+  }
   return (
     <div
       className="chat-image-intent chat-media-intent"
       role="group"
       aria-label="Настройки генерации"
     >
-      <strong>{m ? titles[m.kind] : 'Модель'}</strong>
-      <span className="chat-media-billing">Платно</span>
-      {parent ? (
-        <button
-          type="button"
-          disabled={disabled}
-          className="chat-media-parent"
-          title={parent.prompt}
-          aria-label="Убрать связь с предыдущей версией"
-          onClick={() => setForm({ ...form, editId: undefined, fresh: true })}
-        >
-          {parent.kind === 'image' && m?.images ? 'Правка по фото' : 'Версия по описанию'} ×
-        </button>
-      ) : null}
-      {!parent && (fromImage || (m?.images && photos.length > 0)) ? (
-        <label>
-          Основа
-          <select
-            aria-label="Исходное изображение"
-            disabled={disabled}
-            value={source?.requestId ?? ''}
-            onChange={(e) => setForm({ ...form, sourceId: e.target.value, fresh: true })}
-          >
-            <option value="" disabled={fromImage}>
-              {fromImage ? 'Выбрать фото' : 'Без фото'}
-            </option>
-            {photos.map((i, n) => (
-              <option key={i.requestId} value={i.requestId}>
-                {n + 1}. {i.prompt.slice(0, 48)}
-              </option>
-            ))}
-          </select>
-        </label>
-      ) : null}
-      {m?.options?.map((o) => {
-        const selected = form.settings[o.key] ?? o.initial;
-        return (
-          <label key={o.key}>
-            {o.label}
+      <div className="chat-media-fields">
+        <span>{m ? titles[m.kind] : 'Модель'}</span>
+        {revision}
+        {!parent && (fromImage || (m?.images && photos.length > 0)) ? (
+          <label>
+            Основа
             <select
-              aria-label={o.label}
+              aria-label="Исходное изображение"
               disabled={disabled}
-              value={selected === undefined ? '' : String(o.values.indexOf(selected))}
-              onChange={(e) => {
-                const settings = { ...form.settings };
-                if (e.target.value === '') delete settings[o.key];
-                else settings[o.key] = o.values[Number(e.target.value)]!;
-                setForm({ ...form, settings });
-              }}
+              value={source?.requestId ?? ''}
+              onChange={(e) => setForm({ ...form, sourceId: e.target.value, fresh: true })}
             >
-              {o.initial === undefined ? <option value="">Авто</option> : null}
-              {o.values.map((v, i) => (
-                <option value={i} key={i}>
-                  {label(o, v, i)}
+              <option value="" disabled={fromImage}>
+                {fromImage ? 'Выбрать фото' : 'Без фото'}
+              </option>
+              {photos.map((i, n) => (
+                <option key={i.requestId} value={i.requestId}>
+                  {n + 1}. {i.prompt.slice(0, 48)}
                 </option>
               ))}
             </select>
           </label>
-        );
-      })}
+        ) : null}
+        {m?.options?.map((o) => {
+          const selected = form.settings[o.key] ?? o.initial;
+          return (
+            <label key={o.key}>
+              {o.label}
+              <select
+                aria-label={o.label}
+                disabled={disabled}
+                value={selected === undefined ? '' : String(o.values.indexOf(selected))}
+                onChange={(e) => {
+                  const settings = { ...form.settings };
+                  if (e.target.value === '') delete settings[o.key];
+                  else settings[o.key] = o.values[Number(e.target.value)]!;
+                  setForm({ ...form, settings });
+                }}
+              >
+                {o.initial === undefined ? <option value="">Авто</option> : null}
+                {o.values.map((v, i) => (
+                  <option value={i} key={i}>
+                    {label(o, v, i)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          );
+        })}
+      </div>
       <button type="button" aria-label="Убрать режим генерации" onClick={close} disabled={disabled}>
         ×
       </button>
@@ -512,7 +559,11 @@ export function MediaResult({
           <p className="ai-generated-image-profile">{title}</p>
         )}
         {active ? (
-          <p role="status">Создаю {kind === '3d' ? '3D-модель' : titles[kind].toLowerCase()}…</p>
+          <AiActivity
+            image
+            mediaKind={kind}
+            aspectRatio={previewRatio(kind, item.settings ?? {})}
+          />
         ) : status === 'completed' && url ? (
           kind === 'image' ? (
             <GeneratedImagePreview url={url} onError={() => setFailed(true)} />
@@ -551,7 +602,7 @@ export function MediaResult({
         {failed ? <p role="status">Предпросмотр недоступен. Попробуйте открыть файл.</p> : null}
         <figcaption className="ai-generated-image-footer">
           <span className="ai-generated-image-actions">
-            {active ? (
+            {active && item !== media.pending ? (
               <button
                 type="button"
                 aria-label="Проверить статус"

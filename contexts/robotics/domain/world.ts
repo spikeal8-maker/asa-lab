@@ -1,4 +1,4 @@
-import { obstacleFootprints, terrainHeight, extendRoboticsWorld } from './world-document.js';
+import { obstacleFootprints, extendRoboticsWorld } from './world-document.js';
 /** Public robotics facade. Electrical motors, Arduino and committed time belong to Electronics. */
 import {
   decodeRoboticsWorldDocument,
@@ -21,6 +21,8 @@ import {
 } from './world-physics.js';
 import { validateRoboticsWorldV3Geometry } from './world-geometry-v3.js';
 
+import { sensorRay, staticEcho } from './studio-sensors.js';
+export { floorProbe } from './studio-sensors.js';
 export * from './world-document.js';
 export {
   findRoboticsCollision,
@@ -77,18 +79,19 @@ export interface RoboticsDriveFrame {
   readonly rightRpm: number;
 }
 
+type RayPoint = RoboticsPoint & { readonly zMeters?: number };
 export type RoboticsDistanceMeasurement =
   | {
       readonly status: 'ok';
       readonly distanceMeters: number;
-      readonly origin: RoboticsPoint;
-      readonly hit: RoboticsPoint;
+      readonly origin: RayPoint;
+      readonly hit: RayPoint;
     }
   | {
       readonly status: 'out-of-range' | 'no-echo' | 'invalid';
       readonly message: string;
-      readonly origin: RoboticsPoint | null;
-      readonly hit: RoboticsPoint | null;
+      readonly origin: RayPoint | null;
+      readonly hit: RayPoint | null;
       readonly distanceMeters?: number;
     };
 
@@ -345,6 +348,8 @@ export function measureRoboticsDistance(
   pose: RoboticsPose,
   runtimeBalls?: readonly RoboticsBallState[],
   runtimeBodies?: readonly RoboticsRigidBodyState[],
+  mountHeight?: number,
+  chassis?: RoboticsWorldState['chassis'],
 ): RoboticsDistanceMeasurement {
   const invalid = (message: string): RoboticsDistanceMeasurement => ({
     status: 'invalid',
@@ -353,24 +358,34 @@ export function measureRoboticsDistance(
     hit: null,
   });
   if (!validPose(pose)) return invalid('Некорректное положение датчика.');
-  const cosine = Math.cos(pose.headingRadians);
-  const sine = Math.sin(pose.headingRadians);
-  const origin = {
-    xMeters:
-      pose.xMeters +
-      world.robot.sensorForwardMeters * cosine -
-      world.robot.sensorLateralMeters * sine,
-    yMeters:
-      pose.yMeters +
-      world.robot.sensorForwardMeters * sine +
-      world.robot.sensorLateralMeters * cosine,
-  };
-  const heading = pose.headingRadians + world.robot.sensorHeadingRadians;
+  const spatial = world.physicsProfile === 'rigid-body-3d-v1';
+  const robot = world.robot;
+  const heading = pose.headingRadians + robot.sensorHeadingRadians;
+  const yaw = robot.sensorHeadingRadians;
+  const ray = sensorRay(
+    pose,
+    spatial && mountHeight !== undefined ? chassis : undefined,
+    robot.wheelRadiusMeters,
+    spatial ? world.field.obstacles : [],
+    {
+      x: robot.sensorForwardMeters,
+      y: robot.sensorLateralMeters,
+      z: mountHeight ?? Math.max(0.03, robot.wheelRadiusMeters),
+    },
+    { x: Math.cos(yaw), y: Math.sin(yaw), z: 0 },
+  );
+  const { dx, dy, dz, z: height } = ray;
+  const spatialMount = spatial && mountHeight !== undefined;
+  const origin = { xMeters: ray.x, yMeters: ray.y, ...(spatialMount ? { zMeters: height } : {}) };
   if (
     ![
       origin.xMeters,
       origin.yMeters,
       heading,
+      dx,
+      dy,
+      dz,
+      height,
       world.field.widthMeters,
       world.field.heightMeters,
     ].every(Number.isFinite)
@@ -383,27 +398,23 @@ export function measureRoboticsDistance(
     origin.yMeters > world.field.heightMeters
   )
     return { status: 'invalid', message: 'Датчик находится за границей поля.', origin, hit: null };
-  const dx = Math.cos(heading);
-  const dy = Math.sin(heading);
-  // The models do not yet carry per-device mounting heights. Use the
-  // axle level (minimum 30 mm), including the local platform height.
-  const spatial = world.physicsProfile === 'rigid-body-3d-v1';
-  const height = spatial
-    ? Math.max(0.03, world.robot.wheelRadiusMeters) +
-      terrainHeight(world.field.obstacles, pose.xMeters, pose.yMeters)
-    : 0;
   const candidates: number[] = [];
-  if (dx > 1e-12) candidates.push((world.field.widthMeters - origin.xMeters) / dx);
-  else if (dx < -1e-12) candidates.push(-origin.xMeters / dx);
-  if (dy > 1e-12) candidates.push((world.field.heightMeters - origin.yMeters) / dy);
-  else if (dy < -1e-12) candidates.push(-origin.yMeters / dy);
-  for (const rectangle of obstacleFootprints(world.field.obstacles)) {
-    const base = rectangle.baseHeightMeters ?? 0;
-    if (spatial && (height < base || height > base + (rectangle.verticalHeightMeters ?? 0.1)))
-      continue;
-    const distance = roboticsRayWall(origin, dx, dy, rectangle);
-    if (distance !== null) candidates.push(distance);
+  function boundary(distance: number) {
+    const z = height + dz * distance;
+    if (!spatial || (z >= 0 && z <= 4)) candidates.push(distance);
   }
+  if (dx > 1e-12) boundary((world.field.widthMeters - origin.xMeters) / dx);
+  else if (dx < -1e-12) boundary(-origin.xMeters / dx);
+  if (dy > 1e-12) boundary((world.field.heightMeters - origin.yMeters) / dy);
+  else if (dy < -1e-12) boundary(-origin.yMeters / dy);
+  if (spatial) {
+    const echo = staticEcho(ray, world.field.obstacles);
+    if (Number.isFinite(echo)) candidates.push(echo);
+  } else
+    for (const rectangle of obstacleFootprints(world.field.obstacles)) {
+      const distance = roboticsRayWall(origin, dx, dy, rectangle);
+      if (distance !== null) candidates.push(distance);
+    }
   const definitions = world.field.balls;
   if (runtimeBalls !== undefined && !Array.isArray(runtimeBalls))
     return invalid('Некорректный набор предметов датчика.');
@@ -433,6 +444,7 @@ export function measureRoboticsDistance(
           ball,
           position,
           (position as RoboticsBallState).spatial,
+          dz,
         )
       : roboticsRayBall(origin, dx, dy, position, ball.radiusMeters);
     if (distance !== null) candidates.push(distance);
@@ -462,6 +474,7 @@ export function measureRoboticsDistance(
           body,
           position,
           (position as RoboticsRigidBodyState).spatial,
+          dz,
         )
       : body.kind === 'can'
         ? roboticsRayBall(origin, dx, dy, position, body.radiusMeters)
@@ -475,6 +488,8 @@ export function measureRoboticsDistance(
           });
     if (distance !== null) candidates.push(distance);
   }
+  if (spatial && !candidates.length)
+    return { status: 'no-echo', message: 'Луч направлен за пределы поля.', origin, hit: null };
   const distanceMeters = Math.min(...candidates);
   if (!Number.isFinite(distanceMeters))
     return {
@@ -486,6 +501,7 @@ export function measureRoboticsDistance(
   const hit = {
     xMeters: origin.xMeters + dx * distanceMeters,
     yMeters: origin.yMeters + dy * distanceMeters,
+    ...(spatialMount ? { zMeters: height + dz * distanceMeters } : {}),
   };
   if (distanceMeters < 0.02 || distanceMeters > 4)
     return {

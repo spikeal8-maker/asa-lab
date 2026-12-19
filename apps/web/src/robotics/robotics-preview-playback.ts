@@ -1,3 +1,4 @@
+import { projectDrive } from './studio-dynamics';
 import { pingRangeError } from '@asa-lab/robotics/document';
 import { createRoboticsRuntime } from '@asa-lab/robotics/runtime';
 import {
@@ -23,7 +24,8 @@ export function startRoboticsPreview(
     new ElectronicsSimulationWorkerClient(undefined, 4000),
   ),
 ) {
-  const physics = createRoboticsRuntime(project.world);
+  const dynamics = projectDrive(project);
+  const physics = createRoboticsRuntime(project.world, dynamics?.model, dynamics);
   const { bindings } = project.world;
   let circuit = project.circuit;
   const ping = circuit.components.some(
@@ -109,6 +111,8 @@ export function startRoboticsPreview(
         state.pose,
         state.balls,
         state.bodies,
+        dynamics?.rangeHeight,
+        state.chassis,
       );
       if (
         measurement.status !== 'ok' &&
