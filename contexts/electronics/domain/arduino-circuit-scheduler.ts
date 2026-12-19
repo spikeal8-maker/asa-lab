@@ -145,7 +145,11 @@ import {
   type ServoMotorRuntimeState,
 } from './models/servo-runtime.js';
 
-const MAX_INPUT_EVENTS = 1024;
+const MAX_PENDING_INPUTS = 1024;
+// Space for the committed levels of up to 300 components (at most five
+// independent controls each) and the engine's recent history. Bound the
+// entire array even when a caller supplies a corrupt continuation cursor.
+const MAX_INPUTS_WITH_CHECKPOINT = 2048 + MAX_PENDING_INPUTS;
 const MAX_BOARDS = 8;
 const ELECTROTHERMAL_MODELS = new Set([
   'ordinary-led',
@@ -388,10 +392,12 @@ function clockedComponent(component: SchematicComponent): boolean {
 function validInputs(
   document: ElectronicsDocument,
   inputs: readonly ArduinoCircuitInputEvent[],
+  committed: number,
 ): boolean {
   return (
     Array.isArray(inputs) &&
-    inputs.length <= MAX_INPUT_EVENTS &&
+    inputs.length <= MAX_INPUTS_WITH_CHECKPOINT &&
+    inputs.length - committed <= MAX_PENDING_INPUTS &&
     inputs.every((event, index) => {
       if (
         !event ||
@@ -1055,10 +1061,14 @@ function* iterateArduinoCircuitClock(
     return fault('invalid_document', 'Электрический документ содержит некорректные значения.');
   }
   const inputs = options.inputs ?? previous?.inputs ?? [];
-  if (!validInputs(document, inputs))
+  // The complete prefix and its time boundary are verified below before
+  // applying inputs. Only unapplied events occupy the pending queue.
+  const committedInputs =
+    previous && Number.isSafeInteger(previous.nextInputIndex) ? previous.nextInputIndex : 0;
+  if (!validInputs(document, inputs, committedInputs))
     return fault(
       'invalid_input_history',
-      'История входов должна быть упорядоченной, конечной и содержать не более 1024 событий кнопки/переключателя/потенциометра.',
+      'Проверьте порядок и значения входных событий. В очереди может быть не более 1024 необработанных событий.',
     );
   const compileDiagnostics = new Map<string, ArduinoCircuitClockDiagnostic>();
   const localUnsupportedCodes = new Set([
@@ -1193,7 +1203,7 @@ function* iterateArduinoCircuitClock(
         previous.reachedMicroseconds,
         previous.physicalState,
       ) ||
-      !validInputs(document, previous.inputs) ||
+      !validInputs(document, previous.inputs, committedInputs) ||
       !Number.isInteger(previous.nextInputIndex) ||
       previous.nextInputIndex < 0 ||
       previous.nextInputIndex > previous.inputs.length ||
