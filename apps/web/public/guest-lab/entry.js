@@ -25,9 +25,14 @@ window.asaMount=function(label){
 };
 window.asaGeometry=async()=>{
  if(typeof DecompressionStream==='undefined')return fetch('studio-tt.glb');
- const res=await fetch('tt-data.bin');
- if(!res.ok)throw Error('Не удалось загрузить TT');
- return new Response(res.body.pipeThrough(new DecompressionStream('gzip')))
+ // Keep the gzip MIME type. Treating an already compressed stream as a
+ // generic binary can produce an incorrect HTTP Content-Encoding on Fastify.
+ const res=await fetch('tt-data.gz');
+ if(!res.ok||!res.body)return fetch('studio-tt.glb');
+ const data=await res.arrayBuffer();
+ // Proxies may already have decoded the archive at the HTTP layer.
+ if(new DataView(data).getUint32(0,true)===0x46546c67)return new Response(data);
+ return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip')))
 };
 })();
 

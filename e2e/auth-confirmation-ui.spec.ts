@@ -753,6 +753,10 @@ for (const width of [1440, 1024, 390, 320]) {
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Есть идея? Собери её.' })).toBeVisible();
     await expect(page.locator('#start')).toBeVisible();
+    if (width === 1440) {
+      // The poster alone is not an interactive model.
+      await expect(page.locator('#stage')).toHaveClass(/\bhas-model\b/, { timeout: 15_000 });
+    }
     const login = page.locator('#guestSignIn');
     const register = page.locator('#guestSignUp');
     await expect(login).toBeInViewport();
