@@ -64,7 +64,11 @@ export function openStudioTask(project: RoboticsProject, id: string, scene: Fiel
       ...studioAssembly,
       arms: { ...current.arms, [selected]: { angles, tool, gripper: 0.65, toolActive: false } },
     };
-    studioDrive = { ...studioDrive, armWorkspaces: { ...drive.armWorkspaces, [selected]: ws } };
+    studioDrive = {
+      ...studioDrive,
+      armModes: { ...drive.armModes, [selected]: 'blocks' },
+      armWorkspaces: { ...drive.armWorkspaces, [selected]: ws },
+    };
   }
   return parseRoboticsProject({
     ...project,

@@ -2757,28 +2757,36 @@ export function RobotFieldEditor({
                 }}
               />
             )}
-            {active && studioMode && !observation && !running && currentCard && (
-              <StudioObjectCard
-                key={previewItem?.id ?? selection}
-                item={currentCard}
-                selected={previewItem ? undefined : pickedItem}
-                onClose={() => {
-                  setPreviewItem(undefined);
-                  setSelection(null);
-                  setObjectEditorOpen(false);
-                  setTool('select');
-                  if (dockTab === 'properties') setDockTab('objects');
-                }}
-                onSettings={openDockProperties}
-                onPlace={() => add(undefined, currentCard.kind)}
-                onRotate={rotate}
-                onCopy={() => setClipboard(pickedItem)}
-                onChange={editCard}
-                onPaste={clipboard ? paste : undefined}
-                onDuplicate={duplicate}
-                onRemove={remove}
-              />
-            )}
+            {active &&
+              studioMode &&
+              !observation &&
+              !running &&
+              currentCard &&
+              (previewItem ||
+                (dockTab !== 'tracks' &&
+                  dockTab !== 'field' &&
+                  !(mobileDock && dockTab === 'properties'))) && (
+                <StudioObjectCard
+                  key={previewItem?.id ?? selection}
+                  item={currentCard}
+                  selected={previewItem ? undefined : pickedItem}
+                  onClose={() => {
+                    setPreviewItem(undefined);
+                    setSelection(null);
+                    setObjectEditorOpen(false);
+                    setTool('select');
+                    if (dockTab === 'properties') setDockTab('objects');
+                  }}
+                  onSettings={openDockProperties}
+                  onPlace={() => add(undefined, currentCard.kind)}
+                  onRotate={rotate}
+                  onCopy={() => setClipboard(pickedItem)}
+                  onChange={editCard}
+                  onPaste={clipboard ? paste : undefined}
+                  onDuplicate={duplicate}
+                  onRemove={remove}
+                />
+              )}
             {active && !observation && mobileDock && studioAssembly && onStudioAssemblyChange && (
               <StudioServo
                 compact
@@ -2954,6 +2962,8 @@ export function RobotFieldEditor({
                   setSearchOpen(false);
                   setTrackQuery('');
                   setCatalogSearch('');
+                  setObjectEditorOpen(false);
+                  setPreviewItem(undefined);
                   setDockTab('tracks');
                 }}
               >
@@ -3267,7 +3277,7 @@ export function RobotFieldEditor({
                             )
                               hoverTimer.current = window.setTimeout(
                                 () => setSpinning(card.id),
-                                230,
+                                32,
                               );
                           }}
                           onPointerLeave={stopSpin}

@@ -17,6 +17,10 @@ export interface StudioDriveProgram {
   readonly workspace?: StudioBlockWorkspace;
   readonly pythonBlocks?: StudioBlockWorkspace;
   readonly cppBlocks?: StudioBlockWorkspace;
+  /** Mode is separate from the graph. Legacy projects with only poses remain playable. */
+  readonly armModes?: Partial<
+    Record<import('./studio-assembly.js').StudioArmPreset, 'poses' | 'blocks'>
+  >;
   readonly armWorkspaces?: Partial<
     Record<import('./studio-assembly.js').StudioArmPreset, StudioBlockWorkspace>
   >;

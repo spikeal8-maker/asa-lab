@@ -140,6 +140,19 @@ export function parseRoboticsProject(value: unknown): RoboticsProjectParseResult
         (drive.mode === 'blocks' && !drive.workspace)
       )
         throw new Error('Некорректный документ простой программы.');
+      const armModes: NonNullable<StudioDriveProgram['armModes']> = {};
+      if (drive.armModes !== undefined) {
+        if (!drive.armModes || typeof drive.armModes !== 'object' || Array.isArray(drive.armModes))
+          throw Error('Проверьте режимы манипуляторов.');
+        for (const [id, mode] of Object.entries(drive.armModes)) {
+          if (
+            (id !== 'arm-parallel' && id !== 'arm-articulated' && id !== 'arm-articulated-long') ||
+            (mode !== 'blocks' && mode !== 'poses')
+          )
+            throw Error('Проверьте режим манипулятора.');
+          armModes[id] = mode;
+        }
+      }
       const armWorkspaces: NonNullable<StudioDriveProgram['armWorkspaces']> = {};
       if (drive.armWorkspaces !== undefined) {
         if (
@@ -178,6 +191,7 @@ export function parseRoboticsProject(value: unknown): RoboticsProjectParseResult
           ? {}
           : { cppBlocks: parseStudioBlockWorkspace(drive.cppBlocks) }),
         ...(savedFields ? { savedFields } : {}),
+        ...(drive.armModes ? { armModes } : {}),
         ...(drive.armWorkspaces ? { armWorkspaces } : {}),
         active: drive.active,
         source: drive.source,

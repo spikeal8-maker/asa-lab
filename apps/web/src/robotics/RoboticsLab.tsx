@@ -82,6 +82,9 @@ import {
 } from './StudioPanels';
 import './studio-shell.css';
 import './studio-panels.css';
+import './studio-parity.css';
+import { armEditor } from './studio-program-dock';
+import type { StudioBlocksHandle } from './StudioDriveBlocks';
 
 const RobotFieldSpatialView = lazy(() => import('./RobotFieldSpatialView'));
 
@@ -766,6 +769,28 @@ export function RoboticsWorkspace({
   const mechanical = isMechanical(local.robotProject);
   const selected = local.robotProject.studioAssembly?.selected;
   const arm = mechanical && selected?.startsWith('arm-');
+  const armProgram = armEditor(local.robotProject.studioAssembly, studioDrive);
+  const armHandle = useRef<StudioBlocksHandle | null>(null);
+  const [commandsOpen, setCommandsOpen] = useState(!studioCompact);
+  const [codeTool, setCodeTool] = useState<'serial' | 'reference' | 'preview' | null>(null);
+  const lineRover =
+    selected === 'user' || selected === 'round'
+      ? local.robotProject.studioAssembly?.rovers?.[selected]
+      : undefined;
+  const lineCount = arm
+    ? 0
+    : selected === 'ev3'
+      ? local.robotProject.studioAssembly?.ev3S2 === false
+        ? 1
+        : 2
+      : lineRover?.parts?.lineSensor === null
+        ? 0
+        : (lineRover?.lineSensorCount ?? 2);
+  const isBlocks = arm ? !!armProgram?.graph : studioDrive?.mode === 'blocks';
+  useLayoutEffect(() => {
+    setCommandsOpen(!studioCompact);
+    setCodeTool(null);
+  }, [studioCompact, studioDrive?.mode, selected, armProgram?.mode]);
   const ping =
     local.host.document?.components.find((c) => c.id === sourceWorld.bindings.distanceSensorId)
       ?.componentTypeId === 'ultrasonic-sensor';
@@ -1206,6 +1231,7 @@ export function RoboticsWorkspace({
   }
   function flushProgram() {
     if (local.getProgramRevision() !== local.programRevision) return;
+    armHandle.current?.flush();
     if (local.getCurrentProject().studioDrive?.active) simpleHandle.current?.flush();
     else programHandle.current?.flushPendingPublication();
   }
@@ -1499,21 +1525,49 @@ export function RoboticsWorkspace({
     else if (narrowObserver) setMobileMonitor((open) => !open);
     else setObserverOpen((open) => !open);
   };
+  function resetStudioLayout() {
+    panels.resize(304);
+    panels.setOpen(true);
+    setObserverOpen(true);
+    setObservationSubject('both');
+    setObserverRatio(60);
+    setSideWidth(roboticsSideWidth(264, workspaceWidth));
+    setObservationPreference(240);
+    setEditorPreference(0);
+    setCommandsOpen(!studioCompact);
+    setCodeTool(null);
+    setFieldMonitor('program');
+    setDockCollapsed(false);
+    setMobileMonitor(false);
+    setPreviewOpen(false);
+  }
   const previewLabel = previewOpen ? 'Свернуть поле' : 'Показать поле';
-  const blockHistory = simpleProgram && !arm && studioDrive?.mode === 'blocks';
+  const blockHistory = simpleProgram && isBlocks;
   const editorActions = (
     <>
       {section === 'program' ? (
         arm ? (
-          <span className="studio-joint-label">
-            {selected &&
-            selected !== 'user' &&
-            selected !== 'round' &&
-            selected !== 'ev3' &&
-            studioDrive?.armWorkspaces?.[selected]
-              ? 'Блоки · манипулятор'
-              : 'Программа поз'}
-          </span>
+          <select
+            className="studio-language-select"
+            aria-label="Программа манипулятора"
+            disabled={running}
+            value={armProgram?.mode ?? 'poses'}
+            onChange={(e) => {
+              flushProgram();
+              const drive = local.getCurrentProject().studioDrive;
+              if (!drive || !armProgram) return;
+              local.setStudioDrive({
+                ...drive,
+                armModes: {
+                  ...drive.armModes,
+                  [armProgram.id]: e.target.value === 'blocks' ? 'blocks' : 'poses',
+                },
+              });
+            }}
+          >
+            <option value="blocks">Блоки</option>
+            <option value="poses">Позы</option>
+          </select>
         ) : (
           <select
             className="studio-language-select"
@@ -1547,7 +1601,7 @@ export function RoboticsWorkspace({
             aria-label="Отменить последнее изменение"
             disabled={running || !(blockHistory ? blockEdits.canUndo : controller.canUndo)}
             onClick={() => {
-              if (blockHistory) return simpleHandle.current?.undo();
+              if (blockHistory) return (armHandle.current ?? simpleHandle.current)?.undo();
               flushProgram();
               controller.undo();
             }}
@@ -1560,7 +1614,7 @@ export function RoboticsWorkspace({
             aria-label="Повторить последнее изменение"
             disabled={running || !(blockHistory ? blockEdits.canRedo : controller.canRedo)}
             onClick={() => {
-              if (blockHistory) return simpleHandle.current?.redo();
+              if (blockHistory) return (armHandle.current ?? simpleHandle.current)?.redo();
               flushProgram();
               controller.redo();
             }}
@@ -1613,6 +1667,51 @@ export function RoboticsWorkspace({
         </div>
       )}
       <div className="studio-toolbar-slot" ref={setToolsHost} />
+      {simple && !studioCompact && (
+        <button
+          type="button"
+          className="studio-reset-layout"
+          title="Восстановить расположение панелей"
+          aria-label="Восстановить расположение панелей"
+          onClick={resetStudioLayout}
+        >
+          <StudioIcon name="fit" />
+        </button>
+      )}
+      {simple && !studioCompact && !(arm && simpleProgram && !isBlocks) && (
+        <button
+          type="button"
+          className="studio-inspector-toggle"
+          aria-expanded={simpleProgram ? commandsOpen || !!codeTool : panels.open}
+          aria-controls={
+            section === 'program'
+              ? 'robotics-panel-program'
+              : section === 'robot'
+                ? 'studio-assembly-library'
+                : section === 'field'
+                  ? 'robotics-field-catalog'
+                  : 'studio-wiring-inspector'
+          }
+          aria-label="Показать или скрыть компоненты"
+          title={
+            simpleProgram
+              ? isBlocks
+                ? 'Блоки и код'
+                : 'Команды и подсказки'
+              : 'Показать или скрыть компоненты'
+          }
+          onClick={() => {
+            if (!simpleProgram) {
+              panels.setOpen((open) => !open);
+              return;
+            }
+            setCommandsOpen(!commandsOpen && !codeTool);
+            setCodeTool(null);
+          }}
+        >
+          <StudioIcon name="panel" />
+        </button>
+      )}
     </div>
   );
   const simulationControls = (
@@ -1675,25 +1774,6 @@ export function RoboticsWorkspace({
           <span>Сброс</span>
         </button>
       </div>
-      {simple && section !== 'program' && !mobileField && (
-        <button
-          type="button"
-          className="studio-inspector-toggle"
-          aria-expanded={panels.open}
-          aria-controls={
-            section === 'robot'
-              ? 'studio-assembly-library'
-              : section === 'field'
-                ? 'robotics-field-catalog'
-                : 'studio-wiring-inspector'
-          }
-          aria-label="Показать или скрыть компоненты"
-          title="Показать или скрыть компоненты"
-          onClick={() => panels.setOpen((open) => !open)}
-        >
-          <StudioIcon name="panel" />
-        </button>
-      )}
     </section>
   );
 
@@ -2097,6 +2177,11 @@ export function RoboticsWorkspace({
           >
             {arm && displayedProject.studioAssembly ? (
               <StudioArmProgramPanel
+                editorRef={armHandle}
+                onHistory={updateBlockHistory}
+                error={motionError}
+                paletteOpen={commandsOpen}
+                onPalette={setCommandsOpen}
                 program={studioDrive}
                 onProgram={local.setStudioDrive}
                 elapsedSeconds={worldState.atMicroseconds / 1_000_000}
@@ -2107,6 +2192,11 @@ export function RoboticsWorkspace({
               />
             ) : simple && studioDrive ? (
               <StudioDrivePanel
+                lineCount={lineCount}
+                commandsOpen={commandsOpen}
+                onCommandsOpen={setCommandsOpen}
+                tool={codeTool}
+                onTool={setCodeTool}
                 model={selected === 'round' || selected === 'ev3' ? selected : 'user'}
                 ref={simpleHandle}
                 onHistory={updateBlockHistory}
@@ -2333,7 +2423,9 @@ export function RoboticsWorkspace({
               >
                 <option value="program">
                   {arm
-                    ? 'Позы'
+                    ? armProgram?.graph
+                      ? 'Блоки'
+                      : 'Позы'
                     : !simple
                       ? 'Arduino'
                       : studioDrive?.mode === 'blocks'
@@ -2357,17 +2449,24 @@ export function RoboticsWorkspace({
             </div>
             {fieldMonitor === 'program' ? (
               <StudioProgramMonitor
+                lineCount={lineCount}
+                ev3={selected === 'ev3'}
+                axes={selected === 'arm-parallel' ? 4 : 5}
                 workspace={
-                  simple && !arm && studioDrive?.mode === 'blocks'
-                    ? studioDrive.workspace
-                    : undefined
+                  arm
+                    ? armProgram?.graph
+                    : simple && studioDrive?.mode === 'blocks'
+                      ? studioDrive.workspace
+                      : undefined
                 }
                 arduinoWorkspace={
                   !simple && programState.mode !== 'text' ? programState.workspaceJson : ''
                 }
                 source={
                   arm && displayedProject.studioAssembly
-                    ? armSequenceSummary(displayedProject.studioAssembly)
+                    ? armProgram?.graph
+                      ? 'Блоки манипулятора'
+                      : armSequenceSummary(displayedProject.studioAssembly)
                     : simple && studioDrive
                       ? studioDrive.mode === 'cpp'
                         ? (studioDrive.cppSource ?? '')

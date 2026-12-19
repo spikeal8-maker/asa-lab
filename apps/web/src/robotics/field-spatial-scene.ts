@@ -76,6 +76,23 @@ function addMesh(
   return mesh;
 }
 
+// Hard edges stay one screen pixel at any zoom and never intercept picking.
+function accentEdges(root: THREE.Object3D) {
+  root.traverse((mesh) => {
+    if (!(mesh instanceof THREE.Mesh) || !(mesh.geometry instanceof THREE.BoxGeometry)) return;
+    const lines = new THREE.LineSegments(
+      new THREE.EdgesGeometry(mesh.geometry, 30),
+      new THREE.LineBasicMaterial({
+        color: 0x131821,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      }),
+    );
+    lines.raycast = () => {};
+    mesh.add(lines);
+  });
+}
 function addGroundLines(
   parent: THREE.Object3D,
   width: number,
@@ -143,18 +160,19 @@ function strokeGeometry(mark: Exclude<RoboticsFloorMark, { kind: 'area' }>): THR
 
 function textTexture(text: string, color: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 128;
+  canvas.width = 1024;
+  canvas.height = 256;
   const context = canvas.getContext('2d');
   if (context) {
     context.fillStyle = color;
-    context.font = '700 88px system-ui, sans-serif';
+    context.font = '700 176px system-ui, sans-serif';
     context.textBaseline = 'middle';
     context.textAlign = 'center';
-    context.fillText(text, 256, 64, 490);
+    context.fillText(text, 512, 128, 980);
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
   return texture;
 }
 
@@ -185,6 +203,7 @@ function createDecorations(
         const image = new Image();
         map = new THREE.Texture(image);
         map.colorSpace = THREE.SRGBColorSpace;
+        map.anisotropy = 8;
         const texture = map;
         image.onload = () => {
           texture.needsUpdate = true;
@@ -379,7 +398,7 @@ export function createRobotVisual(
 function createCan(radius: number, height: number, massKg: number, color?: string): THREE.Group {
   const group = new THREE.Group();
   const tube = Math.min(radius * 0.08, height / 18, 0.003);
-  const lipRadius = radius - tube;
+  const lipRadius = radius - tube * 2;
   const shell = metal(
     color ?? (massKg > 0.2 ? 0xe5b56c : height > 0.15 ? 0x9dbacf : 0x8ec6d0),
     0.38,
@@ -387,12 +406,38 @@ function createCan(radius: number, height: number, massKg: number, color?: strin
   );
   const lid = metal(0xc0ccd5, 0.28, 0.5);
   const recess = metal(0x8294a1, 0.35, 0.35);
-  addMesh(group, uprightCylinder(radius - tube / 2, height - tube * 2), shell, 0, 0, height / 2);
+  const profile = [
+    [lipRadius, tube],
+    [radius - tube * 0.3, tube * 2.6],
+    [radius, tube * 3.5],
+    [radius, height - tube * 5],
+    [radius - tube * 0.25, height - tube * 4],
+    [lipRadius, height - tube * 2],
+    [lipRadius, height - tube],
+  ] as const;
+  addMesh(
+    group,
+    new THREE.LatheGeometry(
+      profile.map(([x, y]) => new THREE.Vector2(x, y)),
+      48,
+    ).rotateX(Math.PI / 2),
+    shell,
+  );
+  addMesh(group, uprightCylinder(lipRadius, tube), lid, 0, 0, tube);
   addMesh(group, uprightCylinder(lipRadius, tube * 1.4), lid, 0, 0, height - tube * 1.65);
   const lip = rim(lipRadius, tube);
   addMesh(group, lip, lid, 0, 0, height - tube);
   addMesh(group, lip, lid, 0, 0, tube);
   addMesh(group, rim(radius * 0.72, tube * 0.34), recess, 0, 0, height - tube * 1.01);
+  const opening = addMesh(
+    group,
+    uprightCylinder(radius * 0.24, tube * 0.15),
+    recess,
+    -radius * 0.38,
+    0,
+    height - tube * 0.93,
+  );
+  opening.scale.y = 1.22;
   const tab = addMesh(group, rim(radius * 0.26, tube * 0.55), lid, radius * 0.08, 0, height - tube);
   tab.scale.set(0.76, 1.12, 1);
   return group;
@@ -479,7 +524,7 @@ function createBall({
   const color = tennis ? 0xc2d638 : pool ? 0x4eb5cc : football ? 0xf1f1e9 : 0xe89344;
   const plain = appearance?.material === 'plastic';
   // The coloured panels and their seams share the physical outer diameter.
-  const shellRadius = plain ? radius : radius * 0.996;
+  const shellRadius = plain ? radius : radius * (football || tennis ? 0.991 : pool ? 0.997 : 0.994);
   addMesh(
     group,
     new THREE.SphereGeometry(shellRadius, 48, 32),
@@ -892,6 +937,7 @@ export function createFieldSpatialScene(
         rimHeight / 2,
       );
   }
+  accentEdges(scene);
   const metricGrid = new THREE.Group();
   metricGrid.name = 'metric-grid';
   scene.add(metricGrid);
@@ -900,7 +946,12 @@ export function createFieldSpatialScene(
     width,
     height,
     field.gridMeters,
-    new THREE.LineBasicMaterial({ color: 0x8d929b, transparent: true, opacity: 0.16 }),
+    new THREE.LineBasicMaterial({
+      color: 0x8d929b,
+      transparent: true,
+      opacity: 0.16,
+      depthWrite: false,
+    }),
     GROUND / 4,
   );
   if (field.tiles?.enabled) {
@@ -909,7 +960,12 @@ export function createFieldSpatialScene(
       width,
       height,
       field.tiles.sizeMeters,
-      new THREE.LineBasicMaterial({ color: 0x8b9098, transparent: true, opacity: 0.24 }),
+      new THREE.LineBasicMaterial({
+        color: 0x8b9098,
+        transparent: true,
+        opacity: 0.24,
+        depthWrite: false,
+      }),
       GROUND / 3,
     );
   }
@@ -959,6 +1015,9 @@ export function createFieldSpatialScene(
   for (const [index, mark] of field.floorMarks.entries()) {
     const material = new THREE.MeshBasicMaterial({
       color: mark.color,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
       transparent: true,
       opacity: mark.kind === 'area' ? 0.65 : 1,
       depthWrite: false,
@@ -1049,6 +1108,7 @@ export function createFieldSpatialScene(
   const wallCap = metal(0xc79664, 0.52);
   for (const wall of field.obstacles) {
     const group = wall.appearance ? createWall(wall) : createWall(wall, wallMaterial, wallCap);
+    accentEdges(group);
     group.position.set(
       wall.xMeters + wall.widthMeters / 2,
       wall.yMeters + wall.heightMeters / 2,
@@ -1071,6 +1131,7 @@ export function createFieldSpatialScene(
   const bodyMeshes = new Map<string, THREE.Group>();
   for (const body of field.bodies ?? []) {
     const item = createBody(body);
+    accentEdges(item);
     if (body.kind === 'box') addShadow(item, body.widthMeters / 2, body.depthMeters / 2);
     else addShadow(item, body.radiusMeters, body.radiusMeters);
     scene.add(item);
@@ -1111,6 +1172,32 @@ export function createFieldSpatialScene(
   outline.renderOrder = 10;
   (outline.material as THREE.LineBasicMaterial).depthTest = false;
   (outline.material as THREE.LineBasicMaterial).transparent = true;
+  const footprint = new THREE.Group();
+  const tint = new THREE.MeshBasicMaterial({
+    color: 0x335cff,
+    transparent: true,
+    opacity: 0.19,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const disk = addMesh(footprint, new THREE.CircleGeometry(1, 64), tint);
+  const square = addMesh(footprint, new THREE.PlaneGeometry(2, 2), tint);
+  const border = new THREE.LineBasicMaterial({
+    color: 0x335cff,
+    transparent: true,
+    opacity: 0.94,
+    depthWrite: false,
+  });
+  for (const shape of [disk, square]) {
+    shape.renderOrder = 8;
+    shape.raycast = () => {};
+    const edge = new THREE.LineSegments(new THREE.EdgesGeometry(shape.geometry), border);
+    edge.renderOrder = 9;
+    edge.raycast = () => {};
+    shape.add(edge);
+  }
+  footprint.visible = false;
+  scene.add(footprint);
   const poseBounds = new THREE.Box3();
   function pose3d(
     item: THREE.Group,
@@ -1262,6 +1349,7 @@ export function createFieldSpatialScene(
     }
     const selected = selection ? objects.get(selection) : null;
     outline.visible = Boolean(selected);
+    footprint.visible = false;
     if (selected) {
       // Dynamic bodies keep an oriented box even during a drag. A scene
       // AABB would include the shadow and grow with every quarter turn.
@@ -1284,6 +1372,26 @@ export function createFieldSpatialScene(
         for (const part of markingObjects) {
           if (objectKeys.get(part) === selection) outline.box.union(poseBounds.setFromObject(part));
         }
+      }
+      const ball = selection?.startsWith('ball:')
+        ? field.balls.find((entry) => selection === 'ball:' + entry.id)
+        : undefined;
+      const wall = selection?.startsWith('wall:')
+        ? field.obstacles.find((entry) => selection === 'wall:' + entry.id)
+        : undefined;
+      const round = ball ?? (body?.kind === 'can' ? body : undefined);
+      const box = body?.kind === 'box' ? body : undefined;
+      if (round || box || wall) {
+        footprint.visible = true;
+        disk.visible = !!round;
+        square.visible = !round;
+        footprint.position.set(selected.position.x, selected.position.y, GROUND * 2);
+        footprint.rotation.z = selected.rotation.z;
+        footprint.scale.set(
+          (round?.radiusMeters ?? (box?.widthMeters ?? wall?.widthMeters ?? 0) / 2) + 0.012,
+          (round?.radiusMeters ?? (box?.depthMeters ?? wall?.heightMeters ?? 0) / 2) + 0.012,
+          1,
+        );
       }
       outline.box.expandByScalar(0.008);
     }
@@ -1601,30 +1709,42 @@ export function createCatalogViewport(
         ? createBall(buildCatalogBall(item.id, origin, item))
         : createBody(buildCatalogBody(item.kind, item.id, origin, item));
   subject.rotation.z = item.headingRadians ?? 0;
-  subject.traverse((node) => {
-    if (!(node instanceof THREE.Mesh) || item.kind !== 'box') return;
-    const edges = new THREE.LineSegments(
-      new THREE.EdgesGeometry(node.geometry, 32),
-      new THREE.LineBasicMaterial({ color: 0x465367, transparent: true, opacity: 0.76 }),
-    );
-    node.add(edges);
-  });
+  accentEdges(subject);
   const bounds = new THREE.Box3().setFromObject(subject);
   const target = bounds.getCenter(new THREE.Vector3());
-  const radius = bounds.getSize(new THREE.Vector3()).length() * 0.58;
+  const size = bounds.getSize(new THREE.Vector3());
+  const radius =
+    (item.kind === 'ball'
+      ? size.z
+      : item.kind === 'can'
+        ? Math.hypot(size.x, size.z)
+        : size.length()) * 0.535;
   const sun = new THREE.DirectionalLight(0xfffcf6, 2);
   sun.position.set(-1, -1, 2.3);
   stage.add(new THREE.HemisphereLight(0xffffff, 0xc1c8d2, 1.7), sun, subject);
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.001, 12);
   camera.up.set(0, 0, 1);
   let azimuth = 0.6;
-  let elevation = 0.53;
+  let elevation = item.kind === 'can' ? 0.32 : 0.53;
+  let pixels = 0,
+    lastW = 0,
+    lastH = 0;
   function draw() {
     const width = canvas.clientWidth,
       height = canvas.clientHeight;
     if (!width || !height || contextLost(renderer)) return;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(width, height, false);
+    const ratio = THREE.MathUtils.clamp(
+      window.devicePixelRatio || 1,
+      renderer instanceof StudioCpuRenderer ? 1 : 1.5,
+      2,
+    );
+    if (width !== lastW || height !== lastH || pixels !== ratio) {
+      renderer.setPixelRatio(ratio);
+      renderer.setSize(width, height, false);
+      lastW = width;
+      lastH = height;
+      pixels = ratio;
+    }
     camera.top = Math.max(1, height / width) * radius;
     camera.bottom = -camera.top;
     camera.right = (camera.top * width) / height;

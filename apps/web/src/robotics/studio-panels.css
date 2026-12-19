@@ -2277,31 +2277,11 @@
   }
 }
 
-/* Scratch positions its fixed-width continuous flyout just outside the end
-   edge. Align its right edge with the workspace, including after resize. */
-.studio-v29 .robotics-studio-workspace {
-  container-type: inline-size;
-}
 .studio-v29 .robotics-studio-workspace .blocklyFlyout:not(.blocklyTrashcanFlyout) {
   position: absolute;
-  inset: 0 0 auto auto;
-  transform: none !important;
-  transform-origin: top right;
-  width: 285px !important;
+  inset: 0 auto auto 0;
   background: #f6f8ff;
   border-left: 1px solid #dbe3f1;
-}
-@container (max-width: 600px) {
-  .studio-v29 .robotics-studio-workspace .blocklyFlyout:not(.blocklyTrashcanFlyout) {
-    scale: 0.68;
-    height: 147.06%;
-  }
-}
-@container (max-width: 360px) {
-  .studio-v29 .robotics-studio-workspace .blocklyFlyout:not(.blocklyTrashcanFlyout) {
-    scale: 0.56;
-    height: 178.58%;
-  }
 }
 .studio-v29 .robotics-studio-commands dt button[draggable] {
   height: auto;

@@ -1143,6 +1143,32 @@ test('Studio workspace visual matches the field and code layout on desktop and r
     }
   }
 
+  // Keep the first drag attached to the exact grab point, before the first drop.
+  const firstCommand = blocks.locator('[data-studio-command="robot_motors"]').first();
+  const from = await requireBox(firstCommand);
+  const x = from.x + 35,
+    y = from.y + 15;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(x - 15, y + 3, { steps: 3 });
+    await page.mouse.move(850, y + 190, { steps: 12 });
+    const dragged = await requireBox(
+      page.locator('.blocklyDragging.robot_motors, .blocklyDragSurface .robot_motors').first(),
+    );
+    expect(Math.abs(dragged.x + 35 - 850)).toBeLessThan(5);
+    expect(Math.abs(dragged.y + 15 - y - 190)).toBeLessThan(5);
+    await page.mouse.move(x, y, { steps: 6 });
+  } finally {
+    await page.mouse.up();
+  }
+  const right = shell.locator('.studio-context-toolbar .studio-inspector-toggle');
+  await right.click();
+  await expect(right).toHaveAttribute('aria-expanded', 'false');
+  await expect(firstCommand).toBeHidden();
+  await right.click();
+  await expect(firstCommand).toBeVisible();
+
   await shell.getByRole('tab', { name: 'Электроника', exact: true }).click();
   geometry.electronics = await requireBox(shell.locator('#robotics-panel-electronics'));
   expect(geometry.electronics.x).toBeGreaterThanOrEqual(
@@ -1386,7 +1412,8 @@ for (const mode of ['python', 'blocks', 'cpp'] as const) {
         await expect(palette.locator('[data-studio-command="asa_serial_print"]')).toHaveCount(0);
         await palette.getByRole('button', { name: 'Датчики', exact: true }).click();
       }
-      await button('Справочник команд').click();
+      if ((await button('Справочник команд').getAttribute('aria-expanded')) !== 'true')
+        await button('Справочник команд').click();
       await button('Остановиться на разметке по S3').click();
       if (mode !== 'python') {
         await button('Код из блоков').click();

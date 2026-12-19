@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useState, type Ref } from 'react';
 import { StudioExampleLibrary } from './StudioExampleLibrary';
-import { StudioDriveBlocks } from './StudioDriveBlocks';
+import { armEditor } from './studio-program-dock';
+import { StudioDriveBlocks, type StudioBlocksHandle } from './StudioDriveBlocks';
 import type {
   StudioDriveProgram,
   StudioBlockWorkspace,
@@ -12,6 +13,11 @@ import './studio-arm-program.css';
 
 type Pose = NonNullable<NonNullable<StudioAssemblyDocument['armProgram']>['arm-parallel']>[number];
 type Props = {
+  editorRef?: Ref<StudioBlocksHandle>;
+  onHistory?: (undo: boolean, redo: boolean) => void;
+  paletteOpen: boolean;
+  onPalette: (open: boolean) => void;
+  error: string | null;
   program?: StudioDriveProgram | undefined;
   onProgram?: (drive: StudioDriveProgram) => boolean;
   assembly: StudioAssemblyDocument;
@@ -28,6 +34,11 @@ export function StudioArmProgramPanel({
   running,
   onCommit,
   elapsedSeconds,
+  editorRef,
+  onHistory,
+  paletteOpen,
+  onPalette,
+  error,
 }: Props) {
   const [selected, setSelected] = useState(0);
   const [notice, setNotice] = useState('');
@@ -95,13 +106,14 @@ export function StudioArmProgramPanel({
     });
     save([turn(-35, 0.2, false), turn(35, 0.9, true), fromRobot], 0);
   }
-  const graph = program?.armWorkspaces?.[id];
-  const apply = (value?: StudioBlockWorkspace) => {
+  const graph = armEditor(assembly, program)?.graph;
+  const apply = (value: StudioBlockWorkspace) => {
     if (!program || !onProgram || running) return false;
-    const armWorkspaces = { ...program.armWorkspaces };
-    if (value) armWorkspaces[id] = value;
-    else delete armWorkspaces[id];
-    return onProgram({ ...program, armWorkspaces });
+    return onProgram({
+      ...program,
+      armModes: { ...program.armModes, [id]: 'blocks' },
+      armWorkspaces: { ...program.armWorkspaces, [id]: value },
+    });
   };
   const examples = program && onProgram && (
     <StudioExampleLibrary
@@ -109,7 +121,9 @@ export function StudioArmProgramPanel({
       mode="blocks"
       running={running}
       onApply={(ws) =>
-        !!(!graph || window.confirm('Заменить текущие блоки манипулятора?')) && apply(ws)
+        !!(
+          !program.armWorkspaces?.[id] || window.confirm('Заменить текущие блоки манипулятора?')
+        ) && apply(ws)
       }
     />
   );
@@ -119,24 +133,26 @@ export function StudioArmProgramPanel({
         <header>
           <h2>Блоки манипулятора</h2>
           {examples}
-          <button
-            type="button"
-            disabled={running}
-            onClick={() => {
-              if (window.confirm('Убрать блоки и вернуться к сохранённым позам?')) apply();
-            }}
-          >
-            К позам
-          </button>
         </header>
         <StudioDriveBlocks
           arm
+          ref={editorRef}
+          axes={labels.length}
+          distanceSensor={config.sensors.distance}
+          colorSensor={config.sensors.color}
+          paletteOpen={paletteOpen}
+          onPalette={onPalette}
           value={graph}
           readOnly={running}
           hasSerial={false}
           onChange={apply}
-          onHistory={() => undefined}
+          onHistory={onHistory ?? (() => undefined)}
         />
+        {error && (
+          <p role="alert" className="robotics-studio-error">
+            {error}
+          </p>
+        )}
       </section>
     );
   return (

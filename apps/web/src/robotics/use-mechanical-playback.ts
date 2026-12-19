@@ -1,3 +1,5 @@
+import { armEditor, checkArmInputs } from './studio-program-dock';
+import { readArmSensor } from './studio-arm-sensors';
 import { rangeMount, projectDrive, driveAssembly } from './studio-dynamics';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
@@ -62,7 +64,7 @@ function lessonGraph(project: RoboticsProject) {
     id = project.studioAssembly?.selected;
   if (!d?.active || !id) return;
   if (id === 'arm-parallel' || id === 'arm-articulated' || id === 'arm-articulated-long')
-    return d.armWorkspaces?.[id];
+    return armEditor(project.studioAssembly, d)?.graph;
   if (d.mode === 'blocks')
     return d.workspace && hasLessonBlocks(d.workspace) ? d.workspace : undefined;
   const stored = d.mode === 'cpp' ? d.cppBlocks : d.pythonBlocks;
@@ -233,6 +235,7 @@ export function createMechanicalSession(
       angles: arm.angles,
       limits: MANIPULATOR_LIMITS,
     });
+  let measuredArm = arm;
   let opening = arm?.gripper ?? 0;
   let jawsMoving = false;
   function moveArm(command: ArmConfig, elapsed: number) {
@@ -248,6 +251,7 @@ export function createMechanicalSession(
     const travel = dt * 2.5;
     opening = Math.abs(gap) <= travel ? command.gripper : opening + Math.sign(gap) * travel;
     const actual = { ...command, angles: joints.map((j) => j.degrees), gripper: opening };
+    measuredArm = actual;
     const result = contact!(state, actual, elapsed);
     state = { ...result, joints };
     if (result.grasp?.opening !== undefined) opening = result.grasp.opening;
@@ -266,6 +270,7 @@ export function createMechanicalSession(
     const error = studioRoverAssemblyError(project);
     if (error) throw Error(error);
     const ws = parseStudioBlockWorkspace(graph);
+    if (arm) checkArmInputs(ws, arm.angles.length, arm.sensors);
     const sample = (index: number) => {
       const value = studioLineReading(assembly, state.pose, world.field, index, state.chassis);
       if (!value) throw Error('Для этой программы установите датчик линии № ' + (index + 1) + '.');
@@ -313,7 +318,16 @@ export function createMechanicalSession(
           }
         : {}),
       ...(print ? { print } : {}),
+      ...(arm
+        ? {
+            color: (channel: string) =>
+              readArmSensor(world, state, measuredArm!, 'color').rgb[
+                channel === 'R' ? 0 : channel === 'G' ? 1 : 2
+              ],
+          }
+        : {}),
       distance: () => {
+        if (measuredArm) return readArmSensor(world, state, measuredArm, 'distance').cm;
         if (rover?.parts?.sensor === null) throw Error('Для этой программы установите дальномер.');
         const range = measureRoboticsDistance(
           world,

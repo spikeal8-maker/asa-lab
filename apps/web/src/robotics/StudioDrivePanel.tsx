@@ -25,67 +25,14 @@ import { StudioIcon } from './StudioIcon';
 import { sensorBlocks } from './studio-sensor-blocks';
 import './studio-program-tools.css';
 
-const commands = [
-  [
-    'motors.set("left", "forward", 100)',
-    'Выберите мотор (left, right или all), направление (forward — вперёд, backward — назад) и мощность от 0 до 100%.',
-  ],
-  [
-    'motors.wheels(100, -50)',
-    'Задать мощность левого и правого колёс от −100 до 100%. Отрицательное значение включает обратный ход.',
-  ],
-  [
-    'motors.turn("right", 40)',
-    'Развернуться на месте влево (left) или вправо (right) с мощностью от 0 до 100%.',
-  ],
-  ['wait(0.8)', 'Подождать 0,8 секунды модельного времени.'],
-  ['motors.stop()', 'Отключить оба мотора.'],
-  [
-    'if sensors.distance_cm() > 60:',
-    'Сравнить показание переднего дальномера с порогом в сантиметрах. При отсутствии эха датчик Studio возвращает 999.',
-  ],
-] as const;
-const ev3Commands = [
-  ...commands,
-  [
-    'if sensors.on_mark():',
-    'Датчик S3 находится над линией, кривой или цветной областью разметки.',
-  ],
-  [
-    'if sensors.color() == "#ff0000":',
-    'Сравнить цвет под S3 с кодом #RRGGBB из панели «Устройства». Используйте == для совпадения или != для отличия.',
-  ],
-  ['motors.lift(0)', 'Опустить вилку EV3. Подведите её вплотную к лёгкому грузу шириной до 56 мм.'],
-  ['motors.lift(105)', 'Поднять вилку к корпусу. Оставьте время на движение.'],
-] as const;
-const cppCommands = [
-  [
-    'motors.set(Motor::Left, Direction::Forward, 100);',
-    'Выберите мотор Left, Right или All, направление Forward или Backward и мощность от 0 до 100%.',
-  ],
-  ['motors.wheels(100, -50);', commands[1][1]],
-  [
-    'motors.turn(Turn::Right, 40);',
-    'Развернуться на месте. Направление — Turn::Left или Turn::Right.',
-  ],
-  ['wait(0.8);', commands[3][1]],
-  ['motors.stop(Motor::All);', commands[4][1]],
-  ['if (sensors.distance_cm() > 60) { motors.wheels(25, 25); }', commands[5][1]],
-] as const;
-const cppSerialCommands = [
-  ...cppCommands,
-  [
-    'Serial.println("Готово");',
-    'Вывести строку в последовательный монитор. Вызовите Serial.begin(9600) в setup().',
-  ],
-] as const;
-
-const cppEv3Commands = [
-  ...cppCommands,
-  ['motors.lift(0);', 'Опустить вилку EV3. Угол 105° поднимает её к корпусу.'],
-  ['motors.lift(105);', 'Поднять вилку. Оставьте время на движение.'],
-  ['if (sensors.on_mark()) { motors.stop(); }', ev3Commands[6][1]],
-] as const;
+import {
+  commands,
+  insertStudioCommand,
+  cppCommands,
+  cppSerialCommands,
+  cppEv3Commands,
+  ev3Commands,
+} from './studio-command-library';
 const blockCommands = [
   [
     'Движение',
@@ -116,7 +63,12 @@ export const StudioDrivePanel = forwardRef<
   StudioDrivePanelHandle,
   {
     readonly program: StudioDriveProgram;
+    readonly commandsOpen?: boolean;
+    readonly onCommandsOpen?: (open: boolean) => void;
+    readonly tool?: Tool | null;
+    readonly onTool?: (next: Tool | null) => void;
     readonly onHistory: (canUndo: boolean, canRedo: boolean) => void;
+    readonly lineCount?: number;
     readonly ev3?: boolean;
     readonly model?: 'user' | 'round' | 'ev3' | undefined;
     readonly sendLesson?: (text: string) => boolean;
@@ -131,7 +83,12 @@ export const StudioDrivePanel = forwardRef<
 >(function StudioDrivePanel(
   {
     program,
+    commandsOpen: controlledOpen,
+    onCommandsOpen: requestOpen,
+    tool: controlledTool,
+    onTool: requestTool,
     model,
+    lineCount = 2,
     ev3,
     hasSerial = true,
     lessonOutput,
@@ -145,6 +102,12 @@ export const StudioDrivePanel = forwardRef<
   },
   ref,
 ) {
+  const [localOpen, setOpen] = useState(false);
+  const [localTool, setLocalTool] = useState<Tool | null>(null);
+  const commandsOpen = controlledOpen ?? localOpen;
+  const onCommandsOpen = requestOpen ?? setOpen;
+  const tool = controlledTool === undefined ? localTool : controlledTool;
+  const setTool = requestTool ?? setLocalTool;
   const inputId = useId();
   const errorId = useId();
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -164,20 +127,17 @@ export const StudioDrivePanel = forwardRef<
         : showS3
           ? ev3Commands
           : commands;
-  function insertCommand(code: string) {
+  function insertCommand(code: string, dropLine?: number) {
     const target = editor.current;
     if (!target || running || mode === 'blocks') return;
-    const firstBody =
-      mode === 'python'
-        ? /def (?:loop|setup)\(\):\n[ \t]+/.exec(source)
-        : /void (?:loop|setup)\(\)\s*\{\n[ \t]*/.exec(source);
-    const initial = target.selectionStart === 0 && target.selectionEnd === 0 && firstBody;
-    const start = initial ? initial.index + initial[0].length : target.selectionStart;
-    const before = source.slice(0, start);
-    const indent = before.slice(before.lastIndexOf('\n') + 1).match(/^\s*/)?.[0] ?? '';
-    const snippet = code.endsWith(':') ? code + '\n' + indent + '    motors.stop()' : code;
-    const addition = snippet + '\n' + indent;
-    const next = before + addition + source.slice(Math.max(start, target.selectionEnd));
+    const { text: next, caret } = insertStudioCommand(
+      source,
+      mode === 'cpp',
+      code,
+      target.selectionStart,
+      target.selectionEnd,
+      dropLine,
+    );
     if (next.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH) return;
     onChange({
       ...program,
@@ -186,18 +146,62 @@ export const StudioDrivePanel = forwardRef<
         : { pythonEdited: true, source: next }),
     });
     target.focus();
-    requestAnimationFrame(() =>
-      target.setSelectionRange(before.length + addition.length, before.length + addition.length),
-    );
+    requestAnimationFrame(() => target.setSelectionRange(caret, caret));
   }
-  const [tool, setTool] = useState<Tool | null>(null);
+  const [query, setQuery] = useState('');
   const dockId = useId();
   const lastTrigger = useRef<HTMLButtonElement | null>(null);
   const [message, setMessage] = useState('');
   const [queueFull, setQueueFull] = useState(false);
-  const [largeText, setLargeText] = useState(false);
+  const [fontOpen, setFontOpen] = useState(false);
+  const [fontSize, setFontSize] = useState(() => {
+    try {
+      const size = Number(localStorage.getItem('asa-lab:studio:font-size'));
+      return size >= 12 && size <= 24 ? size : 14;
+    } catch {
+      return 14;
+    }
+  });
+  const [family, setFamily] = useState(() => {
+    try {
+      const font = localStorage.getItem('asa-lab:studio:font');
+      if (
+        font &&
+        [
+          'Consolas, monospace',
+          'Menlo, monospace',
+          "'Courier New', monospace",
+          'monospace',
+        ].includes(font)
+      )
+        return font;
+    } catch {
+      /* default */
+    }
+    return 'Consolas, monospace';
+  });
+  useLayoutEffect(() => {
+    try {
+      localStorage.setItem('asa-lab:studio:font', family);
+      localStorage.setItem('asa-lab:studio:font-size', String(fontSize));
+    } catch {
+      /* editing remains available */
+    }
+  }, [fontSize, family]);
+  const codeStyle = { fontSize, fontFamily: family, lineHeight: 1.5 };
+  useLayoutEffect(() => {
+    setQuery('');
+    setFontOpen(false);
+  }, [mode]);
+  const matches = reference.filter(
+    (entry) =>
+      mode === 'blocks' ||
+      entry.join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
+  );
   const currentTool =
-    (tool === 'preview' && mode !== 'blocks') || (tool === 'serial' && !hasSerial) ? null : tool;
+    (tool === 'preview' && mode !== 'blocks') || (tool === 'serial' && !hasSerial)
+      ? null
+      : (tool ?? (mode !== 'blocks' && commandsOpen ? 'reference' : null));
   const monitor = useRef<HTMLPreElement>(null);
   const followOutput = useRef(true);
   useLayoutEffect(() => {
@@ -208,6 +212,7 @@ export const StudioDrivePanel = forwardRef<
       node.scrollTop = node.scrollHeight;
   }, [currentTool, lessonOutput]);
   function closeTool() {
+    if (mode !== 'blocks' && currentTool === 'reference') onCommandsOpen(false);
     setTool(null);
     lastTrigger.current?.focus({ preventScroll: true });
   }
@@ -222,7 +227,12 @@ export const StudioDrivePanel = forwardRef<
         aria-controls={dockId + '-' + name}
         onClick={(event) => {
           lastTrigger.current = event.currentTarget;
-          setTool(currentTool === name ? null : name);
+          if (currentTool === name) {
+            closeTool();
+            return;
+          }
+          if (name === 'reference' && mode !== 'blocks') onCommandsOpen(true);
+          setTool(name);
         }}
       >
         <StudioIcon name={icon} />
@@ -327,11 +337,11 @@ export const StudioDrivePanel = forwardRef<
       <button
         type="button"
         className="studio-code-tool"
-        aria-label="Увеличенный шрифт кода"
-        title="Увеличенный шрифт кода"
-        aria-pressed={largeText}
+        aria-label="Настройки шрифта кода"
+        title="Настройки шрифта кода"
+        aria-expanded={fontOpen}
         onClick={() => {
-          setLargeText(!largeText);
+          setFontOpen(!fontOpen);
           if (mode === 'blocks') setTool('preview');
         }}
       >
@@ -374,8 +384,12 @@ export const StudioDrivePanel = forwardRef<
   return (
     <div
       className="robotics-studio-drive"
-      data-large-text={largeText}
+
       onKeyDown={(event) => {
+        if (event.key === 'Escape' && fontOpen) {
+          setFontOpen(false);
+          return;
+        }
         if (
           event.key === 'Escape' &&
           currentTool &&
@@ -385,10 +399,48 @@ export const StudioDrivePanel = forwardRef<
       }}
     >
       {toolsHost ? createPortal(toolbar, toolsHost) : toolbar}
+      {fontOpen && (
+        <div role="group" className="studio-code-font" aria-label="Настройки шрифта">
+          <select
+            aria-label="Шрифт кода"
+            value={family}
+            onChange={(e) => setFamily(e.currentTarget.value)}
+          >
+            <option value="Consolas, monospace">Consolas</option>
+            <option value="Menlo, monospace">Menlo</option>
+            <option value="'Courier New', monospace">Courier New</option>
+            <option value="monospace">Системный</option>
+          </select>
+          <select
+            aria-label="Размер шрифта кода"
+            value={fontSize}
+            onChange={(e) => setFontSize(Number(e.currentTarget.value))}
+          >
+            {[12, 13, 14, 15, 16, 18, 20, 22, 24].map((size) => (
+              <option key={size} value={size}>
+                {size} px
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            aria-label="Закрыть настройки шрифта"
+            onClick={() => setFontOpen(false)}
+          >
+            ×
+          </button>
+        </div>
+      )}
       {mode === 'blocks' ? (
         <>
           <StudioDriveBlocks
             ref={blocks}
+            paletteOpen={commandsOpen && !currentTool}
+            onPalette={(open) => {
+              setTool(null);
+              onCommandsOpen(open);
+            }}
+            lineCount={lineCount}
             ev3={ev3}
             tt={model === 'user'}
             hasSerial={hasSerial}
@@ -417,7 +469,14 @@ export const StudioDrivePanel = forwardRef<
                 Редактировать копию
               </button>
             </header>
-            <textarea id={inputId} readOnly wrap="off" spellCheck={false} value={generated} />
+            <textarea
+              style={codeStyle}
+              id={inputId}
+              readOnly
+              wrap="off"
+              spellCheck={false}
+              value={generated}
+            />
           </section>
         </>
       ) : (
@@ -426,11 +485,12 @@ export const StudioDrivePanel = forwardRef<
             {mode === 'cpp' ? 'Простой код робота C++' : 'Простой код робота'}
           </label>
           <div className="robotics-studio-source">
-            <pre ref={gutter} aria-hidden="true">
+            <pre style={codeStyle} ref={gutter} aria-hidden="true">
               {lines}
             </pre>
             <textarea
               id={inputId}
+              style={codeStyle}
               ref={editor}
               onDragOver={(event) => {
                 if (event.dataTransfer.types.includes('application/x-asa-command'))
@@ -440,7 +500,17 @@ export const StudioDrivePanel = forwardRef<
                 const code = event.dataTransfer.getData('application/x-asa-command');
                 if (!code) return;
                 event.preventDefault();
-                if (reference.some(([command]) => command === code)) insertCommand(code);
+                if (reference.some(([command]) => command === code)) {
+                  const target = event.currentTarget;
+                  const style = getComputedStyle(target);
+                  const offset =
+                    event.clientY -
+                    target.getBoundingClientRect().top +
+                    target.scrollTop -
+                    parseFloat(style.paddingTop);
+                  const line = Math.floor(offset / (parseFloat(style.lineHeight) || 18));
+                  insertCommand(code, Math.max(0, Math.min(line, source.split('\n').length - 1)));
+                }
               }}
               value={source}
               onChange={(event) =>
@@ -497,8 +567,30 @@ export const StudioDrivePanel = forwardRef<
             )}
           </div>
         )}
+        {mode !== 'blocks' && (
+          <input
+            className="studio-command-search"
+            type="search"
+            aria-label="Поиск команды"
+            placeholder="Найти команду или подсказку"
+            value={query}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && matches[0] && !running) {
+                e.preventDefault();
+                insertCommand(matches[0][0]);
+              }
+            }}
+            onChange={(event) => setQuery(event.currentTarget.value)}
+          />
+        )}
         <dl>
-          {reference.map(([code, description]) => (
+          {!matches.length && (
+            <div>
+              <dt>Команда не найдена</dt>
+              <dd>Попробуйте название мотора, датчика или действия.</dd>
+            </div>
+          )}
+          {matches.map(([code, description]) => (
             <div key={code}>
               <dt>
                 {mode === 'blocks' ? (

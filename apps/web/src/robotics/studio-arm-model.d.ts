@@ -37,6 +37,7 @@ export function getManipulatorPose(robot: { manipulator: ArmConfig }): {
   rotation: Quaternion;
   tcp: Vector3;
   toolRotation: Quaternion;
+  toolMount: Vector3;
 };
 export function getAssemblyParts(
   robot: { manipulator: ArmConfig },
