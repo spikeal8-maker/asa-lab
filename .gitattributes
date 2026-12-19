@@ -26,3 +26,15 @@ apps/web/public/assets/electronics/owner-audit/components/** binary
 apps/web/public/assets/electronics/component-database/components/** binary
 # Original hash-addressed Scratch library regression evidence; never change EOLs.
 apps/api/src/testing/fixtures/scratch-library/1e2c3987e4cdb1f317b1773662719b13.svg binary
+
+# Preserve byte-exact guest models, source artwork and upstream license texts.
+apps/web/public/guest-lab/*.bin binary
+apps/web/public/guest-lab/*.gz binary
+apps/web/public/guest-lab/*.glb binary
+apps/web/public/guest-lab/*.woff binary
+apps/web/public/guest-lab/*.woff2 binary
+apps/web/public/guest-lab/*.webp binary
+apps/web/public/guest-lab/*.jpg binary
+apps/web/public/guest-lab/*.png binary
+apps/web/public/guest-lab/*.svg binary
+apps/web/public/guest-lab/*.txt binary

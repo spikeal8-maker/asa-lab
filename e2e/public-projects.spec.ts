@@ -981,10 +981,8 @@ test('real 3D editor creates the Project and its raster, then UI publication sho
         privateReads.push(request.url());
     });
     await guest.goto('/');
-    await guest
-      .locator('.public-home-hero')
-      .getByRole('link', { name: 'Смотреть проекты', exact: true })
-      .click();
+    await guest.locator('#projectHook').scrollIntoViewIfNeeded();
+    await guest.getByRole('link', { name: 'Все проекты', exact: true }).click();
     await expect(guest).toHaveURL(/#\/explore$/);
     const publicCard = guest.getByTestId('public-project-card').filter({ hasText: title });
     await expect(publicCard).toBeVisible();

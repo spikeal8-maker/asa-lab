@@ -15,6 +15,7 @@
         "{workspaceRoot}/tools/web-symbols-public.pem",
         "{workspaceRoot}/tools/web-build-revision.mjs",
         { "env": "VITE_ASA_BUILD_REVISION" },
+        { "env": "VITE_ASA_GUEST_LAB" },
         { "env": "VITE_ASA_BUILT_AT" },
         { "env": "VITE_ASA_BLOCKS_PREVIEW" },
         { "env": "VITE_ASA_BLOCKS_RUNTIME_ORIGIN" },
