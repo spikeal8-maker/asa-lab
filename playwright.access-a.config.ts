@@ -1,30 +1,28 @@
 import { defineConfig } from '@playwright/test';
 
+const specsByBatch: Record<string, string[]> = {
+  journeys: ['access-a.spec.ts', 'account-c1.spec.ts', 'student-access-cards.spec.ts'],
+  classroom: [
+    'classroom-manual-journal.spec.ts',
+    'classroom-profile-completion.spec.ts',
+    'classroom-usability.spec.ts',
+    'classroom-quick-journal.spec.ts',
+    'classroom-observation.spec.ts',
+  ],
+  participants: ['classroom-participants.spec.ts'],
+  nat: ['student-seat-access-hardening.spec.ts'],
+};
 const batch = process.env.ASA_ACCESS_A_BATCH;
 const runId = process.env.ASA_ACCESS_A_RUN_ID;
 if (
   (batch !== undefined || runId !== undefined) &&
-  (!['discovery', 'journeys', 'nat'].includes(batch ?? '') ||
+  (!['discovery', ...Object.keys(specsByBatch)].includes(batch ?? '') ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(runId ?? ''))
 ) {
   throw new Error('Invalid internal Access A batch identity');
 }
-const allSpecs = [
-  'access-a.spec.ts',
-  'account-c1.spec.ts',
-  'student-seat-access-hardening.spec.ts',
-  'student-access-cards.spec.ts',
-  'classroom-manual-journal.spec.ts',
-  'classroom-participants.spec.ts',
-  'classroom-profile-completion.spec.ts',
-  'classroom-usability.spec.ts',
-  'classroom-quick-journal.spec.ts',
-  'classroom-observation.spec.ts',
-];
-const natSpec = 'student-seat-access-hardening.spec.ts';
-const testMatch = allSpecs.filter((file) =>
-  batch === 'nat' ? file === natSpec : batch === 'journeys' ? file !== natSpec : true,
-);
+const testMatch =
+  batch && batch !== 'discovery' ? specsByBatch[batch] : Object.values(specsByBatch).flat();
 const batchDirectory = batch ? `reports/playwright/access-a/runs/${runId}/${batch}` : null;
 
 // Real API + built SPA; the launcher refuses a non-test database. No mocked API.

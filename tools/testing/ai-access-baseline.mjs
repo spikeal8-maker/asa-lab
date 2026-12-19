@@ -8,7 +8,16 @@ import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 
 const config = 'playwright.access-a.config.ts';
-const natSpec = 'student-seat-access-hardening.spec.ts';
+// Each batch starts a fresh API process. Unrelated suites on loopback must
+// not spend one another's mutation budget. Keep the heavy participants and
+// shared-address admission scenarios intact, including all concurrent requests.
+const executionBatches = ['journeys', 'classroom', 'participants', 'nat'];
+function assignedBatch(file) {
+  const name = basename(file);
+  if (name === 'student-seat-access-hardening.spec.ts') return 'nat';
+  if (name === 'classroom-participants.spec.ts') return 'participants';
+  return name.startsWith('classroom-') ? 'classroom' : 'journeys';
+}
 const require = createRequire(import.meta.url);
 
 // Explicit targets/options retain Playwright's original argument order and last
@@ -18,8 +27,7 @@ export function invocationPlan(args) {
     ? [{ batch: null, args: ['test', '--config', config, ...args] }]
     : [
         { batch: 'discovery', args: ['test', '--config', config, '--list'] },
-        { batch: 'journeys', args: ['test', '--config', config] },
-        { batch: 'nat', args: ['test', '--config', config] },
+        ...executionBatches.map((batch) => ({ batch, args: ['test', '--config', config] })),
       ];
 }
 
@@ -56,11 +64,11 @@ function collectCases(report) {
 export function verifyCoverage(discovery, batches) {
   const errors = [];
   if (
-    batches.length !== 2 ||
-    new Set(batches.map((entry) => entry.batch)).size !== 2 ||
-    batches.some((entry) => !['journeys', 'nat'].includes(entry.batch))
+    batches.length !== executionBatches.length ||
+    new Set(batches.map((entry) => entry.batch)).size !== executionBatches.length ||
+    batches.some((entry) => !executionBatches.includes(entry.batch))
   )
-    errors.push('Exactly one journeys invocation and one NAT invocation are required');
+    errors.push(`Expected one invocation per batch: ${executionBatches.join(', ')}`);
   let expected;
   try {
     expected = collectCases(discovery);
@@ -70,14 +78,14 @@ export function verifyCoverage(discovery, batches) {
       if (item.test.results.length !== 0 || item.expectedStatus !== 'passed')
         throw new Error('Discovery must contain the original, unexecuted passing cases');
     }
-    const nat = [...expected.values()].filter((item) => basename(item.file) === natSpec);
-    if (nat.length === 0 || nat.length === expected.size)
-      throw new Error('Discovery must contain both ordinary journeys and the complete NAT file');
+    const discovered = new Set([...expected.values()].map((item) => assignedBatch(item.file)));
+    for (const batch of executionBatches)
+      if (!discovered.has(batch)) throw new Error(`Discovery is missing the ${batch} batch`);
   } catch (error) {
     return { ok: false, expected: 0, executed: 0, errors: [error.message] };
   }
   const observed = new Set();
-  for (const batch of ['journeys', 'nat']) {
+  for (const batch of executionBatches) {
     const result = batches.find((entry) => entry.batch === batch);
     if (!result) {
       errors.push(`${batch}: invocation is missing`);
@@ -99,7 +107,7 @@ export function verifyCoverage(discovery, batches) {
           item.expectedStatus !== original.expectedStatus
         )
           errors.push(`Case identity changed after discovery: ${key}`);
-        if ((basename(item.file) === natSpec) !== (batch === 'nat'))
+        if (assignedBatch(item.file) !== batch)
           errors.push(`Case ran in the wrong process: ${key}`);
         const runs = item.test.results;
         if (
@@ -205,7 +213,7 @@ export async function runAccessBaseline(
           break;
         }
       }
-      // A failed journey does not suppress the separate NAT evidence. Its
+      // A failed batch does not suppress later participants or NAT evidence. Its
       // nonzero status is retained and still fails the complete command.
     }
     const discovery = results.find((entry) => entry.batch === 'discovery');
