@@ -367,6 +367,15 @@ for (const width of [1440, 1024, 390, 320]) {
       'Звук',
       'Транскрибация',
     ]);
+    const boxes = await page.locator('.asa-ai-admin-tabs [role="tab"]').evaluateAll((items) =>
+      items.map((item) => {
+        const { top, height } = item.getBoundingClientRect();
+        return { top, height };
+      }),
+    );
+    expect(
+      boxes.every(({ height, top }) => height >= 44 && Math.abs(top - boxes[0]!.top) <= 1),
+    ).toBe(true);
     await page.getByRole('tab', { name: 'Системный промпт', exact: true }).click();
     const guideLink = page.getByRole('button', {
       name: 'Как работают промпт, переменные и инструменты',

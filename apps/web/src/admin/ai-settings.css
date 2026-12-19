@@ -176,7 +176,7 @@
 }
 
 .asa-ai-admin-workspace .asa-ai-admin-tabs > button {
-  min-height: 36px;
+  min-height: 44px;
   padding: 5px 10px;
   font-size: 13px;
 }
@@ -405,14 +405,13 @@
 }
 @media (max-width: 1320px) {
   .asa-ai-admin-workspace .asa-ai-admin-tabs {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 2px;
     padding: 2px 0 6px;
   }
   .asa-ai-admin-workspace .asa-ai-admin-tabs > button {
     padding: 4px 7px;
     font-size: 12px;
-    min-height: 32px;
   }
 }
 .asa-ai-admin-workspace .asa-polza-catalog .asa-polza-media-switch label {
