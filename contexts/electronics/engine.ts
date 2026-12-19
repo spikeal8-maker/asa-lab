@@ -126,7 +126,7 @@ export interface ElectronicsTimedState {
 export interface ElectronicsTimedAdvanceRequest {
   readonly requestedHorizonMicroseconds: ElectronicsCanonicalMicroseconds;
   readonly state?: ElectronicsTimedState;
-  /** Newly appended canonical events only; past events live inside the continuation. */
+  /** Append new events only. The continuation retains the effects of committed inputs. */
   readonly inputEvents?: readonly ElectronicsTimedInputEvent[];
   /** Optional bounded-work budget. It never changes the requested logical horizon. */
   readonly maxEvents?: number;
@@ -319,6 +319,27 @@ function decodeTimedContinuation(
   }
 }
 
+// A continuation resumes the committed clock, it doesn't replay the circuit from zero.
+// Keep a short ordered tail for inspection, the last level of every other control,
+// and all future events. Serial RX, edge effects and physical state are already
+// committed by the scheduler. Never compact a caller's unvalidated input batch.
+const RECENT_COMMITTED_INPUTS = 64;
+
+function checkpointInputs(state: ArduinoCircuitClockState): ArduinoCircuitClockState {
+  const { inputs, nextInputIndex } = state;
+  const tail = nextInputIndex - RECENT_COMMITTED_INPUTS;
+  if (tail <= 0) return state;
+  const key = (event: ArduinoCircuitInputEvent) => event.property + ':' + event.componentId;
+  const last = new Map<string, number>();
+  for (let i = 0; i < nextInputIndex; i++) last.set(key(inputs[i]!), i);
+  const retained = inputs.filter((event, i) => i >= tail || last.get(key(event)) === i);
+  return {
+    ...state,
+    inputs: retained,
+    nextInputIndex: nextInputIndex - (inputs.length - retained.length),
+  };
+}
+
 function timedContinuation(
   state: ArduinoCircuitClockState,
   modelSetDigest: string,
@@ -331,7 +352,7 @@ function timedContinuation(
     documentDigest: state.documentDigest,
     modelSetDigest,
     committedHorizonMicroseconds: state.reachedMicroseconds,
-    serializedState: JSON.stringify(state),
+    serializedState: JSON.stringify(checkpointInputs(state)),
   };
 }
 
