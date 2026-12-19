@@ -158,7 +158,11 @@ try {
       assert.equal(physical.angleDegrees, angle);
       assert.ok(Number.isFinite(physical.lastValidPulseWidthMicroseconds));
       assert.equal(measured.servoAngleDegrees, physical.angleDegrees);
-      assert.equal(snapshot.horn, 'rotate(' + (angle - 90) + ' 114.5 314)');
+      assert.ok(Number.isFinite(measured.servoShaftAngleDegrees));
+      assert.equal(
+        snapshot.horn,
+        'rotate(' + (measured.servoShaftAngleDegrees - 90) + ' 114.5 314)',
+      );
       assert.equal(snapshot.result.solved, true);
       assert.equal(snapshot.result.quality.finite, true);
       assert.equal(snapshot.result.quality.passed, true);

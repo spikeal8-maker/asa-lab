@@ -311,7 +311,7 @@ export function galleryScenes() {
       if (pir) {
         parts.push(resistor('pilot', 710, 440, 1000), led(710, 580));
         wires.push(
-          wire(p, 'pilot:lead-1', positive),
+          wire('sensor:signal', 'pilot:lead-1'),
           wire('pilot:lead-2', 'led:anode'),
           wire('led:cathode', m, ground),
         );
@@ -321,7 +321,7 @@ export function galleryScenes() {
         name + (alt ? ' · измерение' : ' · нагрузка'),
         (alt ? 'Мультиметр измеряет выходное напряжение.' : 'К выходу подключён резистор 47 кОм.') +
           (pir
-            ? ' Светодиод показывает только наличие питания. Движение ' +
+            ? ' Светодиод подключён к OUT через 1 кОм. При обнаружении движения он загорается. Движение ' +
               (alt ? 'есть.' : 'отсутствует.')
             : pot
               ? ' Положение движка ' + (alt ? '75 %.' : '25 %.')

@@ -138,6 +138,7 @@ describe('public V3 execution projection', () => {
     ['l298n-motor-driver', 'enbJumperInstalled'],
     ['l298n-motor-driver', 'regulatorJumperInstalled'],
     ['l298n-motor-driver', 'inputPullDowns'],
+    ['l298n-motor-driver', 'lowDropoutRegulator'],
     ['ultrasonic-hc-sr04', 'echoAvailable'],
   ] as const)('limits %s input %s to a boolean on the correct device', (componentTypeId, key) => {
     const valid = (type: string, value: unknown) =>
@@ -155,6 +156,25 @@ describe('public V3 execution projection', () => {
     expect(valid(componentTypeId, false)).toBe(true);
     expect(valid(componentTypeId, 'false')).toBe(false);
     expect(valid('resistor-axial', true)).toBe(false);
+  });
+
+  it('accepts only a finite load percentage on the servo shaft', () => {
+    const valid = (type: string, load: unknown) =>
+      validatePublicProjectDisplayArtifact({
+        ...simulation(),
+        components: [
+          {
+            ...fixture().components[0],
+            kind: 'visual',
+            componentTypeId: type,
+            stateProperties: { servoLoadPercent: load },
+          },
+        ],
+      }).ok;
+    for (const load of [0, 25, 75, 100]) expect(valid('servo-motor', load)).toBe(true);
+    for (const load of [-1, 101, NaN, Infinity, '75', true])
+      expect(valid('servo-motor', load)).toBe(false);
+    expect(valid('dc-motor', 75)).toBe(false);
   });
 
   it('only accepts a local lamp or ambient light on a photoresistor', () => {

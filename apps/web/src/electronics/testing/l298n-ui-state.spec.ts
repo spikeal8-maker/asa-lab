@@ -15,6 +15,7 @@ import {
   terminalPosition,
   workbenchCatalog,
 } from '../component-catalog';
+import { L298nControls } from '../L298nControls';
 import { componentHelpSections } from '../component-help-content';
 import { componentInformationProfile } from '../component-information';
 import {
@@ -218,13 +219,38 @@ describe('L298N full feature-branch UI/state contract (#1199 P2)', () => {
   });
 
   it('offers three physical shunts through standard undoable document commits, never runtime-only', () => {
-    expect(sidebar).toContain('data-testid="l298n-jumper-controls"');
+    const controls = source('apps/web/src/electronics/L298nControls.tsx');
+    const mount = sidebar.slice(
+      sidebar.indexOf('<L298nControls'),
+      sidebar.indexOf('/>', sidebar.indexOf('<L298nControls')),
+    );
+    expect(mount).toContain('properties={c.selectedComponent?.stateProperties}');
+    expect(mount).toContain('running={c.simulationRunning}');
+    expect(mount).toContain('onJumper={c.setSelectedL298nJumper}');
+    expect(controls).toContain('onJumper(property, event.target.checked)');
+    const render = (running: boolean) =>
+      renderToStaticMarkup(
+        createElement(L298nControls, {
+          properties: board(true, false).stateProperties,
+          running,
+          onJumper: () => {},
+          onLowDropout: () => {},
+          onPullDowns: () => {},
+          measurement: undefined,
+        }),
+      );
+    const editable = render(false);
+    expect(editable).toContain('data-testid="l298n-jumper-controls"');
+    expect(editable).not.toContain('disabled=""');
+    expect(render(true)).toMatch(/<fieldset[^>]*disabled=""/);
     for (const key of ['enaJumperInstalled', 'enbJumperInstalled', 'regulatorJumperInstalled']) {
-      expect(sidebar).toContain(key);
+      const input = editable
+        .match(/<input[^>]*>/g)
+        ?.find((tag) => tag.includes('data-testid="l298n-jumper-' + key + '"'));
+      expect(input).toContain('type="checkbox"');
+      expect(input?.includes('checked=""')).toBe(key !== 'enbJumperInstalled');
       expect(controller).toContain(key);
     }
-    expect(sidebar).toContain('disabled={c.simulationRunning}');
-    expect(sidebar).toContain('c.setSelectedL298nJumper(property, event.target.checked)');
     const handler = controller.slice(
       controller.indexOf('  function setSelectedL298nJumper('),
       controller.indexOf('  function setMultimeterMeasurementMode('),

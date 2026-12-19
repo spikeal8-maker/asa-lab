@@ -95,6 +95,25 @@ void loop(){delay(100);}`);
     ).toEqual(['left', 'right']);
   });
 
+  it('reuses a held write between edges without swallowing an edge or the first write(90)', () => {
+    const initial = attachArduinoServo(
+      initialArduinoServoRuntimeState(['motor']),
+      'motor',
+      'd9',
+      7,
+    );
+    const first = writeArduinoServo(initial, 'motor', 90, 8);
+    expect(first.objects.motor?.pulseWidthMicroseconds).toBe(1472);
+    const repeated = writeArduinoServo(first, 'motor', 90, 1478);
+    expect(repeated).toBe(first);
+    const due = writeArduinoServo(repeated, 'motor', 90, 1479);
+    expect(due).toEqual(advanceArduinoServoWaveforms(first, 1479).state);
+    expect(due).not.toBe(first);
+    expect(writeArduinoServo(due, 'motor', 180, 1480).objects.motor?.pulseWidthMicroseconds).toBe(
+      2400,
+    );
+  });
+
   it('maps command angles to canonical pulse widths and defaults attach to 1500 us', () => {
     expect(arduinoServoPulseWidthMicroseconds(-10)).toBe(544);
     expect(arduinoServoPulseWidthMicroseconds(0)).toBe(544);

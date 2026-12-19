@@ -72,7 +72,7 @@
     },
     "dc-seven-segment": {
       "status": "solved",
-      "fingerprint": "cd99ef1ac1b88d8708626dd87e413fdf327829d054ea6b3b4f5e969b52f57287"
+      "fingerprint": "b385af1d3d4bac48f252a5d0026725814cc5222bc8419816e715c822584971c2"
     },
     "dc-potentiometer-25": {
       "status": "solved",
@@ -144,7 +144,7 @@
     },
     "transient-vibration-motor-1000ms": {
       "status": "solved",
-      "fingerprint": "8668b502f917057ff4cb45d6bc5d1fba1416dabafa81a71240091d06be6e9300"
+      "fingerprint": "9124b0cb2ae32bd56cb1da859225be48e24854a387117ae4134e3d165dda7cb2"
     },
     "instrument-generator-scope": {
       "status": "solved",

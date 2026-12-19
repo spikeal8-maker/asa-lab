@@ -260,14 +260,21 @@ for (const alternate of [false, true])
       if (type === 'pir-sensor') {
         add('pilot', 'resistor-axial', { value: 1000 });
         add('indicator', 'led-5mm');
-        wire('s', 'BAT+', 'pilot', 'lead-1');
+        wire('x', 'signal', 'pilot', 'lead-1');
         wire('pilot', 'lead-2', 'indicator', 'anode');
         wire('indicator', 'cathode', 's', 'BAT-');
       }
       const part = solve(doc);
       expect(part('x').sensorPowerState).toBe('powered');
       expect(Number.isFinite(part('r').voltageDrop)).toBe(true);
-      if (type === 'pir-sensor') expect(Math.abs(part('r').voltageDrop) > 2).toBe(alternate);
+      if (type === 'pir-sensor') {
+        expect(Math.abs(part('r').voltageDrop) > 2).toBe(alternate);
+        expect(Number(part('indicator').brightness) > 0).toBe(alternate);
+        expect(Math.abs(part('s').current)).toBeCloseTo(
+          Math.abs(part('pilot').current) + Math.abs(part('r').current),
+          7,
+        );
+      }
     } else if (transistors.includes(type)) {
       const fet = type === 'transistor-fet',
         pnp = type === 'transistor-pnp';

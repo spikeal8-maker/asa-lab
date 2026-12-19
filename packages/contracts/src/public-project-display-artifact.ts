@@ -214,7 +214,10 @@ export function publicElectronicsDeviceInputs(
         'enbJumperInstalled',
         'regulatorJumperInstalled',
         'inputPullDowns',
+        'lowDropoutRegulator',
       ];
+    case 'servo-motor':
+      return ['servoLoadPercent'];
     case 'ultrasonic-hc-sr04':
       return ['echoAvailable'];
     default:
@@ -625,6 +628,9 @@ function isSimulationPayload(input: unknown, published: boolean): boolean {
             }
           } else if (key === 'lightSourceDistanceCm') {
             num(value);
+          } else if (key === 'servoLoadPercent') {
+            num(value, 100);
+            if (value < 0) throw Error();
           } else if (deviceInputs.includes(key)) {
             if (typeof value !== 'boolean') throw Error();
           } else if (key === 'arduinoBlocks') {

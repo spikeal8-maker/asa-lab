@@ -17,6 +17,8 @@ export interface LedJunctionProfile {
   /** Package/die slope resistance used after the junction begins conducting. */
   readonly dynamicResistanceOhm: number;
   readonly nominalCurrentAmp: number;
+  /** Optical full scale can be below the junction's electrical rating. */
+  readonly brightnessReferenceAmp?: number;
   /** Current at which the simulator shows the destructive package effect. */
   readonly burnoutCurrentAmp: number;
   /** Maps electrical current to the perceived 0-100 light level. */
@@ -179,7 +181,10 @@ export const SEVEN_SEGMENT_COMMON_TERMINALS = ['top-3', 'bottom-3'] as const;
 export const SEVEN_SEGMENT_LED_PROFILE: LedJunctionProfile = {
   kneeVoltage: 1.9,
   dynamicResistanceOhm: 8,
-  nominalCurrentAmp: 0.01,
+  // The display reaches full visual brightness at 10 mA. The 20 mA
+  // electrical limit and damage threshold apply independently to each die.
+  nominalCurrentAmp: 0.02,
+  brightnessReferenceAmp: 0.01,
   burnoutCurrentAmp: 0.02,
   brightnessExponent: 0.65,
 };
@@ -261,11 +266,17 @@ export function ledCurrentForSeriesResistance(
  */
 export function ledBrightnessPercent(
   currentAmp: number,
-  profile: Pick<LedJunctionProfile, 'nominalCurrentAmp' | 'brightnessExponent'>,
+  profile: Pick<
+    LedJunctionProfile,
+    'nominalCurrentAmp' | 'brightnessExponent' | 'brightnessReferenceAmp'
+  >,
 ): number {
   if (!Number.isFinite(currentAmp) || currentAmp <= 0) return 0;
   return Math.min(
     100,
-    Math.pow(currentAmp / profile.nominalCurrentAmp, profile.brightnessExponent) * 100,
+    Math.pow(
+      currentAmp / (profile.brightnessReferenceAmp ?? profile.nominalCurrentAmp),
+      profile.brightnessExponent,
+    ) * 100,
   );
 }

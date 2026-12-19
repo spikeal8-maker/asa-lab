@@ -128,7 +128,18 @@ async function demo({ open, out, errors }, width, id) {
         const supply = page.getByTestId('l298n-supply-status');
         await supply.waitFor({ state: 'visible', timeout: 2500 });
         await page.waitForTimeout(450);
-        assert.match(await supply.innerText(), /Логика 4,\d+ В/);
+        const measured = await page.evaluate(() => {
+          const v = window.wb.result.components.find(
+            (c) => c.componentId === 'driver',
+          ).terminalVoltages;
+          return v['+5V'] - v.GND;
+        });
+        assert.ok(measured >= 4.5 && measured <= 5);
+        assert.ok(
+          (await supply.innerText()).includes(
+            'Логика ' + measured.toFixed(2).replace('.', ',') + ' В',
+          ),
+        );
         await shot(id + '-supply');
         await page.waitForTimeout(900);
       }
@@ -142,11 +153,19 @@ async function demo({ open, out, errors }, width, id) {
       for (const motion of [false, true, false]) {
         await change.setChecked(motion);
         await page.waitForTimeout(650);
-        const value = await page.evaluate(
-          () => window.wb.result.components.find((c) => c.componentId === 'meter').measuredValue,
-        );
-        console.log('PIR', width, motion, value);
-        assert.ok(Math.abs(value - (motion ? 3.3 : 0)) < 0.01);
+        const { value, current, lit, supply } = await page.evaluate(() => {
+          const part = (id) => window.wb.result.components.find((c) => c.componentId === id);
+          return {
+            value: part('meter').measuredValue,
+            current: Math.abs(part('pilot').current),
+            lit: part('led').lit,
+            supply: Math.abs(part('bat').current),
+          };
+        });
+        console.log('PIR', width, motion, value, current, supply);
+        assert.equal(lit, motion);
+        assert.ok(Math.abs(value - (motion ? 3.3 - current * 100 : 0)) < 0.001);
+        assert.ok(Math.abs(supply - current) < 0.000001);
         assert.equal(
           await page.getByTestId('pir-lens').getAttribute('data-detected'),
           String(motion),
@@ -218,6 +237,79 @@ async function demo({ open, out, errors }, width, id) {
 let scenesForMovies = [];
 
 export async function checkVisuals({ open, out, catalog, errors }) {
+  if (process.argv.includes('--servo-load')) {
+    const sample = await open(390, 844);
+    const scene = await sample.evaluate(() => window.cases.find((s) => s.id === 'servo-load'));
+    await sample.close();
+    const arm = scene.doc.components.find((part) => part.id === 'arm');
+    arm.stateProperties = { ...arm.stateProperties, servoLoadPercent: 40 };
+    for (const [width, height] of [
+      [390, 844],
+      [1440, 900],
+    ]) {
+      const page = await open(width, height, scene);
+      const clip = page.video();
+      const frames = [];
+      try {
+        await show(page, scene.id);
+        await page.evaluate(() => window.wb.selectComponent('arm'));
+        const select = page.getByLabel('Нагрузка на вал сервопривода');
+        assert.equal(await select.inputValue(), '40');
+        assert.equal(await select.locator('option:checked').textContent(), '40 %');
+        await select.selectOption('75');
+        assert.equal(await select.inputValue(), '75');
+        await page.evaluate(() => window.wb.toggleSimulation());
+        // Sample committed SVG angles during both directions, including the
+        // second reversal before the loaded servo has reached its target.
+        for (const [tag, start, min, max] of [
+          ['first', 30, 52, 88],
+          ['arrived', 650, 44, 46],
+          ['back', 1100, 53, 116],
+          ['return', 2050, 65, 115],
+        ]) {
+          await page.waitForFunction(
+            ([t, lo, hi]) => {
+              const w = window.wb;
+              const shaft = Number(
+                document
+                  .querySelector('[data-servo-angle-degrees]')
+                  ?.getAttribute('data-servo-angle-degrees'),
+              );
+              return w.simulationTimeMs >= t && shaft > lo && shaft < hi;
+            },
+            [start, min, max],
+            { timeout: 9000 },
+          );
+          const frame = await page.evaluate(() => {
+            const svg = document.querySelector('[data-servo-angle-degrees]');
+            return {
+              ms: window.wb.simulationTimeMs,
+              shaft: Number(svg.getAttribute('data-servo-angle-degrees')),
+              transform: svg
+                .querySelector('[data-testid="servo-motor-horn"]')
+                .getAttribute('transform'),
+            };
+          });
+          frames.push({ tag, ...frame });
+          assert.equal(frame.transform, 'rotate(' + (frame.shaft - 90) + ' 114.5 314)');
+          assert.ok(frame.ms < start + 600, JSON.stringify(frame));
+          await page.screenshot({ path: resolve(out, 'servo-' + tag + '-' + width + '.png') });
+        }
+        assert.ok(frames[2].shaft > frames[1].shaft);
+      } finally {
+        await page.close();
+        await clip.saveAs(resolve(out, 'servo-' + width + '.webm'));
+        await clip.delete();
+        await writeFile(resolve(out, 'servo-' + width + '.json'), JSON.stringify(frames, null, 2));
+      }
+    }
+    assert.deepEqual(errors, []);
+    return;
+  }
+  if (process.argv.includes('--drive-149')) {
+    const { checkDualDrive } = await import('./drive-149.browser.mjs');
+    return checkDualDrive({ open, show, errors, out });
+  }
   if (process.argv.includes('--workspace')) {
     const { inspectWorkspace } = await import('./drive-matrix.browser.mjs');
     return inspectWorkspace({ open, show, errors, out });
@@ -279,8 +371,8 @@ export async function checkVisuals({ open, out, catalog, errors }) {
           });
           console.log(width, id, rpm, logic, quality);
           assert.equal(quality, true);
-          assert.equal(Math.sign(rpm), id === 'fresh' ? 1 : 0);
-          if (id === 'weak') assert.ok(logic < 4.5);
+          assert.equal(Math.sign(rpm), 1);
+          assert.ok(logic >= 4.5);
           await page.evaluate(() => window.wb.toggleSimulation());
           await page.waitForFunction(() => !window.wb.simulationRunning);
         }

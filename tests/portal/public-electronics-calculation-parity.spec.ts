@@ -228,7 +228,13 @@ describe('published projection uses the same electrical calculation as the edito
           echoAvailable: false,
         };
       if (key === 'l298n-motor-driver')
-        component.stateProperties = { ...component.stateProperties, enaJumperInstalled: false };
+        component.stateProperties = {
+          ...component.stateProperties,
+          enaJumperInstalled: false,
+          lowDropoutRegulator: false,
+        };
+      if (key === 'servo-motor')
+        component.stateProperties = { ...component.stateProperties, servoLoadPercent: 75 };
       const expected = structuredClone(component);
       // Discard editor hints and cached output readings. The common worker
       // must recompute them from the saved inputs on every new playback.

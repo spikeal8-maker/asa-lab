@@ -201,6 +201,29 @@ function heldBelowStartingVoltage(
   );
 }
 
+/** A stationary motor can leave its starting-voltage dead band, or the
+ * applied voltage can change which way an external load resists motion.
+ * Those are the only voltage-dependent choices in the linear companion. */
+export function motorStampNeedsUpdate(
+  profile: BrushedMotorAssemblyProfile,
+  previous: BrushedMotorTransientStateEntry,
+  input: BrushedMotorStepInput,
+  solvedVoltage: number,
+): boolean {
+  if (
+    input.shaftLocked ||
+    Math.abs(previous.motorAngularVelocityRadPerSecond) >= STOPPED_ANGULAR_VELOCITY_RAD_PER_SECOND
+  )
+    return false;
+  const held = heldBelowStartingVoltage(profile, previous, input.voltageVolt);
+  if (held !== heldBelowStartingVoltage(profile, previous, solvedVoltage)) return true;
+  return (
+    !held &&
+    (input.outputLoadTorqueNewtonMeter ?? 0) > 0 &&
+    Math.sign(input.voltageVolt) !== Math.sign(solvedVoltage)
+  );
+}
+
 function reflectedLoadTorque(
   profile: BrushedMotorAssemblyProfile,
   outputLoadTorqueNewtonMeter: number,

@@ -782,6 +782,36 @@ describe('L298N reviewed physical supply conflicts and voltage boundaries', () =
     expect(affected).toEqual(expect.arrayContaining(['driver', 'driver-peer']));
   });
 
+  it.each([true, false])('checks a second LDO at VS=5 V with peer 5V_EN=%s', (enabled) => {
+    const doc = twoDrivers(enabled);
+    const result = solveCircuit({
+      ...doc,
+      components: doc.components.map((c) =>
+        c.id === 'vs'
+          ? { ...c, value: 5 }
+          : c.componentTypeId === 'l298n-motor-driver'
+            ? { ...c, stateProperties: { ...c.stateProperties, lowDropoutRegulator: true } }
+            : c,
+      ),
+    });
+    if (enabled) {
+      expect(result.status).toBe('unsupported');
+      expect(
+        result.diagnostics
+          .filter((d) => d.code === 'unsupported_topology')
+          .flatMap((d) => d.componentIds ?? []),
+      ).toEqual(expect.arrayContaining(['driver', 'driver-peer']));
+    } else {
+      expect(result.status, JSON.stringify(result.diagnostics)).toBe('solved');
+      for (const id of ['driver', 'driver-peer']) {
+        const driver = result.components.find((c) => c.componentId === id)!;
+        expect(driver.lit).toBe(true);
+        expect(driver.terminalVoltages['+5V']).toBeGreaterThan(4.9);
+        expect(driver.terminalVoltages['+5V']).toBeLessThan(5);
+      }
+    }
+  });
+
   it('can power a second board from one regulator when the second regulator shunt is removed', () => {
     const result = solveCircuit(twoDrivers(false));
     expect(result.status, JSON.stringify(result.diagnostics)).toBe('solved');
