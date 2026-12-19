@@ -1,9 +1,83 @@
 import { publicWebUrl } from './ai-web-search-provider.js';
 import type { PolzaModel } from './ai-polza-catalog.js';
 
-export const mediaKinds = ['image', 'video', '3d'] as const;
+export const mediaKinds = ['image', 'video', '3d', 'audio'] as const;
 export type MediaKind = (typeof mediaKinds)[number];
+type Setting = string | number | boolean;
+const fields = {
+  aspect_ratio: 'Пропорции',
+  resolution: 'Разрешение',
+  image_resolution: 'Разрешение',
+  size: 'Размер',
+  duration: 'Длительность',
+  generate_audio: 'Звук',
+  sound: 'Звук',
+  quality: 'Качество',
+  output_format: 'Формат',
+  geometry_quality: 'Детализация',
+  texture_quality: 'Текстуры',
+  topology: 'Сетка',
+  texture: 'Текстура',
+  should_texture: 'Текстура',
+  pbr: 'PBR',
+  enable_pbr: 'PBR',
+  voice: 'Голос',
+  instrumental: 'Без вокала',
+  soundLoop: 'Зациклить',
+  response_format: 'Формат звука',
+};
+type Option = {
+  key: string;
+  label: string;
+  values: Setting[];
+  initial?: Setting;
+  labels?: string[];
+};
+function choice(key: keyof typeof fields, p: Record<string, unknown>): Option | undefined {
+  const numeric = p.type === 'number' || p.type === 'integer';
+  const min = Number(p.min),
+    max = Number(p.max);
+  const raw = Array.isArray(p.values)
+    ? p.values
+    : typeof p.default === 'boolean' || p.type === 'boolean'
+      ? [false, true]
+      : key === 'duration' &&
+          numeric &&
+          Number.isInteger(min) &&
+          Number.isInteger(max) &&
+          min > 0 &&
+          max >= min &&
+          max <= 60
+        ? Array.from({ length: max - min + 1 }, (_, i) => min + i)
+        : [];
+  const values: Setting[] = [];
+  for (const item of raw.slice(0, 100)) {
+    const v = numeric && typeof item === 'string' ? Number(item) : item;
+    if (
+      ((typeof v === 'string' && /^[\p{L}\p{N}_.: +/×-]{1,64}$/u.test(v)) ||
+        (typeof v === 'number' && Number.isFinite(v)) ||
+        typeof v === 'boolean') &&
+      !values.includes(v)
+    )
+      values.push(v);
+  }
+  if (!values.length) return;
+  const initial = values.find((v) => String(v) === String(p.default));
+  const labels = values.map((v) => record(p.value_labels)[String(v)]);
+  return {
+    key,
+    label: fields[key],
+    values,
+    ...(initial !== undefined ? { initial } : {}),
+    ...(labels.every((v): v is string => typeof v === 'string' && v.length <= 64)
+      ? { labels }
+      : {}),
+  };
+}
 export type MediaProfile = {
+  options?: Option[];
+  speech?: boolean;
+  images?: boolean;
   source: 'prompt' | 'image_url' | 'input_image_url';
   limit: number;
   defaults: Record<string, string | number | boolean>;
@@ -26,6 +100,7 @@ export function mediaProfile(
   raw: unknown,
   inputs: unknown[],
   endpoints: unknown[],
+  speech = false,
 ): MediaProfile | undefined {
   if (!mediaKinds.some((k) => k === kind) || !endpoints.includes('/api/v1/media')) return;
   const params = record(raw);
@@ -40,28 +115,20 @@ export function mediaProfile(
         : params.input_image_url
           ? 'input_image_url'
           : undefined
-      : inputs.includes('text') && params.prompt
+      : (inputs.includes('text') || inputs.length === 0) && params.prompt
         ? 'prompt'
         : undefined;
   if (!source) return;
+  const options: Option[] = [];
+  for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
+    const option = choice(key, record(params[key]));
+    if (option) options.push(option);
+  }
   const defaults: MediaProfile['defaults'] = {};
   for (const [name, val] of Object.entries(params)) {
     const p = record(val);
     if (name === source || p.required !== true) continue;
-    if (
-      ![
-        'duration',
-        'aspect_ratio',
-        'resolution',
-        'image_resolution',
-        'size',
-        'n',
-        'mode',
-        'generate_audio',
-        'output_format',
-        'enable_safety_checker',
-      ].includes(name)
-    )
+    if (!Object.hasOwn(fields, name) && !['n', 'mode', 'enable_safety_checker'].includes(name))
       return;
     const d = p.default;
     if (
@@ -77,9 +144,40 @@ export function mediaProfile(
     source,
     limit: Number.isSafeInteger(max) && max > 0 ? Math.min(max, 3000) : 3000,
     defaults,
+    ...(speech ? { speech: true } : {}),
+    ...(source === 'prompt' &&
+    (inputs.includes('image') || inputs.length === 0) &&
+    params.images &&
+    (record(params.images).type === 'array' || Number(record(params.images).max) > 0)
+      ? { images: true }
+      : {}),
+    ...(options.length ? { options } : {}),
   };
 }
-export function mediaRequest(model: PolzaModel, prompt: string, reference?: string) {
+export function mediaSettings(profile: MediaProfile, raw: unknown) {
+  const result: Record<string, Setting> = {};
+  if (raw === undefined) return result;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+    throw new MediaError('media_settings', 400, 'Проверьте настройки генерации.');
+  for (const [key, value] of Object.entries(raw)) {
+    const field = profile.options?.find((o) => o.key === key);
+    const allowed = field?.values.find((v) => v === value);
+    if (allowed === undefined)
+      throw new MediaError(
+        'media_settings',
+        400,
+        'Параметр недоступен для этой модели. Обновите список.',
+      );
+    result[key] = allowed;
+  }
+  return result;
+}
+export function mediaRequest(
+  model: PolzaModel,
+  prompt: string,
+  reference?: string,
+  settings?: unknown,
+) {
   const p = model.media;
   if (
     !p ||
@@ -90,7 +188,11 @@ export function mediaRequest(model: PolzaModel, prompt: string, reference?: stri
   )
     throw new MediaError('media_unavailable', 409, 'Модель отключена. Обновите список.');
   if (p.source === 'prompt') {
-    if (reference || !prompt.trim() || prompt.length > p.limit)
+    if (
+      (reference !== undefined && (!p.images || !publicWebUrl(reference))) ||
+      !prompt.trim() ||
+      prompt.length > p.limit
+    )
       throw new MediaError('media_prompt', 400, 'Укажите описание до ' + p.limit + ' символов.');
   } else if (prompt || !reference || !publicWebUrl(reference))
     throw new MediaError(
@@ -101,7 +203,12 @@ export function mediaRequest(model: PolzaModel, prompt: string, reference?: stri
   return {
     model: model.upstream,
     async: true,
-    input: { ...p.defaults, [p.source]: p.source === 'prompt' ? prompt : reference },
+    input: {
+      ...p.defaults,
+      ...mediaSettings(p, settings),
+      ...(p.images && reference ? { images: [reference] } : {}),
+      [p.source]: p.source === 'prompt' ? prompt : reference,
+    },
   };
 }
 export type MediaOutcome = {
@@ -117,7 +224,7 @@ export function mediaResult(raw: unknown, kind: MediaKind, expected?: string): M
   const id = typeof item.id === 'string' && opaque.test(item.id) ? item.id : undefined;
   if (expected && item.id !== undefined && id !== expected) throw new Error('MEDIA_RESPONSE_ID');
   if (['failed', 'cancelled', 'canceled', 'error'].includes(String(item.status)))
-    return { status: 'failed', reason: 'Провайдер не завершил генерацию.' };
+    return { status: 'failed', reason: 'Модель не завершила генерацию.' };
   const data = record(Array.isArray(item.data) ? item.data[0] : item.data);
   const output = record(data.output);
   const file = record(data.model_file);
@@ -130,6 +237,14 @@ export function mediaResult(raw: unknown, kind: MediaKind, expected?: string): M
           output.model_url,
           record(data.model).url,
           data.model_file,
+        ]
+      : []),
+    ...(kind === 'audio'
+      ? [
+          data.audio_url,
+          record(data.audio).url,
+          output.audio_url,
+          record(Array.isArray(data.tracks) ? data.tracks[0] : null).audio_url,
         ]
       : []),
     data.url,
@@ -184,14 +299,14 @@ export async function mediaCall(
       status: 'failed',
       reason:
         res.status === 402
-          ? 'Недостаточно средств или исчерпан лимит Polza.'
+          ? 'Исчерпан лимит генерации.'
           : res.status === 429
-            ? 'Слишком много запросов к Polza.'
+            ? 'Слишком много запросов. Попробуйте позже.'
             : res.status === 401 || res.status === 403
-              ? 'Проверьте доступ к Polza в админке.'
+              ? 'Модель недоступна. Обратитесь к администратору.'
               : res.status === 410
                 ? 'Срок хранения результата истёк.'
-                : 'Polza отклонила запрос. Проверьте модель и параметры.',
+                : 'Модель отклонила запрос. Проверьте модель и параметры.',
     };
   }
   if (!res.body) throw new Error('MEDIA_EMPTY');

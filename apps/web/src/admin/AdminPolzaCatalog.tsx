@@ -26,6 +26,7 @@ const GROUP_TABS = {
   stt: 'Транскрибация',
   video: 'Видео',
   '3d': '3D',
+  audio: 'Звук',
 } as const;
 const MODEL_GROUPS = {
   chat: 'Текстовые модели Polza AI',
@@ -33,6 +34,7 @@ const MODEL_GROUPS = {
   stt: 'Модели транскрибации Polza AI',
   video: 'Видеомодели Polza AI',
   '3d': '3D-модели Polza AI',
+  audio: 'Модели звука Polza AI',
 };
 function validCatalog(value: unknown): value is Catalog {
   const v = value as Catalog | null;
@@ -42,7 +44,7 @@ function validCatalog(value: unknown): value is Catalog {
     typeof v.credentialCurrent === 'boolean' &&
     (v.mediaKinds === undefined ||
       (Array.isArray(v.mediaKinds) &&
-        v.mediaKinds.every((k) => ['image', 'video', '3d'].includes(k)))) &&
+        v.mediaKinds.every((k) => ['image', 'video', '3d', 'audio'].includes(k)))) &&
     Array.isArray(v.items) &&
     v.items.length <= 1200 &&
     v.items.every(
@@ -80,7 +82,7 @@ export function AdminPolzaCatalog({
 }) {
   const [category, setCategory] = useState<keyof typeof GROUP_TABS>('chat');
   const kind = connection ? category : initialKind;
-  const media = ['image', 'video', '3d'].includes(kind);
+  const media = ['image', 'video', '3d', 'audio'].includes(kind);
   const [enabled, setEnabled] = useState<string[]>([]);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const selectable = connection || kind === 'chat' || (media && !!catalog?.mediaKinds);

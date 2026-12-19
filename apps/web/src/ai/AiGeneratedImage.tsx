@@ -12,6 +12,26 @@ import type { AiImageGenerationJob } from '@asa-lab/contracts';
 import './ai-image-generation.css';
 export { generatedImagePath } from './read-generated-image';
 
+export function GeneratedImagePreview({ url, onError }: { url: string; onError?: () => void }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <>
+      {' '}
+      <button
+        type="button"
+        className="ai-private-image-open"
+        aria-label="Увеличить созданное изображение"
+        onClick={() => setExpanded(true)}
+      >
+        <img src={url} referrerPolicy="no-referrer" onError={onError} alt="Созданное изображение" />
+      </button>
+      {expanded ? (
+        <AiImageViewer src={url} name="Созданное изображение" onClose={() => setExpanded(false)} />
+      ) : null}
+    </>
+  );
+}
+
 export function AiGeneratedImage({
   image,
   threadId,
@@ -21,7 +41,6 @@ export function AiGeneratedImage({
   threadId: string;
   seatId?: string | undefined;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const [url, setUrl] = useState('');
   const [prompt, setPrompt] = useState('');
   const [recipe, setRecipe] = useState<AiImageRecipe>();
@@ -121,21 +140,7 @@ export function AiGeneratedImage({
       ) : null}
       {url ? (
         <>
-          <button
-            type="button"
-            className="ai-private-image-open"
-            aria-label="Увеличить созданное изображение"
-            onClick={() => setExpanded(true)}
-          >
-            <img src={url} alt="Созданное изображение" />
-          </button>
-          {expanded ? (
-            <AiImageViewer
-              src={url}
-              name="Созданное изображение"
-              onClose={() => setExpanded(false)}
-            />
-          ) : null}
+          <GeneratedImagePreview url={url} />
           <figcaption className="ai-generated-image-footer">
             <span className="ai-generated-image-actions">
               <button
