@@ -239,7 +239,11 @@ try {
     assert.match(await dialog.innerText(), /Нагрузка на колесо/);
     assert.match(await dialog.innerText(), /Тяга \/ предел/);
     assert.match(await dialog.innerText(), /S2/);
+    await dialog.getByRole('combobox', { name: 'Закрепить показание' }).selectOption('fork');
     await button('Закрыть показания').click();
+    const pinned = p.locator('.studio-monitor-header .studio-pinned-reading:visible').first();
+    await pinned.waitFor();
+    assert.match(await pinned.innerText(), /35(,0)?°/);
     await nav('Робот');
     await p.locator('canvas[data-ev3-lift-degrees="35"]').first().waitFor();
     await button('Сбросить').click();

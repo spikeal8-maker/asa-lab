@@ -19,27 +19,39 @@ export function armCommands(
   for (let n = 1; n <= axes; n++) {
     const range = n === 2 ? '0…85' : n === 3 ? '−60…85' : '−90…90';
     add(
-      'robot.joint(' + n + ', 30)',
+      (cpp ? 'armJoint(' : 'robot.joint(') + n + ', 30)',
       'Ось J' + n + ' · ' + range + '°. Задать целевой угол в градусах.',
     );
   }
   add('wait(1)', 'Дать приводу одну секунду на перемещение.');
-  add('robot.gripper(0)', 'Полностью закрыть захват.');
-  add('robot.gripper(100)', 'Полностью раскрыть захват.');
-  add('robot.tool("gripper")', 'Установить механический захват.');
-  add('robot.tool("suction")', 'Установить присоску.');
-  add('robot.tool("pen")', 'Установить ручку для рисования.');
-  add('robot.activate(1)', 'Включить установленный инструмент.');
-  add('robot.activate(0)', 'Выключить инструмент, отпустить груз.');
+  add(cpp ? 'armGripper(0)' : 'robot.gripper(0)', 'Полностью закрыть захват.');
+  add(cpp ? 'armGripper(100)' : 'robot.gripper(100)', 'Полностью раскрыть захват.');
+  add(
+    cpp ? 'armTool(ArmTool::Gripper)' : 'robot.tool("gripper")',
+    'Установить механический захват.',
+  );
+  add(cpp ? 'armTool(ArmTool::Suction)' : 'robot.tool("suction")', 'Установить присоску.');
+  add(cpp ? 'armTool(ArmTool::Pen)' : 'robot.tool("pen")', 'Установить ручку для рисования.');
+  add(
+    cpp ? 'armToolActive(true)' : 'robot.tool_active(True)',
+    'Включить установленный инструмент.',
+  );
+  add(
+    cpp ? 'armToolActive(false)' : 'robot.tool_active(False)',
+    'Выключить инструмент, отпустить груз.',
+  );
   const conditional = (test: string, description: string) =>
     result.push([
       cpp
-        ? 'if (' + test + ') {\n  robot.activate(1);\n}'
-        : 'if ' + test + ':\n    robot.activate(1)',
+        ? 'if (' + test + ') {\n  armToolActive(true);\n}'
+        : 'if ' + test + ':\n    robot.tool_active(True)',
       description,
     ]);
   if (sensors.distance)
-    conditional('sensors.distance() < 5', 'Включить инструмент ближе 5 см от поверхности.');
+    conditional(
+      cpp ? 'sensors.distanceCm() < 5' : 'sensors.distance_cm() < 5',
+      'Включить инструмент ближе 5 см от поверхности.',
+    );
   if (sensors.color)
     for (const [channel, name] of [
       ['R', 'красного'],
@@ -47,10 +59,50 @@ export function armCommands(
       ['B', 'синего'],
     ])
       conditional(
-        'sensors.color("' + channel + '") > 150',
+        cpp
+          ? 'sensors.color(ColorChannel::' +
+              ({ R: 'Red', G: 'Green', B: 'Blue' } as const)[channel] +
+              ') > 150'
+          : 'sensors.color("' + channel.toLowerCase() + '") > 150',
         'Сравнить яркость ' + name + ' канала (0…255).',
       );
   return result;
+}
+
+// Map v29's documented names to the same bounded statements as earlier Lab drafts.
+// Only full calls in the current language are recognised. No general expression evaluation.
+function studioCall(statement: string, cpp: boolean) {
+  if (!cpp)
+    return statement.replace(
+      /^robot\.tool_active\(\s*(True|False)\s*\)$/,
+      (_, value: string) => 'robot.activate(' + (value === 'True' ? 1 : 0) + ')',
+    );
+  return statement
+    .replace(/^armJoint\(/, 'robot.joint(')
+    .replace(/^armGripper\(/, 'robot.gripper(')
+    .replace(
+      /^armTool\(\s*ArmTool::(Gripper|Suction|Pen)\s*\)$/,
+      (_, tool: string) => 'robot.tool("' + tool.toLowerCase() + '")',
+    )
+    .replace(
+      /^armToolActive\(\s*(true|false)\s*\)$/,
+      (_, value: string) => 'robot.activate(' + (value === 'true' ? 1 : 0) + ')',
+    );
+}
+function studioSensor(expression: string, cpp: boolean) {
+  return cpp
+    ? expression
+        .replace(/^sensors\.distanceCm\(\)/, 'sensors.distance()')
+        .replace(
+          /^sensors\.color\(\s*ColorChannel::(Red|Green|Blue)\s*\)/,
+          (_, v: string) => 'sensors.color("' + v.charAt(0) + '")',
+        )
+    : expression
+        .replace(/^sensors\.distance_cm\(\)/, 'sensors.distance()')
+        .replace(
+          /^sensors\.color\(\s*(["'])([rgb])\1\s*\)/,
+          (_, _quote: string, v: string) => 'sensors.color("' + v.toUpperCase() + '")',
+        );
 }
 
 // Small, deliberately closed lesson grammar. No eval, imports or general C++/Python runtime.
@@ -102,7 +154,7 @@ export function parseArmText(source: string, cpp: boolean, original?: StudioBloc
       if (condition) {
         const test =
           /^sensors\.(distance\(\)|color\("([RGB])"\))\s*(<|>|==)\s*(\d+(?:\.\d+)?)$/.exec(
-            condition[1]!.trim(),
+            studioSensor(condition[1]!.trim(), cpp),
           );
         if (!test) return fail(row.n);
         const probe: Block = test[2]
@@ -117,7 +169,7 @@ export function parseArmText(source: string, cpp: boolean, original?: StudioBloc
         body(block, rows[i]?.indent ?? 0, depth + 1);
       } else {
         if (cpp ? !text.endsWith(';') : text.endsWith(';')) fail(row.n);
-        const statement = cpp ? text.slice(0, -1).trim() : text;
+        const statement = studioCall(cpp ? text.slice(0, -1).trim() : text, cpp);
         const joint = /^robot\.joint\(\s*([1-5])\s*,\s*([-+]?\d+(?:\.\d+)?)\s*\)$/.exec(statement);
         const tool = /^robot\.tool\("(gripper|suction|pen)"\)$/.exec(statement);
         const call = /^(wait|robot\.gripper|robot\.activate)\(\s*(\d+(?:\.\d+)?)\s*\)$/.exec(

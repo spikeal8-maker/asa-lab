@@ -1999,7 +1999,7 @@ export function RoboticsWorkspace({
                   assembly={fieldAssembly}
                   state={worldState}
                   distance={distance}
-                  field={sourceWorld.field}
+                  world={sourceWorld}
                 />
               )}
               <button
@@ -2033,7 +2033,7 @@ export function RoboticsWorkspace({
                   assembly={fieldAssembly}
                   state={worldState}
                   distance={distance}
-                  field={sourceWorld.field}
+                  world={sourceWorld}
                 />
               )}
               <button

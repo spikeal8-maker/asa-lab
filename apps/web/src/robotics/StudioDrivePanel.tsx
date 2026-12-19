@@ -30,6 +30,7 @@ import './studio-program-tools.css';
 import {
   commands,
   insertStudioCommand,
+  studioCompletions,
   cppCommands,
   cppSerialCommands,
   cppEv3Commands,
@@ -132,6 +133,38 @@ export const StudioDrivePanel = forwardRef<
         : showS3
           ? ev3Commands
           : commands;
+  const [completion, setCompletion] = useState<ReturnType<typeof studioCompletions>>();
+  function completeCode(index: number) {
+    const target = editor.current;
+    if (
+      !completion ||
+      !target ||
+      !completion.options[index] ||
+      running ||
+      target.selectionStart !== completion.caret ||
+      target.selectionEnd !== completion.caret
+    )
+      return;
+    const prefix = source.slice(0, completion.start);
+    const indent = prefix.split('\n').at(-1) ?? '';
+    const snippet = completion.options[index]![0];
+    const addition = (snippet.endsWith(':') ? snippet + '\n    motors.stop()' : snippet).replaceAll(
+      '\n',
+      '\n' + indent,
+    );
+    const next = prefix + addition + source.slice(completion.caret);
+    if (next.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH) return;
+    const to = prefix.length + addition.length;
+    setCompletion(undefined);
+    onChange({
+      ...program,
+      ...(mode === 'cpp'
+        ? { cppEdited: true, cppSource: next }
+        : { pythonEdited: true, source: next }),
+    });
+    target.focus();
+    requestAnimationFrame(() => target.setSelectionRange(to, to));
+  }
   function insertCommand(code: string, dropLine?: number) {
     const target = editor.current;
     if (!target || running || mode === 'blocks') return;
@@ -155,6 +188,12 @@ export const StudioDrivePanel = forwardRef<
   }
   const [query, setQuery] = useState('');
   const dockId = useId();
+  useLayoutEffect(() => {
+    if (completion)
+      document
+        .getElementById(dockId + '-item-' + completion.index)
+        ?.scrollIntoView({ block: 'nearest' });
+  }, [completion, dockId]);
   const lastTrigger = useRef<HTMLButtonElement | null>(null);
   const [message, setMessage] = useState('');
   const [queueFull, setQueueFull] = useState(false);
@@ -195,6 +234,7 @@ export const StudioDrivePanel = forwardRef<
   }, [fontSize, family]);
   const codeStyle = { fontSize, fontFamily: family, lineHeight: 1.5 };
   useLayoutEffect(() => {
+    setCompletion(undefined);
     setQuery('');
     setFontOpen(false);
   }, [mode]);
@@ -528,14 +568,56 @@ export const StudioDrivePanel = forwardRef<
                 }
               }}
               value={source}
-              onChange={(event) =>
+              aria-autocomplete="list"
+              aria-controls={completion ? dockId + '-suggestions' : undefined}
+              aria-activedescendant={completion ? dockId + '-item-' + completion.index : undefined}
+              onBlur={() => setCompletion(undefined)}
+              onPointerDown={() => setCompletion(undefined)}
+              onKeyDown={(event) => {
+                if (running || event.nativeEvent.isComposing) return;
+                if (event.ctrlKey && event.code === 'Space') {
+                  event.preventDefault();
+                  const field = event.currentTarget;
+                  setCompletion(
+                    studioCompletions(field.value, field.selectionStart, reference, true),
+                  );
+                  return;
+                }
+                if (!completion) return;
+                if (
+                  event.key === 'Escape' ||
+                  event.key === 'ArrowRight' ||
+                  event.key === 'ArrowLeft' ||
+                  event.key === 'End' ||
+                  event.key === 'Home'
+                ) {
+                  setCompletion(undefined);
+                  if (event.key === 'Escape') {
+                    event.stopPropagation();
+                    event.preventDefault();
+                  }
+                } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+                  event.preventDefault();
+                  const n = completion.options.length;
+                  setCompletion({
+                    ...completion,
+                    index: (completion.index + (event.key === 'ArrowUp' ? -1 : 1) + n) % n,
+                  });
+                } else if ((event.key === 'Tab' || event.key === 'Enter') && !event.shiftKey) {
+                  event.preventDefault();
+                  completeCode(completion.index);
+                }
+              }}
+              onChange={(event) => {
+                const field = event.currentTarget;
+                setCompletion(studioCompletions(field.value, field.selectionStart, reference));
                 onChange({
                   ...program,
                   ...(mode === 'cpp'
                     ? { cppEdited: true, cppSource: event.target.value }
                     : { pythonEdited: true, source: event.target.value }),
-                })
-              }
+                });
+              }}
               onScroll={(event) => {
                 if (gutter.current) gutter.current.scrollTop = event.currentTarget.scrollTop;
               }}
@@ -548,6 +630,33 @@ export const StudioDrivePanel = forwardRef<
               aria-invalid={error ? true : undefined}
               aria-describedby={error ? errorId : undefined}
             />
+            {completion && !running && (
+              <div
+                className="studio-suggestions"
+                id={dockId + '-suggestions'}
+                role="listbox"
+                aria-label="Подсказки команд"
+              >
+                {completion.options.map(([code, desc], i) => (
+                  <button
+                    key={code}
+                    type="button"
+                    role="option"
+                    tabIndex={-1}
+                    aria-selected={i === completion.index}
+                    id={dockId + '-item-' + i}
+                    onPointerDown={(event) => event.preventDefault()}
+                    onClick={() => completeCode(i)}
+                  >
+                    <code>
+                      {code.split('\n')[0]}
+                      {code.includes('\n') ? ' …' : ''}
+                    </code>
+                    <span>{desc}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </>
       )}

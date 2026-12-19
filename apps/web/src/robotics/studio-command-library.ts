@@ -142,3 +142,27 @@ export function insertStudioCommand(
     caret: start + addition.length,
   };
 }
+
+type Suggestion = readonly [string, string];
+/** Only offer executable snippets after a bare prefix at the start of a statement. */
+export function studioCompletions(
+  source: string,
+  caret: number,
+  commands: readonly Suggestion[],
+  manual = false,
+) {
+  const current = source.slice(0, caret).split('\n').at(-1) ?? '';
+  const prefix = current.trimStart();
+  if (
+    !/^[\w.]*$/.test(prefix) ||
+    (!manual && prefix.length < 2) ||
+    /^[\w.(]/.test(source.slice(caret))
+  )
+    return;
+  const start = caret - prefix.length;
+  const options = commands
+    .filter(([code]) => code.toLowerCase().startsWith(prefix.toLowerCase()))
+    .slice(0, 6);
+  if (!options.length) return;
+  return { start, caret, options, index: 0 };
+}

@@ -9,7 +9,7 @@ import {
   createStudioBlockWorkspace,
   type StudioAssemblyDocument,
 } from '@asa-lab/robotics/document';
-import { insertStudioCommand } from '../studio-command-library';
+import { insertStudioCommand, studioCompletions } from '../studio-command-library';
 import { readRoverFile, roverFile } from '../studio-garage';
 import { studioExamples, exampleWorkspace } from '../studio-lessons';
 import { generateStudioBlockPython, generateStudioBlockCpp } from '@asa-lab/robotics/document';
@@ -46,6 +46,24 @@ describe('Studio v29 active program', () => {
     expect(
       insertStudioCommand(py, false, 'motors.wheels(20, 20)\nwait(1)', 0, 0, 2).text,
     ).toContain('        wait(1)\n        motors.stop()');
+  });
+  it('offers only commands available for the current robot at an unfinished statement', () => {
+    const palette = armCommands(4, true, { color: false, distance: false });
+    const src = 'void setup() {\n  armJ';
+    const choices = studioCompletions(src, src.length, palette);
+    expect(choices?.start).toBe(src.indexOf('armJ'));
+    expect(choices?.options.map((c) => c[0])).toEqual(
+      [1, 2, 3, 4].map((i) => 'armJoint(' + i + ', 30);'),
+    );
+    expect(studioCompletions(src, src.length - 1, palette)).toBeUndefined();
+    expect(studioCompletions(' ', 1, palette, true)?.options.length).toBe(6);
+    expect(studioCompletions('  // arm', 8, palette)).toBeUndefined();
+    expect(studioCompletions('armJoint(2, 35)', 8, palette)).toBeUndefined();
+    expect(
+      studioCompletions('motors.', 7, commands)?.options.every(([code]) =>
+        code.startsWith('motors.'),
+      ),
+    ).toBe(true);
   });
   const id = 'arm-parallel';
   const assembly: StudioAssemblyDocument = { version: 1, selected: id, arms: {} };
@@ -84,6 +102,25 @@ describe('Studio v29 active program', () => {
       cpp
         ? 'void setup() {\n  ' + code.replaceAll('\n', '\n  ') + '\n}\nvoid loop() {\n}\n'
         : 'def setup():\n    ' + code.replaceAll('\n', '\n    ') + '\ndef loop():\n    pass\n';
+    it(
+      'translates the original v29 tool and sensor commands to the same graph as saved Lab ' +
+        language,
+      () => {
+        const original = cpp
+          ? 'armJoint(1, 45);\narmGripper(100);\narmTool(ArmTool::Suction);\nif (sensors.distanceCm() < 5) {\n  armToolActive(true);\n}\nif (sensors.color(ColorChannel::Red) > 99) {\n  armToolActive(false);\n}'
+          : 'robot.joint(1, 45)\nrobot.gripper(100)\nrobot.tool("suction")\nif sensors.distance_cm() < 5:\n    robot.tool_active(True)\nif sensors.color("r") > 99:\n    robot.tool_active(False)';
+        const legacy = cpp
+          ? 'robot.joint(1, 45);\nrobot.gripper(100);\nrobot.tool("suction");\nif (sensors.distance() < 5) {\n  robot.activate(1);\n}\nif (sensors.color("R") > 99) {\n  robot.activate(0);\n}'
+          : 'robot.joint(1, 45)\nrobot.gripper(100)\nrobot.tool("suction")\nif sensors.distance() < 5:\n    robot.activate(1)\nif sensors.color("R") > 99:\n    robot.activate(0)';
+        expect(parseArmText(wrap(original), cpp)).toEqual(parseArmText(wrap(legacy), cpp));
+        expect(() =>
+          parseArmText(wrap(cpp ? 'armToolActive(3);' : 'robot.tool_active(2)'), cpp),
+        ).toThrow();
+        expect(() =>
+          parseArmText(wrap(cpp ? 'armJoint(1, 45); evil();' : 'armJoint(1, 45)'), cpp),
+        ).toThrow();
+      },
+    );
     for (const [command] of armCommands(4, cpp, { color: true, distance: true })) {
       it('accepts ' + language + ' arm command ' + command, () => {
         const ws = parseArmText(wrap(command), cpp);
