@@ -144,6 +144,7 @@ body:has(.dock.maxed) header{visibility:hidden}
 .contacts{display:flex;align-items:center;flex-wrap:wrap;gap:8px 24px;margin-top:10px;color:var(--blue);font-weight:650}
 .contacts a{display:inline-flex;align-items:center;min-height:44px}
 .contacts a:hover{text-decoration:underline;text-underline-offset:4px}
+#about a:focus-visible{outline-color:var(--blue)}
 .author-support{display:flex;align-items:center;justify-content:space-between;gap:4%;margin-top:clamp(24px,3.1vw,48px);padding:clamp(22px,2.6vw,42px);background:white;border:1px solid var(--home-action-border);border-radius:22px}
 .author-support h3{font-size:clamp(1.35rem,2vw,2rem);line-height:1.18;letter-spacing:-.035em;text-wrap:balance}
 .author-support p{max-width:76ch;margin-top:10px;text-wrap:pretty}
