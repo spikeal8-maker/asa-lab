@@ -110,14 +110,17 @@ export function parsePolzaModels(raw: unknown): PolzaModel[] {
   });
 }
 export async function discoverPolzaModels(
-  key: string,
+  key: string | null,
   transport: typeof fetch,
 ): Promise<PolzaModel[]> {
   const response = await transport('https://polza.ai/api/v1/models', {
     method: 'GET',
     redirect: 'error',
-    signal: AbortSignal.timeout(15000),
-    headers: { authorization: 'Bearer ' + key, accept: 'application/json' },
+    signal: AbortSignal.timeout(key === null ? 5000 : 15000),
+    headers: {
+      ...(key === null ? {} : { authorization: 'Bearer ' + key }),
+      accept: 'application/json',
+    },
   });
   if (!response.ok || !response.body) throw new Error('AI_POLZA_CATALOG_UNAVAILABLE');
   const reader = response.body.getReader();

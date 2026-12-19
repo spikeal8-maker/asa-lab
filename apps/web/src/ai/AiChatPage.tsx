@@ -23,6 +23,7 @@ import { AiCopyButton } from './AiCopyButton';
 import { imageModelLabel } from './image-model-label';
 import { AiImagePrompt } from './AiImagePrompt';
 import { AiChatTooltips } from './AiChatTooltips';
+import { AiImageIntent } from './AiImageIntent';
 import { AiActivity, updateToolActivities } from './AiActivity';
 import { AiCompactSelect } from './AiCompactSelect';
 import { AiVoiceInput, type AiVoiceController, type AiVoiceMode } from './AiVoiceInput';
@@ -874,7 +875,7 @@ export function AiChatPage({
     } else {
       node.scrollTo({ top: node.scrollHeight });
     }
-  }, [messages, busy, streamedText, imageUi.busy, media.items.length]);
+  }, [messages, busy, streamedText, imageUi.busy, media.items.length, media.submitting]);
 
   const refreshModelChoices = useCallback(async () => {
     if (requestBusy.current) return;
@@ -1171,7 +1172,7 @@ export function AiChatPage({
   }
   function chooseImage(id: string) {
     if (media.models.some((m) => m.kind === 'image' && m.id === id)) {
-      chooseMedia(id, media.parent, media.source?.requestId);
+      chooseMedia(id, media.parent);
       return;
     }
     media.clear();
@@ -1603,6 +1604,7 @@ export function AiChatPage({
     [messages, media.items],
   );
   const empty =
+    !media.submitting &&
     !media.items.length &&
     messages.length === 0 &&
     pendingMessage === null &&
@@ -2272,6 +2274,15 @@ export function AiChatPage({
                       </div>
                     </article>
                   ) : null}
+                  {media.pending ? (
+                    <MediaResult
+                      media={media}
+                      item={media.pending}
+                      select={chooseMedia}
+                      repeat={repeatMedia}
+                      disabled
+                    />
+                  ) : null}
                   {busy ? (
                     <AiActivity responding={Boolean(streamedText)} activities={toolActivities} />
                   ) : null}
@@ -2433,33 +2444,16 @@ export function AiChatPage({
                 {inMediaMode ? (
                   <MediaSettings media={media} close={closeMedia} disabled={interactionBusy} />
                 ) : imageMode ? (
-                  <div className="chat-image-intent" role="group" aria-label="Создание изображения">
-                    <span>Изображение</span>
-                    <select
-                      aria-label="Размер изображения"
-                      value={imageSize}
-                      disabled={interactionBusy || !imageUi.sizes.length}
-                      onChange={(event) => setImageSize(Number(event.target.value) as AiImageSize)}
-                    >
-                      {imageUi.sizes.map((value) => (
-                        <option key={value} value={value}>
-                          {aiImageSizeLabel(value as AiImageSize)}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      aria-label="Убрать изображение из запроса"
-                      disabled={interactionBusy}
-                      onClick={() => {
-                        setImageMode(false);
-                        setImageSelection('off');
-                        composer.current?.focus();
-                      }}
-                    >
-                      <span aria-hidden="true">×</span>
-                    </button>
-                  </div>
+                  <AiImageIntent
+                    options={imageUi.sizes.map((value) => ({
+                      value: String(value),
+                      label: aiImageSizeLabel(value as AiImageSize),
+                    }))}
+                    value={String(imageSize)}
+                    onSize={(value) => setImageSize(Number(value) as AiImageSize)}
+                    disabled={interactionBusy}
+                    close={closeMedia}
+                  />
                 ) : null}
                 <div className="chat-voice-slot" ref={setVoiceTarget} />
                 <textarea

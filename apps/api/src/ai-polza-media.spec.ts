@@ -132,6 +132,14 @@ describe('Polza media', () => {
       ),
     ).toBeUndefined();
   });
+  it('handles duration ranges with string defaults and no numeric type', () => {
+    const m = fixture('video', { prompt: {}, duration: { default: '5', min: 3, max: 15 } });
+    expect(m.media?.options?.[0]).toMatchObject({ key: 'duration', initial: '5' });
+    expect(mediaRequest(m, 'Море', undefined, { duration: '7' }).input).toMatchObject({
+      duration: '7',
+    });
+    expect(() => mediaRequest(m, 'Море', undefined, { duration: '16' })).toThrow();
+  });
   it('only uses required defaults supported by the endpoint', () => {
     const video = fixture('video', {
       prompt: {},

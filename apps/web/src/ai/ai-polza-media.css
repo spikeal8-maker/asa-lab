@@ -1,17 +1,24 @@
+.asa-ai-layout .chat-image-context {
+  grid-area: intent;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
 .asa-ai-layout .chat-image-intent.chat-media-intent {
   max-width: calc(100% - 10px);
   min-width: 0;
+}
+.asa-ai-layout .chat-media-fields {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 10px;
-  position: relative;
-  padding: 4px 32px 4px 10px;
-  border-radius: 15px;
+  align-items: center;
+  min-width: 0;
+  gap: 2px 8px;
 }
 .asa-ai-layout .chat-media-intent > button:last-child {
-  position: absolute;
-  top: 5px;
-  right: 4px;
+  align-self: center;
 }
 .asa-ai-layout .chat-media-intent label {
   display: inline-flex;
@@ -29,14 +36,18 @@
   font-weight: 550;
   cursor: pointer;
 }
-.asa-ai-layout .chat-media-intent .chat-media-parent {
+.asa-ai-layout :is(.chat-media-intent, .chat-image-context) .chat-media-parent {
+  border: 0;
+  cursor: pointer;
+  min-height: 26px;
+  font-size: 12px;
+  color: var(--ai-muted);
   width: auto;
   padding-inline: 6px;
-  font: inherit;
+  font-family: inherit;
   border-radius: 8px;
   background: var(--ai-surface);
 }
-.chat-media-billing,
 .chat-media-hint {
   color: var(--ai-muted);
   font-size: 12px;
@@ -46,6 +57,28 @@
 }
 .asa-ai-layout .chat-media-result {
   width: min(100%, 536px);
+}
+.asa-ai-layout .chat-media-result .ai-activity {
+  margin: 0;
+}
+.asa-ai-layout .chat-media-result .ai-activity-canvas {
+  width: 100%;
+  min-height: 110px;
+  max-height: min(44dvh, 420px);
+  border-radius: 22px;
+}
+.asa-ai-layout .chat-media-result .ai-activity-canvas[data-media-kind='video']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 30%, #ffffff3d 50%, transparent 70%);
+  background-size: 220% 100%;
+  animation: ai-image-shimmer 2.7s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .asa-ai-layout .chat-media-result .ai-activity-canvas[data-media-kind='video']::after {
+    animation: none;
+  }
 }
 .chat-media-result :is(audio, video),
 .chat-media-mesh {
@@ -93,13 +126,13 @@
   .asa-ai-layout .chat-media-intent select {
     max-width: 106px;
   }
-  .asa-ai-layout .chat-image-intent.chat-media-intent {
+  .asa-ai-layout .chat-media-fields {
     gap: 2px 6px;
   }
   .asa-ai-layout .chat-media-intent label {
     gap: 0;
   }
-  .asa-ai-layout .chat-image-intent.chat-media-intent {
+  .asa-ai-layout .chat-media-fields {
     max-height: 24dvh;
     overflow: auto;
   }

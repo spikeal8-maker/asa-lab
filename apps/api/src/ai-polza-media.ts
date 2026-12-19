@@ -42,13 +42,13 @@ function choice(key: keyof typeof fields, p: Record<string, unknown>): Option | 
     : typeof p.default === 'boolean' || p.type === 'boolean'
       ? [false, true]
       : key === 'duration' &&
-          numeric &&
+          (numeric || (typeof p.default === 'string' && /^\d+$/.test(p.default))) &&
           Number.isInteger(min) &&
           Number.isInteger(max) &&
           min > 0 &&
           max >= min &&
           max <= 60
-        ? Array.from({ length: max - min + 1 }, (_, i) => min + i)
+        ? Array.from({ length: max - min + 1 }, (_, i) => (numeric ? min + i : String(min + i)))
         : [];
   const values: Setting[] = [];
   for (const item of raw.slice(0, 100)) {
@@ -151,7 +151,7 @@ export function mediaProfile(
     (record(params.images).type === 'array' || Number(record(params.images).max) > 0)
       ? { images: true }
       : {}),
-    ...(options.length ? { options } : {}),
+    options,
   };
 }
 export function mediaSettings(profile: MediaProfile, raw: unknown) {
@@ -162,7 +162,7 @@ export function mediaSettings(profile: MediaProfile, raw: unknown) {
   for (const [key, value] of Object.entries(raw)) {
     const field = profile.options?.find((o) => o.key === key);
     const allowed = field?.values.find((v) => v === value);
-    if (allowed === undefined)
+    if (!Object.hasOwn(fields, key) || allowed === undefined)
       throw new MediaError(
         'media_settings',
         400,

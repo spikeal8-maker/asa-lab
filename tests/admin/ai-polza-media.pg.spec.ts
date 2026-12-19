@@ -50,6 +50,8 @@ it('reserves one paid slot per media order, scopes the 3D source and leases stat
         endpoints: ['/api/v1/media'],
       })),
     });
+    const legacy = models.find((m) => m.kind === 'image')!;
+    delete legacy.media!.options;
     await db.query('SET LOCAL ROLE asalab_app');
     const value = async (sql: string, params: unknown[] = []) =>
       (await db.query('SELECT ' + sql + ' AS result', params)).rows[0].result;
@@ -66,7 +68,34 @@ it('reserves one paid slot per media order, scopes the 3D source and leases stat
       JSON.stringify(models.map((m) => m.id)),
       JSON.stringify(['image', 'video', '3d', 'audio']),
     ]);
-    const version = (await value('ai_polza_catalog_runtime()')).version;
+    const before = (await value('ai_polza_catalog_runtime()')).version;
+    const options = [
+      { key: 'image_resolution', label: 'Разрешение', values: ['1K', '2K', '4K', '8K'] },
+    ];
+    const fill = (v: number, key = 'image_resolution') =>
+      value('ai_polza_fill_media_options($1,$2,$3)', [
+        v,
+        revision,
+        JSON.stringify([
+          {
+            id: legacy.id,
+            kind: 'image',
+            source: 'prompt',
+            options: [{ ...options[0], key }],
+            images: true,
+          },
+        ]),
+      ]);
+    expect(await fill(before + 1)).toBe(0);
+    expect(await fill(before, 'callback_url')).toBe(0);
+    expect(await fill(before)).toBe(1);
+    const after = await value('ai_polza_catalog_runtime()');
+    const version = after.version;
+    expect(after.items.find((m: { id: string }) => m.id === legacy.id)).toMatchObject({
+      selected: true,
+      media: { options, images: true, source: 'prompt' },
+    });
+    expect(await fill(version)).toBe(0);
     const start = (id: string, kind: string, source: string | null = null, chat = thread) =>
       value('ai_polza_media_begin($1,$2,$3,$4,$5,$6,$7,$8)', [
         owner,
@@ -136,7 +165,9 @@ it('reserves one paid slot per media order, scopes the 3D source and leases stat
     await db.query('SAVEPOINT invalid_edit');
     await expect(order(edit, 'image', {}, image, other)).rejects.toThrow('AI_MEDIA_REFERENCE');
     await db.query('ROLLBACK TO SAVEPOINT invalid_edit');
-    expect(await order(edit, 'image', {}, image)).toMatchObject({ dispatch: true });
+    expect(await order(edit, 'image', { image_resolution: '4K' }, image)).toMatchObject({
+      dispatch: true,
+    });
     await finish(edit, { status: 'completed', url: 'https://example.org/v2.png' });
     const history = await value('ai_polza_media_list($1,$2)', [owner, thread]);
     expect(history).toHaveLength(5);
