@@ -35,7 +35,14 @@ import { studioArmConfig } from './studio-arm-config';
 const tick = 5000;
 
 function settling(state: RoboticsWorldState) {
-  if (state.joints?.some((j) => !j.blocked && Math.abs(j.degrees - j.target) > 0.005)) return true;
+  // Reaching a pose can take the entire step. Let the drive brake before
+  // freezing the last sample, even if the angle already matches its target.
+  if (
+    state.joints?.some(
+      (j) => Math.abs(j.rate) > 1e-6 || (!j.blocked && Math.abs(j.degrees - j.target) > 0.005),
+    )
+  )
+    return true;
   if (state.movingIn3D) return true;
   const lift = state.drive?.lift;
   if (lift && lift.target !== lift.degrees && !lift.blocked) return true;
