@@ -125,6 +125,11 @@ it('accepts only the closed template variable and model subsets', () => {
     { systemPrompt: 'a'.repeat(12001) },
     { requestId: 'bad' },
     { unknown: true },
+    { defaultLimits: { contextTokens: 2047 } },
+    { defaultLimits: { responseTokens: 32769 } },
+    { defaultLimits: { contextTokens: 4096, responseTokens: 4096 } },
+    { defaultLimits: { other: true } },
+    { catalogRefreshHours: -1 },
   ])
     expect(() => validPolicyInput({ ...input, ...extra })).toThrow();
 });

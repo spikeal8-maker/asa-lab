@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import type pg from 'pg';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { AiPolzaService } from '../../apps/api/src/ai-polza.service';
 import { AiChatService } from '../../apps/api/src/ai-chat.service';
 import {
   AiGenerationPolicyStore,
@@ -876,4 +877,122 @@ it('B invalidates metadata access after key replacement and fetches only bounded
   expect(metadata.mock.calls[0]?.[1]?.method).toBe('GET');
   expect(JSON.stringify(refreshed)).not.toContain('replacement-discovery-fixture-key');
   expect((await refreshing.status()).availableModels).toContain('deepseek-flash');
+});
+
+it('persists common limits and the catalog interval independently, including replay and reset', async () => {
+  const service = chat();
+  const before = await service.generationPolicy(admin);
+  expect(before).toMatchObject({ catalogRefreshHours: 6, defaultLimits: {} });
+  const changes = {
+    scope: 'models' as const,
+    configurationVersion: before.configurationVersion,
+    requestId: randomUUID(),
+    systemPrompt: before.systemPrompt,
+    defaultModel: null,
+    allowedModels: [],
+    defaultLimits: { contextTokens: 8192, responseTokens: 1024 },
+    catalogRefreshHours: 1,
+  };
+  const saved = await service.saveGenerationPolicy(admin, changes);
+  expect(saved.defaultLimits).toEqual(changes.defaultLimits);
+  expect(saved.catalogRefreshHours).toBe(1);
+  const current = await service.saveGenerationPolicy(admin, {
+    ...changes,
+    requestId: randomUUID(),
+    configurationVersion: saved.configurationVersion,
+    defaultLimits: {},
+    catalogRefreshHours: 0,
+  });
+  expect(current.defaultLimits).toEqual({});
+  await service.saveGenerationPolicy(admin, changes);
+  expect(await new AiGenerationPolicyStore(pool).row()).toMatchObject({
+    catalogRefreshHours: 0,
+    defaultLimits: {},
+  });
+  const bad = {
+    ...changes,
+    configurationVersion: current.configurationVersion,
+    requestId: randomUUID(),
+    defaultLimits: { responseTokens: 0 },
+  };
+  await expect(
+    pool.query('SELECT ai_generation_section_set($1,$2::jsonb,$3::uuid)', [
+      admin,
+      JSON.stringify(bad),
+      bad.requestId,
+    ]),
+  ).rejects.toMatchObject({ code: '22023' });
+});
+
+it('discovers new speech models in the background and keeps recordings scoped to the chat', async () => {
+  const catalog = [
+    {
+      id: 'demo/tts',
+      name: 'Voice',
+      type: 'tts',
+      architecture: { input_modalities: ['text'], output_modalities: ['audio'] },
+      parameters: { prompt: {} },
+      endpoints: ['/api/v1/media'],
+    },
+  ];
+  const bytes = Buffer.from('ID3-test');
+  const fetchModels = vi.fn<typeof fetch>(async (url, options) => {
+    if (String(url).endsWith('/models')) return Response.json({ data: catalog });
+    expect(JSON.parse(String(options?.body))).toMatchObject({ model: 'demo/tts', async: false });
+    return Response.json({
+      status: 'completed',
+      data: [{ type: 'audio', content_type: 'audio/mpeg', b64_json: bytes.toString('base64') }],
+    });
+  });
+  const service = new AiPolzaService(pool, { encryptionKey: root, fetchImpl: fetchModels });
+  const settings = await service.admin(admin);
+  await service.save(admin, {
+    ...settings,
+    enabled: true,
+    transcriptionEnabled: false,
+    apiKey: 'pza_demo_speech_fixture',
+  });
+  const initial = await service.refreshCatalog(admin);
+  const selected = await service.selectModels(admin, {
+    ids: ['polza/demo/tts'],
+    version: initial.version,
+    mediaKinds: ['audio'],
+  });
+  await db.exec(
+    "UPDATE ai_generation_policy SET catalog_refresh_hours=6; UPDATE ai_polza_catalog_state SET checked_at=now()-interval '7 hours'; UPDATE ai_assistant_config SET paid_operations_per_hour=1000;",
+  );
+  catalog[0]!.name = 'Changed';
+  catalog.push({ ...catalog[0]!, id: 'demo/new', name: 'New' });
+  await service.discoverIfDue();
+  await service.discoverIfDue();
+  const current = await service.catalog(admin);
+  expect(fetchModels).toHaveBeenCalledTimes(2);
+  expect(current.version).toBe(selected.version + 1);
+  expect(current.items).toContainEqual(
+    expect.objectContaining({ id: 'polza/demo/tts', label: 'Voice', selected: true }),
+  );
+  expect(current.items).toContainEqual(
+    expect.objectContaining({ id: 'polza/demo/new', kind: 'audio', selected: false }),
+  );
+  const models = await service.mediaModels();
+  expect(models).toHaveLength(1);
+  const thread = (await pool.query('SELECT ai_chat_create($1) AS id', [owner])).rows[0].id;
+  const requestId = randomUUID();
+  const history = await service.submitMedia(owner, thread, {
+    model: models[0]!.id,
+    requestId,
+    prompt: 'Звук',
+  });
+  expect(history[0]).toMatchObject({ status: 'completed', kind: 'audio' });
+  expect(JSON.stringify(history)).not.toContain(bytes.toString('base64'));
+  expect(await service.recording(owner, thread, requestId)).toEqual({
+    mime: 'audio/mpeg',
+    base64: bytes.toString('base64'),
+  });
+  await expect(service.recording(stranger, thread, requestId)).rejects.toMatchObject({
+    status: 404,
+  });
+  await expect(service.recording(owner, randomUUID(), requestId)).rejects.toMatchObject({
+    status: 404,
+  });
 });

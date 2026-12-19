@@ -1206,7 +1206,7 @@ export function AiChatPage({
   }
   function chooseImage(id: string) {
     if (media.models.some((m) => m.kind === 'image' && m.id === id)) {
-      chooseMedia(id, media.parent);
+      chooseMedia(id, media.parent, media.source?.requestId);
       return;
     }
     media.clear();

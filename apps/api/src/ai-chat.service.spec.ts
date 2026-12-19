@@ -540,13 +540,14 @@ describe('ASA native AI Chat', () => {
             {
               value: {
                 customized: false,
+                defaultLimits: { contextTokens: 32768, responseTokens: 723 },
                 modelPreferences: [
                   {
                     id: 'gpt-6-luna',
                     eligible: true,
                     order: 0,
                     contextTokens: 32768,
-                    responseTokens: 723,
+                    responseTokens: 1200,
                   },
                 ],
               },

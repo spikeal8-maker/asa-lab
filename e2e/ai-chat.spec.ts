@@ -2137,6 +2137,28 @@ for (const width of [320, 390, 1440]) {
                 ? [{ key: 'voice', label: 'Голос', values: ['Vera', 'Igor'] }]
                 : [],
       }));
+      models.push({
+        ...models.find((m) => m.kind === 'image')!,
+        id: 'media-retouch',
+        label: 'Photo Edit',
+      });
+      // A short PCM recording from the authenticated media endpoint.
+      const wav = Buffer.alloc(1644);
+      wav.write('RIFF');
+      wav.writeUInt32LE(wav.length - 8, 4);
+      wav.write('WAVEfmt ', 8);
+      wav.writeUInt32LE(16, 16);
+      wav.writeUInt16LE(1, 20);
+      wav.writeUInt16LE(1, 22);
+      wav.writeUInt32LE(8000, 24);
+      wav.writeUInt32LE(16000, 28);
+      wav.writeUInt16LE(2, 32);
+      wav.writeUInt16LE(16, 34);
+      wav.write('data', 36);
+      wav.writeUInt32LE(wav.length - 44, 40);
+      await page.route('**/api/ai/threads/*/media/*/recording', (route) =>
+        route.fulfill({ json: { mime: 'audio/wav', base64: wav.toString('base64') } }),
+      );
       let releaseVideo!: () => void;
       const holdVideo = new Promise<void>((resolve) => {
         releaseVideo = resolve;
@@ -2214,9 +2236,12 @@ for (const width of [320, 390, 1440]) {
               ? { status: 'processing' }
               : {
                   status: 'completed',
-                  url:
-                    'https://cdn.example.org/out.' +
-                    (model.kind === 'image' ? 'png' : model.kind === 'audio' ? 'mp3' : 'glb'),
+                  ...(model.kind === 'audio'
+                    ? {}
+                    : {
+                        url:
+                          'https://cdn.example.org/out.' + (model.kind === 'image' ? 'png' : 'glb'),
+                      }),
                 }),
           });
         }
@@ -2296,9 +2321,13 @@ for (const width of [320, 390, 1440]) {
         page.getByRole('button', { name: 'Убрать связь с предыдущей версией' }),
       ).toBeVisible();
       await result.first().getByRole('button', { name: 'Изменить', exact: true }).click();
+      await picked.click();
+      await page.getByRole('option', { name: 'Photo Edit' }).click();
+      await expect(page.getByText('Правка по фото', { exact: false })).toBeVisible();
       await send.click();
       await expect(result).toHaveCount(2);
       expect(orders[1]).toMatchObject({
+        model: 'media-retouch',
         editId: orders[0].requestId,
         settings: { aspect_ratio: '16:9', image_resolution: '4K' },
         prompt: 'Добавь мяч',
@@ -2363,7 +2392,8 @@ for (const width of [320, 390, 1440]) {
       await input.fill('Мурлыканье');
       await page.getByLabel('Голос', { exact: true }).selectOption({ label: 'Vera' });
       await send.click();
-      await expect(result.locator('audio')).toHaveCount(1);
+      await expect(result.locator('audio')).toHaveAttribute('src', /^blob:/);
+      await expect.poll(() => result.locator('audio').evaluate((a) => a.duration)).toBeCloseTo(0.1);
       expect(orders[4]).toMatchObject({ model: 'media-audio', settings: { voice: 'Vera' } });
       await expect(page.locator('.asa-ai-layout')).not.toContainText(/polza/i);
       await result.last().getByRole('button', { name: 'Повторить с теми же настройками' }).click();

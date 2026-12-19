@@ -9,6 +9,8 @@ import {
   mediaRequest,
   mediaSettings,
   type MediaKind,
+  soundMime,
+  type MediaOutcome,
 } from './ai-polza-media.js';
 
 function publicMediaId(id: string) {
@@ -406,6 +408,56 @@ export class AiPolzaService {
     return this.admin(actor);
   }
 
+  private discoveryTimer?: ReturnType<typeof setInterval>;
+  private discovering = false;
+  onModuleInit() {
+    if (!this.key || this.discoveryTimer) return;
+    const tick = () =>
+      void this.discoverIfDue().catch(() => {
+        // No upstream payloads, account identifiers or secrets in the log.
+        console.warn('AI_POLZA_DISCOVERY_DEFERRED');
+      });
+    this.discoveryTimer = setInterval(tick, 5 * 60_000);
+    this.discoveryTimer.unref();
+    tick();
+  }
+  onModuleDestroy() {
+    clearInterval(this.discoveryTimer);
+  }
+
+  async discoverIfDue() {
+    if (this.discovering || !this.key) return;
+    this.discovering = true;
+    try {
+      const hours = Number(
+        (
+          await this.pool.query<{ hours: string }>(
+            "SELECT ai_generation_policy_runtime()->>'catalogRefreshHours' AS hours",
+          )
+        ).rows[0]?.hours,
+      );
+      if (![1, 6, 24].includes(hours)) return;
+      const state = await this.runtime();
+      if (!state.enabled || !state.api_key_ciphertext) return;
+      const saved = await readPolzaCatalog(this.pool);
+      if (
+        !saved.credentialCurrent ||
+        !saved.checkedAt ||
+        !(Date.parse(saved.checkedAt) + hours * 3600000 <= Date.now())
+      )
+        return;
+      const models = await discoverPolzaModels(this.decrypt(state), this.fetchImpl);
+      if (!models.length) throw new Error('AI_POLZA_EMPTY');
+      await this.pool.query('SELECT public.ai_polza_discover($1,$2,$3::jsonb)', [
+        saved.version,
+        state.revision,
+        JSON.stringify(models),
+      ]);
+    } finally {
+      this.discovering = false;
+    }
+  }
+
   async catalog(actor: string) {
     await this.admin(actor);
     try {
@@ -617,7 +669,13 @@ export class AiPolzaService {
           'Выберите готовый результат в этом чате и укажите правку.',
         );
       if (model.media.images) source = model.kind === 'image' ? edit : (parent.sourceId ?? null);
-      prompt = parent.prompt + '\nИзменение: ' + prompt;
+      if (model.kind === 'image' && !model.media.images)
+        throw new MediaError(
+          'media_edit',
+          400,
+          'Для правки выберите модель, которая принимает исходное фото.',
+        );
+      if (model.kind !== 'image') prompt = parent.prompt + '\nИзменение: ' + prompt;
       if (prompt.length > model.media.limit)
         throw new MediaError(
           'media_length',
@@ -660,7 +718,7 @@ export class AiPolzaService {
       } catch {
         // A lost response may have been billed. Do not retry POST, even on reconnect.
         outcome = {
-          status: 'unknown',
+          status: 'unknown' as const,
           reason: 'Приём запроса не подтверждён. Перед новой генерацией проверьте историю.',
         };
       }
@@ -668,7 +726,27 @@ export class AiPolzaService {
     }
     return this.mediaHistory(owner, thread);
   }
-  private async finishMedia(owner: string, thread: string, id: string, result: unknown) {
+  async recording(owner: string, thread: string, id: string) {
+    const row = await this.pool.query<{ value: Buffer | null }>(
+      'SELECT public.ai_polza_recording($1,$2,$3) AS value',
+      [owner, mediaId(thread), mediaId(id)],
+    );
+    const value = row.rows[0]?.value;
+    const bytes = value && Buffer.from(value);
+    const mime = bytes && soundMime(bytes);
+    if (!bytes || !mime) throw new MediaError('media_missing', 404, 'Запись недоступна.');
+    return { mime, base64: bytes.toString('base64') };
+  }
+  private async finishMedia(owner: string, thread: string, id: string, result: MediaOutcome) {
+    if (result.recording) {
+      await this.pool.query('SELECT public.ai_polza_recording_finish($1,$2,$3,$4::bytea)', [
+        owner,
+        thread,
+        id,
+        result.recording,
+      ]);
+      return;
+    }
     await this.pool.query('SELECT public.ai_polza_media_finish($1,$2,$3,$4::jsonb)', [
       owner,
       thread,

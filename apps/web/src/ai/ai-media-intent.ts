@@ -6,9 +6,17 @@ type Model = {
   kind: 'image' | '3d' | 'video' | 'audio';
   label: string;
   source: string;
+  images?: boolean;
   options?: MediaOption[];
 };
-type Previous = { model: string; settings?: MediaSettingsMap; status: string };
+type Previous = {
+  requestId?: string;
+  kind?: string;
+  url?: string;
+  model: string;
+  settings?: MediaSettingsMap;
+  status: string;
+};
 const normalize = (s: string) =>
   s
     .toLowerCase()
@@ -94,9 +102,20 @@ export function mediaOrder(
   history: readonly Previous[],
   localImages: boolean,
 ) {
-  const kind = generationIntent(text);
+  const edit =
+    /^(?:пожалуйста[, ]+)?(?:измени|переделай|исправь|отредактируй|поменяй)\s+(?:(?:эту|это|последнюю|последнее)\s+)?(?:картинку|фото|изображение|иллюстрацию|рисунок)(?=$|[\s:,.!])/iu.test(
+      text.trim(),
+    ) && !/[?？]|сайт|код|файл|страниц|игр[уыа]|скрипт|html|инструкци|промпт/iu.test(text);
+  const previous = edit
+    ? history
+        .filter((i) => i.kind === 'image' && i.status === 'completed' && i.url && i.requestId)
+        .at(-1)
+    : undefined;
+  const kind = previous ? 'image' : generationIntent(text);
   if (!kind) return;
-  const suitable = models.filter((m) => m.kind === kind && m.source === 'prompt');
+  const suitable = models.filter(
+    (m) => m.kind === kind && m.source === 'prompt' && (!edit || m.images),
+  );
   const explicit =
     suitable.find((m) => (' ' + normalize(text) + ' ').includes(' ' + normalize(m.label) + ' ')) ??
     suitable.find((m) => namedModel(text, m.label));
@@ -113,7 +132,7 @@ export function mediaOrder(
   const pick =
     explicit ??
     suitable.find((m) => m.id === recent?.model) ??
-    (kind === 'image' && localImages ? undefined : suitable[0]);
+    (kind === 'image' && localImages && !edit ? undefined : suitable[0]);
   if (!pick) return;
   const saved =
     history.filter((i) => i.model === pick.id && i.status === 'completed').at(-1)?.settings ?? {};
@@ -146,5 +165,10 @@ export function mediaOrder(
     }
   }
   if (unresolved || unresolvedRatio) return;
-  return { model: pick.id, settings, fresh: true };
+  return {
+    model: pick.id,
+    settings,
+    fresh: true,
+    ...(previous?.requestId ? { editId: previous.requestId } : {}),
+  };
 }

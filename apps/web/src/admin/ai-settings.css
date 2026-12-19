@@ -207,19 +207,13 @@
   color: var(--muted, #496275);
 }
 .asa-ai-settings .asa-ai-inline-budgets .asa-settings-compact .asa-ai-policy-model-row {
-  grid-template-columns: minmax(0, 1fr) 88px 32px 100px minmax(310px, 42%);
+  grid-template-columns: minmax(0, 1fr) 88px 32px 112px;
   gap: 4px;
   padding: 4px 0;
   min-height: 36px;
   align-items: center;
 }
-.asa-ai-settings .asa-ai-inline-budgets .asa-ai-policy-model-row > .asa-ai-inline-budget {
-  grid-column: 5;
-  grid-row: 1;
-  min-width: 0;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.15fr);
-  gap: 6px;
-}
+
 .asa-ai-settings .asa-settings-compact .asa-ai-policy-model-row .asa-ai-reorder {
   gap: 1px;
 }
@@ -288,10 +282,6 @@
   .asa-ai-settings .asa-ai-inline-budgets .asa-settings-compact .asa-ai-policy-model-row {
     grid-template-columns: minmax(0, 1fr) 88px 32px 96px;
   }
-  .asa-ai-settings .asa-ai-inline-budgets .asa-ai-policy-model-row > .asa-ai-inline-budget {
-    grid-column: 1/-1;
-    grid-row: 2;
-  }
 }
 @container (max-width:480px) {
   .asa-ai-settings .asa-ai-inline-budgets .asa-settings-compact .asa-ai-policy-model-row {
@@ -318,11 +308,7 @@
     grid-row: 2;
     justify-self: end;
   }
-  .asa-ai-settings .asa-ai-inline-budgets .asa-ai-policy-model-row > .asa-ai-inline-budget {
-    grid-column: 1/-1;
-    grid-row: 3;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+
   .asa-ai-settings .asa-settings-compact .asa-ai-policy-model-row .asa-ai-inline-budget input {
     font-size: 16px;
     min-height: 36px;
@@ -356,10 +342,7 @@
   height: 28px;
   padding: 0 5px;
 }
-.asa-ai-settings
-  .asa-ai-inline-budgets
-  .asa-settings-compact
-  .asa-ai-policy-model-row:not(:has(.asa-ai-inline-budget)) {
+.asa-ai-settings .asa-ai-inline-budgets .asa-settings-compact .asa-ai-policy-model-row[data-model] {
   grid-template-columns: minmax(0, 1fr) 88px 32px 105px;
 }
 .asa-ai-settings
@@ -400,7 +383,7 @@
   .asa-ai-settings
     .asa-ai-inline-budgets
     .asa-settings-compact
-    .asa-ai-policy-model-row:not(:has(.asa-ai-inline-budget)) {
+    .asa-ai-policy-model-row[data-model] {
     grid-template-columns: minmax(0, 1fr) 94px 32px;
   }
 }
@@ -452,4 +435,192 @@
 .asa-ai-admin-workspace .asa-polza-catalog button:disabled {
   opacity: 0.65;
   cursor: default;
+}
+
+.asa-ai-settings .ai-global-controls,
+.asa-ai-settings .ai-default-limits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: end;
+  min-width: 0;
+}
+.asa-ai-settings .ai-global-controls {
+  grid-column: 1/-1;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-block: 1px solid color-mix(in srgb, currentColor 13%, transparent);
+}
+.asa-ai-settings .ai-default-limits > div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  align-self: center;
+  font-size: 14px;
+}
+.asa-ai-settings .ai-global-controls label {
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+.asa-ai-settings .ai-global-controls :is(input, button:not(.info-hint-trigger), select) {
+  font: inherit;
+  min-height: 32px;
+  border: 1px solid var(--border, #c9d6df);
+  border-radius: 7px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 7px;
+  background: transparent;
+  color: inherit;
+}
+.asa-ai-settings .ai-global-controls input {
+  width: 130px;
+}
+.asa-ai-settings .ai-global-controls button:not(.info-hint-trigger) {
+  font-size: 12px;
+  cursor: pointer;
+}
+.asa-ai-settings .ai-global-controls button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.asa-ai-settings .asa-settings-compact .ai-model-limits .asa-ai-inline-budget {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 100%;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.2fr);
+  gap: 8px;
+  align-items: end;
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  padding-top: 6px;
+}
+.asa-ai-settings .asa-settings-compact .ai-model-limits .asa-ai-inline-budget label {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+@container (max-width:600px) {
+  .asa-ai-settings .ai-default-limits {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .asa-ai-settings .ai-default-limits > div {
+    grid-column: 1/-1;
+  }
+  .asa-ai-settings .ai-default-limits button:not(.info-hint-trigger) {
+    grid-column: 1/-1;
+  }
+  .asa-ai-settings .ai-global-controls input {
+    width: 100%;
+    font-size: 16px;
+  }
+  .asa-ai-settings .asa-settings-compact .ai-model-limits .asa-ai-inline-budget {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .asa-ai-settings .asa-settings-compact .ai-model-limits .asa-ai-inline-budget > :last-child {
+    grid-column: 1/-1;
+  }
+}
+
+.asa-ai-settings .ai-global-controls label {
+  margin: 0;
+}
+.asa-ai-settings .ai-global-controls button:not(.info-hint-trigger) {
+  margin: 0;
+}
+@container (max-width:480px) {
+  .asa-ai-settings
+    .asa-ai-inline-budgets
+    .asa-settings-compact
+    .asa-ai-policy-model-row[data-model] {
+    grid-template-columns: minmax(0, 1fr) 30px auto;
+  }
+  .asa-ai-settings
+    .asa-ai-inline-budgets
+    .asa-settings-compact
+    .asa-ai-policy-model-row[data-model]
+    > .asa-ai-policy-model {
+    grid-column: 1;
+    min-width: 0;
+  }
+  .asa-ai-settings
+    .asa-ai-inline-budgets
+    .asa-settings-compact
+    .asa-ai-policy-model-row[data-model]
+    > .asa-ai-policy-model
+    :is(span, strong) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    display: block;
+  }
+  .asa-ai-settings
+    .asa-ai-inline-budgets
+    .asa-settings-compact
+    .asa-ai-policy-model-row[data-model]
+    > .info-hint-trigger {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .asa-ai-settings
+    .asa-settings-compact
+    .asa-ai-policy-model-row[data-model]
+    .ai-model-limits-toggle {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .asa-ai-settings
+    .asa-ai-inline-budgets
+    .asa-settings-compact
+    .asa-ai-policy-model-row[data-model]
+    > .asa-ai-reorder {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+  .asa-ai-settings
+    .asa-ai-inline-budgets
+    .asa-settings-compact
+    .asa-ai-policy-model-row[data-model]:not(:has(.ai-model-limits))
+    > .asa-ai-reorder {
+    display: none;
+  }
+  .asa-ai-settings .ai-default-limits {
+    gap: 5px 8px;
+  }
+  .asa-ai-settings .ai-default-limits > div {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .asa-ai-settings .ai-default-limits button:not(.info-hint-trigger) {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .asa-ai-settings .ai-global-controls > label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+
+.asa-ai-settings .ai-global-controls > label span {
+  white-space: nowrap;
+}
+@container (max-width:480px) {
+  .asa-ai-settings .ai-default-limits > div {
+    font-size: 12px;
+    gap: 1px;
+  }
+  .asa-ai-settings .ai-global-controls > label select {
+    flex: 1 1 0;
+  }
+  .asa-ai-settings .ai-default-limits button:not(.info-hint-trigger) {
+    padding-inline: 2px;
+  }
 }
