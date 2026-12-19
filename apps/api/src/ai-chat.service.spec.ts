@@ -620,6 +620,7 @@ describe('ASA native AI Chat', () => {
     expect(prompts[0]).toBe(prompts[1]);
     expect(prompts[0]).toContain('цифровой лаборатории ASA Lab');
     expect(prompts[0]).toContain('Film Test');
+    expect(prompts[0]).toContain('Генерация 3D-моделей в чате не включена');
     expect(prompts[0]).toContain('720p');
     expect(prompts[0]).not.toContain('Polza AI: Film Test');
     for (const [, args] of fetchImpl.mock.calls)

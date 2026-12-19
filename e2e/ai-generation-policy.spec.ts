@@ -582,6 +582,12 @@ test('AI section tabs support arrow, Home and End keyboard navigation', async ({
   await expect(transcription).toBeFocused();
   await expect(transcription).toHaveAttribute('aria-selected', 'true');
   await transcription.press('ArrowLeft');
+  for (const name of ['Звук', '3D-модели']) {
+    const tab = page.getByRole('tab', { name, exact: true });
+    await expect(tab).toBeFocused();
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    await tab.press('ArrowLeft');
+  }
   const video = page.getByRole('tab', { name: 'Видео', exact: true });
   await expect(video).toBeFocused();
   await expect(video).toHaveAttribute('aria-selected', 'true');
