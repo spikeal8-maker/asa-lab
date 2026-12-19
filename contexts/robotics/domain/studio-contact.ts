@@ -119,15 +119,19 @@ function move(body: Body, position: Vec3, q: Quaternion, dt: number) {
 
 export function armMechanism(engine: World, objects: Map<string, Body>) {
   const parts = new Map<string, Body>();
+  const names = new Map<Body, string>();
+  const contacts: { part: string; point: number[]; force: number[] }[] = [];
   let held: { body: Body; patch: ReturnType<typeof grip> } | undefined;
   const tool = new Body({ type: Body.KINEMATIC, allowSleep: false, collisionFilterMask: 0 });
   engine.addBody(tool);
   return {
     follow(hand: ArmTarget | undefined, geometry: readonly ArmPart[], dt: number) {
+      contacts.length = 0;
       let speed = 0;
       const active = new Set(geometry.map((p) => p.id));
       for (const [id, b] of parts)
         if (!active.has(id)) {
+          names.delete(b);
           engine.removeBody(b);
           parts.delete(id);
         }
@@ -152,6 +156,7 @@ export function armMechanism(engine: World, objects: Map<string, Body>) {
           });
           engine.addBody(part);
           parts.set(p.id, part);
+          names.set(part, p.id);
         }
         speed = Math.max(speed, move(part, position, q, dt));
       }
@@ -176,6 +181,22 @@ export function armMechanism(engine: World, objects: Map<string, Body>) {
         held = { body, patch: grip(engine, tool, body, points, PAD_GROUP) };
       }
       return Math.max(speed, move(tool, new Vec3(hand.x, hand.y, hand.z), yaw(hand.angle), dt));
+    },
+    // Accumulate normal reactions on the actual link over a fixed tick.
+    // The GS multipliers already have force units. Hand constraints on a
+    // carried object are accounted for separately as payload inertia.
+    reactions: () => contacts,
+    sample(weight: number) {
+      for (const c of engine.contacts) {
+        if (!c.enabled || c.multiplier <= 0) continue;
+        const first = names.has(c.bi);
+        const link = first ? c.bi : c.bj;
+        const part = names.get(link);
+        if (!part || held?.body === (first ? c.bj : c.bi)) continue;
+        const p = link.position.vadd(first ? c.ri : c.rj);
+        const force = c.ni.scale((first ? -1 : 1) * c.multiplier * weight);
+        contacts.push({ part, point: p.toArray(), force: force.toArray() });
+      }
     },
     releaseIfSeparated() {
       if (!held?.patch.separated()) return false;

@@ -3,6 +3,7 @@ import {
   createInitialRoboticsProject,
   alignStudioAxle,
   parseRoboticsProject,
+  parseStudioBlockWorkspace,
   STUDIO_EV3_MARK_EXAMPLE,
   STUDIO_SONAR_DRIVE_EXAMPLE,
   studioRobotGeometry,
@@ -121,6 +122,55 @@ describe('Studio field clock and restored hardware', () => {
     expect(mechanicalError(input)).toMatch(/правый мотор/);
     expect(() => createMechanicalSession(input)).toThrow(/правый мотор/);
   });
+  it.each(['poses', 'blocks'])('brakes every joint before finishing %s playback', (mode) => {
+    const id = 'arm-articulated-long';
+    const angles = [45, 25, 55, 15, 70];
+    const input = project({
+      version: 1,
+      selected: id,
+      arms: {},
+      armProgram: { [id]: [{ angles, toolActive: false, gripper: 0.65, durationMs: 100 }] },
+    });
+    const block = angles.reduceRight<Record<string, unknown> | null>(
+      (next, value, i) => ({
+        type: 'lesson_joint_set',
+        fields: { JOINT: String(i + 1) },
+        inputs: { ANGLE: { shadow: { type: 'asa_number', fields: { VALUE: value } } } },
+        ...(next ? { next: { block: next } } : {}),
+      }),
+      null,
+    );
+    const workspace = parseStudioBlockWorkspace({
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          { type: 'robot_start', id: 'studio-start', inputs: { DO: { block } } },
+          { type: 'robot_forever', id: 'studio-forever' },
+        ],
+      },
+    });
+    const session = createMechanicalSession(
+      mode === 'poses'
+        ? input
+        : {
+            ...input,
+            studioDrive: {
+              active: true,
+              mode: 'blocks',
+              source: '',
+              armWorkspaces: { [id]: workspace },
+            },
+          },
+    );
+    expect(session(100000).finished).toBe(false);
+    const end = session(3000000);
+    expect(end.finished).toBe(true);
+    expect(end.state.joints?.map((j) => j.degrees)).toEqual(angles);
+    for (const joint of end.state.joints!) {
+      expect(joint.rate).toBeCloseTo(0, 6);
+      expect(joint.powerW).toBeCloseTo(0, 6);
+    }
+  });
   it('interpolates joints without moving the base or changing the saved pose', () => {
     const input = project({
       version: 1,
@@ -136,7 +186,13 @@ describe('Studio field clock and restored hardware', () => {
     const frame = session(500000);
     expect(frame.assembly.arms['arm-parallel']?.angles[0]).toBe(15);
     expect(frame.state.pose).toEqual(input.world.initialPose);
-    expect(session(1000000).finished).toBe(true);
+    const arrival = session(1000000);
+    expect(arrival.finished).toBe(false);
+    expect(arrival.state.joints?.[0]?.degrees).toBe(30);
+    expect(arrival.state.joints?.[0]?.rate).toBeGreaterThan(0);
+    const stopped = session(1005000);
+    expect(stopped.finished).toBe(true);
+    expect(stopped.state.joints?.[0]?.rate).toBeCloseTo(0, 6);
     expect(input.studioAssembly?.arms).toEqual({});
   });
 });

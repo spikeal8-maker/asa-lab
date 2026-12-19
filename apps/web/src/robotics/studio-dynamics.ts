@@ -1,6 +1,7 @@
+import { driveLayout, platformSettings, driveComponent } from './studio-axles';
 import { studioRobotGeometry, type StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import type { DriveAssembly, MassElement } from '@asa-lab/robotics/runtime';
-import type { RoboticsWorldDocument } from './world';
+import { isRoboticsWorldV3, setRoboticsPhysicsMode, type RoboticsWorldDocument } from './world';
 import * as studio from './assets/studio-constructor/native.js';
 
 type CatalogueMass = {
@@ -38,7 +39,8 @@ export function driveAssembly(assembly?: StudioAssemblyDocument): DriveAssembly 
   const cached = cache.get(assembly);
   if (cached) return cached;
   const base = studio.robotPresetConfig(id);
-  const settings = assembly.rovers?.[id];
+  const offsets = driveLayout(id, assembly.rovers?.[id]);
+  const settings = platformSettings(assembly.rovers?.[id]);
   const config = studio.normalizeRobot({
     ...base,
     ...settings,
@@ -115,10 +117,24 @@ export function driveAssembly(assembly?: StudioAssemblyDocument): DriveAssembly 
         y: (lineMount?.y ?? 0) - (qtr ? 0.00254 : smart ? 0.0086 : 0.00805),
       });
     });
+  const center = local(stability.center);
+  let mass = stability.totalMass;
+  if (offsets.length > 1) {
+    const kit = elements.filter((e) => driveComponent(e.slot));
+    for (const x of offsets.slice(1))
+      for (const e of kit) {
+        const copy = { ...e, x: e.x + x };
+        elements.push(copy);
+        mass += e.mass;
+        for (const dim of ['x', 'y', 'z'] as const)
+          center[dim] += ((copy[dim] - center[dim]) * e.mass) / mass;
+      }
+  }
   const result: DriveAssembly = {
     model: id,
-    mass: stability.totalMass,
-    center: local(stability.center),
+    mass,
+    center,
+    ...(offsets.length > 1 ? { axleOffsets: offsets } : {}),
     elements,
     wheelInertia,
     line,
@@ -152,6 +168,40 @@ export function driveAssembly(assembly?: StudioAssemblyDocument): DriveAssembly 
   return result;
 }
 
+// Convert the simulated centre and support polygon back to Studio CAD axes.
+export function kitBalance(
+  selected: 'user' | 'round',
+  settings?: import('./studio-rover').StudioRoverSettings,
+) {
+  if (!settings?.parts?.drivePack) return;
+  const drive = driveAssembly({ version: 1, selected, arms: {}, rovers: { [selected]: settings } });
+  if (!drive?.axleOffsets) return;
+  const left = drive.elements.find((e) => e.slot === 'wheelLeft');
+  const right = drive.elements.find((e) => e.slot === 'wheelRight');
+  const plate = drive.elements.find((e) => e.slot === 'chassis');
+  if (!left || !right || !plate) return;
+  const origin = studio.resolvedPlacement(
+    studio.normalizeRobot({
+      ...studio.robotPresetConfig(selected),
+      placements: { ...settings.placements },
+    }),
+    'chassis',
+  );
+  const ax = (origin?.x ?? 0) + plate.y,
+    az = (origin?.z ?? 0) + plate.x;
+  const front = Math.max(...drive.axleOffsets),
+    back = Math.min(...drive.axleOffsets);
+  const { x, y, z } = drive.center;
+  const center = { x: ax - y, y: z, z: az - x };
+  const margin = Math.min(front - x, x - back, left.y - y, y - right.y);
+  const outline = [
+    [left.y, front],
+    [right.y, front],
+    [right.y, back],
+    [left.y, back],
+  ].map(([across, along]) => ({ x: ax - across!, z: az - along! }));
+  return { center, margin, massKg: drive.mass, outline };
+}
 type Calibration = RoboticsWorldDocument['robot'];
 const fitted = new WeakMap<DriveAssembly, WeakMap<Calibration, DriveAssembly>>();
 
@@ -189,6 +239,7 @@ export function fittedDrive(assembly: StudioAssemblyDocument | undefined, robot:
     if (e.slot === 'wheelLeft' || e.slot === 'wheelRight')
       return {
         ...e,
+        x: e.x * x,
         y: (side * robot.wheelTrackMeters) / 2,
         z: robot.wheelRadiusMeters,
         width: robot.wheelWidthMeters,
@@ -215,6 +266,7 @@ export function fittedDrive(assembly: StudioAssemblyDocument | undefined, robot:
   }
   const adjusted: DriveAssembly = {
     ...build,
+    ...(build.axleOffsets ? { axleOffsets: build.axleOffsets.map((a) => a * x) } : {}),
     elements,
     center,
     line: build.line.map(scale),
@@ -229,6 +281,19 @@ export function fittedDrive(assembly: StudioAssemblyDocument | undefined, robot:
   };
   known.set(robot, adjusted);
   return adjusted;
+}
+
+export function worldForDrivePack(world: RoboticsWorldDocument, assembly?: StudioAssemblyDocument) {
+  const id = assembly?.selected;
+  if (
+    (id !== 'user' && id !== 'round') ||
+    !assembly?.rovers?.[id]?.parts?.drivePack ||
+    world.physicsProfile === 'rigid-body-3d-v1'
+  )
+    return world;
+  if (!isRoboticsWorldV3(world))
+    throw Error('Сначала включите расширенное поле для многоосного шасси.');
+  return setRoboticsPhysicsMode(world, 'spatial');
 }
 
 export function projectDrive(project: {

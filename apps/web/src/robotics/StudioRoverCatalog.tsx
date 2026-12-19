@@ -1,3 +1,5 @@
+import { kitBalance } from './studio-dynamics';
+import { platformSettings } from './studio-axles';
 import { alignStudioAxle, studioAxleError } from '@asa-lab/robotics/document';
 import { StudioIcon } from './StudioIcon';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -224,7 +226,19 @@ export function StudioRoverCatalog({
   const [detail, setDetail] = useState<string | null>(null);
   const [partNotice, setPartNotice] = useState<string>();
   const [category, setCategory] = useState<string>('chassis');
-  const assembly = useMemo(() => roverInspector(model, settings), [model, settings]);
+  const assembly = useMemo(() => {
+    const info = roverInspector(model, platformSettings(settings));
+    if (!settings?.parts?.drivePack) return info;
+    const compatible = ({ id }: { id: string }) => id !== 'caster' && id !== 'casterRiser';
+    return {
+      ...info,
+      slots: info.slots.filter(compatible),
+      issues: info.issues.filter((i) => compatible({ id: i.slot })),
+    };
+  }, [model, settings]);
+  const balance = useMemo(() => kitBalance(model, settings), [model, settings]);
+  const center = balance?.center ?? assembly.center;
+  const series = model === 'round' ? 'n20' : 'tt';
   const catalog = Array.from(
     new Map(
       assembly.slots.flatMap(({ choices }) => choices.map((part) => [part.id, part] as const)),
@@ -609,6 +623,28 @@ export function StudioRoverCatalog({
   return (
     <section className="studio-rover-catalog" aria-label="Компоненты робота">
       {!floatingCard && axleNotice}
+      {view === 'assembly' && !slot && (
+        <label className="studio-axle-select">
+          Ведущие оси
+          <select
+            aria-label="Ведущие оси"
+            value={settings?.parts?.drivePack ?? ''}
+            onChange={(event) => {
+              const parts = { ...settings?.parts };
+              if (event.currentTarget.value) parts.drivePack = event.currentTarget.value;
+              else delete parts.drivePack;
+              onChange({ ...settings, parts });
+            }}
+          >
+            <option value="">1 ось · 2 колеса и опора</option>
+            <option value={series + '-4wd'}>2 оси · 4 колеса</option>
+            <option value={series + '-6wd'}>3 оси · 6 колёс</option>
+          </select>
+          {balance && (
+            <small>Динамика 3D · поворот бортами · шаг {model === 'round' ? 50 : 74} мм</small>
+          )}
+        </label>
+      )}
       {view === 'catalog' && categoryHost && createPortal(categorySelect, categoryHost)}
       {view === 'assembly'
         ? !slot && (
@@ -814,16 +850,16 @@ export function StudioRoverCatalog({
             </label>
             <dl>
               <dt>Масса</dt>
-              <dd>{Math.round(assembly.massKg * 1000)} г</dd>
+              <dd>{Math.round((balance?.massKg ?? assembly.massKg) * 1000)} г</dd>
               <dt>Центр масс X / Y / Z</dt>
               <dd>
-                {[assembly.center.x, assembly.center.y, assembly.center.z]
+                {[center.x, center.y, center.z]
                   .map((coordinate) => Math.round(coordinate * 1000))
                   .join(' / ')}{' '}
                 мм
               </dd>
               <dt>Запас до края опор</dt>
-              <dd>{Math.round(assembly.stability.minimumMargin * 1000)} мм</dd>
+              <dd>{Math.round((balance?.margin ?? assembly.stability.minimumMargin) * 1000)} мм</dd>
             </dl>
           </details>
           {assembly.issues.length > 0 && (

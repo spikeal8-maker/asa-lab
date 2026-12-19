@@ -11,6 +11,8 @@ import {
 } from './world.js';
 import { createSpatialPhysics } from './world-physics-spatial.js';
 export { createSpatialPhysics };
+export { createStudioAxle } from './studio-actuators.js';
+export { createJointDrive } from './studio-joints.js';
 export type { DriveAssembly, MassElement } from './studio-dynamics.js';
 import { createPlanckRoboticsPhysics } from './world-physics-planck.js';
 

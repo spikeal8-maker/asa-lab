@@ -39,6 +39,8 @@ import { StudioAssemblyList } from './StudioAssemblyList';
 import { StudioMountOverlay } from './StudioMountOverlay';
 import { fittingMounts, fittingConflict } from './studio-fitting-mounts';
 import type { Fitting } from './studio-fittings';
+import { kitBalance } from './studio-dynamics';
+import { platformSettings } from './studio-axles';
 import { StudioFittings } from './StudioFittings';
 import { StudioRoverCatalog } from './StudioRoverCatalog';
 import {
@@ -178,10 +180,19 @@ export function StudioAssemblyInspector({
   const [measurement, setMeasurement] = useState<number | null>(null);
   const [rulerMode, setRulerMode] = useState<'reach' | 'size' | 'points'>('points');
   const [rulerSize, setRulerSize] = useState<number[]>([]);
-  const inspection = useMemo(
-    () => (rover ? roverInspector(rover, roverSettings) : null),
-    [rover, roverSettings],
-  );
+  const inspection = useMemo(() => {
+    if (!rover) return null;
+    const info = roverInspector(rover, platformSettings(roverSettings));
+    const kit = kitBalance(rover, roverSettings);
+    return kit
+      ? {
+          ...info,
+          massKg: kit.massKg,
+          center: kit.center,
+          stability: { ...info.stability, minimumMargin: kit.margin },
+        }
+      : info;
+  }, [rover, roverSettings]);
   const pusher = inspection?.pusher;
   const tip = pusher && {
     x: pusher.arm.center.x * 2 - pusher.pivot.x,
@@ -631,7 +642,8 @@ export function StudioAssemblyInspector({
     )
       return;
     const slot = viewer.pickSlot(event.clientX, event.clientY);
-    const placement = slot && roverInspector(rover, roverSettings).placement(slot);
+    const placement =
+      slot && roverInspector(rover, platformSettings(roverSettings)).placement(slot);
     if (!slot || !placement) return;
     const { bounds } = placement;
     if (bounds.minX === bounds.maxX && bounds.minZ === bounds.maxZ) return;
