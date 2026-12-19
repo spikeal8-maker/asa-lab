@@ -1686,40 +1686,42 @@ export function RoboticsWorkspace({
           <StudioIcon name="fit" />
         </button>
       )}
-      {simple && !studioCompact && !(arm && simpleProgram && armProgram?.mode === 'poses') && (
-        <button
-          type="button"
-          className="studio-inspector-toggle"
-          aria-expanded={simpleProgram ? commandsOpen || !!codeTool : panels.open}
-          aria-controls={
-            section === 'program'
-              ? 'robotics-panel-program'
-              : section === 'robot'
-                ? 'studio-assembly-library'
-                : section === 'field'
-                  ? 'robotics-field-catalog'
-                  : 'studio-wiring-inspector'
-          }
-          aria-label="Показать или скрыть компоненты"
-          title={
-            simpleProgram
-              ? isBlocks
-                ? 'Блоки и код'
-                : 'Команды и подсказки'
-              : 'Показать или скрыть компоненты'
-          }
-          onClick={() => {
-            if (!simpleProgram) {
-              panels.setOpen((open) => !open);
-              return;
+      {simple &&
+        (!studioCompact || section === 'robot') &&
+        !(arm && simpleProgram && armProgram?.mode === 'poses') && (
+          <button
+            type="button"
+            className="studio-inspector-toggle"
+            aria-expanded={simpleProgram ? commandsOpen || !!codeTool : panels.open}
+            aria-controls={
+              section === 'program'
+                ? 'robotics-panel-program'
+                : section === 'robot'
+                  ? 'studio-assembly-library'
+                  : section === 'field'
+                    ? 'robotics-field-catalog'
+                    : 'studio-wiring-inspector'
             }
-            setCommandsOpen(!commandsOpen && !codeTool);
-            setCodeTool(null);
-          }}
-        >
-          <StudioIcon name="panel" />
-        </button>
-      )}
+            aria-label="Показать или скрыть компоненты"
+            title={
+              simpleProgram
+                ? isBlocks
+                  ? 'Блоки и код'
+                  : 'Команды и подсказки'
+                : 'Показать или скрыть компоненты'
+            }
+            onClick={() => {
+              if (!simpleProgram) {
+                panels.setOpen((open) => !open);
+                return;
+              }
+              setCommandsOpen(!commandsOpen && !codeTool);
+              setCodeTool(null);
+            }}
+          >
+            <StudioIcon name={studioCompact ? 'split' : 'panel'} />
+          </button>
+        )}
     </div>
   );
   const simulationControls = (

@@ -5690,7 +5690,8 @@ test('PERSPECTIVE-PLACE UI_ONLY places four real palette objects by native drag 
       kind: 'can',
       label: 'Банка',
       list: 'bodies',
-      meshCount: 6,
+      // The lid now includes a separate recessed ring and drinking aperture.
+      meshCount: 8,
       dimensions: { kind: 'can', radiusMeters: 0.033, heightMeters: 0.115 },
     },
     {
