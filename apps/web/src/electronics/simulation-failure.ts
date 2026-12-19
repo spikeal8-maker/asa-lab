@@ -148,9 +148,11 @@ export function circuitStateMessage(
 ): SimulationStatusMessage | null {
   if (!result.solved && (!('status' in result) || result.status !== 'invalid')) return null;
   const diagnostic = result.solved
-    ? (result.diagnostics.find(
+    ? (result.diagnostics.find((entry) => entry.code === 'component_failed') ??
+      result.diagnostics.find(
         (entry) => entry.severity === 'warning' && entry.code === 'l298n_logic_supply',
-      ) ?? result.diagnostics.find((entry) => entry.code === 'motor_overvoltage'))
+      ) ??
+      result.diagnostics.find((entry) => entry.code === 'motor_overvoltage'))
     : result.diagnostics.find((entry) => entry.severity === 'error' && entry.code !== 'no_source');
   if (!diagnostic) return null;
   let text = diagnostic.message;

@@ -178,6 +178,21 @@ async function record(s, width, height) {
       s.id,
     );
     await page.waitForTimeout(moving ? 2350 : 780);
+    if (s.id === 'key-0' || s.id === 'key-1') {
+      await page.waitForFunction(() => {
+        const w = window.wb;
+        return (
+          w.simulationStatus !== 'running' ||
+          w.result.components.some(
+            (c) => c.componentId === 'bat' && c.deviceHealth === 'failed_open',
+          )
+        );
+      });
+      const failure = await page.evaluate(() => window.wb.simulationMessage);
+      assert.equal(failure?.code, 'component_failed');
+      assert.match(failure.text, /перегруз/i);
+      await page.waitForTimeout(450);
+    }
     const [status, message, ms] = await page.evaluate(() => [
       window.wb.simulationStatus,
       window.wb.simulationMessage,
@@ -189,7 +204,7 @@ async function record(s, width, height) {
       assert.equal(status, 'stopped');
       assert.ok(message?.text);
       if (s[width].status === 'solved') s[width].later = message.text;
-      if (!['key-0', 'key-1'].includes(s.id)) errors.push(s.id + ' unexpectedly stopped');
+      errors.push(s.id + ' unexpectedly stopped');
     }
   } finally {
     await page.close();

@@ -1,5 +1,10 @@
 /* @vitest-environment jsdom */
 import { readFileSync } from 'node:fs';
+import {
+  createElectronicsAdvanceSession,
+  type ElectronicsTimedState,
+} from '@asa-lab/electronics/engine';
+import { circuitStateMessage } from '../simulation-failure';
 import { beforeAll, expect, it } from 'vitest';
 import { parseElectronicsDocument, analyseCircuit } from '@asa-lab/electronics';
 import {
@@ -218,4 +223,69 @@ it('fits outer wire bends without expanding component selection bounds', () => {
   };
   expect(sceneBounds(routed)).toEqual(before);
   expect(sceneBounds(routed, true)).toEqual({ minX: -470, minY: -370, maxX: 1710, maxY: 1350 });
+});
+
+// Reproduce a battery opening between clock observations. The branches share
+// ground, so losing one source must not reset every winding or rotor.
+it.each(['dc-motor', 'vibration-motor'])('continues after a 3 V cell fails under %s', (type) => {
+  const d = buildAssembly(blank, {
+    id: 'source-trip',
+    title: 'Перегрузка элемента 3 В',
+    guide: '',
+    parts: [
+      ['cell', 'battery-3v', 100, 150],
+      ['motor', type, 425, 150],
+      ['aa', 'battery-holder-aa-2', 100, 500],
+      ['other', 'dc-motor', 425, 500],
+    ],
+    wires: [
+      ['cell', 'positive', 'motor', 'positive'],
+      ['motor', 'negative', 'cell', 'negative'],
+      ['aa', 'BAT+', 'other', 'positive'],
+      ['other', 'negative', 'aa', 'BAT-'],
+      ['cell', 'negative', 'aa', 'BAT-'],
+    ],
+  });
+  const parsed = parseElectronicsDocument(d);
+  if (!parsed.ok) throw Error(parsed.message);
+  const document = parsed.document;
+  function run(requestedHorizonMicroseconds: number, state?: ElectronicsTimedState) {
+    const session = createElectronicsAdvanceSession(document, {
+      requestedHorizonMicroseconds,
+      ...(state ? { state } : {}),
+    });
+    try {
+      let frame = session.step();
+      for (let n = 0; !frame && n < 1000; n++) frame = session.step();
+      if (frame?.executionStatus !== 'ready') throw Error(JSON.stringify(frame?.diagnostics));
+      expect(frame.observation.quality.passed).toBe(true);
+      return frame;
+    } finally {
+      session.dispose();
+    }
+  }
+  const early = run(25_000);
+  expect(early.observation.diagnostics).toContainEqual(
+    expect.objectContaining({ code: 'source_overload', componentIds: ['cell'] }),
+  );
+  // Resume just before sustained overload opens the cell. The browser test
+  // also runs the unmodified circuit through the entire two-second interval.
+  const c = early.state.continuation!;
+  const clock = JSON.parse(c.serializedState) as {
+    physicalState: { thermal: { componentId: string; accumulatedDamage: number }[] };
+  };
+  clock.physicalState.thermal.find((t) => t.componentId === 'cell')!.accumulatedDamage = 0.99999;
+  const after = run(30_000, {
+    ...early.state,
+    continuation: { ...c, serializedState: JSON.stringify(clock) },
+  });
+  const part = (id: string) => after.observation.components.find((p) => p.componentId === id)!;
+  expect(part('cell')).toMatchObject({ deviceHealth: 'failed_open', current: 0 });
+  expect(part('motor').current).toBe(0);
+  if (type === 'dc-motor') expect(part('motor').outputRpm).toBeGreaterThan(0);
+  expect(part('other').current).toBeGreaterThan(0);
+  expect(part('other').outputRpm).toBeGreaterThan(
+    early.observation.components.find((p) => p.componentId === 'other')!.outputRpm!,
+  );
+  expect(circuitStateMessage(after.observation)?.text).toMatch(/перегруз/i);
 });

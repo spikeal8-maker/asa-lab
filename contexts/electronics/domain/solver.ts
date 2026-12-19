@@ -1793,7 +1793,9 @@ function applyThermalObservations(
       message:
         component.kind === 'lamp'
           ? `${component.name ?? fallbackLabel}: нить перегорела, лампа разомкнула цепь.`
-          : `${component.name ?? fallbackLabel}: компонент вышел из строя.`,
+          : component.kind === 'source'
+            ? `Перегрузка источника «${component.name ?? fallbackLabel}». Цепь разомкнута. Уменьшите нагрузку.`
+            : `${component.name ?? fallbackLabel}: компонент вышел из строя.`,
       componentIds: [componentId],
       suggestedAction:
         component.kind === 'lamp'
@@ -2590,6 +2592,14 @@ function solveCircuitBase(
       if (options.clockedRcTransient && !postFailure.solved) return postFailure;
       if (postFailure.solved) {
         acceptedResult = postFailure;
+        // A failed supply or fuse can break a winding's return path. A
+        // zero-time observation must not inject the pre-fault current into
+        // that open circuit. Keep the rotor, heat and conducting windings.
+        for (const { componentId, current } of postFailure.components) {
+          const prior = motorStateById[componentId];
+          if (prior?.currentAmp && current === 0)
+            motorStateById[componentId] = { ...prior, currentAmp: 0 };
+        }
         for (const capacitor of orderedCapacitors) {
           if (options.clockedRcTransient) continue;
           previousVoltageById[capacitor.id] = voltageFromResult(
