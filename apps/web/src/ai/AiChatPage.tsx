@@ -1,3 +1,4 @@
+import { takePrompt } from '../guest/guestTransfer';
 import { generationIntent, namedModel, localOrderSize } from './ai-media-intent';
 import { AI_TEXT_UNAVAILABLE, isAiChatNotice, type AiToolActivity } from '@asa-lab/contracts';
 import { prepareChatImage } from './prepare-image';
@@ -207,7 +208,8 @@ function WorkingFileAnchor({
 export function AiChatPage({
   seatId,
   scopeControl,
-}: { seatId?: string; scopeControl?: ReactNode } = {}): JSX.Element {
+  accountId = null,
+}: { seatId?: string; scopeControl?: ReactNode; accountId?: string | null } = {}): JSX.Element {
   const call = useMemo(() => createAiScopeCall(seatId), [seatId]);
   const [manualImage, setImageMode] = useState(false);
   const [imageSelection, setImageSelection] = useState<ImageGenerationMode>('auto');
@@ -232,6 +234,14 @@ export function AiChatPage({
   const imageStatusVersion = useRef(0);
   const imageProfiles = useMemo(() => publishedImageProfiles(imageStatus), [imageStatus]);
   const [draft, setDraft] = useState('');
+  useEffect(() => {
+    try {
+      const prompt = takePrompt(window.sessionStorage, accountId, seatId);
+      if (prompt) setDraft((text) => text || prompt);
+    } catch {
+      // Denied storage access must not interrupt normal chat initialization.
+    }
+  }, [accountId, seatId]);
   const [status, setStatus] = useState<AiStatus | null>(null);
   const [selectedModel, setSelectedModel] = useState('');
   const [attachments, setAttachments] = useState<readonly AiChatFileDraft[]>([]);

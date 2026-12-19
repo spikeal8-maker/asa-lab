@@ -645,6 +645,86 @@ async function passwordLogin(page: Page, identifier = 'auth-review-account'): Pr
   await expect(page.locator('input#identifier')).toHaveCount(0);
 }
 
+test('logout and immediate account switch preserve the portal document and retire guest data', async ({
+  page,
+}) => {
+  const state = await fixture(page, { signedIn: true });
+  await page.goto('/#/home');
+  const menu = page.locator('.portal-account > summary');
+  await expect(menu).toBeVisible();
+  await page.evaluate(() => {
+    document.documentElement.dataset.authLifetime = 'original';
+    sessionStorage.setItem('asa.flow.autosave.v3', 'old');
+  });
+  await menu.click();
+  await page
+    .locator('.portal-account-menu')
+    .getByRole('button', { name: 'Выход', exact: true })
+    .click();
+  await expect(page.getByRole('heading', { name: 'Вы вышли из аккаунта' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Открыть мастерские' })).toHaveAttribute(
+    'href',
+    '/guest-lab/index.html',
+  );
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 760 });
+    await expect(
+      page.getByRole('banner').getByRole('button', { name: 'Войти', exact: true }),
+    ).toBeInViewport();
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      .toBe(true);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  expect(state.signedIn).toBe(false);
+  expect(await page.evaluate(() => sessionStorage.getItem('asa.flow.autosave.v3'))).toBeNull();
+  await page.getByRole('banner').getByRole('button', { name: 'Войти', exact: true }).click();
+  await passwordLogin(page);
+  await expect(menu).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-auth-lifetime', 'original');
+});
+
+test('guest track survives sign-in without writing a project before consent', async ({ page }) => {
+  const state = await fixture(page);
+  await page.goto('/#track');
+  await page.selectOption('#tt-limit', '5');
+  await page.click('#guestSignIn');
+  await passwordLogin(page);
+  await expect(page.getByRole('button', { name: 'Создать проект TT', exact: true })).toBeVisible();
+  expect(state.requests.filter((x) => x.path === '/api/projects' && x.method === 'POST')).toEqual(
+    [],
+  );
+  await page.getByRole('link', { name: 'Открыть в мастерской' }).click();
+  await expect(page.locator('#tt-limit')).toHaveValue('5');
+});
+test('guest AI prompt requires approval and stays unsent in the personal composer', async ({
+  page,
+}) => {
+  await fixture(page);
+  const writes: string[] = [];
+  await page.route('**/api/ai/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (route.request().method() !== 'GET') writes.push(path);
+    if (path === '/api/ai/scopes') return route.fulfill({ json: { personal: true, items: [] } });
+    if (path === '/api/ai/status')
+      return route.fulfill({
+        json: { enabled: true, model: 'fixture', availableModels: ['fixture'], configured: true },
+      });
+    if (path === '/api/ai/threads') return route.fulfill({ json: { items: [] } });
+    return route.fulfill({ status: 404, json: { error: 'not_available', message: 'Test only' } });
+  });
+  await page.goto('/#ai');
+  const prompt = 'Как выбрать колёса для робота?';
+  await page.locator('#asm-input').fill(prompt);
+  await page.locator('.asm-launch').click();
+  await passwordLogin(page);
+  await expect(page.locator('.asa-guest-quote')).toHaveText(prompt);
+  expect(writes).toEqual([]);
+  await page.getByRole('button', { name: 'Вставить в чат' }).click();
+  await expect(page.getByLabel('Сообщение ИИ', { exact: true })).toHaveValue(prompt);
+  expect(writes).toEqual([]);
+});
+
 test('organization sign-in keeps the entered password masked by default', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 720 });
   const state = await fixture(page);
@@ -665,6 +745,34 @@ test('organization sign-in keeps the entered password masked by default', async 
 });
 
 for (const width of [1440, 1024, 390, 320]) {
+  test(`guest workshop keeps sign-in, registration and TT available at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: width < 600 ? 720 : 900 });
+    await fixture(page);
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Есть идея? Собери её.' })).toBeVisible();
+    await expect(page.locator('#start')).toBeVisible();
+    if (width === 1440) {
+      // The poster alone is not an interactive model.
+      await expect(page.locator('#stage')).toHaveClass(/\bhas-model\b/, { timeout: 15_000 });
+    }
+    const login = page.locator('#guestSignIn');
+    const register = page.locator('#guestSignUp');
+    await expect(login).toBeInViewport();
+    await expect(register).toBeInViewport();
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      .toBe(true);
+    await login.press('Enter');
+    await expect(page).toHaveURL(/#\/sign-in$/);
+    await expect(page.locator('input[type=password]').first()).toBeVisible();
+    await page.goto('/');
+    await register.click();
+    await expect(page).toHaveURL(/#\/sign-up$/);
+    await expect(page.locator('input[type=email]').first()).toBeVisible();
+  });
+
   test(`public landing keeps direct account entry without opening the menu at ${width}px`, async ({
     page,
   }) => {
