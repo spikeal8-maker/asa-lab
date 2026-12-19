@@ -1,6 +1,7 @@
 /* global URL, window, document, console, process, innerWidth */
 // From repository root: node apps/web/src/electronics/testing/catalog-gallery.browser.mjs
 // Use <output-directory> --clips for live recordings.
+// Use <output-directory> --assemblies for the editor's interactive builds.
 // Local fixture only. No listener, persistence, production API or external assets.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -18,8 +19,8 @@ const catalog = JSON.parse(
 );
 const css = (
   await Promise.all(
-    ['workbench', 'workbench-mobile-properties', 'workbench-responsive'].map((name) =>
-      readFile('apps/web/src/electronics/' + name + '.css', 'utf8'),
+    ['assembly-view', 'workbench', 'workbench-mobile-properties', 'workbench-responsive'].map(
+      (name) => readFile('apps/web/src/electronics/' + name + '.css', 'utf8'),
     ),
   )
 ).join('\n');
@@ -30,6 +31,8 @@ const opts = {
   format: 'iife',
   jsx: 'automatic',
   loader: { '.css': 'empty', '.svg': 'file', '.png': 'file' },
+  // Match the fixed media paths used by ScratchBlocks and the production build.
+  assetNames: 'editor-media/[name]',
   outdir: 'virtual',
   publicPath: '/assets/',
   alias: Object.fromEntries(
@@ -76,9 +79,14 @@ const ui = await bundle({
  api.openProject=async id=>{const s=cases.find(x=>x.id===id);return {ok:true,status:200,data:{
  project:{id,moduleKey:'electronics',title:s.title,scope:'personal',classroomId:null,status:'active'},
  draft:{projectId:id,document:structuredClone(s.doc),revision:1,updatedAt:''},versions:[],result:null}}};
- api.saveDraft=async(id,document)=>({ok:true,status:200,data:{draft:{projectId:id,document,revision:2,updatedAt:''},result:null}});
+ api.saveDraft=async(id,document)=>{
+   const record=cases.find(s=>s.id===id);
+   if(record)record.doc=structuredClone(document);
+   return {ok:true,status:200,data:{draft:{projectId:id,document,revision:2,updatedAt:''},result:null}};
+ };
  const root=createRoot(document.getElementById('app'));
- window.openCase=id=>root.render(<SchematicEditor key={id} projectId={id} user={{id:'owner',email:'',displayName:'Owner'}} onBack={()=>{}}/>);
+ let instance=0;
+ window.openCase=id=>root.render(<SchematicEditor key={++instance} projectId={id} user={{id:'owner',email:'',displayName:'Owner'}} onBack={()=>{}}/>);
  `,
   },
   plugins: [
@@ -150,6 +158,18 @@ async function open(width, height, sample = null) {
     const url = new URL(route.request().url()),
       path = url.pathname;
     if (url.origin !== 'https://catalog.invalid') return route.abort();
+    if (
+      /^\/assets\/editor-media\/(?:zoom-(?:in|out|reset)\.svg|sprites\.png|handdelete\.cur)$/.test(
+        path,
+      )
+    ) {
+      return route.fulfill({
+        path: resolve(
+          'apps/web/node_modules/scratch-blocks/media',
+          path.slice(path.lastIndexOf('/') + 1),
+        ),
+      });
+    }
     if (path.startsWith('/assets/') || path === '/asa-lab-mark.svg') {
       const file = resolve(base, '.' + path);
       if (!file.startsWith(base + sep)) return route.abort();
@@ -338,7 +358,10 @@ async function capture(page, s, width) {
   return frame;
 }
 try {
-  if (process.argv.includes('--visual')) {
+  if (process.argv.includes('--assemblies')) {
+    const { checkAssemblies } = await import('./assemblies.browser.mjs');
+    await checkAssemblies({ open, out });
+  } else if (process.argv.includes('--visual')) {
     const { checkVisuals } = await import('./visual-controls.browser.mjs');
     await checkVisuals({ open, out, catalog, errors });
   } else if (process.argv.includes('--index')) {

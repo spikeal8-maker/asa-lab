@@ -1,4 +1,5 @@
 import type { SchematicComponent, Terminal } from '../document.js';
+import { batteryCase } from './thermal-transient-model.js';
 import {
   componentModelIdentityIsInstalled,
   electricalModelIdentityForComponent,
@@ -154,6 +155,9 @@ export function sourceInternalResistanceOhm(component: SchematicComponent): numb
   const holder = /^battery-holder-aa-(\d+)$/.exec(typeId);
   if (holder) return Math.max(1, Number(holder[1])) * FRESH_AA_INTERNAL_RESISTANCE_OHM;
   if (typeId === 'battery-3v') return FRESH_CR2032_INTERNAL_RESISTANCE_OHM;
+  // Teaching approximation for an alkaline 6LR61. MN1604 specifies 1.7 ohm
+  // at 1 kHz, not a measured DC curve. A configured resistance takes priority.
+  if (typeId === 'battery-9v') return 1.7;
   if (!typeId) return LEGACY_SOURCE_RESISTANCE_OHM;
   return 0.1;
 }
@@ -284,13 +288,13 @@ export const SOURCE_DEVICE_MODEL: DeviceModel<SourceParameters, LinearDcObservat
     const currentUtilizationPercent =
       (Math.abs(currentAmp) / instance.parameters.continuousCurrentAmp) * 100;
     const [positive, negative] = physicalTerminalPair(instance.component);
-    const coin = instance.component.componentTypeId === 'battery-3v';
+    const battery = batteryCase(instance.component.componentTypeId) !== undefined;
     const diagnostics: DeviceDiagnostic[] =
       currentUtilizationPercent > 100.000_001
         ? [
             {
               code: 'source_overload',
-              severity: coin ? 'warning' : 'error',
+              severity: battery ? 'warning' : 'error',
               message: `${instance.component.name ?? instance.component.id}: ток ${Math.abs(currentAmp).toFixed(3)} А превышает длительный предел ${instance.parameters.continuousCurrentAmp.toFixed(3)} А. Источник нагревается, а напряжение на клеммах проседает.`,
               suggestedAction: 'Уберите короткое замыкание или уменьшите нагрузку.',
             },
@@ -301,7 +305,12 @@ export const SOURCE_DEVICE_MODEL: DeviceModel<SourceParameters, LinearDcObservat
       power: Math.abs(currentAmp * operatingPoint.voltageDrop),
       currentUtilizationPercent,
       stressState:
-        coin && currentUtilizationPercent > 100.000_001
+        // A hard short still gets a destructive preview before the clock
+        // starts. Once running, health follows the case temperature.
+        battery &&
+        (instance.component.componentTypeId === 'battery-3v' ||
+          Math.abs(operatingPoint.voltageDrop) > 1e-9) &&
+        currentUtilizationPercent > 100.000_001
           ? 'overcurrent'
           : stressFromPercent(currentUtilizationPercent, 80),
       internalResistanceOhm: instance.parameters.internalResistanceOhm,

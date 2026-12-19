@@ -2648,6 +2648,9 @@ export function ProductionComponentVisual({
                   )
                 : 0;
               const opacity = brightness / 100;
+              // The physical duty cycle remains on the emitter. A dark lens
+              // and a perceptual halo keep scanned digits legible at 25% duty.
+              const halo = Math.sqrt(opacity) * 0.94;
               return segment === 'dp' ? (
                 <g key={segment}>
                   <circle
@@ -2670,10 +2673,21 @@ export function ProductionComponentVisual({
               ) : (
                 <g key={segment}>
                   <path
+                    d={SEGMENT_PATHS[segment]}
+                    fill={opacity > 0 ? segmentColour : '#24272b'}
+                    opacity={
+                      simulationRunning
+                        ? opacity > 0
+                          ? 0.83 * Math.sqrt(Math.sqrt(opacity))
+                          : 0.83
+                        : 0
+                    }
+                  />
+                  <path
                     className="workbench-seven-segment-glow"
                     d={SEGMENT_PATHS[segment]}
                     fill={segmentColour}
-                    opacity={opacity * 0.6}
+                    opacity={halo}
                   />
                   <path
                     data-segment={segment}

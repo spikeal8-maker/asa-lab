@@ -3,6 +3,7 @@ import {
   componentModelIdentityIsInstalled,
   electricalModelIdentityForComponent,
 } from '../model-identity.js';
+import { captureDeviceModelDefinition } from './device-model.js';
 import type { DeviceDiagnostic, IterativeDcDeviceModel, NormalizedDevice } from './device-model.js';
 
 const GMIN = 1e-12;
@@ -397,6 +398,11 @@ export const NPN_DEVICE_MODEL: IterativeDcDeviceModel<
     };
   },
 };
+
+export const npnDefinitionsAreOriginal = captureDeviceModelDefinition([
+  NPN_DEVICE_MODEL,
+  NPN_DC_PROFILES,
+]);
 
 export function createNpnDcDevice(component: SchematicComponent): NpnDcDevice | null {
   if (!componentModelIdentityIsInstalled(component)) return null;

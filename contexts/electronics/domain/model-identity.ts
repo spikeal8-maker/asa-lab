@@ -135,6 +135,15 @@ const EXACT_IDENTITIES: Readonly<Record<string, ElectricalModelIdentity>> = {
 };
 
 // Capture before callers can acquire the shared definition through the public registry.
+export const passiveScanIdentitiesAreOriginal = captureDeviceModelDefinition([
+  EXACT_IDENTITIES['transistor-npn'],
+  EXACT_IDENTITIES['potentiometer'],
+  EXACT_IDENTITIES['button-tactile-6mm'],
+  EXACT_IDENTITIES['breadboard-small'],
+  EXACT_IDENTITIES['breadboard-medium'],
+  EXACT_IDENTITIES['breadboard-large'],
+]);
+
 export const rawDisplayIdentityIsOriginal = captureDeviceModelDefinition([
   EXACT_IDENTITIES['seven-segment-display'],
 ]);

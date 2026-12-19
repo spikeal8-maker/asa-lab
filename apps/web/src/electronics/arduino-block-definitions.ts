@@ -345,6 +345,14 @@ export function registerArduinoBlockDefinitions(): void {
       colour: OUTPUT,
     },
     {
+      type: 'asa_scan_digits',
+      message0: '4 разряда %1 · D2–8 и D10–13',
+      args0: [{ type: 'input_value', name: 'VALUE', check: 'Number' }],
+      previousStatement: null,
+      nextStatement: null,
+      colour: OUTPUT,
+    },
+    {
       type: 'asa_7seg_setup',
       message0: 'настроить тип светодиодного экрана %1',
       args0: [

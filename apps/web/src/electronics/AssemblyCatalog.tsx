@@ -2,7 +2,7 @@ import { memo, useState } from 'react';
 import { assemblies, buildAssembly } from './assemblies';
 import type { SchematicDocument } from '../api';
 import { catalogEntry, renderedSize, visualAsset } from './component-catalog';
-import { terminalPositionInDocument } from './workbench-document';
+import { sceneBounds, terminalPositionInDocument } from './workbench-document';
 import type { Assembly } from './assemblies';
 
 const Preview = memo(function Preview({ recipe }: { recipe: Assembly }) {
@@ -27,10 +27,11 @@ const Preview = memo(function Preview({ recipe }: { recipe: Assembly }) {
       doc.components.find((c) => c.id === e.componentId)!,
       e.terminal,
     )!;
-  const left = Math.min(...parts.map((p) => p.x)) - 30,
-    top = Math.min(...parts.map((p) => p.y)) - 30;
-  const width = Math.max(...parts.map((p) => p.x + p.width)) - left + 30,
-    height = Math.max(...parts.map((p) => p.y + p.height)) - top + 30;
+  const bounds = sceneBounds(doc, true)!;
+  const left = bounds.minX - 14,
+    top = bounds.minY - 14;
+  const width = bounds.maxX - left + 14,
+    height = bounds.maxY - top + 14;
   return (
     <svg
       className="assembly-preview"
@@ -74,20 +75,24 @@ export function AssemblyCatalog({
   install,
   empty,
   running,
+  busy,
   query,
 }: {
   install: InstallAssembly;
   empty: boolean;
   running: boolean;
+  busy: boolean;
   query: string;
 }) {
   const [error, setError] = useState('');
-  const matches = assemblies.filter((a) =>
-    [a.title, a.guide, ...a.parts.map((p) => catalogEntry(p[1])?.label)]
-      .join(' ')
-      .toLowerCase()
-      .includes(query.trim().toLowerCase()),
-  );
+  const matches = assemblies
+    .filter((a) => a.id === 'four-digits' || a.id === 'reverse-pair')
+    .filter((a) =>
+      [a.title, a.guide, ...a.parts.map((p) => catalogEntry(p[1])?.label)]
+        .join(' ')
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+    );
   return (
     <section className="assembly-list" aria-label="Готовые сборки">
       <p role="status">
@@ -97,16 +102,16 @@ export function AssemblyCatalog({
             : !empty
               ? 'Для сборки нужен пустой проект. Ваша цепь останется без изменений.'
               : matches.length
-                ? 'Выберите сборку и нажмите «Запустить» на панели редактора.'
+                ? ''
                 : 'Сборок по этому запросу нет.')}
       </p>
       {matches.map((recipe) => (
         <article key={recipe.id}>
           <strong>{recipe.title}</strong>
           <Preview recipe={recipe} />
-          <p>{recipe.guide}</p>
           <details>
-            <summary>Состав · {recipe.parts.length}</summary>
+            <summary>Как запустить · {recipe.parts.length} деталей</summary>
+            <p>{recipe.guide}</p>
             <ul>
               {recipe.parts.map(([id, type, , , props]) => (
                 <li key={id}>
@@ -118,7 +123,7 @@ export function AssemblyCatalog({
           </details>
           <button
             type="button"
-            disabled={!empty || running}
+            disabled={!empty || running || busy}
             data-assembly={recipe.id}
             onClick={() => {
               try {

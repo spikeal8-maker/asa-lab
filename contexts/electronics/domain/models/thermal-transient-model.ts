@@ -6,6 +6,7 @@ import { INCANDESCENT_LAMP_THERMAL_PROFILE } from './incandescent-lamp-model.js'
 import { captureDeviceModelDefinition } from './device-model.js';
 
 export interface ThermalProfile {
+  readonly caseKelvinPerWatt?: number;
   readonly id: string;
   readonly ambientCelsius: number;
   readonly thermalTimeConstantSeconds: number;
@@ -99,6 +100,7 @@ const PROFILES = {
 // are teaching estimates, not a measured discharge or safety profile.
 const COIN_CASE_KELVIN_PER_WATT = 120;
 const CR2032: ThermalProfile = {
+  caseKelvinPerWatt: COIN_CASE_KELVIN_PER_WATT,
   ...PROFILES.source,
   id: 'cr2032-internal-loss-thermal@1',
   thermalTimeConstantSeconds: 3 * COIN_CASE_KELVIN_PER_WATT,
@@ -106,16 +108,43 @@ const CR2032: ThermalProfile = {
   overheatTemperatureCelsius: 60,
 };
 
-function coinCellHeating(
+// Approximate passive cooling, not a protection circuit. Series cells share
+// the pack's I²R loss. Doubling the number doubles heat capacity and area.
+const batteryCases = new Map<string, ThermalProfile>([
+  ['battery-3v', CR2032],
+  [
+    'battery-9v',
+    {
+      ...CR2032,
+      id: 'alkaline-9v-internal-loss@1',
+      caseKelvinPerWatt: 30,
+      thermalTimeConstantSeconds: 30 * 40,
+    },
+  ],
+]);
+for (const n of [1, 2, 3, 4, 6, 8]) {
+  batteryCases.set('battery-holder-aa-' + n, {
+    ...CR2032,
+    id: 'alkaline-aa-' + n + '-internal-loss@1',
+    caseKelvinPerWatt: 40 / n,
+    thermalTimeConstantSeconds: 40 * 20,
+  });
+}
+export function batteryCase(typeId: string | undefined): ThermalProfile | undefined {
+  return typeId ? batteryCases.get(typeId) : undefined;
+}
+
+function batteryHeating(
+  profile: ThermalProfile,
   result: ComponentResult,
   initial: number,
   seconds: number,
 ): ThermalObservation {
   const lossWatt =
     result.internalPower ?? result.current ** 2 * (result.internalResistanceOhm ?? 0);
-  const equilibrium = CR2032.ambientCelsius + lossWatt * COIN_CASE_KELVIN_PER_WATT;
+  const equilibrium = profile.ambientCelsius + lossWatt * profile.caseKelvinPerWatt!;
   const temperatureCelsius =
-    initial + (equilibrium - initial) * -Math.expm1(-seconds / CR2032.thermalTimeConstantSeconds);
+    initial + (equilibrium - initial) * -Math.expm1(-seconds / profile.thermalTimeConstantSeconds);
   const loadRatio = (result.currentUtilizationPercent ?? 0) / 100;
   return {
     temperatureCelsius,
@@ -123,9 +152,9 @@ function coinCellHeating(
     accumulatedDamage: 0,
     failed: false,
     state:
-      temperatureCelsius >= CR2032.overheatTemperatureCelsius
+      temperatureCelsius >= profile.overheatTemperatureCelsius
         ? 'overheated'
-        : temperatureCelsius >= CR2032.warningTemperatureCelsius || loadRatio > 1
+        : temperatureCelsius >= profile.warningTemperatureCelsius || loadRatio > 1
           ? 'warning'
           : 'normal',
   };
@@ -145,7 +174,7 @@ export function thermalProfileFor(component: SchematicComponent): ThermalProfile
   if (isElectrolyticCapacitor(component)) return PROFILES.capacitor;
   switch (component.kind) {
     case 'source':
-      return component.componentTypeId === 'battery-3v' ? CR2032 : PROFILES.source;
+      return batteryCase(component.componentTypeId) ?? PROFILES.source;
     case 'resistor':
       return PROFILES.resistor;
     case 'photoresistor':
@@ -211,8 +240,8 @@ export function advanceThermalState(
   previousAccumulatedDamage: number,
   stepSeconds: number,
 ): ThermalObservation {
-  if (profile.id === CR2032.id)
-    return coinCellHeating(result, previousTemperatureCelsius, stepSeconds);
+  if (profile.caseKelvinPerWatt !== undefined)
+    return batteryHeating(profile, result, previousTemperatureCelsius, stepSeconds);
   const loadRatio = electricalLoadRatio(result, profile);
   // Once the declared destructive load has been reached, a still larger
   // electrical ratio must not compress several seconds of physical damage

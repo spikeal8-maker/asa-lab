@@ -50,6 +50,9 @@ export const ARDUINO_BLOCK_SUPPORT = {
   asa_lcd_cursor: UNSUPPORTED('ЖК-экран ещё не связан с Arduino-рантаймом.'),
   asa_lcd_clear: UNSUPPORTED('ЖК-экран ещё не связан с Arduino-рантаймом.'),
   asa_lcd_i2c_setup: UNSUPPORTED('I2C и библиотека ЖК-экрана ещё не исполняются.'),
+  asa_scan_digits: SUPPORTED(
+    'Один проход по четырём общим катодам через NPN. Повторяйте в цикле с интервалом 2 мс на разряд.',
+  ),
   asa_7seg_setup: UNSUPPORTED('Библиотека семисегментного индикатора ещё не исполняется.'),
   asa_7seg_print: UNSUPPORTED('Библиотека семисегментного индикатора ещё не исполняется.'),
   asa_7seg_clear: UNSUPPORTED('Библиотека семисегментного индикатора ещё не исполняется.'),

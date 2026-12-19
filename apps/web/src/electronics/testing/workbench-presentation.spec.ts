@@ -39,6 +39,7 @@ const controllerModuleSource = readFileSync(
   resolve(electronicsRoot, 'use-electronics-workbench.ts'),
   'utf8',
 );
+const viewportSource = readFileSync(resolve(electronicsRoot, 'scene-viewport.ts'), 'utf8');
 const simulationLoaderSource = readFileSync(
   resolve(electronicsRoot, 'load-simulation-worker-controller.ts'),
   'utf8',
@@ -297,7 +298,9 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(headerSource).toContain("aria-label={c.simulationRunning ? 'Остановить моделирование'");
     expect(headerSource).toContain('data-simulation-status={c.simulationStatus}');
     expect(controllerModuleSource).toContain('void loadSimulationWorkerController()');
-    expect(controllerModuleSource).toContain('if (currentSession()) start(new Controller())');
+    expect(controllerModuleSource).toContain(
+      "if (currentSession()) start(new Controller(undefined, 'pointer'))",
+    );
     expect(simulationLoaderSource).toContain("await import('./live-simulation-worker-controller')");
     expect(controllerModuleSource).not.toContain('new ElectronicsLiveSimulationWorkerController()');
     expect(controllerModuleSource).toContain(
@@ -526,7 +529,8 @@ describe('owner-reference Electronics presentation contract', () => {
     expect(workbenchCss).not.toContain('background: #b42318;');
     expect(headerSource).toContain('{c.simulationRunning ? <StopIcon /> : <PlayIcon />}');
     expect(controllerModuleSource).toContain("useState<ComponentCategory>('all')");
-    expect(controllerModuleSource).toContain('DESKTOP_INITIAL_ZOOM = 1.25');
+    expect(controllerModuleSource).toContain('emptyInitialViewport()');
+    expect(viewportSource).toContain('DESKTOP_INITIAL_ZOOM = 1.25');
     expect(KEYBOARD_NUDGE_STEP).toBe(5);
     expect(KEYBOARD_NUDGE_LARGE_STEP).toBe(20);
     expect(sidebarSource).toContain('workbench-library-search-toggle');
@@ -1016,7 +1020,8 @@ describe('owner-reference Electronics presentation contract', () => {
       /@media \(max-width: 980px\)[\s\S]*?\.workbench-stage,[\s\S]*?right:\s*0;/,
     );
     expect(sidebarSource).toContain("c.libraryOpen ? 'Скрыть компоненты' : 'Компоненты'");
-    expect(controllerModuleSource).toContain("window.matchMedia?.('(max-width: 980px)')");
+    expect(controllerModuleSource).toContain('compactWorkbench()');
+    expect(viewportSource).toContain("window.matchMedia?.('(max-width: 980px)')");
     expect(workbenchCss).toContain('touch-action: pan-x pinch-zoom');
     expect(editorSource).toContain('onMobileHeightChange={setCodeHeightPercent}');
     expect(controllerModuleSource).toContain('Компонент выбран. Коснитесь места на рабочем поле');

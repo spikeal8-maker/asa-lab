@@ -132,6 +132,32 @@ it.each(assemblies)('$id', (recipe) => {
       expect(flat.diagnostics.some((t) => t.code === 'l298n_logic_supply')).toBe(true);
     }
     switch (recipe.id) {
+      case 'reverse-pair': {
+        const sign = key === 'left' ? 1 : key === 'right' ? -1 : 0;
+        expect(
+          doc.components.filter((c) => c.kind === 'source').map((c) => c.componentTypeId),
+        ).toEqual(['battery-holder-aa-4']);
+        expect(doc.components.filter((c) => c.kind === 'button')).toHaveLength(2);
+        expect(Math.sign(part('motor').motorRpm!)).toBe(sign);
+        expect(Math.sign(part('second').motorRpm!)).toBe(sign);
+        // The current can exceed the continuous rating at spin-up.
+        // Both output shafts must accelerate through the brief voltage sag.
+        expect(circuitStateMessage(a)).toBeNull();
+        if (sign !== 0) {
+          expect(part('bat').current).toBeGreaterThan(1);
+          expect(a.diagnostics).toContainEqual(
+            expect.objectContaining({ code: 'source_overload', severity: 'warning' }),
+          );
+          const steady = analyseCircuit(doc, { simulationTimeMs: 300 });
+          expect(steady.quality.passed).toBe(true);
+          expect(steady.diagnostics.map((t) => t.code)).toEqual(['circuit_ok']);
+          for (const id of ['motor', 'second'])
+            expect(
+              steady.components.find((c) => c.componentId === id)!.outputRpm! * sign,
+            ).toBeGreaterThan(100);
+        }
+        break;
+      }
       case 'reverse-four-vibration-motor':
       case 'reverse-four-gearmotor':
       case 'reverse-four-dc-motor':
@@ -166,6 +192,70 @@ it.each(assemblies)('$id', (recipe) => {
     if (!doc.components.some((p) => p.kind === 'button')) break;
   }
 });
+
+it.each([
+  ['regulated-power-supply'],
+  ['battery-holder-aa-1', 'battery-holder-aa-1', 'battery-holder-aa-2'],
+  ['battery-holder-aa-2', 'battery-holder-aa-3'],
+  ['battery-9v'],
+])(
+  'drives both gearbox outputs forward and back from %s with the same two buttons',
+  (...types: string[]) => {
+    const recipe = assemblies.find((a) => a.id === 'reverse-pair')!;
+    const d = buildAssembly(blank, recipe);
+    const series = types.length > 1;
+    const supply = types[0] === 'regulated-power-supply';
+    const packs = types.map((type, i) => {
+      const part = addComponentToDocument(d, type, { x: 140, y: 200 * i }, 'pack' + i).component;
+      return {
+        ...part,
+        value: supply ? 6 : series ? Number(type.slice(-1)) * 1.5 : 9,
+        stateProperties: {
+          ...part.stateProperties,
+          ...(supply ? { outputEnabled: true, currentLimitAmp: 3, voltageSetpointVolt: 6 } : {}),
+        },
+      };
+    });
+    const replace = (e: (typeof d.connections)[number]['from']) => {
+      if (e.componentId !== 'bat') return e;
+      const pos = e.terminal === 'BAT+';
+      return {
+        componentId: (pos ? packs[0] : packs.at(-1))!.id,
+        terminal: series ? e.terminal : pos ? 'positive' : 'negative',
+      };
+    };
+    for (const key of ['left', 'right']) {
+      const parsed = parseElectronicsDocument({
+        ...d,
+        components: [
+          ...d.components
+            .filter((c) => c.id !== 'bat')
+            .map((c) => (c.kind === 'button' ? { ...c, state: c.id === key } : c)),
+          ...packs,
+        ],
+        connections: [
+          ...d.connections.map((w) => ({ ...w, from: replace(w.from), to: replace(w.to) })),
+          ...packs.slice(1).map((c, i) => ({
+            id: 'bridge' + i,
+            from: { componentId: packs[i]!.id, terminal: 'BAT-' },
+            to: { componentId: c.id, terminal: 'BAT+' },
+          })),
+        ],
+      });
+      if (!parsed.ok) throw Error(parsed.message);
+      const steady = analyseCircuit(parsed.document, { simulationTimeMs: 300 });
+      expect(steady.status).toBe('solved');
+      expect(steady.quality.passed).toBe(true);
+      const drives = steady.components.filter(
+        (c) => c.componentId === 'motor' || c.componentId === 'second',
+      );
+      expect(drives).toHaveLength(2);
+      for (const drive of drives) expect(Math.sign(drive.outputRpm!)).toBe(key === 'left' ? 1 : -1);
+      const overvoltage = !supply && types.length <= 2;
+      expect(steady.diagnostics.some((d) => d.code === 'motor_overvoltage')).toBe(overvoltage);
+    }
+  },
+);
 
 it('keeps distinct signal and ground and joins contacts through a board', () => {
   const pair = buildAssembly(

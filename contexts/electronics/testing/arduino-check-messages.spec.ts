@@ -47,10 +47,13 @@ describe('Arduino check copy preserves the published before behavior', () => {
   });
 
   it('retains every registry key and support status', () => {
+    // The historical snapshot predates the GPIO multiplexing block.
+    const { asa_scan_digits, ...originalBlocks } = ARDUINO_BLOCK_SUPPORT;
+    expect(asa_scan_digits.status).toBe('supported');
     expect(
       JSON.stringify(
         withoutCopy({
-          blocks: ARDUINO_BLOCK_SUPPORT,
+          blocks: originalBlocks,
           commands: ARDUINO_TEXT_COMMAND_SUPPORT,
           language: ARDUINO_LANGUAGE_FEATURE_SUPPORT,
         }),

@@ -369,13 +369,8 @@ function semanticPayload(result: ReadyResult) {
 function electrothermalFixture(load: 'motor' | 'damage' | 'arduino-led'): ReplayFixture {
   const components =
     load === 'damage'
-      ? [
-          {
-            ...source('battery', 3),
-            componentTypeId: 'battery-holder-aa-2',
-            pinIds: ['BAT-', 'BAT+'],
-          },
-        ]
+      ? // A protected source opens on overload. Passive batteries heat up instead.
+        [{ ...source('battery', 3), stateProperties: { internalResistanceOhm: 0.45 } }]
       : load === 'motor'
         ? [
             source('supply', 6),
@@ -404,7 +399,7 @@ function electrothermalFixture(load: 'motor' | 'damage' | 'arduino-led'): Replay
           ];
   const wires =
     load === 'damage'
-      ? [['battery', 'BAT+', 'battery', 'BAT-']]
+      ? [['battery', 'a', 'battery', 'b']]
       : load === 'motor'
         ? [
             ['supply', 'a', 'motor', 'positive'],

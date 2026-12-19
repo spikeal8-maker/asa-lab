@@ -23,7 +23,11 @@ function ordinaryOwnedSource(source: unknown): boolean {
   return typeof source === 'string' && !/#|\b[A-Za-z_]\w*\s*\.|\bServo\b|->/.test(source);
 }
 
-export function strictOwnedDocument(document: ElectronicsDocument, rawDisplay = false): boolean {
+export function strictOwnedDocument(
+  document: ElectronicsDocument,
+  rawDisplay = false,
+  scanned = false,
+): boolean {
   if (!Array.isArray(document.components)) return false;
   let boards = 0;
   for (const component of document.components) {
@@ -31,14 +35,39 @@ export function strictOwnedDocument(document: ElectronicsDocument, rawDisplay = 
     const type = component.componentTypeId;
     if (component.variantId !== undefined && component.variantId !== type) return false;
     if (
-      Object.values(component.stateProperties ?? {}).some(
-        (value) => !['string', 'number', 'boolean'].includes(typeof value),
-      )
+      Object.entries(component.stateProperties ?? {}).some(([key, value]) => {
+        // Explicit free pins from the block editor are immutable input metadata
+        // in the private clone. This exception never admits the MCU fast path.
+        if (
+          scanned &&
+          type === 'arduino-uno' &&
+          key === 'arduinoInputPins' &&
+          Array.isArray(value)
+        ) {
+          return (
+            value.length > 20 ||
+            value.some((pin) => typeof pin !== 'string' || !/^(?:[0-9]|1[0-3]|A[0-5])$/.test(pin))
+          );
+        }
+        return !['string', 'number', 'boolean'].includes(typeof value);
+      })
     )
       return false;
     if (type === 'arduino-uno' && component.kind === 'visual') {
       boards++;
       if (!ordinaryOwnedSource(arduinoSourceFor(component))) return false;
+    } else if (
+      rawDisplay &&
+      scanned &&
+      ((type === 'transistor-npn' &&
+        component.kind === 'transistor' &&
+        (component.stateProperties?.['transistorType'] ?? 'npn') === 'npn') ||
+        (component.kind === 'breadboard' &&
+          ['breadboard-small', 'breadboard-medium', 'breadboard-large'].includes(type ?? '')) ||
+        (type === 'button-tactile-6mm' && component.kind === 'button') ||
+        (type === 'potentiometer' && component.kind === 'potentiometer'))
+    ) {
+      // Private electrical preparation only. Never admit these to the strict MCU path.
     } else if (
       rawDisplay &&
       type === 'seven-segment-display' &&
@@ -62,14 +91,22 @@ export function strictOwnedDocument(document: ElectronicsDocument, rawDisplay = 
   return boards === 1;
 }
 
-export function ordinaryOwnedContinuation(serialized: unknown): boolean {
+export function ordinaryOwnedContinuation(serialized: unknown, passiveEdits = false): boolean {
   if (typeof serialized !== 'string') return false;
   try {
     const previous = JSON.parse(serialized) as ArduinoCircuitClockState;
     return (
       previous !== null &&
       Array.isArray(previous.inputs) &&
-      previous.inputs.length === 0 &&
+      (previous.inputs.length === 0 ||
+        (passiveEdits &&
+          previous.inputs.every(
+            (event) =>
+              (event.property === 'state' && typeof event.value === 'boolean') ||
+              (event.property === 'wiperPosition' &&
+                typeof event.value === 'number' &&
+                Number.isFinite(event.value)),
+          ))) &&
       [previous.hcSr04, previous.pingUltrasonic, previous.servoMotors].every(
         (entries) => entries === undefined || (Array.isArray(entries) && entries.length === 0),
       ) &&

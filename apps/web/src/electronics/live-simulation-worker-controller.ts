@@ -100,6 +100,10 @@ const DISPLAY_ONLY_PROPERTIES: Readonly<Record<string, readonly string[]>> = {
 };
 const ARDUINO_SOURCE_PROPERTY = 'arduinoSource' as const;
 const RUNTIME_INPUT_OBSERVATION_WINDOW_MICROSECONDS = 100_000;
+// A human tap may start and end while one frame is in flight. Give the
+// sketch time to sample both levels, including a short release debounce.
+// Recorded engine inputs and host-driven, exact timelines stay untouched.
+const BUTTON_LEVEL_MIN_US = 30_000;
 // Presentation requests are finite even when host demand accumulates faster than
 // physics can advance. This does not change the engine's barriers/work budget.
 // At most 25 ms separates complete observations, including during catch-up.
@@ -386,6 +390,7 @@ export class ElectronicsLiveSimulationWorkerController {
   private inputBudgetExhausted = false;
   private publishedInputBudget: LiveSimulationInputBudget | null = null;
   private lastInputEventAtMicroseconds = -1;
+  private readonly lastButtonEdge = new Map<string, number>();
   private horizonOffsetMicroseconds = 0;
   private acknowledgedWake: ArduinoWake | null = null;
   private balancedWakeDeadline: number | null = null;
@@ -416,6 +421,7 @@ export class ElectronicsLiveSimulationWorkerController {
 
   constructor(
     private readonly executor: ElectronicsSimulationWorkerExecutor = new ElectronicsSimulationWorkerClient(),
+    private readonly buttonTiming: 'exact' | 'pointer' = 'exact',
   ) {}
 
   start(
@@ -467,7 +473,22 @@ export class ElectronicsLiveSimulationWorkerController {
     );
     const committed = this.timedState.continuation?.committedHorizonMicroseconds ?? 0;
     const eventAtMicroseconds = Math.max(committed + 1, this.lastInputEventAtMicroseconds + 1);
-    const events = timedRuntimeEvents(previousDocument, document, eventAtMicroseconds);
+    let events = timedRuntimeEvents(previousDocument, document, eventAtMicroseconds);
+    if (this.buttonTiming === 'pointer' && events.length) {
+      const edges = events.filter(
+        (e) =>
+          e.operation === 'state' &&
+          document.components.some((c) => c.id === e.targetId && c.kind === 'button'),
+      );
+      let at = eventAtMicroseconds;
+      for (const edge of edges) {
+        const last = this.lastButtonEdge.get(edge.targetId);
+        if (last !== undefined) at = Math.max(at, last + BUTTON_LEVEL_MIN_US);
+      }
+      // One document edit is one simultaneous group, including other inputs.
+      if (at !== eventAtMicroseconds) events = events.map((e) => ({ ...e, atMicroseconds: at }));
+      for (const edge of edges) this.lastButtonEdge.set(edge.targetId, at);
+    }
     this.lastRuntimeDocument = document;
     const requestedHorizonMicroseconds = this.enqueueInputEvents(events, canonicalHorizon);
     if (requestedHorizonMicroseconds === null) return;
@@ -664,6 +685,7 @@ export class ElectronicsLiveSimulationWorkerController {
     this.inputBudgetExhausted = false;
     this.publishedInputBudget = null;
     this.lastInputEventAtMicroseconds = -1;
+    this.lastButtonEdge.clear();
     this.observationWindowMicroseconds = COMPLETE_OBSERVATION_WINDOW_MICROSECONDS;
     this.firstPositiveObservation = false;
     this.callbacks?.onSerialProjection?.([]);
@@ -702,6 +724,7 @@ export class ElectronicsLiveSimulationWorkerController {
     this.inputBudgetExhausted = false;
     this.publishedInputBudget = null;
     this.lastInputEventAtMicroseconds = -1;
+    this.lastButtonEdge.clear();
     this.horizonOffsetMicroseconds = 0;
     this.firstPositiveObservation = false;
     this.inFlight = false;
@@ -724,6 +747,10 @@ export class ElectronicsLiveSimulationWorkerController {
       atMicroseconds: event.atMicroseconds + deltaMicroseconds,
     }));
     this.pendingInputEvents = retimed;
+    for (const e of retimed) {
+      if (e.operation === 'state' && this.lastButtonEdge.has(e.targetId))
+        this.lastButtonEdge.set(e.targetId, e.atMicroseconds);
+    }
     const lastEventMicrosecond = retimed[retimed.length - 1]!.atMicroseconds;
     this.lastInputEventAtMicroseconds = Math.max(
       this.lastInputEventAtMicroseconds,

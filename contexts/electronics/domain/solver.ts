@@ -1,3 +1,5 @@
+import { applyThermalObservations } from './models/thermal-observation.js';
+import { withDiagnosticAnchors } from './diagnostic-anchors.js';
 import {
   terminalsForComponent,
   type ElectronicsDocument,
@@ -988,11 +990,37 @@ export function circuitTerminalNodes(
   ) as ReadonlyMap<string, ReadonlyMap<Terminal, number | undefined>>;
 }
 
-/** Read-only document work, scoped to one scheduler advance; never a solved frame. */
-export function prepareCircuitSolve(document: ElectronicsDocument) {
+/** One private scheduler advance. A different document always needs a new preparation. */
+export function prepareCircuitSolve(document: ElectronicsDocument, privateScan = false) {
   const ordered = [...document.components].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const netlist = buildNetlist(document);
   const preparation = Object.freeze({
+    scanPoints:
+      privateScan &&
+      ordered.every((component) => {
+        const model = electricalModelFor(component);
+        if (component.kind === 'breadboard')
+          return (
+            model.id === 'breadboard-connectivity' &&
+            model.version === 1 &&
+            model.support === 'infrastructure'
+          );
+        return (
+          model.support === 'supported' &&
+          model.version === 1 &&
+          [
+            'arduino-uno',
+            'ordinary-led',
+            'resistor',
+            'potentiometer',
+            'momentary-button',
+            'seven-segment',
+            'npn-transistor',
+          ].includes(model.id)
+        );
+      })
+        ? new Map<string, SolveResult>()
+        : undefined,
     netlist,
     l298nExternalSquareWaves: prepareL298nExternalSquareWaves(document, netlist.nodeOf),
     observationRouting: prepareObservationRouting(document, netlist),
@@ -1046,7 +1074,7 @@ export function prepareCircuitSolve(document: ElectronicsDocument) {
     unsupported: unsupportedElectricalComponents(document.components),
   });
   // The scheduler owns an immutable document and replaces it for every applied input.
-  // No mutable state or numerical result is retained; reject other document identities.
+  // A scan cache is request-local and only valid for this very document.
   return (source: ElectronicsDocument) => (source === document ? preparation : undefined);
 }
 
@@ -1058,7 +1086,7 @@ const SHORT_CIRCUIT_CURRENT_A = 5;
 const FET_DEFAULT_THRESHOLD_VOLTAGE = 2;
 const FET_DEFAULT_TRANSCONDUCTANCE_FACTOR = 0.05;
 const FET_DEFAULT_MAX_DRAIN_CURRENT_A = 0.5;
-const FET_MIN_OHMIC_CONDUCTANCE = 1e-4;
+
 const MULTIMETER_EXTERNAL_VOLTAGE_THRESHOLD_VOLT = 1e-3;
 const TRANSIENT_TARGET_STEP_MS = 5;
 const MOTOR_TRANSIENT_STEP_MS = 1;
@@ -1578,6 +1606,16 @@ function logicalTerminal(component: SchematicComponent, terminal: LogicalTermina
   return terminal;
 }
 
+// Bare holes and jumper terminals carry the node, without biasing it.
+function isConductorKey(document: ElectronicsDocument, key: string) {
+  return document.components.some(
+    (c) =>
+      (c.kind === 'breadboard' || c.kind === 'wire') &&
+      key.startsWith(c.id + ':') &&
+      terminalsForComponent(c).includes(key.slice(c.id.length + 1)),
+  );
+}
+
 function isSimulated(component: SchematicComponent): boolean {
   return (
     component.componentTypeId === 'soil-moisture-sensor' ||
@@ -1733,166 +1771,6 @@ function propertyError(component: SchematicComponent): string | null {
   if (component.kind === 'potentiometer' && (component.wiperPosition ?? 0.5) > 1)
     return 'Положение движка должно быть от 0 до 1.';
   return null;
-}
-
-function withDiagnosticAnchors(diagnostic: Diagnostic): Diagnostic {
-  if (diagnostic.anchors) return diagnostic;
-  const anchors: DiagnosticAnchor[] = [
-    ...(diagnostic.componentIds ?? []).map((id) => ({ kind: 'component' as const, id })),
-    ...(diagnostic.wireIds ?? []).map((id) => ({ kind: 'wire' as const, id })),
-    ...(diagnostic.netIds ?? []).map((id) => ({ kind: 'net' as const, id })),
-  ];
-  return anchors.length === 0 ? diagnostic : { ...diagnostic, anchors };
-}
-
-function applyThermalObservations(
-  document: ElectronicsDocument,
-  result: SolveResult,
-  thermalById: ReadonlyMap<string, ThermalTransientStateEntry>,
-  failedComponentIds: ReadonlySet<string>,
-): SolveResult {
-  const componentById = new Map(document.components.map((component) => [component.id, component]));
-  const diagnostics = result.diagnostics.filter((diagnostic) => {
-    if (diagnostic.code !== 'led_burnout') return true;
-    return (diagnostic.componentIds ?? []).some(
-      (id) => !thermalById.has(id) || failedComponentIds.has(id),
-    );
-  });
-  for (const componentId of failedComponentIds) {
-    const component = componentById.get(componentId);
-    if (!component) continue;
-    const code: DiagnosticCode =
-      component.kind === 'led'
-        ? 'led_burnout'
-        : component.kind === 'lamp'
-          ? 'lamp_burnout'
-          : 'component_failed';
-    if (
-      diagnostics.some(
-        (diagnostic) => diagnostic.code === code && diagnostic.componentIds?.includes(componentId),
-      )
-    ) {
-      continue;
-    }
-    const fallbackLabel = isElectrolyticCapacitor(component)
-      ? 'Конденсатор'
-      : ((
-          {
-            source: 'Источник питания',
-            resistor: 'Резистор',
-            photoresistor: 'Фоторезистор',
-            led: 'Светодиод',
-            lamp: 'Лампа накаливания',
-            diode: 'Диод',
-            transistor: 'Транзистор',
-          } as Partial<Record<SchematicComponent['kind'], string>>
-        )[component.kind] ?? component.id);
-    diagnostics.push({
-      code,
-      severity: 'error',
-      message:
-        component.kind === 'lamp'
-          ? `${component.name ?? fallbackLabel}: нить перегорела, лампа разомкнула цепь.`
-          : component.kind === 'source'
-            ? `Перегрузка источника «${component.name ?? fallbackLabel}». Цепь разомкнута. Уменьшите нагрузку.`
-            : `${component.name ?? fallbackLabel}: компонент вышел из строя.`,
-      componentIds: [componentId],
-      suggestedAction:
-        component.kind === 'lamp'
-          ? 'Остановите моделирование, уменьшите напряжение и запустите опыт заново.'
-          : 'Остановите моделирование и исправьте причину перегрузки.',
-    });
-  }
-  return {
-    ...result,
-    diagnostics: diagnostics.map(withDiagnosticAnchors),
-    components: result.components.map((componentResult) => {
-      const state = thermalById.get(componentResult.componentId);
-      if (!state) return componentResult;
-      const component = componentById.get(componentResult.componentId);
-      const profile = component ? thermalProfileFor(component) : null;
-      const temperatureCelsius = Math.round(state.temperatureCelsius * 10) / 10;
-      const common = {
-        temperatureCelsius,
-        thermalLoadPercent: Math.round(state.loadRatio * 10_000) / 100,
-        accumulatedDamagePercent: Math.min(100, Math.round(state.accumulatedDamage * 10_000) / 100),
-      };
-      if (state.failureMode === 'open') {
-        return {
-          ...componentResult,
-          ...common,
-          current: 0,
-          power: 0,
-          brightness: 0,
-          lit: false,
-          energized: false,
-          terminalCurrents: Object.fromEntries(
-            Object.keys(componentResult.terminalVoltages).map((terminal) => [terminal, 0]),
-          ),
-          ...(componentResult.branchCurrents
-            ? {
-                branchCurrents: Object.fromEntries(
-                  Object.keys(componentResult.branchCurrents).map((branch) => [branch, 0]),
-                ),
-              }
-            : {}),
-          ...(componentResult.branchBrightness
-            ? {
-                branchBrightness: Object.fromEntries(
-                  Object.keys(componentResult.branchBrightness).map((branch) => [branch, 0]),
-                ),
-              }
-            : {}),
-          stressState: 'burned',
-          deviceHealth: 'failed_open',
-          damageState: 'failed',
-          presentationState: 'failed',
-          ...(component?.kind === 'lamp'
-            ? {
-                effectiveResistanceOhm: incandescentLampResistanceOhm(temperatureCelsius),
-                filamentState: 'burned' as const,
-              }
-            : {}),
-        };
-      }
-      if (component?.kind === 'lamp') {
-        const brightness = incandescentLampBrightnessPercent(temperatureCelsius);
-        const filamentState = incandescentLampFilamentState(temperatureCelsius);
-        const warning =
-          state.loadRatio > INCANDESCENT_LAMP_PROFILE.warningVoltageRatio ||
-          filamentState === 'overheated';
-        const overheated = filamentState === 'overheated' || state.accumulatedDamage >= 0.35;
-        return {
-          ...componentResult,
-          ...common,
-          brightness: Math.round(brightness * 100) / 100,
-          lit: brightness > 0.5,
-          energized: Math.abs(componentResult.current) > 1e-6,
-          effectiveResistanceOhm:
-            Math.round(incandescentLampResistanceOhm(temperatureCelsius) * 1_000) / 1_000,
-          filamentState,
-          stressState: overheated ? 'overvoltage' : warning ? 'warning' : 'normal',
-          deviceHealth: overheated ? 'overheated' : warning ? 'warning' : 'normal',
-          damageState: overheated ? 'destructive_preview' : 'none',
-          presentationState: overheated ? 'destructive' : warning ? 'warning' : 'normal',
-        };
-      }
-      const warning =
-        state.temperatureCelsius >= (profile?.warningTemperatureCelsius ?? 80) ||
-        componentResult.stressState === 'overcurrent' ||
-        componentResult.stressState === 'burned';
-      const overheated =
-        state.temperatureCelsius >= (profile?.overheatTemperatureCelsius ?? 120) ||
-        state.accumulatedDamage >= 0.35;
-      return {
-        ...componentResult,
-        ...common,
-        deviceHealth: overheated ? 'overheated' : warning ? 'warning' : 'normal',
-        damageState: 'none',
-        presentationState: overheated ? 'destructive' : warning ? 'warning' : 'normal',
-      };
-    }),
-  };
 }
 
 function arduinoRuntimeStatesFromController(
@@ -3081,8 +2959,43 @@ function solveCircuitStep(
   document: ElectronicsDocument,
   options: InternalSolveOptions = {},
 ): SolveResult {
-  const diagnostics: Diagnostic[] = [];
+  // A resistive display or breadboard has no time-dependent electrical state
+  // between GPIO changes. Cache only the DC step, before thermal integration,
+  // observer updates and KCL verification. Input edits replace the preparation.
   const preparation = options.preparation?.(document);
+  const points = preparation?.scanPoints;
+  const snapshots = options.heldArduinoSnapshots;
+  if (!points || snapshots?.size !== 1 || options.failedComponentIds?.size)
+    return solveElectricalStep(document, options, preparation);
+  const snapshot = snapshots.values().next().value!;
+  if (snapshot.diagnostics.length || snapshot.tones.size || snapshot.state.servo)
+    return solveElectricalStep(document, options, preparation);
+  const key = JSON.stringify([
+    [...snapshot.pinModes],
+    [...snapshot.outputs],
+    options.bjtPreviousRegionById,
+  ]);
+  const cached = points.get(key);
+  if (cached)
+    return {
+      ...cached,
+      controllerState: controllerObservation(snapshots, options.simulationTimeMs ?? 0)!,
+    };
+  const result = solveElectricalStep(document, options, preparation);
+  if (
+    result.solved &&
+    points.size < (document.components.some((c) => c.kind === 'breadboard') ? 48 : 128)
+  )
+    points.set(key, result);
+  return result;
+}
+
+function solveElectricalStep(
+  document: ElectronicsDocument,
+  options: InternalSolveOptions,
+  preparation: ReturnType<CircuitSolvePreparation> | undefined,
+): SolveResult {
+  const diagnostics: Diagnostic[] = [];
   const netlist = preparation?.netlist ?? buildNetlist(document);
   const failedComponentIds = options.failedComponentIds ?? new Set<string>();
   // Only actual lamp IDs have filament temperatures. Carry one resistance
@@ -3522,6 +3435,21 @@ function solveCircuitStep(
     (candidate) => isSimulated(candidate) && !failedComponentIds.has(candidate.id),
   )) {
     const nodes = terminalsForComponent(component)
+      // An exposed high-impedance GPIO has neither an external connection
+      // nor an internal driver. Keep its observation node, but leave it in
+      // its own zero-current island instead of adding an equation for GMIN.
+      .filter((terminal) => {
+        if (!isArduinoUno(component) || !/^(?:a[0-5]|d(?:[0-9]|1[0-3]))$/.test(terminal))
+          return true;
+        const node = netlist.nodeOf.get(terminalKey(component.id, terminal));
+        return (
+          node === undefined ||
+          netlist.terminalsByNode.get(node)?.length !== 1 ||
+          arduinoBranches.some(
+            (branch) => branch.component.id === component.id && branch.terminal === terminal,
+          )
+        );
+      })
       .map((terminal) => netlist.nodeOf.get(terminalKey(component.id, terminal)))
       .filter((node): node is number => node !== undefined);
     const first = nodes[0];
@@ -3697,6 +3625,7 @@ function solveCircuitStep(
   });
   const transistorRegions = new Map<string, TransistorOperatingRegion>();
   const fetOverdrives = new Map<string, number>();
+  const fetDrops = new Map<string, number>();
   const l298nStates = new Map<string, L298nIterationState>(
     l298nDevices.map((device) => [
       device.componentId,
@@ -4083,20 +4012,19 @@ function solveCircuitStep(
         continue;
       }
       const overdrive = Math.max(0, fetOverdrives.get(transistor.component.id) ?? 0);
+      // Linearise the same piecewise channel law used by the observer.
+      // A fixed parallel conductance would bypass a high-impedance load.
+      const k = transistor.transconductanceFactor;
+      const vgs = transistor.thresholdVoltage + overdrive;
       if (region === 'active') {
-        // Saturation region: drain current source Id = gm · (Vgs − Vth),
-        // gm = k · Vov from the previous iteration (fixed-point style).
-        const transconductance = transistor.transconductanceFactor * overdrive;
-        stampConductance(drain, source, FET_MIN_OHMIC_CONDUCTANCE);
-        stampVccs(drain, source, gate, source, transconductance);
-        stampOffset(drain, source, transconductance * transistor.thresholdVoltage);
+        const gm = 2 * k * overdrive;
+        stampVccs(drain, source, gate, source, gm);
+        stampOffset(drain, source, gm * vgs - k * overdrive * overdrive);
       } else {
-        // Ohmic (triode) region: drain–source behaves as a conductance k · Vov.
-        const conductance = Math.max(
-          FET_MIN_OHMIC_CONDUCTANCE,
-          transistor.transconductanceFactor * overdrive,
-        );
-        stampConductance(drain, source, conductance);
+        const gm = k * Math.max(0, Math.min(overdrive, fetDrops.get(transistor.component.id) ?? 0));
+        stampConductance(drain, source, k * overdrive);
+        stampVccs(drain, source, gate, source, gm);
+        stampOffset(drain, source, gm * vgs);
       }
     }
 
@@ -4250,14 +4178,26 @@ function solveCircuitStep(
       );
       const overdrive = gateVoltage - sourceVoltage - transistor.thresholdVoltage;
       const drainSourceDrop = drainVoltage - sourceVoltage;
+      const previousOverdrive = fetOverdrives.get(transistor.component.id) ?? 0;
       fetOverdrives.set(transistor.component.id, Math.max(0, overdrive));
+      fetDrops.set(transistor.component.id, drainSourceDrop);
       const nextRegion: TransistorOperatingRegion =
-        overdrive <= 0.02
+        overdrive <= 1e-9 ||
+        netlist.terminalsByNode
+          .get(physicalNodeIndex(transistor.component, transistor.gate))
+          ?.every(
+            (key) =>
+              key === terminalKey(transistor.component.id, transistor.gate) ||
+              isConductorKey(document, key),
+          )
           ? 'cutoff'
-          : drainSourceDrop >= overdrive - (currentRegion === 'active' ? 0.05 : 0)
+          : drainSourceDrop >= overdrive
             ? 'active'
             : 'ohmic';
-      if (nextRegion !== currentRegion) {
+      if (
+        nextRegion !== currentRegion ||
+        (nextRegion !== 'cutoff' && Math.abs(previousOverdrive - overdrive) > 1e-9)
+      ) {
         transistorRegions.set(transistor.component.id, nextRegion);
         changed = true;
       }
@@ -4538,7 +4478,7 @@ function solveCircuitStep(
           ? 0
           : operatingRegion === 'active'
             ? transistor.transconductanceFactor * overdrive * overdrive
-            : Math.max(0, transistor.transconductanceFactor * overdrive * drainSourceDrop);
+            : transistor.transconductanceFactor * overdrive * drainSourceDrop;
       return [
         transistor.component.id,
         {
@@ -4547,6 +4487,9 @@ function solveCircuitStep(
           collectorEmitterDrop: drainSourceDrop,
           baseCurrent: 0,
           collectorCurrent: drainCurrent,
+          currentUtilizationPercent: Math.abs(drainCurrent / transistor.maxDrainCurrent) * 100,
+          stressState:
+            Math.abs(drainCurrent) > transistor.maxDrainCurrent ? 'overcurrent' : 'normal',
           emitterCurrent: drainCurrent,
           currentGain: 0,
           maxCollectorCurrent: transistor.maxDrainCurrent,
@@ -5546,6 +5489,29 @@ function solveCircuitStep(
       // An off segment driven LOW sits slightly below a shared cathode
       // switched by a saturated NPN. That small offset is not a wiring error.
       const threshold = component.kind === 'seven-segment' ? 0.5 : 0.05;
+      if (component.kind === 'seven-segment' && cathodeVoltage - anodeVoltage > threshold) {
+        // An isolated segment or a common pin connected only to an off
+        // collector has no reverse-bias supply. GMIN sets a numerical voltage
+        // there even while the adjacent digit is being scanned normally.
+        const open = (pin: Terminal) => {
+          const node = physicalNodeIndex(component, pin);
+          const keys = netlist.terminalsByNode.get(node);
+          return keys?.every(
+            (key) =>
+              key === terminalKey(component.id, pin) ||
+              isConductorKey(document, key) ||
+              (['top-3', 'bottom-3'].includes(pin) &&
+                (key === terminalKey(component.id, 'top-3') ||
+                  key === terminalKey(component.id, 'bottom-3') ||
+                  [...npnDcDevices, ...pnpDcDevices].some(
+                    ({ instance }) =>
+                      key === terminalKey(instance.componentId, 'collector') &&
+                      componentResultById.get(instance.componentId)?.operatingRegion === 'cutoff',
+                  ))),
+          );
+        };
+        if (open(branch.anode) || open(branch.cathode)) return false;
+      }
       return anodeVoltage - cathodeVoltage < -threshold;
     });
     if (reverseBranches.length > 0 && component.kind !== 'diode' && component.kind !== 'led') {
@@ -5652,11 +5618,12 @@ function solveCircuitStep(
         suggestedAction: 'Проверьте распиновку S, G, D и полярность питания.',
       });
     }
-    if (result.collectorCurrent > result.maxCollectorCurrent) {
+    const magnitude = Math.abs(result.collectorCurrent);
+    if (magnitude > result.maxCollectorCurrent) {
       diagnostics.push({
         code: 'transistor_overcurrent',
         severity: 'error',
-        message: `${transistor.component.name ?? transistor.component.id}: ток стока ${(result.collectorCurrent * 1000).toFixed(1)} мА превышает допустимые ${(result.maxCollectorCurrent * 1000).toFixed(1)} мА.`,
+        message: `${transistor.component.name ?? transistor.component.id}: ток стока ${(magnitude * 1000).toFixed(1)} мА превышает допустимые ${(result.maxCollectorCurrent * 1000).toFixed(1)} мА.`,
         componentIds: [transistor.component.id],
         suggestedAction: 'Увеличьте сопротивление нагрузки или уменьшите напряжение затвора.',
       });

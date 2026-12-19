@@ -3440,6 +3440,28 @@ describe('Electronics canonical Worker controller', () => {
     expect(executor.advances).toHaveLength(4);
   });
 
+  it('gives a short workbench tap a readable pulse even across an in-flight frame', async () => {
+    const executor = new FakeExecutor();
+    const controller = new ElectronicsLiveSimulationWorkerController(executor, 'pointer');
+    controller.start('project-a', circuit, { onResult: vi.fn(), onFailure: vi.fn() });
+    await completeCanonicalStart(executor, 1);
+    controller.update(circuit, 75000);
+    const pressed = {
+      ...circuit,
+      components: circuit.components.map((c) => (c.id === 'button' ? { ...c, state: true } : c)),
+    };
+    controller.update(pressed, 25000);
+    controller.update(circuit, 25000);
+    controller.update(pressed, 25000);
+    executor.advances[1]!.deferred.resolve(timedAdvance('yielded', 25000, 15000));
+    await flush();
+    expect(executor.advances[2]!.inputEvents.map((e) => [e.atMicroseconds, e.payload])).toEqual([
+      [15001, true],
+      [45001, false],
+      [75001, true],
+    ]);
+  });
+
   it('retimes pending input groups with one shared offset', async () => {
     const executor = new FakeExecutor();
     const controller = new ElectronicsLiveSimulationWorkerController(executor);

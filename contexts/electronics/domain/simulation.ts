@@ -261,7 +261,7 @@ export function compileCircuit(document: ElectronicsDocument): CompiledCircuit {
   };
 }
 
-function allNumbers(result: SolveResult): readonly number[] {
+export function transientNumbers(result: SolveResult): readonly number[] {
   return [
     result.current,
     result.iterations,
@@ -324,6 +324,12 @@ function allNumbers(result: SolveResult): readonly number[] {
           result.transientAnalysis.maxStepMs,
         ]
       : []),
+  ];
+}
+
+function allNumbers(result: SolveResult): readonly number[] {
+  return [
+    ...transientNumbers(result),
     ...result.nodes.flatMap((node) => [node.voltage]),
     ...result.components.flatMap((component) => [
       component.voltageDrop,

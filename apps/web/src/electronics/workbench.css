@@ -1,3 +1,4 @@
+@import './assembly-view.css';
 .workbench-shell {
   --wb-header-height: 48px;
   --wb-toolbar-height: 48px;

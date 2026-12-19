@@ -513,8 +513,13 @@ export function parseElectronicsDocument(value: unknown): DocumentParseResult {
     componentById.set(id, component);
   }
 
+  // A single 882-hole board can be referenced by hundreds of endpoints
+  // and hole bindings. Reuse the validation index, even for forward references.
+  const pinsByComponent = new Map(
+    components.map((component) => [component, new Set(terminalsForComponent(component))] as const),
+  );
   for (const component of components) {
-    const pins = new Set(terminalsForComponent(component));
+    const pins = pinsByComponent.get(component)!;
     for (const [left, right] of component.internalConnections ?? []) {
       if (!pins.has(left) || !pins.has(right)) {
         return {
@@ -529,7 +534,7 @@ export function parseElectronicsDocument(value: unknown): DocumentParseResult {
       if (
         !pins.has(pinId) ||
         board?.kind !== 'breadboard' ||
-        !terminalsForComponent(board).includes(binding.holeId)
+        !pinsByComponent.get(board)!.has(binding.holeId)
       ) {
         return {
           ok: false,
@@ -572,7 +577,7 @@ export function parseElectronicsDocument(value: unknown): DocumentParseResult {
       if (
         !component ||
         typeof terminal !== 'string' ||
-        !terminalsForComponent(component).includes(terminal as Terminal)
+        !pinsByComponent.get(component)!.has(terminal)
       ) {
         return {
           ok: false,
