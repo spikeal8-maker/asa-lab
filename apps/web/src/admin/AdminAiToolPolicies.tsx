@@ -497,7 +497,8 @@ export function AdminAiToolPolicies({
                 <article className="asa-ai-tool-card" aria-label="Видео, 3D и звук">
                   <h3>Видео, 3D и звук</h3>
                   <span>
-                    Модели и доступ в чате настраиваются в разделе «Видео» и в подключении Polza AI.
+                    Модели Polza AI и доступ в чате настраиваются во вкладках «Видео», «3D-модели» и
+                    «Звук».
                   </span>
                 </article>
               ) : null}

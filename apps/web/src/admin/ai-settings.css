@@ -174,3 +174,282 @@
     box-shadow: inset 0 0 0 1px var(--primary);
   }
 }
+
+.asa-ai-admin-workspace .asa-ai-admin-tabs > button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 5px 10px;
+  font-size: 13px;
+}
+.asa-ai-admin-workspace .ai-media-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  padding: 6px 0;
+  margin-block: 4px;
+  font-size: 13px;
+}
+.asa-ai-admin-workspace .ai-media-summary a {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  text-decoration: none;
+  color: var(--primary, #0877b3);
+  padding-block: 4px;
+}
+.asa-ai-admin-workspace .ai-media-summary a:hover {
+  text-decoration: underline;
+}
+.asa-ai-admin-workspace .ai-media-summary b {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted, #496275);
+}
+.asa-ai-settings .asa-ai-inline-budgets .asa-settings-compact .asa-ai-policy-model-row {
+  grid-template-columns: minmax(0, 1fr) 88px 32px 100px minmax(310px, 42%);
+  gap: 4px;
+  padding: 4px 0;
+  min-height: 36px;
+  align-items: center;
+}
+.asa-ai-settings .asa-ai-inline-budgets .asa-ai-policy-model-row > .asa-ai-inline-budget {
+  grid-column: 5;
+  grid-row: 1;
+  min-width: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.15fr);
+  gap: 6px;
+}
+.asa-ai-settings .asa-settings-compact .asa-ai-policy-model-row .asa-ai-reorder {
+  gap: 1px;
+}
+.asa-ai-settings .asa-settings-compact .asa-ai-policy-model-row .asa-ai-reorder button,
+.asa-ai-settings .asa-settings-compact .asa-ai-policy-model-row .info-hint-trigger {
+  min-height: 30px;
+  height: 30px;
+  width: 30px;
+  padding: 2px;
+}
+.asa-ai-settings .asa-settings-compact .asa-ai-policy-model-row .asa-ai-inline-budget input {
+  min-height: 29px;
+  font-size: 13px;
+  padding: 3px 6px;
+}
+.asa-ai-settings .asa-settings-compact .asa-ai-policy-model-row .ai-model-limits-toggle {
+  grid-row: 1;
+  grid-column: 4;
+  font-size: 12px;
+  color: var(--primary, #0877b3);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  padding: 3px;
+  min-height: 32px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.asa-ai-settings .ai-model-limits-toggle:is(:hover, [aria-expanded='true']) {
+  background: color-mix(in srgb, var(--primary, #0877b3) 9%, transparent) !important;
+}
+.asa-ai-settings .ai-model-limits {
+  display: flex;
+  grid-column: 1/-1;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 6px 8px;
+  background: color-mix(in srgb, var(--primary, #0877b3) 5%, transparent);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.asa-ai-settings .ai-model-limits label {
+  display: grid;
+  gap: 3px;
+  flex: 1 1 110px;
+  min-width: 0;
+}
+.asa-ai-settings .ai-model-limits label.ai-model-media {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-basis: 150px;
+}
+.asa-ai-settings .asa-ai-policy-models .ai-model-limits input[type='number'] {
+  min-height: 32px;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--border, #bed1dd);
+  border-radius: 6px;
+  background: var(--surface, #fff);
+  color: var(--text, #17364c);
+}
+@container (max-width:840px) {
+  .asa-ai-settings .asa-ai-inline-budgets .asa-settings-compact .asa-ai-policy-model-row {
+    grid-template-columns: minmax(0, 1fr) 88px 32px 96px;
+  }
+  .asa-ai-settings .asa-ai-inline-budgets .asa-ai-policy-model-row > .asa-ai-inline-budget {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+}
+@container (max-width:480px) {
+  .asa-ai-settings .asa-ai-inline-budgets .asa-settings-compact .asa-ai-policy-model-row {
+    grid-template-columns: minmax(0, 1fr) 94px 32px;
+    gap: 3px;
+  }
+  .asa-ai-settings
+    .asa-ai-inline-budgets
+    .asa-settings-compact
+    .asa-ai-policy-model-row
+    > .asa-ai-policy-model {
+    grid-column: 1/3;
+    grid-row: 1;
+  }
+  .asa-ai-settings
+    .asa-ai-inline-budgets
+    .asa-settings-compact
+    .asa-ai-policy-model-row
+    > .info-hint-trigger {
+    grid-column: 3;
+  }
+  .asa-ai-settings .asa-settings-compact .asa-ai-policy-model-row .ai-model-limits-toggle {
+    grid-column: 2/4;
+    grid-row: 2;
+    justify-self: end;
+  }
+  .asa-ai-settings .asa-ai-inline-budgets .asa-ai-policy-model-row > .asa-ai-inline-budget {
+    grid-column: 1/-1;
+    grid-row: 3;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .asa-ai-settings .asa-settings-compact .asa-ai-policy-model-row .asa-ai-inline-budget input {
+    font-size: 16px;
+    min-height: 36px;
+  }
+}
+
+.asa-ai-settings .asa-ai-inline-budgets .asa-settings-compact .asa-ai-policy-models {
+  display: grid;
+  gap: 2px;
+}
+.asa-ai-settings .asa-ai-inline-budgets .asa-settings-compact .asa-ai-policy-models > fieldset {
+  padding: 0;
+  margin: 4px 0;
+  gap: 0;
+  border: 0;
+  min-width: 0;
+}
+.asa-ai-settings
+  .asa-ai-inline-budgets
+  .asa-settings-compact
+  .asa-ai-policy-models
+  > fieldset
+  > legend {
+  width: auto;
+  min-height: 32px;
+  padding: 0;
+  margin: 0;
+}
+.asa-ai-settings .asa-ai-inline-budgets .asa-settings-compact .asa-ai-policy-models legend button {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 5px;
+}
+.asa-ai-settings
+  .asa-ai-inline-budgets
+  .asa-settings-compact
+  .asa-ai-policy-model-row:not(:has(.asa-ai-inline-budget)) {
+  grid-template-columns: minmax(0, 1fr) 88px 32px 105px;
+}
+.asa-ai-settings
+  .asa-ai-inline-budgets
+  .asa-settings-compact
+  .asa-ai-policy-model-row
+  > .asa-ai-policy-model {
+  min-height: 32px;
+  padding: 1px 0;
+  margin: 0;
+}
+.asa-ai-settings .asa-ai-inline-budgets .asa-settings-compact .asa-ai-catalog-observation {
+  margin: 0;
+  padding: 4px 0;
+  font-size: 12px;
+}
+.asa-ai-settings
+  .asa-ai-inline-budgets
+  .asa-settings-compact
+  .ai-model-limits
+  label.ai-model-media
+  input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.asa-ai-settings .asa-ai-budget-explainer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 0;
+  flex-wrap: nowrap;
+}
+.asa-ai-settings .asa-ai-budget-explainer strong {
+  font-size: 13px;
+}
+@container (max-width:480px) {
+  .asa-ai-settings
+    .asa-ai-inline-budgets
+    .asa-settings-compact
+    .asa-ai-policy-model-row:not(:has(.asa-ai-inline-budget)) {
+    grid-template-columns: minmax(0, 1fr) 94px 32px;
+  }
+}
+@media (max-width: 1320px) {
+  .asa-ai-admin-workspace .asa-ai-admin-tabs {
+    flex-wrap: nowrap;
+    gap: 2px;
+    padding: 2px 0 6px;
+  }
+  .asa-ai-admin-workspace .asa-ai-admin-tabs > button {
+    padding: 4px 7px;
+    font-size: 12px;
+  }
+}
+.asa-ai-admin-workspace .asa-polza-catalog .asa-polza-media-switch label {
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.asa-ai-admin-workspace .asa-polza-media-switch label input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+}
+.asa-ai-admin-workspace .asa-polza-media-switch small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.asa-ai-admin-workspace .asa-polza-catalog > header button,
+.asa-ai-admin-workspace .asa-polza-catalog > button {
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 10px;
+  min-height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.asa-ai-admin-workspace .asa-polza-catalog > button:enabled {
+  color: white;
+  background: #0877b3;
+}
+.asa-ai-admin-workspace .asa-polza-catalog button:disabled {
+  opacity: 0.65;
+  cursor: default;
+}

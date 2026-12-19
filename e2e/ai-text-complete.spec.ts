@@ -423,6 +423,7 @@ for (const width of [320, 390, 1024, 1440]) {
     await draft.fill('Черновик, который должен остаться');
     const before = [...f.messages.get(thread.id)!];
     const history = await openHistory(page);
+    await history.getByRole('button', { name: 'Действия: ' + thread.title, exact: true }).click();
     await history.getByRole('button', { name: 'В архив: ' + thread.title, exact: true }).click();
     await expect(history.getByRole('button', { name: thread.title, exact: true })).toHaveCount(0);
     // Archival remains supported but is deliberately outside the primary chat rail.
@@ -654,6 +655,7 @@ test('AI archive completion refreshes the current search without replacing the s
   const draft = page.getByRole('textbox', { name: 'Сообщение ИИ' });
   await draft.fill('Черновик при архивировании');
   const history = await openHistory(page);
+  await history.getByRole('button', { name: 'Действия: ' + current.title, exact: true }).click();
   await history.getByRole('button', { name: 'В архив: ' + current.title }).click();
   await expect.poll(() => f.archives.length).toBe(1);
   await (await openSearch(history)).fill('Другой');
@@ -728,6 +730,7 @@ test('Seat text history keeps one school owner for search, archive, regeneration
   await (await openSearch(history)).fill('школьный вопрос');
   await expect(history.getByRole('button', { name: thread.title, exact: true })).toBeVisible();
   await expect.poll(() => f.searches.at(-1)?.query).toBe('школьный вопрос');
+  await history.getByRole('button', { name: 'Действия: ' + thread.title, exact: true }).click();
   await history.getByRole('button', { name: 'В архив: ' + thread.title }).click();
   // Archival remains supported but is deliberately outside the primary chat rail.
   await history.locator('details.chat-history-overflow > summary').click();

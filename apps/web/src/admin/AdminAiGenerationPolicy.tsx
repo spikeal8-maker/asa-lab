@@ -3,6 +3,7 @@ import { InfoHint } from '../components/InfoHint';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AiPromptGuide } from './AiPromptGuide';
 import type {
+  AiModelPreference,
   AiGenerationPolicy,
   AiGenerationPolicyUpdate,
   AiSystemPromptUpdate,
@@ -78,6 +79,7 @@ export function AdminAiGenerationPolicy({
   const [systemPrompt, setSystemPrompt] = useState('');
   const [allowedModels, setAllowedModels] = useState<readonly string[]>([]);
   const [defaultModel, setDefaultModel] = useState<string | null>(null);
+  const [limitsFor, setLimitsFor] = useState<string | null>(null);
   const [modelPreferences, setModelPreferences] = useState<
     NonNullable<AiGenerationPolicy['modelPreferences']>
   >([]);
@@ -192,7 +194,20 @@ export function AdminAiGenerationPolicy({
           model.selectable &&
           (modelPreferences.find((p) => p.id === model.id)?.eligible ?? model.eligible ?? true),
       ));
+  const invalidLimits = modelPreferences.some(
+    (p) =>
+      (p.contextTokens !== undefined &&
+        (!Number.isInteger(p.contextTokens) ||
+          p.contextTokens < 2048 ||
+          p.contextTokens > 1048576)) ||
+      (p.responseTokens !== undefined &&
+        (!Number.isInteger(p.responseTokens) ||
+          p.responseTokens < 1 ||
+          p.responseTokens > 32768 ||
+          p.responseTokens >= (p.contextTokens ?? Infinity))),
+  );
   const valid =
+    !invalidLimits &&
     systemPrompt.trim().length > 0 &&
     systemPrompt.length <= 12000 &&
     !malformed &&
@@ -274,7 +289,7 @@ export function AdminAiGenerationPolicy({
     }
   }
 
-  const preference = (id: string) =>
+  const preference = (id: string): AiModelPreference =>
     modelPreferences.find((p) => p.id === id) ?? {
       id,
       eligible:
@@ -282,7 +297,7 @@ export function AdminAiGenerationPolicy({
         config?.models.find((m) => m.id === id)?.adapterCompatible !== false,
       order: 0,
     };
-  const changePreference = (id: string, patch: Partial<{ eligible: boolean; order: number }>) => {
+  const changePreference = (id: string, patch: Partial<Omit<AiModelPreference, 'id'>>) => {
     setModelPreferences((previous) => [
       ...previous.filter((p) => p.id !== id),
       { ...preference(id), ...patch },
@@ -888,6 +903,79 @@ export function AdminAiGenerationPolicy({
                                 </div>
                               </InfoHint>
                               {budgetFor?.(model.id)}
+                              <button
+                                type="button"
+                                className="ai-model-limits-toggle"
+                                aria-label={'Контекст и ответ ' + model.label}
+                                aria-expanded={limitsFor === model.id}
+                                onClick={() =>
+                                  setLimitsFor((open) => (open === model.id ? null : model.id))
+                                }
+                              >
+                                {preference(model.id).contextTokens ||
+                                preference(model.id).responseTokens
+                                  ? (preference(model.id).contextTokens ?? '∞') +
+                                    ' / ' +
+                                    (preference(model.id).responseTokens ?? '∞')
+                                  : 'Лимиты'}
+                              </button>
+                              {limitsFor === model.id ? (
+                                <div
+                                  role="group"
+                                  className="ai-model-limits"
+                                  aria-label={'Параметры ' + model.label}
+                                >
+                                  {(['contextTokens', 'responseTokens'] as const).map((field) => (
+                                    <label key={field}>
+                                      {field === 'contextTokens'
+                                        ? 'Контекст, токенов'
+                                        : 'Ответ, токенов'}
+                                      <input
+                                        type="number"
+                                        disabled={busy}
+                                        inputMode="numeric"
+                                        min={field === 'contextTokens' ? 2048 : 1}
+                                        max={field === 'contextTokens' ? 1048576 : 32768}
+                                        placeholder="По модели"
+                                        value={preference(model.id)[field] ?? ''}
+                                        onChange={(e) =>
+                                          changePreference(model.id, {
+                                            [field]:
+                                              e.target.value === ''
+                                                ? undefined
+                                                : Number(e.target.value),
+                                          })
+                                        }
+                                      />
+                                    </label>
+                                  ))}
+                                  <label className="ai-model-media">
+                                    <input
+                                      type="checkbox"
+                                      checked={preference(model.id).mediaAssistant !== false}
+                                      disabled={busy}
+                                      onChange={(e) =>
+                                        changePreference(model.id, {
+                                          mediaAssistant: e.target.checked,
+                                        })
+                                      }
+                                    />
+                                    Медиа по запросу
+                                  </label>
+                                  <InfoHint label="Как работают лимиты">
+                                    <p>
+                                      Пустое поле сохраняет ограничения модели и подключения. При
+                                      нехватке места старые сообщения сокращаются только для
+                                      запроса. Последнее сообщение сохраняется целиком.
+                                    </p>
+                                    <p>
+                                      Медиа по запросу позволяет помощнику сообщить доступные модели
+                                      и подобрать режим для прямой команды в чате. Список задаётся
+                                      во вкладках генерации.
+                                    </p>
+                                  </InfoHint>
+                                </div>
+                              ) : null}
                             </>
                           ) : null}
                         </div>
@@ -904,6 +992,12 @@ export function AdminAiGenerationPolicy({
           {!defaultAvailable && !promptOnly ? (
             <p role="alert">
               Выберите разрешённую подключённую модель по умолчанию во вкладке «Настройки».
+            </p>
+          ) : null}
+          {invalidLimits ? (
+            <p role="alert">
+              Контекст от 2 048 до 1 048 576 токенов. Ответ от 1 до 32 768 токенов и меньше
+              контекста.
             </p>
           ) : null}
           {dirty ? <p className="asa-ai-policy-save-note">Есть несохранённые изменения.</p> : null}

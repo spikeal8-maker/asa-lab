@@ -49,12 +49,14 @@ afterEach(async () => {
   localStorage.clear();
 });
 
-it('keeps explicit Polza links and appends Video / Transcription to admin navigation', () => {
+it('keeps explicit Polza links and exposes independent image, video, 3D, audio and transcription tabs to admin navigation', () => {
   window.history.replaceState(null, '', '/#/admin/ai?section=connections&provider=polza');
   expect(readAiAdminNavigation('admin-a').provider).toBe('polza');
-  expect(AI_ADMIN_SECTIONS.map((item) => item.label).slice(-3)).toEqual([
+  expect(AI_ADMIN_SECTIONS.map((item) => item.label).slice(-5)).toEqual([
     'Изображения',
     'Видео',
+    '3D-модели',
+    'Звук',
     'Транскрибация',
   ]);
   navigateAiAdmin({ section: 'transcription', provider: 'polza' });

@@ -16,6 +16,10 @@ export interface AiPromptVariable {
 }
 
 export interface AiModelPreference {
+  /** Optional administrator caps per text model. Absence preserves provider and platform bounds. */
+  readonly contextTokens?: number | undefined;
+  readonly responseTokens?: number | undefined;
+  readonly mediaAssistant?: boolean | undefined;
   readonly id: string;
   readonly eligible: boolean;
   readonly order: number;

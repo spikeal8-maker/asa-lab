@@ -291,6 +291,7 @@ export function resolveOllamaThinking(
 }
 
 export interface OllamaStreamArgs {
+  readonly maxOutputTokens?: number | undefined;
   readonly baseUrl: string;
   readonly model: string;
   readonly context: readonly { role: 'user' | 'assistant'; content: string }[];
@@ -375,7 +376,7 @@ export async function streamOllamaText(args: OllamaStreamArgs): Promise<{
         stream: true,
         ...(thinking !== undefined ? { think: thinking } : {}),
         keep_alive: -1,
-        options: { num_ctx: args.contextTokens ?? 120000, num_predict: -1 },
+        options: { num_ctx: args.contextTokens ?? 120000, num_predict: args.maxOutputTokens ?? -1 },
       }),
     });
   } catch {

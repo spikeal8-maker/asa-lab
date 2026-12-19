@@ -160,6 +160,15 @@ it('B bounds eligibility and sort numbers independently from visibility', () => 
     }),
   ).toMatchObject({ providerOrder: { deepseek: 2 } });
   for (const extra of [
+    ...[
+      { responseTokens: 0 },
+      { contextTokens: 1000 },
+      { responseTokens: 2.5 },
+      { contextTokens: 4096, responseTokens: 4096 },
+      { mediaAssistant: 'yes' },
+    ].map((p) => ({
+      modelPreferences: [{ id: 'deepseek-flash', eligible: true, order: 0, ...p }],
+    })),
     { providerOrder: { unknown: 1 } },
     { providerOrder: { deepseek: 1.1 } },
     { modelPreferences: [{ id: 'deepseek-flash', eligible: true, order: Infinity }] },
