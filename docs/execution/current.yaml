@@ -6745,6 +6745,16 @@ parallel_lanes:
         the three original paths and subsequently authorized simulation.ts for the PIR power balance,
         with independent review and publication to main. No peer changes, deployment, live projects
         or data changes are authorized.
+        On 2026-12-19 the owner continued this electronics repair with priority on a working
+        editable Blocks project using four shared-bus common-cathode displays, transistor digit
+        selection, potentiometer and direction button. Check power sources, field-effect transistor
+        and unconnected contacts, then breadboard performance, in multiple circuits. Deliver verified
+        changes to main with independent review. The owner additionally approved isolated development
+        on live-simulation-worker-controller.ts for missed short button presses on touch devices,
+        and on use-electronics-workbench.ts to insert an assembly into an empty project through
+        normal save and undo. Both approvals require independent review and publication to main.
+        Preserve the four previous isolated paths.
+        No deployment, live project access, peer edits or replacement of owner graphics.
       shared_path_coordination:
         status: owner_approved
         purpose: isolated_development_only
@@ -6761,11 +6771,15 @@ parallel_lanes:
             contexts/electronics/domain/arduino-circuit-scheduler.ts: f5329a2190cab8486a16de4317a1195e444d0810d98588aa10eb8bc4d76e8c8b
             contexts/electronics/domain/models/l298n-input-network.ts: f5cbff9ea61322f996068d94bc30711fc88663af0f7b55f9288009421525f5c9
             contexts/electronics/domain/simulation.ts: f9e7fba20b6b2a14820c8d7d38a827fde5a5fa46ab23384242b5335249845cc4
+            apps/web/src/electronics/live-simulation-worker-controller.ts: e2191494a406cd83a712eae0ff51a08fb61b51cf86ca5287c569732af9dade3b
+            apps/web/src/electronics/use-electronics-workbench.ts: b0864c4b4fdecd640e558da1b317b4c56bb4f200f3d313d71265a8b9223845a8
         paths:
         - contexts/electronics/domain/solver.ts
         - contexts/electronics/domain/arduino-circuit-scheduler.ts
         - contexts/electronics/domain/models/l298n-input-network.ts
         - contexts/electronics/domain/simulation.ts
+        - apps/web/src/electronics/live-simulation-worker-controller.ts
+        - apps/web/src/electronics/use-electronics-workbench.ts
       selection_authority: Programme controller accepts independently reviewed R00 and GOV015 sources and selects only
         R10. This transition becomes authoritative on accepted main; neither the R00 author nor a feature branch selects
         product work. A NEW author starts only after fresh main preflight and required integration CI.
