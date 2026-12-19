@@ -36,13 +36,20 @@ const profiles = {
   user: { rpm: 170, stallNm: 0.09 },
 };
 const clamp = (x: number, limit: number) => Math.max(-limit, Math.min(limit, x));
-export function createStudioAxle(model: StudioChassis, world: RoboticsWorldV3Document) {
+export function createStudioAxle(
+  model: StudioChassis,
+  world: RoboticsWorldV3Document,
+  wheelInertia?: number,
+) {
   const { rpm, stallNm } = profiles[model];
   const radius = world.robot.wheelRadiusMeters;
   const free = (rpm * Math.PI) / 30;
   const maxTorque = Math.min(stallNm, world.physics.maxWheelForceNewton * radius);
   // Effective inertia referred to a single wheel, including the reduction gear.
-  const inertia = 0.035 * radius * radius;
+  const inertia =
+    wheelInertia && wheelInertia > 0
+      ? wheelInertia + 0.025 * radius * radius
+      : 0.035 * radius * radius;
   let omega = 0,
     turns = 0,
     torque = 0,

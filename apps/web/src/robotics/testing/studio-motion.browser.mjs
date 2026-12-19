@@ -51,6 +51,31 @@ try {
     });
   try {
     await p.goto(url, { timeout: 90000 });
+    await nav('Поле');
+    await nav('Настройки поля');
+    const mechanics = p
+      .locator('#robotics-field-dock-settings summary')
+      .filter({ hasText: 'Механические параметры робота' });
+    await mechanics.click();
+    const auto = p.getByRole('checkbox', { name: /Масса по деталям/ });
+    const kg = mechanics.locator('..').locator('input[type=number]').first();
+    assert(await auto.isChecked());
+    assert(await kg.isDisabled());
+    assert(Math.abs(Number(await kg.inputValue()) - 0.604) < 0.01);
+    await auto.uncheck();
+    const manual = await kg.inputValue();
+    assert(await kg.isEnabled());
+    await kg.fill('0.78');
+    await kg.press('Enter');
+    await auto.check();
+    assert(await kg.isDisabled());
+    await auto.uncheck();
+    assert.equal(Number(await kg.inputValue()), 0.78);
+    await kg.fill(manual);
+    await kg.press('Enter');
+    await auto.check();
+    console.log('PASS assembly and scale modes retain measured weight');
+    await nav('Предметы');
     for (let id of ['round', 'ev3', 'user']) {
       await nav('Робот');
       await model.selectOption(id);

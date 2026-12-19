@@ -32,7 +32,7 @@ import {
 } from './world-physics.js';
 import { armMechanism, forkGrip, type ArmTarget, type ArmPart } from './studio-contact.js';
 import { buildDrive } from './studio-chassis.js';
-import { obstacleFootprints } from './world-terrain.js';
+import { spatialObstacles } from './world-terrain.js';
 import type { RoboticsWorldState } from './world.js';
 import type { RoboticsMechanicalSnapshot } from './world-physics-planck.js';
 
@@ -94,6 +94,7 @@ export function createSpatialPhysics(
   source: RoboticsWorldV3Document,
   model?: StudioChassis,
   arm = false,
+  assembly?: import('./studio-dynamics.js').DriveAssembly,
 ) {
   class ImpulseSolver extends GSSolver {
     override solve(dt: number, world: World) {
@@ -153,45 +154,8 @@ export function createSpatialPhysics(
   }
   for (const x of [-0.04, w + 0.04]) fixed(x, h / 2, 2, 0.08, h + 0.16, 4);
   for (const y of [-0.04, h + 0.04]) fixed(w / 2, y, 2, w, 0.08, 4);
-  for (const o of obstacleFootprints(field.obstacles)) {
-    const dz = o.verticalHeightMeters ?? 0.1;
-    fixed(
-      o.xMeters + o.widthMeters / 2,
-      o.yMeters + o.heightMeters / 2,
-      (o.baseHeightMeters ?? 0) + dz / 2,
-      o.widthMeters,
-      o.heightMeters,
-      dz,
-      o.headingRadians,
-    );
-  }
-  for (const o of field.obstacles) {
-    const type = o.appearance?.variantId;
-    const rise = o.verticalHeightMeters ?? 0,
-      base = o.baseHeightMeters ?? 0,
-      angle = o.headingRadians ?? 0;
-    const x = o.xMeters + o.widthMeters / 2,
-      y = o.yMeters + o.heightMeters / 2;
-    if (type === 'platform-30' || type === 'cup-support')
-      fixed(x, y, base + rise / 2, o.widthMeters, o.heightMeters, rise, angle, 0, true);
-    if (type !== 'ramp-30' && type !== 'hill-30') continue;
-    const n = type === 'hill-30' ? 2 : 1,
-      depth = o.heightMeters / n;
-    for (let i = 0; i < n; i++) {
-      const tilt = (i === 0 ? 1 : -1) * Math.atan2(rise, depth);
-      const shift = (i + 0.5 - n / 2) * depth + 0.005 * Math.sin(tilt);
-      fixed(
-        x - Math.sin(angle) * shift,
-        y + Math.cos(angle) * shift,
-        base + rise / 2 - 0.005 * Math.cos(tilt),
-        o.widthMeters,
-        Math.hypot(depth, rise),
-        0.01,
-        angle,
-        tilt,
-        true,
-      );
-    }
+  for (const o of spatialObstacles(field.obstacles)) {
+    fixed(o.x, o.y, o.z, o.width, o.depth, o.height, o.angle, o.incline, o.road);
   }
   const materials: { mat: Material; mu: number; bounce: number }[] = [
     { mat: walls, mu: 0.45, bounce: 0.2 },
@@ -249,7 +213,7 @@ export function createSpatialPhysics(
   const bodies = [...field.bodies].sort(byId),
     balls = [...field.balls].sort(byId);
   for (const item of [...bodies, ...balls].sort(byId)) add(item);
-  const driveModel = buildDrive(source, model, engine, material(0.35, 0, 0));
+  const driveModel = buildDrive(source, model, engine, material(0.35, 0, 0), assembly);
   const { chassis, halfZ, axle, actuate, observe, updateFork } = driveModel;
   if (arm) engine.removeBody(chassis);
   function grounded(body: Body) {
@@ -393,6 +357,7 @@ export function createSpatialPhysics(
   const manipulator = arm ? armMechanism(engine, objects) : undefined;
   return {
     read: snapshot,
+    releaseIfSeparated: () => manipulator?.releaseIfSeparated() ?? false,
     setLift(angle: number) {
       if (model !== 'ev3' || !Number.isFinite(angle) || angle < 0 || angle > EV3_PARK)
         throw Error('Для мотора A задайте угол от 0 до 105°.');
@@ -407,27 +372,47 @@ export function createSpatialPhysics(
         Math.abs(to - from) > 600 * seconds + 1e-8
       )
         return;
-      const rad = ((from - 90) * Math.PI) / 180,
-        omega = ((to - from) * Math.PI) / (180 * seconds);
+      if (assembly && !assembly.pusher) return;
+      const actuator = assembly?.pusher;
+      const sign = actuator?.sign ?? 1;
+      const rad = (actuator?.yaw ?? 0) + (sign * ((from - 90) * Math.PI)) / 180,
+        omega = (sign * ((to - from) * Math.PI)) / (180 * seconds);
       for (const spec of balls) {
         const body = objects.get(spec.id)!;
         const point = chassis.pointToLocalFrame(body.position);
-        const dx = point.x - axle.x - 0.05924429438,
-          dy = point.y;
-        const reach = Math.min(0.07, Math.max(0, dx * Math.cos(rad) + dy * Math.sin(rad)));
+        const dx = point.x - axle.x - (actuator?.x ?? 0.05924429438),
+          dy = point.y - axle.y - (actuator?.y ?? 0);
+        const reach = Math.min(
+          actuator?.length ?? 0.07,
+          Math.max(0, dx * Math.cos(rad) + dy * Math.sin(rad)),
+        );
         const normal = vector(
           dx - reach * Math.cos(rad),
           dy - reach * Math.sin(rad),
-          point.z + halfZ - 0.092,
+          point.z - axle.z + halfZ - (actuator?.z ?? 0.092),
         );
         if (normal.length() > spec.radiusMeters + 0.004 || normal.normalize() === 0) continue;
         const n = chassis.vectorToWorldFrame(normal);
         const speed =
           omega * reach * (Math.cos(rad) * normal.y - Math.sin(rad) * normal.x) -
-          body.velocity.vsub(chassis.velocity).dot(n);
+          body.velocity.vsub(chassis.getVelocityAtWorldPoint(body.position, vector())).dot(n);
         if (speed > 0) {
           body.wakeUp();
-          body.applyImpulse(n.scale(body.mass * speed * (1 + spec.restitution)));
+          // Both bodies receive the same impulse at the contact. Account
+          // for the chassis' angular response and bound the servo torque.
+          const offset = body.position.vsub(chassis.position);
+          const arm = offset.cross(n);
+          const inverse =
+            body.invMass + chassis.invMass + arm.dot(chassis.invInertiaWorld.vmult(arm));
+          const lever = Math.abs(reach * (Math.cos(rad) * normal.y - Math.sin(rad) * normal.x));
+          const impulse = n.scale(
+            Math.min(
+              (speed * (1 + spec.restitution)) / inverse,
+              (0.18 * seconds) / Math.max(0.001, lever),
+            ),
+          );
+          body.applyImpulse(impulse);
+          chassis.applyImpulse(impulse.negate(), offset);
         }
       }
     },

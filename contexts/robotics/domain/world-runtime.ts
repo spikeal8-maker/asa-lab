@@ -11,6 +11,7 @@ import {
 } from './world.js';
 import { createSpatialPhysics } from './world-physics-spatial.js';
 export { createSpatialPhysics };
+export type { DriveAssembly, MassElement } from './studio-dynamics.js';
 import { createPlanckRoboticsPhysics } from './world-physics-planck.js';
 
 export interface RoboticsRuntime {
@@ -23,6 +24,7 @@ export interface RoboticsRuntime {
 export function createRoboticsRuntime(
   input: RoboticsWorldDocument,
   model?: import('./studio-actuators.js').StudioChassis,
+  assembly?: import('./studio-dynamics.js').DriveAssembly,
 ): RoboticsRuntime {
   const parsed = parseRoboticsWorldDocument(input);
   if (!parsed.ok) throw new Error(parsed.message);
@@ -39,7 +41,7 @@ export function createRoboticsRuntime(
     };
   const physics =
     world.physicsProfile === 'rigid-body-3d-v1'
-      ? createSpatialPhysics(world, model)
+      ? createSpatialPhysics(world, model, false, assembly)
       : createPlanckRoboticsPhysics(world, model);
   if (world.physicsProfile === 'rigid-body-3d-v1') state = { ...state, ...physics.read() };
   const complete = 'Завершены 40 секунд модельного времени. Для нового опыта нажмите «Сбросить».';
