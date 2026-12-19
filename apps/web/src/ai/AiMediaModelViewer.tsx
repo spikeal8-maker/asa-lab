@@ -85,12 +85,16 @@ function release(group: Group) {
 export default function AiMediaModelViewer({
   url,
   preview,
+  initialOpen = false,
 }: {
+  initialOpen?: boolean;
   url: string;
   preview: string | undefined;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle');
+  const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'failed'>(
+    initialOpen ? 'loading' : 'idle',
+  );
   const open = state === 'loading' || state === 'ready';
   useEffect(() => {
     const slot = host.current;
@@ -163,12 +167,22 @@ export default function AiMediaModelViewer({
       ) : preview ? (
         <img src={preview} alt="Предпросмотр 3D-модели" referrerPolicy="no-referrer" />
       ) : null}
+      {state === 'loading' ? (
+        <span role="status" className="ai-mesh-loading">
+          Загружаю 3D-модель…
+        </span>
+      ) : null}
       {state === 'idle' ? (
         <button type="button" onClick={() => setState('loading')}>
           Смотреть в 3D
         </button>
       ) : state === 'failed' ? (
-        <p role="status">Встроенный просмотр недоступен. Откройте файл модели.</p>
+        <>
+          <p role="status">Встроенный просмотр недоступен. Откройте файл модели.</p>
+          <button type="button" onClick={() => setState('loading')}>
+            Повторить просмотр
+          </button>
+        </>
       ) : (
         <button type="button" onClick={() => setState('idle')}>
           {state === 'loading' ? 'Отменить загрузку' : 'Свернуть 3D'}

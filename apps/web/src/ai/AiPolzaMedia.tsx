@@ -1,3 +1,4 @@
+import { mediaOrder } from './ai-media-intent';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createAiScopeCall } from './ai-scope-api';
 import { AiImageIntent } from './AiImageIntent';
@@ -89,10 +90,21 @@ function normalizedSettings(m: Model, settings: Settings = {}) {
   }
   return valid;
 }
-export function useChatMedia(call: Call, thread: string | null, draft: string) {
+export function useChatMedia(
+  call: Call,
+  thread: string | null,
+  draft: string,
+  auto = false,
+  localImages = false,
+) {
   const [models, setModels] = useState<Model[]>([]);
   const [data, setData] = useState<{ thread: string; items: Entry[] } | null>(null);
-  const [form, setForm] = useState<Form | null>(null);
+  const [selection, setForm] = useState<Form | null>(null);
+  const [dismissed, setDismissed] = useState(false);
+  useEffect(() => {
+    if (!draft.trim()) setDismissed(false);
+  }, [draft]);
+  const [newMesh, setNewMesh] = useState<string | null>(null);
   const [pending, setPending] = useState<Entry | null>(null);
   const submitting = pending !== null;
   const [issue, setIssue] = useState('');
@@ -123,6 +135,7 @@ export function useChatMedia(call: Call, thread: string | null, draft: string) {
   }, [call]);
   useEffect(() => {
     setModels([]);
+    setNewMesh(null);
     setData(null);
     setForm(null);
     receipt.current = null;
@@ -179,6 +192,9 @@ export function useChatMedia(call: Call, thread: string | null, draft: string) {
     return () => clearTimeout(timer);
   }, [job, paused, thread]);
 
+  const form: Form | null =
+    selection ??
+    (auto && !dismissed ? (mediaOrder(draft, models, items, localImages) ?? null) : null);
   const active = models.find((m) => m.id === form?.model);
   const photos = items.filter((i) => i.kind === 'image' && i.url && i.status === 'completed');
   const fromImage = !!active && active.source !== 'prompt';
@@ -227,9 +243,10 @@ export function useChatMedia(call: Call, thread: string | null, draft: string) {
       return;
     }
     const compatible = entry?.kind === m.kind;
+    const last = items.filter((i) => i.model === m.id && i.status === 'completed').at(-1);
     setForm({
       model: m.id,
-      settings: normalizedSettings(m, compatible ? entry.settings : {}),
+      settings: normalizedSettings(m, compatible ? entry.settings : last?.settings),
       sourceId:
         m.source !== 'prompt'
           ? (sourceId ?? entry?.sourceId ?? photos.at(-1)?.requestId)
@@ -243,6 +260,7 @@ export function useChatMedia(call: Call, thread: string | null, draft: string) {
     });
   }
   function clear() {
+    setDismissed(!!draft.trim());
     setForm(null);
     setIssue('');
   }
@@ -291,11 +309,16 @@ export function useChatMedia(call: Call, thread: string | null, draft: string) {
       }
       serial.current++;
       setData({ thread: id, items: r.data });
-      setForm({
-        model: active.id,
-        settings,
-        ...(fromImage && source ? { sourceId: source.requestId } : {}),
-      });
+      if (active.kind === '3d') setNewMesh(requestId);
+      setForm(
+        !selection
+          ? null
+          : {
+              model: active.id,
+              settings,
+              ...(fromImage && source ? { sourceId: source.requestId } : {}),
+            },
+      );
       receipt.current = null;
       setPaused(false);
       submitted(id);
@@ -331,6 +354,7 @@ export function useChatMedia(call: Call, thread: string | null, draft: string) {
     parent,
     submit,
     submitting,
+    newMesh,
     pending,
     issue,
     warning,
@@ -441,17 +465,20 @@ export function MediaSettings({
     </button>
   ) : null;
   if (m?.kind === 'image') {
-    const { choices, value } = mediaImageSizes(m.options ?? [], form.settings);
+    const { choices, value, formats, ratio, resize, reshape } = mediaImageSizes(
+      m.options ?? [],
+      form.settings,
+    );
     return (
       <div className="chat-image-context">
         <AiImageIntent
           options={choices}
           value={value}
           disabled={disabled}
-          onSize={(id) => {
-            const choice = choices.find((c) => c.value === id);
-            if (choice) setForm({ ...form, settings: choice.settings });
-          }}
+          formats={formats}
+          ratio={ratio}
+          onSize={(id) => setForm({ ...form, settings: resize(id) })}
+          onFormat={(id) => setForm({ ...form, settings: reshape(id) })}
           close={close}
         />
         {revision}
@@ -587,7 +614,12 @@ export function MediaResult({
             />
           ) : (
             <Suspense fallback={<p role="status">Загрузка модели…</p>}>
-              <ModelViewer url={url} preview={item.preview} />
+              <ModelViewer
+                key={url}
+                url={url}
+                preview={item.preview}
+                initialOpen={media.newMesh === requestId}
+              />
             </Suspense>
           )
         ) : (

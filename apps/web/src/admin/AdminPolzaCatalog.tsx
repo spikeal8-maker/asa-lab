@@ -228,10 +228,7 @@ export function AdminPolzaCatalog({
                 />{' '}
                 Разрешить в чате · {GROUP_TABS[kind]}
               </label>
-              <small>
-                Платно по тарифу Polza. Действует общий часовой лимит. Выберите модели ниже и
-                сохраните.
-              </small>
+              <small>Действуют тариф Polza и общий часовой лимит.</small>
             </div>
           ) : null}
           <div className="asa-polza-catalog-filters">
@@ -242,10 +239,10 @@ export function AdminPolzaCatalog({
                 aria-label="Поиск моделей Polza"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Название или ID модели"
+                placeholder="Название или ID"
               />
             </label>
-            <span>{shown.length} моделей</span>
+            <span>Найдено {shown.length}</span>
           </div>
           {!catalog.credentialCurrent ? (
             <p className="asa-ai-integration-note">Обновите каталог для сохранённого ключа.</p>

@@ -350,6 +350,7 @@ export function buildAiTextRequest(
   stream: boolean,
   images: readonly string[] = [],
   fileOutputTokens?: number,
+  responseTokens?: number,
 ): { url: string; body: Record<string, unknown> } {
   const descriptor = modelEntries().find((candidate) => candidate.id === model);
   if (!descriptor || descriptor.provider !== provider) {
@@ -370,7 +371,9 @@ export function buildAiTextRequest(
       ? fileOutputTokens
       : AI_MAX_OUTPUT_TOKENS;
   const output = Math.min(
-    ceiling,
+    responseTokens === undefined
+      ? ceiling
+      : Math.min(responseTokens, fileOutputTokens === undefined ? Infinity : ceiling),
     'maxOutputTokens' in descriptor ? descriptor.maxOutputTokens : AI_MAX_OUTPUT_TOKENS,
   );
   let lastUser = context.length - 1;

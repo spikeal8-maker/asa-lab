@@ -160,11 +160,25 @@ export function validPolicyInput(raw: unknown): AiGenerationPolicyUpdate {
           typeof m.id !== 'string' ||
           !/^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/.test(m.id) ||
           typeof m.eligible !== 'boolean' ||
+          (m.mediaAssistant !== undefined && typeof m.mediaAssistant !== 'boolean') ||
+          (m.contextTokens !== undefined &&
+            (!Number.isSafeInteger(m.contextTokens) ||
+              m.contextTokens < 2048 ||
+              m.contextTokens > 1048576)) ||
+          (m.responseTokens !== undefined &&
+            (!Number.isSafeInteger(m.responseTokens) ||
+              m.responseTokens < 1 ||
+              m.responseTokens > 32768 ||
+              (m.contextTokens !== undefined && m.responseTokens >= m.contextTokens))) ||
           !Number.isSafeInteger(m.order) ||
           Math.abs(m.order) > 1000000,
       ))
   )
-    throw new AiPolicyError('ai_policy_invalid', 400, 'Проверьте доступность и порядок моделей.');
+    throw new AiPolicyError(
+      'ai_policy_invalid',
+      400,
+      'Проверьте порядок моделей и лимиты. Ответ должен быть меньше контекстного окна.',
+    );
   if (
     v.providerOrder !== undefined &&
     (!v.providerOrder ||

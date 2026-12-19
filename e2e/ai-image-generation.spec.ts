@@ -821,6 +821,8 @@ test('image tab never widens the mobile viewport during keyboard navigation', as
     'aria-selected',
     'true',
   );
+  await page.keyboard.press('ArrowLeft'); // Звук
+  await page.keyboard.press('ArrowLeft'); // 3D-модели
   await page.keyboard.press('ArrowLeft'); // Видео
   await page.keyboard.press('ArrowLeft'); // Изображения
   await expect(page.getByRole('tab', { name: 'Изображения', exact: true })).toHaveAttribute(

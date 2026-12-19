@@ -24,12 +24,16 @@ async function adminFixture(page: Page) {
   let conflict = false;
   const polzaWrites: Record<string, unknown>[] = [];
   let polzaCatalogReady = false;
+  let mediaKinds: string[] = [];
   const polzaModels = [
     ['chat', 'Polza Text'],
     ['image', 'Polza Image'],
     ['stt', 'Polza Speech'],
     ['video', 'Polza Video'],
+    ['3d', 'Mesh Test'],
+    ['audio', 'Sound Test'],
   ].map(([kind, label]) => ({
+    media: kind === 'chat' || kind === 'stt' ? null : { source: 'prompt', limit: 3000 },
     id: 'polza/fixture/' + kind,
     upstream: 'fixture/' + kind,
     label,
@@ -177,10 +181,12 @@ async function adminFixture(page: Page) {
         polza = { ...polza, textConfigurationVersion: polza.textConfigurationVersion + 1 };
       }
       if (request.method() === 'PUT') {
+        mediaKinds = request.postDataJSON().mediaKinds ?? mediaKinds;
         const { ids } = request.postDataJSON() as { ids: string[] };
         for (const model of polzaModels) model.selected = ids.includes(model.id);
       }
       return json({
+        mediaKinds,
         version: polzaCatalogReady ? 2 : 1,
         checkedAt: polzaCatalogReady ? '2026-10-29T00:02:01.000Z' : null,
         credentialCurrent: polzaCatalogReady,
@@ -357,8 +363,22 @@ for (const width of [1440, 1024, 390, 320]) {
       'Инструменты',
       'Изображения',
       'Видео',
+      '3D-модели',
+      'Звук',
       'Транскрибация',
     ]);
+    const boxes = await page.locator('.asa-ai-admin-tabs [role="tab"]').evaluateAll((items) =>
+      items.map((item) => {
+        const { top, height, width } = item.getBoundingClientRect();
+        return { top, height, width };
+      }),
+    );
+    expect(
+      boxes.every(
+        ({ height, top, width }) =>
+          width >= 44 && height >= 44 && Math.abs(top - boxes[0]!.top) <= 1,
+      ),
+    ).toBe(true);
     await page.getByRole('tab', { name: 'Системный промпт', exact: true }).click();
     const guideLink = page.getByRole('button', {
       name: 'Как работают промпт, переменные и инструменты',
@@ -443,6 +463,23 @@ for (const width of [1440, 1024, 390, 320]) {
     await expect(cloudVisibility).not.toBeChecked();
     await cloudVisibility.check();
     await expect(cloudEligibility).toHaveCount(0);
+    const modelLimits = page
+      .locator('.asa-ai-policy-model-row')
+      .filter({ has: cloudVisibility })
+      .getByRole('button', { name: /Контекст и ответ/ });
+    await modelLimits.click();
+    await page.getByLabel('Контекст, токенов', { exact: true }).fill('16384');
+    await page.getByLabel('Ответ, токенов', { exact: true }).fill('16384');
+    await expect(page.getByText(/Контекст от 2/)).toBeVisible();
+    await page.getByLabel('Ответ, токенов', { exact: true }).fill('4096');
+    await page.getByLabel('Медиа по запросу').uncheck();
+    await noOverflow(page);
+    await normalView(page);
+    await page.screenshot({
+      path: testInfo.outputPath('limits-' + width + '.png'),
+      fullPage: true,
+    });
+    await modelLimits.click();
     await page.getByRole('combobox', { name: 'Модель по умолчанию' }).selectOption('gpt-6-luna');
     await page
       .getByRole('checkbox', { name: 'Показывать пользователям: DeepSeek Flash', exact: true })
@@ -455,6 +492,14 @@ for (const width of [1440, 1024, 390, 320]) {
       page.getByText('Настройки сохранены. Запрос к модели не выполнялся.'),
     ).toBeVisible();
     expect(fixture.writes[3]).toMatchObject({
+      modelPreferences: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'gpt-6-luna',
+          contextTokens: 16384,
+          responseTokens: 4096,
+          mediaAssistant: false,
+        }),
+      ]),
       defaultModel: 'gpt-6-luna',
       allowedModels: ['gpt-6-luna'],
       configurationVersion: 6,
@@ -549,6 +594,12 @@ test('AI section tabs support arrow, Home and End keyboard navigation', async ({
   await expect(transcription).toBeFocused();
   await expect(transcription).toHaveAttribute('aria-selected', 'true');
   await transcription.press('ArrowLeft');
+  for (const name of ['Звук', '3D-модели']) {
+    const tab = page.getByRole('tab', { name, exact: true });
+    await expect(tab).toBeFocused();
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    await tab.press('ArrowLeft');
+  }
   const video = page.getByRole('tab', { name: 'Видео', exact: true });
   await expect(video).toBeFocused();
   await expect(video).toHaveAttribute('aria-selected', 'true');
@@ -624,6 +675,15 @@ test('Polza admin connection and transcription stay compact on desktop and mobil
   await page.getByRole('button', { name: 'Сохранить выбор моделей' }).click();
   await expect(page.getByText('Выбор моделей сохранён.')).toBeVisible();
 
+  await page.getByRole('tab', { name: '3D-модели', exact: true }).click();
+  await page.getByRole('checkbox', { name: 'Выбрать: Mesh Test' }).check();
+  await page.getByRole('checkbox', { name: /Разрешить в чате · 3D/ }).check();
+  await page.getByRole('button', { name: 'Сохранить выбор моделей' }).click();
+  await expect(page.getByText('Выбор моделей сохранён.')).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('checkbox', { name: /Разрешить в чате · 3D/ })).toBeChecked();
+  await normalView(page);
+  await page.screenshot({ path: test.info().outputPath('admin-3d.png'), fullPage: true });
   for (const [tab, model] of [
     ['Изображения', 'Polza Image'],
     ['Видео', 'Polza Video'],
