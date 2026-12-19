@@ -400,6 +400,48 @@ describe('one early elapsed optical phase', () => {
     },
   );
 
+  it('protects a late first paint when two quick refreshes follow a missed Blockly frame', () => {
+    const presenter = withDarkFrame();
+    const push = (samples: ElectronicsLedTemporalSample[], wall: number) => {
+      const observation = accepted(
+        samples[0]!.atMicroseconds,
+        samples.at(-1)!.atMicroseconds,
+        samples,
+      );
+      presenter.accept(solved(observation), observation, wall);
+    };
+    const raf = (wall: number) => {
+      const frame = presenter.prepareFrame(wall);
+      if (frame) expect(presenter.acknowledgeFrame(frame, wall)).toBe(true);
+      return frame;
+    };
+    // Measured model edges relative to 300 ms, wall clock relative to its
+    // corresponding epoch. The light and D13 use the same acknowledged vector.
+    push([point(0, 0), point(36, 80), point(100, 80)], 3100);
+    expect(raf(12000)?.brightness.get('led')).toBe(80);
+    push([point(100, 80), point(25100, 80)], 48200);
+    raf(59800);
+    push([point(25100, 80), point(50038, 0), point(50100, 0)], 75200);
+    push([point(50100, 0), point(75100, 0)], 88600);
+    expect(raf(102000)?.brightness.get('led')).toBe(0);
+    push([point(75100, 0), point(100041, 80), point(100100, 80)], 110500);
+    raf(118300);
+    expect(raf(131900)?.brightness.get('led')).toBe(80);
+    raf(152700);
+    push([point(100100, 80), point(125100, 80)], 154700);
+    raf(169500);
+    push([point(125100, 80), point(150043, 0), point(150100, 0)], 171800);
+    // The first actual refresh arrived 20.8 ms after commit. At the next
+    // proposed change only 24.7 ms have elapsed since that refresh.
+    expect(presenter.prepareElapsedFrame(171800)).toBeNull();
+    expect(raf(177400)).toBeNull();
+    expect(presenter.arduinoLStates().get('uno')).toBe(true);
+    push([point(150100, 0), point(175100, 0)], 189400);
+    expect(raf(193400)?.brightness.get('led')).toBe(0);
+    expect(presenter.arduinoLStates().get('uno')).toBe(false);
+    expect(presenter.reanchorCount).toBe(0);
+  });
+
   it('defers an early LED/L offer after a late native commit until the next paint', () => {
     const presenter = withDarkFrame();
     const observation = accepted(0, 85_000, [

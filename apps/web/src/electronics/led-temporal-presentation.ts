@@ -825,8 +825,16 @@ export class LedTemporalPresentation {
     // the DOM before its first display opportunity. For long phases the first
     // actual RAF provides a lower bound on how long the phase has been visible.
     const established = sinceCommit >= ELECTRONICS_CLASSROOM_LOOKAHEAD_MICROSECONDS;
+    // A delayed first refresh can consume an entire display interval after
+    // a commit. Once a subsequent refresh is available, use that observed
+    // start for both publication paths. Never defer the first refresh itself.
+    const missedRefresh =
+      this.opticalTransitions === 2 &&
+      this.firstRafAfterCommit !== null &&
+      this.firstRafAfterCommit < wall &&
+      this.firstRafAfterCommit - this.distinctCommitWallMicroseconds > FAST_PHASE_MICROSECONDS;
     const elapsed =
-      (path === 'raf' ? this.i === this.elapsedAckSlot : established) &&
+      (missedRefresh || (path === 'raf' ? this.i === this.elapsedAckSlot : established)) &&
       this.firstRafAfterCommit !== null
         ? wall - this.firstRafAfterCommit
         : sinceCommit;
