@@ -118,6 +118,12 @@ test('Settings saves real monthly limits; a complete admitted answer crosses the
     const budgets = page.getByRole('region', { name: 'Месячные лимиты токенов' });
     await expect(budgets.getByRole('button', { name: 'Сохранить лимиты токенов' })).toBeVisible();
     const row = budgets.locator('.asa-ai-policy-model-row[data-model="ollama-local"]');
+    async function openModelLimits() {
+      const toggle = row.getByRole('button', { name: /Контекст и ответ/ });
+      await expect(toggle).toBeVisible();
+      if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+      await expect(row.getByRole('textbox', { name: 'Общий лимит ollama-local' })).toBeVisible();
+    }
     // Evidence is from native product CSS, never injected screenshot styles.
     async function capture(state: string, widths = [1440, 1024, 390, 320]) {
       for (const width of widths) {
@@ -125,9 +131,7 @@ test('Settings saves real monthly limits; a complete admitted answer crosses the
         for (const colorScheme of ['light', 'dark'] as const) {
           await page.setViewportSize({ width, height: width <= 390 ? 844 : 900 });
           await page.emulateMedia({ colorScheme });
-          await expect(row).toBeVisible();
-          const toggle = row.getByRole('button', { name: /Контекст и ответ/ });
-          if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+          await openModelLimits();
           const fieldsFit = await row.getByRole('textbox').evaluateAll(
             (fields) =>
               fields.length === 2 &&
@@ -246,7 +250,7 @@ test('Settings saves real monthly limits; a complete admitted answer crosses the
         expect(calls).toHaveLength(1);
       }
       await page.goto('/#/admin/ai?section=settings');
-      await expect(row).toBeVisible();
+      await openModelLimits();
     }
     await capture('before-limits');
     await checkChatAccountingHidden();
@@ -271,6 +275,7 @@ test('Settings saves real monthly limits; a complete admitted answer crosses the
       expect(BigInt(pending.models[0].held)).toBeGreaterThan(0n);
       expect(pending.models[0].used).toBe('0');
       await page.reload();
+      await openModelLimits();
       await row.getByRole('button', { name: /^Подробнее о расходе / }).click();
       await expect(
         page.getByRole('tooltip').getByText('Резерв: ' + pending.models[0].held, { exact: false }),
@@ -305,6 +310,7 @@ test('Settings saves real monthly limits; a complete admitted answer crosses the
     });
     expect(JSON.stringify(own)).not.toContain('globalLimit');
     await page.reload();
+    await openModelLimits();
     await test.info().attach('budget-accounting-evidence', {
       body: JSON.stringify({
         inference:
