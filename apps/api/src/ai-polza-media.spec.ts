@@ -94,14 +94,20 @@ describe('Polza media', () => {
             output_modalities: [type === 'tts' ? 'audio' : 'music'],
           },
           endpoints: ['/api/v1/media'],
-          parameters: { prompt: { required: true }, voice: { values: ['alex', 'anna'] } },
+          parameters: {
+            prompt: { required: true },
+            voice: { values: ['alex', 'anna'], default: 'anna' },
+          },
         },
       ],
     })[0]!;
     expect(model.kind).toBe('audio');
+    const automatic = mediaRequest({ ...model, selected: true }, 'Привет');
+    expect(automatic.async).toBe(type !== 'tts');
+    expect(automatic.input.voice).toBe(type === 'tts' ? 'anna' : undefined);
     expect(
-      mediaRequest({ ...model, selected: true }, 'Привет', undefined, { voice: 'anna' }).input,
-    ).toEqual({ voice: 'anna', prompt: 'Привет' });
+      mediaRequest({ ...model, selected: true }, 'Привет', undefined, { voice: 'alex' }).input,
+    ).toEqual({ voice: 'alex', prompt: 'Привет' });
     expect(
       mediaResult(
         { status: 'completed', data: { audio_url: 'https://example.org/music.mp3' } },
@@ -208,4 +214,23 @@ describe('Polza media', () => {
     expect(result.status).toBe('failed');
     expect(result.reason).not.toContain('secret');
   });
+});
+
+it('decodes bounded inline TTS recordings without accepting another kind or arbitrary content', () => {
+  const bytes = Buffer.from('ID3\\x04test');
+  const response = {
+    status: 'completed',
+    data: [{ type: 'audio', content_type: 'audio/mpeg', b64_json: bytes.toString('base64') }],
+  };
+  expect(mediaResult(response, 'audio')).toEqual({ status: 'completed', recording: bytes });
+  expect(() => mediaResult(response, 'image')).toThrow();
+  expect(() =>
+    mediaResult(
+      {
+        status: 'completed',
+        data: { type: 'audio', audio: Buffer.from('<html>').toString('base64') },
+      },
+      'audio',
+    ),
+  ).toThrow();
 });

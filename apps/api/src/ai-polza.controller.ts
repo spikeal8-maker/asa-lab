@@ -139,6 +139,11 @@ export class AiSttController {
   mediaHistory(@Req() req: FastifyRequest, @Param('thread') thread: string) {
     return safe(async () => this.polza.mediaHistory((await this.owner(req)).owner, thread));
   }
+  @Get('threads/:thread/media/:id/recording')
+  @Header('Cache-Control', 'private, no-store')
+  recording(@Req() req: FastifyRequest, @Param('thread') thread: string, @Param('id') id: string) {
+    return safe(async () => this.polza.recording((await this.owner(req)).owner, thread, id));
+  }
   @Post('threads/:thread/media')
   @HttpCode(200)
   @Header('Cache-Control', 'private, no-store')

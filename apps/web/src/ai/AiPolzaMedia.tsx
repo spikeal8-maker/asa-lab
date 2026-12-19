@@ -218,22 +218,25 @@ export function useChatMedia(
         )
       : undefined;
   const limit = active
-    ? active.limit - (parent ? parent.prompt.length + '\nИзменение: '.length : 0)
+    ? active.limit -
+      (parent && active.kind !== 'image' ? parent.prompt.length + '\nИзменение: '.length : 0)
     : 3000;
   const busy = job && Date.now() - Date.parse(job.createdAt) < 30 * 60_000;
   const warning = !form
     ? ''
     : !active
       ? 'Модель отключена. Выберите другую.'
-      : busy
-        ? 'Дождитесь завершения генерации.'
-        : fromImage && !source
-          ? 'Выберите готовое изображение из этого чата.'
-          : fromImage && draft.trim()
-            ? 'Эта модель принимает только изображение. Уберите текст или выберите другую модель.'
-            : draft.trim().length > limit
-              ? 'Описание слишком длинное. Лимит с учётом правок — ' + active.limit + ' символов.'
-              : '';
+      : parent?.kind === 'image' && !active.images
+        ? 'Для правки выберите модель, которая принимает исходное фото.'
+        : busy
+          ? 'Дождитесь завершения генерации.'
+          : fromImage && !source
+            ? 'Выберите готовое изображение из этого чата.'
+            : fromImage && draft.trim()
+              ? 'Эта модель принимает только изображение. Уберите текст или выберите другую модель.'
+              : draft.trim().length > limit
+                ? 'Описание слишком длинное. Лимит с учётом правок — ' + active.limit + ' символов.'
+                : '';
   const canSend = !!active && !warning && (fromImage || !!draft.trim());
   function choose(id: string, entry?: Entry, sourceId?: string) {
     setIssue('');
@@ -338,6 +341,8 @@ export function useChatMedia(
       .map((m) => ({ value: m.id, label: m.label + (m.source !== 'prompt' ? ' · по фото' : '') }));
   }
   return {
+    call,
+    thread,
     models,
     items,
     form,
@@ -566,7 +571,11 @@ export function MediaResult({
   select,
   repeat,
 }: Props & { item: Entry; repeat: (i: Entry) => void }) {
-  const { status, url, kind, requestId } = item;
+  const { status, kind, requestId } = item;
+  const [recording, setRecording] = useState<string>();
+  const { call, thread } = media;
+  const inline = kind === 'audio' && status === 'completed' && !item.url;
+  const url = item.url ?? (inline ? recording : undefined);
   const model = media.models.find((m) => m.id === item.model);
   const active = status === 'processing' || status === 'submitting';
   const details =
@@ -576,6 +585,38 @@ export function MediaResult({
     }) ?? [];
   const title = [titles[kind], display(item.label), ...details].join(' · ');
   const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!inline || !thread) return;
+    let live = true;
+    let objectUrl: string | undefined;
+    setRecording(undefined);
+    setFailed(false);
+    const controller = new AbortController();
+    void call<{ mime: string; base64: string }>(
+      path(thread) + '/' + encodeURIComponent(requestId) + '/recording',
+      { signal: controller.signal },
+    )
+      .then((r) => {
+        if (!live) return;
+        if (!r.ok || !['audio/wav', 'audio/ogg', 'audio/mpeg', 'audio/flac'].includes(r.data.mime))
+          throw Error('Invalid audio');
+        const bytes = Uint8Array.from(atob(r.data.base64), (ch) => ch.charCodeAt(0));
+        objectUrl = URL.createObjectURL(new Blob([bytes], { type: r.data.mime }));
+        setRecording(objectUrl);
+      })
+      .catch(() => {
+        if (live) setFailed(true);
+      });
+    return () => {
+      live = false;
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [call, thread, requestId, inline]);
+  const editor =
+    kind === 'image' && !model?.images
+      ? media.models.find((m) => m.kind === 'image' && m.images && m.source === 'prompt')
+      : model;
   const mesh = media.models.find((m) => m.kind === '3d' && m.source !== 'prompt');
   return (
     <article className="chat-turn chat-turn-assistant">
@@ -591,6 +632,10 @@ export function MediaResult({
             mediaKind={kind}
             aspectRatio={previewRatio(kind, item.settings ?? {})}
           />
+        ) : inline && !url ? (
+          failed ? null : (
+            <p role="status">Загружаем запись…</p>
+          )
         ) : status === 'completed' && url ? (
           kind === 'image' ? (
             <GeneratedImagePreview url={url} onError={() => setFailed(true)} />
@@ -631,7 +676,13 @@ export function MediaResult({
                 : 'Не удалось завершить генерацию.'}
           </p>
         )}
-        {failed ? <p role="status">Предпросмотр недоступен. Попробуйте открыть файл.</p> : null}
+        {failed ? (
+          <p role="status">
+            {inline
+              ? 'Не удалось воспроизвести запись. Обновите чат.'
+              : 'Предпросмотр недоступен. Попробуйте открыть файл.'}
+          </p>
+        ) : null}
         <figcaption className="ai-generated-image-footer">
           <span className="ai-generated-image-actions">
             {active && item !== media.pending ? (
@@ -669,8 +720,8 @@ export function MediaResult({
               </button>
             ) : null}
           </span>
-          {url && model?.source === 'prompt' && !model.speech && item.prompt ? (
-            <button type="button" disabled={disabled} onClick={() => select(model.id, item)}>
+          {url && editor?.source === 'prompt' && !editor.speech && item.prompt ? (
+            <button type="button" disabled={disabled} onClick={() => select(editor.id, item)}>
               <AiChatIcon name="edit" size={15} />
               Изменить
             </button>

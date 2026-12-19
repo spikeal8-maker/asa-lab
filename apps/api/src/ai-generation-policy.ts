@@ -105,6 +105,8 @@ export interface PolicyRow {
   localEnabled?: boolean;
   llamaCppModel?: string | null;
   llamaCppEnabled?: boolean;
+  catalogRefreshHours?: number;
+  defaultLimits?: Pick<AiModelPreference, 'contextTokens' | 'responseTokens'>;
   modelPreferences?: AiModelPreference[];
   providerOrder?: Record<string, number>;
   observations?: AiCatalogObservation[];
@@ -119,11 +121,14 @@ export function validPolicyInput(raw: unknown): AiGenerationPolicyUpdate {
     'defaultModel',
     'allowedModels',
     'requestId',
+    'catalogRefreshHours',
+    'defaultLimits',
     'modelPreferences',
     'providerOrder',
   ];
   if (
     Object.keys(v).some((k) => !keys.includes(k)) ||
+    (v.catalogRefreshHours !== undefined && ![0, 1, 6, 24].includes(v.catalogRefreshHours)) ||
     !Number.isSafeInteger(v.configurationVersion) ||
     v.configurationVersion < 1 ||
     typeof v.systemPrompt !== 'string' ||
@@ -148,6 +153,24 @@ export function validPolicyInput(raw: unknown): AiGenerationPolicyUpdate {
       400,
       'Проверьте промпт, разрешённые модели и модель по умолчанию.',
     );
+  const defaults = v.defaultLimits;
+  if (
+    defaults !== undefined &&
+    (!defaults ||
+      typeof defaults !== 'object' ||
+      Array.isArray(defaults) ||
+      Object.keys(defaults).some((k) => !['contextTokens', 'responseTokens'].includes(k)) ||
+      (defaults.contextTokens !== undefined &&
+        (!Number.isSafeInteger(defaults.contextTokens) ||
+          defaults.contextTokens < 2048 ||
+          defaults.contextTokens > 1048576)) ||
+      (defaults.responseTokens !== undefined &&
+        (!Number.isSafeInteger(defaults.responseTokens) ||
+          defaults.responseTokens < 1 ||
+          defaults.responseTokens > 32768 ||
+          defaults.responseTokens >= (defaults.contextTokens ?? Infinity))))
+  )
+    throw new AiPolicyError('ai_policy_invalid', 400, 'Проверьте общие лимиты контекста и ответа.');
   const preferences = v.modelPreferences;
   if (
     preferences !== undefined &&
@@ -378,6 +401,8 @@ export class AiGenerationPolicyStore {
       defaultModel: row.defaultModel,
       allowedModels: row.allowedModels,
       variables: AI_PROMPT_VARIABLES,
+      catalogRefreshHours: row.catalogRefreshHours ?? 6,
+      defaultLimits: row.defaultLimits ?? {},
       modelPreferences: row.modelPreferences ?? [],
       providerOrder: row.providerOrder ?? {},
       observations: row.observations ?? [],

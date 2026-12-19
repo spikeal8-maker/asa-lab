@@ -272,7 +272,8 @@ it('shows only configured providers, reorders tied visible rows and saves checkb
   expect(
     host.querySelector('[aria-label="Показывать пользователям: Gemma 4 31B · Ollama Cloud"]'),
   ).not.toBeNull();
-  expect(host.querySelectorAll('input[type=number]')).toHaveLength(0);
+  expect(host.querySelectorAll('.ai-default-limits input[type=number]')).toHaveLength(2);
+  expect(host.querySelectorAll('.asa-ai-policy-model-row input[type=number]')).toHaveLength(0);
   const click = async (label: string) =>
     act(async () => host.querySelector<HTMLButtonElement>('[aria-label="' + label + '"]')!.click());
   await click('Поднять модель DeepSeek Pro');

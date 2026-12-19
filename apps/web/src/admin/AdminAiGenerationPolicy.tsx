@@ -79,6 +79,10 @@ export function AdminAiGenerationPolicy({
   const [systemPrompt, setSystemPrompt] = useState('');
   const [allowedModels, setAllowedModels] = useState<readonly string[]>([]);
   const [defaultModel, setDefaultModel] = useState<string | null>(null);
+  const [defaultLimits, setDefaultLimits] = useState<
+    NonNullable<AiGenerationPolicy['defaultLimits']>
+  >({});
+  const [catalogRefreshHours, setCatalogRefreshHours] = useState(6);
   const [limitsFor, setLimitsFor] = useState<string | null>(null);
   const [modelPreferences, setModelPreferences] = useState<
     NonNullable<AiGenerationPolicy['modelPreferences']>
@@ -105,6 +109,8 @@ export function AdminAiGenerationPolicy({
     setSystemPrompt(data.systemPrompt);
     setAllowedModels(data.allowedModels);
     setDefaultModel(data.defaultModel);
+    setDefaultLimits(data.defaultLimits ?? {});
+    setCatalogRefreshHours(data.catalogRefreshHours ?? 6);
     setModelPreferences(data.modelPreferences ?? []);
     setProviderOrder(data.providerOrder ?? {});
     setConflict(false);
@@ -169,6 +175,9 @@ export function AdminAiGenerationPolicy({
       systemPrompt !== config.systemPrompt ||
       defaultModel !== config.defaultModel ||
       JSON.stringify(allowedModels) !== JSON.stringify(config.allowedModels) ||
+      catalogRefreshHours !== (config.catalogRefreshHours ?? 6) ||
+      defaultLimits.contextTokens !== config.defaultLimits?.contextTokens ||
+      defaultLimits.responseTokens !== config.defaultLimits?.responseTokens ||
       JSON.stringify(modelPreferences) !== JSON.stringify(config.modelPreferences ?? []) ||
       JSON.stringify(providerOrder) !== JSON.stringify(config.providerOrder ?? {}));
   useEffect(() => {
@@ -194,7 +203,7 @@ export function AdminAiGenerationPolicy({
           model.selectable &&
           (modelPreferences.find((p) => p.id === model.id)?.eligible ?? model.eligible ?? true),
       ));
-  const invalidLimits = modelPreferences.some(
+  const invalidLimits = [defaultLimits, ...modelPreferences].some(
     (p) =>
       (p.contextTokens !== undefined &&
         (!Number.isInteger(p.contextTokens) ||
@@ -248,6 +257,12 @@ export function AdminAiGenerationPolicy({
           defaultModel,
           allowedModels,
           modelPreferences,
+          ...(config.defaultLimits !== undefined || Object.keys(defaultLimits).length
+            ? { defaultLimits }
+            : {}),
+          ...(config.catalogRefreshHours !== undefined || catalogRefreshHours !== 6
+            ? { catalogRefreshHours }
+            : {}),
           providerOrder,
         };
     const signature = JSON.stringify(fields);
@@ -739,6 +754,81 @@ export function AdminAiGenerationPolicy({
                   </select>
                 </label>
               ) : null}
+              {section === 'settings' ? (
+                <div className="ai-global-controls">
+                  <div className="ai-default-limits" role="group" aria-label="Общие лимиты">
+                    <div>
+                      <strong>Общие лимиты</strong>
+                      <InfoHint label="Об общих лимитах">
+                        <p>
+                          Токены на один запрос для всех текстовых моделей. Контекст включает
+                          историю, инструкции, инструменты и ответ. Пустое поле оставляет предел
+                          модели и подключения. У модели можно задать более низкий предел.
+                        </p>
+                      </InfoHint>
+                    </div>
+                    {(['contextTokens', 'responseTokens'] as const).map((field) => (
+                      <label key={field}>
+                        <span>{field === 'contextTokens' ? 'Контекст' : 'Ответ'} · токенов</span>
+                        <input
+                          type="number"
+                          aria-label={
+                            field === 'contextTokens'
+                              ? 'Общий контекст, токенов'
+                              : 'Общий ответ, токенов'
+                          }
+                          inputMode="numeric"
+                          placeholder="Провайдер"
+                          min={field === 'contextTokens' ? 2048 : 1}
+                          max={field === 'contextTokens' ? 1048576 : 32768}
+                          disabled={busy}
+                          value={defaultLimits[field] ?? ''}
+                          onChange={(e) => {
+                            const value = e.target.value;
+                            setDefaultLimits((old) => ({
+                              ...old,
+                              [field]: value === '' ? undefined : Number(value),
+                            }));
+                            setNotice('');
+                          }}
+                        />
+                      </label>
+                    ))}
+                    <button
+                      type="button"
+                      disabled={
+                        busy ||
+                        (!defaultLimits.contextTokens &&
+                          !defaultLimits.responseTokens &&
+                          !invalidLimits)
+                      }
+                      onClick={() => {
+                        setDefaultLimits({});
+                        setNotice('');
+                      }}
+                    >
+                      По провайдеру
+                    </button>
+                  </div>
+                  <label>
+                    <span>Каталог Polza</span>
+                    <select
+                      aria-label="Обновление каталога Polza"
+                      disabled={busy}
+                      value={catalogRefreshHours}
+                      onChange={(e) => {
+                        setCatalogRefreshHours(Number(e.target.value));
+                        setNotice('');
+                      }}
+                    >
+                      <option value="1">Каждый час</option>
+                      <option value="6">Каждые 6 часов</option>
+                      <option value="24">Раз в сутки</option>
+                      <option value="0">Вручную</option>
+                    </select>
+                  </label>
+                </div>
+              ) : null}
               <div className="asa-ai-policy-models">
                 {providerRows.map((provider) => {
                   const models = modelRows(provider.id);
@@ -802,7 +892,11 @@ export function AdminAiGenerationPolicy({
                         </p>
                       ) : null}
                       {models.map((model) => (
-                        <div className="asa-ai-policy-model-row" key={model.id}>
+                        <div
+                          className="asa-ai-policy-model-row"
+                          key={model.id}
+                          data-model={model.id}
+                        >
                           {section === 'connections' ? (
                             <label>
                               <input
@@ -902,7 +996,6 @@ export function AdminAiGenerationPolicy({
                                   </small>
                                 </div>
                               </InfoHint>
-                              {budgetFor?.(model.id)}
                               <button
                                 type="button"
                                 className="ai-model-limits-toggle"
@@ -914,9 +1007,13 @@ export function AdminAiGenerationPolicy({
                               >
                                 {preference(model.id).contextTokens ||
                                 preference(model.id).responseTokens
-                                  ? (preference(model.id).contextTokens ?? '∞') +
+                                  ? (preference(model.id).contextTokens ??
+                                      defaultLimits.contextTokens ??
+                                      '—') +
                                     ' / ' +
-                                    (preference(model.id).responseTokens ?? '∞')
+                                    (preference(model.id).responseTokens ??
+                                      defaultLimits.responseTokens ??
+                                      '—')
                                   : 'Лимиты'}
                               </button>
                               {limitsFor === model.id ? (
@@ -936,7 +1033,7 @@ export function AdminAiGenerationPolicy({
                                         inputMode="numeric"
                                         min={field === 'contextTokens' ? 2048 : 1}
                                         max={field === 'contextTokens' ? 1048576 : 32768}
-                                        placeholder="По модели"
+                                        placeholder={String(defaultLimits[field] ?? 'Провайдер')}
                                         value={preference(model.id)[field] ?? ''}
                                         onChange={(e) =>
                                           changePreference(model.id, {
@@ -964,9 +1061,10 @@ export function AdminAiGenerationPolicy({
                                   </label>
                                   <InfoHint label="Как работают лимиты">
                                     <p>
-                                      Пустое поле сохраняет ограничения модели и подключения. При
-                                      нехватке места старые сообщения сокращаются только для
-                                      запроса. Последнее сообщение сохраняется целиком.
+                                      Пустое поле наследует общие лимиты. Действует меньший из
+                                      заданных пределов. При нехватке места старые сообщения
+                                      сокращаются только для запроса. Последнее сообщение
+                                      сохраняется целиком.
                                     </p>
                                     <p>
                                       Медиа по запросу позволяет помощнику сообщить доступные модели
@@ -974,6 +1072,7 @@ export function AdminAiGenerationPolicy({
                                       во вкладках генерации.
                                     </p>
                                   </InfoHint>
+                                  {budgetFor?.(model.id)}
                                 </div>
                               ) : null}
                             </>

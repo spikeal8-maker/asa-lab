@@ -200,10 +200,14 @@ export function mediaRequest(
       400,
       'Для этой модели нужно готовое изображение из текущего чата.',
     );
+  // Some speech backends otherwise substitute a voice from another model family.
+  const voice = p.speech ? p.options?.find((o) => o.key === 'voice') : undefined;
+  const initialVoice = voice?.initial ?? voice?.values[0];
   return {
     model: model.upstream,
-    async: true,
+    async: !p.speech,
     input: {
+      ...(initialVoice !== undefined ? { voice: initialVoice } : {}),
       ...p.defaults,
       ...mediaSettings(p, settings),
       ...(p.images && reference ? { images: [reference] } : {}),
@@ -211,8 +215,19 @@ export function mediaRequest(
     },
   };
 }
+const maxRecording = 8 * 1024 * 1024;
+export function soundMime(bytes: Buffer) {
+  const tag = bytes.subarray(0, 4).toString('ascii');
+  if (tag === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WAVE') return 'audio/wav';
+  if (tag === 'OggS') return 'audio/ogg';
+  if (tag === 'fLaC') return 'audio/flac';
+  if (tag.startsWith('ID3') || (bytes[0] === 255 && ((bytes[1] ?? 0) & 224) === 224))
+    return 'audio/mpeg';
+  return undefined;
+}
 export type MediaOutcome = {
-  status: 'processing' | 'completed' | 'failed';
+  recording?: Buffer;
+  status: 'processing' | 'completed' | 'failed' | 'unknown';
   remoteId?: string;
   url?: string;
   preview?: string;
@@ -226,6 +241,25 @@ export function mediaResult(raw: unknown, kind: MediaKind, expected?: string): M
   if (['failed', 'cancelled', 'canceled', 'error'].includes(String(item.status)))
     return { status: 'failed', reason: 'Модель не завершила генерацию.' };
   const data = record(Array.isArray(item.data) ? item.data[0] : item.data);
+  if (
+    kind === 'audio' &&
+    (item.status === 'completed' || item.status === 'success' || item.status === undefined)
+  ) {
+    const encoded = data.b64_json ?? data.b64Json ?? data.audio;
+    if (
+      typeof encoded === 'string' &&
+      encoded.length <= Math.ceil(maxRecording / 3) * 4 &&
+      data.type === 'audio'
+    ) {
+      const recording = Buffer.from(encoded, 'base64');
+      if (
+        recording.length <= maxRecording &&
+        soundMime(recording) &&
+        recording.toString('base64') === encoded
+      )
+        return { status: 'completed', recording };
+    }
+  }
   const output = record(data.output);
   const file = record(data.model_file);
   const url = [
@@ -290,10 +324,16 @@ export async function mediaCall(
     },
     ...(!poll ? { body: JSON.stringify(request) } : {}),
   });
-  const max = 256 * 1024;
+  // Speech responses can contain three aliases of the same base64 recording.
+  const max = kind === 'audio' ? 4 * maxRecording + 256 * 1024 : 256 * 1024;
   if (!res.ok) {
     await res.body?.cancel().catch(() => undefined);
     if (poll && res.status !== 410) throw new Error('MEDIA_POLL_RETRY');
+    if (res.status === 503 && kind === 'audio' && !poll)
+      return {
+        status: 'failed',
+        reason: 'Модель звука временно недоступна. Выберите другую модель или попробуйте позже.',
+      };
     if (res.status >= 500 || res.status === 408) throw new Error('MEDIA_DISPATCH_UNKNOWN');
     return {
       status: 'failed',
