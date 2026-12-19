@@ -2070,28 +2070,86 @@ test('history title uses the full row until actions appear on hover or keyboard 
 
 for (const width of [390, 1440]) {
   test(
-    'Polza media in chat confirms once, uses a scoped image for 3D and resumes video at ' + width,
+    'unified chat media uses one composer, edits in place and resumes video at ' + width,
     async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
       await fixture(page);
       const jobs: Record<string, unknown>[] = [];
       const orders: Record<string, unknown>[] = [];
-      const models = ['image', 'video', '3d'].map((kind) => ({
+      const models = ['image', 'video', '3d', 'audio'].map((kind) => ({
         kind,
-        id: 'polza/' + kind,
-        label: 'Test ' + kind,
+        id: 'media-' + kind,
+        label: 'Polza AI: Test ' + kind,
         source: kind === '3d' ? 'image_url' : 'prompt',
         limit: 1024,
-        defaults: {},
+        images: kind === 'image',
+        options:
+          kind === 'video'
+            ? [
+                {
+                  key: 'resolution',
+                  label: 'Разрешение',
+                  values: ['720p', '1080p'],
+                  initial: '720p',
+                },
+                { key: 'generate_audio', label: 'Звук', values: [false, true], initial: false },
+              ]
+            : kind === 'image'
+              ? [{ key: 'aspect_ratio', label: 'Пропорции', values: ['1:1', '16:9'] }]
+              : kind === 'audio'
+                ? [{ key: 'voice', label: 'Голос', values: ['Vera', 'Igor'] }]
+                : [],
       }));
       await page.route('**/api/ai/media/models', (route) => route.fulfill({ json: models }));
+      const thumbnail = await page.evaluate(() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 640;
+        canvas.height = 360;
+        const ctx = canvas.getContext('2d')!;
+        ctx.fillStyle = '#eff4ff';
+        ctx.fillRect(0, 0, 640, 360);
+        ctx.font = '170px sans-serif';
+        ctx.fillText('🐈', 220, 232);
+        return canvas.toDataURL().split(',')[1]!;
+      });
       await page.route('https://cdn.example.org/**', (route) =>
+        route.fulfill({ contentType: 'image/png', body: Buffer.from(thumbnail, 'base64') }),
+      );
+      // Exercise the actual loader with an embedded, network-independent GLB triangle.
+      const geometry = Buffer.from(new Float32Array([-1, -1, 0, 1, -1, 0, 0, 1, 0]).buffer);
+      const modelJSON = JSON.stringify({
+        asset: { version: '2.0' },
+        scene: 0,
+        scenes: [{ nodes: [0] }],
+        nodes: [{ mesh: 0 }],
+        meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+        accessors: [
+          {
+            bufferView: 0,
+            componentType: 5126,
+            count: 3,
+            type: 'VEC3',
+            min: [-1, -1, 0],
+            max: [1, 1, 0],
+          },
+        ],
+        bufferViews: [{ buffer: 0, byteLength: geometry.length }],
+        buffers: [{ byteLength: geometry.length }],
+      });
+      const header = Buffer.from(modelJSON.padEnd(Math.ceil(modelJSON.length / 4) * 4));
+      const glb = Buffer.concat([Buffer.alloc(20), header, Buffer.alloc(8), geometry]);
+      glb.write('glTF');
+      glb.writeUInt32LE(2, 4);
+      glb.writeUInt32LE(glb.length, 8);
+      glb.writeUInt32LE(header.length, 12);
+      glb.write('JSON', 16);
+      glb.writeUInt32LE(geometry.length, 20 + header.length);
+      glb.write('BIN', 24 + header.length);
+      await page.route('https://cdn.example.org/out.glb', (route) =>
         route.fulfill({
-          contentType: 'image/png',
-          body: Buffer.from(
-            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-            'base64',
-          ),
+          contentType: 'model/gltf-binary',
+          body: glb,
+          headers: { 'access-control-allow-origin': '*' },
         }),
       );
       await page.route(/\/api\/ai\/threads\/[^/]+\/media(?:\/[^/]+\/status)?$/, (route) => {
@@ -2114,7 +2172,9 @@ for (const width of [390, 1440]) {
               ? { status: 'processing' }
               : {
                   status: 'completed',
-                  url: 'https://cdn.example.org/out.' + (model.kind === 'image' ? 'png' : 'glb'),
+                  url:
+                    'https://cdn.example.org/out.' +
+                    (model.kind === 'image' ? 'png' : model.kind === 'audio' ? 'mp3' : 'glb'),
                 }),
           });
         }
@@ -2122,39 +2182,119 @@ for (const width of [390, 1440]) {
       });
       await page.goto('/#/ai');
       const menu = page.locator('details.chat-tools-menu');
-      const order = page.getByRole('button', { name: 'Создать · платно' });
-      const dialog = page.getByRole('dialog', { name: 'Генерация Polza' });
-      await page.getByRole('textbox', { name: 'Сообщение ИИ' }).fill('Рыжий кот');
-      await menu.locator('summary').click();
-      await menu.getByRole('button', { name: 'Изображение · Polza' }).click();
-      await expect(dialog.getByRole('textbox')).toHaveValue('Рыжий кот');
-      expect(orders).toHaveLength(0);
-      await order.click();
-      await expect(page.getByRole('img', { name: 'Рыжий кот' })).toBeVisible();
-      await page.getByRole('button', { name: 'Создать 3D' }).click();
-      await expect(dialog.getByRole('combobox').last()).toHaveValue(String(orders[0].requestId));
-      await order.click();
-      await expect(page.locator('.ai-media-entry a').last()).toHaveAttribute(
-        'href',
-        'https://cdn.example.org/out.glb',
+      const send = page.getByRole('button', { name: 'Отправить на генерацию' });
+      const input = page.getByRole('textbox', { name: 'Сообщение ИИ' });
+      const open = async () => {
+        if (!(await menu.evaluate((e) => e.hasAttribute('open'))))
+          await menu.locator('summary').click();
+      };
+      const snap = async (name: string) =>
+        page.screenshot({ path: test.info().outputPath(name + '.png') });
+      await input.fill('Рыжий кот');
+      await open();
+      await expect(menu.getByRole('button', { name: 'Звук', exact: true })).toBeVisible();
+      await expect(menu).not.toContainText(/polza/i);
+      await expect(menu.getByRole('button', { name: 'Изображение', exact: true })).toHaveCount(1);
+      await snap('menu');
+      await menu.getByRole('button', { name: 'Генерация изображений' }).click();
+      await expect(page.getByRole('option', { name: 'Авто', exact: true })).toBeVisible();
+      await page.getByRole('option', { name: 'Test image' }).click();
+      await expect(page.locator('dialog[open]:not(#ai-chat-history)')).toHaveCount(0);
+      await expect(page.locator('.chat-composer textarea[aria-label="Сообщение ИИ"]')).toHaveCount(
+        1,
       );
+      await expect(input).toHaveValue('Рыжий кот');
+      await page.getByLabel('Пропорции', { exact: true }).selectOption({ label: '16:9' });
+      expect(orders).toHaveLength(0);
+      await input.press('Enter');
+      const result = page.locator('.chat-media-result');
+      await expect(result.locator('.ai-private-image-open')).toBeVisible();
+      await snap('preview');
+      await result.locator('.ai-private-image-open').click();
+      await expect(page.getByRole('dialog', { name: 'Просмотр изображения' })).toBeVisible();
+      await page.getByRole('button', { name: 'Закрыть просмотр' }).click();
+      expect(orders[0]).toMatchObject({
+        model: 'media-image',
+        prompt: 'Рыжий кот',
+        settings: { aspect_ratio: '16:9' },
+      });
+      await result.getByRole('button', { name: 'Изменить', exact: true }).click();
+      await expect(
+        page.getByRole('button', { name: 'Убрать связь с предыдущей версией' }),
+      ).toBeVisible();
+      await page.getByRole('button', { name: 'Убрать связь с предыдущей версией' }).click();
+      await page.getByRole('button', { name: 'Убрать режим генерации' }).click();
+      await open();
+      await menu.getByRole('button', { name: 'Генерация изображений' }).click();
+      await page.getByRole('option', { name: 'Test image' }).click();
+      await input.fill('Добавь мяч');
+      await expect(
+        page.getByRole('button', { name: 'Убрать связь с предыдущей версией' }),
+      ).toBeVisible();
+      await result.first().getByRole('button', { name: 'Изменить', exact: true }).click();
+      await send.click();
+      await expect(result).toHaveCount(2);
       expect(orders[1]).toMatchObject({
-        model: 'polza/3d',
+        editId: orders[0].requestId,
+        settings: { aspect_ratio: '16:9' },
+        prompt: 'Добавь мяч',
+      });
+      await result.first().getByRole('button', { name: 'В 3D' }).click();
+      await expect(page.getByLabel('Исходное изображение')).toHaveValue(
+        String(orders[0].requestId),
+      );
+      await send.click();
+      const viewModel = result.last().getByRole('button', { name: 'Смотреть в 3D' });
+      await expect(viewModel).toBeVisible();
+      if (await page.evaluate(() => !!document.createElement('canvas').getContext('webgl2'))) {
+        await viewModel.click();
+        await expect(result.locator('canvas')).toBeVisible();
+        await result.getByRole('button', { name: 'Свернуть 3D' }).click();
+      }
+      expect(orders[2]).toMatchObject({
+        model: 'media-3d',
         sourceId: orders[0].requestId,
         prompt: '',
       });
-      await menu.locator('summary').click();
-      await menu.getByRole('button', { name: 'Видео · Polza' }).click();
-      await dialog.getByRole('textbox').fill('Кот играет с мячом');
-      await order.click();
+      await open();
+      await menu.getByRole('button', { name: 'Видео', exact: true }).click();
+      await input.fill('Кот играет с мячом');
+      await page.getByLabel('Разрешение', { exact: true }).selectOption({ label: '1080p' });
+      await page
+        .getByRole('combobox', { name: 'Звук', exact: true })
+        .selectOption({ label: 'Вкл' });
+      await snap('video');
+      await expectChatFits(page);
+      await send.click();
       await page.getByRole('button', { name: 'Проверить статус' }).click();
-      await expect(page.locator('.ai-media-entry video')).toHaveAttribute(
+      await expect(result.locator('video')).toHaveAttribute(
         'src',
         'https://cdn.example.org/out.mp4',
       );
+      expect(orders[3]).toMatchObject({
+        model: 'media-video',
+        settings: { resolution: '1080p', generate_audio: true },
+      });
+      await open();
+      await menu.getByRole('button', { name: 'Звук', exact: true }).click();
+      await input.fill('Мурлыканье');
+      await page.getByLabel('Голос', { exact: true }).selectOption({ label: 'Vera' });
+      await send.click();
+      await expect(result.locator('audio')).toHaveCount(1);
+      expect(orders[4]).toMatchObject({ model: 'media-audio', settings: { voice: 'Vera' } });
+      await expect(page.locator('.asa-ai-layout')).not.toContainText(/polza/i);
+      await result.last().getByRole('button', { name: 'Повторить с теми же настройками' }).click();
+      await expect(input).toHaveValue('Мурлыканье');
+      await input.fill('Добавь шум ветра');
+      await expect(
+        page.getByRole('button', { name: 'Убрать связь с предыдущей версией' }),
+      ).toHaveCount(0);
+      await input.fill('');
+      await page.getByRole('button', { name: 'Убрать режим генерации' }).click();
+      await expect(page.getByRole('button', { name: 'Отправить сообщение' })).toBeVisible();
       await expectChatFits(page);
-      expect(orders).toHaveLength(3);
-      expect(new Set(orders.map((j) => j.requestId)).size).toBe(3);
+      expect(orders).toHaveLength(5);
+      expect(new Set(orders.map((j) => j.requestId)).size).toBe(5);
     },
   );
 }

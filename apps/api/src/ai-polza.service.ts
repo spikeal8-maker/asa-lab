@@ -7,10 +7,33 @@ import {
   mediaKinds,
   mediaCall,
   mediaRequest,
+  mediaSettings,
   type MediaKind,
 } from './ai-polza-media.js';
 
-type MediaEntry = { requestId: string; kind: MediaKind; status: string; url?: string };
+function publicMediaId(id: string) {
+  return 'media-' + createHash('sha256').update(id).digest('hex').slice(0, 24);
+}
+function displayName(value: string) {
+  return (
+    value
+      .replace(/polza(?:\.ai| ai)?\s*[:·/|-]?/gi, '')
+      .replace(/^[^:]{1,32}:\s+/, '')
+      .replace(/^[\s·/-]+|[\s·/-]+$/g, '')
+      .trim() || 'Модель'
+  );
+}
+type MediaEntry = {
+  sourceId?: string;
+  prompt: string;
+  model: string;
+  label: string;
+  reason?: string;
+  requestId: string;
+  kind: MediaKind;
+  status: string;
+  url?: string;
+};
 function mediaId(value: unknown) {
   if (typeof value !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value))
     throw new MediaError('media_invalid', 400, 'Проверьте идентификатор чата или запроса.');
@@ -429,7 +452,7 @@ export class AiPolzaService {
       !['ids,version', 'ids,mediaKinds,version'].includes(Object.keys(v).sort().join(',')) ||
       (v.mediaKinds !== undefined &&
         (!Array.isArray(v.mediaKinds) ||
-          v.mediaKinds.length > 3 ||
+          v.mediaKinds.length > mediaKinds.length ||
           v.mediaKinds.some((k) => !mediaKinds.some((m) => m === k)))) ||
       !Number.isSafeInteger(v.version) ||
       Number(v.version) < 1 ||
@@ -464,12 +487,14 @@ export class AiPolzaService {
       m.active && m.selected && m.media && catalog.mediaKinds?.some((k) => k === m.kind)
         ? [
             {
-              id: m.id,
-              label: m.label,
+              id: publicMediaId(m.id),
+              label: displayName(m.label),
               kind: m.kind,
               source: m.media.source,
               limit: m.media.limit,
-              defaults: m.media.defaults,
+              options: m.media.options ?? [],
+              images: !!m.media.images,
+              speech: !!m.media.speech,
             },
           ]
         : [],
@@ -477,55 +502,117 @@ export class AiPolzaService {
   }
 
   async mediaHistory(owner: string, thread: string) {
-    return this.sqlValue<MediaEntry[]>('SELECT public.ai_polza_media_list($1,$2) AS value', [
-      owner,
-      mediaId(thread),
-    ]);
+    const entries = await this.sqlValue<MediaEntry[]>(
+      'SELECT public.ai_polza_media_list($1,$2) AS value',
+      [owner, mediaId(thread)],
+    );
+    return entries.map((j) => ({
+      ...j,
+      model: publicMediaId(j.model),
+      label: displayName(j.label),
+      ...(j.reason && /polza|провайдер/i.test(j.reason)
+        ? {
+            reason:
+              j.status === 'unknown'
+                ? 'Статус не подтверждён. Перед повтором проверьте историю.'
+                : 'Не удалось завершить генерацию.',
+          }
+        : {}),
+    }));
   }
   async submitMedia(owner: string, thread: string, raw: unknown) {
     const v = textRecord(raw);
     const requestId = mediaId(v.requestId);
-    const source = v.sourceId === undefined ? null : mediaId(v.sourceId);
+    const edit = v.editId === undefined ? null : mediaId(v.editId);
+    let source = v.sourceId === undefined ? null : mediaId(v.sourceId);
     mediaId(thread);
     if (
-      Object.keys(v).some((k) => !['model', 'prompt', 'sourceId', 'requestId'].includes(k)) ||
+      Object.keys(v).some(
+        (k) => !['model', 'prompt', 'sourceId', 'requestId', 'settings', 'editId'].includes(k),
+      ) ||
       typeof v.model !== 'string' ||
       typeof v.prompt !== 'string' ||
       v.prompt.length > 3000
     )
       throw new MediaError('media_input', 400, 'Проверьте параметры генерации.');
-    const prompt = v.prompt.trim();
+    let prompt = v.prompt.trim();
     const state = await this.runtime();
     const catalog = await readPolzaCatalog(this.pool);
     const model = catalog.items.find(
       (m) =>
-        m.id === v.model &&
+        publicMediaId(m.id) === v.model &&
         m.media &&
         m.active &&
         m.selected &&
         catalog.mediaKinds?.some((k) => k === m.kind),
     );
     if (!state.enabled || !catalog.credentialCurrent || !model?.media)
-      throw new MediaError('media_disabled', 409, 'Обновите список доступных моделей Polza.');
+      throw new MediaError('media_disabled', 409, 'Обновите список доступных моделей.');
+    const settings = mediaSettings(model.media, v.settings);
+    const history = edit || source ? await this.mediaHistory(owner, thread) : [];
+    if (edit) {
+      const parent = history.find(
+        (j) => j.requestId === edit && j.kind === model.kind && j.status === 'completed',
+      );
+      if (
+        !parent ||
+        !prompt ||
+        source ||
+        model.media.source !== 'prompt' ||
+        model.media.speech ||
+        !parent.prompt
+      )
+        throw new MediaError(
+          'media_edit',
+          400,
+          'Выберите готовый результат в этом чате и укажите правку.',
+        );
+      if (model.media.images) source = model.kind === 'image' ? edit : (parent.sourceId ?? null);
+      prompt = parent.prompt + '\nИзменение: ' + prompt;
+      if (prompt.length > model.media.limit)
+        throw new MediaError(
+          'media_length',
+          400,
+          'Описание с правками превышает лимит модели. Сократите его или начните новую версию.',
+        );
+    }
+    const reference = source
+      ? history.find(
+          (j) => j.requestId === source && j.kind === 'image' && j.status === 'completed',
+        )?.url
+      : undefined;
+    if (source && !reference)
+      throw new MediaError(
+        'media_reference',
+        400,
+        'Выберите готовое изображение из текущего чата.',
+      );
+    const request = mediaRequest(model, prompt, reference, settings);
     const key = this.decrypt(state);
     const receipt = await this.sqlValue<{ dispatch: boolean; reference?: string }>(
-      'SELECT public.ai_polza_media_begin($1,$2,$3,$4,$5,$6,$7,$8) AS value',
-      [owner, thread, requestId, model.id, prompt, source, catalog.version, state.revision],
+      'SELECT public.ai_chat_media_begin($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10) AS value',
+      [
+        owner,
+        thread,
+        requestId,
+        model.id,
+        prompt,
+        source,
+        catalog.version,
+        state.revision,
+        JSON.stringify(settings),
+        edit,
+      ],
     );
     if (receipt.dispatch) {
       let outcome;
       try {
-        outcome = await mediaCall(
-          this.fetchImpl,
-          key,
-          model.kind as MediaKind,
-          mediaRequest(model, prompt, receipt.reference ?? undefined),
-        );
+        outcome = await mediaCall(this.fetchImpl, key, model.kind as MediaKind, request);
       } catch {
         // A lost response may have been billed. Do not retry POST, even on reconnect.
         outcome = {
           status: 'unknown',
-          reason: 'Polza не подтвердила приём. Перед новой генерацией проверьте историю расходов.',
+          reason: 'Приём запроса не подтверждён. Перед новой генерацией проверьте историю.',
         };
       }
       await this.finishMedia(owner, thread, requestId, outcome);
@@ -544,7 +631,7 @@ export class AiPolzaService {
     mediaId(thread);
     mediaId(requestId);
     const state = await this.runtime();
-    if (!state.enabled) throw new MediaError('media_disabled', 409, 'Подключение Polza отключено.');
+    if (!state.enabled) throw new MediaError('media_disabled', 409, 'Генерация отключена.');
     const claim = await this.sqlValue<{ remoteId?: string; kind: MediaKind }>(
       'SELECT public.ai_polza_media_poll($1,$2,$3,$4) AS value',
       [owner, thread, requestId, state.revision],

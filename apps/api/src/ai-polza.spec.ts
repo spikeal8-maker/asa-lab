@@ -42,6 +42,71 @@ function fakePool(run: (sql: string, values: unknown[]) => unknown, catalog = fa
   };
 }
 
+it('publishes neutral IDs, rejects disabled models and uses only the scoped parent for revisions', async () => {
+  const id = randomUUID(),
+    thread = randomUUID();
+  const row = {
+    model: 'polza/sample/image',
+    kind: 'image',
+    status: 'completed',
+    requestId: id,
+    prompt: 'Кот',
+    url: 'https://example.org/kitten.png',
+    label: 'Polza: Simple',
+  };
+  const model = {
+    id: row.model,
+    upstream: 'sample/image',
+    label: row.label,
+    kind: 'image',
+    active: true,
+    selected: true,
+    media: { source: 'prompt', limit: 100, images: true },
+  };
+  const { pool, query } = fakePool((sql, params) => {
+    if (sql.includes('ai_polza_runtime')) return [runtime()];
+    if (sql.includes('ai_polza_catalog_runtime'))
+      return {
+        credentialCurrent: true,
+        mediaKinds: ['image'],
+        version: 1,
+        items: [
+          model,
+          { ...model, id: 'polza/other', selected: false },
+          { ...model, id: 'polza/video', kind: 'video' },
+        ],
+      };
+    if (sql.includes('ai_polza_media_list')) return [{ value: params[1] === thread ? [row] : [] }];
+    if (sql.includes('ai_chat_media_begin')) return { dispatch: true, reference: row.url };
+    if (sql.includes('ai_polza_media_finish')) return [];
+    throw Error(sql);
+  }, true);
+  const provider = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(Response.json({ status: 'processing', id: 'job' }));
+  const service = new AiPolzaService(pool, { encryptionKey, fetchImpl: provider as typeof fetch });
+  const models = await service.mediaModels();
+  expect(models).toHaveLength(1);
+  expect(JSON.stringify(models)).not.toMatch(/polza/i);
+  const order = { model: models[0]!.id, requestId: randomUUID(), editId: id, prompt: 'Добавь мяч' };
+  await expect(service.submitMedia(actor, randomUUID(), order)).rejects.toMatchObject({
+    code: 'media_edit',
+  });
+  await expect(
+    service.submitMedia(actor, thread, { ...order, model: 'polza/other' }),
+  ).rejects.toMatchObject({ code: 'media_disabled' });
+  await expect(
+    service.submitMedia(actor, thread, { ...order, settings: { resolution: '1080p' } }),
+  ).rejects.toMatchObject({ code: 'media_settings' });
+  expect(query.mock.calls.some(([s]) => s.includes('ai_chat_media_begin'))).toBe(false);
+  const result = await service.submitMedia(actor, thread, order);
+  expect(result[0]).toMatchObject({ model: order.model, label: 'Simple' });
+  expect(provider).toHaveBeenCalledOnce();
+  expect(JSON.parse(String(provider.mock.calls[0]?.[1]?.body)).input).toEqual({
+    images: [row.url],
+    prompt: 'Кот\nИзменение: Добавь мяч',
+  });
+});
 describe('Polza encrypted connection and no-paid-check', () => {
   it('encrypts a key before SQL and does not return it in admin JSON', async () => {
     let persisted: Record<string, unknown> | null = null;

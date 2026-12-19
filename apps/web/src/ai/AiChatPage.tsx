@@ -13,7 +13,7 @@ import {
   type CSSProperties,
 } from 'react';
 import { aiAdmissionMessage, aiScopeHeaders, createAiScopeCall } from './ai-scope-api';
-import { MediaMenu, MediaDialog, MediaResults, usePolzaMedia } from './AiPolzaMedia';
+import { MediaRows, MediaResult, MediaSettings, MediaPicker, useChatMedia } from './AiPolzaMedia';
 import { AiStreamClientError, streamAiRegeneration, streamAiRequest } from './stream-ai-request';
 import { AiMessageContent } from './AiMessageContent';
 import { AiWorkingFiles, type WorkingFileInfo } from './AiWorkingFiles';
@@ -62,6 +62,24 @@ import { fetchWithSessionRefresh } from '../session-fetch';
 import { useAiThreadHistory, type AiHistoryThread as AiThread } from './use-ai-thread-history';
 import './izo-chat-design.css';
 import './ai-gpt-layout.css';
+
+function chatModelName(status: AiStatus | null, id: string | undefined) {
+  if (!id) return 'Модель';
+  const name =
+    status?.modelChoices?.find((m) => m.id === id)?.label ??
+    (id === 'ollama-local'
+      ? status?.ollamaModel || 'Локальная модель'
+      : id === 'llamacpp-local'
+        ? 'Локальная модель'
+        : id);
+  return (
+    name
+      .replace(/^(?:llama\.cpp|ollama)\s*[:·/]\s*/i, '')
+      .replace(/(?:\s*·\s*)?(?:polza(?:\.ai| ai)?|llama\.cpp|ollama)\s*[:·-]?\s*$/i, '')
+      .replace(/^polza(?:\.ai| ai)?\s*[:·/-]?\s*/i, '')
+      .trim() || 'Модель'
+  );
+}
 
 interface AiMessage {
   readonly id: string;
@@ -288,7 +306,6 @@ export function AiChatPage({
   const [threadActionBusy, setThreadActionBusy] = useState(false);
   const threadMutationBusy = useRef(false);
   const [currentId, setCurrentId] = useState<string | null>(null);
-  const media = usePolzaMedia(call, currentId);
   const [currentThread, setCurrentThread] = useState<AiThread | null>(null);
   const currentArchived = useRef(false);
   const [messages, setMessages] = useState<readonly AiMessage[]>([]);
@@ -311,6 +328,11 @@ export function AiChatPage({
   const [messageCursor, setMessageCursor] = useState<AiCursor | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [draft, setDraft] = useState('');
+  const media = useChatMedia(call, currentId, draft);
+  const cloudImages = media.options('image');
+  const availableImages = [...imageProfileOptions, ...cloudImages];
+  const canStartLocal = !!imageStatus?.enabled && !!imageEntryRecipe;
+  const inMediaMode = !!media.form;
   const [overflowTranscript, setOverflowTranscript] = useState<string | null>(null);
   useEffect(() => setOverflowTranscript(null), [currentId, seatId]);
   const [composerExpanded, setComposerExpanded] = useState(false);
@@ -355,7 +377,8 @@ export function AiChatPage({
   const selectedHistoryReady = useRef(true);
   const [historyReady, setHistoryReady] = useState(true);
   const composerBusy = busy || imageUi.busy;
-  const interactionBusy = composerBusy || creatingChat || threadActionBusy || preparingImages;
+  const interactionBusy =
+    media.submitting || composerBusy || creatingChat || threadActionBusy || preparingImages;
   const [loading, setLoading] = useState(true);
   const [toolActivities, setToolActivities] = useState<readonly AiToolActivity[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -851,7 +874,7 @@ export function AiChatPage({
     } else {
       node.scrollTo({ top: node.scrollHeight });
     }
-  }, [messages, busy, streamedText, imageUi.busy]);
+  }, [messages, busy, streamedText, imageUi.busy, media.items.length]);
 
   const refreshModelChoices = useCallback(async () => {
     if (requestBusy.current) return;
@@ -1131,6 +1154,47 @@ export function AiChatPage({
     if (!result.ok || !result.data.stopped) current.controller.abort();
   }
 
+  function closeMedia() {
+    media.clear();
+    setImageMode(false);
+    setImageSelection('off');
+    composer.current?.focus();
+  }
+  type Entry = (typeof media.items)[number];
+  function chooseMedia(id: string, item?: Entry, sourceId?: string) {
+    setError(null);
+    setImageMode(false);
+    setImageSelection('off');
+    media.choose(id, item, sourceId);
+    toolsMenu.current?.removeAttribute('open');
+    composer.current?.focus();
+  }
+  function chooseImage(id: string) {
+    if (media.models.some((m) => m.kind === 'image' && m.id === id)) {
+      chooseMedia(id, media.parent, media.source?.requestId);
+      return;
+    }
+    media.clear();
+    const mode = id as ImageGenerationMode;
+    setImageSelection(mode);
+    setImageMode(isImageRecipe(mode));
+    if (isImageRecipe(mode)) toolsMenu.current?.removeAttribute('open');
+    composer.current?.focus();
+  }
+  function repeatMedia(item: Entry) {
+    if (draft.trim()) {
+      setError('Сохраните или очистите черновик перед повтором.');
+      return;
+    }
+    chooseMedia(item.model);
+    media.setForm({
+      model: item.model,
+      settings: item.settings ?? {},
+      sourceId: item.sourceId,
+      fresh: true,
+    });
+    setDraft(item.prompt);
+  }
   async function send(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     if (voiceBusy) return;
@@ -1138,6 +1202,26 @@ export function AiChatPage({
     const focusWasInComposer =
       active === composer.current || active?.classList.contains('chat-send-button') === true;
     const text = draft.trim();
+    if (inMediaMode) {
+      if (interactionBusy || archived || schoolPolicyDenied || !historyReady || !media.canSend)
+        return;
+      if (attachments.length) {
+        setError(
+          'Уберите вложения. Основу для генерации можно выбрать из готовых изображений чата.',
+        );
+        return;
+      }
+      setError(null);
+      restoreComposerFocus.current = focusWasInComposer;
+      await media.submit(
+        () => newChat(true),
+        () => {
+          setDraft((value) => (value === draft ? '' : value));
+          void refreshThreads();
+        },
+      );
+      return;
+    }
     const nativeReady = status?.nativeImageTools?.includes(selectedModel || status.model) === true;
     if (imageMode) {
       if (
@@ -1502,6 +1586,22 @@ export function AiChatPage({
     void refreshThreads();
   }
 
+  const timeline = useMemo(
+    () =>
+      [
+        ...messages.map((message) => ({
+          type: 'message' as const,
+          message,
+          at: Date.parse(message.createdAt),
+        })),
+        ...media.items.map((item) => ({
+          type: 'media' as const,
+          item,
+          at: Date.parse(item.createdAt),
+        })),
+      ].sort((a, b) => a.at - b.at),
+    [messages, media.items],
+  );
   const empty =
     !media.items.length &&
     messages.length === 0 &&
@@ -1510,7 +1610,7 @@ export function AiChatPage({
     !imageUi.busy;
   const currentTitle = currentThread?.title || 'Новый диалог';
   const archived = !!currentThread?.archivedAt;
-  const visibleError = error ?? historyError;
+  const visibleError = media.issue || error || historyError;
   const schoolPolicyDenied =
     !!seatId &&
     !status?.enabled &&
@@ -1523,6 +1623,7 @@ export function AiChatPage({
       'ai_student_denied',
       'ai_scope_inactive',
     ].includes(status.reason);
+  const mediaDisabled = interactionBusy || archived || !historyReady || schoolPolicyDenied;
   const schoolAdmission = schoolPolicyDenied ? aiAdmissionMessage(status?.reason) : null;
   useEffect(() => {
     if (interactionBusy || imageHandoffPending.current || !restoreComposerFocus.current) return;
@@ -1945,163 +2046,187 @@ export function AiChatPage({
                       {loadingOlder ? 'Загрузка…' : 'Загрузить предыдущие сообщения'}
                     </button>
                   ) : null}
-                  {messages.map((message) => (
-                    <article
-                      className={
-                        'chat-turn ' +
-                        (message.role === 'user' ? 'chat-turn-user' : 'chat-turn-assistant')
-                      }
-                      key={message.id}
-                    >
-                      <span className="chat-turn-label">
-                        {message.role === 'user' ? 'Вы' : 'ASA · ИИ'}
-                      </span>
-                      {message.role === 'user' ? (
-                        <>
-                          {historyAttachments[message.requestId]?.length ? (
-                            <div className="chat-attached-history" aria-label="Вложения сообщения">
-                              {historyAttachments[message.requestId]?.map((file) => (
-                                <SavedAttachmentCard
-                                  key={file.uploadId}
-                                  file={file}
-                                  seatId={seatId}
-                                  onUse={(file) => addFiles([file])}
-                                  onDownload={() => void downloadAttachment(file)}
-                                />
-                              ))}
-                            </div>
-                          ) : null}
-                          <div className="chat-user-bubble">{message.content}</div>
-                          <div
-                            className="chat-user-actions"
-                            role="group"
-                            aria-label="Действия с вашим сообщением"
-                          >
-                            <time
-                              dateTime={message.createdAt}
-                              data-ai-tooltip={new Date(message.createdAt).toLocaleString('ru-RU')}
+                  {timeline.map((row) => {
+                    if (row.type === 'media')
+                      return (
+                        <MediaResult
+                          key={'media-' + row.item.requestId}
+                          media={media}
+                          item={row.item}
+                          select={chooseMedia}
+                          repeat={repeatMedia}
+                          disabled={mediaDisabled}
+                        />
+                      );
+                    const message = row.message;
+                    return (
+                      <article
+                        className={
+                          'chat-turn ' +
+                          (message.role === 'user' ? 'chat-turn-user' : 'chat-turn-assistant')
+                        }
+                        key={message.id}
+                      >
+                        <span className="chat-turn-label">
+                          {message.role === 'user' ? 'Вы' : 'ASA · ИИ'}
+                        </span>
+                        {message.role === 'user' ? (
+                          <>
+                            {historyAttachments[message.requestId]?.length ? (
+                              <div
+                                className="chat-attached-history"
+                                aria-label="Вложения сообщения"
+                              >
+                                {historyAttachments[message.requestId]?.map((file) => (
+                                  <SavedAttachmentCard
+                                    key={file.uploadId}
+                                    file={file}
+                                    seatId={seatId}
+                                    onUse={(file) => addFiles([file])}
+                                    onDownload={() => void downloadAttachment(file)}
+                                  />
+                                ))}
+                              </div>
+                            ) : null}
+                            <div className="chat-user-bubble">{message.content}</div>
+                            <div
+                              className="chat-user-actions"
+                              role="group"
+                              aria-label="Действия с вашим сообщением"
                             >
-                              {new Date(message.createdAt).toLocaleTimeString('ru-RU', {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
-                            </time>
-                            <AiCopyButton text={message.content} />
-                            <button
-                              type="button"
-                              disabled={
-                                interactionBusy || archived || !status?.enabled || !historyReady
-                              }
-                              onClick={() => {
-                                setDraft(message.content);
-                                composer.current?.focus();
-                              }}
-                              aria-label="Изменить"
-                              data-ai-tooltip="Изменить"
-                            >
-                              <AiChatIcon name="edit" size={17} />
-                            </button>
-                          </div>
-                          {message.generationKind !== 'image' &&
-                          message.id === lastQuestion?.id &&
-                          !messages.some(
-                            (answer) =>
-                              answer.role === 'assistant' &&
-                              (answer.sourceUserMessageId === message.id ||
-                                answer.requestId === message.requestId),
-                          ) ? (
-                            <div className="chat-message-actions">
+                              <time
+                                dateTime={message.createdAt}
+                                data-ai-tooltip={new Date(message.createdAt).toLocaleString(
+                                  'ru-RU',
+                                )}
+                              >
+                                {new Date(message.createdAt).toLocaleTimeString('ru-RU', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </time>
+                              <AiCopyButton text={message.content} />
                               <button
                                 type="button"
                                 disabled={
                                   interactionBusy || archived || !status?.enabled || !historyReady
                                 }
-                                onClick={() => void regenerate(message)}
-                                data-ai-tooltip="Новый запрос к модели расходует лимит. Исходный вопрос останется в истории."
+                                onClick={() => {
+                                  setDraft(message.content);
+                                  composer.current?.focus();
+                                }}
+                                aria-label="Изменить"
+                                data-ai-tooltip="Изменить"
                               >
-                                Получить новый ответ
+                                <AiChatIcon name="edit" size={17} />
                               </button>
                             </div>
-                          ) : null}
-                        </>
-                      ) : (
-                        <div className="chat-assistant-message">
-                          {message.regenerated ? (
-                            <details className="chat-variant-source">
-                              <summary>Новый вариант · исходный вопрос</summary>
-                              <p>
-                                {message.sourcePrompt || 'Исходный вопрос сохранён выше в истории.'}
-                              </p>
-                            </details>
-                          ) : null}
-                          {message.content !== 'Задание на создание изображения принято.' ? (
-                            <AiMessageContent
-                              content={message.content}
-                              hideCodeBlocks={workingSources
-                                .filter(
-                                  (f) => f.sourceMessageId === message.id && f.sourceBlock !== null,
-                                )
-                                .map((f) => f.sourceBlock!)}
-                              webSearch={message.webSearch}
-                              seatId={seatId}
-                            />
-                          ) : null}
-                          <AiWebEvidence
-                            evidence={message.webSearch}
-                            seatId={seatId}
-                            onUseImage={(file) => {
-                              addFiles([file]);
-                              composer.current?.focus();
-                            }}
-                            onChooseLocation={(location) => {
-                              setDraft('Погода в ' + location);
-                              setWebSearchMode('weather');
-                              composer.current?.focus();
-                            }}
-                          />
-                          {currentId
-                            ? message.generatedImages?.map((image) => (
-                                <AiGeneratedImage
-                                  key={image.requestId}
-                                  image={image}
-                                  threadId={currentId}
-                                  seatId={seatId}
-                                />
-                              ))
-                            : null}
-                          {message.state === 'stopped' ? (
-                            <span className="chat-runtime-note" role="status">
-                              Ответ не завершён.
-                            </span>
-                          ) : null}
-                          {message.generationKind !== 'image' &&
-                          !message.generatedImages?.length ? (
-                            <div className="chat-message-actions chat-answer-actions">
-                              <AiCopyButton text={message.content} size={18} />
-                              {message.generationKind !== 'image' &&
-                              !message.generatedImages?.length &&
-                              sourceFor(message) ? (
+                            {message.generationKind !== 'image' &&
+                            message.id === lastQuestion?.id &&
+                            !messages.some(
+                              (answer) =>
+                                answer.role === 'assistant' &&
+                                (answer.sourceUserMessageId === message.id ||
+                                  answer.requestId === message.requestId),
+                            ) ? (
+                              <div className="chat-message-actions">
                                 <button
                                   type="button"
                                   disabled={
                                     interactionBusy || archived || !status?.enabled || !historyReady
                                   }
                                   onClick={() => void regenerate(message)}
-                                  data-ai-tooltip="Новый вариант расходует лимит"
-                                  aria-description="Новый вариант расходует лимит"
-                                  aria-label="Новый вариант ответа"
+                                  data-ai-tooltip="Новый запрос к модели расходует лимит. Исходный вопрос останется в истории."
                                 >
-                                  <AiChatIcon name="refresh" size={18} />
+                                  Получить новый ответ
                                 </button>
-                              ) : null}
-                              <AiAnswerDownloads content={message.content} />
-                            </div>
-                          ) : null}
-                        </div>
-                      )}
-                      <WorkingFileAnchor id={message.id} onTarget={registerWorkingTarget} />
-                    </article>
-                  ))}
+                              </div>
+                            ) : null}
+                          </>
+                        ) : (
+                          <div className="chat-assistant-message">
+                            {message.regenerated ? (
+                              <details className="chat-variant-source">
+                                <summary>Новый вариант · исходный вопрос</summary>
+                                <p>
+                                  {message.sourcePrompt ||
+                                    'Исходный вопрос сохранён выше в истории.'}
+                                </p>
+                              </details>
+                            ) : null}
+                            {message.content !== 'Задание на создание изображения принято.' ? (
+                              <AiMessageContent
+                                content={message.content}
+                                hideCodeBlocks={workingSources
+                                  .filter(
+                                    (f) =>
+                                      f.sourceMessageId === message.id && f.sourceBlock !== null,
+                                  )
+                                  .map((f) => f.sourceBlock!)}
+                                webSearch={message.webSearch}
+                                seatId={seatId}
+                              />
+                            ) : null}
+                            <AiWebEvidence
+                              evidence={message.webSearch}
+                              seatId={seatId}
+                              onUseImage={(file) => {
+                                addFiles([file]);
+                                composer.current?.focus();
+                              }}
+                              onChooseLocation={(location) => {
+                                setDraft('Погода в ' + location);
+                                setWebSearchMode('weather');
+                                composer.current?.focus();
+                              }}
+                            />
+                            {currentId
+                              ? message.generatedImages?.map((image) => (
+                                  <AiGeneratedImage
+                                    key={image.requestId}
+                                    image={image}
+                                    threadId={currentId}
+                                    seatId={seatId}
+                                  />
+                                ))
+                              : null}
+                            {message.state === 'stopped' ? (
+                              <span className="chat-runtime-note" role="status">
+                                Ответ не завершён.
+                              </span>
+                            ) : null}
+                            {message.generationKind !== 'image' &&
+                            !message.generatedImages?.length ? (
+                              <div className="chat-message-actions chat-answer-actions">
+                                <AiCopyButton text={message.content} size={18} />
+                                {message.generationKind !== 'image' &&
+                                !message.generatedImages?.length &&
+                                sourceFor(message) ? (
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      interactionBusy ||
+                                      archived ||
+                                      !status?.enabled ||
+                                      !historyReady
+                                    }
+                                    onClick={() => void regenerate(message)}
+                                    data-ai-tooltip="Новый вариант расходует лимит"
+                                    aria-description="Новый вариант расходует лимит"
+                                    aria-label="Новый вариант ответа"
+                                  >
+                                    <AiChatIcon name="refresh" size={18} />
+                                  </button>
+                                ) : null}
+                                <AiAnswerDownloads content={message.content} />
+                              </div>
+                            ) : null}
+                          </div>
+                        )}
+                        <WorkingFileAnchor id={message.id} onTarget={registerWorkingTarget} />
+                      </article>
+                    );
+                  })}
                   {pendingMessage &&
                   !messages.some(
                     (message) =>
@@ -2150,12 +2275,7 @@ export function AiChatPage({
                   {busy ? (
                     <AiActivity responding={Boolean(streamedText)} activities={toolActivities} />
                   ) : null}
-                  {media.items.length ? (
-                    <MediaResults
-                      media={media}
-                      disabled={interactionBusy || archived || schoolPolicyDenied}
-                    />
-                  ) : null}
+
                   {imageUi.busy && imageJob?.threadId === currentId && imageJob.prompt ? (
                     <AiImagePrompt
                       prompt={imageJob.prompt}
@@ -2310,7 +2430,9 @@ export function AiChatPage({
                     event.currentTarget.accept = AI_CHAT_FILE_ACCEPT;
                   }}
                 />
-                {imageMode ? (
+                {inMediaMode ? (
+                  <MediaSettings media={media} close={closeMedia} disabled={interactionBusy} />
+                ) : imageMode ? (
                   <div className="chat-image-intent" role="group" aria-label="Создание изображения">
                     <span>Изображение</span>
                     <select
@@ -2365,15 +2487,14 @@ export function AiChatPage({
                   }}
                   onKeyDown={(event) => {
                     if (
-                      imageMode &&
+                      (imageMode || inMediaMode) &&
                       event.key === 'Backspace' &&
                       event.currentTarget.selectionStart === 0 &&
                       event.currentTarget.selectionEnd === 0 &&
                       !interactionBusy
                     ) {
                       event.preventDefault();
-                      setImageMode(false);
-                      setImageSelection('off');
+                      closeMedia();
                       return;
                     }
 
@@ -2387,8 +2508,24 @@ export function AiChatPage({
                     }
                   }}
                   rows={1}
-                  placeholder="Спросить ASA Lab"
-                  disabled={creatingChat || threadActionBusy || archived || schoolPolicyDenied}
+                  placeholder={
+                    media.fromImage
+                      ? 'Отправьте выбранное фото'
+                      : media.parent
+                        ? 'Что изменить?'
+                        : media.active?.speech
+                          ? 'Текст для озвучивания'
+                          : inMediaMode
+                            ? 'Опишите, что создать'
+                            : 'Спросить ASA Lab'
+                  }
+                  disabled={
+                    media.submitting ||
+                    creatingChat ||
+                    threadActionBusy ||
+                    archived ||
+                    schoolPolicyDenied
+                  }
                   aria-label="Сообщение ИИ"
                   aria-describedby="ai-composer-note"
                 />
@@ -2421,8 +2558,10 @@ export function AiChatPage({
                       onClick={() => {
                         // Set placement before the native <details> default toggle;
                         // the first opened frame must already fit the canvas.
-                        if (toolsMenu.current && !toolsMenu.current.open)
+                        if (toolsMenu.current && !toolsMenu.current.open) {
+                          void media.refresh();
                           positionToolsMenu(toolsMenu.current);
+                        }
                       }}
                       className="chat-attach-button"
                       aria-label="Инструменты чата"
@@ -2431,14 +2570,6 @@ export function AiChatPage({
                       <span aria-hidden="true">+</span>
                     </summary>
                     <div className="chat-tools-popup" role="group" aria-label="Добавить в чат">
-                      <MediaMenu
-                        media={media}
-                        disabled={
-                          interactionBusy || archived || !historyReady || schoolPolicyDenied
-                        }
-                        draft={draft}
-                        close={() => toolsMenu.current?.removeAttribute('open')}
-                      />
                       <button
                         type="button"
                         disabled={interactionBusy || archived}
@@ -2530,62 +2661,70 @@ export function AiChatPage({
                       <div className="chat-tools-option-row">
                         <button
                           type="button"
-                          disabled={
-                            interactionBusy ||
-                            archived ||
-                            schoolPolicyDenied ||
-                            !imageStatus?.enabled ||
-                            !imageEntryRecipe
-                          }
+                          disabled={mediaDisabled || (!canStartLocal && !cloudImages.length)}
                           data-ai-tooltip={
-                            imageStatus?.enabled && imageEntryRecipe
+                            canStartLocal || cloudImages.length
                               ? 'Создать изображение выбранной моделью'
                               : 'Генерация изображений сейчас недоступна'
                           }
-                          onClick={() => {
-                            if (!imageEntryRecipe) return;
-                            setImageSelection(imageEntryRecipe);
-                            setImageMode(true);
-                            toolsMenu.current?.removeAttribute('open');
-                          }}
+                          onClick={() =>
+                            chooseImage(
+                              media.active?.kind === 'image'
+                                ? media.active.id
+                                : canStartLocal
+                                  ? imageEntryRecipe!
+                                  : cloudImages[0]!.value,
+                            )
+                          }
                         >
                           <AiChatIcon name="sparkles" size={20} /> Изображение
                         </button>
                         <AiCompactSelect
                           label="Генерация изображений"
-                          value={imageSelection}
+                          value={media.active?.kind === 'image' ? media.active.id : imageSelection}
                           disabled={interactionBusy}
-                          onOpen={() => void refreshImageChoices()}
+                          onOpen={() => {
+                            void refreshImageChoices();
+                            void media.refresh();
+                          }}
                           options={[
                             { value: 'off', label: 'Выключено' },
                             { value: 'auto', label: 'Авто' },
-                            ...imageProfileOptions,
+                            ...availableImages,
                           ]}
-                          onChange={(value) => {
-                            const mode = value as ImageGenerationMode;
-                            setImageSelection(mode);
-                            setImageMode(isImageRecipe(mode));
-                          }}
+                          onChange={chooseImage}
                           onSelect={() => composer.current?.focus()}
                         />
                       </div>
+                      <MediaRows media={media} select={chooseMedia} disabled={mediaDisabled} />
                     </div>
                   </details>
                   <div className="chat-composer-end">
                     {scopeControl}
                     <div className="asa-ai-provider-label">
-                      {imageMode ? (
+                      {inMediaMode && media.active?.kind !== 'image' ? (
+                        <MediaPicker media={media} select={chooseMedia} disabled={mediaDisabled} />
+                      ) : imageMode || media.active?.kind === 'image' ? (
                         <AiCompactSelect
                           className="asa-ai-model-picker ai-image-profile-picker"
                           label="Модель изображения"
-                          value={explicitImageRecipe ?? imageProfile?.recipe ?? ''}
-                          displayLabel={imageProfile?.name ?? 'Выбранный профиль недоступен'}
-                          options={imageProfileOptions}
-                          disabled={interactionBusy || !imageStatus?.enabled}
-                          onOpen={() => void refreshImageChoices()}
-                          onChange={(value) => {
-                            if (isImageRecipe(value)) setImageSelection(value);
+                          value={
+                            media.active?.id ?? explicitImageRecipe ?? imageProfile?.recipe ?? ''
+                          }
+                          displayLabel={
+                            media.active?.label ??
+                            imageProfile?.name ??
+                            'Выбранный профиль недоступен'
+                          }
+                          options={availableImages}
+                          disabled={
+                            interactionBusy || (!imageStatus?.enabled && !cloudImages.length)
+                          }
+                          onOpen={() => {
+                            void refreshImageChoices();
+                            void media.refresh();
                           }}
+                          onChange={chooseImage}
                           onSelect={() => composer.current?.focus()}
                         />
                       ) : (status?.availableModels?.length ?? 0) > 1 ||
@@ -2600,14 +2739,7 @@ export function AiChatPage({
                             status &&
                             !status.availableModels?.includes(selectedModel || status.model)
                               ? 'Модель недоступна'
-                              : (status?.modelChoices?.find(
-                                  (m) => m.id === (selectedModel || status.model),
-                                )?.label ??
-                                ((selectedModel || status?.model) === 'ollama-local'
-                                  ? status?.ollamaModel || 'Локальная модель'
-                                  : (selectedModel || status?.model) === 'llamacpp-local'
-                                    ? 'llama.cpp'
-                                    : selectedModel || status?.model))
+                              : chatModelName(status, selectedModel || status?.model)
                           }
                           onChange={(model) => {
                             setSelectedModel(model);
@@ -2631,12 +2763,7 @@ export function AiChatPage({
                                 (row) => row.model === name && !row.available,
                               ),
                               label:
-                                (status.modelChoices?.find((m) => m.id === name)?.label ??
-                                  (name === 'ollama-local'
-                                    ? status.ollamaModel || 'Локальная модель'
-                                    : name === 'llamacpp-local'
-                                      ? 'llama.cpp'
-                                      : name)) +
+                                chatModelName(status, name) +
                                 (tokenBudgets?.models?.find((row) => row.model === name)?.reason ===
                                 'ai_budget_pending'
                                   ? ' · расход ожидает подтверждения'
@@ -2650,10 +2777,7 @@ export function AiChatPage({
                       ) : (
                         <span className="asa-ai-model-single">
                           {status?.enabled
-                            ? status.model === 'ollama-local'
-                              ? status.ollamaModel || 'Локальная модель'
-                              : (status.modelChoices?.find((m) => m.id === status.model)?.label ??
-                                (status.model === 'llamacpp-local' ? 'llama.cpp' : status.model))
+                            ? chatModelName(status, status.model)
                             : schoolPolicyDenied
                               ? 'Доступ закрыт'
                               : 'Модель'}
@@ -2702,6 +2826,7 @@ export function AiChatPage({
                         archived ||
                         schoolPolicyDenied ||
                         imageMode ||
+                        inMediaMode ||
                         !historyReady
                       }
                       onTranscript={(text, submit) => {
@@ -2721,7 +2846,10 @@ export function AiChatPage({
                       type={composerBusy || voiceBusy ? 'button' : 'submit'}
                       className="chat-send-button"
                       data-ai-tooltip={
-                        !composerBusy && !imageMode && selectedBudget?.available === false
+                        !composerBusy &&
+                        !imageMode &&
+                        !inMediaMode &&
+                        selectedBudget?.available === false
                           ? selectedBudget.reason === 'ai_budget_pending'
                             ? 'Расход ожидает подтверждения'
                             : 'Месячный бюджет модели исчерпан'
@@ -2731,13 +2859,20 @@ export function AiChatPage({
                         (voiceBusy && voiceMode !== 'recording') ||
                         (imageUi.busy && !imageUi.canCancel) ||
                         (!composerBusy && imageMode && !imageUi.canSubmit) ||
-                        (!composerBusy && !imageMode && selectedBudget?.available === false) ||
-                        (!composerBusy && ((!status?.enabled && !imageMode) || archived)) ||
+                        (!composerBusy &&
+                          !imageMode &&
+                          !inMediaMode &&
+                          selectedBudget?.available === false) ||
+                        (!composerBusy &&
+                          ((!status?.enabled && !imageMode && !inMediaMode) || archived)) ||
+                        media.submitting ||
+                        (inMediaMode && (!media.canSend || schoolPolicyDenied)) ||
                         preparingImages ||
                         creatingChat ||
                         threadActionBusy ||
                         (!composerBusy &&
-                          (!historyReady || (!draft.trim() && voiceMode !== 'recording')))
+                          (!historyReady ||
+                            (!inMediaMode && !draft.trim() && voiceMode !== 'recording')))
                       }
                       onClick={
                         voiceMode === 'recording'
@@ -2753,9 +2888,11 @@ export function AiChatPage({
                             ? busy
                               ? 'Остановить генерацию'
                               : 'Отменить задание'
-                            : imageMode
-                              ? 'Создать изображение'
-                              : 'Отправить сообщение'
+                            : inMediaMode
+                              ? 'Отправить на генерацию'
+                              : imageMode
+                                ? 'Создать изображение'
+                                : 'Отправить сообщение'
                       }
                     >
                       {composerBusy ? (
@@ -2801,20 +2938,11 @@ export function AiChatPage({
                   </div>
                 ) : null}
               </form>
-              <MediaDialog
-                media={media}
-                disabled={interactionBusy || archived || !historyReady || schoolPolicyDenied}
-                create={() => newChat(true)}
-                submitted={() => {
-                  if (
-                    !attachments.length &&
-                    media.form?.prompt === draft &&
-                    media.models.find((m) => m.id === media.form?.model)?.source === 'prompt'
-                  )
-                    setDraft('');
-                  void refreshThreads();
-                }}
-              />
+              {media.warning ? (
+                <p className="chat-media-hint" role="status">
+                  {media.warning}
+                </p>
+              ) : null}
               <AiImageGeneration
                 headless
                 providedStatus={imageStatus}

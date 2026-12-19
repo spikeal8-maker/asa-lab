@@ -10,6 +10,8 @@ export type AiChatIconName =
   | 'attachment'
   | 'image'
   | 'video'
+  | '3d'
+  | 'audio'
   | 'search'
   | 'sparkles'
   | 'new-chat'
@@ -24,6 +26,8 @@ export type AiChatIconName =
   | 'sun';
 
 const paths: Record<AiChatIconName, ReactNode> = {
+  '3d': <path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10" />,
+  audio: <path d="M3 10v4m4-8v12m5-16v20m5-15v10m4-8v6" />,
   monitor: (
     <>
       <rect x="3" y="4" width="18" height="13" rx="2" />

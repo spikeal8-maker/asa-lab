@@ -30,18 +30,23 @@ it('reserves one paid slot per media order, scopes the 3D source and leases stat
         "UPDATE ai_polza_settings SET enabled=true,api_key_ciphertext='fixture',api_key_iv='iv',api_key_auth_tag='tag',key_fingerprint='finger' RETURNING revision",
       )
     ).rows[0].revision;
-    await db.query('UPDATE ai_assistant_config SET paid_operations_per_hour=3');
+    await db.query('UPDATE ai_assistant_config SET paid_operations_per_hour=5');
     await db.query('DELETE FROM ai_paid_operation_quota');
     const models = parsePolzaModels({
-      data: ['image', '3d', 'video'].map((kind) => ({
+      data: ['image', '3d', 'video', 'tts'].map((kind) => ({
         id: 'test/' + kind,
         type: kind,
         architecture: {
           input_modalities: [kind === '3d' ? 'image' : 'text'],
-          output_modalities: [kind],
+          output_modalities: [kind === 'tts' ? 'audio' : kind],
         },
         parameters:
-          kind === '3d' ? { image_url: { required: true } } : { prompt: { required: true } },
+          kind === '3d'
+            ? { image_url: { required: true } }
+            : {
+                prompt: { required: true },
+                ...(kind === 'tts' ? { voice: { values: ['anna', 'alex'] } } : {}),
+              },
         endpoints: ['/api/v1/media'],
       })),
     });
@@ -59,7 +64,7 @@ it('reserves one paid slot per media order, scopes the 3D source and leases stat
       owner,
       catalog.version,
       JSON.stringify(models.map((m) => m.id)),
-      JSON.stringify(['image', 'video', '3d']),
+      JSON.stringify(['image', 'video', '3d', 'audio']),
     ]);
     const version = (await value('ai_polza_catalog_runtime()')).version;
     const start = (id: string, kind: string, source: string | null = null, chat = thread) =>
@@ -98,7 +103,45 @@ it('reserves one paid slot per media order, scopes the 3D source and leases stat
     await finish(mesh, { status: 'completed', url: 'https://example.org/cat.glb' });
     expect(await start(video, 'video')).toMatchObject({ dispatch: true });
     await finish(video, { status: 'completed', url: 'https://example.org/cat.mp4' });
-    expect(await value('ai_polza_media_list($1,$2)', [owner, thread])).toHaveLength(3);
+    const sound = randomUUID();
+    const order = (
+      id: string,
+      key: string,
+      settings: object,
+      parent: string | null = null,
+      chat = thread,
+    ) =>
+      value('ai_chat_media_begin($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)', [
+        owner,
+        chat,
+        id,
+        'polza/test/' + key,
+        'corrected',
+        null,
+        version,
+        revision,
+        JSON.stringify(settings),
+        parent,
+      ]);
+    await db.query('SAVEPOINT invalid_choice');
+    await expect(order(sound, 'tts', { voice: 'other' })).rejects.toThrow('AI_CONFIG_CHANGED');
+    await db.query('ROLLBACK TO SAVEPOINT invalid_choice');
+    expect(await order(sound, 'tts', { voice: 'anna' })).toMatchObject({ dispatch: true });
+    expect(await order(sound, 'tts', { voice: 'anna' })).toEqual({ dispatch: false });
+    await db.query('SAVEPOINT duplicate');
+    await expect(order(sound, 'tts', { voice: 'alex' })).rejects.toThrow('AI_MEDIA_CONFLICT');
+    await db.query('ROLLBACK TO SAVEPOINT duplicate');
+    await finish(sound, { status: 'completed', url: 'https://example.org/sound.mp3' });
+    const edit = randomUUID();
+    await db.query('SAVEPOINT invalid_edit');
+    await expect(order(edit, 'image', {}, image, other)).rejects.toThrow('AI_MEDIA_REFERENCE');
+    await db.query('ROLLBACK TO SAVEPOINT invalid_edit');
+    expect(await order(edit, 'image', {}, image)).toMatchObject({ dispatch: true });
+    await finish(edit, { status: 'completed', url: 'https://example.org/v2.png' });
+    const history = await value('ai_polza_media_list($1,$2)', [owner, thread]);
+    expect(history).toHaveLength(5);
+    expect(history[3]).toMatchObject({ kind: 'audio', settings: { voice: 'anna' } });
+    expect(history[4]).toMatchObject({ editId: image });
     expect(await value('ai_polza_media_list($1,$2)', [randomUUID(), thread])).toEqual([]);
     await expect(start(randomUUID(), 'image')).rejects.toThrow('AI_PLATFORM_QUOTA_EXHAUSTED');
   } finally {
