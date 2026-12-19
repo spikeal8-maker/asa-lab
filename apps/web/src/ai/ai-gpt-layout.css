@@ -1188,6 +1188,9 @@
 }
 .asa-ai-layout .chat-image-intent {
   grid-area: intent;
+  max-width: calc(100% - 10px);
+  min-width: 0;
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-self: start;
@@ -1215,6 +1218,8 @@
   color: var(--ai-text);
 }
 .asa-ai-layout .chat-image-intent button {
+  flex: none;
+  line-height: 1;
   display: grid;
   place-items: center;
   width: 25px;
@@ -1412,6 +1417,17 @@
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+}
+@media (max-width: 600px) {
+  .asa-ai-layout .asa-ai-provider-label:has(.ai-image-profile-picker) {
+    min-width: 0;
+    max-width: min(50vw, 210px);
+  }
+  .asa-ai-layout .ai-image-profile-picker.ai-compact-select {
+    font-size: 12px;
+    padding-inline: 2px;
+    gap: 3px;
+  }
 }
 .asa-ai-layout .ai-compact-select:hover:not(:disabled) {
   background: color-mix(in srgb, var(--ai-text) 6%, transparent);

@@ -1,4 +1,4 @@
-import { discoverPolzaModels, readPolzaCatalog } from './ai-polza-catalog.js';
+import { discoverPolzaModels, readPolzaCatalog, type PolzaCatalog } from './ai-polza-catalog.js';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { inspectPolzaAudioSeconds } from './ai-polza-audio.js';
@@ -247,11 +247,7 @@ export class AiPolzaService {
           'Проверьте описание и исходное изображение в этом диалоге.',
         );
       if (message.includes('AI_PLATFORM_QUOTA_EXHAUSTED'))
-        throw new MediaError(
-          'media_limit',
-          429,
-          'Исчерпан часовой лимит платных запросов платформы.',
-        );
+        throw new MediaError('media_limit', 429, 'Исчерпан часовой лимит генераций.');
       if (message.includes('AI_SCOPE_DENIED') || message.includes('AI_STUDENT_DENIED'))
         throw new MediaError('media_denied', 403, 'В этом чате генерация недоступна.');
       if (message.includes('AI_ADMIN_DENIED'))
@@ -263,11 +259,7 @@ export class AiPolzaService {
           'Настройки изменились. Обновите страницу.',
         );
       if (message.includes('AI_STT_REPLAY_BLOCKED'))
-        throw new AiPolzaError(
-          'ai_stt_request_reused',
-          409,
-          'Эта запись уже отправлялась. Не повторяем платный запрос.',
-        );
+        throw new AiPolzaError('ai_stt_request_reused', 409, 'Эта запись уже отправлена.');
       if (message.includes('AI_STT_DAILY_LIMIT'))
         throw new AiPolzaError('ai_stt_limit', 429, 'Дневной лимит распознавания исчерпан.');
       if (message.includes('AI_STT_DISABLED'))
@@ -478,10 +470,66 @@ export class AiPolzaService {
     return this.catalog(actor);
   }
 
+  private optionsRequest: Promise<void> | undefined;
+  private nextOptionsCheck = 0;
+
+  // Catalogs saved before media controls lack option metadata. Upgrade only those
+  // profiles from the public catalog. Never send the account key, prompts or IDs.
+  private async loadMissingOptions(catalog: PolzaCatalog, revision: number) {
+    const missing = catalog.items.filter(
+      (m) =>
+        m.active &&
+        m.selected &&
+        m.media &&
+        !Array.isArray(m.media.options) &&
+        catalog.mediaKinds?.some((k) => k === m.kind),
+    );
+    if (!missing.length) return catalog;
+    if (!this.optionsRequest && Date.now() >= this.nextOptionsCheck) {
+      this.nextOptionsCheck = Date.now() + 60_000;
+      this.optionsRequest = (async () => {
+        const publicModels = await discoverPolzaModels(null, this.fetchImpl);
+        const updates = missing.flatMap((stored) => {
+          const live = publicModels.find(
+            (row) =>
+              row.id === stored.id && row.kind === stored.kind && row.upstream === stored.upstream,
+          );
+          if (!live?.media || live.media.source !== stored.media?.source) return [];
+          return [
+            {
+              id: stored.id,
+              kind: stored.kind,
+              source: stored.media.source,
+              options: live.media.options ?? [],
+              images: !!live.media.images,
+            },
+          ];
+        });
+        if (updates.length)
+          await this.pool.query('SELECT public.ai_polza_fill_media_options($1,$2,$3::jsonb)', [
+            catalog.version,
+            revision,
+            JSON.stringify(updates),
+          ]);
+      })()
+        .catch(() => {
+          /* Keep existing models usable while the catalog is offline. */
+        })
+        .finally(() => {
+          this.optionsRequest = undefined;
+        });
+    }
+    if (!this.optionsRequest) return catalog;
+    await this.optionsRequest;
+    return readPolzaCatalog(this.pool);
+  }
+
   async mediaModels() {
     const runtime = await this.runtime();
     if (!runtime.enabled || !runtime.api_key_ciphertext || !this.key) return [];
-    const catalog = await readPolzaCatalog(this.pool);
+    const saved = await readPolzaCatalog(this.pool);
+    if (!saved.credentialCurrent) return [];
+    const catalog = await this.loadMissingOptions(saved, runtime.revision);
     if (!catalog.credentialCurrent) return [];
     return catalog.items.flatMap((m) =>
       m.active && m.selected && m.media && catalog.mediaKinds?.some((k) => k === m.kind)
