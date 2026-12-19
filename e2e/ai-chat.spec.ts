@@ -2068,7 +2068,7 @@ test('history title uses the full row until actions appear on hover or keyboard 
   await expect(rename).toHaveCSS('opacity', '0');
 });
 
-for (const width of [390, 1440]) {
+for (const width of [320, 390, 1440]) {
   test(
     'unified chat media uses one composer, edits in place and resumes video at ' + width,
     async ({ page }) => {
@@ -2079,7 +2079,12 @@ for (const width of [390, 1440]) {
       const models = ['image', 'video', '3d', 'audio'].map((kind) => ({
         kind,
         id: 'media-' + kind,
-        label: 'Polza AI: Test ' + kind,
+        label:
+          kind === 'image'
+            ? 'Polza AI: Nano Banana 3'
+            : kind === 'video'
+              ? 'Gemini Omni 1.2 Flash'
+              : 'Test ' + kind,
         source: kind === '3d' ? 'image_url' : 'prompt',
         limit: 1024,
         images: kind === 'image',
@@ -2095,11 +2100,34 @@ for (const width of [390, 1440]) {
                 { key: 'generate_audio', label: 'Звук', values: [false, true], initial: false },
               ]
             : kind === 'image'
-              ? [{ key: 'aspect_ratio', label: 'Пропорции', values: ['1:1', '16:9'] }]
+              ? [
+                  {
+                    key: 'aspect_ratio',
+                    label: 'Пропорции',
+                    values: ['auto', '1:1', '9:16', '16:9'],
+                    initial: 'auto',
+                  },
+                  {
+                    key: 'image_resolution',
+                    label: 'Разрешение',
+                    values: ['1K', '2K', '4K', '8K'],
+                    initial: '1K',
+                  },
+                  {
+                    key: 'output_format',
+                    label: 'Формат',
+                    values: ['png', 'jpeg', 'webp'],
+                    initial: 'png',
+                  },
+                ]
               : kind === 'audio'
                 ? [{ key: 'voice', label: 'Голос', values: ['Vera', 'Igor'] }]
                 : [],
       }));
+      let releaseVideo!: () => void;
+      const holdVideo = new Promise<void>((resolve) => {
+        releaseVideo = resolve;
+      });
       await page.route('**/api/ai/media/models', (route) => route.fulfill({ json: models }));
       const thumbnail = await page.evaluate(() => {
         const canvas = document.createElement('canvas');
@@ -2152,7 +2180,7 @@ for (const width of [390, 1440]) {
           headers: { 'access-control-allow-origin': '*' },
         }),
       );
-      await page.route(/\/api\/ai\/threads\/[^/]+\/media(?:\/[^/]+\/status)?$/, (route) => {
+      await page.route(/\/api\/ai\/threads\/[^/]+\/media(?:\/[^/]+\/status)?$/, async (route) => {
         const request = route.request();
         if (request.url().endsWith('/status')) {
           Object.assign(jobs.at(-1)!, {
@@ -2163,6 +2191,7 @@ for (const width of [390, 1440]) {
           const order = request.postDataJSON();
           orders.push(order);
           const model = models.find((m) => m.id === order.model)!;
+          if (model.kind === 'video') await holdVideo;
           jobs.push({
             ...order,
             kind: model.kind,
@@ -2198,13 +2227,33 @@ for (const width of [390, 1440]) {
       await snap('menu');
       await menu.getByRole('button', { name: 'Генерация изображений' }).click();
       await expect(page.getByRole('option', { name: 'Авто', exact: true })).toBeVisible();
-      await page.getByRole('option', { name: 'Test image' }).click();
+      await page.getByRole('option', { name: 'Nano Banana 3' }).click();
       await expect(page.locator('dialog[open]:not(#ai-chat-history)')).toHaveCount(0);
       await expect(page.locator('.chat-composer textarea[aria-label="Сообщение ИИ"]')).toHaveCount(
         1,
       );
       await expect(input).toHaveValue('Рыжий кот');
-      await page.getByLabel('Пропорции', { exact: true }).selectOption({ label: '16:9' });
+      const size = page.getByRole('combobox', { name: 'Размер изображения' });
+      const intent = page.locator('.chat-image-intent');
+      await expect(intent.locator('select')).toHaveCount(1);
+      await expect(intent).not.toContainText(/платно|бесплатно|формат|основа/i);
+      await expect(size.locator('option:checked')).toHaveText('1K');
+      await expect(size.getByRole('option', { name: '8K', exact: true })).toHaveCount(1);
+      await size.selectOption({ label: '4K · 16:9' });
+      const aligned = await intent.evaluate((node) => {
+        const b = node.getBoundingClientRect(),
+          close = node.querySelector('button')!.getBoundingClientRect();
+        return (
+          Math.abs(b.top + b.height / 2 - close.top - close.height / 2) < 2 &&
+          close.right < b.right &&
+          b.right <= innerWidth
+        );
+      });
+      expect(aligned).toBe(true);
+      const picked = page.locator('.ai-image-profile-picker .ai-compact-select-name');
+      expect(await picked.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await snap('nano');
+      await expectChatFits(page);
       expect(orders).toHaveLength(0);
       await input.press('Enter');
       const result = page.locator('.chat-media-result');
@@ -2216,17 +2265,17 @@ for (const width of [390, 1440]) {
       expect(orders[0]).toMatchObject({
         model: 'media-image',
         prompt: 'Рыжий кот',
-        settings: { aspect_ratio: '16:9' },
+        settings: { aspect_ratio: '16:9', image_resolution: '4K' },
       });
       await result.getByRole('button', { name: 'Изменить', exact: true }).click();
       await expect(
         page.getByRole('button', { name: 'Убрать связь с предыдущей версией' }),
       ).toBeVisible();
       await page.getByRole('button', { name: 'Убрать связь с предыдущей версией' }).click();
-      await page.getByRole('button', { name: 'Убрать режим генерации' }).click();
+      await page.getByRole('button', { name: 'Убрать изображение из запроса' }).click();
       await open();
       await menu.getByRole('button', { name: 'Генерация изображений' }).click();
-      await page.getByRole('option', { name: 'Test image' }).click();
+      await page.getByRole('option', { name: 'Nano Banana 3' }).click();
       await input.fill('Добавь мяч');
       await expect(
         page.getByRole('button', { name: 'Убрать связь с предыдущей версией' }),
@@ -2236,7 +2285,7 @@ for (const width of [390, 1440]) {
       await expect(result).toHaveCount(2);
       expect(orders[1]).toMatchObject({
         editId: orders[0].requestId,
-        settings: { aspect_ratio: '16:9' },
+        settings: { aspect_ratio: '16:9', image_resolution: '4K' },
         prompt: 'Добавь мяч',
       });
       await result.first().getByRole('button', { name: 'В 3D' }).click();
@@ -2265,8 +2314,24 @@ for (const width of [390, 1440]) {
         .selectOption({ label: 'Вкл' });
       await snap('video');
       await expectChatFits(page);
+      await expect(intent).not.toContainText(/платно|бесплатно/i);
       await send.click();
-      await page.getByRole('button', { name: 'Проверить статус' }).click();
+      const canvas = page.locator('.ai-activity-canvas[data-media-kind=video]');
+      await expect(canvas).toBeVisible();
+      await expect(page.getByText('Создаю видео…', { exact: true })).toBeVisible();
+      await expect(canvas.locator('.ai-activity-orb-one')).toHaveCSS(
+        'animation-name',
+        'ai-image-float',
+      );
+      await expect(input).toBeDisabled();
+      releaseVideo();
+      const poll = page.getByRole('button', { name: 'Проверить статус' });
+      await expect(poll).toBeEnabled();
+      await expect(canvas).toBeVisible();
+      await snap('creating-video');
+      await expectChatFits(page);
+      await poll.click();
+      await expect(canvas).toHaveCount(0);
       await expect(result.locator('video')).toHaveAttribute(
         'src',
         'https://cdn.example.org/out.mp4',
