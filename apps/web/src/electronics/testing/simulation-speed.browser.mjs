@@ -619,7 +619,15 @@ async function verifySlowCpu(page) {
       window.fixture.wb.sendArduinoSerialRx('uno', 'Z');
       window.fixture.wb.toggleComponentState('button');
     });
-    const slower = await sampleCommittedPace(page);
+    // The loop prints two lines every 20 ms of model time. A seven-second
+    // wall-clock sample may evict the reply from the 256-entry TX history.
+    // Observe the exact reply while sampling, before that rolling window moves.
+    const [slower] = await Promise.all([
+      sampleCommittedPace(page),
+      page.waitForFunction(() =>
+        window.fixture.wb.arduinoSerialByBoard.uno?.tx.some((t) => t.text.trim() === '90'),
+      ),
+    ]);
     const slowerUiRate = await readRate(page);
     assert.ok(
       slower.rate > 0 && slower.rate < normal.rate * 0.85,
@@ -631,11 +639,6 @@ async function verifySlowCpu(page) {
     );
     assert.equal(await slider.getAttribute('aria-valuetext'), '×2');
     assert.match(await panel.textContent(), /Медленнее выбранной/);
-    await page.waitForFunction(() =>
-      Object.values(window.fixture.wb.arduinoSerialByBoard).some((s) =>
-        s.tx.some((t) => t.text.includes('90')),
-      ),
-    );
     const terminal = await page.evaluate(() => {
       const { C, P, result, frame, pace } = window.fixture.snapshot();
       const led = document.querySelector('[data-component-id="led"] [data-led-brightness]');

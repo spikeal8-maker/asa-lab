@@ -225,19 +225,19 @@ it('fits outer wire bends without expanding component selection bounds', () => {
   expect(sceneBounds(routed, true)).toEqual({ minX: -470, minY: -370, maxX: 1710, maxY: 1350 });
 });
 
-// Reproduce a battery opening between clock observations. The branches share
+// Reproduce a resistor opening between clock observations. The branches share
 // ground, so losing one source must not reset every winding or rotor.
 it.each([
   ['dc-motor', false],
   ['vibration-motor', false],
   ['dc-motor', true],
   ['vibration-motor', true],
-] as const)('continues after a 3 V cell fails under %s (parallel: %s)', (type, parallel) => {
+] as const)('continues after a series resistor fails under %s (parallel: %s)', (type, parallel) => {
   const branch: Pick<Assembly, 'parts' | 'wires'> = parallel
     ? {
         parts: [],
         wires: [
-          ['cell', 'positive', 'other', 'positive'],
+          ['link', 'lead-2', 'other', 'positive'],
           ['other', 'negative', 'cell', 'negative'],
         ],
       }
@@ -251,16 +251,24 @@ it.each([
       };
   const d = buildAssembly(blank, {
     id: 'source-trip',
-    title: 'Перегрузка элемента 3 В',
+    title: 'Перегрузка последовательного резистора',
     guide: '',
     parts: [
       ['cell', 'battery-3v', 100, 150],
+      [
+        'link',
+        'resistor-axial',
+        250,
+        150,
+        { value: 5, stateProperties: { powerRatingWatt: 0.001 } },
+      ],
       ['motor', type, 425, 150],
       ...branch.parts,
       ['other', 'dc-motor', 425, 500],
     ],
     wires: [
-      ['cell', 'positive', 'motor', 'positive'],
+      ['cell', 'positive', 'link', 'lead-1'],
+      ['link', 'lead-2', 'motor', 'positive'],
       ['motor', 'negative', 'cell', 'negative'],
       ...branch.wires,
     ],
@@ -287,19 +295,19 @@ it.each([
   expect(early.observation.diagnostics).toContainEqual(
     expect.objectContaining({ code: 'source_overload', componentIds: ['cell'] }),
   );
-  // Resume just before sustained overload opens the cell. The browser test
-  // also runs the unmodified circuit through the entire two-second interval.
+  // Only the undersized resistor is close to failure. The source stays intact.
   const c = early.state.continuation!;
   const clock = JSON.parse(c.serializedState) as {
     physicalState: { thermal: { componentId: string; accumulatedDamage: number }[] };
   };
-  clock.physicalState.thermal.find((t) => t.componentId === 'cell')!.accumulatedDamage = 0.99999;
+  clock.physicalState.thermal.find((t) => t.componentId === 'link')!.accumulatedDamage = 0.99999;
   const after = run(30_000, {
     ...early.state,
     continuation: { ...c, serializedState: JSON.stringify(clock) },
   });
   const part = (id: string) => after.observation.components.find((p) => p.componentId === id)!;
-  expect(part('cell')).toMatchObject({ deviceHealth: 'failed_open', current: 0 });
+  expect(part('link')).toMatchObject({ deviceHealth: 'failed_open', current: 0 });
+  expect(part('cell')).toMatchObject({ deviceHealth: 'normal', current: 0 });
   if (type === 'dc-motor') expect(part('motor').outputRpm).toBeGreaterThan(0);
   expect(part('other').outputRpm).toBeGreaterThan(0);
   if (parallel) {
@@ -313,5 +321,8 @@ it.each([
       early.observation.components.find((p) => p.componentId === 'other')!.outputRpm!,
     );
   }
-  expect(circuitStateMessage(after.observation)?.text).toMatch(/перегруз/i);
+  expect(circuitStateMessage(after.observation)?.code).toBe('component_failed');
+  expect(after.observation.diagnostics).toContainEqual(
+    expect.objectContaining({ code: 'component_failed', componentIds: ['link'] }),
+  );
 });

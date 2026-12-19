@@ -179,19 +179,28 @@ async function record(s, width, height) {
     );
     await page.waitForTimeout(moving ? 2350 : 780);
     if (s.id === 'key-0' || s.id === 'key-1') {
-      await page.waitForFunction(() => {
+      await page.waitForFunction(
+        () => window.wb.simulationStatus !== 'running' || window.wb.simulationTimeMs >= 2600,
+      );
+      const observed = await page.evaluate(() => {
         const w = window.wb;
-        return (
-          w.simulationStatus !== 'running' ||
-          w.result.components.some(
-            (c) => c.componentId === 'bat' && c.deviceHealth === 'failed_open',
-          )
-        );
+        const cell = w.result.components.find((c) => c.componentId === 'bat');
+        const motor = w.result.components.find((c) => c.componentId === 'motor');
+        return {
+          current: cell.current,
+          sag: cell.voltageSag,
+          loss: cell.internalPower,
+          health: cell.deviceHealth,
+          rpm: motor.outputRpm,
+          quality: w.result.quality.passed,
+          message: w.simulationMessage?.code,
+        };
       });
-      const failure = await page.evaluate(() => window.wb.simulationMessage);
-      assert.equal(failure?.code, 'component_failed');
-      assert.match(failure.text, /перегруз/i);
-      await page.waitForTimeout(450);
+      assert.ok(observed.quality && observed.current > 0 && observed.sag > 0 && observed.loss > 0);
+      assert.equal(observed.health, 'warning');
+      assert.notEqual(observed.message, 'component_failed');
+      if (s.id === 'key-1') assert.ok(observed.rpm > 0);
+      console.log('CR2032', s.id, width, JSON.stringify(observed));
     }
     const [status, message, ms] = await page.evaluate(() => [
       window.wb.simulationStatus,
