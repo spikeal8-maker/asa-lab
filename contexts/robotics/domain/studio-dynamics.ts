@@ -21,6 +21,8 @@ export interface DriveAssembly {
   center: LocalPoint;
   elements: readonly MassElement[];
   caster?: LocalPoint & { radius: number };
+  // Longitudinal distances from the original axle, in the same frame as the sensors.
+  axleOffsets?: readonly number[];
   wheelInertia: readonly [number, number];
   rangeHeight?: number;
   line: readonly LocalPoint[];

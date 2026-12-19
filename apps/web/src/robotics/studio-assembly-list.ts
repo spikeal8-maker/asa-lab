@@ -3,6 +3,7 @@ import {
   SLOT_LABELS,
   robotPresetConfig,
 } from './assets/studio-constructor/native.js';
+import { driveLayout, driveComponent, platformSettings } from './studio-axles';
 import { fittingLabels } from './studio-fittings';
 import type { StudioRoverPreset, StudioRoverSettings } from './studio-rover';
 
@@ -15,7 +16,8 @@ interface AssemblyItem {
 
 export function assemblyItems(model: StudioRoverPreset, settings?: StudioRoverSettings) {
   const preset = robotPresetConfig(model);
-  const parts = { ...preset.parts, ...settings?.parts };
+  const parts = { ...preset.parts, ...platformSettings(settings)?.parts };
+  const count = driveLayout(model, settings).length;
   const rows = new Map<string, AssemblyItem>();
   function add(code: string, label: string, quantity: number, unit: AssemblyItem['unit'] = 'шт.') {
     const row = rows.get(code);
@@ -36,7 +38,12 @@ export function assemblyItems(model: StudioRoverPreset, settings?: StudioRoverSe
         : 'quantity' in part && typeof part.quantity === 'number'
           ? part.quantity
           : 1;
-    add(code, part.label, quantity, slot === 'fasteners' ? 'компл.' : 'шт.');
+    add(
+      code,
+      part.label,
+      quantity * (driveComponent(slot) ? count : 1),
+      slot === 'fasteners' ? 'компл.' : 'шт.',
+    );
   }
 
   // attachFittings needs a chassis. The factory kit has no itemised quantities.

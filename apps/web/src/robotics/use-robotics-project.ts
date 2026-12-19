@@ -38,6 +38,7 @@ import {
   upgradeRoboticsProjectToV3,
   type RoboticsProject,
 } from './robotics-project';
+import { worldForDrivePack } from './studio-dynamics';
 import type { RoboticsWorldDocument } from './world';
 import { isRoboticsWorldV3, parseRoboticsWorldDocument } from './world';
 
@@ -165,7 +166,11 @@ export function useRoboticsSource(
         const changed = (Object.keys(robot) as (keyof typeof robot)[]).some(
           (k) => robot[k] !== project.world.robot[k],
         );
-        const checked = changed ? parseRoboticsWorldDocument({ ...project.world, robot }) : null;
+        const chassisWorld = worldForDrivePack(project.world, studioAssembly);
+        const checked =
+          changed || chassisWorld !== project.world
+            ? parseRoboticsWorldDocument({ ...chassisWorld, robot })
+            : null;
         if (checked && !checked.ok) throw new Error(checked.message);
         const world = checked?.world ?? project.world;
         publish({ ...project, studioAssembly, world });
@@ -246,6 +251,10 @@ export function useRoboticsSource(
       }
       try {
         const authored = sourceRef.current;
+        if (worldForDrivePack(world, authored.studioAssembly) !== world)
+          throw Error(
+            'Для нескольких ведущих осей нужна динамика 3D. Сначала выберите одну ось в разделе «Робот».',
+          );
         if (authored.studioDrive?.active) {
           // Studio derives its preview from the published world. Incomplete builds
           // and mechanical models can edit the field without an Arduino sensor.

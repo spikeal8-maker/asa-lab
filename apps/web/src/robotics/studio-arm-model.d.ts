@@ -24,7 +24,17 @@ export const MANIPULATOR_PRESETS: ReadonlyArray<{
 export const MANIPULATOR_LIMITS: ReadonlyArray<readonly [number, number]>;
 export function manipulatorJointLabels(kind: ArmConfig['kind']): readonly string[];
 export function createManipulatorConfig(id: ArmPresetId): ArmConfig;
+export function getManipulatorDimensionsV21(arm: ArmConfig): {
+  shoulderHeight: number;
+  upperLength: number;
+  foreLength: number;
+  wristExtension: number;
+};
 export function getManipulatorPose(robot: { manipulator: ArmConfig }): {
+  base: Vector3;
+  elbow: Vector3;
+  wrist: Vector3;
+  rotation: Quaternion;
   tcp: Vector3;
   toolRotation: Quaternion;
 };

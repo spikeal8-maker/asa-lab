@@ -7,6 +7,10 @@ export interface WheelSample {
   torqueNm: number;
   powerW: number;
   slipping: boolean;
+  workJ: number;
+  utilization: number;
+  derated: boolean;
+  stalled: boolean;
   contact?: boolean;
   loadN?: number;
   forceN?: number;
@@ -16,6 +20,7 @@ export interface WheelSample {
 export interface DriveSample {
   left: WheelSample;
   right: WheelSample;
+  axles?: readonly { offsetMeters: number; left: WheelSample; right: WheelSample }[];
   lift?: {
     degrees: number;
     target: number;
@@ -44,7 +49,7 @@ export function createStudioAxle(
   const { rpm, stallNm } = profiles[model];
   const radius = world.robot.wheelRadiusMeters;
   const free = (rpm * Math.PI) / 30;
-  const maxTorque = Math.min(stallNm, world.physics.maxWheelForceNewton * radius);
+  const coldLimit = Math.min(stallNm, world.physics.maxWheelForceNewton * radius);
   // Effective inertia referred to a single wheel, including the reduction gear.
   const inertia =
     wheelInertia && wheelInertia > 0
@@ -53,11 +58,23 @@ export function createStudioAxle(
   let omega = 0,
     turns = 0,
     torque = 0,
-    slipping = false;
+    slipping = false,
+    workJ = 0,
+    heat = 0,
+    stalledFor = 0,
+    maxTorque = coldLimit;
+  // Lumped winding estimate. Torque is proportional to current, so use
+  // squared normalized torque as the heat source. Time constants (seconds)
+  // describe teaching kits and have not been calibrated on a bench.
+  const cooling = model === 'ev3' ? 40 : model === 'round' ? 18 : 26;
+  const continuous = 0.32;
   return {
     force(target: number, contactSpeed: number, traction: number, seconds: number) {
       // DC motor, speed-proportional back EMF and saturating torque. Solve
       // the wheel/contact impulse implicitly to keep light wheels stable.
+      // Fold back the torque limit on sustained overload. Accumulate heat
+      // only on the solver clock, independently of rendering and playback.
+      maxTorque = Math.min(coldLimit, stallNm / Math.max(1, heat));
       const slope = stallNm / free;
       const desired = clamp(target / radius, free);
       const hub = contactSpeed / radius;
@@ -75,17 +92,30 @@ export function createStudioAxle(
         torque = available;
         omega = hub;
       }
+      const rms = torque / (continuous * stallNm);
+      heat += (rms * rms - heat) * -Math.expm1(-seconds / cooling);
+      stalledFor =
+        Math.abs(desired) > free * 0.08 &&
+        Math.abs(omega) < free * 0.02 &&
+        Math.abs(torque) > 0.05 * coldLimit
+          ? stalledFor + seconds
+          : 0;
       return transmitted;
     },
     observe(speed: number, seconds: number) {
       if (!slipping) omega = speed / radius;
       if (Math.abs(omega) < 1e-6) omega = 0;
+      workJ += torque * omega * seconds;
       turns += (omega * seconds) / (2 * Math.PI);
       return {
         rpm: (omega * 30) / Math.PI,
         turns,
         torqueNm: torque,
         powerW: torque * omega,
+        workJ,
+        utilization: Math.abs(torque) / stallNm,
+        derated: maxTorque < coldLimit,
+        stalled: stalledFor >= 0.15,
         slipping,
       };
     },

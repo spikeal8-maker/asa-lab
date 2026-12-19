@@ -192,19 +192,24 @@ const { getInstallationCompatibility } = await import(
 const slots = {};
 for (const id of ['user', 'round']) {
   const robot = { parts: kitParts(id) };
-  slots[id] = Object.fromEntries(
-    Object.keys(SLOT_LABELS).map((slot) => [
-      slot,
-      Object.values(PART_CATALOG)
-        .filter(
-          (part) =>
-            part.slots.includes(slot) &&
-            getInstallationCompatibility(robot, part, slot).allowed &&
-            (slot !== 'chassis' || part.id === robot.parts.chassis),
-        )
-        .map((part) => part.id),
-    ]),
-  );
+  // ASA multi-axle kits extend the stock Studio sockets.
+  const motor = id === 'round' ? 'n20' : 'tt';
+  slots[id] = {
+    drivePack: [motor + '-4wd', motor + '-6wd'],
+    ...Object.fromEntries(
+      Object.keys(SLOT_LABELS).map((slot) => [
+        slot,
+        Object.values(PART_CATALOG)
+          .filter(
+            (part) =>
+              part.slots.includes(slot) &&
+              getInstallationCompatibility(robot, part, slot).allowed &&
+              (slot !== 'chassis' || part.id === robot.parts.chassis),
+          )
+          .map((part) => part.id),
+      ]),
+    ),
+  };
 }
 await writeSource(
   join(root, 'contexts/robotics/domain/studio-rover-slots.ts'),

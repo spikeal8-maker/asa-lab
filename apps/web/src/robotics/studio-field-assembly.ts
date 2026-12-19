@@ -1,3 +1,10 @@
+import {
+  bindWheelPivots,
+  mountAxles,
+  platformSettings,
+  driveLayout,
+  type AxleSamples,
+} from './studio-axles';
 import { EV3_PARK_ANGLE } from './studio-ev3-preview';
 import { studioRobotGeometry, type StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import { InstancedMesh, Matrix4, Vector3, type Group } from 'three';
@@ -14,7 +21,7 @@ const ev3ToField = new Matrix4().makeBasis(
   new Vector3(1, 0, 0),
 );
 const ev3Axle = new Vector3(0, 1, 0);
-type Spin = (left: number, right: number, lift?: number) => void;
+type Spin = (left: number, right: number, lift?: number, samples?: AxleSamples) => void;
 interface Template {
   model: Group;
   release?: () => void;
@@ -89,10 +96,12 @@ async function buildTemplate(assembly: StudioAssemblyDocument): Promise<Template
   }
   if (selected === 'user' || selected === 'round') {
     const { bakeStudioRover } = await import('./studio-rover');
-    const model = await bakeStudioRover(selected, assembly.rovers?.[selected]);
+    const settings = assembly.rovers?.[selected];
+    const model = await bakeStudioRover(selected, platformSettings(settings));
+    mountAxles(model, driveLayout(selected, settings));
     // The ordinary rover batches each part into a single static mesh. Keep
     // the native servo hinge for the interactive model and share it across views.
-    const options = assembly.rovers?.user;
+    const options = platformSettings(assembly.rovers?.user);
     const baked = model.children.find((part) => part.userData.slot === 'servo');
     if (selected === 'user' && options?.servoAngle !== undefined && baked) {
       const native = await import('./assets/studio-constructor/native.js');
@@ -135,12 +144,8 @@ async function buildTemplate(assembly: StudioAssemblyDocument): Promise<Template
           hinge.rotation.y = (((current.rovers?.user?.servoAngle ?? 0) - 90) * Math.PI) / 180;
       },
       bind(instance) {
-        const leftWheel = wheel(instance, 'wheelLeft');
-        const rightWheel = wheel(instance, 'wheelRight');
-        return (left, right) => {
-          if (leftWheel) leftWheel.rotation.x = -left;
-          if (rightWheel) rightWheel.rotation.x = -right;
-        };
+        const rotate = bindWheelPivots(instance);
+        return (left, right, _lift, samples) => rotate(left, right, samples);
       },
     };
   }

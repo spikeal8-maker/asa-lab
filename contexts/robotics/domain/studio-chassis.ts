@@ -104,32 +104,36 @@ export function buildDrive(
       new Quaternion().setFromAxisAngle(Z, angle),
     );
   }
-  const wheels = [1, -1].map((side) => ({
-    // A crowned tread bears on its centre. Separate shoulders resolve kerbs
-    // and side impacts without a spurious left/right force split on a plane.
-    tread: add(
-      new Sphere(Math.min(width / 2, radius)),
-      0,
-      (side * track) / 2,
-      Math.min(width / 2, radius),
-    ),
-    shape: add(
-      new Cylinder(radius * 0.985, radius * 0.985, width, 32),
-      0,
-      (side * track) / 2,
-      radius,
-    ),
-    hub: local(0, (side * track) / 2, radius),
-    motor: model
-      ? createStudioAxle(model, source, assembly?.wheelInertia[side === 1 ? 0 : 1])
-      : undefined,
-    load: 0,
-    traction: 0,
-    force: 0,
-    contact: false,
-    surfaceSpeed: 0,
-    slip: 0,
-  }));
+  const offsets = assembly?.axleOffsets ?? [0];
+  const wheels = offsets.flatMap((x) =>
+    [1, -1].map((side) => ({
+      side,
+      // A crowned tread bears on its centre. Separate shoulders resolve kerbs
+      // and side impacts without a spurious left/right force split on a plane.
+      tread: add(
+        new Sphere(Math.min(width / 2, radius)),
+        x,
+        (side * track) / 2,
+        Math.min(width / 2, radius),
+      ),
+      shape: add(
+        new Cylinder(radius * 0.985, radius * 0.985, width, 32),
+        x,
+        (side * track) / 2,
+        radius,
+      ),
+      hub: local(x, (side * track) / 2, radius),
+      motor: model
+        ? createStudioAxle(model, source, assembly?.wheelInertia[side === 1 ? 0 : 1])
+        : undefined,
+      load: 0,
+      traction: 0,
+      force: 0,
+      contact: false,
+      surfaceSpeed: 0,
+      slip: 0,
+    })),
+  );
   if (assembly?.caster) {
     const c = assembly.caster;
     add(new Sphere(c.radius), c.x, c.y, c.z + c.radius);
@@ -185,7 +189,7 @@ export function buildDrive(
   function actuate(left: number, right: number, dt: number) {
     const up = chassis.vectorToWorldFrame(Z);
     const axleAxis = chassis.vectorToWorldFrame(v(0, 1));
-    for (const [index, wheel] of wheels.entries()) {
+    for (const wheel of wheels) {
       const supports: { body: Body; offset: Vec3; force: number }[] = [];
       const normal = v(),
         offset = v();
@@ -244,7 +248,7 @@ export function buildDrive(
         : 0;
       wheel.contact = contact;
       const grip = wheel.load * physics.tireFrictionCoefficient * road.gripMultiplier;
-      const command = index ? right : left;
+      const command = wheel.side > 0 ? left : right;
       const fx = wheel.motor
         ? wheel.motor.force(command, hub, grip, dt)
         : clamp(
@@ -252,7 +256,10 @@ export function buildDrive(
             Math.min(grip, physics.maxWheelForceNewton),
           );
       const remaining = Math.sqrt(Math.max(0, grip * grip - fx * fx));
-      const fy = clamp((-relative.dot(lateral) * chassis.mass) / 0.055, remaining);
+      const fy = clamp(
+        (-relative.dot(lateral) * chassis.mass) / (0.055 * offsets.length),
+        remaining,
+      );
       wheel.traction = grip;
       wheel.force = fx;
       wheel.slip = hub;
@@ -267,7 +274,7 @@ export function buildDrive(
       }
     }
   }
-  function observe(index: number, dt: number): WheelSample {
+  function sampleWheel(index: number, dt: number): WheelSample {
     const wheel = wheels[index]!;
     const sample = wheel.motor!.observe(speed(wheel), dt);
     return {
@@ -279,5 +286,39 @@ export function buildDrive(
       slipMetersPerSecond: ((sample.rpm * Math.PI) / 30) * radius - wheel.slip,
     };
   }
-  return { chassis, axle, frame, actuate, observe, updateFork, halfZ };
+  function observe(dt: number) {
+    if (offsets.length === 1) return { left: sampleWheel(0, dt), right: sampleWheel(1, dt) };
+    // Observe once per shaft per physical substep. A side encoder reports
+    // mean travel. Parallel motors add torque and power, not angular speed.
+    const axles = offsets.map((offsetMeters, i) => ({
+      offsetMeters,
+      left: sampleWheel(2 * i, dt),
+      right: sampleWheel(2 * i + 1, dt),
+    }));
+    function combine(side: 'left' | 'right'): WheelSample {
+      const samples = axles.map((pair) => pair[side]);
+      const sum = (get: (wheel: WheelSample) => number) => samples.reduce((n, w) => n + get(w), 0);
+      return {
+        turns: sum((w) => w.turns) / samples.length,
+        rpm: sum((w) => w.rpm) / samples.length,
+        torqueNm: sum((w) => w.torqueNm),
+        powerW: sum((w) => w.powerW),
+        workJ: sum((w) => w.workJ),
+        loadN: sum((w) => w.loadN ?? 0),
+        tractionN: sum((w) => w.tractionN ?? 0),
+        forceN: sum((w) => w.forceN ?? 0),
+        slipMetersPerSecond: sum((w) => w.slipMetersPerSecond ?? 0) / samples.length,
+        utilization: Math.max(...samples.map((w) => w.utilization)),
+        contact: samples.some((w) => w.contact),
+        slipping: samples.some((w) => w.slipping),
+        stalled: samples.some((w) => w.stalled),
+        derated: samples.some((w) => w.derated),
+      };
+    }
+    return { left: combine('left'), right: combine('right'), axles };
+  }
+  // Three rigid axles on a plane are statically indeterminate. Give the
+  // tread a small radial compliance so solver ordering cannot unload a pair.
+  const treads = new Set<Shape>(offsets.length > 1 ? wheels.map((w) => w.tread) : []);
+  return { treads, chassis, axle, frame, actuate, observe, updateFork, halfZ };
 }

@@ -1,3 +1,5 @@
+import { kitBalance } from './studio-dynamics';
+import { bindWheelPivots, mountAxles, platformSettings, driveLayout } from './studio-axles';
 import {
   studioRenderer,
   StudioCpuRenderer,
@@ -234,6 +236,9 @@ export class StudioAssemblyViewport {
   private thumbnailRenderer: StudioRenderer | undefined;
   private current: THREE.Group | undefined;
   private arm: ReturnType<typeof createManipulatorModel> | undefined;
+  private kitSupport: THREE.Group | undefined;
+  private alignAxles: (() => void) | undefined;
+  private spinAxles: ReturnType<typeof bindWheelPivots> | undefined;
   private nativeRover: Awaited<ReturnType<typeof createStudioRover>> | undefined;
   private roverKey = '';
   private readonly savedCards = new Map<
@@ -450,6 +455,10 @@ export class StudioAssemblyViewport {
     if (this.arm) disposeObject(this.arm.group);
     if (this.nativeRover) disposeObject(this.nativeRover.group);
     this.nativeRover = undefined;
+    this.kitSupport = undefined;
+    this.alignAxles = undefined;
+    this.spinAxles = undefined;
+    delete this.canvas.dataset.axles;
     this.roverKey = '';
     this.current = undefined;
     this.arm = undefined;
@@ -465,6 +474,8 @@ export class StudioAssemblyViewport {
     if (this.nativeRover) {
       this.bounds.makeEmpty();
       for (const part of this.nativeRover.parts.values()) this.bounds.expandByObject(part);
+      for (const part of this.nativeRover.group.children)
+        if (part.userData.axle) this.bounds.expandByObject(part);
       if (this.bounds.isEmpty())
         this.bounds.set(new THREE.Vector3(-0.06, 0, -0.06), new THREE.Vector3(0.06, 0.04, 0.06));
     } else this.bounds.setFromObject(this.current);
@@ -544,8 +555,9 @@ export class StudioAssemblyViewport {
   private renderRoverWheels() {
     if (!this.nativeRover) return;
     const rotation = this.wheelTravel.map((angle) => angle.toFixed(5)).join(',');
-    if (this.canvas.dataset.wheelRotation === rotation) return;
-    this.nativeRover.spinWheels(...this.wheelTravel);
+    const samples = this.wheelObservation?.drive?.axles;
+    if (!samples && this.canvas.dataset.wheelRotation === rotation) return;
+    this.spinAxles?.(...this.wheelTravel, samples);
     this.canvas.dataset.wheelRotation = rotation;
     this.render();
   }
@@ -702,7 +714,7 @@ export class StudioAssemblyViewport {
       const { explode = 0, ...construction } = roverSettings ?? {};
       const key = id + JSON.stringify(construction);
       if (this.roverKey !== key) {
-        const next = await createStudioRover(id, construction);
+        const next = await createStudioRover(id, platformSettings(construction));
         if (this.disposed || serial !== this.sequence) {
           disposeObject(next.group);
           return;
@@ -710,14 +722,49 @@ export class StudioAssemblyViewport {
         this.dropCurrent();
         this.roverKey = key;
         this.nativeRover = next;
+        const offsets = driveLayout(id, construction);
+        this.alignAxles = mountAxles(next.group, offsets);
+        const balance = kitBalance(id, construction);
+        if (balance) {
+          const support = new THREE.Group();
+          const base = balance.outline.map((p) => new THREE.Vector3(p.x, 0.0025, p.z));
+          const { x, y, z } = balance.center;
+          const top = new THREE.Vector3(x, y, z);
+          support.add(
+            new THREE.LineLoop(
+              new THREE.BufferGeometry().setFromPoints(base),
+              new THREE.LineBasicMaterial({ color: 0x237c6d, depthTest: false }),
+            ),
+            new THREE.Line(
+              new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x, 0.0025, z), top]),
+              new THREE.LineBasicMaterial({ color: 0xed9b3c, depthTest: false }),
+            ),
+            new THREE.Points(
+              new THREE.BufferGeometry().setFromPoints([top]),
+              new THREE.PointsMaterial({
+                color: 0xed9b3c,
+                size: 8,
+                sizeAttenuation: false,
+                depthTest: false,
+              }),
+            ),
+          );
+          support.children.forEach((object) => (object.renderOrder = 50));
+          next.group.add(support);
+          this.kitSupport = support;
+        }
+        this.spinAxles = bindWheelPivots(next.group);
+        this.canvas.dataset.axles = String(offsets.length);
         this.current = next.group;
         this.scene.add(next.group);
       }
-      this.nativeRover?.update(explode, selectedSlot, centerMass);
+      this.nativeRover?.update(explode, selectedSlot, centerMass && !this.kitSupport);
+      if (this.kitSupport) this.kitSupport.visible = centerMass && explode < 0.01;
       this.canvas.dataset.supportTriangle = String(
         centerMass && explode < 0.01 && this.nativeRover?.hasSupportTriangle,
       );
-      this.nativeRover?.spinWheels(...this.wheelTravel);
+      this.alignAxles?.();
+      this.spinAxles?.(...this.wheelTravel, this.wheelObservation?.drive?.axles);
       delete this.canvas.dataset.armTool;
     } else if (id === 'ev3' && !this.current) {
       const template = await this.rover(id);
@@ -803,12 +850,13 @@ export class StudioAssemblyViewport {
     if (saved && (id === 'user' || id === 'round')) {
       if (!saved.model) {
         if (!saved.pending)
-          saved.pending = bakeStudioRover(id, saved.settings)
+          saved.pending = bakeStudioRover(id, platformSettings(saved.settings))
             .then((model) => {
               if (this.disposed || this.savedCards.get(id) !== saved) {
                 disposeObject(model);
                 return model;
               }
+              mountAxles(model, driveLayout(id, saved.settings));
               saved.model = model;
               return model;
             })

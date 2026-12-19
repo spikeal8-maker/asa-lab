@@ -329,6 +329,8 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
   let arm = obs.arm;
   const target = arm?.angles.slice() ?? [];
   let grip = arm?.gripper ?? 0;
+  let plan:
+    { from: readonly number[]; goal: number[]; elapsed: number; duration: number } | undefined;
   function finite(n: number) {
     if (!Number.isFinite(n)) throw Error('Недопустимый результат вычисления.');
     return n;
@@ -606,9 +608,24 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
       rightTurns += (right * dt) / 60;
       if (arm) {
         const approach = (x: number, y: number, n: number) => x + floor(y - x, -n * dt, n * dt);
+        // Joint commands issued in a single lesson tick share an arrival time.
+        // A smooth ramp avoids driving the wrist into a load as the heavy links
+        // brake. Limit both peak rate and peak acceleration of the reference.
+        if (!plan || target.some((angle, i) => angle !== plan!.goal[i])) {
+          const span = Math.max(...target.map((a, i) => Math.abs(a - arm!.angles[i]!)));
+          plan = {
+            from: arm.angles,
+            goal: [...target],
+            elapsed: 0,
+            duration: Math.max((1.5 * span) / 110, Math.sqrt((6 * span) / 1150)),
+          };
+        }
+        plan.elapsed += dt;
+        const t = plan.duration ? Math.min(1, plan.elapsed / plan.duration) : 1;
+        const blend = t * t * (3 - 2 * t);
         arm = {
           ...arm,
-          angles: arm.angles.map((a, i) => approach(a, target[i]!, 110)),
+          angles: plan.from.map((a, i) => (t === 1 ? target[i]! : a + (target[i]! - a) * blend)),
           gripper: approach(arm.gripper, grip, 2.5),
         };
       }
