@@ -17,7 +17,7 @@ import {
   terminalPositionInDocument,
   sceneBounds,
 } from '../workbench-document';
-import { assemblies, buildAssembly } from '../assemblies';
+import { assemblies, buildAssembly, type Assembly } from '../assemblies';
 import type { SchematicDocument } from '../../api';
 beforeAll(() =>
   configureProductionLibrary(
@@ -227,7 +227,28 @@ it('fits outer wire bends without expanding component selection bounds', () => {
 
 // Reproduce a battery opening between clock observations. The branches share
 // ground, so losing one source must not reset every winding or rotor.
-it.each(['dc-motor', 'vibration-motor'])('continues after a 3 V cell fails under %s', (type) => {
+it.each([
+  ['dc-motor', false],
+  ['vibration-motor', false],
+  ['dc-motor', true],
+  ['vibration-motor', true],
+] as const)('continues after a 3 V cell fails under %s (parallel: %s)', (type, parallel) => {
+  const branch: Pick<Assembly, 'parts' | 'wires'> = parallel
+    ? {
+        parts: [],
+        wires: [
+          ['cell', 'positive', 'other', 'positive'],
+          ['other', 'negative', 'cell', 'negative'],
+        ],
+      }
+    : {
+        parts: [['aa', 'battery-holder-aa-2', 100, 500]],
+        wires: [
+          ['aa', 'BAT+', 'other', 'positive'],
+          ['other', 'negative', 'aa', 'BAT-'],
+          ['cell', 'negative', 'aa', 'BAT-'],
+        ],
+      };
   const d = buildAssembly(blank, {
     id: 'source-trip',
     title: 'Перегрузка элемента 3 В',
@@ -235,15 +256,13 @@ it.each(['dc-motor', 'vibration-motor'])('continues after a 3 V cell fails under
     parts: [
       ['cell', 'battery-3v', 100, 150],
       ['motor', type, 425, 150],
-      ['aa', 'battery-holder-aa-2', 100, 500],
+      ...branch.parts,
       ['other', 'dc-motor', 425, 500],
     ],
     wires: [
       ['cell', 'positive', 'motor', 'positive'],
       ['motor', 'negative', 'cell', 'negative'],
-      ['aa', 'BAT+', 'other', 'positive'],
-      ['other', 'negative', 'aa', 'BAT-'],
-      ['cell', 'negative', 'aa', 'BAT-'],
+      ...branch.wires,
     ],
   });
   const parsed = parseElectronicsDocument(d);
@@ -281,11 +300,18 @@ it.each(['dc-motor', 'vibration-motor'])('continues after a 3 V cell fails under
   });
   const part = (id: string) => after.observation.components.find((p) => p.componentId === id)!;
   expect(part('cell')).toMatchObject({ deviceHealth: 'failed_open', current: 0 });
-  expect(part('motor').current).toBe(0);
   if (type === 'dc-motor') expect(part('motor').outputRpm).toBeGreaterThan(0);
-  expect(part('other').current).toBeGreaterThan(0);
-  expect(part('other').outputRpm).toBeGreaterThan(
-    early.observation.components.find((p) => p.componentId === 'other')!.outputRpm!,
-  );
+  expect(part('other').outputRpm).toBeGreaterThan(0);
+  if (parallel) {
+    expect(part('motor').current).toBeCloseTo(-part('other').current, 9);
+    if (type === 'dc-motor') expect(part('motor').current).toBe(0);
+    else expect(Math.abs(part('motor').current)).toBeGreaterThan(0.001);
+  } else {
+    expect(part('motor').current).toBe(0);
+    expect(part('other').current).toBeGreaterThan(0);
+    expect(part('other').outputRpm).toBeGreaterThan(
+      early.observation.components.find((p) => p.componentId === 'other')!.outputRpm!,
+    );
+  }
   expect(circuitStateMessage(after.observation)?.text).toMatch(/перегруз/i);
 });

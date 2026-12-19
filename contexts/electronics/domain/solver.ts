@@ -2592,13 +2592,13 @@ function solveCircuitBase(
       if (options.clockedRcTransient && !postFailure.solved) return postFailure;
       if (postFailure.solved) {
         acceptedResult = postFailure;
-        // A failed supply or fuse can break a winding's return path. A
-        // zero-time observation must not inject the pre-fault current into
-        // that open circuit. Keep the rotor, heat and conducting windings.
+        // The post-fault solve includes the winding impulse. Retain its
+        // signed branch currents for the held observation (parallel motors
+        // can still exchange current), without advancing the rotors or heat.
         for (const { componentId, current } of postFailure.components) {
           const prior = motorStateById[componentId];
-          if (prior?.currentAmp && current === 0)
-            motorStateById[componentId] = { ...prior, currentAmp: 0 };
+          if (prior && Object.hasOwn(motorStateById, componentId))
+            motorStateById[componentId] = { ...prior, currentAmp: current };
         }
         for (const capacitor of orderedCapacitors) {
           if (options.clockedRcTransient) continue;
@@ -2638,7 +2638,10 @@ function solveCircuitBase(
       thermalById,
       failedComponentIds,
     );
-    if (stepEndTimeMs === targetTimeMs && nextExternalEdgeMs === targetTimeMs) {
+    // Show the settled endpoint, not the 1 µs opening impulse.
+    const motorFaultEdge =
+      options.clockedRcTransient && failureOccurred && orderedMotors.length > 0;
+    if (stepEndTimeMs === targetTimeMs && (nextExternalEdgeMs === targetTimeMs || motorFaultEdge)) {
       finalResult = observeHeldState();
       accumulatedIterations += finalResult.iterations;
     }
