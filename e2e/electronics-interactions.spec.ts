@@ -2681,6 +2681,9 @@ async function openEditor(
   navigationWaitUntil: 'load' | 'domcontentloaded' | 'commit' = 'load',
   beforeReadyAssertion?: () => Promise<void>,
 ) {
+  // This local project never signs in with MAX. A stalled deferred SDK
+  // otherwise holds window.load before the first circuit interaction.
+  await isolateOptionalMaxSdk(page.context());
   let doc = initial;
   let revision = 1;
   const user = { id: ID, displayName: 'Проверка интерфейса', email: 'interaction@example.test' };
