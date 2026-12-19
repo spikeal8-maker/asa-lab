@@ -1,4 +1,4 @@
-import { armEditor, checkArmInputs } from './studio-program-dock';
+import { armExecutable, checkArmInputs } from './studio-program-dock';
 import { readArmSensor } from './studio-arm-sensors';
 import { rangeMount, projectDrive, driveAssembly } from './studio-dynamics';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
@@ -59,12 +59,17 @@ function settling(state: RoboticsWorldState) {
     !!state.drive && Math.max(Math.abs(state.drive.left.rpm), Math.abs(state.drive.right.rpm)) > 0.1
   );
 }
-function lessonGraph(project: RoboticsProject) {
+function lessonGraph(project: RoboticsProject, strict = false) {
   const d = project.studioDrive,
     id = project.studioAssembly?.selected;
   if (!d?.active || !id) return;
   if (id === 'arm-parallel' || id === 'arm-articulated' || id === 'arm-articulated-long')
-    return armEditor(project.studioAssembly, d)?.graph;
+    try {
+      return armExecutable(project.studioAssembly, d);
+    } catch (e) {
+      if (strict) throw e;
+      return;
+    }
   if (d.mode === 'blocks')
     return d.workspace && hasLessonBlocks(d.workspace) ? d.workspace : undefined;
   const stored = d.mode === 'cpp' ? d.cppBlocks : d.pythonBlocks;
@@ -217,7 +222,7 @@ export function createMechanicalSession(
 ) {
   const { studioDrive, studioAssembly: assembly, world } = project;
   const dynamics = projectDrive(project);
-  const graph = lessonGraph(project);
+  const graph = lessonGraph(project, true);
   if (!studioDrive?.active || !assembly || (assembly.selected === 'user' && !graph))
     throw new Error('Выберите модель и простой режим.');
   const model = assembly.selected;

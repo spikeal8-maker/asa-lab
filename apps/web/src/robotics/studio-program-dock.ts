@@ -1,9 +1,13 @@
 import {
   createStudioBlockWorkspace,
+  generateStudioBlockPython,
+  generateStudioBlockCpp,
   type StudioAssemblyDocument,
   type StudioDriveProgram,
   type StudioBlockWorkspace,
 } from '@asa-lab/robotics/document';
+import { parseArmText } from './studio-arm-text';
+import { studioArmConfig } from './studio-arm-config';
 const emptyArmGraph = createStudioBlockWorkspace();
 export function armEditor(assembly?: StudioAssemblyDocument, drive?: StudioDriveProgram) {
   const id = assembly?.selected;
@@ -11,7 +15,70 @@ export function armEditor(assembly?: StudioAssemblyDocument, drive?: StudioDrive
   const stored = drive.armWorkspaces?.[id];
   const mode =
     drive.armModes?.[id] ?? (stored || !assembly.armProgram?.[id]?.length ? 'blocks' : 'poses');
-  return { id, mode, graph: mode === 'blocks' ? (stored ?? emptyArmGraph) : undefined };
+  const config = studioArmConfig(id, assembly.arms[id]);
+  const graph = stored ?? emptyArmGraph;
+  const drafts = drive.armText?.[id];
+  const generate = (cpp: boolean) => {
+    try {
+      return cpp ? generateStudioBlockCpp(graph) : generateStudioBlockPython(graph);
+    } catch {
+      return '';
+    }
+  };
+  const panel: StudioDriveProgram = {
+    active: true,
+    mode: mode === 'poses' ? 'blocks' : mode,
+    workspace: graph,
+    ...(drafts?.pythonBlocks ? { pythonBlocks: drafts.pythonBlocks } : {}),
+    ...(drafts?.cppBlocks ? { cppBlocks: drafts.cppBlocks } : {}),
+    source: drafts?.python ?? generate(false),
+    cppSource: drafts?.cpp ?? generate(true),
+    pythonEdited: drafts?.python !== undefined,
+    cppEdited: drafts?.cpp !== undefined,
+  };
+  const save = (next: StudioDriveProgram): StudioDriveProgram => {
+    const target = next.mode ?? 'blocks';
+    const code = target === 'cpp' ? next.cppSource : next.source;
+    const origin = target === 'cpp' ? next.cppBlocks : next.pythonBlocks;
+    const anchor = origin
+      ? target === 'cpp'
+        ? { cppBlocks: origin }
+        : { pythonBlocks: origin }
+      : {};
+    const text =
+      target === 'blocks'
+        ? {}
+        : { armText: { ...drive.armText, [id]: { ...drafts, ...anchor, [target]: code ?? '' } } };
+    return {
+      ...drive,
+      ...text,
+      armModes: { ...drive.armModes, [id]: target },
+      ...(next.workspace && next.workspace !== graph
+        ? { armWorkspaces: { ...drive.armWorkspaces, [id]: next.workspace } }
+        : {}),
+    };
+  };
+  return {
+    id,
+    mode,
+    config,
+    panel,
+    save,
+    graph: mode === 'blocks' ? graph : undefined,
+    text: mode === 'python' ? panel.source : mode === 'cpp' ? panel.cppSource : undefined,
+  };
+}
+export function armExecutable(assembly?: StudioAssemblyDocument, drive?: StudioDriveProgram) {
+  const editor = armEditor(assembly, drive);
+  if (!editor) return;
+  if (editor.text !== undefined)
+    return parseArmText(
+      editor.text,
+      editor.mode === 'cpp',
+      (editor.mode === 'cpp' ? editor.panel.cppBlocks : editor.panel.pythonBlocks) ??
+        editor.panel.workspace,
+    );
+  return editor.graph;
 }
 export function checkArmInputs(
   ws: StudioBlockWorkspace,

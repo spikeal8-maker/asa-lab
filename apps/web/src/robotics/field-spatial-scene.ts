@@ -854,6 +854,21 @@ function placementGeometryKey(placement: SpatialPlacement): string {
   }
 }
 
+export interface FieldGuides {
+  range: 'auto' | 'always' | 'off';
+  trail: boolean;
+  start: boolean;
+  labels: boolean;
+  zones: boolean;
+}
+export const defaultFieldGuides: FieldGuides = {
+  range: 'auto',
+  trail: true,
+  start: true,
+  labels: true,
+  zones: true,
+};
+
 export function createFieldSpatialScene(
   world: RoboticsFieldGeometry,
   invalidate: () => void,
@@ -1011,6 +1026,7 @@ export function createFieldSpatialScene(
   const startGuides = [startFill, startBorder, startText];
   for (const guide of startGuides) guide.name = 'start-guide';
 
+  const zones: THREE.Object3D[] = [];
   const markingObjects: THREE.Object3D[] = [];
   for (const [index, mark] of field.floorMarks.entries()) {
     const material = new THREE.MeshBasicMaterial({
@@ -1041,6 +1057,7 @@ export function createFieldSpatialScene(
         if (z > 0) vertices.setZ(n, z + GROUND);
       }
     }
+    if (mark.kind === 'area') zones.push(item);
     item.renderOrder = MARK_ORDER + index;
     // A stamp can consist of several marks. All select its same authored group.
     const key: RoboticsObjectKey = mark.groupId ? `mark-group:${mark.groupId}` : `mark:${mark.id}`;
@@ -1076,6 +1093,9 @@ export function createFieldSpatialScene(
     clippingPlanes,
   );
 
+  const labels = (field.visuals ?? [])
+    .filter((v) => v.kind === 'text')
+    .map((v) => objects.get(('decoration:' + v.id) as RoboticsObjectKey));
   // A cheap visual contact shadow anchors small field objects at all zoom levels.
   // It does not depend on simulated forces or modify any world geometry.
   const shadowGeometry = new THREE.PlaneGeometry(2, 2);
@@ -1153,6 +1173,7 @@ export function createFieldSpatialScene(
   const pathGeometry = new THREE.BufferGeometry().setAttribute('position', pathPositions);
   pathGeometry.setDrawRange(0, 0);
   const path = new THREE.Line(pathGeometry, new THREE.LineBasicMaterial({ color: 0xb15416 }));
+  path.name = 'robot-trail';
   path.frustumCulled = false;
   scene.add(path);
 
@@ -1163,6 +1184,12 @@ export function createFieldSpatialScene(
   range.name = 'distance-guide';
   range.frustumCulled = false;
   scene.add(range);
+  const guideTips = new THREE.Group();
+  guideTips.name = 'distance-endpoints';
+  const bead = new THREE.SphereGeometry(0.008, 12, 8);
+  const emitter = addMesh(guideTips, bead, new THREE.MeshBasicMaterial({ color: 0x008ba6 }));
+  const target = addMesh(guideTips, bead, new THREE.MeshBasicMaterial({ color: 0xeb672f }));
+  scene.add(guideTips);
 
   const outline = new THREE.Box3Helper(new THREE.Box3(), assembly ? 0x4863ff : 0x00697e);
   outline.visible = false;
@@ -1221,6 +1248,7 @@ export function createFieldSpatialScene(
     grid: boolean,
     selection: RoboticsObjectKey | null,
     preview?: { key: RoboticsObjectKey; dxMeters: number; dyMeters: number } | null,
+    guides: FieldGuides = defaultFieldGuides,
   ): void {
     // Restore exact base transforms: drafts never accumulate deltas or rebuild resources.
     for (const [item, position] of previewPositions) item.position.copy(position);
@@ -1290,7 +1318,10 @@ export function createFieldSpatialScene(
       );
       item.rotation.z = current.headingRadians;
     }
-    const trail = state?.trail ?? [];
+    path.visible = guides.trail;
+    for (const zone of zones) zone.visible = guides.zones;
+    for (const label of labels) if (label) label.visible = guides.labels;
+    const trail = guides.trail ? (state?.trail ?? []) : [];
     const offset = Math.max(0, trail.length - TRAIL_CAPACITY);
     for (let index = offset; index < trail.length; index++) {
       const point = trail[index]!;
@@ -1311,8 +1342,12 @@ export function createFieldSpatialScene(
       selection === 'robot' ||
       preview?.key === 'robot' ||
       (state?.atMicroseconds ?? 0) > 0;
-    for (const guide of startGuides) guide.visible = showGuides;
-    range.visible = showGuides && supportsRange && Boolean(distance?.origin && distance.hit);
+    for (const guide of startGuides) guide.visible = guides.start && showGuides;
+    range.visible =
+      (guides.range === 'always' || (guides.range === 'auto' && showGuides)) &&
+      supportsRange &&
+      Boolean(distance?.origin && distance.hit);
+    guideTips.visible = range.visible;
     if (range.visible && distance?.origin && distance.hit) {
       const height =
         selectedModel === 'ev3'
@@ -1334,6 +1369,8 @@ export function createFieldSpatialScene(
         distance.hit.yMeters,
         distance.hit.zMeters ?? height,
       );
+      emitter.position.fromBufferAttribute(rangePositions, 0);
+      target.position.fromBufferAttribute(rangePositions, 1);
       rangePositions.needsUpdate = true;
     }
     metricGrid.visible = grid && !roundTable;
@@ -1530,6 +1567,8 @@ export function createFieldSpatialScene(
   function pickHit(point: THREE.Vector2, camera: THREE.Camera) {
     raycaster.setFromCamera(point, camera);
     const hits = raycaster.intersectObjects(pickables, true).filter((hit) => {
+      for (let obj: THREE.Object3D | null = hit.object; obj; obj = obj.parent)
+        if (!obj.visible) return false;
       if (!(hit.object instanceof THREE.Mesh) || hit.object.material === shadowMaterial)
         return false;
       return (

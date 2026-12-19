@@ -26,6 +26,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { moveFieldObject } from '../RobotFieldEditor';
 import { fieldWorldToScreen } from '../field-camera';
 import {
+  defaultFieldGuides,
   createFieldSpatialScene,
   createRobotSpatialScene,
   readRobotVisualGeometry,
@@ -397,6 +398,27 @@ it('reveals Studio guides when inspecting or driving the robot and clears them a
       (c) => c.name === 'start-guide' || c.name === 'distance-guide',
     );
     expect(guides).toHaveLength(4);
+    const tips = view.scene.getObjectByName('distance-endpoints')!;
+    view.applySnapshot(state, reading, true, null, null, {
+      ...defaultFieldGuides,
+      range: 'always',
+    });
+    expect(tips.visible).toBe(true);
+    expect(tips.children[0]!.position.x).toBeCloseTo(reading.origin!.xMeters, 5);
+    expect(tips.children[1]!.position.y).toBeCloseTo(reading.hit!.yMeters, 5);
+    view.applySnapshot(state, reading, true, 'robot', null, {
+      ...defaultFieldGuides,
+      range: 'off',
+      trail: false,
+      start: false,
+      zones: false,
+      labels: false,
+    });
+    expect(tips.visible).toBe(false);
+    expect(view.scene.getObjectByName('robot-trail')!.visible).toBe(false);
+    expect(guides.every((c) => !c.visible)).toBe(true);
+    expect(measureRoboticsDistance(world, state.pose)).toEqual(reading);
+
     view.applySnapshot(state, reading, true, null);
     expect(guides.every((c) => !c.visible)).toBe(true);
     view.applySnapshot(state, reading, true, 'robot');

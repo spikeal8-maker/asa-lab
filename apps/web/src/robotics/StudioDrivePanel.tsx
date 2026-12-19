@@ -1,3 +1,5 @@
+import { armCommands } from './studio-arm-text';
+import type { ArmConfig, ArmPresetId } from './studio-arm-model.js';
 import {
   forwardRef,
   useId,
@@ -70,7 +72,8 @@ export const StudioDrivePanel = forwardRef<
     readonly onHistory: (canUndo: boolean, canRedo: boolean) => void;
     readonly lineCount?: number;
     readonly ev3?: boolean;
-    readonly model?: 'user' | 'round' | 'ev3' | undefined;
+    readonly model?: 'user' | 'round' | 'ev3' | ArmPresetId | undefined;
+    readonly arm?: ArmConfig | undefined;
     readonly sendLesson?: (text: string) => boolean;
     readonly lessonOutput?: string | undefined;
     readonly hasSerial?: boolean;
@@ -88,6 +91,7 @@ export const StudioDrivePanel = forwardRef<
     tool: controlledTool,
     onTool: requestTool,
     model,
+    arm,
     lineCount = 2,
     ev3,
     hasSerial = true,
@@ -115,8 +119,9 @@ export const StudioDrivePanel = forwardRef<
   const blocks = useRef<StudioBlocksHandle>(null);
   const mode = program.mode ?? 'python';
   const showS3 = ev3 && mode === 'python';
-  const reference =
-    mode === 'blocks'
+  const reference = arm
+    ? armCommands(arm.angles.length, mode === 'cpp', arm.sensors)
+    : mode === 'blocks'
       ? blockCommands
       : mode === 'cpp'
         ? ev3
@@ -297,8 +302,8 @@ export const StudioDrivePanel = forwardRef<
       ...program,
       mode: preview,
       ...(preview === 'cpp'
-        ? { cppSource: copy, cppEdited: false }
-        : { source: copy, pythonEdited: false }),
+        ? { cppSource: copy, cppEdited: false, cppBlocks: workspace }
+        : { source: copy, pythonEdited: false, pythonBlocks: workspace }),
       workspace,
     });
   }
@@ -434,6 +439,10 @@ export const StudioDrivePanel = forwardRef<
       {mode === 'blocks' ? (
         <>
           <StudioDriveBlocks
+            arm={!!arm}
+            axes={arm?.angles.length ?? 5}
+            distanceSensor={arm?.sensors.distance ?? false}
+            colorSensor={arm?.sensors.color ?? false}
             ref={blocks}
             paletteOpen={commandsOpen && !currentTool}
             onPalette={(open) => {
@@ -482,7 +491,13 @@ export const StudioDrivePanel = forwardRef<
       ) : (
         <>
           <label className="robotics-studio-caption" htmlFor={inputId}>
-            {mode === 'cpp' ? 'Простой код робота C++' : 'Простой код робота'}
+            {arm
+              ? mode === 'cpp'
+                ? 'C++ манипулятора'
+                : 'Python манипулятора'
+              : mode === 'cpp'
+                ? 'Простой код робота C++'
+                : 'Простой код робота'}
           </label>
           <div className="robotics-studio-source">
             <pre style={codeStyle} ref={gutter} aria-hidden="true">
@@ -547,7 +562,7 @@ export const StudioDrivePanel = forwardRef<
         className="studio-code-dock robotics-studio-commands"
       >
         {dockTitle('Справочник команд')}
-        {mode === 'blocks' && (
+        {!arm && mode === 'blocks' && (
           <div className="studio-sensor-actions">
             <button
               type="button"
@@ -615,7 +630,7 @@ export const StudioDrivePanel = forwardRef<
             </div>
           ))}
         </dl>
-        {mode === 'python' && (
+        {!arm && mode === 'python' && (
           <button
             type="button"
             disabled={running}

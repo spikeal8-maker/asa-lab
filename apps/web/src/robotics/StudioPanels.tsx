@@ -1,3 +1,5 @@
+import type { FieldGuides } from './field-spatial-scene';
+import type { RoboticsDistanceMeasurement } from './world';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { fitFieldImage } from './field-files';
 import { FieldPanelIcon } from './FieldPanelIcon';
@@ -266,6 +268,10 @@ const floorFinishes = [
 ] as const;
 
 export function StudioFieldOptions({
+  guides,
+  onGuides,
+  distance,
+  rangeInstalled,
   field,
   onSize,
   onEdit,
@@ -277,6 +283,10 @@ export function StudioFieldOptions({
   radius,
   onRadius,
 }: {
+  guides?: FieldGuides;
+  onGuides?: (next: FieldGuides) => void;
+  distance?: RoboticsDistanceMeasurement;
+  rangeInstalled?: boolean;
   field: RoboticsWorldDocument['field'];
   onSize: (width: number, height: number) => boolean;
   onEdit: (field: RoboticsWorldDocument['field']) => boolean;
@@ -288,6 +298,13 @@ export function StudioFieldOptions({
   radius: number;
   onRadius: (value: number) => void;
 }) {
+  const point = (p: NonNullable<RoboticsDistanceMeasurement['origin']>) =>
+    [p.xMeters, p.yMeters, p.zMeters]
+      .filter((v): v is number => typeof v === 'number')
+      .map(
+        (n, i) => 'XYZ'[i] + ' ' + (n * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 }),
+      )
+      .join(' · ') + ' см';
   const color = field.floorColor?.toLowerCase();
   const customColor = useRef<HTMLInputElement>(null);
   return (
@@ -412,6 +429,67 @@ export function StudioFieldOptions({
           </select>
         </div>
       </details>
+      {guides && onGuides && (
+        <fieldset className="studio-field-guides">
+          <legend>Наблюдение</legend>
+          <label>
+            Луч дальномера
+            <select
+              aria-label="Луч дальномера"
+              value={guides.range}
+              disabled={!rangeInstalled}
+              onChange={(e) =>
+                onGuides({ ...guides, range: e.currentTarget.value as FieldGuides['range'] })
+              }
+            >
+              <option value="auto">При выборе и запуске</option>
+              <option value="always">Показывать всегда</option>
+              <option value="off">Скрыть</option>
+            </select>
+          </label>
+          {!rangeInstalled ? (
+            <small>На шасси нет дальномера.</small>
+          ) : (
+            guides.range !== 'off' &&
+            distance && (
+              <div className="studio-ray-info">
+                {distance.origin && <span>Датчик · {point(distance.origin)}</span>}
+                {distance.hit && <span>Попадание · {point(distance.hit)}</span>}
+                {distance.status === 'ok' ? (
+                  <strong>
+                    {(distance.distanceMeters * 100).toLocaleString('ru-RU', {
+                      maximumFractionDigits: 1,
+                    })}{' '}
+                    см
+                  </strong>
+                ) : (
+                  <small>{distance.message}</small>
+                )}
+              </div>
+            )
+          )}
+          <div>
+            {(
+              [
+                ['trail', 'След робота'],
+                ['start', 'Старт'],
+                ['zones', 'Зоны'],
+                ['labels', 'Подписи'],
+              ] as const
+            ).map(([id, label]) => (
+              <label key={id}>
+                <input
+                  type="checkbox"
+                  checked={guides[id]}
+                  onChange={(e) => onGuides({ ...guides, [id]: e.currentTarget.checked })}
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+          <small>Видимость не влияет на показания датчиков.</small>
+        </fieldset>
+      )}
     </div>
   );
 }

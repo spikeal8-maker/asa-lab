@@ -84,7 +84,6 @@ import './studio-shell.css';
 import './studio-panels.css';
 import './studio-parity.css';
 import { armEditor } from './studio-program-dock';
-import type { StudioBlocksHandle } from './StudioDriveBlocks';
 
 const RobotFieldSpatialView = lazy(() => import('./RobotFieldSpatialView'));
 
@@ -544,6 +543,8 @@ export function RoboticsWorkspace({
   const [observationSubject, setObservationSubject] = useState<'both' | 'field' | 'robot'>('both');
   const [observerOpen, setObserverOpen] = useState(true);
   const [mobileMonitor, setMobileMonitor] = useState(false);
+  const [monitorReversed, setMonitorReversed] = useState(false);
+  const [monitorFocus, setMonitorFocus] = useState<'both' | 'program' | 'model'>('both');
   const [fieldMonitor, setFieldMonitor] = useState<'program' | 'circuit'>('program');
   const [toolsHost, setToolsHost] = useState<HTMLDivElement | null>(null);
   const [robotViewport, setRobotViewport] = useState<HTMLDivElement | null>(null);
@@ -769,8 +770,10 @@ export function RoboticsWorkspace({
   const mechanical = isMechanical(local.robotProject);
   const selected = local.robotProject.studioAssembly?.selected;
   const arm = mechanical && selected?.startsWith('arm-');
-  const armProgram = armEditor(local.robotProject.studioAssembly, studioDrive);
-  const armHandle = useRef<StudioBlocksHandle | null>(null);
+  const armProgram = useMemo(
+    () => armEditor(local.robotProject.studioAssembly, studioDrive),
+    [local.robotProject.studioAssembly, studioDrive],
+  );
   const [commandsOpen, setCommandsOpen] = useState(!studioCompact);
   const [codeTool, setCodeTool] = useState<'serial' | 'reference' | 'preview' | null>(null);
   const lineRover =
@@ -1231,7 +1234,6 @@ export function RoboticsWorkspace({
   }
   function flushProgram() {
     if (local.getProgramRevision() !== local.programRevision) return;
-    armHandle.current?.flush();
     if (local.getCurrentProject().studioDrive?.active) simpleHandle.current?.flush();
     else programHandle.current?.flushPendingPublication();
   }
@@ -1522,8 +1524,10 @@ export function RoboticsWorkspace({
   const toggleObserver = () => {
     if (mobileProgram) setPreviewOpen(!previewOpen);
     else if (compactSplit) focusPane(pane === 'field' ? 'editor' : 'field');
-    else if (narrowObserver) setMobileMonitor((open) => !open);
-    else setObserverOpen((open) => !open);
+    else if (narrowObserver) {
+      if (mobileField && !mobileMonitor) setDockCollapsed(true);
+      setMobileMonitor((open) => !open);
+    } else setObserverOpen((open) => !open);
   };
   function resetStudioLayout() {
     panels.resize(304);
@@ -1536,6 +1540,8 @@ export function RoboticsWorkspace({
     setEditorPreference(0);
     setCommandsOpen(!studioCompact);
     setCodeTool(null);
+    setMonitorReversed(false);
+    setMonitorFocus('both');
     setFieldMonitor('program');
     setDockCollapsed(false);
     setMobileMonitor(false);
@@ -1560,12 +1566,14 @@ export function RoboticsWorkspace({
                 ...drive,
                 armModes: {
                   ...drive.armModes,
-                  [armProgram.id]: e.target.value === 'blocks' ? 'blocks' : 'poses',
+                  [armProgram.id]: e.target.value as typeof armProgram.mode,
                 },
               });
             }}
           >
             <option value="blocks">Блоки</option>
+            <option value="python">Python</option>
+            <option value="cpp">C++</option>
             <option value="poses">Позы</option>
           </select>
         ) : (
@@ -1601,7 +1609,7 @@ export function RoboticsWorkspace({
             aria-label="Отменить последнее изменение"
             disabled={running || !(blockHistory ? blockEdits.canUndo : controller.canUndo)}
             onClick={() => {
-              if (blockHistory) return (armHandle.current ?? simpleHandle.current)?.undo();
+              if (blockHistory) return simpleHandle.current?.undo();
               flushProgram();
               controller.undo();
             }}
@@ -1614,7 +1622,7 @@ export function RoboticsWorkspace({
             aria-label="Повторить последнее изменение"
             disabled={running || !(blockHistory ? blockEdits.canRedo : controller.canRedo)}
             onClick={() => {
-              if (blockHistory) return (armHandle.current ?? simpleHandle.current)?.redo();
+              if (blockHistory) return simpleHandle.current?.redo();
               flushProgram();
               controller.redo();
             }}
@@ -1647,7 +1655,7 @@ export function RoboticsWorkspace({
         aria-pressed={mobileProgram ? undefined : observerToggle}
         onClick={toggleObserver}
       >
-        <StudioIcon name="panel" />
+        <StudioIcon name={mobileField ? 'split' : 'panel'} />
         {mobileProgram && <span>Поле</span>}
       </button>
       {editorActions}
@@ -1678,7 +1686,7 @@ export function RoboticsWorkspace({
           <StudioIcon name="fit" />
         </button>
       )}
-      {simple && !studioCompact && !(arm && simpleProgram && !isBlocks) && (
+      {simple && !studioCompact && !(arm && simpleProgram && armProgram?.mode === 'poses') && (
         <button
           type="button"
           className="studio-inspector-toggle"
@@ -1892,6 +1900,8 @@ export function RoboticsWorkspace({
         data-observer-open={sideVisible}
         data-mobile-monitor={mobileMonitor}
         data-monitor={fieldMonitor}
+        data-monitor-reversed={monitorReversed}
+        data-monitor-focus={monitorFocus}
         data-observation-subject={observationSubject}
         data-observation-width={observationWidth}
         data-pane={pane}
@@ -2175,13 +2185,9 @@ export function RoboticsWorkspace({
             className="workbench-shell robotics-program-shell"
             style={{ '--arduino-code-panel-width': `${codeWidth}px` } as CSSProperties}
           >
-            {arm && displayedProject.studioAssembly ? (
+            {arm && armProgram?.mode === 'poses' && displayedProject.studioAssembly ? (
               <StudioArmProgramPanel
-                editorRef={armHandle}
-                onHistory={updateBlockHistory}
                 error={motionError}
-                paletteOpen={commandsOpen}
-                onPalette={setCommandsOpen}
                 program={studioDrive}
                 onProgram={local.setStudioDrive}
                 elapsedSeconds={worldState.atMicroseconds / 1_000_000}
@@ -2192,24 +2198,28 @@ export function RoboticsWorkspace({
               />
             ) : simple && studioDrive ? (
               <StudioDrivePanel
+                key={armProgram?.id ?? 'wheels'}
+                arm={armProgram?.config}
                 lineCount={lineCount}
                 commandsOpen={commandsOpen}
                 onCommandsOpen={setCommandsOpen}
                 tool={codeTool}
                 onTool={setCodeTool}
-                model={selected === 'round' || selected === 'ev3' ? selected : 'user'}
+                model={
+                  armProgram?.id ?? (selected === 'round' || selected === 'ev3' ? selected : 'user')
+                }
                 ref={simpleHandle}
                 onHistory={updateBlockHistory}
                 ev3={selected === 'ev3'}
-                hasSerial={!mechanical || usesStudioLesson(local.robotProject)}
+                hasSerial={!arm && (!mechanical || usesStudioLesson(local.robotProject))}
                 sendLesson={mechanicalRun.send}
                 lessonOutput={mechanical ? mechanicalRun.output : undefined}
                 toolsHost={section === 'program' ? toolsHost : null}
                 serial={controller.arduinoSerialByBoard[displayedProject.world.bindings.boardId]}
-                program={studioDrive}
+                program={armProgram?.panel ?? studioDrive}
                 running={running}
                 error={mechanical ? motionError : local.studioDriveError}
-                onChange={local.setStudioDrive}
+                onChange={(next) => local.setStudioDrive(armProgram ? armProgram.save(next) : next)}
               />
             ) : codeMounted ? (
               <ArduinoCodePanel
@@ -2415,17 +2425,32 @@ export function RoboticsWorkspace({
                 height={17}
               />
               <select
-                aria-label="Верхний вид наблюдения"
-                value={fieldMonitor}
-                onChange={(e) =>
-                  setFieldMonitor(e.target.value === 'circuit' ? 'circuit' : 'program')
-                }
+                aria-label={monitorReversed ? 'Нижний вид наблюдения' : 'Верхний вид наблюдения'}
+                value={monitorFocus === 'model' ? 'model' : fieldMonitor}
+                onChange={(e) => {
+                  const choice = e.target.value;
+                  if (choice === 'swap') {
+                    setMonitorFocus('both');
+                    setMonitorReversed((v) => !v);
+                    return;
+                  }
+                  if (choice === 'model' || choice === 'both' || choice === 'focus') {
+                    setMonitorFocus(choice === 'focus' ? 'program' : choice);
+                    return;
+                  }
+                  if (monitorFocus === 'model') setMonitorFocus('both');
+                  setFieldMonitor(choice === 'circuit' ? 'circuit' : 'program');
+                }}
               >
                 <option value="program">
                   {arm
-                    ? armProgram?.graph
-                      ? 'Блоки'
-                      : 'Позы'
+                    ? armProgram?.mode === 'cpp'
+                      ? 'C++'
+                      : armProgram?.mode === 'python'
+                        ? 'Python'
+                        : armProgram?.graph
+                          ? 'Блоки'
+                          : 'Позы'
                     : !simple
                       ? 'Arduino'
                       : studioDrive?.mode === 'blocks'
@@ -2435,6 +2460,16 @@ export function RoboticsWorkspace({
                           : 'Python'}
                 </option>
                 <option value="circuit">Схема</option>
+                <optgroup label="Расположение окон">
+                  <option value="model">Только робот</option>
+                  {monitorFocus !== 'model' && (
+                    <option value="focus">
+                      {fieldMonitor === 'circuit' ? 'Только схема' : 'Только программа'}
+                    </option>
+                  )}
+                  {monitorFocus !== 'both' && <option value="both">Оба окна</option>}
+                  <option value="swap">Поменять местами</option>
+                </optgroup>
               </select>
               <span>{running ? 'Выполняется' : mechanical ? 'Кинематика' : 'Готово'}</span>
               {simple && <span>{number(worldState.atMicroseconds / 1_000_000)} с</span>}
@@ -2442,7 +2477,15 @@ export function RoboticsWorkspace({
                 type="button"
                 title="Открыть редактор"
                 aria-label="Открыть наблюдаемый редактор"
-                onClick={() => navigate(fieldMonitor === 'circuit' ? 'electronics' : 'program')}
+                onClick={() =>
+                  navigate(
+                    monitorFocus === 'model'
+                      ? 'robot'
+                      : fieldMonitor === 'circuit'
+                        ? 'electronics'
+                        : 'program',
+                  )
+                }
               >
                 <StudioIcon name="expand" width={15} height={15} />
               </button>
@@ -2466,7 +2509,7 @@ export function RoboticsWorkspace({
                   arm && displayedProject.studioAssembly
                     ? armProgram?.graph
                       ? 'Блоки манипулятора'
-                      : armSequenceSummary(displayedProject.studioAssembly)
+                      : (armProgram?.text ?? armSequenceSummary(displayedProject.studioAssembly))
                     : simple && studioDrive
                       ? studioDrive.mode === 'cpp'
                         ? (studioDrive.cppSource ?? '')

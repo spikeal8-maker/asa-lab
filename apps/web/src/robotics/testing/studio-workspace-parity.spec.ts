@@ -1,3 +1,6 @@
+import { armCommands, parseArmText } from '../studio-arm-text';
+import { createMechanicalSession, mechanicalError } from '../use-mechanical-playback';
+import { toRoboticsWebProject } from '../robotics-project';
 import { describe, expect, it } from 'vitest';
 import {
   createInitialRoboticsProject,
@@ -8,7 +11,9 @@ import {
 } from '@asa-lab/robotics/document';
 import { insertStudioCommand } from '../studio-command-library';
 import { readRoverFile, roverFile } from '../studio-garage';
-import { armEditor, checkArmInputs } from '../studio-program-dock';
+import { studioExamples, exampleWorkspace } from '../studio-lessons';
+import { generateStudioBlockPython, generateStudioBlockCpp } from '@asa-lab/robotics/document';
+import { armEditor, armExecutable, checkArmInputs } from '../studio-program-dock';
 import { commands, cppCommands, ev3Commands, cppEv3Commands } from '../studio-command-library';
 import { createManipulatorConfig } from '../studio-arm-model.js';
 import { readArmSensor } from '../studio-arm-sensors';
@@ -45,6 +50,77 @@ describe('Studio v29 active program', () => {
   const id = 'arm-parallel';
   const assembly: StudioAssemblyDocument = { version: 1, selected: id, arms: {} };
   const drive = { active: true, source: '' };
+  for (const language of ['python', 'cpp'] as const) {
+    const cpp = language === 'cpp';
+    it('retains arm example logic in ' + language + ' after saving and reopening', () => {
+      const editor = armEditor(assembly, drive)!;
+      const examples = studioExamples.filter((e) => e.family === 'arm');
+      expect(examples.length).toBeGreaterThan(0);
+      for (const example of examples) {
+        const graph = exampleWorkspace(example, id);
+        const code = cpp ? generateStudioBlockCpp(graph) : generateStudioBlockPython(graph);
+        const updated = editor.save({
+          ...editor.panel,
+          mode: language,
+          ...(cpp ? { cppSource: code, cppBlocks: graph } : { source: code, pythonBlocks: graph }),
+        });
+        const parsed = parseRoboticsProject(
+          JSON.parse(
+            JSON.stringify({
+              ...createInitialRoboticsProject(),
+              studioAssembly: assembly,
+              studioDrive: updated,
+            }),
+          ),
+        );
+        if (!parsed.ok) throw Error(parsed.message);
+        const executable = armExecutable(assembly, parsed.project.studioDrive)!;
+        expect(
+          cpp ? generateStudioBlockCpp(executable) : generateStudioBlockPython(executable),
+        ).toBe(code);
+      }
+    });
+    const wrap = (code: string) =>
+      cpp
+        ? 'void setup() {\n  ' + code.replaceAll('\n', '\n  ') + '\n}\nvoid loop() {\n}\n'
+        : 'def setup():\n    ' + code.replaceAll('\n', '\n    ') + '\ndef loop():\n    pass\n';
+    for (const [command] of armCommands(4, cpp, { color: true, distance: true })) {
+      it('accepts ' + language + ' arm command ' + command, () => {
+        const ws = parseArmText(wrap(command), cpp);
+        expect(ws.blocks.blocks[0]?.inputs?.DO?.block).toBeDefined();
+      });
+    }
+    it(
+      'runs the saved ' + language + ' draft without replacing the blocks or wheel program',
+      () => {
+        const editor = armEditor(assembly, drive)!;
+        const source = wrap('robot.joint(1, 42)' + (cpp ? ';' : ''));
+        const updated = editor.save({
+          ...editor.panel,
+          mode: language,
+          ...(cpp ? { cppSource: source } : { source }),
+        });
+        expect(updated.source).toBe('');
+        const candidate = {
+          ...createInitialRoboticsProject(),
+          studioAssembly: assembly,
+          studioDrive: updated,
+        };
+        const parsed = parseRoboticsProject(JSON.parse(JSON.stringify(candidate)));
+        if (!parsed.ok) throw Error(parsed.message);
+        const project = toRoboticsWebProject(parsed.project);
+        expect(mechanicalError(project)).toBeNull();
+        const run = createMechanicalSession(project);
+        expect(run(3000000).state.joints?.[0]?.degrees).toBeCloseTo(42);
+        const invalid = {
+          ...updated,
+          armText: { [id]: { [language]: wrap('robot.joint(5, 30)' + (cpp ? ';' : '')) } },
+        };
+        expect(mechanicalError({ ...project, studioDrive: invalid })).toMatch(/Оси 5/);
+        expect(() => parseArmText(wrap('other(1)' + (cpp ? ';' : '')), cpp)).toThrow();
+      },
+    );
+  }
   it('keeps both poses and blocks after save and reload, including legacy poses', () => {
     const poses = {
       ...assembly,

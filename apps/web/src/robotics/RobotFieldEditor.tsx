@@ -81,7 +81,7 @@ import type {
   SpatialObjectPreview,
   RobotCamera,
 } from './RobotFieldSpatialView';
-import type { SpatialPlacement } from './field-spatial-scene';
+import { defaultFieldGuides, type FieldGuides, type SpatialPlacement } from './field-spatial-scene';
 import { RobotFieldSettings } from './RobotFieldSettings';
 import {
   createImageVisual,
@@ -598,6 +598,7 @@ export function RobotFieldEditor({
   const [turns, setTurns] = useState(0);
   const [selection, setSelection] = useState<RoboticsObjectKey | null>(null);
   const [objectEditorOpen, setObjectEditorOpen] = useState(false);
+  const [guides, setGuides] = useState<FieldGuides>(defaultFieldGuides);
   const [dockTab, setDockTab] = useState<'objects' | 'tracks' | 'properties' | 'field'>('objects');
   const [spinning, setSpinning] = useState<string>();
   const hoverTimer = useRef<number | undefined>(undefined);
@@ -2613,6 +2614,7 @@ export function RobotFieldEditor({
                   }
                 >
                   <RobotFieldSpatialView
+                    guides={guides}
                     world={spatialDraft ?? world}
                     roundRobot={roundRobot}
                     studioAssembly={studioAssembly}
@@ -2944,7 +2946,8 @@ export function RobotFieldEditor({
                   setFieldSettingsOpen(false);
                   setSearchOpen(false);
                   setTrackQuery('');
-                  setCatalogSearch('');
+                  setObjectEditorOpen(false);
+                  setPreviewItem(undefined);
                   setDockTab('objects');
                 }}
               >
@@ -2992,7 +2995,10 @@ export function RobotFieldEditor({
                 aria-label="Настройки поля"
                 aria-selected={dockTab === 'field'}
                 aria-controls="robotics-field-dock-settings"
-                onClick={() => setDockTab('field')}
+                onClick={() => {
+                  setPreviewItem(undefined);
+                  setDockTab('field');
+                }}
               >
                 <FieldPanelIcon name="field" />
                 Поле
@@ -3447,6 +3453,15 @@ export function RobotFieldEditor({
               <summary>Настройки поля</summary>
               {studioMode && (
                 <StudioFieldOptions
+                  guides={guides}
+                  onGuides={setGuides}
+                  distance={distance}
+                  rangeInstalled={
+                    !studioAssembly ||
+                    studioAssembly.selected === 'ev3' ||
+                    ((studioAssembly.selected === 'user' || studioAssembly.selected === 'round') &&
+                      studioAssembly.rovers?.[studioAssembly.selected]?.parts?.sensor !== null)
+                  }
                   field={world.field}
                   onSize={(widthMeters, heightMeters) =>
                     commit({

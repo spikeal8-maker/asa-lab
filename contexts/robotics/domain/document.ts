@@ -147,10 +147,39 @@ export function parseRoboticsProject(value: unknown): RoboticsProjectParseResult
         for (const [id, mode] of Object.entries(drive.armModes)) {
           if (
             (id !== 'arm-parallel' && id !== 'arm-articulated' && id !== 'arm-articulated-long') ||
-            (mode !== 'blocks' && mode !== 'poses')
+            (mode !== 'blocks' && mode !== 'poses' && mode !== 'python' && mode !== 'cpp')
           )
             throw Error('Проверьте режим манипулятора.');
           armModes[id] = mode;
+        }
+      }
+      const armText: NonNullable<StudioDriveProgram['armText']> = {};
+      if (drive.armText !== undefined) {
+        if (!drive.armText || typeof drive.armText !== 'object' || Array.isArray(drive.armText))
+          throw Error('Проверьте программы манипулятора.');
+        for (const [id, drafts] of Object.entries(drive.armText)) {
+          if (
+            (id !== 'arm-parallel' && id !== 'arm-articulated' && id !== 'arm-articulated-long') ||
+            !drafts ||
+            typeof drafts !== 'object' ||
+            Array.isArray(drafts)
+          )
+            throw Error('Проверьте модель манипулятора.');
+          const languages: NonNullable<(typeof armText)[typeof id]> = {};
+          for (const [language, text] of Object.entries(drafts)) {
+            if (language === 'pythonBlocks' || language === 'cppBlocks') {
+              languages[language] = parseStudioBlockWorkspace(text);
+              continue;
+            }
+            if (
+              (language !== 'python' && language !== 'cpp') ||
+              typeof text !== 'string' ||
+              text.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH
+            )
+              throw Error('Проверьте текст программы манипулятора.');
+            languages[language] = text;
+          }
+          armText[id] = languages;
         }
       }
       const armWorkspaces: NonNullable<StudioDriveProgram['armWorkspaces']> = {};
@@ -191,6 +220,7 @@ export function parseRoboticsProject(value: unknown): RoboticsProjectParseResult
           ? {}
           : { cppBlocks: parseStudioBlockWorkspace(drive.cppBlocks) }),
         ...(savedFields ? { savedFields } : {}),
+        ...(drive.armText ? { armText } : {}),
         ...(drive.armModes ? { armModes } : {}),
         ...(drive.armWorkspaces ? { armWorkspaces } : {}),
         active: drive.active,
