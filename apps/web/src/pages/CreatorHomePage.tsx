@@ -1,5 +1,5 @@
 import '../creator-portal/home-workspace.css';
-import { useCallback, useState } from 'react';
+import { lazy, Suspense, useCallback, useState } from 'react';
 import { api, type SessionPayload } from '../api';
 import { PortalLink } from '../components/PortalLink';
 import {
@@ -24,7 +24,9 @@ import { creatorViewToHref, type CreatorPortalSection } from '../creator-portal/
 import { ProjectModuleIcon } from '../modules/ProjectModuleIcon';
 import { ProjectCard } from '../modules/ProjectCard';
 import { useHomeProjectActions } from '../modules/useHomeProjectActions';
+import { hasGuestTransfer } from '../guest/entry';
 
+const GuestResume = lazy(() => import('../guest/GuestResume'));
 const PROJECTS_PER_MODULE = 10;
 interface HomeProps {
   readonly session: SessionPayload;
@@ -88,6 +90,16 @@ function HomeContent({
       aria-label="Главная"
       tabIndex={-1}
     >
+      {actor.kind === 'account' && hasGuestTransfer() ? (
+        <Suspense fallback={null}>
+          <GuestResume
+            key={actor.accountId}
+            accountId={actor.accountId}
+            onOpenProject={(id) => onOpenProject(id, 'robotics')}
+            onOpenAI={() => onNavigate('ai')}
+          />
+        </Suspense>
+      ) : null}
       <PersonalProgress actor={actor} progress={progress} onLearning={openLearning} />
       {lifetime.key && (next.action || next.error) ? (
         <section className="personal-progress-next" aria-label="Доступное учебное действие">

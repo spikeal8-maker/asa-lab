@@ -41,8 +41,7 @@ import { studentSessionPayload } from './creator-portal/student-session';
 import type { OwnProgressActor } from './creator-portal/personal-progress';
 import type { PublicIntent } from './pages/PublicEntryPage';
 import { clearGuestSession } from './guest/guestTransfer';
-import { guestDestination, hasGuestTransfer } from './guest/entry';
-const GuestResume = lazy(() => import('./guest/GuestResume'));
+import { guestDestination } from './guest/entry';
 const PublicEntryPage = lazy(() =>
   import('./pages/PublicEntryPage').then((module) => ({ default: module.PublicEntryPage })),
 );
@@ -1368,23 +1367,6 @@ export function App(): JSX.Element {
               Перейти к содержанию
             </a>
             {renderPortalHeader(active)}
-            {!adminRoute && accountIdentity && view.kind === 'home' && hasGuestTransfer() ? (
-              <Suspense fallback={null}>
-                <GuestResume
-                  key={accountIdentity}
-                  accountId={accountIdentity}
-                  onOpenProject={(projectId) =>
-                    setView({
-                      kind: 'editor',
-                      projectId,
-                      moduleKey: 'robotics',
-                      returnTo: { kind: 'home' },
-                    })
-                  }
-                  onOpenAI={() => setView({ kind: 'ai' })}
-                />
-              </Suspense>
-            ) : null}
             {adminRoute ? (
               <Suspense
                 fallback={

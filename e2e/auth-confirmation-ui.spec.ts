@@ -645,6 +645,47 @@ async function passwordLogin(page: Page, identifier = 'auth-review-account'): Pr
   await expect(page.locator('input#identifier')).toHaveCount(0);
 }
 
+test('guest track survives sign-in without writing a project before consent', async ({ page }) => {
+  const state = await fixture(page);
+  await page.goto('/#track');
+  await page.selectOption('#tt-limit', '5');
+  await page.click('#guestSignIn');
+  await passwordLogin(page);
+  await expect(page.getByRole('button', { name: 'Создать проект TT', exact: true })).toBeVisible();
+  expect(state.requests.filter((x) => x.path === '/api/projects' && x.method === 'POST')).toEqual(
+    [],
+  );
+  await page.getByRole('link', { name: 'Открыть в мастерской' }).click();
+  await expect(page.locator('#tt-limit')).toHaveValue('5');
+});
+test('guest AI prompt requires approval and stays unsent in the personal composer', async ({
+  page,
+}) => {
+  await fixture(page);
+  const writes: string[] = [];
+  await page.route('**/api/ai/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (route.request().method() !== 'GET') writes.push(path);
+    if (path === '/api/ai/scopes') return route.fulfill({ json: { personal: true, items: [] } });
+    if (path === '/api/ai/status')
+      return route.fulfill({
+        json: { enabled: true, model: 'fixture', availableModels: ['fixture'], configured: true },
+      });
+    if (path === '/api/ai/threads') return route.fulfill({ json: { items: [] } });
+    return route.fulfill({ status: 404, json: { error: 'not_available', message: 'Test only' } });
+  });
+  await page.goto('/#ai');
+  const prompt = 'Как выбрать колёса для робота?';
+  await page.locator('#asm-input').fill(prompt);
+  await page.locator('.asm-launch').click();
+  await passwordLogin(page);
+  await expect(page.locator('.asa-guest-quote')).toHaveText(prompt);
+  expect(writes).toEqual([]);
+  await page.getByRole('button', { name: 'Вставить в чат' }).click();
+  await expect(page.getByLabel('Сообщение ИИ', { exact: true })).toHaveValue(prompt);
+  expect(writes).toEqual([]);
+});
+
 test('organization sign-in keeps the entered password masked by default', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 720 });
   const state = await fixture(page);
