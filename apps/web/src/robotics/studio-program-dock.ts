@@ -101,5 +101,11 @@ export function checkArmInputs(
     }
     visit(b.next?.block);
   }
-  ws.blocks.blocks.forEach(visit);
+  // Match createLessonMachine's entry points. Detached stacks are workspace drafts.
+  for (const type of ['robot_start', 'robot_forever']) {
+    const head = ws.blocks.blocks.find((block) => block.type === type);
+    if (!head || head.enabled === false || head.disabledReasons?.length) continue;
+    const first = head.inputs?.DO;
+    visit(first?.block ?? first?.shadow);
+  }
 }

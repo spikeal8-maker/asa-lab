@@ -58,11 +58,23 @@ export function readArmSensor(
   }
   for (const body of field.bodies ?? []) {
     const position = state.bodies?.find((v) => v.id === body.id);
-    if (position)
-      hit(
-        spatialEcho(world, origin, dx, dy, z, body, position, position.spatial, dz),
-        body.appearance?.color,
-      );
+    if (!position) continue;
+    // Without a spatial snapshot the arm table reports the bottom of the load.
+    // Follow the rendered pose, including the terrain at its current location.
+    const target = position.spatial
+      ? body
+      : {
+          ...body,
+          xMeters: position.xMeters,
+          yMeters: position.yMeters,
+          ...(position.elevationMeters !== undefined
+            ? { baseHeightMeters: position.elevationMeters }
+            : {}),
+        };
+    hit(
+      spatialEcho(world, origin, dx, dy, z, target, position, position.spatial, dz),
+      body.appearance?.color,
+    );
   }
   const value = Number.parseInt(color.slice(1), 16);
   return {

@@ -2,6 +2,7 @@ import { armCommands, parseArmText } from '../studio-arm-text';
 import { createMechanicalSession, mechanicalError } from '../use-mechanical-playback';
 import { toRoboticsWebProject } from '../robotics-project';
 import { describe, expect, it } from 'vitest';
+import { createRoboticsBody } from '@asa-lab/robotics/world-document';
 import {
   createInitialRoboticsProject,
   createStudioMotion,
@@ -211,6 +212,95 @@ describe('Studio v29 active program', () => {
     expect(() => check('lesson_distance', true)).not.toThrow();
     expect(() => check('lesson_color')).not.toThrow();
   });
+  it('only checks hardware reachable from enabled start and forever stacks', () => {
+    const ws = createStudioBlockWorkspace();
+    const [start, loop] = ws.blocks.blocks;
+    const sensors = { color: false, distance: false };
+    const unused = { id: 'loose', type: 'lesson_distance' };
+    const motion = { id: 'move', type: 'lesson_joint_set', fields: { JOINT: '2' } };
+    const check = (enabled: boolean, detached: boolean) =>
+      checkArmInputs(
+        {
+          blocks: {
+            ...ws.blocks,
+            blocks: [
+              { ...start!, inputs: { DO: { block: motion } } },
+              { ...loop!, enabled, inputs: { DO: { block: { ...unused, id: 'in-loop' } } } },
+              ...(detached ? [unused] : []),
+            ],
+          },
+        },
+        4,
+        sensors,
+      );
+    expect(() => check(false, true)).not.toThrow();
+    expect(() => check(true, false)).toThrow(/расстояния/);
+  });
+  it.each(['distance', 'color'] as const)(
+    'tracks legacy elevation and prefers spatial transforms for %s',
+    (sensor) => {
+      const blank = createStudioEmptyField();
+      const arm = { ...createManipulatorConfig(id), sensors: { color: true, distance: true } };
+      const { ray } = readArmSensor(blank, createRoboticsWorldState(blank), arm, sensor);
+      const at = 0.025;
+      const bottom = ray.z + ray.dz * at - 0.01;
+      expect(bottom).toBeGreaterThan(0.02);
+      const body = {
+        ...createRoboticsBody('box', 'cube', {
+          xMeters: ray.x + ray.dx * at,
+          yMeters: ray.y + ray.dy * at,
+        }),
+        widthMeters: 0.02,
+        depthMeters: 0.02,
+        heightMeters: 0.02,
+        appearance: { variantId: 'foam-20', material: 'foam' as const, color: '#c02010' },
+      };
+      const world = { ...blank, field: { ...blank.field, bodies: [body] } };
+      const state = createRoboticsWorldState(world);
+      const pose = state.bodies![0]!;
+      const raised = readArmSensor(
+        world,
+        { ...state, bodies: [{ ...pose, elevationMeters: bottom }] },
+        arm,
+        sensor,
+      );
+      expect(raised.color).toBe(body.appearance.color);
+      expect(raised.cm).toBeCloseTo(
+        (at - 0.01 / Math.max(Math.abs(ray.dx), Math.abs(ray.dy), Math.abs(ray.dz))) * 100,
+        5,
+      );
+      const fallen = readArmSensor(
+        world,
+        { ...state, bodies: [{ ...pose, elevationMeters: 0 }] },
+        arm,
+        sensor,
+      );
+      expect(fallen.cm).toBeGreaterThan(raised.cm);
+      // With a vertical ray the lowered cube is still under the wrist.
+      expect(fallen.color).toBe(raised.color);
+      const moved = readArmSensor(
+        world,
+        { ...state, bodies: [{ ...pose, xMeters: pose.xMeters + 0.1, elevationMeters: bottom }] },
+        arm,
+        sensor,
+      );
+      expect(moved.color).not.toBe(raised.color);
+      const spatial = {
+        centerZMeters: bottom + 0.01,
+        rotation: [0, 0, 0, 1] as const,
+        spin: [0, 0, 0] as const,
+        velocityZMetersPerSecond: 0,
+      };
+      expect(
+        readArmSensor(
+          world,
+          { ...state, bodies: [{ ...pose, elevationMeters: 0, spatial }] },
+          arm,
+          sensor,
+        ),
+      ).toEqual(raised);
+    },
+  );
   it('measures from the two installed optical ports and rotates with the wrist', () => {
     const world = createStudioEmptyField();
     const state = createRoboticsWorldState(world);
