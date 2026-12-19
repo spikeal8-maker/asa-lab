@@ -20,7 +20,10 @@ import {
 } from '../electronics/simulation-worker-client';
 import { configureProductionLibrary } from '../electronics/production-manifest-adapter';
 import { evaluateSimulationWorkerRequest } from '../electronics/simulation-worker-evaluator';
-import type { ElectronicsSimulationWorkerResponse } from '../electronics/simulation-worker-protocol';
+import type {
+  ElectronicsSimulationWorkerResponse,
+  ElectronicsSimulationWorkerMessage,
+} from '../electronics/simulation-worker-protocol';
 import {
   PUBLIC_SIMULATION_BUDGET,
   PublicElectronicsRuntime,
@@ -145,6 +148,63 @@ describe('bounded classroom electronics host', () => {
     );
     reopened.host.dispose();
   });
+  it.each(['classroom', 'publication'])(
+    'preserves both edges of an immediate %s tap for the sketch',
+    async (view) => {
+      let now = 0;
+      vi.spyOn(performance, 'now').mockImplementation(() => now);
+      const raf = vi.fn<(callback: FrameRequestCallback) => number>().mockReturnValue(1);
+      vi.stubGlobal('requestAnimationFrame', raf);
+      vi.stubGlobal('cancelAnimationFrame', vi.fn());
+      const times: number[] = [];
+      class LocalWorker {
+        onmessage: ElectronicsSimulationWorkerLike['onmessage'] = null;
+        postMessage(request: ElectronicsSimulationWorkerMessage) {
+          if (request.kind !== 'advance' && request.kind !== 'preflight') return;
+          if (request.kind === 'advance')
+            for (const e of request.inputEvents ?? [])
+              if (e.targetId === 'button') times.push(e.atMicroseconds);
+          const response = evaluateSimulationWorkerRequest(request);
+          queueMicrotask(() => this.onmessage?.(new MessageEvent('message', { data: response })));
+        }
+        terminate() {}
+      }
+      vi.stubGlobal('Worker', LocalWorker);
+      const ready = vi.fn(),
+        stop = vi.fn();
+      const source = artifact();
+      const components = source.components.map((c) =>
+        c.id === 'uno' ? { ...c, pinIds: ['d13', 'power-5v', 'power-3v3', 'power-gnd-1'] } : c,
+      );
+      const host = new PublicElectronicsRuntime(
+        view === 'classroom'
+          ? { ...submission(), simulation: { ...simulation(), components } }
+          : { ...source, components },
+        stop,
+      );
+      try {
+        host.start(ready);
+        await vi.waitFor(() =>
+          expect(ready.mock.calls.length + stop.mock.calls.length).toBeGreaterThan(0),
+        );
+        expect(stop).not.toHaveBeenCalled();
+        expect(ready).toHaveBeenCalledOnce();
+        expect(host.input('button', { state: true })).not.toBeNull();
+        expect(host.input('button', { state: false })).not.toBeNull();
+        for (let i = 0; i < 6 && times.length < 2; i++) {
+          now += 25;
+          raf.mock.calls.at(-1)![0](now);
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        expect(stop).not.toHaveBeenCalled();
+        expect(times).toHaveLength(2);
+        expect(times[1]! - times[0]!).toBeGreaterThanOrEqual(30_000);
+      } finally {
+        host.dispose();
+      }
+    },
+  );
+
   it('keeps a passive no-source circuit open after the Worker supplies a ready frame', async () => {
     vi.stubGlobal(
       'requestAnimationFrame',

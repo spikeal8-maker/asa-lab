@@ -98,6 +98,7 @@ export class PublicElectronicsRuntime {
     private readonly onStop: (message?: string, unavailable?: true) => void,
     controller = new ElectronicsLiveSimulationWorkerController(
       new ElectronicsSimulationWorkerClient(undefined, PUBLIC_SIMULATION_BUDGET.requestMs),
+      'pointer',
     ),
   ) {
     const classroom = 'simulation' in source;

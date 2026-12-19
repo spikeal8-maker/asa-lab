@@ -19,8 +19,8 @@ const catalog = JSON.parse(
 );
 const css = (
   await Promise.all(
-    ['assembly-view', 'workbench', 'workbench-mobile-properties', 'workbench-responsive'].map(
-      (name) => readFile('apps/web/src/electronics/' + name + '.css', 'utf8'),
+    ['workbench', 'workbench-mobile-properties', 'workbench-responsive'].map((name) =>
+      readFile('apps/web/src/electronics/' + name + '.css', 'utf8'),
     ),
   )
 ).join('\n');
