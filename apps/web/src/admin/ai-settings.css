@@ -176,6 +176,7 @@
 }
 
 .asa-ai-admin-workspace .asa-ai-admin-tabs > button {
+  min-width: 44px;
   min-height: 44px;
   padding: 5px 10px;
   font-size: 13px;

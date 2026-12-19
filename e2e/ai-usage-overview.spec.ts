@@ -450,7 +450,21 @@ async function verifyKeyboardAndTouch(page: Page) {
         };
       }),
     );
-  expect(targets).toHaveLength(11);
+  const tabs = page.locator('.asa-ai-admin-tabs > button');
+  await expect(tabs).toHaveText([
+    'Обзор',
+    'Настройки',
+    'Подключения',
+    'Системный промпт',
+    'Инструменты',
+    'Изображения',
+    'Видео',
+    '3D-модели',
+    'Звук',
+    'Транскрибация',
+  ]);
+  // The refresh control and two disclosure buttons are separate from the navigation row.
+  expect(targets).toHaveLength((await tabs.count()) + 3);
   for (const target of targets) {
     expect(target.width, target.label).toBeGreaterThanOrEqual(44);
     expect(target.height, target.label).toBeGreaterThanOrEqual(44);
