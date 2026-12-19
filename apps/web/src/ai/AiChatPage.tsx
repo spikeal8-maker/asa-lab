@@ -1,6 +1,9 @@
+import { generationIntent, namedModel, localOrderSize } from './ai-media-intent';
 import { AI_TEXT_UNAVAILABLE, isAiChatNotice, type AiToolActivity } from '@asa-lab/contracts';
 import { prepareChatImage } from './prepare-image';
-import { aiImageDimensions, aiImageSizeLabel } from '@asa-lab/contracts';
+import { AiThreadActions } from './AiThreadActions';
+import { localImageSizes } from './ai-media-size';
+import { aiImageDimensions } from '@asa-lab/contracts';
 import {
   useEffect,
   useCallback,
@@ -136,6 +139,7 @@ function cursorQuery(cursor: AiCursor): string {
 }
 
 interface AiStatus {
+  readonly mediaAssistantDisabled?: readonly string[];
   readonly nativeImageTools?: readonly string[];
   readonly reason?: string | null;
   readonly canGenerate?: boolean;
@@ -205,9 +209,9 @@ export function AiChatPage({
   scopeControl,
 }: { seatId?: string; scopeControl?: ReactNode } = {}): JSX.Element {
   const call = useMemo(() => createAiScopeCall(seatId), [seatId]);
-  const [imageMode, setImageMode] = useState(false);
+  const [manualImage, setImageMode] = useState(false);
   const [imageSelection, setImageSelection] = useState<ImageGenerationMode>('auto');
-  const [imageSize, setImageSize] = useState<AiImageSize>(1024);
+  const [preferredImageSize, setImageSize] = useState<AiImageSize>(1024);
   const imageController = useRef<ImageComposerController>(null);
   const imageHandoffPending = useRef(false);
   const [imageJob, setImageJob] = useState<AiImageGenerationJob | null>(null);
@@ -227,7 +231,35 @@ export function AiChatPage({
   const [imageStatus, setImageStatus] = useState<AiImageGenerationStatus | null>(null);
   const imageStatusVersion = useRef(0);
   const imageProfiles = useMemo(() => publishedImageProfiles(imageStatus), [imageStatus]);
-  const explicitImageRecipe = isImageRecipe(imageSelection) ? imageSelection : undefined;
+  const [draft, setDraft] = useState('');
+  const [status, setStatus] = useState<AiStatus | null>(null);
+  const [selectedModel, setSelectedModel] = useState('');
+  const [attachments, setAttachments] = useState<readonly AiChatFileDraft[]>([]);
+  const mediaAssist =
+    !!status?.enabled &&
+    !status.mediaAssistantDisabled?.includes(selectedModel || status.model) &&
+    !attachments.length;
+  const autoProfile =
+    mediaAssist &&
+    imageSelection === 'auto' &&
+    imageStatus?.enabled &&
+    generationIntent(draft) === 'image'
+      ? imageProfiles.find((p) => p.ready && p.sizes.length && namedModel(draft, p.name))
+      : undefined;
+  const requestedSize = autoProfile
+    ? localOrderSize(draft, autoProfile.sizes, preferredImageSize)
+    : undefined;
+  const autoRecipe = requestedSize ? autoProfile?.recipe : undefined;
+  const imageSize = requestedSize ?? preferredImageSize;
+  function chooseImageSize(size: AiImageSize) {
+    if (autoRecipe) {
+      setImageMode(true);
+      setImageSelection(autoRecipe);
+    }
+    setImageSize(size);
+  }
+  const imageMode = manualImage || !!autoRecipe;
+  const explicitImageRecipe = isImageRecipe(imageSelection) ? imageSelection : autoRecipe;
   const imageProfile = useMemo(
     () => selectedImageProfile(imageStatus, explicitImageRecipe),
     [imageStatus, explicitImageRecipe],
@@ -247,9 +279,7 @@ export function AiChatPage({
       disabled: !entry.ready || !entry.sizes.length,
     })),
   ];
-  const [status, setStatus] = useState<AiStatus | null>(null);
   const [tokenBudgets, setTokenBudgets] = useState<AiTokenBudgetsOwn | null>(null);
-  const [selectedModel, setSelectedModel] = useState('');
   const [webSearchStatus, setWebSearchStatus] = useState<AiWebSearchStatus | null>(null);
   const [webSearchMode, setWebSearchMode] = useState<AiWebSearchMode>('auto');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -328,8 +358,13 @@ export function AiChatPage({
   useEffect(() => setWorkingSources([]), [currentId, seatId]);
   const [messageCursor, setMessageCursor] = useState<AiCursor | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
-  const [draft, setDraft] = useState('');
-  const media = useChatMedia(call, currentId, draft);
+  const media = useChatMedia(
+    call,
+    currentId,
+    draft,
+    mediaAssist && !imageMode && (generationIntent(draft) !== 'image' || imageSelection !== 'off'),
+    !!imageStatus?.enabled && !!imageEntryRecipe,
+  );
   const cloudImages = media.options('image');
   const availableImages = [...imageProfileOptions, ...cloudImages];
   const canStartLocal = !!imageStatus?.enabled && !!imageEntryRecipe;
@@ -340,7 +375,6 @@ export function AiChatPage({
   const [composerMaximized, setComposerMaximized] = useState(false);
   const [preparingImages, setPreparingImages] = useState(false);
   const preparingImagesRef = useRef(false);
-  const [attachments, setAttachments] = useState<readonly AiChatFileDraft[]>([]);
   const [historyAttachments, setHistoryAttachments] = useState<
     Record<string, readonly AiHistoryAttachment[]>
   >({});
@@ -1241,6 +1275,7 @@ export function AiChatPage({
         return;
       }
       setImageMode(true);
+      if (autoRecipe) chooseImageSize(imageSize);
       restoreComposerFocus.current = focusWasInComposer;
       setDraft('');
       await imageController.current?.submit(text, imageSize);
@@ -1625,6 +1660,7 @@ export function AiChatPage({
       'ai_student_denied',
       'ai_scope_inactive',
     ].includes(status.reason);
+  const imageControls = localImageSizes(imageUi.sizes, imageSize);
   const mediaDisabled = interactionBusy || archived || !historyReady || schoolPolicyDenied;
   const schoolAdmission = schoolPolicyDenied ? aiAdmissionMessage(status?.reason) : null;
   useEffect(() => {
@@ -1916,51 +1952,21 @@ export function AiChatPage({
                         </span>
                       ) : null}
                     </button>
-                    <div
-                      className="asa-ai-thread-actions"
-                      role="group"
-                      aria-label="Действия с диалогом"
-                    >
-                      <button
-                        className="asa-ai-thread-action"
-                        type="button"
-                        disabled={interactionBusy || threadActionBusy}
-                        aria-label={'Переименовать: ' + thread.title}
-                        data-ai-tooltip="Переименовать"
-                        onClick={() => {
-                          setEditingId(thread.id);
-                          setEditingTitle(thread.title);
-                          setConfirmDeleteId(null);
-                        }}
-                      >
-                        ✎
-                      </button>
-                      <button
-                        className="asa-ai-thread-action legacy-archive-action"
-                        type="button"
-                        disabled={interactionBusy}
-                        aria-label={
-                          (thread.archivedAt ? 'Восстановить: ' : 'В архив: ') + thread.title
-                        }
-                        data-ai-tooltip={thread.archivedAt ? 'Восстановить диалог' : 'В архив'}
-                        onClick={() => void archiveThread(thread.id, !thread.archivedAt)}
-                      >
-                        <AiChatIcon name="archive" size={16} />
-                      </button>
-                      <button
-                        className="asa-ai-thread-action"
-                        type="button"
-                        disabled={interactionBusy || threadActionBusy}
-                        aria-label={'Удалить: ' + thread.title}
-                        data-ai-tooltip="Удалить"
-                        onClick={() => {
-                          setConfirmDeleteId(thread.id);
-                          setEditingId(null);
-                        }}
-                      >
-                        ×
-                      </button>
-                    </div>
+                    <AiThreadActions
+                      title={thread.title}
+                      archived={!!thread.archivedAt}
+                      disabled={interactionBusy || threadActionBusy}
+                      rename={() => {
+                        setEditingId(thread.id);
+                        setEditingTitle(thread.title);
+                        setConfirmDeleteId(null);
+                      }}
+                      archive={() => void archiveThread(thread.id, !thread.archivedAt)}
+                      remove={() => {
+                        setConfirmDeleteId(thread.id);
+                        setEditingId(null);
+                      }}
+                    />
                   </>
                 )}
               </div>
@@ -2445,12 +2451,15 @@ export function AiChatPage({
                   <MediaSettings media={media} close={closeMedia} disabled={interactionBusy} />
                 ) : imageMode ? (
                   <AiImageIntent
-                    options={imageUi.sizes.map((value) => ({
-                      value: String(value),
-                      label: aiImageSizeLabel(value as AiImageSize),
-                    }))}
-                    value={String(imageSize)}
-                    onSize={(value) => setImageSize(Number(value) as AiImageSize)}
+                    options={imageControls.choices}
+                    value={imageControls.value}
+                    formats={imageControls.formats}
+                    ratio={imageControls.ratio}
+                    onFormat={(id) => {
+                      const next = imageControls.reshape(id);
+                      if (next) chooseImageSize(next);
+                    }}
+                    onSize={(value) => chooseImageSize(Number(value) as AiImageSize)}
                     disabled={interactionBusy}
                     close={closeMedia}
                   />

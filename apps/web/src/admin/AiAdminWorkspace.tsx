@@ -6,6 +6,7 @@ import { AdminLlamaCppPage } from './AdminLlamaCppPage';
 import { AdminComfyUiPage } from './AdminComfyUiPage';
 import { AdminPolzaConnection } from './AdminPolzaConnection';
 import { AdminAiTranscription } from './AdminAiTranscription';
+import { AiMediaSummary } from './AiMediaSummary';
 import { AdminAiVideo } from './AdminAiVideo';
 import { AdminAiTools } from './AdminAiTools';
 import { AdminAiToolPolicies } from './AdminAiToolPolicies';
@@ -188,7 +189,11 @@ function AiAdminWorkspaceSession({
   }, [onAccessDenied, statusRevision, section]);
 
   const needsPolzaStatus =
-    section === 'connections' || section === 'comfyui' || section === 'video';
+    section === 'connections' ||
+    section === 'comfyui' ||
+    section === 'video' ||
+    section === '3d' ||
+    section === 'audio';
   useEffect(() => {
     if (!needsPolzaStatus) return;
     let mounted = true;
@@ -254,6 +259,7 @@ function AiAdminWorkspaceSession({
       {section === 'overview' ? (
         <div id="ai-panel-overview" role="tabpanel" aria-labelledby="ai-tab-overview">
           <AdminAiUsageOverview onAccessDenied={onAccessDenied} />
+          <AiMediaSummary />
         </div>
       ) : section === 'connections' ? (
         <section
@@ -356,18 +362,21 @@ function AiAdminWorkspaceSession({
             />
           )}
           {section === 'settings' ? (
-            <div className="asa-ai-settings-tools">
-              <AdminAiToolPolicies
-                onAccessDenied={onAccessDenied}
-                presentation="switches"
-                onDirtyChange={setToolDirty}
-              />
-              <AdminAiWebSearch
-                onAccessDenied={onAccessDenied}
-                presentation="switches"
-                onDirtyChange={setNetworkDirty}
-              />
-            </div>
+            <>
+              <AiMediaSummary />
+              <div className="asa-ai-settings-tools">
+                <AdminAiToolPolicies
+                  onAccessDenied={onAccessDenied}
+                  presentation="switches"
+                  onDirtyChange={setToolDirty}
+                />
+                <AdminAiWebSearch
+                  onAccessDenied={onAccessDenied}
+                  presentation="switches"
+                  onDirtyChange={setNetworkDirty}
+                />
+              </div>
+            </>
           ) : null}
         </div>
       ) : section === 'tools' ? (
@@ -378,14 +387,19 @@ function AiAdminWorkspaceSession({
             onDirtyChange={setPolicyDirty}
           />
         </div>
-      ) : section === 'video' ? (
+      ) : section === 'video' || section === '3d' || section === 'audio' ? (
         <div
-          id="ai-panel-video"
+          id={'ai-panel-' + section}
           role="tabpanel"
-          aria-labelledby="ai-tab-video"
+          aria-labelledby={'ai-tab-' + section}
           className="asa-ai-settings"
         >
-          <AdminAiVideo connected={!!polza?.apiKeyConfigured} onAccessDenied={onAccessDenied} />
+          <AdminAiVideo
+            kind={section}
+            onDirtyChange={setPolicyDirty}
+            connected={!!polza?.apiKeyConfigured}
+            onAccessDenied={onAccessDenied}
+          />
         </div>
       ) : section === 'transcription' ? (
         <div

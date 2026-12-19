@@ -34,6 +34,7 @@ export class ProviderStreamError extends Error {
 }
 
 interface StreamArgs {
+  readonly responseTokens?: number | undefined;
   readonly fileOutputTokens?: number | undefined;
   readonly tools?: readonly NativeToolDefinition[];
   readonly toolResults?: readonly NativeToolResult[];
@@ -198,6 +199,7 @@ export async function streamProviderText({
   instructions,
   images,
   fileOutputTokens,
+  responseTokens,
   tools,
   toolResults,
   signal,
@@ -221,6 +223,7 @@ export async function streamProviderText({
     true,
     images,
     fileOutputTokens,
+    responseTokens,
   );
   const effort = (request.body.reasoning as { effort?: string } | undefined)?.effort;
   const replayReasoning = provider === 'openai' && (effort === 'low' || effort === 'medium');
