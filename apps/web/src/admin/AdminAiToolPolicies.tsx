@@ -494,8 +494,8 @@ export function AdminAiToolPolicies({
                 );
               })}
               {presentation === 'all' ? (
-                <article className="asa-ai-tool-card" aria-label="Видео и 3D">
-                  <h3>Видео и 3D</h3>
+                <article className="asa-ai-tool-card" aria-label="Видео, 3D и звук">
+                  <h3>Видео, 3D и звук</h3>
                   <span>
                     Модели и доступ в чате настраиваются в разделе «Видео» и в подключении Polza AI.
                   </span>

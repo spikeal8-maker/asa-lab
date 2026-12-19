@@ -699,6 +699,11 @@ const upgradeArtifacts = [
     '0364_games_direct_inbox.sql',
     '8cfb4b909c40548d6593af10c81527817a6605d969900aaf958b1872d3a8486d',
   ],
+  [
+    '0365',
+    '0365_ai_chat_media_options.sql',
+    'a29881602ca93b07134e151bf1549af1183adbe6575fcb8e84aa4923b4fadbdd',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;
