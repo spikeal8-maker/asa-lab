@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
-import { createCopy, currentCopy, customName, discardCopy, renameCopy } from './studio-garage';
+import {
+  createCopy,
+  readRoverFile,
+  updateRover,
+  currentCopy,
+  customName,
+  discardCopy,
+  renameCopy,
+} from './studio-garage';
 import type { StudioRoverPreset } from './studio-rover';
 import './studio-garage.css';
 
@@ -23,6 +31,8 @@ export function StudioGarageDialog({
   const active = currentCopy(value);
   const [name, setName] = useState(action === 'create' ? customName(value) : (active?.name ?? ''));
   const [model, setModel] = useState(initialModel);
+  const [upload, setUpload] = useState<ReturnType<typeof readRoverFile>>();
+  const [loading, setLoading] = useState(false);
   const [bare, setBare] = useState(true);
   const [error, setError] = useState('');
   const ref = useRef<HTMLDialogElement>(null);
@@ -47,6 +57,7 @@ export function StudioGarageDialog({
       entry.name.toLowerCase() === name.trim().toLowerCase(),
   );
   function save() {
+    if (loading) return;
     if (action !== 'delete') {
       if (!name.trim()) return setError('Введите название робота.');
       if (duplicate) return setError('Это название занято. Укажите другое.');
@@ -57,7 +68,7 @@ export function StudioGarageDialog({
         : action === 'rename'
           ? renameCopy(value, name)
           : discardCopy(value);
-    if (onSave(next)) onClose();
+    if (onSave(upload ? updateRover(next, upload.model, upload.settings) : next)) onClose();
     else setError('Изменения не сохранены. Остановите запуск и проверьте настройки проекта.');
   }
   return createPortal(
@@ -98,41 +109,94 @@ export function StudioGarageDialog({
             </label>
             {action === 'create' && (
               <>
-                <fieldset>
-                  <legend>Платформа</legend>
-                  <div>
+                <label>
+                  Загрузить сборку TT или N20
+                  <input
+                    type="file"
+                    accept=".json,application/json"
+                    disabled={loading}
+                    onChange={async (event) => {
+                      const input = event.currentTarget,
+                        file = input.files?.[0];
+                      setUpload(undefined);
+                      setError('');
+                      if (!file) return;
+                      setLoading(true);
+                      try {
+                        if (file.size > 262144) throw Error('Файл больше 256 КБ.');
+                        const parsed = readRoverFile(await file.text());
+                        setUpload(parsed);
+                        setModel(parsed.model);
+                        setBare(false);
+                      } catch (err) {
+                        input.value = '';
+                        setError(
+                          err instanceof SyntaxError
+                            ? 'Не удалось прочитать JSON.'
+                            : err instanceof Error
+                              ? err.message
+                              : 'Не удалось загрузить сборку.',
+                        );
+                      } finally {
+                        setLoading(false);
+                      }
+                    }}
+                  />
+                </label>
+                {upload ? (
+                  <p>
+                    Готова к добавлению сборка {upload.model === 'user' ? 'TT' : 'N20'}.{' '}
                     <button
                       type="button"
-                      aria-pressed={model === 'user'}
-                      onClick={() => setModel('user')}
+                      onClick={() => {
+                        setUpload(undefined);
+                        const input =
+                          ref.current?.querySelector<HTMLInputElement>('input[type=file]');
+                        if (input) input.value = '';
+                      }}
                     >
-                      Авторская TT
+                      Убрать файл
                     </button>
-                    <button
-                      type="button"
-                      aria-pressed={model === 'round'}
-                      onClick={() => setModel('round')}
-                    >
-                      Круглая N20
-                    </button>
-                  </div>
-                </fieldset>
-                <fieldset>
-                  <legend>Начать с</legend>
-                  <div>
-                    <button type="button" aria-pressed={bare} onClick={() => setBare(true)}>
-                      Только шасси
-                    </button>
-                    <button type="button" aria-pressed={!bare} onClick={() => setBare(false)}>
-                      Копия сборки
-                    </button>
-                  </div>
-                </fieldset>
-                <p>
-                  {bare
-                    ? 'Добавьте моторы, колёса и электронику из каталога деталей.'
-                    : 'Скопируем все детали и их расположение. Исходная сборка останется без изменений.'}
-                </p>
+                  </p>
+                ) : (
+                  <>
+                    <fieldset>
+                      <legend>Платформа</legend>
+                      <div>
+                        <button
+                          type="button"
+                          aria-pressed={model === 'user'}
+                          onClick={() => setModel('user')}
+                        >
+                          Авторская TT
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={model === 'round'}
+                          onClick={() => setModel('round')}
+                        >
+                          Круглая N20
+                        </button>
+                      </div>
+                    </fieldset>
+                    <fieldset>
+                      <legend>Начать с</legend>
+                      <div>
+                        <button type="button" aria-pressed={bare} onClick={() => setBare(true)}>
+                          Только шасси
+                        </button>
+                        <button type="button" aria-pressed={!bare} onClick={() => setBare(false)}>
+                          Копия сборки
+                        </button>
+                      </div>
+                    </fieldset>
+                    <p>
+                      {bare
+                        ? 'Добавьте моторы, колёса и электронику из каталога деталей.'
+                        : 'Скопируем все детали и их расположение. Исходная сборка останется без изменений.'}
+                    </p>
+                  </>
+                )}
               </>
             )}
           </>
@@ -143,7 +207,7 @@ export function StudioGarageDialog({
             {full ? 'Закрыть' : 'Отмена'}
           </button>
           {!full && (
-            <button type="submit" data-action={action}>
+            <button type="submit" disabled={loading} data-action={action}>
               {action === 'create' ? 'Создать' : action === 'delete' ? 'Удалить' : 'Сохранить'}
             </button>
           )}

@@ -1,3 +1,4 @@
+import { readArmSensor } from './studio-arm-sensors';
 import { fittedDrive, rangeMount } from './studio-dynamics';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FieldView, FieldViewportControls } from './RobotFieldSpatialView';
@@ -71,12 +72,14 @@ type InstrumentProps = {
   assembly: StudioAssemblyDocument | undefined;
   state: ReturnType<typeof createRoboticsWorldState>;
   distance: ReturnType<typeof measureRoboticsDistance>;
-  field: RoboticsWorldDocument['field'];
+  world: RoboticsWorldDocument;
 };
 function motorValue(x: number, digits = 0) {
   return x.toFixed(digits).replace('.', ',');
 }
-export function StudioInstruments({ assembly, state, distance, field }: InstrumentProps) {
+export function StudioInstruments({ assembly, state, distance, world }: InstrumentProps) {
+  const field = world.field;
+  const [expanded, setExpanded] = useState(false);
   const popup = useRef<HTMLDialogElement>(null);
   const id = assembly?.selected ?? 'user';
   const arm =
@@ -84,6 +87,32 @@ export function StudioInstruments({ assembly, state, distance, field }: Instrume
       ? studioArmConfig(id, assembly?.arms[id])
       : undefined;
   const rover = id === 'round' || id === 'user' ? assembly?.rovers?.[id] : undefined;
+  const [preferences, setPreferences] = useState<Record<string, string>>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('asa-lab:studio:instruments') ?? '{}');
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw;
+    } catch {
+      /* Storage is optional. */
+    }
+    return {};
+  });
+  useEffect(() => {
+    function sync(event: Event) {
+      const { model, key } = (event as CustomEvent<{ model: string; key: string }>).detail;
+      setPreferences((last) => ({ ...last, [model]: key }));
+    }
+    window.addEventListener('asa-studio-pin', sync);
+    return () => window.removeEventListener('asa-studio-pin', sync);
+  }, []);
+  const preference = preferences[id] ?? 'auto';
+  const near =
+    arm?.sensors.distance && (expanded || preference === 'range')
+      ? readArmSensor(world, state, arm, 'distance')
+      : null;
+  const tint =
+    arm?.sensors.color && (expanded || preference === 'rgb')
+      ? readArmSensor(world, state, arm, 'color')
+      : null;
   const hasRange = !arm && rover?.parts?.sensor !== null;
   const range =
     distance.status === 'ok' ? motorValue(distance.distanceMeters * 100, 1) + ' см' : '—';
@@ -100,6 +129,52 @@ export function StudioInstruments({ assembly, state, distance, field }: Instrume
           ),
     [assembly, state.pose, field, id, state.chassis],
   );
+  const options: [string, string, string][] = [];
+  if (arm) {
+    if (arm.sensors.distance)
+      options.push([
+        'range',
+        'Расстояние от кисти',
+        near && near.cm !== 999 ? motorValue(near.cm, 1) + ' см' : 'Нет эха',
+      ]);
+    if (arm.sensors.color)
+      options.push([
+        'rgb',
+        'Цвет под кистью',
+        tint && tint.cm !== 999 ? 'RGB ' + tint.rgb.join(' · ') : 'Вне поля',
+      ]);
+    options.push(['grip', 'Раскрытие захвата', motorValue(arm.gripper * 100) + '%']);
+    arm.angles.forEach((v, i) =>
+      options.push([
+        'J' + (i + 1),
+        'J' + (i + 1) + ' · ' + labels[i],
+        motorValue(state.joints?.[i]?.degrees ?? v, 1) + '°',
+      ]),
+    );
+  } else {
+    if (hasRange) options.push(['range', 'Расстояние', range]);
+    for (const surface of surfaces)
+      options.push([
+        surface.port,
+        surface.port + ' · отражение',
+        surface.color ? surface.level + ' / 1023' : 'Вне поля',
+      ]);
+    if (rover?.parts?.motorLeft !== null && rover?.parts?.wheelLeft !== null)
+      options.push([
+        'left',
+        'Левое колесо',
+        motorValue(state.drive?.left.rpm ?? state.leftRpm) + ' об/мин',
+      ]);
+    if (rover?.parts?.motorRight !== null && rover?.parts?.wheelRight !== null)
+      options.push([
+        'right',
+        'Правое колесо',
+        motorValue(state.drive?.right.rpm ?? state.rightRpm) + ' об/мин',
+      ]);
+    if (id === 'ev3')
+      options.push(['fork', 'A · Вилка', motorValue(lift?.degrees ?? 105, 1) + '°']);
+  }
+  const pinned = options.find(([key]) => key === preference);
   const status =
     lift?.blocked ||
     grip?.overload ||
@@ -122,21 +197,33 @@ export function StudioInstruments({ assembly, state, distance, field }: Instrume
         aria-label="Все показания датчиков"
         aria-haspopup="dialog"
         title="Все показания датчиков и нагрузка"
-        onClick={() => popup.current?.showModal()}
+        onClick={() => {
+          setExpanded(true);
+          popup.current?.showModal();
+        }}
       >
         <StudioIcon name="gauge" width={16} height={16} />
-        {hasRange && <span>{range}</span>}
-        {surfaces.map(({ port, color, mark, level }) => (
-          <span key={port} data-mark={mark} title={port + ' · отражение ' + level + ' / 1023'}>
-            {port} <i style={{ backgroundColor: color }} />
+        {pinned ? (
+          <span title={pinned[1]} className="studio-pinned-reading">
+            {pinned[1].split(' · ')[0]} {pinned[2]}
           </span>
-        ))}
-        {arm && !status && <span>Захват {motorValue(arm.gripper * 100)}%</span>}
+        ) : (
+          <>
+            {hasRange && <span>{range}</span>}
+            {surfaces.map(({ port, color, mark, level }) => (
+              <span key={port} data-mark={mark} title={port + ' · отражение ' + level + ' / 1023'}>
+                {port} <i style={{ backgroundColor: color }} />
+              </span>
+            ))}
+            {arm && !status && <span>Захват {motorValue(arm.gripper * 100)}%</span>}
+          </>
+        )}
         {status && <strong>{status}</strong>}
       </button>
       <dialog
         ref={popup}
         className="studio-instrument-dialog"
+        onClose={() => setExpanded(false)}
         aria-label="Датчики и приводы"
         onClick={(event) => {
           if (event.target === event.currentTarget) popup.current?.close();
@@ -154,6 +241,64 @@ export function StudioInstruments({ assembly, state, distance, field }: Instrume
             </button>
           </header>
           <small>Механические величины рассчитаны по модели.</small>
+          <label className="studio-pin-setting">
+            Закрепить в окне наблюдения
+            <select
+              aria-label="Закрепить показание"
+              value={pinned?.[0] ?? 'auto'}
+              onChange={(e) => {
+                const next = { ...preferences, [id]: e.target.value };
+                window.dispatchEvent(
+                  new CustomEvent('asa-studio-pin', { detail: { model: id, key: e.target.value } }),
+                );
+                try {
+                  localStorage.setItem('asa-lab:studio:instruments', JSON.stringify(next));
+                } catch {
+                  /* Keep current session. */
+                }
+              }}
+            >
+              <option value="auto">Автоматически</option>
+              {options.map(([key, name]) => (
+                <option key={key} value={key}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {arm && (
+            <>
+              <p>
+                Дальномер на кисти
+                <b>
+                  {!arm.sensors.distance
+                    ? 'Отключён'
+                    : near && near.cm !== 999
+                      ? motorValue(near.cm, 1) + ' см'
+                      : 'Нет эха'}
+                </b>
+              </p>
+              <p>
+                Датчик цвета
+                <b>
+                  {!arm.sensors.color ? (
+                    'Отключён'
+                  ) : tint && tint.cm !== 999 ? (
+                    <>
+                      <i style={{ backgroundColor: tint.color }} /> RGB {tint.rgb.join(' · ')}
+                    </>
+                  ) : (
+                    'Вне поля'
+                  )}
+                </b>
+              </p>
+            </>
+          )}
+          {!arm && !hasRange && (
+            <p>
+              Дальномер<b>Не установлен</b>
+            </p>
+          )}
           {hasRange && (
             <p>
               Дальномер <b>{range}</b>
@@ -544,7 +689,7 @@ function LabRobotAssemblyPanel({
                     assembly={studioAssembly}
                     state={state}
                     distance={distance}
-                    field={world.field}
+                    world={world}
                   />
                 )}
                 <button

@@ -22,7 +22,8 @@ import {
 import { validateRoboticsWorldV3Geometry } from './world-geometry-v3.js';
 
 import { sensorRay, staticEcho } from './studio-sensors.js';
-export { floorProbe } from './studio-sensors.js';
+export { spatialEcho } from './world-physics.js';
+export { staticEcho, floorProbe } from './studio-sensors.js';
 export * from './world-document.js';
 export {
   findRoboticsCollision,

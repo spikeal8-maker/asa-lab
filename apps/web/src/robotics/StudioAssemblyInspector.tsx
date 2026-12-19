@@ -32,7 +32,7 @@ import {
   type StudioPartView,
 } from './studio-assembly-model';
 import './studio-assembly.css';
-import { currentCopy, openCopy, standardAssembly, updateRover } from './studio-garage';
+import { currentCopy, roverFile, openCopy, standardAssembly, updateRover } from './studio-garage';
 import { StudioGarageDialog, type GarageAction } from './StudioGarageDialog';
 import { StudioEv3Preview, StudioWheelControls } from './StudioEv3Preview';
 import { StudioAssemblyList } from './StudioAssemblyList';
@@ -491,10 +491,13 @@ export function StudioAssemblyInspector({
       if (document.hidden || media.matches) return;
       const run = generation;
       let angle = 0;
+      let previousFrame = 0;
       const draw = async () => {
         if (generation !== run) return;
         if (visiblePreviews.current.has(element) && element.isConnected) {
-          angle += 0.09;
+          const now = performance.now();
+          if (previousFrame) angle += Math.min(100, now - previousFrame) * 0.0008;
+          previousFrame = now;
           try {
             await viewer.thumbnail(focusCard.id, element, angle, standardRovers);
           } catch {
@@ -503,10 +506,10 @@ export function StudioAssemblyInspector({
           if (generation !== run) return;
           element.dataset.turning = 'true';
         }
-        timer = window.setTimeout(() => void draw(), 60);
+        timer = window.setTimeout(() => void draw(), 40);
       };
-      // A pointer passing over the catalogue must not fetch all of the CAD files.
-      timer = window.setTimeout(() => void draw(), focusCard.keyboard ? 0 : 380);
+      // Let the pointer cross a neighbouring card without fetching its CAD file.
+      timer = window.setTimeout(() => void draw(), 64);
     };
     start();
     document.addEventListener('visibilitychange', start);
@@ -808,19 +811,6 @@ export function StudioAssemblyInspector({
             >
               <StudioIcon name="balance" />
             </button>
-            {inspection?.slots.some((slot) => slot.id === 'powerSwitch' && !!slot.installed) && (
-              <label className="studio-garage-power">
-                <input
-                  type="checkbox"
-                  disabled={running}
-                  checked={roverSettings?.powerSwitchOn !== false}
-                  onChange={(event) =>
-                    saveRover({ ...roverSettings, powerSwitchOn: event.target.checked })
-                  }
-                />
-                Питание
-              </label>
-            )}
           </div>
         )}
         <div className="studio-assembly-views">
@@ -1192,6 +1182,39 @@ export function StudioAssemblyInspector({
               </div>
             </section>
           ) : null}
+          {rover && (
+            <div className="studio-rover-files">
+              {inspection?.slots.some((slot) => slot.id === 'powerSwitch' && !!slot.installed) && (
+                <label className="studio-garage-power">
+                  <input
+                    type="checkbox"
+                    disabled={running}
+                    checked={roverSettings?.powerSwitchOn !== false}
+                    onChange={(event) =>
+                      saveRover({ ...roverSettings, powerSwitchOn: event.target.checked })
+                    }
+                  />
+                  Питание
+                </label>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  const link = document.createElement('a');
+                  const url = URL.createObjectURL(
+                    new Blob([roverFile(rover, roverSettings)], { type: 'application/json' }),
+                  );
+                  link.href = url;
+                  link.download = 'ASA-' + (rover === 'round' ? 'N20' : 'TT') + '.json';
+                  link.click();
+                  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                }}
+              >
+                Скачать сборку
+              </button>
+            </div>
+          )}
           {value.garage && (
             <div className="studio-garage-tools" role="group" aria-label="Мои роботы">
               <select

@@ -239,13 +239,20 @@ try {
     assert.match(await dialog.innerText(), /Нагрузка на колесо/);
     assert.match(await dialog.innerText(), /Тяга \/ предел/);
     assert.match(await dialog.innerText(), /S2/);
+    await dialog.getByRole('combobox', { name: 'Закрепить показание' }).selectOption('fork');
     await button('Закрыть показания').click();
+    const pinned = p.locator('.studio-monitor-header .studio-pinned-reading:visible').first();
+    await pinned.waitFor();
+    assert.match(await pinned.innerText(), /35(,0)?°/);
     await nav('Робот');
     await p.locator('canvas[data-ev3-lift-degrees="35"]').first().waitFor();
     await button('Сбросить').click();
     await nav('Код');
     await p.setViewportSize({ width: 390, height: 844 });
     await language.selectOption('blocks');
+    await button('Движение').waitFor();
+    assert.equal(await button('Движение').getAttribute('aria-expanded'), 'false');
+    await button('Движение').click();
     await p.locator('[data-studio-command=lesson_lift]').first().waitFor();
     await button('Датчики').click();
     await p.locator('[data-studio-command=lesson_motor_power]').first().waitFor();
@@ -275,7 +282,8 @@ try {
     assert(await p.locator('#robotics-panel-robot').isHidden());
     for (const width of [320, 390, 1440]) {
       await p.setViewportSize({ width, height: 800 });
-      await button('Операторы').click();
+      const operators = button('Операторы');
+      if ((await operators.getAttribute('aria-expanded')) !== 'true') await operators.click();
       const map = p.locator('.blocklyFlyout [data-studio-command=lesson_map]').first();
       await map.waitFor();
       await p.waitForFunction((w) => {

@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { StudioExampleLibrary } from './StudioExampleLibrary';
-import { StudioDriveBlocks } from './StudioDriveBlocks';
 import type {
   StudioDriveProgram,
   StudioBlockWorkspace,
@@ -12,6 +11,7 @@ import './studio-arm-program.css';
 
 type Pose = NonNullable<NonNullable<StudioAssemblyDocument['armProgram']>['arm-parallel']>[number];
 type Props = {
+  error: string | null;
   program?: StudioDriveProgram | undefined;
   onProgram?: (drive: StudioDriveProgram) => boolean;
   assembly: StudioAssemblyDocument;
@@ -28,6 +28,7 @@ export function StudioArmProgramPanel({
   running,
   onCommit,
   elapsedSeconds,
+  error,
 }: Props) {
   const [selected, setSelected] = useState(0);
   const [notice, setNotice] = useState('');
@@ -95,13 +96,13 @@ export function StudioArmProgramPanel({
     });
     save([turn(-35, 0.2, false), turn(35, 0.9, true), fromRobot], 0);
   }
-  const graph = program?.armWorkspaces?.[id];
-  const apply = (value?: StudioBlockWorkspace) => {
+  const apply = (value: StudioBlockWorkspace) => {
     if (!program || !onProgram || running) return false;
-    const armWorkspaces = { ...program.armWorkspaces };
-    if (value) armWorkspaces[id] = value;
-    else delete armWorkspaces[id];
-    return onProgram({ ...program, armWorkspaces });
+    return onProgram({
+      ...program,
+      armModes: { ...program.armModes, [id]: 'blocks' },
+      armWorkspaces: { ...program.armWorkspaces, [id]: value },
+    });
   };
   const examples = program && onProgram && (
     <StudioExampleLibrary
@@ -109,36 +110,12 @@ export function StudioArmProgramPanel({
       mode="blocks"
       running={running}
       onApply={(ws) =>
-        !!(!graph || window.confirm('Заменить текущие блоки манипулятора?')) && apply(ws)
+        !!(
+          !program.armWorkspaces?.[id] || window.confirm('Заменить текущие блоки манипулятора?')
+        ) && apply(ws)
       }
     />
   );
-  if (graph)
-    return (
-      <section className="studio-arm-program studio-arm-blocks" aria-label="Программа манипулятора">
-        <header>
-          <h2>Блоки манипулятора</h2>
-          {examples}
-          <button
-            type="button"
-            disabled={running}
-            onClick={() => {
-              if (window.confirm('Убрать блоки и вернуться к сохранённым позам?')) apply();
-            }}
-          >
-            К позам
-          </button>
-        </header>
-        <StudioDriveBlocks
-          arm
-          value={graph}
-          readOnly={running}
-          hasSerial={false}
-          onChange={apply}
-          onHistory={() => undefined}
-        />
-      </section>
-    );
   return (
     <section className="studio-arm-program" aria-label="Программа манипулятора">
       <header>
@@ -311,7 +288,7 @@ export function StudioArmProgramPanel({
           </p>
         )}
       </fieldset>
-      {notice && <p role="alert">{notice}</p>}
+      {(notice || error) && <p role="alert">{notice || error}</p>}
     </section>
   );
 }

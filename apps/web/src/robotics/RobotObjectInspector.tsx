@@ -622,28 +622,28 @@ export function RobotObjectInspector({
         {wall ? (
           <>
             {numeric(
-              'X стены',
+              wall.appearance ? 'X предмета' : 'X стены',
               wall.xMeters,
               -Math.hypot(world.field.widthMeters, world.field.heightMeters),
               world.field.widthMeters,
               (value) => patchWall({ xMeters: value }),
             )}
             {numeric(
-              'Y стены',
+              wall.appearance ? 'Y предмета' : 'Y стены',
               wall.yMeters,
               -Math.hypot(world.field.widthMeters, world.field.heightMeters),
               world.field.heightMeters,
               (value) => patchWall({ yMeters: value }),
             )}
             {numeric(
-              'Длина стены',
+              wall.appearance ? 'Ширина предмета' : 'Длина стены',
               wall.widthMeters,
               0.02,
               Math.hypot(world.field.widthMeters, world.field.heightMeters),
               (value) => patchWall({ widthMeters: value }),
             )}
             {numeric(
-              'Толщина стены',
+              wall.appearance ? 'Длина предмета' : 'Толщина стены',
               wall.heightMeters,
               0.01,
               Math.hypot(world.field.widthMeters, world.field.heightMeters),
@@ -651,7 +651,7 @@ export function RobotObjectInspector({
             )}
             {wall.verticalHeightMeters !== undefined &&
               numeric(
-                'Высота стены',
+                wall.appearance ? 'Высота предмета' : 'Высота стены',
                 wall.verticalHeightMeters,
                 0.01,
                 1,
@@ -660,7 +660,7 @@ export function RobotObjectInspector({
               )}
             {wall.massKg !== undefined &&
               numeric(
-                'Масса доски',
+                wall.appearance ? 'Масса предмета' : 'Масса доски',
                 wall.massKg * 1000,
                 0.1,
                 5000,
@@ -669,7 +669,7 @@ export function RobotObjectInspector({
                 'г',
               )}
             {numeric(
-              'Угол стены',
+              wall.appearance ? 'Угол предмета' : 'Угол стены',
               degrees(wall.headingRadians ?? 0),
               -180,
               180,
