@@ -825,12 +825,17 @@ export class ElectronicsLiveSimulationWorkerController {
       : coalesceIdlePolls
         ? Math.min(wake.dueMicroseconds, committed + window)
         : wake.dueMicroseconds;
-    // A ready response can arrive just before the next MCU transition. Arm
-    // that known wake now when there is less than one ordinary poll to wait.
+    // A delayed receipt can leave too little of the next poll for the Worker
+    // to prepare the edge. Allow up to one poll of measured lag for private
+    // preparation. The timer and admission still use the actual MCU deadline.
+    const preparationLead = this.executor.prepareAdvance
+      ? Math.min(ARDUINO_WAKE_RESERVATION_MICROSECONDS, Math.max(0, horizon - committed))
+      : 0;
     if (
       (proactive &&
         !balanced &&
-        (!coalesceIdlePolls || due - horizon > ARDUINO_WAKE_RESERVATION_MICROSECONDS)) ||
+        (!coalesceIdlePolls ||
+          due - horizon > ARDUINO_WAKE_RESERVATION_MICROSECONDS + preparationLead)) ||
       horizon >= due ||
       due > committed + window ||
       (!coalesceIdlePolls && due - horizon > ARDUINO_WAKE_RESERVATION_MICROSECONDS)

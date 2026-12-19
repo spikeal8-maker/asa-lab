@@ -613,6 +613,7 @@ describe('Arduino wake reservation', () => {
     runtimeDocument = document,
     settleAtTwentyMilliseconds = true,
     executor = new FakeExecutor(),
+    first = { requested: 1000, received: 1000 },
   ) {
     const controller = new ElectronicsLiveSimulationWorkerController(executor);
     let horizon = 0;
@@ -673,12 +674,15 @@ describe('Arduino wake reservation', () => {
     await complete();
     const initialFrame = presentation.prepareFrame(0)!;
     expect(presentation.acknowledgeFrame(initialFrame, 0)).toBe(true);
-    tick(1000);
+    tick(first.requested);
+    horizon = first.received;
     const initial = await complete();
     if (settleAtTwentyMilliseconds) tick(20_000);
     const sleeping = settleAtTwentyMilliseconds ? await complete() : initial;
     expect(sleeping.state.continuation?.clockProfileId).toBe('electrothermal-events-v2');
-    expect(sleeping.ledTemporal?.toMicroseconds).toBe(settleAtTwentyMilliseconds ? 20_000 : 1000);
+    expect(sleeping.ledTemporal?.toMicroseconds).toBe(
+      settleAtTwentyMilliseconds ? 20_000 : first.requested,
+    );
     return {
       controller,
       executor,
@@ -692,6 +696,43 @@ describe('Arduino wake reservation', () => {
       },
     };
   }
+
+  it('prepares a confirmed short LED wake on a delayed first receipt without publishing ahead of wall time', async () => {
+    // Captured 20 ms blink. The first response reached the page at 9.7 ms,
+    // just outside the final poll. The next frame occupied the main thread.
+    const executor = Object.assign(new FakeExecutor(), {
+      prepareAdvance: vi.fn(() => 'first-edge'),
+      discardPreparedAdvance: vi.fn(),
+    });
+    const source = withSketch(shortSource);
+    const first = { requested: 800, received: 9700 };
+    const { controller, scheduleArduinoWake, setHorizon, complete, tick } = await start(
+      true,
+      source,
+      false,
+      executor,
+      first,
+    );
+    expect(executor.prepareAdvance).toHaveBeenCalledOnce();
+    expect(scheduleArduinoWake).toHaveBeenCalledExactlyOnceWith(20_004, expect.any(Function));
+    expect(executor.advances).toHaveLength(2);
+    expect(controller.committedHorizonMicroseconds).toBe(first.requested);
+    tick(16_800);
+    expect(executor.prepareAdvance).toHaveBeenCalledOnce();
+    expect(executor.advances).toHaveLength(2);
+    setHorizon(25_800);
+    scheduleArduinoWake.mock.calls[0]![1]();
+    expect(executor.advances[2]).toMatchObject({
+      preparedRequestId: 'first-edge',
+      requestedHorizonMicroseconds: 25_800,
+    });
+    const actual = await complete();
+    const ordinary = await start(false, source, false, new FakeExecutor(), first);
+    ordinary.tick(25_800);
+    expect(actual).toEqual(await ordinary.complete());
+    ordinary.controller.dispose();
+    controller.dispose();
+  });
 
   it.each(['stop', 'Serial input'] as const)(
     'leaves the reentrant action in control if the host disallows coalescing after %s',
