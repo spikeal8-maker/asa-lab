@@ -241,6 +241,8 @@ export async function checkVisuals({ open, out, catalog, errors }) {
     const sample = await open(390, 844);
     const scene = await sample.evaluate(() => window.cases.find((s) => s.id === 'servo-load'));
     await sample.close();
+    const arm = scene.doc.components.find((part) => part.id === 'arm');
+    arm.stateProperties = { ...arm.stateProperties, servoLoadPercent: 40 };
     for (const [width, height] of [
       [390, 844],
       [1440, 900],
@@ -252,6 +254,8 @@ export async function checkVisuals({ open, out, catalog, errors }) {
         await show(page, scene.id);
         await page.evaluate(() => window.wb.selectComponent('arm'));
         const select = page.getByLabel('Нагрузка на вал сервопривода');
+        assert.equal(await select.inputValue(), '40');
+        assert.equal(await select.locator('option:checked').textContent(), '40 %');
         await select.selectOption('75');
         assert.equal(await select.inputValue(), '75');
         await page.evaluate(() => window.wb.toggleSimulation());

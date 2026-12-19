@@ -8,6 +8,8 @@ interface Props {
 }
 
 export function ServoLoadControls({ running, load, onLoad, measurement }: Props) {
+  // Saved circuits may use any percentage between the editor presets.
+  const loads = [...new Set([0, 25, 50, 75, 100, load])].sort((a, b) => a - b);
   return (
     <fieldset className="workbench-state-controls workbench-primary-controls" disabled={running}>
       <legend>Сервопривод</legend>
@@ -18,7 +20,7 @@ export function ServoLoadControls({ running, load, onLoad, measurement }: Props)
           value={load}
           onChange={(event) => onLoad(Number(event.target.value))}
         >
-          {[0, 25, 50, 75, 100].map((load) => (
+          {loads.map((load) => (
             <option key={load} value={load}>
               {load === 0 ? 'Без нагрузки' : load === 100 ? '100 % · вал зажат' : load + ' %'}
             </option>
