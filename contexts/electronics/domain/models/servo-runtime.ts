@@ -116,6 +116,14 @@ export function servoShaftDegrees(state: ServoMotorRuntimeState, atMicroseconds:
   return travel.fromDegrees + Math.max(-limit, Math.min(limit, distance));
 }
 
+// An undefined property disappears on a JSON checkpoint. Remove it on a
+// falling edge too, so a subsequent HIGH has the same field order on resume.
+function endServoPulse(state: ServoMotorRuntimeState) {
+  const next = { ...state, signalHigh: false };
+  delete next.signalHighStartedAtMicroseconds;
+  return next;
+}
+
 export function observeServoMotorInputs(
   state: ServoMotorRuntimeState,
   atMicroseconds: number,
@@ -136,7 +144,7 @@ export function observeServoMotorInputs(
     if (!state.powered && !state.signalHigh && state.signalHighStartedAtMicroseconds === undefined)
       return state;
     return {
-      ...state,
+      ...endServoPulse(state),
       powered: false,
       travel: {
         atMicroseconds,
@@ -144,8 +152,6 @@ export function observeServoMotorInputs(
         loadPercent,
         awaitingPulse: true,
       },
-      signalHigh: false,
-      signalHighStartedAtMicroseconds: undefined,
     };
   }
   if (!state.powered) {
@@ -168,9 +174,7 @@ export function observeServoMotorInputs(
     const pulse = started === undefined ? null : atMicroseconds - started;
     const angle = pulse === null ? null : servoAngleFromPulseWidth(pulse);
     return {
-      ...state,
-      signalHigh: false,
-      signalHighStartedAtMicroseconds: undefined,
+      ...endServoPulse(state),
       ...(angle === null || pulse === null
         ? {}
         : {

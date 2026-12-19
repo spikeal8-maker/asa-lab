@@ -319,7 +319,9 @@ export function createL298nLogicSourceResolver(context: DriveContext) {
         return false;
       const supply = l298nRegulatorInputVoltage(voltage(other, '+12V') - voltage(other, 'GND'));
       return (
-        supply >= l298nPassElement(l298nConfiguration(other)).minimumInputVolt &&
+        // Two installed pass elements can feed the same rail below the
+        // guaranteed regulation voltage. Keep the GPIO exception separate.
+        supply > l298nPassElement(l298nConfiguration(other)).dropoutKneeVolt &&
         supply <= L298N_BOARD_PROFILE.regulator.maximumInputVolt
       );
     });

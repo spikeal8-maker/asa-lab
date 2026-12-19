@@ -29,6 +29,10 @@ export async function checkDualDrive({ open, show, errors, out }) {
       page.screenshot({ path: resolve(out, label + '-' + width + '.png') });
     try {
       await show(page, 'dual');
+      assert.deepEqual(await page.getByTestId('gearmotor-output-rpm').allTextContents(), [
+        '0 об/мин',
+        '0 об/мин',
+      ]);
       await page.evaluate(() => window.wb.toggleSimulation());
       const check = async (label, top, bottom) => {
         const t = await page.evaluate(() => window.wb.simulationTimeMs);
@@ -45,11 +49,13 @@ export async function checkDualDrive({ open, show, errors, out }) {
               '[data-testid="schematic-component"][data-component-id="' + id + '"]',
             );
             const body = root.getBoundingClientRect();
-            const label = document
-              .querySelector('[data-testid="gearmotor-output-rpm"][data-component-id="' + id + '"]')
-              .getBoundingClientRect();
+            const output = document.querySelector(
+              '[data-testid="gearmotor-output-rpm"][data-component-id="' + id + '"]',
+            );
+            const label = output.getBoundingClientRect();
             return {
               visible:
+                output.textContent.endsWith(' об/мин') &&
                 label.width > 0 &&
                 label.left >= body.left &&
                 label.right <= body.right &&

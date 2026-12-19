@@ -96,9 +96,31 @@ export const PIR_SENSOR_MODEL: IterativeDcDeviceModel<
     // Once the loaded supply falls below the threshold, opening OUT may
     // bring it straight back up. Retry in the next solve, not this iteration.
     const measuredPower = powerState(point.supplyVolt);
+    // The regulated HIGH stamp can overestimate current on a weak rail.
+    // Try the passive VCC–OUT branch before diagnosing a brownout, even
+    // if this trial voltage was zero or negative. Only the settled supply
+    // determines the warning on the disconnected output.
+    if (
+      previous.output === 'digital-high' &&
+      !previous.backDriven &&
+      previous.targetVoltageVolt === PIR_SENSOR_PROFILE.logicHighVolt &&
+      point.supplyVolt < PIR_SENSOR_PROFILE.logicHighVolt
+    ) {
+      return {
+        state: {
+          power: 'powered',
+          output: 'digital-high',
+          targetVoltageVolt: Math.max(0, point.supplyVolt),
+        },
+        changed: true,
+      };
+    }
     const collapsed =
       previous.supplyCollapsed ||
-      (previous.output === 'digital-high' && measuredPower === 'undervoltage');
+      (previous.output === 'digital-high' &&
+        (measuredPower === 'undervoltage' ||
+          measuredPower === 'unpowered' ||
+          measuredPower === 'reversed'));
     const power = collapsed && measuredPower === 'powered' ? 'undervoltage' : measuredPower;
     const targetVoltageVolt =
       power === 'powered' && instance.parameters.motionDetected
@@ -143,7 +165,14 @@ export const PIR_SENSOR_MODEL: IterativeDcDeviceModel<
             {
               code: 'pir_sensor_power',
               severity: 'warning',
-              message: `PIR: питание ${state.power}; цифровой выход находится в высокоомном состоянии.`,
+              message:
+                state.power === 'reversed'
+                  ? 'PIR: перепутана полярность питания. Проверьте VCC и GND.'
+                  : state.power === 'overvoltage'
+                    ? 'PIR: на VCC больше 6 В. Уменьшите напряжение питания.'
+                    : state.power === 'unpowered'
+                      ? 'PIR: нет питания. Проверьте VCC и GND.'
+                      : 'PIR: под нагрузкой на VCC меньше 3 В. Выход отключён. Проверьте источник питания.',
             },
           ];
     return {

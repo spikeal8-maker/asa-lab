@@ -582,6 +582,7 @@ export function verifyCircuitQuality(
         component.componentTypeId === 'gearmotor' ||
         component.componentTypeId === 'vibration-motor' ||
         component.componentTypeId === 'temperature-sensor' ||
+        component.componentTypeId === 'pir-sensor' ||
         component.componentTypeId === 'soil-moisture-sensor' ||
         component.componentTypeId === 'multimeter' ||
         component.componentTypeId === 'oscilloscope' ||
@@ -893,6 +894,7 @@ export function createArduinoQualityTraversal(
             component.componentTypeId === 'gearmotor' ||
             component.componentTypeId === 'vibration-motor' ||
             component.componentTypeId === 'temperature-sensor' ||
+            component.componentTypeId === 'pir-sensor' ||
             component.componentTypeId === 'soil-moisture-sensor' ||
             component.componentTypeId === 'multimeter' ||
             component.componentTypeId === 'oscilloscope' ||

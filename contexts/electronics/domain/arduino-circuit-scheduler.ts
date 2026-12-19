@@ -13,6 +13,7 @@ import {
 } from './arduino-clock-physics.js';
 import {
   advanceClockedArduinoRuntime,
+  arduinoLoopCode,
   analyseArduinoProgramSyntax,
   arduinoRuntimeStateMatchesProgram,
   ownedArduinoRuntimeStateMatchesProgram,
@@ -31,6 +32,7 @@ import {
 } from './arduino-serial-runtime.js';
 import {
   advanceArduinoServoWaveforms,
+  advanceHeldServoLoop,
   arduinoServoNextDueMicroseconds,
 } from './arduino-servo-runtime.js';
 import {
@@ -1019,8 +1021,6 @@ function* iterateArduinoCircuitClock(
   const hasTimeDependentObservation = document.components.some(
     (component) =>
       component.componentTypeId === 'signal-generator' ||
-      // The horn can still be travelling after its pulse input goes LOW.
-      isServoMotor(component) ||
       component.componentTypeId === 'l298n-motor-driver' ||
       electricalModelFor(component).id === 'piezo-transducer',
   );
@@ -2076,6 +2076,34 @@ function* iterateArduinoCircuitClock(
       inputs[nextInputIndex]?.atMicroseconds ?? Number.POSITIVE_INFINITY,
     );
     if (
+      onlyBoard &&
+      currentRuntime?.servo &&
+      profile === 'dc-inputs-v1' &&
+      servoComponents.length &&
+      servoComponents.length + 1 === document.components.length &&
+      !pendingProgramLoads.size &&
+      !currentRuntime.loopIterationActive &&
+      time < electricalBarrier
+    ) {
+      const held = advanceHeldServoLoop(
+        currentRuntime,
+        arduinoLoopCode(executionSources.get(onlyBoard.id)!),
+        time,
+        Math.min(
+          targetMicroseconds + 1,
+          time + budget - clockEvents,
+          nextToneTime(),
+          electricalBarrier,
+        ),
+      );
+      if (held) {
+        states.set(onlyBoard.id, held);
+        reachedMicroseconds = Math.round(held.virtualTimeMs * 1000);
+        clockEvents += reachedMicroseconds - time + 1;
+        continue;
+      }
+    }
+    if (
       eventPhysics &&
       onlyBoard &&
       nextToneTime() === Number.POSITIVE_INFINITY &&
@@ -2517,6 +2545,9 @@ function* iterateArduinoCircuitClock(
   const state = checkpoint();
   let result: ArduinoCircuitClockAdvance['result'] = null;
   if (ready) {
+    // A moving shaft needs a fresh position at the observation horizon,
+    // not a full DC solve for every MCU instruction between pulse edges.
+    if (servoComponents.length && cachedFrameTime !== targetMicroseconds) cachedFrame = undefined;
     const frame = sample(targetMicroseconds);
     if (!frame.solved && !isNonFatalPassiveNoSource(frame))
       return fault(

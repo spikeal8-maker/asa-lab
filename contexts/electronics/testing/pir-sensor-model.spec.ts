@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { SchematicComponent } from '../domain/document.js';
+import { parseElectronicsDocument, type SchematicComponent } from '../domain/document.js';
+import { analyseCircuit } from '../domain/simulation.js';
 import {
   PIR_SENSOR_MODEL,
   PIR_SENSOR_PROFILE,
@@ -19,6 +20,35 @@ function pir(motionDetected = false): SchematicComponent {
   };
 }
 
+function loadedPir(feed: number, reverse = false) {
+  const position = { x: 0, y: 0 };
+  const parsed = parseElectronicsDocument({
+    schemaVersion: 2,
+    viewport: { x: 0, y: 0, zoom: 1 },
+    simulation: { running: false, maxIterations: 24 },
+    components: [
+      { id: 's', kind: 'source', value: 5, position },
+      { id: 'r', kind: 'resistor', value: feed, position },
+      { id: 'load', kind: 'resistor', value: 1000, position },
+      pir(true),
+    ],
+    connections: [
+      ['s', reverse ? 'b' : 'a', 'r', 'a'],
+      ['r', 'b', 'pir', 'vcc'],
+      ['pir', 'signal', 'load', 'a'],
+      ['load', 'b', 'pir', 'gnd'],
+      ['pir', 'gnd', 's', reverse ? 'a' : 'b'],
+    ].map(([componentId, terminal, id, pin], i) => ({
+      id: 'w' + i,
+      from: { componentId, terminal },
+      to: { componentId: id, terminal: pin },
+      color: '#e3212b',
+      vertices: [],
+    })),
+  });
+  if (!parsed.ok) throw Error(parsed.message);
+  return analyseCircuit(parsed.document);
+}
 function stateAt(
   motionDetected: boolean,
   supplyVolt: number,
@@ -130,6 +160,34 @@ describe('PIR deterministic digital motion model', () => {
       'pir_sensor_power',
     );
     expect(stateAt(true, 5).output).toBe('digital-high');
+  });
+
+  it.each([1, 600, 680, 750, 5000 / 3, 2200])(
+    'loads a 5 V rail through %s ohms into a 1 kΩ output',
+    (feed) => {
+      const result = loadedPir(feed);
+      expect(result.quality.passed, JSON.stringify(result.diagnostics)).toBe(true);
+      const sensor = result.components.find((c) => c.componentId === 'pir')!;
+      if (feed <= 680) {
+        expect(sensor.sensorPowerState).toBe('powered');
+        const current = Math.min(3.3 / 1100, 5 / (1100 + feed));
+        expect(sensor.sensorSupplyVoltageVolt).toBeCloseTo(5 - current * feed, 4);
+        expect(sensor.sensorOutputVoltageVolt).toBeCloseTo(1000 * current, 4);
+        expect(sensor.current).toBeCloseTo(current, 6);
+      } else {
+        expect(sensor.sensorPowerState).toBe('undervoltage');
+        expect(sensor.sensorOutputVoltageVolt).toBeCloseTo(0, 6);
+        expect(result.diagnostics.map((d) => d.code)).toContain('pir_sensor_power');
+      }
+    },
+  );
+
+  it('keeps the polarity warning for a physically reversed PIR', () => {
+    const result = loadedPir(1, true);
+    expect(result.quality.passed).toBe(true);
+    expect(result.components.find((c) => c.componentId === 'pir')?.sensorPowerState).toBe(
+      'reversed',
+    );
   });
 
   it('restores output after power returns and reports the current motion truth', () => {

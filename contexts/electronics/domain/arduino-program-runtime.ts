@@ -2710,6 +2710,8 @@ const compilationCache = new Map<
 >();
 let compilationCacheBytes = 0;
 
+export const arduinoLoopCode = (source: string) => compileArduinoProgram(source).loopInstructions;
+
 function compileArduinoProgram(source: string): ArduinoProgramCompilation {
   const cached = compilationCache.get(source);
   if (cached) {
@@ -2718,8 +2720,7 @@ function compileArduinoProgram(source: string): ArduinoProgramCompilation {
     return cached.compilation;
   }
   const compilation = compileUncachedArduinoProgram(source);
-  // Only immutable executable code is reused. Runtime state and invalid
-  // programmes never enter the cache. Full source, not a hash, is its identity.
+  // Cache only immutable valid code by full source. Never share runtime state.
   if (compilation.diagnostics.length !== 0) return compilation;
   const bytes = 2 * (source.length + JSON.stringify(compilation).length);
   const freezeSyntax = (value: object): void => {

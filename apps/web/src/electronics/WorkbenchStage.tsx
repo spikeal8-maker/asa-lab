@@ -220,19 +220,26 @@ function MotorReadouts({
         const body = isGearmotor
           ? gearmotorDiagnosticBodyBounds(baseSize.width, baseSize.height)
           : null;
-        const gearmotorReadoutPoint = body
-          ? paintedComponentPoint(component, baseSize, bounds, {
-              ...gearmotorRpmBodyPoint(baseSize.width, baseSize.height),
-              y: (body.minY + body.maxY) / 2,
-            })
-          : null;
         const landscape = (component.rotation ?? 0) % 180 !== 0;
+        const bodyPoint = gearmotorRpmBodyPoint(baseSize.width, baseSize.height);
+        const gearmotorReadoutPoint = body
+          ? paintedComponentPoint(
+              component,
+              baseSize,
+              bounds,
+              landscape ? { ...bodyPoint, y: (body.minY + body.maxY) / 2 } : bodyPoint,
+            )
+          : null;
         const room = body ? (landscape ? body.maxY - body.minY : body.maxX - body.minX) : Infinity;
         const compact =
           isGearmotor && (room < readoutGeometry.fontSize * 11 || c.viewport.zoom < 0.75);
         const direction = Math.abs(rpm) < 0.5 ? '' : rpm > 0 ? '↻ ' : '↺ ';
         const caption = compact ? label.replace(' об/мин', '') : label;
-        const motorSize = Math.min(readoutGeometry.fontSize * 1.35, room / (compact ? 4 : 7.5));
+        const motorSize = Math.min(
+          readoutGeometry.fontSize * 1.35,
+          room / (compact ? 4 : 7.5),
+          body && landscape && compact ? (body.maxX - body.minX) / 2.6 : Infinity,
+        );
         return [
           <text
             key={`motor-rpm:${component.id}`}
@@ -252,6 +259,7 @@ function MotorReadouts({
             data-component-id={component.id}
             x={gearmotorReadoutPoint?.x ?? (paintedBounds.minX + paintedBounds.maxX) / 2}
             y={gearmotorReadoutPoint?.y ?? paintedBounds.minY - readoutGeometry.gap}
+            dy={compact ? -0.46 * motorSize : undefined}
             fontSize={motorSize}
             textAnchor="middle"
             dominantBaseline={isGearmotor ? 'middle' : 'auto'}
@@ -266,6 +274,11 @@ function MotorReadouts({
           >
             {direction}
             {caption}
+            {compact && (
+              <tspan x={gearmotorReadoutPoint?.x} dy={motorSize} fontSize={motorSize * 0.82}>
+                {' об/мин'}
+              </tspan>
+            )}
           </text>,
         ];
       })}

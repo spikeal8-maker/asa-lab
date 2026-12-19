@@ -1,22 +1,27 @@
-import type { ComponentResult } from '../api';
+import type { ComponentResult, SchematicComponent } from '../api';
 
 interface Props {
-  readonly lowDropout: boolean;
+  readonly running: boolean;
+  readonly properties: SchematicComponent['stateProperties'];
+  readonly onJumper: (
+    property: 'enaJumperInstalled' | 'enbJumperInstalled' | 'regulatorJumperInstalled',
+    installed: boolean,
+  ) => void;
   readonly onLowDropout: (enabled: boolean) => void;
-  readonly onboard: boolean;
-  readonly pullDowns: boolean;
   readonly onPullDowns: (enabled: boolean) => void;
   readonly measurement: ComponentResult | undefined;
 }
-
 export function L298nControls({
-  pullDowns,
+  properties,
+  running,
+  onJumper,
+  onLowDropout,
   onPullDowns,
   measurement,
-  lowDropout,
-  onLowDropout,
-  onboard,
 }: Props) {
+  const pullDowns = properties?.inputPullDowns === true;
+  const lowDropout = properties?.lowDropoutRegulator === true;
+  const onboard = properties?.regulatorJumperInstalled !== false;
   const driverRail = (pin: '+5V' | '+12V') =>
     Number(measurement?.terminalVoltages[pin]) - Number(measurement?.terminalVoltages.GND);
   const railLabel = (pin: '+5V' | '+12V') => {
@@ -26,7 +31,30 @@ export function L298nControls({
     return voltage.toFixed(2).replace('.', ',') + ' В';
   };
   return (
-    <>
+    <fieldset
+      className="workbench-state-controls workbench-primary-controls workbench-l298n-jumpers"
+      data-testid="l298n-jumper-controls"
+      disabled={running}
+    >
+      <legend>Управление L298N</legend>
+      {(
+        [
+          ['enaJumperInstalled', 'ENA — разрешение канала A'],
+          ['enbJumperInstalled', 'ENB — разрешение канала B'],
+          ['regulatorJumperInstalled', '5V_EN — внутренние 5 В'],
+        ] as const
+      ).map(([property, caption]) => (
+        <label key={property} className="workbench-toggle-property">
+          <span>{caption}</span>
+          <input
+            type="checkbox"
+            data-testid={'l298n-jumper-' + property}
+            checked={properties?.[property] !== false}
+            onChange={(event) => onJumper(property, event.target.checked)}
+          />
+        </label>
+      ))}
+
       {onboard && (
         <label>
           <span>Стабилизатор 5 В</span>
@@ -63,9 +91,10 @@ export function L298nControls({
       {measurement ? (
         <p className="workbench-component-note" data-testid="l298n-supply-status">
           VS {railLabel('+12V')} · Логика {railLabel('+5V')}
-          {measurement.lit !== true && ' · Недостаточно питания для запуска'}
+          {(measurement.lit !== true || measurement.energized === false) &&
+            ' · Недостаточно питания для запуска'}
         </p>
       ) : null}
-    </>
+    </fieldset>
   );
 }
