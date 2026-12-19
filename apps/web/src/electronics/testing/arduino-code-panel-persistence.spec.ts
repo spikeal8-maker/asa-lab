@@ -126,13 +126,22 @@ function controller() {
   return current;
 }
 
-function Probe({ projectId }: { projectId: string }) {
+function Probe({
+  projectId,
+  drawerWidth = 700,
+  collapsiblePalette,
+}: {
+  projectId: string;
+  drawerWidth?: number;
+  collapsiblePalette?: boolean;
+}) {
   current = useElectronicsWorkbench(projectId, userId);
   return current.status === 'ready'
     ? createElement(ArduinoCodePanel, {
         controller: current,
         open: true,
-        drawerWidth: 700,
+        drawerWidth,
+        ...(collapsiblePalette === undefined ? {} : { collapsiblePalette }),
         onDrawerWidthChange: () => undefined,
         mobileHeightPercent: 60,
         onMobileHeightChange: () => undefined,
@@ -724,6 +733,29 @@ describe('unchanged Arduino publication preserves canonical persistence state', 
 });
 
 describe('optional enclosing-host flush and explicit legacy mode replacement', () => {
+  it('leaves saved blocks under host control unless the electronics drawer owns the palette', async () => {
+    stubSvgSurface();
+    exposeProgramHandle = true;
+    const save = await prepare(blockSettingsDocument());
+    const narrow = { projectId: 'first', drawerWidth: 390 };
+    await act(async () => root!.render(createElement(Probe, narrow)));
+    const editor = host!.querySelector('.arduino-block-editor')!;
+    expect(host!.querySelector('.arduino-palette-toggle')).toBeNull();
+    expect(editor.hasAttribute('data-palette')).toBe(false);
+    expect(editor.querySelector('.arduino-block-categories')).not.toBeNull();
+    await act(async () =>
+      root!.render(createElement(Probe, { ...narrow, collapsiblePalette: true })),
+    );
+    const toggle = host!.querySelector<HTMLButtonElement>('.arduino-palette-toggle')!;
+    expect(editor.getAttribute('data-palette')).toBe('closed');
+    act(() => toggle.click());
+    expect(editor.getAttribute('data-palette')).toBe('open');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    act(() => toggle.click());
+    expect(editor.getAttribute('data-palette')).toBe('closed');
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it('publishes a live block edit and saves in the same event at t=0 without waiting for 180ms', async () => {
     stubSvgSurface();
     exposeProgramHandle = true;

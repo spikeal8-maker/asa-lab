@@ -1215,6 +1215,7 @@ export function ArduinoCodePanel({
   programHandleRef,
   toolbarActions,
   toolbarAccessory,
+  collapsiblePalette = false,
   allowDownload = true,
 }: {
   controller: ElectronicsWorkbenchController;
@@ -1227,6 +1228,8 @@ export function ArduinoCodePanel({
   programHandleRef?: Ref<ArduinoCodePanelHandle>;
   toolbarActions?: ReactNode;
   toolbarAccessory?: ReactNode;
+  /** Enable the built-in toggle only when the host has no palette control of its own. */
+  collapsiblePalette?: boolean;
   allowDownload?: boolean;
 }): JSX.Element {
   const boards = useMemo(
@@ -1245,7 +1248,9 @@ export function ArduinoCodePanel({
   const flyoutWidth = clampArduinoFlyoutWidth(preferredFlyoutWidth, drawerWidth);
   const [paletteVisible, setPaletteVisible] = useState<boolean | null>(null);
   const showPalette =
-    paletteVisible ?? (drawerWidth >= 680 || !selectedBoard?.stateProperties?.['arduinoWorkspace']);
+    !collapsiblePalette ||
+    (paletteVisible ??
+      (drawerWidth >= 680 || !selectedBoard?.stateProperties?.['arduinoWorkspace']));
   const [paletteScale, setPaletteScale] = useState(initialArduinoPaletteScale);
   const effectivePaletteScale = responsiveFlyoutScale(flyoutWidth, paletteScale);
   const [program, setProgram] = useState<ArduinoProgramState>(() =>
@@ -1571,7 +1576,7 @@ export function ArduinoCodePanel({
           </div>
         </details>
         <ArduinoToolbarOverflow active={Boolean(toolbarActions)}>
-          {program.mode !== 'text' ? (
+          {collapsiblePalette && program.mode !== 'text' ? (
             <button
               type="button"
               className="arduino-palette-toggle"
@@ -1685,7 +1690,10 @@ export function ArduinoCodePanel({
           onInsert={appendCommandSnippet}
         />
         {program.mode !== 'text' ? (
-          <div className="arduino-block-editor" data-palette={showPalette ? 'open' : 'closed'}>
+          <div
+            className="arduino-block-editor"
+            data-palette={collapsiblePalette ? (showPalette ? 'open' : 'closed') : undefined}
+          >
             <HorizontalResizeHandle
               kind="palette"
               direction={1}
