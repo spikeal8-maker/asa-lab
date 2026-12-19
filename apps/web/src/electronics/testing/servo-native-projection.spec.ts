@@ -24,7 +24,7 @@ import {
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-function physicalObservation(angle: number): NativeOpticalObservation {
+function physicalObservation(angle: number, horizon = 5_000, load = 0): NativeOpticalObservation {
   const document: SchematicDocument = {
     schemaVersion: 4,
     components: [
@@ -41,6 +41,7 @@ function physicalObservation(angle: number): NativeOpticalObservation {
       },
       {
         id: 'servo',
+        stateProperties: { servoLoadPercent: load },
         kind: 'visual',
         componentTypeId: 'servo-motor',
         variantId: 'servo-motor',
@@ -61,7 +62,7 @@ function physicalObservation(angle: number): NativeOpticalObservation {
     viewport: { x: 0, y: 0, zoom: 1 },
     simulation: { running: true, maxIterations: 24 },
   };
-  const observation = evaluateObservation(document, `servo-${angle}`);
+  const observation = evaluateObservation(document, `servo-${angle}-${horizon}-${load}`, horizon);
   expect(
     observation.result.components.find((c) => c.componentId === 'servo')?.servoAngleDegrees,
   ).toBe(angle);
@@ -219,7 +220,27 @@ describe('Servo native committed projection', () => {
         await act(async () => port.setObservation(next, true));
         expect(rotation()).toBe(previous); // Uncommitted proposed frames cannot move Servo.
         await act(async () => port.commit(next));
-        expect(rotation()).toBe(`rotate(${angle - 90} 114.5 314)`);
+        const shaft = next.result.components.find(
+          (c) => c.componentId === 'servo',
+        )!.servoShaftAngleDegrees!;
+        expect(Math.abs(shaft - 90)).toBeLessThanOrEqual(1.5);
+        expect(Math.sign(shaft - 90)).toBe(Math.sign(angle - 90));
+        expect(rotation()).toBe(`rotate(${shaft - 90} 114.5 314)`);
+      }
+      for (const [time, load, low, high] of [
+        [105000, 0, 120, 121],
+        [105000, 50, 105, 106],
+        [405000, 100, 90, 90],
+        [405000, 0, 180, 180],
+      ] as const) {
+        const frame = physicalObservation(180, time, load);
+        const position = frame.result.components.find(
+          (c) => c.componentId === 'servo',
+        )!.servoShaftAngleDegrees!;
+        expect(position).toBeGreaterThanOrEqual(low);
+        expect(position).toBeLessThanOrEqual(high);
+        await act(async () => port.setObservation(frame));
+        expect(rotation()).toBe(`rotate(${position - 90} 114.5 314)`);
       }
       expect(parentRenders).toBe(mountedRenders);
       await act(async () => port.setObservation(null));

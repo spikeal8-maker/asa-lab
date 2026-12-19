@@ -94,6 +94,42 @@ describe('decoded Servo pose through transient observation boundaries', () => {
     expect(observed).toContain(135);
   });
 
+  it.each([
+    'arm.write(0);',
+    'arm.write(0);arm.write(135);',
+    'arm.write(micros() < 330 ? 0 : 135);',
+  ])('preserves instructions and pulse edges for an Arduino loop without delay: %s', (body) => {
+    const original = directServo();
+    const doc = document({
+      ...original,
+      components: original.components.map((c) =>
+        c.id === 'uno'
+          ? {
+              ...c,
+              stateProperties: {
+                ...c.stateProperties,
+                arduinoSource:
+                  '#include <Servo.h>\nServo arm; void setup(){arm.attach(3);} void loop(){' +
+                  body +
+                  '}',
+              },
+            }
+          : c,
+      ),
+    });
+    const oneByOne = through(doc, 768, undefined, 1);
+    expect(through(doc, 768)).toEqual(oneByOne);
+    const partial = through(doc, 543, undefined, 7);
+    const restored = JSON.parse(JSON.stringify(partial.state)) as ElectronicsTimedState;
+    expect(through(doc, 768, restored, 11)).toEqual(oneByOne);
+    if (body === 'arm.write(0);') {
+      const result = through(doc, 300700, restored);
+      const servo = result.observation.components.find((c) => c.componentId === 'servo');
+      expect(servo?.servoShaftAngleDegrees).toBe(0);
+      expect(decoded(result.state).boards[0]!.runtime.loopIterations).toBeGreaterThan(150000);
+    }
+  });
+
   it('preserves full state and observations through JSON, yields and UI horizon partitions', () => {
     const doc = document();
     const reference = through(doc, 30000);

@@ -18,6 +18,8 @@ export interface PirSensorState {
   readonly power: PirSensorPowerState;
   readonly output: PirSensorOutputRegion;
   readonly targetVoltageVolt: number;
+  readonly backDriven?: boolean;
+  readonly supplyCollapsed?: true;
 }
 
 export interface PirSensorObservation {
@@ -75,11 +77,51 @@ export const PIR_SENSOR_MODEL: IterativeDcDeviceModel<
     context.stampConductance(supply, ground, 1e-9);
     if (state.output === 'high-impedance') return;
     const conductance = 1 / PIR_SENSOR_PROFILE.outputResistanceOhm;
-    context.stampConductance(output, ground, conductance);
-    context.stampOffset(output, ground, conductance * state.targetVoltageVolt);
+    // Source a HIGH from VCC. A load on OUT must draw the same current
+    // from the battery as the observer reports. A back-driven pin sinks
+    // into ground instead of feeding the rail through the regulator.
+    if (state.output === 'digital-high' && !state.backDriven) {
+      if (state.targetVoltageVolt < PIR_SENSOR_PROFILE.logicHighVolt) {
+        context.stampConductance(output, supply, conductance);
+      } else {
+        context.stampVccs(output, supply, output, ground, conductance);
+        context.stampOffset(output, supply, conductance * state.targetVoltageVolt);
+      }
+    } else {
+      context.stampConductance(output, ground, conductance);
+      context.stampOffset(output, ground, conductance * state.targetVoltageVolt);
+    }
   },
   evaluateIteration(instance, previous, point) {
-    const power = powerState(point.supplyVolt);
+    // Once the loaded supply falls below the threshold, opening OUT may
+    // bring it straight back up. Retry in the next solve, not this iteration.
+    const measuredPower = powerState(point.supplyVolt);
+    // The regulated HIGH stamp can overestimate current on a weak rail.
+    // Try the passive VCC–OUT branch before diagnosing a brownout, even
+    // if this trial voltage was zero or negative. Only the settled supply
+    // determines the warning on the disconnected output.
+    if (
+      previous.output === 'digital-high' &&
+      !previous.backDriven &&
+      previous.targetVoltageVolt === PIR_SENSOR_PROFILE.logicHighVolt &&
+      point.supplyVolt < PIR_SENSOR_PROFILE.logicHighVolt
+    ) {
+      return {
+        state: {
+          power: 'powered',
+          output: 'digital-high',
+          targetVoltageVolt: Math.max(0, point.supplyVolt),
+        },
+        changed: true,
+      };
+    }
+    const collapsed =
+      previous.supplyCollapsed ||
+      (previous.output === 'digital-high' &&
+        (measuredPower === 'undervoltage' ||
+          measuredPower === 'unpowered' ||
+          measuredPower === 'reversed'));
+    const power = collapsed && measuredPower === 'powered' ? 'undervoltage' : measuredPower;
     const targetVoltageVolt =
       power === 'powered' && instance.parameters.motionDetected
         ? Math.min(PIR_SENSOR_PROFILE.logicHighVolt, Math.max(0, point.supplyVolt))
@@ -90,12 +132,21 @@ export const PIR_SENSOR_MODEL: IterativeDcDeviceModel<
         : instance.parameters.motionDetected
           ? 'digital-high'
           : 'digital-low';
-    const state = { power, output, targetVoltageVolt };
+    const backDriven = output === 'digital-high' && point.outputVolt > targetVoltageVolt + 1e-10;
+    const state: PirSensorState = {
+      power,
+      output,
+      targetVoltageVolt,
+      ...(backDriven ? { backDriven } : {}),
+      ...(collapsed ? { supplyCollapsed: true } : {}),
+    };
     return {
       state,
       changed:
         previous.power !== power ||
         previous.output !== output ||
+        previous.backDriven !== state.backDriven ||
+        previous.supplyCollapsed !== state.supplyCollapsed ||
         previous.targetVoltageVolt !== targetVoltageVolt,
     };
   },
@@ -105,7 +156,8 @@ export const PIR_SENSOR_MODEL: IterativeDcDeviceModel<
         ? 0
         : (point.outputVolt - state.targetVoltageVolt) / PIR_SENSOR_PROFILE.outputResistanceOhm;
     const supplyCurrent =
-      point.supplyVolt * 1e-9 + (state.power === 'powered' ? Math.max(0, -signalCurrent) : 0);
+      point.supplyVolt * 1e-9 +
+      (state.output === 'digital-high' && !state.backDriven ? -signalCurrent : 0);
     const diagnostics: readonly DeviceDiagnostic[] =
       state.power === 'powered'
         ? []
@@ -113,7 +165,14 @@ export const PIR_SENSOR_MODEL: IterativeDcDeviceModel<
             {
               code: 'pir_sensor_power',
               severity: 'warning',
-              message: `PIR: питание ${state.power}; цифровой выход находится в высокоомном состоянии.`,
+              message:
+                state.power === 'reversed'
+                  ? 'PIR: перепутана полярность питания. Проверьте VCC и GND.'
+                  : state.power === 'overvoltage'
+                    ? 'PIR: на VCC больше 6 В. Уменьшите напряжение питания.'
+                    : state.power === 'unpowered'
+                      ? 'PIR: нет питания. Проверьте VCC и GND.'
+                      : 'PIR: под нагрузкой на VCC меньше 3 В. Выход отключён. Проверьте источник питания.',
             },
           ];
     return {

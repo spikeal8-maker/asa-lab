@@ -15,9 +15,11 @@ export const PRE_HC_SR04_V2_MODEL_SET_DIGEST =
 
 /** Before the 78M05 dropout and logic load revision the model set was
  * sha256:be5b82ac5a082cd65bcea86600d9a5947498b010fc7e00b76d5a61a8931b35b9.
+ * Before the regulator, servo and segment model updates the model set was
+ * sha256:c9d071a28f921d20755e9e46a3d241444996ab5f72304154b5be455c84d38084.
  * Component identities are unchanged. Old runtime state cannot be resumed. */
 export const L298N_MODEL_SET_DIGEST =
-  'sha256:c9d071a28f921d20755e9e46a3d241444996ab5f72304154b5be455c84d38084';
+  'sha256:fe012983ff0c922e678223accee76d34e06336d4a1da13660c6423ecf92311a2';
 /** The accepted 43-entry identity registry after the ultrasonic output repair. */
 export const PRE_L298N_REGISTRY_SHA256 =
   'sha256:034b43f0b12c97a0e5b19d7e33ff9af90c097733478bd754065f6e8967911783';

@@ -1,4 +1,4 @@
-import { analyseArduinoProgramSyntax } from './arduino-program-runtime.js';
+import { analyseArduinoProgramSyntax, cachedArduinoSyntaxKey } from './arduino-program-runtime.js';
 import { parseArduinoVoidFunctions } from './arduino-user-functions.js';
 import { arduinoServoDeclarationNames } from './arduino-servo-runtime.js';
 
@@ -241,9 +241,19 @@ function sourcePosition(
   };
 }
 
+// Do not keep a sketch alive after the compiler evicts it. A caller receives
+// detached diagnostics, never the copy held by another circuit.
+const syntaxSupport = new WeakMap<object, readonly ArduinoSourceSupportDiagnostic[]>();
+
 export function analyseArduinoSourceSupport(
   source: string,
 ): readonly ArduinoSourceSupportDiagnostic[] {
+  const syntaxDiagnostics = analyseArduinoProgramSyntax(source);
+  // Includes and member calls consult the live command table (Servo, Serial).
+  // Re-read it even if the sketch and the compiled instructions are unchanged.
+  const key = /[.#]/.test(source) ? undefined : cachedArduinoSyntaxKey(source);
+  const known = key && syntaxSupport.get(key);
+  if (known) return known.map((entry) => ({ ...entry }));
   const clean = maskCommentsAndStrings(source);
   const servoDeclarations = new Set(arduinoServoDeclarationNames(clean));
   const diagnostics: ArduinoSourceSupportDiagnostic[] = [];
@@ -261,7 +271,6 @@ export function analyseArduinoSourceSupport(
     diagnostics.push({ code, status, start, length, message, ...sourcePosition(source, start) });
   };
 
-  const syntaxDiagnostics = analyseArduinoProgramSyntax(source);
   const helperNames = new Set(
     syntaxDiagnostics.length
       ? []
@@ -420,9 +429,15 @@ export function analyseArduinoSourceSupport(
     }
   }
 
-  return diagnostics.sort(
+  diagnostics.sort(
     (left, right) => left.start - right.start || left.code.localeCompare(right.code),
   );
+  if (key && diagnostics.length <= 64 && !diagnostics.some((d) => d.status === 'unsupported'))
+    syntaxSupport.set(
+      key,
+      diagnostics.map((entry) => ({ ...entry })),
+    );
+  return diagnostics;
 }
 
 export function arduinoSourceHasUnsupportedFeatures(source: string): boolean {

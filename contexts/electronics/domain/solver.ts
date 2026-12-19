@@ -30,6 +30,8 @@ import { buildNetlist, terminalKey, type Netlist } from './netlist.js';
 import {
   isL298n,
   L298N_DC_MODEL,
+  L298N_BOARD_PROFILE,
+  l298nControlLevels,
   l298nFailureMessage,
   l298nUnresolvedInputs,
   type L298nObservation,
@@ -96,7 +98,11 @@ import {
   pingUltrasonicElectricalBranch,
   type PingUltrasonicRuntimeState,
 } from './models/ping-ultrasonic-runtime.js';
-import { isServoMotor, type ServoMotorRuntimeState } from './models/servo-runtime.js';
+import {
+  isServoMotor,
+  servoShaftDegrees,
+  type ServoMotorRuntimeState,
+} from './models/servo-runtime.js';
 import {
   createLinearDcDevice,
   isAnySourceDevice,
@@ -180,6 +186,7 @@ import {
 import {
   advanceBrushedMotorTransientState,
   brushedMotorCompanion,
+  motorStampNeedsUpdate,
   brushedMotorTransientStateIsCompatible,
   createBrushedMotorTransientState,
   observeBrushedMotorTransientState,
@@ -293,6 +300,7 @@ export interface ComponentResult {
   readonly sensorSupplyVoltageVolt?: number;
   readonly sensorOutputCurrentAmp?: number;
   readonly servoAngleDegrees?: number;
+  readonly servoShaftAngleDegrees?: number;
   readonly componentId: string;
   readonly voltageDrop: number;
   readonly current: number;
@@ -910,6 +918,7 @@ interface InternalSolveOptions extends SolveOptions {
   readonly holdCapacitorVoltages?: boolean | undefined;
   /** Algebraic event frame: armature current and mechanical state cannot jump. */
   readonly holdMotorStates?: boolean | undefined;
+  readonly heldStartFailures?: CapacitorTransientState['l298nStartFailures'];
 }
 
 /** Preserve filter order, including multiple entries with the same component ID. */
@@ -1628,6 +1637,14 @@ function roundCurrent(value: number): number {
 }
 
 function propertyError(component: SchematicComponent): string | null {
+  if (isServoMotor(component)) {
+    const load = component.stateProperties?.['servoLoadPercent'];
+    if (
+      load !== undefined &&
+      (typeof load !== 'number' || !Number.isFinite(load) || load < 0 || load > 100)
+    )
+      return 'Нагрузка на вал сервопривода должна быть от 0 до 100 %.';
+  }
   if (isL298n(component)) return L298N_DC_MODEL.validate(component)[0]?.message ?? null;
   if (component.componentTypeId === 'soil-moisture-sensor')
     return SOIL_MOISTURE_MODEL.validate(component)[0]?.message ?? null;
@@ -1776,7 +1793,9 @@ function applyThermalObservations(
       message:
         component.kind === 'lamp'
           ? `${component.name ?? fallbackLabel}: нить перегорела, лампа разомкнула цепь.`
-          : `${component.name ?? fallbackLabel}: компонент вышел из строя.`,
+          : component.kind === 'source'
+            ? `Перегрузка источника «${component.name ?? fallbackLabel}». Цепь разомкнута. Уменьшите нагрузку.`
+            : `${component.name ?? fallbackLabel}: компонент вышел из строя.`,
       componentIds: [componentId],
       suggestedAction:
         component.kind === 'lamp'
@@ -2120,7 +2139,9 @@ function solveCircuitBase(
       .filter((entry) => entry.failureMode === 'winding_open')
       .map((entry) => entry.componentId),
   ]);
+  let startFailures = compatibleState?.l298nStartFailures;
   const physicalState = (): CapacitorTransientState => ({
+    ...(startFailures?.length ? { l298nStartFailures: startFailures } : {}),
     version: 2,
     simulationTimeMs: targetTimeMs,
     capacitors: orderedCapacitors.map((component) => {
@@ -2153,6 +2174,7 @@ function solveCircuitBase(
       ...peripheralRuntimeStates,
       holdCapacitorVoltages: true,
       holdMotorStates: true,
+      heldStartFailures: startFailures,
       externalShaft,
       capacitorPreviousVoltageById: previousVoltageById,
       motorPreviousStateById: motorStateById,
@@ -2570,6 +2592,14 @@ function solveCircuitBase(
       if (options.clockedRcTransient && !postFailure.solved) return postFailure;
       if (postFailure.solved) {
         acceptedResult = postFailure;
+        // The post-fault solve includes the winding impulse. Retain its
+        // signed branch currents for the held observation (parallel motors
+        // can still exchange current), without advancing the rotors or heat.
+        for (const { componentId, current } of postFailure.components) {
+          const prior = motorStateById[componentId];
+          if (prior && Object.hasOwn(motorStateById, componentId))
+            motorStateById[componentId] = { ...prior, currentAmp: current };
+        }
         for (const capacitor of orderedCapacitors) {
           if (options.clockedRcTransient) continue;
           previousVoltageById[capacitor.id] = voltageFromResult(
@@ -2581,13 +2611,37 @@ function solveCircuitBase(
       }
     }
 
+    // When the bridge opens after a brownout, VS and +5V can immediately
+    // recover. Preserve the fact that this command failed under load only
+    // for zero-time observations. Never seed the next physical step with it.
+    startFailures = undefined;
+    if (options.clockedRcTransient && orderedMotors.length) {
+      for (const d of acceptedResult.diagnostics) {
+        if (d.code !== 'l298n_logic_supply') continue;
+        const driver = acceptedResult.components.find((c) => c.componentId === d.componentIds?.[0]);
+        if (!driver?.energized || driver.lit !== false) continue;
+        const v = driver.terminalVoltages;
+        const rail = Number(v['+5V']) - Number(v.GND);
+        if (
+          rail >= L298N_BOARD_PROFILE.logicOperatingMinimumVolt &&
+          rail <= L298N_BOARD_PROFILE.logicMaximumVolt
+        )
+          startFailures = [
+            ...(startFailures ?? []),
+            { componentId: driver.componentId, inputs: l298nControlLevels(v) },
+          ];
+      }
+    }
     finalResult = applyThermalObservations(
       document,
       acceptedResult,
       thermalById,
       failedComponentIds,
     );
-    if (stepEndTimeMs === targetTimeMs && nextExternalEdgeMs === targetTimeMs) {
+    // Show the settled endpoint, not the 1 µs opening impulse.
+    const motorFaultEdge =
+      options.clockedRcTransient && failureOccurred && orderedMotors.length > 0;
+    if (stepEndTimeMs === targetTimeMs && (nextExternalEdgeMs === targetTimeMs || motorFaultEdge)) {
       finalResult = observeHeldState();
       accumulatedIterations += finalResult.iterations;
     }
@@ -2773,6 +2827,17 @@ function capacitorTransientStateIsCompatible(
       : state.simulationTimeMs >= targetTimeMs) ||
     !Array.isArray(state.capacitors) ||
     !Array.isArray(state.thermal) ||
+    (state.l298nStartFailures !== undefined &&
+      (!Array.isArray(state.l298nStartFailures) ||
+        !motors.length ||
+        !state.l298nStartFailures.every(
+          (e) =>
+            typeof e?.componentId === 'string' &&
+            typeof e.inputs === 'string' &&
+            /^[01?]{6}$/.test(e.inputs),
+        ) ||
+        new Set(state.l298nStartFailures.map((e) => e.componentId)).size !==
+          state.l298nStartFailures.length)) ||
     state.capacitors.length !== capacitors.length ||
     (motors.length > 0
       ? !Array.isArray(state.motors) || state.motors.length !== motors.length
@@ -2879,6 +2944,10 @@ export function clockedPhysicalStateIsCompatible(
       true,
     ) &&
     state.thermal.length === thermal.length &&
+    (!state.l298nStartFailures ||
+      state.l298nStartFailures.every((e) =>
+        ordered.some((c) => c.id === e.componentId && isL298n(c)),
+      )) &&
     (state.bjtRegions === undefined ||
       (Array.isArray(state.bjtRegions) &&
         new Set(state.bjtRegions.map((entry) => entry?.componentId)).size ===
@@ -3722,7 +3791,9 @@ function solveCircuitStep(
     values: number[],
   ): L298nOperatingPoint => {
     const terminals = terminalsForComponent(component);
+    const held = options.heldStartFailures?.find((e) => e.componentId === component.id);
     return {
+      ...(held ? { heldStartInputs: held.inputs } : {}),
       terminalVoltages: Object.fromEntries(
         terminals.map((terminal) => [
           terminal,
@@ -3756,7 +3827,12 @@ function solveCircuitStep(
     for (const [key, value] of reusedPoint.diodeStates) diodeStates.set(key, value);
     for (const [key, value] of reusedPoint.diodeSegments) diodeSegmentIndices.set(key, value);
   }
+  // Only motors with a starting threshold or an opposing load have a
+  // voltage-dependent companion. Recheck the active region before accepting
+  // a step so the winding and the supply use the same current.
+  const checkMotorRegions: ((values: number[]) => boolean)[] = [];
   for (; !reusedPoint && iterations <= maxIterations; iterations += 1) {
+    checkMotorRegions.length = 0;
     const matrix = Array.from({ length: size }, () => Array<number>(size).fill(0));
     const rhs = Array<number>(size).fill(0);
     const stampConductance = (left: number, right: number, conductance: number): void => {
@@ -3889,15 +3965,21 @@ function solveCircuitStep(
           stampOffset(a, b, -previousState.currentAmp);
           continue;
         }
-        const companion = brushedMotorCompanion(
-          profile,
-          previousState,
-          brushedMotorStepInput(
-            component,
-            0,
-            options.transientStepSeconds ?? TRANSIENT_INITIAL_SAMPLE_MS / 1_000,
-          ),
+        const input = brushedMotorStepInput(
+          component,
+          solution ? voltageFrom(solution, a) - voltageFrom(solution, b) : 0,
+          options.transientStepSeconds ?? TRANSIENT_INITIAL_SAMPLE_MS / 1_000,
         );
+        const companion = brushedMotorCompanion(profile, previousState, input);
+        if (profile.startingVoltageMin || input.outputLoadTorqueNewtonMeter)
+          checkMotorRegions.push((values) =>
+            motorStampNeedsUpdate(
+              profile,
+              previousState,
+              input,
+              voltageFrom(values, a) - voltageFrom(values, b),
+            ),
+          );
         stampConductance(a, b, companion.conductanceSiemens);
         stampOffset(a, b, companion.historyCurrentAmp);
       } else if (isElectrolyticCapacitor(component)) {
@@ -4044,7 +4126,7 @@ function solveCircuitStep(
     finalRhs = rhs;
     solution = solveLinear(matrix, rhs);
     if (!solution) break;
-    let changed = false;
+    let changed = checkMotorRegions.some((needsUpdate) => needsUpdate(solution!));
     for (const device of sourceDevices.filter(isRegulatedPowerSupplyDevice)) {
       const sourcePosition = sourcePositionById.get(device.instance.componentId);
       if (sourcePosition === undefined) continue;
@@ -4230,15 +4312,37 @@ function solveCircuitStep(
   let rejectedL298n = false;
   for (const device of l298nDevices) {
     const value = l298nObservations.get(device.componentId)!;
-    if (!value.unsupported && (value.logicPowered || !value.motorPowered)) continue;
+    if (!value.unsupported && !value.motorPowered) {
+      const connected = l298nConnectedTerminals?.get(device.componentId);
+      const vs =
+        physicalVoltageAt(device.component, '+12V') - physicalVoltageAt(device.component, 'GND');
+      if (
+        connected?.has('+12V') &&
+        connected.has('GND') &&
+        vs > 0 &&
+        vs < L298N_BOARD_PROFILE.motorOperatingMinimumVolt
+      )
+        diagnostics.push({
+          code: 'l298n_logic_supply',
+          severity: 'warning',
+          componentIds: [device.componentId],
+          message: 'L298N: на VS меньше 4,5 В. Проверьте источник питания двигателей и общий GND.',
+        });
+      continue;
+    }
+    if (!value.unsupported && value.logicPowered) continue;
     if (!value.unsupported) {
       diagnostics.push({
         code: 'l298n_logic_supply',
         severity: 'warning',
         componentIds: [device.componentId],
-        message: device.parameters.regulatorJumperInstalled
-          ? 'L298N: логика без питания. Для 5V_EN требуется 7–12 В на +12V. При меньшем напряжении снимите 5V_EN и подайте внешние 5 В на +5V с общим GND.'
-          : 'L298N: логика без питания. Подайте внешние 5 В на +5V и соедините минус источника с GND драйвера.',
+        message: l298nStates.get(device.componentId)!.supplyCollapsed
+          ? 'L298N: при пуске просело питание. Проверьте батарейки и ограничение тока источника.'
+          : device.parameters.regulatorJumperInstalled
+            ? device.parameters.lowDropoutRegulator
+              ? 'L298N: логике требуется не менее 4,5 В под нагрузкой. Проверьте питание VS, перемычку 5V_EN и общий GND.'
+              : 'L298N: для 78M05 требуется 7–12 В на +12V. Для учебного модуля с 4 × AA выберите LDO.'
+            : 'L298N: логика без питания. Подайте внешние 5 В на +5V и соедините минус источника с GND драйвера.',
       });
       continue;
     }
@@ -4314,12 +4418,7 @@ function solveCircuitStep(
       voltageDrop,
       current,
       conducting: diodeStates.get(key) === true,
-      brightness: branch.emitsLight
-        ? ledBrightness(current, {
-            nominalCurrentAmp: branch.nominalCurrentAmp,
-            brightnessExponent: branch.brightnessExponent,
-          })
-        : 0,
+      brightness: branch.emitsLight ? ledBrightness(current, branch) : 0,
     };
   };
   const tmp36Results = new Map<string, Tmp36Observation>(
@@ -5001,6 +5100,13 @@ function solveCircuitStep(
         power: round(power),
         ...(isServoMotor(component) && options.servoRuntimeStateById?.has(component.id)
           ? {
+              servoShaftAngleDegrees: round(
+                servoShaftDegrees(
+                  options.servoRuntimeStateById.get(component.id)!,
+                  Math.round(simulationTimeMs * 1000),
+                ),
+                6,
+              ),
               servoAngleDegrees: round(
                 options.servoRuntimeStateById.get(component.id)!.angleDegrees,
                 6,
@@ -5437,7 +5543,10 @@ function solveCircuitStep(
     const reverseBranches = componentBranches.filter((branch) => {
       const anodeVoltage = result?.terminalVoltages[branch.anode] ?? 0;
       const cathodeVoltage = result?.terminalVoltages[branch.cathode] ?? 0;
-      return anodeVoltage - cathodeVoltage < -0.05;
+      // An off segment driven LOW sits slightly below a shared cathode
+      // switched by a saturated NPN. That small offset is not a wiring error.
+      const threshold = component.kind === 'seven-segment' ? 0.5 : 0.05;
+      return anodeVoltage - cathodeVoltage < -threshold;
     });
     if (reverseBranches.length > 0 && component.kind !== 'diode' && component.kind !== 'led') {
       diagnostics.push({

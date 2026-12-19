@@ -91,12 +91,21 @@ it.each([
   }
 });
 
-it('distinguishes low logic voltage from a failed simultaneous start on a fresh pack', () => {
+it('keeps the classic 78M05 option and distinguishes low logic voltage from start sag', () => {
+  function classic(doc: SchematicDocument) {
+    return updateSelectionProperties(
+      doc,
+      { kind: 'component', id: 'driver', ids: ['driver'] },
+      { lowDropoutRegulator: false },
+    )!;
+  }
   const pair = { motors: ['gearmotor', 'gearmotor'], controls: 'buttons' } as const;
-  const nominal = solve(driveDocument({ ...pair, supply: ['battery-holder-aa-4'], mask: 1 }));
+  const nominal = solve(
+    classic(driveDocument({ ...pair, supply: ['battery-holder-aa-4'], mask: 1 })),
+  );
   expect(nominal.v('+5V')).toBeLessThan(4.5);
-  expect(circuitStateMessage(nominal.result)?.text).toContain('Свежие');
-  const stalled = solve(driveDocument({ ...pair, supply: ['fresh-4'], mask: 5 }));
+  expect(circuitStateMessage(nominal.result)?.text).toContain('4,5 В');
+  const stalled = solve(classic(driveDocument({ ...pair, supply: ['fresh-4'], mask: 5 })));
   expect(stalled.v('+5V')).toBeGreaterThan(4.5);
   expect(stalled.component('driver').lit).toBe(false);
   expect(circuitStateMessage(stalled.result)?.text).toContain('при пуске');
@@ -223,7 +232,7 @@ it('does not mask an overvoltage or create a missing enable signal with the resi
 const sources = [
   ['battery-3v', false],
   ['battery-9v', true],
-  ...[1, 2, 3, 4, 6, 8].map((n) => ['battery-holder-aa-' + n, n >= 6] as const),
+  ...[1, 2, 3, 4, 6, 8].map((n) => ['battery-holder-aa-' + n, n >= 4] as const),
   ['fresh-4', true],
 ] as const;
 for (const [type, starts] of sources)
@@ -276,12 +285,95 @@ for (const motorA of motors)
       }
     });
   }
+it.each([
+  [1, false, 0],
+  [2, false, 1],
+  [2, true, -1],
+] as const)(
+  'matches first-step power and shaft direction for a vibration motor on %i AA, reversed=%s',
+  (cells, reversed, direction) => {
+    const template = driveDocument({
+      supply: ['battery-holder-aa-' + cells],
+      motors: ['vibration-motor'],
+    });
+    const doc: SchematicDocument = {
+      ...template,
+      components: template.components.filter((c) => c.id === 's0' || c.id === 'm0'),
+      connections: ['positive', 'negative'].map((terminal, i) => ({
+        id: 'wire-' + i,
+        from: { componentId: 's0', terminal: (i === 0) !== reversed ? 'BAT+' : 'BAT-' },
+        to: { componentId: 'm0', terminal },
+        color: '#253442',
+      })),
+    };
+    for (const r of [analyseCircuit(parse(doc), { simulationTimeMs: 1 }), timedDrive(doc)]) {
+      const motor = r.components.find((c) => c.componentId === 'm0')!;
+      const supply = r.components.find((c) => c.componentId === 's0')!;
+      expect(r.quality.passed).toBe(true);
+      expect(Math.abs(motor.current)).toBeCloseTo(Math.abs(supply.current), 8);
+      expect(Math.sign(motor.motorRpm!) || 0).toBe(direction);
+      expect(r.quality.powerBalanceResidualWatt).toBeLessThanOrEqual(
+        r.quality.powerBalanceToleranceWatt,
+      );
+    }
+  },
+);
+
+it.each(['dc-motor', 'gearmotor'] as const)(
+  'keeps a failed 0.5 A start visible during a held sample for two %s motors',
+  (motor) => {
+    const d = driveDocument({
+      motors: [motor, motor],
+      controls: 'buttons',
+      voltage: 6.4,
+      limit: 0.5,
+      mask: 5,
+    });
+    for (const r of [solve(d).result, timedDrive(d)]) {
+      expect(r.diagnostics.map((x) => x.code)).toEqual(['l298n_logic_supply']);
+      expect(circuitStateMessage(r)?.text).toContain('при пуске');
+      expect(r.components.find((x) => x.componentId === 'driver')!.lit).toBe(false);
+      for (const id of ['m0', 'm1']) {
+        const m = r.components.find((x) => x.componentId === id)!;
+        expect(m.motorRpm).toBe(0);
+        expect(Math.abs(m.voltageDrop)).toBeLessThan(0.01);
+      }
+    }
+  },
+);
+
+it('158 · a single jumper runs only channel A, actual TT overvoltage remains visible', () => {
+  const doc = driveDocument({
+    supply: ['battery-9v'],
+    motors: ['gearmotor', 'gearmotor'],
+    controls: 'jumper',
+    mask: 1,
+  });
+  const r = analyseCircuit(
+    parse({
+      ...doc,
+      connections: doc.connections.map((w) =>
+        w.to.componentId === 'm0'
+          ? {
+              ...w,
+              to: { ...w.to, terminal: w.to.terminal === 'positive' ? 'negative' : 'positive' },
+            }
+          : w,
+      ),
+    }),
+    { simulationTimeMs: 150 },
+  );
+  expect(r.components.find((c) => c.componentId === 'm0')!.outputRpm).toBeLessThan(0);
+  expect(r.components.find((c) => c.componentId === 'm1')!.outputRpm).toBe(0);
+  expect(circuitStateMessage(r)?.text).toContain('выше 6 В');
+});
+
 for (const voltage of [6.4, 7.5, 9, 12]) {
   it('CC/CV supply ' + voltage + ' V · underpowered and normal starts', () => {
     for (const limit of [0, 0.01, 0.02, 0.05, 0.1, 0.3, 0.5, 1.5]) {
       const { component } = solve(driveDocument({ voltage, limit }));
       expect(Math.abs(component('s0').current)).toBeLessThanOrEqual(limit + 0.00001);
-      expect(Math.sign(component('m0').motorRpm!)).toBe(limit >= 1.5 ? 1 : 0);
+      expect(Math.sign(component('m0').motorRpm!)).toBe(limit >= 0.5 ? 1 : 0);
     }
     expect(solve(driveDocument({ voltage, enabled: false })).component('m0').motorRpm).toBe(0);
   });
@@ -308,10 +400,14 @@ it('unused outputs are absent, open controls on a loaded channel are not implici
     expect(open.diagnostics.some((x) => x.message.includes('IN' + pin))).toBe(true);
   }
 });
-it('two fresh AA pairs in series do not supply unlimited simultaneous starting current', () => {
+it('two fresh AA pairs in series still exhibit startup sag with a classic regulator', () => {
   for (const supply of [['fresh-4'], ['fresh-2', 'fresh-2']]) {
     const { component, result } = solve(
-      driveDocument({ supply, motors: ['gearmotor', 'gearmotor'], mask: 5 }),
+      updateSelectionProperties(
+        driveDocument({ supply, motors: ['gearmotor', 'gearmotor'], mask: 5 }),
+        { kind: 'component', id: 'driver', ids: ['driver'] },
+        { lowDropoutRegulator: false },
+      )!,
     );
     expect(component('m0').motorRpm).toBe(0);
     expect(component('m1').motorRpm).toBe(0);
@@ -372,13 +468,9 @@ for (const supply of [
 ]) {
   it('all motor pairs and switch masks · ' + supply.join(' + '), () => {
     const low =
-      [
-        'battery-3v',
-        'battery-holder-aa-1',
-        'battery-holder-aa-2',
-        'battery-holder-aa-3',
-        'battery-holder-aa-4',
-      ].includes(supply[0]!) && supply.length === 1;
+      ['battery-3v', 'battery-holder-aa-1', 'battery-holder-aa-2', 'battery-holder-aa-3'].includes(
+        supply[0]!,
+      ) && supply.length === 1;
     for (const a of motors)
       for (const b of motors)
         for (let mask = 0; mask < 16; mask++) {
@@ -386,19 +478,14 @@ for (const supply of [
           const commands = [mask & 3, (mask >> 2) & 3].map((bits) =>
             bits === 1 ? 1 : bits === 2 ? -1 : 0,
           );
-          const stalled =
-            supply[0]!.startsWith('fresh-') &&
-            a !== 'vibration-motor' &&
-            b !== 'vibration-motor' &&
-            commands.every((dir) => dir !== 0);
-          if (stalled)
-            expect(result.diagnostics.some((x) => x.code === 'l298n_logic_supply')).toBe(true);
+          if (!low && commands.some(Boolean)) {
+            expect(component('driver').lit).toBe(true);
+            expect(result.diagnostics.some((x) => x.code === 'l298n_logic_supply')).toBe(false);
+          }
           for (const i of [0, 1]) {
             const actual = component('m' + i).motorRpm!;
             expect(Number.isFinite(actual)).toBe(true);
-            expect(Math.sign(actual), [a, b, mask, i].join(' ')).toBe(
-              low || stalled ? 0 : commands[i],
-            );
+            expect(Math.sign(actual), [a, b, mask, i].join(' ')).toBe(low ? 0 : commands[i]);
           }
         }
   });

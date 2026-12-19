@@ -13,6 +13,7 @@ import {
 } from './arduino-clock-physics.js';
 import {
   advanceClockedArduinoRuntime,
+  arduinoLoopCode,
   analyseArduinoProgramSyntax,
   arduinoRuntimeStateMatchesProgram,
   ownedArduinoRuntimeStateMatchesProgram,
@@ -31,6 +32,7 @@ import {
 } from './arduino-serial-runtime.js';
 import {
   advanceArduinoServoWaveforms,
+  advanceHeldServoLoop,
   arduinoServoNextDueMicroseconds,
 } from './arduino-servo-runtime.js';
 import {
@@ -82,6 +84,7 @@ import {
 } from './led-temporal-observation.js';
 import {
   compileCircuit,
+  compileQualityTopology,
   verifyCircuitQuality,
   createArduinoQualityTraversal,
   createArduinoCheckpointQuality,
@@ -1269,7 +1272,9 @@ function* iterateArduinoCircuitClock(
       previousServoMotors.some(
         (entry, index) =>
           entry.componentId !== servoComponents[index]?.id ||
-          !isServoMotorRuntimeState(entry.runtime),
+          !isServoMotorRuntimeState(entry.runtime) ||
+          (entry.runtime.travel?.atMicroseconds ?? 0) > previous.reachedMicroseconds ||
+          (entry.runtime.signalHighStartedAtMicroseconds ?? 0) > previous.reachedMicroseconds,
       ) ||
       previous.boards.some((entry, index) => {
         const board = boards[index]!;
@@ -1418,7 +1423,7 @@ function* iterateArduinoCircuitClock(
         ...frame,
         quality: verifyCircuitQuality(
           activeDocument,
-          compileCircuit(activeDocument),
+          compileQualityTopology(activeDocument),
           frame,
           qualityOptions,
         ),
@@ -1652,6 +1657,7 @@ function* iterateArduinoCircuitClock(
         time,
         levels.powered,
         levels.signalHigh,
+        Number(component.stateProperties?.['servoLoadPercent'] ?? 0),
       );
       servoStates.set(component.id, nextServo);
       echoChanged ||= nextServo !== previousServo;
@@ -2071,6 +2077,34 @@ function* iterateArduinoCircuitClock(
       inputs[nextInputIndex]?.atMicroseconds ?? Number.POSITIVE_INFINITY,
     );
     if (
+      onlyBoard &&
+      currentRuntime?.servo &&
+      profile === 'dc-inputs-v1' &&
+      servoComponents.length &&
+      servoComponents.length + 1 === document.components.length &&
+      !pendingProgramLoads.size &&
+      !currentRuntime.loopIterationActive &&
+      time < electricalBarrier
+    ) {
+      const held = advanceHeldServoLoop(
+        currentRuntime,
+        arduinoLoopCode(executionSources.get(onlyBoard.id)!),
+        time,
+        Math.min(
+          targetMicroseconds + 1,
+          time + budget - clockEvents,
+          nextToneTime(),
+          electricalBarrier,
+        ),
+      );
+      if (held) {
+        states.set(onlyBoard.id, held);
+        reachedMicroseconds = Math.round(held.virtualTimeMs * 1000);
+        clockEvents += reachedMicroseconds - time + 1;
+        continue;
+      }
+    }
+    if (
       eventPhysics &&
       onlyBoard &&
       nextToneTime() === Number.POSITIVE_INFINITY &&
@@ -2168,8 +2202,11 @@ function* iterateArduinoCircuitClock(
       if (!advanced.solved || !advanced.quality.passed || !advanced.transientState)
         return fault(
           'physical_advance_failed',
-          advanced.diagnostics.map((entry) => entry.message).join(' ') ||
-            'Не выполнены проверки переходного расчёта.',
+          advanced.diagnostics
+            .filter((entry) => entry.severity !== 'info')
+            .map((entry) => entry.message)
+            .join(' ') ||
+            'Не удалось согласовать токи, напряжения и мощность на этом шаге расчёта.',
         );
       physicalState = advanced.transientState;
       cachedFrame = undefined;
@@ -2509,6 +2546,8 @@ function* iterateArduinoCircuitClock(
   const state = checkpoint();
   let result: ArduinoCircuitClockAdvance['result'] = null;
   if (ready) {
+    // Refresh the moving shaft at the observation horizon between pulses.
+    if (servoComponents.length && cachedFrameTime !== targetMicroseconds) cachedFrame = undefined;
     const frame = sample(targetMicroseconds);
     if (!frame.solved && !isNonFatalPassiveNoSource(frame))
       return fault(

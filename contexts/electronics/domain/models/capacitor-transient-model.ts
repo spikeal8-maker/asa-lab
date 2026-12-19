@@ -77,6 +77,12 @@ export interface CapacitorTransientState {
    * same acceleration, coast, reversal and winding temperature.
    */
   readonly motors?: readonly BrushedMotorTransientStateEntry[];
+  /** A failed loaded start belongs to this instant and command only. The next
+   * positive interval always solves the supply and motor current from scratch. */
+  readonly l298nStartFailures?: readonly {
+    readonly componentId: string;
+    readonly inputs: string;
+  }[];
   /** Runtime-only state of the replaceable fuse in the V/ohm/mA input. */
   readonly multimeterFuses?: readonly MultimeterFuseTransientStateEntry[];
 }

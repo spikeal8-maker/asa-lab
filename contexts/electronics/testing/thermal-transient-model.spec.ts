@@ -6,6 +6,7 @@ import type {
   Terminal,
 } from '../domain/document';
 import { parseElectronicsDocument } from '../domain/document';
+import { advanceThermalState, thermalProfileFor } from '../domain/models/thermal-transient-model';
 import { analyseCircuit } from '../domain/simulation';
 
 function component(
@@ -49,6 +50,65 @@ function document(
 }
 
 describe('MATH-4B2 adaptive thermal transient', () => {
+  it('keeps a heavily loaded CR2032 conducting, with sag and I²R heating beyond two seconds', () => {
+    const cell = component('coin', 'source', 3, {
+      componentTypeId: 'battery-3v',
+      pinIds: ['negative', 'positive'],
+    });
+    const circuit = document(
+      [cell, component('load', 'resistor', 87)],
+      [
+        connect('w1', 'coin', 'positive', 'load', 'a'),
+        connect('w2', 'load', 'b', 'coin', 'negative'),
+      ],
+    );
+    const early = analyseCircuit(circuit, { simulationTimeMs: 1000 });
+    if (!early.transientState) throw Error('Missing thermal state');
+    const late = analyseCircuit(circuit, {
+      simulationTimeMs: 30000,
+      transientState: early.transientState,
+    });
+    const source = late.components.find((c) => c.componentId === 'coin')!;
+    expect(late.solved && late.quality.passed).toBe(true);
+    expect(late.diagnostics.some((d) => d.code === 'component_failed')).toBe(false);
+    expect(late.diagnostics).toContainEqual(
+      expect.objectContaining({ code: 'source_overload', severity: 'warning' }),
+    );
+    expect(source.current).toBeCloseTo(0.03, 9);
+    expect(source.voltageDrop).toBeCloseTo(2.61, 8);
+    expect(source.internalPower).toBeCloseTo(0.0117, 8);
+    expect(source).toMatchObject({
+      stressState: 'overcurrent',
+      deviceHealth: 'warning',
+      accumulatedDamagePercent: 0,
+    });
+    const profile = thermalProfileFor(cell)!;
+    const warm = advanceThermalState(profile, source, 25, 0, 30);
+    expect(
+      late.transientState?.thermal.find((s) => s.componentId === 'coin')?.temperatureCelsius,
+    ).toBeCloseTo(warm.temperatureCelsius, 7);
+    expect(warm.temperatureCelsius).toBeGreaterThan(25);
+    const hotter = advanceThermalState(
+      profile,
+      { ...source, internalPower: 0.0468, current: 0.06 },
+      25,
+      0,
+      30,
+    );
+    expect(hotter.temperatureCelsius - 25).toBeCloseTo(4 * (warm.temperatureCelsius - 25), 8);
+    const cooled = advanceThermalState(
+      profile,
+      { ...source, current: 0, currentUtilizationPercent: 0, internalPower: 0 },
+      hotter.temperatureCelsius,
+      0,
+      30,
+    );
+    expect(cooled.temperatureCelsius).toBeLessThan(hotter.temperatureCelsius);
+    expect(cooled.state).toBe('normal');
+    const hot = advanceThermalState(profile, { ...source, internalPower: 0.6 }, 25, 0, 360);
+    expect(hot).toMatchObject({ state: 'overheated', failed: false });
+  });
+
   it('rejects an inaccurate large step and remains close to the analytical RC curve', () => {
     const circuit = document(
       [

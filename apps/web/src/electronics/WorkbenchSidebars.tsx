@@ -26,6 +26,7 @@ import {
 import { ComponentPreview as ProductionPreview } from './component-preview';
 import { aaPackOptions, boardVariantFits } from './workbench-document';
 import { L298nControls } from './L298nControls';
+import { ServoLoadControls } from './ServoLoadControls';
 import { PirSensorControls } from './PirSensorControls';
 import { UltrasonicDistanceControls } from './UltrasonicDistanceControls';
 import {
@@ -1101,38 +1102,25 @@ export function WorkbenchInspector({
                   {cells.resistance.toLocaleString('ru-RU')} Ом.
                 </p>
               ) : null}
+              {c.selectedComponent?.componentTypeId === 'servo-motor' ? (
+                <ServoLoadControls
+                  running={c.simulationRunning}
+                  load={Number(c.selectedComponent.stateProperties?.servoLoadPercent ?? 0)}
+                  onLoad={(servoLoadPercent) => c.setSelectedProperties({ servoLoadPercent })}
+                  measurement={measurement}
+                />
+              ) : null}
               {selectedIsL298n ? (
-                <fieldset
-                  className="workbench-state-controls workbench-primary-controls workbench-l298n-jumpers"
-                  data-testid="l298n-jumper-controls"
-                  disabled={c.simulationRunning}
-                >
-                  <legend>Управление L298N</legend>
-                  {(
-                    [
-                      ['enaJumperInstalled', 'ENA — разрешение канала A'],
-                      ['enbJumperInstalled', 'ENB — разрешение канала B'],
-                      ['regulatorJumperInstalled', '5V_EN — внутренние 5 В'],
-                    ] as const
-                  ).map(([property, caption]) => (
-                    <label key={property} className="workbench-toggle-property">
-                      <span>{caption}</span>
-                      <input
-                        type="checkbox"
-                        data-testid={'l298n-jumper-' + property}
-                        checked={c.selectedComponent?.stateProperties?.[property] !== false}
-                        onChange={(event) =>
-                          c.setSelectedL298nJumper(property, event.target.checked)
-                        }
-                      />
-                    </label>
-                  ))}
-                  <L298nControls
-                    pullDowns={c.selectedComponent?.stateProperties?.inputPullDowns === true}
-                    onPullDowns={(inputPullDowns) => c.setSelectedProperties({ inputPullDowns })}
-                    measurement={c.simulationRunning ? measurement : undefined}
-                  />
-                </fieldset>
+                <L298nControls
+                  running={c.simulationRunning}
+                  properties={c.selectedComponent?.stateProperties}
+                  onJumper={c.setSelectedL298nJumper}
+                  onLowDropout={(lowDropoutRegulator) =>
+                    c.setSelectedProperties({ lowDropoutRegulator })
+                  }
+                  onPullDowns={(inputPullDowns) => c.setSelectedProperties({ inputPullDowns })}
+                  measurement={c.simulationRunning ? measurement : undefined}
+                />
               ) : null}
               {selectedIsPiezo ? (
                 <fieldset

@@ -178,14 +178,24 @@ async function checkMultiServo(page, width) {
             document
               .querySelector('[data-component-id="' + id + '"] [data-testid="servo-motor-horn"]')
               ?.getAttribute('transform') ===
-              'rotate(' + (expected[index] - 90) + ' 114.5 314)'
+              'rotate(' + (model.servoShaftAngleDegrees - 90) + ' 114.5 314)'
           );
         });
       },
       target,
       { timeout: 30000 },
     );
-    const snapshot = await page.evaluate(() => window.fixture.potSnapshot());
+    const snapshot = await page.evaluate(() => ({
+      ...window.fixture.potSnapshot(),
+      horns: Object.fromEntries(
+        ['servo', 'servo-right'].map((id) => [
+          id,
+          document
+            .querySelector('[data-component-id="' + id + '"] [data-testid="servo-motor-horn"]')
+            ?.getAttribute('transform'),
+        ]),
+      ),
+    }));
     const { result: r, lastResponse: response } = snapshot,
       clock = JSON.parse(response.advance.state.continuation.serializedState),
       objects = clock.boards[0].runtime.servo.objects;
@@ -219,10 +229,9 @@ async function checkMultiServo(page, width) {
       assert.equal(model.servoAngleDegrees, expected[index]);
       const vcc = model.terminalVoltages.vcc - model.terminalVoltages.gnd;
       assert.ok(vcc >= 4.5 && vcc <= 5.5);
-      const horn = await page
-        .locator('[data-component-id="' + id + '"] [data-testid="servo-motor-horn"]')
-        .getAttribute('transform');
-      assert.equal(horn, 'rotate(' + (expected[index] - 90) + ' 114.5 314)');
+      const horn = snapshot.horns[id];
+      assert.ok(Number.isFinite(model.servoShaftAngleDegrees));
+      assert.equal(horn, 'rotate(' + (model.servoShaftAngleDegrees - 90) + ' 114.5 314)');
       servos.push({ id, key, object, decoder, model, horn });
     }
     const saved = JSON.parse(JSON.stringify(response.advance.state));
@@ -376,7 +385,7 @@ async function checkPotentiometer(page, width) {
               document
                 .querySelector('[data-testid="servo-motor-horn"]')
                 ?.getAttribute('transform') ===
-                'rotate(' + (model.servoAngleDegrees - 90) + ' 114.5 314)'
+                'rotate(' + (model.servoShaftAngleDegrees - 90) + ' 114.5 314)'
             );
           },
           position,
@@ -1413,13 +1422,18 @@ try {
           { angle, blocks },
         );
         const expected = angle === '45+90' ? 135 : angle;
+        const position = result.result.components.find(
+          (c) => c.componentId === 'servo',
+        ).servoShaftAngleDegrees;
+        assert.ok(Math.abs(position - 90) <= 1.5);
+        assert.equal(Math.sign(position - 90), Math.sign(expected - 90));
         await page.waitForFunction(
           (a) =>
             document
               .querySelector('[data-testid="servo-motor-horn"]')
               ?.getAttribute('transform') ===
             'rotate(' + (a - 90) + ' 114.5 314)',
-          expected,
+          position,
         );
         assert.equal(
           result.result.components.find((c) => c.componentId === 'servo').servoAngleDegrees,

@@ -6,6 +6,7 @@ import {
   L298N_BOARD_PROFILE,
   L298N_FLYBACK_PROFILE,
   L298N_TERMINALS,
+  l298nControlLevels,
   type L298nOperatingPoint,
 } from '../domain/models/l298n-dc-model.js';
 
@@ -127,6 +128,31 @@ function solveMotors(
 }
 
 describe('L298N device model feeding the canonical ASA Lab MNA solver', () => {
+  it('holds a failed start only for the matching command at the same instant', () => {
+    const { instance, point, state } = step(board(), {});
+    const heldStartInputs = l298nControlLevels(point.terminalVoltages);
+    const dropped = L298N_DC_MODEL.evaluateIteration(instance, state, {
+      ...point,
+      heldStartInputs,
+    }).state;
+    expect(dropped.supplyCollapsed).toBe(true);
+    expect(dropped.channelA.mode).toBe('coast');
+    const changed = L298N_DC_MODEL.evaluateIteration(instance, state, {
+      ...point,
+      heldStartInputs,
+      terminalVoltages: { ...point.terminalVoltages, IN1: 0 },
+    }).state;
+    expect(changed.supplyCollapsed).toBe(false);
+    expect(changed.channelA.mode).toBe('brake-low');
+    const retried = L298N_DC_MODEL.evaluateIteration(
+      instance,
+      L298N_DC_MODEL.initialIterationState(instance),
+      point,
+    ).state;
+    expect(retried.supplyCollapsed).toBe(false);
+    expect(retried.channelA.mode).toBe('forward');
+  });
+
   it('requires exact owner terminals and models regulated logic only for valid VS', () => {
     expect(L298N_DC_MODEL.validate(board())).toEqual([]);
     const regulated = board({ regulatorJumperInstalled: true });

@@ -9,6 +9,7 @@ import { signalGeneratorSettings } from './signal-generator-model.js';
 import {
   L298N_BOARD_PROFILE,
   l298nConfiguration,
+  l298nPassElement,
   l298nRegulatorInputVoltage,
 } from './l298n-dc-model.js';
 
@@ -267,7 +268,7 @@ export function createL298nLogicSourceResolver(context: DriveContext) {
     );
     const onboardLogicPowerAvailable =
       l298nConfiguration(component).regulatorJumperInstalled &&
-      motorSupply >= L298N_BOARD_PROFILE.regulator.minimumInputVolt &&
+      motorSupply >= l298nPassElement(l298nConfiguration(component)).minimumInputVolt &&
       motorSupply <= L298N_BOARD_PROFILE.regulator.maximumInputVolt;
     let signals = controlNets.get(component.id);
     if (!signals) {
@@ -318,7 +319,9 @@ export function createL298nLogicSourceResolver(context: DriveContext) {
         return false;
       const supply = l298nRegulatorInputVoltage(voltage(other, '+12V') - voltage(other, 'GND'));
       return (
-        supply >= L298N_BOARD_PROFILE.regulator.minimumInputVolt &&
+        // Two installed pass elements can feed the same rail below the
+        // guaranteed regulation voltage. Keep the GPIO exception separate.
+        supply > l298nPassElement(l298nConfiguration(other)).dropoutKneeVolt &&
         supply <= L298N_BOARD_PROFILE.regulator.maximumInputVolt
       );
     });
