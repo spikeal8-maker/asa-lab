@@ -56,6 +56,82 @@ describe('Polza media', () => {
       ]);
     },
   );
+  it('forwards only declared typed choices and an optional image reference', () => {
+    const model = fixture('video', {
+      prompt: {},
+      duration: { values: ['4', '6', '8'], type: 'number', default: 8 },
+      generate_audio: { type: 'boolean', default: true },
+      resolution: { values: ['720p', '1080p'] },
+      images: { max: 1 },
+      callback_url: { values: ['evil'] },
+    });
+    const settings = { duration: 4, generate_audio: false, resolution: '720p' };
+    expect(mediaRequest(model, 'Кот', 'https://example.org/x.jpg', settings).input).toEqual({
+      ...settings,
+      prompt: 'Кот',
+      images: ['https://example.org/x.jpg'],
+    });
+    for (const wrong of [
+      { duration: '4' },
+      { duration: 5 },
+      { generate_audio: 'false' },
+      { resolution: '4K' },
+      { callback_url: 'evil' },
+      { images: ['https://example.org/y'] },
+    ])
+      expect(() => mediaRequest(model, 'Кот', undefined, wrong)).toThrow();
+    expect(() => mediaRequest(model, 'Кот', 'http://localhost/')).toThrow();
+    expect(() => mediaRequest(fixture('image'), 'Кот', 'https://example.org/x.jpg')).toThrow();
+  });
+  it.each(['tts', 'music'])('admits only prompt-based %s and validates the sound URL', (type) => {
+    const model = parsePolzaModels({
+      data: [
+        {
+          type,
+          id: 'example/sound',
+          architecture: {
+            input_modalities: type === 'tts' ? ['text'] : [],
+            output_modalities: [type === 'tts' ? 'audio' : 'music'],
+          },
+          endpoints: ['/api/v1/media'],
+          parameters: { prompt: { required: true }, voice: { values: ['alex', 'anna'] } },
+        },
+      ],
+    })[0]!;
+    expect(model.kind).toBe('audio');
+    expect(
+      mediaRequest({ ...model, selected: true }, 'Привет', undefined, { voice: 'anna' }).input,
+    ).toEqual({ voice: 'anna', prompt: 'Привет' });
+    expect(
+      mediaResult(
+        { status: 'completed', data: { audio_url: 'https://example.org/music.mp3' } },
+        'audio',
+      ),
+    ).toEqual({ status: 'completed', url: 'https://example.org/music.mp3' });
+    expect(() =>
+      mediaResult({ data: { audio_url: 'http://127.0.0.1/music.mp3' } }, 'audio'),
+    ).toThrow();
+  });
+  it('accepts declared inputs with absent modality hints but rejects required uploads', () => {
+    const params = {
+      prompt: { required: true },
+      images: { max: 4 },
+      sound: { required: true, values: ['true', 'false'], default: 'false' },
+    };
+    const profile = mediaProfile('video', params, [], ['/api/v1/media']);
+    expect(profile).toMatchObject({ source: 'prompt', images: true, defaults: { sound: 'false' } });
+    expect(
+      mediaProfile('video', { ...params, images: { required: true } }, [], ['/api/v1/media']),
+    ).toBeUndefined();
+    expect(
+      mediaProfile(
+        'audio',
+        { prompt: {}, uploadUrlList: { required: true } },
+        [],
+        ['/api/v1/media'],
+      ),
+    ).toBeUndefined();
+  });
   it('only uses required defaults supported by the endpoint', () => {
     const video = fixture('video', {
       prompt: {},

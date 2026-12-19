@@ -129,33 +129,36 @@ it('selects one voice model while preserving the selected chat models', async ()
     JSON.stringify({ version: 4, ids: [item.id, second.id] }),
   );
 });
-it.each(['image', 'stt', 'video'] as const)('shows only %s models in its section', async (kind) => {
-  vi.mocked(call).mockResolvedValue({
-    ok: true,
-    status: 200,
-    data: {
-      ...catalog,
-      items: [
-        item,
-        ...['image', 'stt', 'video'].map((type) => ({
-          ...item,
-          id: 'polza/test/' + type,
-          label: 'Polza fixture ' + type,
-          kind: type,
-          selected: true,
-        })),
-        { ...item, id: 'polza/test/unselected', label: 'Not selected', kind },
-      ],
-    },
-  });
-  await act(async () =>
-    root.render(createElement(AdminPolzaCatalog, { kind, onAccessDenied: vi.fn() })),
-  );
-  expect(
-    [...host.querySelectorAll('.asa-polza-catalog-model strong')].map((row) => row.textContent),
-  ).toEqual(['Polza fixture ' + kind]);
-  expect(host.querySelector('input[type=checkbox]')).toBeNull();
-});
+it.each(['image', 'stt', 'video', 'audio'] as const)(
+  'shows only %s models in its section',
+  async (kind) => {
+    vi.mocked(call).mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        ...catalog,
+        items: [
+          item,
+          ...['image', 'stt', 'video', 'audio'].map((type) => ({
+            ...item,
+            id: 'polza/test/' + type,
+            label: 'Polza fixture ' + type,
+            kind: type,
+            selected: true,
+          })),
+          { ...item, id: 'polza/test/unselected', label: 'Not selected', kind },
+        ],
+      },
+    });
+    await act(async () =>
+      root.render(createElement(AdminPolzaCatalog, { kind, onAccessDenied: vi.fn() })),
+    );
+    expect(
+      [...host.querySelectorAll('.asa-polza-catalog-model strong')].map((row) => row.textContent),
+    ).toEqual(['Polza fixture ' + kind]);
+    expect(host.querySelector('input[type=checkbox]')).toBeNull();
+  },
+);
 it('sends the chosen short audio only after an explicit test click and displays the transcript', async () => {
   vi.stubGlobal(
     'FileReader',

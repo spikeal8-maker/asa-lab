@@ -441,9 +441,10 @@ test('saved model joins policy, budgets and chat without switching the existing 
   await fits(page);
   await page.goto('/#/ai');
   const chooser = page.getByRole('button', { name: 'Модель ИИ', exact: true });
-  await expect(chooser).toContainText('Ollama');
+  await expect(chooser).toHaveText('ollama-fixture-model');
   await chooser.click();
-  await page.getByRole('option', { name: 'llama.cpp · ' + MODEL, exact: true }).click();
+  await page.getByRole('option', { name: MODEL, exact: true }).click();
+  await expect(chooser).toHaveText(MODEL);
   await page.getByRole('textbox', { name: 'Сообщение ИИ' }).fill('Проверочный вопрос');
   await page.getByRole('button', { name: 'Отправить сообщение', exact: true }).click();
   await expect(

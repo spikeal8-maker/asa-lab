@@ -58,18 +58,27 @@ export function parsePolzaModels(raw: unknown): PolzaModel[] {
     const video =
       m.type === 'video' && outputs.includes('video') && endpoints.includes('/api/v1/media');
     const mesh = m.type === '3d' && outputs.includes('3d') && endpoints.includes('/api/v1/media');
-    const kind = chat
-      ? 'chat'
-      : transcription
-        ? 'stt'
-        : image
-          ? 'image'
-          : video
-            ? 'video'
-            : mesh
-              ? '3d'
-              : 'other';
-    const media = mediaProfile(kind, m.parameters, inputs, endpoints);
+    const sound =
+      ((m.type === 'tts' &&
+        (outputs.includes('audio') ||
+          outputs.includes('speech') ||
+          (!outputs.length && endpoints.includes('/api/v1/audio/speech')))) ||
+        (m.type === 'music' && (outputs.includes('music') || outputs.includes('audio')))) &&
+      endpoints.includes('/api/v1/media');
+    const kind = sound
+      ? 'audio'
+      : chat
+        ? 'chat'
+        : transcription
+          ? 'stt'
+          : image
+            ? 'image'
+            : video
+              ? 'video'
+              : mesh
+                ? '3d'
+                : 'other';
+    const media = mediaProfile(kind, m.parameters, inputs, endpoints, m.type === 'tts');
     const maximum = top?.max_completion_tokens ?? m.max_completion_tokens;
     const created = m.created;
     const catalogMonth =

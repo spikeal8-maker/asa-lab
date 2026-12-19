@@ -9,13 +9,13 @@ export function AdminAiVideo({
   connected: boolean;
   onAccessDenied: () => void;
 }) {
-  const [kind, setKind] = useState<'video' | '3d'>('video');
+  const [kind, setKind] = useState<'video' | '3d' | 'audio'>('video');
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   return (
     <section className="asa-ai-integration-panel" aria-label="Настройки видео">
       <div role="group" aria-label="Тип генерации" className="asa-polza-media-tabs">
-        {(['video', '3d'] as const).map((k) => (
+        {(['video', '3d', 'audio'] as const).map((k) => (
           <button
             type="button"
             key={k}
@@ -23,7 +23,7 @@ export function AdminAiVideo({
             disabled={busy || dirty}
             onClick={() => setKind(k)}
           >
-            {k === 'video' ? 'Видео' : '3D-модели'}
+            {k === 'video' ? 'Видео' : k === 'audio' ? 'Звук' : '3D-модели'}
           </button>
         ))}
       </div>

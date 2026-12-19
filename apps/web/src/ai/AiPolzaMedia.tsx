@@ -1,18 +1,43 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createAiScopeCall } from './ai-scope-api';
+import { AiChatIcon } from './AiChatIcon';
+import { AiCompactSelect } from './AiCompactSelect';
+import { AiImagePrompt } from './AiImagePrompt';
+import { GeneratedImagePreview } from './AiGeneratedImage';
 import './ai-polza-media.css';
+const ModelViewer = lazy(() => import('./AiMediaModelViewer'));
 
-const titles = { image: 'Изображение', video: 'Видео', '3d': '3D-модель' } as const;
+const titles = { image: 'Изображение', video: 'Видео', '3d': '3D-модель', audio: 'Звук' } as const;
+const modelLabels = {
+  image: 'Модель изображения',
+  video: 'Модель видео',
+  '3d': 'Модель 3D',
+  audio: 'Модель звука',
+};
 type Kind = keyof typeof titles;
+type Value = string | number | boolean;
+type Settings = Record<string, Value>;
+type Option = { key: string; label: string; values: Value[]; initial?: Value; labels?: string[] };
 type Model = {
   id: string;
   kind: Kind;
   label: string;
   source: string;
   limit: number;
-  defaults: Record<string, string | number | boolean>;
+  options?: Option[];
+  images?: boolean;
+  speech?: boolean;
+};
+type Form = {
+  model: string;
+  settings: Settings;
+  sourceId?: string | undefined;
+  editId?: string | undefined;
+  fresh?: boolean;
 };
 type Entry = {
+  settings?: Settings;
+  editId?: string;
   requestId: string;
   prompt: string;
   model: string;
@@ -26,7 +51,6 @@ type Entry = {
   createdAt: string;
 };
 type Call = ReturnType<typeof createAiScopeCall>;
-type DialogState = { kind: Kind; model: string; prompt: string; sourceId: string };
 const path = (thread: string) => '/api/ai/threads/' + encodeURIComponent(thread) + '/media';
 function isList(value: unknown): value is Entry[] {
   return (
@@ -42,10 +66,27 @@ function isList(value: unknown): value is Entry[] {
     )
   );
 }
-export function usePolzaMedia(call: Call, thread: string | null) {
+
+function display(value: string) {
+  return (
+    value
+      .replace(/polza(?:\.ai| ai)?\s*[:·/|-]?/gi, '')
+      .replace(/^[\s·/-]+|[\s·/-]+$/g, '')
+      .trim() || 'Модель'
+  );
+}
+function normalizedSettings(m: Model, settings: Settings = {}) {
+  const valid: Settings = {};
+  for (const option of m.options ?? []) {
+    const v = settings[option.key];
+    if (v !== undefined && option.values.includes(v)) valid[option.key] = v;
+  }
+  return valid;
+}
+export function useChatMedia(call: Call, thread: string | null, draft: string) {
   const [models, setModels] = useState<Model[]>([]);
   const [data, setData] = useState<{ thread: string; items: Entry[] } | null>(null);
-  const [form, setForm] = useState<DialogState | null>(null);
+  const [form, setForm] = useState<Form | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [issue, setIssue] = useState('');
   const [paused, setPaused] = useState(false);
@@ -55,30 +96,36 @@ export function usePolzaMedia(call: Call, thread: string | null) {
   const current = useRef(thread);
   current.current = thread;
   const items = thread && data?.thread === thread ? data.items : [];
+
+  const catalogSerial = useRef(0);
+  const refresh = useCallback(async () => {
+    const version = ++catalogSerial.current;
+    const r = await call<Model[]>('/api/ai/media/models').catch(() => null);
+    if (version !== catalogSerial.current || !r?.ok || !Array.isArray(r.data)) return;
+    setModels(
+      r.data
+        .filter(
+          (m) =>
+            m &&
+            Object.hasOwn(titles, m.kind) &&
+            typeof m.id === 'string' &&
+            typeof m.label === 'string',
+        )
+        .map((m) => ({ ...m, label: display(m.label) })),
+    );
+  }, [call]);
   useEffect(() => {
-    let live = true;
     setModels([]);
     setData(null);
     setForm(null);
     receipt.current = null;
-    void call<Model[]>('/api/ai/media/models')
-      .then((r) => {
-        if (live && r.ok && Array.isArray(r.data))
-          setModels(
-            r.data.filter(
-              (m) =>
-                m &&
-                Object.hasOwn(titles, m.kind) &&
-                typeof m.id === 'string' &&
-                typeof m.label === 'string',
-            ),
-          );
-      })
-      .catch(() => undefined);
+    void refresh();
+    window.addEventListener('focus', refresh);
     return () => {
-      live = false;
+      catalogSerial.current++;
+      window.removeEventListener('focus', refresh);
     };
-  }, [call]);
+  }, [call, refresh]);
   useEffect(() => {
     const version = ++serial.current;
     setPaused(false);
@@ -86,7 +133,7 @@ export function usePolzaMedia(call: Call, thread: string | null) {
       setForm(null);
       setIssue('');
     }
-    if (!thread) return;
+    if (!thread || lock.current) return;
     void call<Entry[]>(path(thread))
       .then((r) => {
         if (version === serial.current && r.ok && isList(r.data))
@@ -109,7 +156,7 @@ export function usePolzaMedia(call: Call, thread: string | null) {
     if (version !== serial.current) return;
     if (!r?.ok || !isList(r.data)) {
       setPaused(true);
-      setIssue(r && !r.ok ? r.error.message : 'Не удалось проверить статус.');
+      setIssue('Не удалось проверить статус.');
       return;
     }
     if (manual) {
@@ -124,27 +171,84 @@ export function usePolzaMedia(call: Call, thread: string | null) {
     const timer = setTimeout(() => void check(job.requestId), 8000);
     return () => clearTimeout(timer);
   }, [job, paused, thread]);
-  function open(kind: Kind, draft: string, sourceId = '') {
-    const model =
-      models.find((m) => m.kind === kind && (m.source === 'prompt') === !sourceId) ??
-      models.find((m) => m.kind === kind);
-    if (!model) return;
+
+  const active = models.find((m) => m.id === form?.model);
+  const photos = items.filter((i) => i.kind === 'image' && i.url && i.status === 'completed');
+  const fromImage = !!active && active.source !== 'prompt';
+  const source = photos.find((i) => i.requestId === form?.sourceId);
+  const latest = items.at(-1);
+  const autoEdit =
+    !form?.fresh &&
+    !source &&
+    latest?.status === 'completed' &&
+    latest.model === active?.id &&
+    /^(?:пожалуйста[, ]+)?(?:измени|поменяй|переделай|исправь|добавь|убери|сделай (?:его|её|ее|их|это|такой же)|замени|оставь|увеличь|уменьши)(?:[ ,.!?]|$)/iu.test(
+      draft.trim(),
+    );
+  const parent =
+    active && !active.speech && !fromImage
+      ? items.find(
+          (i) =>
+            i.requestId === (form?.editId ?? (autoEdit ? latest?.requestId : undefined)) &&
+            i.kind === active.kind &&
+            i.status === 'completed',
+        )
+      : undefined;
+  const limit = active
+    ? active.limit - (parent ? parent.prompt.length + '\nИзменение: '.length : 0)
+    : 3000;
+  const busy = job && Date.now() - Date.parse(job.createdAt) < 30 * 60_000;
+  const warning = !form
+    ? ''
+    : !active
+      ? 'Модель отключена. Выберите другую.'
+      : busy
+        ? 'Дождитесь завершения генерации.'
+        : fromImage && !source
+          ? 'Выберите готовое изображение из этого чата.'
+          : fromImage && draft.trim()
+            ? 'Эта модель принимает только изображение. Уберите текст или выберите другую модель.'
+            : draft.trim().length > limit
+              ? 'Описание слишком длинное. Лимит с учётом правок — ' + active.limit + ' символов.'
+              : '';
+  const canSend = !!active && !warning && (fromImage || !!draft.trim());
+  function choose(id: string, entry?: Entry, sourceId?: string) {
     setIssue('');
+    const m = models.find((i) => i.id === id);
+    if (!m) {
+      setForm(null);
+      return;
+    }
+    const compatible = entry?.kind === m.kind;
     setForm({
-      kind,
-      model: model.id,
-      prompt: draft,
+      model: m.id,
+      settings: normalizedSettings(m, compatible ? entry.settings : {}),
       sourceId:
-        sourceId || items.filter((i) => i.kind === 'image' && i.url).at(-1)?.requestId || '',
+        m.source !== 'prompt'
+          ? (sourceId ?? entry?.sourceId ?? photos.at(-1)?.requestId)
+          : m.images
+            ? sourceId
+            : undefined,
+      editId:
+        compatible && entry.prompt && !m.speech && m.source === 'prompt'
+          ? entry.requestId
+          : undefined,
     });
   }
+  function clear() {
+    setForm(null);
+    setIssue('');
+  }
   async function submit(create: () => Promise<string | null>, submitted: (id: string) => void) {
-    if (lock.current || !form) return;
-    const model = models.find((m) => m.id === form.model);
-    if (!model) return;
-    const fromImage = model.source !== 'prompt';
-    const prompt = fromImage ? '' : form.prompt.trim();
-    if (fromImage ? !form.sourceId : !prompt || prompt.length > model.limit) return;
+    if (lock.current || !active || !form || !canSend) return;
+    const prompt = draft.trim();
+    const settings = normalizedSettings(active, form.settings);
+    const body = {
+      model: active.id,
+      prompt,
+      settings,
+      ...(parent ? { editId: parent.requestId } : source ? { sourceId: source.requestId } : {}),
+    };
     lock.current = true;
     setSubmitting(true);
     setIssue('');
@@ -154,7 +258,6 @@ export function usePolzaMedia(call: Call, thread: string | null) {
         setIssue('Не удалось создать чат.');
         return;
       }
-      const body = { model: model.id, prompt, ...(fromImage ? { sourceId: form.sourceId } : {}) };
       const key = JSON.stringify([id, body]);
       if (receipt.current?.key !== key) receipt.current = { key, id: crypto.randomUUID() };
       const requestId = receipt.current.id;
@@ -163,17 +266,22 @@ export function usePolzaMedia(call: Call, thread: string | null) {
         body: JSON.stringify({ ...body, requestId }),
       });
       if (!r.ok) {
-        setIssue(r.error.message);
+        setIssue(/polza/i.test(r.error.message) ? 'Модель сейчас недоступна.' : r.error.message);
+        void refresh();
         return;
       }
       if (current.current !== id && current.current !== null) return;
       if (!isList(r.data) || !r.data.some((item) => item.requestId === requestId)) {
-        setIssue('Сервер не подтвердил заказ. Проверьте историю перед новой генерацией.');
+        setIssue('Сервер не подтвердил запрос. Проверьте историю перед новой генерацией.');
         return;
       }
       serial.current++;
       setData({ thread: id, items: r.data });
-      setForm(null);
+      setForm({
+        model: active.id,
+        settings,
+        ...(fromImage && source ? { sourceId: source.requestId } : {}),
+      });
       receipt.current = null;
       setPaused(false);
       submitted(id);
@@ -186,220 +294,315 @@ export function usePolzaMedia(call: Call, thread: string | null) {
       setSubmitting(false);
     }
   }
-  return { models, items, form, setForm, submitting, open, submit, check, issue, paused };
+
+  function options(kind: Kind) {
+    return models
+      .filter((m) => m.kind === kind)
+      .map((m) => ({ value: m.id, label: m.label + (m.source !== 'prompt' ? ' · по фото' : '') }));
+  }
+  return {
+    models,
+    items,
+    form,
+    setForm,
+    active,
+    choose,
+    clear,
+    refresh,
+    options,
+    check,
+    photos,
+    source,
+    fromImage,
+    parent,
+    submit,
+    submitting,
+    issue,
+    warning,
+    canSend,
+    paused,
+  };
 }
-type Media = ReturnType<typeof usePolzaMedia>;
-export function MediaMenu({
+type Media = ReturnType<typeof useChatMedia>;
+type Props = {
+  media: Media;
+  disabled: boolean;
+  select: (id: string, entry?: Entry, sourceId?: string) => void;
+};
+export function MediaRows({ media, disabled, select }: Props) {
+  return (
+    <>
+      {(['video', '3d', 'audio'] as const).map((kind) => {
+        const options = media.options(kind);
+        const first = options[0];
+        if (!first) return null;
+        const current = media.active?.kind === kind ? media.active.id : 'off';
+        return (
+          <div className="chat-tools-option-row" key={kind}>
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => select(current === 'off' ? first.value : current)}
+            >
+              <AiChatIcon name={kind} size={20} />
+              {titles[kind]}
+            </button>
+            <AiCompactSelect
+              label={modelLabels[kind]}
+              value={current}
+              disabled={disabled}
+              onOpen={() => void media.refresh()}
+              options={[{ value: 'off', label: 'Выключено' }, ...options]}
+              onChange={(id) => select(id)}
+            />
+          </div>
+        );
+      })}
+    </>
+  );
+}
+export function MediaPicker({ media, disabled, select }: Props) {
+  const m = media.active;
+  if (!m) return null;
+  return (
+    <AiCompactSelect
+      className="asa-ai-model-picker ai-image-profile-picker"
+      label={modelLabels[m.kind]}
+      value={m.id}
+      options={media.options(m.kind)}
+      onChange={(id) => select(id, media.parent, media.source?.requestId)}
+      disabled={disabled}
+      onOpen={() => void media.refresh()}
+    />
+  );
+}
+function label(o: Option, v: Value, i: number) {
+  const names: Record<string, string> = {
+    auto: 'Авто',
+    adaptive: 'Авто',
+    standard: 'Стандарт',
+    high: 'Высокое',
+    low: 'Низкое',
+    medium: 'Среднее',
+    triangle: 'Треугольники',
+    quad: 'Четырёхугольники',
+    on: 'Вкл',
+    off: 'Выкл',
+    true: 'Вкл',
+    false: 'Выкл',
+  };
+  return (
+    o.labels?.[i] ??
+    (typeof v === 'boolean'
+      ? v
+        ? 'Вкл'
+        : 'Выкл'
+      : o.key === 'duration'
+        ? v + ' с'
+        : (names[String(v)] ?? String(v)))
+  );
+}
+export function MediaSettings({
   media,
-  draft,
   disabled,
   close,
 }: {
   media: Media;
-  draft: string;
   disabled: boolean;
   close: () => void;
 }) {
-  if (!media.models.length) return null;
-  return (
-    <>
-      {(Object.keys(titles) as Kind[])
-        .filter((k) => media.models.some((m) => m.kind === k))
-        .map((k) => (
-          <button
-            type="button"
-            disabled={disabled}
-            key={k}
-            onClick={() => {
-              media.open(k, draft);
-              close();
-            }}
-          >
-            {titles[k]} · Polza
-          </button>
-        ))}
-      <div className="chat-tools-divider" />
-    </>
-  );
-}
-export function MediaDialog({
-  media,
-  create,
-  submitted,
-  disabled,
-}: {
-  media: Media;
-  create: () => Promise<string | null>;
-  submitted: (id: string) => void;
-  disabled: boolean;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const { form, setForm, models, items, submitting } = media;
-  const visible = !!form;
-  useEffect(() => {
-    const dialog = ref.current;
-    if (visible && dialog && !dialog.open) dialog.showModal();
-    return () => dialog?.close();
-  }, [visible]);
+  const { form, active: m, photos, fromImage, parent, source, setForm } = media;
   if (!form) return null;
-  const choices = models.filter((m) => m.kind === form.kind);
-  const chosen = choices.find((m) => m.id === form.model);
-  const pictures = items.filter((i) => i.kind === 'image' && i.url);
-  const over = chosen && form.prompt.trim().length > chosen.limit;
-  const image = chosen?.source !== 'prompt';
   return (
-    <dialog
-      ref={ref}
-      className="ai-media-dialog"
-      aria-label="Генерация Polza"
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!submitting) setForm(null);
-      }}
+    <div
+      className="chat-image-intent chat-media-intent"
+      role="group"
+      aria-label="Настройки генерации"
     >
-      <header>
-        <strong>{titles[form.kind]} · Polza AI</strong>
+      <strong>{m ? titles[m.kind] : 'Модель'}</strong>
+      <span className="chat-media-billing">Платно</span>
+      {parent ? (
         <button
           type="button"
-          aria-label="Закрыть"
-          disabled={submitting}
-          onClick={() => setForm(null)}
+          disabled={disabled}
+          className="chat-media-parent"
+          title={parent.prompt}
+          aria-label="Убрать связь с предыдущей версией"
+          onClick={() => setForm({ ...form, editId: undefined, fresh: true })}
         >
-          ×
+          {parent.kind === 'image' && m?.images ? 'Правка по фото' : 'Версия по описанию'} ×
         </button>
-      </header>
-      <label>
-        Модель
-        <select
-          value={form.model}
-          disabled={submitting}
-          onChange={(e) => setForm({ ...form, model: e.target.value })}
-        >
-          {choices.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.label} · {m.source === 'prompt' ? 'по тексту' : 'по фото'}
-            </option>
-          ))}
-        </select>
-      </label>
-      {image ? (
+      ) : null}
+      {!parent && (fromImage || (m?.images && photos.length > 0)) ? (
         <label>
-          Изображение из этого чата
+          Основа
           <select
-            value={form.sourceId}
-            disabled={submitting}
-            onChange={(e) => setForm({ ...form, sourceId: e.target.value })}
+            aria-label="Исходное изображение"
+            disabled={disabled}
+            value={source?.requestId ?? ''}
+            onChange={(e) => setForm({ ...form, sourceId: e.target.value, fresh: true })}
           >
-            <option value="">Выберите изображение</option>
-            {pictures.map((p, i) => (
-              <option value={p.requestId} key={p.requestId}>
-                {i + 1}. {p.prompt.slice(0, 82)}
+            <option value="" disabled={fromImage}>
+              {fromImage ? 'Выбрать фото' : 'Без фото'}
+            </option>
+            {photos.map((i, n) => (
+              <option key={i.requestId} value={i.requestId}>
+                {n + 1}. {i.prompt.slice(0, 48)}
               </option>
             ))}
           </select>
-          {!pictures.length ? (
-            <small>
-              Сначала создайте изображение через Polza в этом чате или выберите модель по тексту.
-            </small>
-          ) : null}
         </label>
-      ) : (
-        <label>
-          Описание
-          <textarea
-            autoFocus
-            rows={5}
-            value={form.prompt}
-            disabled={submitting}
-            onChange={(e) => setForm({ ...form, prompt: e.target.value })}
-          />
-          <small>
-            {form.prompt.length} / {chosen?.limit}
-          </small>
-        </label>
-      )}
-      {chosen?.defaults?.duration ? (
-        <small>Длительность · {chosen.defaults.duration} с</small>
       ) : null}
-      <small>
-        Платная генерация по тарифу выбранной модели. Polza AI получит{' '}
-        {image ? 'выбранное изображение' : 'только описание'}. Вложения из поля сообщения не
-        передаются.
-      </small>
-      {media.issue ? <p role="alert">{media.issue}</p> : null}
-      <button
-        type="button"
-        className="ai-media-order"
-        disabled={
-          disabled ||
-          submitting ||
-          !chosen ||
-          (image ? !form.sourceId : !form.prompt.trim() || !!over)
-        }
-        onClick={() => void media.submit(create, submitted)}
-      >
-        {submitting ? 'Отправляю…' : 'Создать · платно'}
+      {m?.options?.map((o) => {
+        const selected = form.settings[o.key] ?? o.initial;
+        return (
+          <label key={o.key}>
+            {o.label}
+            <select
+              aria-label={o.label}
+              disabled={disabled}
+              value={selected === undefined ? '' : String(o.values.indexOf(selected))}
+              onChange={(e) => {
+                const settings = { ...form.settings };
+                if (e.target.value === '') delete settings[o.key];
+                else settings[o.key] = o.values[Number(e.target.value)]!;
+                setForm({ ...form, settings });
+              }}
+            >
+              {o.initial === undefined ? <option value="">Авто</option> : null}
+              {o.values.map((v, i) => (
+                <option value={i} key={i}>
+                  {label(o, v, i)}
+                </option>
+              ))}
+            </select>
+          </label>
+        );
+      })}
+      <button type="button" aria-label="Убрать режим генерации" onClick={close} disabled={disabled}>
+        ×
       </button>
-    </dialog>
+    </div>
   );
 }
-export function MediaResults({ media, disabled }: { media: Media; disabled: boolean }) {
-  const bottom = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (media.items.length) bottom.current?.scrollIntoView({ block: 'nearest' });
-  }, [media.items.length]);
+export function MediaResult({
+  media,
+  item,
+  disabled,
+  select,
+  repeat,
+}: Props & { item: Entry; repeat: (i: Entry) => void }) {
+  const { status, url, kind, requestId } = item;
+  const model = media.models.find((m) => m.id === item.model);
+  const active = status === 'processing' || status === 'submitting';
+  const details =
+    model?.options?.flatMap((o) => {
+      const v = item.settings?.[o.key];
+      return v !== undefined ? [o.label + ' ' + label(o, v, o.values.indexOf(v))] : [];
+    }) ?? [];
+  const title = [titles[kind], display(item.label), ...details].join(' · ');
+  const [failed, setFailed] = useState(false);
+  const mesh = media.models.find((m) => m.kind === '3d' && m.source !== 'prompt');
   return (
-    <>
-      {media.items.map((j) => (
-        <article key={j.requestId} className="ai-media-entry">
-          <small>
-            {titles[j.kind]} · {j.label} · {new Date(j.createdAt).toLocaleString('ru-RU')}
-          </small>
-          <p>{j.prompt || '3D по изображению'}</p>
-          {j.status === 'completed' && j.url ? (
-            <>
-              {j.kind === 'video' ? (
-                <video controls preload="none" src={j.url} playsInline />
-              ) : j.kind === 'image' || j.preview ? (
-                <img
-                  referrerPolicy="no-referrer"
-                  alt={j.prompt || 'Предпросмотр 3D'}
-                  loading="lazy"
-                  src={j.preview ?? j.url}
-                />
-              ) : null}
-              <div>
-                <a target="_blank" rel="noopener noreferrer" href={j.url}>
-                  Открыть файл ↗
-                </a>
-                {j.kind === 'image' &&
-                media.models.some((m) => m.kind === '3d' && m.source !== 'prompt') ? (
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => media.open('3d', '', j.requestId)}
-                  >
-                    Создать 3D
-                  </button>
-                ) : null}
-              </div>
-              <small>Ссылка Polza временная. Сохраните файл.</small>
-            </>
-          ) : j.status === 'processing' || j.status === 'submitting' ? (
-            <div role="status">
-              {media.paused ? media.issue : 'Идёт генерация…'}
-              <button type="button" onClick={() => void media.check(j.requestId, true)}>
-                Проверить статус
-              </button>
-            </div>
+    <article className="chat-turn chat-turn-assistant">
+      <figure className="ai-generated-image chat-media-result">
+        {item.prompt ? (
+          <AiImagePrompt label={title} prompt={item.prompt} />
+        ) : (
+          <p className="ai-generated-image-profile">{title}</p>
+        )}
+        {active ? (
+          <p role="status">Создаю {kind === '3d' ? '3D-модель' : titles[kind].toLowerCase()}…</p>
+        ) : status === 'completed' && url ? (
+          kind === 'image' ? (
+            <GeneratedImagePreview url={url} onError={() => setFailed(true)} />
+          ) : kind === 'video' ? (
+            <video
+              controls
+              playsInline
+              preload="metadata"
+              aria-label="Созданное видео"
+              poster={item.preview}
+              src={url}
+              onError={() => setFailed(true)}
+            />
+          ) : kind === 'audio' ? (
+            <audio
+              controls
+              preload="metadata"
+              aria-label="Созданный звук"
+              src={url}
+              onError={() => setFailed(true)}
+            />
           ) : (
-            <p role="status">
-              {j.reason ?? 'Статус не подтверждён. Перед новой генерацией проверьте расходы.'}
-            </p>
-          )}
-        </article>
-      ))}
-      <div ref={bottom} />
-    </>
+            <Suspense fallback={<p role="status">Загрузка модели…</p>}>
+              <ModelViewer url={url} preview={item.preview} />
+            </Suspense>
+          )
+        ) : (
+          <p role="status">
+            {item.reason && !/polza/i.test(item.reason)
+              ? item.reason
+              : status === 'unknown'
+                ? 'Статус неизвестен. Проверьте историю перед повтором.'
+                : 'Не удалось завершить генерацию.'}
+          </p>
+        )}
+        {failed ? <p role="status">Предпросмотр недоступен. Попробуйте открыть файл.</p> : null}
+        <figcaption className="ai-generated-image-footer">
+          <span className="ai-generated-image-actions">
+            {active ? (
+              <button
+                type="button"
+                aria-label="Проверить статус"
+                title="Проверить статус"
+                disabled={disabled}
+                onClick={() => void media.check(requestId, true)}
+              >
+                <AiChatIcon name="refresh" size={18} />
+              </button>
+            ) : null}
+            {url ? (
+              <a
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                download
+                aria-label="Открыть файл"
+                title="Открыть файл"
+              >
+                <AiChatIcon name="download" size={18} />
+              </a>
+            ) : null}
+            {model && !active && status !== 'unknown' ? (
+              <button
+                type="button"
+                title="Повторить с теми же настройками"
+                aria-label="Повторить с теми же настройками"
+                disabled={disabled}
+                onClick={() => repeat(item)}
+              >
+                <AiChatIcon name="refresh" size={18} />
+              </button>
+            ) : null}
+          </span>
+          {url && model?.source === 'prompt' && !model.speech && item.prompt ? (
+            <button type="button" disabled={disabled} onClick={() => select(model.id, item)}>
+              <AiChatIcon name="edit" size={15} />
+              Изменить
+            </button>
+          ) : null}
+          {url && kind === 'image' && mesh ? (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => select(mesh.id, undefined, requestId)}
+            >
+              <AiChatIcon name="3d" size={15} />В 3D
+            </button>
+          ) : null}
+        </figcaption>
+      </figure>
+    </article>
   );
 }
