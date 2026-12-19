@@ -1,5 +1,6 @@
 import { lazy, Suspense, useMemo, useRef, useState, type ReactNode } from 'react';
 import { generateStudioBlockPython } from '@asa-lab/robotics/document';
+import { armEditor } from './studio-program-dock';
 import { armSequenceSummary } from './StudioHardwarePanel';
 import type { RoboticsProject } from './robotics-project';
 import type { RoboticsWorldState } from './world';
@@ -17,7 +18,15 @@ function programSource(project: RoboticsProject) {
   const assembly = project.studioAssembly;
   const program = project.studioDrive;
   if (!assembly || !program?.active) return null;
-  if (assembly.selected.startsWith('arm-')) return armSequenceSummary(assembly);
+  if (assembly.selected.startsWith('arm-')) {
+    const graph = armEditor(assembly, program)?.graph;
+    if (!graph) return armSequenceSummary(assembly);
+    try {
+      return generateStudioBlockPython(graph);
+    } catch {
+      return 'Проверьте соединения блоков манипулятора.';
+    }
+  }
   if (program.mode === 'cpp') return program.cppSource;
   if (program.mode === 'blocks' && program.workspace) {
     try {

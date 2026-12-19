@@ -866,7 +866,7 @@ export class StudioAssemblyViewport {
         await saved.pending;
       }
       if (saved.model && this.savedCards.get(id) === saved)
-        this.drawThumbnail(saved.model, canvas, yaw);
+        this.drawThumbnail(saved.model, canvas, yaw, 'perspective', 1.18);
       return;
     }
     let model = this.thumbnails.get(id);
@@ -891,7 +891,13 @@ export class StudioAssemblyViewport {
       this.thumbnails.set(id, model);
     }
     if ((id === 'user' || id === 'round') && this.savedCards.has(id)) return;
-    this.drawThumbnail(model, canvas, yaw, 'perspective', id === 'ev3' ? 1.18 : 1.04);
+    this.drawThumbnail(
+      model,
+      canvas,
+      yaw,
+      'perspective',
+      id === 'ev3' ? 1.21 : id === 'round' || id === 'user' ? 1.22 : 1.15,
+    );
   }
 
   async partThumbnail(
@@ -935,6 +941,7 @@ export class StudioAssemblyViewport {
     if (!this.thumbnailRenderer) {
       this.thumbnailRenderer = studioRenderer(document.createElement('canvas'), {
         software: this.renderer instanceof StudioCpuRenderer,
+        alpha: true,
         lowPower: true,
       });
       configureRenderer(this.thumbnailRenderer);
@@ -944,7 +951,7 @@ export class StudioAssemblyViewport {
     if (canvas.height !== height) canvas.height = height;
     if (renderer.domElement.width !== width || renderer.domElement.height !== height)
       renderer.setSize(width, height, false);
-    this.thumbnailScene.background = new THREE.Color('#f6f8fc');
+    this.thumbnailScene.background = null;
     this.thumbnailScene.add(model);
     const camera = this.thumbnailCamera;
     camera.aspect = width / height;
@@ -956,7 +963,11 @@ export class StudioAssemblyViewport {
     placeCamera(camera, bounds, view, zoom, yaw);
     outlineStudioPart(model, camera);
     renderer.render(this.thumbnailScene, camera);
-    canvas.getContext('2d')?.drawImage(renderer.domElement, 0, 0, width, height);
+    const context = canvas.getContext('2d');
+    // Replace the complete bitmap, including transparent pixels from the previous angle.
+    if (context) context.globalCompositeOperation = 'copy';
+    context?.drawImage(renderer.domElement, 0, 0, width, height);
+    if (context) context.globalCompositeOperation = 'source-over';
     canvas.dataset.previewYaw = String(yaw);
     this.thumbnailScene.remove(model);
   }

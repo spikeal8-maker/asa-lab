@@ -1,3 +1,5 @@
+import { armExecutable, checkArmInputs } from './studio-program-dock';
+import { readArmSensor } from './studio-arm-sensors';
 import { rangeMount, projectDrive, driveAssembly } from './studio-dynamics';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
@@ -57,12 +59,17 @@ function settling(state: RoboticsWorldState) {
     !!state.drive && Math.max(Math.abs(state.drive.left.rpm), Math.abs(state.drive.right.rpm)) > 0.1
   );
 }
-function lessonGraph(project: RoboticsProject) {
+function lessonGraph(project: RoboticsProject, strict = false) {
   const d = project.studioDrive,
     id = project.studioAssembly?.selected;
   if (!d?.active || !id) return;
   if (id === 'arm-parallel' || id === 'arm-articulated' || id === 'arm-articulated-long')
-    return d.armWorkspaces?.[id];
+    try {
+      return armExecutable(project.studioAssembly, d);
+    } catch (e) {
+      if (strict) throw e;
+      return;
+    }
   if (d.mode === 'blocks')
     return d.workspace && hasLessonBlocks(d.workspace) ? d.workspace : undefined;
   const stored = d.mode === 'cpp' ? d.cppBlocks : d.pythonBlocks;
@@ -215,7 +222,7 @@ export function createMechanicalSession(
 ) {
   const { studioDrive, studioAssembly: assembly, world } = project;
   const dynamics = projectDrive(project);
-  const graph = lessonGraph(project);
+  const graph = lessonGraph(project, true);
   if (!studioDrive?.active || !assembly || (assembly.selected === 'user' && !graph))
     throw new Error('Выберите модель и простой режим.');
   const model = assembly.selected;
@@ -233,6 +240,7 @@ export function createMechanicalSession(
       angles: arm.angles,
       limits: MANIPULATOR_LIMITS,
     });
+  let measuredArm = arm;
   let opening = arm?.gripper ?? 0;
   let jawsMoving = false;
   function moveArm(command: ArmConfig, elapsed: number) {
@@ -248,6 +256,7 @@ export function createMechanicalSession(
     const travel = dt * 2.5;
     opening = Math.abs(gap) <= travel ? command.gripper : opening + Math.sign(gap) * travel;
     const actual = { ...command, angles: joints.map((j) => j.degrees), gripper: opening };
+    measuredArm = actual;
     const result = contact!(state, actual, elapsed);
     state = { ...result, joints };
     if (result.grasp?.opening !== undefined) opening = result.grasp.opening;
@@ -266,6 +275,7 @@ export function createMechanicalSession(
     const error = studioRoverAssemblyError(project);
     if (error) throw Error(error);
     const ws = parseStudioBlockWorkspace(graph);
+    if (arm) checkArmInputs(ws, arm.angles.length, arm.sensors);
     const sample = (index: number) => {
       const value = studioLineReading(assembly, state.pose, world.field, index, state.chassis);
       if (!value) throw Error('Для этой программы установите датчик линии № ' + (index + 1) + '.');
@@ -313,7 +323,16 @@ export function createMechanicalSession(
           }
         : {}),
       ...(print ? { print } : {}),
+      ...(arm
+        ? {
+            color: (channel: string) =>
+              readArmSensor(world, state, measuredArm!, 'color').rgb[
+                channel === 'R' ? 0 : channel === 'G' ? 1 : 2
+              ],
+          }
+        : {}),
       distance: () => {
+        if (measuredArm) return readArmSensor(world, state, measuredArm, 'distance').cm;
         if (rover?.parts?.sensor === null) throw Error('Для этой программы установите дальномер.');
         const range = measureRoboticsDistance(
           world,

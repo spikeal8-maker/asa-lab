@@ -13,6 +13,7 @@ import {
   Vector2,
   Vector3,
 } from 'three';
+import { FIELD_CATALOG, buildCatalogBall, buildCatalogBody } from '../field-object-presets';
 import { measureRoboticsDistance } from '../world';
 import { createRoboticsRuntime } from '@asa-lab/robotics/runtime';
 import {
@@ -26,6 +27,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { moveFieldObject } from '../RobotFieldEditor';
 import { fieldWorldToScreen } from '../field-camera';
 import {
+  catalogViewRadius,
+  defaultFieldGuides,
   createFieldSpatialScene,
   createRobotSpatialScene,
   readRobotVisualGeometry,
@@ -397,6 +400,27 @@ it('reveals Studio guides when inspecting or driving the robot and clears them a
       (c) => c.name === 'start-guide' || c.name === 'distance-guide',
     );
     expect(guides).toHaveLength(4);
+    const tips = view.scene.getObjectByName('distance-endpoints')!;
+    view.applySnapshot(state, reading, true, null, null, {
+      ...defaultFieldGuides,
+      range: 'always',
+    });
+    expect(tips.visible).toBe(true);
+    expect(tips.children[0]!.position.x).toBeCloseTo(reading.origin!.xMeters, 5);
+    expect(tips.children[1]!.position.y).toBeCloseTo(reading.hit!.yMeters, 5);
+    view.applySnapshot(state, reading, true, 'robot', null, {
+      ...defaultFieldGuides,
+      range: 'off',
+      trail: false,
+      start: false,
+      zones: false,
+      labels: false,
+    });
+    expect(tips.visible).toBe(false);
+    expect(view.scene.getObjectByName('robot-trail')!.visible).toBe(false);
+    expect(guides.every((c) => !c.visible)).toBe(true);
+    expect(measureRoboticsDistance(world, state.pose)).toEqual(reading);
+
     view.applySnapshot(state, reading, true, null);
     expect(guides.every((c) => !c.visible)).toBe(true);
     view.applySnapshot(state, reading, true, 'robot');
@@ -1466,4 +1490,63 @@ it('snaps only within the configured Studio capture radius, in world metres', ()
   expect(moveFieldObject(drag, point, 0.015)).toMatchObject({ dxMeters: 0.3, dyMeters: 0.277 });
   expect(moveFieldObject(drag, point, false)).toMatchObject({ dxMeters: 0.286, dyMeters: 0.277 });
   expect(moveFieldObject(drag, point, true)).toMatchObject({ dxMeters: 0.3, dyMeters: 0.3 });
+});
+
+it('uses the Studio card framing without changing the ball size or creating pickable seams', () => {
+  const ball = buildCatalogBall(
+    'football',
+    { xMeters: 0.5, yMeters: 0.6 },
+    FIELD_CATALOG.find((item) => item.id === 'ball-football-5'),
+  );
+  const book = buildCatalogBody(
+    'box',
+    'dictionary',
+    { xMeters: 0.8, yMeters: 0.9 },
+    FIELD_CATALOG.find((item) => item.id === 'book-ozhegov'),
+  );
+  const extent = ball.radiusMeters * Math.sqrt(3);
+  expect(catalogViewRadius('ball-football-5', extent, true)).toBeCloseTo(
+    ((extent * 0.72) / 0.91) * 1.06,
+  );
+  expect(catalogViewRadius('foam-20', 0.017, true)).toBeCloseTo(0.044 * 1.15);
+  const original = createRoboticsWorldV3Document('practice');
+  const context = {
+    fillText: vi.fn(),
+    fillRect: vi.fn(),
+    strokeRect: vi.fn(),
+    beginPath: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    stroke: vi.fn(),
+  };
+  const spy = vi
+    .spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockReturnValue(context as unknown as CanvasRenderingContext2D);
+  try {
+    const view = createFieldSpatialScene(
+      {
+        ...original,
+        field: {
+          ...original.field,
+          balls: [ball],
+          bodies: [book],
+          visuals: [],
+          obstacles: [],
+          floorMarks: [],
+        },
+      },
+      () => {},
+    );
+    try {
+      const seams = view.scene.getObjectByName('football-seams') as Mesh;
+      expect(seams.geometry.getAttribute('position').count).toBe(30 * 5 * 2);
+      expect(new Raycaster().intersectObject(seams)).toHaveLength(0);
+      expect(context.fillText.mock.calls.map((c) => c[0])).toContain('ОЖЕГОВА');
+      expect(ball.radiusMeters).toBeCloseTo(0.11, 8);
+    } finally {
+      view.dispose();
+    }
+  } finally {
+    spy.mockRestore();
+  }
 });

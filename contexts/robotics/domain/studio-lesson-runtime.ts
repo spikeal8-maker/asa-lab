@@ -87,6 +87,8 @@ export function lessonSource(
         return 'random_int(' + v('MIN') + ', ' + v('MAX') + ')';
       case 'lesson_millis':
         return 'millis()';
+      case 'lesson_color':
+        return 'sensors.color("' + field(b, 'CHANNEL') + '")';
       case 'lesson_distance':
         return 'sensors.distance()';
       case 'lesson_map':
@@ -302,6 +304,7 @@ export function lessonSource(
 }
 
 interface Observations {
+  color?: (channel: string) => number;
   distance: () => number;
   reflection: (index: number) => number;
   mark: () => boolean;
@@ -373,6 +376,9 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
       case 'lesson_var_get':
       case 'studio_get':
         return values.get(field(child, 'NAME')) ?? 0;
+      case 'lesson_color':
+        if (!obs.color) throw Error('Установите датчик цвета на манипулятор.');
+        return obs.color(field(child, 'CHANNEL'));
       case 'lesson_distance':
         return obs.distance();
       case 'lesson_available':

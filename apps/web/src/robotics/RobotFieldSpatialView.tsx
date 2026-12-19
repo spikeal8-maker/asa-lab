@@ -14,6 +14,7 @@ import {
 import {
   createFieldSpatialScene,
   type SpatialPlacement,
+  type FieldGuides,
   type FieldStroke,
   createRobotSpatialScene,
   SPATIAL_FIELD_BACKGROUND,
@@ -462,6 +463,7 @@ interface SpatialViewProps {
   selection?: RoboticsObjectKey | null;
   view: FieldView;
   showGrid?: boolean;
+  guides?: FieldGuides;
   active?: boolean;
   onSelect?: ((key: RoboticsObjectKey) => void) | undefined;
   edit?: SpatialEdit | undefined;
@@ -486,6 +488,7 @@ interface SceneProps {
   distance: RoboticsDistanceMeasurement | undefined;
   selection: RoboticsObjectKey | null;
   showGrid: boolean;
+  guides: FieldGuides | undefined;
   active: boolean;
   view: FieldView;
   onSelect: SpatialViewProps['onSelect'];
@@ -1009,6 +1012,7 @@ function createViewport(
       showGrid,
       selection,
       view === 'top' ? getProps().topMove : preview,
+      getProps().guides,
     );
     drawing?.setStroke(view === 'top' ? getProps().stroke : null);
     if (getProps().subject === 'field')
@@ -1325,6 +1329,7 @@ export default function RobotFieldSpatialView({
   selection = null,
   view,
   showGrid = true,
+  guides,
   active = true,
   onSelect,
   edit,
@@ -1349,6 +1354,7 @@ export default function RobotFieldSpatialView({
     distance,
     selection,
     showGrid,
+    guides,
     view,
     active,
     onSelect,
@@ -1372,6 +1378,7 @@ export default function RobotFieldSpatialView({
     distance,
     selection,
     showGrid,
+    guides,
     view,
     active,
     onSelect,
@@ -1452,6 +1459,7 @@ export default function RobotFieldSpatialView({
     distance,
     selection,
     showGrid,
+    guides,
     view,
     active,
     Boolean(edit),

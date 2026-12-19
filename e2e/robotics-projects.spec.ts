@@ -1143,6 +1143,32 @@ test('Studio workspace visual matches the field and code layout on desktop and r
     }
   }
 
+  // Keep the first drag attached to the exact grab point, before the first drop.
+  const firstCommand = blocks.locator('[data-studio-command="robot_motors"]').first();
+  const from = await requireBox(firstCommand);
+  const x = from.x + 35,
+    y = from.y + 15;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(x - 15, y + 3, { steps: 3 });
+    await page.mouse.move(850, y + 190, { steps: 12 });
+    const dragged = await requireBox(
+      page.locator('.blocklyDragging.robot_motors, .blocklyDragSurface .robot_motors').first(),
+    );
+    expect(Math.abs(dragged.x + 35 - 850)).toBeLessThan(5);
+    expect(Math.abs(dragged.y + 15 - y - 190)).toBeLessThan(5);
+    await page.mouse.move(x, y, { steps: 6 });
+  } finally {
+    await page.mouse.up();
+  }
+  const right = shell.locator('.studio-context-toolbar .studio-inspector-toggle');
+  await right.click();
+  await expect(right).toHaveAttribute('aria-expanded', 'false');
+  await expect(firstCommand).toBeHidden();
+  await right.click();
+  await expect(firstCommand).toBeVisible();
+
   await shell.getByRole('tab', { name: 'Электроника', exact: true }).click();
   geometry.electronics = await requireBox(shell.locator('#robotics-panel-electronics'));
   expect(geometry.electronics.x).toBeGreaterThanOrEqual(
@@ -1152,6 +1178,24 @@ test('Studio workspace visual matches the field and code layout on desktop and r
 
   await page.setViewportSize({ width: 390, height: 844 });
   await shell.getByRole('tab', { name: 'Код', exact: true }).click();
+  // Match the reference capture at 390 × 844. Python is a separate case.
+  await form.selectOption('blocks');
+  await expect(form).toHaveValue('blocks');
+  await shell.getByRole('button', { name: 'Показать поле', exact: true }).click();
+  geometry.phoneStart = await requireBox(
+    blocks.locator('.blocklyBlockCanvas [data-id="studio-start"]').first(),
+  );
+  geometry.phoneField = await requireBox(field);
+  expect(geometry.phoneStart.y + geometry.phoneStart.height).toBeLessThanOrEqual(
+    geometry.phoneField.y + 2,
+  );
+  await noOverflow(page);
+  await page.screenshot({ path: directory + '/lab-phone-observe.png' });
+  await shell
+    .locator('#robotics-panel-field')
+    .getByRole('button', { name: 'Свернуть поле', exact: true })
+    .click();
+  await expect(field).toBeHidden();
   await form.selectOption('python');
   await expectReadableMode();
   await expect(shell.getByRole('textbox', { name: 'Простой код робота' })).toBeVisible();
@@ -1280,6 +1324,10 @@ test('Studio workspace visual captures the native robot catalogue and mobile fie
     await reference.locator('.nav-tab[data-tab="program"]').click();
     await reference.locator('button[data-action="toggle-program-preview"]:visible').first().click();
     await expect(reference.locator('#workspace')).toHaveClass(/mobile-program-preview-open/);
+    await expect(reference.locator('select[data-representation]')).toHaveValue('simple:blocks');
+    await expect(
+      reference.locator('#main-host .blocklyBlockCanvas > g[data-id]').first(),
+    ).toBeVisible({ timeout: 20000 });
     await reference.screenshot({ path: directory + '/studio-phone-observe.png' });
     await reference.setViewportSize({ width: 1440, height: 900 });
     await reference.locator('.nav-tab[data-tab="robot"]').click();
@@ -1386,7 +1434,8 @@ for (const mode of ['python', 'blocks', 'cpp'] as const) {
         await expect(palette.locator('[data-studio-command="asa_serial_print"]')).toHaveCount(0);
         await palette.getByRole('button', { name: 'Датчики', exact: true }).click();
       }
-      await button('Справочник команд').click();
+      if ((await button('Справочник команд').getAttribute('aria-expanded')) !== 'true')
+        await button('Справочник команд').click();
       await button('Остановиться на разметке по S3').click();
       if (mode !== 'python') {
         await button('Код из блоков').click();
@@ -1805,7 +1854,7 @@ test('Studio workspace visual applies a real program and opens the field below i
     expect(preview.height).toBeGreaterThanOrEqual(135);
     await expect(source).toHaveValue(draft);
     await noOverflow(page);
-    if (width === 390) await page.screenshot({ path: directory + '/lab-phone-observe.png' });
+    if (width === 390) await page.screenshot({ path: directory + '/lab-phone-python-observe.png' });
     await field.getByRole('button', { name: 'Свернуть поле', exact: true }).click();
     await expect(field).toBeHidden();
   }
@@ -5663,7 +5712,8 @@ test('PERSPECTIVE-PLACE UI_ONLY places four real palette objects by native drag 
       kind: 'can',
       label: 'Банка',
       list: 'bodies',
-      meshCount: 6,
+      // The lid now includes a separate recessed ring and drinking aperture.
+      meshCount: 8,
       dimensions: { kind: 'can', radiusMeters: 0.033, heightMeters: 0.115 },
     },
     {

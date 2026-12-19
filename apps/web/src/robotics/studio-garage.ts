@@ -1,4 +1,7 @@
-import type { StudioAssemblyDocument as Assembly } from '@asa-lab/robotics/document';
+import {
+  parseStudioAssembly,
+  type StudioAssemblyDocument as Assembly,
+} from '@asa-lab/robotics/document';
 import { roverInspector, type StudioRoverPreset, type StudioRoverSettings } from './studio-rover';
 
 export function currentCopy(
@@ -108,4 +111,26 @@ export function updateRover(
         }
       : {}),
   };
+}
+
+// Import just one rover. Never adopt a foreign garage, project or program.
+export function readRoverFile(text: string) {
+  const input: unknown = JSON.parse(text);
+  if (!input || typeof input !== 'object' || Array.isArray(input))
+    throw Error('Ожидается файл сборки ASA Lab.');
+  const { format, model, settings } = input as Record<string, unknown>;
+  if (format !== 'asa-lab-rover-v1' || (model !== 'user' && model !== 'round'))
+    throw Error('Поддерживаются только сборки ASA Lab на TT и N20.');
+  const checked = parseStudioAssembly({
+    version: 1,
+    selected: model,
+    arms: {},
+    rovers: { [model]: settings },
+  });
+  const parsed = checked.rovers?.[model];
+  if (!parsed) throw Error('В файле отсутствует сборка.');
+  return { model: model as StudioRoverPreset, settings: parsed };
+}
+export function roverFile(model: StudioRoverPreset, settings: StudioRoverSettings = {}) {
+  return JSON.stringify({ format: 'asa-lab-rover-v1', model, settings }, null, 2);
 }
