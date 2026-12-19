@@ -16,6 +16,7 @@ import { canonicalPnpDcProfileRegistry } from './pnp-dc-model.js';
 export interface DiodeJunctionProfile {
   readonly forwardSegments: readonly LedLinearSegment[];
   readonly nominalCurrentAmp: number;
+  readonly brightnessReferenceAmp?: number;
   readonly destructiveCurrentAmp: number;
   readonly repetitivePeakReverseVoltage: number;
   readonly brightnessExponent: number;
@@ -112,6 +113,9 @@ function branchFromLedProfile(input: {
     cathode: input.cathode,
     forwardSegments: input.profile.linearSegments ?? [fallback],
     nominalCurrentAmp: input.profile.nominalCurrentAmp,
+    ...(input.profile.brightnessReferenceAmp !== undefined
+      ? { brightnessReferenceAmp: input.profile.brightnessReferenceAmp }
+      : {}),
     destructiveCurrentAmp: input.profile.burnoutCurrentAmp,
     repetitivePeakReverseVoltage: 5,
     brightnessExponent: input.profile.brightnessExponent,

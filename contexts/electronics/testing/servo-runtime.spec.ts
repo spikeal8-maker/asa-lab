@@ -5,9 +5,38 @@ import {
   observeServoMotorInputs,
   servoAngleFromPulseWidth,
   servoMotorInputLevels,
+  servoShaftDegrees,
 } from '../domain/models/servo-runtime.js';
 
 describe('canonical servo-motor pulse decoder', () => {
+  it.each([
+    [0, 120],
+    [50, 105],
+    [100, 90],
+  ])('moves in simulation time with %i percent load', (load, angle) => {
+    let s = observeServoMotorInputs(initialServoMotorRuntimeState(), 0, true, true, load);
+    s = observeServoMotorInputs(s, 2400, true, false, load);
+    expect(s.angleDegrees).toBe(180);
+    expect(servoShaftDegrees(s, 2400)).toBe(90);
+    s = observeServoMotorInputs(s, 20000, true, true, load);
+    s = observeServoMotorInputs(s, 22400, true, false, load);
+    expect(servoShaftDegrees(s, 102400)).toBe(angle);
+    expect(servoShaftDegrees(s, 1002400)).toBe(load === 100 ? 90 : 180);
+  });
+  it('retargets without jumping, freezes on power loss and rejects invalid travel state', () => {
+    let s = observeServoMotorInputs(initialServoMotorRuntimeState(), 0, true, true);
+    s = observeServoMotorInputs(s, 2400, true, false);
+    s = observeServoMotorInputs(s, 101856, true, true);
+    s = observeServoMotorInputs(s, 102400, true, false);
+    expect(servoShaftDegrees(s, 102400)).toBe(120);
+    s = observeServoMotorInputs(s, 152400, false, false);
+    expect(servoShaftDegrees(s, 902400)).toBe(105);
+    s = observeServoMotorInputs(s, 912400, true, false);
+    expect(servoShaftDegrees(s, 922400)).toBe(105);
+    expect(isServoMotorRuntimeState({ ...s, travel: { ...s.travel, loadPercent: 101 } })).toBe(
+      false,
+    );
+  });
   it.each([
     [544, 0],
     [1472, 90],
@@ -35,6 +64,20 @@ describe('canonical servo-motor pulse decoder', () => {
     state = observeServoMotorInputs(state, 5000, false, false);
     expect(state.angleDegrees).toBeCloseTo(90, 8);
     expect(state.powered).toBe(false);
+  });
+
+  it('ignores a truncated pulse after an interruption and holds position until a complete command', () => {
+    let s = observeServoMotorInputs(initialServoMotorRuntimeState(), 0, true, true);
+    s = observeServoMotorInputs(s, 2400, true, false);
+    s = observeServoMotorInputs(s, 102400, false, false);
+    s = observeServoMotorInputs(s, 111000, true, true);
+    s = observeServoMotorInputs(s, 112400, true, false);
+    expect(s.angleDegrees).toBe(180);
+    expect(s.lastValidPulseWidthMicroseconds).toBe(2400);
+    expect(servoShaftDegrees(s, 130000)).toBe(120);
+    s = observeServoMotorInputs(s, 130000, true, true);
+    s = observeServoMotorInputs(s, 132400, true, false);
+    expect(servoShaftDegrees(s, 232400)).toBe(150);
   });
 
   it('resumes decoding valid pulses after power returns', () => {

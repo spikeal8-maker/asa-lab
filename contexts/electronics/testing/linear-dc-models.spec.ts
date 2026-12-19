@@ -232,7 +232,7 @@ describe('MATH-1 linear DC device models', () => {
     });
   });
 
-  it('reports source sag, internal heating and calculated burnout independently of UI', () => {
+  it('reports coin cell sag and internal heating without predicting burnout', () => {
     const source = SOURCE_DEVICE_MODEL.normalize(
       component('coin', 'source', 3, { componentTypeId: 'battery-3v' }),
     );
@@ -244,12 +244,12 @@ describe('MATH-1 linear DC device models', () => {
     expect(observation).toMatchObject({
       current: 0.01,
       currentUtilizationPercent: 333.33333333333337,
-      stressState: 'burned',
+      stressState: 'overcurrent',
       internalResistanceOhm: 13,
       voltageSag: 0.13,
       terminalCurrents: { positive: -0.01, negative: 0.01 },
       voltageConstraintResidual: 2.47,
-      diagnostics: [expect.objectContaining({ code: 'source_overload', severity: 'error' })],
+      diagnostics: [expect.objectContaining({ code: 'source_overload', severity: 'warning' })],
     });
     expect(observation?.diagnostics[0]?.message).toContain('напряжение на клеммах проседает');
     expect(observation?.diagnostics[0]?.suggestedAction).toContain('уменьшите нагрузку');

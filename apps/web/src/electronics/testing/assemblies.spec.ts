@@ -1,5 +1,10 @@
 /* @vitest-environment jsdom */
 import { readFileSync } from 'node:fs';
+import {
+  createElectronicsAdvanceSession,
+  type ElectronicsTimedState,
+} from '@asa-lab/electronics/engine';
+import { circuitStateMessage } from '../simulation-failure';
 import { beforeAll, expect, it } from 'vitest';
 import { parseElectronicsDocument, analyseCircuit } from '@asa-lab/electronics';
 import {
@@ -12,7 +17,7 @@ import {
   terminalPositionInDocument,
   sceneBounds,
 } from '../workbench-document';
-import { assemblies, buildAssembly } from '../assemblies';
+import { assemblies, buildAssembly, type Assembly } from '../assemblies';
 import type { SchematicDocument } from '../../api';
 beforeAll(() =>
   configureProductionLibrary(
@@ -87,21 +92,41 @@ it.each(assemblies)('$id', (recipe) => {
         key === 'left' ? 1 : key === 'right' ? -1 : 0,
       );
       expect(a.diagnostics.map((t) => t.code)).toEqual(['circuit_ok']);
-      const flat = analyseCircuit(
-        {
-          ...doc,
-          components: doc.components.map((c) =>
-            c.id === 'bat'
-              ? {
-                  ...c,
-                  value: 5.6,
-                  stateProperties: { ...c.stateProperties, internalResistanceOhm: 1.2 },
-                }
-              : c,
-          ),
-        },
-        { simulationTimeMs: 5 },
+      const withPack = (voltage: number, lowDropoutRegulator: boolean) =>
+        analyseCircuit(
+          {
+            ...doc,
+            components: doc.components.map((c) =>
+              c.id === 'bat'
+                ? {
+                    ...c,
+                    value: voltage,
+                    stateProperties: { ...c.stateProperties, internalResistanceOhm: 1.2 },
+                  }
+                : c.id === 'driver'
+                  ? { ...c, stateProperties: { ...c.stateProperties, lowDropoutRegulator } }
+                  : c,
+            ),
+          },
+          { simulationTimeMs: 5 },
+        );
+      // At 5.6 V only the educational LDO has enough headroom to start.
+      const loaded = withPack(5.6, true);
+      expect(loaded.quality.passed).toBe(true);
+      expect(loaded.diagnostics.map((t) => t.code)).toEqual(['circuit_ok']);
+      expect(
+        Math.sign(loaded.components.find((c) => c.componentId === 'motor')!.motorRpm!) || 0,
+      ).toBe(key === 'left' ? 1 : key === 'right' ? -1 : 0);
+      const depleted = withPack(4.4, true);
+      expect(depleted.quality.passed).toBe(true);
+      expect(depleted.components.find((c) => c.componentId === 'motor')?.motorRpm).toBe(0);
+      expect(depleted.diagnostics).toContainEqual(
+        expect.objectContaining({
+          code: 'l298n_logic_supply',
+          message: expect.stringContaining('VS'),
+        }),
       );
+      const flat = withPack(5.6, false);
       expect(flat.quality.passed).toBe(true);
       expect(flat.components.find((c) => c.componentId === 'motor')?.motorRpm).toBe(0);
       expect(flat.diagnostics.some((t) => t.code === 'l298n_logic_supply')).toBe(true);
@@ -198,4 +223,106 @@ it('fits outer wire bends without expanding component selection bounds', () => {
   };
   expect(sceneBounds(routed)).toEqual(before);
   expect(sceneBounds(routed, true)).toEqual({ minX: -470, minY: -370, maxX: 1710, maxY: 1350 });
+});
+
+// Reproduce a resistor opening between clock observations. The branches share
+// ground, so losing one source must not reset every winding or rotor.
+it.each([
+  ['dc-motor', false],
+  ['vibration-motor', false],
+  ['dc-motor', true],
+  ['vibration-motor', true],
+] as const)('continues after a series resistor fails under %s (parallel: %s)', (type, parallel) => {
+  const branch: Pick<Assembly, 'parts' | 'wires'> = parallel
+    ? {
+        parts: [],
+        wires: [
+          ['link', 'lead-2', 'other', 'positive'],
+          ['other', 'negative', 'cell', 'negative'],
+        ],
+      }
+    : {
+        parts: [['aa', 'battery-holder-aa-2', 100, 500]],
+        wires: [
+          ['aa', 'BAT+', 'other', 'positive'],
+          ['other', 'negative', 'aa', 'BAT-'],
+          ['cell', 'negative', 'aa', 'BAT-'],
+        ],
+      };
+  const d = buildAssembly(blank, {
+    id: 'source-trip',
+    title: 'Перегрузка последовательного резистора',
+    guide: '',
+    parts: [
+      ['cell', 'battery-3v', 100, 150],
+      [
+        'link',
+        'resistor-axial',
+        250,
+        150,
+        { value: 5, stateProperties: { powerRatingWatt: 0.001 } },
+      ],
+      ['motor', type, 425, 150],
+      ...branch.parts,
+      ['other', 'dc-motor', 425, 500],
+    ],
+    wires: [
+      ['cell', 'positive', 'link', 'lead-1'],
+      ['link', 'lead-2', 'motor', 'positive'],
+      ['motor', 'negative', 'cell', 'negative'],
+      ...branch.wires,
+    ],
+  });
+  const parsed = parseElectronicsDocument(d);
+  if (!parsed.ok) throw Error(parsed.message);
+  const document = parsed.document;
+  function run(requestedHorizonMicroseconds: number, state?: ElectronicsTimedState) {
+    const session = createElectronicsAdvanceSession(document, {
+      requestedHorizonMicroseconds,
+      ...(state ? { state } : {}),
+    });
+    try {
+      let frame = session.step();
+      for (let n = 0; !frame && n < 1000; n++) frame = session.step();
+      if (frame?.executionStatus !== 'ready') throw Error(JSON.stringify(frame?.diagnostics));
+      expect(frame.observation.quality.passed).toBe(true);
+      return frame;
+    } finally {
+      session.dispose();
+    }
+  }
+  const early = run(25_000);
+  expect(early.observation.diagnostics).toContainEqual(
+    expect.objectContaining({ code: 'source_overload', componentIds: ['cell'] }),
+  );
+  // Only the undersized resistor is close to failure. The source stays intact.
+  const c = early.state.continuation!;
+  const clock = JSON.parse(c.serializedState) as {
+    physicalState: { thermal: { componentId: string; accumulatedDamage: number }[] };
+  };
+  clock.physicalState.thermal.find((t) => t.componentId === 'link')!.accumulatedDamage = 0.99999;
+  const after = run(30_000, {
+    ...early.state,
+    continuation: { ...c, serializedState: JSON.stringify(clock) },
+  });
+  const part = (id: string) => after.observation.components.find((p) => p.componentId === id)!;
+  expect(part('link')).toMatchObject({ deviceHealth: 'failed_open', current: 0 });
+  expect(part('cell')).toMatchObject({ deviceHealth: 'normal', current: 0 });
+  if (type === 'dc-motor') expect(part('motor').outputRpm).toBeGreaterThan(0);
+  expect(part('other').outputRpm).toBeGreaterThan(0);
+  if (parallel) {
+    expect(part('motor').current).toBeCloseTo(-part('other').current, 9);
+    if (type === 'dc-motor') expect(part('motor').current).toBe(0);
+    else expect(Math.abs(part('motor').current)).toBeGreaterThan(0.001);
+  } else {
+    expect(part('motor').current).toBe(0);
+    expect(part('other').current).toBeGreaterThan(0);
+    expect(part('other').outputRpm).toBeGreaterThan(
+      early.observation.components.find((p) => p.componentId === 'other')!.outputRpm!,
+    );
+  }
+  expect(circuitStateMessage(after.observation)?.code).toBe('component_failed');
+  expect(after.observation.diagnostics).toContainEqual(
+    expect.objectContaining({ code: 'component_failed', componentIds: ['link'] }),
+  );
 });

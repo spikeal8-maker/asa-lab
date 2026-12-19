@@ -21,6 +21,7 @@ import {
   rawDisplayCircuit,
   rawDisplaySource,
 } from './fixtures/raw-seven-segment.js';
+import { arduinoSevenSegmentMatrix } from './fixtures/arduino-seven-segment-matrix.js';
 import { serializePreHcSr04V2Golden } from './fixtures/model-set-golden-compatibility.js';
 
 function through(
@@ -41,14 +42,26 @@ function through(
 }
 
 describe('raw ten-pin seven-segment electrical and clock reference', () => {
-  it('preserves complete pre-repair engine observations and saved thermal/runtime bytes', () => {
+  it('preserves observations and state bytes apart from the corrected 20 mA stress rating', () => {
     const golden = JSON.parse(
       readFileSync(new URL('./fixtures/raw-seven-segment-before.json', import.meta.url), 'utf8'),
     ) as {
       cases: {
         options: { commonAnode: boolean; legacyResistors?: boolean };
         horizon: number;
-        result: unknown;
+        result: {
+          observation: {
+            current: number;
+            components: {
+              componentId: string;
+              currentUtilizationPercent: number;
+              stressState: string;
+              deviceHealth: string;
+              presentationState: string;
+            }[];
+            diagnostics: { code: string; severity: string; message: string }[];
+          };
+        };
       }[];
     };
     for (const entry of golden.cases) {
@@ -67,11 +80,34 @@ describe('raw ten-pin seven-segment electrical and clock reference', () => {
         // Retain the original deep-value oracle as well as byte comparison:
         // serializing must not conceal NaN, signed zero or a non-JSON value.
         expect(JSON.parse(JSON.stringify(result))).toEqual(result);
+        // The original recorded traces used the photometric 10 mA point as a limit.
+        // Keep the full historical oracle, including each branch's current and brightness.
+        const expected = structuredClone(entry.result);
+        const reference = expected.observation;
+        const display = reference.components.find((c) => c.componentId === 'display')!;
+        expect(display).toMatchObject({
+          stressState: 'warning',
+          deviceHealth: 'warning',
+          presentationState: 'warning',
+        });
+        expect(reference.diagnostics.map((d) => d.code)).toEqual(['led_near_limit']);
+        expect(display.currentUtilizationPercent).toBe(entry.options.commonAnode ? 88.88 : 89.08);
+        display.currentUtilizationPercent = entry.options.commonAnode ? 44.44 : 44.54;
+        display.stressState = 'normal';
+        display.deviceHealth = 'normal';
+        display.presentationState = 'normal';
+        reference.diagnostics = [
+          {
+            code: 'circuit_ok',
+            severity: 'info',
+            message: `DC-расчёт завершён. Ток источника ${(reference.current * 1000).toFixed(2)} мА.`,
+          },
+        ];
         const serialized = serializePreHcSr04V2Golden(result);
         expect(JSON.parse(serialized), `${entry.options.commonAnode}:${entry.horizon}`).toEqual(
-          entry.result,
+          expected,
         );
-        expect(serialized).toBe(JSON.stringify(entry.result));
+        expect(serialized).toBe(JSON.stringify(expected));
       } finally {
         session.dispose();
       }
@@ -171,7 +207,7 @@ describe('raw ten-pin seven-segment electrical and clock reference', () => {
   });
 
   it('keeps anchored near-limit warnings private from earlier public result mutation', () => {
-    const document = rawDisplayCircuit();
+    const document = rawDisplayCircuit({ resistanceOhm: 150 });
     const clock = through(document, 100);
     const snapshots = new Map([['uno', arduinoSnapshotFromState(clock.state!.boards[0]!.runtime)]]);
     const reuse = createArduinoOperatingPointReuse();
@@ -207,6 +243,49 @@ describe('raw ten-pin seven-segment electrical and clock reference', () => {
     expect(next.solved).toBe(true);
     expect(reused).toBeGreaterThan(0);
     expect(next.diagnostics).toEqual(original);
+  });
+
+  it.each([false, true])(
+    '220 Ω per segment stays below the rating with common anode %s',
+    (commonAnode) => {
+      const next = through(rawDisplayCircuit({ resistanceOhm: 220, commonAnode }), 1001);
+      const display = next.result!.components.find((c) => c.componentId === 'display')!;
+      for (const id of RAW_DISPLAY_SEGMENTS) {
+        expect(display.branchCurrents![id]).toBeGreaterThan(0.012);
+        expect(display.branchCurrents![id]).toBeLessThan(0.014);
+        expect(display.branchBrightness![id]).toBe(100);
+      }
+      expect(display.stressState).toBe('normal');
+      expect(display.damageState).toBe('none');
+      expect(display.currentUtilizationPercent).toBeGreaterThan(60);
+      expect(display.currentUtilizationPercent).toBeLessThan(70);
+      expect(next.result!.diagnostics.map((d) => d.code)).toEqual(['circuit_ok']);
+    },
+  );
+
+  it('accepts an unlit segment held LOW while the common cathode is switched by a saturated NPN', () => {
+    const source =
+      'void setup(){' +
+      Array.from(
+        { length: 9 },
+        (_, i) =>
+          `pinMode(${i + 2},OUTPUT);digitalWrite(${i + 2},${i < 3 || i === 8 ? 'HIGH' : 'LOW'});`,
+      ).join('') +
+      '}void loop(){delay(100);}';
+    const d = arduinoSevenSegmentMatrix(1, source);
+    const next = through(
+      {
+        ...d,
+        components: d.components.map((c) => (c.id.startsWith('r-') ? { ...c, value: 220 } : c)),
+      },
+      1001,
+    );
+    const display = next.result!.components.find((c) => c.componentId === 'display-0')!;
+    expect(display.terminalVoltages['bottom-3']).toBeGreaterThan(0.2);
+    expect(display.branchCurrents!.a).toBeGreaterThan(0.011);
+    expect(display.branchCurrents!.g).toBe(0);
+    expect(display.stressState).toBe('normal');
+    expect(next.result!.diagnostics.map((d) => d.code)).toEqual(['circuit_ok']);
   });
 
   it('retains actual overcurrent and destructive branch diagnostics instead of cached success', () => {

@@ -284,12 +284,13 @@ export const SOURCE_DEVICE_MODEL: DeviceModel<SourceParameters, LinearDcObservat
     const currentUtilizationPercent =
       (Math.abs(currentAmp) / instance.parameters.continuousCurrentAmp) * 100;
     const [positive, negative] = physicalTerminalPair(instance.component);
+    const coin = instance.component.componentTypeId === 'battery-3v';
     const diagnostics: DeviceDiagnostic[] =
       currentUtilizationPercent > 100.000_001
         ? [
             {
               code: 'source_overload',
-              severity: 'error',
+              severity: coin ? 'warning' : 'error',
               message: `${instance.component.name ?? instance.component.id}: ток ${Math.abs(currentAmp).toFixed(3)} А превышает длительный предел ${instance.parameters.continuousCurrentAmp.toFixed(3)} А. Источник нагревается, а напряжение на клеммах проседает.`,
               suggestedAction: 'Уберите короткое замыкание или уменьшите нагрузку.',
             },
@@ -299,7 +300,10 @@ export const SOURCE_DEVICE_MODEL: DeviceModel<SourceParameters, LinearDcObservat
       current: currentAmp,
       power: Math.abs(currentAmp * operatingPoint.voltageDrop),
       currentUtilizationPercent,
-      stressState: stressFromPercent(currentUtilizationPercent, 80),
+      stressState:
+        coin && currentUtilizationPercent > 100.000_001
+          ? 'overcurrent'
+          : stressFromPercent(currentUtilizationPercent, 80),
       internalResistanceOhm: instance.parameters.internalResistanceOhm,
       internalPower: currentAmp * currentAmp * instance.parameters.internalResistanceOhm,
       voltageSag: Math.abs(currentAmp) * instance.parameters.internalResistanceOhm,

@@ -452,6 +452,7 @@ function defaults(componentId: string): {
         enbJumperInstalled: true,
         regulatorJumperInstalled: true,
         inputPullDowns: true,
+        lowDropoutRegulator: true,
       },
     };
   if (componentId === 'servo-motor') return { value: 0, unit: '', properties: {} };

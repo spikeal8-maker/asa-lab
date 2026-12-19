@@ -1,4 +1,5 @@
 import type { SimulationResult } from '@asa-lab/electronics';
+import type { ElectronicsTimedObservation } from '@asa-lab/electronics/engine';
 import type { SolveResult } from '../api';
 import type {
   ElectronicsSimulationWorkerResponse,
@@ -142,17 +143,29 @@ export function simulationFailureMessage(failure: SimulationFailure): Simulation
 }
 
 export function circuitStateMessage(
-  result: SolveResult | SimulationResult,
+  result: SolveResult | SimulationResult | ElectronicsTimedObservation,
   previous?: SimulationStatusMessage | null,
 ): SimulationStatusMessage | null {
-  if (!result.solved && result.status !== 'invalid') return null;
+  if (!result.solved && (!('status' in result) || result.status !== 'invalid')) return null;
   const diagnostic = result.solved
-    ? result.diagnostics.find(
+    ? (result.diagnostics.find((entry) => entry.code === 'component_failed') ??
+      result.diagnostics.find(
         (entry) => entry.severity === 'warning' && entry.code === 'l298n_logic_supply',
-      )
+      ) ??
+      result.diagnostics.find((entry) => entry.code === 'motor_overvoltage'))
     : result.diagnostics.find((entry) => entry.severity === 'error' && entry.code !== 'no_source');
   if (!diagnostic) return null;
   let text = diagnostic.message;
+  if (diagnostic.code === 'motor_overvoltage') {
+    const motor = result.components.find((c) => c.componentId === diagnostic.componentIds?.[0]);
+    // Avoid a new banner for every small change of terminal voltage during spin-up.
+    const limit = motor?.operatingVoltageMaxVolt;
+    if (limit && diagnostic.severity === 'warning')
+      text =
+        'Напряжение на двигателе выше ' +
+        String(limit).replace('.', ',') +
+        ' В. Уменьшите напряжение питания.';
+  }
   if (diagnostic.code === 'l298n_logic_supply') {
     const driver = result.components.find((c) => c.componentId === diagnostic.componentIds?.[0]);
     if (driver?.lit === false && driver.energized) {
@@ -163,7 +176,7 @@ export function circuitStateMessage(
           'L298N: при пуске просело питание. Попробуйте запустить моторы по очереди или уменьшить нагрузку.';
       else if (rail > 0 && rail < 4.5)
         text =
-          'L298N: на +5V меньше 4,5 В. Для отсека 4 × AA выберите «Свежие». Проверьте питание логики и 5V_EN.';
+          'L298N: на +5V меньше 4,5 В. Проверьте питание логики и 5V_EN. Для 4 × AA используйте LDO.';
     }
   }
   if (

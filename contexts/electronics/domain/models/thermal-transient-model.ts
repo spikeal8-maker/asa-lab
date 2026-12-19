@@ -93,6 +93,44 @@ const PROFILES = {
   },
 } as const satisfies Record<string, ThermalProfile>;
 
+// A CR2032 has no timed overcurrent cut-out. Its electrical model already
+// accounts for terminal sag and I²R loss. Estimate case temperature with a
+// lumped 3 J/K heat capacity (about 3 g) and 120 K/W to still air. These
+// are teaching estimates, not a measured discharge or safety profile.
+const COIN_CASE_KELVIN_PER_WATT = 120;
+const CR2032: ThermalProfile = {
+  ...PROFILES.source,
+  id: 'cr2032-internal-loss-thermal@1',
+  thermalTimeConstantSeconds: 3 * COIN_CASE_KELVIN_PER_WATT,
+  warningTemperatureCelsius: 45,
+  overheatTemperatureCelsius: 60,
+};
+
+function coinCellHeating(
+  result: ComponentResult,
+  initial: number,
+  seconds: number,
+): ThermalObservation {
+  const lossWatt =
+    result.internalPower ?? result.current ** 2 * (result.internalResistanceOhm ?? 0);
+  const equilibrium = CR2032.ambientCelsius + lossWatt * COIN_CASE_KELVIN_PER_WATT;
+  const temperatureCelsius =
+    initial + (equilibrium - initial) * -Math.expm1(-seconds / CR2032.thermalTimeConstantSeconds);
+  const loadRatio = (result.currentUtilizationPercent ?? 0) / 100;
+  return {
+    temperatureCelsius,
+    loadRatio,
+    accumulatedDamage: 0,
+    failed: false,
+    state:
+      temperatureCelsius >= CR2032.overheatTemperatureCelsius
+        ? 'overheated'
+        : temperatureCelsius >= CR2032.warningTemperatureCelsius || loadRatio > 1
+          ? 'warning'
+          : 'normal',
+  };
+}
+
 const strictThermalDefinitionsAreOriginal = captureDeviceModelDefinition([
   PROFILES.resistor,
   PROFILES.junction,
@@ -107,7 +145,7 @@ export function thermalProfileFor(component: SchematicComponent): ThermalProfile
   if (isElectrolyticCapacitor(component)) return PROFILES.capacitor;
   switch (component.kind) {
     case 'source':
-      return PROFILES.source;
+      return component.componentTypeId === 'battery-3v' ? CR2032 : PROFILES.source;
     case 'resistor':
       return PROFILES.resistor;
     case 'photoresistor':
@@ -173,6 +211,8 @@ export function advanceThermalState(
   previousAccumulatedDamage: number,
   stepSeconds: number,
 ): ThermalObservation {
+  if (profile.id === CR2032.id)
+    return coinCellHeating(result, previousTemperatureCelsius, stepSeconds);
   const loadRatio = electricalLoadRatio(result, profile);
   // Once the declared destructive load has been reached, a still larger
   // electrical ratio must not compress several seconds of physical damage
