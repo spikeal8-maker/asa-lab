@@ -7,6 +7,7 @@ import { FieldPanelIcon } from './FieldPanelIcon';
 import { RobotField } from './RobotField';
 import { RoboticsNumberField } from './RobotFieldEditor';
 import { lineInstrument } from './use-mechanical-playback';
+import { manipulatorJointLabels } from './studio-arm-model.js';
 import { studioArmConfig } from './studio-arm-config';
 import { StudioIcon } from './StudioIcon';
 import { StudioServo } from './StudioPanels';
@@ -88,6 +89,8 @@ export function StudioInstruments({ assembly, state, distance, field }: Instrume
     distance.status === 'ok' ? motorValue(distance.distanceMeters * 100, 1) + ' см' : '—';
   const lift = state.drive?.lift;
   const grip = state.grasp;
+  const pairs = state.drive?.axles ?? [state.drive];
+  const labels = arm ? manipulatorJointLabels(arm.kind) : [];
   const surfaces = useMemo(
     () =>
       !assembly
@@ -98,7 +101,13 @@ export function StudioInstruments({ assembly, state, distance, field }: Instrume
     [assembly, state.pose, field, id, state.chassis],
   );
   const status =
-    lift?.blocked || grip?.overload
+    lift?.blocked ||
+    grip?.overload ||
+    state.joints?.some((j) => j.blocked) ||
+    state.drive?.left.stalled ||
+    state.drive?.right.stalled ||
+    state.drive?.left.derated ||
+    state.drive?.right.derated
       ? 'Перегрузка'
       : lift?.carried || grip?.id
         ? motorValue((lift?.loadKg ?? grip?.massKg ?? 0) * 1000) + ' г'
@@ -144,6 +153,7 @@ export function StudioInstruments({ assembly, state, distance, field }: Instrume
               ×
             </button>
           </header>
+          <small>Механические величины рассчитаны по модели.</small>
           {hasRange && (
             <p>
               Дальномер <b>{range}</b>
@@ -166,12 +176,36 @@ export function StudioInstruments({ assembly, state, distance, field }: Instrume
           ))}
           {arm ? (
             <>
-              {arm.angles.map((v, i) => (
-                <p key={i}>
-                  Ось J{i + 1}
-                  <b>{motorValue(v, 1)}°</b>
-                </p>
-              ))}
+              {arm.angles.map((v, i) => {
+                const sample = state.joints?.[i];
+                return (
+                  <section key={i}>
+                    <p>
+                      J{i + 1} · {labels[i]}
+                      <b>{motorValue(sample?.degrees ?? v, 1)}°</b>
+                    </p>
+                    {sample && (
+                      <>
+                        <p>
+                          Цель · скорость
+                          <b>
+                            {motorValue(sample.target, 1)}° · {motorValue(sample.rate, 1)} °/с
+                          </b>
+                        </p>
+                        <p>
+                          Момент на валу<b>{motorValue(sample.torqueNm * 1000, 1)} мН·м</b>
+                        </p>
+                        <p>
+                          Мощность<b>{motorValue(sample.powerW, 2)} Вт</b>
+                        </p>
+                        {sample.limited && (
+                          <strong>{sample.blocked ? 'Перегрузка' : 'Предел привода'}</strong>
+                        )}
+                      </>
+                    )}
+                  </section>
+                );
+              })}
               {grip?.massKg ? (
                 <>
                   <p>
@@ -195,50 +229,64 @@ export function StudioInstruments({ assembly, state, distance, field }: Instrume
             </>
           ) : (
             <>
-              {(['left', 'right'] as const).map((side) => {
-                const left = side === 'left';
-                const m = state.drive?.[side];
-                if ((left ? rover?.parts?.motorLeft : rover?.parts?.motorRight) === null)
-                  return null;
-                return (
-                  <section key={side}>
-                    <p>
-                      {left ? 'Левый' : 'Правый'} двигатель
-                      <b>
-                        {motorValue(m?.rpm ?? (left ? state.leftRpm : state.rightRpm), 1)} об/мин
-                      </b>
-                    </p>
-                    {m && (
-                      <>
-                        <p>
-                          Угол поворота<b>{motorValue(m.turns * 360)}°</b>
-                        </p>
-                        <p>
-                          Момент на валу<b>{motorValue(m.torqueNm * 1000, 1)} мН·м</b>
-                        </p>
-                        <p>
-                          Мощность на валу<b>{motorValue(m.powerW, 3)} Вт</b>
-                        </p>
-                        {m.contact !== undefined && (
-                          <>
-                            <p>
-                              Нагрузка на колесо
-                              <b>{m.contact ? motorValue(m.loadN ?? 0, 2) + ' Н' : 'Нет опоры'}</b>
-                            </p>
-                            <p>
-                              Тяга / предел
-                              <b>
-                                {motorValue(m.forceN ?? 0, 2)} / {motorValue(m.tractionN ?? 0, 2)} Н
-                              </b>
-                            </p>
-                          </>
-                        )}
-                        {m.slipping && <strong>Пробуксовка</strong>}
-                      </>
-                    )}
-                  </section>
-                );
-              })}
+              {pairs.flatMap((pair, axle) =>
+                (['left', 'right'] as const).map((side) => {
+                  const left = side === 'left';
+                  const m = pair?.[side];
+                  if ((left ? rover?.parts?.motorLeft : rover?.parts?.motorRight) === null)
+                    return null;
+                  return (
+                    <section key={axle + side}>
+                      <p>
+                        {pairs.length > 1 ? 'Ось ' + (axle + 1) + ' · ' : ''}
+                        {left ? 'Левый' : 'Правый'} двигатель
+                        <b>
+                          {motorValue(m?.rpm ?? (left ? state.leftRpm : state.rightRpm), 1)} об/мин
+                        </b>
+                      </p>
+                      {m && (
+                        <>
+                          <p>
+                            Угол поворота<b>{motorValue(m.turns * 360)}°</b>
+                          </p>
+                          <p>
+                            Момент на валу<b>{motorValue(m.torqueNm * 1000, 1)} мН·м</b>
+                          </p>
+                          <p>
+                            Мощность на валу<b>{motorValue(m.powerW, 3)} Вт</b>
+                          </p>
+                          {m.contact !== undefined && (
+                            <>
+                              <p>
+                                Нагрузка на колесо
+                                <b>
+                                  {m.contact ? motorValue(m.loadN ?? 0, 2) + ' Н' : 'Нет опоры'}
+                                </b>
+                              </p>
+                              <p>
+                                Тяга / предел
+                                <b>
+                                  {motorValue(m.forceN ?? 0, 2)} / {motorValue(m.tractionN ?? 0, 2)}{' '}
+                                  Н
+                                </b>
+                              </p>
+                            </>
+                          )}
+                          <p>
+                            Работа на валу<b>{motorValue(m.workJ, 3)} Дж</b>
+                          </p>
+                          <p>
+                            Нагрузка мотора<b>{motorValue(m.utilization * 100, 1)}%</b>
+                          </p>
+                          {m.stalled && <strong>Вал заблокирован</strong>}
+                          {m.derated && <strong>Ограничение при нагреве</strong>}
+                          {m.slipping && <strong>Пробуксовка</strong>}
+                        </>
+                      )}
+                    </section>
+                  );
+                }),
+              )}
               {id === 'ev3' && (
                 <section>
                   <p>

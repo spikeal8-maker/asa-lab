@@ -1,4 +1,4 @@
-import { projectDrive } from './studio-dynamics';
+import { projectDrive, worldForDrivePack } from './studio-dynamics';
 import { parseElectronicsEngineDocument } from '@asa-lab/electronics/engine';
 import {
   studioHardwareError,
@@ -25,7 +25,11 @@ export interface RoboticsProject extends Omit<SharedRoboticsProject, 'circuit'> 
 
 /** The editor owns mutable circuit data; shared domain/API data stays readonly. */
 export function toRoboticsWebProject(project: SharedRoboticsProject): RoboticsProject {
-  return { ...project, circuit: structuredClone(project.circuit) as SchematicDocument };
+  const world =
+    project.schemaVersion === 3
+      ? worldForDrivePack(project.world, project.studioAssembly)
+      : project.world;
+  return { ...project, world, circuit: structuredClone(project.circuit) as SchematicDocument };
 }
 
 export const ROBOTICS_ARDUINO_SOURCE = `// ASA Lab: два мотора через FET, HC-SR04 и настоящее выполнение Arduino.

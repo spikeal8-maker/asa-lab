@@ -481,6 +481,33 @@
   overflow-wrap: anywhere;
 }
 
+.studio-axle-select {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  font-weight: 600;
+  min-width: 0;
+}
+.studio-axle-select select {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding-inline: 6px;
+  background: var(--studio-panel, #fff);
+  color: inherit;
+  border: 1px solid #b9c6db;
+  border-radius: 7px;
+  font: inherit;
+}
+.studio-axle-select small {
+  opacity: 0.8;
+  font-weight: 400;
+}
+@media (pointer: coarse) {
+  .studio-axle-select select {
+    min-height: 44px;
+  }
+}
 .studio-rover-assembly-options label:has(input[type='checkbox']) {
   display: flex;
   align-items: center;

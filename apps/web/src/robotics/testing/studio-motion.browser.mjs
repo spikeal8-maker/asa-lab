@@ -137,6 +137,21 @@ try {
     await nav('Робот');
     console.log('models', await model.locator('option').allTextContents());
     await model.selectOption('round');
+    await button('Сборка').click();
+    const axes = p.getByRole('combobox', { name: 'Ведущие оси' });
+    for (const count of [2, 3, 1]) {
+      await axes.selectOption(count === 1 ? '' : 'n20-' + count * 2 + 'wd');
+      await p
+        .locator(
+          'canvas[data-assembly-ready="true"][data-assembly-preset="round"][data-axles="' +
+            count +
+            '"]',
+        )
+        .first()
+        .waitFor();
+      assert.equal(await axes.inputValue(), count === 1 ? '' : 'n20-' + count * 2 + 'wd');
+    }
+    console.log('PASS N20 constructor changes driven axles and restores the stock chassis');
     await button('Переместить деталь').click();
     await p
       .locator('.studio-rover-slot-list')
@@ -162,6 +177,8 @@ try {
     await button('Копия сборки').click();
     await button('Создать').click();
     assert.equal(await model.inputValue(), 'custom-1');
+    await button('Сборка').click();
+    await axes.selectOption('n20-6wd');
     await p.locator('.studio-fittings summary').click();
     await button('Добавить крепёж').click();
     const x = p.getByRole('spinbutton', { name: 'X, мм' });
@@ -182,6 +199,9 @@ try {
       .waitFor();
     await nav('Робот');
     assert.equal(await model.inputValue(), 'custom-1');
+    await button('Сборка').click();
+    assert.equal(await axes.inputValue(), 'n20-6wd');
+    await p.locator('canvas[data-assembly-preset="round"][data-axles="3"]').first().waitFor();
     if (!(await p.locator('.studio-fittings[open]').count()))
       await p.locator('.studio-fittings summary').click();
     await p.getByRole('combobox', { name: 'Экземпляр крепежа' }).selectOption('m3-1');

@@ -3,6 +3,7 @@ export const roverSlots: Readonly<
   Record<'user' | 'round', Readonly<Record<string, readonly string[]>>>
 > = {
   user: {
+    drivePack: ['tt-4wd', 'tt-6wd'],
     chassis: ['chassis-user-platform-wide'],
     controller: ['controller-uno'],
     driver: ['driver-l298n'],
@@ -26,6 +27,7 @@ export const roverSlots: Readonly<
     breadboard: ['breadboard-mini170'],
   },
   round: {
+    drivePack: ['n20-4wd', 'n20-6wd'],
     chassis: ['chassis-round-160'],
     controller: ['controller-uno'],
     driver: ['driver-l298n'],

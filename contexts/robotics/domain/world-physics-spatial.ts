@@ -112,6 +112,10 @@ export function createSpatialPhysics(
         eq.maxForce *= scale;
         eq.minForce *= scale;
       }
+      if (driveModel.treads.size)
+        for (const c of world.contacts)
+          if (driveModel.treads.has(c.si) || driveModel.treads.has(c.sj))
+            c.setSpookParams(18000, 3, dt);
       return super.solve(dt, world);
     }
   }
@@ -357,6 +361,7 @@ export function createSpatialPhysics(
   const manipulator = arm ? armMechanism(engine, objects) : undefined;
   return {
     read: snapshot,
+    armReactions: () => manipulator?.reactions() ?? [],
     releaseIfSeparated: () => manipulator?.releaseIfSeparated() ?? false,
     setLift(angle: number) {
       if (model !== 'ev3' || !Number.isFinite(angle) || angle < 0 || angle > EV3_PARK)
@@ -440,10 +445,10 @@ export function createSpatialPhysics(
         held?.joint.limit(4, dt);
         manipulator?.limit(hand?.force ?? 0, dt);
         engine.step(dt);
+        manipulator?.sample(1 / n);
         if (model)
           drive = {
-            left: observe(0, dt),
-            right: observe(1, dt),
+            ...observe(dt),
             ...(fork ? { lift: fork } : {}),
           };
         for (const spec of balls) {
