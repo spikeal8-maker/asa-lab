@@ -525,6 +525,33 @@
     text-overflow: ellipsis;
   }
 }
+.arduino-code-panel .arduino-palette-toggle[aria-expanded='true'] {
+  background: #0879a8;
+  border-color: #0879a8;
+  color: white;
+}
+.arduino-mode-short {
+  display: none;
+}
+@container code-panel (max-width: 400px) {
+  .workbench-shell .arduino-code-panel .mode-blocks-text .arduino-mode-name {
+    display: none;
+  }
+  .workbench-shell .arduino-code-panel .mode-blocks-text .arduino-mode-short {
+    display: inline;
+  }
+  .workbench-shell .arduino-code-panel .arduino-code-toolbar.mode-blocks-text {
+    gap: 2px;
+    padding-inline: 4px;
+  }
+  .workbench-shell .arduino-code-toolbar.mode-blocks-text .arduino-mode-menu {
+    flex-basis: 70px;
+  }
+  .workbench-shell .arduino-code-toolbar.mode-blocks-text .arduino-mode-menu summary,
+  .workbench-shell .arduino-code-toolbar.mode-blocks-text .arduino-palette-toggle {
+    padding-inline: 4px;
+  }
+}
 @container code-panel (max-width:359px) {
   .workbench-shell .arduino-serial-title .arduino-serial-status {
     display: none;

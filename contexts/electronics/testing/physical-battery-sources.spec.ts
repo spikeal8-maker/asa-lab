@@ -55,6 +55,32 @@ it.each(cases)(
     if (type !== 'battery-3v') expect(pack.temperatureCelsius).toBeGreaterThan(25);
   },
 );
+it('reports a direct AA short once and keeps the internal loss and heating active', () => {
+  const holder = cases.find(([id]) => id === 'battery-holder-aa-2')!;
+  const doc = series([holder], 1);
+  const result = analyseCircuit(
+    {
+      ...doc,
+      components: [doc.components[0]!],
+      connections: [
+        {
+          id: 'short',
+          from: { componentId: 'cell0', terminal: 'BAT+' },
+          to: { componentId: 'cell0', terminal: 'BAT-' },
+        },
+      ],
+    },
+    { simulationTimeMs: 3000 },
+  );
+  expect(result.diagnostics.filter((d) => d.code === 'short_circuit')).toHaveLength(1);
+  expect(result.diagnostics.map((d) => d.code)).toContain('source_overload');
+  const pack = result.components[0]!;
+  expect(pack.sourceOperatingMode).toBe('delivering');
+  expect(pack.current).toBeCloseTo(3 / 0.45, 6);
+  expect(pack.internalPower).toBeCloseTo(20, 6);
+  expect(pack.temperatureCelsius).toBeGreaterThan(25);
+  expect(pack.deviceHealth).toBe('warning');
+});
 it('adds the voltage and internal resistance of a 2+3 AA series chain', () => {
   const holders = cases.filter(([id]) => id.endsWith('aa-2') || id.endsWith('aa-3'));
   const a = analyseCircuit(series(holders, 10), { simulationTimeMs: 2500 });

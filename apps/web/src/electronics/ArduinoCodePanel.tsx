@@ -1544,8 +1544,13 @@ export function ArduinoCodePanel({
       <header className={`arduino-code-toolbar mode-${program.mode}`}>
         {/* Keep this popover outside the scrolling tools so its menu is not clipped. */}
         <details className="arduino-mode-menu" ref={modeMenuRef}>
-          <summary>
-            <span>{MODE_LABELS[program.mode]}</span>
+          <summary aria-label={MODE_LABELS[program.mode]}>
+            <span className="arduino-mode-name">{MODE_LABELS[program.mode]}</span>
+            {program.mode === 'blocks-text' && (
+              <span className="arduino-mode-short" aria-hidden="true">
+                Блоки+
+              </span>
+            )}
             <ChevronDown />
           </summary>
           <div className="arduino-mode-popover">
@@ -1573,9 +1578,11 @@ export function ArduinoCodePanel({
               type="button"
               className="arduino-palette-toggle"
               aria-expanded={showPalette}
+              aria-label={showPalette ? 'Скрыть палитру' : 'Палитра'}
+              title={showPalette ? 'Скрыть палитру' : 'Показать палитру'}
               onClick={() => setPaletteVisible(!showPalette)}
             >
-              {showPalette ? 'Скрыть палитру' : 'Палитра'}
+              Палитра
             </button>
           ) : null}
           {program.mode !== 'blocks' ? (

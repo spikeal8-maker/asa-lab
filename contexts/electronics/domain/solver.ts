@@ -5739,12 +5739,14 @@ function solveElectricalStep(
         severity: 'error',
         message: `${source.name ?? source.id}: КЗ, ${formatReferenceMilliamp(deliveredCurrent)}.`,
         componentIds: [source.id],
+        suggestedAction: 'Уберите прямое соединение между клеммами источника.',
       });
     }
   }
   const highCurrentSourceIds = sources
     .filter(
       (source) =>
+        !directlyShortedSourceIds.has(source.id) &&
         source.componentTypeId !== 'regulated-power-supply' &&
         Math.abs(sourceCurrents.get(source.id) ?? 0) > SHORT_CIRCUIT_CURRENT_A,
     )
