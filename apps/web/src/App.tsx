@@ -40,6 +40,9 @@ const JoinClassPage = lazy(() =>
 import { studentSessionPayload } from './creator-portal/student-session';
 import type { OwnProgressActor } from './creator-portal/personal-progress';
 import type { PublicIntent } from './pages/PublicEntryPage';
+import { clearGuestSession } from './guest/guestTransfer';
+import { guestDestination, hasGuestTransfer } from './guest/entry';
+const GuestResume = lazy(() => import('./guest/GuestResume'));
 const PublicEntryPage = lazy(() =>
   import('./pages/PublicEntryPage').then((module) => ({ default: module.PublicEntryPage })),
 );
@@ -200,6 +203,10 @@ function publicViewFromHash(): PublicView {
   const path = window.location.hash.replace(/^#/, '').split('?')[0] ?? '';
   return PUBLIC_ROUTES.find((route) => route.path === path)?.view ?? { kind: 'entry' };
 }
+
+const guestLabEnabled =
+  (import.meta as ImportMeta & { env?: { VITE_ASA_GUEST_LAB?: string } }).env
+    ?.VITE_ASA_GUEST_LAB !== '0';
 
 export function App(): JSX.Element {
   const [session, setSession] = useState<SessionState>({ kind: 'checking' });
@@ -584,6 +591,7 @@ export function App(): JSX.Element {
   useEffect(
     () =>
       onSessionLoggedOut(() => {
+        clearGuestSession();
         setSession({ kind: 'anonymous' });
         setAdminAccess({ kind: 'idle' });
         setPublicViewState({ kind: 'entry' });
@@ -1110,6 +1118,11 @@ export function App(): JSX.Element {
         onBack={() => setPublicView({ kind: 'sign-in' })}
       >
         <PublicEntryPage
+          guestDestination={
+            !pendingTeacherInvite && !isMaxLaunchLocation()
+              ? guestDestination(window.location, guestLabEnabled)
+              : null
+          }
           onChoose={(intent: PublicIntent) => {
             if (intent === 'sign-up') setPublicView({ kind: 'sign-up' });
             else if (intent === 'class-code') setPublicView({ kind: 'join-class' });
@@ -1240,6 +1253,7 @@ export function App(): JSX.Element {
       onSessionChanged={(updated) => setSession({ kind: 'authenticated', session: updated })}
       onWorkspaceChanged={() => applyView({ kind: 'home' })}
       onLoggedOut={() => {
+        clearGuestSession();
         setSession({ kind: 'anonymous' });
         if (isPublicProjectView(view)) setPublicViewState({ kind: 'entry' });
         else setPublicView({ kind: 'entry' });
@@ -1354,6 +1368,23 @@ export function App(): JSX.Element {
               Перейти к содержанию
             </a>
             {renderPortalHeader(active)}
+            {!adminRoute && accountIdentity && view.kind === 'home' && hasGuestTransfer() ? (
+              <Suspense fallback={null}>
+                <GuestResume
+                  key={accountIdentity}
+                  accountId={accountIdentity}
+                  onOpenProject={(projectId) =>
+                    setView({
+                      kind: 'editor',
+                      projectId,
+                      moduleKey: 'robotics',
+                      returnTo: { kind: 'home' },
+                    })
+                  }
+                  onOpenAI={() => setView({ kind: 'ai' })}
+                />
+              </Suspense>
+            ) : null}
             {adminRoute ? (
               <Suspense
                 fallback={
@@ -1466,7 +1497,7 @@ export function App(): JSX.Element {
                     onOpenWork={(projectId) => setView({ kind: 'gallery-work', projectId })}
                   />
                 ) : null}
-                {view.kind === 'ai' ? <AiChatWorkspace /> : null}
+                {view.kind === 'ai' ? <AiChatWorkspace accountId={accountIdentity} /> : null}
                 {view.kind === 'learning' ? (
                   <LearningPage
                     seat={session.kind === 'student' ? session.session : null}

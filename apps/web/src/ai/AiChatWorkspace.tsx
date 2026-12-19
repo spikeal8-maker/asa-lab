@@ -9,7 +9,7 @@ interface ScopeList {
 }
 /** Remount the complete conversation state when the selected owner changes.
  * Drafts, pagination, retry IDs and streams never migrate between owners. */
-export function AiChatWorkspace() {
+export function AiChatWorkspace({ accountId = null }: { accountId?: string | null } = {}) {
   const [scopes, setScopes] = useState<ScopeList | null>(null);
   const [selected, setSelected] = useState('');
   const [error, setError] = useState('');
@@ -81,7 +81,8 @@ export function AiChatWorkspace() {
     ) : null;
   return (
     <AiChatPage
-      key={selected}
+      key={JSON.stringify([accountId, selected])}
+      accountId={accountId}
       {...(current ? { seatId: current.seatId } : {})}
       scopeControl={scopeControl}
     />

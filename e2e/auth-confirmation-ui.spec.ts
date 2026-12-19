@@ -665,6 +665,30 @@ test('organization sign-in keeps the entered password masked by default', async 
 });
 
 for (const width of [1440, 1024, 390, 320]) {
+  test(`guest workshop keeps sign-in, registration and TT available at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: width < 600 ? 720 : 900 });
+    await fixture(page);
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Есть идея? Собери её.' })).toBeVisible();
+    await expect(page.locator('#start')).toBeVisible();
+    const login = page.locator('#guestSignIn');
+    const register = page.locator('#guestSignUp');
+    await expect(login).toBeInViewport();
+    await expect(register).toBeInViewport();
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      .toBe(true);
+    await login.press('Enter');
+    await expect(page).toHaveURL(/#\/sign-in$/);
+    await expect(page.locator('input[type=password]').first()).toBeVisible();
+    await page.goto('/');
+    await register.click();
+    await expect(page).toHaveURL(/#\/sign-up$/);
+    await expect(page.locator('input[type=email]').first()).toBeVisible();
+  });
+
   test(`public landing keeps direct account entry without opening the menu at ${width}px`, async ({
     page,
   }) => {

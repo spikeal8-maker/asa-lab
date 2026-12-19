@@ -1,0 +1,21 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 84" fill="none">
+<defs>
+ <linearGradient id="frame" x2=".66" y2="1"><stop offset="0" stop-color="#84DBFA"/><stop offset=".45" stop-color="#1B9CE0"/><stop offset="1" stop-color="#0877B3"/></linearGradient>
+ <linearGradient id="screen" x2=".3" y2="1"><stop offset="0" stop-color="#2183DC"/><stop offset=".6" stop-color="#2456D6"/><stop offset="1" stop-color="#0B409D"/></linearGradient>
+ <radialGradient cx="50%" cy="50%" r="50%" fx="50%" fy="50%" id="shadow"><stop offset="0" stop-color="#0B3558" stop-opacity=".34"/><stop offset="1" stop-color="#0877B3" stop-opacity="0"/></radialGradient>
+</defs>
+<ellipse cx="49" cy="70" rx="43" ry="10" fill="url(#shadow)" transform="rotate(7 49 70)"/>
+<path d="M10 13q0-7 11-9l61 10q7 1 7 8v44q0 9-12 10L15 63Z" fill="#075790"/>
+<path d="M10 14q0-8 11-10l61 10q5 1 6 5l-7 6Z" fill="url(#frame)"/>
+<g transform="matrix(1 .17 0 1 9 6)">
+<rect x="0" y="0" width="74" height="57" rx="6" fill="url(#screen)" stroke="#075790"/>
+<path d="M.5 11V6a5.5 5.5 0 0 1 5.5-5.5h62q5.5 0 5.5 5.5v5Z" fill="url(#frame)"/>
+<path d="M.7 6q0-5 5.5-5h61" stroke="#BAE7FF" stroke-width="1"/>
+<path d="M1 11h72" stroke="#A7E6FC" stroke-opacity=".6"/>
+<circle cx="7" cy="6" r="2" fill="#F2A51A"/><circle cx="13.8" cy="6" r="2" fill="#FFF"/><circle cx="20.6" cy="6" r="2" fill="#C5DFEF"/>
+<path d="M56 6h10" stroke="white" stroke-linecap="round" stroke-width="1.8"/>
+<g stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
+<path d="m24 26-11 10 11 9m26-19 11 10-11 9M42 22 32 49" stroke="#0B3558" opacity=".52"/>
+<path d="m24 24-11 10 11 9m26-19 11 10-11 9" stroke="#FFF"/><path d="M42 20 32 47" stroke="#FFBE37"/>
+</g></g>
+</svg>

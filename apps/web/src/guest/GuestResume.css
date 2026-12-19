@@ -1,0 +1,81 @@
+.asa-guest-resume.portal-content {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+  box-sizing: border-box;
+  margin-block: 1rem 0;
+  padding: clamp(1rem, 2vw, 1.5rem);
+  background: #edf7fc;
+  color: #0b3558;
+  border: 1px solid #c5dfef;
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+.asa-guest-resume h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  line-height: 1.35;
+}
+.asa-guest-resume p {
+  max-width: 62ch;
+  margin: 0.35rem 0 0;
+  font-size: 0.96rem;
+  line-height: 1.5;
+}
+.asa-guest-resume [role='alert'] {
+  color: #b3261e;
+}
+.asa-guest-quote {
+  white-space: pre-wrap;
+  max-height: 8rem;
+  overflow: auto;
+}
+.asa-guest-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.asa-guest-actions :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 0.65rem 0.9rem;
+  min-height: 44px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: #0b3558;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+}
+.asa-guest-actions .asa-guest-primary {
+  color: white;
+  background: #0877b3;
+}
+.asa-guest-actions :is(button, a):hover {
+  border-color: #0b3558;
+}
+.asa-guest-actions :is(button, a):focus-visible {
+  outline: 3px solid #0877b3;
+  outline-offset: 3px;
+}
+.asa-guest-actions button:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+@media (max-width: 52rem) {
+  .asa-guest-resume {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .asa-guest-actions :is(button, a) {
+    flex: 1 0 auto;
+    max-width: 100%;
+  }
+}

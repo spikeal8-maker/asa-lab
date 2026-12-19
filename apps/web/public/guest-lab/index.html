@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ASA Lab — Есть идея? Собери её.</title>
+<meta name="description" content="Запускай роботов, пиши код, собирай схемы и создавай 3D-модели в браузере. Шесть мастерских ASA Lab доступны для пробы без регистрации.">
+<link rel="canonical" href="/"><link rel="icon" href="mark.svg">
+<link rel="preload" as="font" href="Inter_700Bold.woff" type="font/woff" crossorigin>
+<link rel="stylesheet" href="home.css"></head>
+<body id="home"><a class="skip" href="#top">Перейти к мастерским</a>
+<svg width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M5 4c0-1.6 1.4-2.6 2.8-1.8l13 8.1a2 2 0 0 1 0 3.4l-13 8.1C6.4 22.6 5 21.6 5 20z"/></symbol>
+<symbol id="i-cube" viewBox="0 0 24 24"><path d="m12 2 9.2 5.2v9.6L12 22l-9.2-5.2V7.2zM3 7l9 5 9-5m-9 5v10M7.5 4.7l9.1 5v5"/></symbol>
+<symbol id="i-code" viewBox="0 0 24 24"><path d="m6 6-5 6 5 6m12-12 5 6-5 6M15 3 9 21"/></symbol>
+<symbol id="i-robot" viewBox="0 0 24 24"><rect x="3" y="6.7" width="18" height="13.8" rx="4.6"/><path d="M12 6V2H9m-1 9v2m8-2v2m-6 4h4M1 12v3m22-3v3"/></symbol>
+<symbol id="i-electro" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3.5"/><path d="M8 1v4m4-4v4m4-4v4M8 19v4m4-4v4m4-4v4M1 8h4m-4 4h4m-4 4h4m14 0h4m-4-4h4m-4-4h4"/><rect x="9" y="9" width="6" height="6" rx="1.2"/></symbol>
+<symbol id="i-games" viewBox="0 0 24 24"><path d="M9 6c-4-2-6.2.6-7.3 6.4-1.7 8.8 1.8 9.8 6.6 4.1h7.4c4.8 5.7 8.3 4.7 6.6-4.1C21.2 6.6 19 4 15 6Z"/><path d="M5 11.5h5m-2.5-2.5v5m7.5-1h.1m3-3h.1" stroke-width="2.2"/></symbol>
+<symbol id="i-ai" viewBox="0 0 24 24"><path d="M10 2c-.7 6.5-2.5 8.9-9 10 6.5.8 8.4 3.2 9 10 .9-6.8 2.4-9.2 9-10-6.6-1.1-8.1-3.5-9-10ZM19 1v6m-3-3h6m-2 12v5m-2.5-2.5h5"/></symbol>
+<symbol id="i-field" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="3"/><path d="M12 3v18M2 8h4v8H2m20 0h-4V8h4"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-study" viewBox="0 0 24 24"><path d="m1 9 11-5 11 5-11 5zM5 11v6q7 5 14 0v-6m4-2v7"/></symbol>
+<symbol id="i-focus" viewBox="0 0 24 24"><path d="M9 3H3v6M15 3h6v6M3 15v6h6m6 0h6v-6"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M1 12q11-17 22 0-11 17-22 0Z"/><circle cx="12" cy="12" r="3.6"/></symbol>
+<symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 5v6h6M3 11a9 9 0 1 1 2 7"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14m0-14L5 19"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><path stroke-width="4" d="M8 5v14m8-14v14"/></symbol>
+<symbol viewBox="0 0 24 24" id="i-down"><path d="m5 8 7 7 7-7"/></symbol><symbol viewBox="0 0 24 24" id="i-menu"><path d="M3 5h18M3 12h18M3 19h18"/></symbol><symbol viewBox="0 0 24 24" id="i-plus"><path d="M12 4v16M4 12h16"/></symbol><symbol viewBox="0 0 24 24" id="i-minus"><path d="M4 12h16"/></symbol><symbol viewBox="0 0 24 24" id="i-rotate"><path d="M8 7C-2 8-1 16 11 16h1m-4-4 4 4-4 4m8-13c7 1 9 6 2 8M12 3v7"/></symbol><symbol viewBox="0 0 24 24" id="i-layers"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol><symbol id="i-hint" viewBox="0 0 24 24"><path d="M9 18h6m-5 4h4M9 15C9 12 5 13 5 8a7 7 0 0 1 14 0c0 5-4 4-4 7"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 3v12m-5-5 5 5 5-5"/></symbol>
+<symbol id="i-link" viewBox="0 0 24 24"><path d="M6 18 18 6H7m11 0v11"/></symbol><symbol id="i-saved" viewBox="0 0 24 24"><path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zm0 5h20"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M8 12l3 3 5-6"/></symbol>
+<symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="3" width="7" height="7" rx="1.3"/><rect x="3" y="14" width="7" height="7" rx="1.3"/><rect x="14" y="14" width="7" height="7" rx="1.3"/></symbol>
+<symbol id="i-chess" viewBox="0 0 24 24"><path d="M5 19h14l1 3H4zM7 19c0-4 6-5 5-9l-5 3-3-2 5-7V2l4 2c7 2 3 12 5 15"/><path d="M10 7h.1"/></symbol>
+</defs></svg><header><div class="wrap bar">
+<a href="#home" class="brand" aria-label="ASA Lab"><img src="mark.svg" width="45" height="45" alt="">ASA Lab</a>
+<nav aria-label="Главное меню" id="navigation">
+<div class="drop"><button id="dirs" aria-expanded="false" aria-controls="dirList">Мастерские <svg class="ico" aria-hidden="true"><use href="#i-down"/></svg></button><div id="dirList" hidden><button data-lab="robot" ><img alt="" src="robot.svg" width="100" height="84"><span>Робототехника</span></button>
+<button data-lab="electro" ><img alt="" src="electro.svg" width="100" height="84"><span>Электроника</span></button>
+<button data-lab="code" ><img alt="" src="code.svg" width="100" height="84"><span>Программирование</span></button>
+<button data-lab="cad" ><img alt="" src="cad.svg" width="100" height="84"><span>3D-моделирование</span></button>
+<button data-lab="ai" ><img alt="" src="ai.svg" width="100" height="84"><span>Нейросети</span></button>
+<button data-lab="games" ><img alt="" src="games.svg" width="100" height="84"><span>Игры</span></button></div></div>
+<a href="#story">Как это работает</a><a href="#projects">Проекты</a><a href="#about">Об авторе</a>
+<button class="openFiles"><svg class="ico" aria-hidden="true"><use href="#i-folder"/></svg>Черновики</button></nav>
+<div class="enter public-home-header-actions"><button type="button" id="guestSignIn">Войти</button><button type="button" id="guestSignUp" class="btn main public-home-button-primary" aria-label="Создать аккаунт"><span class="regFull">Создать аккаунт</span><span class="regSmall">Регистрация</span></button></div>
+<button id="menu" aria-label="Меню" aria-expanded="false" aria-controls="navigation"><svg class="ico" aria-hidden="true"><use href="#i-menu"/></svg></button>
+</div></header>
+<main>
+<section id="top" aria-label="Мастерские ASA Lab"><div class="wrap leadRow" tabindex="-1">
+<div id="welcome" class="intro">
+<div class="overline"><i></i><span id="domain">Робототехника</span></div>
+<h1 aria-label="Есть идея? Собери её.">Есть идея?<br><span>Собери её.<svg viewBox="0 0 376 23" aria-hidden="true" preserveAspectRatio="none"><path d="M3 17C74 3 253 -5 372 9Q230 3 6 21Z" fill="#F2A51A"/><path d="M56 20Q193 -1 336 13" fill="none" stroke="#F2A51A" stroke-linecap="round" stroke-width="3"/></svg></span></h1>
+<p id="pitch">Запусти робота, собери схему или напиши свою игру. Всё в одном окне браузера.</p>
+</div><div id="buildUI" class="intro" hidden>
+<div class="assembly-nav"><button id="buildSave"><svg class="ico" aria-hidden="true"><use href="#i-saved"/></svg>Сохранить</button><button class="cancel" id="buildCancel"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg> Выйти из сборки</button></div>
+<div class="buildline">Сборка TT <b id="buildCount"></b></div>
+<h2 class="sectionTitle" id="buildTitle" aria-live="polite"></h2>
+<p id="instruct"></p>
+<div class="tray"><button class="buildPart"><img draggable="false" data-src="controller.png" alt=""><span>Arduino</span></button><button class="buildPart"><img draggable="false" data-src="breadboard.png" alt=""><span>Макетка</span></button><button class="buildPart"><img draggable="false" data-src="sensor.png" alt=""><span>Дальномер</span></button></div>
+<div class="actions"><button id="goRoute" class="btn main"  hidden><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg> Запустить</button><button id="retryBuild" hidden class="cancel"><svg class="ico" aria-hidden="true"><use href="#i-reset"/></svg> Собрать ещё раз</button></div>
+</div>
+<div id="stage" role="group" aria-label="Трёхмерная модель робота TT">
+<img alt="" id="poster" width="998" height="775" fetchpriority="high"><canvas id="surface" aria-hidden="true"></canvas><canvas id="machine" tabindex="0" aria-label="Модель робота TT. Вращай мышью, пальцем или стрелками. Пробел разбирает модель. Клавиши плюс и минус меняют масштаб."></canvas>
+<svg class="leaders" aria-hidden="true"><g class="leader"><path/><g><circle r="9" fill="#0877B343"/><circle r="5" fill="#0877B3" stroke="white" stroke-width="2.4"/></g></g><g class="leader"><path/><g><circle r="9" fill="#0877B343"/><circle r="5" fill="#0877B3" stroke="white" stroke-width="2.4"/></g></g></svg>
+<button class="call near" data-name="sensor">Дальномер</button><button class="call far" data-name="controller">Arduino Uno</button>
+<svg class="trio" viewBox="-50 -50 100 100" aria-hidden="true"><g class="axis" color="#B3261E"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><text fill="currentColor" text-anchor="middle" y="5">X</text></g><g class="axis" color="#087FA4"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><text fill="currentColor" text-anchor="middle" y="5">Y</text></g><g class="axis" color="#2456D6"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><text fill="currentColor" text-anchor="middle" y="5">Z</text></g><circle r="4" fill="#0B3558"/></svg>
+<div id="inspect" hidden></div>
+<div id="popover" hidden><button id="pop-close" aria-label="Закрыть описание"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button><strong></strong><p></p><button id="part-action" hidden></button></div>
+<button id="mount" aria-label="Установить" hidden><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button>
+<button id="bigExit" hidden><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg> Свернуть</button>
+<div class="tools">
+<button id="closer" aria-label="Приблизить" title="Приблизить"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button><button id="further" aria-label="Отдалить" title="Отдалить"><svg class="ico" aria-hidden="true"><use href="#i-minus"/></svg></button><button id="invert" aria-pressed="false" aria-label="Изменить направление вращения" title="Изменить направление вращения"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h16l-4-4M20 16H4l4 4"/></svg></button><button id="homeView" aria-label="Сбросить вид" title="Сбросить вид"><svg class="ico" aria-hidden="true"><use href="#i-reset"/></svg></button><button id="stageMax" title="Во весь экран" aria-label="Во весь экран" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#i-focus"/></svg></button>
+</div>
+<div class="turnHint"><svg class="ico" aria-hidden="true"><use href="#i-rotate"/></svg> <span>Потяни, чтобы повернуть</span></div><div class="centerTools"><button id="orbit" aria-pressed="false" title="Автоматическое вращение"><svg class="ico" aria-hidden="true"><use href="#i-rotate"/></svg> <span>Вращать</span></button><button id="split" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#i-layers"/></svg> <span>Разобрать</span></button></div>
+</div>
+<button id="autoCard" type="button" hidden></button>
+<div id="busy" role="status" hidden>Открываем мастерскую…</div>
+<div id="workbar" hidden>
+<button id="leaveLab" title="К обзору мастерских" aria-label="К обзору мастерских"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
+<button id="currentLab" aria-expanded="false" aria-controls="labs"><svg class="ico" aria-hidden="true"><use href="#i-grid"/></svg><span></span><svg class="ico" aria-hidden="true"><use href="#i-down"/></svg></button>
+<div class="rightTools"><button id="lastLab" hidden></button><button id="save" aria-label="Сохранить черновик" title="Сохранить черновик"><svg class="ico" aria-hidden="true"><use href="#i-saved"/></svg><span>Сохранить</span></button>
+<button id="more" title="На весь экран" aria-label="На весь экран"><svg class="ico" aria-hidden="true"><use href="#i-focus"/></svg></button></div></div>
+<div id="task" hidden><h2 tabindex="-1"></h2><p></p></div>
+<div class="dock" hidden tabindex="-1" role="region" aria-label="Рабочая область" aria-describedby="maxTitle"><div class="maxbar"><b id="maxTitle"></b><button id="saveMax"><svg class="ico" aria-hidden="true"><use href="#i-saved"/></svg>Сохранить</button><button id="exitMax" aria-label="Свернуть"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg><span>Свернуть</span></button></div>
+<div id="demo-robot" class="panel" role="region" aria-label="Робототехника" hidden></div>
+<div id="demo-electro" class="panel" role="region" aria-label="Электроника" hidden></div>
+<div id="demo-code" class="panel" role="region" aria-label="Программирование" hidden></div>
+<div id="demo-cad" class="panel" role="region" aria-label="3D и CAD" hidden></div>
+<div id="demo-ai" class="panel" role="region" aria-label="Нейросети" hidden></div>
+<div id="demo-games" class="panel" role="region" aria-label="Игры" hidden></div>
+</div>
+<div id="controls"><div class="actions"><button class="btn main" id="previewGo" hidden></button><button class="btn main" id="start"><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg>Запустить робота</button><button class="btn alt" id="build"><svg class="ico" aria-hidden="true"><use href="#i-cube"/></svg>Собрать по шагам</button></div>
+<div class="under"><button id="resumeLast" hidden></button><span id="free"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Можно начать без регистрации</span></div></div>
+<div id="labs"><button id="allMobile" hidden><svg class="ico" aria-hidden="true"><use href="#i-grid"/></svg> <span>Все мастерские</span><svg class="ico" aria-hidden="true"><use href="#i-down"/></svg></button><div class="shelf" role="group" aria-label="Выбрать мастерскую"><button data-lab="robot" class="mod" aria-label="Робототехника" aria-pressed="true" id="lab-robot"><img alt="" src="robot.svg" width="100" height="84"><svg class="ico" aria-hidden="true"><use href="#i-robot"/></svg><span>Робототехника</span><b>Робот</b><small>Собери робота</small></button><button data-lab="electro" class="mod" aria-label="Электроника" aria-pressed="false" id="lab-electro"><img alt="" src="electro.svg" width="100" height="84"><svg class="ico" aria-hidden="true"><use href="#i-electro"/></svg><span>Электроника</span><b>Схемы</b><small>Зажги светодиод</small></button><button data-lab="code" class="mod" aria-label="Программирование" aria-pressed="false" id="lab-code"><img alt="" src="code.svg" width="100" height="84"><svg class="ico" aria-hidden="true"><use href="#i-code"/></svg><span>Программирование</span><b>Код</b><small>Напиши игру</small></button><button data-lab="cad" class="mod" aria-label="3D и CAD" aria-pressed="false" id="lab-cad"><img alt="" src="cad.svg" width="100" height="84"><svg class="ico" aria-hidden="true"><use href="#i-cube"/></svg><span>3D и CAD</span><b>3D и CAD</b><small>Создай деталь</small></button><button data-lab="ai" class="mod" aria-label="Нейросети" aria-pressed="false" id="lab-ai"><img alt="" src="ai.svg" width="100" height="84"><svg class="ico" aria-hidden="true"><use href="#i-ai"/></svg><span>Нейросети</span><b>Нейросети</b><small>Придумай сюжет</small></button><button data-lab="games" class="mod" aria-label="Игры" aria-pressed="false" id="lab-games"><img alt="" src="games.svg" width="100" height="84"><svg class="ico" aria-hidden="true"><use href="#i-chess"/></svg><span>Игры</span><b>Игры</b><small>Поставь мат</small></button></div>
+<button id="cycle" title="Остановить автопоказ" aria-label="Остановить автопоказ"><svg class="ico" aria-hidden="true"><use href="#i-pause"/></svg><span>Автопоказ</span></button></div></div></section>
+<dialog id="vault"><button class="closeX" aria-label="Закрыть окно">×</button><small>ASA LAB</small><h2>Мои черновики</h2><p id="summary"></p>
+<div class="actions"><button id="commit" class="btn main">Сохранить на устройстве</button><button id="export" class="btn alt"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg>Скачать файл</button></div>
+<div id="saved" role="status"></div><div id="items"></div><button id="import">Открыть файл проекта</button><input type="file" hidden id="file" accept=".json,application/json">
+<p>Черновики хранятся в этом браузере. Чтобы продолжить на другом устройстве, скачай файл и открой его в этой мастерской.</p>
+<a id="vaultAccount" class="btn main" href="/#/sign-up">Создать аккаунт ASA Lab</a></dialog>
+<div id="lower">
+<section id="storyHook" aria-label="От идеи до робота"></section>
+<section id="projectHook" aria-label="Проекты сообщества"></section>
+<section id="galleryHook" aria-label="Рабочие интерфейсы"></section>
+</div>
+<section id="about"><div class="wrap bio">
+<img data-near="alikin-business.webp" width="1254" height="1254" loading="lazy" alt="Александр Аликин, основатель ASA Lab">
+<div><span class="legend">Автор и разработчик ASA Lab</span>
+<h2 class="sectionTitle">Александр Аликин</h2>
+<p>Я разрабатываю роботов и программное обеспечение. Помогаю командам пройти путь от исследовательской задачи до прототипа, который можно испытать.</p>
+<p>Один из моих проектов — колёсный робот TT. В ASA Lab можно разобрать его цифровую модель, изменить диаметр колёс и проверить, как это повлияет на время заезда.</p>
+<p class="myname"><b>ASA</b> — мои инициалы, Александр Сергеевич Аликин. <b>Lab</b> — лаборатория, где каждый может проверить свою идею.</p>
+<button class="authorCase" data-launch="robot" data-view="assembly">Собрать TT по шагам</button><div class="contacts"><a class="btn main" aria-label="Обсудить проект с Александром ВКонтакте" href="https://vk.ru/spikeal.site">Обсудить проект в VK</a><a href="https://www.youtube.com/@AlexanderAlikin">YouTube</a><a href="https://github.com/spikeal8-maker">Исходный код · AGPL-3.0</a></div>
+</div></div>
+</section><section class="wrap endcap"><div><h2 class="sectionTitle">С чего начнём?</h2><p>Попробуй мастерскую без регистрации. Сохрани черновик в браузере и возвращайся к нему в любое время.</p><button class="openFiles">Мои черновики</button></div><a class="btn main" href="/#/sign-up">Создать аккаунт</a></section>
+<footer class="foot wrap"><a class="logo" href="#home"><img src="mark.svg" alt="">ASA Lab</a><nav aria-label="Об ASA Lab"><a href="https://vk.ru/asalabru">Сообщество ВКонтакте</a><a href="https://github.com/spikeal8-maker/asa-lab">Исходный код · AGPL-3.0</a><a href="/#/join-class">Код класса</a><a href="/faq/">Вопросы и ответы</a><a href="/safety/">Безопасность</a><a href="studio-tt-attribution.txt" download="ASA-TT-credits.txt">Авторы модели TT</a></nav><span>© ASA Lab · Александр Аликин. Код: AGPL-3.0-only · бренд и отдельные материалы защищены.</span></footer>
+</main><div id="toast" hidden role="status"></div>
+<script src="entry.js" defer></script></body></html>

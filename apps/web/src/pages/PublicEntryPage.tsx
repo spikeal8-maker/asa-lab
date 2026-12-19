@@ -1,6 +1,8 @@
+import { useEffect } from 'react';
 import { AsaLabWordmark } from '../brand/AsaLabBrand';
 import { creatorViewToHref } from '../creator-portal/navigation';
 import './PublicEntryPage.css';
+import './PublicEntryHeroV2.css';
 
 const projectsHref = creatorViewToHref({ kind: 'public-projects' });
 const homeDashboard = '/landing/home-dashboard.png';
@@ -80,9 +82,20 @@ const creatorCycle = [
 
 export function PublicEntryPage({
   onChoose,
+  guestDestination,
 }: {
+  guestDestination?: string | null;
   onChoose: (intent: PublicIntent) => void;
 }): JSX.Element {
+  useEffect(() => {
+    if (guestDestination) window.location.replace(guestDestination);
+  }, [guestDestination]);
+  if (guestDestination)
+    return (
+      <main className="page-center">
+        <a href={guestDestination}>Открыть мастерскую ASA Lab</a>
+      </main>
+    );
   return (
     <div className="public-home">
       <a className="public-home-skip" href="#public-home-main">

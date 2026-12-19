@@ -8,7 +8,6 @@ import { installClientDiagnostics } from './client-diagnostics';
 import './styles.css';
 import './accessibility.css';
 import './components/system-tabs.css';
-import './pages/PublicEntryHeroV2.css';
 
 const emailConfirmation = window.location.pathname === '/confirm-email';
 const recovery = window.location.pathname === '/' && window.location.search === '?recover-account';
