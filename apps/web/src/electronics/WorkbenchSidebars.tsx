@@ -1101,6 +1101,40 @@ export function WorkbenchInspector({
                   {cells.resistance.toLocaleString('ru-RU')} Ом.
                 </p>
               ) : null}
+              {c.selectedComponent?.componentTypeId === 'servo-motor' ? (
+                <fieldset
+                  className="workbench-state-controls workbench-primary-controls"
+                  disabled={c.simulationRunning}
+                >
+                  <legend>Сервопривод</legend>
+                  <label>
+                    <span>Нагрузка на вал</span>
+                    <select
+                      aria-label="Нагрузка на вал сервопривода"
+                      value={Number(c.selectedComponent.stateProperties?.servoLoadPercent ?? 0)}
+                      onChange={(event) =>
+                        c.setSelectedProperties({ servoLoadPercent: Number(event.target.value) })
+                      }
+                    >
+                      {[0, 25, 50, 75, 100].map((load) => (
+                        <option key={load} value={load}>
+                          {load === 0
+                            ? 'Без нагрузки'
+                            : load === 100
+                              ? '100 % · вал зажат'
+                              : load + ' %'}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {c.simulationRunning && measurement?.servoShaftAngleDegrees !== undefined ? (
+                    <p className="workbench-component-note">
+                      Вал {Math.round(measurement.servoShaftAngleDegrees)}° · команда{' '}
+                      {Math.round(measurement.servoAngleDegrees ?? 90)}°
+                    </p>
+                  ) : null}
+                </fieldset>
+              ) : null}
               {selectedIsL298n ? (
                 <fieldset
                   className="workbench-state-controls workbench-primary-controls workbench-l298n-jumpers"
@@ -1128,6 +1162,13 @@ export function WorkbenchInspector({
                     </label>
                   ))}
                   <L298nControls
+                    lowDropout={c.selectedComponent?.stateProperties?.lowDropoutRegulator === true}
+                    onLowDropout={(lowDropoutRegulator) =>
+                      c.setSelectedProperties({ lowDropoutRegulator })
+                    }
+                    onboard={
+                      c.selectedComponent?.stateProperties?.regulatorJumperInstalled !== false
+                    }
                     pullDowns={c.selectedComponent?.stateProperties?.inputPullDowns === true}
                     onPullDowns={(inputPullDowns) => c.setSelectedProperties({ inputPullDowns })}
                     measurement={c.simulationRunning ? measurement : undefined}

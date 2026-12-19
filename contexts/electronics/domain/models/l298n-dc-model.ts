@@ -30,6 +30,7 @@ export interface L298nParameters {
   readonly outputOnResistanceOhm: number;
   readonly logicLoadResistanceOhm: number;
   readonly inputPullDowns: boolean;
+  readonly lowDropoutRegulator: boolean;
 }
 export interface L298nChannelState {
   readonly mode: L298nBridgeMode;
@@ -56,6 +57,8 @@ export interface L298nOperatingPoint {
   /** Pins sharing a physical net with another terminal. Omission keeps all limits in force. */
   readonly connectedTerminals?: ReadonlySet<Terminal>;
   readonly externalLogicSourcePresent?: boolean;
+  /** Same-instant sampling must not silently retry a failed loaded start. */
+  readonly heldStartInputs?: string;
 }
 export interface L298nObservation {
   readonly componentId: string;
@@ -131,6 +134,16 @@ export const L298N_BOARD_PROFILE = Object.freeze({
   motorMaximumVolt: 35,
   input: L298N_INPUT_PROFILE,
   flyback: L298N_FLYBACK_PROFILE,
+  // Educational low-drop board option, independent of battery type or wiring.
+  // ST LDO40L, DS12711 rev. 3 p.6: 36 mV at 100 mA, 140 mV at 400 mA
+  // (5 V output, typical). Approximate the pass FET by 0.36 ohm. The same
+  // current leaves VS and enters logic, including in dropout.
+  lowDropout: Object.freeze({
+    dropoutKneeVolt: 0,
+    dropoutConductanceSiemens: 1 / 0.36,
+    minimumInputVolt: 5.15,
+    maxCurrentAmp: 0.4,
+  }),
   regulator: Object.freeze({
     // Guaranteed regulation range. Keep the external-source/backfeed
     // checks conservative outside it, even if this light load can start.
@@ -165,27 +178,34 @@ const OUTPUT_ON_RESISTANCE_OHM = L298N_BOARD_PROFILE.outputOnResistanceOhm;
 const LOGIC_LOAD_RESISTANCE_OHM = L298N_BOARD_PROFILE.logicLoadResistanceOhm;
 const MAX_CHANNEL_CURRENT_AMP = L298N_BOARD_PROFILE.maxChannelCurrentAmp;
 const REGULATOR_GAIN_SIEMENS = L298N_BOARD_PROFILE.regulator.gainSiemens;
-const REGULATOR_MAX_CURRENT_AMP = L298N_BOARD_PROFILE.regulator.maxCurrentAmp;
 
-const { dropoutKneeVolt, dropoutConductanceSiemens } = L298N_BOARD_PROFILE.regulator;
+export function l298nPassElement(config: Pick<L298nParameters, 'lowDropoutRegulator'>) {
+  return config.lowDropoutRegulator
+    ? L298N_BOARD_PROFILE.lowDropout
+    : L298N_BOARD_PROFILE.regulator;
+}
 
 function l298nRegulatorCurrent(
+  config: L298nParameters,
   mode: L298nIterationState['regulatorMode'],
   supplyVoltage: number,
   logicVoltage: number,
 ): number {
   if (mode === 'off') return 0;
+  const { dropoutKneeVolt, dropoutConductanceSiemens } = l298nPassElement(config);
   if (mode === 'dropout')
     return dropoutConductanceSiemens * (supplyVoltage - logicVoltage - dropoutKneeVolt);
   return REGULATOR_GAIN_SIEMENS * (L298N_BOARD_PROFILE.regulator.outputVolt - logicVoltage);
 }
 
 function regulatorMode(
+  config: L298nParameters,
   enabled: boolean,
   supplyVoltage: number,
   logicVoltage: number,
 ): L298nIterationState['regulatorMode'] {
-  const { minimumInputVolt, maximumInputVolt } = L298N_BOARD_PROFILE.regulator;
+  const { minimumInputVolt, dropoutKneeVolt } = l298nPassElement(config);
+  const { maximumInputVolt } = L298N_BOARD_PROFILE.regulator;
   const input = l298nRegulatorInputVoltage(supplyVoltage);
   if (
     !enabled ||
@@ -200,15 +220,15 @@ function regulatorMode(
   if (input >= minimumInputVolt) return 'regulated';
   // Pick the limiting branch using the current operating point. Re-solve
   // whenever this changes. Both branches take their entire current from VS.
-  const available = l298nRegulatorCurrent('dropout', supplyVoltage, logicVoltage);
-  const demand = l298nRegulatorCurrent('regulated', supplyVoltage, logicVoltage);
+  const available = l298nRegulatorCurrent(config, 'dropout', supplyVoltage, logicVoltage);
+  const demand = l298nRegulatorCurrent(config, 'regulated', supplyVoltage, logicVoltage);
   return available < demand - 1e-12 ? 'dropout' : 'regulated';
 }
 
-function regulatorOverCurrent(current: number): boolean {
+function regulatorOverCurrent(config: L298nParameters, current: number): boolean {
   return (
     current < -L298N_BOARD_PROFILE.regulator.reverseCurrentToleranceAmp ||
-    current > REGULATOR_MAX_CURRENT_AMP
+    current > l298nPassElement(config).maxCurrentAmp
   );
 }
 
@@ -232,11 +252,17 @@ export function isL298n(component: SchematicComponent): boolean {
 }
 export function l298nConfiguration(component: SchematicComponent) {
   const props = component.stateProperties ?? {};
+  // Saved catalog modules predate these two selectable options. Resolve them
+  // the same way as the editor, even if a server solves the document directly.
+  // Bare model instances without the catalog variant retain their original
+  // 78M05 and floating inputs. Explicit settings always take priority.
+  const catalogBoard = component.variantId === L298N_TYPE;
   return {
     enaJumperInstalled: props['enaJumperInstalled'] !== false,
     enbJumperInstalled: props['enbJumperInstalled'] !== false,
     regulatorJumperInstalled: props['regulatorJumperInstalled'] !== false,
-    inputPullDowns: props['inputPullDowns'] === true,
+    inputPullDowns: (props['inputPullDowns'] ?? catalogBoard) === true,
+    lowDropoutRegulator: (props['lowDropoutRegulator'] ?? catalogBoard) === true,
   };
 }
 /** Prevent matrix roundoff from toggling the pass element at exactly 7 or 12 V. */
@@ -259,6 +285,14 @@ export function l298nLogicLevel(value: number, reference: number, driven: boolea
   )
     return 'high';
   return 'unknown';
+}
+export function l298nControlLevels(voltages: Readonly<Partial<Record<Terminal, number>>>): string {
+  return ['ENA', 'ENB', ...DIRECTION_INPUTS]
+    .map((pin) => {
+      const level = l298nLogicLevel(voltages[pin] ?? NaN, voltages.GND ?? NaN, true);
+      return level === 'high' ? '1' : level === 'low' ? '0' : '?';
+    })
+    .join('');
 }
 function channelState(
   enable: L298nLogic,
@@ -336,7 +370,9 @@ export function l298nFailureMessage(
   if (issue.overCurrent) {
     if (
       regulatorOverCurrent(
+        config,
         l298nRegulatorCurrent(
+          config,
           state.regulatorMode,
           point.terminalVoltages['+12V'] - point.terminalVoltages['GND'],
           point.terminalVoltages['+5V'] - point.terminalVoltages['GND'],
@@ -361,8 +397,8 @@ export function l298nFailureMessage(
  * the real motor model. Control inputs come from actual net voltages at this
  * physical-time step, including Arduino PWM transitions.
  *
- * With 5V_EN fitted the 78M05 regulates at 7–12 V and can conduct in
- * dropout below 7 V. Logic still needs at least 4.5 V. It draws actual supply
+ * With 5V_EN fitted the selected 78M05 or LDO can conduct in dropout.
+ * Logic still needs at least 4.5 V. It draws actual supply
  * current from VS; simultaneous external +5 V supply is fail-closed.
  * External 4.5–5.5 V logic supply is used when the shunt is removed.
  */
@@ -391,6 +427,7 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
       'enbJumperInstalled',
       'regulatorJumperInstalled',
       'inputPullDowns',
+      'lowDropoutRegulator',
     ]) {
       if (state[key] !== undefined && typeof state[key] !== 'boolean') {
         issues.push({
@@ -441,6 +478,7 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
         context.stampConductance(context.node(component, pin), ground, 1 / INPUT_PULL_DOWN_OHM);
     }
     if (state.regulatorMode === 'dropout') {
+      const { dropoutKneeVolt, dropoutConductanceSiemens } = l298nPassElement(instance.parameters);
       const vs = context.node(component, '+12V');
       const logic = context.node(component, '+5V');
       context.stampConductance(vs, logic, dropoutConductanceSiemens);
@@ -495,6 +533,10 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
     // Retry from the actual source on the next time step, never inject power.
     const supplyCollapsed =
       state.supplyCollapsed ||
+      (state.logicPowered &&
+        state.motorPowered &&
+        point.heldStartInputs !== undefined &&
+        point.heldStartInputs === l298nControlLevels(point.terminalVoltages)) ||
       (state.regulatorMode !== 'off' &&
         state.logicPowered &&
         (state.channelA.firstRail !== null || state.channelB.firstRail !== null) &&
@@ -519,9 +561,9 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
       enabled &&
       state.regulatorMode === 'regulated' &&
       Number.isFinite(motorVolt) &&
-      motorVolt <= dropoutKneeVolt
+      motorVolt <= l298nPassElement(instance.parameters).dropoutKneeVolt
         ? 'dropout'
-        : regulatorMode(enabled, motorVolt, logicVolt);
+        : regulatorMode(instance.parameters, enabled, motorVolt, logicVolt);
     const config = instance.parameters;
     const input = (terminal: string) =>
       l298nLogicLevel(v(terminal), ground, inputReferenced(config, point, terminal));
@@ -637,6 +679,7 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
       }
     }
     const regulatorCurrent = l298nRegulatorCurrent(
+      instance.parameters,
       state.regulatorMode,
       v('+12V') - v('GND'),
       v('+5V') - v('GND'),
@@ -644,7 +687,7 @@ export const L298N_DC_MODEL: IterativeDcDeviceModel<
     currents['+12V'] += regulatorCurrent;
     currents['+5V'] -= regulatorCurrent;
     powerWatt += regulatorCurrent * (v('+12V') - v('+5V'));
-    let overCurrent = regulatorOverCurrent(regulatorCurrent);
+    let overCurrent = regulatorOverCurrent(instance.parameters, regulatorCurrent);
     const edges = [
       ['OUT1', state.channelA.firstRail],
       ['OUT2', state.channelA.secondRail],

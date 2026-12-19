@@ -268,7 +268,7 @@ try {
       if (fixture === 'servo') {
         const angle = fast.result.components.find(
           (c) => c.componentId === 'servo',
-        ).servoAngleDegrees;
+        ).servoShaftAngleDegrees;
         assert.ok(Number.isFinite(angle));
         assert.equal(fast.horn, 'rotate(' + (angle - 90) + ' 114.5 314)');
       } else {

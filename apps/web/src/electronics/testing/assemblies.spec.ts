@@ -87,21 +87,41 @@ it.each(assemblies)('$id', (recipe) => {
         key === 'left' ? 1 : key === 'right' ? -1 : 0,
       );
       expect(a.diagnostics.map((t) => t.code)).toEqual(['circuit_ok']);
-      const flat = analyseCircuit(
-        {
-          ...doc,
-          components: doc.components.map((c) =>
-            c.id === 'bat'
-              ? {
-                  ...c,
-                  value: 5.6,
-                  stateProperties: { ...c.stateProperties, internalResistanceOhm: 1.2 },
-                }
-              : c,
-          ),
-        },
-        { simulationTimeMs: 5 },
+      const withPack = (voltage: number, lowDropoutRegulator: boolean) =>
+        analyseCircuit(
+          {
+            ...doc,
+            components: doc.components.map((c) =>
+              c.id === 'bat'
+                ? {
+                    ...c,
+                    value: voltage,
+                    stateProperties: { ...c.stateProperties, internalResistanceOhm: 1.2 },
+                  }
+                : c.id === 'driver'
+                  ? { ...c, stateProperties: { ...c.stateProperties, lowDropoutRegulator } }
+                  : c,
+            ),
+          },
+          { simulationTimeMs: 5 },
+        );
+      // At 5.6 V only the educational LDO has enough headroom to start.
+      const loaded = withPack(5.6, true);
+      expect(loaded.quality.passed).toBe(true);
+      expect(loaded.diagnostics.map((t) => t.code)).toEqual(['circuit_ok']);
+      expect(
+        Math.sign(loaded.components.find((c) => c.componentId === 'motor')!.motorRpm!) || 0,
+      ).toBe(key === 'left' ? 1 : key === 'right' ? -1 : 0);
+      const depleted = withPack(4.4, true);
+      expect(depleted.quality.passed).toBe(true);
+      expect(depleted.components.find((c) => c.componentId === 'motor')?.motorRpm).toBe(0);
+      expect(depleted.diagnostics).toContainEqual(
+        expect.objectContaining({
+          code: 'l298n_logic_supply',
+          message: expect.stringContaining('VS'),
+        }),
       );
+      const flat = withPack(5.6, false);
       expect(flat.quality.passed).toBe(true);
       expect(flat.components.find((c) => c.componentId === 'motor')?.motorRpm).toBe(0);
       expect(flat.diagnostics.some((t) => t.code === 'l298n_logic_supply')).toBe(true);

@@ -1019,6 +1019,8 @@ function* iterateArduinoCircuitClock(
   const hasTimeDependentObservation = document.components.some(
     (component) =>
       component.componentTypeId === 'signal-generator' ||
+      // The horn can still be travelling after its pulse input goes LOW.
+      isServoMotor(component) ||
       component.componentTypeId === 'l298n-motor-driver' ||
       electricalModelFor(component).id === 'piezo-transducer',
   );
@@ -1269,7 +1271,9 @@ function* iterateArduinoCircuitClock(
       previousServoMotors.some(
         (entry, index) =>
           entry.componentId !== servoComponents[index]?.id ||
-          !isServoMotorRuntimeState(entry.runtime),
+          !isServoMotorRuntimeState(entry.runtime) ||
+          (entry.runtime.travel?.atMicroseconds ?? 0) > previous.reachedMicroseconds ||
+          (entry.runtime.signalHighStartedAtMicroseconds ?? 0) > previous.reachedMicroseconds,
       ) ||
       previous.boards.some((entry, index) => {
         const board = boards[index]!;
@@ -1652,6 +1656,7 @@ function* iterateArduinoCircuitClock(
         time,
         levels.powered,
         levels.signalHigh,
+        Number(component.stateProperties?.['servoLoadPercent'] ?? 0),
       );
       servoStates.set(component.id, nextServo);
       echoChanged ||= nextServo !== previousServo;
@@ -2168,8 +2173,11 @@ function* iterateArduinoCircuitClock(
       if (!advanced.solved || !advanced.quality.passed || !advanced.transientState)
         return fault(
           'physical_advance_failed',
-          advanced.diagnostics.map((entry) => entry.message).join(' ') ||
-            'Не выполнены проверки переходного расчёта.',
+          advanced.diagnostics
+            .filter((entry) => entry.severity !== 'info')
+            .map((entry) => entry.message)
+            .join(' ') ||
+            'Не удалось согласовать токи, напряжения и мощность на этом шаге расчёта.',
         );
       physicalState = advanced.transientState;
       cachedFrame = undefined;

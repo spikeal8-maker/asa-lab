@@ -216,14 +216,23 @@ function MotorReadouts({
           : 0;
         if (isVibration && Math.abs(rpm) < 0.5) return [];
         const label = isVibration ? '' : formatMotorRpm(rpm);
-        const gearmotorReadoutPoint = isGearmotor
-          ? paintedComponentPoint(
-              component,
-              baseSize,
-              bounds,
-              gearmotorRpmBodyPoint(baseSize.width, baseSize.height),
-            )
+        // Centre the upright readout on the yellow housing even when rotated or mirrored.
+        const body = isGearmotor
+          ? gearmotorDiagnosticBodyBounds(baseSize.width, baseSize.height)
           : null;
+        const gearmotorReadoutPoint = body
+          ? paintedComponentPoint(component, baseSize, bounds, {
+              ...gearmotorRpmBodyPoint(baseSize.width, baseSize.height),
+              y: (body.minY + body.maxY) / 2,
+            })
+          : null;
+        const landscape = (component.rotation ?? 0) % 180 !== 0;
+        const room = body ? (landscape ? body.maxY - body.minY : body.maxX - body.minX) : Infinity;
+        const compact =
+          isGearmotor && (room < readoutGeometry.fontSize * 11 || c.viewport.zoom < 0.75);
+        const direction = Math.abs(rpm) < 0.5 ? '' : rpm > 0 ? '↻ ' : '↺ ';
+        const caption = compact ? label.replace(' об/мин', '') : label;
+        const motorSize = Math.min(readoutGeometry.fontSize * 1.35, room / (compact ? 4 : 7.5));
         return [
           <text
             key={`motor-rpm:${component.id}`}
@@ -243,7 +252,7 @@ function MotorReadouts({
             data-component-id={component.id}
             x={gearmotorReadoutPoint?.x ?? (paintedBounds.minX + paintedBounds.maxX) / 2}
             y={gearmotorReadoutPoint?.y ?? paintedBounds.minY - readoutGeometry.gap}
-            fontSize={readoutGeometry.fontSize * (isGearmotor ? 1.5 : 1.35)}
+            fontSize={motorSize}
             textAnchor="middle"
             dominantBaseline={isGearmotor ? 'middle' : 'auto'}
             pointerEvents="none"
@@ -255,8 +264,8 @@ function MotorReadouts({
                 : `${isGearmotor ? 'Скорость выходного вала' : 'Скорость двигателя'}: ${label}`
             }
           >
-            {Math.abs(rpm) >= 0.5 ? (rpm > 0 ? '↻ ' : '↺ ') : ''}
-            {label}
+            {direction}
+            {caption}
           </text>,
         ];
       })}

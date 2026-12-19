@@ -1,12 +1,22 @@
 import type { ComponentResult } from '../api';
 
 interface Props {
+  readonly lowDropout: boolean;
+  readonly onLowDropout: (enabled: boolean) => void;
+  readonly onboard: boolean;
   readonly pullDowns: boolean;
   readonly onPullDowns: (enabled: boolean) => void;
   readonly measurement: ComponentResult | undefined;
 }
 
-export function L298nControls({ pullDowns, onPullDowns, measurement }: Props) {
+export function L298nControls({
+  pullDowns,
+  onPullDowns,
+  measurement,
+  lowDropout,
+  onLowDropout,
+  onboard,
+}: Props) {
   const driverRail = (pin: '+5V' | '+12V') =>
     Number(measurement?.terminalVoltages[pin]) - Number(measurement?.terminalVoltages.GND);
   const railLabel = (pin: '+5V' | '+12V') => {
@@ -17,6 +27,18 @@ export function L298nControls({ pullDowns, onPullDowns, measurement }: Props) {
   };
   return (
     <>
+      {onboard && (
+        <label>
+          <span>Стабилизатор 5 В</span>
+          <select
+            value={lowDropout ? 'ldo' : '78M05'}
+            onChange={(event) => onLowDropout(event.target.value === 'ldo')}
+          >
+            <option value="ldo">LDO · от 4 × AA</option>
+            <option value="78M05">78M05 · 7–12 В</option>
+          </select>
+        </label>
+      )}
       <label className="workbench-toggle-property">
         <span>IN1–IN4 · подтяжка к GND по 10 кОм</span>
         <input
@@ -28,11 +50,15 @@ export function L298nControls({ pullDowns, onPullDowns, measurement }: Props) {
       </label>
       <p className="workbench-component-note">
         {pullDowns
-          ? 'Модель добавляет четыре резистора. Кнопки от +5V к IN1 и IN2 управляют мотором A, к IN3 и IN4 — мотором B.'
+          ? 'Соедините +5V через выключатели с IN1 и IN2 для мотора A, с IN3 и IN4 для B. Выбирайте один вход каждой пары.'
           : 'Без подтяжки задайте уровень каждого входа. Для кнопок подключите каждый IN через 10 кОм к GND.'}
       </p>
       <p className="workbench-component-note">
-        Для 4 × AA выберите «Свежие» и оставьте 5V_EN. Для внешнего ШИМ снимите ENA или ENB.
+        {!onboard
+          ? 'Подайте внешние 5 В на +5V с общим GND.'
+          : lowDropout
+            ? 'Учебная плата с LDO. Подключите один отсек 4 × AA к VS и GND.'
+            : 'Для 78M05 используйте 7–12 В на VS. Для 4 × AA выберите LDO.'}
       </p>
       {measurement ? (
         <p className="workbench-component-note" data-testid="l298n-supply-status">

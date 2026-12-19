@@ -1801,7 +1801,9 @@ export interface ComponentResult {
   motorRpm?: number;
   outputRpm?: number;
   vibrationFrequencyHz?: number;
+  /** Last decoded pulse target and actual shaft position, in degrees. */
   readonly servoAngleDegrees?: number;
+  readonly servoShaftAngleDegrees?: number;
   vibrationAccelerationG?: number;
   vibrationLevelPercent?: number;
   motorAngularPhaseRadian?: number;

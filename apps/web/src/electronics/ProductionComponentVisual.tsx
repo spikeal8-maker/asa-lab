@@ -2367,11 +2367,14 @@ export function ProductionComponentVisual({
             />
           ) : entry.key === 'servo-motor' ? (
             <OwnerServoVisual
-              running={simulationRunning && result?.servoAngleDegrees !== undefined}
               asset={asset}
               width={width}
               height={height}
-              angleDegrees={simulationRunning ? Number(result?.servoAngleDegrees ?? 90) : 90}
+              angleDegrees={
+                simulationRunning
+                  ? Number(result?.servoShaftAngleDegrees ?? result?.servoAngleDegrees ?? 90)
+                  : 90
+              }
             />
           ) : entry.key === 'multimeter' ? (
             <OwnerMultimeterVisual

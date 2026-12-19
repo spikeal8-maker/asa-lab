@@ -56,9 +56,11 @@ const ui = await bundle({
  import {api} from './src/api';
  import {SchematicEditor} from './src/pages/SchematicEditor';
  import {configureProductionLibrary} from './src/electronics/production-manifest-adapter';
+ import {dualSwitchDrive} from './src/electronics/testing/drive-149';
  import {galleryScenes} from './src/electronics/testing/catalog-scenes.mjs';
  import {parseElectronicsDocument,analyseCircuit} from '@asa-lab/electronics';
  configureProductionLibrary(${JSON.stringify(catalog)});
+ window.dualSwitchDrive=dualSwitchDrive;
  const cases=window.singleScene?[window.singleScene]:galleryScenes();
  window.cases=cases;
  window.inspect=(s)=>{
@@ -187,8 +189,7 @@ async function record(s, width, height) {
       assert.equal(status, 'stopped');
       assert.ok(message?.text);
       if (s[width].status === 'solved') s[width].later = message.text;
-      if (!['key-0', 'key-1', 'drive-0'].includes(s.id))
-        errors.push(s.id + ' unexpectedly stopped');
+      if (!['key-0', 'key-1'].includes(s.id)) errors.push(s.id + ' unexpectedly stopped');
     }
   } finally {
     await page.close();
@@ -238,9 +239,7 @@ async function capture(page, s, width) {
   if (stopped) {
     await shot('on');
     console.warn(name, stopped);
-    assert.equal(s.id, 'drive-0');
-    assert.equal(stopped.code, 'nonconvergent_topology');
-    return { status: 'stopped', message: stopped.text };
+    assert.fail(s.id + ' stopped: ' + stopped.text);
   }
   const frame = await page.evaluate(({ target, metric }) => {
     const w = window.wb,

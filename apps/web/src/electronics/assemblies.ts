@@ -120,8 +120,8 @@ export function motorAssembly(
           265,
           242,
           {
-            value: FOUR_AA_PACKS[0].value,
-            stateProperties: { internalResistanceOhm: FOUR_AA_PACKS[0].resistance },
+            value: FOUR_AA_PACKS[1].value,
+            stateProperties: { internalResistanceOhm: FOUR_AA_PACKS[1].resistance },
           },
         ]
       : ['bat', 'battery-holder-aa-6', 265, 242],
@@ -177,7 +177,7 @@ export function motorAssembly(
       (four ? '4 × AA' : '6 × AA'),
     guide:
       (four
-        ? 'Один отсек со свежими AA питает всю схему. Без нагрузки на нём 6,4 В. Оставьте 5V_EN и ENA на месте. При просадке питания логики ниже 4,5 В мотор остановится. '
+        ? 'Один отсек 4 × AA питает всю схему. Без нагрузки на нём 6 В. Выберите стабилизатор LDO. Оставьте 5V_EN и ENA на месте. При просадке питания логики ниже 4,5 В мотор остановится. '
         : 'Шесть AA питают мотор и встроенный стабилизатор. ') +
       (vibrates ? 'В цепи вибромотора установлен резистор 33 Ом, 0,5 Вт. ' : '') +
       'Запустите симуляцию. Удерживайте одну кнопку, отпустите её и нажмите вторую для реверса.',
