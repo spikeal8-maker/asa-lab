@@ -84,6 +84,7 @@ import {
 } from './led-temporal-observation.js';
 import {
   compileCircuit,
+  compileQualityTopology,
   verifyCircuitQuality,
   createArduinoQualityTraversal,
   createArduinoCheckpointQuality,
@@ -1422,7 +1423,7 @@ function* iterateArduinoCircuitClock(
         ...frame,
         quality: verifyCircuitQuality(
           activeDocument,
-          compileCircuit(activeDocument),
+          compileQualityTopology(activeDocument),
           frame,
           qualityOptions,
         ),

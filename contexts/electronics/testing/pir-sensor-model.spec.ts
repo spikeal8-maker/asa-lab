@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { parseElectronicsDocument, type SchematicComponent } from '../domain/document.js';
-import { analyseCircuit } from '../domain/simulation.js';
+import {
+  analyseCircuit,
+  compileQualityTopology,
+  verifyCircuitQuality,
+} from '../domain/simulation.js';
 import {
   PIR_SENSOR_MODEL,
   PIR_SENSOR_PROFILE,
@@ -47,7 +51,10 @@ function loadedPir(feed: number, reverse = false) {
     })),
   });
   if (!parsed.ok) throw Error(parsed.message);
-  return analyseCircuit(parsed.document);
+  const result = analyseCircuit(parsed.document);
+  const topology = compileQualityTopology(parsed.document);
+  expect(verifyCircuitQuality(parsed.document, topology, result, {})).toEqual(result.quality);
+  return result;
 }
 function stateAt(
   motionDetected: boolean,

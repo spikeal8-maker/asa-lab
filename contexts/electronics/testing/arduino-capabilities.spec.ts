@@ -9,6 +9,23 @@ import {
 } from '../domain/arduino-capabilities';
 
 describe('Arduino capability contract', () => {
+  it('isolates diagnostics between repeated solves and rechecks edited source', () => {
+    const source = 'void setup(){} void loop(){ analogWrite(3, 128); }';
+    const first = analyseArduinoSourceSupport(source);
+    expect(first[0]?.code).toBe('averaged-pwm');
+    const next = analyseArduinoSourceSupport(source);
+    expect(next).toEqual(first);
+    expect(next).not.toBe(first);
+    expect(next[0]).not.toBe(first[0]);
+    expect(arduinoSourceHasUnsupportedFeatures(source.replace('analogWrite', 'unavailable'))).toBe(
+      true,
+    );
+    expect(analyseArduinoSourceSupport(source.replace('analogWrite(3, 128)', 'delay(1)'))).toEqual(
+      [],
+    );
+    expect(analyseArduinoSourceSupport(source)).toEqual(first);
+  });
+
   it('publishes the bounded Arduino C++ language subset', () => {
     expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT.if.status).toBe('supported');
     expect(ARDUINO_LANGUAGE_FEATURE_SUPPORT.comparison.status).toBe('supported');

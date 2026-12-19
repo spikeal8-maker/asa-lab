@@ -19,7 +19,11 @@ import {
   arduinoSnapshotFromState,
   isArduinoUno,
 } from './arduino-model.js';
-import { copyNumericalNode, numericalShuntPowerWatt } from './numerical-shunt-power.js';
+import {
+  copyNumericalNode,
+  numericalShuntPowerWatt,
+  type NumericalCircuitTopology,
+} from './numerical-shunt-power.js';
 import { buildNetlist, terminalKey, type Netlist } from './netlist.js';
 import { createL298nArduinoCurrentSampler } from './models/l298n-pwm-model.js';
 import { L298N_BOARD_PROFILE } from './models/l298n-dc-model.js';
@@ -212,10 +216,23 @@ function deterministicSolveResult(result: SolveResult): SolveResult {
   };
 }
 
+const netId = (index: number) => `net-${index}`;
+
+// Borrowed circuits must be read again for each observation. KCL and shunt
+// power need the current connections and stable net IDs, not a serialized
+// topology signature or sorted display lists.
+export function compileQualityTopology(document: ElectronicsDocument): NumericalCircuitTopology {
+  const netlist = buildNetlist(document);
+  return {
+    netlist,
+    nets: Array.from({ length: netlist.nodeCount }, (_, index) => ({ id: netId(index) })),
+  };
+}
+
 export function compileCircuit(document: ElectronicsDocument): CompiledCircuit {
   const netlist = buildNetlist(document);
   const nets: CompiledNet[] = Array.from({ length: netlist.nodeCount }, (_, index) => ({
-    id: `net-${index}`,
+    id: netId(index),
     terminals: [...(netlist.terminalsByNode.get(index) ?? [])].sort(),
   }));
   const componentIds = document.components
@@ -362,7 +379,7 @@ function allNumbers(result: SolveResult): readonly number[] {
 
 export function verifyCircuitQuality(
   document: ElectronicsDocument,
-  compiled: CompiledCircuit,
+  compiled: NumericalCircuitTopology,
   result: SolveResult,
   options: SimulationOptions,
 ): SimulationQuality {

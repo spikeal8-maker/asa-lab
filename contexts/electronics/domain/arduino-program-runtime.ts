@@ -2712,6 +2712,11 @@ let compilationCacheBytes = 0;
 
 export const arduinoLoopCode = (source: string) => compileArduinoProgram(source).loopInstructions;
 
+// A key for derived syntax information only. A miss must never trigger a
+// second compilation of a rejected or over-budget program.
+export const cachedArduinoSyntaxKey = (source: string): object | undefined =>
+  compilationCache.get(source)?.compilation.loopInstructions;
+
 function compileArduinoProgram(source: string): ArduinoProgramCompilation {
   const cached = compilationCache.get(source);
   if (cached) {
