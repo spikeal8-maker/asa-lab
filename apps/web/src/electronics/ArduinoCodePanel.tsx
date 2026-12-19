@@ -1544,13 +1544,11 @@ export function ArduinoCodePanel({
       <header className={`arduino-code-toolbar mode-${program.mode}`}>
         {/* Keep this popover outside the scrolling tools so its menu is not clipped. */}
         <details className="arduino-mode-menu" ref={modeMenuRef}>
-          <summary aria-label={MODE_LABELS[program.mode]}>
+          <summary
+            aria-label={MODE_LABELS[program.mode]}
+            data-compact-label={program.mode === 'blocks-text' ? 'Блоки+' : undefined}
+          >
             <span className="arduino-mode-name">{MODE_LABELS[program.mode]}</span>
-            {program.mode === 'blocks-text' && (
-              <span className="arduino-mode-short" aria-hidden="true">
-                Блоки+
-              </span>
-            )}
             <ChevronDown />
           </summary>
           <div className="arduino-mode-popover">

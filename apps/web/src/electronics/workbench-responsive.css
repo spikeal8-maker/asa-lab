@@ -530,15 +530,12 @@
   border-color: #0879a8;
   color: white;
 }
-.arduino-mode-short {
-  display: none;
-}
 @container code-panel (max-width: 400px) {
-  .workbench-shell .arduino-code-panel .mode-blocks-text .arduino-mode-name {
+  .workbench-shell .arduino-mode-menu summary[data-compact-label] .arduino-mode-name {
     display: none;
   }
-  .workbench-shell .arduino-code-panel .mode-blocks-text .arduino-mode-short {
-    display: inline;
+  .workbench-shell .arduino-mode-menu summary[data-compact-label]::before {
+    content: attr(data-compact-label);
   }
   .workbench-shell .arduino-code-panel .arduino-code-toolbar.mode-blocks-text {
     gap: 2px;
