@@ -302,14 +302,30 @@
 }
 .studio-v29 .studio-assembly-cards > button .studio-assembly-card-preview img {
   object-fit: contain;
-  mask-image: none;
-  mix-blend-mode: normal;
-  background: #eceff4;
+  /* Fade the baked backdrop into the card without recolouring light body parts. */
+  mask-image: radial-gradient(ellipse closest-side at center, #000 62%, transparent 100%);
+  background: transparent;
+  transform: scale(1.04);
 }
 .studio-v29
   .studio-assembly-cards
   > button:has(.studio-assembly-card-preview:not(.studio-new-build)) {
-  background: #eceff4;
+  background: #f0f3f7;
+}
+.studio-v29
+  .studio-assembly-cards
+  > button
+  .studio-assembly-card-preview:has(canvas[data-turning]):not(:has(canvas[data-modified]))
+  canvas {
+  animation: studio-card-appearance 0.12s ease-out;
+}
+@keyframes studio-card-appearance {
+  from {
+    opacity: 0.5;
+  }
+  to {
+    opacity: 1;
+  }
 }
 .studio-v29 .studio-assembly-cards > button[aria-pressed='true'] {
   box-shadow: inset 0 0 0 1px #4562ed;
@@ -340,23 +356,62 @@
   }
 }
 
-.studio-v29[data-studio='true'] .studio-track-tools:not(:has(input[type='search'])) {
+.studio-v29[data-studio='true'] .robotics-scene-inspector .studio-track-tools {
   display: flex;
-  flex-wrap: nowrap;
-  gap: 2px;
-  align-items: center;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
+  min-height: 39px;
+  height: 39px;
+  padding: 4px 0;
+  flex: 0 0 39px;
+  gap: 3px;
+  flex-wrap: nowrap;
+  align-items: center;
+  overflow-y: hidden;
 }
-.studio-v29[data-studio='true'] .studio-track-tools button {
+.studio-v29[data-studio='true'] .robotics-scene-inspector .studio-track-tools label {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  gap: 2px;
+  height: 30px;
+}
+.studio-v29[data-studio='true'] .robotics-scene-inspector .studio-track-tools input {
+  max-height: 30px;
+  margin: 0;
+}
+.studio-v29[data-studio='true'] .robotics-scene-inspector .studio-track-tools button {
   flex: 0 0 28px;
   min-width: 28px;
   width: 28px;
+  height: 30px;
   padding: 1px;
+}
+@media (max-width: 900px) {
+  .studio-v29[data-studio='true'] .robotics-scene-inspector .studio-track-tools {
+    height: 43px;
+    min-height: 43px;
+    flex-basis: 43px;
+    gap: 3px;
+  }
+  .studio-v29[data-studio='true'] .robotics-scene-inspector .studio-track-tools button {
+    height: 34px;
+    min-width: 32px;
+    flex-basis: 32px;
+  }
 }
 .studio-v29[data-studio='true'] .studio-track-tools input[type='number'] {
   width: 40px;
+}
+@media (max-width: 900px) and (min-height: 780px) {
+  .studio-v29[data-studio='true']
+    .robotics-field-editor-body[data-mobile-dock='open']:has(
+      [data-dock-tab='tracks'][aria-selected='true']
+    ) {
+    grid-template-rows: minmax(0, 1fr) calc(min(38.4dvh, 324px) + env(safe-area-inset-bottom, 0px));
+  }
 }
 
 .studio-v29 .robotics-studio-drive {
@@ -742,4 +797,29 @@
 .studio-v29 .studio-suggestions button span {
   color: #526481;
   font-size: 11px;
+}
+
+.studio-v29 .studio-display-report {
+  border-top: 1px solid var(--studio-line);
+  margin-top: 14px;
+  padding-top: 12px;
+  display: grid;
+  gap: 7px;
+  white-space: normal;
+}
+.studio-v29 .studio-project-guide .studio-display-report button {
+  border-radius: 7px;
+  border: 1px solid var(--studio-line);
+  background: var(--studio-soft);
+  color: var(--studio-accent);
+  min-height: 40px;
+  padding: 6px 12px;
+  font: inherit;
+  width: 100%;
+  cursor: pointer;
+}
+@media (min-width: 1280px) {
+  .studio-v29 .robotics-header-menu-panel .studio-help-in-menu {
+    display: none;
+  }
 }

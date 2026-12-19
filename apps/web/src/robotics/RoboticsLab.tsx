@@ -185,6 +185,57 @@ interface RoboticsHeaderProps {
   readonly canOpenSaved?: boolean;
 }
 
+// Explicit allowlist only. Never export the project, code, URL or account details.
+function saveStudioDiagnostics(dialog: HTMLDialogElement | null) {
+  const root = dialog?.closest<HTMLElement>('.robotics-lab');
+  if (!root) return;
+  const views = Array.from(
+    root.querySelectorAll<HTMLCanvasElement>(
+      'canvas[data-studio-renderer], [data-renderer] > canvas, canvas[data-tool-position], canvas[data-assembly-ready]',
+    ),
+  )
+    .filter(
+      (c) => c.closest('#robotics-panel-field, #robotics-panel-robot') && !c.closest('button'),
+    )
+    .map((c) => {
+      const frame = c.closest<HTMLElement>('[data-renderer]');
+      const box = c.getBoundingClientRect();
+      const engine = frame?.dataset.renderer ?? c.dataset.studioRenderer;
+      return {
+        panel: c.closest('#robotics-panel-robot') ? 'robot' : 'field',
+        renderer:
+          engine === 'cpu' || engine === 'webgl' || engine === 'fallback' ? engine : 'unknown',
+        drawn: c.dataset.rendered === 'true' || c.dataset.assemblyReady === 'true',
+        size: [Math.round(box.width), Math.round(box.height)],
+        buffer: [c.width, c.height],
+      };
+    });
+  const file = new Blob(
+    [
+      JSON.stringify(
+        {
+          format: 'asa-robotics-display-1',
+          viewport: [window.innerWidth, window.innerHeight],
+          pixelRatio: window.devicePixelRatio,
+          assemblyWarning: !!root.querySelector('.studio-assembly-status'),
+          views,
+        },
+        null,
+        2,
+      ),
+    ],
+    { type: 'application/json' },
+  );
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = 'asa-robotics-3d.json';
+  try {
+    link.click();
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+}
+
 /** Shares the brand, project identity and avatar primitives with Electronics. */
 export function RoboticsHeader({
   tabs,
@@ -305,19 +356,30 @@ export function RoboticsHeader({
         <ol>
           <li>В разделе «Робот» выберите готовую модель или создайте свою на шасси TT или N20.</li>
           <li>
-            Проверьте моторы и датчики в разделе «Электроника». На поле установите робота и добавьте
-            препятствия или разметку.
+            На поле выберите предмет и укажите место для него. Для поворота камеры удерживайте
+            правую кнопку мыши. Колесо меняет масштаб.
           </li>
           <li>
-            Откройте «Код». Для колёсного робота выберите блоки, Python или C++. Для манипулятора
-            задайте последовательность поз.
+            В разделе «Код» выберите блоки, Python или C++. Манипулятору можно также задать
+            последовательность поз. Текстовый редактор выполняет учебные команды симулятора.
+            Перетащите команду из справочника в программу или начните вводить её название.
           </li>
           <li>
             Нажмите «Запуск». Кнопка паузы останавливает время, а «Сброс» возвращает робота и
             предметы в исходное положение.
           </li>
         </ol>
-        <p>Чтобы изменить скорость моделирования, нажмите на часы рядом со сбросом.</p>
+        <p>Для изменения скорости нажмите на показатель времени и скорости рядом со сбросом.</p>
+        <div className="studio-display-report">
+          <b>Если пропало поле или модель</b>
+          <p>
+            Сохраните сведения о режиме 3D и размерах окон. В файле нет кода, проекта или данных
+            профиля. Файл остаётся у вас.
+          </p>
+          <button type="button" onClick={() => saveStudioDiagnostics(help.current)}>
+            Скачать диагностику 3D
+          </button>
+        </div>
       </dialog>
       <button
         type="button"
@@ -392,6 +454,17 @@ export function RoboticsHeader({
                   Открыть сохранённый проект
                 </button>
               )}
+              <button
+                type="button"
+                className="studio-help-in-menu"
+                aria-haspopup="dialog"
+                onClick={(event) => {
+                  event.currentTarget.closest('details')?.removeAttribute('open');
+                  help.current?.showModal();
+                }}
+              >
+                Справка по робототехнике
+              </button>
               {navItems.map((item) => (
                 <button
                   key={item.id}

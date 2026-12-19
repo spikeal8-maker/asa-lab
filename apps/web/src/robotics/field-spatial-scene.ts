@@ -443,9 +443,51 @@ function createCan(radius: number, height: number, massKg: number, color?: strin
   return group;
 }
 
+// The two ends of each original icosahedron edge are truncated at one third.
+// Join the new corners by a short spherical arc, once per undirected edge.
+function footballStitches(
+  nodes: THREE.Vector3[],
+  neighbours: Map<THREE.Vector3, Set<THREE.Vector3>>,
+  radius: number,
+) {
+  const vertices: number[] = [];
+  for (const [index, center] of nodes.entries()) {
+    for (const other of neighbours.get(center)!) {
+      if (nodes.indexOf(other) <= index) continue;
+      const a = center.clone().multiplyScalar(2).add(other).normalize();
+      const b = other.clone().multiplyScalar(2).add(center).normalize();
+      for (let i = 0; i < 5; i++)
+        for (const n of [i, i + 1]) {
+          const v = a
+            .clone()
+            .lerp(b, n / 5)
+            .normalize()
+            .multiplyScalar(radius * 0.998);
+          vertices.push(v.x, v.y, v.z);
+        }
+    }
+  }
+  const lines = new THREE.LineSegments(
+    new THREE.BufferGeometry().setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute(vertices, 3),
+    ),
+    new THREE.LineBasicMaterial({
+      color: 0x3b4652,
+      transparent: true,
+      opacity: 0.66,
+      depthWrite: false,
+    }),
+  );
+  lines.position.z = radius;
+  lines.name = 'football-seams';
+  lines.raycast = () => {};
+  return lines;
+}
+
 // Studio's football has the twelve pentagons of a truncated icosahedron.
 // Tessellate their surface onto the same spherical envelope as the Lab ball.
-function footballPatches(radius: number): THREE.BufferGeometry {
+function footballPatches(group: THREE.Group, radius: number): THREE.BufferGeometry {
   const ico = new THREE.IcosahedronGeometry(1, 0);
   const coords = ico.getAttribute('position');
   const nodes: THREE.Vector3[] = [];
@@ -466,6 +508,7 @@ function footballPatches(radius: number): THREE.BufferGeometry {
     );
   }
   ico.dispose();
+  group.add(footballStitches(nodes, neighbours, radius));
   const positions: number[] = [];
   for (const center of nodes) {
     const u = new THREE.Vector3(0, 0, 1).cross(center).normalize();
@@ -535,7 +578,7 @@ function createBall({
   );
   if (plain) return group;
   if (football) {
-    addMesh(group, footballPatches(radius), metal(0x303841, 0.81), 0, 0, radius);
+    addMesh(group, footballPatches(group, radius), metal(0x303d48, 0.81), 0, 0, radius);
     return group;
   }
   const seam = metal(tennis ? 0xf2f0d2 : basketball ? 0x292723 : pool ? 0x449eaf : 0x96502a, 0.8);
@@ -695,6 +738,48 @@ function createWall(
   return group;
 }
 
+function bookCover(variant: string, color: string, surface: THREE.Material) {
+  if (typeof document === 'undefined') return surface;
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 768;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return surface;
+  const title =
+    variant === 'book-ozhegov'
+      ? ['СЛОВАРЬ', 'ОЖЕГОВА']
+      : variant === 'book-a4'
+        ? ['АЛЬБОМ']
+        : variant === 'book-a5'
+          ? ['УЧЕБНИК']
+          : ['КНИГА'];
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, 512, 768);
+  ctx.fillStyle = '#00000018';
+  ctx.fillRect(0, 0, 28, 768);
+  ctx.strokeStyle = '#e6dcc288';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(42, 48, 436, 672);
+  ctx.fillStyle = '#f4eedf';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 48px Georgia,serif';
+  title.forEach((word, i) => ctx.fillText(word, 264, 330 + (i - (title.length - 1) / 2) * 62, 400));
+  ctx.strokeStyle = '#e6dcc2';
+  ctx.beginPath();
+  ctx.moveTo(184, 522);
+  ctx.lineTo(348, 522);
+  ctx.stroke();
+  if (title.length > 1) {
+    ctx.font = '22px Georgia,serif';
+    ctx.fillText('РУССКИЙ ЯЗЫК', 264, 591, 390);
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  const printed = new THREE.MeshBasicMaterial({ map });
+  return Array.from({ length: 6 }, (_, face) => (face === 4 ? printed : surface));
+}
 function createBody(
   body: NonNullable<RoboticsFieldGeometry['field']['bodies']>[number],
 ): THREE.Group {
@@ -724,7 +809,14 @@ function createBody(
       );
       const board = new THREE.BoxGeometry(w, d, cover);
       addMesh(item, board, surface, 0, 0, cover / 2);
-      addMesh(item, board, surface, 0, 0, h - cover / 2);
+      addMesh(
+        item,
+        board,
+        bookCover(body.appearance.variantId, body.appearance.color, surface),
+        0,
+        0,
+        h - cover / 2,
+      );
       addMesh(item, new THREE.BoxGeometry(cover, d, h), surface, -w / 2 + cover / 2, 0, h / 2);
     } else {
       addMesh(item, new THREE.BoxGeometry(w, d, h), surface, 0, 0, h / 2);
@@ -1732,13 +1824,29 @@ export function createRobotSpatialScene(
   };
 }
 
+export function catalogViewRadius(id: string, radius: number, thumbnail: boolean) {
+  if (!thumbnail) return radius * 1.15;
+  const item = FIELD_CATALOG.find((candidate) => candidate.id === id);
+  if (item?.kind === 'ball') {
+    const r = radius / Math.sqrt(3);
+    const scale =
+      r <= 0.035
+        ? 0.63 + 0.18 * THREE.MathUtils.clamp((r - 0.02) / 0.015, 0, 1)
+        : r <= 0.11
+          ? 0.81 + 0.1 * THREE.MathUtils.clamp((r - 0.035) / 0.075, 0, 1)
+          : 0.91 + 0.09 * THREE.MathUtils.clamp((r - 0.11) / 0.011, 0, 1);
+    return Math.max(0.024, (radius * 0.72) / scale) * 1.06;
+  }
+  return Math.max(/^foam-(20|30|50)$/.test(id) ? 0.044 : 0.002, radius) * 1.15;
+}
 /** Use the same meshes, finish and proportions as the field, including the
  * labelled football panels and aluminium rims. Only one preview is live. */
 export function createCatalogViewport(
   canvas: HTMLCanvasElement,
   item: (typeof FIELD_CATALOG)[number],
+  thumbnail = false,
 ) {
-  const renderer = studioRenderer(canvas, { alpha: true });
+  const renderer = studioRenderer(canvas, { alpha: true, lowPower: thumbnail });
   const stage = new THREE.Scene();
   const origin = { xMeters: 0, yMeters: 0 };
   const subject =
@@ -1752,19 +1860,22 @@ export function createCatalogViewport(
   const bounds = new THREE.Box3().setFromObject(subject);
   const target = bounds.getCenter(new THREE.Vector3());
   const size = bounds.getSize(new THREE.Vector3());
-  const radius =
-    (item.kind === 'ball'
-      ? size.z
-      : item.kind === 'can'
-        ? Math.hypot(size.x, size.z)
-        : size.length()) * 0.535;
-  const sun = new THREE.DirectionalLight(0xfffcf6, 2);
-  sun.position.set(-1, -1, 2.3);
-  stage.add(new THREE.HemisphereLight(0xffffff, 0xc1c8d2, 1.7), sun, subject);
-  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.001, 12);
+  // Same 32-degree perspective, framing and spin as the v29 component preview.
+  const radius = Math.max(0.002, size.length() / 2);
+  const extent = catalogViewRadius(item.id, radius, thumbnail);
+  const pivot = new THREE.Group();
+  subject.position.sub(target);
+  pivot.add(subject);
+  const sun = new THREE.DirectionalLight(0xfffaf3, 2.15);
+  sun.position.set(2, -2, 3);
+  const fill = new THREE.DirectionalLight(0xe3ebf7, 0.9);
+  fill.position.set(-2, 2, 1);
+  stage.add(new THREE.HemisphereLight(0xffffff, 0xbac4d2, 2), sun, fill, pivot);
+  const camera = new THREE.PerspectiveCamera(32, 1, 0.0001, 20);
   camera.up.set(0, 0, 1);
-  let azimuth = 0.6;
-  let elevation = item.kind === 'can' ? 0.32 : 0.53;
+  let azimuth = Math.atan2(1.25, 1.4);
+  let elevation = Math.atan2(0.9, Math.hypot(1.25, 1.4));
+  let spin = 0;
   let pixels = 0,
     lastW = 0,
     lastH = 0;
@@ -1784,28 +1895,39 @@ export function createCatalogViewport(
       lastH = height;
       pixels = ratio;
     }
-    camera.top = Math.max(1, height / width) * radius;
-    camera.bottom = -camera.top;
-    camera.right = (camera.top * width) / height;
-    camera.left = -camera.right;
+    camera.aspect = width / height;
+    const half = THREE.MathUtils.degToRad(camera.fov / 2);
+    const fov = Math.min(half, Math.atan(Math.tan(half) * camera.aspect));
+    const distance = extent / Math.sin(fov);
+    camera.near = Math.max(1e-5, radius / 50);
+    camera.far = Math.max(2, distance + radius * 30);
     camera.position
       .set(
         Math.sin(azimuth) * Math.cos(elevation),
         -Math.cos(azimuth) * Math.cos(elevation),
         Math.sin(elevation),
       )
-      .multiplyScalar(2)
-      .add(target);
-    camera.lookAt(target);
+      .multiplyScalar(distance);
+    camera.lookAt(0, 0, 0);
     camera.updateProjectionMatrix();
     renderer.render(stage, camera);
-    canvas.dataset.angle = azimuth.toFixed(3);
+    canvas.dataset.angle = (azimuth + spin).toFixed(3);
   }
   const resize = new ResizeObserver(draw);
   resize.observe(canvas);
   canvas.addEventListener('webglcontextrestored', draw);
   draw();
   return {
+    turn(seconds: number) {
+      spin += Math.min(0.1, seconds) * 0.8;
+      pivot.rotation.set(
+        item.kind === 'can' ? (spin * 0.45) / 0.8 : 0,
+        item.kind === 'can' ? -Math.sin(spin * 0.65) * 0.18 : 0,
+        spin,
+        'XZY',
+      );
+      draw();
+    },
     orbit(dx: number, dy: number) {
       azimuth -= dx * 0.018;
       elevation = THREE.MathUtils.clamp(elevation + dy * 0.018, -1.53, 1.53);

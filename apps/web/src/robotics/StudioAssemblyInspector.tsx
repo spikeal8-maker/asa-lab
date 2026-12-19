@@ -491,10 +491,13 @@ export function StudioAssemblyInspector({
       if (document.hidden || media.matches) return;
       const run = generation;
       let angle = 0;
+      let previousFrame = 0;
       const draw = async () => {
         if (generation !== run) return;
         if (visiblePreviews.current.has(element) && element.isConnected) {
-          angle += 0.09;
+          const now = performance.now();
+          if (previousFrame) angle += Math.min(100, now - previousFrame) * 0.0008;
+          previousFrame = now;
           try {
             await viewer.thumbnail(focusCard.id, element, angle, standardRovers);
           } catch {
@@ -503,7 +506,7 @@ export function StudioAssemblyInspector({
           if (generation !== run) return;
           element.dataset.turning = 'true';
         }
-        timer = window.setTimeout(() => void draw(), 60);
+        timer = window.setTimeout(() => void draw(), 40);
       };
       // Let the pointer cross a neighbouring card without fetching its CAD file.
       timer = window.setTimeout(() => void draw(), 64);

@@ -866,7 +866,7 @@ export class StudioAssemblyViewport {
         await saved.pending;
       }
       if (saved.model && this.savedCards.get(id) === saved)
-        this.drawThumbnail(saved.model, canvas, yaw);
+        this.drawThumbnail(saved.model, canvas, yaw, 'perspective', 1.18);
       return;
     }
     let model = this.thumbnails.get(id);
@@ -891,7 +891,13 @@ export class StudioAssemblyViewport {
       this.thumbnails.set(id, model);
     }
     if ((id === 'user' || id === 'round') && this.savedCards.has(id)) return;
-    this.drawThumbnail(model, canvas, yaw, 'perspective', id === 'ev3' ? 1.18 : 1.04);
+    this.drawThumbnail(
+      model,
+      canvas,
+      yaw,
+      'perspective',
+      id === 'ev3' ? 1.21 : id === 'round' || id === 'user' ? 1.22 : 1.15,
+    );
   }
 
   async partThumbnail(

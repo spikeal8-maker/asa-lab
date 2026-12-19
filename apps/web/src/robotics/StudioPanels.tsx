@@ -775,7 +775,7 @@ export function CatalogPreview({
     function turn(time: number) {
       if (!active) return;
       if (time - last >= 40) {
-        scene.current?.orbit(-Math.min(60, time - last) * 0.055, 0);
+        scene.current?.turn(last ? (time - last) / 1000 : 0);
         last = time;
       }
       frame = requestAnimationFrame(turn);
@@ -783,7 +783,7 @@ export function CatalogPreview({
     void import('./field-spatial-scene')
       .then(({ createCatalogViewport }) => {
         if (active) {
-          scene.current = createCatalogViewport(canvas, item);
+          scene.current = createCatalogViewport(canvas, item, thumbnail);
           if (thumbnail) frame = requestAnimationFrame(turn);
         }
       })
