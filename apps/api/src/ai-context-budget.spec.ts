@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { fitGeneration } from './ai-context-budget.js';
+import { fitGeneration, mergeGenerationLimits } from './ai-context-budget.js';
 const preference = {
   id: 'local',
   eligible: true,
@@ -38,4 +38,23 @@ it('respects physical limits and protects tools and the latest input', () => {
     }),
   ).toBeNull();
   expect(fitGeneration({ context, instructions: '' })?.context).toBe(context);
+});
+
+it('applies the strictest ceiling per field and keeps provider defaults when unset', () => {
+  expect(mergeGenerationLimits(undefined, undefined)).toEqual({});
+  expect(mergeGenerationLimits({ responseTokens: 1200 }, undefined)).toEqual({
+    responseTokens: 1200,
+  });
+  expect(mergeGenerationLimits({ contextTokens: 65536, responseTokens: 100 }, preference)).toEqual({
+    contextTokens: 4096,
+    responseTokens: 100,
+  });
+  const request = fitGeneration({
+    preference: mergeGenerationLimits({ responseTokens: 32768 }, { contextTokens: 8192 }),
+    context,
+    instructions: 'System',
+    contextMax: 4096,
+  });
+  expect(request?.maxOutputTokens).toBe(1024);
+  expect(request?.context.at(-1)).toEqual(context.at(-1));
 });

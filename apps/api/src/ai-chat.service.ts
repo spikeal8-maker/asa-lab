@@ -1,4 +1,4 @@
-import { fitGeneration } from './ai-context-budget.js';
+import { mergeGenerationLimits, fitGeneration } from './ai-context-budget.js';
 import { AiPolzaService } from './ai-polza.service.js';
 import {
   LLAMACPP_SELECTION,
@@ -1791,13 +1791,14 @@ export class AiChatService {
             : await this.mediaGuide(principalId, threadId, prompt));
         const modelLimits = llama ? this.llamaCppArgs(llama) : null;
         const limit = this.fit({
-          preference: pref,
+          preference: mergeGenerationLimits(policy?.defaultLimits, pref),
           context: initialContext,
           instructions,
           pictures: visual.urls.length,
-          contextMax: pref?.contextTokens
-            ? (modelLimits?.contextTokens ?? local?.context_tokens ?? undefined)
-            : undefined,
+          contextMax:
+            pref?.contextTokens || policy?.defaultLimits?.contextTokens
+              ? (modelLimits?.contextTokens ?? local?.context_tokens ?? undefined)
+              : undefined,
           outputMax: modelLimits?.maxOutputTokens,
         });
         const context = limit.context;
@@ -2822,15 +2823,16 @@ export class AiChatService {
           const pageImages = input.pageImages ?? preparedPageImages;
           const modelLimits = llama ? this.llamaCppArgs(llama) : null;
           const limit = this.fit({
-            preference: pref,
+            preference: mergeGenerationLimits(policy?.defaultLimits, pref),
             context,
             instructions: input.instructions,
             tools: input.tools,
             results: input.toolResults,
             pictures: (files?.imageUrls.length ?? 0) + pageImages.urls.length,
-            contextMax: pref?.contextTokens
-              ? (modelLimits?.contextTokens ?? local?.context_tokens ?? undefined)
-              : undefined,
+            contextMax:
+              pref?.contextTokens || policy?.defaultLimits?.contextTokens
+                ? (modelLimits?.contextTokens ?? local?.context_tokens ?? undefined)
+                : undefined,
             outputMax: modelLimits?.maxOutputTokens,
           });
           const shared = {

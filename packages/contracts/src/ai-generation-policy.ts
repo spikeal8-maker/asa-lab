@@ -69,6 +69,8 @@ export interface AiGenerationPolicy {
   readonly allowedModels: readonly string[];
   readonly models: readonly AiGenerationModel[];
   readonly variables: readonly AiPromptVariable[];
+  readonly catalogRefreshHours?: number;
+  readonly defaultLimits?: Pick<AiModelPreference, 'contextTokens' | 'responseTokens'>;
   readonly modelPreferences?: readonly AiModelPreference[];
   readonly providerOrder?: Readonly<Record<string, number>>;
   readonly observations?: readonly AiCatalogObservation[];
@@ -86,6 +88,8 @@ export interface AiGenerationPolicyUpdate {
   readonly systemPrompt: string;
   readonly defaultModel: string | null;
   readonly allowedModels: readonly string[];
+  readonly catalogRefreshHours?: number;
+  readonly defaultLimits?: Pick<AiModelPreference, 'contextTokens' | 'responseTokens'>;
   readonly modelPreferences?: readonly AiModelPreference[];
   readonly providerOrder?: Readonly<Record<string, number>>;
   /** Stable UUID retained across an uncertain save; changed payload requires a new UUID. */

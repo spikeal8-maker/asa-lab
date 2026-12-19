@@ -436,7 +436,11 @@ test('saved model joins policy, budgets and chat without switching the existing 
   await panel.getByText('Подключение и доступ в чате', { exact: true }).click();
   await panel.getByRole('link', { name: 'Разрешённые модели' }).click();
   await expect(page.getByLabel('Показывать пользователям: llama.cpp · ' + MODEL)).toBeChecked();
-  await expect(page.getByLabel('Общий лимит llamacpp-local', { exact: true })).toBeVisible();
+  const row = page.locator('[data-model="llamacpp-local"]');
+  const budget = page.getByLabel('Общий лимит llamacpp-local', { exact: true });
+  await expect(budget).toBeHidden();
+  await row.getByRole('button', { name: /Контекст и ответ/ }).click();
+  await expect(budget).toBeVisible();
   expect(fake.otherWrites).toEqual([]);
   await fits(page);
   await page.goto('/#/ai');
