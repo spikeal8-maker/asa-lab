@@ -61,3 +61,58 @@ export function terrainHeight(
   }
   return top;
 }
+
+// Shared finite collision/sensing geometry, including both faces of hills.
+export function* spatialObstacles(obstacles: readonly RoboticsRectObstacle[]) {
+  const box = (
+    x: number,
+    y: number,
+    z: number,
+    width: number,
+    depth: number,
+    height: number,
+    angle = 0,
+    incline = 0,
+    road = false,
+  ) => ({ x, y, z, width, depth, height, angle, incline, road });
+  for (const o of obstacleFootprints(obstacles)) {
+    const dz = o.verticalHeightMeters ?? 0.1;
+    yield box(
+      o.xMeters + o.widthMeters / 2,
+      o.yMeters + o.heightMeters / 2,
+      (o.baseHeightMeters ?? 0) + dz / 2,
+      o.widthMeters,
+      o.heightMeters,
+      dz,
+      o.headingRadians,
+    );
+  }
+  for (const o of obstacles) {
+    const type = o.appearance?.variantId;
+    const rise = o.verticalHeightMeters ?? 0,
+      base = o.baseHeightMeters ?? 0,
+      angle = o.headingRadians ?? 0;
+    const x = o.xMeters + o.widthMeters / 2,
+      y = o.yMeters + o.heightMeters / 2;
+    if (type === 'platform-30' || type === 'cup-support')
+      yield box(x, y, base + rise / 2, o.widthMeters, o.heightMeters, rise, angle, 0, true);
+    if (type !== 'ramp-30' && type !== 'hill-30') continue;
+    const n = type === 'hill-30' ? 2 : 1,
+      depth = o.heightMeters / n;
+    for (let i = 0; i < n; i++) {
+      const tilt = (i === 0 ? 1 : -1) * Math.atan2(rise, depth);
+      const shift = (i + 0.5 - n / 2) * depth + 0.005 * Math.sin(tilt);
+      yield box(
+        x - Math.sin(angle) * shift,
+        y + Math.cos(angle) * shift,
+        base + rise / 2 - 0.005 * Math.cos(tilt),
+        o.widthMeters,
+        Math.hypot(depth, rise),
+        0.01,
+        angle,
+        tilt,
+        true,
+      );
+    }
+  }
+}

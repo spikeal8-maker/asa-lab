@@ -4,6 +4,7 @@ import {
   createRoboticsWorldV3Document,
   getRoboticsPhysicsMode,
   isRoboticsWorldV3,
+  usesAssemblyMass,
   ROBOTICS_ACCURACY_PRESETS,
   ROBOTICS_FIELD_LIMITS,
   ROBOTICS_FIELD_PRESETS,
@@ -19,6 +20,7 @@ import { RoboticsNumberField } from './RoboticsNumberField';
 /** Metric geometry, tile layout and numerical settings remain separate controls. */
 export function RobotFieldSettings({
   compactStudio = false,
+  assemblyMass,
   world,
   running,
   sourceSchemaVersion,
@@ -28,6 +30,7 @@ export function RobotFieldSettings({
   onError,
 }: {
   compactStudio?: boolean;
+  assemblyMass?: number | undefined;
   world: RoboticsWorldDocument;
   running: boolean;
   sourceSchemaVersion: 2 | 3;
@@ -37,6 +40,7 @@ export function RobotFieldSettings({
   onError: (message: string) => void;
 }) {
   const extended = isRoboticsWorldV3(world);
+  const automatic = assemblyMass !== undefined && extended && usesAssemblyMass(world.physics);
   const size = world.field.tiles?.sizeMeters ?? 0.3;
   const [columns, setColumns] = useState(Math.round(world.field.widthMeters / size));
   const [rows, setRows] = useState(Math.round(world.field.heightMeters / size));
@@ -325,6 +329,25 @@ export function RobotFieldSettings({
             </label>
             <details className="robotics-settings-group">
               <summary>Механические параметры робота</summary>
+              {assemblyMass !== undefined && (
+                <label className="robotics-grid-toggle robotics-setting-checkbox">
+                  <input
+                    type="checkbox"
+                    disabled={running}
+                    checked={automatic}
+                    onChange={(event) =>
+                      onCommit({
+                        ...world,
+                        physics: {
+                          ...world.physics,
+                          massSource: event.target.checked ? 'assembly' : 'manual',
+                        },
+                      })
+                    }
+                  />{' '}
+                  Масса по деталям ≈ {Math.round(assemblyMass * 1000)} г
+                </label>
+              )}
               <div className="robotics-form-grid">
                 {(['robotMassKg', 'maxWheelForceNewton', 'tireFrictionCoefficient'] as const).map(
                   (property, index) => (
@@ -332,9 +355,13 @@ export function RobotFieldSettings({
                       key={property}
                       label={['Масса робота', 'Тяга одного колеса', 'Сцепление шин'][index]!}
                       unit={['кг', 'Н', ''][index]}
-                      value={world.physics[property]}
+                      value={
+                        property === 'robotMassKg' && automatic
+                          ? Number(assemblyMass.toFixed(4))
+                          : world.physics[property]
+                      }
                       {...ROBOTICS_PHYSICS_PARAMETER_LIMITS[property]}
-                      disabled={running}
+                      disabled={running || (property === 'robotMassKg' && automatic)}
                       onValidationReset={() => onError('')}
                       onCommit={(value) =>
                         onCommit({ ...world, physics: { ...world.physics, [property]: value } })

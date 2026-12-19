@@ -813,7 +813,7 @@ export function spatialBottom(world: RoboticsWorldDocument, item: RoboticsBall |
   return item.baseHeightMeters ?? terrainHeight(world.field.obstacles, item.xMeters, item.yMeters);
 }
 
-// The detector casts a horizontal ray. Intersect in the moving body's local
+// Intersect the sensor ray in the moving body's local
 // frame so that e.g. a tipped can can present its end cap to the sensor.
 export function spatialEcho(
   world: RoboticsWorldDocument,
@@ -824,13 +824,19 @@ export function spatialEcho(
   spec: RoboticsBody | RoboticsBall,
   position: RoboticsPoint,
   spatial?: SpatialTransform,
+  dz = 0,
 ) {
   const ball = !('kind' in spec);
   const half = ball ? spec.radiusMeters : spec.heightMeters / 2;
   const z = height - (spatial?.centerZMeters ?? spatialBottom(world, spec) + half);
   if (ball) {
-    const squared = half * half - z * z;
-    return squared < 0 ? null : roboticsRayBall(origin, dx, dy, position, Math.sqrt(squared));
+    const x = origin.xMeters - position.xMeters,
+      y = origin.yMeters - position.yMeters;
+    const offset = x * x + y * y + z * z - half * half;
+    if (offset <= 0) return 0;
+    const projection = x * dx + y * dy + z * dz;
+    const discriminant = projection * projection - offset;
+    return projection >= 0 || discriminant < 0 ? null : -projection - Math.sqrt(discriminant);
   }
   const yaw =
     'headingRadians' in position && typeof position.headingRadians === 'number'
@@ -844,7 +850,7 @@ export function spatialEcho(
       2 * (a * c + b * w) * x + 2 * (b * c - a * w) * y + (1 - 2 * (a * a + b * b)) * h,
     ] as const;
   const [x, y, t] = local(origin.xMeters - position.xMeters, origin.yMeters - position.yMeters, z);
-  const [vx, vy, vt] = local(dx, dy, 0);
+  const [vx, vy, vt] = local(dx, dy, dz);
   let near = 0,
     far = Infinity;
   function clip(at: number, velocity: number, radius: number) {
