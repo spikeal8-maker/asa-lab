@@ -145,6 +145,11 @@ def general_node_contract(contract, original, effective):
     require(access_controls.get("runs-on") == "ubuntu-latest",
             "Original Access A runner contract unexpectedly changed")
     access_controls["runs-on"] = "ubuntu-24.04"
+    # Budget for both browser suites in the same job. Individual test limits
+    # and the immutable transport receipt stay unchanged.
+    require(access_controls.get("timeout-minutes") == 25,
+            "Original Access A time budget unexpectedly changed")
+    access_controls["timeout-minutes"] = 35
     uploads = [step for step in contract["jobs"]["access-a-browser"]["required_steps"]
                if step.get("uses") == "actions/upload-artifact@v4"]
     require(len(uploads) == 1 and uploads[0]["with"]["path"] == (
@@ -1100,6 +1105,10 @@ def check_challenges(receipt):
     challenge("other job General PostgreSQL mode is outside scope", {general: json.dumps(outside_proof)}, False)
     challenge("actual approved General Access artifact upload", {}, True)
     access_workflow = parse_yaml(source[general])
+    for minutes in (25, 34, 36):
+        changed = deepcopy(access_workflow)
+        changed["jobs"]["access-a-browser"]["timeout-minutes"] = minutes
+        challenge(f"unexpected Access A time budget {minutes}", {general: json.dumps(changed)}, False)
     access_steps = access_workflow["jobs"]["access-a-browser"]["steps"]
     upload_index = next(index for index, step in enumerate(access_steps)
                         if step.get("uses") == "actions/upload-artifact@v4")
