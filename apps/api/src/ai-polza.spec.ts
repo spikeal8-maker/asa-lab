@@ -61,7 +61,7 @@ it('publishes neutral IDs, rejects disabled models and uses only the scoped pare
     kind: 'image',
     active: true,
     selected: true,
-    media: { source: 'prompt', limit: 100, images: true },
+    media: { source: 'prompt', limit: 100, images: true, options: [] },
   };
   const { pool, query } = fakePool((sql, params) => {
     if (sql.includes('ai_polza_runtime')) return [runtime()];
@@ -106,6 +106,62 @@ it('publishes neutral IDs, rejects disabled models and uses only the scoped pare
     images: [row.url],
     prompt: 'Кот\nИзменение: Добавь мяч',
   });
+});
+it('fills a pre-upgrade catalog exactly once without sending a key, prompts or changing selections', async () => {
+  const model = {
+    id: 'polza/google/gemini-nano-banana-3',
+    upstream: 'google/gemini-nano-banana-3',
+    label: 'Nano Banana 3',
+    kind: 'image',
+    active: true,
+    selected: true,
+    media: { source: 'prompt', limit: 3000 },
+  };
+  const catalog = { version: 11, credentialCurrent: true, mediaKinds: ['image'], items: [model] };
+  const source = runtime();
+  const { pool, query } = fakePool((sql, params) => {
+    if (sql.includes('ai_polza_runtime')) return [source];
+    if (sql.includes('ai_polza_catalog_runtime')) return catalog;
+    if (sql.includes('ai_polza_fill_media_options')) {
+      expect(params.slice(0, 2)).toEqual([11, 1]);
+      const [update] = JSON.parse(String(params[2]));
+      expect(update.id).toBe(model.id);
+      Object.assign(model.media, { options: update.options, images: update.images });
+      return 1;
+    }
+    throw Error(sql);
+  }, true);
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+    Response.json({
+      data: [
+        {
+          id: model.upstream,
+          type: 'image',
+          architecture: { input_modalities: ['text', 'image'], output_modalities: ['image'] },
+          endpoints: ['/api/v1/media'],
+          parameters: {
+            prompt: { required: true },
+            images: { max: 14 },
+            image_resolution: { values: ['1K', '2K', '4K', '8K'], default: '1K' },
+          },
+        },
+      ],
+    }),
+  );
+  const service = new AiPolzaService(pool, { encryptionKey, fetchImpl: fetcher });
+  const [a, b] = await Promise.all([service.mediaModels(), service.mediaModels()]);
+  expect(a).toEqual(b);
+  expect(a[0]).toMatchObject({
+    images: true,
+    options: [{ key: 'image_resolution', initial: '1K', values: ['1K', '2K', '4K', '8K'] }],
+  });
+  await service.mediaModels();
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(fetcher.mock.calls[0]?.[0]).toBe('https://polza.ai/api/v1/models');
+  expect(fetcher.mock.calls[0]?.[1]?.headers).toEqual({ accept: 'application/json' });
+  expect(
+    query.mock.calls.filter(([sql]) => sql.includes('ai_polza_fill_media_options')),
+  ).toHaveLength(1);
 });
 describe('Polza encrypted connection and no-paid-check', () => {
   it('encrypts a key before SQL and does not return it in admin JSON', async () => {
