@@ -99,12 +99,17 @@ it('publishes neutral IDs, rejects disabled models and uses only the scoped pare
     service.submitMedia(actor, thread, { ...order, settings: { resolution: '1080p' } }),
   ).rejects.toMatchObject({ code: 'media_settings' });
   expect(query.mock.calls.some(([s]) => s.includes('ai_chat_media_begin'))).toBe(false);
+  model.media.images = false;
+  await expect(service.submitMedia(actor, thread, order)).rejects.toMatchObject({
+    code: 'media_edit',
+  });
+  model.media.images = true;
   const result = await service.submitMedia(actor, thread, order);
   expect(result[0]).toMatchObject({ model: order.model, label: 'Simple' });
   expect(provider).toHaveBeenCalledOnce();
   expect(JSON.parse(String(provider.mock.calls[0]?.[1]?.body)).input).toEqual({
     images: [row.url],
-    prompt: 'Кот\nИзменение: Добавь мяч',
+    prompt: 'Добавь мяч',
   });
 });
 it('fills a pre-upgrade catalog exactly once without sending a key, prompts or changing selections', async () => {
@@ -619,4 +624,55 @@ describe('STT admission and request isolation', () => {
     });
     expect(provider).toHaveBeenCalledTimes(1);
   });
+});
+
+it('runs automatic discovery only for a due connected catalog and coalesces checks', async () => {
+  let hours = 0;
+  const saved = {
+    version: 8,
+    credentialCurrent: true,
+    checkedAt: new Date(0).toISOString(),
+    items: [],
+  };
+  const { pool, query } = fakePool((sql) => {
+    if (sql.includes('ai_generation_policy_runtime')) return [{ hours }];
+    if (sql.includes('ai_polza_runtime')) return [runtime()];
+    if (sql.includes('ai_polza_catalog_runtime')) return saved;
+    if (sql.includes('ai_polza_discover')) return true;
+    throw Error(sql);
+  }, true);
+  const fetchImpl = vi
+    .fn<typeof fetch>()
+    .mockRejectedValueOnce(Error('offline'))
+    .mockImplementation(async () =>
+      Response.json({
+        data: [
+          {
+            id: 'test/dubbing',
+            type: 'tts',
+            architecture: { input_modalities: ['text'], output_modalities: ['audio'] },
+            endpoints: ['/api/v1/media'],
+            parameters: { prompt: {} },
+          },
+        ],
+      }),
+    );
+  const service = new AiPolzaService(pool, { encryptionKey, fetchImpl });
+  await service.discoverIfDue();
+  hours = 6;
+  saved.credentialCurrent = false;
+  await service.discoverIfDue();
+  saved.credentialCurrent = true;
+  saved.checkedAt = new Date().toISOString();
+  await service.discoverIfDue();
+  expect(fetchImpl).not.toHaveBeenCalled();
+  saved.checkedAt = new Date(0).toISOString();
+  await expect(service.discoverIfDue()).rejects.toThrow('offline');
+  expect(query.mock.calls.some(([sql]) => sql.includes('ai_polza_discover'))).toBe(false);
+  await Promise.all([service.discoverIfDue(), service.discoverIfDue()]);
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  const calls = query.mock.calls.filter(([sql]) => sql.includes('ai_polza_discover'));
+  expect(calls).toHaveLength(1);
+  expect(calls[0]![1].slice(0, 2)).toEqual([8, 1]);
+  expect(JSON.parse(String(calls[0]![1][2]))).toMatchObject([{ kind: 'audio', selected: false }]);
 });

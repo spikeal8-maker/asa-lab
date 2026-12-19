@@ -1,5 +1,19 @@
 import type { AiModelPreference } from '@asa-lab/contracts';
 
+export type GenerationLimits = Pick<AiModelPreference, 'contextTokens' | 'responseTokens'>;
+export function mergeGenerationLimits(
+  defaults: GenerationLimits | undefined,
+  preference: GenerationLimits | undefined,
+): GenerationLimits {
+  const min = (a: number | undefined, b: number | undefined) =>
+    a === undefined ? b : b === undefined ? a : Math.min(a, b);
+  const contextTokens = min(defaults?.contextTokens, preference?.contextTokens);
+  const responseTokens = min(defaults?.responseTokens, preference?.responseTokens);
+  return {
+    ...(contextTokens !== undefined ? { contextTokens } : {}),
+    ...(responseTokens !== undefined ? { responseTokens } : {}),
+  };
+}
 type Turn = { role: 'user' | 'assistant'; content: string };
 const cost = (m: Turn) => Buffer.byteLength(m.content) + 12;
 function excerpt(text: string, n: number) {
@@ -16,7 +30,7 @@ function excerpt(text: string, n: number) {
   return Array.from(bits).slice(0, n).join('') + (bits.length > n ? '…' : '');
 }
 export function fitGeneration(input: {
-  preference?: AiModelPreference | undefined;
+  preference?: GenerationLimits | undefined;
   context: readonly Turn[];
   instructions: string;
   contextMax?: number | undefined;
@@ -47,7 +61,14 @@ export function fitGeneration(input: {
   const latest = history.at(-1)!;
   const available = window - fixed - cost(latest);
   if (available < 1) return null;
-  const reserve = Math.min(available, output ?? Math.min(8192, Math.floor(window / 4)));
+  // A separate model restriction can shrink the inherited window below the requested response.
+  // Retain a history allowance in that case, and never exceed the requested cap.
+  const reserve = Math.min(
+    available,
+    output === undefined || output >= window
+      ? Math.min(output ?? 8192, Math.floor(window / 4))
+      : output,
+  );
   const maxOutputTokens =
     output !== undefined || pref?.contextTokens !== undefined ? reserve : undefined;
   let left = available - reserve;

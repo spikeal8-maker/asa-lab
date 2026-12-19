@@ -269,7 +269,19 @@ async function adminFixture(page: Page) {
       });
     if (path === '/api/admin/v1/ai/generation-policy/catalog') return json(policy);
     if (path === '/api/admin/v1/ai/token-budgets')
-      return json({ configurationVersion: 1, resetAt: '2026-11-01T00:00:00.000Z', models: [] });
+      return json({
+        configurationVersion: 1,
+        resetAt: '2026-11-01T00:00:00.000Z',
+        models: policy.models.map((m) => ({
+          model: m.id,
+          globalLimit: null,
+          userLimit: null,
+          used: '12345',
+          held: '0',
+          unresolved: false,
+          pendingUnknown: false,
+        })),
+      });
     if (path === '/api/admin/v1/ai/generation-policy') {
       if (request.method() === 'PUT') {
         const body = request.postDataJSON();
@@ -281,6 +293,8 @@ async function adminFixture(page: Page) {
           systemPrompt: body.systemPrompt,
           defaultModel: body.defaultModel,
           allowedModels: body.allowedModels,
+          defaultLimits: body.defaultLimits,
+          catalogRefreshHours: body.catalogRefreshHours,
           modelPreferences: body.modelPreferences,
           models: policy.models.map((model) => ({
             ...model,
@@ -467,7 +481,17 @@ for (const width of [1440, 1024, 390, 320]) {
       .locator('.asa-ai-policy-model-row')
       .filter({ has: cloudVisibility })
       .getByRole('button', { name: /Контекст и ответ/ });
+    const common = page.getByLabel('Общий контекст, токенов', { exact: true });
+    await common.fill('8192');
+    await page.getByRole('button', { name: 'По провайдеру', exact: true }).click();
+    await expect(common).toHaveValue('');
+    await common.fill('32768');
+    await page.getByLabel('Общий ответ, токенов', { exact: true }).fill('8192');
+    await page.getByLabel('Обновление каталога Polza').selectOption('1');
+    const row = page.locator('.asa-ai-policy-model-row').filter({ has: cloudVisibility });
+    if (width >= 1024) expect((await row.boundingBox())!.height).toBeLessThanOrEqual(44);
     await modelLimits.click();
+    await expect(row.getByLabel('Общий лимит gpt-6-luna')).toBeVisible();
     await page.getByLabel('Контекст, токенов', { exact: true }).fill('16384');
     await page.getByLabel('Ответ, токенов', { exact: true }).fill('16384');
     await expect(page.getByText(/Контекст от 2/)).toBeVisible();
@@ -491,7 +515,10 @@ for (const width of [1440, 1024, 390, 320]) {
     await expect(
       page.getByText('Настройки сохранены. Запрос к модели не выполнялся.'),
     ).toBeVisible();
+    await expect(common).toHaveValue('32768');
     expect(fixture.writes[3]).toMatchObject({
+      defaultLimits: { contextTokens: 32768, responseTokens: 8192 },
+      catalogRefreshHours: 1,
       modelPreferences: expect.arrayContaining([
         expect.objectContaining({
           id: 'gpt-6-luna',

@@ -171,6 +171,26 @@ export function AdminPolzaCatalog({
     onDirtyChange?.(dirty);
     return () => onDirtyChange?.(false);
   }, [dirty, onDirtyChange]);
+  useEffect(() => {
+    if (!connected || !catalog || busy || dirty || connectionDirty) return;
+    let live = true;
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      void call<Catalog>('/api/admin/v1/ai/polza/models')
+        .then((r) => {
+          if (!live) return;
+          if (r.ok && validCatalog(r.data) && r.data.version > catalog.version) apply(r.data);
+          else if (!r.ok && [401, 403].includes(r.status)) onAccessDenied();
+        })
+        .catch(() => {
+          /* Keep the saved catalog during a temporary outage. */
+        });
+    }, 300000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [connected, catalog, busy, dirty, connectionDirty, onAccessDenied]);
   return (
     <section className="asa-polza-catalog" aria-label={MODEL_GROUPS[kind]}>
       <header>
@@ -300,7 +320,7 @@ export function AdminPolzaCatalog({
                         ? m.media.source === 'prompt'
                           ? 'По тексту'
                           : 'По изображению'
-                        : 'Нет профиля · обновите каталог или выберите другую модель'}
+                        : 'Параметры модели пока не поддерживаются'}
                     </span>
                   ) : m.vision ? (
                     <span>Vision</span>

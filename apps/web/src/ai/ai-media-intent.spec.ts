@@ -50,3 +50,26 @@ it('never treats questions or software requests as orders', () => {
   expect(generationIntent('Создай 3D-модель распредвала')).toBe('3d');
   expect(generationIntent('Сгенерируй видео с котом')).toBe('video');
 });
+
+it('selects a published image editor for an explicit revision and keeps questions in text', () => {
+  const source = {
+    kind: 'image',
+    model: 'flux',
+    status: 'completed',
+    url: 'https://example.org/source.png',
+    requestId: 'v2',
+  };
+  const models = [
+    { ...image, id: 'flux', label: 'Flux' },
+    { ...image, images: true },
+  ];
+  const request = 'Измени эту картинку на Нано Банана, сделай поезд синим';
+  expect(mediaOrder(request, models, [source], true)).toMatchObject({
+    model: 'nano',
+    editId: 'v2',
+  });
+  expect(mediaOrder(request, models, [], false)).toBeUndefined();
+  expect(mediaOrder(request + '?', models, [source], true)).toBeUndefined();
+  expect(mediaOrder('Измени картинку на сайте', models, [source], false)).toBeUndefined();
+  expect(mediaOrder('Измени фото на Flux', models, [source], false)).toBeUndefined();
+});

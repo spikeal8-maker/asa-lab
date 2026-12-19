@@ -167,7 +167,7 @@ export function AdminAiTokenBudgets({
       <div className="asa-ai-inline-budget">
         {(['globalLimit', 'userLimit'] as const).map((field) => (
           <label key={field}>
-            <span>{field === 'globalLimit' ? 'На всех' : 'На пользователя'}</span>
+            <span>{field === 'globalLimit' ? 'На всех в месяц' : 'На человека в месяц'}</span>
             <input
               form="ai-inline-budget-form"
               inputMode="numeric"
@@ -197,12 +197,14 @@ export function AdminAiTokenBudgets({
     return (
       <>
         <section className="asa-ai-inline-budgets" aria-label="Месячные лимиты токенов">
+          {renderModels(budgetFor)}
           <div className="asa-ai-budget-explainer">
-            <strong>Лимиты текстовых моделей · токенов в месяц (UTC)</strong>
+            <strong>Месячные лимиты</strong>
             <InfoHint label="Как считаются токены">
               <p>
-                Складываем входные и выходные токены из отчёта провайдера. Если отчёт неполный,
-                расход помечается как неподтверждённый.
+                Откройте «Лимиты» у модели, чтобы задать бюджет на месяц по UTC. Складываем входные
+                и выходные токены из отчёта провайдера. Если отчёт неполный, расход помечается как
+                неподтверждённый.
               </p>
               <p>
                 «На всех» — один лимит на модель для всех пользователей. «На пользователя» —
@@ -215,7 +217,6 @@ export function AdminAiTokenBudgets({
               </p>
             </InfoHint>
           </div>
-          {renderModels(budgetFor)}
           <form
             id="ai-inline-budget-form"
             className="asa-ai-budget-inline-footer"

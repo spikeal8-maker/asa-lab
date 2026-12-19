@@ -90,7 +90,7 @@ it('reserves one paid slot per media order, scopes the 3D source and leases stat
     expect(await fill(before, 'callback_url')).toBe(0);
     expect(await fill(before)).toBe(1);
     const after = await value('ai_polza_catalog_runtime()');
-    const version = after.version;
+    let version = after.version;
     expect(after.items.find((m: { id: string }) => m.id === legacy.id)).toMatchObject({
       selected: true,
       media: { options, images: true, source: 'prompt' },
@@ -160,7 +160,13 @@ it('reserves one paid slot per media order, scopes the 3D source and leases stat
     await db.query('SAVEPOINT duplicate');
     await expect(order(sound, 'tts', { voice: 'alex' })).rejects.toThrow('AI_MEDIA_CONFLICT');
     await db.query('ROLLBACK TO SAVEPOINT duplicate');
-    await finish(sound, { status: 'completed', url: 'https://example.org/sound.mp3' });
+    const bytes = Buffer.from('ID3-audio');
+    await value('ai_polza_recording_finish($1,$2,$3,$4)', [owner, thread, sound, bytes]);
+    const recording = (who: string, chat: string) =>
+      value('ai_polza_recording($1,$2,$3)', [who, chat, sound]);
+    expect(await recording(owner, thread)).toEqual(bytes);
+    expect(await recording(owner, other)).toBeNull();
+    expect(await recording(randomUUID(), thread)).toBeNull();
     const edit = randomUUID();
     await db.query('SAVEPOINT invalid_edit');
     await expect(order(edit, 'image', {}, image, other)).rejects.toThrow('AI_MEDIA_REFERENCE');
@@ -174,6 +180,32 @@ it('reserves one paid slot per media order, scopes the 3D source and leases stat
     expect(history[3]).toMatchObject({ kind: 'audio', settings: { voice: 'anna' } });
     expect(history[4]).toMatchObject({ editId: image });
     expect(await value('ai_polza_media_list($1,$2)', [randomUUID(), thread])).toEqual([]);
+    expect(history[3]).not.toHaveProperty('recording');
+    const next = { ...models[0], id: 'polza/test/new', upstream: 'test/new', selected: true };
+    const discover = (current: number) =>
+      value('ai_polza_discover($1,$2,$3)', [
+        current,
+        revision,
+        JSON.stringify([next, { ...legacy, kind: 'other' }]),
+      ]);
+    expect(await discover(version)).toBe(false);
+    await db.query('RESET ROLE');
+    await db.query("UPDATE ai_polza_catalog_state SET checked_at=now()-interval '2 days'");
+    await db.query('SET LOCAL ROLE asalab_app');
+    expect(await discover(version - 1)).toBe(false);
+    expect(await discover(version)).toBe(true);
+    const refreshed = await value('ai_polza_catalog_runtime()');
+    expect(refreshed.items).toContainEqual(
+      expect.objectContaining({ id: next.id, selected: false, active: true }),
+    );
+    expect(refreshed.items).toContainEqual(
+      expect.objectContaining({ id: legacy.id, selected: true, active: true, kind: 'image' }),
+    );
+    expect(refreshed.items.filter((m: { selected: boolean }) => m.selected)).toHaveLength(
+      models.length,
+    );
+    expect(refreshed.mediaKinds).toEqual(after.mediaKinds);
+    version = refreshed.version;
     await expect(start(randomUUID(), 'image')).rejects.toThrow('AI_PLATFORM_QUOTA_EXHAUSTED');
   } finally {
     await db.query('ROLLBACK');
