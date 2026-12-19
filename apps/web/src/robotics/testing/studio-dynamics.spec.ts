@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  createStudioMotion,
   createStudioRoboticsProject,
   STUDIO_SONAR_DRIVE_EXAMPLE,
   studioRobotGeometry,
@@ -168,6 +169,54 @@ describe('Constructor physics', () => {
     expect(load(-0.02, 13647)).toEqual(left);
     expect(left.drive!.right.loadN).toBeLessThan(load(0.02, 250000).drive!.right.loadN!);
   });
+  it.each(['balanced', 'precise'] as const)(
+    'reverses the N20 straight-run drift only with mass asymmetry (%s)',
+    (accuracy) => {
+      const { world, drive } = scene('round');
+      const offset = drive.center.y;
+      expect(offset).toBeCloseTo(0.000305, 6);
+      // Reproduce the saved account program with just the lateral centre of
+      // mass changed. The wheel geometry, inputs and terrain remain identical.
+      function displacement(y: number, headingRadians: number) {
+        const start = { ...world.initialPose, headingRadians };
+        const runtime = createRoboticsRuntime(
+          { ...world, initialPose: start, physics: { ...world.physics, accuracy } },
+          'round',
+          { ...drive, center: { ...drive.center, y } },
+        );
+        const program = createStudioMotion(
+          { active: true, source: 'motors.wheels(40,40)\nwait(0.7)\nmotors.stop()' },
+          'round',
+        );
+        for (let ms = 0; ms <= 1200; ms += 5) {
+          const event = program.step(ms === 0 ? 0 : 0.005, 100);
+          const state = runtime.advance({
+            atMicroseconds: ms * 1000,
+            leftRpm: event.leftRpm,
+            rightRpm: event.rightRpm,
+          });
+          if (state.haltReason) throw Error(state.haltReason);
+          if (
+            !event.finished ||
+            Math.max(Math.abs(state.drive!.left.rpm), Math.abs(state.drive!.right.rpm)) > 0.1
+          )
+            continue;
+          const dx = state.pose.xMeters - start.xMeters,
+            dy = state.pose.yMeters - start.yMeters;
+          expect(dx * Math.cos(headingRadians) + dy * Math.sin(headingRadians)).toBeGreaterThan(
+            0.085,
+          );
+          return dy * Math.cos(headingRadians) - dx * Math.sin(headingRadians);
+        }
+        throw Error('N20 did not stop');
+      }
+      const original = displacement(offset, 0);
+      expect(original).toBeCloseTo(0.000033, 6);
+      expect(displacement(offset, Math.PI / 2)).toBeCloseTo(original, 8);
+      expect(displacement(-offset, 0)).toBeCloseTo(-original, 8);
+      expect(displacement(0, 0)).toBeCloseTo(0, 8);
+    },
+  );
   it('detaches when the tool leaves a trapped payload and cannot pull it from afar', () => {
     const { world } = scene('user');
     const box = {
