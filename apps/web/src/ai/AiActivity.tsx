@@ -52,7 +52,11 @@ export function AiActivity({
   responding = false,
   activities = [],
   imageSize,
+  mediaKind = 'image',
+  aspectRatio,
 }: {
+  mediaKind?: 'video' | 'image' | 'audio' | '3d';
+  aspectRatio?: string;
   image?: boolean;
   responding?: boolean;
   activities?: readonly AiToolActivity[];
@@ -70,27 +74,37 @@ export function AiActivity({
       {image ? (
         <div
           className="ai-activity-canvas"
-          style={{ aspectRatio: dimensions ? `${dimensions.width} / ${dimensions.height}` : '1' }}
+          data-media-kind={mediaKind}
+          style={{
+            aspectRatio:
+              aspectRatio ?? (dimensions ? `${dimensions.width} / ${dimensions.height}` : '1'),
+          }}
           aria-hidden="true"
         >
           <span className="ai-activity-orb ai-activity-orb-one" />
           <span className="ai-activity-orb ai-activity-orb-two" />
           <span className="ai-activity-orb ai-activity-orb-three" />
-          <svg
-            className="ai-activity-image-icon"
-            width="42"
-            height="42"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <rect x="3" y="3" width="18" height="18" rx="4" />
-            <circle cx="8" cy="8" r="1.5" />
-            <path d="m3 16 5-5 4 4 3-3 6 6" />
-          </svg>
+          {mediaKind === 'image' ? (
+            <svg
+              className="ai-activity-image-icon"
+              width="42"
+              height="42"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <rect x="3" y="3" width="18" height="18" rx="4" />
+              <circle cx="8" cy="8" r="1.5" />
+              <path d="m3 16 5-5 4 4 3-3 6 6" />
+            </svg>
+          ) : (
+            <span className="ai-activity-image-icon">
+              <AiChatIcon name={mediaKind} size={42} />
+            </span>
+          )}
         </div>
       ) : null}
       {activities.length ? (
@@ -131,7 +145,16 @@ export function AiActivity({
             <i />
           </span>
           <span>
-            {image ? 'Создаю изображение…' : responding ? 'Отвечаю…' : 'Обдумываю ответ…'}
+            {image
+              ? {
+                  image: 'Создаю изображение…',
+                  video: 'Создаю видео…',
+                  '3d': 'Создаю 3D-модель…',
+                  audio: 'Создаю звук…',
+                }[mediaKind]
+              : responding
+                ? 'Отвечаю…'
+                : 'Обдумываю ответ…'}
           </span>
         </div>
       ) : null}
