@@ -6749,7 +6749,9 @@ parallel_lanes:
         editable Blocks project using four shared-bus common-cathode displays, transistor digit
         selection, potentiometer and direction button. Check power sources, field-effect transistor
         and unconnected contacts, then breadboard performance, in multiple circuits. Deliver verified
-        changes to main with independent review. Keep the existing isolated path agreement unchanged.
+        changes to main with independent review. The owner additionally approved isolated development
+        on live-simulation-worker-controller.ts for missed short button presses on touch devices,
+        with independent review and publication to main. Preserve the four previous isolated paths.
         No deployment, live project access, peer edits or replacement of owner graphics.
       shared_path_coordination:
         status: owner_approved
@@ -6767,11 +6769,13 @@ parallel_lanes:
             contexts/electronics/domain/arduino-circuit-scheduler.ts: f5329a2190cab8486a16de4317a1195e444d0810d98588aa10eb8bc4d76e8c8b
             contexts/electronics/domain/models/l298n-input-network.ts: f5cbff9ea61322f996068d94bc30711fc88663af0f7b55f9288009421525f5c9
             contexts/electronics/domain/simulation.ts: f9e7fba20b6b2a14820c8d7d38a827fde5a5fa46ab23384242b5335249845cc4
+            apps/web/src/electronics/live-simulation-worker-controller.ts: e2191494a406cd83a712eae0ff51a08fb61b51cf86ca5287c569732af9dade3b
         paths:
         - contexts/electronics/domain/solver.ts
         - contexts/electronics/domain/arduino-circuit-scheduler.ts
         - contexts/electronics/domain/models/l298n-input-network.ts
         - contexts/electronics/domain/simulation.ts
+        - apps/web/src/electronics/live-simulation-worker-controller.ts
       selection_authority: Programme controller accepts independently reviewed R00 and GOV015 sources and selects only
         R10. This transition becomes authoritative on accepted main; neither the R00 author nor a feature branch selects
         product work. A NEW author starts only after fresh main preflight and required integration CI.
