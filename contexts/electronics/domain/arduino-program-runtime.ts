@@ -44,6 +44,7 @@ import {
   detachArduinoServo,
   initialArduinoServoRuntimeState,
   isArduinoServoRuntimeState,
+  parseServoStatement,
   readArduinoServo,
   syncArduinoServoDeclarations,
   writeArduinoServo,
@@ -1676,15 +1677,11 @@ function executeSerialMemberStatement(statement: string, state: RuntimeState): b
 }
 
 function executeServoMemberStatement(statement: string, state: RuntimeState): boolean {
-  const call = /^([A-Za-z_]\w*)\s*\.\s*(attach|write|detach)\s*\(([\s\S]*)\)$/.exec(statement);
-  if (!call || !(call[1]! in state.servo.objects)) return false;
-  const name = call[1]!;
-  const method = call[2]!;
-  const argumentsList = splitArguments(call[3] ?? '').filter(Boolean);
+  const call = parseServoStatement(statement, state.servo, splitArguments);
+  if (!call) return false;
+  const { name, method, argumentsList } = call;
   const atMicroseconds = microsecondsFromMilliseconds(state.simulationTimeMs);
   if (method === 'detach') {
-    if (argumentsList.length !== 0)
-      throw new SyntaxError(`${name}.detach() не принимает аргументы.`);
     if (state.validateOnly) return true;
     const pin = state.servo.objects[name]?.pin;
     state.servo = detachArduinoServo(state.servo, name);
@@ -1692,8 +1689,6 @@ function executeServoMemberStatement(statement: string, state: RuntimeState): bo
       state.actions.push({ kind: 'write', terminal: pin, targetVoltage: 0, enableOutput: true });
     return true;
   }
-  if (argumentsList.length !== 1)
-    throw new SyntaxError(`${name}.${method}() принимает один аргумент.`);
   const value = evaluateValue(argumentsList[0]!, state).value;
   if (method === 'attach') {
     const terminal = digitalTerminalFromPin(value);

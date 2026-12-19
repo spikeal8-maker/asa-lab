@@ -37,6 +37,24 @@ function validTerminal(value: unknown): value is Terminal {
   return typeof value === 'string' && /^(?:d(?:[0-9]|1[0-3])|a[0-5])$/.test(value);
 }
 
+export function parseServoStatement(
+  statement: string,
+  servo: ArduinoServoRuntimeState,
+  splitArguments: (source: string) => readonly string[],
+) {
+  const call = /^([A-Za-z_]\w*)\s*\.\s*(attach|write|detach)\s*\(([\s\S]*)\)$/.exec(statement);
+  if (!call || !(call[1]! in servo.objects)) return undefined;
+  const name = call[1]!;
+  const method = call[2]!;
+  const argumentsList = splitArguments(call[3] ?? '').filter(Boolean);
+  if (method === 'detach') {
+    if (argumentsList.length !== 0)
+      throw new SyntaxError(`${name}.detach() не принимает аргументы.`);
+  } else if (argumentsList.length !== 1)
+    throw new SyntaxError(`${name}.${method}() принимает один аргумент.`);
+  return { name, method, argumentsList };
+}
+
 export function arduinoServoDeclarationNames(source: string): readonly string[] {
   if (!/^\s*#\s*include\s*<Servo\.h>\s*$/m.test(source)) return [];
   const masked = source.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, (text) =>

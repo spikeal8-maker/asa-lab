@@ -2546,8 +2546,7 @@ function* iterateArduinoCircuitClock(
   const state = checkpoint();
   let result: ArduinoCircuitClockAdvance['result'] = null;
   if (ready) {
-    // A moving shaft needs a fresh position at the observation horizon,
-    // not a full DC solve for every MCU instruction between pulse edges.
+    // Refresh the moving shaft at the observation horizon between pulses.
     if (servoComponents.length && cachedFrameTime !== targetMicroseconds) cachedFrame = undefined;
     const frame = sample(targetMicroseconds);
     if (!frame.solved && !isNonFatalPassiveNoSource(frame))
