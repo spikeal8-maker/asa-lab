@@ -28355,6 +28355,25 @@ parallel_lanes:
 integration:
   owner_lane: visual-programming
   integration_dependencies:
+    - id: SHARED-DEPENDENCY-VITE-1464
+      status: selected
+      classification: C
+      owner_area: shared-dependency-security
+      blocked_pr: 1464
+      evidence_run: 50451945199
+      evidence_job: 155672939173
+      base_sha: 1312c3e19dcb281b748596a6751a728a103c63e1
+      owner_authorization: >-
+        On 2026-12-19 the owner authorized registering and fixing the shared Vite
+        advisory GHSA-p4f5-76q4-ffq7 in the preparatory PR #1464, with dependency
+        checks, independent review and protected merge. Electronics source stays
+        in a separate PR. No change to security gates, deployment or user data.
+      selected_scope:
+        - docs/execution/current.yaml
+        - package.json
+        - pnpm-lock.yaml
+      resolutions:
+        - vite 6.4.4 to 6.4.6
     - id: SHARED-DEPENDENCY-BASELINE-1400
       issue: 1400
       status: selected
