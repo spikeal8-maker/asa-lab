@@ -1,3 +1,4 @@
+import { rangeMount, projectDrive } from './studio-dynamics';
 import { AsaLabWordmark } from '../brand/AsaLabBrand';
 import { openStudioTask } from './studio-lessons';
 import {
@@ -761,6 +762,7 @@ export function RoboticsWorkspace({
     controller.simulationPacing.read,
   );
   const sourceWorld = local.robotProject.world;
+  const dynamics = projectDrive(local.robotProject);
   const mechanical = isMechanical(local.robotProject);
   const selected = local.robotProject.studioAssembly?.selected;
   const arm = mechanical && selected?.startsWith('arm-');
@@ -791,7 +793,8 @@ export function RoboticsWorkspace({
     [modelClock, worldState.atMicroseconds],
   );
   const runtimeRef = useRef<RoboticsRuntime | null>(null);
-  if (!runtimeRef.current) runtimeRef.current = createRoboticsRuntime(sourceWorld);
+  if (!runtimeRef.current)
+    runtimeRef.current = createRoboticsRuntime(sourceWorld, dynamics?.model, dynamics);
   const processedObservation = useRef<typeof observation>(null);
   const lastSensorAt = useRef(0);
   const [haltReason, setHaltReason] = useState<string | null>(null);
@@ -837,17 +840,19 @@ export function RoboticsWorkspace({
   const previousPaletteOpen = useRef(paletteOpen);
   const previousRun = useRef(false);
   const previousWorld = useRef(sourceWorld);
+  const previousDynamics = useRef(dynamics);
 
   const resetWorld = useCallback(() => {
     const current = local.getCurrentProject();
     // In TT projects the board still supplies the wheel setpoints. Only the
     // mechanical contact model changes, not the board or the Arduino program.
-    runtimeRef.current = createRoboticsRuntime(
-      current.world,
-      current.studioDrive?.active && current.studioAssembly?.selected === 'user'
+    const build = projectDrive(current);
+    const model =
+      build?.model ??
+      (current.studioDrive?.active && current.studioAssembly?.selected === 'user'
         ? 'user'
-        : undefined,
-    );
+        : undefined);
+    runtimeRef.current = createRoboticsRuntime(current.world, model, build);
     const next = runtimeRef.current.read();
     worldRef.current = next;
     processedObservation.current = null;
@@ -862,12 +867,15 @@ export function RoboticsWorkspace({
     if (
       (controller.simulationRunning && !previousRun.current) ||
       (!controller.simulationRunning &&
-        (previousRun.current || previousWorld.current !== sourceWorld))
+        (previousRun.current ||
+          previousWorld.current !== sourceWorld ||
+          previousDynamics.current !== dynamics))
     )
       resetWorld();
     previousRun.current = controller.simulationRunning;
     previousWorld.current = sourceWorld;
-  }, [controller.simulationRunning, sourceWorld, resetWorld]);
+    previousDynamics.current = dynamics;
+  }, [controller.simulationRunning, sourceWorld, resetWorld, dynamics]);
 
   useEffect(() => {
     // Establish the requested pace after the shared passive run lifecycle has
@@ -1009,7 +1017,14 @@ export function RoboticsWorkspace({
       time - lastSensorAt.current < ROBOTICS_SENSOR_INTERVAL_MICROSECONDS
     )
       return;
-    const measured = measureRoboticsDistance(sourceWorld, next.pose, next.balls, next.bodies);
+    const measured = measureRoboticsDistance(
+      sourceWorld,
+      next.pose,
+      next.balls,
+      next.bodies,
+      dynamics?.rangeHeight,
+      next.chassis,
+    );
     if (measured.status !== 'ok' && measured.status !== 'no-echo') {
       halt(measured.message);
       return;
@@ -1039,6 +1054,7 @@ export function RoboticsWorkspace({
     controller.simulationRunning,
     controller.simulationStatus,
     sourceWorld,
+    dynamics,
     pace.phase,
     halt,
     resetWorld,
@@ -1064,11 +1080,20 @@ export function RoboticsWorkspace({
     () =>
       studioRangeReading(
         sensorAssembly,
-        measureRoboticsDistance(sourceWorld, worldState.pose, worldState.balls, worldState.bodies),
+        measureRoboticsDistance(
+          sourceWorld,
+          worldState.pose,
+          worldState.balls,
+          worldState.bodies,
+          rangeMount(sensorAssembly, dynamics),
+          worldState.chassis,
+        ),
         circuitPing,
       ),
     [
       sourceWorld,
+      dynamics,
+      worldState.chassis,
       worldState.pose,
       worldState.balls,
       worldState.bodies,

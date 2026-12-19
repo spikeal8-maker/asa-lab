@@ -1,3 +1,4 @@
+import { fittedDrive, rangeMount } from './studio-dynamics';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FieldView, FieldViewportControls } from './RobotFieldSpatialView';
 import type { SchematicDocument } from '../api';
@@ -92,9 +93,9 @@ export function StudioInstruments({ assembly, state, distance, field }: Instrume
       !assembly
         ? []
         : (id === 'ev3' ? [1, 0] : [0, 1, 2]).flatMap(
-            (index) => lineInstrument(assembly, state.pose, field, index) ?? [],
+            (index) => lineInstrument(assembly, state.pose, field, index, state.chassis) ?? [],
           ),
-    [assembly, state.pose, field, id],
+    [assembly, state.pose, field, id, state.chassis],
   );
   const status =
     lift?.blocked || grip?.overload
@@ -424,8 +425,17 @@ function LabRobotAssemblyPanel({
   }
   const state = useMemo(() => liveState ?? createRoboticsWorldState(world), [liveState, world]);
   const distance = useMemo(
-    () => liveDistance ?? measureRoboticsDistance(world, state.pose, state.balls, state.bodies),
-    [liveDistance, world, state.pose, state.balls, state.bodies],
+    () =>
+      liveDistance ??
+      measureRoboticsDistance(
+        world,
+        state.pose,
+        state.balls,
+        state.bodies,
+        rangeMount(studioAssembly, fittedDrive(studioAssembly, world.robot)),
+        state.chassis,
+      ),
+    [liveDistance, world, state.pose, state.balls, state.bodies, studioAssembly, state.chassis],
   );
   const labelOf = (component: SchematicDocument['components'][number]) =>
     component.name ? `${component.name} · ${component.id}` : component.id;

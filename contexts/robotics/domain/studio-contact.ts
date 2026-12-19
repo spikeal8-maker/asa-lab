@@ -177,6 +177,12 @@ export function armMechanism(engine: World, objects: Map<string, Body>) {
       }
       return Math.max(speed, move(tool, new Vec3(hand.x, hand.y, hand.z), yaw(hand.angle), dt));
     },
+    releaseIfSeparated() {
+      if (!held?.patch.separated()) return false;
+      held.patch.release();
+      held = undefined;
+      return true;
+    },
     limit(force: number, dt: number) {
       held?.patch.limit(force, dt);
     },

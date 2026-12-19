@@ -1,3 +1,4 @@
+import { rangeMount, projectDrive, driveAssembly } from './studio-dynamics';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
   createLessonMachine,
@@ -17,6 +18,7 @@ import { ev3SensorPoint, sampleEv3Floor } from './studio-ev3-preview';
 import {
   createRoboticsWorldState,
   measureRoboticsDistance,
+  floorProbe,
   ROBOTICS_RUN_LIMIT_MICROSECONDS,
   type RoboticsWorldState,
 } from './world';
@@ -83,7 +85,7 @@ function hasUpperServo(project: RoboticsProject) {
     assembly?.selected === 'user' &&
     rover?.servoLevel === 'upper' &&
     (rover.parts?.['servo'] === undefined || rover.parts?.['servo'] === 'servo-sg90') &&
-    !rover.placements?.['servo'] &&
+    (!rover.placements?.['servo'] || !!projectDrive(project)?.pusher) &&
     rover.powerSwitchOn !== false &&
     rover.accessoryPowerOn !== false
   );
@@ -103,6 +105,7 @@ export function createPusherSession(project: RoboticsProject) {
   const runtime = createRoboticsRuntime(
     project.world,
     project.world.physicsProfile === 'rigid-body-3d-v1' ? 'user' : undefined,
+    projectDrive(project),
   );
   if (!runtime.sweepUpperServo) throw new Error('Откройте поле с расширенной физикой.');
   let state = runtime.read(),
@@ -132,16 +135,35 @@ export function studioLineReading(
   pose: RoboticsWorldState['pose'],
   field: RoboticsProject['world']['field'],
   index: number,
+  chassis?: RoboticsWorldState['chassis'],
 ) {
   const model = assembly.selected;
   if (model === 'ev3') {
     if (index > 0 && (index !== 1 || assembly.ev3S2 === false)) return;
-    return sampleEv3Floor(field, ev3SensorPoint(pose, index));
+    if (!chassis) return sampleEv3Floor(field, ev3SensorPoint(pose, index));
+    const mount = ev3SensorPoint({ xMeters: 0, yMeters: 0, headingRadians: 0 }, index);
+    const point = floorProbe(pose, chassis, 0.028, field.obstacles, {
+      x: mount.xMeters,
+      y: mount.yMeters,
+      z: 0.01,
+    });
+    return point ? sampleEv3Floor(field, point) : { kind: 'outside' as const };
   }
   if (model !== 'user' && model !== 'round') return;
   const rover = assembly.rovers?.[model],
     count = rover?.lineSensorCount ?? 2;
   if (index >= count || rover?.parts?.lineSensor === null) return;
+  const mount = driveAssembly(assembly)?.line[index];
+  if (mount) {
+    const point = floorProbe(
+      pose,
+      chassis,
+      model === 'round' ? 0.021 : 0.0325,
+      field.obstacles,
+      mount,
+    );
+    return point ? sampleEv3Floor(field, point) : { kind: 'outside' as const };
+  }
   const a = pose.headingRadians;
   const forward = model === 'round' ? 0.066 : 0.082;
   const side = (count - 1 - 2 * index) * 0.012;
@@ -162,8 +184,9 @@ export function lineInstrument(
   pose: RoboticsWorldState['pose'],
   field: RoboticsProject['world']['field'],
   index: number,
+  chassis?: RoboticsWorldState['chassis'],
 ) {
-  const value = studioLineReading(assembly, pose, field, index);
+  const value = studioLineReading(assembly, pose, field, index, chassis);
   if (!value) return;
   return {
     port: assembly.selected === 'ev3' ? (index === 0 ? 'S3' : 'S2') : 'Л' + (index + 1),
@@ -178,6 +201,7 @@ export function createMechanicalSession(
   print?: (message: string, newline?: boolean) => void,
 ) {
   const { studioDrive, studioAssembly: assembly, world } = project;
+  const dynamics = projectDrive(project);
   const graph = lessonGraph(project);
   if (!studioDrive?.active || !assembly || (assembly.selected === 'user' && !graph))
     throw new Error('Выберите модель и простой режим.');
@@ -195,13 +219,14 @@ export function createMechanicalSession(
     if (error) throw Error(error);
     const ws = parseStudioBlockWorkspace(graph);
     const sample = (index: number) => {
-      const value = studioLineReading(assembly, state.pose, world.field, index);
+      const value = studioLineReading(assembly, state.pose, world.field, index, state.chassis);
       if (!value) throw Error('Для этой программы установите датчик линии № ' + (index + 1) + '.');
       return value;
     };
     const runtime = createRoboticsRuntime(
       world,
       model === 'ev3' || model === 'round' || model === 'user' ? model : undefined,
+      dynamics,
     );
     let liftCommand: number | undefined;
     let servoAngle = rover?.servoAngle ?? 0,
@@ -242,7 +267,14 @@ export function createMechanicalSession(
       ...(print ? { print } : {}),
       distance: () => {
         if (rover?.parts?.sensor === null) throw Error('Для этой программы установите дальномер.');
-        const range = measureRoboticsDistance(world, state.pose, state.balls, state.bodies);
+        const range = measureRoboticsDistance(
+          world,
+          state.pose,
+          state.balls,
+          state.bodies,
+          rangeMount(assembly, dynamics),
+          state.chassis,
+        );
         if (range.status === 'no-echo') return 999;
         if (range.status !== 'ok') throw Error(range.message);
         return range.distanceMeters * 100;
@@ -327,7 +359,15 @@ export function createMechanicalSession(
   const error = studioRoverAssemblyError(project);
   if (error) throw new Error(error);
   const ping = usesStudioPing(project);
-  const sampleField = () => measureRoboticsDistance(world, state.pose, state.balls, state.bodies);
+  const sampleField = () =>
+    measureRoboticsDistance(
+      world,
+      state.pose,
+      state.balls,
+      state.bodies,
+      rangeMount(assembly, dynamics),
+      state.chassis,
+    );
   // A PING sample is checked on the exact step that produced the pose. Keep
   // that sample for the next instruction rather than casting a second ray.
   let pending = ping ? sampleField() : undefined;
@@ -335,8 +375,10 @@ export function createMechanicalSession(
   if (initialError) throw new Error(initialError);
   const motion = createStudioMotion(studioDrive, model);
   const readS3 =
-    model === 'ev3' ? () => sampleEv3Floor(world.field, ev3SensorPoint(state.pose)) : undefined;
-  const runtime = createRoboticsRuntime(world, model);
+    model === 'ev3'
+      ? () => studioLineReading(assembly, state.pose, world.field, 0, state.chassis)!
+      : undefined;
+  const runtime = createRoboticsRuntime(world, model, dynamics);
   let elapsed = -tick;
   let finished = false;
   return (us: number) => {

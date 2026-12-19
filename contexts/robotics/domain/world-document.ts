@@ -63,6 +63,8 @@ export type RoboticsFieldSurface = 'smooth' | 'wood' | 'carpet';
 export interface RoboticsPhysicsParameters {
   readonly accuracy: RoboticsPhysicsAccuracy;
   readonly robotMassKg: number;
+  /** Persist an explicit choice even when the weighed value equals the default. */
+  readonly massSource?: 'assembly' | 'manual';
   /** Mechanical force limit per wheel; not a second motor/electrical model. */
   readonly maxWheelForceNewton: number;
   readonly tireFrictionCoefficient: number;
@@ -403,6 +405,11 @@ export function createRoboticsWorldDocument(
       distanceSensorId: 'sonar',
     },
   };
+}
+
+/** Legacy projects store 500 g by default. Preserve custom measurements. */
+export function usesAssemblyMass(physics: RoboticsPhysicsParameters) {
+  return physics.massSource ? physics.massSource === 'assembly' : physics.robotMassKg === 0.5;
 }
 
 /** Studio empty course: a 0.20 m TT chassis starts 0.10 m clear of the near edge. */
@@ -976,7 +983,14 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
     const parameters = record(source.physics, 'параметры физики');
     if (parameters.accuracy !== 'balanced' && parameters.accuracy !== 'precise')
       throw new Error('Неизвестная точность физики.');
+    if (
+      parameters.massSource !== undefined &&
+      parameters.massSource !== 'assembly' &&
+      parameters.massSource !== 'manual'
+    )
+      throw new Error('Неизвестный источник массы робота.');
     physics = {
+      ...(parameters.massSource !== undefined ? { massSource: parameters.massSource } : {}),
       accuracy: parameters.accuracy,
       robotMassKg: limited(
         parameters.robotMassKg,

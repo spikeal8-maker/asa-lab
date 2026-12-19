@@ -1235,8 +1235,18 @@ export function createFieldSpatialScene(
             : selectedModel === 'user'
               ? 0.081
               : world.robot.wheelRadiusMeters * 1.55 + 0.012;
-      rangePositions.setXYZ(0, distance.origin.xMeters, distance.origin.yMeters, height);
-      rangePositions.setXYZ(1, distance.hit.xMeters, distance.hit.yMeters, height);
+      rangePositions.setXYZ(
+        0,
+        distance.origin.xMeters,
+        distance.origin.yMeters,
+        distance.origin.zMeters ?? height,
+      );
+      rangePositions.setXYZ(
+        1,
+        distance.hit.xMeters,
+        distance.hit.yMeters,
+        distance.hit.zMeters ?? height,
+      );
       rangePositions.needsUpdate = true;
     }
     metricGrid.visible = grid && !roundTable;

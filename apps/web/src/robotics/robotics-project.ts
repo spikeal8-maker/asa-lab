@@ -1,3 +1,4 @@
+import { projectDrive } from './studio-dynamics';
 import { parseElectronicsEngineDocument } from '@asa-lab/electronics/engine';
 import {
   studioHardwareError,
@@ -170,7 +171,13 @@ export function validateRoboticsBindings(project: RoboticsProject): string | nul
     (part) => part.id === bindings.distanceSensorId && part.componentTypeId === 'ultrasonic-sensor',
   );
   if (ping) {
-    const initial = measureRoboticsDistance(project.world, project.world.initialPose);
+    const initial = measureRoboticsDistance(
+      project.world,
+      project.world.initialPose,
+      undefined,
+      undefined,
+      projectDrive(project)?.rangeHeight,
+    );
     const error = pingRangeError(initial);
     if (error) return error;
   }
@@ -214,7 +221,13 @@ export function withRoboticsWorld(
     sonar?.componentTypeId !== 'ultrasonic-sensor'
   )
     throw new Error('Для поля нужен связанный датчик HC-SR04 или PING))) на схеме.');
-  const measurement = measureRoboticsDistance(world, world.initialPose);
+  const measurement = measureRoboticsDistance(
+    world,
+    world.initialPose,
+    undefined,
+    undefined,
+    projectDrive({ ...project, world })?.rangeHeight,
+  );
   if (measurement.status !== 'ok' && measurement.status !== 'no-echo')
     throw new Error(measurement.message);
   return {
