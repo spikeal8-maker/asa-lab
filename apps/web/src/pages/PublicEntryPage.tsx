@@ -83,18 +83,64 @@ const creatorCycle = [
 export function PublicEntryPage({
   onChoose,
   guestDestination,
+  signedOut = false,
 }: {
   guestDestination?: string | null;
+  signedOut?: boolean;
   onChoose: (intent: PublicIntent) => void;
 }): JSX.Element {
+  // Logout and switching accounts are same-document operations. Keep the
+  // portal mounted so retired identity requests stay fenced until completion.
+  const destination = signedOut ? null : guestDestination;
   useEffect(() => {
-    if (guestDestination) window.location.replace(guestDestination);
-  }, [guestDestination]);
-  if (guestDestination)
+    if (destination) window.location.replace(destination);
+  }, [destination]);
+  if (destination)
     return (
       <main className="page-center">
-        <a href={guestDestination}>Открыть мастерскую ASA Lab</a>
+        <a href={destination}>Открыть мастерскую ASA Lab</a>
       </main>
+    );
+  if (signedOut && guestDestination)
+    return (
+      <div className="public-home">
+        <header className="public-home-header">
+          <a className="public-home-brand" href={guestDestination} aria-label="ASA Lab — главная">
+            <AsaLabWordmark />
+          </a>
+          <div className="public-home-header-actions" aria-label="Аккаунт">
+            <button
+              type="button"
+              className="public-home-button public-home-button-quiet"
+              onClick={() => onChoose('sign-in')}
+            >
+              Войти
+            </button>
+            <button
+              type="button"
+              className="public-home-button public-home-button-primary"
+              onClick={() => onChoose('sign-up')}
+            >
+              Создать аккаунт
+            </button>
+          </div>
+        </header>
+        <main className="guest-signed-out">
+          <div>
+            <h1>Вы вышли из аккаунта</h1>
+            <p>Войдите в другой аккаунт или попробуйте мастерские без регистрации.</p>
+            <div className="public-home-actions">
+              <a className="public-home-button public-home-button-primary" href={guestDestination}>
+                Открыть мастерские
+              </a>
+              <a className="public-home-button public-home-button-quiet" href={projectsHref}>
+                Смотреть проекты
+              </a>
+            </div>
+          </div>
+          <img src="/guest-lab/tt-start.webp" width="998" height="775" alt="Робот TT" />
+        </main>
+      </div>
     );
   return (
     <div className="public-home">

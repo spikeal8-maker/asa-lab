@@ -180,7 +180,7 @@ type SessionState =
   | { kind: 'error'; conflict?: boolean };
 
 type PublicView =
-  | { kind: 'entry' }
+  | { kind: 'entry'; signedOut?: boolean }
   | { kind: 'sign-in' }
   | { kind: 'sign-up' }
   | { kind: 'join-class' }
@@ -593,7 +593,7 @@ export function App(): JSX.Element {
         clearGuestSession();
         setSession({ kind: 'anonymous' });
         setAdminAccess({ kind: 'idle' });
-        setPublicViewState({ kind: 'entry' });
+        setPublicViewState({ kind: 'entry', signedOut: true });
       }),
     [setAdminAccess],
   );
@@ -1117,6 +1117,7 @@ export function App(): JSX.Element {
         onBack={() => setPublicView({ kind: 'sign-in' })}
       >
         <PublicEntryPage
+          signedOut={publicView.kind === 'entry' && !!publicView.signedOut}
           guestDestination={
             !pendingTeacherInvite && !isMaxLaunchLocation()
               ? guestDestination(window.location, guestLabEnabled)
@@ -1255,7 +1256,7 @@ export function App(): JSX.Element {
         clearGuestSession();
         setSession({ kind: 'anonymous' });
         if (isPublicProjectView(view)) setPublicViewState({ kind: 'entry' });
-        else setPublicView({ kind: 'entry' });
+        else setPublicView({ kind: 'entry', signedOut: true });
       }}
     />
   );

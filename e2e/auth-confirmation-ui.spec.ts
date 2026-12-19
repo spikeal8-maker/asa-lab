@@ -645,6 +645,45 @@ async function passwordLogin(page: Page, identifier = 'auth-review-account'): Pr
   await expect(page.locator('input#identifier')).toHaveCount(0);
 }
 
+test('logout and immediate account switch preserve the portal document and retire guest data', async ({
+  page,
+}) => {
+  const state = await fixture(page, { signedIn: true });
+  await page.goto('/#/home');
+  const menu = page.locator('.portal-account > summary');
+  await expect(menu).toBeVisible();
+  await page.evaluate(() => {
+    document.documentElement.dataset.authLifetime = 'original';
+    sessionStorage.setItem('asa.flow.autosave.v3', 'old');
+  });
+  await menu.click();
+  await page
+    .locator('.portal-account-menu')
+    .getByRole('button', { name: 'Выход', exact: true })
+    .click();
+  await expect(page.getByRole('heading', { name: 'Вы вышли из аккаунта' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Открыть мастерские' })).toHaveAttribute(
+    'href',
+    '/guest-lab/index.html',
+  );
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 760 });
+    await expect(
+      page.getByRole('banner').getByRole('button', { name: 'Войти', exact: true }),
+    ).toBeInViewport();
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      .toBe(true);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  expect(state.signedIn).toBe(false);
+  expect(await page.evaluate(() => sessionStorage.getItem('asa.flow.autosave.v3'))).toBeNull();
+  await page.getByRole('banner').getByRole('button', { name: 'Войти', exact: true }).click();
+  await passwordLogin(page);
+  await expect(menu).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-auth-lifetime', 'original');
+});
+
 test('guest track survives sign-in without writing a project before consent', async ({ page }) => {
   const state = await fixture(page);
   await page.goto('/#track');
