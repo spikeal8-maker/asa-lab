@@ -134,16 +134,6 @@ jobs:
               failed = sum(c.find("failure") is not None or c.find("error") is not None for c in cases)
               skipped = sum(c.find("skipped") is not None for c in cases)
               print(f"| {label} | {len(cases) - failed - skipped} | {failed} | {skipped} |")
-          report = Path("reports/robotics/vitest.xml")
-          if report.exists():
-              from collections import Counter
-              omitted = Counter(c.get("classname", "") for c in ET.parse(report).findall(".//testcase") if c.find("skipped") is not None)
-              if omitted:
-                  print("\n### Пропущенные проверки")
-                  if any("field-core-qualification" in filename for filename in omitted):
-                      print("Проверки field-core-qualification по #1071 требуют архивов, эталонной сборки MuJoCo или отдельного запуска эксперимента. В обычной сборке Studio эти данные отсутствуют.")
-                  for filename, count in sorted(omitted.items()):
-                      print(f"- `{filename}` — {count}")
           stats = Path("e2e/artifacts/robotics-studio-workspace/robot-model-transfers.json")
           if stats.exists():
               samples = json.loads(stats.read_text())
@@ -153,6 +143,9 @@ jobs:
               print(f"\nПри открытии поля 1440 × 900 запрошено {size:,} байт моделей TT до сжатия.")
               print(f"Повторных запросов EV3 при переходе из конструктора на поле и обратно — {repeats}.")
           PYTHON
+          if test -f reports/robotics/vitest.xml; then
+            python3 tools/robotics/check-studio-skips.py reports/robotics/vitest.xml >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

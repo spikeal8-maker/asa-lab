@@ -13,7 +13,7 @@ import {
   usesStudioPing,
   type StudioAssemblyDocument,
 } from '@asa-lab/robotics/document';
-import { createRoboticsRuntime } from '@asa-lab/robotics/runtime';
+import { createJointDrive, createRoboticsRuntime } from '@asa-lab/robotics/runtime';
 import { ev3SensorPoint, sampleEv3Floor } from './studio-ev3-preview';
 import {
   createRoboticsWorldState,
@@ -25,11 +25,17 @@ import {
 import type { RoboticsProject } from './robotics-project';
 import type { SimulationPacing } from '../electronics/simulation-pacing';
 
+import {
+  getManipulatorDimensionsV21,
+  MANIPULATOR_LIMITS,
+  type ArmConfig,
+} from './studio-arm-model.js';
 import { armTable } from './studio-arm-contact';
 import { studioArmConfig } from './studio-arm-config';
 const tick = 5000;
 
 function settling(state: RoboticsWorldState) {
+  if (state.joints?.some((j) => !j.blocked && Math.abs(j.degrees - j.target) > 0.005)) return true;
   if (state.movingIn3D) return true;
   const lift = state.drive?.lift;
   if (lift && lift.target !== lift.degrees && !lift.blocked) return true;
@@ -208,13 +214,48 @@ export function createMechanicalSession(
   const model = assembly.selected;
   let state = createRoboticsWorldState(world);
   const contact = model.startsWith('arm-') ? armTable(project) : undefined;
-  if (model.startsWith('arm-')) state = { ...state, trail: [] };
+  const arm =
+    model === 'arm-articulated' || model === 'arm-articulated-long' || model === 'arm-parallel'
+      ? studioArmConfig(model, assembly.arms[model])
+      : undefined;
+  const motors =
+    arm &&
+    createJointDrive({
+      ...getManipulatorDimensionsV21(arm),
+      kind: arm.kind,
+      angles: arm.angles,
+      limits: MANIPULATOR_LIMITS,
+    });
+  let opening = arm?.gripper ?? 0;
+  let jawsMoving = false;
+  function moveArm(command: ArmConfig, elapsed: number) {
+    const dt = (elapsed - state.atMicroseconds) / 1e6;
+    const joints = motors!(
+      command.angles,
+      command.tool,
+      state.grasp?.id ? state.grasp.massKg : 0,
+      dt,
+      state.jointReactionsNm,
+    );
+    const gap = command.gripper - opening;
+    const travel = dt * 2.5;
+    opening = Math.abs(gap) <= travel ? command.gripper : opening + Math.sign(gap) * travel;
+    const actual = { ...command, angles: joints.map((j) => j.degrees), gripper: opening };
+    const result = contact!(state, actual, elapsed);
+    state = { ...result, joints };
+    if (result.grasp?.opening !== undefined) opening = result.grasp.opening;
+    jawsMoving = result.grasp?.opening === undefined && Math.abs(opening - command.gripper) > 1e-6;
+    return {
+      angles: actual.angles,
+      gripper: opening,
+      tool: command.tool,
+      toolActive: command.toolActive,
+      sensors: command.sensors,
+    };
+  }
+  if (arm) state = { ...state, trail: [] };
   if (graph) {
     const rover = model === 'user' || model === 'round' ? assembly.rovers?.[model] : undefined;
-    const arm =
-      model === 'arm-articulated' || model === 'arm-articulated-long' || model === 'arm-parallel'
-        ? studioArmConfig(model, assembly.arms[model])
-        : undefined;
     const error = studioRoverAssemblyError(project);
     if (error) throw Error(error);
     const ws = parseStudioBlockWorkspace(graph);
@@ -289,25 +330,18 @@ export function createMechanicalSession(
       while (!finished && elapsed + tick <= us) {
         elapsed += tick;
         const step = machine.step(elapsed === 0 ? 0 : tick / 1e6);
-        if (step.arm) {
-          shown = { ...assembly, arms: { ...assembly.arms, [model]: step.arm } };
-          if (arm)
-            state = contact!(
-              state,
-              {
-                ...arm,
-                ...step.arm,
-                sensors: arm.sensors,
-                targets: step.arm.angles,
-                targetGripper: step.arm.gripper,
-              },
-              elapsed,
-            );
-          if (state.grasp?.opening !== undefined)
-            shown = {
-              ...assembly,
-              arms: { ...assembly.arms, [model]: { ...step.arm, gripper: state.grasp.opening } },
-            };
+        if (step.arm && arm) {
+          const actual = moveArm(
+            {
+              ...arm,
+              ...step.arm,
+              sensors: arm.sensors,
+              targets: step.arm.angles,
+              targetGripper: step.arm.gripper,
+            },
+            elapsed,
+          );
+          shown = { ...assembly, arms: { ...assembly.arms, [model]: actual } };
         } else {
           if (elapsed > 0 && servoAngle !== servoTarget) {
             const limit = (500 * tick) / 1e6;
@@ -324,6 +358,7 @@ export function createMechanicalSession(
         }
         finished =
           (step.finished &&
+            !jawsMoving &&
             servoAngle === servoTarget &&
             !(elapsed === 0 && liftCommand !== undefined) &&
             !settling(state)) ||
@@ -342,15 +377,9 @@ export function createMechanicalSession(
         elapsed += tick;
         const pose = program(elapsed / 1e6);
         const config = studioArmConfig(model, pose.assembly.arms[model]);
-        state = contact!(state, config, elapsed);
-        shown =
-          state.grasp?.opening === undefined
-            ? pose.assembly
-            : {
-                ...assembly,
-                arms: { ...assembly.arms, [model]: { ...config, gripper: state.grasp.opening } },
-              };
-        finished = pose.finished && !settling(state);
+        const actual = moveArm(config, elapsed);
+        shown = { ...assembly, arms: { ...assembly.arms, [model]: actual } };
+        finished = pose.finished && !jawsMoving && !settling(state);
       }
       return { assembly: shown, finished, state };
     };

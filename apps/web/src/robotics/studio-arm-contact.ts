@@ -305,6 +305,52 @@ export function armTable({ world }: RoboticsProject) {
             })
         : [];
     const result = spatial ? (dt ? spatial.step(0, 0, hand, parts) : spatial.read()) : undefined;
+    // Project each contact onto its upstream axes in the same coordinate
+    // system as the rendered links. A parallel carrier does not tilt with
+    // either driving link, so its virtual pivots translate with the elbow.
+    const reaction = arm.angles.map(() => 0);
+    const contacts = spatial?.armReactions();
+    if (contacts?.length) {
+      const parallel = arm.kind === 'parallel';
+      const toWorld = (v: typeof tcp) =>
+        v
+          .clone()
+          .set(
+            x - v.z * Math.cos(a) + v.x * Math.sin(a),
+            y - v.z * Math.sin(a) - v.x * Math.cos(a),
+            v.y,
+          );
+      const base = toWorld(pose.base),
+        elbow = toWorld(pose.elbow),
+        wrist = toWorld(pose.wrist);
+      const up = base.clone().set(0, 0, 1);
+      const pitch = up
+        .clone()
+        .set(-1, 0, 0)
+        .applyQuaternion(pose.rotation)
+        .applyQuaternion(frame.clone().multiply(toolRotation.clone().invert()));
+      const roll = up.clone().set(0, 1, 0).applyQuaternion(frame);
+      for (const { part, point, force } of contacts) {
+        if (part === 'arm-base') continue;
+        const p = base.clone().fromArray(point),
+          f = base.clone().fromArray(force);
+        const moment = (origin: typeof p, axis: typeof p) =>
+          p.clone().sub(origin).cross(f).dot(axis);
+        reaction[0]! += moment(base, up);
+        if (part === 'arm-turret' || part === 'arm-shoulder') continue;
+        if (part === 'arm-upper' || part === 'arm-elbow') {
+          reaction[1]! += moment(base, pitch);
+          continue;
+        }
+        const end = part !== 'arm-fore' && part !== 'arm-wrist';
+        reaction[1]! += moment(parallel ? p.clone().sub(elbow).add(base) : base, pitch);
+        reaction[2]! += moment(parallel && end ? p.clone().sub(wrist).add(elbow) : elbow, pitch);
+        if (end) {
+          if (!parallel) reaction[3]! -= moment(wrist, pitch);
+          reaction[reaction.length - 1]! += moment(wrist, roll);
+        }
+      }
+    }
     // A blocked part can slip out while the programmed TCP continues.
     // Release the constraints before the next substep and require reopening.
     if (hand && spatial?.releaseIfSeparated()) {
@@ -322,6 +368,7 @@ export function armTable({ world }: RoboticsProject) {
       ...state,
       ...(result ?? (bodies ? { bodies } : {})),
       grasp,
+      jointReactionsNm: reaction,
       trail,
       atMicroseconds: us,
       physicsAtMicroseconds: us,

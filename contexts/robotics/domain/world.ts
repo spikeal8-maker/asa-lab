@@ -35,6 +35,8 @@ export interface RoboticsWorldState {
   readonly chassis?: import('./world-physics.js').SpatialTransform;
   readonly movingIn3D?: boolean;
   readonly drive?: import('./studio-actuators.js').DriveSample;
+  readonly jointReactionsNm?: readonly number[];
+  readonly joints?: readonly import('./studio-joints.js').JointSample[];
   readonly grasp?: {
     id?: string;
     massKg: number;
