@@ -140,3 +140,25 @@
     padding: 6px 0;
   }
 }
+
+.chat-media-mesh {
+  position: relative;
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    color-mix(in srgb, var(--ai-surface) 92%, #84c5ed),
+    color-mix(in srgb, var(--ai-surface) 84%, #a3adc3)
+  );
+}
+.chat-media-mesh > img {
+  display: block;
+  max-width: 100%;
+  max-height: min(35vh, 380px);
+  object-fit: contain;
+}
+.chat-media-mesh .ai-mesh-loading {
+  position: absolute;
+  inset: 45% auto auto;
+  pointer-events: none;
+  font-size: 13px;
+  color: var(--ai-muted);
+}

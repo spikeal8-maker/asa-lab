@@ -24,6 +24,7 @@ function displayName(value: string) {
   );
 }
 type MediaEntry = {
+  settings?: Record<string, string | number | boolean>;
   sourceId?: string;
   prompt: string;
   model: string;

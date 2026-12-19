@@ -530,6 +530,102 @@ describe('ASA native AI Chat', () => {
     expect(prompts[0]).toContain('создавать проекты');
   });
 
+  it('sends the same public media catalog and output cap for JSON and streaming', async () => {
+    const query = vi.fn(async (sql: string) => {
+      const journal = aiUsageQueryFixture(sql);
+      if (journal && !sql.includes('ai_generation_policy_runtime')) return journal;
+      if (sql.includes('ai_generation_policy_runtime'))
+        return {
+          rows: [
+            {
+              value: {
+                customized: false,
+                modelPreferences: [
+                  {
+                    id: 'gpt-6-luna',
+                    eligible: true,
+                    order: 0,
+                    contextTokens: 32768,
+                    responseTokens: 723,
+                  },
+                ],
+              },
+            },
+          ],
+        };
+      if (sql.includes('ai_polza_runtime'))
+        return { rows: [{ enabled: true, api_key_ciphertext: 'test' }] };
+      if (sql.includes('ai_polza_catalog_runtime'))
+        return {
+          rows: [
+            {
+              value: {
+                credentialCurrent: true,
+                mediaKinds: ['video'],
+                items: [
+                  {
+                    id: 'polza/fake',
+                    kind: 'video',
+                    selected: true,
+                    active: true,
+                    label: 'Polza AI: Film Test',
+                    media: {
+                      source: 'prompt',
+                      options: [
+                        {
+                          key: 'resolution',
+                          label: 'Разрешение',
+                          values: ['720p'],
+                          initial: '720p',
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        };
+      if (sql.includes('ai_runtime_config')) return { rows: [secureRuntime()] };
+      if (sql.includes('ai_text_begin')) return { rows: [{ admitted: true }] };
+      if (sql.includes('ai_text_generation_context'))
+        return { rows: [{ role: 'user', content: 'Какие модели видео у тебя есть?' }] };
+      return { rows: [] };
+    });
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, options) => {
+      const body = JSON.parse(String(options?.body)) as { stream?: boolean };
+      return body.stream
+        ? new Response(
+            'event: response.output_text.delta\ndata: {"delta":"Ответ"}\n\n' +
+              'event: response.completed\ndata: {"type":"response.completed"}\n\n',
+          )
+        : new Response(JSON.stringify({ status: 'completed', output_text: 'Ответ' }));
+    });
+    const service = new AiChatService(prePolzaPool(query), {
+      encryptionKey: ROOT,
+      fetchImpl,
+    });
+    await service.send(PRINCIPAL, THREAD, 'Какие модели видео у тебя есть?', REQUEST);
+    await service.sendStream(
+      PRINCIPAL,
+      THREAD,
+      'Какие модели видео у тебя есть?',
+      REQUEST,
+      () => undefined,
+      new AbortController().signal,
+    );
+    const prompts = fetchImpl.mock.calls.map(
+      ([, options]) => (JSON.parse(String(options?.body)) as { instructions: string }).instructions,
+    );
+    expect(prompts[0]).toBe(prompts[1]);
+    expect(prompts[0]).toContain('цифровой лаборатории ASA Lab');
+    expect(prompts[0]).toContain('Film Test');
+    expect(prompts[0]).toContain('720p');
+    expect(prompts[0]).not.toContain('Polza AI: Film Test');
+    for (const [, args] of fetchImpl.mock.calls)
+      expect(JSON.parse(String(args?.body))).toMatchObject({ max_output_tokens: 723 });
+  });
+
   it('stops an owned stream across UUID casing without stopping another owner or thread', async () => {
     const principal = 'abcdefab-cdef-4abc-8abc-abcdefabcdef';
     const thread = 'bcdefabc-defa-4bcd-9bcd-bcdefabcdefa';

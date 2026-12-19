@@ -4,6 +4,7 @@ import { AdminAiToolProbe } from './AdminAiToolProbe';
 import type { ToolPolicyConfiguration } from './AdminAiToolPolicies';
 import { AdminAiToolPolicies } from './AdminAiToolPolicies';
 import { AdminAiWebSearch } from './AdminAiWebSearch';
+import { AiMediaSummary } from './AiMediaSummary';
 import { AdminAiImages } from './AdminAiImages';
 import './ai-tools-workspace.css';
 
@@ -114,13 +115,13 @@ export function AdminAiTools({
             <a href="#/admin/ai?section=comfyui">Подключение генератора и тестовое изображение →</a>
           </div>
           {!NETWORK.has(selected) && selected !== 'generate_image' ? (
-            <p className="asa-ai-tool-footnote">
-              Форматы, размеры и проверка версий ограничиваются сервером. Их действующие ограничения
-              доступны в подсказке рядом с состоянием; произвольное изменение этих пределов пока не
-              поддерживается.
-            </p>
+            <details className="asa-ai-tool-footnote">
+              <summary>Ограничения файлов</summary>Форматы и размеры проверяет сервер. Подробности
+              доступны рядом со статусом инструмента.
+            </details>
           ) : null}
         </div>
+        <AiMediaSummary />
         <AdminAiToolProbe
           key={principalId}
           principalId={principalId}

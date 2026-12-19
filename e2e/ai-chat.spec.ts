@@ -1106,6 +1106,11 @@ for (const outcome of ['current', 'other', 'server-error', 'network-error'] as c
     const newChat = page.getByRole('button', { name: 'Создать новый диалог' });
     await sidebar
       .getByRole('button', {
+        name: 'Действия: ' + (outcome === 'other' ? 'Другой проект' : 'Текущий проект'),
+      })
+      .click();
+    await sidebar
+      .getByRole('button', {
         name: 'Удалить: ' + (outcome === 'other' ? 'Другой проект' : 'Текущий проект'),
       })
       .click();
@@ -1341,10 +1346,12 @@ for (const width of [320, 600, 1440]) {
       if (width < 1120) await toggle.click();
       await expect(dialog).toBeVisible();
       if (action === 'rename') {
+        await dialog.getByRole('button', { name: 'Действия: Схема проекта' }).click();
         await dialog.getByRole('button', { name: 'Переименовать: Схема проекта' }).click();
         await dialog.getByRole('textbox', { name: 'Новое название диалога' }).fill('Новое имя');
         await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
       } else if (action === 'delete') {
+        await dialog.getByRole('button', { name: 'Действия: Схема проекта' }).click();
         await dialog.getByRole('button', { name: 'Удалить: Схема проекта' }).click();
         await dialog.getByRole('button', { name: 'Удалить', exact: true }).click();
       } else if (action === 'pagination') {
@@ -1847,6 +1854,7 @@ test('AI conversation rename and delete update the sidebar without phantom histo
   await page.getByRole('button', { name: 'Открыть историю диалогов' }).click();
   const sidebar = page.getByRole('navigation', { name: 'Диалоги' });
   await expect(sidebar.getByRole('button', { name: 'Новый чат', exact: true })).toHaveCount(1);
+  await sidebar.getByRole('button', { name: 'Действия: Новый чат' }).click();
   await sidebar.getByRole('button', { name: 'Переименовать: Новый чат' }).click();
   await sidebar
     .getByRole('textbox', { name: 'Новое название диалога' })
@@ -1855,12 +1863,14 @@ test('AI conversation rename and delete update the sidebar without phantom histo
   await expect(
     sidebar.getByRole('button', { name: 'Робототехника и Arduino', exact: true }),
   ).toBeVisible();
+  await sidebar.getByRole('button', { name: 'Действия: Робототехника и Arduino' }).click();
   await sidebar.getByRole('button', { name: 'Удалить: Робототехника и Arduino' }).click();
   await expect(sidebar.getByRole('group', { name: 'Подтверждение удаления' })).toBeVisible();
   await sidebar.getByRole('button', { name: 'Отмена' }).click();
   await expect(
     sidebar.getByRole('button', { name: 'Робототехника и Arduino', exact: true }),
   ).toBeVisible();
+  await sidebar.getByRole('button', { name: 'Действия: Робототехника и Arduino' }).click();
   await sidebar.getByRole('button', { name: 'Удалить: Робототехника и Arduino' }).click();
   await sidebar.getByRole('button', { name: 'Удалить', exact: true }).click();
   await expect(
@@ -2054,18 +2064,21 @@ test('history title uses the full row until actions appear on hover or keyboard 
         parseFloat(getComputedStyle(node).paddingRight),
     );
   const fullWidth = await textWidth();
+  const actions = row.getByRole('button', { name: 'Действия: ' + title });
   const rename = row.getByRole('button', { name: 'Переименовать: ' + title });
-  await expect(rename).toHaveCSS('opacity', '0');
+  await expect(rename).toBeHidden();
   await row.hover();
-  await expect(rename).toHaveCSS('opacity', '1');
-  expect(await textWidth()).toBeLessThan(fullWidth - 50);
-  await page.locator('.chat-main').hover();
-  await expect(rename).toHaveCSS('opacity', '0');
-  expect(await textWidth()).toBe(fullWidth);
-  await item.focus();
-  await expect(rename).toHaveCSS('opacity', '1');
-  await page.getByRole('textbox', { name: 'Сообщение ИИ' }).focus();
-  await expect(rename).toHaveCSS('opacity', '0');
+  await expect(actions).toHaveCSS('opacity', '1');
+  expect(await textWidth()).toBeGreaterThan(fullWidth - 46);
+  await actions.click();
+  await expect(rename).toBeFocused();
+  await page.screenshot({ path: test.info().outputPath('thread-menu.png') });
+  await page.keyboard.press('Escape');
+  await expect(rename).toBeHidden();
+  await expect(actions).toBeFocused();
+  await actions.click();
+  await page.locator('.chat-main').click({ position: { x: 10, y: 190 } });
+  await expect(rename).toBeHidden();
 });
 
 for (const width of [320, 390, 1440]) {
@@ -2235,11 +2248,13 @@ for (const width of [320, 390, 1440]) {
       await expect(input).toHaveValue('Рыжий кот');
       const size = page.getByRole('combobox', { name: 'Размер изображения' });
       const intent = page.locator('.chat-image-intent');
-      await expect(intent.locator('select')).toHaveCount(1);
+      await expect(intent.locator('select')).toHaveCount(2);
       await expect(intent).not.toContainText(/платно|бесплатно|формат|основа/i);
       await expect(size.locator('option:checked')).toHaveText('1K');
       await expect(size.getByRole('option', { name: '8K', exact: true })).toHaveCount(1);
-      await size.selectOption({ label: '4K · 16:9' });
+      await size.selectOption({ label: '4K' });
+      await page.getByRole('combobox', { name: 'Форма изображения' }).selectOption('16:9');
+      await expect(size).toHaveValue('4K');
       const aligned = await intent.evaluate((node) => {
         const b = node.getBoundingClientRect(),
           close = node.querySelector('button')!.getBoundingClientRect();
@@ -2294,12 +2309,15 @@ for (const width of [320, 390, 1440]) {
       );
       await send.click();
       const viewModel = result.last().getByRole('button', { name: 'Смотреть в 3D' });
-      await expect(viewModel).toBeVisible();
       if (await page.evaluate(() => !!document.createElement('canvas').getContext('webgl2'))) {
+        await expect(result.locator('canvas')).toBeVisible();
+        await snap('mesh');
+        await result.getByRole('button', { name: 'Свернуть 3D' }).click();
+        await expect(viewModel).toBeVisible();
         await viewModel.click();
         await expect(result.locator('canvas')).toBeVisible();
         await result.getByRole('button', { name: 'Свернуть 3D' }).click();
-      }
+      } else await expect(result.last().getByText(/Встроенный просмотр недоступен/)).toBeVisible();
       expect(orders[2]).toMatchObject({
         model: 'media-3d',
         sourceId: orders[0].requestId,
@@ -2360,6 +2378,18 @@ for (const width of [320, 390, 1440]) {
       await expectChatFits(page);
       expect(orders).toHaveLength(5);
       expect(new Set(orders.map((j) => j.requestId)).size).toBe(5);
+      await input.fill('Какие модели видео у тебя есть?');
+      await expect(page.getByRole('button', { name: 'Отправить сообщение' })).toBeVisible();
+      await input.fill('Сгенерируй видео с котом в 720p без звука');
+      await expect(send).toBeVisible();
+      await send.click();
+      await expect.poll(() => orders.length).toBe(6);
+      expect(orders[5]).toMatchObject({
+        model: 'media-video',
+        settings: { resolution: '720p', generate_audio: false },
+      });
+      await page.getByRole('button', { name: 'Проверить статус' }).click();
+      await expect(page.locator('.ai-activity-canvas[data-media-kind=video]')).toHaveCount(0);
     },
   );
 }

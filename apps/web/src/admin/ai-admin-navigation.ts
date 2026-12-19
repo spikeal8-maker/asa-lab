@@ -7,6 +7,8 @@ export type AiSection =
   | 'connections'
   | 'comfyui'
   | 'video'
+  | '3d'
+  | 'audio'
   | 'transcription'
   | 'prompt'
   | 'tools';
@@ -23,6 +25,8 @@ export const AI_ADMIN_SECTIONS: readonly { id: AiSection; label: string }[] = [
   { id: 'tools', label: 'Инструменты' },
   { id: 'comfyui', label: 'Изображения' },
   { id: 'video', label: 'Видео' },
+  { id: '3d', label: '3D-модели' },
+  { id: 'audio', label: 'Звук' },
   { id: 'transcription', label: 'Транскрибация' },
 ];
 
