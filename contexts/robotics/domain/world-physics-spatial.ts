@@ -117,7 +117,10 @@ export function createSpatialPhysics(
         for (const c of world.contacts)
           if (driveModel.treads.has(c.si) || driveModel.treads.has(c.sj))
             c.setSpookParams(18000, 3, dt);
-      return super.solve(dt, world);
+      const iterations = super.solve(dt, world);
+      held?.joint.project(dt);
+      manipulator?.project(dt);
+      return iterations;
     }
   }
   const solver = new ImpulseSolver();

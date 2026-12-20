@@ -32,6 +32,7 @@ const choices = [
   ['asa_serial_print', 'Вывести на монитор', 'Датчики'],
   ['asa_wait', 'Ожидание', 'Управление'],
   ['lesson_if', 'Если', 'Управление'],
+  ['lesson_stride', 'Счётчик с шагом', 'Управление'],
   ['lesson_for', 'Цикл со счётчиком', 'Управление'],
   ['lesson_forever', 'Бесконечный цикл', 'Управление'],
   ['lesson_random', 'Случайное целое', 'Операторы'],
@@ -51,6 +52,11 @@ const choices = [
   ['lesson_distance', 'Расстояние', 'Датчики'],
   ['lesson_range', 'Дальномер по разъёму', 'Датчики'],
   ['lesson_reflectance', 'Отражение', 'Датчики'],
+  ['lesson_servo_read', 'Угол толкателя', 'Датчики'],
+  ['lesson_pulse', 'Длительность эха', 'Датчики'],
+  ['lesson_pin_read', 'Прочитать вывод', 'Датчики'],
+  ['lesson_pin_mode', 'Настроить вывод', 'Движение'],
+  ['lesson_pin_write', 'Записать на вывод', 'Движение'],
   ['lesson_line', 'Линия', 'Датчики'],
   ['lesson_lift_angle', 'Угол подъёмника', 'Датчики'],
   ['lesson_lift_load', 'Груз на вилке', 'Датчики'],
@@ -83,6 +89,7 @@ const choices = [
   ['lesson_compare_gt', 'Больше', 'Операторы'],
   ['lesson_compare_eq', 'Равно', 'Операторы'],
   ['lesson_logic_or', 'Или', 'Операторы'],
+  ['lesson_floor_div', 'Деление вниз', 'Операторы'],
   ['lesson_math_mod', 'Остаток от деления', 'Операторы'],
   ['lesson_abs', 'Модуль', 'Операторы'],
   ['lesson_map', 'Перевести диапазон', 'Операторы'],
@@ -200,6 +207,8 @@ function registerDriveBlocks() {
         ['датчик 1', '0'],
         ['датчик 2', '1'],
         ['датчик 3', '2'],
+        ['задний 1', '3'],
+        ['задний 2', '4'],
       ]),
     ]),
     reporter('reflectance', 'отражение %1', [
@@ -207,6 +216,8 @@ function registerDriveBlocks() {
         ['датчик 1', '0'],
         ['датчик 2', '1'],
         ['датчик 3', '2'],
+        ['задний 1', '3'],
+        ['задний 2', '4'],
       ]),
     ]),
     reporter('available', 'байтов в очереди'),
@@ -239,6 +250,16 @@ function registerDriveBlocks() {
       style: 'sensing',
     },
     ...[
+      motion('lesson_stride', '%1 %2 от %3 до %4 шаг %5', [
+        dropdown('NAME', names),
+        dropdown('DIRECTION', [
+          ['вверх', 'UP'],
+          ['вниз', 'DOWN'],
+        ]),
+        numberSlot('FROM'),
+        numberSlot('TO'),
+        numberSlot('STEP'),
+      ]),
       motion('lesson_for', 'считать %1 %2 от %3 до %4', [
         dropdown('NAME', [
           ['i', 'i'],
@@ -260,6 +281,35 @@ function registerDriveBlocks() {
       message1: '%1',
       args1: [{ type: 'input_statement', name: 'DO' }],
     })),
+    reporter('servo_read', 'угол толкателя SG90, °'),
+    reporter('pulse', 'эхо D%1 сигнал %2 до %3 мкс', [
+      numberSlot('PIN'),
+      numberSlot('LEVEL'),
+      numberSlot('TIME'),
+    ]),
+    reporter('pin_read', 'читать %1 %2', [
+      dropdown('MODE', [
+        ['аналоговый A', 'ANALOG'],
+        ['цифровой D', 'DIGITAL'],
+      ]),
+      numberSlot('PIN'),
+    ]),
+    motion('lesson_pin_mode', 'вывод D%1 · %2', [
+      numberSlot('PIN'),
+      dropdown('MODE', [
+        ['выход', 'OUTPUT'],
+        ['вход', 'INPUT'],
+        ['с подтяжкой', 'INPUT_PULLUP'],
+      ]),
+    ]),
+    motion('lesson_pin_write', '%1 на D%2 · %3', [
+      dropdown('MODE', [
+        ['ШИМ', 'ANALOG'],
+        ['сигнал', 'DIGITAL'],
+      ]),
+      numberSlot('PIN'),
+      numberSlot('VALUE'),
+    ]),
     reporter('micros', 'время, мкс'),
     reporter('int', 'целая часть %1', [numberSlot('VALUE')], 'operators'),
     ...[
@@ -308,6 +358,7 @@ function registerDriveBlocks() {
     operator('math_multiply', '×'),
     operator('logic_or', 'или'),
     operator('compare_eq', '='),
+    operator('floor_div', '//'),
     operator('math_mod', 'mod'),
     reporter('abs', 'модуль %1', [numberSlot('VALUE')], 'operators'),
     reporter(
@@ -441,7 +492,7 @@ function registerDriveBlocks() {
     assignment('studio_change', 'изменить %1 на %2'),
   ]);
 }
-function blockTemplate(type: Command): Scratch.serialization.blocks.State {
+function blockTemplate(type: Command, ping = false): Scratch.serialization.blocks.State {
   const shadow = (value: number) => ({ shadow: { type: 'asa_number', fields: { VALUE: value } } });
   switch (type) {
     case 'asa_number':
@@ -452,6 +503,25 @@ function blockTemplate(type: Command): Scratch.serialization.blocks.State {
       return { type, fields: { VALUE: 'TRUE' } };
     case 'lesson_random':
       return { type, inputs: { MIN: shadow(1), MAX: shadow(10) } };
+    case 'lesson_servo_read':
+      return { type };
+    case 'lesson_pulse':
+      return {
+        type,
+        inputs: { PIN: shadow(ping ? 9 : 10), LEVEL: shadow(1), TIME: shadow(30000) },
+      };
+    case 'lesson_pin_read':
+      return { type, fields: { MODE: 'ANALOG' }, inputs: { PIN: shadow(0) } };
+    case 'lesson_pin_mode':
+      return { type, fields: { MODE: 'OUTPUT' }, inputs: { PIN: shadow(4) } };
+    case 'lesson_pin_write':
+      return { type, fields: { MODE: 'ANALOG' }, inputs: { PIN: shadow(5), VALUE: shadow(128) } };
+    case 'lesson_stride':
+      return {
+        type,
+        fields: { NAME: 'i', DIRECTION: 'UP' },
+        inputs: { FROM: shadow(0), TO: shadow(10), STEP: shadow(2) },
+      };
     case 'lesson_for':
       return {
         type,
@@ -521,6 +591,7 @@ function blockTemplate(type: Command): Scratch.serialization.blocks.State {
     case 'lesson_while':
     case 'lesson_if_else':
       return { type, inputs: { CONDITION: shadow(0) } };
+    case 'lesson_floor_div':
     case 'lesson_math_mod':
     case 'lesson_compare_eq':
     case 'lesson_logic_or':
@@ -587,6 +658,9 @@ function isValue(command: Command) {
       'lesson_continue',
       'lesson_return',
       'lesson_for',
+      'lesson_stride',
+      'lesson_pin_write',
+      'lesson_pin_mode',
       'lesson_forever',
       'lesson_if',
       'lesson_write',
@@ -698,7 +772,13 @@ function layoutHats(board: Scratch.WorkspaceSvg, width: number, anchor: { x: num
   }
 }
 
-function adaptHardware(block: Scratch.Block, axes: number, lineCount: number, ev3?: boolean) {
+function adaptHardware(
+  block: Scratch.Block,
+  axes: number,
+  lineCount: number,
+  ev3?: boolean,
+  rear = 0,
+) {
   if (block.type === 'lesson_line' || block.type === 'lesson_reflectance') {
     const index = block.getField('INDEX');
     if (!(index instanceof Scratch.FieldDropdown)) return;
@@ -713,7 +793,9 @@ function adaptHardware(block: Scratch.Block, axes: number, lineCount: number, ev
     const options = labels
       .slice(0, lineCount)
       .map<[string, string]>((name, n) => [name, String(n)]);
-    if (Number(current) >= lineCount)
+    if (rear >= 1) options.push([rear === 1 ? 'сзади · 4' : 'сзади слева · 4', '3']);
+    if (rear === 2) options.push(['сзади справа · 5', '4']);
+    if (!options.some(([, v]) => v === current))
       options.push(['отключён · ' + (Number(current) + 1), current]);
     Scratch.Events.disable();
     try {
@@ -756,11 +838,13 @@ export const StudioDriveBlocks = forwardRef<
     readonly arm?: boolean;
     readonly axes?: number;
     readonly lineCount?: number;
+    readonly rear?: number;
     readonly distanceSensor?: boolean;
     readonly colorSensor?: boolean;
     readonly paletteOpen?: boolean;
     readonly onPalette?: (open: boolean) => void;
     readonly tt?: boolean;
+    readonly ping?: boolean;
     readonly readOnly: boolean;
     readonly ev3?: boolean | undefined;
     readonly hasSerial: boolean;
@@ -773,11 +857,13 @@ export const StudioDriveBlocks = forwardRef<
     arm = false,
     axes = 5,
     lineCount = 2,
+    rear = 0,
     distanceSensor,
     colorSensor,
     paletteOpen,
     onPalette,
     tt = false,
+    ping = false,
     readOnly,
     onChange,
     ev3,
@@ -788,11 +874,11 @@ export const StudioDriveBlocks = forwardRef<
 ) {
   const host = useRef<HTMLDivElement>(null);
   // Dropdown choices belong to this editor, not the global block registry.
-  const hardware = useRef({ axes, lineCount, ev3 });
-  hardware.current = { axes, lineCount, ev3 };
+  const hardware = useRef({ axes, lineCount, ev3, rear });
+  hardware.current = { axes, lineCount, ev3, rear };
   function configureBlock(block: Scratch.Block) {
     const hw = hardware.current;
-    adaptHardware(block, hw.axes, hw.lineCount, hw.ev3);
+    adaptHardware(block, hw.axes, hw.lineCount, hw.ev3, hw.rear);
   }
   const workspace = useRef<Scratch.WorkspaceSvg | null>(null);
   const latest = useRef({ value, onChange, onHistory });
@@ -815,11 +901,12 @@ export const StudioDriveBlocks = forwardRef<
   const [notice, setNotice] = useState('');
   const available = choices.filter(
     ([type]) =>
-      (lineCount > 0 || !['lesson_line', 'lesson_reflectance'].includes(type)) &&
+      (lineCount + rear > 0 || !['lesson_line', 'lesson_reflectance'].includes(type)) &&
       (type !== 'lesson_color' || (arm && colorSensor)) &&
       (type !== 'lesson_distance' || !arm || distanceSensor) &&
       (type !== 'lesson_range' || (!arm && !ev3)) &&
-      (type !== 'lesson_servo' || tt) &&
+      (!type.startsWith('lesson_servo') || tt) &&
+      (!(type.startsWith('lesson_pin_') || type === 'lesson_pulse') || (!arm && !ev3)) &&
       (!type.startsWith('lesson_lift') || ev3) &&
       (type !== 'studio_if_mark' || ev3) &&
       (type !== 'asa_serial_print' || (hasSerial && tt)) &&
@@ -1038,7 +1125,7 @@ export const StudioDriveBlocks = forwardRef<
   }, [readOnly]);
   useLayoutEffect(() => {
     workspace.current?.getAllBlocks(false).forEach(configureBlock);
-  }, [axes, lineCount, ev3]);
+  }, [axes, lineCount, ev3, rear]);
 
   useLayoutEffect(() => {
     const board = workspace.current;
@@ -1061,13 +1148,14 @@ export const StudioDriveBlocks = forwardRef<
 
   useLayoutEffect(() => {
     if (
-      (!tt && command === 'lesson_servo') ||
+      (!tt && command.startsWith('lesson_servo')) ||
+      ((arm || ev3) && (command.startsWith('lesson_pin_') || command === 'lesson_pulse')) ||
       (!ev3 && (command === 'studio_if_mark' || command.startsWith('lesson_lift'))) ||
       ((!hasSerial || !tt) && command === 'asa_serial_print') ||
       (tt && command === 'lesson_write')
     )
       setCommand('studio_if_distance');
-  }, [command, ev3, hasSerial, tt]);
+  }, [command, ev3, hasSerial, tt, arm]);
 
   useLayoutEffect(() => {
     if (menuOpen && numeric)
@@ -1084,7 +1172,7 @@ export const StudioDriveBlocks = forwardRef<
     flyout.show(
       available
         .filter(([, , category]) => category === palette)
-        .map(([type]) => ({ kind: 'block', ...blockTemplate(type) })),
+        .map(([type]) => ({ kind: 'block', ...blockTemplate(type, ping) })),
     );
     flyout.setVisible(true);
     flyout.position();
@@ -1104,7 +1192,20 @@ export const StudioDriveBlocks = forwardRef<
       node.setAttribute('role', 'button');
       node.setAttribute('aria-label', 'Добавить блок «' + block.toString(90) + '»');
     }
-  }, [arm, ev3, hasSerial, palette, readOnly, tt, distanceSensor, colorSensor, axes, lineCount]);
+  }, [
+    arm,
+    ev3,
+    hasSerial,
+    palette,
+    readOnly,
+    tt,
+    ping,
+    distanceSensor,
+    colorSensor,
+    axes,
+    lineCount,
+    rear,
+  ]);
 
   function append(type: Command) {
     const board = workspace.current;
@@ -1123,7 +1224,7 @@ export const StudioDriveBlocks = forwardRef<
       // append() runs Scratch's neighbour displacement before the connection
       // is made. Stage the new block clear of every existing stack.
       const block = Scratch.serialization.blocks.append(
-        { ...blockTemplate(type), x: board.getBlocksBoundingBox().right + 64, y: 0 },
+        { ...blockTemplate(type, ping), x: board.getBlocksBoundingBox().right + 64, y: 0 },
         board,
         { recordUndo: true },
       );
@@ -1312,6 +1413,7 @@ export const StudioDriveBlocks = forwardRef<
 /** Read-only observer for the authored graph. It never writes back into the editor. */
 export function StudioProgramMonitor({
   lineCount = 2,
+  rear = 0,
   ev3 = false,
   axes = 5,
   workspace,
@@ -1320,6 +1422,7 @@ export function StudioProgramMonitor({
 }: {
   readonly axes?: number;
   readonly lineCount?: number;
+  readonly rear?: number;
   readonly ev3?: boolean;
   readonly workspace: StudioBlockWorkspace | undefined;
   readonly arduinoWorkspace: string;
@@ -1357,7 +1460,9 @@ export function StudioProgramMonitor({
       try {
         Scratch.serialization.workspaces.load(state, board);
         if (workspace)
-          board.getAllBlocks(false).forEach((block) => adaptHardware(block, axes, lineCount, ev3));
+          board
+            .getAllBlocks(false)
+            .forEach((block) => adaptHardware(block, axes, lineCount, ev3, rear));
       } catch (error) {
         Scratch.Events.setGroup(group);
         Scratch.Events.setRecordUndo(recordUndo);
@@ -1404,7 +1509,7 @@ export function StudioProgramMonitor({
       board?.dispose();
       board = undefined;
     };
-  }, [workspace, arduinoWorkspace, axes, lineCount, ev3]);
+  }, [workspace, arduinoWorkspace, axes, lineCount, ev3, rear]);
   return (
     <div className="studio-code-monitor-body">
       <div className="studio-monitor-scratch" ref={host} aria-label="Блоки наблюдаемой программы" />

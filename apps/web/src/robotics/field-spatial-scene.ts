@@ -1,5 +1,5 @@
 import { rangeHardware } from './studio-sensors';
-import { rangeSockets, socketReading } from '@asa-lab/robotics/document';
+import { rearLineCount, rangeSockets, socketReading } from '@asa-lab/robotics/document';
 import type { RoboticsWorldDocument } from '@asa-lab/robotics/world-document';
 import { ballChannel, studioSurface, tennisNap } from './studio-surfaces';
 import { studioRenderer, StudioCpuRenderer, contextLost } from './studio-3d-renderer';
@@ -1285,7 +1285,8 @@ export function createFieldSpatialScene(
 
   const robot = createRobotVisual(world.robot, invalidate, roundRobot, assembly);
   const mounts = rangeSockets(world, assembly);
-  if (mounts.length) robot.add(rangeHardware(mounts));
+  const rear = rearLineCount(world, assembly);
+  if (mounts.length || rear) robot.add(rangeHardware(mounts, rear, assembly?.selected === 'round'));
   addShadow(
     robot,
     world.robot.bodyLengthMeters / 2,
@@ -1592,8 +1593,9 @@ export function createFieldSpatialScene(
       delta.subVectors(target.position, emitter.position);
       const length = delta.length();
       if (assembly && length > 0.001) {
-        // Use the actual clipped world ray, including chassis pitch. The
-        // aperture indicates direction, never a second (invented) return.
+        // The return marker follows the actual hit. Keep the transducer
+        // axis fixed when an object enters from the edge of the aperture.
+        if (distance.status === 'ok' && distance.axis) delta.set(...distance.axis);
         const radius = length * Math.tan(THREE.MathUtils.degToRad(7.5));
         beam.visible = true;
         beam.position.copy(emitter.position);
@@ -1617,6 +1619,7 @@ export function createFieldSpatialScene(
       const { origin, hit, distanceMeters } = reading;
       volume.position.set(origin.xMeters, origin.yMeters, origin.zMeters ?? m.height);
       delta.set(hit.xMeters, hit.yMeters, hit.zMeters ?? m.height).sub(volume.position);
+      if (reading.axis) delta.set(...reading.axis);
       const radius = distanceMeters * Math.tan(THREE.MathUtils.degToRad(7.5));
       volume.scale.set(radius, radius, distanceMeters);
       volume.quaternion.setFromUnitVectors(axis, delta.normalize());
@@ -1980,7 +1983,8 @@ export function createRobotSpatialScene(
   scene.background = new THREE.Color(SPATIAL_FIELD_BACKGROUND);
   const robot = createRobotVisual(world.robot, invalidate, roundRobot, assembly);
   const mounts = rangeSockets(world, assembly);
-  if (mounts.length) robot.add(rangeHardware(mounts));
+  const rear = rearLineCount(world, assembly);
+  if (mounts.length || rear) robot.add(rangeHardware(mounts, rear, assembly?.selected === 'round'));
   robot.name = 'robot';
   scene.add(robot);
   const contact = addMesh(

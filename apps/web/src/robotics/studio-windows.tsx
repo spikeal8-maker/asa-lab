@@ -11,10 +11,15 @@ import {
 import { StudioInstruments } from './RobotAssemblyPanel';
 import { StudioIcon } from './StudioIcon';
 import { PenDrawing } from './studio-pen';
+import {
+  names,
+  loadWindows,
+  saveWindows,
+  stackWindows,
+  type Kind,
+  type Rect,
+} from './studio-window-layout';
 const Spatial = lazy(() => import('./RobotFieldSpatialView'));
-const names = { field: 'Поле', robot: 'Робот', sensors: 'Датчики', pen: 'Рисунок пера' };
-type Kind = keyof typeof names;
-type Rect = { x: number; y: number; w: number; h: number };
 const clamp = (n: number, a: number, b: number) => Math.min(Math.max(a, n), b);
 export function windowBounds(box: Rect, width: number, height: number) {
   const w = clamp(box.w, 224, Math.max(1, width - 12)),
@@ -28,34 +33,29 @@ function Pane({
   close,
   data,
   index,
+  frame,
+  width,
+  height,
+  commit,
 }: {
+  frame: Rect;
+  width: number;
+  height: number;
+  commit: (rect: Rect) => void;
   kind: Kind;
   raise: () => void;
   close: () => void;
   data: Content;
   index: number;
 }) {
-  const node = useRef<HTMLElement>(null);
-  const [rect, set] = useState<Rect>({
-    x: 28 + (index % 2) * 382,
-    y: 32 + Math.floor(index / 2) * 290 + index * 16,
-    w: 366,
-    h: kind === 'sensors' ? 224 : 278,
-  });
   const drag = useRef<{ start: Rect; x: number; y: number; id: number } | null>(null);
+  const [preview, setPreview] = useState<Rect>();
+  const rect = windowBounds(preview ?? frame, width, height);
   function move(box: Rect) {
-    const el = node.current?.parentElement;
-    if (!el) return;
-    set(windowBounds(box, el.clientWidth, el.clientHeight));
+    const bounded = windowBounds(box, width, height);
+    if (drag.current) setPreview(bounded);
+    else commit(bounded);
   }
-  useLayoutEffect(() => {
-    const el = node.current!.parentElement!;
-    const observer = new ResizeObserver(() =>
-      set((old) => windowBounds(old, el.clientWidth, el.clientHeight)),
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
   function handle(resize = false) {
     const update = (start: Rect, dx: number, dy: number) =>
       move(
@@ -73,7 +73,10 @@ function Pane({
         const d = drag.current;
         if (d && d.id === e.pointerId) update(d.start, e.clientX - d.x, e.clientY - d.y);
       },
-      onLostPointerCapture() {
+      onLostPointerCapture(e: PointerEvent<HTMLButtonElement>) {
+        if (e.pointerId !== drag.current?.id) return;
+        if (preview) commit(preview);
+        setPreview(undefined);
         drag.current = null;
       },
       onKeyDown(e: KeyboardEvent) {
@@ -92,7 +95,6 @@ function Pane({
   const { world, state, assembly, distance } = data;
   return (
     <section
-      ref={node}
       role="region"
       aria-label={'Окно «' + names[kind] + '»'}
       className="studio-float"
@@ -155,15 +157,44 @@ export function StudioWindows({
   open,
   hide,
   visible,
+  projectId,
 }: {
+  projectId: string;
   data: Content;
   open: boolean;
   hide: () => void;
   visible: boolean;
 }) {
-  const [items, change] = useState<Kind[]>([]);
+  const [layout, update] = useState(() => {
+    const saved = loadWindows(projectId);
+    return stackWindows(saved, saved.items);
+  });
+  const layer = useRef<HTMLDivElement>(null);
+  const [{ width, height }, measure] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const el = layer.current!;
+    function resize() {
+      measure({ width: el.clientWidth, height: el.clientHeight });
+    }
+    resize();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', resize);
+      return () => window.removeEventListener('resize', resize);
+    }
+    const observer = new ResizeObserver(resize);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const { items } = layout;
+  const size = width <= 900 ? 'compact' : 'desktop';
+  const previous = useRef(layout);
+  useLayoutEffect(() => {
+    if (previous.current !== layout) saveWindows(projectId, layout);
+    previous.current = layout;
+  }, [layout, projectId]);
+  const change = (next: Kind[]) => update((old) => stackWindows(old, next));
   return (
-    <div className="studio-window-layer" hidden={!visible}>
+    <div ref={layer} className="studio-window-layer" hidden={!visible}>
       {open && (
         <>
           <button
@@ -204,6 +235,18 @@ export function StudioWindows({
                 {names[kind]}
               </button>
             ))}
+            {items.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  update(stackWindows({ items: [], desktop: {}, compact: {} }, items));
+                  hide();
+                }}
+              >
+                <StudioIcon name="undo" />
+                Сбросить позиции
+              </button>
+            )}
           </div>
         </>
       )}
@@ -214,6 +257,10 @@ export function StudioWindows({
             kind={kind}
             data={data}
             index={index}
+            width={width}
+            height={height}
+            frame={layout[size][kind]!}
+            commit={(rect) => update((old) => ({ ...old, [size]: { ...old[size], [kind]: rect } }))}
             close={() => change(items.filter((k) => k !== kind))}
             raise={() => {
               if (index !== items.length - 1) change([...items.filter((k) => k !== kind), kind]);

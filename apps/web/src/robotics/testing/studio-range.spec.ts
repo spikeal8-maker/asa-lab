@@ -184,6 +184,95 @@ describe('Independent rover transducers', () => {
     expect(b.distanceMeters).toBeCloseTo(1.73, 3);
     expect(socketReading(loaded, { ...right, enabled: false }).status).toBe('invalid');
   });
+  it('reports a side echo at the real impact point, ignoring targets outside the aperture', () => {
+    const read = (offset: number, elevation = 0.06) =>
+      socketReading(
+        {
+          ...world,
+          field: {
+            ...world.field,
+            obstacles: [
+              {
+                id: 'edge',
+                xMeters: world.initialPose.xMeters + offset,
+                yMeters: 2.25,
+                widthMeters: 0.03,
+                heightMeters: 0.02,
+                verticalHeightMeters: 0.04,
+                baseHeightMeters: elevation,
+              },
+            ],
+          },
+        },
+        left,
+      );
+    const echo = read(0.028);
+    if (echo.status !== 'ok') throw Error(echo.message);
+    expect(echo.distanceMeters).toBeCloseTo(0.38, 2);
+    expect(echo.axis?.[1]).toBeCloseTo(1, 8);
+    expect(echo.hit.xMeters).toBeGreaterThan(echo.origin.xMeters + 0.027);
+    expect(read(0.06).distanceMeters).toBeCloseTo(world.field.heightMeters - 1.87, 3);
+    expect(read(0, 0.14).distanceMeters).toBeCloseTo(world.field.heightMeters - 1.87, 3);
+  });
+  it('keeps separate rear line sensors attached to a saved chassis in both languages', () => {
+    const rearLines = [{ owner: 'round', count: 2 as const }];
+    const stripe = {
+      id: 'left-stripe',
+      kind: 'line',
+      start: { xMeters: 1.12, yMeters: 1.824 },
+      end: { xMeters: 1.15, yMeters: 1.824 },
+      widthMeters: 0.015,
+      color: '#000000',
+    };
+    const scene = {
+      ...world,
+      physicsProfile: 'rigid-body-3d-v1',
+      rearLines,
+      field: { ...world.field, floorMarks: [stripe] },
+    };
+    const parsed = parseRoboticsProject({ ...base, world: scene });
+    if (!parsed.ok) throw Error(parsed.message);
+    const opened = toRoboticsWebProject(parsed.project);
+    expect(opened.world.rearLines).toEqual(rearLines);
+    for (const code of [
+      {
+        mode: 'python' as const,
+        source: 'print(sensors.line("rear_left"))\nprint(sensors.line("line-rear-2"))',
+      },
+      {
+        mode: 'cpp' as const,
+        source: '',
+        cppSource:
+          'void setup(){Serial.println(sensors.line(LineSensor::RearLeft)); Serial.println(sensors.line(LineSensor::RearRight));}',
+      },
+    ]) {
+      const output: string[] = [];
+      createMechanicalSession(
+        { ...opened, studioDrive: { ...opened.studioDrive!, ...code, active: true } },
+        undefined,
+        (v) => output.push(v),
+      )(10000);
+      expect(output).toEqual(['1', '0']);
+    }
+    for (const list of [
+      [...rearLines, ...rearLines],
+      [{ owner: 'round', count: 3 }],
+      [{ owner: 'other', count: 1 }],
+    ])
+      expect(parseRoboticsProject({ ...base, world: { ...scene, rearLines: list } }).ok).toBe(
+        false,
+      );
+  });
+  it('uses the PING three metre limit for the primary in a typed program', () => {
+    const readings: string[] = [];
+    const p = round(
+      'sensor-ping3',
+      1.5,
+      'print(sensors.distance_cm(1))\nprint(pulseIn(9, HIGH, 30000))',
+    );
+    createMechanicalSession(p, undefined, (v) => readings.push(v))(10000);
+    expect(readings).toEqual(['999', '0']);
+  });
   it('runs a typed D2 request against the mounted transducer', () => {
     const values: string[] = [];
     createMechanicalSession({ ...base, world }, undefined, (message) => values.push(message))(

@@ -172,9 +172,19 @@ export function useRoboticsSource(
             !m.owner.startsWith('custom-') ||
             studioAssembly.garage?.entries.some((e) => e.id === m.owner),
         );
+        const rearLines = packed.rearLines?.filter(
+          (m) =>
+            !m.owner.startsWith('custom-') ||
+            studioAssembly.garage?.entries.some((e) => e.id === m.owner),
+        );
         const chassisWorld =
-          mounts && mounts.length !== packed.rangeMounts?.length
-            ? { ...packed, rangeMounts: mounts }
+          (mounts && mounts.length !== packed.rangeMounts?.length) ||
+          (rearLines && rearLines.length !== packed.rearLines?.length)
+            ? {
+                ...packed,
+                ...(mounts ? { rangeMounts: mounts } : {}),
+                ...(rearLines ? { rearLines } : {}),
+              }
             : packed;
         const checked =
           changed || chassisWorld !== project.world
