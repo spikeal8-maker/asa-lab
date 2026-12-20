@@ -36,7 +36,7 @@ type RoboticsBodyGeometry = Pick<
 
 /** The same drawing accepts source-only published geometry and a full editable world. */
 export type RoboticsFieldGeometry = Pick<RoboticsWorldDocument, 'robot' | 'initialPose'> &
-  Partial<Pick<RoboticsWorldDocument, 'rangeMounts' | 'physicsProfile'>> & {
+  Partial<Pick<RoboticsWorldDocument, 'rangeMounts' | 'rearLines' | 'physicsProfile'>> & {
     readonly field: Omit<RoboticsWorldDocument['field'], 'balls' | 'bodies'> & {
       readonly balls: readonly Pick<
         RoboticsWorldDocument['field']['balls'][number],

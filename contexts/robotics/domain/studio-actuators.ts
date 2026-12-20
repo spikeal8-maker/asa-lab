@@ -8,6 +8,9 @@ export interface WheelSample {
   powerW: number;
   slipping: boolean;
   workJ: number;
+  brakingJ?: number;
+  slipLossJ?: number;
+  heatRatio?: number;
   utilization: number;
   derated: boolean;
   stalled: boolean;
@@ -60,6 +63,11 @@ export function createStudioAxle(
     torque = 0,
     slipping = false,
     workJ = 0,
+    previousOmega = 0,
+    brakingJ = 0,
+    slipLossJ = 0,
+    transmittedN = 0,
+    startSpeed = 0,
     heat = 0,
     stalledFor = 0,
     maxTorque = coldLimit;
@@ -74,6 +82,8 @@ export function createStudioAxle(
       // the wheel/contact impulse implicitly to keep light wheels stable.
       // Fold back the torque limit on sustained overload. Accumulate heat
       // only on the solver clock, independently of rendering and playback.
+      previousOmega = omega;
+      startSpeed = contactSpeed;
       maxTorque = Math.min(coldLimit, stallNm / Math.max(1, heat));
       const slope = stallNm / free;
       const desired = clamp(target / radius, free);
@@ -82,12 +92,28 @@ export function createStudioAxle(
       const force = (available + (inertia * (omega - hub)) / seconds) / radius;
       const transmitted = clamp(force, traction);
       slipping = Math.abs(force) > traction + 1e-8;
+      transmittedN = transmitted;
       if (slipping) {
-        const next =
-          (inertia * omega + seconds * (slope * desired - transmitted * radius)) /
-          (inertia + seconds * slope);
-        torque = clamp(slope * (desired - next), maxTorque);
-        omega += (seconds * (torque - transmitted * radius)) / inertia;
+        // Integrate I*w' = clamp(k*(target-w)) - load. On reversal,
+        // current limiting gives constant acceleration before the motor
+        // returns to the linear part of its torque/speed characteristic.
+        const load = transmitted * radius;
+        const initial = slope * (desired - omega);
+        let time = seconds;
+        if (Math.abs(initial) > maxTorque) {
+          const limited = clamp(initial, maxTorque);
+          const acceleration = (limited - load) / inertia;
+          const crossing = (initial - limited) / (slope * acceleration);
+          const t = crossing > 0 ? Math.min(time, crossing) : time;
+          omega += acceleration * t;
+          time -= t;
+        }
+        if (time > 0) {
+          const equilibrium = desired - load / slope;
+          omega += (equilibrium - omega) * -Math.expm1((-slope * time) / inertia);
+        }
+        // Time-averaged torque gives exactly the change of shaft momentum.
+        torque = clamp(load + (inertia * (omega - previousOmega)) / seconds, maxTorque);
       } else {
         torque = available;
         omega = hub;
@@ -105,14 +131,25 @@ export function createStudioAxle(
     observe(speed: number, seconds: number) {
       if (!slipping) omega = speed / radius;
       if (Math.abs(omega) < 1e-6) omega = 0;
-      workJ += torque * omega * seconds;
-      turns += (omega * seconds) / (2 * Math.PI);
+      const angle = (previousOmega + omega) * 0.5 * seconds;
+      const work = torque * angle;
+      workJ += work;
+      brakingJ += Math.max(0, -work);
+      if (slipping)
+        slipLossJ += Math.max(
+          0,
+          transmittedN * (radius * angle - (startSpeed + speed) * 0.5 * seconds),
+        );
+      turns += angle / (2 * Math.PI);
       return {
         rpm: (omega * 30) / Math.PI,
         turns,
         torqueNm: torque,
         powerW: torque * omega,
         workJ,
+        brakingJ,
+        slipLossJ,
+        heatRatio: heat,
         utilization: Math.abs(torque) / stallNm,
         derated: maxTorque < coldLimit,
         stalled: stalledFor >= 0.15,

@@ -16,6 +16,8 @@ export interface JointSample {
   gravityNm: number;
   inertiaKgM2: number;
   powerW: number;
+  derated?: boolean;
+  heatRatio?: number;
   limited: boolean;
   blocked: boolean;
 }
@@ -36,6 +38,7 @@ export function createJointDrive(arm: Mechanism) {
   const n = motors.length;
   const q = arm.angles.map((a) => a * rad),
     velocity = q.map(() => 0);
+  const heat = q.map(() => 0);
   const blockedFor = q.map(() => 0);
   const zero = () => Array<number>(n).fill(0);
   // Angles from the upward vertical, positive towards the front. A parallelogram
@@ -133,10 +136,20 @@ export function createJointDrive(arm: Mechanism) {
         bias[i]! - (external[i] ?? 0),
       );
       const emf = clamp(velocity[i]! / (free * rad), 1);
-      return Math.min(
-        stall * (1 - Math.max(0, emf)),
-        Math.max(-stall * (1 + Math.min(0, emf)), command),
+      // A loaded joint consumes torque even while stationary. Share the
+      // thermal model of the wheel drives but keep a separate winding
+      // estimate per servo. Teaching estimates, not a temperature in °C.
+      const bound = stall / Math.max(1, heat[i]!);
+      const actual = clamp(
+        Math.min(
+          stall * (1 - Math.max(0, emf)),
+          Math.max(-stall * (1 + Math.min(0, emf)), command),
+        ),
+        bound,
       );
+      const normalized = actual / (0.4 * stall);
+      heat[i]! += (normalized * normalized - heat[i]!) * -Math.expm1(-dt / 30);
+      return actual;
     });
     // Solve the coupled acceleration under the available torque. Saturating
     // a shoulder changes the acceleration seen at the elbow and wrist.
@@ -175,6 +188,8 @@ export function createJointDrive(arm: Mechanism) {
         gravityNm: gravity[i]!,
         inertiaKgM2: inertia[i]![i]!,
         limited,
+        heatRatio: heat[i]!,
+        derated: heat[i]! > 1,
         blocked: blockedFor[i]! > 0.15,
       };
     });

@@ -52,6 +52,58 @@ try {
   try {
     await p.goto(url, { timeout: 90000 });
     await nav('Поле');
+    const pane = async (title) => {
+      await button('Окна').click();
+      await p.locator('.studio-window-list').getByText(title, { exact: true }).click();
+    };
+    const layout = () =>
+      p
+        .locator('.studio-float')
+        .evaluateAll((items) =>
+          items.map((el) => [
+            el.getAttribute('aria-label'),
+            el.offsetLeft,
+            el.offsetTop,
+            el.offsetWidth,
+            el.offsetHeight,
+          ]),
+        );
+    const restore = async (saved) => {
+      await p.reload();
+      await p.locator('.studio-float').nth(1).waitFor();
+      await p.waitForFunction(([x, y, w, h]) => {
+        const el = document.querySelectorAll('.studio-float')[1];
+        return (
+          el &&
+          el.offsetWidth === w &&
+          el.offsetHeight === h &&
+          el.offsetLeft === x &&
+          el.offsetTop === y
+        );
+      }, saved[1].slice(1));
+      assert.deepEqual(await layout(), saved);
+    };
+    await pane('Датчики');
+    await pane('Рисунок пера');
+    const move = button('Переместить окно «Датчики»');
+    await move.press('Shift+ArrowRight');
+    await button('Изменить размер окна «Датчики»').press('Shift+ArrowDown');
+    const desktop = await layout();
+    await restore(desktop);
+    await p.setViewportSize({ width: 390, height: 844 });
+    await p.waitForFunction(() => document.querySelector('.studio-float')?.offsetWidth <= 320);
+    await move.press('Shift+ArrowDown');
+    await restore(await layout());
+    await p.setViewportSize({ width: 1440, height: 900 });
+    await p.waitForFunction(
+      (w) => document.querySelector('.studio-float')?.offsetWidth === w,
+      desktop[0][3],
+    );
+    assert.deepEqual(await layout(), desktop);
+    await button('Закрыть окно «Датчики»').click();
+    await button('Закрыть окно «Рисунок пера»').click();
+    console.log('PASS window positions, stack order and resize survive desktop and phone reload');
+    await nav('Поле');
     await nav('Настройки поля');
     const mechanics = p
       .locator('#robotics-field-dock-settings summary')

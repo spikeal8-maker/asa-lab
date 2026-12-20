@@ -1,6 +1,8 @@
 import { driveLayout, platformSettings, driveComponent } from './studio-axles';
 import {
   rangeSockets,
+  rearLineCount,
+  rearProbe,
   studioRobotGeometry,
   type StudioAssemblyDocument,
 } from '@asa-lab/robotics/document';
@@ -303,7 +305,8 @@ export function worldForDrivePack(world: RoboticsWorldDocument, assembly?: Studi
 const builds = new WeakMap<RoboticsWorldDocument, WeakMap<DriveAssembly, DriveAssembly>>();
 function instrumented(world: RoboticsWorldDocument, assembly?: StudioAssemblyDocument) {
   const drive = driveAssembly(assembly);
-  if (!drive || !world.rangeMounts?.length) return drive;
+  const rear = rearLineCount(world, assembly);
+  if (!drive || (!world.rangeMounts?.length && !rear)) return drive;
   let variants = builds.get(world);
   if (!variants) {
     variants = new WeakMap();
@@ -314,6 +317,27 @@ function instrumented(world: RoboticsWorldDocument, assembly?: StudioAssemblyDoc
   const elements = [...drive.elements],
     center = { ...drive.center };
   let mass = drive.mass;
+  function mount(sensor: MassElement) {
+    elements.push(sensor);
+    mass += sensor.mass;
+    for (const dim of ['x', 'y', 'z'] as const)
+      center[dim] += ((sensor[dim] - center[dim]) * sensor.mass) / mass;
+  }
+  for (let i = 0; i < rear; i++) {
+    const m = rearProbe(rear, 3 + i, assembly?.selected === 'round');
+    mount({
+      slot: 'line-rear-' + (i + 1),
+      x: m.x + 0.008,
+      y: m.y,
+      z: m.z + 0.003,
+      length: 0.027,
+      width: 0.014,
+      height: 0.007,
+      yaw: 0,
+      surface: 'box',
+      mass: 0.004,
+    });
+  }
   for (const m of rangeSockets(world, assembly)) {
     const sensor: MassElement = {
       slot: 'range-' + m.port,
@@ -327,10 +351,7 @@ function instrumented(world: RoboticsWorldDocument, assembly?: StudioAssemblyDoc
       surface: 'box',
       mass: 0.009,
     };
-    elements.push(sensor);
-    mass += sensor.mass;
-    for (const dim of ['x', 'y', 'z'] as const)
-      center[dim] += ((sensor[dim] - center[dim]) * sensor.mass) / mass;
+    mount(sensor);
   }
   const next = { ...drive, elements, mass, center };
   variants.set(drive, next);

@@ -934,6 +934,7 @@ function createViewport(
       (source !== world &&
         (getProps().subject !== 'robot' ||
           source?.robot !== world.robot ||
+          source?.rearLines !== world.rearLines ||
           source?.rangeMounts !== world.rangeMounts))
     ) {
       const resize =

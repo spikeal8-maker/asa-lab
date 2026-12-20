@@ -6,6 +6,8 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
   lessonKeys,
   rangeSockets,
+  rearLineCount,
+  rearProbe,
   socketReading,
   createLessonMachine,
   type LessonInput,
@@ -168,6 +170,7 @@ export function studioLineReading(
   field: RoboticsProject['world']['field'],
   index: number,
   chassis?: RoboticsWorldState['chassis'],
+  rear = 0,
 ) {
   const model = assembly.selected;
   if (model === 'ev3') {
@@ -184,6 +187,17 @@ export function studioLineReading(
   if (model !== 'user' && model !== 'round') return;
   const rover = assembly.rovers?.[model],
     count = rover?.lineSensorCount ?? 2;
+  if (index >= 3) {
+    if (index >= 3 + rear) return;
+    const point = floorProbe(
+      pose,
+      chassis,
+      model === 'round' ? 0.021 : 0.0325,
+      field.obstacles,
+      rearProbe(rear, index, model === 'round'),
+    );
+    return point ? sampleEv3Floor(field, point) : { kind: 'outside' as const };
+  }
   if (index >= count || rover?.parts?.lineSensor === null) return;
   const mount = driveAssembly(assembly)?.line[index];
   if (mount) {
@@ -217,8 +231,9 @@ export function lineInstrument(
   field: RoboticsProject['world']['field'],
   index: number,
   chassis?: RoboticsWorldState['chassis'],
+  rear = 0,
 ) {
-  const value = studioLineReading(assembly, pose, field, index, chassis);
+  const value = studioLineReading(assembly, pose, field, index, chassis, rear);
   if (!value) return;
   return {
     port: assembly.selected === 'ev3' ? (index === 0 ? 'S3' : 'S2') : 'Л' + (index + 1),
@@ -289,7 +304,14 @@ export function createMechanicalSession(
     const ws = parseStudioBlockWorkspace(graph);
     if (arm) checkArmInputs(ws, arm.angles.length, arm.sensors);
     const sample = (index: number) => {
-      const value = studioLineReading(assembly, state.pose, world.field, index, state.chassis);
+      const value = studioLineReading(
+        assembly,
+        state.pose,
+        world.field,
+        index,
+        state.chassis,
+        rearLineCount(world, assembly),
+      );
       if (!value) throw Error('Для этой программы установите датчик линии № ' + (index + 1) + '.');
       return value;
     };
@@ -304,8 +326,11 @@ export function createMechanicalSession(
     const servoEnabled = hasUpperServo(project) && !!runtime.sweepUpperServo;
     const machine = createLessonMachine(ws, {
       drive: () => state.drive,
+      rover: model === 'user' || model === 'round',
+      ping: usesStudioPing(project),
       ...(servoEnabled
         ? {
+            servoRead: () => servoAngle,
             servo: (degrees: number) => {
               if (!Number.isFinite(degrees) || degrees < 0 || degrees > 180)
                 throw Error('Для толкателя задайте угол от 0 до 180°.');
@@ -363,8 +388,10 @@ export function createMechanicalSession(
           state.bodies,
           rangeMount(assembly, dynamics),
           state.chassis,
+          true,
         );
         if (range.status === 'no-echo') return 999;
+        if (range.status === 'ok' && usesStudioPing(project) && pingRangeError(range)) return 999;
         if (range.status !== 'ok') throw Error(range.message);
         return range.distanceMeters * 100;
       },
@@ -454,6 +481,7 @@ export function createMechanicalSession(
       state.bodies,
       rangeMount(assembly, dynamics),
       state.chassis,
+      true,
     );
   // A PING sample is checked on the exact step that produced the pose. Keep
   // that sample for the next instruction rather than casting a second ray.

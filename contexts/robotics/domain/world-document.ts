@@ -182,6 +182,7 @@ export interface StudioRangeMount {
 }
 export interface RoboticsWorldDocument {
   readonly rangeMounts?: readonly StudioRangeMount[];
+  readonly rearLines?: readonly { owner: string; count: 1 | 2 }[];
   readonly physicsProfile:
     | 'kinematic-rover-discs-v1'
     | 'kinematic-rover-bodies-v2'
@@ -668,6 +669,21 @@ export function decodeRobotCalibration(value: unknown): RoboticsWorldDocument['r
 }
 
 /** Structural decoding is separate from the geometric acceptance in the public world facade. */
+function parseRearLines(value: unknown) {
+  const owners = new Set<string>();
+  return collection(value, 34, 'задние датчики линии').map((raw) => {
+    const { owner, count } = record(raw, 'задние датчики линии');
+    if (
+      typeof owner !== 'string' ||
+      !/^(?:user|round|custom-[a-z0-9-]{1,48})$/.test(owner) ||
+      owners.has(owner) ||
+      (count !== 1 && count !== 2)
+    )
+      throw Error('Проверьте число задних датчиков и сборку.');
+    owners.add(owner);
+    return { owner, count: count as 1 | 2 };
+  });
+}
 function parseRangeMounts(value: unknown): readonly StudioRangeMount[] {
   const sockets = new Set<string>();
   return collection(value, 34 * (STUDIO_RANGE_PORTS.length - 1), 'дополнительные дальномеры').map(
@@ -1126,6 +1142,7 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
       ...(visuals ? { visuals } : {}),
       ...extraField,
     },
+    ...(source.rearLines === undefined ? {} : { rearLines: parseRearLines(source.rearLines) }),
     ...(source.rangeMounts === undefined
       ? {}
       : { rangeMounts: parseRangeMounts(source.rangeMounts) }),

@@ -166,7 +166,8 @@ export function createDefaultRoboticsProject(program?: RoboticsPresetProgram): R
 
 /** Bindings constrain assembly only; the shared engine owns electrical validity and program support. */
 export function validateRoboticsBindings(project: RoboticsProject): string | null {
-  const hardwareError = studioHardwareError(project);
+  const rangeHeight = projectDrive(project)?.rangeHeight;
+  const hardwareError = studioHardwareError(project, rangeHeight);
   if (hardwareError) return hardwareError;
   const bindings = project.world.bindings;
   if (new Set(Object.values(bindings)).size !== 4)
@@ -180,7 +181,9 @@ export function validateRoboticsBindings(project: RoboticsProject): string | nul
       project.world.initialPose,
       undefined,
       undefined,
-      projectDrive(project)?.rangeHeight,
+      rangeHeight,
+      undefined,
+      project.studioDrive?.active === true,
     );
     const error = pingRangeError(initial);
     if (error) return error;
@@ -231,6 +234,8 @@ export function withRoboticsWorld(
     undefined,
     undefined,
     projectDrive({ ...project, world })?.rangeHeight,
+    undefined,
+    project.studioDrive?.active === true,
   );
   if (measurement.status !== 'ok' && measurement.status !== 'no-echo')
     throw new Error(measurement.message);

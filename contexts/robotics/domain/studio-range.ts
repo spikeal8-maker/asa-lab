@@ -81,6 +81,27 @@ export function socketReading(
     state?.bodies,
     mount.height,
     state?.chassis,
+    true,
   );
   return studioRangeReading(undefined, sample, mount.sensor === 'ping');
+}
+
+export function rearLineCount(
+  world: Pick<RoboticsWorldDocument, 'rearLines'> | undefined,
+  assembly?: StudioAssemblyDocument,
+) {
+  const model = assembly?.selected;
+  if (model !== 'user' && model !== 'round') return 0;
+  return (
+    world?.rearLines?.find((item) => item.owner === (assembly?.garage?.active ?? model))?.count ?? 0
+  );
+}
+// Two independent, downward facing probes on the back rail in the same
+// axle frame as the range mounts. A single probe is centred.
+export function rearProbe(count: number, index: number, round: boolean) {
+  return {
+    x: round ? -0.066 : -0.082,
+    y: count === 1 ? 0 : index === 3 ? 0.024 : -0.024,
+    z: 0.009,
+  };
 }
