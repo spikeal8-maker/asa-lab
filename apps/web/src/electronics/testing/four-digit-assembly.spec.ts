@@ -184,6 +184,18 @@ it.each(['', 'breadboard-small', 'breadboard-medium', 'breadboard-large'])(
         } while (!next);
         expect(next.executionStatus).toBe('ready');
         expect(next).toStrictEqual(advanceElectronicsToHorizon(parsed.document, follow));
+        // Repeat the same long continuation after disconnecting and restoring
+        // a jumper in place. The full independent answer above remains the oracle.
+        if (board) {
+          const pin = parsed.document.connections.find((w) => w.id === 'return-leg')!.from;
+          const original = pin.terminal;
+          Object.assign(pin, { terminal: 'A2' });
+          const changed = runScan(parsed.document, follow);
+          expect(changed.executionStatus).toBe('fault');
+          expect(changed).toStrictEqual(advanceElectronicsToHorizon(parsed.document, follow));
+          Object.assign(pin, { terminal: original });
+          expect(runScan(parsed.document, follow)).toStrictEqual(next);
+        }
       } finally {
         resumed.dispose();
       }
@@ -262,33 +274,45 @@ it.each([false, true])(
   30000,
 );
 
+function runScan(
+  doc: Parameters<typeof createElectronicsAdvanceSession>[0],
+  request: Parameters<typeof createElectronicsAdvanceSession>[1],
+) {
+  const session = createElectronicsAdvanceSession(doc, request);
+  try {
+    let out;
+    do {
+      out = session.step();
+    } while (!out);
+    return out;
+  } finally {
+    session.dispose();
+  }
+}
+
 it('invalidates a warm scan when an existing breadboard jumper changes holes', () => {
   const doc = connected('breadboard-large');
+  // Probe while digit 0 is actually selected on both sides of the edit.
+  // Sampling another digit's slot would make an open cathode look correct.
   const observe = (request: Parameters<typeof createElectronicsAdvanceSession>[1]) => {
-    const session = createElectronicsAdvanceSession(doc, request);
-    try {
-      let out;
-      do {
-        out = session.step();
-      } while (!out);
-      expect(out).toStrictEqual(advanceElectronicsToHorizon(doc, request));
-      return out;
-    } finally {
-      session.dispose();
-    }
+    const out = runScan(doc, request);
+    expect(out).toStrictEqual(advanceElectronicsToHorizon(doc, request));
+    if (out.executionStatus !== 'ready') throw Error(JSON.stringify(out.diagnostics));
+    const part = out.observation.components.find((c) => c.componentId === 'digit0')!;
+    return { state: out.state, current: Math.abs(part.current) };
   };
-  const one = observe({ requestedHorizonMicroseconds: 11000 });
+  const one = observe({ requestedHorizonMicroseconds: 1000 });
+  expect(one.current).toBeGreaterThan(0.001);
   const jumper = doc.connections.find((w) => w.id === 'return-leg')!;
   const previous = jumper.from.terminal;
   Object.assign(jumper.from, { terminal: 'A2' });
-  const next = observe({ state: structuredClone(one.state), requestedHorizonMicroseconds: 22000 });
-  expect(next.executionStatus).toBe('fault');
+  const follow = { state: structuredClone(one.state), requestedHorizonMicroseconds: 1500 };
+  const stale = runScan(doc, follow);
+  expect(stale).toStrictEqual(advanceElectronicsToHorizon(doc, follow));
+  expect(stale.executionStatus).toBe('fault');
+  expect(observe({ requestedHorizonMicroseconds: 1500 }).current).toBeLessThan(1e-6);
   Object.assign(jumper.from, { terminal: previous });
-  const resumed = observe({
-    state: structuredClone(one.state),
-    requestedHorizonMicroseconds: 22000,
-  });
-  expect(resumed.executionStatus).toBe('ready');
+  expect(observe(follow).current).toBeGreaterThan(0.001);
 });
 
 it('opens a damaged resistor and keeps a disconnected cathode dark during a prepared scan', () => {
