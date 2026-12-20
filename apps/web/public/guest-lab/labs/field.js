@@ -90,8 +90,9 @@ function paintCar(){
  try{
   if(!paintModel){
    lookedForModel=true;
-   if(host.hidden||host.clientWidth<610||window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return;
-   const parts=window.asaTTParts?.();if(!parts?.length)return;
+   if(document.hidden||host.clientWidth<610||window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return;
+   const parts=window.asaTTParts?.();
+   if(!parts?.length){window.loadTT?.('track');return}
    paintModel=makeVehicle(parts)
   }
   vehicle.style.left=px/7.6+'%';vehicle.style.top=(py-12)/3.2+'%';
@@ -283,7 +284,13 @@ if('IntersectionObserver' in window)new IntersectionObserver(([entry])=>{
  inView=entry.isIntersecting;syncVisibility()
 }).observe(map);
 document.addEventListener('wheel-updated',syncWheel);
-document.addEventListener('visibilitychange',syncVisibility);
+// A field opened in a background tab or a narrow window may become eligible later.
+function retryVisibleField(){
+ if(document.hidden||host.hidden||paintModel!==undefined)return;
+ lookedForModel=false;paintCar()
+}
+if('ResizeObserver' in window)new ResizeObserver(retryVisibleField).observe(host);
+document.addEventListener('visibilitychange',()=>{syncVisibility();retryVisibleField()});
 host.addEventListener('run-code',()=>mode(false));host.addEventListener('run-field',()=>{if(!q('#tt-source').hidden)plot();mode(true)});
 host.getDraft=()=>[program.value,waypoint[0],waypoint[1],+block,+sensor,+manual,custom,wheel,brakeDistance];
 host.setDraft=values=>{

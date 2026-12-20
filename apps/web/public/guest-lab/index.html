@@ -4,7 +4,8 @@
 <meta name="description" content="Запускай роботов, пиши код, собирай схемы и создавай 3D-модели в браузере. Шесть мастерских ASA Lab доступны для пробы без регистрации.">
 <link rel="canonical" href="/"><link rel="icon" href="mark.svg">
 <link rel="preload" as="font" href="Inter_700Bold.woff" type="font/woff" crossorigin>
-<link rel="stylesheet" href="home.css"></head>
+<link rel="stylesheet" href="home.css">
+<script src="entry.js" defer></script></head>
 <body id="home"><a class="skip" href="#top">Перейти к мастерским</a>
 <svg width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
 <defs>
@@ -58,7 +59,7 @@
 <div class="actions"><button id="goRoute" class="btn main"  hidden><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg> Запустить</button><button id="retryBuild" hidden class="cancel"><svg class="ico" aria-hidden="true"><use href="#i-reset"/></svg> Собрать ещё раз</button></div>
 </div>
 <div id="stage" role="group" aria-label="Трёхмерная модель робота TT">
-<img alt="" id="poster" width="998" height="775" fetchpriority="high"><canvas id="surface" aria-hidden="true"></canvas><canvas id="machine" tabindex="0" aria-label="Модель робота TT. Вращай мышью, пальцем или стрелками. Пробел разбирает модель. Клавиши плюс и минус меняют масштаб."></canvas>
+<img alt="" id="poster" src="tt-start.webp" width="998" height="775" fetchpriority="high"><canvas id="surface" aria-hidden="true"></canvas><canvas id="machine" tabindex="0" aria-label="Модель робота TT. Вращай мышью, пальцем или стрелками. Пробел разбирает модель. Клавиши плюс и минус меняют масштаб."></canvas>
 <svg class="leaders" aria-hidden="true"><g class="leader"><path/><g><circle r="9" fill="#0877B343"/><circle r="5" fill="#0877B3" stroke="white" stroke-width="2.4"/></g></g><g class="leader"><path/><g><circle r="9" fill="#0877B343"/><circle r="5" fill="#0877B3" stroke="white" stroke-width="2.4"/></g></g></svg>
 <button class="call near" data-name="sensor">Дальномер</button><button class="call far" data-name="controller">Arduino Uno</button>
 <svg class="trio" viewBox="-50 -50 100 100" aria-hidden="true"><g class="axis" color="#B3261E"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><text fill="currentColor" text-anchor="middle" y="5">X</text></g><g class="axis" color="#087FA4"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><text fill="currentColor" text-anchor="middle" y="5">Y</text></g><g class="axis" color="#2456D6"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><text fill="currentColor" text-anchor="middle" y="5">Z</text></g><circle r="4" fill="#0B3558"/></svg>
@@ -125,4 +126,4 @@
 <section class="wrap endcap"><div><h2 class="sectionTitle">С чего начнём?</h2><p>Попробуй мастерскую без регистрации. Сохрани черновик в браузере и возвращайся к нему в любое время.</p><button class="openFiles">Мои черновики</button></div><a class="btn main" href="/#/sign-up">Создать аккаунт</a></section>
 <footer class="foot wrap"><a class="logo" href="#home"><img src="mark.svg" alt="">ASA Lab</a><nav aria-label="Об ASA Lab"><a href="https://vk.ru/asalabru">Сообщество ВКонтакте</a><a href="https://github.com/spikeal8-maker/asa-lab">Исходный код · AGPL-3.0</a><a href="/#/join-class">Код класса</a><a href="/faq/">Вопросы и ответы</a><a href="/safety/">Безопасность</a><a href="studio-tt-attribution.txt" download="ASA-TT-credits.txt">Авторы модели TT</a></nav><span>© ASA Lab · Александр Аликин. Код: AGPL-3.0-only · бренд и отдельные материалы защищены.</span></footer>
 </main><div id="toast" hidden role="status"></div>
-<script src="entry.js" defer></script></body></html>
+</body></html>
