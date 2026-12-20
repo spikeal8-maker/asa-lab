@@ -103,6 +103,8 @@ const focused = [
   ['pnpm', 'nx', 'build', 'learning'],
   // The saved project preview imports the robotics document type.
   ['pnpm', 'nx', 'build', 'robotics'],
+  // The project controller also imports the legacy model converter and its geometry.
+  ['pnpm', 'nx', 'build', 'three-d'],
   ['pnpm', 'nx', 'run', 'blocks:typecheck'],
   ['pnpm', 'exec', 'tsc', '-p', 'apps/web/src/blocks/tsconfig.json'],
   ['pnpm', 'exec', 'eslint', 'contexts/blocks', 'apps/web/src/blocks'],

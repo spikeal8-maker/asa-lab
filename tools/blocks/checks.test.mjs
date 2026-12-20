@@ -81,6 +81,7 @@ test('stable gate has bounded build/type dependencies and includes the C unit an
       'pnpm nx build identity',
       'pnpm nx build learning',
       'pnpm nx build robotics',
+      'pnpm nx build three-d',
       'pnpm nx run blocks:typecheck',
     ],
   );
