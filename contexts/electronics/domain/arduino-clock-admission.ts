@@ -211,6 +211,7 @@ export function admitClockRequest(
   let admitted = false;
   let rawDisplay = false;
   let scannedDisplay = false;
+  let plainProgram = false;
   try {
     const privateGraph = ordinaryOwnedGraph([document, request]) && originalOwnedProducers();
     const eligible =
@@ -236,6 +237,13 @@ export function admitClockRequest(
         ordinaryOwnedContinuation(request.state.continuation.serializedState, true)) &&
       scanModelsAreOriginal() &&
       rawDisplayElectricalDefinitionIsOriginal();
+    // Serial may reuse its request-local electrical layout. Its mutable
+    // peripheral definitions and RX state still require the normal interpreter.
+    plainProgram =
+      scannedDisplay &&
+      document.components.every(
+        (c) => c.componentTypeId !== 'arduino-uno' || ordinaryOwnedSource(arduinoSourceFor(c)),
+      );
   } catch {
     // Malformed public arguments retain their original validation/exception path.
   }
@@ -253,6 +261,6 @@ export function admitClockRequest(
   return {
     check,
     hasPrivateDisplay: () => rawDisplay || scannedDisplay,
-    canScan: () => scannedDisplay,
+    canRetainScan: () => scannedDisplay && plainProgram,
   };
 }

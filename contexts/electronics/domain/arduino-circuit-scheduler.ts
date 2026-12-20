@@ -486,15 +486,17 @@ export function createOwnedArduinoCircuitClockRequest(
   scanOwner?: object,
   worker?: object,
 ) {
-  const { check, hasPrivateDisplay, canScan } = admitClockRequest(document, request);
+  const { check, hasPrivateDisplay, canRetainScan } = admitClockRequest(document, request);
   let validatedDigest: string | undefined;
   let scanLayout: ReturnType<typeof scanLayouts.get>;
   return {
     check,
     validateDigest: () => {
       const owner = electricalTemplateOwner ?? scanOwner ?? document;
-      if (worker && (!canScan() || !request.state?.continuation)) workerReadings.delete(worker);
-      const prior = canScan() && request.state?.continuation ? scanLayouts.get(owner) : undefined;
+      if (worker && (!canRetainScan() || !request.state?.continuation))
+        workerReadings.delete(worker);
+      const prior =
+        canRetainScan() && request.state?.continuation ? scanLayouts.get(owner) : undefined;
       if (prior && sameScanDocument(document, prior.document)) {
         scanLayout = prior;
         validatedDigest = prior.digest;
@@ -502,8 +504,8 @@ export function createOwnedArduinoCircuitClockRequest(
       }
       const compiled = compileCircuit(document);
       const digest = simulationInputDigest(document, 0);
-      validatedDigest = check() || canScan() ? digest : undefined;
-      if (canScan()) {
+      validatedDigest = check() || canRetainScan() ? digest : undefined;
+      if (canRetainScan()) {
         const identity =
           digest +
           compiled.topologySignature +
@@ -538,8 +540,8 @@ export function createOwnedArduinoCircuitClockRequest(
         observeSevenSegmentTemporal,
         electricalTemplateOwner,
         sleepingPrefix,
-        canScan() ? scanLayout?.bank : undefined,
-        canScan() ? scanLayout?.compiled : undefined,
+        canRetainScan() ? scanLayout?.bank : undefined,
+        canRetainScan() ? scanLayout?.compiled : undefined,
       ),
   };
 }
@@ -1317,7 +1319,7 @@ function* iterateArduinoCircuitClock(
       };
     // Input-only edits of an admitted passive display cannot change the netlist.
     // The current frame is still verified against its own active component values.
-    if ((!scanQuality && qualityDocument !== activeDocument) || !qualityCircuit) {
+    if ((!ownedPreparation.bank && qualityDocument !== activeDocument) || !qualityCircuit) {
       if (ownership) clearOwnedQuality(ownership);
       qualityCircuit = compileCircuit(activeDocument);
       qualityDocument = activeDocument;
@@ -1373,12 +1375,9 @@ function* iterateArduinoCircuitClock(
     if (!ownedPreparation) return undefined;
     if (solveDocument !== activeDocument || !solvePreparation) {
       // Passive edits can move a wiper or close a button. Neither changes the netlist.
-      solvePreparation = prepareCircuitSolve(
-        activeDocument,
-        usesPassiveScan(activeDocument),
-        ownedPreparation.bank,
-        scanQuality ? qualityCircuit?.netlist : undefined,
-      );
+      solvePreparation = ownedPreparation.bank
+        ? prepareCircuitSolve(activeDocument, true, ownedPreparation.bank, qualityCircuit?.netlist)
+        : prepareCircuitSolve(activeDocument, usesPassiveScan(activeDocument));
       solveDocument = activeDocument;
       ownedPreparation.solveDocument = activeDocument;
       ownedPreparation.solve = solvePreparation;
@@ -1389,7 +1388,7 @@ function* iterateArduinoCircuitClock(
   const passiveReader =
     scanQuality && profile === 'electrothermal-v1' ? createPassiveScanReader() : undefined;
   const stepInstruction =
-    passiveReader && boards.length === 1
+    passiveReader && ownedPreparation?.bank && boards.length === 1
       ? createScanInstructionStepper()
       : advanceClockedArduinoRuntime;
   const passiveSample = (time: number) => {
