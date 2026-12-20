@@ -379,6 +379,9 @@ export function AiChatPage({
     !seatId || (status?.canGenerate ?? status?.enabled) === true,
   );
   const cloudImages = media.options('image');
+  const defaultImage = media.models.find(
+    (m) => m.kind === 'image' && m.preferred && m.source === 'prompt',
+  );
   const availableImages = [...imageProfileOptions, ...cloudImages];
   const canStartLocal = !!imageStatus?.enabled && !!imageEntryRecipe;
   const inMediaMode = !!media.form;
@@ -2687,9 +2690,11 @@ export function AiChatPage({
                             chooseImage(
                               media.active?.kind === 'image'
                                 ? media.active.id
-                                : canStartLocal
-                                  ? imageEntryRecipe!
-                                  : cloudImages[0]!.value,
+                                : defaultImage && !explicitImageRecipe
+                                  ? defaultImage.id
+                                  : canStartLocal
+                                    ? imageEntryRecipe!
+                                    : cloudImages[0]!.value,
                             )
                           }
                         >

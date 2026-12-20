@@ -1,4 +1,7 @@
-import { defaultAvatarForAccount } from '../creator-portal/default-avatars';
+import {
+  PROFILE_AVATAR_CHANGED_EVENT,
+  defaultAvatarForAccount,
+} from '../creator-portal/default-avatars';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import './crm-people.css';
 
@@ -46,8 +49,34 @@ export function CrmIcon({ name, size = 18 }: { name: CrmGlyph; size?: number }) 
     </svg>
   );
 }
-export function CrmAvatar({ id }: { id: string }) {
-  return <img className="cp-avatar" alt="" loading="lazy" src={defaultAvatarForAccount(id).src} />;
+export function CrmAvatar({ id, kind = 'account' }: { id: string; kind?: 'student' | 'account' }) {
+  const [revision, refresh] = useState(0);
+  useEffect(() => {
+    const update = () => refresh((n) => n + 1);
+    window.addEventListener(PROFILE_AVATAR_CHANGED_EVENT, update);
+    return () => window.removeEventListener(PROFILE_AVATAR_CHANGED_EVENT, update);
+  }, []);
+  const url =
+    '/api/crm/v1/users/' +
+    kind +
+    '/' +
+    encodeURIComponent(id) +
+    '/avatar' +
+    (revision ? '?v=' + revision : '');
+  return (
+    <img
+      key={url}
+      className="cp-avatar"
+      alt=""
+      loading="lazy"
+      src={url}
+      onError={(event) => {
+        const img = event.currentTarget;
+        const fallback = defaultAvatarForAccount(id).src;
+        if (img.getAttribute('src') !== fallback) img.src = fallback;
+      }}
+    />
+  );
 }
 export function CrmInfo({
   title,

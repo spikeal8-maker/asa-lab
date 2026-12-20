@@ -198,6 +198,147 @@ it('shows linked and teaching classes separately and keeps student codes and unr
     )
   ).rows[0]!.v;
   expect(catalog).toMatchObject({ matchedCount: 2, analytics: { people: 1 } });
+  await db.query("update classroom_student_seats set avatar_key='asa-avatar-09' where id=$1", [
+    seat,
+  ]);
+  await db.query(
+    "update profiles set avatar_data_url='data:image/png;base64,iVBORw0KGgo=' where account_id=$1",
+    [student.target],
+  );
+  expect(
+    (await runtime("select crm_avatar($1,'student',$2) v", [teacher.actor, seat])).rows[0],
+  ).toMatchObject({ v: { builtinKey: 'asa-avatar-09' } });
+  expect(
+    (await runtime("select crm_avatar($1,'account',$2) v", [admin, student.target])).rows[0],
+  ).toMatchObject({ v: { dataUrl: 'data:image/png;base64,iVBORw0KGgo=' } });
+  await expect(
+    runtime("select crm_avatar($1,'account',$2)", [teacher.actor, student.target]),
+  ).rejects.toThrow(/CRM_DENIED/);
+  const thread = randomUUID(),
+    mediaId = randomUUID();
+  await db.query(
+    "insert into ai_assistant_threads(id,owner_principal_id,title) values($1,$2,'Занятие')",
+    [thread, principal],
+  );
+  await db.query(
+    "insert into ai_polza_media_jobs(owner_principal_id,thread_id,request_id,kind,model,label,prompt,fingerprint,created_at) values($1,$2,$3,'video','polza/demo/video','Демо','Как работает мотор','test','2026-03-16 12:00+03')",
+    [principal, thread, mediaId],
+  );
+  for (const costRub of [4.25, 500]) {
+    await runtime('select ai_polza_media_finish($1,$2,$3,$4)', [
+      principal,
+      thread,
+      mediaId,
+      {
+        status: 'completed',
+        url: 'https://example.test/media.mp4',
+        costRub,
+        inputTokens: 13,
+        outputTokens: 20,
+      },
+    ]);
+  }
+  const kinds = [
+    {
+      kind: 'video',
+      requests: 1,
+      completed: 1,
+      input: '13',
+      output: '20',
+      costRub: '4.2500000000',
+      unpriced: 0,
+    },
+  ];
+  const report = (
+    await runtime("select ai_usage_analytics($1,'2026-03-16','2026-03-16') v", [admin])
+  ).rows[0];
+  expect(report).toMatchObject({
+    v: {
+      people: 1,
+      requests: 1,
+      billing: kinds,
+      models: [{ name: 'polza/demo/video', costRub: '4.2500000000' }],
+    },
+  });
+  expect(
+    (
+      await runtime(
+        "select admin_get_ai_dashboard_usage($1,'2026-03-16 00:00+03','2026-03-17 00:00+03',3600) v",
+        [admin],
+      )
+    ).rows[0],
+  ).toMatchObject({ v: { requests: 1, billing: kinds } });
+  expect(
+    (
+      await runtime(
+        "select admin_user_catalog_v2($1,'platform',NULL,NULL,'all','all','ai_requests','desc',20,null,$2,'page') v",
+        [admin, { aiFrom: '2026-03-16', aiTo: '2026-03-16', aiModel: 'polza/demo/video' }],
+      )
+    ).rows[0],
+  ).toMatchObject({
+    v: {
+      matchedCount: 1,
+      items: [
+        {
+          aiInputTokens: '13',
+          aiOutputTokens: '20',
+          aiCharge: { costRub: '4.2500000000', unpriced: 0 },
+        },
+      ],
+    },
+  });
+  const journal = (actor: string, kind: string | null, target: string | null) =>
+    runtime<{ v: { items: { id: string }[] } }>(
+      "select crm_requests($1,$2,$3,'2026-03-16','2026-03-16',null,20,null,'list') v",
+      [actor, kind, target],
+    );
+  const work = (await journal(teacher.actor, 'student', seat)).rows[0]!.v.items;
+  expect(work).toMatchObject([
+    { operation: 'video', costRub: '4.2500000000', input: '13', output: '20' },
+  ]);
+  const read = (actor: string) =>
+    runtime("select crm_request_read($1,'student',$2,$3,false,'open') v", [
+      actor,
+      seat,
+      work[0]!.id,
+    ]);
+  expect((await read(teacher.actor)).rows[0]).toMatchObject({
+    v: { question: 'Как работает мотор', media: { url: 'https://example.test/media.mp4' } },
+  });
+  await expect(journal(teacher.actor, null, null)).rejects.toThrow(/CRM_DENIED/);
+  await expect(journal(teacher.actor, 'account', student.target)).rejects.toThrow(/CRM_DENIED/);
+  await expect(journal(unrelated.actor, 'student', seat)).rejects.toThrow(/CRM_DENIED/);
+  await expect(read(unrelated.actor)).rejects.toThrow(/CRM_DENIED/);
+  const card = async (actor: string) =>
+    (await runtime("select crm_card($1,'student',$2,$3,'open') v", [actor, seat, room])).rows[0];
+  expect(await card(teacher.actor)).toMatchObject({ v: { canReadAiRequests: true } });
+  const schoolAdmin = await account();
+  const workspace = (
+    await db.query<{ id: string }>(
+      `with org as (insert into tenants(title,workspace_slug) values('School',$1) returning id)
+       insert into workspaces(tenant_id,kind,title) select id,'organization','School' from org returning id`,
+      [randomUUID()],
+    )
+  ).rows[0]!.id;
+  await db.query(
+    "insert into workspace_memberships(account_id,workspace_id,role,state) values($1,$2,'school_admin','active')",
+    [schoolAdmin.target, workspace],
+  );
+  await runtime("select crm_bind_class($1,$2,$3,null,'School class','bind')", [
+    admin,
+    room,
+    workspace,
+  ]);
+  expect(await card(schoolAdmin.actor)).toMatchObject({ v: { canReadAiRequests: false } });
+  await expect(
+    runtime("select crm_content_named($1,'student',$2,$3,'messages',25,null,'open',null) v", [
+      schoolAdmin.actor,
+      seat,
+      room,
+    ]),
+  ).resolves.toMatchObject({ rows: [{ v: { items: expect.any(Array) } }] });
+  await expect(journal(schoolAdmin.actor, 'student', seat)).rejects.toThrow(/CRM_DENIED/);
+  await expect(read(schoolAdmin.actor)).rejects.toThrow(/CRM_DENIED/);
   const classes = async (target: string, kind = 'account', actor = admin) =>
     (
       await runtime<{ v: { items: object[] } }>("select crm_classes($1,$2,$3,'classes') v", [

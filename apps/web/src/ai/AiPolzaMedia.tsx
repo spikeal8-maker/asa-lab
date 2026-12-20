@@ -26,6 +26,7 @@ const modelLabels = {
 };
 type Kind = keyof typeof titles;
 type Model = {
+  preferred?: boolean;
   id: string;
   kind: Kind;
   label: string;
