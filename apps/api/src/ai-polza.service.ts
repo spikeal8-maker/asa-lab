@@ -1,4 +1,4 @@
-import { polzaReceipt } from './ai-polza-prices.js';
+import { historyCharge, transcriptionCost, transcriptionId } from './ai-polza-prices.js';
 import { discoverPolzaModels, readPolzaCatalog, type PolzaCatalog } from './ai-polza-catalog.js';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import type pg from 'pg';
@@ -88,8 +88,7 @@ interface PolzaRuntime {
 
 /** Read a bounded provider response even when transfer encoding is chunked and
  * Content-Length is absent or lies. Never buffer unbounded upstream JSON. */
-async function readLimitedSttJson(response: Response): Promise<unknown> {
-  const limit = 16_384;
+async function readLimitedSttJson(response: Response, limit = 16_384): Promise<unknown> {
   const lengthHeader = response.headers.get('content-length');
   const declared = lengthHeader === null ? 0 : Number(lengthHeader);
   if (
@@ -1032,6 +1031,7 @@ export class AiPolzaService {
       );
       body.append('model', model);
       body.append('language', 'ru');
+      body.append('response_format', 'json');
       let response: Response;
       try {
         response = await this.fetchImpl(POLZA_API_BASE + '/audio/transcriptions', {
@@ -1070,7 +1070,31 @@ export class AiPolzaService {
         throw new AiPolzaError(code, response.status === 429 ? 429 : 503, message);
       }
       const result = await readLimitedSttJson(response);
-      sttCharge = polzaReceipt(result).costRub;
+      sttCharge = transcriptionCost(result);
+      if (sttCharge === undefined) {
+        const id = transcriptionId(result, response.headers);
+        if (id) {
+          // Read only. Never retry the paid POST or match on time/model alone.
+          try {
+            const receipt = await this.fetchImpl(
+              POLZA_API_BASE + '/history/generations?requestType=audio&status=completed&limit=20',
+              {
+                method: 'GET',
+                headers: { authorization: 'Bearer ' + key },
+                redirect: 'error',
+                signal: AbortSignal.timeout(2500),
+              },
+            );
+            if (receipt.ok)
+              sttCharge = historyCharge(await readLimitedSttJson(receipt, 131072), id, model);
+            else await receipt.body?.cancel();
+          } catch {
+            // The transcript is usable even when history is temporarily unavailable.
+          }
+        }
+        if (sttCharge === undefined)
+          console.warn(id ? 'ai_stt_price_history_missing' : 'ai_stt_price_no_reference');
+      }
       const text = (result as { text?: unknown } | null)?.text;
       if (typeof text !== 'string' || text.length > 6000)
         throw new AiPolzaError('ai_stt_response_invalid', 502, 'Сервис вернул недопустимый текст.');

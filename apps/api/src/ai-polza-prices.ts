@@ -36,6 +36,49 @@ export function polzaReceipt(payload: unknown) {
   const costRub = amount(usage.cost_rub ?? usage.cost);
   return costRub === undefined ? {} : { costRub };
 }
+// Audio receipts may have a different envelope from media jobs. Never
+// infer a charge from wall time, the current tariff or a balance delta.
+export function transcriptionCost(payload: unknown) {
+  const row = object(payload);
+  const usage = object(row.usage);
+  if ([row.currency, usage.currency].some((c) => c != null && c !== 'RUB')) return;
+  for (const value of [
+    usage.cost_rub,
+    usage.costRub,
+    row.cost_rub,
+    row.costRub,
+    usage.cost,
+    row.cost,
+  ]) {
+    const rub = amount(value);
+    if (rub !== undefined) return rub;
+  }
+  return undefined;
+}
+
+export function transcriptionId(payload: unknown, headers: Headers) {
+  const row = object(payload);
+  const id =
+    row.id ?? row.generation_id ?? headers.get('x-generation-id') ?? headers.get('x-request-id');
+  return typeof id === 'string' && /^gen_[a-zA-Z0-9_-]{1,100}$/.test(id) ? id : undefined;
+}
+
+export function historyCharge(payload: unknown, id: string, model: string) {
+  const items = object(payload).items;
+  if (!Array.isArray(items)) return;
+  const matches = items.map(object).filter((row) => row.id === id);
+  const row = matches[0];
+  if (
+    matches.length !== 1 ||
+    !row ||
+    row.model !== model ||
+    row.status !== 'completed' ||
+    row.requestType !== 'audio'
+  )
+    return;
+  return transcriptionCost(row);
+}
+
 export function catalogPrices(raw: unknown) {
   const p = object(raw);
   if (p.currency !== 'RUB') return;
