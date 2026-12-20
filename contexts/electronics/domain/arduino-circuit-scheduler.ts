@@ -1,8 +1,10 @@
+import { type ScanBank, sameScanDocument } from './passive-scan.js';
 import { validInputValue, applyInput, sameInput } from './arduino-live-input.js';
 import {
-  ordinaryOwnedGraph,
-  strictOwnedDocument,
-  ordinaryOwnedContinuation,
+  admitClockRequest,
+  usesPassiveScan,
+  originalOwnedProducers,
+  originalRuntimeValidator,
 } from './arduino-clock-admission.js';
 import {
   PHYSICS_QUANTUM_US,
@@ -15,6 +17,7 @@ import {
 } from './arduino-clock-physics.js';
 import {
   advanceClockedArduinoRuntime,
+  createScanInstructionStepper,
   arduinoLoopCode,
   analyseArduinoProgramSyntax,
   arduinoRuntimeStateMatchesProgram,
@@ -26,10 +29,7 @@ import {
   type ArduinoTerminalVoltages,
   type ArduinoPinMode,
 } from './arduino-program-runtime.js';
-import {
-  analyseArduinoSourceSupport,
-  serialDefinitionsAreOriginal,
-} from './arduino-capabilities.js';
+import { analyseArduinoSourceSupport } from './arduino-capabilities.js';
 import { observeArduinoInputs } from './arduino-adc-observation.js';
 import { enqueueArduinoSerialRx } from './arduino-serial-runtime.js';
 import {
@@ -42,19 +42,7 @@ import {
   arduinoWaveformNextDueMicroseconds,
   isArduinoTimedWaveformState,
 } from './arduino-waveform-runtime.js';
-import {
-  arduinoGroundTerminalsHaveOriginalDefinition,
-  arduinoSnapshotFromState,
-  arduinoSourceFor,
-  isArduinoUno,
-} from './arduino-model.js';
-import { arduinoNumericTypesHaveOriginalDefinition } from './arduino-values.js';
-import { strictElectricalIdentitiesHaveOriginalDefinition } from './model-identity.js';
-import { ordinaryLedProfilesHaveOriginalDefinition } from './led-model.js';
-import { resistorDeviceModelHasOriginalDefinition } from './models/linear-dc-models.js';
-import { NPN_DEVICE_MODEL, npnDefinitionsAreOriginal } from './models/npn-dc-model.js';
-import { passiveScanIdentitiesAreOriginal } from './model-identity.js';
-import { PNP_DEVICE_MODEL } from './models/pnp-dc-model.js';
+import { arduinoSnapshotFromState, arduinoSourceFor, isArduinoUno } from './arduino-model.js';
 import type { ElectronicsDocument, SchematicComponent, Terminal } from './document.js';
 import { simulationInputDigest } from './simulation-input-digest.js';
 import { buildNetlist } from './netlist.js';
@@ -64,15 +52,8 @@ import {
   prepareL298nExternalSquareWaves,
   nextL298nPwmEdgeMicroseconds,
 } from './models/l298n-pwm-model.js';
-import {
-  advanceThermalState,
-  strictThermalProfilesHaveOriginalDefinition,
-  thermalProfileFor,
-} from './models/thermal-transient-model.js';
-import {
-  electricalModelFor,
-  strictElectricalTerminalsHaveOriginalDefinition,
-} from './model-registry.js';
+import { advanceThermalState, thermalProfileFor } from './models/thermal-transient-model.js';
+import { electricalModelFor } from './model-registry.js';
 import {
   createLedTemporalObservation,
   type LedElectricalObserver,
@@ -82,13 +63,13 @@ import {
   compileQualityTopology,
   transientNumbers,
   verifyCircuitQuality,
+  verifyComponentCurrents,
   createArduinoQualityTraversal,
   createArduinoCheckpointQuality,
   type SimulationQuality,
 } from './simulation.js';
 import {
   circuitTerminalNodes,
-  rawDisplayElectricalDefinitionIsOriginal,
   prepareCircuitSolve,
   createPassiveScanReader,
   createArduinoOperatingPointReuse,
@@ -428,6 +409,7 @@ interface ClockObservers {
   rawDisplayInitialObserved?: boolean;
 }
 interface ClockPreparation {
+  bank?: ScanBank | undefined;
   readonly sourceSupport: Map<string, ReturnType<typeof analyseArduinoSourceSupport>>;
   activeDocument?: ElectronicsDocument;
   appliedInputs?: number;
@@ -464,8 +446,6 @@ function clearOwnedQuality(ownership: OwnedClockRequest): void {
 }
 const ownedClockRequests = new WeakMap<ClockObservers, OwnedClockRequest>();
 
-const originalRuntimeValidator = arduinoRuntimeStateMatchesProgram;
-
 function matchesOwnedRuntime(
   owner: NonNullable<OwnedClockRequest['runtime']>,
   source: string,
@@ -476,45 +456,17 @@ function matchesOwnedRuntime(
     : arduinoRuntimeStateMatchesProgram(source, state);
 }
 
-const scanModelsAreOriginal = () =>
-  npnDefinitionsAreOriginal() &&
-  passiveScanIdentitiesAreOriginal() &&
-  serialDefinitionsAreOriginal();
-
-function usesPassiveScan(document: ElectronicsDocument): boolean {
-  return (
-    document.components.some((c) => c.kind === 'breadboard') ||
-    (document.components.some((c) => c.kind === 'seven-segment') &&
-      document.components.some(
-        (c) =>
-          c.componentTypeId === 'transistor-npn' ||
-          c.kind === 'button' ||
-          c.kind === 'potentiometer',
-      ))
-  );
-}
-function originalOwnedProducers(): boolean {
-  // The two stable module literals must reject strict components before touching
-  // their unused methods. Descriptor reads never execute a replacement getter.
-  const npn = Object.getOwnPropertyDescriptor(NPN_DEVICE_MODEL, 'id');
-  const pnp = Object.getOwnPropertyDescriptor(PNP_DEVICE_MODEL, 'id');
-  return (
-    npn !== undefined &&
-    'value' in npn &&
-    npn.value === 'npn-transistor' &&
-    pnp !== undefined &&
-    'value' in pnp &&
-    pnp.value === 'pnp-transistor' &&
-    arduinoRuntimeStateMatchesProgram === originalRuntimeValidator &&
-    arduinoGroundTerminalsHaveOriginalDefinition() &&
-    strictElectricalTerminalsHaveOriginalDefinition() &&
-    strictElectricalIdentitiesHaveOriginalDefinition() &&
-    strictThermalProfilesHaveOriginalDefinition() &&
-    arduinoNumericTypesHaveOriginalDefinition() &&
-    resistorDeviceModelHasOriginalDefinition() &&
-    ordinaryLedProfilesHaveOriginalDefinition()
-  );
-}
+// A single verified layout per live Worker owner (or in-process document).
+// There is no global cache of projects, controller state or mutable results.
+const scanLayouts = new WeakMap<
+  object,
+  {
+    document: ElectronicsDocument;
+    compiled: ReturnType<typeof compileCircuit>;
+    digest: string;
+    bank: ScanBank;
+  }
+>();
 
 /** Package internal; constructed immediately after the engine's two original clones. */
 export function createOwnedArduinoCircuitClockRequest(
@@ -525,57 +477,30 @@ export function createOwnedArduinoCircuitClockRequest(
   },
   electricalTemplateOwner?: ArduinoElectricalTemplateOwner,
   sleepingPrefix?: ArduinoSleepingPhysicsPrefix,
+  scanOwner?: object,
 ) {
-  // Nothing can retain the graph before this decision. Once a generic callback
-  // could have seen it, restoration of the public producers cannot promote it.
-  let admitted = false;
-  let rawDisplay = false;
-  let scannedDisplay = false;
-  try {
-    const privateGraph = ordinaryOwnedGraph([document, request]) && originalOwnedProducers();
-    const eligible =
-      privateGraph &&
-      (request.inputEvents === undefined ||
-        (Array.isArray(request.inputEvents) && request.inputEvents.length === 0)) &&
-      (!request.state?.continuation ||
-        ordinaryOwnedContinuation(request.state.continuation.serializedState));
-    admitted = eligible && strictOwnedDocument(document);
-    rawDisplay =
-      eligible &&
-      !admitted &&
-      document.components.some((component) => component.kind === 'seven-segment') &&
-      strictOwnedDocument(document, true) &&
-      rawDisplayElectricalDefinitionIsOriginal();
-    scannedDisplay =
-      privateGraph &&
-      !admitted &&
-      !rawDisplay &&
-      usesPassiveScan(document) &&
-      strictOwnedDocument(document, true, true) &&
-      (!request.state?.continuation ||
-        ordinaryOwnedContinuation(request.state.continuation.serializedState, true)) &&
-      scanModelsAreOriginal() &&
-      rawDisplayElectricalDefinitionIsOriginal();
-  } catch {
-    // Malformed public arguments retain their original validation/exception path.
-  }
+  const { check, hasPrivateDisplay, canRetainScan } = admitClockRequest(document, request);
   let validatedDigest: string | undefined;
-  const check = () => {
-    admitted = admitted && originalOwnedProducers();
-    rawDisplay =
-      rawDisplay && originalOwnedProducers() && rawDisplayElectricalDefinitionIsOriginal();
-    scannedDisplay =
-      scannedDisplay &&
-      originalOwnedProducers() &&
-      scanModelsAreOriginal() &&
-      rawDisplayElectricalDefinitionIsOriginal();
-    return admitted;
-  };
+  let scanLayout: ReturnType<typeof scanLayouts.get>;
   return {
     check,
     validateDigest: () => {
+      const owner = scanOwner ?? electricalTemplateOwner ?? document;
+      if (!canRetainScan() || !request.state?.continuation) scanLayouts.delete(owner);
+      const prior = scanLayouts.get(owner);
+      if (prior && sameScanDocument(document, prior.document)) {
+        scanLayout = prior;
+        validatedDigest = prior.digest;
+        return prior.digest;
+      }
+      const compiled = compileCircuit(document);
       const digest = simulationInputDigest(document, 0);
-      validatedDigest = check() ? digest : undefined;
+      validatedDigest = check() || canRetainScan() ? digest : undefined;
+      if (canRetainScan()) {
+        const bank: ScanBank = { points: new Map() };
+        scanLayout = { document: structuredClone(document), compiled, digest, bank };
+        scanLayouts.set(owner, scanLayout);
+      }
       return digest;
     },
     create: (
@@ -595,11 +520,13 @@ export function createOwnedArduinoCircuitClockRequest(
         options,
         observeLedTemporal,
         check,
-        () => rawDisplay || scannedDisplay,
+        hasPrivateDisplay,
         validatedDigest,
         observeSevenSegmentTemporal,
         electricalTemplateOwner,
         sleepingPrefix,
+        canRetainScan() ? scanLayout?.bank : undefined,
+        canRetainScan() ? scanLayout?.compiled : undefined,
       ),
   };
 }
@@ -619,6 +546,8 @@ function createArduinoCircuitClockRequest(
   observeSevenSegmentTemporal = false,
   electricalTemplateOwner?: ArduinoElectricalTemplateOwner,
   sleepingPrefix?: ArduinoSleepingPhysicsPrefix,
+  bank?: ScanBank,
+  scanCircuit?: ReturnType<typeof compileCircuit>,
 ) {
   let collector =
     observeLedTemporal || observeSevenSegmentTemporal
@@ -660,6 +589,9 @@ function createArduinoCircuitClockRequest(
   if (stillOwned() || hasPrivateDisplay()) {
     ownership.preparation = {
       sourceSupport: new Map(),
+      bank,
+      ...(scanCircuit ? { qualityCircuit: scanCircuit, qualityDocument: document } : {}),
+      ...(scanCircuit && validatedDigest !== undefined ? { digest: validatedDigest } : {}),
       operatingPoint: createArduinoOperatingPointReuse(electricalTemplateOwner),
     };
     ownedClockRequests.set(observers, ownership);
@@ -1370,9 +1302,9 @@ function* iterateArduinoCircuitClock(
           qualityOptions,
         ),
       };
-    // Compilation depends only on the immutable active document, never on a frame.
-    // Each applied input replaces that document; every frame is still independently verified.
-    if (qualityDocument !== activeDocument || !qualityCircuit) {
+    // Input-only edits of an admitted passive display cannot change the netlist.
+    // The current frame is still verified against its own active component values.
+    if ((!ownedPreparation.bank && qualityDocument !== activeDocument) || !qualityCircuit) {
       if (ownership) clearOwnedQuality(ownership);
       qualityCircuit = compileCircuit(activeDocument);
       qualityDocument = activeDocument;
@@ -1407,7 +1339,12 @@ function* iterateArduinoCircuitClock(
       if (known && transientNumbers(frame).every(Number.isFinite))
         return { ...frame, quality: known };
       const quality = verifyCircuitQuality(activeDocument, qualityCircuit, frame, qualityOptions);
-      if (quality.passed) scanQuality.set(frame.nodes, quality);
+      if (quality.passed) {
+        scanQuality.set(frame.nodes, quality);
+        const current = solvePreparation?.(activeDocument);
+        const receipt = current?.receipts.get(frame.nodes);
+        if (receipt && current?.projection) current.projection.retain(receipt.key, receipt.point);
+      }
       return { ...frame, quality };
     }
     return {
@@ -1422,7 +1359,10 @@ function* iterateArduinoCircuitClock(
   const preparation = () => {
     if (!ownedPreparation) return undefined;
     if (solveDocument !== activeDocument || !solvePreparation) {
-      solvePreparation = prepareCircuitSolve(activeDocument, usesPassiveScan(activeDocument));
+      // Passive edits can move a wiper or close a button. Neither changes the netlist.
+      solvePreparation = ownedPreparation.bank
+        ? prepareCircuitSolve(activeDocument, true, ownedPreparation.bank, qualityCircuit?.netlist)
+        : prepareCircuitSolve(activeDocument, usesPassiveScan(activeDocument));
       solveDocument = activeDocument;
       ownedPreparation.solveDocument = activeDocument;
       ownedPreparation.solve = solvePreparation;
@@ -1432,15 +1372,36 @@ function* iterateArduinoCircuitClock(
   const operatingPointReuse = ownedPreparation?.operatingPoint;
   const passiveReader =
     scanQuality && profile === 'electrothermal-v1' ? createPassiveScanReader() : undefined;
+  const stepInstruction =
+    passiveReader && ownedPreparation?.bank && boards.length === 1
+      ? createScanInstructionStepper()
+      : advanceClockedArduinoRuntime;
   const passiveSample = (time: number) => {
     if (!passiveReader || !scanQuality || !physicalState || solveDocument !== activeDocument)
       return undefined;
     return passiveReader(
       solvePreparation?.(activeDocument),
-      snapshots(),
+      boards.length === 1 ? states.get(boards[0]!.id) : undefined,
       scanQuality,
       physicalState,
       time / 1000,
+      (components, runtime) =>
+        !!qualityCircuit &&
+        !!physicalState &&
+        verifyComponentCurrents(
+          activeDocument,
+          qualityCircuit,
+          {
+            components,
+            transientState: physicalState,
+            controllerState: {
+              version: 1,
+              simulationTimeMs: time / 1000,
+              boards: [{ componentId: boards[0]!.id, runtime }],
+            },
+          },
+          { simulationTimeMs: time / 1000 },
+        ).passed,
     );
   };
   if (
@@ -1864,10 +1825,17 @@ function* iterateArduinoCircuitClock(
   }
   if (!eventPhysics && observers?.observeRawDisplayState && !observers.rawDisplayInitialObserved) {
     const from = previous?.reachedMicroseconds ?? 0;
-    const frame = sample(from);
-    if (frame.solved && frame.quality.passed)
-      observers.observeRawDisplayState(from, frame.components);
-    else observers.invalidateRawDisplayState?.();
+    // The optical left endpoint can be the checked held state of the
+    // preceding window. This read neither commits heat nor rounds the clock.
+    if (previous && ownedPreparation?.bank) preparation();
+    const held = passiveSample(from);
+    if (held) observers.observeRawDisplayState(from, held.components);
+    else {
+      const frame = sample(from);
+      if (frame.solved && frame.quality.passed)
+        observers.observeRawDisplayState(from, frame.components);
+      else observers.invalidateRawDisplayState?.();
+    }
     observers.rawDisplayInitialObserved = true;
   }
   function* requestShaftSample(
@@ -2315,7 +2283,7 @@ function* iterateArduinoCircuitClock(
       const sampledInputs = passive ? passive.components : frame?.components;
       const advanced = ownership?.runtime
         ? ownership.runtime.advance(time / 1000, 1)
-        : advanceClockedArduinoRuntime(
+        : stepInstruction(
             executionSource,
             sampledInputs?.find((entry) => entry.componentId === board.id)?.terminalVoltages ?? {},
             time / 1000,
