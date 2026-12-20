@@ -154,6 +154,10 @@ const expectedPending = [
   '0373', // 0373_ai_generation_accounting.sql
   '0374', // 0374_study_material_version.sql
   '0375', // 0375_learning_task_media.sql
+  '0376', // 0376_cad_projects.sql
+  '0377', // 0377_cad_legacy_copies.sql
+  '0378', // 0378_cad_document_access.sql
+  '0379', // 0379_cad_project_metrics.sql
 ];
 
 interface Identity {
