@@ -1,4 +1,4 @@
-/* global console, document, createImageBitmap, Blob */
+/* global console, document */
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { chromium } from '@playwright/test';
@@ -139,11 +139,21 @@ try {
   const add = button('Добавить крепёж');
   const current = page.getByRole('combobox', { name: 'Экземпляр крепежа' });
   const x = page.getByRole('spinbutton', { name: 'X, мм' });
+  const chassisCanvas = page.locator(
+    '.studio-assembly-stage > canvas[data-assembly-preset="user"]',
+  );
+  const chassisRevision = await chassisCanvas.getAttribute('data-chassis-revision');
+  assert(chassisRevision);
   await add.click();
   await x.fill('18.5');
   await button('Применить').click();
   await add.click();
   assert.equal(await current.inputValue(), 'm3-2');
+  assert.equal(
+    await chassisCanvas.getAttribute('data-chassis-revision'),
+    chassisRevision,
+    'An M3 must not rebuild the chassis',
+  );
   await current.selectOption('m3-1');
   assert.equal(await x.inputValue(), '18.5');
   await page.waitForTimeout(600);
@@ -157,13 +167,21 @@ try {
   await button('Создать').click();
   assert.equal(await model.inputValue(), 'custom-2');
   const power = page.getByRole('checkbox', { name: 'Питание', exact: true });
-  assert.equal(await power.isChecked(), true);
-  await power.uncheck();
+  assert.equal(await button('Питание').count(), 0);
+  await button('Платы и АКБ').click();
+  assert(
+    (await page
+      .locator('.studio-rover-card-list')
+      .getByText(/батаре|аккумулятор|элемент.*AA|18650/i)
+      .count()) > 0,
+    'Battery pack missing from components',
+  );
+  assert.equal(await power.count(), 0);
   await model.selectOption('round');
-  assert.equal(await power.isChecked(), true);
+  assert.equal(await power.count(), 0);
   await model.selectOption('custom-2');
-  assert.equal(await power.isChecked(), false);
-  console.log('PASS Round robot and independent switch state');
+  assert.match(await model.locator('option:checked').innerText(), /Круглый/);
+  console.log('PASS Round robot and its copy have no stray power checkbox');
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(1000);
   assert.deepEqual(errors, []);
@@ -177,14 +195,21 @@ try {
   await button('Удалить робота').tap();
   await dialog.getByRole('button', { name: 'Удалить', exact: true }).tap();
   assert.equal(await model.inputValue(), 'round');
-  assert.equal(await power.isChecked(), true);
+  assert.equal(await power.count(), 0);
   await model.selectOption('custom-1');
   assert.match(await model.locator('option:checked').innerText(), /Вездеход/);
   await page.locator('.studio-fittings summary').tap();
   await current.selectOption('m3-1');
   assert.equal(await x.inputValue(), '18.5');
+  const restoredRevision = await chassisCanvas.getAttribute('data-chassis-revision');
+  assert(restoredRevision);
   await button('Удалить крепёж').tap();
   assert.equal(await current.inputValue(), 'm3-2');
+  assert.equal(
+    await chassisCanvas.getAttribute('data-chassis-revision'),
+    restoredRevision,
+    'An M3 must not rebuild the chassis',
+  );
   console.log('PASS Fittings restored on mobile, independent removal');
   assert.equal(await page.evaluate(() => document.body.scrollWidth), 390);
   assert.deepEqual(errors, []);
@@ -192,24 +217,24 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
   const stage = page.locator('.studio-assembly-stage > canvas');
   const onScreen = async (target) => {
-    const png = await target.screenshot();
-    // Read the compositor output. WebGL's default drawing buffer may be empty
-    // by the time a second canvas tries to sample it after presentation.
-    const dark = await page.evaluate(async (data) => {
-      const bitmap = await createImageBitmap(new Blob([data], { type: 'image/png' }));
-      const sample = document.createElement('canvas');
-      sample.width = sample.height = 120;
-      const ctx = sample.getContext('2d');
-      ctx.drawImage(bitmap, 0, 0, 120, 120);
-      bitmap.close();
-      const pixels = ctx.getImageData(0, 0, 120, 120).data;
-      let count = 0;
-      for (let i = 0; i < pixels.length; i += 4) {
-        if (pixels[i + 1] < 175 && pixels[i + 3] > 200) count++;
-      }
-      return count;
-    }, new Uint8Array(png));
-    assert(dark > 80, 'Blank model preview, dark pixels: ' + dark);
+    // Read completed draw calls and project the centre of the current assembly.
+    // A ready flag alone is insufficient on a lost, empty or offscreen viewport.
+    const measured = await target.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return {
+        live: !el.getContext('webgl2').isContextLost(),
+        width: rect.width,
+        height: rect.height,
+        triangles: Number(el.dataset.drawnTriangles),
+        center: el.dataset.projectedCenter.split(',').map(Number),
+      };
+    });
+    assert(measured.live && measured.width > 50 && measured.height > 50);
+    assert(measured.triangles > 500, 'Missing model geometry ' + measured.triangles);
+    assert(
+      measured.center.length === 3 && measured.center.every((c) => Math.abs(c) <= 1),
+      'Offscreen assembly ' + measured.center,
+    );
   };
   await page.evaluate(() => {
     document.addEventListener(
@@ -308,6 +333,13 @@ try {
   await page.locator('#robotics-panel-field canvas[data-tracking="pilot"]').waitFor();
   await button('К роботу').click();
   await page.locator('#robotics-panel-field canvas[data-tracking="free"]').waitFor();
+  await page.waitForFunction((before) => {
+    const camera = JSON.parse(
+      document.querySelector('#robotics-panel-field canvas[data-camera]').dataset.camera,
+    );
+    const distance = ([p, , t]) => Math.hypot(...p.map((v, i) => v - t[i]));
+    return distance(camera) < distance(before) * 0.95;
+  }, overview);
   const focused = await getCamera();
   const separation = ([position, , target]) => Math.hypot(...position.map((x, i) => x - target[i]));
   assert(
@@ -315,6 +347,69 @@ try {
     'First click must focus the robot after leaving tracking',
   );
   console.log('PASS Focus the robot directly from the pilot camera');
+  await openRobot();
+  await model.selectOption('user');
+  await page.locator('#robotics-tab-field').click();
+  const slider = page
+    .locator('#robotics-panel-robot')
+    .getByRole('slider', { name: 'Угол толкателя' });
+  await slider.waitFor();
+  const track = await slider.boundingBox();
+  const waitAngle = () =>
+    page.waitForFunction(() => {
+      const degree = document.querySelector('#robotics-panel-robot canvas[data-servo-degrees]')
+        ?.dataset.servoDegrees;
+      const input = document.querySelector(
+        '#robotics-panel-robot input[aria-label="Угол толкателя"]',
+      );
+      return input && Number(degree) === Number(input.value) && Number(degree) > 50;
+    });
+  await page.mouse.move(track.x + 0.05 * track.width, track.y + track.height / 2);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(track.x + 0.57 * track.width, track.y + track.height / 2, { steps: 6 });
+    await waitAngle();
+  } finally {
+    await page.mouse.up();
+  }
+  const savedAngle = await slider.inputValue();
+  await page.locator('#robotics-tab-program').click();
+  await page.locator('#robotics-tab-field').click();
+  await waitAngle();
+  assert.equal(await slider.inputValue(), savedAngle);
+  console.log('PASS Live servo angle and retained pose after switching tabs');
+  await page
+    .getByRole('toolbar', { name: 'Инструменты поля' })
+    .getByRole('button', { name: 'Сверху', exact: true })
+    .click();
+  await page.locator('button[data-dock-tab=tracks]').click();
+  await button('Чекпоинт').click();
+  const viewport = page.locator('#robotics-panel-field .robotics-field-viewport');
+  const frame = await viewport.boundingBox();
+  await page.mouse.click(frame.x + frame.width * 0.45, frame.y + frame.height * 0.32);
+  const checkpoint = viewport.locator('.studio-course-card');
+  await checkpoint.waitFor();
+  assert.equal(await checkpoint.getByLabel('Назначение зоны').inputValue(), 'checkpoint');
+  await checkpoint.getByLabel('Направление').check();
+  await checkpoint.getByLabel('Курс, °').waitFor();
+  assert.equal(await page.locator('button[data-dock-tab]').count(), 3);
+  await button('Закрыть карточку зоны').click();
+  console.log('PASS Checkpoint placement, course editor and persistent three-tab palette');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#robotics-tab-robot').tap();
+  if ((await left.getAttribute('aria-pressed')) !== 'true') await left.tap();
+  const fieldWindow = page.locator('[data-watch=upper] .studio-camera-rail');
+  await fieldWindow.waitFor();
+  assert.equal(await fieldWindow.getByRole('button').count(), 6);
+  await fieldWindow.getByRole('button', { name: 'Следовать за роботом' }).tap();
+  await page.locator('[data-watch=upper] canvas[data-tracking=follow]').waitFor();
+  await fieldWindow.getByRole('button', { name: 'От первого лица' }).tap();
+  await page.locator('[data-watch=upper] canvas[data-tracking=pilot]').waitFor();
+  await page.locator('[data-watch=lower] .studio-view-picker').tap();
+  await page.getByRole('menuitemradio', { name: 'Рисунок' }).tap();
+  await page.locator('.studio-drawing-preview[data-watch=lower]').waitFor();
+  await fieldWindow.getByRole('button', { name: 'Вернуть робота на старт' }).tap();
+  console.log('PASS Touch cameras, pen window and return to start at 390 px');
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();

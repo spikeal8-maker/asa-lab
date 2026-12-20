@@ -1,6 +1,7 @@
 import {
   type RoboticsWorldDocument,
   type RoboticsFloorMark,
+  type RoboticsCourseMark,
   type RoboticsPoint,
   type RoboticsBall,
   type RoboticsBody,
@@ -58,30 +59,33 @@ export function studioScene(
       start = end;
     }
   }
+  let sequence = 0;
   for (const [index, spec] of template.objects.entries()) {
     const id = 'object-' + (index + 1);
     const { variant, w, d, h, angle: headingRadians, label, mass: massKg } = spec;
     const center = point(spec.position);
     if (variant.startsWith('zone-')) {
-      const corners = [
-        [-1, -1],
-        [1, -1],
-        [1, 1],
-        [-1, 1],
-        [-1, -1],
-      ].map(([i, j]) => ({
-        xMeters: bounded(
-          center.xMeters +
-            (i! * w * Math.cos(headingRadians) - j! * d * Math.sin(headingRadians)) / 2,
-          widthMeters,
-        ),
-        yMeters: bounded(
-          center.yMeters +
-            (j! * d * Math.cos(headingRadians) + i! * w * Math.sin(headingRadians)) / 2,
-          heightMeters,
-        ),
-      }));
-      stroke(label, corners, spec.color, 0.008);
+      const role =
+        variant === 'zone-start' ? 'start' : variant === 'zone-finish' ? 'finish' : 'checkpoint';
+      const width = Math.min(w, widthMeters),
+        height = Math.min(d, heightMeters);
+      floorMarks.push({
+        kind: 'area',
+        id,
+        label,
+        color: spec.color,
+        widthMeters: width,
+        heightMeters: height,
+        xMeters: bounded(center.xMeters - width / 2, widthMeters - width),
+        yMeters: bounded(center.yMeters - height / 2, heightMeters - height),
+        zone: {
+          role,
+          sequence: role === 'checkpoint' ? ++sequence : 1,
+          level: spec.base ?? 0,
+          tolerance: 45,
+          ink: false,
+        },
+      });
       continue;
     }
     const item = items.get(variant);
@@ -148,6 +152,9 @@ export function studioScene(
       widthMeters,
       heightMeters,
       templateLabel: template.label,
+      ...(template.id === 'line-network' || template.id.includes('arm-')
+        ? { checkpointOrder: false }
+        : {}),
       ...(template.circle ? { table: 'circle' as const } : {}),
       gridMeters: template.grid,
       tiles: { sizeMeters: 0.3, enabled: false },
@@ -261,3 +268,133 @@ export const trainingCourses: StudioField[] = [
     ],
   },
 ];
+
+// Before course timing was added, Studio stamps were exported as four grouped strokes.
+// Offer a reversible conversion only for complete original frames. Never infer a zone from freehand lines.
+export function legacyStudioCourse(field: RoboticsWorldDocument['field']) {
+  const groups = new Map<string, RoboticsFloorMark[]>();
+  let sequence = 0;
+  for (const mark of field.floorMarks) {
+    if (mark.kind === 'area' && mark.zone?.role === 'checkpoint')
+      sequence = Math.max(sequence, mark.zone.sequence);
+    if (!mark.groupId || !/^(?:route|stamp)-[1-9]\d*$/.test(mark.groupId)) continue;
+    const group = groups.get(mark.groupId) ?? [];
+    group.push(mark);
+    groups.set(mark.groupId, group);
+  }
+  const template = studioFields.find(
+    (t) =>
+      t.label === field.templateLabel &&
+      t.width === field.widthMeters &&
+      t.depth === field.heightMeters,
+  );
+  const changes = new Map<string, RoboticsCourseMark>();
+  const close = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+  for (const [group, marks] of groups) {
+    const stamp = group.startsWith('stamp-');
+    const first = marks[0];
+    if (!first || first.kind !== 'line' || marks.length !== 4 || !first.label) continue;
+    const lines = marks.filter((m) => m.kind === 'line');
+    if (
+      lines.length !== 4 ||
+      lines.some((m, i) => {
+        const next = lines[(i + 1) % 4]!;
+        return (
+          !(stamp ? /^mark-[1-9]\d*$/ : /^stroke-[1-9]\d*$/).test(m.id) ||
+          m.widthMeters !== 0.008 ||
+          m.color !== first.color ||
+          m.label !== first.label ||
+          m.backingMeters !== undefined ||
+          !m.groupPivot ||
+          !close(m.end.xMeters, next.start.xMeters) ||
+          !close(m.end.yMeters, next.start.yMeters) ||
+          !(close(m.start.xMeters, m.end.xMeters) || close(m.start.yMeters, m.end.yMeters))
+        );
+      })
+    )
+      continue;
+    const xs = lines.map((m) => m.start.xMeters),
+      ys = lines.map((m) => m.start.yMeters);
+    const x = Math.min(...xs),
+      y = Math.min(...ys),
+      w = Math.max(...xs) - x,
+      h = Math.max(...ys) - y;
+    if (
+      w < 0.02 ||
+      h < 0.02 ||
+      lines.some(
+        (m) =>
+          !close(Math.abs(m.start.xMeters - x - w / 2), w / 2) ||
+          !close(Math.abs(m.start.yMeters - y - h / 2), h / 2),
+      ) ||
+      new Set(
+        lines.map(
+          (m) => Number(m.start.xMeters > x + w / 2) + 2 * Number(m.start.yMeters > y + h / 2),
+        ),
+      ).size !== 4
+    )
+      continue;
+    let role: RoboticsCourseMark['zone']['role'];
+    let level = 0;
+    if (stamp) {
+      if (!close(w, h)) continue;
+      if (first.label === 'Старт' && first.color === '#299b79') role = 'start';
+      else if (first.label === 'Финиш' && first.color === '#ce635f') role = 'finish';
+      else if (first.label === 'Контрольная зона' && first.color === '#6b8deb') role = 'checkpoint';
+      else continue;
+    } else {
+      const item = template?.objects.find(
+        (o) =>
+          o.variant.startsWith('zone-') &&
+          o.label === first.label &&
+          o.color === first.color &&
+          close(x, Math.max(0, o.position[0]! - o.w / 2)) &&
+          close(x + w, Math.min(field.widthMeters, o.position[0]! + o.w / 2)) &&
+          close(y, Math.max(0, o.position[1]! - o.d / 2)) &&
+          close(y + h, Math.min(field.heightMeters, o.position[1]! + o.d / 2)),
+      );
+      if (!item) continue;
+      role =
+        item.variant === 'zone-start'
+          ? 'start'
+          : item.variant === 'zone-finish'
+            ? 'finish'
+            : 'checkpoint';
+      level = item.base ?? 0;
+    }
+    if (role === 'checkpoint' && sequence >= 99) continue;
+    changes.set(group, {
+      kind: 'area',
+      id: first.id,
+      label: first.label,
+      color: first.color,
+      xMeters: x,
+      yMeters: y,
+      widthMeters: w,
+      heightMeters: h,
+      zone: {
+        role,
+        level,
+        sequence: role === 'checkpoint' ? ++sequence : 1,
+        tolerance: 45,
+        ink: false,
+      },
+    });
+  }
+  if (!changes.size) return null;
+  const floorMarks = field.floorMarks.flatMap<RoboticsFloorMark>((m) => {
+    const zone = m.groupId && changes.get(m.groupId);
+    return !zone ? [m] : zone.id === m.id ? [zone] : [];
+  });
+  return {
+    count: changes.size,
+    field: {
+      ...field,
+      floorMarks,
+      ...(field.checkpointOrder === undefined &&
+      (template?.id === 'line-network' || template?.id.includes('arm-'))
+        ? { checkpointOrder: false }
+        : {}),
+    },
+  };
+}

@@ -1,3 +1,4 @@
+import { crossCourse } from './world-course.js';
 /** The only package entry importing Planck. No world state lives in React/render clocks. */
 import { isRoboticsWorldV3, type RoboticsWorldDocument } from './world-document.js';
 import {
@@ -114,7 +115,8 @@ export function createRoboticsRuntime(
           // New-profile quantization removes observation-partition summation roundoff, not physical noise.
           const command = (travel: number): number =>
             Math.round((travel / (tick / 1_000_000)) * 1e12) / 1e12;
-          const snapshot = physics.step(command(pendingLeft), command(pendingRight));
+          const snapshot: ReturnType<typeof physics.step> & Pick<RoboticsWorldState, 'chassis'> =
+            physics.step(command(pendingLeft), command(pendingRight));
           const trail = [...state.trail];
           const last = trail[trail.length - 1]!;
           if (
@@ -126,7 +128,26 @@ export function createRoboticsRuntime(
             trail.push(snapshot.pose);
             if (trail.length > 800) trail.shift();
           }
-          state = { ...state, ...snapshot, physicsAtMicroseconds: end, trail };
+          state = {
+            ...state,
+            ...snapshot,
+            physicsAtMicroseconds: end,
+            trail,
+            ...(state.course
+              ? {
+                  course: crossCourse(
+                    world,
+                    state.course,
+                    state.pose,
+                    snapshot.pose,
+                    state.physicsAtMicroseconds,
+                    end,
+                    state.chassis?.centerZMeters,
+                    snapshot.chassis?.centerZMeters,
+                  ),
+                }
+              : {}),
+          };
           pendingLeft = 0;
           pendingRight = 0;
         } catch (error) {

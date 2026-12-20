@@ -647,7 +647,7 @@ export function useMechanicalPlayback(
       return;
     reset();
   }, [reset, source.studioAssembly, source.world, source.studioDrive]);
-  const start = (project: RoboticsProject, rate: number, push = false) => {
+  const start = (project: RoboticsProject, rate: number, push = false, original = project) => {
     reset();
     setOutput('');
     let messages = '';
@@ -656,7 +656,7 @@ export function useMechanicalPlayback(
       : createMechanicalSession(project, input.current, (line, newline = true) => {
           messages = (messages + line + (newline ? '\n' : '')).slice(-4096);
         });
-    launched.current = project;
+    launched.current = original;
     pacing.request(rate);
     lock(true);
     setActive(true);

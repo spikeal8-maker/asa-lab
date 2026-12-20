@@ -1,3 +1,4 @@
+import { StudioChoice } from './StudioObservation';
 import type { FieldGuides } from './field-spatial-scene';
 import type { RoboticsDistanceMeasurement } from './world';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
@@ -30,7 +31,9 @@ export function StudioServo({
   onCommit,
   compact = false,
   onPush,
+  onPreview,
 }: {
+  onPreview?: ((angle?: number) => void) | undefined;
   onPush?: (() => void) | undefined;
   assembly: StudioAssemblyDocument;
   running: boolean;
@@ -39,12 +42,19 @@ export function StudioServo({
 }) {
   const saved = assembly.rovers?.user?.servoAngle ?? 0;
   const [angle, setAngle] = useState<number>();
+  const original = useRef<number>();
+  const cancel = () => {
+    original.current = undefined;
+    setAngle(undefined);
+    onPreview?.();
+  };
   const rover = assembly.rovers?.user;
   const part = rover?.parts?.['servo'];
   if (assembly.selected !== 'user' || (part !== undefined && part !== 'servo-sg90')) return null;
   const commit = (next: number) => {
-    setAngle(undefined);
-    if (running || next === saved) return;
+    const prior = original.current ?? saved;
+    cancel();
+    if (running || next === prior) return;
     onCommit({ ...assembly, rovers: { ...assembly.rovers, user: { ...rover, servoAngle: next } } });
   };
   const symbol = (
@@ -72,11 +82,23 @@ export function StudioServo({
         value={angle ?? saved}
         aria-label="Угол толкателя"
         disabled={running}
-        onChange={(event) => setAngle(event.currentTarget.valueAsNumber)}
+        onChange={(event) => {
+          original.current ??= saved;
+          setAngle(event.currentTarget.valueAsNumber);
+          onPreview?.(event.currentTarget.valueAsNumber);
+        }}
         onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)}
         onPointerUp={(event) => commit(event.currentTarget.valueAsNumber)}
-        onKeyUp={(event) => commit(event.currentTarget.valueAsNumber)}
-        onPointerCancel={() => setAngle(undefined)}
+        onKeyUp={(event) => {
+          if (original.current !== undefined) commit(event.currentTarget.valueAsNumber);
+        }}
+        onPointerCancel={cancel}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.stopPropagation();
+            cancel();
+          }
+        }}
         onBlur={(event) => {
           if (angle !== undefined) commit(event.currentTarget.valueAsNumber);
         }}
@@ -311,6 +333,21 @@ export function StudioFieldOptions({
   const customColor = useRef<HTMLInputElement>(null);
   return (
     <div className="studio-field-options">
+      <fieldset className="studio-course-options" disabled={running}>
+        <legend>Старт и прохождение</legend>
+        <label>
+          <input
+            type="checkbox"
+            checked={field.checkpointOrder !== false}
+            onChange={(e) => onEdit({ ...field, checkpointOrder: e.target.checked })}
+          />
+          Зоны по порядку
+        </label>
+        <small>
+          Старт, чекпоинты и финиш находятся на вкладке «Трасса». На финише сохраняется время.
+          Остановку задаёт программа.
+        </small>
+      </fieldset>
       <fieldset className="studio-field-size" disabled={running}>
         <legend>Размер поля</legend>
         <div className="studio-field-metric">
@@ -476,7 +513,7 @@ export function StudioFieldOptions({
               [
                 ['trail', 'След робота'],
                 ['start', 'Старт'],
-                ['zones', 'Зоны'],
+                ['zones', 'Контрольные зоны'],
                 ['labels', 'Подписи'],
               ] as const
             ).map(([id, label]) => (
@@ -1196,37 +1233,28 @@ export function StudioObjectCard({
             </span>
           ),
         )}
-        <label className="studio-object-material">
+        <div className="studio-object-material">
           <span>Материал</span>
-          <i style={{ backgroundColor: finish.color }} />
-          <select
-            aria-label="Материал предмета"
+          <StudioChoice
+            kind={finish.material}
+            options={ROBOTICS_OBJECT_MATERIALS}
+            label="Материал предмета"
+            caption="Материалы"
+            className="studio-select-material"
+            materials
             disabled={locked}
-            value={finish.material}
-            onChange={(event) => change(size, event.target.value as RoboticsObjectMaterial)}
-          >
-            {ROBOTICS_OBJECT_MATERIALS.map((id) => (
-              <option key={id} value={id}>
+            choose={(id) => change(size, id)}
+            render={(id) => (
+              <>
+                <i style={{ backgroundColor: finishes[id][0] }} />
                 {materialLabel[id]}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <div className="studio-material-swatches" role="group" aria-label="Материалы">
-        {ROBOTICS_OBJECT_MATERIALS.map((id) => (
-          <button
-            key={id}
-            type="button"
-            aria-label={materialLabel[id]}
-            title={materialLabel[id]}
-            aria-pressed={finish.material === id}
-            disabled={locked}
-            onClick={() => change(size, id)}
+              </>
+            )}
           >
-            <i style={{ backgroundColor: finishes[id][0] }} />
-          </button>
-        ))}
+            <i style={{ backgroundColor: finish.color }} />
+            <span title={materialLabel[finish.material]}>{materialLabel[finish.material]}</span>
+          </StudioChoice>
+        </div>
       </div>
       {error && <p role="alert">{error}</p>}
       {info && (

@@ -48,11 +48,13 @@ const categories = [
   ['chassis', 'Шасси'],
   ['motor', 'Моторы'],
   ['wheel', 'Колёса'],
-  ['electronics', 'Платы'],
-  ['battery', 'Питание'],
+  ['electronics', 'Платы и АКБ'],
   ['sensor', 'Датчики'],
   ['support', 'Крепления'],
 ] as const;
+
+// Battery packs stay in the component catalogue without a separate power control.
+const componentSection = (category: string) => (category === 'battery' ? 'electronics' : category);
 
 type Thumbnail = (
   id: string,
@@ -253,13 +255,13 @@ export function StudioRoverCatalog({
         ['chassis-user-platform-wide', 'chassis-round-160'].includes(part.id)) &&
       (needle
         ? [part.label, part.id, part.description].join(' ').toLocaleLowerCase('ru').includes(needle)
-        : part.category === category),
+        : componentSection(part.category) === category),
   );
   const picked = assembly.slots.find((item) => item.id === selectedSlot);
   const pickedPart = picked?.choices.find((item) => item.id === picked.installed);
   useEffect(() => {
     if (!selectedSlot || !pickedPart) return;
-    setCategory(pickedPart.category);
+    setCategory(componentSection(pickedPart.category));
     setSearch('');
     setDetail(null);
     setCollapsedSlot(null);
@@ -796,7 +798,7 @@ export function StudioRoverCatalog({
                       className="studio-part-replace"
                       type="button"
                       onClick={() => {
-                        setCategory(shown.category);
+                        setCategory(componentSection(shown.category));
                         setExpandedSlot(null);
                         onSelectSlot(null);
                         onShowCatalog();

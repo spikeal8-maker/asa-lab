@@ -978,7 +978,8 @@ export function StudioAssemblyInspector({
           )}
           {active && !status && (
             <span className="studio-assembly-progress" role="status">
-              Собираем модель…
+              <span>Собираем модель…</span>
+              <span>Прорисовываем контуры…</span>
             </span>
           )}
           <canvas
@@ -1271,20 +1272,6 @@ export function StudioAssemblyInspector({
           ) : null}
           {rover && (
             <div className="studio-rover-files">
-              {inspection?.slots.some((slot) => slot.id === 'powerSwitch' && !!slot.installed) && (
-                <label className="studio-garage-power">
-                  <input
-                    type="checkbox"
-                    disabled={running}
-                    checked={roverSettings?.powerSwitchOn !== false}
-                    onChange={(event) =>
-                      saveRover({ ...roverSettings, powerSwitchOn: event.target.checked })
-                    }
-                  />
-                  Питание
-                </label>
-              )}
-
               <button
                 type="button"
                 onClick={() => {

@@ -101,6 +101,20 @@ export interface RoboticsMarkGroup {
   readonly groupPivot?: RoboticsPoint;
 }
 
+export interface RoboticsCourseZone {
+  readonly role: 'start' | 'checkpoint' | 'finish';
+  readonly sequence: number;
+  readonly ink: boolean;
+  readonly direction?: number;
+  readonly tolerance: number;
+  readonly level: number;
+}
+export type RoboticsCourseMark = Extract<RoboticsFloorMark, { kind: 'area' }> & {
+  zone: RoboticsCourseZone;
+};
+export function isCourseMark(mark: RoboticsFloorMark): mark is RoboticsCourseMark {
+  return mark.kind === 'area' && !!mark.zone;
+}
 export type RoboticsFloorMark = RoboticsMarkGroup &
   (
     | {
@@ -116,6 +130,7 @@ export type RoboticsFloorMark = RoboticsMarkGroup &
         readonly id: string;
         readonly label?: string;
         readonly kind: 'area';
+        readonly zone?: RoboticsCourseZone;
         readonly widthMeters: number;
         readonly heightMeters: number;
         readonly color: string;
@@ -194,6 +209,7 @@ export interface RoboticsWorldDocument {
     readonly heightMeters: number;
     readonly gridMeters: number;
     readonly templateLabel?: string;
+    readonly checkpointOrder?: boolean;
     readonly table?: 'circle';
     readonly floorColor?: string;
     readonly obstacles: readonly RoboticsRectObstacle[];
@@ -627,6 +643,24 @@ function objectFlag(value: unknown, name: string): boolean {
   return value === true;
 }
 
+function courseZone(value: unknown): RoboticsCourseZone {
+  const zone = record(value, 'контрольная зона');
+  const role = zone.role;
+  if (role !== 'start' && role !== 'checkpoint' && role !== 'finish')
+    throw new Error('Неизвестное назначение зоны.');
+  const sequence = bounded(zone.sequence, 'номер зоны', 1, 99);
+  if (!Number.isInteger(sequence)) throw new Error('Номер зоны должен быть целым.');
+  return {
+    role,
+    sequence,
+    ink: objectFlag(zone.ink, 'разметка для датчиков'),
+    tolerance: bounded(zone.tolerance, 'допуск направления', 5, 180),
+    level: bounded(zone.level, 'высота зоны', 0, 3),
+    ...(zone.direction === undefined
+      ? {}
+      : { direction: bounded(zone.direction, 'направление въезда', -360, 360) }),
+  };
+}
 function appearance(value: unknown): { appearance?: RoboticsObjectAppearance } {
   if (value === undefined) return {};
   const item = record(value, 'оформление предмета');
@@ -849,6 +883,8 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
     const mark = record(value, 'разметка');
     if (typeof mark.color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(mark.color))
       throw new Error('Цвет разметки должен иметь формат #RRGGBB.');
+    if (mark.zone !== undefined && (!extended || mark.kind !== 'area'))
+      throw new Error('Для контрольной зоны требуется расширенное поле.');
     let group: RoboticsMarkGroup = {};
     if (extended && (mark.groupId !== undefined || mark.groupPivot !== undefined)) {
       if (mark.kind !== 'line' && mark.kind !== 'curve')
@@ -904,6 +940,7 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
       ...common,
       kind: 'area',
       ...point(mark, 'цветная зона'),
+      ...(mark.zone === undefined ? {} : { zone: courseZone(mark.zone) }),
       widthMeters: bounded(mark.widthMeters, 'ширина зоны', 0.02, widthMeters),
       heightMeters: bounded(mark.heightMeters, 'высота зоны', 0.02, heightMeters),
     };
@@ -1131,6 +1168,9 @@ export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocume
       widthMeters,
       heightMeters,
       gridMeters: limited(field.gridMeters, 'шаг сетки', ROBOTICS_FIELD_LIMITS.gridMeters),
+      ...(field.checkpointOrder === undefined
+        ? {}
+        : { checkpointOrder: objectFlag(field.checkpointOrder, 'Зоны по порядку') }),
       ...(field.templateLabel === undefined
         ? {}
         : { templateLabel: identifier(field.templateLabel, 'название поля') }),
