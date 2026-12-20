@@ -1,3 +1,4 @@
+import { extendedStudioText, parseStudioText } from './studio-text';
 import {
   createStudioBlockWorkspace,
   editedStudioLesson,
@@ -116,6 +117,11 @@ export function parseArmText(source: string, cpp: boolean, original?: StudioBloc
       /* New statements may have replaced the generated example. */
     }
   }
+  if (
+    extendedStudioText(source.replace(/robot\.|sensors\.distance\(\)/g, '')) ||
+    /\bfor\b|\/\/|^\s*#|\{\s*\}/m.test(source)
+  )
+    return parseStudioText(source, cpp);
   const graph = createStudioBlockWorkspace();
   const rows = source
     .replace(/\r\n?/g, '\n')

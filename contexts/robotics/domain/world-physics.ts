@@ -1,3 +1,4 @@
+import { bodyRotation, bodyExtents } from './world-tilt.js';
 import { obstacleFootprints, terrainHeight } from './world-terrain.js';
 import type {
   RoboticsBall,
@@ -828,7 +829,9 @@ export function spatialEcho(
 ) {
   const ball = !('kind' in spec);
   const half = ball ? spec.radiusMeters : spec.heightMeters / 2;
-  const z = height - (spatial?.centerZMeters ?? spatialBottom(world, spec) + half);
+  const z =
+    height -
+    (spatial?.centerZMeters ?? spatialBottom(world, spec) + (ball ? half : bodyExtents(spec).z));
   if (ball) {
     const x = origin.xMeters - position.xMeters,
       y = origin.yMeters - position.yMeters;
@@ -842,7 +845,7 @@ export function spatialEcho(
     'headingRadians' in position && typeof position.headingRadians === 'number'
       ? position.headingRadians
       : spec.headingRadians;
-  const [a, b, c, w] = spatial?.rotation ?? [0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)];
+  const [a, b, c, w] = spatial?.rotation ?? bodyRotation(spec, yaw);
   const local = (x: number, y: number, h: number) =>
     [
       (1 - 2 * (b * b + c * c)) * x + 2 * (a * b + c * w) * y + 2 * (a * c - b * w) * h,

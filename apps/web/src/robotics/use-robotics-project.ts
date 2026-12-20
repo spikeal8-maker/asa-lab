@@ -166,7 +166,16 @@ export function useRoboticsSource(
         const changed = (Object.keys(robot) as (keyof typeof robot)[]).some(
           (k) => robot[k] !== project.world.robot[k],
         );
-        const chassisWorld = worldForDrivePack(project.world, studioAssembly);
+        const packed = worldForDrivePack(project.world, studioAssembly);
+        const mounts = packed.rangeMounts?.filter(
+          (m) =>
+            !m.owner.startsWith('custom-') ||
+            studioAssembly.garage?.entries.some((e) => e.id === m.owner),
+        );
+        const chassisWorld =
+          mounts && mounts.length !== packed.rangeMounts?.length
+            ? { ...packed, rangeMounts: mounts }
+            : packed;
         const checked =
           changed || chassisWorld !== project.world
             ? parseRoboticsWorldDocument({ ...chassisWorld, robot })

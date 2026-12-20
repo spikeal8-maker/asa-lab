@@ -288,14 +288,15 @@ describe('FIELD-CAMERA-001 actual field editor integration', () => {
     expect(container.querySelectorAll('.robotics-field-toolbar')).toHaveLength(1);
   });
 
-  it('shares one atlas without WebGL and keeps the selected preset usable on an image error', async () => {
+  it('shares the Studio and legacy atlases without WebGL and retains the image error fallback', async () => {
     const images = Array.from(
       container.querySelectorAll<HTMLImageElement>('.studio-field-atlas img'),
     );
     expect(images.length).toBeGreaterThan(1);
-    expect(new Set(images.map((image) => image.src)).size).toBe(1);
+    const sources = new Set(images.map((image) => image.src.split('/').at(-1)));
+    expect(sources).toEqual(new Set(['studio-items.webp', 'studio-field-catalog.webp']));
     const card = button('Настольный теннис · 40 мм');
-    expect(card.querySelector('img')?.src).toContain('studio-field-catalog.webp');
+    expect(card.querySelector('img')?.src).toContain('studio-items.webp');
     await act(async () => {
       images[0]!.dispatchEvent(new Event('error'));
     });

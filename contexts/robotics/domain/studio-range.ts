@@ -1,3 +1,5 @@
+import { measureRoboticsDistance, type RoboticsWorldState } from './world.js';
+import type { RoboticsWorldDocument, StudioRangeMount } from './world-document.js';
 import type { RoboticsProject } from './document.js';
 import type { StudioAssemblyDocument } from './studio-assembly.js';
 import type { RoboticsDistanceMeasurement } from './world.js';
@@ -41,4 +43,44 @@ export function studioRangeReading(
   return error
     ? { status: 'out-of-range', message: error, origin: sample.origin, hit: null }
     : sample;
+}
+
+const none: readonly StudioRangeMount[] = [];
+export function rangeSockets(
+  world: Pick<RoboticsWorldDocument, 'rangeMounts'>,
+  assembly?: StudioAssemblyDocument,
+) {
+  const model = assembly?.selected;
+  if (!world.rangeMounts || !assembly || (model !== 'round' && model !== 'user')) return none;
+  const owner = assembly.garage?.active ?? model;
+  return world.rangeMounts.filter((m) => m.owner === owner);
+}
+export function socketReading(
+  world: RoboticsWorldDocument,
+  mount: StudioRangeMount,
+  state?: Pick<RoboticsWorldState, 'pose' | 'bodies' | 'balls' | 'chassis'>,
+): RoboticsDistanceMeasurement {
+  if (!mount.enabled)
+    return {
+      status: 'invalid',
+      origin: null,
+      hit: null,
+      message: 'Дальномер Д' + mount.port + ' отключён.',
+    };
+  const robot = {
+    ...world.robot,
+    sensorForwardMeters: mount.forward,
+    sensorLateralMeters: mount.left,
+    sensorHeadingRadians: mount.angle,
+  };
+  // Use the full 3D ray even at rest. This does not advance the physics clock.
+  const sample = measureRoboticsDistance(
+    { ...world, physicsProfile: 'rigid-body-3d-v1', robot },
+    state?.pose ?? world.initialPose,
+    state?.balls,
+    state?.bodies,
+    mount.height,
+    state?.chassis,
+  );
+  return studioRangeReading(undefined, sample, mount.sensor === 'ping');
 }

@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   createInitialRoboticsProject,
   parseRoboticsProject,
+  studioRoverAssemblyError,
+  rangeSockets,
+  socketReading,
   pingRangeError,
   studioRangeReading,
   usesStudioPing,
@@ -148,5 +151,113 @@ describe('Studio ultrasonic range', () => {
     const hc = round('sensor-hcsr04', 1.95, source);
     const later = createMechanicalSession(hc)(500_000).state;
     expect(measureRoboticsDistance(hc.world, later.pose).distanceMeters).toBeGreaterThan(3);
+  });
+});
+
+describe('Independent rover transducers', () => {
+  const base = round('sensor-hcsr04', 1.2, 'print(sensors.distance_cm(2))\nwait(1)');
+  const left = {
+    owner: 'round',
+    port: 2 as const,
+    sensor: 'hc-sr04' as const,
+    forward: 0,
+    left: 0.07,
+    height: 0.08,
+    angle: Math.PI / 2,
+    enabled: true,
+  };
+  const right = { ...left, port: 3 as const, left: -0.07, angle: -Math.PI / 2 };
+  const world = {
+    ...base.world,
+    initialPose: { ...base.world.initialPose, headingRadians: 0, yMeters: 1.8 },
+    rangeMounts: [left, right, { ...left, owner: 'user' }],
+  };
+  it('keeps sockets isolated through project storage and reports independent echoes', () => {
+    const parsed = parseRoboticsProject(JSON.parse(JSON.stringify({ ...base, world })));
+    if (!parsed.ok) throw Error(parsed.message);
+    const loaded = parsed.project.world;
+    expect(rangeSockets(loaded, base.studioAssembly)).toEqual([left, right]);
+    const a = socketReading(loaded, left),
+      b = socketReading(loaded, right);
+    if (a.status !== 'ok' || b.status !== 'ok') throw Error(JSON.stringify([a, b]));
+    expect(a.distanceMeters).toBeCloseTo(loaded.field.heightMeters - 1.87, 3);
+    expect(b.distanceMeters).toBeCloseTo(1.73, 3);
+    expect(socketReading(loaded, { ...right, enabled: false }).status).toBe('invalid');
+  });
+  it('runs a typed D2 request against the mounted transducer', () => {
+    const values: string[] = [];
+    createMechanicalSession({ ...base, world }, undefined, (message) => values.push(message))(
+      10000,
+    );
+    expect(Number(values[0])).toBeCloseTo((world.field.heightMeters - 1.87) * 100, 1);
+  });
+  it('keeps D2 independent of a removed primary without permitting a broken wiring harness', () => {
+    const auxOnly = {
+      ...base,
+      world,
+      studioAssembly: {
+        version: 1,
+        selected: 'round',
+        arms: {},
+        rovers: { round: { parts: { sensor: null } } },
+      },
+    } as const;
+    const values: string[] = [];
+    expect(studioRoverAssemblyError(auxOnly)).toMatch(/дальномер/);
+    expect(studioRoverAssemblyError(auxOnly, 'mechanical')).toBeNull();
+    createMechanicalSession(auxOnly, undefined, (message) => values.push(message))(10_000);
+    expect(Number(values[0])).toBeCloseTo((world.field.heightMeters - 1.87) * 100, 1);
+    const primary = {
+      ...auxOnly,
+      studioDrive: { active: true, mode: 'python', source: 'print(sensors.distance_cm(1))' },
+    } as const;
+    expect(() => createMechanicalSession(primary)(10000)).toThrow(/Д1/);
+    expect(
+      studioRoverAssemblyError(
+        { ...auxOnly, world: { ...world, rangeMounts: [{ ...left, enabled: false }] } },
+        'mechanical',
+      ),
+    ).toMatch(/дальномер/);
+  });
+  it('restores all seven auxiliary mounts and reads rear2 after reopening', () => {
+    const mounts = Array.from({ length: 7 }, (_, i) => ({
+      ...left,
+      port: i + 2,
+      angle: Math.PI,
+      forward: -0.09,
+      left: (i - 3) * 0.03,
+    }));
+    const parsed = parseRoboticsProject(
+      JSON.parse(
+        JSON.stringify({
+          ...base,
+          studioDrive: {
+            active: true,
+            mode: 'python',
+            source: 'print(sensors.distance_cm("rear2"))\nwait(1)',
+          },
+          world: { ...world, rangeMounts: mounts },
+        }),
+      ),
+    );
+    if (!parsed.ok) throw Error(parsed.message);
+    const reopened = toRoboticsWebProject(parsed.project);
+    expect(rangeSockets(reopened.world, reopened.studioAssembly)).toEqual(mounts);
+    const values: string[] = [];
+    createMechanicalSession(reopened, undefined, (message) => values.push(message))(10000);
+    expect(values[0]).toBe('111');
+  });
+  it('rejects duplicate sockets and nonfinite offsets', () => {
+    for (const mounts of [
+      [left, left],
+      [{ ...left, height: NaN }],
+      [{ ...left, angle: 9 }],
+      [{ ...left, port: 1 }],
+      [{ ...left, port: 9 }],
+    ]) {
+      expect(parseRoboticsProject({ ...base, world: { ...world, rangeMounts: mounts } }).ok).toBe(
+        false,
+      );
+    }
   });
 });
