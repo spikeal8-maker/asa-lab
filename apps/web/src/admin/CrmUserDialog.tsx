@@ -5,11 +5,13 @@ import './crm-user-card.css';
 /** A single top-layer card: the directory keeps its position behind the dialog. */
 export function CrmUserDialog({
   avatarId,
+  avatarKind = 'account',
   title,
   onClose,
   children,
 }: {
   avatarId: string;
+  avatarKind?: 'account' | 'student';
   title: string;
   onClose: () => void;
   children: ReactNode;
@@ -36,7 +38,7 @@ export function CrmUserDialog({
     >
       <header className="crm-user-dialog-heading">
         <div>
-          <CrmAvatar id={avatarId} />
+          <CrmAvatar id={avatarId} kind={avatarKind} />
           <h2 id={heading} title={title}>
             {title}
           </h2>

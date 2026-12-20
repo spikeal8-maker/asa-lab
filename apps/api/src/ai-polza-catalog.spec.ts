@@ -1,3 +1,5 @@
+import { providerUsage, mergeProviderUsage } from './ai-provider-usage';
+import { addNativeUsage } from './ai-native-tools';
 import { expect, it, vi } from 'vitest';
 import { discoverPolzaModels, parsePolzaModels } from './ai-polza-catalog';
 import {
@@ -122,3 +124,33 @@ it.each([
     ).toBe(effective);
   },
 );
+
+it('keeps tier conditions and effective context prices, with no arbitrary provider metadata', () => {
+  const prices = {
+    currency: 'RUB',
+    prompt_per_million: '15.00',
+    completion_per_million: '100',
+    overrides: [{ min_prompt_tokens: 45000, prompt_per_million: 33 }],
+    tiers: [{ conditions: ['image_resolution=2K'], cost_rub: '4.50000000' }],
+    secret: 'unused',
+  };
+  const model = (pricing: unknown) =>
+    parsePolzaModels({ data: [{ ...chat, top_provider: { ...chat.top_provider, pricing } }] })[0]!;
+  expect(model(prices).prices).toEqual([
+    { unit: 'prompt_per_million', rub: 15, conditions: [] },
+    { unit: 'completion_per_million', rub: 100, conditions: [] },
+    { unit: 'prompt_per_million', rub: 33, conditions: ['min_prompt_tokens=45000'] },
+    { unit: 'per_request', rub: 4.5, conditions: ['image_resolution=2K'] },
+  ]);
+  expect(model({ ...prices, currency: 'USD' }).prices).toBeUndefined();
+  expect(model({ currency: 'RUB', per_request: -1 }).prices).toBeUndefined();
+});
+it('merges repeated stream frames once, sums paid rounds and preserves unknown charges', () => {
+  const first = providerUsage('polza', { usage: { prompt_tokens: 10, cost_rub: '0.013' } });
+  const next = providerUsage('polza', { usage: { completion_tokens: 2, cost: 0.09 } });
+  expect(mergeProviderUsage(first, first)?.costRub).toBe(0.013);
+  expect(addNativeUsage(first, next).costRub).toBe(0.103);
+  expect(addNativeUsage(first, undefined).costRub).toBeUndefined();
+  expect(providerUsage('openai', { usage: { cost: 20 } })?.costRub).toBeUndefined();
+  expect(providerUsage('polza', { usage: { cost_rub: 0 } })?.costRub).toBe(0);
+});

@@ -236,3 +236,43 @@ it('rejects non-admins and invalid windows and applies migrations only once', as
   await expect(catalog({ aiFrom: from })).rejects.toMatchObject({ code: '22023' });
   expect(await applyPlan(client(), plan)).toBe(0);
 });
+
+it('keeps every model including media and stt, marks missing charges and preserves receipts after deletion', async () => {
+  const target = (
+    await db.query<{ account_id: string }>('select account_id from principals where id=$1', [first])
+  ).rows[0]!.account_id;
+  const thread = randomUUID();
+  await db.query(
+    'insert into ai_assistant_threads(id,account_id,owner_principal_id) values($1,$2,$3)',
+    [thread, target, first],
+  );
+  await db.query(
+    "insert into ai_polza_media_jobs(owner_principal_id,thread_id,request_id,kind,model,label,prompt,fingerprint,status,created_at,usage_receipt) select $1,$2,gen_random_uuid(),(ARRAY['video','3d','audio','image'])[1+(i%4)],'polza/test/'||i,'Тест','Пример','test','completed','2026-02-10 12:00+03',case when i>1 then jsonb_build_object('costRub',0.125) end from generate_series(1,104) i",
+    [first, thread],
+  );
+  const request = randomUUID();
+  await db.query(
+    "insert into ai_polza_stt_attempts(request_id,owner_principal_id,admitted_at) values($1,$2,'2026-02-10 13:00+03')",
+    [request, first],
+  );
+  await runtime("select ai_polza_stt_finish($1,$2,'test/speech',true,0.5)", [first, request]);
+  await db.query('delete from ai_assistant_threads where id=$1', [thread]);
+  const day = '2026-02-10';
+  const result = await report(admin, day, day);
+  expect(isAiAnalytics(result, day, day)).toBe(true);
+  expect(result.models).toHaveLength(105);
+  expect(result).toMatchObject({
+    people: 1,
+    completed: 105,
+    requests: 105,
+    unknownInput: 0,
+    unknownOutput: 0,
+  });
+  expect(result.billing).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ kind: 'stt', costRub: '0.5000000000' }),
+      expect.objectContaining({ kind: '3d', unpriced: 1, costRub: '3.1250000000' }),
+    ]),
+  );
+  expect(JSON.stringify(result)).not.toContain('Пример');
+});

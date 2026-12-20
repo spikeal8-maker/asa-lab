@@ -7,6 +7,7 @@ export interface CrmSubject {
   classroomId?: string | undefined;
 }
 export interface CrmDashboard {
+  billing?: import('@asa-lab/contracts').AiAnalytics['billing'];
   generatedAt: string;
   period: { days: number; timeZone: 'UTC' | 'Europe/Moscow'; from: string; to: string };
   lastSeenAt: string | null;
@@ -114,6 +115,7 @@ function query(subject: CrmSubject) {
   return value;
 }
 export interface CrmSeatDetailItem {
+  costRub?: string | null;
   id: string;
   key?: string;
   text?: string;
@@ -159,6 +161,7 @@ export interface CrmClass {
   actions: { at: string; action: string; title: string | null; count: number }[];
 }
 export interface CrmRequest extends CrmSubject {
+  costRub?: string | null;
   id: string;
   name: string;
   username: string | null;
@@ -179,6 +182,13 @@ export interface CrmRequest extends CrmSubject {
   image: boolean;
 }
 export interface CrmRequestDetail {
+  media?: {
+    kind: string;
+    settings: Record<string, unknown>;
+    url: string | null;
+    preview: string | null;
+    recording: boolean;
+  } | null;
   title?: string;
   question?: string | null;
   answer?: string | null;

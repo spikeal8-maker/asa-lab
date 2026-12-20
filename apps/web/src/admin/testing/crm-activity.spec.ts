@@ -73,9 +73,12 @@ it('loads 20 by default, opens one retained request safely and goes to the exact
   await click('Игра на HTML');
   expect(el.textContent).toContain('Ваша игра');
   expect(el.querySelector('script')).toBeNull();
-  expect(el.querySelector('.crq-person img.cp-avatar')?.getAttribute('src')).toMatch(
-    /^\/assets\/avatars\/default\/avatar-\d+\.webp$/,
-  );
+  const avatar = el.querySelector<HTMLImageElement>('.crq-person img.cp-avatar')!;
+  expect(avatar.getAttribute('src')).toBe('/api/crm/v1/users/account/a/avatar');
+  await act(async () => {
+    avatar.dispatchEvent(new Event('error'));
+  });
+  expect(avatar.getAttribute('src')).toMatch(/^\/assets\/avatars\/default\/avatar-\d+\.webp$/);
   expect(el.querySelector('img[alt="Сохранённое изображение ИИ"]')?.getAttribute('src')).toBe(
     '/api/crm/v1/users/account/a/requests/req/image',
   );

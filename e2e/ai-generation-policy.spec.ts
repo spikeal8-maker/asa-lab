@@ -25,6 +25,7 @@ async function adminFixture(page: Page) {
   const polzaWrites: Record<string, unknown>[] = [];
   let polzaCatalogReady = false;
   let mediaKinds: string[] = [];
+  let defaults: Record<string, string> = {};
   const polzaModels = [
     ['chat', 'Polza Text'],
     ['image', 'Polza Image'],
@@ -40,6 +41,18 @@ async function adminFixture(page: Page) {
     kind,
     active: true,
     selected: false,
+    prices:
+      kind === 'stt'
+        ? [{ unit: 'stt_per_minute', rub: 2.2, conditions: [] }]
+        : kind === 'chat'
+          ? [
+              { unit: 'prompt_per_million', rub: 6, conditions: [] },
+              { unit: 'completion_per_million', rub: 14, conditions: [] },
+            ]
+          : [
+              { unit: 'per_request', rub: 3, conditions: ['image_resolution=1K'] },
+              { unit: 'per_request', rub: 6.75, conditions: ['image_resolution=4K'] },
+            ],
     vision: false,
     tools: false,
     catalogMonth: '2026-10',
@@ -182,11 +195,13 @@ async function adminFixture(page: Page) {
       }
       if (request.method() === 'PUT') {
         mediaKinds = request.postDataJSON().mediaKinds ?? mediaKinds;
+        defaults = request.postDataJSON().defaults ?? defaults;
         const { ids } = request.postDataJSON() as { ids: string[] };
         for (const model of polzaModels) model.selected = ids.includes(model.id);
       }
       return json({
         mediaKinds,
+        defaults,
         version: polzaCatalogReady ? 2 : 1,
         checkedAt: polzaCatalogReady ? '2026-10-29T00:02:01.000Z' : null,
         credentialCurrent: polzaCatalogReady,
@@ -705,10 +720,14 @@ test('Polza admin connection and transcription stay compact on desktop and mobil
   await page.getByRole('tab', { name: '3D-модели', exact: true }).click();
   await page.getByRole('checkbox', { name: 'Выбрать: Mesh Test' }).check();
   await page.getByRole('checkbox', { name: /Разрешить в чате · 3D/ }).check();
+  await page.getByLabel('Основная модель', { exact: false }).selectOption('polza/fixture/3d');
   await page.getByRole('button', { name: 'Сохранить выбор моделей' }).click();
   await expect(page.getByText('Выбор моделей сохранён.')).toBeVisible();
   await page.reload();
   await expect(page.getByRole('checkbox', { name: /Разрешить в чате · 3D/ })).toBeChecked();
+  await expect(page.getByLabel('Основная модель', { exact: false })).toHaveValue(
+    'polza/fixture/3d',
+  );
   await normalView(page);
   await page.screenshot({ path: test.info().outputPath('admin-3d.png'), fullPage: true });
   for (const [tab, model] of [
@@ -719,11 +738,24 @@ test('Polza admin connection and transcription stay compact on desktop and mobil
     await page.getByRole('tab', { name: tab, exact: true }).click();
     await expect(page.getByText(model, { exact: true })).toBeVisible();
     await expect(page.getByText('Polza Text', { exact: true })).toHaveCount(0);
+    if (tab === 'Изображения') {
+      await page.locator('.ai-price-list summary').click();
+      await expect(page.getByText('6,75 ₽', { exact: true })).toBeVisible();
+      await noOverflow(page);
+      await normalView(page);
+      await page
+        .locator('.asa-polza-catalog')
+        .screenshot({ path: testInfo.outputPath('model-prices.png') });
+    }
     await page.reload();
     await expect(page.getByText(model, { exact: true })).toBeVisible();
   }
   await expect(page.getByRole('heading', { name: 'Транскрибация' })).toBeVisible();
-  await expect(page.getByText(/активной выбранной модели, используется GigaAM-v3/)).toBeVisible();
+  await expect(
+    page.getByText(/Если нет активной выбранной модели, используется GigaAM-v3/),
+  ).toBeVisible();
+  await expect(page.getByText(/Распознавание \/ мин · 2,2 ₽/)).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: 'Выбрать: Polza Speech' })).toBeEnabled();
   await page.getByRole('checkbox', { name: 'Голосовой ввод в чате' }).check();
   await page.getByRole('button', { name: 'Сохранить настройки' }).click();
   await expect(
@@ -823,3 +855,138 @@ for (const width of [1440, 1024, 390, 320]) {
     await page.screenshot({ path: testInfo.outputPath(`probe-${width}.png`), fullPage: true });
   });
 }
+
+test('spending overview includes multimedia costs and model to people links on desktop and phone', async ({
+  page,
+}, testInfo) => {
+  await adminFixture(page);
+  await page.route('**/api/admin/v1/ai/usage-overview?**', async (route) => {
+    const query = new URL(route.request().url()).searchParams,
+      from = query.get('from')!,
+      to = query.get('to')!;
+    const at = (n: number) =>
+      new Date(Date.parse(from) + 86400000 * n).toISOString().slice(0, 10) + ' 00:00';
+    const kinds = ['chat', 'image', 'video', '3d', 'audio', 'stt'];
+    const billing = kinds.map((kind, i) => ({
+      kind,
+      requests: i + 1,
+      completed: i + 1,
+      failed: 0,
+      costRub: i === 3 ? null : String(1.25 * i),
+      unpriced: i === 3 ? i + 1 : 0,
+      local: 0,
+      input: i === 0 ? '125000' : null,
+      output: i === 0 ? '3210' : null,
+    }));
+    const models = billing.map((b, i) => ({
+      ...b,
+      people: 1,
+      name: 'polza/example/' + b.kind,
+      points: { [at(i)]: b.requests },
+    }));
+    const series = Array.from({ length: 7 }, (_, i) => ({
+      at: at(i),
+      people: i === 6 ? 0 : 1,
+      requests: billing[i]?.requests ?? 0,
+      failed: 0,
+      input: billing[i]?.input ?? null,
+      output: billing[i]?.output ?? null,
+      costRub: billing[i]?.costRub ?? null,
+    }));
+    const recent = Array.from({ length: 15 }, (_, i) => ({
+      at: new Date().toISOString(),
+      model: models[i % 6]!.name,
+      actual: null,
+      provider: 'polza',
+      operation: kinds[i % 6],
+      status: 'succeeded',
+      error: null,
+      durationMs: 100,
+      input: null,
+      output: null,
+    }));
+    await route.fulfill({
+      json: {
+        from,
+        to,
+        schemaVersion: 2,
+        generatedAt: new Date().toISOString(),
+        timeZone: 'Europe/Moscow',
+        journalFrom: new Date(Date.parse(from)).toISOString(),
+        requests: 21,
+        people: 6,
+        failed: 0,
+        completed: 21,
+        pending: 0,
+        input: '125000',
+        output: '3210',
+        unknownInput: 0,
+        unknownOutput: 0,
+        durationMs: 100,
+        modelCount: 6,
+        series,
+        models,
+        billing,
+        recent,
+        search: { web: 0, images: 0, weather: 0 },
+        files: { created: 0, edits: 0 },
+        switches: 0,
+        transitions: [],
+      },
+    });
+  });
+  await page.route('**/api/crm/v1/requests?**', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: '10000000-0000-4000-8000-000000000003',
+            name: 'Анна К.',
+            kind: 'student',
+            targetId: '10000000-0000-4000-8000-000000000004',
+            classTitle: 'Механика',
+            status: 'active',
+            title: 'Принцип работы двигателя',
+            at: new Date().toISOString(),
+            model: 'polza/example/video',
+            state: 'succeeded',
+            operation: 'video',
+            input: '1120',
+            output: '400',
+            costRub: '2.5',
+            durationMs: 8000,
+          },
+        ],
+        next: null,
+      },
+    }),
+  );
+  await page.route('**/api/crm/v1/users/student/*/avatar', (route) =>
+    route.fulfill({ path: 'apps/web/public/assets/avatars/default/avatar-07.webp' }),
+  );
+  await page.goto('/#/admin/ai?section=overview');
+  const journal = page.getByRole('region', { name: 'Журнал запросов ИИ' });
+  await expect(journal).toContainText('2,5 ₽');
+  await expect(journal.locator('.cp-avatar')).toHaveAttribute('src', /users\/student\/.*\/avatar/);
+  const panel = page.getByRole('region', { name: 'Генерации и расходы ИИ' });
+  await expect(panel).toContainText('15 ₽');
+  await expect(panel).toContainText('Без суммы от провайдера · 4');
+  await expect(
+    page.getByRole('link', { name: 'Пользователи модели polza/example/video' }),
+  ).toHaveAttribute('href', /users\?aiFrom=.+aiTo=.+aiUse=yes&aiModel=polza%2Fexample%2Fvideo/);
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 940 });
+    await noOverflow(page);
+    await expect
+      .poll(() => panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+      .toBe(true);
+    await panel.screenshot({ path: testInfo.outputPath('spending-' + width + '.png') });
+    await journal.scrollIntoViewIfNeeded();
+    await expect
+      .poll(() =>
+        journal.locator('.cp-avatar').evaluate((el) => (el as HTMLImageElement).naturalWidth),
+      )
+      .toBeGreaterThan(0);
+    await journal.screenshot({ path: testInfo.outputPath('requests-' + width + '.png') });
+  }
+});

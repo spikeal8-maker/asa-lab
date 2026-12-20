@@ -73,3 +73,15 @@ it('selects a published image editor for an explicit revision and keeps question
   expect(mediaOrder('Измени картинку на сайте', models, [source], false)).toBeUndefined();
   expect(mediaOrder('Измени фото на Flux', models, [source], false)).toBeUndefined();
 });
+
+it('uses an admin default ahead of the automatic local choice, while keeping explicit and recent selections first', () => {
+  const preferred = { ...image, id: 'extra', label: 'Studio', preferred: true };
+  const models = [image, preferred];
+  expect(mediaOrder('Создай картинку кота', models, [], true)?.model).toBe('extra');
+  expect(
+    mediaOrder('Создай картинку кота', models, [{ model: 'nano', status: 'completed' }], true)
+      ?.model,
+  ).toBe('nano');
+  expect(mediaOrder('Создай картинку кота на Nano Banana 3', models, [], true)?.model).toBe('nano');
+  expect(mediaOrder('Создай картинку на Flux', models, [], true)).toBeUndefined();
+});

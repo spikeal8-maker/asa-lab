@@ -1,3 +1,4 @@
+import { rubles } from './AiBilling';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { crmApi, type CrmSubject, type CrmSeatDetailPage } from './crm-user-api';
 const categories = {
@@ -132,6 +133,7 @@ export function CrmSeatDetail({
                   <p>
                     Модель: {item.model ?? item.requestedModel ?? 'неизвестна'} · вход:{' '}
                     {item.inputTokens ?? 'неизвестно'} · выход: {item.outputTokens ?? 'неизвестно'}
+                    {item.costRub != null ? ' · ' + rubles(item.costRub) : ''}
                     {item.errorCode ? ` · ${item.errorCode}` : ''}
                   </p>
                 ) : null}

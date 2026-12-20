@@ -76,7 +76,12 @@ export function CrmUserCardLauncher({
         {trigger ?? 'Полная карточка пользователя'}
       </button>
       {open ? (
-        <CrmUserDialog avatarId={props.targetId} title={title} onClose={() => setOpen(false)}>
+        <CrmUserDialog
+          avatarId={props.targetId}
+          avatarKind={props.kind}
+          title={title}
+          onClose={() => setOpen(false)}
+        >
           <CrmUserCard {...props} />
           {children}
         </CrmUserDialog>
@@ -643,10 +648,11 @@ export function CrmCorrespondence({
   onAccessDenied: () => void;
 }) {
   const platform = useContext(PlatformCrm);
+  const scoped = !!platform || (subject.kind === 'student' && !!subject.classroomId);
   const [archive, setArchive] = useState(false);
   return (
     <>
-      {platform && (
+      {scoped && (
         <div className="cp-switch" role="group" aria-label="Вид переписки">
           <button type="button" aria-pressed={!archive} onClick={() => setArchive(false)}>
             По запросам
@@ -656,8 +662,8 @@ export function CrmCorrespondence({
           </button>
         </div>
       )}
-      {platform && !archive ? (
-        <CrmRequests subject={subject} />
+      {scoped && !archive ? (
+        <CrmRequests subject={subject} onDenied={onAccessDenied} />
       ) : (
         <CrmContent subject={subject} category="messages" onAccessDenied={onAccessDenied} />
       )}

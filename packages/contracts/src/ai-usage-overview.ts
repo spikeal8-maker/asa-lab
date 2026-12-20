@@ -1,4 +1,5 @@
 export interface AiDashboardUsage {
+  readonly billing?: import('./ai-analytics.js').AiAnalytics['billing'];
   readonly journalFrom: string | null;
   readonly requests: number;
   readonly completed: number;

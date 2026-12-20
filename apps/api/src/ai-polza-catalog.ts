@@ -1,3 +1,4 @@
+import { catalogPrices } from './ai-polza-prices.js';
 import type pg from 'pg';
 import { mediaProfile, type MediaProfile, type MediaKind } from './ai-polza-media.js';
 import { installPolzaModelCatalog } from './ai-model-catalog.js';
@@ -13,9 +14,11 @@ export interface PolzaModel {
   active: boolean;
   selected: boolean;
   catalogMonth?: string | null;
+  prices?: ReturnType<typeof catalogPrices>;
   media?: MediaProfile;
 }
 export interface PolzaCatalog {
+  defaults?: Record<string, string>;
   mediaKinds?: MediaKind[];
   version: number;
   checkedAt: string | null;
@@ -37,7 +40,8 @@ export function parsePolzaModels(raw: unknown): PolzaModel[] {
     const a = m.architecture as
       { input_modalities?: unknown; output_modalities?: unknown } | undefined;
     const top = m.top_provider as
-      { supported_parameters?: unknown; max_completion_tokens?: unknown } | undefined;
+      | { pricing?: unknown; supported_parameters?: unknown; max_completion_tokens?: unknown }
+      | undefined;
     const inputs = Array.isArray(a?.input_modalities) ? a.input_modalities : [];
     const outputs = Array.isArray(a?.output_modalities) ? a.output_modalities : [];
     const endpoints = Array.isArray(m.endpoints) ? m.endpoints : [];
@@ -79,6 +83,7 @@ export function parsePolzaModels(raw: unknown): PolzaModel[] {
                 ? '3d'
                 : 'other';
     const media = mediaProfile(kind, m.parameters, inputs, endpoints, m.type === 'tts');
+    const prices = catalogPrices(top?.pricing);
     const maximum = top?.max_completion_tokens ?? m.max_completion_tokens;
     const created = m.created;
     const catalogMonth =
@@ -94,6 +99,7 @@ export function parsePolzaModels(raw: unknown): PolzaModel[] {
       upstream: m.id,
       label: typeof m.name === 'string' && m.name.trim() ? m.name.trim().slice(0, 120) : m.id,
       kind,
+      ...(prices ? { prices } : {}),
       ...(media ? { media } : {}),
       vision: chat && inputs.includes('image'),
       tools:
@@ -150,11 +156,12 @@ export async function readPolzaCatalog(
     throw new Error('AI_POLZA_CATALOG_INVALID');
   return value;
 }
-export async function reloadPolzaCatalog(pool: pg.Pool): Promise<void> {
+export async function reloadPolzaCatalog(pool: pg.Pool): Promise<PolzaCatalog | undefined> {
   const ready = await pool.query<{ ready: boolean }>(
     "SELECT to_regprocedure('public.ai_polza_catalog_runtime()') IS NOT NULL AS ready",
   );
   if (ready.rows[0]?.ready !== true) return;
   const value = await readPolzaCatalog(pool);
   installPolzaModelCatalog(value);
+  return value;
 }
