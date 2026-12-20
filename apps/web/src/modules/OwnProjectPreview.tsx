@@ -58,7 +58,7 @@ export function ProjectCover({
         onClick={() => setOpen(true)}
       >
         {children}
-        {project.moduleKey !== 'cad' && (
+        {project.moduleKey !== 'cad' && project.moduleKey !== 'three-d' && (
           <span aria-hidden="true" className="project-cover-view">
             <ViewIcon />
           </span>
@@ -165,11 +165,7 @@ function OwnProjectDialog({
       )}
       <div className="work-preview-actions own-preview-actions">
         <PortalLink className="own-preview-editor" {...editor}>
-          {project.moduleKey === 'cad'
-            ? editCaption(saved?.document)
-            : project.moduleKey === 'three-d'
-              ? 'Открыть модель'
-              : 'Открыть в редакторе'}
+          {project.moduleKey === 'cad' ? editCaption(saved?.document) : 'Открыть в редакторе'}
         </PortalLink>
         {saved && publication && (
           <PreviewPublicationAction
