@@ -194,6 +194,74 @@ it.each(['', 'breadboard-small', 'breadboard-medium', 'breadboard-large'])(
   20000,
 );
 
+it.each([false, true])(
+  'keeps live scans isolated across edits and returned observations (load on A0: %s)',
+  (coupled) => {
+    const d = connected('breadboard-small');
+    const bridge = d.connections.find((w) => w.id === 'bridge')!;
+    const added = addComponentToDocument(d, 'resistor-axial', { x: 200, y: 810 }, 'feedback');
+    const parsed = parseElectronicsDocument(
+      JSON.parse(
+        JSON.stringify(
+          coupled
+            ? {
+                ...added.document,
+                components: added.document.components.map((c) =>
+                  c.id === 'feedback' ? { ...c, value: 10000 } : c,
+                ),
+                connections: [
+                  ...d.connections,
+                  {
+                    ...bridge,
+                    id: 'to-input',
+                    from: { componentId: 'uno', terminal: 'a0' },
+                    to: { componentId: 'feedback', terminal: 'lead-1' },
+                  },
+                  {
+                    ...bridge,
+                    id: 'from-output',
+                    from: { componentId: 'uno', terminal: 'd2' },
+                    to: { componentId: 'feedback', terminal: 'lead-2' },
+                  },
+                ],
+              }
+            : d,
+        ),
+      ),
+    );
+    if (!parsed.ok) throw Error(parsed.message);
+    const doc = { ...parsed.document, components: [...parsed.document.components].reverse() };
+    let state: Parameters<typeof createElectronicsAdvanceSession>[1]['state'];
+    for (const [i, event] of [undefined, events[0], events[2], events[1], events[4]].entries()) {
+      const request = {
+        requestedHorizonMicroseconds: (i + 1) * 12500,
+        ...(state ? { state } : {}),
+        ...(event ? { inputEvents: [{ ...event, atMicroseconds: i * 12500 + 7 }] } : {}),
+      };
+      const s = createElectronicsAdvanceSession(doc, request);
+      try {
+        let r;
+        do {
+          r = s.step();
+        } while (!r);
+        expect(r).toStrictEqual(advanceElectronicsToHorizon(doc, request));
+        if (r.executionStatus !== 'ready') throw Error(JSON.stringify(r.diagnostics));
+        state = structuredClone(r.state);
+        // A view is free to mutate its own published rows. Future readings
+        // must be independent even when a GPIO pattern repeats.
+        const uno = r.observation.components.find((c) => c.componentId === 'uno')!;
+        Object.assign(uno.terminalVoltages, { a0: 99 });
+        (r.observation.nodes[0]!.terminals as string[]).push('foreign:pin');
+        const digit = r.observation.components.find((c) => c.componentId === 'digit0')!;
+        Object.assign(digit.branchCurrents!, { a: 42 });
+      } finally {
+        s.dispose();
+      }
+    }
+  },
+  30000,
+);
+
 it('opens a damaged resistor and keeps a disconnected cathode dark during a prepared scan', () => {
   const d = connected('breadboard-small');
   const parsed = parseElectronicsDocument({

@@ -1,3 +1,12 @@
+import type { Terminal } from './document.js';
+import type {
+  ArduinoToneState,
+  ArduinoRuntimeEvent,
+  ArduinoPinMode,
+  ArduinoProgramAction,
+  ArduinoDelayAction,
+} from './arduino-program-runtime.js';
+
 const MICROSECONDS_PER_SECOND = 1_000_000n;
 
 export interface ArduinoTimedWaveformState {
@@ -130,4 +139,137 @@ export function advanceArduinoTimedWaveform(
   const edgeIndex = edgeIndexAtOrBefore(state, atMicroseconds);
   const next = edgeIndex === state.edgeIndex ? state : { ...state, edgeIndex };
   return { state: next, levelChanged: before !== arduinoWaveformLevel(next) };
+}
+
+// GPIO latches and timed waveforms change on the same ordered output events.
+export function microsecondsFromMilliseconds(value: number): number {
+  return Math.min(
+    Number.MAX_SAFE_INTEGER,
+    Math.max(0, Math.round((Number.isFinite(value) ? value : 0) * 1_000)),
+  );
+}
+
+export function canonicalToneState(
+  tone: ArduinoToneState,
+  fallbackStartMicroseconds: number,
+): ArduinoTimedWaveformState | null {
+  if (isArduinoTimedWaveformState(tone)) return tone;
+  const endAtMicroseconds =
+    tone.expiresAtMs === undefined ? undefined : microsecondsFromMilliseconds(tone.expiresAtMs);
+  if (endAtMicroseconds !== undefined && endAtMicroseconds <= fallbackStartMicroseconds)
+    return null;
+  return createArduinoTimedWaveform(fallbackStartMicroseconds, tone.frequencyHz, endAtMicroseconds);
+}
+
+export function expireTones(
+  targetTimeMs: number,
+  tones: Map<Terminal, ArduinoTimedWaveformState>,
+  emit: (event: Omit<ArduinoRuntimeEvent, 'sequence' | 'atMicroseconds'>, atMs: number) => void,
+): void {
+  if (tones.size === 0) return;
+  const targetMicroseconds = microsecondsFromMilliseconds(targetTimeMs);
+  const ordered = [...tones].sort(
+    ([a, left], [b, right]) =>
+      (left.endAtMicroseconds ?? Number.MAX_SAFE_INTEGER) -
+        (right.endAtMicroseconds ?? Number.MAX_SAFE_INTEGER) || (a < b ? -1 : a > b ? 1 : 0),
+  );
+  for (const [terminal, tone] of ordered) {
+    if (tone.endAtMicroseconds !== undefined && tone.endAtMicroseconds <= targetMicroseconds) {
+      tones.delete(terminal);
+      emit({ kind: 'tone-stop', terminal }, tone.endAtMicroseconds / 1000);
+    }
+  }
+}
+
+export function applyRuntimeAction(
+  action: Exclude<ArduinoProgramAction, ArduinoDelayAction>,
+  executionTimeMs: number,
+  pinModes: Map<Terminal, ArduinoPinMode>,
+  outputVoltages: Map<Terminal, number>,
+  tones: Map<Terminal, ArduinoTimedWaveformState>,
+  emit: (event: Omit<ArduinoRuntimeEvent, 'sequence' | 'atMicroseconds'>, atMs: number) => void,
+): void {
+  if (action.kind === 'pin-mode') {
+    if (pinModes.get(action.terminal) !== action.mode) {
+      emit(
+        { kind: 'pin-mode-change', terminal: action.terminal, mode: action.mode },
+        executionTimeMs,
+      );
+    }
+    pinModes.set(action.terminal, action.mode);
+    const latch =
+      action.mode === 'OUTPUT'
+        ? (outputVoltages.get(action.terminal) ?? 0)
+        : action.mode === 'INPUT_PULLUP'
+          ? 5
+          : 0;
+    if (outputVoltages.get(action.terminal) !== latch) {
+      emit({ kind: 'output-change', terminal: action.terminal, voltage: latch }, executionTimeMs);
+      outputVoltages.set(action.terminal, latch);
+    }
+  } else if (action.kind === 'write') {
+    if (action.enableOutput && pinModes.get(action.terminal) !== 'OUTPUT') {
+      applyRuntimeAction(
+        { kind: 'pin-mode', terminal: action.terminal, mode: 'OUTPUT' },
+        executionTimeMs,
+        pinModes,
+        outputVoltages,
+        tones,
+        emit,
+      );
+    } else if (pinModes.get(action.terminal) !== 'OUTPUT') {
+      applyRuntimeAction(
+        {
+          kind: 'pin-mode',
+          terminal: action.terminal,
+          mode: action.targetVoltage > 0 ? 'INPUT_PULLUP' : 'INPUT',
+        },
+        executionTimeMs,
+        pinModes,
+        outputVoltages,
+        tones,
+        emit,
+      );
+    }
+    const previousVoltage = outputVoltages.get(action.terminal);
+    if (previousVoltage !== action.targetVoltage) {
+      emit(
+        { kind: 'output-change', terminal: action.terminal, voltage: action.targetVoltage },
+        executionTimeMs,
+      );
+    }
+    if (!Object.is(previousVoltage, action.targetVoltage))
+      outputVoltages.set(action.terminal, action.targetVoltage);
+  } else if (action.kind === 'tone') {
+    if (pinModes.get(action.terminal) !== 'OUTPUT')
+      applyRuntimeAction(
+        { kind: 'pin-mode', terminal: action.terminal, mode: 'OUTPUT' },
+        executionTimeMs,
+        pinModes,
+        outputVoltages,
+        tones,
+        emit,
+      );
+    outputVoltages.set(action.terminal, 0);
+    emit(
+      { kind: 'tone-start', terminal: action.terminal, frequencyHz: action.frequencyHz },
+      executionTimeMs,
+    );
+    const startedAtMicroseconds = microsecondsFromMilliseconds(executionTimeMs);
+    tones.set(
+      action.terminal,
+      createArduinoTimedWaveform(
+        startedAtMicroseconds,
+        action.frequencyHz,
+        action.durationMs === undefined
+          ? undefined
+          : startedAtMicroseconds + microsecondsFromMilliseconds(action.durationMs),
+      ),
+    );
+  } else {
+    if (tones.has(action.terminal)) {
+      emit({ kind: 'tone-stop', terminal: action.terminal }, executionTimeMs);
+    }
+    tones.delete(action.terminal);
+  }
 }

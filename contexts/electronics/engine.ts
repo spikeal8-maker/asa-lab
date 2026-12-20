@@ -442,6 +442,8 @@ function openElectronicsAdvanceSession(
     ownedRequest,
     options.electricalTemplateOwner,
     prefix,
+    document,
+    dedicatedWorkerClock?.isCurrent() ? dedicatedWorkerClock : undefined,
   );
   const iterator = advanceElectronicsRequest(
     ownedDocument,
@@ -1126,9 +1128,11 @@ function* advanceElectronicsRequest(
 
   // Preserve the old structural validation and exception priority before continuation guards.
   // The registry identity itself does not require a separate numerical solve/quality check.
-  compileCircuit(document);
   if (ownership) ownership.validateDigest();
-  else simulationInputDigest(document, 0);
+  else {
+    compileCircuit(document);
+    simulationInputDigest(document, 0);
+  }
   const modelSetDigest = simulationModelSetDigest();
   let previous: ArduinoCircuitClockState | undefined;
   if (previousContinuation) {

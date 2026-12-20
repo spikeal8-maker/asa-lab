@@ -1,6 +1,18 @@
+import { arduinoNumericTypesHaveOriginalDefinition } from './arduino-values.js';
+import { strictElectricalIdentitiesHaveOriginalDefinition } from './model-identity.js';
+import { ordinaryLedProfilesHaveOriginalDefinition } from './led-model.js';
+import { resistorDeviceModelHasOriginalDefinition } from './models/linear-dc-models.js';
+import { NPN_DEVICE_MODEL, npnDefinitionsAreOriginal } from './models/npn-dc-model.js';
+import { passiveScanIdentitiesAreOriginal } from './model-identity.js';
+import { PNP_DEVICE_MODEL } from './models/pnp-dc-model.js';
+import { arduinoRuntimeStateMatchesProgram } from './arduino-program-runtime.js';
+import { serialDefinitionsAreOriginal } from './arduino-capabilities.js';
+import { strictThermalProfilesHaveOriginalDefinition } from './models/thermal-transient-model.js';
+import { strictElectricalTerminalsHaveOriginalDefinition } from './model-registry.js';
+import { rawDisplayElectricalDefinitionIsOriginal } from './solver.js';
 import type { ArduinoCircuitClockState } from './arduino-circuit-scheduler.js';
 import type { ElectronicsDocument } from './document.js';
-import { arduinoSourceFor } from './arduino-model.js';
+import { arduinoGroundTerminalsHaveOriginalDefinition, arduinoSourceFor } from './arduino-model.js';
 
 // Eligibility is structural. Each step separately checks the original device definitions.
 export function ordinaryOwnedGraph(value: unknown, visited = new Set<object>()): boolean {
@@ -143,4 +155,104 @@ export function ordinaryOwnedContinuation(serialized: unknown, passiveEdits = fa
   } catch {
     return false;
   }
+}
+
+export const originalRuntimeValidator = arduinoRuntimeStateMatchesProgram;
+
+const scanModelsAreOriginal = () =>
+  npnDefinitionsAreOriginal() &&
+  passiveScanIdentitiesAreOriginal() &&
+  serialDefinitionsAreOriginal();
+
+export function usesPassiveScan(document: ElectronicsDocument): boolean {
+  return (
+    document.components.some((c) => c.kind === 'breadboard') ||
+    (document.components.some((c) => c.kind === 'seven-segment') &&
+      document.components.some(
+        (c) =>
+          c.componentTypeId === 'transistor-npn' ||
+          c.kind === 'button' ||
+          c.kind === 'potentiometer',
+      ))
+  );
+}
+export function originalOwnedProducers(): boolean {
+  // The two stable module literals must reject strict components before touching
+  // their unused methods. Descriptor reads never execute a replacement getter.
+  const npn = Object.getOwnPropertyDescriptor(NPN_DEVICE_MODEL, 'id');
+  const pnp = Object.getOwnPropertyDescriptor(PNP_DEVICE_MODEL, 'id');
+  return (
+    npn !== undefined &&
+    'value' in npn &&
+    npn.value === 'npn-transistor' &&
+    pnp !== undefined &&
+    'value' in pnp &&
+    pnp.value === 'pnp-transistor' &&
+    arduinoRuntimeStateMatchesProgram === originalRuntimeValidator &&
+    arduinoGroundTerminalsHaveOriginalDefinition() &&
+    strictElectricalTerminalsHaveOriginalDefinition() &&
+    strictElectricalIdentitiesHaveOriginalDefinition() &&
+    strictThermalProfilesHaveOriginalDefinition() &&
+    arduinoNumericTypesHaveOriginalDefinition() &&
+    resistorDeviceModelHasOriginalDefinition() &&
+    ordinaryLedProfilesHaveOriginalDefinition()
+  );
+}
+
+export function admitClockRequest(
+  document: ElectronicsDocument,
+  request: {
+    readonly inputEvents?: readonly unknown[];
+    readonly state?: { readonly continuation: { readonly serializedState: string } | null };
+  },
+) {
+  // Nothing can retain the graph before this decision. Once a generic callback
+  // could have seen it, restoration of the public producers cannot promote it.
+  let admitted = false;
+  let rawDisplay = false;
+  let scannedDisplay = false;
+  try {
+    const privateGraph = ordinaryOwnedGraph([document, request]) && originalOwnedProducers();
+    const eligible =
+      privateGraph &&
+      (request.inputEvents === undefined ||
+        (Array.isArray(request.inputEvents) && request.inputEvents.length === 0)) &&
+      (!request.state?.continuation ||
+        ordinaryOwnedContinuation(request.state.continuation.serializedState));
+    admitted = eligible && strictOwnedDocument(document);
+    rawDisplay =
+      eligible &&
+      !admitted &&
+      document.components.some((component) => component.kind === 'seven-segment') &&
+      strictOwnedDocument(document, true) &&
+      rawDisplayElectricalDefinitionIsOriginal();
+    scannedDisplay =
+      privateGraph &&
+      !admitted &&
+      !rawDisplay &&
+      usesPassiveScan(document) &&
+      strictOwnedDocument(document, true, true) &&
+      (!request.state?.continuation ||
+        ordinaryOwnedContinuation(request.state.continuation.serializedState, true)) &&
+      scanModelsAreOriginal() &&
+      rawDisplayElectricalDefinitionIsOriginal();
+  } catch {
+    // Malformed public arguments retain their original validation/exception path.
+  }
+  const check = () => {
+    admitted = admitted && originalOwnedProducers();
+    rawDisplay =
+      rawDisplay && originalOwnedProducers() && rawDisplayElectricalDefinitionIsOriginal();
+    scannedDisplay =
+      scannedDisplay &&
+      originalOwnedProducers() &&
+      scanModelsAreOriginal() &&
+      rawDisplayElectricalDefinitionIsOriginal();
+    return admitted;
+  };
+  return {
+    check,
+    hasPrivateDisplay: () => rawDisplay || scannedDisplay,
+    canScan: () => scannedDisplay,
+  };
 }

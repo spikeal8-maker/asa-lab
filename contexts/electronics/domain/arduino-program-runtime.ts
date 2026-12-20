@@ -64,7 +64,10 @@ import {
 } from './arduino-serial-runtime.js';
 import {
   advanceArduinoTimedWaveform,
-  createArduinoTimedWaveform,
+  microsecondsFromMilliseconds,
+  canonicalToneState,
+  expireTones,
+  applyRuntimeAction,
   isArduinoTimedWaveformState,
   type ArduinoTimedWaveformState,
 } from './arduino-waveform-runtime.js';
@@ -384,10 +387,6 @@ function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(maximum, Math.max(minimum, finite(value)));
 }
 
-function microsecondsFromMilliseconds(value: number): number {
-  return Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.round(finite(value) * 1_000)));
-}
-
 function clockHorizonMilliseconds(value: number): number {
   // Values such as 1.001 ms must survive binary floating-point round trips.
   // Compare on the caller's ms scale instead of an epsilon that grows with time
@@ -637,131 +636,6 @@ function terminalMap<T>(entries: Readonly<Partial<Record<Terminal, T>>>): Map<Te
       left < right ? -1 : left > right ? 1 : 0,
     ) as [Terminal, T][],
   );
-}
-
-function canonicalToneState(
-  tone: ArduinoToneState,
-  fallbackStartMicroseconds: number,
-): ArduinoTimedWaveformState | null {
-  if (isArduinoTimedWaveformState(tone)) return tone;
-  const endAtMicroseconds =
-    tone.expiresAtMs === undefined ? undefined : microsecondsFromMilliseconds(tone.expiresAtMs);
-  if (endAtMicroseconds !== undefined && endAtMicroseconds <= fallbackStartMicroseconds)
-    return null;
-  return createArduinoTimedWaveform(fallbackStartMicroseconds, tone.frequencyHz, endAtMicroseconds);
-}
-
-function expireTones(
-  targetTimeMs: number,
-  tones: Map<Terminal, ArduinoTimedWaveformState>,
-  emit: (event: Omit<ArduinoRuntimeEvent, 'sequence' | 'atMicroseconds'>, atMs: number) => void,
-): void {
-  if (tones.size === 0) return;
-  const targetMicroseconds = microsecondsFromMilliseconds(targetTimeMs);
-  const ordered = [...tones].sort(
-    ([a, left], [b, right]) =>
-      (left.endAtMicroseconds ?? Number.MAX_SAFE_INTEGER) -
-        (right.endAtMicroseconds ?? Number.MAX_SAFE_INTEGER) || (a < b ? -1 : a > b ? 1 : 0),
-  );
-  for (const [terminal, tone] of ordered) {
-    if (tone.endAtMicroseconds !== undefined && tone.endAtMicroseconds <= targetMicroseconds) {
-      tones.delete(terminal);
-      emit({ kind: 'tone-stop', terminal }, tone.endAtMicroseconds / 1000);
-    }
-  }
-}
-
-function applyRuntimeAction(
-  action: Exclude<ArduinoProgramAction, ArduinoDelayAction>,
-  executionTimeMs: number,
-  pinModes: Map<Terminal, ArduinoPinMode>,
-  outputVoltages: Map<Terminal, number>,
-  tones: Map<Terminal, ArduinoTimedWaveformState>,
-  emit: (event: Omit<ArduinoRuntimeEvent, 'sequence' | 'atMicroseconds'>, atMs: number) => void,
-): void {
-  if (action.kind === 'pin-mode') {
-    if (pinModes.get(action.terminal) !== action.mode) {
-      emit(
-        { kind: 'pin-mode-change', terminal: action.terminal, mode: action.mode },
-        executionTimeMs,
-      );
-    }
-    pinModes.set(action.terminal, action.mode);
-    const latch =
-      action.mode === 'OUTPUT'
-        ? (outputVoltages.get(action.terminal) ?? 0)
-        : action.mode === 'INPUT_PULLUP'
-          ? 5
-          : 0;
-    if (outputVoltages.get(action.terminal) !== latch) {
-      emit({ kind: 'output-change', terminal: action.terminal, voltage: latch }, executionTimeMs);
-      outputVoltages.set(action.terminal, latch);
-    }
-  } else if (action.kind === 'write') {
-    if (action.enableOutput && pinModes.get(action.terminal) !== 'OUTPUT') {
-      applyRuntimeAction(
-        { kind: 'pin-mode', terminal: action.terminal, mode: 'OUTPUT' },
-        executionTimeMs,
-        pinModes,
-        outputVoltages,
-        tones,
-        emit,
-      );
-    } else if (pinModes.get(action.terminal) !== 'OUTPUT') {
-      applyRuntimeAction(
-        {
-          kind: 'pin-mode',
-          terminal: action.terminal,
-          mode: action.targetVoltage > 0 ? 'INPUT_PULLUP' : 'INPUT',
-        },
-        executionTimeMs,
-        pinModes,
-        outputVoltages,
-        tones,
-        emit,
-      );
-    }
-    const previousVoltage = outputVoltages.get(action.terminal);
-    if (previousVoltage !== action.targetVoltage) {
-      emit(
-        { kind: 'output-change', terminal: action.terminal, voltage: action.targetVoltage },
-        executionTimeMs,
-      );
-    }
-    if (!Object.is(previousVoltage, action.targetVoltage))
-      outputVoltages.set(action.terminal, action.targetVoltage);
-  } else if (action.kind === 'tone') {
-    if (pinModes.get(action.terminal) !== 'OUTPUT')
-      applyRuntimeAction(
-        { kind: 'pin-mode', terminal: action.terminal, mode: 'OUTPUT' },
-        executionTimeMs,
-        pinModes,
-        outputVoltages,
-        tones,
-        emit,
-      );
-    outputVoltages.set(action.terminal, 0);
-    emit(
-      { kind: 'tone-start', terminal: action.terminal, frequencyHz: action.frequencyHz },
-      executionTimeMs,
-    );
-    const startedAtMicroseconds = microsecondsFromMilliseconds(executionTimeMs);
-    tones.set(
-      action.terminal,
-      createArduinoTimedWaveform(
-        startedAtMicroseconds,
-        action.frequencyHz,
-        action.durationMs === undefined
-          ? undefined
-          : startedAtMicroseconds + microsecondsFromMilliseconds(action.durationMs),
-      ),
-    );
-  } else {
-    if (tones.has(action.terminal)) {
-      emit({ kind: 'tone-stop', terminal: action.terminal }, executionTimeMs);
-    }
-    tones.delete(action.terminal);
-  }
 }
 
 function statementBudgetDiagnostic(state: RuntimeState): void {
@@ -3383,6 +3257,37 @@ export function createOwnedClockedArduinoRuntime(
   return context;
 }
 
+/** One private scan batch. The first instruction imports and validates a checkpoint
+ * normally. Only the very next instruction on the same source may reuse its maps. */
+export function createScanInstructionStepper(): typeof advanceClockedArduinoRuntime {
+  const cursor: ScanInstructionCursor = {};
+  return (source, inputs = {}, time = 0, previous, readInputs, options) =>
+    advanceRuntime(
+      source,
+      inputs,
+      time,
+      previous,
+      readInputs,
+      'instruction-us-v1',
+      1,
+      !!options?.pulseInputSample,
+      false,
+      undefined,
+      0,
+      cursor,
+    );
+}
+
+interface ScanInstructionCursor {
+  state?: ArduinoRuntimeState;
+  source?: string;
+  compilation?: ArduinoProgramCompilation;
+  scopes?: ArduinoScope[];
+  pinModes?: Map<Terminal, ArduinoPinMode>;
+  outputVoltages?: Map<Terminal, number>;
+  tones?: Map<Terminal, ArduinoTimedWaveformState>;
+}
+
 function advanceRuntime(
   source: string,
   inputs: ArduinoTerminalVoltages,
@@ -3395,9 +3300,19 @@ function advanceRuntime(
   stopAtElectricalBoundary = false,
   owned?: OwnedRuntimeMemory,
   loopWindow = 0,
+  cursor?: ScanInstructionCursor,
 ): ArduinoRuntimeAdvance {
+  const retained =
+    cursor &&
+    previous &&
+    cursor.state === previous &&
+    cursor.source === source &&
+    previous.virtualTimeMs <= simulationTimeMs &&
+    previous.faults.length === 0
+      ? cursor
+      : undefined;
   const clocked = clockProfile === 'instruction-us-v1';
-  const compilation = owned?.compilation ?? compileArduinoProgram(source);
+  const compilation = retained?.compilation ?? owned?.compilation ?? compileArduinoProgram(source);
   const { setupInstructions, loopInstructions, declarations, servoDeclarations, fingerprint } =
     compilation;
   const invalidClockTime =
@@ -3455,7 +3370,9 @@ function advanceRuntime(
   }
   const compatible =
     previous !== undefined &&
-    (owned?.scopes !== undefined || arduinoRuntimeStateMatchesProgram(source, previous)) &&
+    (retained !== undefined ||
+      owned?.scopes !== undefined ||
+      arduinoRuntimeStateMatchesProgram(source, previous)) &&
     previous.clockProfile === clockProfile &&
     previous.virtualTimeMs <= targetTimeMs;
   if (
@@ -3482,15 +3399,19 @@ function advanceRuntime(
     };
   }
   const scopes: ArduinoScope[] =
+    retained?.scopes ??
     owned?.scopes ??
     (compatible ? previous.scopes.map((scope) => new Map(Object.entries(scope))) : [new Map()]);
   const pinModes =
+    retained?.pinModes ??
     owned?.pinModes ??
     (compatible ? terminalMap(previous.pinModes) : new Map<Terminal, ArduinoPinMode>());
   const outputVoltages =
+    retained?.outputVoltages ??
     owned?.outputVoltages ??
     (compatible ? terminalMap(previous.outputVoltages) : new Map<Terminal, number>());
   const tones =
+    (retained && retained.tones?.size === 0 ? retained.tones : undefined) ??
     owned?.tones ??
     (compatible
       ? new Map(
@@ -3674,6 +3595,8 @@ function advanceRuntime(
     simulationTimeMs: resumeAtMs,
     statementCount: clocked ? 0 : continuousStatementCount,
   };
+  let changedPins = false;
+  let changedLatch = false;
   const commitActions = (
     actions: readonly ArduinoProgramAction[],
     start: number,
@@ -3691,7 +3614,11 @@ function advanceRuntime(
           : resumeAtMs + action.durationMs;
         if (action.durationMs > 0) continuousStatementCount = 0;
       } else {
+        const mode = pinModes.get(action.terminal);
+        const voltage = outputVoltages.get(action.terminal);
         applyRuntimeAction(action, atMs, pinModes, outputVoltages, tones, emit);
+        changedPins ||= mode !== pinModes.get(action.terminal);
+        changedLatch ||= !Object.is(voltage, outputVoltages.get(action.terminal));
       }
     }
   };
@@ -4062,6 +3989,18 @@ function advanceRuntime(
   // detaches this private wire view while keeping its projections demand driven.
   // No callback can reach these leaves on the admitted route.
   const snapshotScopes = owned ? scopes.map((scope) => new Map(scope)) : scopes;
+  // Scope writes replace bindings. Reuse only a detached projection whose
+  // entire binding set is unchanged since the last private instruction.
+  const sameScope = (scope: ArduinoScope, i: number) => {
+    const before = previous?.scopes[i];
+    if (!before || Object.keys(before).length !== scope.size) return false;
+    for (const [name, binding] of scope) if (before[name] !== binding) return false;
+    return true;
+  };
+  const priorScopes =
+    retained && previous && scopes.length === previous.scopes.length && scopes.every(sameScope)
+      ? previous
+      : undefined;
   const advanced: ArduinoRuntimeAdvance = {
     executionStatus: diagnostics.length > 0 ? 'fault' : yielded ? 'yielded' : 'ready',
     ...(stopAtElectricalBoundary ? { executedInstructions } : {}),
@@ -4090,16 +4029,35 @@ function advanceRuntime(
       ...(ultrasonicAdapter ? { ultrasonicAdapter } : {}),
       ...(serial ? { serial } : {}),
       ...(servoDeclarations.length > 0 ? { servo } : {}),
-      variables: owned ? {} : scopeNumbers(scopes.slice(0, 1)),
-      locals: owned ? {} : scopeNumbers(scopes.slice(1)),
-      scopes: owned ? [] : serializeScopes(scopes),
+      variables: owned ? {} : (priorScopes?.variables ?? scopeNumbers(scopes.slice(0, 1))),
+      locals: owned ? {} : (priorScopes?.locals ?? scopeNumbers(scopes.slice(1))),
+      scopes: owned ? [] : (priorScopes?.scopes ?? serializeScopes(scopes)),
       faults: diagnostics,
-      pinModes: sortedRecord(pinModes),
-      outputVoltages: sortedRecord(outputVoltages),
-      tones: sortedRecord(tones),
+      pinModes:
+        retained && !changedPins && !diagnostics.length
+          ? previous!.pinModes
+          : sortedRecord(pinModes),
+      outputVoltages:
+        retained && !changedLatch && !diagnostics.length
+          ? previous!.outputVoltages
+          : sortedRecord(outputVoltages),
+      tones:
+        retained && !tones.size && !Object.keys(previous!.tones).length
+          ? previous!.tones
+          : sortedRecord(tones),
     },
     diagnostics,
   };
+  if (cursor)
+    Object.assign(cursor, {
+      state: advanced.state,
+      source,
+      compilation,
+      scopes,
+      pinModes,
+      outputVoltages,
+      tones,
+    });
   if (owned) {
     eventQueue.retain(advanced.state);
     const projection = (key: 'variables' | 'locals' | 'scopes', materialize: () => unknown) => ({
