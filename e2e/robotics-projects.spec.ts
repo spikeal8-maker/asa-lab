@@ -1188,6 +1188,12 @@ test('Studio workspace visual matches the field and code layout on desktop and r
   // Match the reference capture at 390 × 844. Python is a separate case.
   await form.selectOption('blocks');
   await expect(form).toHaveValue('blocks');
+  const mobileTools = shell.locator('.studio-context-toolbar');
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(form).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => mobileTools.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  }
   await shell.getByRole('button', { name: 'Показать поле', exact: true }).click();
   geometry.phoneStart = await requireBox(
     blocks.locator('.blocklyBlockCanvas [data-id="studio-start"]').first(),

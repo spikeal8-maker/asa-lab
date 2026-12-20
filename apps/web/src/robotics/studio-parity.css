@@ -1311,3 +1311,31 @@
     display: none;
   }
 }
+
+@media (max-width: 440px) {
+  .studio-v29.robotics-lab[data-studio='true'][data-section='program']
+    .studio-context-toolbar:has(.studio-language-select) {
+    --studio-code-action: clamp(25px, calc((100vw - 100px) / 9), 34px);
+    gap: 2px;
+  }
+  .studio-v29.robotics-lab[data-studio='true'][data-section='program']
+    .studio-context-toolbar:has(.studio-language-select)
+    :is(
+      .studio-program-preview-toggle,
+      .studio-history button,
+      .studio-code-tool,
+      .studio-examples-trigger,
+      .studio-windows-toggle
+    ) {
+    min-width: 0;
+    width: var(--studio-code-action);
+    flex: 0 0 var(--studio-code-action);
+    padding-inline: 0;
+  }
+  .studio-v29.robotics-lab[data-studio='true'][data-section='program']
+    .studio-context-toolbar
+    .studio-program-preview-toggle
+    span {
+    display: none;
+  }
+}
