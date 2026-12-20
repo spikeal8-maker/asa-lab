@@ -368,7 +368,12 @@ export class AiGenerationPolicyStore {
     if (!row)
       throw new AiPolicyError('ai_policy_unavailable', 503, 'Настройки генерации недоступны.');
     await reloadOllamaCloudCatalog(this.pool);
-    await reloadPolzaCatalog(this.pool);
+    const polza = await reloadPolzaCatalog(this.pool);
+    const rates = new Map(
+      polza?.credentialCurrent
+        ? polza.items.filter((m) => m.active && m.kind === 'chat').map((m) => [m.id, m.prices])
+        : [],
+    );
     installProviderObservations(row.observations ?? []);
     const catalog = getAiModelCatalog();
     const managed = isOllamaCloudPoolManaged();
@@ -411,6 +416,7 @@ export class AiGenerationPolicyStore {
           id: m.id,
           provider: m.provider,
           label: m.label,
+          ...(rates.get(m.id) ? { prices: rates.get(m.id)! } : {}),
           inputModalities: m.inputModalities,
           selectable: m.selectable,
           ready: encryptionReady && !!row.providerReady?.[m.provider],

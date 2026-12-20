@@ -40,6 +40,7 @@ export interface AiCloudCatalogModel {
   readonly contextTokens: number | null;
 }
 export interface AiGenerationModel {
+  readonly prices?: { unit: string; rub: number; conditions: string[] }[];
   readonly id: string;
   readonly provider: 'openai' | 'deepseek' | 'ollama-cloud' | 'ollama' | 'polza' | 'llamacpp-local';
   readonly label: string;

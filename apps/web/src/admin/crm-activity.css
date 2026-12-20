@@ -422,3 +422,39 @@
   margin: 6px 0;
   font-size: 13px;
 }
+
+.crq-media {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.crq-media video,
+.crq-media audio,
+.crq-media img {
+  display: block;
+  max-width: 100%;
+  max-height: min(52vh, 460px);
+  border-radius: 12px;
+}
+.crq-item .crq-body .crq-chat small {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  white-space: normal;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
+
+.crq-item .crq-body .crq-chat small span {
+  margin: 0;
+}
+.crq-item .crq-body .crq-chat small b {
+  white-space: nowrap;
+  color: var(--cp-blue);
+}
+.cp-who .crm-ai-cost {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}

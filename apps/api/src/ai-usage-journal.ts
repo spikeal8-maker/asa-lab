@@ -146,7 +146,9 @@ export class AiUsageJournal {
     const safeError = errorCode === null ? null : usageFailureCode({ code: errorCode });
     try {
       const result = await this.pool.query<{ recorded: boolean }>(
-        'SELECT ai_usage_finish($1,$2,$3::varchar,$4::varchar,$5::bigint,$6::bigint,$7::varchar) AS recorded',
+        usage?.costRub != null
+          ? 'SELECT public.ai_usage_finish_priced($1,$2,$3::varchar,$4::varchar,$5::bigint,$6::bigint,$7::varchar,$8::numeric) AS recorded'
+          : 'SELECT ai_usage_finish($1,$2,$3::varchar,$4::varchar,$5::bigint,$6::bigint,$7::varchar) AS recorded',
         [
           owner,
           request,
@@ -155,6 +157,7 @@ export class AiUsageJournal {
           usage?.inputTokens ?? null,
           usage?.outputTokens ?? null,
           usage?.actualModel ?? null,
+          ...(usage?.costRub != null ? [usage.costRub] : []),
         ],
       );
       if (result.rows[0]?.recorded !== true) throw new Error('AI_USAGE_NOT_RECORDED');

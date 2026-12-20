@@ -1,5 +1,7 @@
+import { polzaReceipt } from './ai-polza-prices.js';
 /** Provider-reported counts only. Missing/invalid usage must never become zero. */
 export interface AiProviderUsage {
+  readonly costRub?: number;
   readonly inputTokens: number | null;
   readonly outputTokens: number | null;
   readonly actualModel: string | null;
@@ -42,8 +44,12 @@ export function providerUsage(
         : usage.completion_tokens,
   );
   const actualModel = providerModel(packet.model);
-  return inputTokens !== null || outputTokens !== null || actualModel !== null
-    ? { inputTokens, outputTokens, actualModel }
+  const charge = provider === 'polza' ? polzaReceipt(packet) : {};
+  return 'costRub' in charge ||
+    inputTokens !== null ||
+    outputTokens !== null ||
+    actualModel !== null
+    ? { inputTokens, outputTokens, actualModel, ...charge }
     : undefined;
 }
 
@@ -52,7 +58,9 @@ export function mergeProviderUsage(
   next: AiProviderUsage | undefined,
 ): AiProviderUsage | undefined {
   if (!next) return previous;
+  const costRub = next.costRub ?? previous?.costRub;
   return {
+    ...(costRub != null ? { costRub } : {}),
     inputTokens: next.inputTokens ?? previous?.inputTokens ?? null,
     outputTokens: next.outputTokens ?? previous?.outputTokens ?? null,
     actualModel: next.actualModel ?? previous?.actualModel ?? null,

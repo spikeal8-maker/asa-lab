@@ -1,3 +1,4 @@
+import { polzaReceipt } from './ai-polza-prices.js';
 import { discoverPolzaModels, readPolzaCatalog, type PolzaCatalog } from './ai-polza-catalog.js';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import type pg from 'pg';
@@ -494,7 +495,20 @@ export class AiPolzaService {
     await this.admin(actor);
     const v = textRecord(raw);
     if (
-      !['ids,version', 'ids,mediaKinds,version'].includes(Object.keys(v).sort().join(',')) ||
+      (v.defaults !== undefined &&
+        (!v.defaults ||
+          typeof v.defaults !== 'object' ||
+          Array.isArray(v.defaults) ||
+          Object.entries(v.defaults).some(
+            ([k, id]) =>
+              !mediaKinds.some((m) => m === k) ||
+              typeof id !== 'string' ||
+              !Array.isArray(v.ids) ||
+              !v.ids.includes(id),
+          ))) ||
+      !['ids,version', 'ids,mediaKinds,version', 'defaults,ids,mediaKinds,version'].includes(
+        Object.keys(v).sort().join(','),
+      ) ||
       (v.mediaKinds !== undefined &&
         (!Array.isArray(v.mediaKinds) ||
           v.mediaKinds.length > mediaKinds.length ||
@@ -511,8 +525,16 @@ export class AiPolzaService {
       throw new AiPolzaError('ai_polza_invalid', 400, 'Выберите модели из актуального каталога.');
     if (v.mediaKinds !== undefined) {
       await this.sqlValue(
-        'SELECT public.ai_polza_media_select($1,$2,$3::jsonb,$4::jsonb) AS value',
-        [actor, v.version, JSON.stringify(v.ids), JSON.stringify(v.mediaKinds)],
+        v.defaults !== undefined
+          ? 'SELECT public.ai_polza_choose($1,$2,$3::jsonb,$4::jsonb,$5::jsonb) AS value'
+          : 'SELECT public.ai_polza_media_select($1,$2,$3::jsonb,$4::jsonb) AS value',
+        [
+          actor,
+          v.version,
+          JSON.stringify(v.ids),
+          JSON.stringify(v.mediaKinds),
+          ...(v.defaults !== undefined ? [JSON.stringify(v.defaults)] : []),
+        ],
       );
     } else
       await this.sqlValue('SELECT ai_polza_models_select($1,$2,$3::jsonb) AS value', [
@@ -584,22 +606,27 @@ export class AiPolzaService {
     if (!saved.credentialCurrent) return [];
     const catalog = await this.loadMissingOptions(saved, runtime.revision);
     if (!catalog.credentialCurrent) return [];
-    return catalog.items.flatMap((m) =>
-      m.active && m.selected && m.media && catalog.mediaKinds?.some((k) => k === m.kind)
-        ? [
-            {
-              id: publicMediaId(m.id),
-              label: displayName(m.label),
-              kind: m.kind,
-              source: m.media.source,
-              limit: m.media.limit,
-              options: m.media.options ?? [],
-              images: !!m.media.images,
-              speech: !!m.media.speech,
-            },
-          ]
-        : [],
-    );
+    const primary = (m: PolzaCatalog['items'][number]) =>
+      Number(catalog.defaults?.[m.kind] === m.id);
+    return [...catalog.items]
+      .sort((a, b) => primary(b) - primary(a))
+      .flatMap((m) =>
+        m.active && m.selected && m.media && catalog.mediaKinds?.some((k) => k === m.kind)
+          ? [
+              {
+                id: publicMediaId(m.id),
+                ...(primary(m) ? { preferred: true } : {}),
+                label: displayName(m.label),
+                kind: m.kind,
+                source: m.media.source,
+                limit: m.media.limit,
+                options: m.media.options ?? [],
+                images: !!m.media.images,
+                speech: !!m.media.speech,
+              },
+            ]
+          : [],
+      );
   }
 
   async mediaHistory(owner: string, thread: string) {
@@ -739,12 +766,28 @@ export class AiPolzaService {
   }
   private async finishMedia(owner: string, thread: string, id: string, result: MediaOutcome) {
     if (result.recording) {
-      await this.pool.query('SELECT public.ai_polza_recording_finish($1,$2,$3,$4::bytea)', [
-        owner,
-        thread,
-        id,
-        result.recording,
-      ]);
+      const billed =
+        result.costRub != null || result.inputTokens != null || result.outputTokens != null;
+      await this.pool.query(
+        billed
+          ? 'SELECT public.ai_polza_recording_priced($1,$2,$3,$4::bytea,$5::jsonb)'
+          : 'SELECT public.ai_polza_recording_finish($1,$2,$3,$4::bytea)',
+        [
+          owner,
+          thread,
+          id,
+          result.recording,
+          ...(billed
+            ? [
+                JSON.stringify({
+                  costRub: result.costRub,
+                  inputTokens: result.inputTokens,
+                  outputTokens: result.outputTokens,
+                }),
+              ]
+            : []),
+        ],
+      );
       return;
     }
     await this.pool.query('SELECT public.ai_polza_media_finish($1,$2,$3,$4::jsonb)', [
@@ -932,6 +975,9 @@ export class AiPolzaService {
     if (this.inFlightOwners.has(owner))
       throw new AiPolzaError('ai_stt_busy', 429, 'Предыдущая запись ещё распознаётся.');
     this.inFlightOwners.add(owner);
+    let measuredModel: string | undefined;
+    let sttCharge: number | undefined;
+    let recognized = false;
     let release: (() => void) | undefined;
     try {
       release = await this.acquire(signal);
@@ -973,6 +1019,7 @@ export class AiPolzaService {
       const key = this.decrypt(state);
       // Durable per-owner budget and UUID replay guard happen BEFORE any paid network request.
       const model = await this.admitTranscription(owner, audio.requestId, state.revision, signal);
+      measuredModel = model;
       if (signal?.aborted)
         throw new AiPolzaError('ai_stt_cancelled', 409, 'Распознавание отменено.');
       const extension =
@@ -1023,13 +1070,29 @@ export class AiPolzaService {
         throw new AiPolzaError(code, response.status === 429 ? 429 : 503, message);
       }
       const result = await readLimitedSttJson(response);
+      sttCharge = polzaReceipt(result).costRub;
       const text = (result as { text?: unknown } | null)?.text;
       if (typeof text !== 'string' || text.length > 6000)
         throw new AiPolzaError('ai_stt_response_invalid', 502, 'Сервис вернул недопустимый текст.');
+      recognized = true;
       return { text: text.trim(), model };
     } finally {
       release?.();
       this.inFlightOwners.delete(owner);
+      if (measuredModel) {
+        // Never replay paid work if accounting is unavailable.
+        try {
+          await this.pool.query('SELECT public.ai_polza_stt_finish($1,$2,$3,$4,$5)', [
+            owner,
+            audio.requestId,
+            measuredModel,
+            recognized,
+            sttCharge ?? null,
+          ]);
+        } catch {
+          console.warn('ai_stt_receipt_unavailable');
+        }
+      }
     }
   }
 }

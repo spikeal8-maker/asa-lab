@@ -1,3 +1,5 @@
+import { sendPublicAvatar, type PublicAvatarSource } from './public-avatar.js';
+import { soundMime } from './ai-polza-media.js';
 import {
   Body,
   Controller,
@@ -372,6 +374,53 @@ export class CrmUserController {
       request.id,
     ]);
   }
+  @Get('users/:kind/:target/avatar')
+  async avatar(
+    @Req() request: FastifyRequest,
+    @Param('kind') kind: string,
+    @Param('target') target: string,
+    @Res() reply: FastifyReply,
+  ) {
+    const subject = crmIdentity(kind, target, undefined);
+    const image = await this.query<PublicAvatarSource>(
+      'SELECT public.crm_avatar($1,$2,$3) AS value',
+      [await this.actor(request), subject.kind, subject.target],
+    );
+    if (!image.dataUrl && !image.builtinKey) {
+      // Match the portal's stable choice for accounts without a custom image.
+      let hash = 2166136261;
+      for (const ch of subject.target) hash = Math.imul(hash ^ (ch.codePointAt(0) ?? 0), 16777619);
+      image.builtinKey = 'asa-avatar-' + String(1 + (Math.abs(hash) % 67)).padStart(2, '0');
+    }
+    return sendPublicAvatar(reply, image);
+  }
+  @Get('users/:kind/:target/requests/:operation/recording')
+  async recording(
+    @Req() request: FastifyRequest,
+    @Param('kind') kind: string,
+    @Param('target') target: string,
+    @Param('operation') operation: string,
+    @Res() reply: FastifyReply,
+  ) {
+    const subject = crmIdentity(kind, target, undefined);
+    const audio = await this.query<Buffer>(
+      'SELECT public.crm_ai_recording($1,$2,$3,$4,$5) AS value',
+      [await this.actor(request), subject.kind, subject.target, id(operation), request.id],
+    );
+    const mime = soundMime(audio);
+    if (!mime)
+      throw new HttpException(
+        { error: { code: 'recording_unavailable', message: 'Запись недоступна.' } },
+        404,
+      );
+    return reply
+      .header('Cache-Control', 'private, no-store')
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Cross-Origin-Resource-Policy', 'same-origin')
+      .type(mime)
+      .send(audio);
+  }
+
   @Get('users/:kind/:target/requests/:operation')
   async readRequest(
     @Req() request: FastifyRequest,

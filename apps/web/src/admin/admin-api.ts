@@ -140,6 +140,7 @@ export interface AdminCatalogUser {
   aiOutputTokens?: string | null;
   aiPeriodDays?: number;
   aiLastAt?: string | null;
+  aiCharge?: { costRub: string | null; unpriced: number } | null;
   readonly account: AdminAccount | null;
 }
 export interface AdminCatalogPage {

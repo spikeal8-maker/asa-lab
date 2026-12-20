@@ -1,6 +1,8 @@
 import { adminDashboardDateBounds } from './admin-dashboard-period.js';
 
 interface Totals {
+  costRub?: string | null;
+  unpriced?: number;
   requests: number;
   people: number;
   failed: number;
@@ -8,6 +10,17 @@ interface Totals {
   output: string | null;
 }
 export interface AiAnalytics extends Totals {
+  billing?: {
+    kind: string;
+    requests: number;
+    completed: number;
+    failed: number;
+    costRub: string | null;
+    local: number;
+    unpriced: number;
+    input: string | null;
+    output: string | null;
+  }[];
   schemaVersion: 2;
   timeZone: 'Europe/Moscow';
   from: string;
@@ -58,10 +71,14 @@ export function isAiAnalytics(data: unknown, from: string, to: string): data is 
   const tokens = (n: unknown) => n === null || (typeof n === 'string' && /^\d{1,40}$/.test(n));
   const label = (s: unknown) => s === null || (typeof s === 'string' && s.length <= 200);
   const stamp = (s: unknown) => typeof s === 'string' && Number.isFinite(Date.parse(s));
+  const money = (n: unknown) =>
+    n === null || (typeof n === 'string' && /^\d{1,30}(?:\.\d{1,10})?$/.test(n));
   const totals = (x: Totals) =>
     !!x &&
     count(x.requests) &&
     count(x.people) &&
+    (x.costRub === undefined || money(x.costRub)) &&
+    (x.unpriced === undefined || count(x.unpriced)) &&
     count(x.failed) &&
     x.requests >= x.people &&
     x.requests >= x.failed &&
@@ -77,6 +94,22 @@ export function isAiAnalytics(data: unknown, from: string, to: string): data is 
     !stamp(d.generatedAt) ||
     !(d.journalFrom === null || stamp(d.journalFrom)) ||
     !totals(d) ||
+    (d.billing !== undefined &&
+      (!Array.isArray(d.billing) ||
+        !d.billing.every(
+          (b) =>
+            b &&
+            typeof b.kind === 'string' &&
+            money(b.costRub) &&
+            count(b.local) &&
+            count(b.unpriced) &&
+            count(b.requests) &&
+            count(b.completed) &&
+            count(b.failed) &&
+            tokens(b.input) &&
+            tokens(b.output),
+        ) ||
+        d.billing.reduce((s, b) => s + b.requests, 0) !== d.requests)) ||
     ![
       d.completed,
       d.pending,
@@ -111,7 +144,7 @@ export function isAiAnalytics(data: unknown, from: string, to: string): data is 
   const times = new Set(d.series.map((x) => x.at));
   return (
     Array.isArray(d.models) &&
-    d.models.length === Math.min(d.modelCount, 100) &&
+    d.models.length === d.modelCount &&
     d.models.every(
       (x) =>
         totals(x) &&

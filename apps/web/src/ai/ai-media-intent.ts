@@ -2,6 +2,7 @@ import { AI_IMAGE_PRESETS, type AiImageSize } from '@asa-lab/contracts';
 import { localImageSizes, type MediaOption, type MediaSettingsMap } from './ai-media-size';
 
 type Model = {
+  preferred?: boolean;
   id: string;
   kind: 'image' | '3d' | 'video' | 'audio';
   label: string;
@@ -132,6 +133,7 @@ export function mediaOrder(
   const pick =
     explicit ??
     suitable.find((m) => m.id === recent?.model) ??
+    suitable.find((m) => m.preferred) ??
     (kind === 'image' && localImages && !edit ? undefined : suitable[0]);
   if (!pick) return;
   const saved =

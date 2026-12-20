@@ -13,6 +13,7 @@ export function AdminAiTranscription({
   readonly onAccessDenied: () => void;
   readonly onDirtyChange?: (dirty: boolean) => void;
 }) {
+  const [modelDirty, setModelDirty] = useState(false);
   const [config, setConfig] = useState<AiPolzaAdminConfig | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [duration, setDuration] = useState(20);
@@ -58,9 +59,9 @@ export function AdminAiTranscription({
       daily !== config.dailySecondsLimit ||
       globalDaily !== config.globalDailySecondsLimit);
   useEffect(() => {
-    onDirtyChange?.(dirty);
+    onDirtyChange?.(dirty || modelDirty);
     return () => onDirtyChange?.(false);
-  }, [dirty, onDirtyChange]);
+  }, [dirty, modelDirty, onDirtyChange]);
   const valid =
     duration >= 5 &&
     duration <= 30 &&
@@ -134,8 +135,8 @@ export function AdminAiTranscription({
         <form className="asa-polza-form" onSubmit={(event) => void save(event)}>
           <div className="asa-polza-control-row">
             <p>
-              Модель голосового ввода выбирается в подключении Polza AI. Если в каталоге нет
-              активной выбранной модели, используется GigaAM-v3.
+              Ниже выберите одну модель для голосового ввода. Если нет активной выбранной модели,
+              используется GigaAM-v3.
             </p>
             <label className="asa-polza-switch">
               <input
@@ -222,6 +223,8 @@ export function AdminAiTranscription({
       {config ? (
         <AdminPolzaCatalog
           kind="stt"
+          connectionDirty={dirty}
+          onDirtyChange={setModelDirty}
           connected={config.apiKeyConfigured}
           onAccessDenied={onAccessDenied}
         />

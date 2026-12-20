@@ -1,6 +1,8 @@
+import { ModelPrices, type Price } from './ModelPrices';
 import { useEffect, useState } from 'react';
 import { call } from './admin-api';
 interface Model {
+  prices?: Price[] | null;
   id: string;
   upstream: string;
   label: string;
@@ -14,6 +16,7 @@ interface Model {
   media?: { source: string; limit: number } | null;
 }
 interface Catalog {
+  defaults?: Record<string, string>;
   mediaKinds?: string[];
   version: number;
   credentialCurrent: boolean;
@@ -85,7 +88,9 @@ export function AdminPolzaCatalog({
   const media = ['image', 'video', '3d', 'audio'].includes(kind);
   const [enabled, setEnabled] = useState<string[]>([]);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
-  const selectable = connection || kind === 'chat' || (media && !!catalog?.mediaKinds);
+  const selectable =
+    connection || kind === 'chat' || ((kind === 'stt' || media) && !!catalog?.mediaKinds);
+  const [defaults, setDefaults] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<string[]>([]);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
@@ -93,6 +98,15 @@ export function AdminPolzaCatalog({
   const [notice, setNotice] = useState('');
   function apply(value: Catalog) {
     setCatalog(value);
+    setDefaults(
+      Object.fromEntries(
+        Object.entries(value.defaults ?? {}).filter(([key, id]) =>
+          value.items.some(
+            (m) => m.id === id && m.kind === key && m.active && m.selected && m.media,
+          ),
+        ),
+      ),
+    );
     setEnabled(value.mediaKinds ?? []);
     setSelected(value.items.filter((m) => m.active && m.selected).map((m) => m.id));
   }
@@ -126,6 +140,7 @@ export function AdminPolzaCatalog({
             : {
                 version: catalog!.version,
                 ids: selected,
+                ...(catalog!.defaults ? { defaults } : {}),
                 ...(catalog!.mediaKinds ? { mediaKinds: enabled } : {}),
               },
         ),
@@ -160,7 +175,8 @@ export function AdminPolzaCatalog({
   );
   const dirty =
     !!catalog &&
-    (enabled.join() !== (catalog.mediaKinds ?? []).join() ||
+    (JSON.stringify(defaults) !== JSON.stringify(catalog.defaults ?? {}) ||
+      enabled.join() !== (catalog.mediaKinds ?? []).join() ||
       [...selected].sort().join() !==
         catalog.items
           .filter((m) => m.active && m.selected)
@@ -248,7 +264,35 @@ export function AdminPolzaCatalog({
                 />{' '}
                 Разрешить в чате · {GROUP_TABS[kind]}
               </label>
-              <small>Действуют тариф Polza и общий часовой лимит.</small>
+              {catalog.defaults && (
+                <label className="ai-media-default">
+                  Основная модель
+                  <select
+                    disabled={busy || connectionDirty}
+                    value={defaults[kind] ?? ''}
+                    onChange={(e) => {
+                      const id = e.currentTarget.value;
+                      setDefaults((prev) => {
+                        const next = { ...prev };
+                        if (id) next[kind] = id;
+                        else delete next[kind];
+                        return next;
+                      });
+                    }}
+                  >
+                    <option value="">Авто</option>
+                    {catalog.items
+                      .filter(
+                        (m) => m.active && m.media && m.kind === kind && selected.includes(m.id),
+                      )
+                      .map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label} · {m.upstream}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              )}
             </div>
           ) : null}
           <div className="asa-polza-catalog-filters">
@@ -278,67 +322,76 @@ export function AdminPolzaCatalog({
           ) : null}
           <div className="asa-polza-catalog-list">
             {shown.map((m) => (
-              <label key={m.id} className="asa-polza-catalog-model">
-                {selectable ? (
-                  <input
-                    type="checkbox"
-                    aria-label={(kind === 'chat' ? 'В настройки: ' : 'Выбрать: ') + m.label}
-                    checked={selected.includes(m.id)}
-                    disabled={
-                      busy ||
-                      connectionDirty ||
-                      !catalog.credentialCurrent ||
-                      (media && !!catalog.mediaKinds && !m.media && !selected.includes(m.id))
-                    }
-                    onChange={(e) => {
-                      const checked = e.currentTarget.checked;
-                      setSelected((p) => {
-                        if (kind === 'stt') {
-                          const other = p.filter((id) => !speechIds.has(id));
-                          return checked ? [...other, m.id] : other;
-                        }
-                        return checked ? [...p, m.id] : p.filter((id) => id !== m.id);
-                      });
-                    }}
-                  />
-                ) : null}
-                <span>
-                  <strong>{m.label}</strong>
-                  <small>{m.upstream}</small>
-                </span>
-                <span className="asa-polza-catalog-badges">
-                  {m.catalogMonth && /^\d{4}-\d{2}$/.test(m.catalogMonth) ? (
-                    <time dateTime={m.catalogMonth} title="Месяц по данным каталога Polza">
-                      {m.catalogMonth}
-                    </time>
-                  ) : (
-                    <span title="Провайдер не указал дату">Дата не указана</span>
-                  )}
-                  {media ? (
-                    <span>
-                      {m.media
-                        ? m.media.source === 'prompt'
-                          ? 'По тексту'
-                          : 'По изображению'
-                        : 'Параметры модели пока не поддерживаются'}
-                    </span>
-                  ) : m.vision ? (
-                    <span>Vision</span>
-                  ) : kind === 'chat' ? (
-                    <span>Текст</span>
+              <div key={m.id} className="ai-price-row">
+                <label className="asa-polza-catalog-model">
+                  {selectable ? (
+                    <input
+                      type="checkbox"
+                      aria-label={(kind === 'chat' ? 'В настройки: ' : 'Выбрать: ') + m.label}
+                      checked={selected.includes(m.id)}
+                      disabled={
+                        busy ||
+                        connectionDirty ||
+                        !catalog.credentialCurrent ||
+                        (media && !!catalog.mediaKinds && !m.media && !selected.includes(m.id))
+                      }
+                      onChange={(e) => {
+                        const checked = e.currentTarget.checked;
+                        if (!checked && defaults[kind] === m.id)
+                          setDefaults((p) => {
+                            const next = { ...p };
+                            delete next[kind];
+                            return next;
+                          });
+                        setSelected((p) => {
+                          if (kind === 'stt') {
+                            const other = p.filter((id) => !speechIds.has(id));
+                            return checked ? [...other, m.id] : other;
+                          }
+                          return checked ? [...p, m.id] : p.filter((id) => id !== m.id);
+                        });
+                      }}
+                    />
                   ) : null}
-                  {m.tools ? <span>Инструменты</span> : null}
-                  {kind === 'chat' && typeof m.maxOutputTokens === 'number' && (
-                    <span title="Предел ответа в каталоге ASA">
-                      до {m.maxOutputTokens.toLocaleString('ru-RU')} токенов
-                    </span>
-                  )}
-                  {m.id === activeSpeechModel?.id ||
-                  (kind === 'stt' && !activeSpeechModel && m.upstream === 'ai-sage/gigaam-v3') ? (
-                    <span>Модель голосового ввода</span>
-                  ) : null}
-                </span>
-              </label>
+                  <span>
+                    <strong>{m.label}</strong>
+                    <small>{m.upstream}</small>
+                  </span>
+                  <span className="asa-polza-catalog-badges">
+                    {m.catalogMonth && /^\d{4}-\d{2}$/.test(m.catalogMonth) ? (
+                      <time dateTime={m.catalogMonth} title="Месяц по данным каталога Polza">
+                        {m.catalogMonth}
+                      </time>
+                    ) : (
+                      <span title="Провайдер не указал дату">Дата не указана</span>
+                    )}
+                    {media ? (
+                      <span>
+                        {m.media
+                          ? m.media.source === 'prompt'
+                            ? 'По тексту'
+                            : 'По изображению'
+                          : 'Параметры модели пока не поддерживаются'}
+                      </span>
+                    ) : m.vision ? (
+                      <span>Vision</span>
+                    ) : kind === 'chat' ? (
+                      <span>Текст</span>
+                    ) : null}
+                    {m.tools ? <span>Инструменты</span> : null}
+                    {kind === 'chat' && typeof m.maxOutputTokens === 'number' && (
+                      <span title="Предел ответа в каталоге ASA">
+                        до {m.maxOutputTokens.toLocaleString('ru-RU')} токенов
+                      </span>
+                    )}
+                    {m.id === activeSpeechModel?.id ||
+                    (kind === 'stt' && !activeSpeechModel && m.upstream === 'ai-sage/gigaam-v3') ? (
+                      <span>Модель голосового ввода</span>
+                    ) : null}
+                  </span>
+                </label>
+                <ModelPrices prices={m.prices ?? null} />
+              </div>
             ))}
           </div>
           {selectable ? (

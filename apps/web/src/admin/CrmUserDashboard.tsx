@@ -1,3 +1,4 @@
+import { AiBilling } from './AiBilling';
 import { UsagePeriod, lastDays } from './AiUsageAnalytics';
 import { CrmInfo } from './CrmIcons';
 import { useEffect, useRef, useState } from 'react';
@@ -261,6 +262,7 @@ export function CrmUserDashboard({
           </div>
         ))}
       </dl>
+      <AiBilling items={value.billing} />
       <div className="crm-person-charts">
         <MiniChart data={value.activity} field="events" title="Действия" />
         <MiniChart data={value.activity} field="aiRequests" title="Запросы ИИ" />
