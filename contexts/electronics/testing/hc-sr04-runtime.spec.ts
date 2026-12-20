@@ -368,6 +368,37 @@ describe.each(['hc', 'ping'] as const)('%s rail-connected ultrasonic output', (k
       });
     }
 
+  it('holds an open output at its supply without sourcing load current during an echo', () => {
+    const base = measurementFixture(kind);
+    // PING uses the same wire for trigger and echo. Disconnect it after the trigger.
+    const high = highFrame(base, kind);
+    const document = parseFixture({
+      ...base,
+      connections: base.connections.filter(
+        ({ from, to }) =>
+          ![from, to].some((p) => p.componentId === 'sensor' && p.terminal === outputPin(kind)),
+      ),
+    });
+    const raw = solver.solveCircuitWithHeldArduino(
+      document,
+      high.at / 1000,
+      high.held,
+      high.hc,
+      high.ping,
+    );
+    const sensor = raw.components.find((entry) => entry.componentId === 'sensor')!;
+    expect(sensor.terminalVoltages[outputPin(kind)]).toBeCloseTo(5, 9);
+    expect(sensor.current).toBeLessThan(1e-9);
+    expect(
+      verifyCircuitQuality(document, compileCircuit(document), raw, {
+        simulationTimeMs: high.at / 1000,
+      }).passed,
+    ).toBe(true);
+    const completed = runMeasurement(document);
+    expect(completed.result.executionStatus).toBe('ready');
+    expect(completed.clock?.boards[0]?.runtime.variables.duration).toBe(0);
+  });
+
   it('preserves signed reverse current and removes every output path when unpowered', () => {
     const base = measurementFixture(kind, false, 5);
     const high = highFrame(base, kind);

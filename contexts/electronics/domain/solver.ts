@@ -3462,6 +3462,15 @@ function solveElectricalStep(
     if (first === undefined) continue;
     for (const node of nodes.slice(1)) joinIsland(first, node);
   }
+  const physicalNodeIndex = (component: SchematicComponent, terminal: Terminal): number =>
+    (preparation
+      ? preparation.terminalNodes.get(component.id)?.get(terminal)
+      : netlist.nodeOf.get(terminalKey(component.id, terminal))) as number;
+  // A driven Echo/SIG shares the reference of the rail it switches to, even
+  // with no external wire. High-impedance pins have no branch and stay separate.
+  for (const { component, terminal, rail } of ultrasonicBranches) {
+    joinIsland(physicalNodeIndex(component, terminal), physicalNodeIndex(component, rail));
+  }
   const referenceByIsland = new Map<number, number>();
   for (const source of sources) {
     const negative = netlist.nodeOf.get(
@@ -3684,10 +3693,6 @@ function solveElectricalStep(
   let finalMatrix: number[][] | null = null;
   let finalRhs: number[] | null = null;
   const maxIterations = document.simulation.maxIterations;
-  const physicalNodeIndex = (component: SchematicComponent, terminal: Terminal): number =>
-    (preparation
-      ? preparation.terminalNodes.get(component.id)?.get(terminal)
-      : netlist.nodeOf.get(terminalKey(component.id, terminal))) as number;
   const voltageFrom = (values: number[], node: number): number =>
     referenceNodes.has(node) ? 0 : (values[nodeVariables.get(node) as number] as number);
   const l298nDriveContext = {
