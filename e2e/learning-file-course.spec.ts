@@ -51,7 +51,7 @@ async function createFileDraft(editor: Locator, title: string, saveLabel = 'Со
   await editor.getByLabel('Содержание', { exact: true }).fill('Приложите файл с результатом.');
   await editor.getByRole('button', { name: saveLabel, exact: true }).click();
   await expect(
-    editor.getByText('Черновик сохранён. Публикация — отдельное действие.', { exact: true }),
+    editor.getByText('Черновик сохранён. Ученики увидят его после выдачи.', { exact: true }),
   ).toBeVisible();
 }
 
@@ -168,8 +168,7 @@ test('File answers: shared authoring, mixed Course, exact Seat uploads and froze
     ['essay', essayTitle],
     ['quiz', quizTitle],
   ] as const) {
-    await openNewAssignmentEditor(page);
-    await sharedEditor.getByLabel('Тип задания', { exact: true }).selectOption(kind);
+    await openNewAssignmentEditor(page, kind);
     await sharedEditor.getByLabel('Название задания', { exact: true }).fill(title);
     await sharedEditor.getByLabel('Содержание', { exact: true }).fill('Проверьте результат.');
     if (kind === 'quiz') {
@@ -212,12 +211,16 @@ test('File answers: shared authoring, mixed Course, exact Seat uploads and froze
   await settings.getByRole('button', { name: 'Закрыть настройки', exact: true }).click();
   await inline.getByRole('button', { name: 'Сохранить', exact: true }).click();
   await expect(
-    inline.getByText('Черновик сохранён. Публикация — отдельное действие.', { exact: true }),
+    inline.getByText('Черновик сохранён. Ученики увидят его после выдачи.', { exact: true }),
   ).toBeVisible();
 
   const reopened = await page.context().newPage();
   await openExistingAssignmentEditor(reopened, fileTitle);
-  await expect(reopened.getByLabel('Тип задания', { exact: true })).toHaveValue('file');
+  const fileType = reopened
+    .getByRole('group', { name: 'Тип задания', exact: true })
+    .getByRole('button', { name: 'Файл', exact: true });
+  await expect(fileType).toHaveAttribute('aria-pressed', 'true');
+  await expect(fileType).toBeDisabled();
   await expect(reopened.getByLabel('Содержание', { exact: true })).toHaveValue(
     'Приложите файл с результатом.',
   );

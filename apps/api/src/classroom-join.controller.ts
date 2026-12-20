@@ -110,6 +110,32 @@ interface AssignmentForSeatRow {
   } | null;
 }
 
+function isUnambiguousAssignment(row: AssignmentForSeatRow): boolean {
+  // Each assignment_view returns null for a different kind and {} for an
+  // inaccessible or ambiguous run. Never pick one of two response kinds.
+  if (row.file_assignment && row.essay_assignment) return false;
+  const response = row.file_assignment ?? row.essay_assignment;
+  return !response || !!response.activityRunId;
+}
+
+/** Keep the seat's visibility decision, including a null snapshot before opensAt.
+ * Direct responses use the same run-scoped media routes as their attempt reads.
+ */
+function directAssignmentBlocks(row: AssignmentForSeatRow): unknown[] | null | undefined {
+  const blocks = row.task_blocks?.present ? row.task_blocks.blocks : undefined;
+  const runId = (row.file_assignment ?? row.essay_assignment)?.activityRunId;
+  if (!blocks || !runId) return blocks;
+  const kind = row.file_assignment ? 'file' : 'essay';
+  const base = `/api/learning/${kind}/runs/${encodeURIComponent(runId)}/media`;
+  return blocks.map((block) => {
+    if (!block || typeof block !== 'object' || !('type' in block)) return block;
+    if (block.type !== 'image' && block.type !== 'file') return block;
+    const hash = 'contentHash' in block && block.contentHash;
+    if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) return block;
+    return { ...block, src: `${base}/${block.type}/${hash}` };
+  });
+}
+
 type CanonicalProjectionMap = Map<string, CanonicalLearningProjection>;
 type CourseParticipationMap = Map<string, CourseParticipationProof>;
 type CourseRunProjectionMap = Map<string, CanonicalLearningProjection | null>;
@@ -1358,10 +1384,7 @@ export class ClassroomJoinController {
           const value = canonicalVisibility.get(`${row.seat_id}:${row.id}`);
           return value === undefined || value;
         })
-        .filter((row) => {
-          const response = row.file_assignment ?? row.essay_assignment;
-          return !response || response.activityRunId;
-        })
+        .filter(isUnambiguousAssignment)
         .map((row) => {
           const response = row.file_assignment ?? row.essay_assignment;
           const responseRunId = response?.activityRunId;
@@ -1392,11 +1415,7 @@ export class ClassroomJoinController {
               : row.task_blocks?.present && row.task_blocks.blocks === null
                 ? null
                 : row.goal,
-            blocks: exact?.blocksSnapshotPresent
-              ? exact.blocks
-              : row.task_blocks?.present
-                ? row.task_blocks.blocks
-                : undefined,
+            blocks: exact?.blocksSnapshotPresent ? exact.blocks : directAssignmentBlocks(row),
             ...(responseRunId
               ? {
                   activityKind: row.file_assignment ? ('file' as const) : ('essay' as const),
@@ -1658,10 +1677,7 @@ export class ClassroomJoinController {
     return {
       items: (result.rows as AssignmentForSeatRow[])
         .filter((row) => canonicalVisibility.get(row.id) !== false)
-        .filter((row) => {
-          const response = row.file_assignment ?? row.essay_assignment;
-          return !response || response.activityRunId;
-        })
+        .filter(isUnambiguousAssignment)
         .map((row) => {
           const response = row.file_assignment ?? row.essay_assignment;
           const responseRunId = response?.activityRunId;
@@ -1693,11 +1709,7 @@ export class ClassroomJoinController {
               : row.task_blocks?.present && row.task_blocks.blocks === null
                 ? null
                 : row.goal,
-            blocks: exact?.blocksSnapshotPresent
-              ? exact.blocks
-              : row.task_blocks?.present
-                ? row.task_blocks.blocks
-                : undefined,
+            blocks: exact?.blocksSnapshotPresent ? exact.blocks : directAssignmentBlocks(row),
             ...(responseRunId
               ? {
                   activityKind: row.file_assignment ? ('file' as const) : ('essay' as const),

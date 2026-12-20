@@ -739,6 +739,11 @@ const upgradeArtifacts = [
     '0372_robotics_evidence.sql',
     '0251f09f1f5ca196dd5f9afa165caa9c208eceaf9b1796c016676284074b2057',
   ],
+  [
+    '0373',
+    '0373_study_material_version.sql',
+    '255b02922486b529923d9738ed6e66f45110dab88a407b8b5b3d8f49a36e7c2b',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;

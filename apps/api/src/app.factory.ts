@@ -78,6 +78,9 @@ const SECURITY_HEADERS = {
     "default-src 'self'",
     "base-uri 'self'",
     "object-src 'none'",
+    // Match lessonVideoSource's two player paths. Other provider pages and
+    // external scripts, images and connections keep their existing restrictions.
+    "frame-src 'self' https://rutube.ru/play/embed/ https://vkvideo.ru/video_ext.php",
     "frame-ancestors 'none'",
     "form-action 'self'",
     "script-src 'self' https://st.max.ru",

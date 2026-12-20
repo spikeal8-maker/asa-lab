@@ -4,6 +4,7 @@ import { api } from '../api';
 export interface AssignmentDraft {
   readonly id: string;
   readonly revision: number;
+  readonly materialOnly?: boolean;
   readonly title: string;
   readonly instructions: string | null;
 }

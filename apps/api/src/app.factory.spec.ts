@@ -451,6 +451,12 @@ describe('API application factory', () => {
       expect(live.json()).toEqual({ status: 'live' });
       expect(live.headers['x-request-id']).toBeTruthy();
       expect(live.headers['content-security-policy']).toContain("frame-ancestors 'none'");
+      const policy = String(live.headers['content-security-policy']).split('; ');
+      expect(policy.filter((directive) => directive.startsWith('frame-src '))).toEqual([
+        "frame-src 'self' https://rutube.ru/play/embed/ https://vkvideo.ru/video_ext.php",
+      ]);
+      expect(policy).toContain("object-src 'none'");
+      expect(policy).toContain("img-src 'self' data: blob:");
       expect(live.headers['content-security-policy']).toContain(
         "script-src 'self' https://st.max.ru",
       );

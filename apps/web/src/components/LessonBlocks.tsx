@@ -1,7 +1,9 @@
 import { useRef, useState, type ReactNode } from 'react';
 import type { LessonBlock } from '../api';
 import { lessonVideoSource } from '../learning/lesson-video';
+import { taskHtmlSource } from '../learning/task-html';
 import { ExternalLessonVideo, LocalLessonVideo, LessonVideoBlockContext } from './LessonVideo';
+import { TaskHtmlPreview } from './TaskHtmlPreview';
 import './lesson-blocks.css';
 
 function visibleBlocks(
@@ -186,6 +188,8 @@ export function LessonBlocks({
     <div className={compact ? 'lesson-blocks is-compact' : 'lesson-blocks'}>
       {content.map((block) => {
         if (block.type === 'paragraph') {
+          const source = blocks.length ? taskHtmlSource(block.text) : null;
+          if (source !== null) return <TaskHtmlPreview key={block.id} source={source} />;
           return <p key={block.id}>{block.text}</p>;
         }
         if (block.type === 'heading') {

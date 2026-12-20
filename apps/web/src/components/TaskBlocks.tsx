@@ -3,14 +3,21 @@ import { createPortal } from 'react-dom';
 import type { SafeTaskBlock } from '../api';
 import { TaskImageReferenceWindow } from './TaskImageReferenceWindow';
 import { lessonVideoSource } from '../learning/lesson-video';
+import { isTaskImageLink, taskHtmlSource } from '../learning/task-html';
 import { ExternalLessonVideo, LocalLessonVideo, LessonVideoBlockContext } from './LessonVideo';
 import { LessonPdfPreview } from './LessonAttachmentPreview';
+import { TaskHtmlPreview } from './TaskHtmlPreview';
 import './task-blocks.css';
 
 function safeHref(value: string): string | null {
   try {
     const url = new URL(value);
-    return ['http:', 'https:'].includes(url.protocol) && url.hostname ? url.href : null;
+    return ['http:', 'https:'].includes(url.protocol) &&
+      url.hostname &&
+      !url.username &&
+      !url.password
+      ? url.href
+      : null;
   } catch {
     return null;
   }
@@ -25,13 +32,16 @@ function catalogueMedia(value: string | undefined): value is string {
   );
 }
 
-function essayMedia(value: string | undefined, role: 'image' | 'file'): value is string {
-  return (
-    typeof value === 'string' &&
-    new RegExp('^/api/learning/essay/runs/[0-9a-f-]{36}/media/' + role + '/[0-9a-f]{64}$').test(
-      value,
-    )
-  );
+function runMedia(
+  value: string | undefined,
+  role: 'image' | 'file',
+  hash: string,
+): value is string {
+  const match =
+    /^\/api\/learning\/(?:essay|file)\/runs\/[0-9a-f-]{36}\/media\/(image|file)\/([0-9a-f]{64})$/.exec(
+      value ?? '',
+    );
+  return match?.[1] === role && match[2] === hash;
 }
 
 export interface TaskImageSelection {
@@ -72,7 +82,7 @@ function TaskFile({
     block.src?.startsWith('/api/learning/activities/') === true ||
     block.src?.startsWith('/api/class-join/course-runs/') === true ||
     catalogueMedia(block.src) ||
-    essayMedia(block.src, 'file')
+    runMedia(block.src, 'file', block.contentHash)
       ? block.src
       : `/api/assignments/task-files/${encodeURIComponent(block.contentHash)}`;
   useEffect(() => setUnavailable(false), [src]);
@@ -105,6 +115,7 @@ function TaskFile({
   }
   return (
     <div className="task-block-file">
+      <span className="task-block-file-type">{extension.toUpperCase()}</span>
       <span className="task-block-file-name">{block.name}</span>
       {extension === 'mp4' || extension === 'mp3' || extension === 'wav' ? (
         <div className="course-inline-media">
@@ -136,7 +147,6 @@ function TaskFile({
           )}
         </div>
       ) : null}
-      <span className="account-hint">{extension.toUpperCase()}</span>
       <button
         type="button"
         disabled={loading}
@@ -171,6 +181,7 @@ function TaskImage({
   readonly onPinImage?: ((image: TaskImageSelection) => void) | undefined;
 }) {
   const [unavailable, setUnavailable] = useState(false);
+  const [original, setOriginal] = useState(false);
   const [zoomed, setZoomed] = useState(false);
   const [actualSize, setActualSize] = useState(false);
   const [pinned, setPinned] = useState(false);
@@ -180,12 +191,13 @@ function TaskImage({
     block.src?.startsWith('/api/learning/activities/') === true ||
     block.src?.startsWith('/api/class-join/course-runs/') === true ||
     catalogueMedia(block.src) ||
-    essayMedia(block.src, 'image')
+    runMedia(block.src, 'image', block.contentHash)
       ? block.src
       : `/api/assignments/task-images/${encodeURIComponent(block.contentHash)}`;
   const preview = (width: number) => src + (src.includes('?') ? '&' : '?') + 'preview=' + width;
   useEffect(() => {
     setUnavailable(false);
+    setOriginal(false);
     setZoomed(false);
     setActualSize(false);
     setPinned(false);
@@ -215,7 +227,18 @@ function TaskImage({
   return (
     <figure className="task-block-image">
       {unavailable ? (
-        <p role="alert">Изображение задания недоступно. Обновите задание и попробуйте снова.</p>
+        <div className="task-block-image-actions">
+          <p role="alert">Изображение задания недоступно.</p>
+          <button
+            type="button"
+            onClick={() => {
+              setOriginal(true);
+              setUnavailable(false);
+            }}
+          >
+            Попробовать снова
+          </button>
+        </div>
       ) : (
         <>
           <button
@@ -226,8 +249,8 @@ function TaskImage({
             onClick={() => setZoomed(true)}
           >
             <picture>
-              <source media="(max-width: 600px)" srcSet={preview(640)} />
-              <source srcSet={preview(1280)} />
+              {!original && <source media="(max-width: 600px)" srcSet={preview(640)} />}
+              {!original && <source srcSet={preview(1280)} />}
               <img
                 src={src}
                 alt={block.alt}
@@ -236,19 +259,35 @@ function TaskImage({
                 onError={imageUnavailable}
               />
             </picture>
+            <span aria-hidden="true" className="task-block-zoom-label">
+              <svg
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <circle cx="10" cy="10" r="7" />
+                <path d="m15 15 6 6M7 10h6M10 7v6" />
+              </svg>
+              Увеличить
+            </span>
           </button>
-          <div className="task-block-image-actions">
-            <button
-              type="button"
-              aria-label={`Закрепить изображение: ${block.alt}`}
-              onClick={() => (onPinImage ? onPinImage({ src, alt: block.alt }) : setPinned(true))}
-            >
-              Закрепить рядом
-            </button>
-          </div>
         </>
       )}
-      <figcaption>{block.alt}</figcaption>
+      <figcaption className="task-block-image-actions">
+        <span>{block.alt}</span>
+        {!unavailable && (
+          <button
+            type="button"
+            aria-label={`Закрепить изображение: ${block.alt}`}
+            onClick={() => (onPinImage ? onPinImage({ src, alt: block.alt }) : setPinned(true))}
+          >
+            Закрепить рядом
+          </button>
+        )}
+      </figcaption>
       {zoomed && !unavailable
         ? createPortal(
             <div
@@ -296,7 +335,7 @@ function TaskImage({
   );
 }
 
-/** Render ordered safe task blocks without interpreting author text as HTML. */
+/** Ordinary text stays text. A whole HTML block uses only the sandboxed static preview. */
 export function TaskBlocks({
   blocks,
   onPinImage,
@@ -325,12 +364,16 @@ export function TaskBlocks({
               {block.text}
             </h3>
           );
-        if (block.type === 'paragraph')
-          return (
+        if (block.type === 'paragraph') {
+          const source = taskHtmlSource(block.text);
+          return source !== null ? (
+            <TaskHtmlPreview key={index} source={source} />
+          ) : (
             <p key={index} className="task-block-paragraph">
               {block.text}
             </p>
           );
+        }
         if (block.type === 'callout')
           return (
             <aside key={index} className="task-block-callout">
@@ -362,7 +405,9 @@ export function TaskBlocks({
             <p key={index} className="task-block-link">
               {href ? (
                 <a href={href} target="_blank" rel="noopener noreferrer">
-                  {block.text}
+                  <span>{block.text}</span>
+                  {isTaskImageLink(href) ? <small>Открыть изображение</small> : null}
+                  <span aria-hidden="true">↗</span>
                 </a>
               ) : (
                 block.text

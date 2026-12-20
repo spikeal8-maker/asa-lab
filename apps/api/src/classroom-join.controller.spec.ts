@@ -2121,6 +2121,71 @@ describe('E1-FIX-11D4b learner course Activity occurrences', () => {
   });
 });
 
+describe('direct assignment media', () => {
+  it.each(['essay', 'file'] as const)(
+    'returns only authorized %s run media for account and seat, preserving hidden blocks',
+    async (kind) => {
+      const runId = '11111111-1111-4111-8111-111111111111';
+      const image = { type: 'image', alt: 'Схема', contentHash: 'a'.repeat(64) };
+      const text = { type: 'paragraph', text: 'Посмотрите видео' };
+      const file = { type: 'file', name: 'Урок.mp4', contentHash: 'b'.repeat(64) };
+      const response = { activityRunId: runId };
+      const assignment = {
+        id: 'assignment-id',
+        seat_id: 'seat-id',
+        [kind + '_assignment']: response,
+        task_blocks: { present: true, blocks: [image, text, file] },
+      };
+      const query = vi.fn(async (sql: string) => {
+        if (sql.includes('classroom_student_session_context'))
+          return { rows: [{ seat_id: 'seat-id' }] };
+        if (sql.includes('classroom_assignments_for_'))
+          return {
+            rows: [
+              assignment,
+              { ...assignment, id: 'locked', task_blocks: { present: true, blocks: null } },
+              {
+                ...assignment,
+                id: 'ambiguous',
+                essay_assignment: response,
+                file_assignment: response,
+              },
+              { ...assignment, id: 'denied', [kind + '_assignment']: {} },
+            ],
+          };
+        return { rows: [] };
+      });
+      const activeContext = {
+        resolve: vi.fn(async () => ({ accountId: 'account-id', principalId: 'account-principal' })),
+      } as unknown as ActiveContextUseCase;
+      const controller = new ClassroomJoinController(
+        { query } as unknown as pg.Pool,
+        activeContext,
+      );
+      const account = request('203.0.113.40');
+      account.cookies['asa_session'] = 'account-session';
+      const base = `/api/learning/${kind}/runs/${runId}/media`;
+      for (const result of [
+        await controller.assignments(seatRequest()),
+        await controller.accountAssignments(account),
+      ]) {
+        expect(result.items).toMatchObject([
+          {
+            id: assignment.id,
+            activityKind: kind,
+            blocks: [
+              { ...image, src: base + '/image/' + image.contentHash },
+              text,
+              { ...file, src: base + '/file/' + file.contentHash },
+            ],
+          },
+          { id: 'locked', blocks: null },
+        ]);
+      }
+    },
+  );
+});
+
 describe('direct File assignment list', () => {
   it('uses the exact File Run projection for both learner identities without inventing a project', async () => {
     const seatId = 'seat-id';

@@ -375,10 +375,15 @@ test('learner starts the real project editor and submits one immutable attempt',
   await page.getByRole('button', { name: 'Создать новое задание', exact: true }).click();
   const author = page.getByRole('dialog', { name: 'Новое задание класса' });
   expect(await author.evaluate((dialog) => dialog.scrollWidth <= dialog.clientWidth)).toBe(true);
-  await expect(author.getByRole('group', { name: 'Действия задания' })).toHaveCSS(
-    'display',
-    'flex',
-  );
+  const actions = author.getByRole('group', { name: 'Действия задания' });
+  await expect(actions).toHaveCSS('display', 'grid');
+  for (const name of ['Сохранить черновик', 'Как видит ученик', 'К выдаче']) {
+    const control = actions.getByRole('button', { name, exact: true });
+    await expect(control).toBeVisible();
+    const bounds = (await control.boundingBox())!;
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+  }
   await author.getByLabel('Название задания', { exact: true }).fill(title);
   await author.getByLabel('Среда задания', { exact: true }).selectOption('electronics');
   await author.getByRole('textbox', { name: 'Содержание' }).fill('Соберите цепь со светодиодом.');

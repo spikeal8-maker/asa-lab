@@ -23,19 +23,33 @@ export async function issueStudyMaterial(
   const shape = checkBodyShape(raw, [
     'title',
     'instructions',
+    'materialVersionId',
     'learnerIds',
     'dueAt',
     'requestKey',
     'timeZone',
   ]);
   if (!shape.ok) reject('validation_error', 'Проверьте поля материала.');
-  const { title, instructions, learnerIds, dueAt, requestKey, timeZone } = shape.body;
+  const {
+    title,
+    instructions = '',
+    materialVersionId,
+    learnerIds,
+    dueAt,
+    requestKey,
+    timeZone,
+  } = shape.body;
+  if (
+    materialVersionId !== undefined &&
+    (typeof materialVersionId !== 'string' || !uuid.test(materialVersionId))
+  )
+    reject('validation_error', 'Выберите опубликованную версию материала.');
   if (
     typeof title !== 'string' ||
     !title.trim() ||
     title.length > 160 ||
     typeof instructions !== 'string' ||
-    !instructions.trim() ||
+    (materialVersionId === undefined && !instructions.trim()) ||
     instructions.length > 6000 ||
     typeof requestKey !== 'string' ||
     !/^[a-zA-Z0-9._:-]{8,64}$/.test(requestKey) ||
@@ -52,8 +66,10 @@ export async function issueStudyMaterial(
   ) {
     reject('validation_error', 'Проверьте название, текст, срок и получателей материала.');
   }
+  if (materialVersionId !== undefined && instructions.trim())
+    reject('validation_error', 'Включите текст в опубликованную версию материала.');
   const { rows } = await pool.query(
-    'SELECT * FROM issue_study_material($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+    'SELECT * FROM issue_study_material($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
     [
       context.principalId,
       context.tenantId,
@@ -64,9 +80,16 @@ export async function issueStudyMaterial(
       dueAt ? new Date(dueAt) : null,
       timeZone,
       requestKey,
+      materialVersionId ?? null,
     ],
   );
   const row = rows[0];
+  if (row?.result_code === 'material_unavailable')
+    reject(
+      'material_unavailable',
+      'Версия материала недоступна. Выберите свой опубликованный материал.',
+      409,
+    );
   if (!row?.run_id)
     reject(
       row?.result_code ?? 'delivery_failed',
