@@ -928,6 +928,7 @@ it('discovers new speech models in the background and keeps recordings scoped to
   const catalog = [
     {
       id: 'demo/tts',
+      top_provider: { pricing: { currency: 'RUB', tts_per_million_characters: '345.00' } },
       name: 'Voice',
       type: 'tts',
       architecture: { input_modalities: ['text'], output_modalities: ['audio'] },
@@ -941,6 +942,7 @@ it('discovers new speech models in the background and keeps recordings scoped to
     expect(JSON.parse(String(options?.body))).toMatchObject({ model: 'demo/tts', async: false });
     return Response.json({
       status: 'completed',
+      usage: { cost_rub: 0.073, input_tokens: 5, output_tokens: 12 },
       data: [{ type: 'audio', content_type: 'audio/mpeg', b64_json: bytes.toString('base64') }],
     });
   });
@@ -955,6 +957,7 @@ it('discovers new speech models in the background and keeps recordings scoped to
   const initial = await service.refreshCatalog(admin);
   const selected = await service.selectModels(admin, {
     ids: ['polza/demo/tts'],
+    defaults: { audio: 'polza/demo/tts' },
     version: initial.version,
     mediaKinds: ['audio'],
   });
@@ -962,12 +965,25 @@ it('discovers new speech models in the background and keeps recordings scoped to
     "UPDATE ai_generation_policy SET catalog_refresh_hours=6; UPDATE ai_polza_catalog_state SET checked_at=now()-interval '7 hours'; UPDATE ai_assistant_config SET paid_operations_per_hour=1000;",
   );
   catalog[0]!.name = 'Changed';
+  catalog[0]!.top_provider.pricing.tts_per_million_characters = '501.01';
   catalog.push({ ...catalog[0]!, id: 'demo/new', name: 'New' });
   await service.discoverIfDue();
   await service.discoverIfDue();
   const current = await service.catalog(admin);
   expect(fetchModels).toHaveBeenCalledTimes(2);
   expect(current.version).toBe(selected.version + 1);
+  expect(current.defaults).toEqual({ audio: 'polza/demo/tts' });
+  expect(current.items.find((m) => m.id === 'polza/demo/tts')?.prices).toEqual([
+    { unit: 'tts_per_million_characters', rub: 501.01, conditions: [] },
+  ]);
+  await expect(
+    service.selectModels(admin, {
+      version: current.version,
+      defaults: { video: 'polza/demo/tts' },
+      ids: ['polza/demo/tts'],
+      mediaKinds: ['audio'],
+    }),
+  ).rejects.toBeDefined();
   expect(current.items).toContainEqual(
     expect.objectContaining({ id: 'polza/demo/tts', label: 'Voice', selected: true }),
   );
@@ -984,6 +1000,30 @@ it('discovers new speech models in the background and keeps recordings scoped to
     prompt: 'Звук',
   });
   expect(history[0]).toMatchObject({ status: 'completed', kind: 'audio' });
+  expect(models[0]).toMatchObject({ preferred: true });
+  expect(JSON.stringify([models, history])).not.toMatch(/prices|costRub|501\.01|0\.073/);
+  const receipts = (
+    await db.query<{ request_id: string; cost_rub: string }>(
+      'select request_id,cost_rub from ai_report_journal where source_id=$1',
+      [requestId],
+    )
+  ).rows;
+  expect(receipts).toHaveLength(1);
+  expect(Number(receipts[0]?.cost_rub)).toBe(0.073);
+  expect(
+    (
+      await db.query(
+        "select crm_ai_recording($1,'account',(select account_id from principals where id=$2),$3,'audio') AS bytes",
+        [admin, owner, receipts[0]?.request_id],
+      )
+    ).rows[0],
+  ).toMatchObject({ bytes: new Uint8Array(bytes) });
+  await expect(
+    db.query(
+      "select crm_ai_recording($1,'account',(select account_id from principals where id=$2),$3,'audio')",
+      [stranger, owner, receipts[0]?.request_id],
+    ),
+  ).rejects.toThrow(/CRM_DENIED/);
   expect(JSON.stringify(history)).not.toContain(bytes.toString('base64'));
   expect(await service.recording(owner, thread, requestId)).toEqual({
     mime: 'audio/mpeg',

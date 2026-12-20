@@ -387,6 +387,9 @@ export function addNativeUsage(
       first?.outputTokens == null || second?.outputTokens == null
         ? null
         : first.outputTokens + second.outputTokens,
+    ...(first?.costRub != null && second?.costRub != null
+      ? { costRub: Number((first.costRub + second.costRub).toFixed(10)) }
+      : {}),
     actualModel: second?.actualModel ?? first?.actualModel ?? null,
   };
 }

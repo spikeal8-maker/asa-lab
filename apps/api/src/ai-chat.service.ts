@@ -376,6 +376,7 @@ export class AiChatService {
       return {
         kind: m.kind,
         name: m.label,
+        ...(m.preferred ? { default: true } : {}),
         source:
           m.source === 'prompt'
             ? 'описание'

@@ -1,3 +1,4 @@
+import { rubles, operationNames } from './AiBilling';
 import { CrmSavedFile } from './CrmSavedFile';
 import { aiDiagnosticMessage } from './ai-error-message';
 import { CrmIcon, CrmInfo, CrmAvatar } from './CrmIcons';
@@ -85,7 +86,13 @@ function Detail({ item, denied }: { item: CrmRequest; denied: () => void }) {
           <p>{value.answer}</p>
         </section>
       ) : null}
-      {!value.question && !value.answer && !value.imageState && !value.files?.length ? (
+      {item.operation === 'stt' ? (
+        <p>Аудиозапись и расшифровка голосового ввода не хранятся.</p>
+      ) : !value.question &&
+        !value.answer &&
+        !value.media &&
+        !value.imageState &&
+        !value.files?.length ? (
         <p>Содержимое не сохранилось. В журнале остались сведения о запросе.</p>
       ) : null}
       {value.imageState ? (
@@ -106,6 +113,42 @@ function Detail({ item, denied }: { item: CrmRequest; denied: () => void }) {
           />
         )
       ) : null}
+      {value.media && (
+        <section className="crq-media">
+          <strong>{operationNames[value.media.kind]}</strong>
+          {value.media.kind === 'image' && value.media.url ? (
+            <img
+              src={value.media.url}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              alt="Изображение ИИ"
+            />
+          ) : null}
+          {value.media.kind === 'video' && value.media.url ? (
+            <video controls preload="none" src={value.media.url} />
+          ) : null}
+          {value.media.kind === 'audio' && (value.media.recording || value.media.url) ? (
+            <audio
+              controls
+              preload="none"
+              src={value.media.recording ? crmRequestPath(item) + '/recording' : value.media.url!}
+            />
+          ) : null}
+          {value.media.kind === '3d' && value.media.preview ? (
+            <img
+              src={value.media.preview}
+              alt="Предпросмотр 3D-модели"
+              referrerPolicy="no-referrer"
+              loading="lazy"
+            />
+          ) : null}
+          {value.media.url ? (
+            <a href={value.media.url} target="_blank" rel="noopener noreferrer">
+              Открыть результат ↗
+            </a>
+          ) : null}
+        </section>
+      )}
       {value.files?.length ? (
         <div className="crq-files">
           {value.files.map((file) => (
@@ -123,6 +166,7 @@ function Detail({ item, denied }: { item: CrmRequest; denied: () => void }) {
         {item.durationMs !== null && (
           <span>{(item.durationMs / 1000).toLocaleString('ru-RU')} с</span>
         )}
+        {item.costRub != null && <b>{rubles(item.costRub)}</b>}
         <CrmInfo title="Подробности запроса">
           <p>Провайдер · {item.provider ?? '—'}</p>
           <p>Запрошена модель · {item.model ?? '—'}</p>
@@ -146,9 +190,14 @@ type Props = {
   model?: string;
   fallback?: ReactNode;
   compact?: boolean;
+  onDenied?: () => void;
 };
 export function CrmRequests(props: Props) {
-  const platform = useContext(PlatformCrm);
+  const platform =
+    useContext(PlatformCrm) ??
+    (props.subject?.kind === 'student' && props.subject.classroomId && props.onDenied
+      ? { denied: props.onDenied, renderUser: () => null }
+      : null);
   if (!platform) return <>{props.fallback}</>;
   return (
     <Feed
@@ -270,13 +319,9 @@ function Feed({
       {items.slice(0, compact ? 1 : limit).map((item) => {
         const key = item.kind + item.targetId + item.id;
         const operation =
-          item.operation === 'image'
-            ? 'Изображение'
-            : item.operation === 'regeneration'
-              ? 'Повтор ответа'
-              : item.image
-                ? 'Чат с изображением'
-                : 'Чат';
+          item.image && item.operation === 'chat'
+            ? 'Чат с изображением'
+            : (operationNames[item.operation ?? 'chat'] ?? 'Запрос');
         return (
           <article className={'crq-item' + (kind ? ' single' : '')} key={key}>
             {!kind ? (
@@ -286,7 +331,7 @@ function Feed({
                 onClick={() => open(item)}
                 aria-label={'Открыть карточку: ' + item.name}
               >
-                <CrmAvatar id={item.targetId} />
+                <CrmAvatar id={item.targetId} kind={item.kind} />
                 <span>
                   <strong>{item.name}</strong>
                   <small>
@@ -317,7 +362,18 @@ function Feed({
                   <time dateTime={item.at} title="По Москве">
                     {when(item.at)}
                   </time>
-                  {!compact && item.model && <span>{item.model}</span>}
+                  {!compact && (
+                    <>
+                      <span>{operation}</span>
+                      <span>{item.model}</span>
+                      {(item.input != null || item.output != null) && (
+                        <span title="Вход → выход, токены">
+                          {count(item.input)} → {count(item.output)}
+                        </span>
+                      )}
+                      {item.costRub != null && <b>{rubles(item.costRub)}</b>}
+                    </>
+                  )}
                 </small>
               </span>
               <span className="cp-state" data-state={item.state}>
@@ -363,7 +419,12 @@ function Feed({
         </footer>
       ) : null}
       {person ? (
-        <CrmUserDialog avatarId={person.targetId} title={person.name} onClose={close}>
+        <CrmUserDialog
+          avatarId={person.targetId}
+          avatarKind={person.kind}
+          title={person.name}
+          onClose={close}
+        >
           {platform.renderUser(person, close)}
         </CrmUserDialog>
       ) : null}

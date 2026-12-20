@@ -1,3 +1,5 @@
+import { polzaReceipt } from './ai-polza-prices.js';
+import { providerTokenCount } from './ai-provider-usage.js';
 import { publicWebUrl } from './ai-web-search-provider.js';
 import type { PolzaModel } from './ai-polza-catalog.js';
 
@@ -226,6 +228,9 @@ export function soundMime(bytes: Buffer) {
   return undefined;
 }
 export type MediaOutcome = {
+  costRub?: number;
+  inputTokens?: number;
+  outputTokens?: number;
   recording?: Buffer;
   status: 'processing' | 'completed' | 'failed' | 'unknown';
   remoteId?: string;
@@ -238,8 +243,16 @@ export function mediaResult(raw: unknown, kind: MediaKind, expected?: string): M
   const item = record(raw);
   const id = typeof item.id === 'string' && opaque.test(item.id) ? item.id : undefined;
   if (expected && item.id !== undefined && id !== expected) throw new Error('MEDIA_RESPONSE_ID');
+  const usage = record(item.usage);
+  const inputTokens = providerTokenCount(usage.input_tokens),
+    outputTokens = providerTokenCount(usage.output_tokens);
+  const receipt = {
+    ...polzaReceipt(item),
+    ...(inputTokens !== null ? { inputTokens } : {}),
+    ...(outputTokens !== null ? { outputTokens } : {}),
+  };
   if (['failed', 'cancelled', 'canceled', 'error'].includes(String(item.status)))
-    return { status: 'failed', reason: 'Модель не завершила генерацию.' };
+    return { ...receipt, status: 'failed', reason: 'Модель не завершила генерацию.' };
   const data = record(Array.isArray(item.data) ? item.data[0] : item.data);
   if (
     kind === 'audio' &&
@@ -257,7 +270,7 @@ export function mediaResult(raw: unknown, kind: MediaKind, expected?: string): M
         soundMime(recording) &&
         recording.toString('base64') === encoded
       )
-        return { status: 'completed', recording };
+        return { ...receipt, status: 'completed', recording };
     }
   }
   const output = record(data.output);
@@ -294,7 +307,7 @@ export function mediaResult(raw: unknown, kind: MediaKind, expected?: string): M
     const preview = publicWebUrl(
       data.preview_url ?? data.thumbnail_url ?? record(data.preview).url,
     );
-    return { status: 'completed', url, ...(preview ? { preview } : {}) };
+    return { ...receipt, status: 'completed', url, ...(preview ? { preview } : {}) };
   }
   if (
     (expected || id) &&
@@ -302,7 +315,7 @@ export function mediaResult(raw: unknown, kind: MediaKind, expected?: string): M
       item.status as string | undefined,
     )
   )
-    return { status: 'processing', remoteId: (expected || id)! };
+    return { ...receipt, status: 'processing', remoteId: (expected || id)! };
   throw new Error('MEDIA_RESPONSE_INVALID');
 }
 export async function mediaCall(

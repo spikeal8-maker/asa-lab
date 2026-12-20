@@ -104,6 +104,7 @@ const schoolPendingFiles = [
   '0370_lesson_study.sql',
   '0371_learning_game_evidence.sql',
   '0372_robotics_evidence.sql',
+  '0373_ai_generation_accounting.sql',
 ];
 // Published canonical SQL and the unchanged, renumbered unreleased queue SQL.
 // Normalize checkout line endings only; never permit an alternate DB checksum.
@@ -537,7 +538,14 @@ describe.skipIf(process.env.ASA_IMAGE_QUEUE_TEST !== '1')(
     });
 
     it('upgrades exact 0340 to 0341 preserving admitted and unknown jobs, native intent, quotas, endpoint and every published checksum', async () => {
-      expect(profileUpgradeAfter).toEqual(profileUpgradeBefore);
+      // 0373 adds one receipt field. Old jobs must keep every prior value and
+      // cannot acquire a price retroactively, including a fabricated zero.
+      const before = profileUpgradeBefore as { usage: Record<string, unknown>[] };
+      expect(before.usage.length).toBeGreaterThan(0);
+      expect(profileUpgradeAfter).toEqual({
+        ...before,
+        usage: before.usage.map((row) => ({ ...row, cost_rub: null })),
+      });
       expect(profileLedgerAfter).toEqual(profileLedgerBefore);
       expect(
         (profileUpgradeBefore as { jobs: { state: string }[] }).jobs.map((job) => job.state),

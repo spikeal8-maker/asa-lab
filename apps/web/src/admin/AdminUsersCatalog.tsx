@@ -1,3 +1,4 @@
+import { rubles } from './AiBilling';
 import { aiPeriodValid, aiModelValid, moscowDateKey } from '@asa-lab/contracts';
 import './ai-analytics.css';
 import { useState, useRef, useCallback, useEffect, type ReactNode, type FormEvent } from 'react';
@@ -132,13 +133,20 @@ export function UserSummary({ user, self = false }: { user: AdminCatalogUser; se
   return (
     <>
       <span className="cp-who">
-        <CrmAvatar id={user.id} />
+        <CrmAvatar id={user.id} kind={user.kind} />
         <span>
           <strong title={user.displayName}>
             {user.displayName}
             {self ? ' (вы)' : ''}
           </strong>
           <small title={contact}>{contact}</small>
+          {user.aiCharge && (
+            <small className="crm-ai-cost" title="Запросы · вход → выход в токенах · расходы">
+              ИИ · {user.aiRequests ?? '—'} · {user.aiInputTokens ?? '—'} →{' '}
+              {user.aiOutputTokens ?? '—'} · {rubles(user.aiCharge.costRub)}
+              {user.aiCharge.unpriced > 0 && user.aiCharge.costRub !== null ? '*' : ''}
+            </small>
+          )}
         </span>
       </span>
       <span className="cp-role">{role}</span>

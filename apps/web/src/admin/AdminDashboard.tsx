@@ -1,3 +1,4 @@
+import { AiBilling } from './AiBilling';
 import { adminDashboardDateBounds, moscowDateKey } from '@asa-lab/contracts';
 import { adminDashboardApi } from './admin-dashboard-api';
 import { AdminEmailSettings } from './AdminEmailSettings';
@@ -948,7 +949,10 @@ function DashboardContent({
       />
       {canReadErrors ? <ErrorsChart dashboard={dashboard} points={points} {...axes} /> : null}
       {dashboard.aiUsage ? (
-        <AiUsageChart usage={dashboard.aiUsage} points={points} {...axes} />
+        <>
+          <AiUsageChart usage={dashboard.aiUsage} points={points} {...axes} />
+          <AiBilling items={dashboard.aiUsage.billing} />
+        </>
       ) : null}
       <ModuleChart
         title="Учебные инструменты"

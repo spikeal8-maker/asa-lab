@@ -1,3 +1,4 @@
+import { AiBilling, knownCost, rubles, operationNames } from './AiBilling';
 import { CrmInfo } from './CrmIcons';
 import { useState } from 'react';
 import { aiModelValid, aiPeriodValid, moscowDateKey, type AiAnalytics } from '@asa-lab/contracts';
@@ -75,7 +76,18 @@ const color = (i: number) => colors[i] ?? 'hsl(' + ((i * 137.508) % 360) + ' 62%
 const number = (n: string | number | null) => (n === null ? '—' : fmt(String(n)));
 const compact = new Intl.NumberFormat('ru-RU', { notation: 'compact', maximumFractionDigits: 1 });
 type Line = { total: string | number | null; label: string; values: (string | number | null)[] };
-function Chart({ title, data, lines }: { title: string; data: AiAnalytics; lines: Line[] }) {
+function Chart({
+  title,
+  data,
+  lines,
+  money = false,
+}: {
+  title: string;
+  data: AiAnalytics;
+  lines: Line[];
+  money?: boolean;
+}) {
+  const display = money ? rubles : number;
   const hourly = data.from === data.to;
   const [index, select] = useState(() =>
     Math.max(
@@ -117,7 +129,7 @@ function Chart({ title, data, lines }: { title: string; data: AiAnalytics; lines
               }
             >
               <span style={{ backgroundColor: color(i) }} />
-              {l.label} <b>{number(l.values[index] ?? null)}</b>
+              {l.label} <b>{display(l.values[index] ?? null)}</b>
             </button>
           ))}
         </div>
@@ -126,7 +138,7 @@ function Chart({ title, data, lines }: { title: string; data: AiAnalytics; lines
       <div className="aia-summary">
         {lines.map((l, i) => (
           <span key={i}>
-            {l.label} за период <b>{number(l.total)}</b>
+            {l.label} за период <b>{display(l.total)}</b>
           </span>
         ))}
       </div>
@@ -139,7 +151,7 @@ function Chart({ title, data, lines }: { title: string; data: AiAnalytics; lines
         aria-valuemax={data.series.length - 1}
         aria-valuetext={[
           label(index),
-          ...visible.map((l) => l.label + ' ' + number(l.values[index] ?? null)),
+          ...visible.map((l) => l.label + ' ' + display(l.values[index] ?? null)),
         ].join(', ')}
         tabIndex={0}
         onKeyDown={(e) => {
@@ -315,6 +327,7 @@ export function AiUsageAnalytics({ data: d }: { data: AiAnalytics }) {
           <small>Среднее время {duration(d.durationMs)}</small>
         </div>
       </div>
+      <AiBilling items={d.billing} />
       {!d.requests ? (
         <p role="status">Данных за период нет</p>
       ) : (
@@ -335,6 +348,22 @@ export function AiUsageAnalytics({ data: d }: { data: AiAnalytics }) {
               lines={[line('Входные', 'input'), line('Выходные', 'output')]}
             />
           </div>
+          {knownCost(d.billing) !== null && (
+            <Chart
+              title="Расходы по времени"
+              money
+              data={d}
+              lines={[
+                {
+                  label: 'Расходы',
+                  total: knownCost(d.billing),
+                  values: d.series.map((p) =>
+                    p.at > now ? null : (p.costRub ?? (p.requests ? null : 0)),
+                  ),
+                },
+              ]}
+            />
+          )}
           {plots.length > 0 && (
             <Chart
               key={JSON.stringify(selected)}
@@ -369,7 +398,11 @@ export function AiUsageAnalytics({ data: d }: { data: AiAnalytics }) {
                           <td>
                             <time dateTime={r.at}>{time.format(new Date(r.at))}</time>
                           </td>
-                          <td>{operation[r.operation ?? ''] ?? '—'}</td>
+                          <td>
+                            {operation[r.operation ?? ''] ??
+                              operationNames[r.operation ?? ''] ??
+                              '—'}
+                          </td>
                           <td>
                             {r.model ?? '—'}
                             {r.actual && r.model !== r.actual && <small>Ответила {r.actual}</small>}
@@ -393,19 +426,23 @@ export function AiUsageAnalytics({ data: d }: { data: AiAnalytics }) {
           <section className="aia-panel">
             <header>
               <h3>Модели · {number(d.modelCount)}</h3>
-              <small>
-                {d.modelCount > d.models.length ? 'Показано моделей: ' + d.models.length : ''}
-              </small>
+              <small>{d.billing?.some((b) => b.unpriced) ? '* Сумма неполная' : ''}</small>
             </header>
             <div className="aia-scroll" tabIndex={0}>
               <table>
                 <thead>
                   <tr>
-                    {['На графике', 'Запросы', 'Пользователи', 'Вход', 'Выход', 'Ошибки'].map(
-                      (h) => (
-                        <th key={h}>{h}</th>
-                      ),
-                    )}
+                    {[
+                      'На графике',
+                      'Запросы',
+                      'Пользователи',
+                      'Вход',
+                      'Выход',
+                      'Ошибки',
+                      'Расходы',
+                    ].map((h) => (
+                      <th key={h}>{h}</th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
@@ -441,6 +478,10 @@ export function AiUsageAnalytics({ data: d }: { data: AiAnalytics }) {
                       <td>{number(m.input)}</td>
                       <td>{number(m.output)}</td>
                       <td>{number(m.failed)}</td>
+                      <td>
+                        {rubles(m.costRub)}
+                        {m.unpriced && m.costRub != null ? '*' : ''}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

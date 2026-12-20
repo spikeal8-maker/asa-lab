@@ -1,3 +1,5 @@
+import { ModelPrices } from './ModelPrices';
+import { rubles } from './AiBilling';
 import type { ReactNode } from 'react';
 import { InfoHint } from '../components/InfoHint';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
@@ -967,10 +969,40 @@ export function AdminAiGenerationPolicy({
                                 />
                                 <span>
                                   <strong>{model.label}</strong>
+                                  {model.prices?.some(
+                                    (r) =>
+                                      !r.conditions.length &&
+                                      ['prompt_per_million', 'completion_per_million'].includes(
+                                        r.unit,
+                                      ),
+                                  ) && (
+                                    <small className="ai-text-prices">
+                                      Вход{' '}
+                                      {rubles(
+                                        model.prices.find(
+                                          (r) =>
+                                            !r.conditions.length && r.unit === 'prompt_per_million',
+                                        )?.rub,
+                                      )}{' '}
+                                      · выход{' '}
+                                      {rubles(
+                                        model.prices.find(
+                                          (r) =>
+                                            !r.conditions.length &&
+                                            r.unit === 'completion_per_million',
+                                        )?.rub,
+                                      )}{' '}
+                                      / млн
+                                    </small>
+                                  )}
                                 </span>
                               </label>
                               <InfoHint label={'Сведения о модели ' + model.label}>
                                 <div className="asa-ai-model-hint">
+                                  {model.provider === 'polza' && (
+                                    <ModelPrices prices={model.prices ?? null} />
+                                  )}
+
                                   {model.inputModalities ? (
                                     <span
                                       className="asa-ai-model-vision"
