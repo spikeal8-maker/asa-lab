@@ -113,6 +113,7 @@ export function startRoboticsPreview(
         state.bodies,
         dynamics?.rangeHeight,
         state.chassis,
+        project.studioDrive?.active === true,
       );
       if (
         measurement.status !== 'ok' &&

@@ -1,4 +1,4 @@
-import { rangeSockets, socketReading } from '@asa-lab/robotics/document';
+import { rearLineCount, rangeSockets, socketReading } from '@asa-lab/robotics/document';
 import { readArmSensor } from './studio-arm-sensors';
 import { fittedDrive, rangeMount } from './studio-dynamics';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -128,14 +128,16 @@ export function StudioInstruments({
   const grip = state.grasp;
   const pairs = state.drive?.axles ?? [state.drive];
   const labels = arm ? manipulatorJointLabels(arm.kind) : [];
+  const rear = rearLineCount(world, assembly);
   const surfaces = useMemo(
     () =>
       !assembly
         ? []
-        : (id === 'ev3' ? [1, 0] : [0, 1, 2]).flatMap(
-            (index) => lineInstrument(assembly, state.pose, field, index, state.chassis) ?? [],
+        : (id === 'ev3' ? [1, 0] : [0, 1, 2, 3, 4]).flatMap(
+            (index) =>
+              lineInstrument(assembly, state.pose, field, index, state.chassis, rear) ?? [],
           ),
-    [assembly, state.pose, field, id, state.chassis],
+    [assembly, state.pose, field, id, state.chassis, rear],
   );
   const options: [string, string, string][] = [];
   const auxiliary = rangeSockets(world, assembly).map((mount) => {
@@ -389,6 +391,7 @@ export function StudioInstruments({
                         <p>
                           Мощность<b>{motorValue(sample.powerW, 2)} Вт</b>
                         </p>
+                        {sample.derated && <strong>Ограничение при нагреве</strong>}
                         {sample.limited && (
                           <strong>{sample.blocked ? 'Перегрузка' : 'Предел привода'}</strong>
                         )}
@@ -469,6 +472,21 @@ export function StudioInstruments({
                           <p>
                             Нагрузка мотора<b>{motorValue(m.utilization * 100, 1)}%</b>
                           </p>
+                          {m.brakingJ !== undefined && (
+                            <p>
+                              Торможение<b>{motorValue(m.brakingJ, 3)} Дж</b>
+                            </p>
+                          )}
+                          {m.slipLossJ !== undefined && (
+                            <p>
+                              Потери при скольжении<b>{motorValue(m.slipLossJ, 3)} Дж</b>
+                            </p>
+                          )}
+                          {m.heatRatio !== undefined && (
+                            <p title="100% соответствует порогу ограничения момента">
+                              Нагрев до порога<b>{motorValue(m.heatRatio * 100, 1)}%</b>
+                            </p>
+                          )}
                           {m.stalled && <strong>Вал заблокирован</strong>}
                           {m.derated && <strong>Ограничение при нагреве</strong>}
                           {m.slipping && <strong>Пробуксовка</strong>}
@@ -680,6 +698,7 @@ function LabRobotAssemblyPanel({
         state.bodies,
         rangeMount(studioAssembly, fittedDrive(studioAssembly, world.robot)),
         state.chassis,
+        true,
       ),
     [liveDistance, world, state.pose, state.balls, state.bodies, studioAssembly, state.chassis],
   );

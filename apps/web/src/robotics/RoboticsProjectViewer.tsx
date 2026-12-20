@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { projectDrive } from './studio-dynamics';
 import { SavedRobotScene } from './SavedRobotScene';
 import { isMechanical, mechanicalError, useMechanicalPlayback } from './use-mechanical-playback';
 import { SimulationPacing } from '../electronics/simulation-pacing';
@@ -38,7 +39,10 @@ export default function RoboticsProjectViewer({
     const source = parseRoboticsProject(document);
     if (!source.ok || !source.project.studioDrive?.active || isMechanical(source.project))
       return source;
-    const result = prepareStudioDriveProject(source.project);
+    const result = prepareStudioDriveProject(
+      source.project,
+      projectDrive(source.project)?.rangeHeight,
+    );
     return result.ok
       ? { ok: true as const, project: toRoboticsWebProject(result.project) }
       : result;

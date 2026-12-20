@@ -11,6 +11,7 @@ import { InspectorGrip, useStudioInspector } from './StudioPanels';
 import { studioArmConfig } from './studio-arm-config';
 import {
   rangeSockets,
+  rearLineCount,
   socketReading,
   STUDIO_ARM_SENSORS,
   STUDIO_ARM_TOOLS,
@@ -177,6 +178,7 @@ export function StudioAssemblyInspector({
   const id = value.selected;
   const copy = currentCopy(value);
   const mounts = useMemo(() => (world ? rangeSockets(world, value) : []), [world, value]);
+  const rear = rearLineCount(world, value);
   function updateMount(port: StudioRangeMount['port'], patch: Partial<StudioRangeMount> | null) {
     if (!world || !onWorld || running || !isRoboticsWorldV3(world)) return false;
     const owner = copy?.id ?? id;
@@ -456,6 +458,7 @@ export function StudioAssemblyInspector({
             centerMass,
             value.ev3S2,
             mounts,
+            rear,
           )
         : viewer.display(id, arm, roverSettings, roverSlot ?? undefined, centerMass);
     void showing.catch(() => {
@@ -475,6 +478,7 @@ export function StudioAssemblyInspector({
     centerMass,
     value.ev3S2,
     mounts,
+    rear,
   ]);
 
   useEffect(() => {
@@ -1372,6 +1376,38 @@ export function StudioAssemblyInspector({
                 <p>Совпадений нет</p>
               ) : null}
             </section>
+          )}
+          {rover && world && onWorld && isRoboticsWorldV3(world) && libraryView === 'assembly' && (
+            <details className="studio-range-settings" key={'line-' + (copy?.id ?? rover)}>
+              <summary>Задние датчики линии · {rear}</summary>
+              <div className="studio-add-ranges">
+                {([0, 1, 2] as const).map((count) => (
+                  <button
+                    key={count}
+                    type="button"
+                    disabled={running}
+                    aria-pressed={count === rear}
+                    onClick={() => {
+                      const owner = copy?.id ?? rover;
+                      const rest = (world.rearLines ?? []).filter((m) => m.owner !== owner);
+                      onWorld({
+                        ...setRoboticsPhysicsMode(world, 'spatial'),
+                        rearLines: count ? [...rest, { owner, count }] : rest,
+                      });
+                    }}
+                  >
+                    {['Снять', 'Один · Л4', 'Два · Л4 и Л5'][count]}
+                  </button>
+                ))}
+              </div>
+              <p>
+                {rear === 2
+                  ? 'Л4 слева, Л5 справа. В коде rear_left и rear_right.'
+                  : rear === 1
+                    ? 'Л4 по центру. В коде rear_left.'
+                    : 'Можно отслеживать линию при движении назад.'}
+              </p>
+            </details>
           )}
           {rover && world && onWorld && isRoboticsWorldV3(world) && libraryView === 'assembly' && (
             <details className="studio-range-settings" key={'sensors-' + (copy?.id ?? rover)}>

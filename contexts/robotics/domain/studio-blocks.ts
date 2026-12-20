@@ -6,6 +6,24 @@ import { lessonSource } from './studio-lesson-runtime.js';
 const slots: Record<string, readonly string[]> = {
   lesson_if: ['CONDITION', 'DO'],
   lesson_for: ['FROM', 'TO', 'DO'],
+  lesson_stride: ['FROM', 'TO', 'STEP', 'DO'],
+  lesson_do_while: ['CONDITION', 'DO'],
+  lesson_switch: ['VALUE', 'DO'],
+  lesson_case: ['VALUE', 'DO'],
+  lesson_random_seed: ['VALUE'],
+  lesson_increment: [],
+  lesson_servo_read: [],
+  lesson_floor_div: ['A', 'B'],
+  lesson_py_mod: ['A', 'B'],
+  lesson_py_or: ['A', 'B'],
+  lesson_py_and: ['A', 'B'],
+  lesson_pin_mode: ['PIN'],
+  lesson_pin_write: ['PIN', 'VALUE'],
+  lesson_pin_read: ['PIN'],
+  lesson_pulse: ['PIN', 'LEVEL', 'TIME'],
+  lesson_byte: ['VALUE'],
+  lesson_bool: ['VALUE'],
+  lesson_tool_enable: ['VALUE'],
   lesson_forever: ['DO'],
   lesson_random: ['MIN', 'MAX'],
   lesson_boolean: [],
@@ -149,10 +167,31 @@ export const lessonVariables = [
   'available',
   'present',
   'seconds',
+  'angle',
+  'turns',
+  'pressed',
+  'red',
+  'green',
+  'blue',
+  'incoming',
+  'elapsed',
+  'width',
+  'equal',
+  'whole',
+  'remainder',
+  'stopped',
+  'moving',
+  'middle',
+  'outside',
 ];
 const comparisons = { LT: '<', LE: '<=', GT: '>', GE: '>=', EQ: '==' };
 const choices: Record<string, Record<string, readonly string[]>> = {
+  lesson_increment: { NAME: lessonVariables, MODE: ['PRE_INC', 'POST_INC', 'PRE_DEC', 'POST_DEC'] },
   lesson_call: { NAME: lessonVariables },
+  lesson_stride: { NAME: lessonVariables, DIRECTION: ['RANGE', 'UP', 'DOWN'] },
+  lesson_pin_mode: { MODE: ['INPUT', 'INPUT_PULLUP', 'OUTPUT'] },
+  lesson_pin_write: { MODE: ['DIGITAL', 'ANALOG'] },
+  lesson_pin_read: { MODE: ['DIGITAL', 'ANALOG'] },
   lesson_boolean: { VALUE: ['TRUE', 'FALSE'] },
   lesson_for: { NAME: ['i', 'j', 'k'], DIRECTION: ['UP', 'DOWN'] },
   lesson_serial_print: { ENDING: ['LINE', 'NONE'] },
@@ -167,9 +206,9 @@ const choices: Record<string, Record<string, readonly string[]>> = {
   lesson_motor_rpm: { MOTOR: ['LEFT', 'RIGHT'] },
   lesson_motor_turns: { MOTOR: ['LEFT', 'RIGHT'] },
   lesson_range: { PORT: STUDIO_RANGE_PORTS.map((slot) => String(slot.port)) },
-  lesson_line: { INDEX: ['0', '1', '2'] },
+  lesson_line: { INDEX: ['0', '1', '2', '3', '4'] },
   lesson_color: { CHANNEL: ['R', 'G', 'B'] },
-  lesson_reflectance: { INDEX: ['0', '1', '2'] },
+  lesson_reflectance: { INDEX: ['0', '1', '2', '3', '4'] },
   lesson_key_pressed: { KEY: lessonKeys },
   lesson_joint_set: { JOINT: ['1', '2', '3', '4', '5'] },
   lesson_tool: { TOOL: ['gripper', 'pen', 'suction'] },
@@ -242,6 +281,14 @@ function isNumber(type: string) {
       'lesson_continue',
       'lesson_return',
       'lesson_call',
+      'lesson_stride',
+      'lesson_do_while',
+      'lesson_switch',
+      'lesson_case',
+      'lesson_random_seed',
+      'lesson_pin_mode',
+      'lesson_pin_write',
+      'lesson_tool_enable',
       'lesson_servo',
       'lesson_lift',
       'lesson_var_set',
@@ -276,6 +323,47 @@ function numeric(value: unknown): number {
 const flags = ['enabled', 'collapsed', 'movable', 'deletable', 'editable', 'inline'];
 const blockKeys = ['type', 'id', 'x', 'y', 'fields', 'inputs', 'next', 'disabledReasons', ...flags];
 
+// Only the lesson interpreter (a Map of numbers) accepts named locals.
+// Keep studio_* fields and the hardware compiler on their fixed vocabulary.
+function validName(type: string, key: string, raw: string) {
+  return (
+    key === 'NAME' &&
+    [
+      'lesson_increment',
+      'lesson_var_get',
+      'lesson_var_set',
+      'lesson_var_change',
+      'lesson_call',
+      'lesson_for',
+      'lesson_stride',
+    ].includes(type) &&
+    /^[a-zA-Z_]\w{0,63}$/.test(raw) &&
+    ![
+      '__proto__',
+      'prototype',
+      'constructor',
+      'setup',
+      'loop',
+      'True',
+      'False',
+      'true',
+      'false',
+      'while',
+      'for',
+      'if',
+      'else',
+      'def',
+      'return',
+      'break',
+      'continue',
+      'void',
+      'double',
+      'int',
+      'float',
+      'bool',
+    ].includes(raw)
+  );
+}
 export function parseStudioBlockWorkspace(value: unknown): StudioBlockWorkspace {
   const workspace = object(value, ['blocks']);
   const container = object(workspace.blocks, ['languageVersion', 'blocks']);
@@ -353,7 +441,11 @@ export function parseStudioBlockWorkspace(value: unknown): StudioBlockWorkspace 
             )
           )
             throw invalid();
-        } else if (typeof field !== 'string' || !allowed[name]!.includes(field)) throw invalid();
+        } else if (
+          typeof field !== 'string' ||
+          (!allowed[name]!.includes(field) && !validName(type, name, field))
+        )
+          throw invalid();
       }
     }
     for (const [name, input] of Object.entries(

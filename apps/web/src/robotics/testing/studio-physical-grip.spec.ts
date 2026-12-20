@@ -5,7 +5,7 @@ import { createManipulatorConfig, getManipulatorPose } from '../studio-arm-model
 import { toRoboticsWebProject } from '../robotics-project';
 import { createRoboticsWorldState, createStudioEmptyField, setRoboticsPhysicsMode } from '../world';
 
-function approach(tool: 'gripper' | 'suction', offset: number, height = 0) {
+function approach(tool: 'gripper' | 'suction', offset: number, height = 0, massKg = 0.04) {
   const arm = {
     ...createManipulatorConfig('arm-parallel'),
     tool,
@@ -23,7 +23,7 @@ function approach(tool: 'gripper' | 'suction', offset: number, height = 0) {
     widthMeters: 0.04,
     depthMeters: 0.04,
     heightMeters: 0.04 + height,
-    massKg: 0.04,
+    massKg,
     headingRadians: 0,
     contactFrictionCoefficient: 0.6,
     slidingFrictionCoefficient: 0.3,
@@ -47,6 +47,10 @@ describe('Contact at the tool surfaces', () => {
     expect(approach('suction', 0).grasp?.id).toBe('load');
     expect(approach('suction', 0.014).grasp?.id).toBeUndefined();
     expect(approach('suction', 0, -0.008).grasp?.id).toBeUndefined();
+  });
+  it('peels an eccentrically loaded cup even when the rim still fits', () => {
+    expect(approach('suction', 0, 0, 0.1).grasp?.id).toBe('load');
+    expect(approach('suction', 0.009, 0, 0.1).grasp?.overload).toBe(true);
   });
   it('pushes a loose object on jaw contact even without a grasp', () => {
     const result = approach('gripper', 0.015, 0.01);

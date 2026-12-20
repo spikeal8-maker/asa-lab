@@ -1948,6 +1948,7 @@ export function RobotFieldEditor({
           previewState.bodies,
           rangeMount(studioAssembly, fittedDrive(studioAssembly, renderDraft.robot)),
           previewState.chassis,
+          circuitPing === undefined,
         ),
         circuitPing,
       )

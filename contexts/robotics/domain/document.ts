@@ -1,5 +1,7 @@
 export {
   rangeSockets,
+  rearLineCount,
+  rearProbe,
   socketReading,
   usesStudioPing,
   pingRangeError,

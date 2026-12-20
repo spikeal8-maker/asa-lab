@@ -53,8 +53,21 @@ export function staticEcho(
   obstacles: readonly RoboticsRectObstacle[],
   roadsOnly = false,
 ) {
-  let hit = ray.dz < -1e-12 ? Math.max(0, -ray.z / ray.dz) : Infinity;
-  for (const box of spatialObstacles(obstacles)) {
+  return boxEcho(
+    ray,
+    spatialObstacles(obstacles),
+    roadsOnly,
+    ray.dz < -1e-12 ? Math.max(0, -ray.z / ray.dz) : Infinity,
+  );
+}
+
+function boxEcho(
+  ray: Ray,
+  boxes: Iterable<ReturnType<typeof spatialObstacles> extends Iterable<infer T> ? T : never>,
+  roadsOnly: boolean,
+  hit: number,
+) {
+  for (const box of boxes) {
     if (roadsOnly && !box.road) continue;
     const c = Math.cos(box.angle),
       s = Math.sin(box.angle),
@@ -98,4 +111,65 @@ export function floorProbe(
   // Conservative working gap for the classroom reflective sensors.
   if (distance > 0.025) return;
   return { xMeters: ray.x + ray.dx * distance, yMeters: ray.y + ray.dy * distance };
+}
+
+// Sample the same circular aperture as the visible Studio transducer.
+// Two rings plus the projected centre of each target avoid gaps for small,
+// distant balls. No random jitter or dependence on the display frame rate.
+const tangent = Math.tan(Math.PI / 24);
+const ring = [8, 16].flatMap((n) =>
+  Array.from({ length: n }, (_, i) => {
+    const phi = (2 * Math.PI * i) / n;
+    return [(Math.cos(phi) * tangent * n) / 16, (Math.sin(phi) * tangent * n) / 16] as const;
+  }),
+);
+export function ultrasound(axis: Ray, obstacles: readonly RoboticsRectObstacle[]) {
+  const { dx, dy, dz } = axis;
+  const horizontal = Math.hypot(dx, dy);
+  const u = horizontal > 1e-10 ? -dy / horizontal : 1,
+    v = horizontal > 1e-10 ? dx / horizontal : 0;
+  function tilt(a: number, b: number) {
+    const n = 1 / Math.sqrt(1 + a * a + b * b);
+    return {
+      ...axis,
+      dx: (dx + a * u - b * dz * v) * n,
+      dy: (dy + a * v + b * dz * u) * n,
+      dz: (dz + b * horizontal) * n,
+    };
+  }
+  const rays = ring.map(([a, b]) => tilt(a, b));
+  let length = Infinity,
+    best = axis;
+  function consider(ray: Ray, distance: number | null) {
+    if (distance !== null && distance < length) {
+      length = distance;
+      best = ray;
+    }
+  }
+  // The floor and the artificial perimeter are reference planes measured
+  // on axis. Side lobes grazing the floor must not mask a real reflector.
+  if (obstacles.length) {
+    const boxes = Array.from(spatialObstacles(obstacles));
+    for (const ray of rays) consider(ray, boxEcho(ray, boxes, false, length));
+  }
+  return {
+    target(x: number, y: number, z: number, radius: number, cast: (ray: Ray) => number | null) {
+      x -= axis.x;
+      y -= axis.y;
+      z -= axis.z;
+      const depth = dx * x + dy * y + dz * z;
+      if (depth + radius < 0 || depth - radius > Math.min(4, length)) return;
+      const a = u * x + v * y,
+        b = horizontal * z - dz * (v * x - u * y);
+      const radial = Math.hypot(a, b);
+      if (radial > depth * tangent + radius * Math.sqrt(1 + tangent * tangent)) return;
+      if (radial > 1e-10) {
+        const factor = Math.min(tangent / radial, 1 / Math.max(1e-10, depth));
+        const ray = tilt(a * factor, b * factor);
+        consider(ray, cast(ray));
+      }
+      for (const ray of rays) consider(ray, cast(ray));
+    },
+    echo: () => ({ length, best }),
+  };
 }
