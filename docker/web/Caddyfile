@@ -52,6 +52,34 @@
 	redir @publicAlias https://asa-lab.ru{uri} 308
 	@portal not path /internal/blocks/*
 	header @portal X-Frame-Options DENY
+	# Browsers ignore HSTS on HTTP LAN installs. Preserve upstream policies on
+	# proxied responses, notably the API's HSTS and sandboxed attachments.
+	header ?Strict-Transport-Security "max-age=86400"
+	header ?Permissions-Policy "geolocation=(), payment=()"
+
+	# The guest workshop is self-contained. Its AI preview uses srcdoc,
+	# Blob URLs and generated styles. No inline script execution is needed.
+	@guest path /guest-lab/*
+	header @guest Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; worker-src 'self' blob:; frame-src 'self' blob:; connect-src 'self' blob:; report-uri /csp-report"
+
+	# Keep the embedded editor and the API's own policies separate. Measure
+	# tighter restrictions before enforcing them on MAX, Wasm and workers.
+	@shell not path /internal/blocks/* /api/* /health/* /guest-lab/*
+	header @shell {
+		Content-Security-Policy "base-uri 'self'; object-src 'none'; frame-ancestors 'none'"
+		Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://st.max.ru; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' blob:; frame-src 'self' blob:; report-uri /csp-report; report-to asa-csp"
+		Reporting-Endpoints `asa-csp="/csp-report"`
+	}
+	# Count only the POST in the existing access log. Reports can include
+	# sensitive URLs, so discard the payload without forwarding or logging it.
+	@cspReport {
+		path /csp-report
+		method POST
+		header_regexp cspType Content-Type ^application/(csp-report|reports\+json)(;.*)?$
+	}
+	handle @cspReport {
+		respond 204
+	}
 	# Embedded component assets share the ASA entry point; this is not a second site.
 	handle_path /internal/blocks/* {
 		header X-Frame-Options SAMEORIGIN
@@ -84,11 +112,10 @@
 		}
 	}
 
-	# Content-hashed build output may be held for a year; nothing else may.
-	# The match is on the filename shape, never on the directory: /assets/ also
-	# carries owner-supplied electronics artwork copied verbatim from public/,
-	# which has no hash and must stay revalidated.
-	@hashed path_regexp hashed \-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$
+	# Vite emits its fingerprinted files directly below /assets/. Copied
+	# artwork in nested directories and unversioned guest files such as
+	# alikin-business.webp must be revalidated even when the suffix is long.
+	@hashed path_regexp hashed ^/assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$
 	handle @hashed {
 		root * /srv
 		header Cache-Control "public, max-age=31536000, immutable"

@@ -68,10 +68,13 @@ export class PgChessNetworkRepository {
   ) {
     const client = await this.pool.connect();
     try {
-      await client.query('BEGIN');
+      // These short interactive queries evaluate nested authorization predicates.
+      // Avoid repeated JIT compilation while the source lock is held. The fixed
+      // batch has no caller values and ends all settings on COMMIT or ROLLBACK.
       await client.query(
-        "SELECT set_config('statement_timeout',$1,true),set_config('lock_timeout','1000ms',true)",
-        [ranking ? '1500ms' : '5000ms'],
+        ranking
+          ? "BEGIN; SET LOCAL jit = off; SET LOCAL lock_timeout = '1000ms'; SET LOCAL statement_timeout = '1500ms'"
+          : "BEGIN; SET LOCAL jit = off; SET LOCAL lock_timeout = '1000ms'; SET LOCAL statement_timeout = '5000ms'",
       );
       const authenticated = await client.query<{
         data: { playerId: string; sourceId: string } | null;

@@ -96,6 +96,7 @@ export function AdminOllamaPage({
   const [enabled, setEnabled] = useState(false);
   const [models, setModels] = useState<readonly OllamaModel[]>([]);
   const [checkingModels, setCheckingModels] = useState(false);
+  const [discovered, setDiscovered] = useState<{ url: string; revision: number } | null>(null);
   const [modelsError, setModelsError] = useState('');
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
@@ -128,6 +129,9 @@ export function AdminOllamaPage({
 
   // Detect models on entry and after changing the endpoint, not from a separate action.
   useEffect(() => {
+    setDiscovered(null);
+    setCheckingModels(false);
+    setModelsError('');
     if (!saved || !baseUrl.trim()) {
       setModels([]);
       return;
@@ -144,6 +148,7 @@ export function AdminOllamaPage({
           if (!active) return;
           if (response.ok) {
             setModels(response.data.models);
+            setDiscovered({ url: baseUrl, revision: saved.revision });
             setModelsError('');
           } else {
             setModels([]);
@@ -163,10 +168,20 @@ export function AdminOllamaPage({
   useEffect(() => {
     setDetail(null);
     setDetailError('');
-    if (!saved || !baseUrl.trim() || !model.trim()) return;
+    // Discovery already contacts the server. A second request to an
+    // unreachable endpoint cannot supply capabilities for the selection.
+    setDetailLoading(false);
+    if (
+      !saved ||
+      !model.trim() ||
+      discovered?.url !== baseUrl ||
+      discovered.revision !== saved.revision
+    )
+      return;
+    if (models.length && !models.some((item) => item.name === model.trim())) return;
     let active = true;
     setDetailLoading(true);
-    const timer = setTimeout(() => {
+    const load = () => {
       void call<ModelDetail>('/api/admin/v1/ai/ollama/model-detail', {
         method: 'POST',
         body: JSON.stringify({ baseUrl: baseUrl.trim(), model: model.trim() }),
@@ -180,12 +195,15 @@ export function AdminOllamaPage({
         .finally(() => {
           if (active) setDetailLoading(false);
         });
-    }, 450);
+    };
+    // Discovery already debounced the address. Only free text needs another delay.
+    const timer = models.length ? undefined : setTimeout(load, 450);
+    if (models.length) load();
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [baseUrl, model, saved?.revision]);
+  }, [baseUrl, discovered, model, models, saved?.revision]);
 
   async function apply(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();

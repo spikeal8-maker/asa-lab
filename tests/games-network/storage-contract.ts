@@ -3,6 +3,7 @@ import type pg from 'pg';
 import { expect, it } from 'vitest';
 import { hashSessionToken } from '../../contexts/identity/dist/index.js';
 import { ChessNetworkService } from '../../contexts/games/application/chess-network';
+import { PgChessNetworkRepository } from '../../contexts/games/infrastructure/pg-chess-network';
 import { seedTeacher } from '../portal/helpers';
 export interface NetworkSql {
   query(sql: string, values?: unknown[]): Promise<{ rows: Record<string, unknown>[] }>;
@@ -68,6 +69,38 @@ export function chessNetworkStorageContract(clients: () => { admin: NetworkSql; 
     const service = new ChessNetworkService(pool);
     return { teacher, identity, classroomId, classroom, seat, source, service, admin };
   }
+  it('restricts the game query plan and budgets to each transaction, including rollback', async () => {
+    const f = await fixture();
+    const connection = await clients().pool.connect();
+    const scopedPool = {
+      connect: async () => ({
+        query: connection.query.bind(connection),
+        release: () => undefined,
+      }),
+    } as unknown as pg.Pool;
+    const repository = new PgChessNetworkRepository(scopedPool);
+    const statement =
+      "SELECT jsonb_build_array(current_setting('jit'), current_setting('lock_timeout'), current_setting('statement_timeout')) AS data";
+    const inspect = async () => (await connection.query(statement)).rows[0].data;
+    try {
+      const defaults = await inspect();
+      expect(await repository.transaction(f.source, (tx) => tx.query(statement))).toEqual([
+        'off',
+        '1s',
+        '5s',
+      ]);
+      expect(await inspect()).toEqual(defaults);
+      await expect(
+        repository.ranking(f.source, async (tx) => {
+          expect(await tx.query(statement)).toEqual(['off', '1s', '1500ms']);
+          throw new Error('exercise rollback');
+        }),
+      ).rejects.toThrow('exercise rollback');
+      expect(await inspect()).toEqual(defaults);
+    } finally {
+      connection.release();
+    }
+  });
   it('discovers only currently admitted online peers, binds a challenge to its recipient and serves scoped avatars', async () => {
     const f = await fixture();
     const a = await f.seat('Lobby first');

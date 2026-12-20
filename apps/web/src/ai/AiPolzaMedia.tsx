@@ -97,6 +97,7 @@ export function useChatMedia(
   draft: string,
   auto = false,
   localImages = false,
+  catalogAllowed = true,
 ) {
   const [models, setModels] = useState<Model[]>([]);
   const [data, setData] = useState<{ thread: string; items: Entry[] } | null>(null);
@@ -120,6 +121,7 @@ export function useChatMedia(
   const catalogSerial = useRef(0);
   const refresh = useCallback(async () => {
     const version = ++catalogSerial.current;
+    if (!catalogAllowed) return;
     const r = await call<Model[]>('/api/ai/media/models').catch(() => null);
     if (version !== catalogSerial.current || !r?.ok || !Array.isArray(r.data)) return;
     setModels(
@@ -133,20 +135,26 @@ export function useChatMedia(
         )
         .map((m) => ({ ...m, label: display(m.label) })),
     );
-  }, [call]);
+  }, [call, catalogAllowed]);
   useEffect(() => {
-    setModels([]);
     setNewMesh(null);
     setData(null);
     setForm(null);
     receipt.current = null;
+  }, [call]);
+  useEffect(() => {
+    setModels([]);
+    if (!catalogAllowed) {
+      setForm(null);
+      return;
+    }
     void refresh();
     window.addEventListener('focus', refresh);
     return () => {
       catalogSerial.current++;
       window.removeEventListener('focus', refresh);
     };
-  }, [call, refresh]);
+  }, [catalogAllowed, refresh]);
   useEffect(() => {
     const version = ++serial.current;
     setPaused(false);

@@ -337,6 +337,64 @@ def normalize(source: str, raw: str, at: str, identity: str, origin: str = "") -
     return event
 
 
+# Cross-request observations on the existing Web access stream only. Keep the
+# state and alert vocabulary closed, even for arbitrary client-controlled paths.
+WEB_ALERT_LIMITS = {
+    'web_game_5xx': 3,
+    'web_other_5xx': 5,
+    'web_login_rejected': 12,
+    'web_probe_burst': 25,
+    'web_csp_reports': 10,
+}
+
+
+def web_signal(payload):
+    status, path = payload.get('status'), payload.get('path')
+    if payload.get('kind') != 'http_response' or type(status) is not int or not isinstance(path, str):
+        return None
+    if 500 <= status <= 599:
+        return 'web_game_5xx' if path.startswith('/api/games/') else 'web_other_5xx'
+    if payload.get('method') == 'POST':
+        if path == '/api/auth/login' and status in (401, 429):
+            return 'web_login_rejected'
+        if path == '/csp-report' and status == 204:
+            return 'web_csp_reports'
+    if status in (403, 404):
+        # Ordinary missing assets and editor vendor files must not trigger this.
+        path = path.lower()
+        if (path.startswith(('/.git/', '/.env.', '/wp-admin/', '/wp-content/', '/wp-includes/'))
+                or path == '/.env' or path.endswith('.php') or '/../' in path):
+            return 'web_probe_burst'
+    return None
+
+
+def web_warning(windows, event):
+    """Six ten-second bins per signal across cycles. Never retain an actor or URL."""
+    if event['truncated'] or (event['level'] == 'info' and '/csp-report' not in event['message']):
+        return None
+    code = web_signal(classification_payload(event))
+    if not code:
+        return None
+    second = int(datetime.fromisoformat(event['time'].replace('Z', '+00:00')).timestamp())
+    slot = second // 10
+    state = windows.setdefault(code, {'bins': {}, 'last': 0})
+    bins = state['bins']
+    newest = max(slot, max(map(int, bins), default=slot))
+    if slot < newest - 5:
+        return None
+    for index in list(bins):
+        if int(index) < newest - 5:
+            del bins[index]
+    bins[str(slot)] = bins.get(str(slot), 0) + 1
+    count = sum(bins.values())
+    if count < WEB_ALERT_LIMITS[code] or second - state['last'] < 300:
+        return None
+    state['last'] = second
+    warning = dict(kind='web_http_alert', code=code, level='warn', count=count,
+                   threshold=WEB_ALERT_LIMITS[code], bucketSeconds=10, buckets=6)
+    return normalize('web', json.dumps(warning), event['time'], f'web_http_alert:{code}:{second}')
+
+
 def linux_resources(proc=Path('/proc'), previous=None):
     memory = {}
     for line in (proc / 'meminfo').read_text()[:65536].splitlines():
@@ -691,7 +749,8 @@ class Collector:
         cutoff = (datetime.now(UTC) - timedelta(days=self.config.get("retentionDays", 30))).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         if event["time"] < cutoff: return
         encoded = json.dumps(event, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        self.db.execute("INSERT OR IGNORE INTO events(id,time,source,payload) VALUES(?,?,?,?)", (bytes.fromhex(event["id"]), event["time"], event["source"], gzip.compress(encoded, compresslevel=1, mtime=0)))
+        result = self.db.execute("INSERT OR IGNORE INTO events(id,time,source,payload) VALUES(?,?,?,?)", (bytes.fromhex(event["id"]), event["time"], event["source"], gzip.compress(encoded, compresslevel=1, mtime=0)))
+        return result.rowcount == 1
 
     def command(self, args, *, sql=None, timeout=60, merge_errors=False):
         # Spool subprocess output instead of buffering an unbounded pipe in RAM.
@@ -840,9 +899,19 @@ class Collector:
                         self.set_state(key + ":span", max(1, span // 2))
                         self.status(status_source, "error", str(exc))
                         continue
+                    # The fresh lane and the historical backfill share one event index.
+                    # Only a newly retained recent Web response can advance counters.
+                    windows = self.state('web:alerts:v1', {}) if recent and service == 'web' else None
                     for line in result.decode(errors="replace").splitlines():
                         token, _, raw = line.partition(" ")
-                        self.add(normalize(service, raw, timestamp(token, until.isoformat()), cid + ":" + line))
+                        at = timestamp(token, "")
+                        event = normalize(service, raw, at or until.isoformat(), cid + ":" + line)
+                        if self.add(event) and windows is not None and at:
+                            warning = web_warning(windows, event)
+                            if warning:
+                                self.add(warning)
+                    if windows:
+                        self.set_state('web:alerts:v1', windows)
                     self.set_state(key, until.isoformat())
                     caught_up = until >= datetime.now(UTC)-timedelta(seconds=30)
                     self.status(status_source, 'ok' if caught_up else 'pending',
