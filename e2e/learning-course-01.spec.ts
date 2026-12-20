@@ -259,11 +259,15 @@ async function editRealProject(page: Page, module: string) {
   }
 
   await page.reload();
+  if (module === 'three-d') {
+    await expect(page.getByTestId('asa3d-viewport')).toHaveAttribute('data-runtime-ready', 'true', {
+      timeout: 60_000,
+    });
+  }
   await expect(assignmentPanel).toBeVisible();
   if (module === 'electronics') {
     await expect(page.getByTestId('schematic-component')).toHaveCount(expectedObjectCount);
   } else {
-    await expect(page.getByTestId('asa3d-viewport')).toHaveAttribute('data-runtime-ready', 'true');
     await expect(page.locator('.asa3d-object-count')).toContainText(
       new RegExp(`^${expectedObjectCount} `),
     );
@@ -402,7 +406,9 @@ async function editCourseActivityProject(
       ),
     ).toBeVisible();
   } else {
-    await expect(page.getByTestId('asa3d-viewport')).toHaveAttribute('data-runtime-ready', 'true');
+    await expect(page.getByTestId('asa3d-viewport')).toHaveAttribute('data-runtime-ready', 'true', {
+      timeout: 60_000,
+    });
     expect(courseActivityProjectId(page, module)).toBe(projectId);
     await expect(page.locator('.asa3d-object-count')).toContainText(
       new RegExp(`^${expectedObjectCount} `),

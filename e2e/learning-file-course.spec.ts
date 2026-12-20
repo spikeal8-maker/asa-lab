@@ -307,6 +307,7 @@ test('File answers: shared authoring, mixed Course, exact Seat uploads and froze
     expect(occurrence.activityKind).toBe(kind === 'project' ? undefined : kind);
   }
   await learner.goto('/#/learning?courseRun=' + encodeURIComponent(run.id));
+  await expect(learner.getByTestId('seat-course-player')).toBeVisible({ timeout: 30_000 });
   const learnerTasks = learner.getByTestId('course-activity-runtime');
   await expect(learnerTasks).toHaveCount(4);
   for (const [index, title] of [fileTitle, practiceTitle, essayTitle, quizTitle].entries()) {

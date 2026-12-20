@@ -516,6 +516,66 @@ describe('V-UX2A authored assignment list', () => {
     expect(classes).not.toHaveBeenCalled();
   });
 
+  it('shows the reading page, without a legacy task goal, before issuing a published material', async () => {
+    vi.spyOn(api, 'authoredActivities').mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        items: [
+          {
+            id: draftId,
+            title: 'Свет',
+            kind: 'manual',
+            draftRevision: 2,
+            currentPublishedVersionId: publishedId,
+          },
+        ],
+      },
+    });
+    vi.spyOn(api, 'listClassrooms').mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [classroom()], meta: { total: 1 } },
+    });
+    vi.spyOn(api, 'previewAuthoredActivityVersion').mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        kind: 'manual',
+        source: {
+          kind: 'published',
+          id: publishedId,
+          draftRevision: null,
+          versionNumber: 1,
+          contentDigest: 'v1',
+        },
+        assignment: {
+          title: 'Свет',
+          brief: 'Сравните показания датчика.',
+          blocks: [],
+          goal: 'Архивная цель',
+          sampleImage: null,
+        },
+        moduleKey: null,
+        resultMode: 'completion',
+        maxPoints: null,
+        policies: {},
+        learnerRuntime: false,
+      },
+    });
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () =>
+      root?.render(createElement(AuthoredMaterialsPage, { embedded: true, canTeach: true })),
+    );
+    await act(async () => findButton('Назначить классу')?.click());
+    const details = document.querySelector('details.author-version');
+    expect(details?.textContent).toContain('Посмотреть материал');
+    expect(details?.textContent).toContain('Сравните показания датчика.');
+    expect(details?.textContent).not.toContain('Архивная цель');
+  });
+
   it('rejects a mismatched preview before showing recipients or handing a publication to the lesson editor', async () => {
     vi.spyOn(api, 'authoredActivities').mockResolvedValue({
       ok: true,
@@ -879,7 +939,6 @@ describe('V-UX2A authored assignment list', () => {
       await act(async () => {
         Object.defineProperty(input, 'files', { configurable: true, value: [file] });
         input?.dispatchEvent(new Event('change', { bubbles: true }));
-        await new Promise((resolve) => setTimeout(resolve, 10));
         await flush();
       });
     };
@@ -914,7 +973,8 @@ describe('V-UX2A authored assignment list', () => {
     });
     await act(async () => {
       findButton('Выбрать класс')?.click();
-      await flush();
+      // Saving reads both files in order. Microtasks alone do not wait for FileReader.
+      await vi.waitFor(() => expect(pdf).toHaveBeenCalledTimes(1));
     });
     expect(create).toHaveBeenCalledTimes(1);
     expect(create.mock.calls[0]?.[0].moduleKey).toBe('electronics');

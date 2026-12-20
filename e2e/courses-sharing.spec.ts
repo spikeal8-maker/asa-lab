@@ -244,6 +244,11 @@ async function saveProject(page: Page, module: 'electronics' | 'three-d') {
   expect(context.ok()).toBe(true);
   expect((await context.json()).origin.immutable).toBe(true);
   await page.reload();
+  if (module === 'three-d') {
+    await expect(page.getByTestId('asa3d-viewport')).toHaveAttribute('data-runtime-ready', 'true', {
+      timeout: 60_000,
+    });
+  }
   if (module === 'three-d')
     await expect(page.locator('.asa3d-object-count')).toContainText(new RegExp(`^${count} `));
   else await expect(page.getByTestId('schematic-component')).toHaveCount(count);

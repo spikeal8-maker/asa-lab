@@ -79,12 +79,28 @@ function isAssignableModule(module: ModuleSummary): boolean {
   return module.creatable && module.learningCapabilities?.assignable === true;
 }
 
+function PublishedContent({
+  preview,
+  reading,
+}: {
+  readonly preview: AuthoredActivityLearnerPreview;
+  readonly reading: boolean;
+}) {
+  return (
+    <AssignmentView
+      assignment={reading ? { ...preview.assignment, goal: null } : preview.assignment}
+    />
+  );
+}
+
 function LearnerPreviewPanel({
   preview,
   modules,
+  reading,
 }: {
   readonly preview: AuthoredActivityLearnerPreview;
   readonly modules: readonly ModuleSummary[];
+  readonly reading: boolean;
 }) {
   const maxAttempts = (preview.policies['attemptPolicy'] as Record<string, unknown> | null)?.[
     'maxAttempts'
@@ -114,40 +130,46 @@ function LearnerPreviewPanel({
     <article aria-label="Предпросмотр как ученик" data-testid="learner-preview">
       <p className="account-hint">{sourceLabel} · только чтение.</p>
       <h3>{preview.assignment.title}</h3>
-      <AssignmentView assignment={preview.assignment} />
-      <dl>
-        <div>
-          <dt>Среда</dt>
-          <dd>
-            {preview.moduleKey === null
-              ? 'Без редактора проекта'
-              : (modules.find((module) => module.moduleKey === preview.moduleKey)?.displayName ??
-                preview.moduleKey)}
-          </dd>
-        </div>
-        <div>
-          <dt>Результат</dt>
-          <dd>
-            {resultLabel}
-            {preview.maxPoints === null ? '' : ` · макс. ${preview.maxPoints}`}
-          </dd>
-        </div>
-        <div>
-          <dt>Попыток</dt>
-          <dd>
-            {typeof maxAttempts === 'number' && Number.isFinite(maxAttempts)
-              ? maxAttempts
-              : 'По правилам задания'}
-          </dd>
-        </div>
-        <div>
-          <dt>После срока</dt>
-          <dd>{lateLabel}</dd>
-        </div>
-      </dl>
-      <p className="account-hint">
-        Здесь можно прочитать задание. Запуск и сдача доступны только при прохождении.
-      </p>
+      <PublishedContent preview={preview} reading={reading} />
+      {reading ? (
+        <p className="account-hint">Материал для чтения. Ученик сможет отметить его прочитанным.</p>
+      ) : (
+        <>
+          <dl>
+            <div>
+              <dt>Среда</dt>
+              <dd>
+                {preview.moduleKey === null
+                  ? 'Без редактора проекта'
+                  : (modules.find((module) => module.moduleKey === preview.moduleKey)
+                      ?.displayName ?? preview.moduleKey)}
+              </dd>
+            </div>
+            <div>
+              <dt>Результат</dt>
+              <dd>
+                {resultLabel}
+                {preview.maxPoints === null ? '' : ` · макс. ${preview.maxPoints}`}
+              </dd>
+            </div>
+            <div>
+              <dt>Попыток</dt>
+              <dd>
+                {typeof maxAttempts === 'number' && Number.isFinite(maxAttempts)
+                  ? maxAttempts
+                  : 'По правилам задания'}
+              </dd>
+            </div>
+            <div>
+              <dt>После срока</dt>
+              <dd>{lateLabel}</dd>
+            </div>
+          </dl>
+          <p className="account-hint">
+            Здесь можно прочитать задание. Запуск и сдача доступны только при прохождении.
+          </p>
+        </>
+      )}
     </article>
   );
 }
@@ -317,7 +339,7 @@ function DeliveredPreview({ id, versionId }: { readonly id: string; readonly ver
     <details className="author-version" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>Открыть как ученик</summary>
       {preview ? (
-        <LearnerPreviewPanel preview={preview} modules={[]} />
+        <LearnerPreviewPanel preview={preview} modules={[]} reading={preview.kind === 'manual'} />
       ) : error ? (
         <p role="alert">{error}</p>
       ) : open ? (
@@ -662,8 +684,8 @@ function AssignmentAssignDialog({
             </p>
             {draft?.published ? (
               <details className="author-version">
-                <summary>Посмотреть задание</summary>
-                <AssignmentView assignment={draft.published.assignment} />
+                <summary>{study ? 'Посмотреть материал' : 'Посмотреть задание'}</summary>
+                <PublishedContent preview={draft.published} reading={study} />
               </details>
             ) : null}
           </div>
@@ -3002,7 +3024,11 @@ export function AuthoredMaterialsPage({
                       </p>
                     ) : null}
                     {preview?.kind === 'ready' ? (
-                      <LearnerPreviewPanel preview={preview.data} modules={modules} />
+                      <LearnerPreviewPanel
+                        preview={preview.data}
+                        modules={modules}
+                        reading={isReading}
+                      />
                     ) : null}
                   </div>
                 </aside>
@@ -3462,7 +3488,7 @@ export function AuthoredMaterialsPage({
             </p>
           ) : null}
           {preview?.kind === 'ready' ? (
-            <LearnerPreviewPanel preview={preview.data} modules={modules} />
+            <LearnerPreviewPanel preview={preview.data} modules={modules} reading={isReading} />
           ) : null}
         </form>
       </div>
