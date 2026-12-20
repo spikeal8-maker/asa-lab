@@ -38,6 +38,36 @@ function fixture(cookies: Record<string, string> = {}) {
   return { controller, active, seats, refresh, maxAuth, reply, request, stdout, run };
 }
 
+describe('guest entry hint', () => {
+  it('only opts in a cookie-free visitor and preserves the original anonymous response', async () => {
+    const f = fixture();
+    await expect(f.controller.me(f.request)).resolves.toEqual({ authenticated: false });
+    f.request.headers['x-asa-entry'] = '1';
+    await expect(f.controller.me(f.request)).resolves.toEqual({
+      authenticated: false,
+      noStudentSession: true,
+    });
+    expect(f.active.resolve).not.toHaveBeenCalled();
+  });
+
+  it.each(['', 'seat'])(
+    'still requires the student endpoint for a present Seat cookie (%s)',
+    async (seat) => {
+      const f = fixture({ asa_student_session: seat });
+      f.request.headers['x-asa-entry'] = '1';
+      await expect(f.controller.me(f.request)).resolves.toEqual({ authenticated: false });
+      expect(f.seats.resolve).not.toHaveBeenCalled();
+    },
+  );
+
+  it('still validates an existing Account session', async () => {
+    const f = fixture({ asa_session: 'retired' });
+    f.request.headers['x-asa-entry'] = '1';
+    await expect(f.controller.me(f.request)).rejects.toMatchObject({ status: 401 });
+    expect(f.active.resolve).toHaveBeenCalledWith('retired');
+  });
+});
+
 describe('native provider polling budget', () => {
   it('does not spend the credential limit while a browser waits for bot confirmation', async () => {
     const f = fixture();

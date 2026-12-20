@@ -567,7 +567,7 @@ export function App(): JSX.Element {
     if (result.ok) {
       if (result.data.authenticated) {
         setSession({ kind: 'authenticated', session: result.data });
-      } else if (isMaxLaunch) {
+      } else if (isMaxLaunch || result.data.noStudentSession === true) {
         setSession({ kind: 'anonymous' });
       } else {
         await resolveStudent();

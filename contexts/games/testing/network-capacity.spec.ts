@@ -3,6 +3,31 @@ import { PgChessNetworkRepository } from '../infrastructure/pg-chess-network.js'
 import { expect, it, vi } from 'vitest';
 import { GameReadBudget, GameSlots, networkCapacity } from '../infrastructure/network-capacity.js';
 
+it.each([false, true])(
+  'starts the bounded transaction in one round trip (ranking=%s)',
+  async (ranking) => {
+    const statements: string[] = [];
+    const query = vi.fn(async (sql: string) => {
+      statements.push(sql);
+      return { rows: [{ data: { playerId: 'player', sourceId: 'account' } }] };
+    });
+    const release = vi.fn();
+    const pool = { connect: async () => ({ query, release }) } as unknown as pg.Pool;
+    const repository = new PgChessNetworkRepository(pool);
+    const source = { kind: 'account' as const, sessionHash: 'opaque-session' };
+    await repository.transaction(source, (tx) => tx.query('SELECT 1 AS data'), ranking);
+    expect(statements).toEqual([
+      "BEGIN; SET LOCAL jit = off; SET LOCAL lock_timeout = '1000ms'; SET LOCAL statement_timeout = '" +
+        (ranking ? '1500ms' : '5000ms') +
+        "'",
+      'SELECT games.authenticate($1,$2) data',
+      'SELECT 1 AS data',
+      'COMMIT',
+    ]);
+    expect(release).toHaveBeenCalledOnce();
+  },
+);
+
 it('admits new players after 10000 occupied windows expire', () => {
   const budget = new GameReadBudget();
   for (let i = 0; i < 10000; i++) budget.consume(String(i), 0);

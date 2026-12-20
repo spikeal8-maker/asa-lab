@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   HttpException,
   Inject,
@@ -314,7 +315,7 @@ export class AuthController {
       this.accounts.capabilities(context.accountId),
       this.accounts.workspaces(context.accountId),
       this.accounts.timeZone(context.accountId),
-      this.verification.forAccount(context.accountId),
+      this.verification.forAccount(context.accountId, 'decision'),
     ]);
     if (!verification) throw new HttpException(error('unauthorized', 'account is not active'), 401);
     const actions = verification.required
@@ -1577,9 +1578,21 @@ export class AuthController {
   }
 
   @Get('me')
+  @Header('Cache-Control', 'private, no-store')
   @AllowUnverifiedAccount()
-  async me(@Req() request: FastifyRequest): Promise<SessionPayload | { authenticated: false }> {
+  async me(
+    @Req() request: FastifyRequest,
+  ): Promise<SessionPayload | { authenticated: false; noStudentSession?: true }> {
     if (request.cookies[SESSION_COOKIE] === undefined) {
+      // Both cookies are scoped to /. Only a positive absence hint can save
+      // the second anonymous round trip. A present Seat still has to be
+      // resolved by its own endpoint, even if the cookie looks empty.
+      if (
+        request.headers['x-asa-entry'] === '1' &&
+        request.cookies[STUDENT_SESSION_COOKIE] === undefined
+      ) {
+        return { authenticated: false, noStudentSession: true };
+      }
       return { authenticated: false };
     }
     const context = await this.requireContext(request);

@@ -496,6 +496,8 @@ hero.addEventListener('pointermove',e=>{
 hero.onpointerleave=()=>{clearHover();if(!drag){offsetA=offsetP=0;invalidate()}};
 canvas.onpointerdown=e=>{
  if(e.button!==0||movePart)return;
+ // A vertical touch scroll over the poster is not a request for 3D.
+ if(e.pointerType!=='touch')requestModel();
  clearHover();auto(false);canvas.setPointerCapture(e.pointerId);
  drag={x:e.clientX,y:e.clientY,angle:a,pitch:p,id:e.pointerId,moved:false};offsetA=offsetP=0;
  ta=a;tp=p;hint(e,'')
@@ -505,7 +507,7 @@ canvas.onpointermove=e=>{
  if(e.pointerId!==drag.id)return;
  if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>3)drag.moved=true;
  if(!drag.moved)return;
- if(!isGesture)deck.classList.add('engaged');
+ if(!isGesture){requestModel();deck.classList.add('engaged')}
  manual=true;isGesture=true;
  if(pinned)pick('');
  ta=drag.angle-(e.clientX-drag.x)*.0065*direction;tp=clamp(drag.pitch+(e.pointerType==='touch'&&!deck.classList.contains('maxed')?0:e.clientY-drag.y)*.0055*direction,.12,1.51);
@@ -517,7 +519,7 @@ function endDrag(e){if(!drag||e.pointerId!==drag.id)return;if(e.type==='pointeru
 canvas.onpointercancel=canvas.onpointerup=canvas.onlostpointercapture=endDrag;
 canvas.onkeydown=e=>{
  if(!['ArrowRight','ArrowLeft','ArrowUp','ArrowDown','+','-','Home','Enter',' '].includes(e.key))return;
- e.preventDefault();deck.classList.add('engaged');auto(false);offsetA=offsetP=0;
+ e.preventDefault();requestModel();deck.classList.add('engaged');auto(false);offsetA=offsetP=0;
  if(e.key==='Home')reset();else if(e.key===' '||e.key==='Enter'){if(building)place();else explode()}
  else if(e.key==='+'||e.key==='-')zoom(e.key==='+'?.16:-.16);
  else {manual=true;ta+=direction*(e.key==='ArrowLeft'?.16:e.key==='ArrowRight'?-.16:0);tp=clamp(tp+direction*(e.key==='ArrowUp'?-.14:e.key==='ArrowDown'?.14:0),.12,1.51)}
@@ -564,6 +566,7 @@ function assemble(v,step=0){
  building=v;installed=v?step:3;fly=0;reset();hero.classList.toggle('building',v);
  assembly.hidden=!v;q('#welcome').hidden=v;q('#stageMax').hidden=q('#orbit').hidden=scatter.hidden=v;
  if(v){
+  requestModel();
   for(const img of assembly.querySelectorAll('img[data-src]')){
    if(!img.getAttribute('src'))img.src=img.dataset.src
   }
@@ -620,22 +623,36 @@ document.addEventListener('keydown',e=>{
   }
  }
 });
-let requesting=false,failed=false;
+let requesting=false,failed=false,modelRequested=false;
+const connection=navigator.connection;
+function requestModel(){
+ if(modelRequested)return;
+ modelRequested=true;
+ window.loadTT()
+}
+// A click includes a touch tap and button activation by assistive technology.
+deck.addEventListener('click',requestModel);
 const message=document.createElement('button');
 message.type='button';message.className='loadTT btn';message.hidden=true;
 if(!full)deck.append(message);
 window.loadTT=()=>{
  if(!visible()||requesting||failed)return;
  if(full){invalidate();return}
+ if(!modelRequested&&(connection?.saveData||['slow-2g','2g','3g'].includes(connection?.effectiveType)))return;
  requesting=true;deck.setAttribute('aria-busy','true');
  message.hidden=true;
  window.asaGeometry().then(async res=>{
- if(!res.ok)throw Error('GLB');
- const raw=await res.arrayBuffer(),len=new DataView(raw).getUint32(8,true);
- ambient=len<raw.byteLength?new Uint8Array(raw,len):new Uint8Array(await (await fetch('tt-ao.bin')).arrayBuffer());
- return new Response(raw.slice(0,len))}).then(r=>{if(!r.ok)throw Error('GLB');return r.arrayBuffer()}).then(b=>{
-  const view=new DataView(b);if(view.getUint32(0,true)!==0x46546c67||view.getUint32(8,true)!==b.byteLength)throw Error('GLB');
-  full=new Uint8Array(b);hq=decode(full,ambient);requesting=false;message.remove();
+  if(!res.ok)throw Error('GLB');
+  const raw=await res.arrayBuffer(),view=new DataView(raw),len=view.getUint32(8,true);
+  if(view.getUint32(0,true)!==0x46546c67||len<28||len>raw.byteLength)throw Error('GLB');
+  // The archive contains an unchanged GLB followed by ambient occlusion.
+  // Use views into the same buffer instead of copying the model via Response.
+  if(len<raw.byteLength)ambient=new Uint8Array(raw,len);
+  else{
+   const ao=await fetch('tt-ao.bin');if(!ao.ok)throw Error('AO');
+   ambient=new Uint8Array(await ao.arrayBuffer())
+  }
+  full=new Uint8Array(raw,0,len);hq=decode(full,ambient);requesting=false;message.remove();
   document.dispatchEvent(new Event('tt-model-ready'));invalidate()
  }).catch(()=>{
   full=null;requesting=false;failed=true;deck.removeAttribute('aria-busy');
@@ -651,6 +668,7 @@ function watch(){
  if(hover){hover='';lens.hidden=true}
 }
 document.addEventListener('visibilitychange',watch);
+connection?.addEventListener?.('change',watch);
 const visibilityObserver=new MutationObserver(watch);
 visibilityObserver.observe(deck,{attributes:true,attributeFilter:['hidden']});
 visibilityObserver.observe(hero,{attributes:true,attributeFilter:['class','data-scene']});
@@ -733,7 +751,7 @@ async function slide(i){
  q('#allMobile span').textContent=i?names[k]+' · Все мастерские':'Все мастерские';
  preview.replaceChildren();
  if(i){window.asaScene(k,preview);preview.setAttribute('aria-label',actions[i][1])}
- else{const p=q('#poster');if(!p.hasAttribute('src'))p.src='tt-start.webp';window.loadTT?.()}
+ else window.loadTT?.()
 }
 function schedule(){
  clearTimeout(timer);const run=auto&&visible&&!hold&&current==='robot'&&!document.hidden&&!q('dialog[open]')&&!hero.classList.contains('building');
