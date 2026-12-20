@@ -635,11 +635,14 @@ deck.addEventListener('click',requestModel);
 const message=document.createElement('button');
 message.type='button';message.className='loadTT btn';message.hidden=true;
 if(!full)deck.append(message);
-window.loadTT=()=>{
- if(!visible()||requesting||failed)return;
+window.loadTT=source=>{
+ // The wide driving field also uses this mesh, even when the hero is hidden.
+ // Share its in-flight request and decoded parts, but never render a hidden hero.
+ const field=source==='track';
+ if(requesting||failed||document.hidden||(!field&&!visible()))return;
  if(full){invalidate();return}
- if(!modelRequested&&(connection?.saveData||['slow-2g','2g','3g'].includes(connection?.effectiveType)))return;
- requesting=true;deck.setAttribute('aria-busy','true');
+ if(!field&&!modelRequested&&(connection?.saveData||['slow-2g','2g','3g'].includes(connection?.effectiveType)))return;
+ requesting=true;if(!field)deck.setAttribute('aria-busy','true');
  message.hidden=true;
  window.asaGeometry().then(async res=>{
   if(!res.ok)throw Error('GLB');
@@ -653,6 +656,7 @@ window.loadTT=()=>{
    ambient=new Uint8Array(await ao.arrayBuffer())
   }
   full=new Uint8Array(raw,0,len);hq=decode(full,ambient);requesting=false;message.remove();
+  if(!visible())deck.removeAttribute('aria-busy');
   document.dispatchEvent(new Event('tt-model-ready'));invalidate()
  }).catch(()=>{
   full=null;requesting=false;failed=true;deck.removeAttribute('aria-busy');
