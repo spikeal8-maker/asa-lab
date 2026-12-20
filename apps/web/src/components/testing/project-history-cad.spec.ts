@@ -134,8 +134,11 @@ it('opens both card types after a reload with the pilot off and preserves the se
   expect(model.querySelector('img')?.getAttribute('src')).toBe('/api/projects/new/snapshot?rev=9');
   expect(model.querySelector('.project-card-title')?.textContent).toBe('Фланец');
   expect(model.textContent).not.toMatch(/Публикация|Дублировать/);
+  expect(model.querySelector('button[aria-haspopup="dialog"]')?.getAttribute('aria-label')).toBe(
+    'Предпросмотр работы Фланец',
+  );
   const link = model.querySelector<HTMLAnchorElement>('.project-card-title a')!;
-  expect(link.getAttribute('href')).toBe('/cad/projects/new?editor=choose&returnTo=%2Fprojects');
+  expect(link.getAttribute('href')).toBe('/cad/projects/new?returnTo=%2Fprojects');
   await act(async () => link.click());
   expect(onOpenProject).toHaveBeenLastCalledWith('new', 'cad');
   const previous = card(classic).querySelector<HTMLAnchorElement>('.project-card-title a')!;

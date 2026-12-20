@@ -31,7 +31,7 @@ export function createStudentPublicationReviewArtifact(
   try {
     if (moduleKey === 'robotics')
       return createRoboticsPublicationReviewArtifact(registry, document, provenance);
-    if (moduleKey !== 'three-d' && moduleKey !== 'electronics') return null;
+    if (moduleKey !== 'three-d' && moduleKey !== 'cad' && moduleKey !== 'electronics') return null;
     const entry = registry.get(moduleKey);
     if (!entry?.provider) return null;
     const parsed = validationMessage(entry, document);

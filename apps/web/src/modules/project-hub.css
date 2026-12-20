@@ -102,6 +102,16 @@
   overflow-x: auto;
 }
 
+.project-kind-tabs.asa-system-tabs > button {
+  flex: 0 0 auto;
+  min-width: max-content;
+}
+.project-kind-tabs.asa-system-tabs {
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+}
+
 .project-kind-tabs button {
   flex: none;
   min-height: 40px;

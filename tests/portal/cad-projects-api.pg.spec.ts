@@ -92,7 +92,7 @@ function put(
 }
 
 describe('Personal CAD projects use the existing Project Core under the application role', () => {
-  it('keeps CAD creation out of classroom projects and the StudentSeat session', async () => {
+  it('allows free CAD work with the existing classroom and StudentSeat permissions', async () => {
     const admin = testAdminPool();
     const teacher = await seedTeacher(admin, 'cad-boundary').finally(() => admin.end());
     const login = await inject(active, {
@@ -119,7 +119,7 @@ describe('Personal CAD projects use the existing Project Core under the applicat
       headers: { 'idempotency-key': randomUUID() },
       payload: { scope: 'classroom', classroomId, module: 'cad', automaticTitle: true },
     });
-    expect(response.statusCode, response.body).toBe(403);
+    expect(response.statusCode, response.body).toBe(201);
     const roomUrl = '/api/classrooms/' + classroomId;
     const seat = await inject(active, {
       method: 'POST',
@@ -149,12 +149,112 @@ describe('Personal CAD projects use the existing Project Core under the applicat
     expect(modules.statusCode, modules.body).toBe(200);
     expect(modules.json().items).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ moduleKey: 'cad', creatable: false }),
+        expect.objectContaining({ moduleKey: 'cad', creatable: true }),
         expect.objectContaining({ moduleKey: 'three-d', creatable: true }),
       ]),
     );
-    expect((await create(active, student)).statusCode).toBe(403);
+    const work = await create(active, student);
+    expect(work.statusCode, work.body).toBe(201);
+    const id = work.json().project.id;
+    const mine = '/api/projects/' + id + '/preview';
+    const own = await inject(active, { method: 'GET', url: mine, cookies: student });
+    expect(own.statusCode, own.body).toBe(200);
+    expect((await inject(active, { method: 'GET', url: mine, cookies })).statusCode).toBe(404);
+    const review =
+      roomUrl +
+      '/observation/learners/' +
+      seat.json().student.id +
+      '/projects/' +
+      id +
+      '/free-preview';
+    const visible = await inject(active, { method: 'GET', url: review, cookies });
+    expect(visible.statusCode, visible.body).toBe(200);
+    expect(visible.json()).toMatchObject({
+      projectId: id,
+      moduleKey: 'cad',
+      document: own.json().document,
+    });
+    const filtered = await inject(active, {
+      method: 'GET',
+      url: roomUrl + '/observation/projects?module=three-d',
+      cookies,
+    });
+    expect(filtered.json().items).toContainEqual(expect.objectContaining({ id, moduleKey: 'cad' }));
+    expect((await create(disabled, student)).statusCode).toBe(400);
     expect((await create(active, student, 'three-d')).statusCode).toBe(201);
+  });
+
+  it.each(['drawing', 'assembly'])('creates, edits and reopens a hosted %s', async (cadKind) => {
+    const cookies = await register();
+    const key = randomUUID();
+    const createDocument = (kind: string) =>
+      inject(active, {
+        method: 'POST',
+        url: '/api/projects',
+        cookies,
+        headers: { 'idempotency-key': key },
+        payload: {
+          scope: 'personal',
+          module: 'cad',
+          automaticTitle: true,
+          cadKind: kind,
+          cadEditor: 'kompas',
+        },
+      });
+    const created = await createDocument(cadKind);
+    expect(created.statusCode, created.body).toBe(201);
+    const { id, title } = created.json().project;
+    expect(title).toBe((cadKind === 'drawing' ? 'Чертёж' : 'Сборка') + ' 1');
+    expect((await createDocument(cadKind)).statusCode).toBe(200);
+    expect((await createDocument('part')).statusCode).toBe(409);
+    const original = (await open(active, cookies, id)).json().draft.document;
+    expect(original).toMatchObject({ kind: cadKind, metadata: { cadEditor: 'kompas' } });
+    const next = structuredClone(original);
+    if (cadKind === 'drawing') {
+      next.sheets[0].entities.push({
+        id: 'line',
+        type: 'line',
+        style: 'main',
+        points: [
+          [0, 0],
+          [40, 50],
+        ],
+      });
+      next.metadata.cadEditor = 'fusion';
+    } else {
+      const source = (await create(active, cookies)).json().project.id;
+      const part = (await open(active, cookies, source)).json().draft.document;
+      next.occurrences.push({
+        id: 'occ',
+        name: 'Фланец',
+        part,
+        source: { kind: 'part', documentId: part.documentId, projectId: source, revision: 1 },
+        fixed: true,
+        visible: true,
+        suppressed: false,
+        transform: { translation: [0, 10, 20], rotationQuaternion: [0, 0, 0, 1] },
+      });
+    }
+    const saved = await put(active, cookies, id, next, 1);
+    expect(saved.statusCode, saved.body).toBe(200);
+    const preview = await inject(active, {
+      method: 'GET',
+      url: '/api/projects/' + id + '/preview',
+      cookies,
+    });
+    expect(preview.json()).toMatchObject({
+      document: next,
+      revision: 2,
+      preview: { cadKind, cadEditor: next.metadata.cadEditor },
+    });
+    const reopened = (await open(active, cookies, id)).json().draft;
+    expect(reopened.document).toEqual(next);
+    const changed = { ...reopened.document, title: 'Вторая редакция' };
+    expect((await put(active, cookies, id, changed, 2)).statusCode).toBe(200);
+    expect((await open(active, cookies, id)).json().draft).toMatchObject({
+      document: changed,
+      revision: 3,
+    });
   });
 
   it('preserves the original project and reader, lists both types and keeps drafts editable after rollback', async () => {

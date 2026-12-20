@@ -1,0 +1,96 @@
+.work-preview:has(.cad-preview) .own-preview-editor {
+  touch-action: manipulation;
+}
+.project-card-frame .project-cover-view.cad-open-preview {
+  display: inline-flex;
+  gap: 5px;
+  width: auto;
+  border-radius: 14px;
+  padding: 0 8px;
+  align-items: center;
+  background: #f2f8fded;
+  color: #22587c;
+  font:
+    600 12px/1 system-ui,
+    sans-serif;
+}
+.project-cover-button:is(:focus-visible, :hover) .cad-open-preview {
+  color: #095d91;
+  background: #e3f3ff;
+}
+.creator-home .home-shelf-track .project-card:has(.cad-open-preview) .project-card-primary {
+  display: inline-flex;
+  margin-right: auto;
+  font-size: 12px;
+  padding: 7px 10px;
+}
+.cad-preview,
+.cad-preview-hover {
+  background: radial-gradient(ellipse at 50% 38%, #fff 22%, #eef5f9 100%);
+  color: #37536c;
+}
+.cad-preview {
+  position: relative;
+  width: 100%;
+  height: var(--playback-height, clamp(250px, 58dvh, 690px));
+  min-height: 180px;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.cad-preview-view {
+  position: absolute;
+  inset: 0;
+}
+.cad-preview > p,
+.cad-preview-tip {
+  position: absolute;
+  left: 50%;
+  margin: 0;
+  transform: translateX(-50%);
+  text-align: center;
+  pointer-events: none;
+  width: max-content;
+  max-width: 94%;
+}
+.cad-preview > p {
+  top: 46%;
+}
+.cad-preview-tip {
+  bottom: 6px;
+  font-size: 12px;
+  color: #597089;
+  background: #f7fbfdeb;
+  padding: 3px 10px;
+  border-radius: 10px;
+}
+.cad-preview-fallback {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  height: 100%;
+  gap: 10px;
+  grid-template-rows: minmax(0, 1fr) auto;
+  padding: 10px;
+}
+.cad-preview-fallback img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.cad-preview-view button,
+.cad-preview-view select {
+  padding: 4px 10px;
+  color: #174065;
+  border-radius: 8px;
+  border: 1px solid #c2d7e6;
+  background: #fff;
+  cursor: pointer;
+}
+.cad-preview-view button:disabled {
+  opacity: 0.45;
+}
+@media (pointer: coarse) {
+  .cad-preview-tip {
+    font-size: 11px;
+  }
+}

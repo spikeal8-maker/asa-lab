@@ -3,11 +3,13 @@ import type {
   ElectronicsDisplayArtifact,
   ElectronicsSimulationArtifact,
   PublicThreeDArtifact,
+  PublicCadArtifact,
   PublicRoboticsArtifact,
   PublicRoboticsArtifactV6,
 } from '@asa-lab/contracts';
 import { publicProjectsApi, type PublicProject } from './api';
 import { PublicationPreview } from './PublicationPreview';
+import { CadPreview } from '../modules/CadPreview';
 import { ProjectPlaybackStage } from '../modules/ProjectPlaybackStage';
 
 const Scene = lazy(() =>
@@ -43,7 +45,7 @@ type ArtifactProps = {
 
 export function PublicationArtifact(props: ArtifactProps): JSX.Element {
   const content = <ArtifactContent {...props} />;
-  return ['three-d', 'electronics', 'robotics'].includes(props.publication.moduleKey) ? (
+  return ['three-d', 'cad', 'electronics', 'robotics'].includes(props.publication.moduleKey) ? (
     <ProjectPlaybackStage>{content}</ProjectPlaybackStage>
   ) : (
     content
@@ -55,6 +57,7 @@ function ArtifactContent({ publication, onUnavailable }: ArtifactProps): JSX.Ele
     | ElectronicsDisplayArtifact
     | ElectronicsSimulationArtifact
     | PublicThreeDArtifact
+    | PublicCadArtifact
     | PublicRoboticsArtifact
     | PublicRoboticsArtifactV6
     | null
@@ -63,7 +66,7 @@ function ArtifactContent({ publication, onUnavailable }: ArtifactProps): JSX.Ele
   useEffect(() => {
     setArtifact(null);
     setState('loading');
-    if (!['electronics', 'three-d', 'robotics'].includes(publication.moduleKey)) {
+    if (!['electronics', 'three-d', 'cad', 'robotics'].includes(publication.moduleKey)) {
       setState('fallback');
       return;
     }
@@ -91,6 +94,12 @@ function ArtifactContent({ publication, onUnavailable }: ArtifactProps): JSX.Ele
           return;
         }
         if (
+          value.schemaVersion === 9 &&
+          value.viewerFamily === 'cad' &&
+          publication.moduleKey === 'cad'
+        ) {
+          setArtifact(value);
+        } else if (
           (value.schemaVersion === 5 || value.schemaVersion === 6) &&
           value.viewerFamily === 'robotics' &&
           publication.moduleKey === 'robotics'
@@ -150,6 +159,12 @@ function ArtifactContent({ publication, onUnavailable }: ArtifactProps): JSX.Ele
         </Suspense>
       </SceneBoundary>
     );
+  if (artifact?.schemaVersion === 9)
+    return (
+      <SceneBoundary fallback={fallback}>
+        <CadPreview document={artifact.document} fallback={fallback} />
+      </SceneBoundary>
+    );
   if (artifact?.schemaVersion === 4)
     return (
       <SceneBoundary fallback={fallback}>
@@ -193,7 +208,7 @@ function ArtifactContent({ publication, onUnavailable }: ArtifactProps): JSX.Ele
   if (state === 'loading')
     return (
       <p className="public-artifact-state" data-testid="public-artifact-loading" role="status">
-        {publication.moduleKey === 'three-d'
+        {publication.moduleKey === 'three-d' || publication.moduleKey === 'cad'
           ? 'Загружаем модель…'
           : publication.moduleKey === 'robotics'
             ? 'Загружаем поле робота…'

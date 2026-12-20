@@ -6,6 +6,7 @@ import './classroom-observation.css';
 
 const EDITORS: Record<string, string> = {
   'three-d': '3D',
+  cad: '3D',
   electronics: 'Электроника',
   blocks: 'Scratch',
   robotics: 'Робототехника',
@@ -144,11 +145,13 @@ function ProjectList({
             }}
           >
             <option value="">Все редакторы</option>
-            {Object.entries(EDITORS).map(([key, label]) => (
-              <option key={key} value={key}>
-                {label}
-              </option>
-            ))}
+            {Object.entries(EDITORS)
+              .filter(([key]) => key !== 'cad')
+              .map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
           </select>
         </label>
         <label>

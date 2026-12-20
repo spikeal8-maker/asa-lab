@@ -7,6 +7,7 @@ import type { ClassroomExactElectronicsViewerProps } from './ClassroomExactElect
 import type { ClassroomExactThreeDViewerProps } from './ClassroomExactThreeDViewer';
 import './classroom-gradebook.css';
 
+import { CadPreview } from '../modules/CadPreview';
 const ExactThreeDViewer = lazy(() =>
   import('./ClassroomExactThreeDViewer').catch(() => ({
     default: ({ fallback }: ClassroomExactThreeDViewerProps) => (
@@ -100,6 +101,8 @@ function ClassroomProjectPlayback({
   ) : (
     (snapshot ?? <p>Визуальный предпросмотр для этого снимка недоступен.</p>)
   );
+  if (project.moduleKey === 'cad')
+    return <CadPreview document={project.document} fallback={fallback} />;
   if (project.moduleKey === 'robotics') {
     const sessionId =
       'submissionId' in project

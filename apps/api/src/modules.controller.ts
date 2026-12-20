@@ -39,7 +39,6 @@ export class ModulesController {
     );
     return {
       items: items.map((module) => {
-        if (module.moduleKey === 'cad') return { ...module, creatable: false };
         return isOfflineGame(module.moduleKey)
           ? { ...module, creatable: module.creatable && admission.granted }
           : module;

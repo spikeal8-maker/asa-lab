@@ -3,6 +3,7 @@ import type { ModuleRegistry } from '@asa-lab/module-sdk';
 import type { RoboticsProject } from '@asa-lab/robotics/document';
 import {
   validatePublicProjectDisplayArtifact,
+  publicCadArtifact,
   validateClassroomElectronicsSimulation,
   validateClassroomFreeElectronicsSimulation,
   type ClassroomFreeElectronicsSimulation,
@@ -49,11 +50,11 @@ function pick(source: object, keys: readonly string[]) {
     if (Object.hasOwn(source, key)) result[key] = (source as Record<string, unknown>)[key];
   return result;
 }
-function rawWithinBounds(value: unknown): boolean {
+function rawWithinBounds(value: unknown, cad = false): boolean {
   let count = 0;
   const seen = new Set<object>();
   function visit(v: unknown, depth: number): void {
-    if (++count > 70000 || depth > 12) throw Error();
+    if (++count > (cad ? 150000 : 70000) || depth > (cad ? 64 : 12)) throw Error();
     if (typeof v === 'string') {
       if (v.length > 524288) throw Error();
       return;
@@ -189,6 +190,15 @@ export function createPublicArtifactAdapters(
 ): ReadonlyMap<string, Adapter> {
   return new Map<string, Adapter>([
     [
+      'cad',
+      (document, provenance) => {
+        const entry = registry.get('cad');
+        if (!entry?.provider || !rawWithinBounds(document, true)) return null;
+        const parsed = validationMessage(entry, document);
+        return parsed.ok ? publicCadArtifact(parsed.document, provenance) : null;
+      },
+    ],
+    [
       'electronics',
       (document, provenance) => {
         const projection = createElectronicsProjection(registry, document);
@@ -314,7 +324,7 @@ export function createPublicArtifactAdapters(
   ]);
 }
 function fallback(source: Source): PublicProjectDisplayArtifact {
-  const family = ['electronics', 'three-d', 'blocks', 'robotics'].includes(source.module_key)
+  const family = ['electronics', 'three-d', 'cad', 'blocks', 'robotics'].includes(source.module_key)
     ? source.module_key
     : null;
   return {

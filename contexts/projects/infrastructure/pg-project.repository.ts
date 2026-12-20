@@ -243,11 +243,17 @@ export class PgProjectRepository implements ProjectRepositoryPort {
     private readonly pool: pg.Pool,
     private readonly transactionClient?: pg.PoolClient,
     private readonly transactionGuard?: ProjectTransactionGuard,
+    private readonly hideConvertedLegacy = false,
   ) {}
 
   /** Reuse the caller's transaction for a multi-domain command. */
   inTransaction(client: pg.PoolClient): PgProjectRepository {
-    return new PgProjectRepository(this.pool, client, this.transactionGuard);
+    return new PgProjectRepository(
+      this.pool,
+      client,
+      this.transactionGuard,
+      this.hideConvertedLegacy,
+    );
   }
 
   private async withEditorWriteContext<T>(
@@ -746,6 +752,30 @@ export class PgProjectRepository implements ProjectRepositoryPort {
     const models = filter.scope === 'personal' && filter.moduleKey === 'models';
     const status = filter.status ?? 'active';
     const kind = filter.kind ?? 'all';
+    // Apply this before the cursor and LIMIT. The explicit three-d filter,
+    // older installations and a disabled CAD pilot always expose originals.
+    const withoutCopies = async (client: pg.PoolClient): Promise<string> => {
+      if (
+        !this.hideConvertedLegacy ||
+        status !== 'active' ||
+        filter.scope === 'classroom' ||
+        kind === 'learning' ||
+        (filter.moduleKey !== undefined && !models)
+      )
+        return '';
+      const schema = await client.query<{ installed: boolean }>(
+        `SELECT set_config('app.cad_legacy_owner',$1,true),
+                to_regclass('public.cad_active_legacy_copies') IS NOT NULL AS installed`,
+        [actor.principalId],
+      );
+      return schema.rows[0]?.installed
+        ? `AND NOT EXISTS (
+             SELECT 1 FROM public.cad_active_legacy_copies link
+              WHERE link.tenant_id=$1 AND link.owner_principal_id=$2
+                AND link.source_project_id=p.id AND link.source_revision=link.current_revision
+           )`
+        : '';
+    };
     // Cursor precision matches the ISO milliseconds exposed by the API. ID is
     // the tie breaker, including multiple writes in the same millisecond.
     const sortColumn =
@@ -873,6 +903,7 @@ export class PgProjectRepository implements ProjectRepositoryPort {
                     COALESCE(learning_project_archive_bucket($2,p.id),'active') <> 'learning_archive')
                    OR ($11::text IS NOT NULL AND
                     COALESCE(learning_project_archive_bucket($2,p.id),'active') = $11))
+            ${await withoutCopies(client)}
             ${tail(4)}`,
           [tenantId, actor.principalId, status, ...pageValues, kind, filter.collection ?? null],
         );
@@ -905,6 +936,7 @@ export class PgProjectRepository implements ProjectRepositoryPort {
                     COALESCE(learning_project_archive_bucket($2,p.id),'active') <> 'learning_archive')
                    OR ($12::text IS NOT NULL AND
                     COALESCE(learning_project_archive_bucket($2,p.id),'active') = $12))
+            ${await withoutCopies(client)}
             ${tail(5)}`,
           [
             tenantId,
@@ -944,6 +976,7 @@ export class PgProjectRepository implements ProjectRepositoryPort {
                      AND (m.member_role IN ('owner', 'co_teacher')
                           OR NOT learning_seat_owned_classroom_assignment_work_project(p.id)
                           OR learning_legacy_classroom_work_access($2, p.id))))
+          ${await withoutCopies(client)}
           ${tail(5)}`,
         [tenantId, actor.principalId, actor.userId, status, ...pageValues],
       );

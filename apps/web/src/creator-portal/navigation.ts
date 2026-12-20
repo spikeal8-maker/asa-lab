@@ -125,6 +125,18 @@ export type CreatorPortalView =
 
 export type CreatorPortalReturnView = Extract<CreatorPortalView, { kind: 'editor' }>['returnTo'];
 
+const classroomUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Only identifiers cross the CAD page boundary. Lab resolves the learner in the teacher's class. */
+function cadReturnPath(view: CreatorPortalReturnView): string {
+  if (view.kind === 'home') return '/home';
+  if (view.kind !== 'classroom' && view.kind !== 'classroom-projects') return '/projects';
+  if (!classroomUuid.test(view.classroomId)) return '/projects';
+  const path = `/classrooms/${view.classroomId}`;
+  if (view.kind === 'classroom-projects') return `${path}/projects`;
+  return view.seatId && classroomUuid.test(view.seatId) ? `${path}?seat=${view.seatId}` : path;
+}
+
 export interface PortalNavigationItem {
   readonly section: CreatorPortalSection;
   readonly label: string;
@@ -258,7 +270,8 @@ export function creatorViewToHash(view: CreatorPortalView): string {
   const simpleRoute = PORTAL_ROUTES.find((route) => route.view.kind === view.kind);
   if (simpleRoute) return `#${simpleRoute.path}`;
   if (view.kind === 'classroom') {
-    return `#/classrooms/${view.classroomId}?title=${encodeURIComponent(view.classroomTitle)}`;
+    const seat = view.seatId && classroomUuid.test(view.seatId) ? `&seat=${view.seatId}` : '';
+    return `#/classrooms/${view.classroomId}?title=${encodeURIComponent(view.classroomTitle)}${seat}`;
   }
   if (view.kind === 'classroom-projects') {
     return `#/classrooms/${view.classroomId}/projects?title=${encodeURIComponent(view.classroomTitle)}`;
@@ -299,8 +312,8 @@ export function creatorViewToHash(view: CreatorPortalView): string {
 export function creatorViewToHref(view: CreatorPortalView): string {
   if (view.kind === 'editor' && view.moduleKey === 'cad') {
     const query = new URLSearchParams({
-      editor: view.cadEditor ?? 'choose',
-      returnTo: view.returnTo.kind === 'home' ? '/home' : '/projects',
+      ...(view.cadEditor ? { editor: view.cadEditor } : {}),
+      returnTo: cadReturnPath(view.returnTo),
     });
     return `/cad/projects/${encodeURIComponent(view.projectId)}?${query}`;
   }
@@ -421,10 +434,12 @@ export function creatorViewFromHash(hash: string): CreatorPortalView {
   }
   const classWorkspace = /^\/classrooms\/([^/]+)$/.exec(path ?? '');
   if (classWorkspace) {
+    const seatId = new URLSearchParams(query).get('seat');
     return {
       kind: 'classroom',
       classroomId: classWorkspace[1] as string,
       classroomTitle: title,
+      ...(seatId && classroomUuid.test(seatId) ? { seatId } : {}),
     };
   }
   const independentThreeDEditor = /^\/3d\/([^/]+)$/.exec(path ?? '');

@@ -84,9 +84,7 @@ const EDITORS: Readonly<Record<string, ComponentType<ModuleEditorProps>>> = {
   ),
   chess: lazy(loadChessEditor),
   checkers: lazy(loadCheckersEditor),
-  'three-d': lazy(() =>
-    import('../three-d/ThreeDEditor').then((module) => ({ default: module.ThreeDEditor })),
-  ),
+  'three-d': lazy(() => import('./LegacyModel')),
 };
 
 type HostState =

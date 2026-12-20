@@ -127,7 +127,7 @@ export function classroomWorkScope(
     return ['electronics', 'three-d'].includes(moduleKey)
       ? { kind: 'submission', classroomId, seatId, canReview }
       : undefined;
-  return ['electronics', 'three-d', 'robotics'].includes(moduleKey)
+  return ['electronics', 'three-d', 'cad', 'robotics'].includes(moduleKey)
     ? { kind: 'free', classroomId, seatId }
     : undefined;
 }

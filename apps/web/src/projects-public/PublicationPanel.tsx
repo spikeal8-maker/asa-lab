@@ -370,13 +370,15 @@ export function PublicationPanel({
                 : 'В каталог попадут сохранённая версия и данные из формы. Правки появятся после обновления публикации.'}{' '}
               {moduleKey === 'robotics'
                 ? 'В публичном просмотре будут доступны сохранённое поле и конструкция робота.'
-                : moduleKey === 'three-d'
-                  ? 'Модель можно будет вращать и приближать.'
-                  : moduleKey === 'blocks'
-                    ? 'Посетители смогут запустить проект Scratch.'
-                    : moduleKey === 'electronics' || !moduleKey
-                      ? 'Если есть программа Arduino, она также станет доступна для просмотра и запуска.'
-                      : null}
+                : moduleKey === 'cad'
+                  ? 'Посетители смогут рассмотреть модель или листы чертежа.'
+                  : moduleKey === 'three-d'
+                    ? 'Модель можно будет вращать и приближать.'
+                    : moduleKey === 'blocks'
+                      ? 'Посетители смогут запустить проект Scratch.'
+                      : moduleKey === 'electronics' || !moduleKey
+                        ? 'Если есть программа Arduino, она также станет доступна для просмотра и запуска.'
+                        : null}
             </p>
             {onUsePublishedDescription && publicAccess && status.canPublish && (
               <button
@@ -423,6 +425,7 @@ export function PublicationPanel({
                   sourceRevision={sourceRevision}
                   publicationIsPublic={publicAccess}
                   eligible={
+                    moduleKey === 'cad' ||
                     moduleKey === 'three-d' ||
                     moduleKey === 'electronics' ||
                     moduleKey === 'robotics' ||
@@ -434,7 +437,10 @@ export function PublicationPanel({
                 />
               </Suspense>
             ) : null}
-            {moduleKey !== 'robotics' && publication && status.acquisition ? (
+            {moduleKey !== 'robotics' &&
+            moduleKey !== 'cad' &&
+            publication &&
+            status.acquisition ? (
               <label className="publication-permission">
                 <input
                   type="checkbox"

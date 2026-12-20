@@ -4,7 +4,18 @@ export function isCadEditor(value: unknown): value is CadEditor {
   return value === 'kompas' || value === 'fusion' || value === 'vassalite';
 }
 
-type Picker = () => Promise<unknown>;
+type Picker = (options?: { withKind: true }) => Promise<unknown>;
+export type CadChoice = { kind: 'part' | 'drawing' | 'assembly'; editor: CadEditor };
+export function validCadChoice(value: unknown): value is CadChoice {
+  if (!value || typeof value !== 'object') return false;
+  const { kind, editor } = value as CadChoice;
+  return (
+    isCadEditor(editor) &&
+    (kind === 'part' ||
+      (kind === 'drawing' && editor !== 'vassalite') ||
+      (kind === 'assembly' && editor === 'kompas'))
+  );
+}
 
 declare global {
   interface Window {
@@ -39,6 +50,14 @@ export async function chooseCadEditor(): Promise<CadEditor | null> {
   const editor = await pick();
   if (editor === null || isCadEditor(editor)) return editor;
   throw new Error('Unknown CAD editor');
+}
+
+export async function chooseCadProject(): Promise<CadChoice | null> {
+  const pick = await loadPicker();
+  const choice = await pick({ withKind: true });
+  if (choice === null || validCadChoice(choice)) return choice;
+  if (isCadEditor(choice)) return { kind: 'part', editor: choice };
+  throw new Error('Unknown CAD document');
 }
 
 // A cached chooser may outlive its deployment. Check the live hosted build

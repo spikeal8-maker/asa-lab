@@ -53,6 +53,7 @@ import { throwPublicationError } from './public-projects.errors.js';
 import { noteAuthoritativeMutationSession } from './mutation-session-proof.js';
 import { createClassroomFreeElectronicsSimulation } from './public-project-artifact.js';
 import { isCadDraftTransport } from './cad-draft-transport.js';
+import { createCadLegacyCopy, listCadLegacyCopies } from './cad-legacy-copies.js';
 
 interface ProjectRequestContext {
   readonly tenantId: string;
@@ -406,6 +407,7 @@ export class ProjectsController {
     @Query('scope') scope: string | undefined,
     @Query('classroomId') classroomId: string | undefined,
     @Query('module') moduleKey: string | undefined,
+    @Query('cadKind') cadKind?: string,
   ): Promise<{ title: string; sequence: number }> {
     const context = await this.requireContext(request);
     if (isOfflineGame(moduleKey)) {
@@ -418,6 +420,7 @@ export class ProjectsController {
       classroomId,
       actor: ProjectsController.actorOf(context),
       moduleKey,
+      ...(cadKind === undefined ? {} : { creationOptions: { cadKind } }),
     });
     if (!result.ok) ProjectsController.reject(result.code, result.message);
     return result.value;
@@ -443,6 +446,9 @@ export class ProjectsController {
       'module',
       'title',
       'automaticTitle',
+      'cadKind',
+      'cadEditor',
+      'cadDocument',
     ]);
     if (!shape.ok) throw new HttpException(error('validation_error', shape.message), 400);
     const idempotencyKey = genericProjectIdempotencyKey(idempotencyHeader);
@@ -454,6 +460,15 @@ export class ProjectsController {
       moduleKey: shape.body['module'],
       title: shape.body['title'],
       automaticTitle: shape.body['automaticTitle'],
+      ...('cadKind' in shape.body || 'cadEditor' in shape.body || 'cadDocument' in shape.body
+        ? {
+            creationOptions: {
+              cadKind: shape.body.cadKind,
+              cadEditor: shape.body.cadEditor,
+              cadDocument: shape.body.cadDocument,
+            },
+          }
+        : {}),
       idempotencyKey,
     });
     if (!result.ok) ProjectsController.reject(result.code, result.message);
@@ -493,6 +508,39 @@ export class ProjectsController {
       versions: result.value.versions,
       result: this.analyse(result.value.project.moduleKey, result.value.draft.document),
     };
+  }
+
+  @Get('cad/legacy-copies')
+  @Header('Cache-Control', 'private, no-store')
+  async cadLegacyCopies(@Req() request: FastifyRequest) {
+    const context = await this.requireContext(request);
+    return context.seat
+      ? { copies: [] }
+      : listCadLegacyCopies(this.pool, context.tenantId, context.principalId);
+  }
+
+  @Post(':projectId/cad-copy')
+  @Header('Cache-Control', 'private, no-store')
+  async cadCopy(
+    @Req() request: FastifyRequest,
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Body() rawBody: unknown,
+    @Headers('idempotency-key') idempotencyHeader: string | undefined,
+  ) {
+    const context = await this.requireContext(request);
+    if (context.seat || !this.moduleRegistry.getCreatable('cad')) {
+      throw new HttpException(error('project_not_found', 'Проект недоступен.'), 404);
+    }
+    genericProjectIdempotencyKey(idempotencyHeader);
+    const shape = checkBodyShape(rawBody, ['sourceRevision']);
+    if (!shape.ok) throw new HttpException(error('validation_error', shape.message), 400);
+    return createCadLegacyCopy(
+      this.pool,
+      context.tenantId,
+      context.principalId,
+      projectId,
+      shape.body.sourceRevision,
+    );
   }
 
   @Get(':projectId/preview')

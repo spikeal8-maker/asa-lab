@@ -4,7 +4,7 @@ export interface PublicArtifactProvenance {
   readonly revisionNumber: number;
 }
 
-export type PublicArtifactViewerFamily = 'three-d' | 'electronics' | 'blocks' | 'robotics';
+export type PublicArtifactViewerFamily = 'three-d' | 'cad' | 'electronics' | 'blocks' | 'robotics';
 
 /** v1 has no module payload or runtime/export capability. Extend via a new schema version. */
 export interface PublicArtifactCapabilities {
@@ -137,6 +137,7 @@ export function validatePublicArtifact(input: unknown): PublicArtifactValidation
       envelope.status === 'static-only' &&
       envelope.reason === 'viewer-not-available' &&
       (envelope.viewerFamily === 'three-d' ||
+        envelope.viewerFamily === 'cad' ||
         envelope.viewerFamily === 'electronics' ||
         envelope.viewerFamily === 'blocks' ||
         envelope.viewerFamily === 'robotics')

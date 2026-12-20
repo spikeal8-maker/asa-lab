@@ -13,6 +13,7 @@ const pageSize = 50;
 const maxOffset = 10000;
 const moduleTitle: Partial<Record<string, string>> = {
   'three-d': '3D',
+  cad: '3D',
   electronics: 'Электроника',
   robotics: 'Робототехника',
   blocks: 'Scratch',

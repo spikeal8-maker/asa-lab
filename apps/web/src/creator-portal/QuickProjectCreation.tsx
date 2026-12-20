@@ -3,7 +3,13 @@ import { api, type ModuleSummary, type Project } from '../api';
 import { newClientId } from '../client-id';
 import { portalSessionEpoch } from '../portal-requests';
 import { ProjectModuleIcon } from '../modules/ProjectModuleIcon';
-import { checkCadRelease, chooseCadEditor, isCadEditor, type CadEditor } from './cad-launch';
+import {
+  checkCadRelease,
+  chooseCadProject,
+  validCadChoice,
+  type CadEditor,
+  type CadChoice,
+} from './cad-launch';
 
 export const HOME_MODULES = ['three-d', 'electronics', 'blocks', 'robotics'] as const;
 export type HomeModule = (typeof HOME_MODULES)[number];
@@ -20,7 +26,7 @@ export const homeModuleTitle = (key: string): string =>
 
 // An interrupted classic 3D request must remain classic, even when the pilot
 // turns on between the first POST and its idempotent retry.
-type Intent = { module: HomeModule; key: string; editor?: CadEditor };
+type Intent = { module: HomeModule; key: string; kind?: CadChoice['kind']; editor?: CadEditor };
 interface CreationContext {
   contextKey: string;
   modules: readonly ModuleSummary[] | null;
@@ -68,7 +74,6 @@ export function QuickProjectCreation({
   contextKey,
   onCreated,
   children,
-  seatLearner = false,
 }: {
   contextKey: string;
   onCreated: (project: Project, editor?: CadEditor) => void;
@@ -81,7 +86,9 @@ export function QuickProjectCreation({
       const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null') as Intent | null;
       return saved &&
         HOME_MODULES.includes(saved.module) &&
-        (saved.editor === undefined || (saved.module === 'three-d' && isCadEditor(saved.editor))) &&
+        (saved.editor === undefined ||
+          (saved.module === 'three-d' &&
+            validCadChoice({ kind: saved.kind ?? 'part', editor: saved.editor }))) &&
         typeof saved.key === 'string' &&
         /^[\da-f-]{36}$/i.test(saved.key)
         ? saved
@@ -97,7 +104,7 @@ export function QuickProjectCreation({
   const [error, setError] = useState<string | null>(null);
   const [modules, setModules] = useState<readonly ModuleSummary[] | null>(null);
   const cad = modules?.find((item) => item.moduleKey === 'cad');
-  const cadEnabled = !seatLearner && cad?.availability === 'active' && cad.creatable;
+  const cadEnabled = cad?.availability === 'active' && cad.creatable;
   const [modulesError, setModulesError] = useState(false);
   const unavailableRetry = intent?.editor && modules !== null && !cadEnabled;
   const [reload, setReload] = useState(0);
@@ -160,11 +167,13 @@ export function QuickProjectCreation({
       }
       if (next?.editor || (!next && module === 'three-d' && cadEnabled)) {
         try {
-          const editor = next?.editor ?? (await chooseCadEditor());
-          if (!editor || !current()) return;
+          const choice = next?.editor
+            ? { editor: next.editor, kind: next.kind ?? 'part' }
+            : await chooseCadProject();
+          if (!choice || !current()) return;
           await checkCadRelease();
           if (!current()) return;
-          next ??= { module, key: newClientId(), editor };
+          next ??= { module, key: newClientId(), ...choice };
         } catch {
           if (current()) setError('Не удалось подключить ASA-CAD. Попробуйте ещё раз.');
           return;
@@ -181,6 +190,7 @@ export function QuickProjectCreation({
       const result = await api.createProject({
         scope: 'personal',
         module: next.editor ? 'cad' : next.module,
+        ...(next.editor ? { cadKind: next.kind ?? 'part', cadEditor: next.editor } : {}),
         automaticTitle: true,
         idempotencyKey: next.key,
       });

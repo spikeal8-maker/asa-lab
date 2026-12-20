@@ -1937,6 +1937,8 @@ export interface CreateProjectOptions {
   title?: string;
   module: string;
   automaticTitle?: boolean;
+  cadKind?: 'part' | 'drawing' | 'assembly';
+  cadEditor?: import('./creator-portal/cad-launch').CadEditor;
   idempotencyKey: string;
 }
 
@@ -3647,6 +3649,9 @@ export const api = {
         scope: options.scope,
         classroomId: options.classroomId ?? null,
         module: options.module,
+        ...(options.module === 'cad' && options.cadEditor
+          ? { cadEditor: options.cadEditor, cadKind: options.cadKind ?? 'part' }
+          : {}),
         title: options.title,
         ...(options.automaticTitle === undefined ? {} : { automaticTitle: options.automaticTitle }),
       }),

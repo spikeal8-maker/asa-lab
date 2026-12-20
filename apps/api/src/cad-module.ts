@@ -1,39 +1,19 @@
-import { randomUUID } from 'node:crypto';
 import { defineModule, type ModuleDiagnostic } from '@asa-lab/module-sdk';
 import { isPlainObject } from './validation.js';
+import {
+  cadPreview,
+  emptyCadDocument,
+  id,
+  records,
+  validCadBase,
+  type CadDocument,
+  type RecordValue,
+} from './cad-document.js';
+import { validDrawing } from './cad-drawing.js';
+import { validImport, type ImportBudget } from './cad-import.js';
 
-// ASA-CAD spec/integration/m3x/v1/requests.schema.json. The hosted personal
-// pilot creates millimetre parts only. CAD validates geometry in the browser.
-// Keep the original JSON intact, including extension fields on valid parts.
-type RecordValue = Record<string, unknown>;
-interface Part extends RecordValue {
-  documentId: string;
-  sketches: RecordValue[];
-  features: RecordValue[];
-}
-
-function emptyPart(): Part {
-  return {
-    kind: 'part',
-    schemaVersion: 4,
-    engineVersion: '0.1.0-m1',
-    documentId: 'doc_' + randomUUID(),
-    title: 'Деталь',
-    units: 'mm',
-    metadata: {},
-    linkedDocuments: [],
-    origin: { planes: ['XY', 'XZ', 'YZ'] },
-    variables: {},
-    sketches: [],
-    constraints: [],
-    dimensions: [],
-    features: [],
-    bodies: [],
-    stableReferences: [],
-  };
-}
-
-const id = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
+// Keep v4 JSON intact, including extension fields. Geometry and constraint
+// solving remain in ASA-CAD. The API checks the persisted structures.
 const ids = (v: unknown): v is string[] => Array.isArray(v) && v.every(id);
 const point = (v: unknown) => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite);
 const validString = (v: string) => !v.includes('\0') && !/[\uD800-\uDFFF]/u.test(v);
@@ -48,18 +28,6 @@ function storable(v: unknown, depth = 0): boolean {
   return (
     isPlainObject(v) &&
     Object.keys(v).every((key) => validString(key) && storable(v[key], depth + 1))
-  );
-}
-
-function records(value: unknown, valid: (item: RecordValue) => boolean): value is RecordValue[] {
-  const seen = new Set<string>();
-  return (
-    Array.isArray(value) &&
-    value.every((item: unknown) => {
-      if (!isPlainObject(item) || !id(item.id) || seen.has(item.id)) return false;
-      seen.add(item.id);
-      return valid(item);
-    })
   );
 }
 
@@ -89,7 +57,12 @@ const vector = (v: unknown): v is number[] =>
   Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
 const principalPlanes = ['XY', 'XZ', 'YZ'];
 
-function objectTree(nodes: unknown, seen = new Set<string>(), level = 0): boolean {
+function objectTree(
+  nodes: unknown,
+  budget: ImportBudget,
+  seen = new Set<string>(),
+  level = 0,
+): boolean {
   return (
     level <= 12 &&
     Array.isArray(nodes) &&
@@ -111,12 +84,15 @@ function objectTree(nodes: unknown, seen = new Set<string>(), level = 0): boolea
           item.shape === undefined &&
           id(item.mode) &&
           ['group', 'union', 'common'].includes(item.mode) &&
-          objectTree(item.children, seen, level + 1)
+          objectTree(item.children, budget, seen, level + 1)
         );
       const shape = item.shape;
       return (
         isPlainObject(shape) &&
         id(shape.kind) &&
+        (shape.kind === 'imported'
+          ? validImport(shape.source, budget)
+          : shape.source === undefined) &&
         typeof shape.cut === 'boolean' &&
         [shape.width, shape.length, shape.height, shape.wall].every(
           (v) => positive(v) && v >= 0.01 && v <= 100000,
@@ -135,6 +111,7 @@ function featureHistory(
   features: unknown,
   sketches: RecordValue[],
   references: RecordValue[],
+  budget: ImportBudget,
 ): boolean {
   const byRef = new Map(references.map((ref) => [ref.id, ref]));
   const bySketch = new Map(sketches.map((sketch) => [sketch.id, sketch]));
@@ -168,7 +145,7 @@ function featureHistory(
     earlier.add(item.id);
     switch (item.type) {
       case 'objects':
-        return first && objectTree(p.objects);
+        return first && objectTree(p.objects, budget);
       case 'extrude':
         return !!sketch && positive(p.distance);
       case 'cut-extrude':
@@ -243,20 +220,11 @@ function featureHistory(
   });
 }
 
-function validPart(value: unknown): value is Part {
+function validPart(value: RecordValue, budget: ImportBudget): boolean {
   if (
-    !isPlainObject(value) ||
     value.kind !== 'part' ||
-    value.schemaVersion !== 4 ||
-    value.units !== 'mm' ||
-    !id(value.documentId) ||
-    !id(value.engineVersion) ||
-    typeof value.title !== 'string' ||
-    !isPlainObject(value.metadata) ||
     !isPlainObject(value.variables) ||
     !Object.values(value.variables).every(Number.isFinite) ||
-    !Array.isArray(value.linkedDocuments) ||
-    !value.linkedDocuments.every((ref: unknown) => isPlainObject(ref) && id(ref.documentId)) ||
     !isPlainObject(value.origin) ||
     !ids(value.origin.planes) ||
     value.origin.planes.length !== 3 ||
@@ -288,9 +256,78 @@ function validPart(value: unknown): value is Part {
         Number.isFinite(dimension.value) &&
         typeof dimension.driving === 'boolean',
     ) &&
-    featureHistory(value.features, value.sketches, value.stableReferences) &&
-    storable(value)
+    featureHistory(value.features, value.sketches, value.stableReferences, budget)
   );
+}
+
+function validAssembly(value: RecordValue) {
+  const occurrenceIds = new Set<string>();
+  if (
+    !isPlainObject(value.variables) ||
+    !Object.values(value.variables).every(Number.isFinite) ||
+    !records(value.stableReferences, (r) => id(r.semanticRole) && isPlainObject(r.locator))
+  )
+    return false;
+  const refs = new Set(value.stableReferences.map((r) => r.id));
+  return (
+    records(
+      value.occurrences,
+      (item) => {
+        const { source, transform, part } = item;
+        if (
+          !isPlainObject(source) ||
+          source.kind !== 'part' ||
+          !id(source.projectId) ||
+          !id(source.documentId) ||
+          !Number.isSafeInteger(source.revision) ||
+          Number(source.revision) < 1 ||
+          !isPlainObject(transform) ||
+          !vector(transform.translation) ||
+          ![item.visible, item.suppressed, item.fixed].every((v) => typeof v === 'boolean') ||
+          typeof item.name !== 'string'
+        )
+          return false;
+        const rotation = transform.rotationQuaternion;
+        // Old compositions contain a pinned reference only. An embedded part
+        // belongs to that same identity and must independently pass Part checks.
+        return (
+          Array.isArray(rotation) &&
+          rotation.length === 4 &&
+          rotation.every(Number.isFinite) &&
+          Math.abs(Math.hypot(...rotation) - 1) < 1e-6 &&
+          (part === undefined ||
+            (validCadBase(part) &&
+              part.documentId === source.documentId &&
+              validPart(part, { triangles: 0, step: 0 })))
+        );
+      },
+      occurrenceIds,
+    ) &&
+    records(
+      value.mates,
+      (mate) =>
+        id(mate.type) &&
+        ids(mate.occurrenceIds) &&
+        mate.occurrenceIds.every((id) => occurrenceIds.has(id)) &&
+        ids(mate.references) &&
+        mate.references.every((id) => refs.has(id)) &&
+        isPlainObject(mate.parameters) &&
+        typeof mate.suppressed === 'boolean',
+    )
+  );
+}
+
+function validCadDocument(value: unknown): value is CadDocument {
+  if (!validCadBase(value) || !storable(value)) return false;
+  const budget = { triangles: 0, step: 0 };
+  switch (value.kind) {
+    case 'part':
+      return validPart(value, budget);
+    case 'drawing':
+      return validDrawing(value);
+    case 'assembly':
+      return validAssembly(value);
+  }
 }
 
 const invalid = (code: string, message: string): readonly ModuleDiagnostic[] => [
@@ -298,12 +335,12 @@ const invalid = (code: string, message: string): readonly ModuleDiagnostic[] => 
 ];
 
 export function cadModule(enabled: boolean) {
-  return defineModule<Part>(
+  return defineModule<CadDocument>(
     {
       moduleKey: 'cad',
-      moduleVersion: '0.2.0',
+      moduleVersion: '0.3.0',
       displayName: 'ASA-CAD',
-      shortDescription: 'Параметрические 3D-модели в КОМПАС, Fusion и ASA 3D.',
+      shortDescription: 'Детали, чертежи и сборки в КОМПАС, Fusion и ASA 3D.',
       defaultProjectTitlePrefix: 'Деталь',
       projectType: 'cad-document',
       schemaVersion: 4,
@@ -322,20 +359,20 @@ export function cadModule(enabled: boolean) {
       },
     },
     {
-      createEmptyProject: emptyPart,
+      createEmptyProject: emptyCadDocument,
       validate: (payload) =>
-        validPart(payload)
+        validCadDocument(payload)
           ? { ok: true, payload, diagnostics: [] }
           : {
               ok: false,
               diagnostics: invalid(
                 'cad_document_invalid',
-                'Ожидается деталь ASA-CAD версии 4 в миллиметрах.',
+                'Проверьте деталь, сборку или чертёж ASA-CAD версии 4 в миллиметрах.',
               ),
             },
       validateReplacement: (previous, next) =>
         isPlainObject(previous) &&
-        previous.kind === 'part' &&
+        previous.kind === next.kind &&
         previous.schemaVersion === 4 &&
         previous.documentId === next.documentId
           ? { ok: true }
@@ -346,10 +383,7 @@ export function cadModule(enabled: boolean) {
                 'Документ ASA-CAD изменился. Откройте проект заново.',
               ),
             },
-      createPreview: (doc) => ({
-        kind: 'scene',
-        summary: 'Эскизов: ' + doc.sketches.length + ' · Операций: ' + doc.features.length,
-      }),
+      createPreview: cadPreview,
     },
   );
 }

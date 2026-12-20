@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { ModulePreviewFigure, ModulePreviewShape } from '@asa-lab/module-sdk';
 import { projectSnapshotUrl, type ModuleSummary, type Project } from '../api';
+import { CadHover } from './CadPreview';
 import { ThreeDHoverPreview } from '../three-d/ThreeDHoverPreview';
 import './project-preview.css';
 
@@ -163,6 +164,12 @@ export function ProjectPreview({
   fallback: ReactNode;
 }): JSX.Element {
   const content = <ProjectStaticPreview project={project} module={module} fallback={fallback} />;
+  if (project.moduleKey === 'cad' && project.status !== 'trashed')
+    return (
+      <CadHover source={{ kind: 'project', id: project.id, version: project.updatedAt }}>
+        {content}
+      </CadHover>
+    );
   return project.moduleKey === 'three-d' ? (
     <ThreeDHoverPreview source={{ kind: 'project', id: project.id, version: project.updatedAt }}>
       {content}

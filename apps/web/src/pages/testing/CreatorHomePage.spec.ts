@@ -672,6 +672,8 @@ describe('Home session and creation boundaries', () => {
     expect(create).toHaveBeenCalledExactlyOnceWith({
       scope: 'personal',
       module: 'cad',
+      cadKind: 'part',
+      cadEditor: 'fusion',
       automaticTitle: true,
       idempotencyKey: expect.any(String),
     });
@@ -723,7 +725,7 @@ describe('Home session and creation boundaries', () => {
     expect(api.listProjects).toHaveBeenCalledTimes(4);
     const shelf = section('three-d');
     expect(
-      shelf.querySelector('a[href="/cad/projects/saved-cad?editor=choose&returnTo=%2Fhome"]'),
+      shelf.querySelector('a[href="/cad/projects/saved-cad?returnTo=%2Fhome"]'),
     ).not.toBeNull();
     expect(shelf.querySelector('a[href="/#/home/classic-work?module=three-d"]')).not.toBeNull();
     await act(async () => createButton('three-d').click());

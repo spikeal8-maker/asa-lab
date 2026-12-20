@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { chooseCadEditor, checkCadRelease } from './cad-launch';
-import { creatorViewToHref } from './navigation';
+import { creatorViewFromHash, creatorViewToHash, creatorViewToHref } from './navigation';
 import { orderModulesForCreation } from '../components/create-project-modal.model';
 
 afterEach(() => {
@@ -69,10 +69,38 @@ describe('ASA-CAD portal boundary', () => {
     },
   );
 
-  it('links a saved CAD project to the chooser and leaves classic projects and classroom creation intact', () => {
+  it('returns a teacher to the same classroom or learner without putting names in the CAD URL', () => {
+    const classroomId = '66d6315d-20b4-4d19-8f89-62a66cb38c69';
+    const seatId = 'ecce3505-f688-4063-a891-84747ce19868';
+    const room = { classroomId, classroomTitle: 'Черчение 5А' };
+    const editor = { kind: 'editor', moduleKey: 'cad', projectId: 'saved' } as const;
+    const teacher = { kind: 'classroom', ...room } as const;
+    const path = `/classrooms/${classroomId}`;
+    const launch = (returnTo: typeof teacher & { seatId?: string }) =>
+      creatorViewToHref({ ...editor, returnTo });
+    const cad = (returnTo: string) => '/cad/projects/saved?' + new URLSearchParams({ returnTo });
+    expect(launch(teacher)).toBe(cad(path));
+    expect(launch({ ...teacher, seatId })).toBe(cad(`${path}?seat=${seatId}`));
+    expect(creatorViewFromHash(`#${path}?seat=${seatId}`)).toEqual({
+      kind: 'classroom',
+      classroomId,
+      classroomTitle: 'Класс',
+      seatId,
+    });
+    const learner = { ...teacher, seatId };
+    expect(creatorViewFromHash(creatorViewToHash(learner))).toEqual(learner);
+    expect(
+      creatorViewToHref({ ...editor, returnTo: { kind: 'classroom-projects', ...room } }),
+    ).toBe(cad(path + '/projects'));
+    expect(launch({ ...teacher, classroomId: '../admin' })).toBe(cad('/projects'));
+    expect(launch({ ...teacher, seatId: seatId + '&extra=1' })).toBe(cad(path));
+    expect(creatorViewFromHash(`#${path}?seat=../x`)).not.toHaveProperty('seatId');
+  });
+
+  it('opens a saved CAD project with its persisted editor and resolves classic links separately', () => {
     const base = { kind: 'editor', projectId: 'saved', returnTo: { kind: 'my-projects' } } as const;
     expect(creatorViewToHref({ ...base, moduleKey: 'cad' })).toBe(
-      '/cad/projects/saved?editor=choose&returnTo=%2Fprojects',
+      '/cad/projects/saved?returnTo=%2Fprojects',
     );
     expect(creatorViewToHref({ ...base, moduleKey: 'three-d' })).toBe(
       '/#/projects/saved?module=three-d',

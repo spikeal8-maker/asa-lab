@@ -35,7 +35,7 @@ export function ProjectCover({
   const [open, setOpen] = useState(false);
   if (
     project.status === 'trashed' ||
-    !['electronics', 'three-d', 'robotics'].includes(project.moduleKey)
+    !['electronics', 'three-d', 'cad', 'robotics'].includes(project.moduleKey)
   ) {
     return (
       <PortalLink
@@ -57,8 +57,16 @@ export function ProjectCover({
         onClick={() => setOpen(true)}
       >
         {children}
-        <span aria-hidden="true" className="project-cover-view">
+        <span
+          aria-hidden="true"
+          className={
+            project.moduleKey === 'cad'
+              ? 'project-cover-view cad-open-preview'
+              : 'project-cover-view'
+          }
+        >
           <ViewIcon />
+          {project.moduleKey === 'cad' && 'Смотреть'}
         </span>
       </button>
       {open && (
@@ -76,6 +84,14 @@ export function ProjectCover({
       )}
     </>
   );
+}
+
+function editCaption(document: unknown) {
+  const file = document as { kind?: string; metadata?: { cadEditor?: string } } | undefined;
+  if (!file) return 'Редактировать';
+  if (file.metadata?.cadEditor === 'fusion') return 'Открыть в Fusion';
+  if (file.metadata?.cadEditor === 'kompas' || file.kind !== 'part') return 'Открыть в КОМПАС';
+  return 'Открыть в ASA 3D';
 }
 
 function OwnProjectDialog({
@@ -154,7 +170,11 @@ function OwnProjectDialog({
       )}
       <div className="work-preview-actions own-preview-actions">
         <PortalLink className="own-preview-editor" {...editor}>
-          Открыть в редакторе
+          {project.moduleKey === 'cad'
+            ? editCaption(saved?.document)
+            : project.moduleKey === 'three-d'
+              ? 'Открыть модель'
+              : 'Открыть в редакторе'}
         </PortalLink>
         {saved && publication && (
           <PreviewPublicationAction

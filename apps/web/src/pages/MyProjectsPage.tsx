@@ -6,6 +6,7 @@ import {
   useProjectScroll,
 } from '../creator-portal/QuickProjectCreation';
 import { creatorViewToHref, type ProjectListView } from '../creator-portal/navigation';
+import { call } from '../api-call';
 import { newClientId } from '../client-id';
 import { ProjectCard } from '../modules/ProjectCard';
 import { ProjectProperties } from '../components/ProjectProperties';
@@ -126,7 +127,23 @@ export function MyProjectsPage({
     onView({ ...rest, ...(value === 'all' ? {} : { workKind: value }) });
   };
   const moduleFilter = selectedModule ?? 'all';
-  const listModule = selectedModule === 'three-d' ? 'models' : selectedModule;
+  const [originals, showOriginals] = useState(false);
+  useEffect(() => {
+    if (!cadEnabled) return;
+    const request = new AbortController();
+    void call<{ copies: unknown[] }>('/api/projects/cad/legacy-copies', {
+      signal: request.signal,
+    }).then((result) => {
+      if (!request.signal.aborted && result.ok) showOriginals(result.data.copies?.length > 0);
+    });
+    return () => request.abort();
+  }, [cadEnabled]);
+  const listModule =
+    selectedModule === 'three-d'
+      ? 'models'
+      : selectedModule === 'model-originals'
+        ? 'three-d'
+        : selectedModule;
   const { cursor: _cursor, ...firstPage } = view;
   void _cursor;
   const setModuleFilter = (value: string): void => {
@@ -385,6 +402,17 @@ export function MyProjectsPage({
               {module.displayName}
             </button>
           ))}
+          {cadEnabled && (originals || moduleFilter === 'model-originals') && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={moduleFilter === 'model-originals'}
+              className={moduleFilter === 'model-originals' ? 'active' : undefined}
+              onClick={() => setModuleFilter('model-originals')}
+            >
+              Исходные 3D-модели
+            </button>
+          )}
         </div>
 
         <div className="project-toolbar-tools">
@@ -633,7 +661,7 @@ export function MyProjectsPage({
                           : []),
                         ...(!learning &&
                         !project.privateClassroomCopy &&
-                        project.moduleKey !== 'cad'
+                        (project.moduleKey !== 'cad' || cadEnabled)
                           ? [
                               {
                                 action: 'publication' as const,

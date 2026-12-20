@@ -112,6 +112,11 @@ export {
 } from './public-three-d-artifact.js';
 export type { PublicThreeDArtifact, PublicThreeDNode } from './public-three-d-artifact.js';
 export {
+  publicCadArtifact,
+  validatePublicCadArtifact,
+  type PublicCadArtifact,
+} from './public-cad-artifact.js';
+export {
   validatePublicRoboticsArtifact,
   PUBLIC_ROBOTICS_ROBOT_FIELDS,
   PUBLIC_ROBOTICS_LIMITS,

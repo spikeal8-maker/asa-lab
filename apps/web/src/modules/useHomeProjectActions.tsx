@@ -67,7 +67,7 @@ export function useHomeProjectActions(onChanged: () => void, cadEnabled = false)
             },
           ]
         : []),
-      ...(!learning && !project.privateClassroomCopy && project.moduleKey !== 'cad'
+      ...(!learning && !project.privateClassroomCopy && (project.moduleKey !== 'cad' || cadEnabled)
         ? [
             {
               action: 'publication' as const,

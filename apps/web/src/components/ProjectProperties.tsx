@@ -32,7 +32,7 @@ export function ProjectProperties({
   const [error, setError] = useState<string | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const busy = saving || publicationBusy;
-  const canPublish = !project.privateClassroomCopy && project.moduleKey !== 'cad';
+  const canPublish = !project.privateClassroomCopy;
   const publishing = initialSection === 'publication' && canPublish;
   const cover = publishing && project.snapshotRevision != null ? projectSnapshotUrl(project) : null;
 

@@ -159,12 +159,14 @@ export interface ProjectModule {
 }
 
 export interface CreatableProjectModule extends ProjectModule {
+  /** Canonical identity of an optional, provider-selected starting template. */
+  readonly templateId?: string;
   createEmptyProject(): unknown;
 }
 
 export interface ModuleCatalogPort {
   get(moduleKey: string): ProjectModule | null;
-  getCreatable(moduleKey: string): CreatableProjectModule | null;
+  getCreatable(moduleKey: string, options?: unknown): CreatableProjectModule | null;
 }
 
 export interface ProjectRepositoryPort {

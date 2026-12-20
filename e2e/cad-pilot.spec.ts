@@ -118,8 +118,7 @@ test('personal 3D projects use one ASA Lab draft across editors, sessions and fo
   await expect(page).toHaveURL(/#\/home$/);
   await page.goto('/#/projects');
   await page
-    .locator('a[href*="/cad/projects/' + project.id + '"]')
-    .first()
+    .getByRole('button', { name: 'Предпросмотр работы ' + project.title, exact: true })
     .hover();
   await page.locator('summary[aria-label="Действия с проектом ' + project.title + '"]').click();
   await page.getByRole('button', { name: 'Журнал версий', exact: true }).click();
@@ -149,10 +148,16 @@ test('personal 3D projects use one ASA Lab draft across editors, sessions and fo
     const mobile = await phone.newPage();
     await mobile.goto('/#/projects');
     await mobile
-      .locator('a[href*="/cad/projects/' + project.id + '"]')
-      .first()
+      .getByRole('button', { name: 'Предпросмотр работы ' + project.title, exact: true })
       .tap();
-    await mobile.locator('.lab-choices [data-editor=fusion]').tap();
+    const viewer = mobile.locator('.cad-preview[data-state="ready"] canvas');
+    await expect(viewer).toBeVisible({ timeout: 45000 });
+    await expect(mobile.locator('.cad-app,.lab-chooser')).toHaveCount(0);
+    await mobile.locator('.own-preview-editor').tap();
+    await ready(mobile, draft.document.metadata.cadEditor, 1);
+    await expect(mobile.locator('.lab-chooser')).toHaveCount(0);
+    await expect(mobile.locator('.lab-user-avatar:visible').first()).toBeVisible();
+    await mobile.locator('.part-editor-select').selectOption('fusion');
     await ready(mobile, 'fusion', 1);
     const reopened = await (await mobile.request.get(api)).json();
     expect(reopened.draft.revision).toBe(draft.revision);
@@ -244,5 +249,120 @@ test('a lost save acknowledgement on a touch device replays one mutation', async
     await ready(mobile, 'vassalite', 1);
   } finally {
     await phone.close();
+  }
+});
+
+test('a drawing and a self-contained assembly survive a clean browser and protected previews', async ({
+  page,
+  context,
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(200000);
+  expect(baseURL).toBe('http://127.0.0.1:4612');
+  expect(process.env['ASA_E2E_EXTERNAL']).toBe('true');
+  await context.route('https://st.max.ru/js/max-web-app.js', (r) =>
+    r.fulfill({ contentType: 'application/javascript', body: '' }),
+  );
+  await newAccount(page);
+  async function create(label: string, editor: string) {
+    await page.goto('/#/projects');
+    const dialog = await picker(page);
+    await dialog.getByRole('button', { name: label, exact: true }).click();
+    await dialog.locator('[data-editor=' + editor + ']').click();
+    await page.waitForURL(/\/cad\/projects\//);
+    return new URL(page.url()).pathname.split('/').pop()!;
+  }
+  const saved = (id: string) =>
+    page.waitForResponse(
+      (r) =>
+        r.request().method() === 'PUT' &&
+        new URL(r.url()).pathname === '/api/projects/' + id + '/draft',
+      { timeout: 48000 },
+    );
+  const part = await create('3D-модель', 'vassalite');
+  await ready(page, 'vassalite', 0);
+  const partWrite = saved(part);
+  for (const name of ['Деталь', 'Брусок', 'Добавить'])
+    await page.getByRole('button', { name, exact: true }).click();
+  expect((await partWrite).ok()).toBe(true);
+  const drawing = await create('Чертёж', 'kompas');
+  await page.locator('.kd-canvas').waitFor();
+  async function place(x: number, y: number) {
+    const xy = await page
+      .locator('[data-model]')
+      .first()
+      .evaluate(
+        (g, p) => {
+          const pt = new DOMPoint(p.x, p.y).matrixTransform(
+            (g as SVGGraphicsElement).getScreenCTM()!,
+          );
+          return { x: pt.x, y: pt.y };
+        },
+        { x, y },
+      );
+    await page.mouse.click(xy.x, xy.y);
+  }
+  const paperWrite = saved(drawing);
+  await page.locator('[data-command-id="draft.rectangle"]').first().click();
+  await place(65, 85);
+  await place(225, 165);
+  await page.keyboard.press('Escape');
+  await page.locator('[data-cell=name] [data-pick]').first().dblclick();
+  await page.getByLabel('Текст ячейки', { exact: true }).fill('Опорная пластина');
+  await page.getByRole('button', { name: 'Применить', exact: true }).click();
+  await page.getByRole('button', { name: 'Добавить лист' }).click();
+  await expect(page.locator('.kd-pages button')).toHaveCount(2);
+  await page.keyboard.press('Control+s');
+  expect((await paperWrite).ok()).toBe(true);
+  const getDraft = async (id: string) =>
+    (await (await page.request.get('/api/projects/' + id)).json()).draft;
+  await expect.poll(async () => (await getDraft(drawing)).document.sheets.length).toBe(2);
+  const paper = await getDraft(drawing);
+  expect(paper.document.sheets[0].stamp.name).toBe('Опорная пластина');
+  expect(paper.document.sheets[0].entities[0].type).toBe('rectangle');
+  const assembly = await create('Сборка', 'kompas');
+  await page.locator('select[aria-label="Деталь"]').selectOption(part);
+  const put = saved(assembly);
+  await page.getByRole('button', { name: 'Добавить компонент' }).click();
+  expect((await put).ok()).toBe(true);
+  const pair = await getDraft(assembly);
+  expect(pair.document.occurrences[0].part).toEqual((await getDraft(part)).document);
+  const clean = await browser.newContext({
+    baseURL,
+    storageState: { cookies: await context.cookies(), origins: [] },
+  });
+  try {
+    await clean.route('https://st.max.ru/js/max-web-app.js', (r) =>
+      r.fulfill({ contentType: 'application/javascript', body: '' }),
+    );
+    const viewer = await clean.newPage();
+    for (const [id, doc] of [
+      [drawing, paper],
+      [assembly, pair],
+    ] as const) {
+      await viewer.goto('/#/projects');
+      const card = viewer
+        .locator('.project-card')
+        .filter({ has: viewer.locator('a[href*="' + id + '"]') })
+        .first();
+      await card.locator('.project-cover-button').click();
+      await expect(viewer.locator('.cad-preview[data-state="ready"]')).toBeVisible({
+        timeout: 45000,
+      });
+      await expect(viewer.locator('.cad-app, .lab-chooser')).toHaveCount(0);
+      if (id === drawing) {
+        await expect(viewer.locator('.cad-preview svg')).toBeVisible();
+        await viewer.getByLabel('Лист чертежа').selectOption('1');
+      } else {
+        await expect(viewer.locator('.cad-preview canvas')).toBeVisible();
+      }
+      await viewer.locator('.own-preview-editor').click();
+      await viewer.waitForURL('**/cad/projects/' + id + '*');
+      await expect(viewer.locator('.kd-workspace')).toBeVisible();
+      expect((await getDraft(id)).document).toEqual(doc.document);
+    }
+  } finally {
+    await clean.close();
   }
 });
