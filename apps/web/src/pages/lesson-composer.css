@@ -211,7 +211,11 @@
   box-shadow: 0 2px 3px #0a4a6917;
 }
 .compose-commands button {
+  max-width: min(100%, 180px);
   min-height: 44px;
+  padding: 3px 10px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 .compose-commands button svg {
   flex: none;
@@ -222,6 +226,9 @@
   background: transparent;
   border-color: transparent;
   padding-inline: 7px;
+}
+.compose-commands .compose-save {
+  padding-inline: 4px;
 }
 .compose-page .assignment-document-message {
   margin-bottom: 14px;
@@ -566,7 +573,7 @@
   }
   .compose-commands button {
     font-size: 13px;
-    padding-inline: 10px;
+    padding-inline: 6px;
   }
   .compose-launch > button {
     flex-direction: column;
@@ -588,6 +595,9 @@
   .compose-commands {
     width: 100%;
   }
+  .compose-commands button svg {
+    display: none;
+  }
   .compose-commands .compose-save {
     margin-right: auto;
   }
@@ -603,17 +613,24 @@
     grid-column: 1/-1;
     justify-self: start;
   }
+  .compose-commands:not(:has(.compose-continue)) .compose-save {
+    grid-column: auto;
+    justify-self: stretch;
+    min-height: 44px;
+    margin-right: 0;
+  }
+  .compose-bar h2 {
+    font-size: clamp(17px, 5.9cqi, 21px);
+  }
   .compose-commands .compose-preview {
     background-color: white;
   }
   .compose-commands button {
     font-size: 13px;
-    padding: 8px 6px;
+    padding: 4px 6px;
     line-height: 1.25;
   }
-  .compose-commands button svg {
-    display: none;
-  }
+
   .compose-page .compose-crumb {
     margin: 0 0 6px;
   }
@@ -724,8 +741,8 @@
   }
 }
 .compose-commands .compose-preview {
-  padding-inline: 8px;
-  max-width: 180px;
+  padding-inline: 6px;
+  gap: 5px;
 }
 .compose-page .compose-field textarea {
   scroll-margin-top: 180px;
