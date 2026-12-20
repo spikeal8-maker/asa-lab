@@ -1,5 +1,10 @@
 import { driveAssembly, fittedDrive, rangeMount } from './studio-dynamics';
-import { studioRangeReading, type StudioAssemblyDocument } from '@asa-lab/robotics/document';
+import {
+  rangeSockets,
+  socketReading,
+  studioRangeReading,
+  type StudioAssemblyDocument,
+} from '@asa-lab/robotics/document';
 import { createPortal } from 'react-dom';
 import './studio-field.css';
 import { StudioFieldThumbnail } from './StudioFieldThumbnail';
@@ -1947,6 +1952,15 @@ export function RobotFieldEditor({
         circuitPing,
       )
     : distance;
+  const primaryInstalled =
+    !studioAssembly ||
+    studioAssembly.selected === 'ev3' ||
+    ((studioAssembly.selected === 'user' || studioAssembly.selected === 'round') &&
+      studioAssembly.rovers?.[studioAssembly.selected]?.parts?.sensor !== null);
+  const auxiliary =
+    !primaryInstalled && (dockTab === 'field' || fieldSettingsOpen)
+      ? rangeSockets(world, studioAssembly).find((m) => m.enabled)
+      : undefined;
   const seenGroups = new Set<string>();
   const objects: { key: RoboticsObjectKey; label: string }[] = [
     { key: 'robot', label: 'Старт робота' },
@@ -3581,13 +3595,9 @@ export function RobotFieldEditor({
                 <StudioFieldOptions
                   guides={guides}
                   onGuides={setGuides}
-                  distance={distance}
-                  rangeInstalled={
-                    !studioAssembly ||
-                    studioAssembly.selected === 'ev3' ||
-                    ((studioAssembly.selected === 'user' || studioAssembly.selected === 'round') &&
-                      studioAssembly.rovers?.[studioAssembly.selected]?.parts?.sensor !== null)
-                  }
+                  distance={auxiliary ? socketReading(world, auxiliary, state) : distance}
+                  rangeInstalled={primaryInstalled || !!auxiliary}
+                  rangePort={auxiliary?.port}
                   field={world.field}
                   onSize={(widthMeters, heightMeters) =>
                     commit({

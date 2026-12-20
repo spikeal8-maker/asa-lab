@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createInitialRoboticsProject,
   parseRoboticsProject,
+  studioRoverAssemblyError,
   rangeSockets,
   socketReading,
   pingRangeError,
@@ -189,6 +190,34 @@ describe('Independent rover transducers', () => {
       10000,
     );
     expect(Number(values[0])).toBeCloseTo((world.field.heightMeters - 1.87) * 100, 1);
+  });
+  it('keeps D2 independent of a removed primary without permitting a broken wiring harness', () => {
+    const auxOnly = {
+      ...base,
+      world,
+      studioAssembly: {
+        version: 1,
+        selected: 'round',
+        arms: {},
+        rovers: { round: { parts: { sensor: null } } },
+      },
+    } as const;
+    const values: string[] = [];
+    expect(studioRoverAssemblyError(auxOnly)).toMatch(/дальномер/);
+    expect(studioRoverAssemblyError(auxOnly, 'mechanical')).toBeNull();
+    createMechanicalSession(auxOnly, undefined, (message) => values.push(message))(10_000);
+    expect(Number(values[0])).toBeCloseTo((world.field.heightMeters - 1.87) * 100, 1);
+    const primary = {
+      ...auxOnly,
+      studioDrive: { active: true, mode: 'python', source: 'print(sensors.distance_cm(1))' },
+    } as const;
+    expect(() => createMechanicalSession(primary)(10000)).toThrow(/Д1/);
+    expect(
+      studioRoverAssemblyError(
+        { ...auxOnly, world: { ...world, rangeMounts: [{ ...left, enabled: false }] } },
+        'mechanical',
+      ),
+    ).toMatch(/дальномер/);
   });
   it('restores all seven auxiliary mounts and reads rear2 after reopening', () => {
     const mounts = Array.from({ length: 7 }, (_, i) => ({

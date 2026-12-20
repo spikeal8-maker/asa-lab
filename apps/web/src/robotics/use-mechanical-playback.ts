@@ -284,7 +284,7 @@ export function createMechanicalSession(
   if (arm) state = { ...state, trail: [] };
   if (graph) {
     const rover = model === 'user' || model === 'round' ? assembly.rovers?.[model] : undefined;
-    const error = studioRoverAssemblyError(project);
+    const error = studioRoverAssemblyError(project, 'mechanical');
     if (error) throw Error(error);
     const ws = parseStudioBlockWorkspace(graph);
     if (arm) checkArmInputs(ws, arm.angles.length, arm.sensors);
@@ -352,7 +352,10 @@ export function createMechanicalSession(
           return value.status === 'ok' ? value.distanceMeters * 100 : 999;
         }
         if (measuredArm) return readArmSensor(world, state, measuredArm, 'distance').cm;
-        if (rover?.parts?.sensor === null) throw Error('Для этой программы установите дальномер.');
+        if (rover?.parts?.sensor === null)
+          throw Error(
+            'Для этой программы установите дальномер Д1 или выберите подключённый разъём.',
+          );
         const range = measureRoboticsDistance(
           world,
           state.pose,

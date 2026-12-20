@@ -272,6 +272,7 @@ export function StudioFieldOptions({
   onGuides,
   distance,
   rangeInstalled,
+  rangePort,
   field,
   onSize,
   onEdit,
@@ -287,6 +288,7 @@ export function StudioFieldOptions({
   onGuides?: (next: FieldGuides) => void;
   distance?: RoboticsDistanceMeasurement;
   rangeInstalled?: boolean;
+  rangePort?: number | undefined;
   field: RoboticsWorldDocument['field'];
   onSize: (width: number, height: number) => boolean;
   onEdit: (field: RoboticsWorldDocument['field']) => boolean;
@@ -453,6 +455,7 @@ export function StudioFieldOptions({
             guides.range !== 'off' &&
             distance && (
               <div className="studio-ray-info">
+                {rangePort && <strong>Д{rangePort} · основной снят</strong>}
                 {distance.origin && <span>Датчик · {point(distance.origin)}</span>}
                 {distance.hit && <span>Попадание · {point(distance.hit)}</span>}
                 {distance.status === 'ok' ? (

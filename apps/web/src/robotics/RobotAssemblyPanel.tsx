@@ -138,6 +138,15 @@ export function StudioInstruments({
     [assembly, state.pose, field, id, state.chassis],
   );
   const options: [string, string, string][] = [];
+  const auxiliary = rangeSockets(world, assembly).map((mount) => {
+    const sample = socketReading(world, mount, state);
+    const reading = !mount.enabled
+      ? 'Отключён'
+      : sample.status === 'ok'
+        ? motorValue(sample.distanceMeters * 100, 1) + ' см'
+        : 'Нет эха';
+    return { port: mount.port, enabled: mount.enabled, reading };
+  });
   if (arm) {
     if (arm.sensors.distance)
       options.push([
@@ -161,17 +170,8 @@ export function StudioInstruments({
     );
   } else {
     if (hasRange) options.push(['range', 'Расстояние', range]);
-    for (const mount of rangeSockets(world, assembly)) {
-      const sample = socketReading(world, mount, state);
-      options.push([
-        'range' + mount.port,
-        'Д' + mount.port + ' · расстояние',
-        !mount.enabled
-          ? 'Отключён'
-          : sample.status === 'ok'
-            ? motorValue(sample.distanceMeters * 100, 1) + ' см'
-            : 'Нет эха',
-      ]);
+    for (const { port, reading } of auxiliary) {
+      options.push(['range' + port, 'Д' + port + ' · расстояние', reading]);
     }
     for (const surface of surfaces)
       options.push([
@@ -205,6 +205,7 @@ export function StudioInstruments({
         ))}
       </dl>
     );
+  const fallback = !hasRange && auxiliary.find((mount) => mount.enabled);
   const pinned = options.find(([key]) => key === preference);
   const status =
     lift?.blocked ||
@@ -240,7 +241,15 @@ export function StudioInstruments({
           </span>
         ) : (
           <>
-            {hasRange && <span>{range}</span>}
+            {hasRange ? (
+              <span>{range}</span>
+            ) : (
+              fallback && (
+                <span>
+                  Д{fallback.port} · {fallback.reading}
+                </span>
+              )
+            )}
             {surfaces.map(({ port, color, mark, level }) => (
               <span key={port} data-mark={mark} title={port + ' · отражение ' + level + ' / 1023'}>
                 {port} <i style={{ backgroundColor: color }} />
@@ -327,7 +336,8 @@ export function StudioInstruments({
           )}
           {!arm && !hasRange && (
             <p>
-              Дальномер<b>Не установлен</b>
+              {auxiliary.length ? 'Д1 · основной' : 'Дальномер'}
+              <b>Не установлен</b>
             </p>
           )}
           {hasRange && (
@@ -335,6 +345,11 @@ export function StudioInstruments({
               Дальномер <b>{range}</b>
             </p>
           )}
+          {auxiliary.map(({ port, reading }) => (
+            <p key={port}>
+              Д{port} · расстояние<b>{reading}</b>
+            </p>
+          ))}
           {surfaces.map(({ port, color, mark, level }) => (
             <p key={port}>
               {port} · {level} / 1023
