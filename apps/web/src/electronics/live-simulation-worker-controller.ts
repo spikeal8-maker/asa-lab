@@ -53,6 +53,8 @@ export interface LiveSimulationInputBudget {
   readonly exhausted: boolean;
 }
 
+type DisplaySample = readonly [SolveResult, ElectronicsLedTemporalObservation];
+
 export interface LiveSimulationWorkerCallbacks {
   /** Optional host ceiling; the canonical engine retains its own input limit. */
   readonly inputEventLimit?: number;
@@ -77,6 +79,7 @@ export interface LiveSimulationWorkerCallbacks {
     result: SolveResult,
     ledTemporal?: ElectronicsLedTemporalObservation,
     clockProfileId?: NonNullable<ElectronicsTimedState['continuation']>['clockProfileId'],
+    earlierScans?: readonly DisplaySample[],
   ) => void;
   readonly onCommittedHorizon?: (committedHorizonMicroseconds: number) => void;
   readonly onSerialProjection?: (serial: readonly ElectronicsArduinoSerialProjection[]) => void;
@@ -315,6 +318,7 @@ export class ElectronicsLiveSimulationWorkerController {
   private startupTarget: SimulationTarget | null = null;
   private continuationTarget: SimulationTarget | null = null;
   private inputTarget: SimulationTarget | null = null;
+  private earlierScans: DisplaySample[] = [];
   private pendingInputEvents: ElectronicsTimedInputEvent[] = [];
   private inputEventLimit: number | null = null;
   private acceptedInputEventCount = 0;
@@ -611,6 +615,7 @@ export class ElectronicsLiveSimulationWorkerController {
     this.startupTarget = { requestedHorizonMicroseconds: 0 };
     this.continuationTarget = null;
     this.inputTarget = null;
+    this.earlierScans = [];
     this.pendingInputEvents = [];
     this.acceptedInputEventCount = 0;
     this.inFlightInputEventCount = 0;
@@ -649,6 +654,7 @@ export class ElectronicsLiveSimulationWorkerController {
     this.startupTarget = null;
     this.continuationTarget = null;
     this.inputTarget = null;
+    this.earlierScans = [];
     this.pendingInputEvents = [];
     this.inputEventLimit = null;
     this.acceptedInputEventCount = 0;
@@ -1093,6 +1099,7 @@ export class ElectronicsLiveSimulationWorkerController {
       };
     });
     this.callbacks?.onSerialProjection?.(serial);
+    if (generationId !== this.generationId) return;
     this.retimePendingInputsAfterCommitted(
       advance.committedHorizonMicroseconds,
       target.requestedHorizonMicroseconds,
@@ -1175,16 +1182,31 @@ export class ElectronicsLiveSimulationWorkerController {
       this.callbacks?.onInitialReady?.(this.horizonOffsetMicroseconds);
       if (generationId !== this.generationId) return;
     }
+    const temporal =
+      advance.ledTemporal?.toMicroseconds === advance.committedHorizonMicroseconds
+        ? advance.ledTemporal
+        : undefined;
+    const last = this.earlierScans.at(-1)?.[1];
+    const compatible =
+      temporal?.sevenSegments?.length &&
+      temporal.fromMicroseconds === previouslyCommitted &&
+      completedDocument &&
+      this.canonicalDocument &&
+      sameArduinoSources(completedDocument, this.canonicalDocument);
+    if (!compatible || temporal.fromMicroseconds !== last?.toMicroseconds) this.earlierScans = [];
     if (isStartup || this.pendingInputEvents.length === 0) {
+      const prior = this.earlierScans;
+      this.earlierScans = [];
       this.callbacks?.onCommittedHorizon?.(advance.committedHorizonMicroseconds);
-      // The accepted continuation owns clock capability. Merely containing an
-      // Arduino does not make a mixed circuit an event-history producer.
-      const clockProfileId = advance.state.continuation?.clockProfileId;
-      if (advance.ledTemporal?.toMicroseconds === advance.committedHorizonMicroseconds) {
-        this.callbacks?.onResult(advance.result, advance.ledTemporal, clockProfileId);
-      } else {
-        this.callbacks?.onResult(advance.result, undefined, clockProfileId);
-      }
+      if (generationId !== this.generationId) return;
+      const profile = advance.state.continuation?.clockProfileId;
+      if (prior.length) this.callbacks?.onResult(advance.result, temporal, profile, prior);
+      else this.callbacks?.onResult(advance.result, temporal, profile);
+    } else if (compatible && temporal) {
+      // A later input suppresses publication, not the completed scan. Keep at
+      // most five windows and deliver them only with the next contiguous result.
+      if (this.earlierScans.length === 5) this.earlierScans.shift();
+      this.earlierScans.push([advance.result, temporal]);
     }
     if (isStartup && completedDocument !== null) {
       const pull = () => {

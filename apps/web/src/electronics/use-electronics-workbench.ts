@@ -1219,12 +1219,14 @@ export function useElectronicsWorkbenchHost(
           if (simulationPacing.explicit)
             simulationPacing.reanchor(0, Math.round(simulationStartedAtRef.current * 1000));
         },
-        onResult: (nextResult, ledTemporal, clockProfileId) => {
+        onResult: (nextResult, ledTemporal, clockProfileId, earlierScans) => {
           if (!currentSession()) return;
           latestResult = nextResult;
           latestResultDocument = runtimeDocumentRef.current;
           if (ledTemporal) {
             normalHostClockRef.current = false;
+            for (const [result, history] of earlierScans ?? [])
+              ledPresentation.accept(result, history);
             opticsIdle =
               ledPresentation.accept(
                 nextResult,

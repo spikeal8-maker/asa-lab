@@ -1,3 +1,8 @@
+import {
+  alignDisplayScans,
+  measuredDisplayScan,
+  type DisplayScan,
+} from './seven-segment-scan-window';
 import type {
   ElectronicsArduinoIndicatorSample,
   ElectronicsArduinoIndicatorTemporal,
@@ -1136,21 +1141,32 @@ export class LedTemporalPresentation {
     const brightness = this.q(atMicroseconds, allowAveraging);
     if (!brightness) return null;
     const voltages = this.p(atMicroseconds);
+    const scans = new Map<string, DisplayScan>();
     const sevenSegmentBrightness = new Map<string, Readonly<Record<string, number>>>();
     for (const [id, branches] of this.displays) {
       const values: Record<string, number> = {};
+      const waves = new Map<string, ElectronicsLedTemporalSample[]>();
       for (const [segment, history] of branches) {
         if (history.completeSince > atMicroseconds) return null;
         const prefix = this.n(history.samples, atMicroseconds);
-        const final = prefix.at(-1);
-        if (!final) return null;
-        values[segment] =
-          atMicroseconds >= (this.displayFailures.get(id) ?? Number.POSITIVE_INFINITY)
-            ? 0
-            : (fastCycleBrightness(prefix, atMicroseconds) ?? final.brightness);
+        if (!prefix.length) return null;
+        waves.set(segment, prefix);
+      }
+      if (atMicroseconds < (this.displayFailures.get(id) ?? Number.POSITIVE_INFINITY)) {
+        const scan = measuredDisplayScan(waves, atMicroseconds, FAST_PHASE_MICROSECONDS);
+        if (scan) scans.set(id, scan);
+        for (const [segment, prefix] of waves) {
+          values[segment] =
+            scan?.latest.values[segment] ??
+            fastCycleBrightness(prefix, atMicroseconds) ??
+            prefix.at(-1)!.brightness;
+        }
+      } else {
+        for (const segment of waves.keys()) values[segment] = 0;
       }
       sevenSegmentBrightness.set(id, values);
     }
+    alignDisplayScans(scans, sevenSegmentBrightness);
     if (brightness.size !== this.b.size || voltages.size !== this.c.size) return null;
     return {
       atMicroseconds,

@@ -431,6 +431,7 @@ function openElectronicsAdvanceSession(
   request: ElectronicsTimedAdvanceRequest,
   options: AdvanceSessionOptions,
   prefix?: ArduinoSleepingPhysicsPrefix,
+  scanOwner?: object,
 ) {
   // The caller can change its document/state while the Worker yields; own this request snapshot.
   const ownedDocument = structuredClone(document);
@@ -442,6 +443,7 @@ function openElectronicsAdvanceSession(
     ownedRequest,
     options.electricalTemplateOwner,
     prefix,
+    scanOwner ?? options.electricalTemplateOwner ?? document,
   );
   const iterator = advanceElectronicsRequest(
     ownedDocument,
@@ -535,7 +537,10 @@ export function openDedicatedElectronicsAdvanceSession(
 ) {
   const clock = dedicatedWorkerClock;
   if (!clock?.isCurrent()) return null;
-  const session = openElectronicsAdvanceSession(document, request, options);
+  // One dedicated Worker serves a single live generation. Input edges dispose
+  // electrical templates, but an identical, privately verified wiring layout
+  // can survive. Stop and restart terminate this Worker and its owner key.
+  const session = openElectronicsAdvanceSession(document, request, options, undefined, clock);
   return dedicatedSession(session, clock);
 }
 
@@ -1126,9 +1131,11 @@ function* advanceElectronicsRequest(
 
   // Preserve the old structural validation and exception priority before continuation guards.
   // The registry identity itself does not require a separate numerical solve/quality check.
-  compileCircuit(document);
   if (ownership) ownership.validateDigest();
-  else simulationInputDigest(document, 0);
+  else {
+    compileCircuit(document);
+    simulationInputDigest(document, 0);
+  }
   const modelSetDigest = simulationModelSetDigest();
   let previous: ArduinoCircuitClockState | undefined;
   if (previousContinuation) {

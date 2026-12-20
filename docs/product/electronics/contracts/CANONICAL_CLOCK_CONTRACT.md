@@ -307,6 +307,25 @@ remain untouched. Every proposed display vector must render before the joint
 native acknowledgment. Missing, duplicate or stale channels cannot establish a
 complete averaged vector. Source/generation changes, Reset and Stop discard it.
 
+For a display with synchronous scan pulses, the common optical gate is
+measured from all eight solved channels. Three actual falls separated by two
+common rises must be observed. Each pair of consecutive falls must share a
+real emitting branch. The scan requires complete coverage of both periods,
+short phases and a recent final edge. An independently timed or static channel rules
+out the shared window. A stationary pattern uses the two-period mean. When
+the set of emitting segments changes, each channel uses its own integral for
+the latest complete period, including its dark phase. This avoids presenting
+a combination that never emitted together. If consecutive sweeps show the
+same non-overlapping order and unique longest blank, all displays can use the
+last completed sweep at that cursor. This rule never infers a number or reads
+a programme variable. Incomplete evidence retains per-channel presentation.
+
+While a newer control input is pending, up to five completed display windows
+can accompany the next contiguous ready observation in the same generation.
+They are ingested through normal optical validation and cannot independently
+publish a result or advance the cursor. A gap or generation change drops the
+pending windows. Faults, resets and explicit thermal failure remain authoritative.
+
 The existing whole-display thermal failure overlay reports all channels open
 and zero. Capture records the first actual failed-health sample timestamp in
 `failedAtMicroseconds`; it must not infer failure from an earlier normal dark

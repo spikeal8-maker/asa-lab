@@ -120,6 +120,45 @@ it.each([
   expect(strictOwnedDocument(doc, true, true)).toBe(false);
 });
 
+it('keeps the loaded Serial sketch on the local path after an invalid edit', () => {
+  const doc = interactiveDisplay();
+  const first = advanceElectronicsToHorizon(doc, { requestedHorizonMicroseconds: 7000 });
+  if (first.executionStatus !== 'ready') throw Error(JSON.stringify(first.diagnostics));
+  const edited = {
+    ...doc,
+    components: doc.components.map((c) =>
+      c.id === 'uno'
+        ? {
+            ...c,
+            stateProperties: {
+              ...c.stateProperties,
+              arduinoSource: 'void setup(){}void loop(){int x= ;}',
+            },
+          }
+        : c,
+    ),
+  };
+  const request = { state: structuredClone(first.state), requestedHorizonMicroseconds: 14000 };
+  const expected = advanceElectronicsToHorizon(edited, request);
+  const prep = vi.spyOn(solver, 'prepareCircuitSolve');
+  const session = createElectronicsAdvanceSession(edited, request);
+  try {
+    let result;
+    do {
+      result = session.step();
+    } while (!result);
+    expect(result).toStrictEqual(expected);
+    if (result.executionStatus !== 'ready') throw Error(JSON.stringify(result.diagnostics));
+    const board = JSON.parse(result.state.continuation!.serializedState).boards[0];
+    expect(board.loadedSource).toContain('Serial.begin');
+    expect(board.runtime.serial.begun).toBe(true);
+    expect(prep).toHaveBeenCalledWith(expect.anything(), true);
+  } finally {
+    session.dispose();
+    prep.mockRestore();
+  }
+});
+
 it('does not execute Serial accessors when selecting the display path', () => {
   const support = ARDUINO_TEXT_COMMAND_SUPPORT;
   const desc = Object.getOwnPropertyDescriptor(support, 'Serial.print')!;
