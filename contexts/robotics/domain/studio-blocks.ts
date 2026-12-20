@@ -1,3 +1,4 @@
+import { STUDIO_RANGE_PORTS } from './world-document.js';
 import { lessonSource } from './studio-lesson-runtime.js';
 // Workspace shape and block/field names follow Studio's program-simple-v16 and
 // program-scratch-adapter-v15. The domain can read native Scratch JSON on the
@@ -92,6 +93,17 @@ const slots: Record<string, readonly string[]> = {
 };
 
 const variables = ['SPEED', 'POWER', 'TIME', 'COUNT'];
+export const lessonKeys = [
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'Space',
+  'Enter',
+  'Escape',
+  ...Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ', (letter) => 'Key' + letter),
+  ...Array.from('0123456789', (digit) => 'Digit' + digit),
+];
 export const lessonVariables = [
   'i',
   'j',
@@ -154,11 +166,11 @@ const choices: Record<string, Record<string, readonly string[]>> = {
   lesson_motor_torque: { MOTOR: ['LEFT', 'RIGHT'] },
   lesson_motor_rpm: { MOTOR: ['LEFT', 'RIGHT'] },
   lesson_motor_turns: { MOTOR: ['LEFT', 'RIGHT'] },
-  lesson_range: { PORT: ['1', '2', '3'] },
+  lesson_range: { PORT: STUDIO_RANGE_PORTS.map((slot) => String(slot.port)) },
   lesson_line: { INDEX: ['0', '1', '2'] },
   lesson_color: { CHANNEL: ['R', 'G', 'B'] },
   lesson_reflectance: { INDEX: ['0', '1', '2'] },
-  lesson_key_pressed: { KEY: ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Space'] },
+  lesson_key_pressed: { KEY: lessonKeys },
   lesson_joint_set: { JOINT: ['1', '2', '3', '4', '5'] },
   lesson_tool: { TOOL: ['gripper', 'pen', 'suction'] },
   lesson_tool_active: { ACTIVE: ['ON', 'OFF'] },

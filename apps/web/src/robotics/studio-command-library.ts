@@ -1,3 +1,4 @@
+import { STUDIO_RANGE_PORTS } from '@asa-lab/robotics/world-document';
 export const commands = [
   [
     'motors.set("left", "forward", 100)',
@@ -323,14 +324,20 @@ export function studioTemplates(
     'Считать передний дальномер в сантиметрах.',
   );
   if (model !== 'ev3')
-    for (const n of [1, 2, 3])
+    for (const { port, name, label } of STUDIO_RANGE_PORTS)
       show(
-        'sensors.distance_cm(' + n + ')',
-        'Показание дальномера Д' + n + ' в сантиметрах. Разъём выбирается в сборке.',
-        'sensors.distanceCm(' + n + ')',
+        'sensors.distance_cm("' + name + '")',
+        'Дальномер Д' +
+          port +
+          ' · ' +
+          label +
+          '. Сантиметры. Можно указать номер разъёма ' +
+          port +
+          ' вместо имени.',
+        'sensors.distanceCm(RangeSensor::' + name[0]!.toUpperCase() + name.slice(1) + ')',
       );
   for (let i = 0; i < lineCount; i++) {
-    const sensor = ['left', 'right', 'center'][i]!;
+    const sensor = ['left', 'right', 'third'][i]!;
     for (const read of ['reflection', 'line'])
       show(
         'sensors.' + read + '("' + sensor + '")',
@@ -354,11 +361,16 @@ export function studioTemplates(
     ['torque', 'Крутящий момент, мН·м'],
     ['power', 'Мощность, Вт'],
     ['slip', 'Пробуксовка'],
-  ] as const)
+  ] as const) {
+    const studio = ['angle', 'turns', 'power'].includes(command);
     show(
-      'motors.' + command + '("left")',
+      studio ? 'sensors.motor_' + command + '("left")' : 'motors.' + command + '("left")',
       label + ' · левый двигатель. Для правого укажите right.',
+      studio
+        ? 'sensors.motor' + command[0]!.toUpperCase() + command.slice(1) + '(Motor::Left)'
+        : 'motors.' + command + '(Motor::Left)',
     );
+  }
   if (model === 'ev3') {
     show('motors.lift_angle()', 'Угол захвата EV3 в градусах.');
     show('motors.lift_load()', 'Масса груза в граммах.');

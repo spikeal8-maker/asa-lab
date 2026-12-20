@@ -1,3 +1,4 @@
+import { STUDIO_RANGE_PORTS } from '@asa-lab/robotics/world-document';
 import {
   createStudioBlockWorkspace,
   parseStudioBlockWorkspace,
@@ -184,20 +185,42 @@ function expression(tokens: string[], line: number): Block {
         case 'sensors.mark':
           left = block('lesson_mark');
           break;
+        case 'distanceCm':
         case 'sensors.distance_cm':
         case 'sensors.distanceCm':
-        case 'sensors.distance':
-          left =
+        case 'sensors.distance': {
+          const name =
             tokens[pos] === ')'
-              ? block('lesson_distance')
-              : block('lesson_range', {}, { PORT: field() });
+              ? 'primary'
+              : field()
+                  .toLowerCase()
+                  .replace(
+                    /^range-(front|rear|left|right)-([12])$/,
+                    (_, side: string, n: string) => side + (n === '2' ? '2' : ''),
+                  );
+          if (name === 'primary') left = block('lesson_distance');
+          else {
+            const channel = STUDIO_RANGE_PORTS.find(
+              (slot) => slot.name === name || String(slot.port) === name,
+            );
+            if (!channel)
+              fail(line, 'Проверьте имя дальномера или укажите номер разъёма от 1 до 8.');
+            left = block('lesson_range', {}, { PORT: String(channel.port) });
+          }
           break;
+        }
         case 'sensors.reflection':
         case 'sensors.reflectance':
         case 'sensors.line': {
           const side = field().toLowerCase();
           const index =
-            side === 'left' ? '0' : side === 'right' ? '1' : side === 'center' ? '2' : side;
+            side === 'left'
+              ? '0'
+              : side === 'right'
+                ? '1'
+                : side === 'center' || side === 'third'
+                  ? '2'
+                  : side;
           left = block(
             t === 'sensors.line' ? 'lesson_line' : 'lesson_reflectance',
             {},
@@ -220,6 +243,18 @@ function expression(tokens: string[], line: number): Block {
         case 'motors.lift_blocked':
           left = block('lesson_' + t.slice(7));
           break;
+        case 'sensors.motorAngle':
+        case 'sensors.motor_angle':
+        case 'sensors.motorPower':
+        case 'sensors.motor_power':
+        case 'sensors.motorTurns':
+        case 'sensors.motor_turns':
+          left = block(
+            'lesson_motor_' + t.replace(/^sensors\.motor_?/, '').toLowerCase(),
+            {},
+            { MOTOR: field().toUpperCase() },
+          );
+          break;
         case 'motors.angle':
         case 'motors.turns':
         case 'motors.rpm':
@@ -233,15 +268,16 @@ function expression(tokens: string[], line: number): Block {
         case 'input.keyPressed': {
           const name = field()
             .toLowerCase()
-            .replace(/^arrow/, '');
-          left = block(
-            'lesson_key_pressed',
-            {},
-            {
-              KEY:
-                name === 'space' ? 'Space' : 'Arrow' + name.charAt(0).toUpperCase() + name.slice(1),
-            },
-          );
+            .replace(/^(?:arrow|key|digit)/, '');
+          const token = name.charAt(0).toUpperCase() + name.slice(1);
+          const key = /^[a-z]$/.test(name)
+            ? 'Key' + token
+            : /^\d$/.test(name)
+              ? 'Digit' + name
+              : ['space', 'escape', 'enter'].includes(name)
+                ? token
+                : 'Arrow' + token;
+          left = block('lesson_key_pressed', {}, { KEY: key });
           break;
         }
         case 'pointer.available':
@@ -452,6 +488,12 @@ export function parseStudioText(source: string, cpp: boolean) {
         if (args.length !== length) fail(line);
       };
       switch (name) {
+        case 'sensors.begin':
+        case 'motors.begin':
+          // Runtime bindings are already established before setup().
+          n(0);
+          break;
+        case 'wheels':
         case 'motors.wheels':
           n(2);
           add(block('robot_wheels', { LEFT: arg(0), RIGHT: arg(1) }));
@@ -584,7 +626,15 @@ export function parseStudioText(source: string, cpp: boolean) {
 
 // Preserve the hardware compiler for existing sketches, including the Arduino pin API.
 export function extendedStudioText(source: string) {
-  source = source.replace(/"[^"\n]*"|'[^'\n]*'|\/\/[^\n]*|#[^\n]*/g, '');
+  source = source.replace(/"[^"\n]*"|'[^'\n]*'|\/\/[^\n]*|#[^\n]*/g, (token) =>
+    quoted.test(token) ? '""' : '',
+  );
+  if (
+    /\b(?:sensors\.(?:distance_cm|distanceCm)\s*\(\s*[^)\s]|sensors\.motor_?(?:angle|power|turns)\s*\(|(?:sensors|motors)\.begin\s*\()|(?:^|[^.\w])(?:distanceCm|wheels)\s*\(/i.test(
+      source,
+    )
+  )
+    return true;
   if (
     /(?:^|[\n;{])\s*(?:(?:float|int|double|bool|long)\s+)?[a-zA-Z_]\w*\s*[-+*/%]?=(?!=)/.test(
       source,
@@ -596,7 +646,7 @@ export function extendedStudioText(source: string) {
     !/\bSerial\.begin\(/.test(source)
   )
     return true;
-  return /\b(?:input|keyboard|pointer|pusher|robot|random|math)\.|\b(?:sensors\.(?:distance_cm|distanceCm)\s*\(\s*\d|sensors\.(?:distance|reflection|reflectance|line|mark)\s*\(|motors\.(?:lift_angle|lift_load|lift_blocked|power|rpm|angle|slip|turns|torque)\s*\(|while\b|elif\b|break\b|continue\b|return\b|(?:int|float|abs|min|max|random_int|map_range|map|constrain|serialAvailable|serialRead|millis|micros|print|fmod|delay|delayMicroseconds)\s*\(|(?:def|void)\s+(?!loop\b|setup\b)\w+)/.test(
+  return /\b(?:input|keyboard|pointer|pusher|robot|random|math)\.|\b(?:sensors\.(?:distance|reflection|reflectance|line|mark)\s*\(|motors\.(?:lift_angle|lift_load|lift_blocked|power|rpm|angle|slip|turns|torque)\s*\(|while\b|elif\b|break\b|continue\b|return\b|(?:int|float|abs|min|max|random_int|map_range|map|constrain|serialAvailable|serialRead|millis|micros|print|fmod|delay|delayMicroseconds)\s*\(|(?:def|void)\s+(?!loop\b|setup\b)\w+)/.test(
     source,
   );
 }

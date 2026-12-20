@@ -1051,6 +1051,11 @@
     sans-serif;
   color: #304164;
 }
+.studio-add-ranges {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(102px, 1fr));
+  gap: 2px 6px;
+}
 .studio-range-settings summary {
   cursor: pointer;
   font-weight: 600;

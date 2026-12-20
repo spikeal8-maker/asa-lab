@@ -22,6 +22,7 @@ import { RoboticsNumberField } from './RoboticsNumberField';
 import {
   isRoboticsWorldV3,
   setRoboticsPhysicsMode,
+  STUDIO_RANGE_PORTS,
   type StudioRangeMount,
   type RoboticsWorldDocument,
 } from '@asa-lab/robotics/world-document';
@@ -176,10 +177,10 @@ export function StudioAssemblyInspector({
   const id = value.selected;
   const copy = currentCopy(value);
   const mounts = useMemo(() => (world ? rangeSockets(world, value) : []), [world, value]);
-  function updateMount(port: 2 | 3, patch: Partial<StudioRangeMount> | null) {
+  function updateMount(port: StudioRangeMount['port'], patch: Partial<StudioRangeMount> | null) {
     if (!world || !onWorld || running || !isRoboticsWorldV3(world)) return false;
     const owner = copy?.id ?? id;
-    const sign = port === 2 ? 1 : -1;
+    const side = port === 2 || port === 6 ? 1 : port === 3 || port === 7 ? -1 : 0;
     const previous = mounts.find((m) => m.port === port);
     const active = new Set(['user', 'round', ...(value.garage?.entries.map((e) => e.id) ?? [])]);
     const rest = (world.rangeMounts ?? []).filter(
@@ -188,10 +189,10 @@ export function StudioAssemblyInspector({
     const next: StudioRangeMount = {
       sensor: 'hc-sr04',
       enabled: true,
-      forward: 0,
-      left: sign * 0.08,
-      height: 0.075,
-      angle: (sign * Math.PI) / 2,
+      forward: side ? (port >= 6 ? -0.052 : 0) : port === 5 ? 0.092 : -0.092,
+      left: side ? side * 0.08 : port === 5 ? 0 : port === 4 ? 0.027 : -0.027,
+      height: port === 5 ? 0.112 : 0.075,
+      angle: side ? (side * Math.PI) / 2 : port === 5 ? 0 : Math.PI,
       ...previous,
       ...patch,
       owner,
@@ -1386,24 +1387,29 @@ export function StudioAssemblyInspector({
                     : 'HC-SR04'}{' '}
                 · основной
               </p>
-              {([2, 3] as const).map((port) => {
-                const m = mounts.find((item) => item.port === port);
-                if (!m)
-                  return (
+              <div className="studio-add-ranges">
+                {STUDIO_RANGE_PORTS.map(({ port, label }) =>
+                  port === 1 || mounts.some((item) => item.port === port) ? null : (
                     <button
                       type="button"
                       key={port}
                       disabled={running}
+                      aria-label={'+ Дальномер Д' + port}
                       onClick={() => updateMount(port, {})}
                     >
-                      + Дальномер Д{port}
+                      + Д{port} · {label}
                     </button>
-                  );
+                  ),
+                )}
+              </div>
+              {STUDIO_RANGE_PORTS.map(({ port, name }) => {
+                const m = mounts.find((item) => item.port === port);
+                if (!m || port === 1) return null;
                 const sample = socketReading(world, m, liveState);
                 return (
                   <fieldset key={port} disabled={running}>
                     <legend>
-                      Д{port} ·{' '}
+                      Д{port} · {name} ·{' '}
                       {!m.enabled
                         ? 'отключён'
                         : sample.status === 'ok'

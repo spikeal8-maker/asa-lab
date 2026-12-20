@@ -50,6 +50,7 @@ export {
   type StudioDriveExample,
 } from './studio-examples.js';
 export {
+  lessonKeys,
   lessonVariables,
   hasLessonBlocks,
   editedStudioLesson,

@@ -1,6 +1,8 @@
+import { STUDIO_RANGE_PORTS } from '@asa-lab/robotics/world-document';
 import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import * as Scratch from 'scratch-blocks';
 import {
+  lessonKeys,
   lessonVariables,
   parseStudioBlockWorkspace,
   type StudioBlockWorkspace,
@@ -183,11 +185,10 @@ function registerDriveBlocks() {
     ]),
     reporter('distance', 'расстояние, см'),
     reporter('range', 'дальномер %1 · см', [
-      dropdown('PORT', [
-        ['Д1', '1'],
-        ['Д2', '2'],
-        ['Д3', '3'],
-      ]),
+      dropdown(
+        'PORT',
+        STUDIO_RANGE_PORTS.map(({ port, label }) => ['Д' + port + ' · ' + label, String(port)]),
+      ),
     ]),
     operator('compare_le', '≤'),
     operator('compare_ge', '≥'),
@@ -285,6 +286,9 @@ function registerDriveBlocks() {
         ['← Влево', 'ArrowLeft'],
         ['→ Вправо', 'ArrowRight'],
         ['Пробел', 'Space'],
+        ...lessonKeys
+          .filter((code) => !code.startsWith('Arrow') && code !== 'Space')
+          .map((code) => [code.replace(/^(?:Key|Digit)/, ''), code]),
       ]),
     ]),
     reporter('pointer_available', 'указатель на поле?'),

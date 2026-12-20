@@ -65,7 +65,8 @@ describe('Studio v29 command cards', () => {
   it('rejects missing braces, unbounded recursion, invalid sockets and unknown calls', () => {
     for (const invalid of [
       'def f():\n    f()\nf()',
-      'print(sensors.distance_cm(4))',
+      'print(sensors.distance_cm(9))',
+      'print(sensors.distance_cm("missing"))',
       'print(unknown())',
       'break',
       'while True:\nwait(0.1)',
@@ -86,7 +87,56 @@ describe('Studio command composition', () => {
     rpm: 100,
     input: { keys: new Set<string>() },
   };
+  it('rounds only displayed ranges, keeping precision for decisions', () => {
+    const values: string[] = [];
+    const session = createLessonMachine(
+      parseStudioText(
+        'print(sensors.distance_cm("rear2"))\nif sensors.distance_cm(8) > 240.8:\n    motors.wheels(15, 20)\nwait(1)',
+        false,
+      ),
+      { ...sensors, distance: () => 240.80000001, print: (value) => values.push(value) },
+    );
+    expect(session.step(0).leftRpm).toBe(15);
+    expect(values).toEqual(['240.8']);
+  });
   for (const cpp of [false, true]) {
+    it('routes Studio named channels, key codes and motor readings ' + cpp, () => {
+      const values: number[] = [];
+      const names = ['front', 'left', 'right', 'rear', 'front2', 'left2', 'right2', 'rear2'];
+      const src = cpp
+        ? 'void setup(){ Serial.begin(9600); motors.begin(); sensors.begin(); if (input.keyPressed(Key::W) && input.keyPressed(Key::Digit7)) { wheels(40, 20); } ' +
+          names
+            .map(
+              (name) =>
+                'Serial.println(sensors.distanceCm(RangeSensor::' +
+                name[0]!.toUpperCase() +
+                name.slice(1) +
+                '));',
+            )
+            .join(' ') +
+          'Serial.println(sensors.motorAngle(Motor::Left)); Serial.println(sensors.motorTurns(Motor::Right)); wait(1); }'
+        : 'if input.key_pressed("w") and input.key_pressed("7"):\n    wheels(40, 20)\n' +
+          names.map((name) => 'print(sensors.distance_cm("' + name + '"))').join('\n') +
+          '\nprint(sensors.motor_angle("left"))\nprint(sensors.motor_turns("right"))\nwait(1)';
+      expect(
+        extendedStudioText(
+          cpp ? 'motors.begin(); sensors.begin();' : 'if sensors.distance_cm("rear") > 20:',
+        ),
+      ).toBe(true);
+      expect(
+        extendedStudioText(
+          cpp ? 'sensors.motorPower(Motor::Right)' : 'sensors.motor_power("right")',
+        ),
+      ).toBe(true);
+      const session = createLessonMachine(parseStudioText(src, cpp), {
+        ...sensors,
+        distance: (n = 1) => n * 5,
+        input: { keys: new Set(['KeyW', 'Digit7']) },
+        print: (val) => values.push(Number(val)),
+      });
+      expect(session.step(0)).toMatchObject({ leftRpm: 40, rightRpm: 20 });
+      expect(values).toEqual([5, 10, 15, 20, 25, 30, 35, 40, 0, 0]);
+    });
     it('restores caller variables after nested pauses, including return ' + cpp, () => {
       const code = cpp
         ? 'void inner(float seconds) { wait(seconds); return; } void outer(float seconds) { inner(0.1); wait(seconds); } void setup() { float seconds=1; outer(0.2); wait(seconds); }'

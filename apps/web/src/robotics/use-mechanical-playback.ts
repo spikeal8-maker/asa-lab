@@ -4,6 +4,7 @@ import { readArmSensor } from './studio-arm-sensors';
 import { rangeMount, projectDrive, driveAssembly } from './studio-dynamics';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
+  lessonKeys,
   rangeSockets,
   socketReading,
   createLessonMachine,
@@ -540,9 +541,10 @@ export function useMechanicalPlayback(
         )
       )
         return;
-      if (['ArrowLeft', 'ArrowUp', 'ArrowDown', 'ArrowRight', 'Space'].includes(e.code)) {
+      if (!e.ctrlKey && !e.altKey && !e.metaKey && lessonKeys.includes(e.code)) {
         if (
           keyboard &&
+          (e.code.startsWith('Arrow') || e.code === 'Space') &&
           !(e.code === 'Space' && e.target instanceof HTMLElement && e.target.closest('button'))
         ) {
           e.preventDefault();

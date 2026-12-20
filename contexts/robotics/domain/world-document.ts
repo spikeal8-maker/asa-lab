@@ -159,9 +159,20 @@ export type RoboticsObjectKey =
 
 // Independent sockets in simplified Studio. Installation is relative to
 // the wheel axle, with positive X forwards, Y left and Z above the floor.
+/** Slot numbers are stable in saved Studio programs even if a transducer is moved. */
+export const STUDIO_RANGE_PORTS = [
+  { port: 1, name: 'front', label: 'Спереди' },
+  { port: 2, name: 'left', label: 'Слева' },
+  { port: 3, name: 'right', label: 'Справа' },
+  { port: 4, name: 'rear', label: 'Сзади' },
+  { port: 5, name: 'front2', label: 'Спереди 2' },
+  { port: 6, name: 'left2', label: 'Слева 2' },
+  { port: 7, name: 'right2', label: 'Справа 2' },
+  { port: 8, name: 'rear2', label: 'Сзади 2' },
+] as const;
 export interface StudioRangeMount {
   readonly owner: string;
-  readonly port: 2 | 3;
+  readonly port: Exclude<(typeof STUDIO_RANGE_PORTS)[number]['port'], 1>;
   readonly sensor: 'hc-sr04' | 'ping';
   readonly enabled: boolean;
   readonly forward: number;
@@ -659,31 +670,39 @@ export function decodeRobotCalibration(value: unknown): RoboticsWorldDocument['r
 /** Structural decoding is separate from the geometric acceptance in the public world facade. */
 function parseRangeMounts(value: unknown): readonly StudioRangeMount[] {
   const sockets = new Set<string>();
-  return collection(value, 68, 'дополнительные дальномеры').map((raw) => {
-    const item = record(raw, 'дальномер');
-    const { owner, port, sensor, enabled } = item;
-    if (
-      typeof owner !== 'string' ||
-      !/^(?:user|round|custom-[a-z0-9-]{1,48})$/.test(owner) ||
-      (port !== 2 && port !== 3) ||
-      (sensor !== 'hc-sr04' && sensor !== 'ping') ||
-      typeof enabled !== 'boolean'
-    )
-      throw Error('Проверьте сборку, разъём и тип дальномера.');
-    const key = owner + ':' + port;
-    if (sockets.has(key)) throw Error('На один разъём можно подключить только один дальномер.');
-    sockets.add(key);
-    return {
-      owner,
-      port,
-      sensor,
-      enabled,
-      forward: bounded(item.forward, 'смещение вперёд', -0.15, 0.15),
-      left: bounded(item.left, 'смещение влево', -0.12, 0.12),
-      height: bounded(item.height, 'высота дальномера', 0.02, 0.2),
-      angle: bounded(item.angle, 'направление дальномера', -Math.PI, Math.PI),
-    };
-  });
+  return collection(value, 34 * (STUDIO_RANGE_PORTS.length - 1), 'дополнительные дальномеры').map(
+    (raw) => {
+      const item = record(raw, 'дальномер');
+      const { owner, port, sensor, enabled } = item;
+      if (
+        typeof owner !== 'string' ||
+        !/^(?:user|round|custom-[a-z0-9-]{1,48})$/.test(owner) ||
+        (port !== 2 &&
+          port !== 3 &&
+          port !== 4 &&
+          port !== 5 &&
+          port !== 6 &&
+          port !== 7 &&
+          port !== 8) ||
+        (sensor !== 'hc-sr04' && sensor !== 'ping') ||
+        typeof enabled !== 'boolean'
+      )
+        throw Error('Проверьте сборку, разъём и тип дальномера.');
+      const key = owner + ':' + port;
+      if (sockets.has(key)) throw Error('На один разъём можно подключить только один дальномер.');
+      sockets.add(key);
+      return {
+        owner,
+        port,
+        sensor,
+        enabled,
+        forward: bounded(item.forward, 'смещение вперёд', -0.15, 0.15),
+        left: bounded(item.left, 'смещение влево', -0.12, 0.12),
+        height: bounded(item.height, 'высота дальномера', 0.02, 0.2),
+        angle: bounded(item.angle, 'направление дальномера', -Math.PI, Math.PI),
+      };
+    },
+  );
 }
 export function decodeRoboticsWorldDocument(value: unknown): RoboticsWorldDocument {
   const source = record(value, 'поле и робот');

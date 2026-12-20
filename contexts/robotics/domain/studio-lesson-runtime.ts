@@ -541,7 +541,15 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
         case 'lesson_write':
         case 'asa_serial_print': {
           const child = requireInput(b, 'TEXT');
-          const message = child.type === 'asa_text' ? field(child, 'VALUE') : String(v('TEXT'));
+          // Display a measured range in cm without sub-micron raycast noise. Keep
+          // the full value for expressions, variables and control decisions.
+          const measurement = child.type === 'lesson_range' || child.type === 'lesson_distance';
+          const message =
+            child.type === 'asa_text'
+              ? field(child, 'VALUE')
+              : measurement
+                ? String(Number(v('TEXT').toFixed(2)))
+                : String(v('TEXT'));
           obs.print?.(message, b.fields?.ENDING !== 'NONE');
           break;
         }

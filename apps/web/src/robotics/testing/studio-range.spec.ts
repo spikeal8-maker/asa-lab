@@ -190,12 +190,41 @@ describe('Independent rover transducers', () => {
     );
     expect(Number(values[0])).toBeCloseTo((world.field.heightMeters - 1.87) * 100, 1);
   });
+  it('restores all seven auxiliary mounts and reads rear2 after reopening', () => {
+    const mounts = Array.from({ length: 7 }, (_, i) => ({
+      ...left,
+      port: i + 2,
+      angle: Math.PI,
+      forward: -0.09,
+      left: (i - 3) * 0.03,
+    }));
+    const parsed = parseRoboticsProject(
+      JSON.parse(
+        JSON.stringify({
+          ...base,
+          studioDrive: {
+            active: true,
+            mode: 'python',
+            source: 'print(sensors.distance_cm("rear2"))\nwait(1)',
+          },
+          world: { ...world, rangeMounts: mounts },
+        }),
+      ),
+    );
+    if (!parsed.ok) throw Error(parsed.message);
+    const reopened = toRoboticsWebProject(parsed.project);
+    expect(rangeSockets(reopened.world, reopened.studioAssembly)).toEqual(mounts);
+    const values: string[] = [];
+    createMechanicalSession(reopened, undefined, (message) => values.push(message))(10000);
+    expect(values[0]).toBe('111');
+  });
   it('rejects duplicate sockets and nonfinite offsets', () => {
     for (const mounts of [
       [left, left],
       [{ ...left, height: NaN }],
       [{ ...left, angle: 9 }],
       [{ ...left, port: 1 }],
+      [{ ...left, port: 9 }],
     ]) {
       expect(parseRoboticsProject({ ...base, world: { ...world, rangeMounts: mounts } }).ok).toBe(
         false,
