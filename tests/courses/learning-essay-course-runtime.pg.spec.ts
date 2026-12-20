@@ -36,7 +36,12 @@ afterAll(async () => {
 
 const taskPdf = Buffer.from('%PDF-1.4\nEssay exact instruction file\n%%EOF');
 const taskHash = createHash('sha256').update(taskPdf).digest('hex');
-async function fixture(withMedia = false, kind: 'essay' | 'file' = 'essay', directOnly = false) {
+async function fixture(
+  withMedia = false,
+  kind: 'essay' | 'file' = 'essay',
+  directOnly = false,
+  instructions = 'Объясните своими словами.',
+) {
   const client = await admin.connect();
   try {
     await client.query('BEGIN');
@@ -74,7 +79,7 @@ async function fixture(withMedia = false, kind: 'essay' | 'file' = 'essay', dire
         teacherPrincipal,
         teacher.tenantId,
         kind === 'file' ? 'Ответ файлом' : 'Письменный ответ',
-        'Объясните своими словами.',
+        instructions,
         JSON.stringify(policies),
         key('create'),
         null,
@@ -969,4 +974,112 @@ describe('immutable file answers in classes and Courses', () => {
       );
     }
   });
+});
+
+describe('Game records on the exact essay submission', () => {
+  it.each(['chess', 'checkers'] as const)(
+    'validates %s ownership, time, final event, run and teacher access',
+    async (game) => {
+      const data = await fixture(
+        false,
+        'essay',
+        false,
+        'Сыграйте три партии.\n\nИнструмент ASA Lab · ' + (game === 'chess' ? 'Шахматы' : 'Шашки'),
+      );
+      const run = data.runs[0]!.id;
+      const sibling = data.runs[1]!.id;
+      const actor = data.seat.principal;
+      const first = await start(actor, run);
+      const player = (
+        await admin.query("INSERT INTO games.players(alias) VALUES ('Тест') RETURNING id")
+      ).rows[0].id;
+      const add = async (seat: string, status = 'finished', old = false, event = true) => {
+        const id = randomUUID();
+        const document = {
+          result: '1-0',
+          moves: [{ san: 'e4' }],
+          moveHistory: [{ path: ['a3', 'b4'] }],
+        };
+        await admin.query(
+          `INSERT INTO games.${game}_matches
+        (id,scope_kind,status,scope,state,updated_at,created_at)
+        VALUES($1,'classroom',$2,'classroom',$3,1,now()-($4::integer*interval '1 day'))`,
+          [id, status, JSON.stringify({ document }), old ? 1 : 0],
+        );
+        await admin.query(
+          `INSERT INTO games.${game}_participants(match_id,player_id,color,source_kind,source_id)
+        VALUES($1,$2,'white','student_seat',$3)`,
+          [id, player, seat],
+        );
+        if (event)
+          await admin.query(
+            `INSERT INTO games.${game}_events(match_id,sequence,kind,payload)
+        VALUES($1,1,'match_finished','{}')`,
+            [id],
+          );
+        return id;
+      };
+      const valid = await add(data.seat.id);
+      const other = await add(data.other.id);
+      await add(data.seat.id, 'cancelled');
+      await add(data.seat.id, 'aborted');
+      await add(data.seat.id, 'finished', true);
+      await add(data.seat.id, 'finished', false, false);
+      const available = async (id: string) =>
+        (await app.query('SELECT learning_essay_game_options($1,$2,NULL) options', [actor, id]))
+          .rows[0].options;
+      const href = (id: string, match: string) => `/api/learning/essay/runs/${id}/games/${match}`;
+      expect(await available(run)).toEqual({
+        items: [
+          expect.objectContaining({
+            id: valid,
+            game,
+            href: href(run, valid),
+            notation: game === 'chess' ? 'e4' : 'a3–b4',
+          }),
+        ],
+      });
+      expect(await available(sibling)).toBeNull();
+      const text = [
+        'Мой разбор',
+        href(run, valid),
+        href(run, valid),
+        href(run, other),
+        href(sibling, valid),
+      ].join('\n');
+      const saved = await save(actor, run, first.attempt!.id, 0, text);
+      expect(
+        (await submit(actor, run, first.attempt!.id, saved.attempt!.revision)).resultCode,
+      ).toBe('ok');
+      const review = async (account: string, attempt: string) =>
+        (
+          await app.query('SELECT learning_teacher_essay_games($1,$2,$3) result', [
+            account,
+            data.classroomId,
+            attempt,
+          ])
+        ).rows[0].result;
+      expect(await review(teacherAccount, first.attempt!.id)).toEqual({
+        items: [expect.objectContaining({ id: valid, game })],
+      });
+      expect(await review(randomUUID(), first.attempt!.id)).toBeNull();
+      const permalink = await app.query('SELECT learning_essay_game_options($1,$2,$3) options', [
+        actor,
+        run,
+        valid,
+      ]);
+      expect(permalink.rows[0].options.items).toEqual([expect.objectContaining({ id: valid })]);
+      const unrelated = await app.query('SELECT learning_essay_game_options($1,$2,$3) options', [
+        actor,
+        run,
+        other,
+      ]);
+      expect(unrelated.rows[0].options.items).toEqual([]);
+      const second = await start(actor, sibling);
+      expect(await available(sibling)).toEqual({ items: [] });
+      const duplicate = await save(actor, sibling, second.attempt!.id, 0, href(sibling, valid));
+      await submit(actor, sibling, second.attempt!.id, duplicate.attempt!.revision);
+      expect(await review(teacherAccount, second.attempt!.id)).toEqual({ items: [] });
+    },
+  );
 });

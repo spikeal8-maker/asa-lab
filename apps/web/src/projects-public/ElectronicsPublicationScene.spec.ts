@@ -92,6 +92,29 @@ it.each([
   ).toBe(true);
 });
 
+it('reconstructs only the L298N enable pads exposed by a saved robot', () => {
+  configureProductionLibrary(
+    JSON.parse(
+      readFileSync('apps/web/public/assets/electronics/component-database/catalog.json', 'utf8'),
+    ),
+  );
+  for (const pinIds of [[], ['ENA'], ['ENB'], ['ENA', 'ENB']]) {
+    const model = publicDisplayComponentModel({
+      id: 'studio-l298n',
+      kind: 'visual',
+      componentTypeId: 'l298n-motor-driver',
+      position: { x: 760, y: 320 },
+      pinIds,
+      value: 0,
+    });
+    for (const pad of ['ENA', 'ENB'] as const) {
+      const actual = terminalPosition(model, model.position, pad);
+      if (pinIds.includes(pad)) expect(actual).not.toBeNull();
+      else expect(actual).toBeNull();
+    }
+  }
+});
+
 it.each([
   { mirrorX: 'true' },
   { mirrorY: 1 },

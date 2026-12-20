@@ -714,6 +714,31 @@ const upgradeArtifacts = [
     '0367_ai_generation_defaults.sql',
     '0f332bff7cc195e6088186b1ff7de9edef594c911b940730b6d783ed3b8674e4',
   ],
+  [
+    '0368',
+    '0368_author_lifecycle.sql',
+    '838834c9dce80860078d3de38daab93bc1b338d6018106b80607c2b1ec9e0a51',
+  ],
+  [
+    '0369',
+    '0369_self_study_reading.sql',
+    'fe63424a8187dffab3059714825d9c1d4c20ea449754b604134fba008ded2ce2',
+  ],
+  [
+    '0370',
+    '0370_lesson_study.sql',
+    '90425645c782eeafb87c65fce910df4ef898652084f45c6163a11eb4789db9a3',
+  ],
+  [
+    '0371',
+    '0371_learning_game_evidence.sql',
+    '55ae20d8dc4553a57556800c67c9b373268106fd1d32c4b0aa50061c8bf24aeb',
+  ],
+  [
+    '0372',
+    '0372_robotics_evidence.sql',
+    '0251f09f1f5ca196dd5f9afa165caa9c208eceaf9b1796c016676284074b2057',
+  ],
 ] as const;
 
 type Plan = ReturnType<typeof planMigrations>;
@@ -853,6 +878,7 @@ async function preservedData(pool: pg.Pool) {
                 'pinned_comment_id',
               ]
             : [];
+    if (table === 'courses' || table === 'learning_activities') addedColumns.push('trashed_at');
     result[table] = (
       await pool.query(
         `SELECT to_jsonb(snapshot_row) - $1::text[] AS value
@@ -1280,6 +1306,15 @@ describe('joint AI, Courses, Portal and Projects supported-prefix upgrade', () =
         })),
       );
       expect(await preservedData(pool)).toEqual(before);
+      // The new trash marker must leave every historical item in its old state.
+      expect(
+        (
+          await pool.query(
+            `SELECT id FROM courses WHERE trashed_at IS NOT NULL
+         UNION ALL SELECT id FROM learning_activities WHERE trashed_at IS NOT NULL`,
+          )
+        ).rows,
+      ).toEqual([]);
       expect(
         (await pool.query('SELECT expires_at FROM learning_attempts ORDER BY id')).rows,
       ).toEqual(before.learning_attempts!.map(() => ({ expires_at: null })));

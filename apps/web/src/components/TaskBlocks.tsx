@@ -1,7 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { SafeTaskBlock } from '../api';
 import { TaskImageReferenceWindow } from './TaskImageReferenceWindow';
+import { lessonVideoSource } from '../learning/lesson-video';
+import { ExternalLessonVideo, LocalLessonVideo, LessonVideoBlockContext } from './LessonVideo';
+import { LessonPdfPreview } from './LessonAttachmentPreview';
 import './task-blocks.css';
 
 function safeHref(value: string): string | null {
@@ -16,7 +19,7 @@ function safeHref(value: string): string | null {
 function catalogueMedia(value: string | undefined): value is string {
   return (
     typeof value === 'string' &&
-    /^\/api\/catalogue\/courses\/[0-9a-f-]{36}\/versions\/[0-9a-f-]{36}\/pins\/[0-9a-f-]{36}\/(?:image|file|sample)\/[0-9a-f]{64}$/.test(
+    /^\/api\/(?:catalogue\/courses|gallery\/knowledge)\/[0-9a-f-]{36}\/versions\/[0-9a-f-]{36}\/pins\/[0-9a-f-]{36}\/(?:image|file|sample)\/[0-9a-f]{64}$/.test(
       value,
     )
   );
@@ -52,11 +55,18 @@ const taskFileTypes: Readonly<Record<string, string>> = {
   stl: 'model/stl',
 };
 
-function TaskFile({ block }: { readonly block: Extract<SafeTaskBlock, { type: 'file' }> }) {
+function TaskFile({
+  block,
+  blockId,
+}: {
+  readonly blockId: string;
+  readonly block: Extract<SafeTaskBlock, { type: 'file' }>;
+}) {
   const [unavailable, setUnavailable] = useState(false);
   const [loading, setLoading] = useState(false);
   const extension = block.name.split('.').at(-1)?.toLowerCase() ?? '';
   const isPdf = extension === 'pdf';
+  const [pdf, setPdf] = useState<Blob | null>(null);
   const [failedPlayer, setFailedPlayer] = useState<string | null>(null);
   const src =
     block.src?.startsWith('/api/learning/activities/') === true ||
@@ -66,7 +76,7 @@ function TaskFile({ block }: { readonly block: Extract<SafeTaskBlock, { type: 'f
       ? block.src
       : `/api/assignments/task-files/${encodeURIComponent(block.contentHash)}`;
   useEffect(() => setUnavailable(false), [src]);
-  async function download(): Promise<void> {
+  async function download(preview = false): Promise<void> {
     setLoading(true);
     setUnavailable(false);
     try {
@@ -75,6 +85,10 @@ function TaskFile({ block }: { readonly block: Extract<SafeTaskBlock, { type: 'f
       if (!response.ok || !contentType || contentType !== taskFileTypes[extension])
         throw new Error('file unavailable');
       const blob = await response.blob();
+      if (preview && isPdf) {
+        setPdf(blob);
+        return;
+      }
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
@@ -95,15 +109,19 @@ function TaskFile({ block }: { readonly block: Extract<SafeTaskBlock, { type: 'f
       {extension === 'mp4' || extension === 'mp3' || extension === 'wav' ? (
         <div className="course-inline-media">
           {failedPlayer === src ? (
-            <p role="status">Браузер не смог воспроизвести запись. Можно скачать файл.</p>
+            <p role="status">
+              Браузер не смог воспроизвести запись. Можно скачать файл.
+              <button type="button" onClick={() => setFailedPlayer(null)}>
+                Повторить загрузку
+              </button>
+            </p>
           ) : extension === 'mp4' ? (
-            <video
+            <LocalLessonVideo
               key={src}
-              controls
-              playsInline
+              blockId={blockId}
               preload="none"
               src={src}
-              aria-label={block.name}
+              title={block.name}
               onError={() => setFailedPlayer(src)}
             />
           ) : (
@@ -127,6 +145,17 @@ function TaskFile({ block }: { readonly block: Extract<SafeTaskBlock, { type: 'f
       >
         {loading ? 'Загрузка…' : isPdf ? 'Скачать PDF' : 'Скачать файл'}
       </button>
+      {isPdf ? (
+        <button
+          type="button"
+          disabled={loading}
+          aria-expanded={!!pdf}
+          onClick={() => (pdf ? setPdf(null) : void download(true))}
+        >
+          {pdf ? 'Свернуть PDF' : 'Посмотреть PDF'}
+        </button>
+      ) : null}
+      {pdf ? <LessonPdfPreview blob={pdf} title={block.name} /> : null}
       {unavailable ? (
         <p role="alert">Файл задания недоступен. Обновите задание и попробуйте снова.</p>
       ) : null}
@@ -275,12 +304,21 @@ export function TaskBlocks({
   readonly blocks: SafeTaskBlock[];
   readonly onPinImage?: ((image: TaskImageSelection) => void) | undefined;
 }): JSX.Element {
+  const owner = useContext(LessonVideoBlockContext);
   return (
     <div className="task-blocks" data-testid="task-blocks">
       {blocks.map((block, index) => {
         if (block.type === 'image')
           return <TaskImage key={index} block={block} onPinImage={onPinImage} />;
-        if (block.type === 'file') return <TaskFile key={index} block={block} />;
+        const blockId = (owner?.id ?? 'task') + ':' + index;
+        if (block.type === 'file')
+          return (
+            <TaskFile
+              key={JSON.stringify([owner?.scope, blockId, block.contentHash, block.src])}
+              block={block}
+              blockId={blockId}
+            />
+          );
         if (block.type === 'heading')
           return (
             <h3 key={index} className="task-block-heading">
@@ -309,6 +347,17 @@ export function TaskBlocks({
           );
         if (block.type === 'link') {
           const href = safeHref(block.href);
+          const source = lessonVideoSource(block.href);
+          if (href && source)
+            return (
+              <ExternalLessonVideo
+                key={JSON.stringify([owner?.scope, blockId, href])}
+                source={source}
+                href={href}
+                blockId={blockId}
+                title={block.text}
+              />
+            );
           return (
             <p key={index} className="task-block-link">
               {href ? (

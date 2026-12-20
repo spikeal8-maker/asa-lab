@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { api, type CatalogueCoursePreview, type PublicKnowledgeItem } from '../api';
-import { LessonBlocks } from '../components/LessonBlocks';
+import { api, type PublicKnowledgeItem } from '../api';
+import { KnowledgeReader } from '../components/SelfStudyCourses';
+import type { ReadingPreview } from '../learning/self-study';
 import { PortalLink } from '../components/PortalLink';
 import { KnowledgeCard } from '../creator-portal/HomePublicShelves';
 
@@ -14,7 +15,7 @@ export function KnowledgePage({
   onBack: () => void;
 }): JSX.Element {
   const [items, setItems] = useState<PublicKnowledgeItem[]>([]);
-  const [course, setCourse] = useState<CatalogueCoursePreview | null>(null);
+  const [course, setCourse] = useState<ReadingPreview | null>(null);
   const [offset, setOffset] = useState(0);
   const [nextOffset, setNextOffset] = useState<number | null>(null);
   const [busy, setBusy] = useState(true);
@@ -99,25 +100,13 @@ export function KnowledgePage({
           </div>
         </>
       ) : null}
-      {!busy && !error && course ? (
-        <div className="knowledge-outline">
-          {course.sections.map((section) => (
-            <section key={section.id}>
-              <h2>{section.title}</h2>
-              {section.summary ? <p>{section.summary}</p> : null}
-              {section.lessons.map((lesson) => (
-                <details key={lesson.id} className="knowledge-lesson">
-                  <summary>
-                    <strong>{lesson.title}</strong>
-                    {lesson.estimatedMinutes ? <span>{lesson.estimatedMinutes} мин</span> : null}
-                  </summary>
-                  {lesson.summary ? <p>{lesson.summary}</p> : null}
-                  <LessonBlocks blocks={lesson.blocks} legacyContent={lesson.content} compact />
-                </details>
-              ))}
-            </section>
-          ))}
-        </div>
+      {!busy && !error && course && courseId ? (
+        <KnowledgeReader
+          key={courseId}
+          course={course}
+          courseId={courseId}
+          onReload={() => setReload((n) => n + 1)}
+        />
       ) : null}
     </main>
   );

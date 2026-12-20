@@ -16,6 +16,7 @@ import {
 } from '../../api';
 import { setTelemetryContext } from '../../telemetry-context';
 import * as apiCall from '../../api-call';
+import { selfStudy } from '../../learning/self-study';
 import type { PersonalProgressSummaryV1 } from '@asa-lab/contracts';
 import type { OwnProgressActor } from '../../creator-portal/personal-progress';
 import { AttendedClassesPage } from '../AttendedClassesPage';
@@ -624,6 +625,7 @@ describe('Account Direct quiz destination', () => {
 });
 
 it('retires pending target reads on hashchange, identity change and unmount', async () => {
+  vi.spyOn(selfStudy, 'list').mockResolvedValue({ ok: true, status: 200, data: { items: [] } });
   reactTestGlobal.IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement('div');
   const root = createRoot(container);
@@ -653,7 +655,9 @@ it('retires pending target reads on hashchange, identity change and unmount', as
     expect(pending).toHaveLength(1);
     await navigate('#/learning?view=self');
     await act(async () => pending[0](failure));
-    expect(container.textContent).toContain('Учитесь в своём темпе');
+    expect(
+      container.querySelector('[aria-label="Самостоятельное обучение"]')?.textContent,
+    ).toContain('Начните открытый курс');
     expect(container.querySelector('[role="alert"]')).toBeNull();
     await navigate('#/learning?assignment=course-work');
     expect(pending).toHaveLength(2);

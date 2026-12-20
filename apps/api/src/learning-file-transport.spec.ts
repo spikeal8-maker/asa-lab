@@ -49,6 +49,24 @@ describe('teacher lesson media', () => {
 });
 
 describe('learner file transport', () => {
+  it.each([
+    ['решение.PY', 'print("Свет")'],
+    ['sensor.cpp', '#include <iostream>\nint main() { std::cout << 42; }'],
+  ])('accepts UTF-8 source %s for learner answers only', async (name, code) => {
+    const file = describeLearningFile(encodeURIComponent(name));
+    expect(file).toMatchObject({ name, contentType: 'text/plain', maxBytes: 50_000_000 });
+    expect(() => describeLearningFile(name, 'author')).toThrow();
+    await expect(validateLearningFile(Buffer.from(code), file)).resolves.toBeUndefined();
+    await expect(validateLearningFile(Buffer.from(code), file, 'author')).rejects.toThrow();
+    for (const input of [
+      Buffer.from([0xff]),
+      Buffer.from('hi\x00there'),
+      Buffer.from('<html>'),
+      Buffer.alloc(0),
+    ]) {
+      await expect(validateLearningFile(input, file)).rejects.toThrow();
+    }
+  });
   it('exposes the vendor parser only on the precise learner draft and teacher PDF routes', async () => {
     const server = Fastify();
     try {

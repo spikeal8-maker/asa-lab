@@ -1,6 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api, type EssayLearningResponse } from '../api';
 import { subscribeTelemetry, telemetryContext } from '../telemetry-context';
+import { resolveTaskTool } from '../learning/essay-tools';
+import { GameEvidence } from './GameEvidence';
+import { RoboticsEvidence } from './RoboticsEvidence';
+import { AiExcerpt } from './AiExcerpt';
+import { SourceAnswer } from './SourceAnswer';
 import { GrowingTextarea } from './GrowingTextarea';
 
 type LocalDraft = { text: string; revision: number };
@@ -271,6 +276,13 @@ export function EssayResponseEditor({
     } else if (conflict.attempt) localDrafts.delete(key(conflict.attempt.id));
   }
 
+  const tool = resolveTaskTool(response?.instructions);
+  function changeText(next: string) {
+    if (!active() || busy || conflict || !response?.canEdit || next.length > 40000) return;
+    setText(next);
+    textRef.current = next;
+    remember(next);
+  }
   return (
     <section
       className="essay-response"
@@ -296,27 +308,60 @@ export function EssayResponseEditor({
         <>
           {response.attempt ? (
             <>
-              <label>
-                Ваш ответ
-                <GrowingTextarea
-                  aria-label="Ваш письменный ответ"
-                  value={text}
-                  maxLength={40_000}
-                  disabled={busy || !response.canEdit || conflict !== null}
-                  style={{
-                    width: '100%',
-                    boxSizing: 'border-box',
-                    minHeight: '5rem',
-                    fontSize: '.875rem',
-                  }}
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    setText(next);
-                    textRef.current = next;
-                    remember(next);
-                  }}
+              {response.canEdit && (tool === 'chess' || tool === 'checkers') && (
+                <GameEvidence
+                  key={response.attempt.id}
+                  tool={tool}
+                  activityRunId={activityRunId}
+                  answer={text}
+                  disabled={busy || conflict !== null}
+                  onChange={changeText}
                 />
-              </label>
+              )}
+              {response.canEdit && tool === 'robotics' && (
+                <RoboticsEvidence
+                  key={response.attempt.id}
+                  activityRunId={activityRunId}
+                  attemptId={response.attempt.id}
+                  answer={text}
+                  disabled={busy || conflict !== null}
+                  onChange={changeText}
+                />
+              )}
+              {response.canEdit && tool === 'ai' && (
+                <AiExcerpt
+                  key={response.attempt.id}
+                  answer={text}
+                  onChange={changeText}
+                  disabled={busy || conflict !== null}
+                />
+              )}
+              {tool === 'python' || tool === 'cpp' ? (
+                <SourceAnswer
+                  key={response.attempt.id}
+                  language={tool}
+                  value={text}
+                  disabled={busy || !response.canEdit || conflict !== null}
+                  onChange={changeText}
+                />
+              ) : (
+                <label>
+                  Ваш ответ
+                  <GrowingTextarea
+                    aria-label="Ваш письменный ответ"
+                    value={text}
+                    maxLength={40_000}
+                    disabled={busy || !response.canEdit || conflict !== null}
+                    style={{
+                      width: '100%',
+                      boxSizing: 'border-box',
+                      minHeight: '5rem',
+                      fontSize: '.875rem',
+                    }}
+                    onChange={(event) => changeText(event.target.value)}
+                  />
+                </label>
+              )}
               <small role="status">
                 {busy
                   ? 'Подтверждаем…'

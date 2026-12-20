@@ -24,6 +24,7 @@ import {
   type LibraryAssignment,
   type PublishedAuthorVersion,
 } from '../api';
+import { AuthorLifecycleActions, AuthorLifecycleBin } from './AuthorLifecycle';
 import { AuthorVersionHistory } from './AuthorVersionHistory';
 import { AuthoringStart, type LessonSource } from './AuthoringStart';
 import { CourseUsage } from './CourseUsage';
@@ -274,6 +275,12 @@ function CourseFormDialog({
         onSubmit={(event) => void form.submit(event)}
       >
         <h2 id="course-form-title">{form.existing ? 'Настройки курса' : 'Новый курс'}</h2>
+        {!form.existing && (
+          <p className="course-form-hint">
+            Достаточно названия. Сразу откроется первый урок, где можно добавить материалы и
+            задания.
+          </p>
+        )}
         <label className="course-field">
           <span>Название</span>
           <input
@@ -394,6 +401,7 @@ function SectionFormDialog({
 }
 
 function LessonEditor({
+  assignments,
   onRegisterNestedLeaveGuard,
   sections,
   sectionId,
@@ -594,8 +602,8 @@ function LessonEditor({
                 onDirty();
               }}
             >
-              <option value="material">Материал</option>
-              <option value="assignment">Практическое задание</option>
+              <option value="material">Материалы и задания</option>
+              <option value="assignment">Урок с основным проектом</option>
             </select>
           </label>
         </div>
@@ -688,7 +696,7 @@ function LessonEditor({
           <span>Практика</span>
           <small>
             Здесь выберите проект. Для теста, письменного или файлового ответа добавьте блок
-            «Задание» в содержание урока. Если проект не нужен, выберите тип «Материал».
+            «Задание» в содержание урока. Если проект не нужен, выберите тип «Материалы и задания».
           </small>
           {assignmentId && !assignmentId.startsWith('lav:') ? (
             <p role="alert">
@@ -698,6 +706,10 @@ function LessonEditor({
             </p>
           ) : null}
           <CanonicalPracticePicker
+            legacyAssignments={assignments}
+            {...(assignmentId && !assignmentId.startsWith('lav:')
+              ? { autoOpen: 'select' as const }
+              : {})}
             onRegisterNestedLeaveGuard={onRegisterNestedLeaveGuard}
             value={assignmentId.startsWith('lav:') ? assignmentId.slice(4) : ''}
             onChange={(versionId, practiceTitle) => {
@@ -710,6 +722,7 @@ function LessonEditor({
       ) : null}
 
       <LessonBlockEditor
+        legacyAssignments={assignments}
         onRegisterNestedLeaveGuard={onRegisterNestedLeaveGuard}
         blocks={blocks}
         activities={[]}
@@ -732,18 +745,39 @@ function LessonEditor({
   );
 }
 
+function lessonSummary(lesson: CourseLesson): string {
+  const tasks =
+    lesson.blocks.filter((block) => block.type === 'activity' && !block.hidden).length +
+    Number(lesson.kind === 'assignment');
+  if (!tasks) return 'Материал';
+  const hasContent =
+    !!lesson.content ||
+    lesson.blocks.some(
+      (block) =>
+        !block.hidden &&
+        block.type !== 'activity' &&
+        block.type !== 'divider' &&
+        (!('text' in block) || block.text.trim()),
+    );
+  return (hasContent ? 'Материал · ' : '') + (tasks === 1 ? 'Задание' : 'Заданий ' + tasks);
+}
+
 function CoursePreview({
   course,
   sections,
   draftRevision,
   version,
+  studentView,
+  initialLessonId,
 }: {
+  readonly studentView: boolean;
+  readonly initialLessonId: string | null;
   readonly course: Course;
   readonly sections: readonly CourseSection[];
   readonly draftRevision: number;
   readonly version?: PublishedAuthorVersion;
 }): JSX.Element {
-  const [rehearsing, setRehearsing] = useState(false);
+  const [rehearsing, setRehearsing] = useState(studentView);
   let number = 0;
   const visibleSections = sections
     .filter((section) => !section.hidden)
@@ -773,7 +807,10 @@ function CoursePreview({
         {rehearsing ? 'Вернуться к обзору' : 'Пройти как ученик'}
       </button>
       {rehearsing ? (
-        <CourseStudentPreview sections={visibleSections} />
+        <CourseStudentPreview
+          sections={visibleSections}
+          initialLessonId={studentView ? initialLessonId : null}
+        />
       ) : (
         visibleSections.map((section) => (
           <section className="course-preview-outline" key={section.id}>
@@ -791,7 +828,7 @@ function CoursePreview({
                     <div>
                       <strong>{lesson.title}</strong>
                       <small>
-                        {lesson.kind === 'assignment' ? 'Практическое задание' : 'Материал'}
+                        {lessonSummary(lesson)}
                         {lesson.estimatedMinutes ? ' · ' + lesson.estimatedMinutes + ' мин' : ''}
                       </small>
                       {lesson.summary ? <p>{lesson.summary}</p> : null}
@@ -870,7 +907,7 @@ function CourseEditor({
   initialAction,
   onActionOpened,
 }: {
-  readonly initialAction: LessonSource | 'assign' | null;
+  readonly initialAction: LessonSource | 'assign' | 'first-lesson' | null;
   readonly onActionOpened: () => void;
   readonly course: Course;
   readonly unavailableMessage: string | null;
@@ -1076,6 +1113,12 @@ function CourseEditor({
   }, [sections, wideLayout]);
   const [preview, setPreview] = useState(false);
   const previewTrigger = useRef<HTMLButtonElement>(null);
+  const studentTrigger = useRef<HTMLButtonElement>(null);
+  const [studentView, setStudentView] = useState(false);
+  const [draftDelivery, setDraftDelivery] = useState<{
+    revision: number;
+    attempt: CourseAssignAttempt;
+  } | null>(null);
   const [publishedPreview, setPublishedPreview] = useState<PublishedAuthorVersion | null>(null);
   const publicationReceipt = useRef<{ id: string; versionNumber: number } | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
@@ -1658,6 +1701,26 @@ function CourseEditor({
   }
 
   const lessonCount = (sections ?? []).reduce((sum, section) => sum + section.lessons.length, 0);
+  const visibleLessons = (sections ?? []).flatMap((section) =>
+    section.hidden ? [] : section.lessons.filter((lesson) => !lesson.hidden),
+  );
+  const publishedNumber = publicationReceipt.current?.versionNumber ?? course.publishedVersion;
+  const pendingDelivery =
+    !!assignmentAttempt.current?.value.submitted && !assignmentAttempt.current.value.completed;
+  const publishedCurrent =
+    course.publicationState === 'published' &&
+    course.draftRevision === draftRevision &&
+    !localDirty;
+  const deliveryBusy =
+    writing ||
+    leaving ||
+    sectionWork ||
+    publishing ||
+    previewBusy ||
+    assignBusy ||
+    restoreBusy ||
+    !!lessonSaveBlock ||
+    sections === null;
 
   async function refreshPublication(): Promise<void> {
     const pending = publicationRefreshRef.current;
@@ -1690,7 +1753,7 @@ function CourseEditor({
     }
   }
 
-  async function publishCourse(): Promise<void> {
+  async function publishCourse(forDelivery = false): Promise<PublishedAuthorVersion | undefined> {
     if (unavailableMessage) {
       setNotice(null);
       setError(unavailableMessage);
@@ -1728,6 +1791,15 @@ function CourseEditor({
         );
         return;
       }
+      if (
+        !result.data?.versionId ||
+        !Number.isSafeInteger(result.data.versionNumber) ||
+        result.data.versionNumber < 1
+      ) {
+        setNotice(null);
+        setError('Сервер не подтвердил номер и идентификатор версии. Повторите публикацию.');
+        return;
+      }
       publicationReceipt.current = {
         id: result.data.versionId,
         versionNumber: result.data.versionNumber,
@@ -1746,9 +1818,19 @@ function CourseEditor({
       );
       await refreshPublication();
       onChanged();
+      if (forDelivery && !publicationRefreshRef.current) {
+        if (localDirtyRef.current) {
+          setError('Во время публикации появились новые правки. Проверьте урок перед выдачей.');
+          return;
+        }
+        return (await exactPublished()) ?? undefined;
+      }
+    } catch {
+      setError('Не удалось подтвердить публикацию. Проверьте соединение и повторите попытку.');
     } finally {
       setPublishing(false);
     }
+    return undefined;
   }
 
   function correctPublicationProblem(): void {
@@ -1801,8 +1883,10 @@ function CourseEditor({
         return null;
       }
       setError(null);
-      setPublishedPreview(version);
       return version;
+    } catch {
+      setError('Не удалось проверить опубликованную версию курса. Повторите попытку.');
+      return null;
     } finally {
       setPreviewBusy(false);
     }
@@ -1825,6 +1909,10 @@ function CourseEditor({
         : null;
     const version = pending ? pending.version : await exactPublished();
     if (!version) return;
+    if (localDirtyRef.current || visibilityWriteRef.current || publicationRefreshRef.current) {
+      setError('Содержание редактируется. Проверьте изменения и повторите попытку.');
+      return;
+    }
     setPublishedPreview(version);
     setPreview(true);
     if (assign) {
@@ -1838,13 +1926,39 @@ function CourseEditor({
     }
   }
 
+  async function prepareDelivery(): Promise<void> {
+    if (!canTeach || deliveryBusy || !nestedCanLeave()) return;
+    if (localDirtyRef.current) {
+      const save = lessonSaver.current;
+      if (!save) {
+        setError('Укажите название урока и заполните добавленные блоки перед выдачей.');
+        return;
+      }
+      if (!(await save()) || localDirtyRef.current) return;
+    } else if (publishedCurrent) {
+      await showPublished(true);
+      return;
+    }
+    setPreview(false);
+    if (pendingDelivery && assignmentAttempt.current) {
+      setAssignVersion(assignmentAttempt.current.version);
+      return;
+    }
+    setDraftDelivery({
+      revision: draftRevisionRef.current,
+      attempt: { classroomId: '', dueDate: '' },
+    });
+  }
+
   useEffect(() => {
     // Wait for the real course outline. Never write a lesson or publish from a list click.
     if (!initialAction || started.current || !sections || unavailableMessage) return;
     started.current = true;
     onActionOpened();
     if (initialAction === 'assign') {
-      if (canTeach) void showPublished(true);
+      void prepareDelivery();
+    } else if (initialAction === 'first-lesson') {
+      if (!lessonCount && sections[0]) setNewLessonSectionId(sections[0].id);
     } else if (sections[0]) {
       setNewLessonSource(initialAction);
       setNewLessonSectionId(sections[0].id);
@@ -1880,7 +1994,8 @@ function CourseEditor({
                 </span>
               </div>
               <p>
-                Разделов {sections?.length ?? course.sectionCount} · Уроков {lessonCount}
+                Разделов {sections?.length ?? course.sectionCount} ·{' '}
+                {newLessonSectionId ? 'Новый урок ' + (lessonCount + 1) : 'Уроков ' + lessonCount}
               </p>
             </div>
             <Dropdown
@@ -1947,7 +2062,8 @@ function CourseEditor({
                       disabled={hasWork || publishing || lessonCount === 0}
                       onClick={() => {
                         close();
-                        void showPublished(true);
+                        if (publishedNumber) void showPublished(true);
+                        else void prepareDelivery();
                       }}
                     >
                       Назначить курс
@@ -1968,11 +2084,13 @@ function CourseEditor({
                   ? lessonSaveBlock
                   : writing || restoreBusy
                     ? 'Сохраняем изменения…'
-                    : localDirty || sectionWork || newLessonSectionId
+                    : localDirty || sectionWork
                       ? 'Есть несохранённые изменения'
                       : sections === null
                         ? 'Загружаем содержание…'
-                        : 'Изменения сохранены'}
+                        : newLessonSectionId
+                          ? 'Начните с названия урока'
+                          : 'Изменения сохранены'}
                 <small>Черновик · редакция {draftRevision}</small>
               </span>
               <button
@@ -1982,22 +2100,28 @@ function CourseEditor({
                 onClick={() =>
                   withSavedDraft(() => {
                     setPublishedPreview(null);
+                    setStudentView(false);
                     setPreview(true);
                   })
                 }
               >
                 Предпросмотр
               </button>
-              {canTeach && course.publicationState === 'published' ? (
-                <button
-                  type="button"
-                  className="portal-create-button"
-                  disabled={hasWork || assignBusy || !!unavailableMessage}
-                  onClick={() => void showPublished(true)}
-                >
-                  Назначить классу
-                </button>
-              ) : null}
+              <button
+                ref={studentTrigger}
+                type="button"
+                className="btn-secondary course-student-trigger"
+                disabled={deliveryBusy || (!lessonCount && !localDirty)}
+                onClick={() =>
+                  withSavedDraft(() => {
+                    setPublishedPreview(null);
+                    setStudentView(true);
+                    setPreview(true);
+                  })
+                }
+              >
+                Как ученик
+              </button>
               {course.publicationState !== 'published' ? (
                 <button
                   type="button"
@@ -2017,6 +2141,21 @@ function CourseEditor({
                     : course.publicationState === 'changed'
                       ? `Опубликовать v${(course.publishedVersion ?? 0) + 1}`
                       : 'Опубликовать'}
+                </button>
+              ) : null}
+              {canTeach ? (
+                <button
+                  type="button"
+                  className="portal-create-button course-deliver-button"
+                  disabled={deliveryBusy || (!lessonCount && !localDirty && !publishedNumber)}
+                  title={!lessonCount && !localDirty ? 'Добавьте первый урок' : undefined}
+                  onClick={() => void prepareDelivery()}
+                >
+                  {pendingDelivery
+                    ? 'Продолжить выдачу'
+                    : publishedCurrent
+                      ? 'Назначить классу'
+                      : 'Выдать курс'}
                 </button>
               ) : null}
             </div>
@@ -2187,7 +2326,10 @@ function CourseEditor({
                   <div className="course-outline-head">
                     <div>
                       <span>Содержание</span>
-                      <small>Уроков {lessonCount}</small>
+                      <small>
+                        {newLessonSectionId ? 'Сохранено уроков ' : 'Уроков '}
+                        {lessonCount}
+                      </small>
                     </div>
                     <button
                       type="button"
@@ -2344,7 +2486,7 @@ function CourseEditor({
                                   <strong>{lesson.title}</strong>
                                   <small>
                                     {lesson.hidden ? 'Скрыт · ' : ''}
-                                    {lesson.kind === 'assignment' ? 'Задание' : 'Материал'}
+                                    {lessonSummary(lesson)}
                                     {lesson.estimatedMinutes
                                       ? ' · ' + lesson.estimatedMinutes + ' мин'
                                       : ''}
@@ -2433,6 +2575,11 @@ function CourseEditor({
                             </li>
                           ))}
                         </ol>
+                        {newLessonSectionId === section.id && (
+                          <div className="course-outline-draft" aria-current="step">
+                            Новый урок · черновик
+                          </div>
+                        )}
                         <button
                           type="button"
                           className="course-add-lesson"
@@ -2526,7 +2673,7 @@ function CourseEditor({
         <CourseEditorDialog
           open={preview && assignVersion === null}
           screen
-          returnFocusRef={previewTrigger}
+          returnFocusRef={studentView ? studentTrigger : previewTrigger}
           className="course-preview-dialog"
           title="Как увидит ученик"
           closeLabel="Редактировать"
@@ -2558,7 +2705,10 @@ function CourseEditor({
                 type="button"
                 className="btn-secondary"
                 disabled={hasWork || publishing || lessonCount === 0}
-                onClick={() => void showPublished(true)}
+                onClick={() => {
+                  if (publishedPreview) void showPublished(true);
+                  else void prepareDelivery();
+                }}
               >
                 Назначить курс
               </button>
@@ -2570,6 +2720,8 @@ function CourseEditor({
             <CoursePreview
               key={publishedPreview?.id ?? 'draft-' + draftRevision}
               course={course}
+              studentView={studentView}
+              initialLessonId={selectedLessonId}
               draftRevision={draftRevision}
               sections={publishedPreview ? publishedCourseSections(publishedPreview) : sections}
               {...(publishedPreview ? { version: publishedPreview } : {})}
@@ -2638,11 +2790,47 @@ function CourseEditor({
             }}
           />
         ) : null}
-        {assignVersion && assignmentAttempt.current ? (
+        {draftDelivery || (assignVersion && assignmentAttempt.current) ? (
           <CourseAssignDialog
             courseId={course.id}
-            version={assignVersion}
-            attempt={assignmentAttempt.current.value}
+            version={assignVersion ?? undefined}
+            draft={
+              draftDelivery
+                ? {
+                    title: course.title,
+                    revision: draftDelivery.revision,
+                    visibility:
+                      course.visibility === 'private' ? null : visibilityLabel(course.visibility),
+                    lessons: visibleLessons.map((lesson) => ({
+                      title: lesson.title,
+                      summary: lessonSummary(lesson),
+                    })),
+                    publish: async () => {
+                      if (
+                        draftDelivery.revision !== draftRevisionRef.current ||
+                        pendingDelivery ||
+                        deliveryBusy ||
+                        hasWork
+                      ) {
+                        setError('Редакция изменилась. Проверьте содержание перед выдачей.');
+                        setDraftDelivery(null);
+                        return undefined;
+                      }
+                      const version = await publishCourse(true);
+                      setDraftDelivery(null);
+                      if (!version) return undefined;
+                      assignmentAttempt.current = {
+                        versionId: version.id,
+                        version,
+                        value: draftDelivery.attempt,
+                      };
+                      setAssignVersion(version);
+                      return version;
+                    },
+                  }
+                : undefined
+            }
+            attempt={draftDelivery?.attempt ?? assignmentAttempt.current!.value}
             onBusyChange={setAssignBusy}
             onAssigned={() => {
               setUsageRefreshVersion((value) => value + 1);
@@ -2650,6 +2838,7 @@ function CourseEditor({
             }}
             onClose={() => {
               setPreview(false);
+              setDraftDelivery(null);
               setAssignVersion(null);
             }}
           />
@@ -2690,11 +2879,13 @@ export function CoursesPanel({
   const [openSnapshot, setOpenSnapshot] = useState<Course | null>(null);
   const [courseForm, setCourseForm] = useState<Course | null | 'new'>(startCreating ? 'new' : null);
   const [assignOnOpen, setAssignOnOpen] = useState(false);
+  const [createdCourseId, setCreatedCourseId] = useState<string | null>(null);
   const [sharing, setSharing] = useState<Course | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [creatingDemo, setCreatingDemo] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
+  const [courseSearch, setCourseSearch] = useState('');
   const creationRequest = useRef<{ payload: string; id: string } | null>(null);
 
   const editorGuard = useRef<(() => boolean) | null>(null);
@@ -2818,6 +3009,10 @@ export function CoursesPanel({
   const visibleCourses = (courses ?? []).filter(
     (course) => (course.archivedAt !== null) === showArchived,
   );
+  const filter = courseSearch.trim().toLocaleLowerCase('ru-RU');
+  const matches = visibleCourses.filter((item) =>
+    (item.title + ' ' + (item.summary ?? '')).toLocaleLowerCase('ru-RU').includes(filter),
+  );
   const listedOpen =
     courses?.find((course) => course.id === openId && course.archivedAt === null) ?? null;
   const hasOpenWork = formWork || sectionFormWork || editorWork;
@@ -2849,10 +3044,15 @@ export function CoursesPanel({
           course={open}
           unavailableMessage={listedOpen ? null : unavailableMessage}
           assignments={assignments}
-          initialAction={assignOnOpen ? 'assign' : lessonSource}
+          initialAction={
+            assignOnOpen
+              ? 'assign'
+              : (lessonSource ?? (createdCourseId === open.id ? 'first-lesson' : null))
+          }
           onActionOpened={() => {
             setAssignOnOpen(false);
-            onSourceConsumed?.();
+            setCreatedCourseId(null);
+            if (lessonSource) onSourceConsumed?.();
           }}
           onBack={() => {
             setAssignOnOpen(false);
@@ -2889,6 +3089,11 @@ export function CoursesPanel({
     );
   }
 
+  async function refreshLifecycle() {
+    setNotice(null);
+    await reload();
+    onChanged();
+  }
   const createActions = (
     <>
       <button
@@ -2935,7 +3140,10 @@ export function CoursesPanel({
               type="button"
               aria-pressed={!showArchived}
               disabled={creatingDemo}
-              onClick={() => setShowArchived(false)}
+              onClick={() => {
+                setShowArchived(false);
+                setCourseSearch('');
+              }}
             >
               Активные
             </button>
@@ -2943,12 +3151,18 @@ export function CoursesPanel({
               type="button"
               aria-pressed={showArchived}
               disabled={creatingDemo}
-              onClick={() => setShowArchived(true)}
+              onClick={() => {
+                setShowArchived(true);
+                setCourseSearch('');
+              }}
             >
               Архив
             </button>
           </div>
         ) : null}
+        {!lessonSource && (
+          <AuthorLifecycleBin kind="course" onChanged={refreshLifecycle} disabled={creatingDemo} />
+        )}
         {!showArchived && visibleCourses.length > 0 ? (
           <div className="author-actions">{createActions}</div>
         ) : null}
@@ -2967,6 +3181,18 @@ export function CoursesPanel({
           </button>
         </div>
       ) : null}
+
+      {visibleCourses.length > 0 && (
+        <label className="course-field course-list-search">
+          <span>Найти курс</span>
+          <input
+            type="search"
+            placeholder="Название или описание"
+            value={courseSearch}
+            onChange={(event) => setCourseSearch(event.target.value)}
+          />
+        </label>
+      )}
 
       {courses === null ? (
         <p role="status">Загружаем курсы…</p>
@@ -2996,9 +3222,16 @@ export function CoursesPanel({
             {createActions}
           </AuthoringStart>
         )
+      ) : !matches.length ? (
+        <div className="author-notice" role="status">
+          <span>Нет курсов по этому запросу.</span>
+          <button type="button" className="btn-secondary" onClick={() => setCourseSearch('')}>
+            Сбросить поиск
+          </button>
+        </div>
       ) : (
         <ul className="courses-list" data-testid="courses-list">
-          {visibleCourses.map((course) => (
+          {matches.map((course) => (
             <li key={course.id}>
               <button
                 type="button"
@@ -3055,7 +3288,9 @@ export function CoursesPanel({
                     >
                       {lessonSource ? 'Добавить урок' : 'Открыть'}
                     </button>
-                    {canTeach && !lessonSource && course.publishedVersion ? (
+                    {canTeach &&
+                    !lessonSource &&
+                    (course.publishedVersion || course.lessonCount > 0) ? (
                       <button
                         type="button"
                         className="portal-create-button"
@@ -3065,9 +3300,19 @@ export function CoursesPanel({
                           setOpenId(course.id);
                         }}
                       >
-                        Назначить классу
+                        {course.publicationState === 'published'
+                          ? 'Назначить классу'
+                          : 'Выдать курс'}
                       </button>
                     ) : null}
+                    {!lessonSource && (
+                      <AuthorLifecycleActions
+                        kind="course"
+                        item={course}
+                        onChanged={refreshLifecycle}
+                        disabled={creatingDemo}
+                      />
+                    )}
                   </div>
                   {!lessonSource && !creatingDemo ? (
                     <Dropdown
@@ -3101,7 +3346,13 @@ export function CoursesPanel({
                             type="button"
                             onClick={() => {
                               close();
-                              if (!window.confirm('Архивировать курс «' + course.title + '»?'))
+                              if (
+                                !window.confirm(
+                                  'Архивировать курс «' +
+                                    course.title +
+                                    '»? Новые выдачи и запись на курс закроются. У текущих групп останутся уроки и результаты. Вернуть курс можно из архива.',
+                                )
+                              )
                                 return;
 
                               void act(
@@ -3130,7 +3381,10 @@ export function CoursesPanel({
           unavailableMessage={courseFormUnavailable}
           onClose={(receipt) => {
             setCourseForm(null);
-            if (receipt && courseForm === 'new') setOpenId(receipt.id);
+            if (receipt && courseForm === 'new') {
+              setCreatedCourseId(receipt.id);
+              setOpenId(receipt.id);
+            }
           }}
           onSave={saveCourseMetadata}
         />

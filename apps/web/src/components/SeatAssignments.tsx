@@ -1,3 +1,4 @@
+import { effectiveDeadline, publishedMark } from '../learning/learner-next-action';
 import { EssayResponseEditor } from './EssayResponseEditor';
 import { QuizResponsePlayer } from './QuizResponsePlayer';
 import { FileResponseEditor } from './FileResponseEditor';
@@ -50,6 +51,19 @@ export function SeatAssignments({
     setOpenId(id);
   }
   const destination = useLearningDestination();
+  const focusedAssignment = useRef<string | null>(null);
+  const focusRequested = (button: HTMLButtonElement | null) => {
+    if (
+      !button ||
+      !openId ||
+      openId !== destination.assignment ||
+      openId === focusedAssignment.current
+    )
+      return;
+    focusedAssignment.current = openId;
+    button.focus({ preventScroll: true });
+    button.scrollIntoView?.({ block: 'center' });
+  };
   useEffect(() => {
     if (destination.assignment) openAssignment(destination.assignment);
   }, [destination.assignment]);
@@ -122,7 +136,9 @@ export function SeatAssignments({
             onClick={(event) => {
               const target = event.target as HTMLElement;
               if (
-                target.closest('button, a, input, label, textarea, .essay-response, .file-response')
+                target.closest(
+                  'button, a, input, label, textarea, select, summary, .quiz-player, .essay-response, .file-response',
+                )
               )
                 return;
               openAssignment(openId === assignment.id ? null : assignment.id);
@@ -146,13 +162,16 @@ export function SeatAssignments({
               <button
                 type="button"
                 className="seat-assignment-open"
+                ref={openId === assignment.id ? focusRequested : undefined}
                 aria-expanded={openId === assignment.id}
                 onClick={() => openAssignment(openId === assignment.id ? null : assignment.id)}
               >
                 {assignment.title}
               </button>
               <span>
-                {assignment.dueAt ? `Сдать до ${time.date(assignment.dueAt)}` : 'Без срока'}
+                {effectiveDeadline(assignment)
+                  ? `Сдать до ${time.longDateTime(effectiveDeadline(assignment))}`
+                  : 'Без срока'}
                 {assignment.status === 'closed' ? ' · задание закрыто' : ''}
               </span>
               {/* Состояние работы словом и цветом. «Сдал и ничего не изменилось»
@@ -169,6 +188,9 @@ export function SeatAssignments({
                     : assignment.projectId
                       ? 'В работе'
                       : 'Не начато')}
+                {publishedMark(assignment.canonicalState)
+                  ? ' · ' + publishedMark(assignment.canonicalState)
+                  : null}
               </span>
               {openId === assignment.id ? (
                 <div className="seat-assignment-full">
@@ -240,6 +262,7 @@ export function SeatAssignments({
                     className="btn-secondary"
                     disabled={
                       busy === assignment.id ||
+                      assignment.status === 'closed' ||
                       (assignment.canonicalState
                         ? canonicalSubmissionLocked(assignment.canonicalState)
                         : assignment.submittedAt !== null)

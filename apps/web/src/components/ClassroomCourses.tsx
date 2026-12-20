@@ -1,3 +1,4 @@
+import { StudyReport } from './StudyReport';
 import { ClassAvatar } from '../games/AvatarHonors';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -469,6 +470,7 @@ export function ClassroomCourses({
             {error}
           </p>
         ) : null}
+        <StudyReport key={openRun.id} classroomId={classroomId} run={openRun} />
         {openRun.sections.map((section) => (
           <section key={section.id} className="classroom-course-section">
             <div>

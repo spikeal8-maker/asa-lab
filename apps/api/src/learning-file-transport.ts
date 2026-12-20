@@ -36,6 +36,8 @@ const FORMATS = {
     LEARNING_FILE_MAX_BYTES,
   ],
   ino: ['text/plain', LEARNING_FILE_MAX_BYTES],
+  py: ['text/plain', LEARNING_FILE_MAX_BYTES],
+  cpp: ['text/plain', LEARNING_FILE_MAX_BYTES],
   png: ['image/png', 20_000_000],
   jpg: ['image/jpeg', 20_000_000],
   jpeg: ['image/jpeg', 20_000_000],
@@ -88,6 +90,7 @@ export function describeLearningFile(raw: unknown, profile: 'learner' | 'author'
   if (
     !name.includes('.') ||
     !Object.hasOwn(FORMATS, extension) ||
+    (profile !== 'learner' && (extension === 'py' || extension === 'cpp')) ||
     (profile !== 'author' && (extension === 'mp3' || extension === 'mp4' || extension === 'wav'))
   )
     rejectLearningFile('file_format_unsupported', 415);
@@ -164,6 +167,13 @@ export async function validateLearningFile(
   }
   if (extension === 'pdf') {
     validatePdf(bytes);
+    return;
+  }
+  if (extension === 'py' || extension === 'cpp') {
+    // Source answers are opaque, download-only UTF-8 text. The author attachment
+    // format list and archive policy remain separate.
+    if (profile !== 'learner') rejectLearningFile('file_content_invalid', 415);
+    validateText(bytes);
     return;
   }
   if (extension === 'txt' || extension === 'csv' || extension === 'ino') {

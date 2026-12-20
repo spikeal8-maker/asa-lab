@@ -20,6 +20,8 @@ import { hashSessionToken } from '@asa-lab/identity';
 import { SESSION_COOKIE, TOKENS } from './tokens.js';
 import { checkBodyShape } from './validation.js';
 import { cataloguePreview, type CataloguePreviewRow } from './course-preview.js';
+import { isLearningTaskFileContentType } from './learning-file-transport.js';
+import { sendTaskImage } from './learning-task-image.js';
 import { throwPublicationError } from './public-projects.errors.js';
 
 /** Compatibility routes for explicit Public Projects. SQL applies the same
@@ -35,6 +37,20 @@ function error(code: string, message: string): { error: { code: string; message:
 
 function iso(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : String(value);
+}
+
+interface ReadingRow {
+  last_lesson_id: string | null;
+  read_lesson_ids: string[];
+}
+
+interface KnowledgeRow extends CataloguePreviewRow, ReadingRow {
+  author_name: string;
+  age_band: string | null;
+  latest_id: string;
+  latest_number: number;
+  enrolled: boolean;
+  readable_ids: string[];
 }
 
 interface GalleryRow {
@@ -150,6 +166,7 @@ export class GalleryController {
    * School/shared/private entries never reach this API, even for their teachers.
    * Reuse existing visibility functions without changing grants or RLS. */
   @Get('knowledge')
+  @Header('Cache-Control', 'private, no-store')
   async knowledge(
     @Req() request: FastifyRequest,
     @Query('offset') offset?: string,
@@ -161,7 +178,7 @@ export class GalleryController {
     const result = await this.requirePool().query(
       `SELECT id, title, summary, author_name, created_at, item_count
          FROM shared_catalogue($1, NULL, NULL)
-        WHERE kind = 'course' AND visibility = 'public'
+        WHERE kind = 'course' AND visibility = 'public' AND knowledge_visible(id, $1)
         ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`,
       [viewer.principalId, take + 1, skip],
     );
@@ -187,25 +204,195 @@ export class GalleryController {
   }
 
   @Get('knowledge/:courseId')
+  @Header('Cache-Control', 'private, no-store')
   async knowledgeCourse(@Req() request: FastifyRequest, @Param('courseId') courseId: string) {
     const viewer = await this.requireViewer(request);
     this.requireUuid(courseId, 'course');
     // Visibility and published version are read in one SQL snapshot. Hiding a
     // course revokes this direct URL too; no preview is served from client cache.
     const result = await this.requirePool().query(
-      `SELECT preview.version_number, preview.title, preview.summary, preview.outline, preview.published_at
+      `SELECT entry.author_name, preview.*
          FROM shared_catalogue($2, NULL, NULL) entry
-         CROSS JOIN LATERAL course_catalogue_preview(entry.id, $2, NULL, NULL) preview
+         CROSS JOIN LATERAL knowledge_course(entry.id, $2) preview
         WHERE entry.id = $1 AND entry.kind = 'course' AND entry.visibility = 'public'`,
       [courseId, viewer.principalId],
     );
-    const row = result.rows[0] as CataloguePreviewRow | undefined;
+    const row = result.rows[0] as KnowledgeRow | undefined;
     if (!row)
       throw new HttpException(
         error('not_available', 'Курс не опубликован или больше недоступен.'),
         404,
       );
-    return cataloguePreview(row);
+    const preview = cataloguePreview(row, courseId);
+    // The teacher catalogue endpoint requires educator rights. Public readers
+    // use a separately authorised URL bound to the visible edition and pin.
+    const readerUrl = (url: string) =>
+      url.replace('/api/catalogue/courses/', '/api/gallery/knowledge/');
+    for (const pin of Object.values(preview.pinnedItems ?? {})) {
+      if (pin.sampleImage) pin.sampleImage = readerUrl(pin.sampleImage);
+      for (const block of pin.blocks) {
+        if ('src' in block && typeof block.src === 'string') block.src = readerUrl(block.src);
+      }
+    }
+    return {
+      ...preview,
+      authorName: row.author_name,
+      ageBand: row.age_band,
+      study: {
+        canEnroll: !viewer.isSeat && !!viewer.accountId,
+        latestId: row.latest_id,
+        latestNumber: row.latest_number,
+        readableIds: row.readable_ids,
+        enrolled: row.enrolled,
+        lastLessonId: row.last_lesson_id,
+        readLessonIds: row.read_lesson_ids,
+      },
+    };
+  }
+
+  @Get('knowledge/:courseId/versions/:versionId/pins/:pinId/:role/:contentHash')
+  async knowledgeMedia(
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: false }) reply: FastifyReply,
+    @Param('courseId') courseId: string,
+    @Param('versionId') versionId: string,
+    @Param('pinId') pinId: string,
+    @Param('role') role: string,
+    @Param('contentHash') contentHash: string,
+  ): Promise<void> {
+    const viewer = await this.requireViewer(request);
+    for (const id of [courseId, versionId, pinId]) this.requireUuid(id, 'media source');
+    if (!['image', 'sample', 'file'].includes(role) || !/^[0-9a-f]{64}$/.test(contentHash)) {
+      throw new HttpException(error('validation_error', 'Неверная ссылка на материал.'), 400);
+    }
+    const result = await this.requirePool().query(
+      'SELECT * FROM knowledge_media($1,$2,$3,$4,$5,$6)',
+      [
+        courseId,
+        viewer.principalId,
+        versionId,
+        pinId,
+        role === 'image' ? 'task-image' : role === 'file' ? 'task-file' : 'sample',
+        contentHash,
+      ],
+    );
+    const row = result.rows[0] as
+      { media_bytes: Buffer; content_type: string; content_hash: string } | undefined;
+    if (
+      !row ||
+      row.content_hash !== contentHash ||
+      (role === 'file'
+        ? !isLearningTaskFileContentType(row.content_type)
+        : !['image/png', 'image/jpeg', 'image/webp'].includes(row.content_type))
+    ) {
+      throw new HttpException(error('media_not_found', 'Материал недоступен.'), 404);
+    }
+    if (role !== 'file')
+      return sendTaskImage(request, reply, row.media_bytes, row.content_type, contentHash);
+    reply.header('cache-control', 'private, no-store').header('x-content-type-options', 'nosniff');
+    if (!['video/mp4', 'audio/mpeg', 'audio/wav'].includes(row.content_type)) {
+      reply.header('content-disposition', 'attachment');
+    }
+    reply.type(row.content_type).send(row.media_bytes);
+  }
+
+  private async requireReader(request: FastifyRequest) {
+    const viewer = await this.requireViewer(request);
+    if (!viewer.accountId || viewer.isSeat) {
+      throw new HttpException(
+        error('account_required', 'Для записи на курс войдите в личный аккаунт.'),
+        403,
+      );
+    }
+    return viewer;
+  }
+
+  @Get('self-study')
+  @Header('Cache-Control', 'private, no-store')
+  async selfStudy(@Req() request: FastifyRequest) {
+    const viewer = await this.requireReader(request);
+    const result = await this.requirePool().query<{
+      course_id: string;
+      version_number: number;
+      title: string;
+      last_title: string | null;
+      read_count: number;
+      material_count: number;
+      updated_at: Date | string;
+    }>('SELECT * FROM knowledge_list($1,$2)', [viewer.principalId, viewer.accountId]);
+    return {
+      items: result.rows.map((row) => ({
+        courseId: row.course_id,
+        title: row.title,
+        versionNumber: row.version_number,
+        lastTitle: row.last_title,
+        readCount: row.read_count,
+        materialCount: row.material_count,
+        updatedAt: iso(row.updated_at),
+      })),
+    };
+  }
+
+  @Post('self-study/:courseId')
+  async startStudy(
+    @Req() request: FastifyRequest,
+    @Param('courseId') courseId: string,
+    @Body() rawBody: unknown,
+  ) {
+    return this.saveReading(request, courseId, null, rawBody);
+  }
+
+  @Put('self-study/:courseId/lessons/:lessonId')
+  async readLesson(
+    @Req() request: FastifyRequest,
+    @Param('courseId') courseId: string,
+    @Param('lessonId') lessonId: string,
+    @Body() rawBody: unknown,
+  ) {
+    return this.saveReading(request, courseId, lessonId, rawBody);
+  }
+
+  private async saveReading(
+    request: FastifyRequest,
+    courseId: string,
+    lessonId: string | null,
+    rawBody: unknown,
+  ) {
+    const viewer = await this.requireReader(request);
+    this.requireUuid(courseId, 'course');
+    if (lessonId !== null) this.requireUuid(lessonId, 'lesson');
+    const shape = checkBodyShape(rawBody, ['versionId', lessonId === null ? 'switchFrom' : 'read']);
+    const versionId = shape.ok ? shape.body['versionId'] : null;
+    const switchFrom = shape.ok ? shape.body['switchFrom'] : undefined;
+    const read = shape.ok && lessonId !== null ? shape.body['read'] : false;
+    if (
+      typeof versionId !== 'string' ||
+      typeof read !== 'boolean' ||
+      (switchFrom !== undefined && typeof switchFrom !== 'string')
+    ) {
+      throw new HttpException(error('validation_error', 'Проверьте данные прохождения.'), 400);
+    }
+    this.requireUuid(versionId, 'version');
+    if (switchFrom !== undefined) this.requireUuid(switchFrom, 'previous version');
+    const result = await this.requirePool().query<ReadingRow>(
+      'SELECT * FROM knowledge_save($1,$2,$3,$4,$5,$6,$7)',
+      [
+        viewer.principalId,
+        viewer.accountId,
+        courseId,
+        versionId,
+        lessonId,
+        read,
+        switchFrom ?? null,
+      ],
+    );
+    const row = result.rows[0];
+    if (!row)
+      throw new HttpException(
+        error('study_conflict', 'Курс недоступен или изменилась версия. Обновите страницу.'),
+        409,
+      );
+    return { lastLessonId: row.last_lesson_id, readLessonIds: row.read_lesson_ids };
   }
 
   /**

@@ -10,7 +10,8 @@ type Props = {
   readonly onRegisterLeaveGuard?: (id: string, guard: (() => boolean) | null) => void;
 };
 
-const accepted = '.pdf,.txt,.csv,.ino,.png,.jpg,.jpeg,.webp,.docx,.pptx,.xlsx,.sb3,.stl,.zip';
+const accepted =
+  '.pdf,.txt,.csv,.ino,.py,.cpp,.png,.jpg,.jpeg,.webp,.docx,.pptx,.xlsx,.sb3,.stl,.zip';
 const uploadErrors: Record<string, string> = {
   file_content_invalid: 'Содержимое файла не соответствует формату или файл повреждён.',
   file_format_unsupported: 'Этот формат файла не поддерживается.',
@@ -247,7 +248,8 @@ function FileResponseSession({
           </div>
           <small id={helpId}>
             PDF до 25 МБ, PNG, JPG и WebP до 20 МБ. TXT, CSV, INO, DOCX, PPTX, XLSX, SB3, STL и ZIP
-            до 50 МБ.
+            до 50 МБ. Можно сдать исходный код Python (.py) или C++ (.cpp) до 50 МБ в кодировке
+            UTF-8. Преподаватель скачает файл для проверки. На сайте код не запускается.
           </small>
         </div>
       ) : null}
