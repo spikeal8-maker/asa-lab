@@ -89,19 +89,51 @@ function heldValue(sample: HeldPresentationSample): number {
   return 'voltage' in sample ? sample.voltage : sample.brightness;
 }
 
+function opticalLevel(sample: HeldPresentationSample): number {
+  return 'voltage' in sample
+    ? Number(sample.voltage >= ARDUINO_INDICATOR_ON_VOLTS)
+    : Math.round(sample.brightness);
+}
+
+// Both external LEDs and the board indicator can be the only output
+// that changed twice between two display opportunities.
+function earliestHeldChange(
+  samples: readonly HeldPresentationSample[],
+  shown: number,
+  cursor: number,
+  target: number,
+  earliest: number,
+): number {
+  let phase = samples[0]!;
+  let level = opticalLevel(phase);
+  for (const sample of samples) {
+    if (sample.atMicroseconds > target) break;
+    const next = opticalLevel(sample);
+    if (next > 0 === level > 0) continue;
+    const start = phase.atMicroseconds;
+    if (
+      start > cursor &&
+      start < earliest &&
+      sample.atMicroseconds - start >= FAST_PHASE_MICROSECONDS &&
+      level !== shown
+    )
+      return start;
+    phase = sample;
+    level = next;
+  }
+  return earliest;
+}
+
 function holdsVisibleValue(
   { samples, completeSince }: HeldHistory<HeldPresentationSample>,
   start: number,
   end: number,
 ): boolean {
   if (completeSince > start || samples.at(-1)!.atMicroseconds < end) return false;
-  let initial: number | boolean | undefined;
+  let initial: number | undefined;
   for (const sample of samples) {
     if (sample.atMicroseconds >= end) break;
-    const value =
-      'voltage' in sample
-        ? sample.voltage >= ARDUINO_INDICATOR_ON_VOLTS
-        : Math.round(sample.brightness);
+    const value = opticalLevel(sample);
     if (sample.atMicroseconds <= start) initial = value;
     else if (value !== initial) return false;
   }
@@ -1013,25 +1045,12 @@ export class LedTemporalPresentation {
     for (const [id, { samples }] of this.b) {
       const shown = displayed.brightness.get(id);
       if (shown === undefined) return this.o(target);
-      let phase = samples[0]!;
-      let phaseHigh = Math.round(phase.brightness) > 0;
-      for (const sample of samples) {
-        if (sample.atMicroseconds > target) break;
-        const high = Math.round(sample.brightness) > 0;
-        if (high === phaseHigh) continue;
-        const start = phase.atMicroseconds;
-        if (
-          start > cursor &&
-          start < earliest &&
-          sample.atMicroseconds - start >= FAST_PHASE_MICROSECONDS &&
-          Math.round(phase.brightness) !== Math.round(shown)
-        ) {
-          earliest = start;
-          break;
-        }
-        phase = sample;
-        phaseHigh = high;
-      }
+      earliest = earliestHeldChange(samples, Math.round(shown), cursor, target, earliest);
+    }
+    for (const [id, { samples }] of this.c) {
+      const shown = displayed.arduinoLStates.get(id);
+      if (shown === undefined) return this.o(target);
+      earliest = earliestHeldChange(samples, Number(shown), cursor, target, earliest);
     }
     if (earliest === target) return this.o(target);
     // Individually slow channels can change the joint vector faster than a

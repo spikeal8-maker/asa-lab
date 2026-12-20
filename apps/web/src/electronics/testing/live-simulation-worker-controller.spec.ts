@@ -627,7 +627,7 @@ describe('Arduino wake reservation', () => {
     >(() => (canSchedule ? vi.fn() : null));
     const callbacks = {
       readHostHorizonMicroseconds: () => horizon,
-      onInitialReady,
+      ...(onInitialReady ? { onInitialReady } : {}),
       scheduleArduinoWake,
       allowIdlePollCoalescing,
       onResult: (result, temporal) => {

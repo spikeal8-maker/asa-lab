@@ -1929,6 +1929,7 @@ describe('Arduino L and ordinary LED share one presentation cursor', () => {
   it.each([
     {
       excess: 'light',
+      external: 'connected',
       phase: 20000,
       frames: [
         16700, 31000, 48200, 64300, 82000, 97900, 114900, 131900, 148000, 166300, 181400, 198600,
@@ -1939,6 +1940,7 @@ describe('Arduino L and ordinary LED share one presentation cursor', () => {
     },
     {
       excess: 'dark',
+      external: 'connected',
       phase: 20000,
       frames: [
         5200, 18900, 34800, 52200, 69000, 84500, 102300, 118400, 136200, 151800, 168900, 187400,
@@ -1949,6 +1951,7 @@ describe('Arduino L and ordinary LED share one presentation cursor', () => {
     },
     {
       excess: 'dark at 30 ms',
+      external: 'connected',
       phase: 30000,
       frames: [
         16600, 31800, 47600, 64300, 82700, 97700, 116800, 131700, 148400, 164400, 182000, 198100,
@@ -1958,13 +1961,26 @@ describe('Arduino L and ordinary LED share one presentation cursor', () => {
       ],
       arrivals: [0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 18, 20, 22, 23, 25, 27, 29, 30, 32, 34, 36],
     },
-  ])(
+    {
+      // The next LOW is already available when the deferred HIGH first
+      // gets an opportunity. The external LED never changes in this run.
+      excess: 'light on the board only',
+      external: 'dark',
+      phase: 20000,
+      frames: [
+        16700, 31000, 48200, 64300, 82000, 97900, 114900, 131900, 148000, 166300, 181400, 198600,
+        214900, 231500, 248200, 264200, 281900, 298000, 315900, 331700, 348200, 366400, 381400,
+        399000, 414900, 431600, 448100,
+      ],
+      arrivals: [0, 1, 2, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 23, 24],
+    },
+  ] as const)(
     'balances repeated extra $excess frames without skipping or predicting an edge',
-    ({ frames, arrivals, phase }) => {
-      // Recorded 60 Hz runs of D13 and a connected red LED. Each solved
-      // edge becomes available at its original first visible refresh.
+    ({ frames, arrivals, phase, external }) => {
+      // Replay 60 Hz runs of D13. Each solved edge becomes available
+      // at the specified refresh, independently of the external lamp.
       const presenter = new LedTemporalPresentation();
-      const zero = indicatorWindow(0, 0, [[0, 0]], 'connected');
+      const zero = indicatorWindow(0, 0, [[0, 0]], external);
       presenter.accept(solved(zero), zero, 0);
       drawFrame(presenter, 0);
       let from = 0;
@@ -1974,7 +1990,7 @@ describe('Arduino L and ordinary LED share one presentation cursor', () => {
         (_, i) => 2 + Math.floor(i / 2) * (phase * 2 + 5) + (i % 2) * (phase + 2),
       );
       for (const [i, wall] of frames.entries()) {
-        const k = arrivals.indexOf(i);
+        const k = arrivals.findIndex((slot) => slot === i);
         if (k >= 0) {
           const to = edges[k]!;
           const observation = indicatorWindow(
@@ -1984,14 +2000,15 @@ describe('Arduino L and ordinary LED share one presentation cursor', () => {
               [from, voltage],
               [to, 5 - voltage],
             ],
-            'connected',
+            external,
           );
           presenter.accept(solved(observation), observation, wall);
           voltage = 5 - voltage;
           from = to;
         }
-        const lit = drawFrame(presenter, wall).get('led') === 80;
-        expect(presenter.arduinoLStates().get('uno')).toBe(lit);
+        const lamp = drawFrame(presenter, wall).get('led');
+        const lit = presenter.arduinoLStates().get('uno');
+        expect(lamp).toBe(lit && external === 'connected' ? 80 : 0);
         if (lit === (shown.length % 2 === 0)) {
           const edge = edges[shown.length]!;
           expect(presenter.presentedMicroseconds).toBe(edge);
