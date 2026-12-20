@@ -7,7 +7,8 @@ import {
 } from './studio-axles';
 import { EV3_PARK_ANGLE } from './studio-ev3-preview';
 import { studioRobotGeometry, type StudioAssemblyDocument } from '@asa-lab/robotics/document';
-import { InstancedMesh, Matrix4, Vector3, type Group } from 'three';
+import { Group, InstancedMesh, Matrix4, Vector3 } from 'three';
+import { attachFittings } from './studio-fittings';
 import { disposeStudioModel } from './studio-model-resources';
 
 const studioToField = new Matrix4().makeBasis(
@@ -96,7 +97,8 @@ async function buildTemplate(assembly: StudioAssemblyDocument): Promise<Template
   }
   if (selected === 'user' || selected === 'round') {
     const { bakeStudioRover } = await import('./studio-rover');
-    const settings = assembly.rovers?.[selected];
+    const settings = { ...assembly.rovers?.[selected] };
+    delete settings.fittings;
     const model = await bakeStudioRover(selected, platformSettings(settings));
     mountAxles(model, driveLayout(selected, settings));
     // The batcher retains the native hinge with its own local transform.
@@ -207,7 +209,14 @@ const templates = new Map<string, Entry>();
 /** One build per selected design, independent transforms per view. A synchronous
  * scene replacement may reacquire the same resources before the microtask runs. */
 export function acquireStudioFieldAssembly(assembly: StudioAssemblyDocument, robot?: Robot) {
-  const key = studioFieldKey(assembly);
+  // The observer needs a new instance per edit. Only its M3 group is private,
+  // so all observers can reuse the same expensive plate, motors and outlines.
+  const id = assembly.selected;
+  const settings = id === 'round' || id === 'user' ? assembly.rovers?.[id] : undefined;
+  const fittings = settings?.fittings;
+  const base = { ...settings };
+  delete base.fittings;
+  const key = studioFieldKey(settings ? { ...assembly, rovers: { [id]: base } } : assembly);
   const entry = templates.get(key) ?? {
     template: buildTemplate(assembly),
     users: 0,
@@ -217,10 +226,27 @@ export function acquireStudioFieldAssembly(assembly: StudioAssemblyDocument, rob
   entry.users++;
   let released = false;
   let instance: Group | undefined;
+  const owned: Group[] = [];
   const ready = entry.template
     .then(({ model, bind, pose }) => {
       if (released) return;
       instance = model.clone(true);
+      if (fittings?.length) {
+        const plate = instance.children.find((child) => child.userData.slot === 'chassis');
+        if (plate instanceof Group) {
+          // attachFittings measures the deck in constructor coordinates (Y up).
+          const native = new Group();
+          native.add(plate);
+          const slots = new Map([['chassis', plate]]);
+          attachFittings(native, slots, fittings);
+          instance.add(plate);
+          for (const [name, part] of slots)
+            if (name !== 'chassis') {
+              owned.push(part);
+              instance.add(part);
+            }
+        }
+      }
       if (robot && (assembly.selected === 'user' || assembly.selected === 'round'))
         fitRover(instance, assembly, robot);
       if (assembly.selected === 'user') pose?.(instance, assembly);
@@ -238,6 +264,12 @@ export function acquireStudioFieldAssembly(assembly: StudioAssemblyDocument, rob
       instance?.traverse((node) => {
         if (node instanceof InstancedMesh) node.dispose();
       });
+      if (owned.length) {
+        const retired = new Group();
+        retired.add(...owned);
+        disposeStudioModel(retired);
+        owned.length = 0;
+      }
       instance = undefined;
       if (--entry.users !== 0) return;
       queueMicrotask(() => {

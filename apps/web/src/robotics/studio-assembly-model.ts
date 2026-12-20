@@ -268,7 +268,26 @@ export class StudioAssemblyViewport {
   private readonly viewOffset = new THREE.Vector2();
   private frame = 0;
   private buildingContours = false;
-  private renderedBase = false;
+  private contourTask: number | undefined;
+  private cancelContours() {
+    if (this.contourTask !== undefined) window.clearTimeout(this.contourTask);
+    this.contourTask = undefined;
+  }
+  // Build topology between frames. A full shadowed render for each small part
+  // costs much more than the contour work, especially on software WebGL.
+  private queueContours() {
+    if (this.contourTask !== undefined || !this.buildingContours || !this.active || this.disposed)
+      return;
+    this.contourTask = window.setTimeout(() => {
+      this.contourTask = undefined;
+      if (!this.nativeRover || !this.active || this.disposed || !this.buildingContours) return;
+      const { done, total } = this.nativeRover.addContours(6);
+      this.canvas.dataset.contours = done + '/' + total;
+      this.buildingContours = done < total;
+      if (this.buildingContours) this.queueContours();
+      else this.render();
+    }, 0);
+  }
   private fitted = true;
   private changingCamera = false;
   private view: StudioAssemblyView = 'perspective';
@@ -325,6 +344,7 @@ export class StudioAssemblyViewport {
     if (active) {
       this.resize();
     } else {
+      this.cancelContours();
       cancelAnimationFrame(this.frame);
       this.frame = 0;
     }
@@ -353,15 +373,7 @@ export class StudioAssemblyViewport {
     this.frame = 0;
     if (this.disposed || contextLost(this.renderer)) return;
     this.floor.group.visible = this.camera.position.y > this.floor.group.position.y + 0.002;
-    if (this.nativeRover && this.buildingContours) {
-      if (this.renderedBase) {
-        const { done, total } = this.nativeRover.addContours(6);
-        this.buildingContours = done < total;
-        this.canvas.dataset.contours = done + '/' + total;
-      }
-      this.renderedBase = true;
-      if (this.buildingContours) this.render();
-    }
+    if (this.nativeRover && this.buildingContours) this.queueContours();
     this.nativeRover?.outline(this.camera);
     if (this.arm) outlineStudioPart(this.arm.group, this.camera);
     this.guide?.draw(this.nativeRover, this.camera, this.scene);
@@ -501,7 +513,7 @@ export class StudioAssemblyViewport {
   }
 
   private dropCurrent() {
-    this.renderedBase = false;
+    this.cancelContours();
     this.buildingContours = false;
     delete this.canvas.dataset.contours;
     delete this.canvas.dataset.building;
@@ -798,7 +810,7 @@ export class StudioAssemblyViewport {
       }
       this.canvas.dataset.armTool = config.tool;
     } else if (id === 'user' || id === 'round') {
-      const { explode = 0, servoAngle, ...construction } = roverSettings ?? {};
+      const { explode = 0, servoAngle, fittings = [], ...construction } = roverSettings ?? {};
       const key = id + JSON.stringify(construction);
       if (this.roverKey !== key) {
         const next = await createStudioRover(id, platformSettings(construction), true);
@@ -809,6 +821,9 @@ export class StudioAssemblyViewport {
         this.dropCurrent();
         this.roverKey = key;
         this.nativeRover = next;
+        this.canvas.dataset.chassisRevision = String(
+          Number(this.canvas.dataset.chassisRevision ?? 0) + 1,
+        );
         this.buildingContours = true;
         const offsets = driveLayout(id, construction);
         this.alignAxles = mountAxles(next.group, offsets);
@@ -872,6 +887,7 @@ export class StudioAssemblyViewport {
         this.sensors = devices;
         this.scene.add(devices);
       }
+      this.nativeRover?.updateFittings(fittings);
       this.nativeRover?.update(
         explode,
         selectedSlot,

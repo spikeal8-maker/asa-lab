@@ -139,11 +139,21 @@ try {
   const add = button('Добавить крепёж');
   const current = page.getByRole('combobox', { name: 'Экземпляр крепежа' });
   const x = page.getByRole('spinbutton', { name: 'X, мм' });
+  const chassisCanvas = page.locator(
+    '.studio-assembly-stage > canvas[data-assembly-preset="user"]',
+  );
+  const chassisRevision = await chassisCanvas.getAttribute('data-chassis-revision');
+  assert(chassisRevision);
   await add.click();
   await x.fill('18.5');
   await button('Применить').click();
   await add.click();
   assert.equal(await current.inputValue(), 'm3-2');
+  assert.equal(
+    await chassisCanvas.getAttribute('data-chassis-revision'),
+    chassisRevision,
+    'An M3 must not rebuild the chassis',
+  );
   await current.selectOption('m3-1');
   assert.equal(await x.inputValue(), '18.5');
   await page.waitForTimeout(600);
@@ -157,6 +167,15 @@ try {
   await button('Создать').click();
   assert.equal(await model.inputValue(), 'custom-2');
   const power = page.getByRole('checkbox', { name: 'Питание', exact: true });
+  assert.equal(await button('Питание').count(), 0);
+  await button('Платы и АКБ').click();
+  assert(
+    (await page
+      .locator('.studio-rover-card-list')
+      .getByText(/батаре|аккумулятор|элемент.*AA|18650/i)
+      .count()) > 0,
+    'Battery pack missing from components',
+  );
   assert.equal(await power.count(), 0);
   await model.selectOption('round');
   assert.equal(await power.count(), 0);
@@ -182,8 +201,15 @@ try {
   await page.locator('.studio-fittings summary').tap();
   await current.selectOption('m3-1');
   assert.equal(await x.inputValue(), '18.5');
+  const restoredRevision = await chassisCanvas.getAttribute('data-chassis-revision');
+  assert(restoredRevision);
   await button('Удалить крепёж').tap();
   assert.equal(await current.inputValue(), 'm3-2');
+  assert.equal(
+    await chassisCanvas.getAttribute('data-chassis-revision'),
+    restoredRevision,
+    'An M3 must not rebuild the chassis',
+  );
   console.log('PASS Fittings restored on mobile, independent removal');
   assert.equal(await page.evaluate(() => document.body.scrollWidth), 390);
   assert.deepEqual(errors, []);

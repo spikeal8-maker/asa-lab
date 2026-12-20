@@ -1,7 +1,8 @@
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { attachFittings } from './studio-fittings';
+import { attachFittings, type Fitting } from './studio-fittings';
+import { disposeStudioModel } from './studio-model-resources';
 import * as studio from './assets/studio-constructor/native.js';
 import geometryUrl from './assets/studio-constructor/geometry.bin.gz?url';
 
@@ -233,7 +234,33 @@ export async function createStudioRover(
   progressive = false,
 ) {
   const { model, config } = await assembled(id, settings);
-  const pending = Array.from(model.parts.values());
+  const isFastener = (slot: string) => slot.startsWith('m3-');
+  const pending = Array.from(model.parts)
+    .filter(([slot]) => !isFastener(slot))
+    .map(([, part]) => part);
+  let previousFittings = JSON.stringify(settings?.fittings ?? []);
+  const outlineFittings = () => {
+    for (const [slot, part] of model.parts) if (isFastener(slot)) addInk(part);
+  };
+  if (settings?.fittings?.length) outlineFittings();
+  // Only the fastener meshes change when placing or moving an M3. They have their
+  // own materials and may share geometry within a single set, never with the chassis.
+  function updateFittings(items: readonly Fitting[]) {
+    const key = JSON.stringify(items);
+    if (previousFittings === key) return;
+    const retired = new THREE.Group();
+    for (const [slot, part] of model.parts) {
+      if (!isFastener(slot)) continue;
+      model.parts.delete(slot);
+      retired.add(part);
+    }
+    if (retired.children.length) disposeStudioModel(retired);
+    // Measure the deck at rest, even if the inspector has an exploded view.
+    model.update({ robot: config }, false);
+    attachFittings(model.group, model.parts, items);
+    outlineFittings();
+    previousFittings = key;
+  }
   const total = pending.length;
   // Keep the first geometry interactive while expensive silhouette topology is built.
   function addContours(budget: number) {
@@ -295,6 +322,7 @@ export async function createStudioRover(
     group: model.group,
     parts: model.parts,
     addContours,
+    updateFittings,
     hasSupportTriangle: contacts.length === 3,
     update(
       explode: number,

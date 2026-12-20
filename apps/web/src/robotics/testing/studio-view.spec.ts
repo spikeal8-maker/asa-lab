@@ -1,4 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { Mesh, Object3D } from 'three';
+import { acquireStudioFieldAssembly } from '../studio-field-assembly';
+import { createStudioRover } from '../studio-rover';
+import { disposeStudioModel } from '../studio-model-resources';
 import { legacyStudioCourse, studioFields, studioScene } from '../studio-field-library';
 import { parseRoboticsWorldDocument, createStudioEmptyField } from '../world';
 import type { RoboticsFloorMark } from '@asa-lab/robotics/world-document';
@@ -113,3 +118,53 @@ describe('Studio course compatibility', () => {
     expect(sampleEv3Floor(printed, { xMeters: 0.11, yMeters: 0.21 }).kind).toBe('floor');
   });
 });
+
+it('moves M3 parts without rebuilding the chassis or changing the other observer', async () => {
+  const bytes = readFileSync('apps/web/src/robotics/assets/studio-constructor/geometry.bin.gz');
+  vi.stubGlobal('fetch', async () => new Response(new Uint8Array(bytes)));
+  const fastener = (x: number) => ({ id: 'm3-1', type: 'screw8' as const, x, y: 0, z: 4 });
+  const design = (x: number) =>
+    ({
+      version: 1,
+      selected: 'round',
+      arms: {},
+      rovers: { round: { fittings: [fastener(x)] } },
+    }) as const;
+  const mesh = (root: Object3D) =>
+    root.getObjectByName('chassis')!.getObjectByProperty('isMesh', true) as Mesh;
+  const a = acquireStudioFieldAssembly(design(12));
+  const b = acquireStudioFieldAssembly(design(18.5));
+  try {
+    const [left, right, rover] = await Promise.all([
+      a.ready,
+      b.ready,
+      createStudioRover('round', undefined, true),
+    ]);
+    if (!left || !right) throw Error('Missing observer');
+    try {
+      expect(mesh(left.model).geometry).toBe(mesh(right.model).geometry);
+      const plate = mesh(rover.group);
+      rover.updateFittings([fastener(12)]);
+      rover.update(0.75, 'm3-1', false);
+      rover.updateFittings([fastener(18.5)]);
+      rover.update(0, 'm3-1', false);
+      expect(mesh(rover.group)).toBe(plate);
+      const screw = rover.parts.get('m3-1')!;
+      expect(screw.position.x).toBeCloseTo(0.0185);
+      expect(left.model.getObjectByName('m3-1')!.position.x).toBeCloseTo(0.012);
+      expect(right.model.getObjectByName('m3-1')!.position.toArray()).toEqual(
+        screw.position.toArray(),
+      );
+      rover.updateFittings([]);
+      expect(rover.group.getObjectByName('m3-1')).toBeUndefined();
+      a.release();
+      expect(right.model.getObjectByName('m3-1')!.position.x).toBeCloseTo(0.0185);
+    } finally {
+      disposeStudioModel(rover.group);
+    }
+  } finally {
+    a.release();
+    b.release();
+    vi.unstubAllGlobals();
+  }
+}, 20000);

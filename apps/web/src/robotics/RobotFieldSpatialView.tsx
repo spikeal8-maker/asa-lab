@@ -553,7 +553,6 @@ function createViewport(
   let press: { x: number; y: number; pointerId: number } | null = null;
   let preview: SpatialObjectPreview | null = null;
   let flight = 0;
-  let lastSelection: RoboticsObjectKey | null = null;
   function interrupt() {
     if (flight) window.cancelAnimationFrame(flight);
     flight = 0;
@@ -1036,23 +1035,6 @@ function createViewport(
       view === 'top' ? getProps().topMove : preview,
       getProps().guides,
     );
-    if (selection !== lastSelection && !gestures.owns()) {
-      lastSelection = selection;
-      if (
-        controls &&
-        drawing &&
-        studioAssembly &&
-        view === 'orbit' &&
-        getProps().subject === 'field' &&
-        selection &&
-        !getProps().robotCamera
-      ) {
-        const target = new THREE.Vector3();
-        drawing.readFocus(selection, target);
-        if (target.toArray().every(Number.isFinite))
-          glide(target, perspective.position.clone().sub(controls.target).add(target));
-      }
-    }
     drawing?.setStroke(view === 'top' ? getProps().stroke : null);
     if (getProps().subject === 'field')
       drawing?.setPlacementPreview(
@@ -1192,6 +1174,26 @@ function createViewport(
     getProps().onReady?.(false);
     setUnavailable(true);
   }
+  // Only a deliberate click recentres Studio. A palette drop or drag also
+  // updates selection, but must preserve the projection used to place the item.
+  function pickObject(key: RoboticsObjectKey) {
+    const { onSelect, autoFrameField, robotCamera, subject } = getProps();
+    if (!onSelect) return;
+    onSelect(key);
+    if (
+      !autoFrameField ||
+      subject !== 'field' ||
+      selectedView !== 'orbit' ||
+      robotCamera ||
+      !controls ||
+      !drawing
+    )
+      return;
+    const target = new THREE.Vector3();
+    drawing.readFocus(key, target);
+    if (target.toArray().every(Number.isFinite))
+      glide(target, perspective.position.clone().sub(controls.target).add(target));
+  }
   function hit(x: number, y: number) {
     if (!interactive() || !drawing) return undefined;
     const area = canvas.getBoundingClientRect();
@@ -1237,7 +1239,7 @@ function createViewport(
       preview = next;
       update();
     },
-    select: (key) => getProps().onSelect?.(key),
+    select: pickObject,
     resetControls: () => {
       if (selectedView && !disposed) switchView(selectedView);
     },
@@ -1251,10 +1253,6 @@ function createViewport(
     press = { x: event.clientX, y: event.clientY, pointerId: event.pointerId };
   }
   function pointerUp(event: PointerEvent): void {
-    if (lastSelection !== getProps().selection)
-      queueMicrotask(() => {
-        if (!disposed) update();
-      });
     cameraPointers.delete(event.pointerId);
     const start = press;
     press = null;
@@ -1265,7 +1263,7 @@ function createViewport(
     )
       return;
     const picked = hit(event.clientX, event.clientY);
-    if (picked) getProps().onSelect?.(picked.key);
+    if (picked) pickObject(picked.key);
   }
   function pointerCancel(event: PointerEvent): void {
     cameraPointers.delete(event.pointerId);
