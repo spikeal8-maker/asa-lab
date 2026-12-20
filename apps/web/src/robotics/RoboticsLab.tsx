@@ -45,6 +45,7 @@ import {
 } from './robotics-project';
 import {
   createRoboticsWorldState,
+  restartRoboticsCourse,
   measureRoboticsDistance,
   ROBOTICS_RUN_LIMIT_MICROSECONDS,
   ROBOTICS_SENSOR_INTERVAL_MICROSECONDS,
@@ -86,6 +87,15 @@ import {
 import './studio-shell.css';
 import './studio-panels.css';
 import './studio-parity.css';
+import './studio-views.css';
+import {
+  MonitorHeader,
+  ObservationPicker,
+  useObservationPair,
+  type Observation,
+} from './StudioObservation';
+import { CourseSummary } from './StudioCourse';
+import { PenDrawing } from './studio-pen';
 import { armEditor } from './studio-program-dock';
 
 const RobotFieldSpatialView = lazy(() => import('./RobotFieldSpatialView'));
@@ -639,7 +649,8 @@ export function RoboticsWorkspace({
   const mobileField = section === 'field' && studioCompact;
   const [previewOpen, setPreviewOpen] = useStudioDisclosure(projectId, 'mobile-program-field');
   const [previewRobot, setPreviewRobot] = useStudioDisclosure(projectId, 'mobile-program-robot');
-  const mobileBoth = mobileProgram && previewOpen && previewRobot;
+  const monitors = useObservationPair(projectId, section, studioCompact);
+  const mobileBoth = mobileProgram && previewOpen && previewRobot && !monitors.only;
   const [dockCollapsed, setDockCollapsed] = useStudioDisclosure(projectId, 'mobile-field-folded');
   const previewToggle = useRef<HTMLButtonElement>(null);
   const compactSplit = simple ? simpleProgram && studioCompact : split && workspaceWidth < 1024;
@@ -654,18 +665,41 @@ export function RoboticsWorkspace({
     ? previewOpen
     : split && !(simple && studioCompact) && (compactSplit ? pane === 'field' : observerOpen);
   const narrowObserver = simple ? studioCompact : workspaceWidth < 1024;
-  const sideVisible = split ? observationVisible : narrowObserver ? mobileMonitor : observerOpen;
+  const sideVisible =
+    simple && studioCompact && !mobileProgram
+      ? mobileMonitor
+      : split
+        ? observationVisible
+        : narrowObserver
+          ? mobileMonitor
+          : observerOpen;
+  function watch(kind: Observation) {
+    if (!simple || !sideVisible) return undefined;
+    if (monitors.only) return monitors.only === kind ? 'only' : undefined;
+    const idx = monitors.pair.indexOf(kind);
+    return idx < 0
+      ? undefined
+      : mobileProgram && !mobileBoth
+        ? idx === 0
+          ? 'only'
+          : undefined
+        : idx === 0
+          ? 'upper'
+          : 'lower';
+  }
   // Studio uses one live field in the editor and every linked view. Recreating
   // a mini scene on every visit exhausts the browser's WebGL context pool.
   const robotObserver = simple && section === 'robot';
-  const fieldVisible =
-    section === 'field' ||
-    (robotObserver && sideVisible) ||
-    (observationVisible && (mobileProgram || observationSubject !== 'robot'));
-  const robotVisible =
-    mobileBoth ||
-    section === 'robot' ||
-    (!mobileProgram && sideVisible && (!split || observationSubject !== 'field'));
+  const fieldVisible = simple
+    ? section === 'field' || !!watch('field')
+    : section === 'field' ||
+      (robotObserver && sideVisible) ||
+      (observationVisible && (mobileProgram || observationSubject !== 'robot'));
+  const robotVisible = simple
+    ? section === 'robot' || !!watch('robot')
+    : mobileBoth ||
+      section === 'robot' ||
+      (!mobileProgram && sideVisible && (!split || observationSubject !== 'field'));
   const editorMaximum = Math.max(ROBOTICS_EDITOR_MIN, workspaceWidth - ROBOTICS_FIELD_MIN);
   const editorWidth = Math.max(
     ROBOTICS_EDITOR_MIN,
@@ -842,6 +876,16 @@ export function RoboticsWorkspace({
     controller.simulationPacing.read,
   );
   const sourceWorld = local.robotProject.world;
+  const restart = useRef<{ base: RoboticsProject['world']; world: RoboticsProject['world'] }>();
+  function startProject(project: RoboticsProject) {
+    const start = restart.current;
+    return start && start.base === project.world ? { ...project, world: start.world } : project;
+  }
+  const [servoDraft, previewServo] = useState<number>();
+  useEffect(
+    () => previewServo(undefined),
+    [section, sourceWorld, local.robotProject.studioAssembly],
+  );
   const dynamics = projectDrive(local.robotProject);
   const mechanical = isMechanical(local.robotProject);
   const selected = local.robotProject.studioAssembly?.selected;
@@ -948,7 +992,7 @@ export function RoboticsWorkspace({
   const previousDynamics = useRef(dynamics);
 
   const resetWorld = useCallback(() => {
-    const current = local.getCurrentProject();
+    const current = startProject(local.getCurrentProject());
     // In TT projects the board still supplies the wheel setpoints. Only the
     // mechanical contact model changes, not the board or the Arduino program.
     const build = projectDrive(current);
@@ -969,6 +1013,7 @@ export function RoboticsWorkspace({
   }, [local.getCurrentProject]);
 
   useLayoutEffect(() => {
+    if (previousWorld.current !== sourceWorld) restart.current = undefined;
     if (
       (controller.simulationRunning && !previousRun.current) ||
       (!controller.simulationRunning &&
@@ -1003,10 +1048,7 @@ export function RoboticsWorkspace({
   }, [compactLayout]);
 
   const showCircuitPreview =
-    simple &&
-    !mechanical &&
-    sideVisible &&
-    (section === 'robot' || (section === 'field' && fieldMonitor === 'circuit'));
+    simple && !mechanical && sideVisible && section !== 'electronics' && !!watch('electronics');
   useLayoutEffect(() => {
     // Fit the read-only miniature independently from the full-size electronics tab.
     // The user's Arduino viewport is untouched.
@@ -1223,10 +1265,23 @@ export function RoboticsWorkspace({
     halt,
     local.robotProject,
   );
-  const fieldAssembly =
+  const shownAssembly =
     mechanicalRun.pose ??
     displayedProject.studioAssembly ??
     (simple ? DEFAULT_STUDIO_ASSEMBLY : undefined);
+  const fieldAssembly = useMemo(
+    () =>
+      servoDraft === undefined || shownAssembly?.selected !== 'user'
+        ? shownAssembly
+        : {
+            ...shownAssembly,
+            rovers: {
+              ...shownAssembly.rovers,
+              user: { ...shownAssembly.rovers?.user, servoAngle: servoDraft },
+            },
+          },
+    [servoDraft, shownAssembly],
+  );
   const motionError = useMemo(
     () => (mechanical ? mechanicalError(local.robotProject) : null),
     [mechanical, local.robotProject],
@@ -1252,7 +1307,8 @@ export function RoboticsWorkspace({
         try {
           resetWorld();
           controller.setNotice(null);
-          mechanicalRun.start(local.getCurrentProject(), selectedRateRef.current, true);
+          const current = local.getCurrentProject();
+          mechanicalRun.start(startProject(current), selectedRateRef.current, true, current);
         } catch (error) {
           controller.setNotice(
             error instanceof Error ? error.message : 'Не удалось запустить толкатель.',
@@ -1269,7 +1325,7 @@ export function RoboticsWorkspace({
         try {
           resetWorld();
           controller.setNotice(null);
-          mechanicalRun.start(project, selectedRateRef.current);
+          mechanicalRun.start(startProject(project), selectedRateRef.current, false, project);
         } catch (reason) {
           controller.setNotice(reason instanceof Error ? reason.message : 'Выберите программу.');
         }
@@ -1302,7 +1358,19 @@ export function RoboticsWorkspace({
       if (!rate) controller.simulationPacing.settlePause();
     } else controller.setSimulationRate(rate);
   }
+  function returnToStart() {
+    const candidate = restartRoboticsCourse(sourceWorld, worldState);
+    if (!candidate.ok) {
+      controller.setNotice('Нельзя вернуть робота на старт. ' + candidate.message);
+      return;
+    }
+    restart.current = { base: sourceWorld, world: candidate.world };
+    mechanicalRun.reset();
+    controller.resetSimulation();
+    resetWorld();
+  }
   function reset() {
+    restart.current = undefined;
     mechanicalRun.reset();
     controller.resetSimulation();
     resetWorld();
@@ -1342,6 +1410,7 @@ export function RoboticsWorkspace({
     setShortcutOwner('none');
     setPane('editor');
     setMobileMonitor(false);
+    previewServo(undefined);
     if (next === 'electronics' && section !== 'electronics' && !simple)
       controller.setLibraryOpen(!compactLayout);
     if (next === 'program') setCodeMounted(true);
@@ -1625,12 +1694,14 @@ export function RoboticsWorkspace({
     setEditorPreference(0);
     setCommandsOpen(isBlocks && !studioCompact);
     setCodeTool(null);
+    monitors.reset();
     setMonitorReversed(false);
     setMonitorFocus('both');
     setFieldMonitor('program');
     setDockCollapsed(false);
     setMobileMonitor(false);
     setPreviewOpen(false);
+    setPreviewRobot(false);
   }
   const previewLabel = previewOpen ? 'Свернуть поле' : 'Показать поле';
   const blockHistory = simpleProgram && isBlocks;
@@ -1718,6 +1789,53 @@ export function RoboticsWorkspace({
       ) : null}
     </>
   );
+  function picker(kind: Observation) {
+    const index = monitors.pair.indexOf(kind);
+    if (index < 0) return null;
+    return <ObservationPicker kind={kind} choose={(v) => monitors.choose(index, v)} />;
+  }
+  function watchHeader(kind: Observation, children?: ReactNode) {
+    const index = monitors.pair.indexOf(kind);
+    if (index < 0) return null;
+    return (
+      <MonitorHeader
+        kind={kind}
+        choose={(v) => monitors.choose(index, v)}
+        maximized={!!monitors.only}
+        focus={() => monitors.focus(monitors.only ? null : (monitors.pair[1 - index] ?? null))}
+        close={
+          mobileProgram && index === 0
+            ? () => {
+                setPreviewOpen(false);
+                previewToggle.current?.focus({ preventScroll: true });
+              }
+            : undefined
+        }
+        expand={() => {
+          if (kind !== 'drawing') navigate(kind);
+        }}
+        extra={
+          mobileProgram &&
+          index === 0 && (
+            <button
+              type="button"
+              title="Показать второе окно"
+              aria-label="Показать модель рядом с полем"
+              aria-pressed={previewRobot}
+              onClick={() => {
+                monitors.focus(null);
+                setPreviewRobot(!previewRobot);
+              }}
+            >
+              <StudioIcon name="split" width={17} height={17} />
+            </button>
+          )
+        }
+      >
+        {children}
+      </MonitorHeader>
+    );
+  }
   const observationViewport = !fieldVisible && robotVisible ? robotViewport : fieldViewport;
   const placeObservation = (content: ReactNode) =>
     (section === 'program' || robotObserver || (simple && mobileField)) && observationViewport
@@ -1740,9 +1858,24 @@ export function RoboticsWorkspace({
         aria-pressed={mobileProgram ? undefined : observerToggle}
         onClick={toggleObserver}
       >
-        <StudioIcon name={mobileField ? 'split' : 'panel'} />
+        <StudioIcon name={simple && studioCompact ? 'split' : 'panel'} />
         {mobileProgram && <span>Поле</span>}
       </button>
+      {simple && (
+        <div className="studio-header-views" aria-label="Связанные окна">
+          {monitors.pair.map((kind, index) => (
+            <ObservationPicker
+              key={index}
+              kind={kind}
+              choose={(v) => {
+                monitors.choose(index, v);
+                if (!sideVisible) toggleObserver();
+                if (mobileProgram && index === 1) setPreviewRobot(true);
+              }}
+            />
+          ))}
+        </div>
+      )}
       {editorActions}
       {simple && electronicsObserver && (
         <div className="studio-scheme-tools">
@@ -2007,6 +2140,7 @@ export function RoboticsWorkspace({
         data-mobile-both={mobileBoth}
         data-electronics-observer={electronicsObserver}
         data-observer-open={sideVisible}
+        data-observation-compact={simple && studioCompact && sideVisible && !mobileProgram}
         data-mobile-monitor={mobileMonitor}
         data-monitor={fieldMonitor}
         data-monitor-reversed={monitorReversed}
@@ -2055,7 +2189,7 @@ export function RoboticsWorkspace({
           data-editing-pane="field"
           role="group"
           aria-label="Режим наблюдения"
-          hidden={!split || !observationVisible || mobileProgram}
+          hidden={simple || !split || !observationVisible || mobileProgram}
           onFocusCapture={() => ownPane('field')}
           onPointerDownCapture={() => ownPane('field')}
         >
@@ -2092,6 +2226,7 @@ export function RoboticsWorkspace({
           onPointerDownCapture={() => ownPane('field')}
           onKeyDown={electronicsObserver ? undefined : fieldKeys}
           className="robotics-panel robotics-field-panel"
+          data-watch={section !== 'field' ? watch('field') : undefined}
           data-monitor={simple && section !== 'field' && !mobileProgram}
           role={section === 'field' ? 'tabpanel' : 'region'}
           id="robotics-panel-field"
@@ -2099,69 +2234,25 @@ export function RoboticsWorkspace({
           aria-labelledby={section === 'field' ? 'robotics-tab-field' : undefined}
           hidden={!fieldVisible}
         >
-          {mobileProgram && (
-            <div className="studio-program-preview-heading">
-              {previewOpen && (
+          {simple &&
+            fieldVisible &&
+            section !== 'field' &&
+            watchHeader(
+              'field',
+              <>
+                <CourseSummary compact state={worldState} world={sourceWorld} running={running} />
                 <StudioInstruments
                   assembly={fieldAssembly}
                   state={worldState}
                   distance={distance}
                   world={sourceWorld}
                 />
-              )}
-              <button
-                type="button"
-                aria-controls="robotics-panel-robot"
-                aria-label="Показать модель рядом с полем"
-                aria-pressed={previewRobot}
-                title="Показать модель рядом с полем"
-                onClick={() => setPreviewRobot(!previewRobot)}
-              >
-                <StudioIcon name="cube" width={19} height={19} />
-              </button>
-              <button
-                type="button"
-                aria-label="Свернуть поле"
-                aria-expanded={previewOpen}
-                aria-controls="robotics-panel-field"
-                onClick={() => {
-                  setPreviewOpen(false);
-                  previewToggle.current?.focus({ preventScroll: true });
-                }}
-              >
-                <span aria-hidden="true">⌄</span>
-              </button>
-            </div>
-          )}
-          {simple && section !== 'field' && !mobileProgram && (
-            <div className="studio-monitor-header">
-              {fieldVisible && (
-                <StudioInstruments
-                  assembly={fieldAssembly}
-                  state={worldState}
-                  distance={distance}
-                  world={sourceWorld}
-                />
-              )}
-              <button
-                type="button"
-                aria-label="Открыть редактор поля"
-                title="Открыть редактор поля"
-                onClick={() => navigate('field')}
-              >
-                <StudioIcon name="expand" width={15} height={15} />
-              </button>
-              <button
-                type="button"
-                aria-label="Скрыть связанные виды"
-                title="Скрыть связанные виды"
-                onClick={toggleObserver}
-              >
-                −
-              </button>
-            </div>
-          )}
+              </>,
+            )}
           <RobotFieldEditor
+            onReturn={returnToStart}
+            onBuild={() => navigate('robot')}
+            onServoPreview={previewServo}
             circuitPing={circuitPing}
             studioAssembly={fieldAssembly}
             studioMode={simple}
@@ -2205,6 +2296,7 @@ export function RoboticsWorkspace({
         </section>
         <section
           ref={robotPanelRef}
+          data-watch={section !== 'robot' ? watch('robot') : undefined}
           className="robotics-panel robotics-robot-panel"
           role={section !== 'robot' ? 'region' : 'tabpanel'}
           id="robotics-panel-robot"
@@ -2221,6 +2313,21 @@ export function RoboticsWorkspace({
           hidden={!robotVisible}
         >
           <RobotAssemblyPanel
+            picker={simple && section !== 'robot' ? picker('robot') : null}
+            onMaximize={simple && section !== 'robot' ? () => navigate('robot') : undefined}
+            onFold={
+              simple && section !== 'robot'
+                ? () => {
+                    if (mobileProgram && !mobileBoth) setPreviewOpen(false);
+                    else
+                      monitors.focus(
+                        monitors.only ? null : (monitors.pair.find((v) => v !== 'robot') ?? null),
+                      );
+                  }
+                : undefined
+            }
+            maximized={!!monitors.only}
+            onServoPreview={previewServo}
             allowExport={allowDistribution}
             studioAssembly={fieldAssembly}
             viewportRef={setRobotViewport}
@@ -2466,16 +2573,19 @@ export function RoboticsWorkspace({
           hidden={
             section === 'electronics'
               ? !editorVisible
-              : !(
-                  sideVisible &&
-                  (section === 'robot' || (section === 'field' && fieldMonitor === 'circuit'))
-                )
+              : simple
+                ? !watch('electronics')
+                : !(
+                    sideVisible &&
+                    (section === 'robot' || (section === 'field' && fieldMonitor === 'circuit'))
+                  )
           }
           onPointerUpCapture={finishCircuitPointer}
           onPointerCancelCapture={finishCircuitPointer}
           onLostPointerCapture={loseCircuitPointer}
           className={`robotics-schematic ${section === 'electronics' ? 'editing' : 'preview'}`}
           id="robotics-scheme"
+          data-watch={section !== 'electronics' ? watch('electronics') : undefined}
           aria-label={
             section === 'electronics'
               ? simple
@@ -2484,7 +2594,16 @@ export function RoboticsWorkspace({
               : 'Схема: наблюдение'
           }
         >
-          <div className="robotics-preview-heading">
+          {section !== 'electronics' &&
+            simple &&
+            watch('electronics') &&
+            watchHeader(
+              'electronics',
+              <span>
+                {mechanical ? 'Устройства' : 'Схема'} · {running ? 'Идёт' : 'Готово'}
+              </span>,
+            )}
+          <div className="robotics-preview-heading" hidden={simple && section !== 'electronics'}>
             <h2>{mechanical ? 'Устройства' : 'Схема'}</h2>
             <button type="button" onClick={() => navigate('electronics')}>
               {mechanical ? 'Порты ↗' : 'Открыть схему ↗'}
@@ -2529,7 +2648,170 @@ export function RoboticsWorkspace({
             </div>
           )}
         </section>
-        {section === 'field' && sideVisible ? (
+        {simple && section === 'field' && watch('field') && (
+          <section
+            data-watch={watch('field')}
+            className="robotics-panel robotics-field-panel studio-watch-copy"
+            data-monitor="true"
+            aria-label="Второй вид поля"
+          >
+            {watchHeader(
+              'field',
+              <>
+                <CourseSummary compact state={worldState} world={sourceWorld} running={running} />
+                <StudioInstruments
+                  assembly={fieldAssembly}
+                  state={worldState}
+                  distance={distance}
+                  world={sourceWorld}
+                />
+              </>,
+            )}
+            <RobotFieldEditor
+              studioMode
+              observation
+              compactDock
+              active
+              interactive={false}
+              studioAssembly={fieldAssembly}
+              world={sourceWorld}
+              state={worldState}
+              distance={distance}
+              running={running}
+              showGrid={showGrid}
+              onShowGridChange={setShowGrid}
+              onCommit={() => false}
+              sourceSchemaVersion={local.robotProject.schemaVersion}
+              onUpgradeField={() => false}
+              canUndo={false}
+              canRedo={false}
+              onUndo={() => {}}
+              onRedo={() => {}}
+              onReturn={returnToStart}
+            />
+          </section>
+        )}
+        {simple && section === 'robot' && watch('robot') && (
+          <section
+            className="robotics-panel robotics-robot-panel studio-watch-copy"
+            data-watch={watch('robot')}
+            aria-label="Второй вид робота"
+          >
+            <RobotAssemblyPanel
+              active
+              observation
+              picker={picker('robot')}
+              maximized={!!monitors.only}
+              onFold={() =>
+                monitors.focus(
+                  monitors.only ? null : (monitors.pair.find((v) => v !== 'robot') ?? null),
+                )
+              }
+              onServoPreview={previewServo}
+              studioAssembly={fieldAssembly}
+              onStudioAssemblyChange={local.setStudioAssembly}
+              onPush={pushBall}
+              liveState={worldState}
+              liveDistance={distance}
+              project={displayedProject}
+              running={running}
+              onCommit={local.setWorld}
+              onOpenElectronics={() => navigate('electronics')}
+            />
+          </section>
+        )}
+        {simple && section === 'electronics' && watch('electronics') && fieldAssembly && (
+          <section
+            data-watch={watch('electronics')}
+            className="studio-code-monitor studio-watch-copy"
+            aria-label="Устройства робота"
+          >
+            {watchHeader('electronics')}
+            <StudioHardwarePanel
+              assembly={fieldAssembly}
+              field={sourceWorld.field}
+              pose={worldState.pose}
+              error={motionError}
+              distance={distance}
+              onEdit={() => navigate('robot')}
+            />
+          </section>
+        )}
+        {simple && watch('program') && (
+          <section
+            className="studio-code-monitor"
+            data-watch={watch('program')}
+            aria-label="Наблюдение за программой"
+          >
+            {watchHeader(
+              'program',
+              <>
+                <span>
+                  {arm
+                    ? armProgram?.mode === 'poses'
+                      ? 'Позы'
+                      : armProgram?.mode === 'cpp'
+                        ? 'C++'
+                        : armProgram?.mode === 'python'
+                          ? 'Python'
+                          : 'Блоки'
+                    : isBlocks
+                      ? 'Блоки'
+                      : studioDrive?.mode === 'cpp'
+                        ? 'C++'
+                        : 'Python'}
+                </span>
+                <span>{running ? 'Идёт' : 'Готово'}</span>
+                <span>{number(worldState.atMicroseconds / 1e6)} с</span>
+              </>,
+            )}
+            <StudioProgramMonitor
+              lineCount={lineCount}
+              rear={rear}
+              ev3={selected === 'ev3'}
+              axes={selected === 'arm-parallel' ? 4 : 5}
+              workspace={
+                arm
+                  ? armProgram?.graph
+                  : simple && studioDrive?.mode === 'blocks'
+                    ? studioDrive.workspace
+                    : undefined
+              }
+              arduinoWorkspace={
+                !simple && programState.mode !== 'text' ? programState.workspaceJson : ''
+              }
+              source={
+                arm && displayedProject.studioAssembly
+                  ? armProgram?.graph
+                    ? 'Блоки манипулятора'
+                    : (armProgram?.text ?? armSequenceSummary(displayedProject.studioAssembly))
+                  : simple && studioDrive
+                    ? studioDrive.mode === 'cpp'
+                      ? (studioDrive.cppSource ?? '')
+                      : studioDrive.source
+                    : programState.source
+              }
+            />
+          </section>
+        )}
+        {simple && watch('drawing') && (
+          <section
+            className="studio-code-monitor studio-drawing-preview"
+            aria-label="Рисунок пера"
+            data-watch={watch('drawing')}
+          >
+            {watchHeader(
+              'drawing',
+              <span>Рисунок · {worldState.penTrace ? worldState.trail.length : 0} точ.</span>,
+            )}
+            <PenDrawing
+              state={worldState}
+              width={sourceWorld.field.widthMeters * 1000}
+              height={sourceWorld.field.heightMeters * 1000}
+            />
+          </section>
+        )}
+        {!simple && section === 'field' && sideVisible ? (
           <section className="studio-code-monitor" aria-label="Наблюдение за программой">
             <div className="studio-monitor-header">
               <StudioIcon
@@ -2635,6 +2917,7 @@ export function RoboticsWorkspace({
           </section>
         ) : null}
         {sideVisible &&
+        (!simple || !monitors.only) &&
         !mobileProgram &&
         (!split || observationSubject === 'both') &&
         (!compactSplit || pane === 'field') ? (

@@ -1,3 +1,4 @@
+import { initialCourse, crossCourse, type CourseProgress } from './world-course.js';
 import { tilted, bodyTransform, bodyExtents } from './world-tilt.js';
 import { spatialBottom } from './world-physics.js';
 import { obstacleFootprints, extendRoboticsWorld } from './world-document.js';
@@ -34,6 +35,7 @@ export {
 } from './world-physics.js';
 
 export interface RoboticsWorldState {
+  readonly course?: CourseProgress;
   /** Measured mechanical state. The original RPM fields remain controller setpoints. */
   readonly chassis?: import('./world-physics.js').SpatialTransform;
   readonly movingIn3D?: boolean;
@@ -164,9 +166,55 @@ export function parseRoboticsWorldDocument(
   }
 }
 
+/** A temporary start grid for another run. Never rewrite the saved reset positions.
+ * Restoring roll/pitch as well as yaw preserves a tipped load and its support height. */
+export function restartRoboticsCourse(world: RoboticsWorldDocument, state: RoboticsWorldState) {
+  const spatial = world.physicsProfile === 'rigid-body-3d-v1';
+  const balls = world.field.balls.map((original) => {
+    const b = state.balls.find((o) => o.id === original.id);
+    if (!b) return original;
+    return {
+      ...original,
+      xMeters: b.xMeters,
+      yMeters: b.yMeters,
+      ...(spatial && b.spatial
+        ? { baseHeightMeters: Math.max(0, b.spatial.centerZMeters - original.radiusMeters) }
+        : {}),
+    };
+  });
+  const bodies = world.field.bodies?.map((original) => {
+    const b = state.bodies?.find((o) => o.id === original.id);
+    if (!b || (original.kind === 'box' && original.fixed)) return original;
+    const shifted = {
+      ...original,
+      xMeters: b.xMeters,
+      yMeters: b.yMeters,
+      headingRadians: b.headingRadians,
+    };
+    if (!spatial || !b.spatial) return shifted;
+    const [x, y, z, w] = b.spatial.rotation;
+    const pitch = Math.asin(Math.max(-1, Math.min(1, 2 * (w * y - z * x))));
+    const singular = Math.abs(Math.cos(pitch)) < 1e-7;
+    return {
+      ...shifted,
+      headingRadians: singular
+        ? Math.atan2(2 * (w * z - x * y), 1 - 2 * (x * x + z * z))
+        : Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)),
+      tiltXRadians: singular ? 0 : Math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)),
+      tiltYRadians: pitch,
+      baseHeightMeters: Math.max(0, b.elevationMeters ?? 0),
+    };
+  });
+  return parseRoboticsWorldDocument({
+    ...world,
+    field: { ...world.field, balls, ...(bodies ? { bodies } : {}) },
+  });
+}
+
 export function createRoboticsWorldState(world: RoboticsWorldDocument): RoboticsWorldState {
   const pose = { ...world.initialPose };
   return {
+    ...initialCourse(world),
     pose,
     balls: createRoboticsBallStates(world),
     atMicroseconds: 0,
@@ -288,6 +336,7 @@ export function advanceRoboticsWorld(
   let physicsAtMicroseconds = state.physicsAtMicroseconds;
   let pendingLeftMeters = state.pendingLeftMeters;
   let pendingRightMeters = state.pendingRightMeters;
+  let course = state.course;
   let pose = state.pose;
   let balls = state.balls;
   let haltReason: string | null = null;
@@ -325,6 +374,7 @@ export function advanceRoboticsWorld(
       haltReason = result.haltReason;
       break;
     }
+    if (course) course = crossCourse(world, course, pose, result.pose, physicsAtMicroseconds, end);
     pose = result.pose;
     balls = result.balls;
     physicsAtMicroseconds += step;
@@ -338,6 +388,7 @@ export function advanceRoboticsWorld(
   }
   return {
     pose,
+    ...(course ? { course } : {}),
     balls,
     atMicroseconds: frame.atMicroseconds,
     physicsAtMicroseconds,
