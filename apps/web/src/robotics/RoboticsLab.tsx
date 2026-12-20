@@ -63,6 +63,7 @@ import { lazy, Suspense } from 'react';
 import { StudioIcon } from './StudioIcon';
 import { RobotFieldEditor } from './RobotFieldEditor';
 import { RoboticsElectronicsToolbar } from './RoboticsElectronicsToolbar';
+import { StudioWindows } from './studio-windows';
 import { RobotAssemblyPanel, StudioInstruments } from './RobotAssemblyPanel';
 import { StudioDrivePanel, type StudioDrivePanelHandle } from './StudioDrivePanel';
 import { StudioProgramMonitor } from './StudioDriveBlocks';
@@ -864,9 +865,9 @@ export function RoboticsWorkspace({
         : (lineRover?.lineSensorCount ?? 2);
   const isBlocks = arm ? !!armProgram?.graph : studioDrive?.mode === 'blocks';
   useLayoutEffect(() => {
-    setCommandsOpen(!studioCompact);
+    setCommandsOpen(isBlocks && !studioCompact);
     setCodeTool(null);
-  }, [studioCompact, studioDrive?.mode, selected, armProgram?.mode]);
+  }, [isBlocks, studioCompact, studioDrive?.mode, selected, armProgram?.mode]);
   const ping =
     local.host.document?.components.find((c) => c.id === sourceWorld.bindings.distanceSensorId)
       ?.componentTypeId === 'ultrasonic-sensor';
@@ -1602,7 +1603,11 @@ export function RoboticsWorkspace({
       setMobileMonitor((open) => !open);
     } else setObserverOpen((open) => !open);
   };
+  const [windowsOpen, showWindows] = useState(false);
+  const [layoutKey, resetWindows] = useState(0);
   function resetStudioLayout() {
+    resetWindows((n) => n + 1);
+    showWindows(false);
     panels.resize(304);
     panels.setOpen(true);
     setObserverOpen(true);
@@ -1611,7 +1616,7 @@ export function RoboticsWorkspace({
     setSideWidth(roboticsSideWidth(264, workspaceWidth));
     setObservationPreference(240);
     setEditorPreference(0);
-    setCommandsOpen(!studioCompact);
+    setCommandsOpen(isBlocks && !studioCompact);
     setCodeTool(null);
     setMonitorReversed(false);
     setMonitorFocus('both');
@@ -1748,6 +1753,18 @@ export function RoboticsWorkspace({
         </div>
       )}
       <div className="studio-toolbar-slot" ref={setToolsHost} />
+      {simple && section !== 'electronics' && (
+        <button
+          type="button"
+          title="Окна"
+          aria-label="Окна"
+          aria-expanded={windowsOpen}
+          className="studio-windows-toggle"
+          onClick={() => showWindows(!windowsOpen)}
+        >
+          <StudioIcon name="split" />
+        </button>
+      )}
       {simple && !studioCompact && (
         <button
           type="button"
@@ -1960,6 +1977,15 @@ export function RoboticsWorkspace({
           onSave={saveProject}
           onOpenSaved={openSaved}
           canOpenSaved={!running && local.hasSavedProject}
+        />
+      )}
+      {simple && (
+        <StudioWindows
+          key={layoutKey}
+          data={{ world: sourceWorld, assembly: fieldAssembly, state: worldState, distance }}
+          open={windowsOpen}
+          hide={() => showWindows(false)}
+          visible={section !== 'electronics'}
         />
       )}
       <div
@@ -2286,7 +2312,9 @@ export function RoboticsWorkspace({
                 ref={simpleHandle}
                 onHistory={updateBlockHistory}
                 ev3={selected === 'ev3'}
-                hasSerial={!arm && (!mechanical || usesStudioLesson(local.robotProject))}
+                hasSerial={
+                  !arm && (!mechanical || !isBlocks || usesStudioLesson(local.robotProject))
+                }
                 sendLesson={mechanicalRun.send}
                 lessonOutput={mechanical ? mechanicalRun.output : undefined}
                 toolsHost={section === 'program' ? toolsHost : null}

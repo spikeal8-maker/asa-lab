@@ -24,6 +24,12 @@ it('preserves every EV3 outline endpoint and tint while sharing the mesh positio
   ];
   try {
     await styleStudioEv3(scene);
+    // Tyres and cables use their own surface finish even where the GLB shares ABS.
+    const roughness = new Set<number>();
+    scene.traverse((node) => {
+      if (node instanceof Mesh) roughness.add(node.material.roughness);
+    });
+    for (const finish of [0.89, 0.71, 0.48]) expect(roughness.has(finish)).toBe(true);
     scene.traverse((mesh) => {
       if (!(mesh instanceof Mesh)) return;
       const positions = mesh.geometry.getAttribute('position');

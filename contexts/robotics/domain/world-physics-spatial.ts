@@ -1,3 +1,4 @@
+import { graspSurface, bodyRotation, bodyExtents } from './world-tilt.js';
 import {
   Body,
   Box,
@@ -198,8 +199,12 @@ export function createSpatialPhysics(
     const bottom = spatialBottom(source, item);
     const body = new StudioBody({
       mass: box && item.fixed ? 0 : item.massKg,
-      position: vector(item.xMeters, item.yMeters, bottom + height / 2),
-      quaternion: yaw(ball ? 0 : item.headingRadians),
+      position: vector(
+        item.xMeters,
+        item.yMeters,
+        bottom + (ball ? height / 2 : bodyExtents(item).z),
+      ),
+      quaternion: ball ? yaw(0) : new Quaternion(...bodyRotation(item)),
       material: material(
         contact,
         item.restitution,
@@ -242,29 +247,22 @@ export function createSpatialPhysics(
         const body = objects.get(spec.id)!;
         if (!body.mass) continue;
         const local = chassis.pointToLocalFrame(body.position);
-        const relative = heading(body) - heading(chassis);
-        const c = Math.abs(Math.cos(relative)),
-          s = Math.abs(Math.sin(relative));
-        const dx =
-          spec.kind === 'box'
-            ? (spec.widthMeters * c + spec.depthMeters * s) / 2
-            : spec.radiusMeters;
-        const dy =
-          spec.kind === 'box'
-            ? (spec.widthMeters * s + spec.depthMeters * c) / 2
-            : spec.radiusMeters;
+        // Check footprint and clearance in the moving chassis frame, including roll.
+        const relative = chassis.quaternion.conjugate().mult(body.quaternion);
+        const q = [relative.x, relative.y, relative.z, relative.w] as const;
+        const { x: dx, y: dy, z: dz } = bodyExtents(spec, q);
         const gap = local.x - axle.x - dx - length.halfX;
         if (
           gap < -0.002 ||
           gap > 0.006 ||
           Math.abs(local.y) + dy > 0.028 ||
-          Math.abs(local.z + halfZ - spec.heightMeters / 2) > 0.004 ||
-          body.quaternion.vmult(Z).z < 0.995
+          Math.abs(local.z + halfZ - dz) > 0.004 ||
+          !graspSurface(spec, q).flat
         )
           continue;
         const initial = stepFork(0, target, body.mass, dt);
         if (initial.blocked) return { ...initial, target, loadKg: body.mass };
-        const joint = forkGrip(engine, chassis, body, dx, dy, spec.heightMeters);
+        const joint = forkGrip(engine, chassis, body, dx, dy, 2 * dz);
         held = { id: spec.id, body, joint };
         break;
       }
@@ -344,14 +342,13 @@ export function createSpatialPhysics(
       movingIn3D,
       bodies: bodies.map((spec) => {
         const body = objects.get(spec.id)!;
+        const sample = record(body);
+        const elevation = body.position.z - bodyExtents(spec, sample.spatial.rotation).z;
         return {
           id: spec.id,
-          ...record(body),
+          ...sample,
           ...(engine.stepnumber === 0 ? { headingRadians: spec.headingRadians } : {}),
-          elevationMeters:
-            Math.max(0, body.position.z - spec.heightMeters / 2) < 1e-6
-              ? 0
-              : body.position.z - spec.heightMeters / 2,
+          elevationMeters: elevation < 1e-6 ? 0 : elevation,
         };
       }),
       balls: balls.map((spec) => ({ id: spec.id, ...record(objects.get(spec.id)!) })),

@@ -1,5 +1,5 @@
 import { studioAxleError } from './studio-geometry.js';
-import { usesStudioPing, pingRangeError } from './studio-range.js';
+import { rangeSockets, usesStudioPing, pingRangeError } from './studio-range.js';
 import type { RoboticsProject } from './document.js';
 import { createInitialRoboticsProject } from './default-project.js';
 import { measureRoboticsDistance } from './world.js';
@@ -457,13 +457,26 @@ const driveSlots = {
 } as const;
 
 /** A missing override inherits the preset. An explicit null means that the part was removed. */
-export function studioRoverAssemblyError(project: RoboticsProject): string | null {
+export function studioRoverAssemblyError(
+  project: RoboticsProject,
+  mode: 'primary' | 'mechanical' = 'primary',
+): string | null {
   const assembly = project.studioAssembly;
   const id = assembly?.selected;
   if (id !== 'user' && id !== 'round') return null;
   const rover = assembly?.rovers?.[id];
-  for (const [slot, label] of Object.entries(driveSlots))
-    if (rover?.parts?.[slot] === null) return 'Установите ' + label + ' в разделе «Робот».';
+  for (const [slot, label] of Object.entries(driveSlots)) {
+    if (rover?.parts?.[slot] !== null) continue;
+    // Only mechanical programs can address a secondary transducer directly.
+    // The Arduino sketch and legacy sampler still require the physical primary.
+    if (
+      slot === 'sensor' &&
+      mode === 'mechanical' &&
+      rangeSockets(project.world, assembly).some((m) => m.enabled)
+    )
+      continue;
+    return 'Установите ' + label + ' в разделе «Робот».';
+  }
   const axleError = studioAxleError(id, rover);
   if (axleError) return axleError;
   if (rover?.parts?.powerSwitch !== null && rover?.powerSwitchOn === false)

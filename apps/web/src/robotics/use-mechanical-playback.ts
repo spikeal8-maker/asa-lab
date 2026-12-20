@@ -1,8 +1,12 @@
+import { extendedStudioText, parseStudioText } from './studio-text';
 import { armExecutable, checkArmInputs } from './studio-program-dock';
 import { readArmSensor } from './studio-arm-sensors';
 import { rangeMount, projectDrive, driveAssembly } from './studio-dynamics';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
+  lessonKeys,
+  rangeSockets,
+  socketReading,
   createLessonMachine,
   type LessonInput,
   hasLessonBlocks,
@@ -82,6 +86,14 @@ function lessonGraph(project: RoboticsProject, strict = false) {
       if (lesson) return lesson;
     } catch {
       continue;
+    }
+  }
+  const text = d.mode === 'cpp' ? d.cppSource : d.source;
+  if (text && extendedStudioText(text)) {
+    try {
+      return parseStudioText(text, d.mode === 'cpp');
+    } catch (e) {
+      if (strict) throw e;
     }
   }
   return undefined;
@@ -272,7 +284,7 @@ export function createMechanicalSession(
   if (arm) state = { ...state, trail: [] };
   if (graph) {
     const rover = model === 'user' || model === 'round' ? assembly.rovers?.[model] : undefined;
-    const error = studioRoverAssemblyError(project);
+    const error = studioRoverAssemblyError(project, 'mechanical');
     if (error) throw Error(error);
     const ws = parseStudioBlockWorkspace(graph);
     if (arm) checkArmInputs(ws, arm.angles.length, arm.sensors);
@@ -331,9 +343,19 @@ export function createMechanicalSession(
               ],
           }
         : {}),
-      distance: () => {
+      distance: (port = 1) => {
+        if (port !== 1) {
+          const mount = rangeSockets(world, assembly).find((m) => m.port === port);
+          if (!mount) throw Error('Подключите дальномер к разъёму Д' + port + ' в сборке робота.');
+          const value = socketReading(world, mount, state);
+          if (value.status === 'invalid') throw Error(value.message);
+          return value.status === 'ok' ? value.distanceMeters * 100 : 999;
+        }
         if (measuredArm) return readArmSensor(world, state, measuredArm, 'distance').cm;
-        if (rover?.parts?.sensor === null) throw Error('Для этой программы установите дальномер.');
+        if (rover?.parts?.sensor === null)
+          throw Error(
+            'Для этой программы установите дальномер Д1 или выберите подключённый разъём.',
+          );
         const range = measureRoboticsDistance(
           world,
           state.pose,
@@ -346,6 +368,16 @@ export function createMechanicalSession(
         if (range.status !== 'ok') throw Error(range.message);
         return range.distanceMeters * 100;
       },
+      ...(model === 'ev3'
+        ? {
+            ev3Color: () => {
+              const reading = sample(0);
+              if (reading.kind === 'outside')
+                throw Error('Датчик S3 не видит поле. Проверьте положение EV3.');
+              return reading.color;
+            },
+          }
+        : {}),
       mark: () => sample(0).kind === 'mark',
       reflection: (index) => reflectance(sample(index)),
     });
@@ -512,9 +544,10 @@ export function useMechanicalPlayback(
         )
       )
         return;
-      if (['ArrowLeft', 'ArrowUp', 'ArrowDown', 'ArrowRight', 'Space'].includes(e.code)) {
+      if (!e.ctrlKey && !e.altKey && !e.metaKey && lessonKeys.includes(e.code)) {
         if (
           keyboard &&
+          (e.code.startsWith('Arrow') || e.code === 'Space') &&
           !(e.code === 'Space' && e.target instanceof HTMLElement && e.target.closest('button'))
         ) {
           e.preventDefault();

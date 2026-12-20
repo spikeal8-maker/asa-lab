@@ -25,6 +25,9 @@ function* chain(first?: Block) {
 }
 const binary: Record<string, string> = {
   lesson_compare_lt: '<',
+  lesson_compare_ne: '!=',
+  lesson_compare_le: '<=',
+  lesson_compare_ge: '>=',
   lesson_compare_gt: '>',
   lesson_math_minus: '-',
   lesson_math_add: '+',
@@ -85,10 +88,23 @@ export function lessonSource(
         return field(b, 'VALUE') === 'TRUE' ? (cpp ? 'true' : 'True') : cpp ? 'false' : 'False';
       case 'lesson_random':
         return 'random_int(' + v('MIN') + ', ' + v('MAX') + ')';
+      case 'lesson_micros':
+        return 'micros()';
+      case 'lesson_ev3_color':
+        return 'sensors.color()';
+      case 'lesson_mark':
+        return 'sensors.on_mark()';
+      case 'lesson_int':
+        return 'int(' + v('VALUE') + ')';
       case 'lesson_millis':
         return 'millis()';
       case 'lesson_color':
         return 'sensors.color("' + field(b, 'CHANNEL') + '")';
+      case 'lesson_range':
+        return 'sensors.distance_cm(' + parameter(b, 'PORT', field(b, 'PORT')) + ')';
+      case 'lesson_math_max':
+      case 'lesson_math_min':
+        return b.type.slice(-3) + '(' + v('A') + ', ' + v('B') + ')';
       case 'lesson_distance':
         return 'sensors.distance()';
       case 'lesson_map':
@@ -214,6 +230,11 @@ export function lessonSource(
         continue;
       }
       switch (kind) {
+        case 'lesson_break':
+        case 'lesson_continue':
+        case 'lesson_return':
+          write(kind.slice(7));
+          break;
         case 'lesson_var_set':
         case 'lesson_var_change':
         case 'studio_set':
@@ -304,8 +325,9 @@ export function lessonSource(
 }
 
 interface Observations {
+  ev3Color?: () => string;
   color?: (channel: string) => number;
-  distance: () => number;
+  distance: (port?: number) => number;
   reflection: (index: number) => number;
   mark: () => boolean;
   input: LessonInput;
@@ -362,6 +384,12 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
           return finite(a * c);
         case '/':
           return finite(a / c);
+        case '<=':
+          return Number(a <= c);
+        case '>=':
+          return Number(a >= c);
+        case '!=':
+          return Number(a !== c);
         case '<':
           return Number(a < c);
         case '>':
@@ -379,6 +407,12 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
       case 'lesson_color':
         if (!obs.color) throw Error('Установите датчик цвета на манипулятор.');
         return obs.color(field(child, 'CHANNEL'));
+      case 'lesson_math_min':
+        return Math.min(read(child, 'A'), read(child, 'B'));
+      case 'lesson_math_max':
+        return Math.max(read(child, 'A'), read(child, 'B'));
+      case 'lesson_range':
+        return obs.distance(Number(field(child, 'PORT')));
       case 'lesson_distance':
         return obs.distance();
       case 'lesson_available':
@@ -400,6 +434,16 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
         randomState = (Math.imul(randomState, 1664525) + 1013904223) >>> 0;
         return low + Math.floor((randomState / 0x100000000) * (high - low + 1));
       }
+      case 'lesson_micros':
+        return Math.round(now * 1e6);
+      case 'lesson_int':
+        return Math.trunc(v('VALUE'));
+      case 'lesson_ev3_color': {
+        if (!obs.ev3Color) throw Error('Для чтения цвета S3 выберите EV3.');
+        return parseInt(obs.ev3Color().slice(1), 16);
+      }
+      case 'lesson_mark':
+        return Number(obs.mark());
       case 'lesson_millis':
         return Math.round(now * 1000);
       case 'lesson_reflectance':
@@ -460,7 +504,8 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
     }
   }
   const rpm = (n: number) => (floor(n, -100, 100) * obs.rpm) / 100;
-  function* run(first?: Block): Generator<number> {
+  type Flow = 'break' | 'continue' | 'return' | undefined;
+  function* run(first?: Block, inLoop = false): Generator<number, Flow> {
     for (const b of chain(first)) {
       const v = (key: string) => read(b, key);
       const type = b.type;
@@ -468,11 +513,43 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
       switch (type) {
         case 'asa_comment':
           break;
+        case 'lesson_break':
+        case 'lesson_continue':
+          if (!inLoop) throw Error('Эта команда должна находиться внутри цикла.');
+          return type === 'lesson_break' ? 'break' : 'continue';
+        case 'lesson_return':
+          return 'return';
+        case 'lesson_call': {
+          const parameter = b.fields?.NAME;
+          if (!parameter) {
+            yield* run(pick(b, 'DO'));
+            break;
+          }
+          const key = String(parameter);
+          const previous = values.get(key);
+          // Evaluate the argument before shadowing the caller, including nested calls.
+          values.set(key, v('VALUE'));
+          try {
+            yield* run(pick(b, 'DO'));
+          } finally {
+            if (previous === undefined) values.delete(key);
+            else values.set(key, previous);
+          }
+          break;
+        }
         case 'lesson_serial_print':
         case 'lesson_write':
         case 'asa_serial_print': {
           const child = requireInput(b, 'TEXT');
-          const message = child.type === 'asa_text' ? field(child, 'VALUE') : String(v('TEXT'));
+          // Display a measured range in cm without sub-micron raycast noise. Keep
+          // the full value for expressions, variables and control decisions.
+          const measurement = child.type === 'lesson_range' || child.type === 'lesson_distance';
+          const message =
+            child.type === 'asa_text'
+              ? field(child, 'VALUE')
+              : measurement
+                ? String(Number(v('TEXT').toFixed(2)))
+                : String(v('TEXT'));
           obs.print?.(message, b.fields?.ENDING !== 'NONE');
           break;
         }
@@ -502,16 +579,21 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
             throw Error('Задайте целые границы счётчика, до 10 000 шагов.');
           for (let index = from; direction * (to - index) >= 0; index += direction) {
             values.set(field(b, 'NAME'), index);
-            yield* run(pick(b, 'DO'));
+            const flow = yield* run(pick(b, 'DO'), true);
+            if (flow === 'return') return flow;
+            if (flow === 'break') break;
             yield 0;
           }
           break;
         }
         case 'lesson_forever':
           while (true) {
-            yield* run(pick(b, 'DO'));
+            const flow = yield* run(pick(b, 'DO'), true);
+            if (flow === 'return') return flow;
+            if (flow === 'break') break;
             yield 0;
           }
+          break;
         case 'lesson_if':
         case 'lesson_if_else':
         case 'studio_if_distance':
@@ -523,12 +605,15 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
               c = v('CM');
             return { LT: a < c, GT: a > c, EQ: a === c, LE: a <= c, GE: a >= c }[field(b, 'OP')];
           };
-          yield* run(pick(b, test() ? 'DO' : 'ELSE'));
+          const flow = yield* run(pick(b, test() ? 'DO' : 'ELSE'), inLoop);
+          if (flow) return flow;
           break;
         }
         case 'lesson_while':
           while (v('CONDITION')) {
-            yield* run(pick(b, 'DO'));
+            const flow = yield* run(pick(b, 'DO'), true);
+            if (flow === 'return') return flow;
+            if (flow === 'break') break;
             yield 0;
           }
           break;
@@ -536,7 +621,9 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
           const n = Math.floor(v('COUNT'));
           if (n > 10000 || n < 0) throw Error('Проверьте число повторений.');
           for (let i = 0; i < n; i++) {
-            yield* run(pick(b, 'DO'));
+            const flow = yield* run(pick(b, 'DO'), true);
+            if (flow === 'return') return flow;
+            if (flow === 'break') break;
             yield 0;
           }
           break;
@@ -595,6 +682,7 @@ export function createLessonMachine(ws: StudioBlockWorkspace, obs: Observations)
           throw Error('Неизвестная команда задания.');
       }
     }
+    return undefined;
   }
   function* main() {
     yield* run(hat(ws, 'robot_start'));

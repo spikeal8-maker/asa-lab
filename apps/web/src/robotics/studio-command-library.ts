@@ -1,3 +1,4 @@
+import { STUDIO_RANGE_PORTS } from '@asa-lab/robotics/world-document';
 export const commands = [
   [
     'motors.set("left", "forward", 100)',
@@ -114,6 +115,22 @@ export function insertStudioCommand(
   to: number,
   dropLine?: number,
 ) {
+  // A named command is a top-level declaration even when dropped inside loop().
+  const definition = /^(?:def|void) (\w+)\(/.exec(code);
+  if (definition) {
+    const existing = source.split('\n').findIndex((row) => row.startsWith(definition[0]));
+    if (existing >= 0) {
+      const start = source
+        .split('\n')
+        .slice(0, existing)
+        .reduce((sum, s) => sum + s.length + 1, 0);
+      return { text: source, caret: start + definition[0].length };
+    }
+    const offset = source.search(/^(?:def|void) (?:setup|loop)\(/m);
+    const at = offset < 0 ? 0 : offset;
+    const inserted = code + '\n\n';
+    return { text: source.slice(0, at) + inserted + source.slice(at), caret: at + code.length };
+  }
   const rows = source.split('\n');
   const header = cpp ? /^\s*void\s+(loop|setup)\s*\(\s*\)\s*\{/ : /^def\s+(loop|setup)\s*\(\s*\):/;
   const first = rows.findIndex((row) => header.test(row));
@@ -165,4 +182,199 @@ export function studioCompletions(
     .slice(0, 6);
   if (!options.length) return;
   return { start, caret, options, index: 0 };
+}
+
+export function studioTemplates(
+  cpp: boolean,
+  model: string | undefined,
+  lineCount: number,
+  arm = false,
+): Suggestion[] {
+  const items: Suggestion[] = [];
+  const add = (py: string, c: string, help: string) => items.push([cpp ? c : py, help]);
+  const call = (s: string, help: string) => add(s, s + ';', help);
+  const show = (py: string, help: string, c = py) =>
+    add('print(' + py + ')', 'Serial.println(' + c + ');', help);
+  add('speed = 35', 'int speed = 35;', 'Переменная мощности. Подставьте speed вместо числа.');
+  add(
+    'count = 0\ncount += 1',
+    'int count = 0;\ncount += 1;',
+    'Создать счётчик и увеличить на единицу.',
+  );
+  add('# Начало опыта', '// Начало опыта', 'Оставить пояснение к программе.');
+  add(
+    'def setup():\n    pass',
+    'void setup() { }',
+    'Начальные действия, один раз при старте. Перейти к существующей функции или создать её.',
+  );
+  add(
+    'def loop():\n    wait(0.02)',
+    'void loop() { wait(0.02); }',
+    'Действия на каждом шаге. Перейти к циклу или создать его.',
+  );
+  add(
+    'def pause_for(seconds):\n    wait(seconds)',
+    'void pause_for(float seconds) { wait(seconds); }',
+    'Определить свою команду. Вызовите pause_for(0.5) из программы.',
+  );
+  add(
+    'if millis() < 1000:\n    wait(0.1)\nelif millis() < 2000:\n    wait(0.2)\nelse:\n    wait(0.5)',
+    'if (millis() < 1000) { wait(0.1); } else if (millis() < 2000) { wait(0.2); } else { wait(0.5); }',
+    'Выбрать одну из трёх веток по времени опыта.',
+  );
+  add(
+    'while millis() < 500:\n    wait(0.02)',
+    'while (millis() < 500) { wait(0.02); }',
+    'Цикл с проверкой условия до каждого шага.',
+  );
+  add(
+    'for i in range(5):\n    if i == 2:\n        continue\n    wait(0.1)',
+    'for (int i = 0; i < 5; i++) { if (i == 2) { continue; } wait(0.1); }',
+    'Счётчик от 0 до 4. Пропустить третий шаг.',
+  );
+  add(
+    'while True:\n    if millis() >= 500:\n        break\n    wait(0.02)',
+    'while (true) { if (millis() >= 500) { break; } wait(0.02); }',
+    'Выйти из цикла по условию.',
+  );
+  add(
+    'if millis() > 5000:\n    return',
+    'if (millis() > 5000) { return; }',
+    'Завершить текущий вызов функции.',
+  );
+  add(
+    'value = (12 + 8) * 3 / 2 - 1',
+    'float value = (12 + 8) * 3 / 2 - 1;',
+    'Вычислить значение с учётом порядка действий.',
+  );
+  add(
+    'value = 0 < 5 and 3 != 2',
+    'bool value = 0 < 5 && 3 != 2;',
+    'Проверить оба условия одновременно.',
+  );
+  add(
+    'value = not (1 > 2 or 0 == 1)',
+    'bool value = !(1 > 2 || 0 == 1);',
+    'Отрицание и логическое «или».',
+  );
+  const assign = (py: string, help: string, c = py) =>
+    add('value = ' + py, 'float value = ' + c + ';', help);
+  for (const [expr, help] of [
+    ['int(3.8)', 'Отбросить дробную часть.'],
+    ['float(5)', 'Число для дробных вычислений.'],
+    ['abs(-5)', 'Модуль числа.'],
+    ['min(15, 30)', 'Меньшее значение.'],
+    ['max(15, 30)', 'Большее значение.'],
+    ['map(512, 0, 1023, 0, 255)', 'Пересчитать из одного диапазона в другой.'],
+    ['constrain(120, 0, 100)', 'Ограничить значение заданными границами.'],
+    ['millis()', 'Прошло миллисекунд от старта модели.'],
+    ['micros()', 'Время симуляции в микросекундах.'],
+  ] as const)
+    assign(expr, help);
+  assign('random.randint(0, 100)', 'Случайное целое, включая границы.', 'random_int(0, 100)');
+  assign('math.fmod(7.5, 2)', 'Остаток от деления.', 'fmod(7.5, 2)');
+  call('delay(250)', 'Подождать 250 миллисекунд.');
+  call(
+    'delayMicroseconds(20000)',
+    'Задать задержку в микросекундах. Шаг зависит от частоты симуляции.',
+  );
+  add(
+    'while not input.key_pressed("space"):\n    wait(0.02)',
+    'while (!input.keyPressed(Key::Space)) { wait(0.02); }',
+    'Дождаться нажатия пробела.',
+  );
+  add(
+    'present = input.pointer_available()',
+    'bool present = input.pointerAvailable();',
+    'Проверить, есть ли указатель над полем.',
+  );
+  for (const axis of ['x', 'y'])
+    add(
+      'if input.pointer_available():\n    ' + axis + ' = input.pointer_' + axis + '()',
+      'if (input.pointerAvailable()) { float ' +
+        axis +
+        ' = input.pointer' +
+        axis.toUpperCase() +
+        '(); }',
+      'Координата ' + axis.toUpperCase() + ' указателя на поле в сантиметрах.',
+    );
+  if (arm) {
+    add(
+      'for i in range(3):\n    robot.joint(1, i * 15)\n    wait(0.6)',
+      'for (int i = 0; i < 3; i++) { armJoint(1, i * 15); wait(0.6); }',
+      'Пошагово повернуть основание.',
+    );
+    return items;
+  }
+  add('print("Старт")', 'Serial.println("Старт");', 'Вывести сообщение в монитор.');
+  assign(
+    'serialAvailable()',
+    'Число непрочитанных байтов во входном буфере.',
+    'Serial.available()',
+  );
+  assign('serialRead()', 'Прочитать один байт или получить −1.', 'Serial.read()');
+  add(
+    'if input.key_pressed("up"):\n    motors.wheels(40, 40)\nelse:\n    motors.stop()',
+    'if (input.keyPressed(Key::Up)) { motors.wheels(40, 40); } else { motors.stop(); }',
+    'В цикле ехать, пока нажата стрелка вверх.',
+  );
+  add(
+    'distance = sensors.distance_cm()',
+    'float distance = sensors.distanceCm();',
+    'Считать передний дальномер в сантиметрах.',
+  );
+  if (model !== 'ev3')
+    for (const { port, name, label } of STUDIO_RANGE_PORTS)
+      show(
+        'sensors.distance_cm("' + name + '")',
+        'Дальномер Д' +
+          port +
+          ' · ' +
+          label +
+          '. Сантиметры. Можно указать номер разъёма ' +
+          port +
+          ' вместо имени.',
+        'sensors.distanceCm(RangeSensor::' + name[0]!.toUpperCase() + name.slice(1) + ')',
+      );
+  for (let i = 0; i < lineCount; i++) {
+    const sensor = ['left', 'right', 'third'][i]!;
+    for (const read of ['reflection', 'line'])
+      show(
+        'sensors.' + read + '("' + sensor + '")',
+        (read === 'line' ? 'Чёрная линия под датчиком ' : 'Отражение от 0 до 1023, датчик ') +
+          (i + 1) +
+          '.',
+        'sensors.' +
+          read +
+          '(LineSensor::' +
+          sensor.charAt(0).toUpperCase() +
+          sensor.slice(1) +
+          ')',
+      );
+  }
+  if (model === 'user')
+    call('pusher.angle(90)', 'Повернуть установленный верхний толкатель SG90 на 90°.');
+  for (const [command, label] of [
+    ['rpm', 'Скорость, об/мин'],
+    ['angle', 'Угол, °'],
+    ['turns', 'Обороты'],
+    ['torque', 'Крутящий момент, мН·м'],
+    ['power', 'Мощность, Вт'],
+    ['slip', 'Пробуксовка'],
+  ] as const) {
+    const studio = ['angle', 'turns', 'power'].includes(command);
+    show(
+      studio ? 'sensors.motor_' + command + '("left")' : 'motors.' + command + '("left")',
+      label + ' · левый двигатель. Для правого укажите right.',
+      studio
+        ? 'sensors.motor' + command[0]!.toUpperCase() + command.slice(1) + '(Motor::Left)'
+        : 'motors.' + command + '(Motor::Left)',
+    );
+  }
+  if (model === 'ev3') {
+    show('motors.lift_angle()', 'Угол захвата EV3 в градусах.');
+    show('motors.lift_load()', 'Масса груза в граммах.');
+    show('motors.lift_blocked()', 'Признак перегрузки подъёмника.');
+  }
+  return items;
 }

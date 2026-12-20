@@ -1,5 +1,10 @@
 import { driveAssembly, fittedDrive, rangeMount } from './studio-dynamics';
-import { studioRangeReading, type StudioAssemblyDocument } from '@asa-lab/robotics/document';
+import {
+  rangeSockets,
+  socketReading,
+  studioRangeReading,
+  type StudioAssemblyDocument,
+} from '@asa-lab/robotics/document';
 import { createPortal } from 'react-dom';
 import './studio-field.css';
 import { StudioFieldThumbnail } from './StudioFieldThumbnail';
@@ -17,6 +22,7 @@ import {
 } from './StudioPanels';
 import { fieldCatalogCards } from './field-catalog-view';
 import atlas from './assets/studio-field-catalog.json';
+import itemsUrl from './assets/studio-items.webp?url';
 import atlasUrl from './assets/studio-field-catalog.webp?url';
 import {
   FIELD_CATALOG,
@@ -98,7 +104,8 @@ import {
 } from './field-vector-resize';
 
 // Existing construction controls use this entry point too.
-export { RoboticsNumberField } from './RoboticsNumberField';
+import { RoboticsNumberField } from './RoboticsNumberField';
+export { RoboticsNumberField };
 
 const StudioFieldLibrary = lazy(() => import('./StudioFieldLibrary'));
 const RobotFieldSpatialView = lazy(() => import('./RobotFieldSpatialView'));
@@ -300,6 +307,8 @@ const TRACK_CARDS: readonly CatalogCard[] = [
 ];
 
 // Crop the same immutable resource for every card. Labels and drag data come from the project.
+// The first 26 slots are real, transparent frames from createCatalogViewport.
+const itemFrames = 26;
 const catalogFrames = new Map(
   atlas.ids.map(
     (id, index) =>
@@ -307,7 +316,7 @@ const catalogFrames = new Map(
         id,
         {
           width: `${atlas.columns * 100}%`,
-          height: `${atlas.rows * 100}%`,
+          height: `${(index < itemFrames ? Math.ceil(itemFrames / atlas.columns) : atlas.rows) * 100}%`,
           left: `${-(index % atlas.columns) * 100}%`,
           top: `${-Math.floor(index / atlas.columns) * 100}%`,
         },
@@ -478,6 +487,21 @@ function physicalItem(world: RoboticsWorldDocument, key: RoboticsObjectKey | nul
   );
 }
 
+// A plain imported object has physical dimensions but no Studio catalogue id.
+function cardFor(item: ReturnType<typeof physicalItem>) {
+  if (!item) return;
+  const known = FIELD_CATALOG.find((c) => c.studio && c.id === item.appearance?.variantId);
+  if (known) return known;
+  const kind = 'kind' in item ? item.kind : 'radiusMeters' in item ? 'ball' : 'wall';
+  const template = FIELD_CATALOG.find(
+    (c) => c.studio && c.kind === kind && (kind !== 'box' || c.id === 'block-wood'),
+  );
+  if (!template?.studio) return;
+  const label =
+    item.label ?? ({ wall: 'Стенка', ball: 'Мяч', box: 'Брусок', can: 'Банка' } as const)[kind];
+  return { ...template, label };
+}
+
 export function moveFieldObject(
   current: { world: RoboticsWorldDocument; key: RoboticsObjectKey; start: RoboticsPoint },
   point: RoboticsPoint,
@@ -617,11 +641,7 @@ export function RobotFieldEditor({
         )
       : undefined;
   const replaceImage = useRef<string | undefined>(undefined);
-  const currentCard =
-    previewItem ??
-    (objectEditorOpen && pickedItem?.appearance
-      ? FIELD_CATALOG.find((item) => item.id === pickedItem.appearance?.variantId)
-      : undefined);
+  const currentCard = previewItem ?? (objectEditorOpen ? cardFor(pickedItem) : undefined);
   const [catalogCategory, setCatalogCategory] = useState<FieldItemCategory | ''>('');
   const [catalogSearch, setCatalogSearch] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -631,14 +651,15 @@ export function RobotFieldEditor({
   const [atlasUnavailable, setAtlasUnavailable] = useState(false);
   const studioCatalog = studioMode;
   const [trackQuery, setTrackQuery] = useState('');
+  const tracksActive = dockTab === 'tracks';
   const catalogCards: readonly CatalogCard[] = useMemo(
     () =>
-      dockTab === 'tracks'
+      tracksActive
         ? TRACK_CARDS.filter((item) =>
             item.label.toLowerCase().includes(trackQuery.trim().toLowerCase()),
           )
         : fieldCatalogCards(catalogCategory, catalogSearch, studioCatalog),
-    [catalogCategory, catalogSearch, dockTab, studioCatalog, trackQuery],
+    [catalogCategory, catalogSearch, tracksActive, studioCatalog, trackQuery],
   );
   useEffect(() => {
     if (searchOpen && (dockTab === 'objects' || dockTab === 'tracks'))
@@ -945,14 +966,28 @@ export function RobotFieldEditor({
     setDockTab('properties');
     setPropertiesOpen(true);
   }
-  function selectAdded(key: RoboticsObjectKey) {
+  // Placing another object must not replace the palette or disturb its scroll position.
+  function presentSelection(key: RoboticsObjectKey | null, document = world) {
+    if (studioMode && (key === 'robot' || cardFor(physicalItem(document, key)))) {
+      setPreviewItem(undefined);
+      setFieldSettingsOpen(false);
+      setObjectEditorOpen(true);
+      setDockTab('objects');
+      return;
+    }
+    openDockProperties();
+  }
+  function closeObjectDetails() {
+    setDockTab('objects');
+    if (studioMode && (selection === 'robot' || currentCard)) return;
+    setObjectEditorOpen(false);
+    if (window.matchMedia('(max-width: 1279px)').matches) closeProperties();
+    else if (compactDock) closeProperties();
+  }
+  function selectAdded(key: RoboticsObjectKey, document = world) {
     resetPointerMode();
-    if (mobileDock?.collapsed) mobileDock.setCollapsed(false);
     setSelection(key);
-    setObjectEditorOpen(true);
-    setPreviewItem(undefined);
-    setDockTab('properties');
-    setPropertiesOpen(true);
+    presentSelection(key, document);
     setTool('select');
     setPan(false);
     setPlacement(null);
@@ -997,7 +1032,7 @@ export function RobotFieldEditor({
           return;
         }
         const next = sceneAt(world, placingTool, point, stamp, turns, catalogVariant);
-        if (commit(next.world)) selectAdded(next.key);
+        if (commit(next.world)) selectAdded(next.key, next.world);
       } catch (error) {
         fail(error);
       }
@@ -1015,7 +1050,7 @@ export function RobotFieldEditor({
       try {
         const next = sceneAt(world, placingTool, point, stamp, turns, catalogVariant);
         if (!parseRoboticsWorldDocument(next.world).ok) continue;
-        if (commit(next.world)) selectAdded(next.key);
+        if (commit(next.world)) selectAdded(next.key, next.world);
         return;
       } catch {
         /* Try the next bounded, deterministic location. */
@@ -1401,7 +1436,7 @@ export function RobotFieldEditor({
     setSelection(key);
     setError(null);
     if (physicalItem(world, key)?.editLocked) {
-      openDockProperties();
+      presentSelection(key);
       return;
     }
     setObjectEditorOpen(false);
@@ -1516,12 +1551,12 @@ export function RobotFieldEditor({
       Math.hypot(point.xMeters - current.start.xMeters, point.yMeters - current.start.yMeters) <
         0.003
     ) {
-      openDockProperties();
+      presentSelection(current.key);
       return;
     }
     try {
       if (commit(point ? moved(current, point) : current.next) && studioCatalog)
-        openDockProperties();
+        presentSelection(current.key);
     } catch (error) {
       fail(error);
     }
@@ -1552,13 +1587,14 @@ export function RobotFieldEditor({
     if (!source) return false;
     const { id } = source;
     const editLocked = variant.editLocked ?? false;
-    const changedFinish = spec.appearance.material !== source.appearance?.material;
+    const previous = source.appearance ?? cardFor(source)?.studio?.appearance;
+    const changedFinish = spec.appearance.material !== previous?.material;
     if ('kind' in source && source.kind === spec.kind) {
       const preset = buildCatalogBody(source.kind, id, source, variant);
       const next = {
         ...source,
         editLocked,
-        appearance: spec.appearance,
+        ...(changedFinish ? { appearance: spec.appearance } : {}),
         massKg: spec.massKg,
         ...(changedFinish
           ? {
@@ -1591,11 +1627,15 @@ export function RobotFieldEditor({
       const next = {
         ...source,
         editLocked,
-        appearance: spec.appearance,
-        frictionCoefficient: preset.frictionCoefficient,
-        rollingResistanceCoefficient: preset.rollingResistanceCoefficient,
-        contactFrictionCoefficient: preset.contactFrictionCoefficient,
-        restitution: preset.restitution,
+        ...(changedFinish
+          ? {
+              appearance: spec.appearance,
+              frictionCoefficient: preset.frictionCoefficient,
+              rollingResistanceCoefficient: preset.rollingResistanceCoefficient,
+              contactFrictionCoefficient: preset.contactFrictionCoefficient,
+              restitution: preset.restitution,
+            }
+          : {}),
       };
       return commit({
         ...world,
@@ -1678,7 +1718,7 @@ export function RobotFieldEditor({
     ] as const) {
       try {
         const next = translateRoboticsObject(draft, key, x * step, y * step);
-        if (commit(next)) selectAdded(key);
+        if (commit(next)) selectAdded(key, next);
         return;
       } catch (error) {
         lastError = error;
@@ -1729,7 +1769,7 @@ export function RobotFieldEditor({
           xMeters: step * dx!,
           yMeters: step * dy!,
         });
-        if (commit(next.world)) selectAdded(next.key);
+        if (commit(next.world)) selectAdded(next.key, next.world);
         return;
       } catch (error) {
         lastError = error;
@@ -1912,6 +1952,15 @@ export function RobotFieldEditor({
         circuitPing,
       )
     : distance;
+  const primaryInstalled =
+    !studioAssembly ||
+    studioAssembly.selected === 'ev3' ||
+    ((studioAssembly.selected === 'user' || studioAssembly.selected === 'round') &&
+      studioAssembly.rovers?.[studioAssembly.selected]?.parts?.sensor !== null);
+  const auxiliary =
+    !primaryInstalled && (dockTab === 'field' || fieldSettingsOpen)
+      ? rangeSockets(world, studioAssembly).find((m) => m.enabled)
+      : undefined;
   const seenGroups = new Set<string>();
   const objects: { key: RoboticsObjectKey; label: string }[] = [
     { key: 'robot', label: 'Старт робота' },
@@ -2504,8 +2553,9 @@ export function RobotFieldEditor({
                   return;
                 }
                 if (key) {
-                  setSelection(canonicalRoboticsObjectKey(world, key));
-                  openDockProperties();
+                  const selectedKey = canonicalRoboticsObjectKey(world, key);
+                  setSelection(selectedKey);
+                  presentSelection(selectedKey);
                 }
               }}
               onDragOver={observation ? undefined : dragOverCanvas}
@@ -2667,7 +2717,8 @@ export function RobotFieldEditor({
                                 current &&
                                 (result.dxMeters !== 0 || result.dyMeters !== 0)
                               ) {
-                                if (commit(current.next) && studioCatalog) openDockProperties();
+                                if (commit(current.next) && studioCatalog)
+                                  presentSelection(current.key);
                               }
                             },
                             cancel: () => {
@@ -2681,8 +2732,9 @@ export function RobotFieldEditor({
                       observation || pan || robotCamera
                         ? undefined
                         : (key) => {
-                            setSelection(canonicalRoboticsObjectKey(world, key));
-                            openDockProperties();
+                            const selectedKey = canonicalRoboticsObjectKey(world, key);
+                            setSelection(selectedKey);
+                            presentSelection(selectedKey);
                           }
                     }
                   />
@@ -2764,10 +2816,7 @@ export function RobotFieldEditor({
               !observation &&
               !running &&
               currentCard &&
-              (previewItem ||
-                (dockTab !== 'tracks' &&
-                  dockTab !== 'field' &&
-                  !(mobileDock && dockTab === 'properties'))) && (
+              (previewItem || dockTab === 'objects') && (
                 <StudioObjectCard
                   key={previewItem?.id ?? selection}
                   item={currentCard}
@@ -2788,6 +2837,97 @@ export function RobotFieldEditor({
                   onDuplicate={duplicate}
                   onRemove={remove}
                 />
+              )}
+            {active &&
+              studioMode &&
+              !observation &&
+              !running &&
+              !previewItem &&
+              selection === 'robot' &&
+              objectEditorOpen &&
+              dockTab === 'objects' && (
+                <section
+                  className="studio-object-card studio-start-card"
+                  aria-label="Старт робота"
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape' && !event.defaultPrevented) {
+                      event.stopPropagation();
+                      setSelection(null);
+                      setObjectEditorOpen(false);
+                    }
+                  }}
+                >
+                  <header>
+                    <strong>Старт робота</strong>
+                    <button
+                      type="button"
+                      aria-label="Закрыть карточку робота"
+                      onClick={() => {
+                        setSelection(null);
+                        setObjectEditorOpen(false);
+                      }}
+                    >
+                      ×
+                    </button>
+                  </header>
+                  <div className="studio-object-dimensions">
+                    {(['xMeters', 'yMeters'] as const).map((axis) => (
+                      <RoboticsNumberField
+                        key={axis}
+                        label={axis === 'xMeters' ? 'X, см' : 'Y, см'}
+                        value={world.initialPose[axis] * 100}
+                        min={0}
+                        max={
+                          (axis === 'xMeters'
+                            ? world.field.widthMeters
+                            : world.field.heightMeters) * 100
+                        }
+                        step={0.5}
+                        onCommit={(value) =>
+                          commit({
+                            ...world,
+                            initialPose: { ...world.initialPose, [axis]: value / 100 },
+                          })
+                        }
+                      />
+                    ))}
+                    <RoboticsNumberField
+                      label="Курс, °"
+                      value={
+                        (Math.atan2(
+                          Math.sin(world.initialPose.headingRadians),
+                          Math.cos(world.initialPose.headingRadians),
+                        ) *
+                          180) /
+                        Math.PI
+                      }
+                      min={-180}
+                      max={180}
+                      step={1}
+                      onCommit={(value) =>
+                        commit({
+                          ...world,
+                          initialPose: {
+                            ...world.initialPose,
+                            headingRadians: (value * Math.PI) / 180,
+                          },
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="studio-object-turns">
+                    <button type="button" onClick={() => rotate(-Math.PI / 4)}>
+                      −45°
+                    </button>
+                    <button type="button" onClick={() => rotate(Math.PI / 4)}>
+                      +45°
+                    </button>
+                    <button type="button" onClick={openDockProperties}>
+                      <StudioIcon name="measure" />
+                      Свойства
+                    </button>
+                  </div>
+                </section>
               )}
             {active && !observation && mobileDock && studioAssembly && onStudioAssemblyChange && (
               <StudioServo
@@ -2976,7 +3116,10 @@ export function RobotFieldEditor({
               <button
                 type="button"
                 role="tab"
-                hidden={!selection && dockTab !== 'properties'}
+                hidden={
+                  dockTab !== 'properties' &&
+                  (!selection || (studioMode && (selection === 'robot' || !!currentCard)))
+                }
                 data-dock-tab="properties"
                 aria-selected={dockTab === 'properties'}
                 aria-controls="robotics-field-dock-properties"
@@ -3027,10 +3170,7 @@ export function RobotFieldEditor({
                   onKeyDown={(event) => {
                     if (event.key === 'Escape') {
                       event.stopPropagation();
-                      setObjectEditorOpen(false);
-                      setDockTab('objects');
-                      if (compactDock) closeProperties();
-                      else if (window.matchMedia('(max-width: 1279px)').matches) closeProperties();
+                      closeObjectDetails();
                     }
                   }}
                 >
@@ -3043,11 +3183,7 @@ export function RobotFieldEditor({
                       type="button"
                       aria-label="Закрыть параметры объекта"
                       onClick={() => {
-                        setObjectEditorOpen(false);
-                        setDockTab('objects');
-                        if (compactDock) closeProperties();
-                        else if (window.matchMedia('(max-width: 1279px)').matches)
-                          closeProperties();
+                        closeObjectDetails();
                       }}
                     >
                       ×
@@ -3365,7 +3501,11 @@ export function RobotFieldEditor({
                             {frame ? (
                               <span className="studio-field-atlas">
                                 <img
-                                  src={atlasUrl}
+                                  src={
+                                    variant?.studio && atlas.ids.indexOf(card.id) < itemFrames
+                                      ? itemsUrl
+                                      : atlasUrl
+                                  }
                                   alt=""
                                   draggable={false}
                                   loading="lazy"
@@ -3455,13 +3595,9 @@ export function RobotFieldEditor({
                 <StudioFieldOptions
                   guides={guides}
                   onGuides={setGuides}
-                  distance={distance}
-                  rangeInstalled={
-                    !studioAssembly ||
-                    studioAssembly.selected === 'ev3' ||
-                    ((studioAssembly.selected === 'user' || studioAssembly.selected === 'round') &&
-                      studioAssembly.rovers?.[studioAssembly.selected]?.parts?.sensor !== null)
-                  }
+                  distance={auxiliary ? socketReading(world, auxiliary, state) : distance}
+                  rangeInstalled={primaryInstalled || !!auxiliary}
+                  rangePort={auxiliary?.port}
                   field={world.field}
                   onSize={(widthMeters, heightMeters) =>
                     commit({

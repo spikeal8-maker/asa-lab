@@ -1,6 +1,8 @@
+import { STUDIO_RANGE_PORTS } from '@asa-lab/robotics/world-document';
 import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import * as Scratch from 'scratch-blocks';
 import {
+  lessonKeys,
   lessonVariables,
   parseStudioBlockWorkspace,
   type StudioBlockWorkspace,
@@ -47,6 +49,7 @@ const choices = [
   ['asa_comment', 'Замечание', 'Комментарии'],
   ['lesson_color', 'Канал цвета', 'Датчики'],
   ['lesson_distance', 'Расстояние', 'Датчики'],
+  ['lesson_range', 'Дальномер по разъёму', 'Датчики'],
   ['lesson_reflectance', 'Отражение', 'Датчики'],
   ['lesson_line', 'Линия', 'Датчики'],
   ['lesson_lift_angle', 'Угол подъёмника', 'Датчики'],
@@ -63,9 +66,19 @@ const choices = [
   ['lesson_pointer_available', 'Указатель на поле', 'Датчики'],
   ['lesson_pointer_x', 'Координата X', 'Датчики'],
   ['lesson_pointer_y', 'Координата Y', 'Датчики'],
+  ['lesson_micros', 'Микросекунды', 'Датчики'],
+  ['lesson_int', 'Целая часть', 'Операторы'],
+  ['lesson_break', 'Выйти из цикла', 'Управление'],
+  ['lesson_continue', 'Следующий шаг цикла', 'Управление'],
+  ['lesson_return', 'Завершить команду', 'Управление'],
   ['lesson_millis', 'Время', 'Датчики'],
   ['lesson_if_else', 'Если, иначе', 'Управление'],
   ['lesson_while', 'Пока', 'Управление'],
+  ['lesson_compare_le', 'Не больше', 'Операторы'],
+  ['lesson_compare_ge', 'Не меньше', 'Операторы'],
+  ['lesson_compare_ne', 'Не равно', 'Операторы'],
+  ['lesson_math_min', 'Минимум', 'Операторы'],
+  ['lesson_math_max', 'Максимум', 'Операторы'],
   ['lesson_compare_lt', 'Меньше', 'Операторы'],
   ['lesson_compare_gt', 'Больше', 'Операторы'],
   ['lesson_compare_eq', 'Равно', 'Операторы'],
@@ -171,6 +184,17 @@ function registerDriveBlocks() {
       ]),
     ]),
     reporter('distance', 'расстояние, см'),
+    reporter('range', 'дальномер %1 · см', [
+      dropdown(
+        'PORT',
+        STUDIO_RANGE_PORTS.map(({ port, label }) => ['Д' + port + ' · ' + label, String(port)]),
+      ),
+    ]),
+    operator('compare_le', '≤'),
+    operator('compare_ge', '≥'),
+    operator('compare_ne', '≠'),
+    reporter('math_min', 'минимум %1 и %2', [numberSlot('A'), numberSlot('B')], 'operators'),
+    reporter('math_max', 'максимум %1 и %2', [numberSlot('A'), numberSlot('B')], 'operators'),
     reporter('line', 'линия %1', [
       dropdown('INDEX', [
         ['датчик 1', '0'],
@@ -236,6 +260,13 @@ function registerDriveBlocks() {
       message1: '%1',
       args1: [{ type: 'input_statement', name: 'DO' }],
     })),
+    reporter('micros', 'время, мкс'),
+    reporter('int', 'целая часть %1', [numberSlot('VALUE')], 'operators'),
+    ...[
+      ['break', 'выйти из цикла'],
+      ['continue', 'следующий шаг цикла'],
+      ['return', 'завершить команду'],
+    ].map(([key, label]) => ({ ...motion('lesson_' + key, label!, []), style: 'control' })),
     reporter('millis', 'время, мс'),
     motion('lesson_servo', 'толкатель SG90 · угол %1 °', [numberSlot('ANGLE')]),
     motion('lesson_lift', 'подъёмник A · угол %1 °', [numberSlot('ANGLE')]),
@@ -255,6 +286,9 @@ function registerDriveBlocks() {
         ['← Влево', 'ArrowLeft'],
         ['→ Вправо', 'ArrowRight'],
         ['Пробел', 'Space'],
+        ...lessonKeys
+          .filter((code) => !code.startsWith('Arrow') && code !== 'Space')
+          .map((code) => [code.replace(/^(?:Key|Digit)/, ''), code]),
       ]),
     ]),
     reporter('pointer_available', 'указатель на поле?'),
@@ -471,7 +505,13 @@ function blockTemplate(type: Command): Scratch.serialization.blocks.State {
       return { type, fields: { KEY: 'ArrowUp' } };
     case 'lesson_color':
       return { type, fields: { CHANNEL: 'R' } };
+    case 'lesson_range':
+      return { type, fields: { PORT: '1' } };
     case 'lesson_distance':
+    case 'lesson_break':
+    case 'lesson_continue':
+    case 'lesson_return':
+    case 'lesson_micros':
     case 'lesson_millis':
     case 'lesson_pointer_available':
     case 'lesson_pointer_x':
@@ -485,9 +525,15 @@ function blockTemplate(type: Command): Scratch.serialization.blocks.State {
     case 'lesson_compare_eq':
     case 'lesson_logic_or':
     case 'lesson_logic_and':
+    case 'lesson_compare_le':
+    case 'lesson_compare_ge':
+    case 'lesson_compare_ne':
+    case 'lesson_math_min':
+    case 'lesson_math_max':
     case 'lesson_compare_lt':
     case 'lesson_compare_gt':
       return { type, inputs: { A: shadow(0), B: shadow(1) } };
+    case 'lesson_int':
     case 'lesson_abs':
     case 'lesson_logic_not':
       return { type, inputs: { VALUE: shadow(0) } };
@@ -537,6 +583,9 @@ function blockTemplate(type: Command): Scratch.serialization.blocks.State {
 function isValue(command: Command) {
   if (command.startsWith('lesson_'))
     return ![
+      'lesson_break',
+      'lesson_continue',
+      'lesson_return',
       'lesson_for',
       'lesson_forever',
       'lesson_if',
@@ -769,6 +818,7 @@ export const StudioDriveBlocks = forwardRef<
       (lineCount > 0 || !['lesson_line', 'lesson_reflectance'].includes(type)) &&
       (type !== 'lesson_color' || (arm && colorSensor)) &&
       (type !== 'lesson_distance' || !arm || distanceSensor) &&
+      (type !== 'lesson_range' || (!arm && !ev3)) &&
       (type !== 'lesson_servo' || tt) &&
       (!type.startsWith('lesson_lift') || ev3) &&
       (type !== 'studio_if_mark' || ev3) &&
