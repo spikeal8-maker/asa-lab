@@ -132,6 +132,13 @@ const paths = {
   ),
   measure: <path d="m3 17 14-14 4 4L7 21l-4-4Zm3-3 2 2m2-6 2 2m2-6 2 2" />,
   spread: <path d="m12 3 10 5-10 5L2 8l10-5Zm-9 9 9 5 9-5M3 16l9 5 9-5" />,
+  target: (
+    <>
+      <circle cx="12" cy="12" r="7" />
+      <circle cx="12" cy="12" r="2" />
+      <path d="M12 2v5M12 17v5M2 12h5M17 12h5" />
+    </>
+  ),
   balance: (
     <>
       <circle cx="12" cy="12" r="7" />

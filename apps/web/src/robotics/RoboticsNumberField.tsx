@@ -39,9 +39,16 @@ export function RoboticsNumberField({
     setDraft(String(rounded(value)));
     setError(null);
   }, [value]);
-  function commit() {
+  const scrub = useRef<{
+    id: number;
+    x: number;
+    start: number;
+    last: number;
+    drag: boolean;
+  } | null>(null);
+  function commit(draftValue = draft) {
     if (disabled) return;
-    const parsed = draft.trim() === '' ? NaN : Number(draft);
+    const parsed = draftValue.trim() === '' ? NaN : Number(draftValue);
     if (
       !Number.isFinite(parsed) ||
       parsed < min ||
@@ -75,8 +82,51 @@ export function RoboticsNumberField({
     onValidityChange?.(true);
   }
   return (
-    <label className="robotics-number-field">
-      <span>
+    <label
+      className="robotics-number-field"
+      onPointerDown={(e) => {
+        if (disabled || e.button !== 0 || !e.isPrimary) return;
+        if (
+          e.target instanceof HTMLInputElement &&
+          (e.clientX > e.target.getBoundingClientRect().right - 18 ||
+            e.target === document.activeElement)
+        )
+          return;
+        (e.target as HTMLElement).setPointerCapture(e.pointerId);
+        scrub.current = { id: e.pointerId, x: e.clientX, start: value, last: value, drag: false };
+      }}
+      onPointerMove={(e) => {
+        const gesture = scrub.current;
+        if (!gesture || gesture.id !== e.pointerId || disabled) return;
+        const delta = e.clientX - gesture.x;
+        if (!gesture.drag && Math.abs(delta) < 4) return;
+        gesture.drag = true;
+        gesture.last = rounded(
+          Math.min(
+            max,
+            Math.max(min, gesture.start + Math.round(delta / (e.shiftKey ? 16 : 5)) * step),
+          ),
+        );
+        setDraft(String(gesture.last));
+        setError(null);
+      }}
+      onPointerUp={(e) => {
+        const gesture = scrub.current;
+        if (gesture?.id !== e.pointerId) return;
+        scrub.current = null;
+        if (gesture.drag) {
+          e.preventDefault();
+          commit(String(gesture.last));
+        }
+      }}
+      onLostPointerCapture={(e) => {
+        if (scrub.current?.id === e.pointerId) {
+          scrub.current = null;
+          setDraft(String(rounded(value)));
+        }
+      }}
+    >
+      <span className="studio-scrub" title="Потяните по горизонтали, чтобы изменить значение">
         {label}
         {unit ? <small>{unit}</small> : null}
       </span>
@@ -103,7 +153,7 @@ export function RoboticsNumberField({
           );
           onValidationReset?.();
         }}
-        onBlur={commit}
+        onBlur={() => commit()}
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
             event.preventDefault();

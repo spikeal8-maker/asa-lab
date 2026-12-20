@@ -78,6 +78,16 @@ function intersectsCurve(
 
 function covers(mark: RoboticsFloorMark, point: RoboticsPoint): boolean {
   if (mark.kind === 'area') {
+    if (mark.zone) {
+      if (!mark.zone.ink) return false;
+      if (mark.zone.role === 'checkpoint')
+        return (
+          Math.hypot(
+            (2 * (point.xMeters - mark.xMeters)) / mark.widthMeters - 1,
+            (2 * (point.yMeters - mark.yMeters)) / mark.heightMeters - 1,
+          ) <= 1
+        );
+    }
     return (
       point.xMeters >= mark.xMeters &&
       point.xMeters <= mark.xMeters + mark.widthMeters &&

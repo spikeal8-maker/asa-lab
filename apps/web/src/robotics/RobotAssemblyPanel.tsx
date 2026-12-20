@@ -25,10 +25,9 @@ import {
 } from './world';
 
 const RobotFieldSpatialView = lazy(() => import('./RobotFieldSpatialView'));
+const loadInspector = () => import('./StudioAssemblyInspector');
 const StudioAssemblyInspector = lazy(() =>
-  import('./StudioAssemblyInspector').then((module) => ({
-    default: module.StudioAssemblyInspector,
-  })),
+  loadInspector().then((module) => ({ default: module.StudioAssemblyInspector })),
 );
 const VIEWS = [
   { id: 'orbit', label: 'Перспектива' },
@@ -55,6 +54,11 @@ interface RobotAssemblyPanelProps {
   allowExport?: boolean;
   project: RoboticsProject;
   studioAssembly?: StudioAssemblyDocument | undefined;
+  picker?: React.ReactNode;
+  onMaximize?: (() => void) | undefined;
+  onFold?: (() => void) | undefined;
+  maximized?: boolean;
+  onServoPreview?: ((angle?: number) => void) | undefined;
   onPush?: (() => void) | undefined;
   active?: boolean;
   observation?: boolean;
@@ -608,6 +612,22 @@ export function RobotAssemblyPanel({
 }: RobotAssemblyPanelProps) {
   const showInspector = studioInspector;
   const [visited, setVisited] = useState(showInspector);
+  const warm =
+    !!props.studioAssembly &&
+    (!props.studioAssembly.selected || ['user', 'round'].includes(props.studioAssembly.selected));
+  useEffect(() => {
+    if (!warm || visited || showInspector) return;
+    const token = window.setTimeout(() => {
+      void loadInspector()
+        .then(() => import('./studio-rover'))
+        .then((m) => m.warmRoverGeometry())
+        .catch(() => {
+          /* Opening the editor retries a failed preload. */
+        });
+    }, 1000);
+    return () => window.clearTimeout(token);
+  }, [warm, visited, showInspector]);
+
   useEffect(() => {
     if (showInspector) setVisited(true);
   }, [showInspector]);
@@ -652,6 +672,11 @@ function LabRobotAssemblyPanel({
   onCommit,
   onStudioAssemblyChange,
   onPush,
+  onServoPreview,
+  picker,
+  onMaximize,
+  onFold,
+  maximized,
   onOpenElectronics,
 }: RobotAssemblyPanelProps) {
   const world = project.world;
@@ -730,7 +755,8 @@ function LabRobotAssemblyPanel({
             aria-label="Камера конструкции робота"
           >
             {observation ? (
-              <div className="studio-robot-readout">
+              <div className="studio-robot-readout" data-picker={!!picker}>
+                {picker}
                 <div className="studio-readout-view">
                   <FieldPanelIcon name="robot" />
                   <select
@@ -773,6 +799,28 @@ function LabRobotAssemblyPanel({
                 >
                   <StudioIcon name="fit" width={15} height={15} />
                 </button>
+                {onMaximize && (
+                  <button
+                    type="button"
+                    title="Сделать главным"
+                    aria-label="Сделать главным · Робот"
+                    onClick={onMaximize}
+                  >
+                    <StudioIcon name="expand" width={15} height={15} />
+                  </button>
+                )}
+                {onFold && (
+                  <button
+                    type="button"
+                    title={maximized ? 'Восстановить оба окна' : 'Свернуть окно'}
+                    aria-label={
+                      maximized ? 'Восстановить оба окна · Робот' : 'Свернуть окно · Робот'
+                    }
+                    onClick={onFold}
+                  >
+                    {maximized ? '⊞' : '−'}
+                  </button>
+                )}
               </div>
             ) : (
               <>
@@ -845,6 +893,7 @@ function LabRobotAssemblyPanel({
             ) : null}
             {active && observation && studioAssembly && (
               <StudioServo
+                onPreview={onServoPreview}
                 key={studioAssembly.selected}
                 assembly={studioAssembly}
                 running={running}

@@ -99,30 +99,7 @@ async function buildTemplate(assembly: StudioAssemblyDocument): Promise<Template
     const settings = assembly.rovers?.[selected];
     const model = await bakeStudioRover(selected, platformSettings(settings));
     mountAxles(model, driveLayout(selected, settings));
-    // The ordinary rover batches each part into a single static mesh. Keep
-    // the native servo hinge for the interactive model and share it across views.
-    const options = platformSettings(assembly.rovers?.user);
-    const baked = model.children.find((part) => part.userData.slot === 'servo');
-    if (selected === 'user' && options?.servoAngle !== undefined && baked) {
-      const native = await import('./assets/studio-constructor/native.js');
-      const base = native.robotPresetConfig('user');
-      const config = native.normalizeRobot({
-        ...base,
-        ...options,
-        explode: 0,
-        parts: { ...base.parts, ...options.parts },
-        placements: { ...options.placements },
-      });
-      const source = native.createRobotModel(config);
-      source.update({ robot: config }, false);
-      const servo = source.parts.get('servo');
-      if (servo?.getObjectByName('servo-hinge')) {
-        baked.removeFromParent();
-        disposeStudioModel(baked);
-        model.add(servo);
-      }
-      disposeStudioModel(source.group);
-    }
+    // The batcher retains the native hinge with its own local transform.
     model.applyMatrix4(studioToField);
     const wheel = (root: Group, slot: string) =>
       root.children.find((part) => part.userData.slot === slot)?.getObjectByName('spin');

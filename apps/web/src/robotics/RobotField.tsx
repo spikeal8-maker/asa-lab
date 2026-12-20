@@ -354,6 +354,8 @@ export function RobotField({
                   key={mark.id}
                   data-scene-key={key}
                   data-object-kind="area"
+                  rx={mark.zone?.role === 'checkpoint' ? mark.widthMeters * 500 : undefined}
+                  ry={mark.zone?.role === 'checkpoint' ? mark.heightMeters * 500 : undefined}
                   data-floor-mark-id={mark.id}
                   data-field-ghost={ghostMarker(key)}
                   x={mark.xMeters * 1000}

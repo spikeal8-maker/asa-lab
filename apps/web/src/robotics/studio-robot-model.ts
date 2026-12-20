@@ -167,9 +167,10 @@ function loadTemplate(url: string) {
     // The fitted exports keep coloured faces only. Restore Studio's CAD creases
     // once per loaded level. Both views share the same buffers and material.
     const ink = new LineBasicMaterial({
-      color: 0x233349,
+      color: 0x101722,
+      toneMapped: false,
       transparent: true,
-      opacity: 0.66,
+      opacity: 0.92,
       depthWrite: false,
     });
     const meshes: Mesh[] = [];

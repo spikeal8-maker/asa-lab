@@ -27,6 +27,7 @@ type AssemblyStatus = 'ready' | 'loading' | 'unavailable';
 
 export type FieldView = 'top' | 'orbit' | 'side' | 'front';
 export interface FieldViewportControls {
+  tilt?: (origin: FieldCamera, dx: number, dy: number) => void;
   zoom: (factor: number) => void;
   fit: () => void;
   focus: (key?: RoboticsObjectKey) => void;
@@ -501,14 +502,21 @@ function createViewport(
     const sizeMeters = Math.max(world.robot.bodyLengthMeters, world.robot.bodyWidthMeters);
     const pilot = robotCamera === 'pilot';
     const offset = pilot ? sizeMeters * 0.54 : -Math.max(0.52, sizeMeters * 2.4);
+    const altitude = state?.chassis
+      ? state.chassis.centerZMeters - Math.max(0.026, world.robot.wheelRadiusMeters * 1.25)
+      : 0;
     const height = pilot
       ? Math.max(0.11, world.robot.wheelRadiusMeters * 3.6)
       : Math.max(0.4, sizeMeters * 1.65);
     const ahead = pilot ? 0.95 : sizeMeters * 0.65;
     tracking.aspect = size.x / size.y;
     tracking.fov = pilot ? 68 : 54;
-    tracking.position.set(pose.xMeters + dx * offset, pose.yMeters + dy * offset, height);
-    aim.set(pose.xMeters + dx * ahead, pose.yMeters + dy * ahead, 0.04);
+    tracking.position.set(
+      pose.xMeters + dx * offset,
+      pose.yMeters + dy * offset,
+      height + altitude,
+    );
+    aim.set(pose.xMeters + dx * ahead, pose.yMeters + dy * ahead, 0.04 + altitude);
     tracking.lookAt(aim);
     tracking.updateProjectionMatrix();
     return tracking;
@@ -544,6 +552,32 @@ function createViewport(
   let renderFailed = false;
   let press: { x: number; y: number; pointerId: number } | null = null;
   let preview: SpatialObjectPreview | null = null;
+  let flight = 0;
+  let lastSelection: RoboticsObjectKey | null = null;
+  function interrupt() {
+    if (flight) window.cancelAnimationFrame(flight);
+    flight = 0;
+  }
+  function glide(to: THREE.Vector3, end: THREE.Vector3) {
+    interrupt();
+    if (!controls) return;
+    const start = performance.now(),
+      from = controls.target.clone(),
+      eye = perspective.position.clone();
+    const duration = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 260;
+    function tick() {
+      flight = 0;
+      if (!controls || !available() || selectedView !== 'orbit' || getProps().robotCamera) return;
+      const t = duration ? Math.min(1, (performance.now() - start + 15) / duration) : 1;
+      const k = t * t * (3 - 2 * t);
+      controls.target.lerpVectors(from, to, k);
+      perspective.position.lerpVectors(eye, end, k);
+      controls.update();
+      invalidate();
+      if (t < 1) flight = window.requestAnimationFrame(tick);
+    }
+    tick();
+  }
   const cameraPointers = new Set<number>();
   const point = new THREE.Vector2();
   const viewOffset = new THREE.Vector3();
@@ -702,6 +736,13 @@ function createViewport(
           .armAngles;
         if (angles) canvas.dataset.armAngles = JSON.stringify(angles);
         else delete canvas.dataset.armAngles;
+        const servo =
+          assembly === 'user' && getProps().studioAssembly?.rovers?.user?.servoAngle !== undefined
+            ? robot?.getObjectByName('servo-hinge')
+            : null;
+        if (servo)
+          canvas.dataset.servoDegrees = String(Math.round((servo.rotation.y * 180) / Math.PI + 90));
+        else delete canvas.dataset.servoDegrees;
         if (assembly) canvas.dataset.studioAssembly = assembly;
         else delete canvas.dataset.studioAssembly;
         if (drawing.studioAxles) canvas.dataset.studioAxles = JSON.stringify(drawing.studioAxles);
@@ -756,6 +797,7 @@ function createViewport(
 
   let orbitFitDistance = 1;
   function fit(): void {
+    interrupt();
     if (!controls || !selectedView || !visible) return;
     if (getProps().subject === 'robot') {
       if (!drawing) return;
@@ -800,6 +842,7 @@ function createViewport(
   }
 
   function switchView(view: FieldView): void {
+    interrupt();
     if (selectedView && controls) cameraTargets[selectedView].copy(controls.target);
     controls?.dispose();
     releaseCameraPointers();
@@ -807,6 +850,10 @@ function createViewport(
     controls = new OrbitControls(camera(), canvas);
     controls.enabled =
       !getProps().robotCamera && (view !== 'top' || getProps().subject === 'robot');
+    controls.rotateSpeed = getProps().studioAssembly
+      ? Math.min(0.62, Math.max(0.12, size.y / 1050))
+      : 1;
+    controls.addEventListener('start', interrupt);
     controls.enableRotate = view === 'orbit';
     controls.mouseButtons.RIGHT = view === 'orbit' ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
     controls.mouseButtons.MIDDLE = THREE.MOUSE.PAN;
@@ -815,7 +862,8 @@ function createViewport(
       controls.touches.ONE = THREE.TOUCH.PAN;
     }
     controls.enableDamping = false;
-    controls.minPolarAngle = 0.08;
+    controls.minPolarAngle =
+      getProps().subject === 'field' && getProps().studioAssembly ? 0.001 : 0.08;
     controls.maxPolarAngle = getProps().subject === 'robot' ? Math.PI - 0.08 : Math.PI / 2;
     const robotLimits =
       getProps().subject === 'robot' && drawing
@@ -865,6 +913,8 @@ function createViewport(
     if (size.x !== width || size.y !== height) {
       gestures.cancel();
       size.set(width, height);
+      if (controls && getProps().studioAssembly)
+        controls.rotateSpeed = Math.min(0.62, Math.max(0.12, height / 1050));
       renderer.setSize(width, height, false);
       projection();
       if (
@@ -986,6 +1036,23 @@ function createViewport(
       view === 'top' ? getProps().topMove : preview,
       getProps().guides,
     );
+    if (selection !== lastSelection && !gestures.owns()) {
+      lastSelection = selection;
+      if (
+        controls &&
+        drawing &&
+        studioAssembly &&
+        view === 'orbit' &&
+        getProps().subject === 'field' &&
+        selection &&
+        !getProps().robotCamera
+      ) {
+        const target = new THREE.Vector3();
+        drawing.readFocus(selection, target);
+        if (target.toArray().every(Number.isFinite))
+          glide(target, perspective.position.clone().sub(controls.target).add(target));
+      }
+    }
     drawing?.setStroke(view === 'top' ? getProps().stroke : null);
     if (getProps().subject === 'field')
       drawing?.setPlacementPreview(
@@ -1076,7 +1143,9 @@ function createViewport(
     if (!controls || !drawing || !available() || selectedView === 'top') return;
     const key = requested ?? getProps().selection ?? 'robot';
     viewOffset.copy(camera().position).sub(controls.target);
-    const span = Math.max(0.85, drawing.readFocus(key, controls.target) * 1.45);
+    const target = new THREE.Vector3();
+    const span = Math.max(0.65, drawing.readFocus(key, target) * 1.45);
+    if (selectedView === 'side') controls.target.copy(target);
     if (selectedView === 'side') {
       side.position.copy(controls.target).add(viewOffset);
       side.zoom = THREE.MathUtils.clamp(
@@ -1089,6 +1158,12 @@ function createViewport(
       const aspect = size.x / size.y;
       const distance =
         span / (2 * Math.tan(THREE.MathUtils.degToRad(perspective.fov / 2)) * Math.min(1, aspect));
+      if (getProps().studioAssembly) {
+        if (viewOffset.clone().normalize().z > 0.98) viewOffset.set(0.6, -1, 0.68);
+        glide(target, target.clone().add(viewOffset.setLength(distance)));
+        return;
+      }
+      controls.target.copy(target);
       perspective.position.copy(controls.target).add(viewOffset.setLength(distance));
     }
     controls.update();
@@ -1176,6 +1251,10 @@ function createViewport(
     press = { x: event.clientX, y: event.clientY, pointerId: event.pointerId };
   }
   function pointerUp(event: PointerEvent): void {
+    if (lastSelection !== getProps().selection)
+      queueMicrotask(() => {
+        if (!disposed) update();
+      });
     cameraPointers.delete(event.pointerId);
     const start = press;
     press = null;
@@ -1234,6 +1313,7 @@ function createViewport(
   resize.observe(canvas);
 
   function dispose(): void {
+    interrupt();
     disposed = true;
     window.clearTimeout(recoveryTimer);
     for (const type of pointerEvents) canvas.removeEventListener(type, lessonPointer);
@@ -1270,6 +1350,39 @@ function createViewport(
       fit();
     },
     focus,
+    tilt(origin: FieldCamera, dx: number, dy: number) {
+      if (!available() || getProps().subject !== 'field' || !controls || !size.y) return;
+      interrupt();
+      if (selectedView !== 'orbit') switchView('orbit');
+      const angle = Math.min(1.52, Math.abs(dy) * 0.0045 + 0.001),
+        azimuth = -dx * 0.0045;
+      const length = THREE.MathUtils.clamp(
+        size.y /
+          (2 * origin.pixelsPerMeter * Math.tan(THREE.MathUtils.degToRad(perspective.fov / 2))),
+        0.2,
+        180,
+      );
+      controls.target.set(origin.xMeters, origin.yMeters, 0);
+      // Keep the top view continuous on the first pixel, then pivot around the selected part.
+      const key = getProps().selection;
+      if (key && drawing) {
+        const pivot = new THREE.Vector3();
+        drawing.readFocus(key, pivot);
+        const t = Math.min(1, Math.hypot(dx, dy) / Math.min(180, Math.max(60, size.y * 0.26)));
+        if (pivot.toArray().every(Number.isFinite))
+          controls.target.lerp(pivot, t * t * (3 - 2 * t));
+      }
+      perspective.position
+        .set(
+          Math.sin(angle) * Math.sin(azimuth),
+          -Math.sin(angle) * Math.cos(azimuth),
+          Math.cos(angle),
+        )
+        .multiplyScalar(length)
+        .add(controls.target);
+      controls.update();
+      invalidate();
+    },
     zoom,
     projectGround: (clientX: number, clientY: number) => {
       const { view, subject } = getProps();

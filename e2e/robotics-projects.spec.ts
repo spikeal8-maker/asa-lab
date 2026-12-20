@@ -900,8 +900,8 @@ test('Studio custom assembly keeps its field model, fittings and program across 
   await tab('Робот');
   await expect(model).toHaveValue('custom-1');
   await expect(model.locator('option:checked')).toContainText('Лунный вездеход');
-  await page.getByRole('checkbox', { name: 'Питание', exact: true }).uncheck();
-  await expect(button('Запустить')).toBeDisabled();
+  await expect(page.getByRole('checkbox', { name: 'Питание', exact: true })).toHaveCount(0);
+  await expect(button('Запустить')).toBeEnabled();
   await model.selectOption('round');
   await expect(button('Запустить')).toBeEnabled();
   failures.assertEmpty();
@@ -1360,11 +1360,7 @@ test('Studio workspace visual captures the native robot catalogue and mobile fie
 async function drawEv3Stripe(page: Page, original: RoboticsProject, travel: number) {
   await fieldPrimaryButton(page, 'Сверху').click();
   await page.getByRole('button', { name: 'Показать поле целиком', exact: true }).click();
-  await showObjectCatalog(page, 'Трасса');
-  await page
-    .getByTestId('robotics-field-palette')
-    .getByRole('button', { name: 'Линия', exact: true })
-    .click();
+  await fieldToolbar(page).getByRole('button', { name: 'Начертить линию', exact: true }).click();
   const field = page.getByTestId('robotics-field');
   const y = original.world.initialPose.yMeters + 0.04179 + travel;
   const line = await field.evaluate(
@@ -1939,7 +1935,7 @@ test('Studio drags calibrated objects as 3D meshes in top and perspective views'
   const palette = page.getByTestId('robotics-field-palette');
   const viewport = page.locator('#robotics-panel-field .robotics-field-viewport');
   const scene = viewport.locator('canvas[data-rendered=true]').first();
-  const properties = page.locator('#robotics-field-catalog .robotics-field-object-dock');
+  const properties = page.getByRole('dialog', { name: 'Параметры выбранного объекта' });
   for (const [view, variant, kind, heading] of [
     ['Сверху', 'ball-table-tennis', 'ball', 'Настольный теннис'],
     ['Перспектива', 'block-wood', 'box', 'Деревянный брусок'],
@@ -1998,7 +1994,8 @@ test('Studio drags calibrated objects as 3D meshes in top and perspective views'
       await controls
         .getByRole('button', { name: 'Повернуть вокруг X на 90°', exact: true })
         .click();
-      await controls.getByLabel('Материал предмета').selectOption('foam');
+      await controls.getByLabel('Материал предмета').click();
+      await page.getByRole('menuitemradio', { name: 'Вспененный полимер' }).click();
       const revised = (await saved(page, projectId)).draft.document.world.field;
       expect(revised.bodies).toContainEqual(
         expect.objectContaining({

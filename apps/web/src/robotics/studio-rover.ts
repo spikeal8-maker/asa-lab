@@ -76,7 +76,7 @@ async function loadGeometry() {
   if (bytes.byteLength !== 14_197_332) throw new Error('Повреждены данные деталей робота.');
   studio.setGeometryBuffer(bytes);
 }
-function ready() {
+export function warmRoverGeometry() {
   return (geometryReady ??= loadGeometry().catch((error: unknown) => {
     geometryReady = undefined;
     throw error;
@@ -91,12 +91,16 @@ function batchPart(part: THREE.Group, slot: string) {
   const originals = new Set<THREE.Material>();
   const originalGeometry = new Set<THREE.BufferGeometry>();
   const spin =
-    slot === 'wheelLeft' || slot === 'wheelRight' ? part.getObjectByName('spin') : undefined;
+    slot === 'servo'
+      ? part.getObjectByName('servo-hinge')
+      : slot === 'wheelLeft' || slot === 'wheelRight'
+        ? part.getObjectByName('spin')
+        : undefined;
   const wheel = spin ? new THREE.Group() : undefined;
   const inversePart = part.matrixWorld.clone().invert();
   const inverseSpin = spin?.matrixWorld.clone().invert();
   if (wheel && spin) {
-    wheel.name = 'spin';
+    wheel.name = spin.name;
     new THREE.Matrix4()
       .multiplyMatrices(inversePart, spin.matrixWorld)
       .decompose(wheel.position, wheel.quaternion, wheel.scale);
@@ -199,7 +203,7 @@ function batchPart(part: THREE.Group, slot: string) {
 }
 
 async function assembled(id: StudioRoverPreset, settings?: StudioRoverSettings) {
-  await ready();
+  await warmRoverGeometry();
   const config = configuration(id, { ...settings, explode: 0 });
   const model = studio.createRobotModel(config);
   model.update({ robot: config }, false);
@@ -209,9 +213,38 @@ async function assembled(id: StudioRoverPreset, settings?: StudioRoverSettings) 
   return { model, config };
 }
 
-export async function createStudioRover(id: StudioRoverPreset, settings?: StudioRoverSettings) {
+export function addInk(part: THREE.Group) {
+  studio.addModelEdges(part);
+  part.traverse((line) => {
+    if (
+      line instanceof THREE.LineSegments &&
+      line.userData.featureEdges &&
+      line.material instanceof THREE.LineBasicMaterial
+    ) {
+      line.material.color.setHex(0x101722);
+      line.material.opacity = 0.94;
+    }
+  });
+}
+
+export async function createStudioRover(
+  id: StudioRoverPreset,
+  settings?: StudioRoverSettings,
+  progressive = false,
+) {
   const { model, config } = await assembled(id, settings);
-  for (const part of model.parts.values()) studio.addModelEdges(part);
+  const pending = Array.from(model.parts.values());
+  const total = pending.length;
+  // Keep the first geometry interactive while expensive silhouette topology is built.
+  function addContours(budget: number) {
+    const deadline = performance.now() + budget;
+    while (pending.length) {
+      addInk(pending.shift()!);
+      if (performance.now() >= deadline) break;
+    }
+    return { done: total - pending.length, total };
+  }
+  if (!progressive) addContours(Infinity);
   const stability = studio.getRobotStability(config);
   const contacts = stability.contacts.map(({ x, z }) => new THREE.Vector3(x, 0.0025, z));
   const balance = new THREE.Group();
@@ -261,12 +294,18 @@ export async function createStudioRover(id: StudioRoverPreset, settings?: Studio
   return {
     group: model.group,
     parts: model.parts,
+    addContours,
     hasSupportTriangle: contacts.length === 3,
-    update(explode: number, selected: string | undefined, centerMass: boolean) {
+    update(
+      explode: number,
+      selected: string | undefined,
+      centerMass: boolean,
+      servoAngle?: number,
+    ) {
       balance.visible = centerMass && explode < 0.01 && contacts.length === 3;
       model.update(
         {
-          robot: { ...config, explode },
+          robot: { ...config, explode, ...(servoAngle === undefined ? {} : { servoAngle }) },
           selected: selected ? { kind: 'part', id: selected } : null,
           view: { centerMass },
         },
@@ -301,6 +340,30 @@ export async function bakeStudioRover(id: StudioRoverPreset, settings?: StudioRo
       }
     });
   }
+  // Baked field assets have no per-frame silhouette updater. Keep their creases
+  // in local space, including the wheel pivots, and out of object picking.
+  const meshes: THREE.Mesh[] = [];
+  model.group.traverse((node) => {
+    if (
+      node instanceof THREE.Mesh &&
+      !node.userData.noFeatureEdges &&
+      !(node instanceof THREE.InstancedMesh)
+    )
+      meshes.push(node);
+  });
+  const ink = new THREE.LineBasicMaterial({
+    color: 0x101722,
+    toneMapped: false,
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
+  });
+  for (const mesh of meshes) {
+    const outline = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 37), ink);
+    outline.name = 'studio-cad-edges';
+    outline.raycast = () => {};
+    mesh.add(outline);
+  }
   model.group.name = id;
   return model.group;
 }
@@ -308,11 +371,11 @@ export async function bakeStudioRover(id: StudioRoverPreset, settings?: StudioRo
 export async function createStudioPart(id: string) {
   const part = studio.PART_CATALOG[id];
   if (!part) return null;
-  await ready();
+  await warmRoverGeometry();
   const model = studio.buildComponentModel(part);
   model.updateMatrixWorld(true);
   batchPart(model, id);
-  studio.addModelEdges(model);
+  addInk(model);
   return model;
 }
 
