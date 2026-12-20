@@ -44,12 +44,45 @@ export async function styleStudioEv3(scene: THREE.Group): Promise<void> {
   scene.traverse((child) => {
     if (child instanceof THREE.Mesh) meshes.push(child);
   });
+  // The GLB reuses its ABS material on the tyres and cables. Clone only
+  // these surfaces and keep shared buffers, node transforms and edge colours.
+  const finishes = new Map<THREE.Material, Map<string, THREE.MeshStandardMaterial>>();
+  function finish(base: THREE.Material, part: string) {
+    if (
+      !(base instanceof THREE.MeshStandardMaterial) ||
+      base.transparent ||
+      base.name.includes('Translucent')
+    )
+      return base;
+    let variants = finishes.get(base);
+    if (!variants) {
+      variants = new Map();
+      finishes.set(base, variants);
+    }
+    const cached = variants.get(part);
+    if (cached) return cached;
+    const material = base.clone();
+    material.roughness = part === 'tire' ? 0.89 : 0.71;
+    material.metalness = 0.02;
+    variants.set(part, material);
+    return material;
+  }
+  const routing = THREE.PropertyBinding.sanitizeNodeName('EV3 cable routing');
   for (const child of meshes) {
+    const wheel = ev3WheelNames.some((name) => child.name === name || child.parent?.name === name);
+    const cable =
+      child.name === routing ||
+      child.parent?.name === routing ||
+      child.parent?.name === 'S2_wiring';
+    if (
+      (wheel || cable) &&
+      !Array.isArray(child.material) &&
+      !child.material.name.includes('metal')
+    ) {
+      child.material = finish(child.material, wheel ? 'tire' : 'cable');
+    }
     let edges = outlines.get(child.geometry);
     if (!edges) {
-      const wheel = ev3WheelNames.some(
-        (name) => child.name === name || child.parent?.name === name,
-      );
       edges = await ev3Outlines(child.geometry, wheel ? rubber : black, checkpoint);
       outlines.set(child.geometry, edges);
     }

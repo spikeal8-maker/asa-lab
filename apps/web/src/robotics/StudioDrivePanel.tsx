@@ -29,6 +29,7 @@ import './studio-program-tools.css';
 
 import {
   commands,
+  studioTemplates,
   insertStudioCommand,
   studioCompletions,
   cppCommands,
@@ -120,7 +121,7 @@ export const StudioDrivePanel = forwardRef<
   const blocks = useRef<StudioBlocksHandle>(null);
   const mode = program.mode ?? 'python';
   const showS3 = ev3 && mode === 'python';
-  const reference = arm
+  const baseReference = arm
     ? armCommands(arm.angles.length, mode === 'cpp', arm.sensors)
     : mode === 'blocks'
       ? blockCommands
@@ -133,6 +134,15 @@ export const StudioDrivePanel = forwardRef<
         : showS3
           ? ev3Commands
           : commands;
+  const reference =
+    mode === 'blocks'
+      ? baseReference
+      : [
+          ...baseReference,
+          ...studioTemplates(mode === 'cpp', ev3 ? 'ev3' : model, lineCount, !!arm).filter(
+            ([code]) => hasSerial || !/(?:Serial\.|serialRead|serialAvailable|print\()/.test(code),
+          ),
+        ];
   const [completion, setCompletion] = useState<ReturnType<typeof studioCompletions>>();
   function completeCode(index: number) {
     const target = editor.current;
@@ -148,6 +158,27 @@ export const StudioDrivePanel = forwardRef<
     const prefix = source.slice(0, completion.start);
     const indent = prefix.split('\n').at(-1) ?? '';
     const snippet = completion.options[index]![0];
+    if (/^(?:def|void) /.test(snippet)) {
+      const clean = prefix + source.slice(completion.caret);
+      const { text, caret } = insertStudioCommand(
+        clean,
+        mode === 'cpp',
+        snippet,
+        completion.start,
+        completion.start,
+      );
+      if (text.length > STUDIO_DRIVE_MAX_SOURCE_LENGTH) return;
+      setCompletion(undefined);
+      onChange({
+        ...program,
+        ...(mode === 'cpp'
+          ? { cppEdited: true, cppSource: text }
+          : { pythonEdited: true, source: text }),
+      });
+      target.focus();
+      requestAnimationFrame(() => target.setSelectionRange(caret, caret));
+      return;
+    }
     const addition = (snippet.endsWith(':') ? snippet + '\n    motors.stop()' : snippet).replaceAll(
       '\n',
       '\n' + indent,

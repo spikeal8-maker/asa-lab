@@ -1,5 +1,9 @@
 import { driveLayout, platformSettings, driveComponent } from './studio-axles';
-import { studioRobotGeometry, type StudioAssemblyDocument } from '@asa-lab/robotics/document';
+import {
+  rangeSockets,
+  studioRobotGeometry,
+  type StudioAssemblyDocument,
+} from '@asa-lab/robotics/document';
 import type { DriveAssembly, MassElement } from '@asa-lab/robotics/runtime';
 import { isRoboticsWorldV3, setRoboticsPhysicsMode, type RoboticsWorldDocument } from './world';
 import * as studio from './assets/studio-constructor/native.js';
@@ -296,13 +300,49 @@ export function worldForDrivePack(world: RoboticsWorldDocument, assembly?: Studi
   return setRoboticsPhysicsMode(world, 'spatial');
 }
 
+const builds = new WeakMap<RoboticsWorldDocument, WeakMap<DriveAssembly, DriveAssembly>>();
+function instrumented(world: RoboticsWorldDocument, assembly?: StudioAssemblyDocument) {
+  const drive = driveAssembly(assembly);
+  if (!drive || !world.rangeMounts?.length) return drive;
+  let variants = builds.get(world);
+  if (!variants) {
+    variants = new WeakMap();
+    builds.set(world, variants);
+  }
+  const cached = variants.get(drive);
+  if (cached) return cached;
+  const elements = [...drive.elements],
+    center = { ...drive.center };
+  let mass = drive.mass;
+  for (const m of rangeSockets(world, assembly)) {
+    const sensor: MassElement = {
+      slot: 'range-' + m.port,
+      x: m.forward - 0.007 * Math.cos(m.angle),
+      y: m.left - 0.007 * Math.sin(m.angle),
+      z: m.height,
+      length: 0.014,
+      width: 0.045,
+      height: 0.02,
+      yaw: m.angle,
+      surface: 'box',
+      mass: 0.009,
+    };
+    elements.push(sensor);
+    mass += sensor.mass;
+    for (const dim of ['x', 'y', 'z'] as const)
+      center[dim] += ((sensor[dim] - center[dim]) * sensor.mass) / mass;
+  }
+  const next = { ...drive, elements, mass, center };
+  variants.set(drive, next);
+  return next;
+}
 export function projectDrive(project: {
   world: RoboticsWorldDocument;
   studioDrive?: { active: boolean } | undefined;
   studioAssembly?: StudioAssemblyDocument | undefined;
 }) {
   if (project.world.physicsProfile !== 'rigid-body-3d-v1') return;
-  if (project.studioDrive?.active) return driveAssembly(project.studioAssembly);
+  if (project.studioDrive?.active) return instrumented(project.world, project.studioAssembly);
   if (project.studioAssembly?.selected === 'user')
     return fittedDrive(project.studioAssembly, project.world.robot);
   return undefined;

@@ -1,3 +1,4 @@
+import { strokePath } from './studio-pen';
 import type { StudioAssemblyDocument } from '@asa-lab/robotics/document';
 import { StudioRobotPlan } from './StudioRobotPlan';
 import { useId, type MouseEventHandler, type PointerEventHandler } from 'react';
@@ -23,6 +24,8 @@ type RoboticsBodyGeometry = Pick<
   | 'xMeters'
   | 'yMeters'
   | 'headingRadians'
+  | 'tiltXRadians'
+  | 'tiltYRadians'
   | 'heightMeters'
   | 'baseHeightMeters'
 > &
@@ -32,15 +35,16 @@ type RoboticsBodyGeometry = Pick<
   );
 
 /** The same drawing accepts source-only published geometry and a full editable world. */
-export type RoboticsFieldGeometry = Pick<RoboticsWorldDocument, 'robot' | 'initialPose'> & {
-  readonly field: Omit<RoboticsWorldDocument['field'], 'balls' | 'bodies'> & {
-    readonly balls: readonly Pick<
-      RoboticsWorldDocument['field']['balls'][number],
-      'id' | 'label' | 'appearance' | 'xMeters' | 'yMeters' | 'radiusMeters' | 'baseHeightMeters'
-    >[];
-    readonly bodies?: readonly RoboticsBodyGeometry[];
+export type RoboticsFieldGeometry = Pick<RoboticsWorldDocument, 'robot' | 'initialPose'> &
+  Partial<Pick<RoboticsWorldDocument, 'rangeMounts' | 'physicsProfile'>> & {
+    readonly field: Omit<RoboticsWorldDocument['field'], 'balls' | 'bodies'> & {
+      readonly balls: readonly Pick<
+        RoboticsWorldDocument['field']['balls'][number],
+        'id' | 'label' | 'appearance' | 'xMeters' | 'yMeters' | 'radiusMeters' | 'baseHeightMeters'
+      >[];
+      readonly bodies?: readonly RoboticsBodyGeometry[];
+    };
   };
-};
 
 export function RobotField({
   world,
@@ -117,10 +121,7 @@ export function RobotField({
   const currentTrail = state?.trail ?? [];
   const ghostMarker = (key: RoboticsObjectKey) =>
     ghost?.key === key ? (ghost.valid ? 'valid' : 'invalid') : undefined;
-  const trail = currentTrail
-    .map((point) => `${point.xMeters * 1000},${height - point.yMeters * 1000}`)
-    .join(' ');
-
+  const trail = strokePath(currentTrail, height);
   const robotViewRadius =
     Math.max(
       length,
@@ -815,8 +816,8 @@ export function RobotField({
             );
           })}
           {currentTrail.length > 1 ? (
-            <polyline
-              points={trail}
+            <path
+              d={trail}
               pointerEvents="none"
               fill="none"
               stroke="#c67628"
