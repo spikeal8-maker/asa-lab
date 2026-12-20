@@ -26,6 +26,7 @@ import { useEditorAvatar } from '../components/editor-chrome/EditorAvatar';
 
 interface ModuleEditorProps {
   initialCheckers?: CheckersStart | undefined;
+  onClassicChange?: (enabled: boolean) => void;
   returnTo?: CreatorPortalReturnView;
   projectId: string;
   onBack: () => void;
@@ -127,6 +128,9 @@ export function ModuleEditorHost(props: ModuleEditorHostProps): JSX.Element {
 
 function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
   const recordedOpen = useRef<string | null>(null);
+  // A legacy URL can resolve to a read-only source or to an ASA-CAD document.
+  // Neither path starts a classic editor session.
+  const [classicOpen, setClassicOpen] = useState(false);
   const returnToRef = useRef(props.returnTo);
   returnToRef.current = props.returnTo;
   // A nested Chess URL reconstructs this navigation object without changing
@@ -226,12 +230,12 @@ function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
     }
     if (
       state.moduleKey === 'electronics' ||
-      state.moduleKey === 'three-d' ||
+      (state.moduleKey === 'three-d' && classicOpen) ||
       state.moduleKey === 'robotics'
     )
       return beginDiagnosticContext(state.moduleKey);
     return undefined;
-  }, [state.kind, state.kind === 'ready' ? state.moduleKey : null, props.projectId]);
+  }, [state.kind, state.kind === 'ready' ? state.moduleKey : null, props.projectId, classicOpen]);
 
   useEffect(() => {
     if (state.kind !== 'ready') return;
@@ -252,6 +256,7 @@ function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
     if (
       state.kind !== 'ready' ||
       state.moduleKey === 'blocks' ||
+      (state.moduleKey === 'three-d' && !classicOpen) ||
       !isTelemetryModule(state.moduleKey) ||
       !Object.hasOwn(EDITORS, state.moduleKey)
     )
@@ -282,7 +287,7 @@ function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
       window.removeEventListener('keydown', interaction);
       activity.dispose();
     };
-  }, [props.projectId, state, props.telemetryActor]);
+  }, [props.projectId, state, props.telemetryActor, classicOpen]);
 
   const game = isGameModule(props.moduleKey) || props.returnTo.kind === 'games';
   const backLabel = game ? 'К играм' : 'К проектам';
@@ -330,7 +335,9 @@ function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
         <Suspense fallback={<AppBootShell label="Открываем рабочую среду" />}>
           <Editor
             initialCheckers={state.initialCheckers}
-            {...(state.moduleKey === 'three-d' ? { returnTo: props.returnTo } : {})}
+            {...(state.moduleKey === 'three-d'
+              ? { returnTo: props.returnTo, onClassicChange: setClassicOpen }
+              : {})}
             projectId={props.projectId}
             onBack={props.onBack}
             user={props.user}

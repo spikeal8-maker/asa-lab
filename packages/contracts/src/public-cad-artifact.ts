@@ -174,6 +174,14 @@ function part(v: Row) {
       color: color(item.color),
       ...pick(item, 'z', 'hidden transparent', 'mode'),
     };
+    // Older v9 artifacts omit opacity and use the viewer default. An opaque
+    // object may retain a private value for the next transparency toggle.
+    if (item.transparent === true && item.opacity !== undefined) {
+      const opacity = item.opacity;
+      if (typeof opacity !== 'number' || !Number.isFinite(opacity) || opacity <= 0 || opacity > 1)
+        invalid();
+      out.opacity = opacity;
+    }
     if (item.children !== undefined) out.children = visibleObjects(item.children, item);
     else out.shape = shape(item.shape);
     if (item.pattern !== undefined)

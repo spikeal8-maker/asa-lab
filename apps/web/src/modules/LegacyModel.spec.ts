@@ -36,6 +36,7 @@ const catalog = (enabled: boolean) =>
       } as ModuleSummary,
     ],
   });
+const classicChange = vi.fn();
 const assign = vi.fn(),
   replace = vi.fn();
 let host: HTMLDivElement;
@@ -70,6 +71,7 @@ async function open(seatLearner = false) {
         projectId: 'original',
         seatLearner,
         onBack: vi.fn(),
+        onClassicChange: classicChange,
         returnTo: { kind: 'home' },
       }),
     ),
@@ -97,6 +99,7 @@ it('preserves the original, its download and an existing current copy without a 
     );
   await open();
   expect(host.textContent).toContain('Source preview');
+  expect(classicChange).not.toHaveBeenCalled();
   expect(host.textContent).toContain('Скачать оригинал');
   expect(host.textContent).not.toContain('Classic editor');
   expect(host.querySelector('a')?.getAttribute('href')).toBe('/cad/projects/copy?returnTo=%2Fhome');
@@ -108,6 +111,7 @@ it('replaces the old bookmark for an actual CAD project without another conversi
   vi.mocked(apiCall.call).mockResolvedValueOnce(success({ ...source, moduleKey: 'cad' }));
   await open();
   expect(replace).toHaveBeenCalledExactlyOnceWith('/cad/projects/original?returnTo=%2Fhome');
+  expect(classicChange).not.toHaveBeenCalled();
   expect(apiCall.call).toHaveBeenCalledTimes(1);
   expect(posts()).toEqual([]);
 });
@@ -208,6 +212,9 @@ it('preserves the classic editor when the pilot is off', async () => {
   vi.mocked(api.listProjectModules).mockResolvedValue(catalog(false));
   await open();
   expect(host.textContent).toBe('Classic editor');
+  expect(classicChange).toHaveBeenCalledExactlyOnceWith(true);
+  await act(async () => root.render(null));
+  expect(classicChange).toHaveBeenLastCalledWith(false);
   expect(apiCall.call).not.toHaveBeenCalled();
   expect(launch.checkCadRelease).not.toHaveBeenCalled();
 });

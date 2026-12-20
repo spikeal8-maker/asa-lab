@@ -40,16 +40,23 @@ type Props = {
   onBack(): void;
   seatLearner?: boolean;
   returnTo?: CreatorPortalReturnView;
+  onClassicChange?: (enabled: boolean) => void;
 };
 const waiting = <p role="status">Открываем модель…</p>;
 
 // Old bookmarks are still valid. Do not post or replace a draft merely because
 // somebody followed a link. A converted file has a separate identity and history.
 export default function LegacyModel(props: Props) {
-  const { projectId, seatLearner, returnTo } = props;
+  const { onClassicChange, ...editorProps } = props;
+  const { projectId, seatLearner, returnTo } = editorProps;
   const destination = editor(projectId, returnTo);
   const opening = useRef<AbortSignal>();
   const [classic, enableClassic] = useState(false);
+  useEffect(() => {
+    if (!classic || !onClassicChange) return;
+    onClassicChange(true);
+    return () => onClassicChange(false);
+  }, [classic, onClassicChange]);
   const [model, show] = useState<ObservationFreeProjectPreview>();
   const [copyId, setCopy] = useState<string>();
   const [error, report] = useState('');
@@ -120,7 +127,7 @@ export default function LegacyModel(props: Props) {
   if (classic)
     return (
       <Suspense fallback={waiting}>
-        <Classic {...props} />
+        <Classic {...editorProps} />
       </Suspense>
     );
   async function convert() {

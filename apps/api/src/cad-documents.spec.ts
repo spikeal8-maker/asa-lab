@@ -245,6 +245,54 @@ describe('ASA CAD hosted drawing and assembly templates', () => {
 });
 
 describe('CAD public display v9', () => {
+  const objectPath = 'document.features.0.parameters.objects.0';
+  it.each([0.45, 0.72, 1])('preserves visible opacity %s in the gallery and review', (opacity) => {
+    const assembly = composition();
+    const doc = assembly.occurrences[0]!.part;
+    Object.assign(doc.features[0]!.parameters.objects[0]!, { transparent: true, opacity });
+    const display = toPublic(doc);
+    expect(display).toHaveProperty(objectPath + '.opacity', opacity);
+    expect(display).toHaveProperty(objectPath + '.transparent', true);
+    expect(toPublic(assembly)).toHaveProperty(
+      'document.occurrences.0.part.features.0.parameters.objects.0.opacity',
+      opacity,
+    );
+    expect(validatePublicProjectDisplayArtifact(display)).toEqual({ ok: true, artifact: display });
+    expect(
+      createStudentPublicationReviewArtifact(registry, 'cad', doc, provenance.publicationId, 4),
+    ).toEqual(display);
+  });
+
+  it('keeps older transparent v9 artifacts unchanged and omits inactive opacity', () => {
+    const doc = model();
+    const item = doc.features[0]!.parameters.objects[0]!;
+    Object.assign(item, { transparent: true });
+    const saved = toPublic(doc);
+    expect(saved).toHaveProperty(objectPath + '.transparent', true);
+    expect(saved).not.toHaveProperty(objectPath + '.opacity');
+    const before = structuredClone(saved);
+    expect(validatePublicProjectDisplayArtifact(saved)).toEqual({ ok: true, artifact: before });
+    expect(validateStudentPublicationReviewArtifact(saved)).toEqual(before);
+    expect(saved).toEqual(before);
+    Object.assign(item, { transparent: false, opacity: 0.72 });
+    const opaque = toPublic(doc);
+    expect(opaque).toHaveProperty(objectPath + '.transparent', false);
+    expect(opaque).not.toHaveProperty(objectPath + '.opacity');
+  });
+
+  it('rejects out-of-range and non-scalar opacity on publication and review', () => {
+    const doc = model();
+    const saved = JSON.parse(JSON.stringify(toPublic(doc)));
+    for (const opacity of [0, -1, 1.01, Infinity, NaN, '0.45', [0.45], null, { note: 'PRIVATE' }]) {
+      const fields = { transparent: true, opacity };
+      Object.assign(doc.features[0]!.parameters.objects[0]!, fields);
+      Object.assign(saved.document.features[0].parameters.objects[0], fields);
+      expect(toPublic(doc)).toBeNull();
+      expect(validatePublicProjectDisplayArtifact(saved).ok).toBe(false);
+      expect(validateStudentPublicationReviewArtifact(saved)).toBeNull();
+    }
+  });
+
   it('omits concealed geometry, extra labels and private inter-project links', () => {
     const doc = model({ ...shape, text: 'PRIVATE' });
     const objects = doc.features[0]!.parameters.objects;

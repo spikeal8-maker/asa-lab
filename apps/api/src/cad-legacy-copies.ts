@@ -217,6 +217,14 @@ export async function runCadLegacyCopy(
           !isDeepStrictEqual(previous.source_digest, source.digest))
       )
         conflict();
+      // An archived or trashed project keeps its immutable conversion link.
+      // Leave the project where the owner put it, even on a repeated import.
+      if (previous && previous.document_json === null)
+        throw new CadCopyError(
+          'cad_copy_conflict',
+          'Копия уже создавалась. Проверьте «Архив» и «Корзину» в «Моих проектах». Восстановите копию и откройте исходную модель снова.',
+          409,
+        );
       const cadProjectId = previous?.cad_project_id ?? randomUUID();
       // Renaming a project does not rewrite its draft or first checkpoint.
       const title = previous?.checkpoint.title ?? source.title;

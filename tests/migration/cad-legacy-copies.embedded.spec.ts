@@ -279,13 +279,21 @@ describe('CAD copies in migrated PostgreSQL under the application role', () => {
     expect(await projectIds(true, 'models')).toContain(id);
     await expect(
       asApp(() => createCadLegacyCopy(pool, tenant, actor, id, 2)),
-    ).rejects.toMatchObject({ reason: 'cad_copy_conflict' });
+    ).rejects.toMatchObject({
+      reason: 'cad_copy_conflict',
+      response: { error: { message: expect.stringMatching(/«Архив» и «Корзину»/) } },
+    });
     expect(
       (await asApp(() => listCadLegacyCopies(pool, tenant, actor))).copies.some(
         (link) => link.sourceProjectId === id,
       ),
     ).toBe(false);
     await db.query("UPDATE projects SET status='active' WHERE id=$1", [cad]);
+    expect(await asApp(() => createCadLegacyCopy(pool, tenant, actor, id, 2))).toMatchObject({
+      status: 'edited',
+      cadProjectId: cad,
+    });
+    expect(await rowsOf(cad)).toEqual(after);
     await db.query('UPDATE project_drafts SET revision=revision+1 WHERE project_id=$1', [id]);
     expect(await projectIds(true, 'models')).toContain(id);
     await expect(
