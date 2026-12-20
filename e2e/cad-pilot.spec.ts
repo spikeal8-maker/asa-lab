@@ -311,7 +311,7 @@ test('a drawing and a self-contained assembly survive a clean browser and protec
   await page.locator('[data-cell=name] [data-pick]').first().dblclick();
   await page.getByLabel('Текст ячейки', { exact: true }).fill('Опорная пластина');
   await page.getByRole('button', { name: 'Применить', exact: true }).click();
-  await page.getByRole('button', { name: 'Добавить лист' }).click();
+  await page.getByRole('button', { name: 'Добавить лист', exact: true }).click();
   await expect(page.locator('.kd-pages button')).toHaveCount(2);
   await page.keyboard.press('Control+s');
   expect((await paperWrite).ok()).toBe(true);

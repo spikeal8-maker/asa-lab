@@ -21,6 +21,7 @@ export function bindThreeDCardGestures(element: HTMLElement, preview: Preview) {
 
   function stop() {
     window.clearTimeout(timer);
+    timer = 0;
     touch = null;
     yaw = 0;
     if (!release) return;
@@ -40,10 +41,16 @@ export function bindThreeDCardGestures(element: HTMLElement, preview: Preview) {
     const clamp = (value: number) => Math.max(-1, Math.min(1, value));
     yaw = clamp((2 * (event.clientX - rect.left)) / rect.width - 1);
     preview.point(yaw, clamp((2 * (event.clientY - rect.top)) / rect.height - 1));
-    if (event.type === 'pointerenter') {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(start, 180);
-    }
+    // A card can mount under the cursor while the list is loading. A move
+    // then arrives without an enter. Do not restart the delay on every move.
+    scheduleHover();
+  }
+  function scheduleHover() {
+    if (timer || release) return;
+    timer = window.setTimeout(() => {
+      timer = 0;
+      start();
+    }, 180);
   }
   function down(event: PointerEvent) {
     suppressClick = false;
@@ -53,6 +60,7 @@ export function bindThreeDCardGestures(element: HTMLElement, preview: Preview) {
       return;
     }
     window.clearTimeout(timer);
+    timer = 0;
     touch = {
       id: event.pointerId,
       x: event.clientX,
@@ -119,6 +127,7 @@ export function bindThreeDCardGestures(element: HTMLElement, preview: Preview) {
     { signal },
   );
   motion.addEventListener('change', stop, { signal });
+  if (card.matches(':hover') && matchMedia('(hover: hover)').matches) scheduleHover();
   return () => {
     listeners.abort();
     stop();
