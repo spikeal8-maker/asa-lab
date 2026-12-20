@@ -110,7 +110,11 @@ export function strictOwnedDocument(
   return boards === 1;
 }
 
-export function ordinaryOwnedContinuation(serialized: unknown, passiveEdits = false): boolean {
+export function ordinaryOwnedContinuation(
+  serialized: unknown,
+  passiveEdits = false,
+  allowSerial = passiveEdits,
+): boolean {
   if (typeof serialized !== 'string') return false;
   try {
     const previous = JSON.parse(serialized) as ArduinoCircuitClockState;
@@ -122,7 +126,7 @@ export function ordinaryOwnedContinuation(serialized: unknown, passiveEdits = fa
           previous.inputs.every(
             (event) =>
               (event.property === 'state' && typeof event.value === 'boolean') ||
-              (event.property === 'serialRx' && typeof event.value === 'string') ||
+              (allowSerial && event.property === 'serialRx' && typeof event.value === 'string') ||
               (event.property === 'wiperPosition' &&
                 typeof event.value === 'number' &&
                 Number.isFinite(event.value)),
@@ -138,8 +142,8 @@ export function ordinaryOwnedContinuation(serialized: unknown, passiveEdits = fa
           runtime &&
           (board.loadedSource === undefined ||
             board.loadedSource === null ||
-            ordinaryOwnedSource(board.loadedSource, passiveEdits)) &&
-          (passiveEdits || !runtime.serial) &&
+            ordinaryOwnedSource(board.loadedSource, allowSerial)) &&
+          (allowSerial || !runtime.serial) &&
           !runtime.servo &&
           !runtime.pulseWait &&
           !runtime.ultrasonicAdapter &&
@@ -239,8 +243,15 @@ export function admitClockRequest(
       rawDisplayElectricalDefinitionIsOriginal();
     // Serial may reuse its request-local electrical layout. Its mutable
     // peripheral definitions and RX state still require the normal interpreter.
+    // A failed edit leaves the previously loaded sketch running. Check
+    // both sources and pending input before retaining any scan data.
     plainProgram =
       scannedDisplay &&
+      (!request.state?.continuation ||
+        ordinaryOwnedContinuation(request.state.continuation.serializedState, true, false)) &&
+      (!request.inputEvents ||
+        (Array.isArray(request.inputEvents) &&
+          !request.inputEvents.some((e) => e?.operation === 'serialRx'))) &&
       document.components.every(
         (c) => c.componentTypeId !== 'arduino-uno' || ordinaryOwnedSource(arduinoSourceFor(c)),
       );
