@@ -226,7 +226,9 @@ async function assignFromUi(
 ): Promise<string> {
   await page.getByRole('button', { name: 'Выдать задание', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Назначить задание' });
-  await dialog.getByLabel('Задание').selectOption({ label: input.title });
+  await dialog
+    .getByRole('combobox', { name: 'Задание', exact: true })
+    .selectOption({ label: input.title });
   if (input.students) {
     await dialog.getByLabel('Выбранные ученики').check();
     for (const student of input.students) await dialog.getByLabel(student).check();

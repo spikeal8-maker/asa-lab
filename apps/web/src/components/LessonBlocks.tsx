@@ -1,5 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import type { LessonBlock } from '../api';
+import { lessonVideoSource } from '../learning/lesson-video';
+import { ExternalLessonVideo, LocalLessonVideo, LessonVideoBlockContext } from './LessonVideo';
 import './lesson-blocks.css';
 
 function visibleBlocks(
@@ -11,7 +13,23 @@ function visibleBlocks(
 }
 
 function isLocalMedia(url: string): boolean {
-  return url.startsWith('/assets/') && !url.includes('..');
+  return (
+    url.startsWith('/assets/') &&
+    !url.includes('..') &&
+    !/%(?:2e|5c|2f)/i.test(url) &&
+    !url.includes('\\')
+  );
+}
+
+function resourceLink(url: string): string | undefined {
+  try {
+    const link = new URL(url, 'https://lesson.invalid');
+    return ['https:', 'http:'].includes(link.protocol) && !link.username && !link.password
+      ? url
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function ExternalMediaLink({
@@ -22,7 +40,7 @@ function ExternalMediaLink({
   readonly label: string;
 }): JSX.Element {
   return (
-    <a className="lesson-file-block" href={url} target="_blank" rel="noreferrer">
+    <a className="lesson-file-block" href={resourceLink(url)} target="_blank" rel="noreferrer">
       <span aria-hidden="true">↗</span>
       <span>
         <strong>{label}</strong>
@@ -35,6 +53,7 @@ function ExternalMediaLink({
 type LocalMedia = Extract<LessonBlock, { type: 'image' | 'video' | 'audio' }>;
 
 function LocalMediaBlock({ block }: { readonly block: LocalMedia }): JSX.Element {
+  const [zoom, setZoom] = useState(false);
   const container = useRef<HTMLElement | null>(null);
   const [state, setState] = useState({ attempt: 0, failed: false });
   const attempt = state.attempt;
@@ -84,6 +103,29 @@ function LocalMediaBlock({ block }: { readonly block: LocalMedia }): JSX.Element
           onLoad={() => setFailed(false)}
         />
         {block.caption ? <figcaption>{block.caption}</figcaption> : null}
+        {!failure ? (
+          <button type="button" className="lesson-image-zoom" onClick={() => setZoom(true)}>
+            Увеличить изображение
+          </button>
+        ) : null}
+        {zoom ? (
+          <dialog
+            ref={(element) => {
+              if (element && !element.open) element.showModal();
+            }}
+            className="lesson-image-dialog"
+            aria-label={block.alt || 'Изображение'}
+            onClose={() => setZoom(false)}
+          >
+            <button
+              type="button"
+              onClick={(event) => event.currentTarget.closest('dialog')?.close()}
+            >
+              Закрыть
+            </button>
+            <img src={block.url} alt={block.alt} />
+          </dialog>
+        ) : null}
         {failure}
       </figure>
     );
@@ -92,9 +134,10 @@ function LocalMediaBlock({ block }: { readonly block: LocalMedia }): JSX.Element
     return (
       <figure className="lesson-media-block" ref={setContainer} tabIndex={-1}>
         {block.title ? <figcaption>{block.title}</figcaption> : null}
-        <video
+        <LocalLessonVideo
           key={attempt}
-          controls
+          blockId={block.id}
+          title={block.title || 'Видео'}
           preload="metadata"
           src={block.url}
           onError={() => setFailed(true)}
@@ -200,6 +243,19 @@ export function LessonBlocks({
         if (block.type === 'divider') {
           return <hr key={block.id} className="lesson-divider-block" />;
         }
+        if (block.type === 'video' || block.type === 'file') {
+          const source = lessonVideoSource(block.url);
+          if (source)
+            return (
+              <ExternalLessonVideo
+                key={JSON.stringify([mediaScopeKey, block.id, block.type, block.url])}
+                blockId={block.id}
+                title={block.type === 'video' ? block.title : block.label}
+                source={source}
+                href={block.url}
+              />
+            );
+        }
         if (block.type === 'image') {
           if (!isLocalMedia(block.url)) {
             return (
@@ -238,11 +294,13 @@ export function LessonBlocks({
               data-testid="lesson-activity-block"
               data-block-id={block.id}
             >
-              {renderActivity ? (
-                renderActivity(block)
-              ) : (
-                <strong className="lesson-activity-placeholder">Практика</strong>
-              )}
+              <LessonVideoBlockContext.Provider value={{ id: block.id, scope: mediaScopeKey }}>
+                {renderActivity ? (
+                  renderActivity(block)
+                ) : (
+                  <strong className="lesson-activity-placeholder">Практика</strong>
+                )}
+              </LessonVideoBlockContext.Provider>
             </section>
           );
         }
@@ -254,7 +312,9 @@ export function LessonBlocks({
               data-testid="lesson-material-block"
               data-block-id={block.id}
             >
-              {renderMaterial ? renderMaterial(block) : <strong>Материал</strong>}
+              <LessonVideoBlockContext.Provider value={{ id: block.id, scope: mediaScopeKey }}>
+                {renderMaterial ? renderMaterial(block) : <strong>Материал</strong>}
+              </LessonVideoBlockContext.Provider>
             </section>
           );
         }
@@ -275,7 +335,7 @@ export function LessonBlocks({
           <a
             key={block.id}
             className="lesson-file-block"
-            href={block.url}
+            href={resourceLink(block.url)}
             target="_blank"
             rel="noreferrer"
           >

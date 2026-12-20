@@ -1,8 +1,9 @@
+import { CourseInsertActions, type CourseSelection } from './CourseInsertActions';
 import { useEffect, useLayoutEffect, useId, useRef, useState, type JSX } from 'react';
 import { createPortal } from 'react-dom';
 import { AuthoredMaterialsPage } from '../pages/AuthoredMaterialsPage';
 import { CourseEditorDialog } from './CourseEditorDialog';
-import { api, type AuthoredActivityLearnerPreview } from '../api';
+import { api, type AuthoredActivityLearnerPreview, type LibraryAssignment } from '../api';
 import { AssignmentView } from './AssignmentView';
 
 /** Resolve a saved pin, including a historical version of an owned practice. */
@@ -87,11 +88,20 @@ function isResponse(kind: string | undefined) {
 
 export function CanonicalPracticePicker({
   value,
+  autoOpen,
+  onSelectMany,
+  selectionLimit,
+  onCancelAutoOpen,
+  initialFile,
+  legacyAssignments,
   onChange,
   onRegisterNestedLeaveGuard,
   allowResponses = false,
   materialOnly = false,
-}: {
+}: CourseSelection & {
+  readonly autoOpen?: 'create' | 'select' | undefined;
+  readonly initialFile?: File | undefined;
+  readonly legacyAssignments?: readonly LibraryAssignment[] | undefined;
   readonly allowResponses?: boolean;
   readonly materialOnly?: boolean;
   readonly onRegisterNestedLeaveGuard?: (id: string, guard: (() => boolean) | null) => void;
@@ -99,14 +109,19 @@ export function CanonicalPracticePicker({
   readonly onChange: (versionId: string, title: string) => void;
 }): JSX.Element {
   const editorId = useId();
+  const shouldCreate = useRef(autoOpen === 'create');
+  const fileRef = useRef(initialFile);
   const sessionRef = useRef(0);
   const [creationSession, setCreationSession] = useState<number | null>(null);
   const creating = creationSession !== null;
-  function endCreation(session: number): void {
+  function endCreation(session: number, discard = false): void {
     if (sessionRef.current !== session) return;
     sessionRef.current += 1;
     registerGuard.current?.(editorId, null);
+    fileRef.current = undefined;
     setCreationSession(null);
+    if (discard && shouldCreate.current && !value) onCancelAutoOpen?.();
+    shouldCreate.current = false;
   }
   const createButtonRef = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -130,16 +145,23 @@ export function CanonicalPracticePicker({
   const authorLeaveGuard = useRef<(() => boolean) | null>(null);
   const registerGuard = useRef(onRegisterNestedLeaveGuard);
   registerGuard.current = onRegisterNestedLeaveGuard;
-  useLayoutEffect(
-    () => () => {
+  function beginCreation(): void {
+    authorLeaveGuard.current = null;
+    registerGuard.current?.(editorId, () => authorLeaveGuard.current?.() ?? false);
+    sessionRef.current += 1;
+    setCreationSession(sessionRef.current);
+  }
+  useLayoutEffect(() => {
+    // Only a newly inserted block may request the editor. Never reopen on edits.
+    if (shouldCreate.current) beginCreation();
+    return () => {
       sessionRef.current += 1;
       registerGuard.current?.(editorId, null);
-    },
-    [editorId],
-  );
+    };
+  }, [editorId]);
   function closeAuthor(): void {
     if (!authorLeaveGuard.current?.()) return;
-    if (creationSession !== null) endCreation(creationSession);
+    if (creationSession !== null) endCreation(creationSession, true);
   }
   const latestChange = useRef(onChange);
   latestChange.current = onChange;
@@ -151,31 +173,7 @@ export function CanonicalPracticePicker({
     };
   }, []);
   const [selecting, setSelecting] = useState(false);
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState('');
-  const [items, setItems] = useState<
-    { id: string; title: string; currentPublishedVersionId: string | null }[] | null
-  >(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    let active = true;
-    void api.authoredActivities().then((result) => {
-      if (!active) return;
-      if (result.ok)
-        setItems(
-          result.data.items.filter(
-            (item) =>
-              (item.kind === 'project' || (allowResponses && isResponse(item.kind))) &&
-              item.currentPublishedVersionId !== null,
-          ),
-        );
-      else setError(result.error.message);
-    });
-    return () => {
-      active = false;
-    };
-  }, [open, allowResponses]);
+  const [open, setOpen] = useState(autoOpen === 'select');
   return (
     <div className={materialOnly ? 'course-material-creator' : 'course-practice-picker'}>
       {creating
@@ -200,8 +198,9 @@ export function CanonicalPracticePicker({
                   courseCreation={{
                     allowResponses,
                     materialOnly,
+                    ...(materialOnly && fileRef.current ? { initialFile: fileRef.current } : {}),
                     onClose: () => {
-                      if (creationSession !== null) endCreation(creationSession);
+                      if (creationSession !== null) endCreation(creationSession, true);
                     },
                     onPublished: async (rootId, versionId) => {
                       if (!mounted.current || creationSession !== sessionRef.current) return;
@@ -247,7 +246,6 @@ export function CanonicalPracticePicker({
                       latestChange.current(versionId, result.data.assignment.title);
                       if (creationSession !== null) endCreation(creationSession);
                       setOpen(false);
-                      setItems(null);
                     },
                   }}
                 />
@@ -268,7 +266,6 @@ export function CanonicalPracticePicker({
             className="btn-secondary"
             onClick={() => {
               setOpen(true);
-              setError(null);
             }}
           >
             {value ? 'Заменить практику' : 'Выбрать практику'}
@@ -279,113 +276,35 @@ export function CanonicalPracticePicker({
         ref={createButtonRef}
         type="button"
         className="btn-primary"
-        onClick={() => {
-          authorLeaveGuard.current = null;
-          registerGuard.current?.(editorId, () => authorLeaveGuard.current?.() ?? false);
-          sessionRef.current += 1;
-          setCreationSession(sessionRef.current);
-        }}
+        onClick={beginCreation}
+        disabled={selecting}
       >
         {materialOnly ? 'Создать материал с вложением' : 'Создать задание для урока'}
       </button>
       {open ? (
-        <div className="course-practice-options" aria-label="Выбор практики">
-          <label>
-            Найти практику
-            <input
-              type="search"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </label>
-          {error ? (
-            <p role="alert">{error}</p>
-          ) : items === null ? (
-            <p role="status">Загружаем практики…</p>
-          ) : (
-            <ul>
-              {items
-                .filter((item) =>
-                  item.title
-                    .toLocaleLowerCase('ru-RU')
-                    .includes(search.trim().toLocaleLowerCase('ru-RU')),
-                )
-                .map((item) => (
-                  <li key={item.id}>
-                    <strong>{item.title}</strong>
-                    <span>Опубликовано</span>
-                    <button
-                      type="button"
-                      disabled={selecting}
-                      aria-label={`Добавить практику «${item.title}»`}
-                      onClick={() => {
-                        setSelecting(true);
-                        void api
-                          .previewAuthoredActivityVersion(item.id, item.currentPublishedVersionId!)
-                          .then(async (result) => {
-                            const modules = await api.listModules();
-                            if (!mounted.current) return;
-                            const essay =
-                              result.ok &&
-                              allowResponses &&
-                              isResponse(result.data.kind) &&
-                              result.data.moduleKey === null;
-                            const supported =
-                              essay ||
-                              (result.ok &&
-                                modules.ok &&
-                                modules.data.items.some(
-                                  (module) =>
-                                    module.moduleKey === result.data.moduleKey &&
-                                    module.creatable &&
-                                    module.learningCapabilities?.assignable === true,
-                                ));
-                            if (
-                              supported &&
-                              result.ok &&
-                              (essay || result.data.moduleKey !== null) &&
-                              result.data.source.kind === 'published' &&
-                              result.data.source.id === item.currentPublishedVersionId
-                            ) {
-                              latestChange.current(
-                                item.currentPublishedVersionId!,
-                                result.data.assignment.title,
-                              );
-                              setOpen(false);
-                            } else
-                              setError(
-                                result.ok
-                                  ? 'Эта опубликованная практика сейчас недоступна для назначения.'
-                                  : result.error.message,
-                              );
-                          })
-                          .catch(() => {
-                            if (mounted.current)
-                              setError('Не удалось проверить практику. Повторите выбор.');
-                          })
-                          .finally(() => {
-                            if (mounted.current) setSelecting(false);
-                          });
-                      }}
-                    >
-                      {'Добавить'}
-                    </button>
-                  </li>
-                ))}
-            </ul>
-          )}
-          {items?.length === 0 ? (
-            <p>Опубликуйте проектное задание, чтобы добавить его в курс.</p>
-          ) : null}
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={selecting}
-            onClick={() => setOpen(false)}
-          >
-            Закрыть выбор практики
-          </button>
-        </div>
+        <CourseInsertActions
+          manual={false}
+          legacyAssignments={legacyAssignments}
+          allowResponses={allowResponses}
+          selectionLimit={selectionLimit}
+          onBusy={setSelecting}
+          onChange={(id, title) => {
+            onChange(id, title);
+            setOpen(false);
+          }}
+          onSelectMany={
+            onSelectMany
+              ? (ids) => {
+                  onSelectMany(ids);
+                  setOpen(false);
+                }
+              : undefined
+          }
+          onClose={() => {
+            setOpen(false);
+            if (autoOpen === 'select' && !value) onCancelAutoOpen?.();
+          }}
+        />
       ) : null}
     </div>
   );

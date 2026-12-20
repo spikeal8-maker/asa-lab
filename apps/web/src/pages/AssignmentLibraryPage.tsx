@@ -18,6 +18,7 @@ import { CLASSROOM_AGE_OPTIONS } from '../components/ClassroomFields';
 import { Dropdown } from '../components/Dropdown';
 import { useSchoolTime } from '../components/school-time';
 import '../components/classroom-assignments.css';
+import './teaching-workspace.css';
 
 /**
  * Банк заданий.
@@ -182,6 +183,7 @@ export function AssignmentLibraryPage({
         ? 'courses'
         : 'materials',
   );
+  const [quick, setQuick] = useState({ show: false, sequence: 0 });
   const [lessonSource, setLessonSource] = useState<LessonSource | null>(null);
   const [createOnOpen, setCreateOnOpen] = useState(
     () =>
@@ -309,8 +311,8 @@ export function AssignmentLibraryPage({
     await reload();
   }
 
-  function selectTab(next: typeof tab, create = false): void {
-    if (tab === next) return;
+  function selectTab(next: typeof tab, create = false, issue = false): void {
+    if (tab === next && !issue) return;
     if (!(leaveGuard.current?.() ?? true)) return;
     if (
       (tab === 'review' || tab === 'courses') &&
@@ -319,6 +321,7 @@ export function AssignmentLibraryPage({
       window.history.replaceState(window.history.state, '', '#/challenges');
     setCopiedCourseId(null);
     setLessonSource(null);
+    setQuick((previous) => ({ show: issue, sequence: previous.sequence + 1 }));
     setCreateOnOpen(create);
     setTab(next);
     setNotice(null);
@@ -341,50 +344,84 @@ export function AssignmentLibraryPage({
     <main id="main-content" className="portal-content" tabIndex={-1}>
       <header className="library-heading">
         <h1>Курсы и задания</h1>
-        {tab === 'bank' ? (
-          <button type="button" className="portal-create-button" onClick={() => setEditing('new')}>
-            Новое задание
-          </button>
-        ) : null}
+        <div className="issue-commands">
+          {canTeach && (
+            <button
+              type="button"
+              className="portal-create-button"
+              onClick={() => selectTab('materials', false, true)}
+            >
+              Выдать задание
+            </button>
+          )}
+          {tab !== 'courses' && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => selectTab('courses', true)}
+            >
+              Создать курс
+            </button>
+          )}
+        </div>
       </header>
+      {tab === 'bank' ? (
+        <button type="button" className="portal-create-button" onClick={() => setEditing('new')}>
+          Новое задание
+        </button>
+      ) : null}
 
-      <nav className="library-tabs asa-system-tabs" aria-label="Разделы курсов и заданий">
-        <button
-          type="button"
-          className={tab === 'materials' ? 'is-active' : undefined}
-          aria-current={tab === 'materials' ? 'page' : undefined}
-          onClick={() => selectTab('materials')}
-        >
-          Задания
-        </button>
-        <button
-          type="button"
-          className={tab === 'courses' ? 'is-active' : undefined}
-          aria-current={tab === 'courses' ? 'page' : undefined}
-          onClick={() => selectTab('courses')}
-        >
-          Курсы
-        </button>
-        {canTeach ? (
+      <nav className="issue-sections" aria-label="Разделы курсов и заданий">
+        <div className="library-tabs asa-system-tabs">
           <button
             type="button"
-            className={tab === 'review' ? 'is-active' : undefined}
-            aria-current={tab === 'review' ? 'page' : undefined}
-            onClick={() => selectTab('review')}
+            className={tab === 'materials' ? 'is-active' : undefined}
+            aria-current={tab === 'materials' ? 'page' : undefined}
+            onClick={() => selectTab('materials')}
           >
-            На проверку
+            Задания
           </button>
-        ) : null}
-        {canTeach ? (
           <button
             type="button"
-            className={tab === 'catalogue' ? 'is-active' : undefined}
-            aria-current={tab === 'catalogue' ? 'page' : undefined}
-            onClick={() => selectTab('catalogue')}
+            className={tab === 'courses' ? 'is-active' : undefined}
+            aria-current={tab === 'courses' ? 'page' : undefined}
+            onClick={() => selectTab('courses')}
           >
-            Библиотека
+            Курсы
           </button>
-        ) : null}
+          {canTeach ? (
+            <button
+              type="button"
+              className={tab === 'review' ? 'is-active' : undefined}
+              aria-current={tab === 'review' ? 'page' : undefined}
+              onClick={() => selectTab('review')}
+            >
+              На проверку
+            </button>
+          ) : null}
+          {canTeach ? (
+            <button
+              type="button"
+              className={tab === 'catalogue' ? 'is-active' : undefined}
+              aria-current={tab === 'catalogue' ? 'page' : undefined}
+              onClick={() => selectTab('catalogue')}
+            >
+              Библиотека
+              <span aria-hidden="true" className="issue-tab-description">
+                коллег
+              </span>
+            </button>
+          ) : null}
+        </div>
+        {canTeach && tab === 'materials' && (
+          <button
+            type="button"
+            className="btn-secondary issue-bank"
+            onClick={() => selectTab('bank')}
+          >
+            Банк заданий
+          </button>
+        )}
       </nav>
 
       {notice ? (
@@ -401,6 +438,8 @@ export function AssignmentLibraryPage({
       {canTeach && tab === 'review' ? <TeacherHomeAttention reviewsOnly /> : null}
       {tab === 'materials' ? (
         <AuthoredMaterialsPage
+          key={quick.sequence}
+          quickIssue={quick.show}
           embedded
           startCreating={createOnOpen}
           onAddToCourse={(source) => {
@@ -429,7 +468,6 @@ export function AssignmentLibraryPage({
         <CataloguePanel
           modules={modules}
           onCreateAssignment={() => selectTab('materials', true)}
-          onCreateCourse={() => selectTab('courses', true)}
           onOpenBank={all.length ? () => selectTab('bank') : undefined}
           onRegisterLeaveGuard={registerLeaveGuard}
           onTaken={(kind, receipt) => {

@@ -1,0 +1,80 @@
+.author-store {
+  width: min(38rem, calc(100vw - 2rem));
+  max-height: 84dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: clamp(1rem, 3vw, 1.5rem);
+  background: var(--surface);
+  color: var(--text);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.author-store::backdrop {
+  background: rgb(18 31 52 / 40%);
+}
+.author-store :is(header, nav, footer, li) {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.author-store header {
+  justify-content: space-between;
+}
+.author-store footer {
+  justify-content: flex-end;
+  margin-top: 1.25rem;
+}
+.author-store :is(ul, h3) {
+  margin: 0;
+  padding: 0;
+}
+.author-store :is(ul, nav) {
+  margin-top: 1rem;
+}
+.author-store li {
+  list-style: none;
+  padding: 0.85rem 0;
+  border-top: 1px solid var(--border);
+}
+.author-store li > div {
+  flex: 1 1 11rem;
+  min-width: 0;
+}
+.author-store time {
+  display: block;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+.btn-secondary.author-store-action {
+  min-height: 2.25rem;
+  padding: 0.4rem 0.7rem;
+  font-size: 0.875rem;
+}
+.author-store-danger,
+.btn-secondary.author-store-danger {
+  color: var(--danger);
+}
+.author-store .btn-primary.author-store-remove,
+.author-store .btn-primary.author-store-remove:hover:not(:disabled) {
+  background: var(--danger);
+}
+.author-store [aria-pressed='true'] {
+  background: var(--primary);
+  color: white;
+}
+@media (max-width: 32rem) {
+  .author-store li > div {
+    flex-basis: 100%;
+  }
+  .author-store .btn-secondary,
+  .author-store .btn-primary {
+    min-height: 44px;
+  }
+}
+.author-store footer .btn-primary {
+  width: auto;
+  margin: 0;
+}

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type JSX } from 'react';
+import { CourseInsertActions, type CourseSelection } from './CourseInsertActions';
+import { useEffect, useState, type JSX } from 'react';
 import { api, type AuthoredActivityLearnerPreview } from '../api';
 import { TaskBlocks } from './TaskBlocks';
 
@@ -57,52 +58,17 @@ export function PinnedManualMaterialPreview({
 
 export function CanonicalManualMaterialPicker({
   value,
+  autoOpen,
+  onSelectMany,
+  selectionLimit,
+  onCancelAutoOpen,
   onChange,
-}: {
+}: CourseSelection & {
+  readonly autoOpen?: 'select' | undefined;
   readonly value: string;
   readonly onChange: (versionId: string) => void;
 }): JSX.Element {
-  const latestChange = useRef(onChange);
-  latestChange.current = onChange;
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState('');
-  const [items, setItems] = useState<Array<{
-    id: string;
-    title: string;
-    versionId: string;
-  }> | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    let active = true;
-    void api.authoredActivities().then((result) => {
-      if (!active) return;
-      if (!result.ok) {
-        setError(result.error.message);
-        return;
-      }
-      setItems(
-        result.data.items
-          .filter((item) => item.kind === 'manual' && item.currentPublishedVersionId !== null)
-          .map((item) => ({
-            id: item.id,
-            title: item.title,
-            versionId: item.currentPublishedVersionId!,
-          })),
-      );
-    });
-    return () => {
-      active = false;
-    };
-  }, [open]);
+  const [open, setOpen] = useState(autoOpen === 'select');
   return (
     <div className="course-manual-material-picker">
       {value ? (
@@ -115,86 +81,31 @@ export function CanonicalManualMaterialPicker({
         className="btn-secondary"
         onClick={() => {
           setOpen(true);
-          setError(null);
         }}
       >
         {value ? 'Заменить материал' : 'Выбрать материал'}
       </button>
       {open ? (
-        <div className="course-practice-options" aria-label="Выбор материала">
-          <label>
-            Найти материал
-            <input
-              type="search"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </label>
-          {error ? (
-            <p role="alert">{error}</p>
-          ) : items === null ? (
-            <p role="status">Загружаем материалы…</p>
-          ) : (
-            <ul>
-              {items
-                .filter((item) =>
-                  item.title
-                    .toLocaleLowerCase('ru-RU')
-                    .includes(search.trim().toLocaleLowerCase('ru-RU')),
-                )
-                .map((item) => (
-                  <li key={item.id}>
-                    <strong>{item.title}</strong>
-                    <span>Опубликовано</span>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      aria-label={`Добавить материал «${item.title}»`}
-                      onClick={() => {
-                        setBusy(true);
-                        void api
-                          .previewAuthoredActivityVersion(item.id, item.versionId)
-                          .then((result) => {
-                            if (!mounted.current) return;
-                            if (
-                              result.ok &&
-                              result.data.source.kind === 'published' &&
-                              result.data.source.id === item.versionId &&
-                              result.data.moduleKey === null
-                            ) {
-                              latestChange.current(item.versionId);
-                              setOpen(false);
-                            } else
-                              setError(
-                                result.ok
-                                  ? 'Материал недоступен для закрепления.'
-                                  : result.error.message,
-                              );
-                          })
-                          .catch(() => {
-                            if (mounted.current) setError('Не удалось проверить материал.');
-                          })
-                          .finally(() => {
-                            if (mounted.current) setBusy(false);
-                          });
-                      }}
-                    >
-                      Добавить
-                    </button>
-                  </li>
-                ))}
-            </ul>
-          )}
-          {items?.length === 0 ? <p>Опубликуйте материал, чтобы добавить его в курс.</p> : null}
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={busy}
-            onClick={() => setOpen(false)}
-          >
-            Закрыть выбор материала
-          </button>
-        </div>
+        <CourseInsertActions
+          manual
+          selectionLimit={selectionLimit}
+          onChange={(id) => {
+            onChange(id);
+            setOpen(false);
+          }}
+          onSelectMany={
+            onSelectMany
+              ? (ids) => {
+                  onSelectMany(ids);
+                  setOpen(false);
+                }
+              : undefined
+          }
+          onClose={() => {
+            setOpen(false);
+            if (autoOpen === 'select' && !value) onCancelAutoOpen?.();
+          }}
+        />
       ) : null}
     </div>
   );

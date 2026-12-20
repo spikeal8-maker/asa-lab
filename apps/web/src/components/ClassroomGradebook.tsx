@@ -1,3 +1,4 @@
+import { JournalReconciliation } from './JournalReconciliation';
 import { onSessionLoggedOut } from '../session-fetch';
 import { ClassroomAssignmentIssuer } from './ClassroomAssignmentIssuer';
 import { QuizQuestionFields } from './QuizQuestionFields';
@@ -24,6 +25,7 @@ import {
   reviewState,
   type ReviewFilter,
 } from '../learning/course-journal';
+import { EssayReview } from './EssayReview';
 import './classroom-gradebook.css';
 import { ManualClassroomJournal } from './ManualClassroomJournal';
 import { useJournalMatrix } from './use-journal-matrix';
@@ -373,12 +375,13 @@ export function ReviewDetail({
                   · {frozen.file.sizeBytes.toLocaleString('ru-RU')} Б
                 </p>
               ) : frozen.kind === 'essay' ? (
-                <p
-                  data-testid="submission-essay-text"
-                  style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
-                >
-                  {frozen.text}
-                </p>
+                <EssayReview
+                  key={attempt.id}
+                  text={frozen.text}
+                  instructions={context.instructions}
+                  classroomId={classroomId}
+                  attemptId={attempt.id}
+                />
               ) : (
                 <>
                   {!pinned && (
@@ -962,6 +965,7 @@ function AssignedClassroomGradebook({
       {exportError && (
         <p role="alert">Не удалось создать файл Excel. Повторите или скачайте CSV.</p>
       )}
+      {showReports && <JournalReconciliation rows={rows} columns={visibleColumns} cells={cells} />}
       {summary.length > 0 && (
         <details className="course-practice-summary">
           <summary>Сводка по практикам · учеников: {summary.length}</summary>

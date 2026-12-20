@@ -237,6 +237,11 @@ describe('Course Builder structure forward upgrade', () => {
         '0365', // 0365_ai_chat_media_options.sql
         '0366', // 0366_ai_media_profile_upgrade.sql
         '0367', // 0367_ai_generation_defaults.sql
+        '0368', // 0368_author_lifecycle.sql
+        '0369', // 0369_self_study_reading.sql
+        '0370', // 0370_lesson_study.sql
+        '0371', // 0371_learning_game_evidence.sql
+        '0372', // 0372_robotics_evidence.sql
       ];
       const pre153 = plan.filter((item) => Number(item.version) <= 152);
       const upgradePlan = plan.filter((item) => Number(item.version) > 152);
@@ -633,6 +638,11 @@ describe('Course Builder structure forward upgrade', () => {
           '0365', // 0365_ai_chat_media_options.sql
           '0366', // 0366_ai_media_profile_upgrade.sql
           '0367', // 0367_ai_generation_defaults.sql
+          '0368', // 0368_author_lifecycle.sql
+          '0369', // 0369_self_study_reading.sql
+          '0370', // 0370_lesson_study.sql
+          '0371', // 0371_learning_game_evidence.sql
+          '0372', // 0372_robotics_evidence.sql
         ]);
         expect(
           await applyIsolatedTestPlan(

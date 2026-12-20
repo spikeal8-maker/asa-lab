@@ -1,0 +1,40 @@
+.journal-reconcile {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 12px 16px;
+  border: 1px solid var(--line, #d3deea);
+  border-radius: 14px;
+}
+.journal-reconcile summary {
+  font-weight: 650;
+  cursor: pointer;
+}
+.journal-reconcile label {
+  display: grid;
+  gap: 6px;
+}
+.journal-reconcile select {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  border: 1px solid var(--line, #ccd5e1);
+  border-radius: 10px;
+  padding: 10px;
+}
+.journal-reconcile progress {
+  width: 100%;
+  accent-color: var(--accent, #2661c5);
+}
+.journal-reconcile ul {
+  padding: 0;
+  margin: 10px 0;
+  max-height: 32vh;
+  overflow: auto;
+}
+.journal-reconcile li {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 10px;
+  padding-block: 10px;
+  border-bottom: 1px solid var(--line, #d3deea);
+}

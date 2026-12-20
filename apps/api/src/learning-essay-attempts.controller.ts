@@ -4,6 +4,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   HttpException,
   Inject,
@@ -94,10 +95,29 @@ export class LearningEssayAttemptsController {
           : operation === 'save'
             ? [actor.principalId, runId, attemptId, expectedRevision, text, requestId]
             : [actor.principalId, runId, attemptId, expectedRevision, requestId];
-    const result = await this.pool.query<{ response: Record<string, unknown> | null }>(
-      functions[operation],
-      parameters,
-    );
+    const result = await this.pool
+      .query<{ response: Record<string, unknown> | null }>(functions[operation], parameters)
+      .catch((problem: unknown) => {
+        if (
+          operation === 'submit' &&
+          problem &&
+          typeof problem === 'object' &&
+          'code' in problem &&
+          problem.code === 'P7R01'
+        ) {
+          throw new HttpException(
+            {
+              error: {
+                code: 'robotics_snapshot_invalid',
+                message:
+                  'Снимок робота не подтверждён для этой попытки. Удалите неверную ссылку из ответа и выберите один сохранённый снимок. Черновик сохранён.',
+              },
+            },
+            409,
+          );
+        }
+        throw problem;
+      });
     const response = result.rows[0]?.response;
     if (!response || response['resultCode'] === 'forbidden')
       reject('learning_work_unavailable', 404);
@@ -113,6 +133,62 @@ export class LearningEssayAttemptsController {
   @Get(':activityRunId')
   read(@Req() request: FastifyRequest, @Param('activityRunId') runId: string) {
     return this.command(request, runId, 'read');
+  }
+
+  private async gameEvidence(request: FastifyRequest, runId: string, matchId: string | null) {
+    if (!UUID.test(runId) || (matchId !== null && !UUID.test(matchId)))
+      reject('validation_error', 400);
+    const seat = await this.seatContext.resolve(request.cookies[STUDENT_SESSION_COOKIE]);
+    const actor = seat ?? (await this.activeContext.resolve(request.cookies[SESSION_COOKIE]));
+    if (!actor) reject('unauthorized', 401);
+    if (!this.pool) reject('database_unavailable', 503);
+    const result = await this.pool.query<{
+      evidence: {
+        items: Array<{
+          id: string;
+          game: string;
+          color: string;
+          finishedAt: string;
+          result: string;
+          notation: string | null;
+        }>;
+      } | null;
+    }>('SELECT learning_essay_game_options($1,$2,$3) AS evidence', [
+      actor.principalId,
+      runId,
+      matchId,
+    ]);
+    const evidence = result.rows[0]?.evidence;
+    if (!evidence) reject('learning_work_unavailable', 404);
+    return evidence;
+  }
+
+  @Get(':activityRunId/games')
+  @Header('Cache-Control', 'private, no-store')
+  async games(@Req() request: FastifyRequest, @Param('activityRunId') runId: string) {
+    return this.gameEvidence(request, runId, null);
+  }
+
+  @Get(':activityRunId/games/:matchId')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('Content-Type', 'text/plain; charset=utf-8')
+  @Header('X-Content-Type-Options', 'nosniff')
+  async gameRecord(
+    @Req() request: FastifyRequest,
+    @Param('activityRunId') runId: string,
+    @Param('matchId') matchId: string,
+  ) {
+    const evidence = await this.gameEvidence(request, runId, matchId);
+    const item = evidence.items[0];
+    if (!item) reject('learning_work_unavailable', 404);
+    return [
+      item.game === 'chess' ? 'Шахматы' : 'Шашки',
+      item.id,
+      item.finishedAt,
+      item.color === 'white' ? 'Белые' : 'Чёрные',
+      item.result,
+      item.notation ?? 'Без ходов',
+    ].join('\n');
   }
 
   @Get(':activityRunId/media/:role/:contentHash')
