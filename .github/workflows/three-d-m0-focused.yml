@@ -16,6 +16,12 @@ on:
       - 'apps/web/vite.config.ts'
       - 'apps/web/tsconfig.json'
       - 'e2e/three-d-m0.spec.ts'
+      - 'e2e/cad-pilot.spec.ts'
+      - 'apps/api/src/cad-*.ts'
+      - 'apps/web/src/creator-portal/cad-*.ts'
+      - 'packages/contracts/src/public-cad-artifact.ts'
+      - 'docker/web/verify-cad.mjs'
+      - 'Dockerfile.web'
       - 'tests/three-d/**'
       - 'tools/run-three-d-benchmark.mjs'
       - 'docs/product/ASA_3D_OPTIMIZATION_EXECUTION_PLAN.md'
@@ -35,6 +41,12 @@ on:
       - 'apps/web/vite.config.ts'
       - 'apps/web/tsconfig.json'
       - 'e2e/three-d-m0.spec.ts'
+      - 'e2e/cad-pilot.spec.ts'
+      - 'apps/api/src/cad-*.ts'
+      - 'apps/web/src/creator-portal/cad-*.ts'
+      - 'packages/contracts/src/public-cad-artifact.ts'
+      - 'docker/web/verify-cad.mjs'
+      - 'Dockerfile.web'
       - 'tests/three-d/**'
       - 'tools/run-three-d-benchmark.mjs'
       - 'docs/product/ASA_3D_OPTIMIZATION_EXECUTION_PLAN.md'
@@ -116,7 +128,10 @@ jobs:
           docker compose -f compose.yaml -f compose.test.yaml --profile test
           build migration api web test-runner
 
-      - name: Start isolated PostgreSQL, migrations, API and web
+      # Keep all original editor tests under the rollback configuration.
+      - name: Start isolated PostgreSQL, migrations, API and web in compatibility mode
+        env:
+          ASA_CAD_ENABLED: '0'
         run: >-
           docker compose -f compose.yaml -f compose.test.yaml --profile test
           up -d --wait --wait-timeout 240 postgres api web
@@ -126,6 +141,34 @@ jobs:
           docker compose -f compose.yaml -f compose.test.yaml --profile test
           run --rm --no-deps test-runner
           pnpm gate:three-d-m0:browser
+
+      # Chromium needs a loopback origin for cross-origin isolation and SharedArrayBuffer.
+      - name: Enable the built-in ASA-CAD editor on the existing test database
+        env:
+          ASA_CAD_ENABLED: '1'
+        run: >-
+          docker compose -f compose.yaml -f compose.test.yaml --profile test
+          up -d --no-deps --wait --wait-timeout 240 api
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '9.15.9'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install the pinned browser test runner
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+
+      - name: Verify ASA-CAD creation, preview, touch, drafts, drawings and assemblies
+        env:
+          ASA_CAD_PILOT_E2E: '1'
+          ASA_E2E_EXTERNAL: 'true'
+          ASA_E2E_BASE_URL: 'http://127.0.0.1:4612'
+        run: pnpm exec playwright test e2e/cad-pilot.spec.ts --workers=1 --timeout=120000
 
       - name: Show isolated stack state
         if: always()

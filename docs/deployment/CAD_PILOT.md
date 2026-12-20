@@ -144,6 +144,13 @@ docker compose @pilot run --rm --no-deps --entrypoint node migration dist/cad-le
 
 ## Проверка и отключение
 
+В GitHub проверка 3D Core Focused запускает первоначальные сценарии 3D M0
+при `ASA_CAD_ENABLED=0`. Затем на той же изолированной базе пересоздаётся
+только API с `ASA_CAD_ENABLED=1` и выполняются сценарии ASA-CAD на
+`127.0.0.1:4612`. Для браузера важен локальный адрес, чтобы на странице
+редактора работала изоляция контекста. Эти настройки относятся к проверке.
+Обычный выпуск запускается сразу с ASA-CAD.
+
 После штатного `pnpm install --frozen-lockfile` и установки Chromium эта
 проверка создаёт свой аккаунт и сохраняет работу только на локальном стенде.
 
@@ -151,7 +158,7 @@ docker compose @pilot run --rm --no-deps --entrypoint node migration dist/cad-le
 $env:ASA_CAD_PILOT_E2E = '1'
 $env:ASA_E2E_EXTERNAL = 'true'
 $env:ASA_E2E_BASE_URL = 'http://127.0.0.1:4612'
-pnpm exec playwright test e2e/cad-pilot.spec.ts --workers=1
+pnpm exec playwright test e2e/cad-pilot.spec.ts --workers=1 --timeout=120000
 ```
 
 Проверить отмену, создание, предпросмотр, сохранение, отказ при конфликте,
