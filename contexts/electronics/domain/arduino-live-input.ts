@@ -1,4 +1,6 @@
 import type { ElectronicsDocument, SchematicComponent } from './document.js';
+import { isArduinoUno } from './arduino-model.js';
+import { ARDUINO_SERIAL_RX_INGRESS_TEXT_LIMIT } from './arduino-serial-runtime.js';
 import type { ArduinoCircuitInputEvent } from './arduino-circuit-scheduler.js';
 import { REGULATED_POWER_SUPPLY_PROFILE } from './models/regulated-power-supply-model.js';
 import {
@@ -9,11 +11,72 @@ import {
   SIGNAL_GENERATOR_MIN_OFFSET_VOLT,
 } from './models/signal-generator-model.js';
 
+export function validInputValue(
+  component: SchematicComponent,
+  event: ArduinoCircuitInputEvent,
+): boolean {
+  return (
+    (event.property === 'state' &&
+      ['button', 'switch'].includes(component.kind) &&
+      typeof event.value === 'boolean') ||
+    (event.property === 'wiperPosition' &&
+      component.kind === 'potentiometer' &&
+      typeof event.value === 'number' &&
+      Number.isFinite(event.value) &&
+      event.value >= 0 &&
+      event.value <= 1) ||
+    (event.property === 'illumination' &&
+      component.kind === 'photoresistor' &&
+      typeof event.value === 'number' &&
+      Number.isFinite(event.value) &&
+      event.value >= 0 &&
+      event.value <= 1) ||
+    (event.property === 'moisturePercent' &&
+      component.componentTypeId === 'soil-moisture-sensor' &&
+      typeof event.value === 'number' &&
+      Number.isFinite(event.value) &&
+      event.value >= 0 &&
+      event.value <= 100) ||
+    (event.property === 'temperatureCelsius' &&
+      component.componentTypeId === 'temperature-sensor' &&
+      typeof event.value === 'number' &&
+      Number.isFinite(event.value) &&
+      event.value >= -40 &&
+      event.value <= 125) ||
+    (event.property === 'motionDetected' &&
+      component.componentTypeId === 'pir-sensor' &&
+      typeof event.value === 'boolean') ||
+    (event.property === 'distanceMeters' &&
+      (component.componentTypeId === 'ultrasonic-sensor' ||
+        component.componentTypeId === 'ultrasonic-hc-sr04') &&
+      typeof event.value === 'number' &&
+      Number.isFinite(event.value) &&
+      event.value >= 0.02 &&
+      event.value <= (component.componentTypeId === 'ultrasonic-hc-sr04' ? 4 : 3)) ||
+    (event.property === 'echoAvailable' &&
+      component.componentTypeId === 'ultrasonic-hc-sr04' &&
+      typeof event.value === 'boolean') ||
+    (event.property === 'serialRx' &&
+      isArduinoUno(component) &&
+      typeof event.value === 'string' &&
+      event.value.length <= ARDUINO_SERIAL_RX_INGRESS_TEXT_LIMIT) ||
+    validLiveControl(component, event)
+  );
+}
+
 export function validLiveControl(
   component: SchematicComponent,
   event: ArduinoCircuitInputEvent,
 ): boolean {
   const { property, value } = event;
+  if (component.componentTypeId === 'dc-motor' || component.componentTypeId === 'gearmotor') {
+    return property === 'shaftLocked'
+      ? typeof value === 'boolean'
+      : property === 'outputLoadTorqueNewtonMeter' &&
+          typeof value === 'number' &&
+          Number.isFinite(value) &&
+          value >= 0;
+  }
   if (component.componentTypeId === 'regulated-power-supply') {
     if (property === 'outputEnabled') return typeof value === 'boolean';
     if (typeof value !== 'number' || !Number.isFinite(value)) return false;

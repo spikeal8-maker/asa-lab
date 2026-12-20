@@ -1,4 +1,5 @@
 import type { ElectronicsDocument } from './document.js';
+import { thermalProfileFor, thermalFailureExcluded } from './models/thermal-transient-model.js';
 import type { CapacitorTransientState } from './models/capacitor-transient-model.js';
 import {
   clockedRcStateIsCompatible,
@@ -34,6 +35,26 @@ export function identicalPhysicalState(left: unknown, right: unknown): boolean {
         ),
     )
   );
+}
+
+/** A restored event-clock checkpoint is sampled only to locate a possible
+ * failure before the next physical barrier, or to feed a light observer.
+ * Use the full epoch, never an untrusted saved load or just the last step. */
+export function cannotFailBeforeBarrier(
+  document: ElectronicsDocument,
+  epochs: ReadonlyMap<string, ArduinoThermalEpoch>,
+  until: number,
+): boolean {
+  for (const epoch of epochs.values()) {
+    const component = document.components.find((c) => c.id === epoch.componentId);
+    const profile = component && thermalProfileFor(component);
+    if (
+      !profile ||
+      !thermalFailureExcluded(profile, epoch, (until - epoch.atMicroseconds) / 1_000_000)
+    )
+      return false;
+  }
+  return true;
 }
 
 export function invalidClockThermalEpoch(

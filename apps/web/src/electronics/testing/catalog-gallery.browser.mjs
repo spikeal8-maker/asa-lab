@@ -86,7 +86,12 @@ const ui = await bundle({
  };
  const root=createRoot(document.getElementById('app'));
  let instance=0;
- window.openCase=id=>root.render(<SchematicEditor key={++instance} projectId={id} user={{id:'owner',email:'',displayName:'Owner'}} onBack={()=>{}}/>);
+ window.openCase=id=>{
+   // Two consecutive parts can share the same scene. Its old controller must not
+   // satisfy the ready check while React is still mounting the next instance.
+   window.wb=undefined;
+   root.render(<SchematicEditor key={++instance} projectId={id} user={{id:'owner',email:'',displayName:'Owner'}} onBack={()=>{}}/>);
+ };
  `,
   },
   plugins: [
@@ -358,7 +363,10 @@ async function capture(page, s, width) {
   return frame;
 }
 try {
-  if (process.argv.includes('--assemblies')) {
+  if (process.argv.includes('--inspectors')) {
+    const { checkInspectors } = await import('./inspector.browser.mjs');
+    await checkInspectors({ open, out, catalog });
+  } else if (process.argv.includes('--assemblies')) {
     const { checkAssemblies } = await import('./assemblies.browser.mjs');
     await checkAssemblies({ open, out });
   } else if (process.argv.includes('--visual')) {

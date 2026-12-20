@@ -1,4 +1,11 @@
 import { applyThermalObservations } from './models/thermal-observation.js';
+import {
+  createPassiveScanReader as passiveReader,
+  scanPointKey,
+  nextThermalEntry,
+  compileThermalColumns,
+  type ArduinoThermalColumn,
+} from './passive-scan.js';
 import { withDiagnosticAnchors } from './diagnostic-anchors.js';
 import {
   terminalsForComponent,
@@ -2955,6 +2962,10 @@ export function solveRcCircuitWithHeldArduinoAndExternalShaft(
   return { frame, accepted };
 }
 
+export function createPassiveScanReader() {
+  return passiveReader(TRANSIENT_TARGET_STEP_MS);
+}
+
 function solveCircuitStep(
   document: ElectronicsDocument,
   options: InternalSolveOptions = {},
@@ -2968,13 +2979,8 @@ function solveCircuitStep(
   if (!points || snapshots?.size !== 1 || options.failedComponentIds?.size)
     return solveElectricalStep(document, options, preparation);
   const snapshot = snapshots.values().next().value!;
-  if (snapshot.diagnostics.length || snapshot.tones.size || snapshot.state.servo)
-    return solveElectricalStep(document, options, preparation);
-  const key = JSON.stringify([
-    [...snapshot.pinModes],
-    [...snapshot.outputs],
-    options.bjtPreviousRegionById,
-  ]);
+  const key = scanPointKey(snapshot, options.bjtPreviousRegionById);
+  if (!key) return solveElectricalStep(document, options, preparation);
   const cached = points.get(key);
   if (cached)
     return {
@@ -3456,6 +3462,15 @@ function solveElectricalStep(
     if (first === undefined) continue;
     for (const node of nodes.slice(1)) joinIsland(first, node);
   }
+  const physicalNodeIndex = (component: SchematicComponent, terminal: Terminal): number =>
+    (preparation
+      ? preparation.terminalNodes.get(component.id)?.get(terminal)
+      : netlist.nodeOf.get(terminalKey(component.id, terminal))) as number;
+  // A driven Echo/SIG shares the reference of the rail it switches to, even
+  // with no external wire. High-impedance pins have no branch and stay separate.
+  for (const { component, terminal, rail } of ultrasonicBranches) {
+    joinIsland(physicalNodeIndex(component, terminal), physicalNodeIndex(component, rail));
+  }
   const referenceByIsland = new Map<number, number>();
   for (const source of sources) {
     const negative = netlist.nodeOf.get(
@@ -3678,10 +3693,6 @@ function solveElectricalStep(
   let finalMatrix: number[][] | null = null;
   let finalRhs: number[] | null = null;
   const maxIterations = document.simulation.maxIterations;
-  const physicalNodeIndex = (component: SchematicComponent, terminal: Terminal): number =>
-    (preparation
-      ? preparation.terminalNodes.get(component.id)?.get(terminal)
-      : netlist.nodeOf.get(terminalKey(component.id, terminal))) as number;
   const voltageFrom = (values: number[], node: number): number =>
     referenceNodes.has(node) ? 0 : (values[nodeVariables.get(node) as number] as number);
   const l298nDriveContext = {
@@ -5440,13 +5451,18 @@ function solveElectricalStep(
       });
     }
     if (result.motorOperatingMode === 'stalled') {
+      const overloaded =
+        motor.stateProperties?.['shaftLocked'] !== true &&
+        (result.outputLoadTorqueNewtonMeter ?? 0) > 0;
+      const cause = overloaded ? 'нагрузка удерживает вал' : 'вал заблокирован';
       diagnostics.push({
         code: 'motor_stalled',
         severity: 'warning',
-        message: `${motor.name ?? motor.id}: вал заблокирован, ток ${(Math.abs(result.current) * 1_000).toFixed(0)} мА нагревает обмотку.`,
+        message: `${motor.name ?? motor.id}: ${cause}, ток ${(Math.abs(result.current) * 1_000).toFixed(0)} мА нагревает обмотку.`,
         componentIds: [motor.id],
-        suggestedAction:
-          'Освободите вал или наблюдайте рассчитанный нагрев в техническом состоянии.',
+        suggestedAction: overloaded
+          ? 'Уменьшите нагрузку на вал и проверьте обороты.'
+          : 'Освободите вал или наблюдайте рассчитанный нагрев в техническом состоянии.',
       });
     }
   }
@@ -5873,24 +5889,6 @@ function solveElectricalStep(
   };
 }
 
-function nextThermalEntry(
-  previous: ThermalTransientStateEntry,
-  observation: Pick<
-    ReturnType<typeof advanceThermalState>,
-    'temperatureCelsius' | 'loadRatio' | 'accumulatedDamage' | 'failed'
-  >,
-): ThermalTransientStateEntry {
-  return {
-    ...previous,
-    temperatureCelsius: observation.temperatureCelsius,
-    loadRatio: observation.loadRatio,
-    accumulatedDamage: observation.failed
-      ? Math.max(1, observation.accumulatedDamage)
-      : observation.accumulatedDamage,
-    failureMode: observation.failed ? 'open' : 'none',
-  };
-}
-
 /** A synchronous, request-local observation for the clock and its independent quality check. */
 export interface ArduinoElectricalCheckpoint {
   readonly components: readonly ComponentResult[];
@@ -5940,12 +5938,6 @@ export function takeArduinoElectricalCheckpoint(
   checkpointFrames.delete(handle);
   return entry.frame;
 }
-interface ArduinoThermalColumn {
-  readonly componentId: string;
-  readonly profile: NonNullable<ReturnType<typeof thermalProfileFor>>;
-  readonly profileKey: string;
-  readonly observation: ComponentResult;
-}
 
 interface ArduinoElectricalColumns {
   readonly components: readonly ComponentResult[];
@@ -5962,20 +5954,8 @@ function compileArduinoElectricalColumns(
       Object.freeze({ ...fields, ...indicators }),
     ),
   );
-  const byId = new Map(components.map((component) => [component.componentId, component]));
-  const thermal: ArduinoThermalColumn[] = [];
-  for (const component of preparation.orderedThermalComponents) {
-    const profile = thermalProfileFor(component);
-    const observation = byId.get(component.id);
-    if (!profile || !observation) return undefined;
-    thermal.push({
-      componentId: component.id,
-      profile,
-      profileKey: thermalProfileKey(component, profile),
-      observation,
-    });
-  }
-  return { components, thermal };
+  const thermal = compileThermalColumns(components, preparation);
+  return thermal && { components, thermal };
 }
 
 // Only this canonical pure observer may run speculatively. A changed model, accessor, or
