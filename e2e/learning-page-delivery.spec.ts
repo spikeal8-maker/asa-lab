@@ -26,7 +26,7 @@ const html = '<h2>Датчик света</h2><p>Чем больше значе�
 const answer = 'У окна освещённость выше в три раза. 600 / 200 = 3.';
 
 test.use({ actionTimeout: 12000, viewport: desktop });
-test.beforeEach(async () => {
+async function prepareTeacher() {
   test.setTimeout(180000);
   const pool = e2eAdminPool();
   try {
@@ -34,36 +34,34 @@ test.beforeEach(async () => {
   } finally {
     await pool.end();
   }
-});
+}
 
 async function checkLayout(page: Page, name: string, ...targets: Locator[]) {
   for (const size of [desktop, mobile]) {
-    await test.step(name + (size.width === 390 ? ' · 390' : ' · desktop 1440'), async () => {
-      await page.setViewportSize(size);
-      for (const target of targets) {
-        await expect(target).toBeVisible();
-        await expect
-          .poll(() =>
-            target.evaluate((element) => {
-              const box = element.getBoundingClientRect();
-              return (
-                box.left >= -1 &&
-                box.right <= innerWidth + 1 &&
-                document.documentElement.scrollWidth <= innerWidth + 1
-              );
-            }),
-          )
-          .toBe(true);
-      }
-      if (evidence) {
-        await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-        await page.screenshot({
-          path: join(evidence, name + (size.width === 390 ? '-390.png' : '-desktop-1440.png')),
-          animations: 'disabled',
-          fullPage: true,
-        });
-      }
-    });
+    await page.setViewportSize(size);
+    for (const target of targets) {
+      await expect(target).toBeVisible();
+      await expect
+        .poll(() =>
+          target.evaluate((element) => {
+            const box = element.getBoundingClientRect();
+            return (
+              box.left >= -1 &&
+              box.right <= innerWidth + 1 &&
+              document.documentElement.scrollWidth <= innerWidth + 1
+            );
+          }),
+        )
+        .toBe(true);
+    }
+    if (evidence) {
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      await page.screenshot({
+        path: join(evidence, name + (size.width === 390 ? '-390.png' : '-desktop-1440.png')),
+        animations: 'disabled',
+        fullPage: true,
+      });
+    }
   }
   await page.setViewportSize(desktop);
 }
@@ -279,6 +277,7 @@ test('Курсы и задания · письменная работа дост
     body: 'Рассмотрите диаграмму. Во сколько раз различаются показания? Объясните расчёт.',
     classroom: 'Робототехника · 7А',
   };
+  await prepareTeacher();
   const joinCode = await createClassWithStudents(page, work.classroom, [
     { label: 'Вера', handle: 'excluded' },
     { label: 'Олег', handle: 'assigned' },
@@ -335,6 +334,7 @@ test('Курсы и задания · материал без ответа и о
     body: 'Прочитайте памятку и сравните показания у окна и у стены.',
     classroom: 'Лаборатория · 7Б',
   };
+  await prepareTeacher();
   const joinCode = await createClassWithStudents(page, reading.classroom, [
     { label: 'Ирина', handle: 'reader' },
   ]);
