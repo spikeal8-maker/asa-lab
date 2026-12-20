@@ -167,6 +167,12 @@ function SeatManualMaterial({
   );
 }
 
+function courseProgressLabel(count: number, total: number) {
+  if (!total) return 'Нет обязательных занятий';
+  const unit = total % 10 === 1 && total % 100 !== 11 ? 'урока' : 'уроков';
+  return `Пройдено ${count} из ${total} ${unit}`;
+}
+
 function lessonSummary(lesson: SeatCourseRunLesson) {
   if (lessonExcused(lesson)) return 'Освобождение';
   if (lessonComplete(lesson)) return 'Пройдено';
@@ -540,9 +546,7 @@ export function SeatCourses({
             </span>
             <h2>{openRun.title}</h2>
             <p>
-              {completion.total
-                ? `Пройдено ${completedLessonCount} из ${completion.total} уроков`
-                : 'Нет обязательных занятий'}
+              {courseProgressLabel(completedLessonCount, completion.total)}
               {completion.excused > 0 ? ` · освобождено: ${completion.excused}` : ''}
               {openRun.dueAt ? ` · до ${time.longDateTime(openRun.dueAt)}` : ' · без общего срока'}
             </p>
@@ -707,7 +711,7 @@ export function SeatCourses({
             aria-label={openLesson.title}
           >
             <LessonStudyTracker
-              disabled={openRun.status==='closed'}
+              disabled={openRun.status === 'closed'}
               key={JSON.stringify([openRun.id, openLesson.id])}
               courseRunId={openRun.id}
               lessonId={openLesson.id}
@@ -948,7 +952,9 @@ export function SeatCourses({
                                   : 'Сдать'}
                             </button>
                           </>
-                        ) : (
+                        ) : canonicalSubmissionLocked(activityAssignment.canonicalState) ||
+                          occurrence.requirement === 'excused' ||
+                          occurrence.requirement === 'not_assigned' ? null : (
                           <>
                             {occurrence.workOriginAmbiguous ? (
                               <p className="account-hint" role="status">
@@ -1056,7 +1062,9 @@ export function SeatCourses({
                               : 'Сдать'}
                         </button>
                       </>
-                    ) : assignment.courseStartAllowed ? (
+                    ) : canonicalSubmissionLocked(
+                        assignment.canonicalState,
+                      ) ? null : assignment.courseStartAllowed ? (
                       <button
                         type="button"
                         className="portal-create-button"
@@ -1093,33 +1101,35 @@ export function SeatCourses({
                   </button>
                 </div>
               )}
-              <nav className="seat-course-step-nav" aria-label="Переход между уроками">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={openLessonIndex <= 0}
-                  onClick={() => {
-                    const previous = lessons[openLessonIndex - 1];
-                    if (previous) selectLesson(openRun, previous.id);
-                  }}
-                >
-                  ← Назад
-                </button>
-                <span>
-                  {openLessonIndex + 1} из {lessons.length}
-                </span>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={openLessonIndex < 0 || openLessonIndex >= lessons.length - 1}
-                  onClick={() => {
-                    const following = lessons[openLessonIndex + 1];
-                    if (following) selectLesson(openRun, following.id);
-                  }}
-                >
-                  Далее →
-                </button>
-              </nav>
+              {lessons.length > 1 ? (
+                <nav className="seat-course-step-nav" aria-label="Переход между уроками">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={openLessonIndex <= 0}
+                    onClick={() => {
+                      const previous = lessons[openLessonIndex - 1];
+                      if (previous) selectLesson(openRun, previous.id);
+                    }}
+                  >
+                    ← Назад
+                  </button>
+                  <span>
+                    {openLessonIndex + 1} из {lessons.length}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={openLessonIndex < 0 || openLessonIndex >= lessons.length - 1}
+                    onClick={() => {
+                      const following = lessons[openLessonIndex + 1];
+                      if (following) selectLesson(openRun, following.id);
+                    }}
+                  >
+                    Далее →
+                  </button>
+                </nav>
+              ) : null}
             </LessonStudyTracker>
           </article>
         </div>
@@ -1164,9 +1174,7 @@ export function SeatCourses({
                   </small>
                   <strong>{run.title}</strong>
                   <small>
-                    {completion.total
-                      ? `Пройдено ${completed} из ${completion.total} уроков`
-                      : 'Нет обязательных занятий'}
+                    {courseProgressLabel(completed, completion.total)}
                     {completion.excused > 0 ? ` · освобождено: ${completion.excused}` : ''}
                     {assignments.total > 0
                       ? ` · практика ${assignments.completed}/${assignments.total}`

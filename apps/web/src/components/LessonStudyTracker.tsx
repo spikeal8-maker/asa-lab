@@ -133,11 +133,13 @@ export function LessonStudyTracker({
       <LessonVideoResumeContext.Provider value={positions}>
         {children}
       </LessonVideoResumeContext.Provider>
-      {!disabled && <small role={offline ? 'status' : undefined}>
-        {offline
-          ? 'Нет подтверждения сохранения времени. Повторим при восстановлении связи.'
-          : 'Преподавателю видны открытие, активное время и доступные данные плеера. Чтение отмечается отдельно.'}
-      </small>}
+      {!disabled && (
+        <small role={offline ? 'status' : undefined}>
+          {offline
+            ? 'Нет подтверждения сохранения времени. Повторим при восстановлении связи.'
+            : 'Преподавателю видны открытие, активное время и доступные данные плеера. Чтение отмечается отдельно.'}
+        </small>
+      )}
     </div>
   );
 }

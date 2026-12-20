@@ -83,7 +83,7 @@ export function GameEvidence({
   const attached = matches.filter((item) => links.has(item.href));
   const chosen = matches.filter((item) => !links.has(item.href) && selected.includes(item.id));
   const additions = chosen.map((item) => item.href).join('\n');
-  const next = [answer, additions].filter(Boolean).join('\n');
+  const next = [answer, additions].filter(Boolean).join('\n') + (additions ? '\n' : '');
   const count = attached.length + chosen.length;
   return (
     <section className="game-evidence" aria-label="Мои сетевые партии">

@@ -451,9 +451,9 @@ function LearningOverview({
   };
   const metricItems = (
     [
-      ['assignments', 'Выдано заданий', data.assignments],
+      ['assignments', 'Задания', data.assignments],
       ['courses', 'Курсы', data.courses],
-      ['results', 'Опубликовано результатов', data.results],
+      ['results', 'Результаты', data.results],
     ] as const
   ).filter(([, , items]) => (items?.length ?? 0) > 0);
   const hasAssignments = (data.assignments?.length ?? 0) > 0;

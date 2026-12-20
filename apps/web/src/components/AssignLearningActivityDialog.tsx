@@ -13,6 +13,7 @@ import {
   blankTask,
   createQuickPublication,
   responseNames,
+  taskDraft,
   validTask,
 } from '../learning/teacher-quick-issue';
 import { publishStudyMaterial } from '../learning/study-material';
@@ -281,19 +282,24 @@ export function AssignLearningActivityDialog({
           </button>
         </header>
         {prepared ? null : (
-          <div
-            className="classroom-assignment-issue"
-            hidden={!!(task.title || task.instructions) || locked}
-          >
+          <div className="classroom-assignment-issue" hidden={locked}>
             <button
               type="button"
               className="btn-secondary"
-              onClick={() => onCreate(undefined, undefined, choices)}
+              onClick={() =>
+                onCreate(
+                  undefined,
+                  task.title || task.instructions
+                    ? taskDraft(task, task.kind === 'study' ? 'essay' : task.kind)
+                    : undefined,
+                  choices,
+                )
+              }
               disabled={busy || locked}
             >
-              Создать новое задание
+              Создать новое задание<span aria-hidden="true"> · редактор</span>
             </button>
-            {drafts.length > 0 ? (
+            {drafts.length > 0 && !task.title && !task.instructions ? (
               <details>
                 <summary>Продолжить черновик</summary>
                 <label className="learning-assign-field">
@@ -476,7 +482,9 @@ export function AssignLearningActivityDialog({
                       : quick
                         ? study
                           ? 'Выдать материал'
-                          : 'Выдать классу'
+                          : audienceType === 'whole_class'
+                            ? 'Выдать классу'
+                            : 'Выдать выбранным'
                         : 'Назначить'}
               </button>
             </footer>

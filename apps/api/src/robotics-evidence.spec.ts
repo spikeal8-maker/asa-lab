@@ -4,6 +4,7 @@ import type pg from 'pg';
 import type { FastifyRequest } from 'fastify';
 import type { AccountDirectoryPort, ActiveContextUseCase } from '@asa-lab/identity';
 import { createInitialRoboticsProject } from '@asa-lab/robotics/document';
+import { LearningEssayAttemptsController } from './learning-essay-attempts.controller.js';
 import { RoboticsEvidenceController } from './robotics-evidence.controller.js';
 import type { SeatContextUseCase } from './seat-context.js';
 import { createApiModuleRegistry } from './module-registry.js';
@@ -80,4 +81,41 @@ it('rejects client-supplied evidence, an unsupported source and an absent teachi
     controller.attach(request, run, attempt, { projectId: project, revision: 3 }),
   ).rejects.toMatchObject({ status: 409 });
   expect(query).toHaveBeenCalledTimes(1);
+});
+
+it('returns a recoverable 409 on a rejected submission without swallowing unrelated database errors', async () => {
+  const query = vi
+    .fn()
+    .mockRejectedValueOnce({ code: 'P7R01' })
+    .mockRejectedValueOnce({ code: 'other' });
+  const controller = new LearningEssayAttemptsController(
+    { query } as unknown as pg.Pool,
+    {} as ActiveContextUseCase,
+    { resolve: async () => ({ principalId: principal }) } as unknown as SeatContextUseCase,
+  );
+  const body = { attemptId: attempt, expectedRevision: 2, requestId: randomUUID() };
+  await expect(controller.submit(request, run, body)).rejects.toMatchObject({
+    status: 409,
+    response: {
+      error: {
+        code: 'robotics_snapshot_invalid',
+        message: expect.stringContaining('Черновик сохранён'),
+      },
+    },
+  });
+  await expect(controller.submit(request, run, body)).rejects.toMatchObject({ code: 'other' });
+});
+it('explains the snapshot limit without removing another tab’s selection', async () => {
+  const { controller, query } = setup();
+  query
+    .mockResolvedValueOnce({
+      rows: [{ document_json: createInitialRoboticsProject(), source_hash: Buffer.alloc(32) }],
+    })
+    .mockRejectedValueOnce({ code: 'P7R02' });
+  await expect(
+    controller.attach(request, run, attempt, { projectId: project, revision: 1 }),
+  ).rejects.toMatchObject({
+    status: 409,
+    response: { error: { message: expect.stringContaining('четыре снимка') } },
+  });
 });

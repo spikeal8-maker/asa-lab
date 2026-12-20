@@ -57,7 +57,7 @@ it('attaches distinct matches without rewriting an existing answer or resubmitti
     (button) => button.textContent === 'Приложить партии',
   )!;
   await act(async () => attach.click());
-  expect(onChange).toHaveBeenCalledWith([answer, items[1].href, items[2].href].join('\n'));
+  expect(onChange).toHaveBeenCalledWith([answer, items[1].href, items[2].href, ''].join('\n'));
   expect(read).toHaveBeenCalledTimes(1);
 });
 

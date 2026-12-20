@@ -32,22 +32,18 @@ it('attaches only a selected server revision and refuses to display an unverifie
     vi.spyOn(roboticsEvidence, 'list').mockResolvedValue({
       ok: true,
       status: 200,
-      data: { items: [item] },
+      data: { items: [item], snapshots: [{ snapshotId: next, title: item.title, revision: 2 }] },
     });
-    const attach = vi
-      .spyOn(roboticsEvidence, 'attach')
-      .mockResolvedValue({
-        ok: true,
-        status: 201,
-        data: { snapshotId: snapshot, title: item.title, revision: item.revision },
-      });
-    const review = vi
-      .spyOn(roboticsEvidence, 'review')
-      .mockResolvedValue({
-        ok: false,
-        status: 404,
-        error: { code: 'not_found', message: 'Недоступно' },
-      });
+    const attach = vi.spyOn(roboticsEvidence, 'attach').mockResolvedValue({
+      ok: true,
+      status: 201,
+      data: { snapshotId: snapshot, title: item.title, revision: item.revision },
+    });
+    const review = vi.spyOn(roboticsEvidence, 'review').mockResolvedValue({
+      ok: false,
+      status: 404,
+      error: { code: 'not_found', message: 'Недоступно' },
+    });
     const onChange = vi.fn();
     await act(async () =>
       root.render(
@@ -72,6 +68,14 @@ it('attaches only a selected server revision and refuses to display an unverifie
     expect(attach).toHaveBeenCalledWith('run', 'attempt', item);
     const text = withRobotSnapshot('Вывод', snapshot);
     expect(onChange).toHaveBeenCalledWith(text);
+    expect(host.querySelector('summary')?.textContent).toContain('2 из 4');
+    await act(async () =>
+      [...host.querySelectorAll('details button')]
+        .find((el) => el.textContent?.includes('Версия 2'))!
+        .click(),
+    );
+    expect(onChange).toHaveBeenLastCalledWith(withRobotSnapshot('Вывод', next));
+    expect(attach).toHaveBeenCalledTimes(1);
     await act(async () =>
       root.render(
         createElement(ReviewedRoboticsEvidence, {

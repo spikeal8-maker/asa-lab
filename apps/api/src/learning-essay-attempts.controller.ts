@@ -95,10 +95,29 @@ export class LearningEssayAttemptsController {
           : operation === 'save'
             ? [actor.principalId, runId, attemptId, expectedRevision, text, requestId]
             : [actor.principalId, runId, attemptId, expectedRevision, requestId];
-    const result = await this.pool.query<{ response: Record<string, unknown> | null }>(
-      functions[operation],
-      parameters,
-    );
+    const result = await this.pool
+      .query<{ response: Record<string, unknown> | null }>(functions[operation], parameters)
+      .catch((problem: unknown) => {
+        if (
+          operation === 'submit' &&
+          problem &&
+          typeof problem === 'object' &&
+          'code' in problem &&
+          problem.code === 'P7R01'
+        ) {
+          throw new HttpException(
+            {
+              error: {
+                code: 'robotics_snapshot_invalid',
+                message:
+                  'Снимок робота не подтверждён для этой попытки. Удалите неверную ссылку из ответа и выберите один сохранённый снимок. Черновик сохранён.',
+              },
+            },
+            409,
+          );
+        }
+        throw problem;
+      });
     const response = result.rows[0]?.response;
     if (!response || response['resultCode'] === 'forbidden')
       reject('learning_work_unavailable', 404);

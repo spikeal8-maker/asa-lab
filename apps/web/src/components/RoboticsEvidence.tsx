@@ -7,6 +7,7 @@ import {
   withRobotSnapshot,
   type RobotChoice,
   type RobotReview,
+  type RobotSnapshot,
 } from '../learning/robotics-evidence';
 import './robotics-evidence.css';
 
@@ -26,6 +27,7 @@ export function RoboticsEvidence({
   readonly onChange: (next: string) => void;
 }) {
   const [items, setItems] = useState<RobotChoice[]>([]);
+  const [snapshots, setSnapshots] = useState<RobotSnapshot[]>([]);
   const [selected, setSelected] = useState('');
   const [reload, setReload] = useState(0);
   const [pending, setPending] = useState(false);
@@ -57,6 +59,7 @@ export function RoboticsEvidence({
       }
       const projects = result.data.items;
       setItems(projects);
+      setSnapshots(result.data.snapshots ?? []);
       setSelected((id) =>
         projects.some((project) => project.id === id) ? id : (projects[0]?.id ?? ''),
       );
@@ -102,7 +105,15 @@ export function RoboticsEvidence({
       setError(result.error.message || 'Не удалось прикрепить снимок.');
       return;
     }
-    const next = withRobotSnapshot(current.current.answer, result.data.snapshotId);
+    setSnapshots((previous) => [
+      result.data,
+      ...previous.filter((s) => s.snapshotId !== result.data.snapshotId),
+    ]);
+    choose(result.data);
+  }
+  function choose(snapshot: RobotSnapshot) {
+    setError('');
+    const next = withRobotSnapshot(current.current.answer, snapshot.snapshotId);
     if (current.current.disabled || next.length > 40000) {
       setError('Проверьте доступ к редактированию и длину ответа. Повторите прикрепление.');
       return;
@@ -110,9 +121,9 @@ export function RoboticsEvidence({
     current.current.onChange(next);
     setStatus(
       'В ответ добавлен снимок «' +
-        result.data.title +
+        snapshot.title +
         '», версия ' +
-        result.data.revision +
+        snapshot.revision +
         '. Отправьте ответ преподавателю.',
     );
   }
@@ -190,6 +201,24 @@ export function RoboticsEvidence({
           </button>
         ) : null}
       </div>
+      {snapshots.length ? (
+        <details>
+          <summary>Снимки этой попытки · {snapshots.length} из 4</summary>
+          <p>В работу войдёт только выбранный снимок. После сдачи остальные будут удалены.</p>
+          {snapshots.map((snapshot) => (
+            <button
+              key={snapshot.snapshotId}
+              type="button"
+              className="btn-secondary"
+              disabled={busy || snapshot.snapshotId === linked}
+              onClick={() => choose(snapshot)}
+            >
+              {snapshot.snapshotId === linked ? 'Выбран' : 'Выбрать'} · {snapshot.title} · Версия{' '}
+              {snapshot.revision}
+            </button>
+          ))}
+        </details>
+      ) : null}
       {error ? <p role="alert">{error}</p> : null}
       {pending || status ? <p role="status">{pending ? 'Загрузка…' : status}</p> : null}
     </section>

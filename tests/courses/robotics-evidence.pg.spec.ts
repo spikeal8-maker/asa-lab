@@ -196,35 +196,93 @@ it('binds a server snapshot to the exact submitted answer and never grades or pu
   const id = first[0].snapshot_id;
   expect(await review(id)).toEqual([]);
   const text = 'Робот прошёл до метки.\n[Робот ASA Lab · ' + id + ']';
-  async function submit(who: string, target: string) {
+  async function save(who: string, target: string, revision: number, body: string) {
     const saved = (
-      await app.query('SELECT learning_essay_draft_save($1,$2,$3,0,$4,$5) AS response', [
+      await app.query('SELECT learning_essay_draft_save($1,$2,$3,$4,$5,$6) AS response', [
         who,
         run,
         target,
-        text,
+        revision,
+        body,
         randomUUID(),
       ])
     ).rows[0].response;
     expect(saved.resultCode).toBe('ok');
-    const sent = (
-      await app.query('SELECT learning_essay_submission_create($1,$2,$3,1,$4) AS response', [
+  }
+  const submit = async (who: string, target: string, revision: number) =>
+    (
+      await app.query('SELECT learning_essay_submission_create($1,$2,$3,$4,$5) AS response', [
         who,
         run,
         target,
+        revision,
         randomUUID(),
       ])
     ).rows[0].response;
-    expect(sent.resultCode).toBe('ok');
+  const pending = async (who: string) =>
+    (await app.query('SELECT * FROM learning_robotics_pending($1,$2,$3)', [who, run, attempt]))
+      .rows;
+
+  // The second learner cannot borrow the original receipt. A rejected
+  // submission leaves both the attempt and the latest draft editable.
+  const invalid = [text, '[Робот ASA Lab · ' + randomUUID() + ']', '[Робот ASA Lab · ошибка]'];
+  for (const [revision, body] of invalid.entries()) {
+    await save(other, otherAttempt, revision, body);
+    await expect(submit(other, otherAttempt, revision + 1)).rejects.toMatchObject({
+      code: 'P7R01',
+    });
+    expect(
+      (await admin.query('SELECT state FROM learning_attempts WHERE id=$1', [otherAttempt])).rows[0]
+        .state,
+    ).toBe('in_progress');
+    expect(
+      (
+        await admin.query('SELECT response_text FROM learning_essay_drafts WHERE attempt_id=$1', [
+          otherAttempt,
+        ])
+      ).rows[0].response_text,
+    ).toBe(body);
   }
-  await submit(other, otherAttempt);
+  await save(other, otherAttempt, invalid.length, 'Письменное объяснение без снимка');
+  expect((await submit(other, otherAttempt, invalid.length + 1)).resultCode).toBe('ok');
   expect(await review(id, account, classroom, otherAttempt)).toEqual([]);
-  await submit(actor, attempt);
+
+  // Tab A has not saved its answer. Tab B attaches three later revisions.
+  // Filling the limit must not evict A or prevent a retry of B.
+  let secondId: string | undefined;
+  for (const revision of [2, 3, 4, 5]) {
+    await admin.query(
+      "UPDATE project_drafts SET revision=$2,document_json=jsonb_build_object('revision',$2::integer) WHERE project_id=$1",
+      [project, revision],
+    );
+    const seal = (await source(actor, revision))[0].source_hash;
+    if (revision === 5) {
+      await expect(attach(seal, revision)).rejects.toMatchObject({ code: 'P7R02' });
+    } else {
+      const snapshot = await attach(seal, revision);
+      expect(await attach(seal, revision)).toEqual(snapshot);
+      if (revision === 2) secondId = snapshot[0].snapshot_id;
+    }
+  }
+  expect(await pending(other)).toEqual([]);
+  const pendingIds = (await pending(actor)).map((row) => row.snapshot_id);
+  expect(pendingIds).toHaveLength(4);
+  expect(pendingIds).toContain(id);
+  await save(actor, attempt, 0, text + '\n[Робот ASA Lab · ' + secondId + ']');
+  await expect(submit(actor, attempt, 1)).rejects.toMatchObject({ code: 'P7R01' });
+  expect(await pending(actor)).toHaveLength(4);
+  await save(actor, attempt, 1, text);
+  expect((await submit(actor, attempt, 2)).resultCode).toBe('ok');
+  expect(await pending(actor)).toEqual([]);
+  expect(
+    (await admin.query('SELECT id FROM learning_robotics_snapshots WHERE attempt_id=$1', [attempt]))
+      .rows,
+  ).toEqual([{ id }]);
   expect(await review(id, randomUUID())).toEqual([]);
   expect(await review(id, account, randomUUID())).toEqual([]);
   expect(await attach(hash)).toEqual([]);
   await admin.query(
-    'UPDATE project_drafts SET revision=2,document_json=\'{"revision":2}\' WHERE project_id=$1',
+    'UPDATE project_drafts SET revision=6,document_json=\'{"revision":2}\' WHERE project_id=$1',
     [project],
   );
   expect((await review(id))[0]).toMatchObject({ revision: 1, review_artifact: artifact(1) });

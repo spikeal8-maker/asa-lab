@@ -40,3 +40,11 @@
   cursor: pointer;
   padding-block: 0.7rem;
 }
+
+.robot-proof details > button {
+  display: block;
+  text-align: start;
+  margin-top: 0.4rem;
+  max-width: 100%;
+  white-space: normal;
+}

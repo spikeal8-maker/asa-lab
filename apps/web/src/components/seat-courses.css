@@ -504,3 +504,12 @@
     min-height: 44px;
   }
 }
+
+.seat-course-player .course-eyebrow {
+  font-size: 12px;
+  font-weight: 600;
+  color: #4c6272;
+}
+.seat-course-player .seat-course-actions:empty {
+  display: none;
+}

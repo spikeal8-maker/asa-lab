@@ -154,6 +154,19 @@ describe('Материал без ответа и отчёт урока', () => 
         ])
       ).rows[0].data;
     expect(await record(other, 0)).toBeNull();
+    // A stale denormalized account_id must not grant access without a live identity link.
+    await admin.query('UPDATE classroom_student_seats SET account_id=$1 WHERE id=$2', [
+      foreign.accountId,
+      seatId,
+    ]);
+    const denied = await inject(api, {
+      method: 'POST',
+      url: '/api/class-join/account/course-runs/' + runId + '/lessons/' + lesson + '/study',
+      headers: { cookie: foreign.cookie },
+      payload: { session, seq: 0, seconds: 0, videos: [] },
+    });
+    expect(denied.statusCode, denied.body).toBe(404);
+    await admin.query('UPDATE classroom_student_seats SET account_id=NULL WHERE id=$1', [seatId]);
     expect(await record(seatId, 0)).toEqual({ writable: true, positions: {} });
     await admin.query(
       "UPDATE lesson_study SET last_seen=now()-interval '20 seconds' WHERE lesson_id=$1",
@@ -233,7 +246,7 @@ describe('Материал без ответа и отчёт урока', () => 
     ).rows[0].id;
     const first = randomUUID(),
       second = randomUUID();
-    const record = async (session: string, seq: number, ranges: number[][] = []) => {
+    const record = async (session: string, seq: number, ranges: number[][] = [], seconds = seq) => {
       const videos = ranges.length
         ? [
             {
@@ -252,18 +265,33 @@ describe('Материал без ответа и отчёт урока', () => 
           lesson,
           session,
           seq,
-          seq,
+          seconds,
           JSON.stringify(videos),
         ])
       ).rows[0].data;
     };
     await record(first, 0);
-    await record(first, 1, [
-      [0, 10],
-      [30, 45],
-    ]);
+    const early = await record(first, 1, [[0, 80]], 0);
+    expect(early.positions).toEqual({});
+    await admin.query(
+      "UPDATE lesson_study SET last_seen=now()-interval '15 seconds' WHERE lesson_id=$1",
+      [lesson],
+    );
+    await record(
+      first,
+      2,
+      [
+        [0, 10],
+        [30, 45],
+      ],
+      15,
+    );
     expect((await record(second, 0)).positions.film.positionSeconds).toBe(45);
     expect((await record(first, 2, [[0, 80]])).writable).toBe(false);
+    await admin.query(
+      "UPDATE lesson_study SET last_seen=now()-interval '2 seconds' WHERE lesson_id=$1",
+      [lesson],
+    );
     await record(second, 1, [
       [4, 12],
       [31, 32],

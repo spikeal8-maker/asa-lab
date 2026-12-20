@@ -79,6 +79,7 @@ CREATE TABLE public.lesson_study (
   first_opened timestamptz NOT NULL DEFAULT clock_timestamp(),
   last_seen timestamptz NOT NULL DEFAULT clock_timestamp(),
   active_seconds integer NOT NULL DEFAULT 0 CHECK(active_seconds>=0),
+  clock_fraction numeric NOT NULL DEFAULT 0,
   current_session uuid NOT NULL,
   last_seq integer NOT NULL DEFAULT 0,
   last_seconds integer NOT NULL DEFAULT 0,
@@ -103,6 +104,8 @@ CREATE FUNCTION public.lesson_study_record(
 ) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
  v_seat uuid; v_blocks jsonb; v_status varchar; v_study public.lesson_study%ROWTYPE;
+ v_media jsonb; v_elapsed numeric; v_added integer; v_allowance bigint;
+ v_previous int4multirange; v_total bigint;
  v_video jsonb; v_id text; v_duration integer; v_ranges int4multirange; v_now timestamptz;
 BEGIN
  IF num_nonnulls(p_seat,p_account)<>1 OR p_session IS NULL OR p_seq NOT BETWEEN 0 AND 1000000
@@ -112,7 +115,12 @@ BEGIN
  JOIN public.classroom_student_seats s ON s.classroom_id=r.classroom_id AND s.tenant_id=r.tenant_id
  JOIN public.classroom_course_run_lessons lesson ON lesson.run_id=r.id AND lesson.tenant_id=r.tenant_id
  WHERE r.id=p_run AND lesson.id=p_lesson AND s.status='active'
-   AND (s.id=p_seat OR s.account_id=p_account)
+   AND (r.opens_at IS NULL OR r.opens_at<=now())
+   AND EXISTS(SELECT 1 FROM public.classrooms c
+       WHERE c.id=r.classroom_id AND c.tenant_id=r.tenant_id AND c.status='active')
+   AND (s.id=p_seat OR (s.account_id=p_account AND EXISTS(
+       SELECT 1 FROM public.principals actor WHERE actor.account_id=p_account
+       AND actor.kind='account' AND public.classroom_participant_owns(actor.id,s.id))))
    AND public.learning_course_seat_visible(s.id,r.id)
  LIMIT 1 FOR SHARE OF r,s;
  IF v_seat IS NULL THEN RETURN NULL; END IF;
@@ -128,29 +136,57 @@ BEGIN
     WHERE lesson_id=p_lesson AND seat_id=v_seat FOR UPDATE;
    IF v_study.current_session=p_session AND p_seq>v_study.last_seq AND p_seconds>=v_study.last_seconds THEN
      v_now:=clock_timestamp();
-     UPDATE public.lesson_study SET
-       active_seconds=active_seconds+least(p_seconds-last_seconds,
-         greatest(0,ceil(extract(epoch FROM v_now-last_seen))::integer),90),
+     -- Carry fractions instead of awarding a second for every fast request.
+     v_elapsed:=greatest(0,extract(epoch FROM v_now-v_study.last_seen))+v_study.clock_fraction;
+     v_added:=least(p_seconds-v_study.last_seconds,floor(v_elapsed),90)::integer;
+     UPDATE public.lesson_study SET active_seconds=active_seconds+v_added,
+       clock_fraction=v_elapsed-floor(v_elapsed),
        last_seen=v_now,last_seq=p_seq,last_seconds=p_seconds
      WHERE lesson_id=p_lesson AND seat_id=v_seat;
+     -- Coverage across all players is bounded by observed foreground time at 2x.
+     IF jsonb_array_length(p_videos)>0 THEN
+       SELECT coalesce(sum(upper(i)-lower(i)),0) INTO v_total
+         FROM public.lesson_study_video saved CROSS JOIN LATERAL unnest(saved.watched) i
+         WHERE saved.lesson_id=p_lesson AND saved.seat_id=v_seat;
+       v_allowance:=greatest(0,2::bigint*(v_study.active_seconds+v_added)-v_total);
+     END IF;
      FOR v_video IN SELECT value FROM jsonb_array_elements(p_videos) LOOP
        v_id:=v_video->>'blockId';
        v_duration:=(v_video->>'durationSeconds')::integer;
-       IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(v_blocks) b
-          WHERE (b->>'id'=v_id AND (b->>'type'='video'
-             OR (b->>'type'='file' AND v_video->>'provider'='rutube'
-               AND b->>'url' ~* '^https://(www[.])?rutube[.]ru/(video/|shorts/|play/embed/)[a-f0-9]{32}(/|[?]|$)')))
-             OR (b->>'id'=split_part(v_id,':',1) AND b->>'type' IN ('manual-material','activity')
-                 AND v_id ~ '^[A-Za-z0-9_-]{1,80}:[0-9]{1,2}$')) THEN CONTINUE; END IF;
+       -- Resolve the exact frozen resource, including the index inside a pinned activity.
+       SELECT b INTO v_media FROM jsonb_array_elements(v_blocks) b
+        WHERE b->>'id'=split_part(v_id,':',1) AND b->>'hidden' IS DISTINCT FROM 'true' LIMIT 1;
+       IF v_id ~ '^[A-Za-z0-9_-]{1,80}:[0-9]{1,2}$' AND v_media->>'type' IN ('manual-material','activity') THEN
+         SELECT ver.blocks->(split_part(v_id,':',2)::int) INTO v_media
+           FROM public.learning_activity_versions ver
+           JOIN public.classroom_course_runs r ON r.tenant_id=ver.tenant_id AND r.id=p_run
+          WHERE ver.id::text=v_media->>'learningActivityVersionId'
+            AND ver.blocks_snapshot_present AND ver.published_at IS NOT NULL;
+       ELSIF v_id IS DISTINCT FROM v_media->>'id' THEN CONTINUE;
+       END IF;
+       IF NOT coalesce((
+          (v_video->>'provider'='local' AND
+           ((v_media->>'type'='video' AND v_media->>'url' ~* '[.]mp4($|[?#])')
+            OR (v_media->>'type'='file' AND v_media->>'name' ~* '[.]mp4$')))
+          OR (v_video->>'provider'='rutube' AND v_media->>'type' IN ('video','file','link')
+             AND coalesce(v_media->>'url',v_media->>'href') ~* '^https://(www[.])?rutube[.]ru/(video/|shorts/|play/embed/)[a-f0-9]{32}(/|[?]|$)')
+       ),false) OR v_duration NOT BETWEEN 1 AND 86400 THEN CONTINUE; END IF;
        SELECT coalesce(range_agg(int4range((x->>0)::integer,(x->>1)::integer,'[)')),'{}'::int4multirange)
          INTO v_ranges FROM jsonb_array_elements(v_video->'ranges') x
          WHERE (x->>0)::integer>=0 AND (x->>1)::integer<=v_duration AND (x->>0)::integer<(x->>1)::integer;
-       INSERT INTO public.lesson_study_video AS prev
-         VALUES(p_lesson,v_seat,v_id,v_video->>'provider',v_duration,(v_video->>'positionSeconds')::integer,v_ranges)
+       SELECT watched INTO v_previous FROM public.lesson_study_video
+        WHERE lesson_id=p_lesson AND seat_id=v_seat AND block_id=v_id
+          AND provider=v_video->>'provider' AND abs(duration-v_duration)<=1;
+       IF NOT FOUND AND EXISTS(SELECT 1 FROM public.lesson_study_video
+          WHERE lesson_id=p_lesson AND seat_id=v_seat AND block_id=v_id) THEN CONTINUE; END IF;
+       v_previous:=coalesce(v_previous,'{}'::int4multirange);
+       SELECT coalesce(sum(upper(i)-lower(i)),0) INTO v_added FROM unnest(v_ranges-v_previous) i;
+       IF v_added>v_allowance THEN CONTINUE; END IF;
+       v_allowance:=v_allowance-v_added;
+       INSERT INTO public.lesson_study_video
+         VALUES(p_lesson,v_seat,v_id,v_video->>'provider',v_duration,(v_video->>'positionSeconds')::integer,v_previous+v_ranges)
        ON CONFLICT(lesson_id,seat_id,block_id) DO UPDATE SET playback=excluded.playback,
-         watched=CASE WHEN prev.provider=excluded.provider AND abs(prev.duration-excluded.duration)<=1
-           THEN prev.watched+excluded.watched ELSE excluded.watched END,
-         duration=excluded.duration, provider=excluded.provider;
+         watched=excluded.watched, duration=excluded.duration;
      END LOOP;
    END IF;
  END IF;

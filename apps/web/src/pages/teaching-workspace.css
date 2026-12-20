@@ -307,3 +307,15 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+.modal-backdrop:has(> .issue-classroom) {
+  z-index: 90;
+}
+.issue-classroom .classroom-assignment-issue button {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+}
+.issue-classroom .issue-contents label,
+.issue-quick-dialog .issue-contents label {
+  margin-block: 0;
+}

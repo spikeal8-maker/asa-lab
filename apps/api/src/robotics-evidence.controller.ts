@@ -61,7 +61,16 @@ export class RoboticsEvidenceController {
       revision: number;
       updated_at: Date;
     }>('SELECT * FROM learning_robotics_projects($1,$2,$3)', ids);
+    const saved = await pool.query<{ snapshot_id: string; title: string; revision: number }>(
+      'SELECT * FROM learning_robotics_pending($1,$2,$3)',
+      ids,
+    );
     return {
+      snapshots: saved.rows.map((row) => ({
+        snapshotId: row.snapshot_id,
+        title: row.title,
+        revision: row.revision,
+      })),
       items: result.rows.map((item) => ({
         id: item.project_id,
         title: item.title,
@@ -113,10 +122,25 @@ export class RoboticsEvidenceController {
         'Для этой модели нельзя создать точный просмотр. Сохраните проект и проверьте конфигурацию робота.',
       );
     const result = (
-      await pool.query<{ snapshot_id: string; title: string; revision: number }>(
-        'SELECT * FROM learning_robotics_attach($1,$2,$3,$4,$5,$6,$7::jsonb)',
-        [...ids, project, revision, source.source_hash, JSON.stringify(artifact)],
-      )
+      await pool
+        .query<{ snapshot_id: string; title: string; revision: number }>(
+          'SELECT * FROM learning_robotics_attach($1,$2,$3,$4,$5,$6,$7::jsonb)',
+          [...ids, project, revision, source.source_hash, JSON.stringify(artifact)],
+        )
+        .catch((problem: unknown) => {
+          if (
+            problem &&
+            typeof problem === 'object' &&
+            'code' in problem &&
+            problem.code === 'P7R02'
+          ) {
+            fail(
+              409,
+              'В этой попытке уже сохранены четыре снимка. Обновите список и выберите один из них.',
+            );
+          }
+          throw problem;
+        })
     ).rows[0];
     if (!result)
       fail(409, 'Снимок не сохранён. Обновите список и проверьте, что попытка ещё открыта.');

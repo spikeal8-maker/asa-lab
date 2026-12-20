@@ -9,6 +9,11 @@ export interface RobotChoice {
   revision: number;
   updatedAt: string;
 }
+export interface RobotSnapshot {
+  snapshotId: string;
+  title: string;
+  revision: number;
+}
 export interface RobotReview {
   title: string;
   revision: number;
@@ -17,15 +22,12 @@ export interface RobotReview {
 }
 export const roboticsEvidence = {
   list: (run: string, attempt: string) =>
-    call<{ items: RobotChoice[] }>(runs(run, attempt) + '/projects'),
+    call<{ items: RobotChoice[]; snapshots?: RobotSnapshot[] }>(runs(run, attempt) + '/projects'),
   attach: (run: string, attempt: string, choice: RobotChoice) =>
-    call<{ snapshotId: string; title: string; revision: number }>(
-      runs(run, attempt) + '/snapshot',
-      {
-        method: 'POST',
-        body: JSON.stringify({ projectId: choice.id, revision: choice.revision }),
-      },
-    ),
+    call<RobotSnapshot>(runs(run, attempt) + '/snapshot', {
+      method: 'POST',
+      body: JSON.stringify({ projectId: choice.id, revision: choice.revision }),
+    }),
   review: (classroom: string, attempt: string, id: string) =>
     call<RobotReview>(
       root +

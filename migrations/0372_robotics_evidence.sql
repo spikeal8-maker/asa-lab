@@ -89,13 +89,12 @@ BEGIN
   RETURN QUERY SELECT s.id,s.title,s.revision FROM public.learning_robotics_snapshots s
     WHERE s.attempt_id=p_attempt AND s.project_id=p_project AND s.revision=p_revision AND s.source_hash=p_source_hash;
   IF FOUND THEN RETURN; END IF;
-  -- Keep only snapshots referenced by the saved draft and one pending
-  -- attachment. A failed draft save must never invalidate a saved selection.
-  DELETE FROM public.learning_robotics_snapshots s WHERE s.attempt_id=p_attempt
-    AND NOT EXISTS (SELECT FROM public.learning_essay_drafts d WHERE d.attempt_id=s.attempt_id
-      AND position(('[Робот ASA Lab · '||s.id::text||']') in d.response_text)>0);
+  -- Another browser tab can still be editing an unsaved marker. Never
+  -- evict its snapshot. Replays above still work when the limit is reached.
   IF EXISTS (SELECT FROM public.learning_robotics_snapshots s WHERE s.attempt_id=p_attempt
-             GROUP BY s.attempt_id HAVING count(*)>=4) THEN RETURN; END IF;
+             GROUP BY s.attempt_id HAVING count(*)>=4) THEN
+    RAISE EXCEPTION 'robotics_snapshot_limit' USING ERRCODE='P7R02';
+  END IF;
   RETURN QUERY INSERT INTO public.learning_robotics_snapshots AS s
     (tenant_id,attempt_id,project_id,revision,title,source_hash,review_artifact)
     VALUES(item.tenant_id,p_attempt,p_project,p_revision,item.title,p_source_hash,p_artifact)
@@ -118,3 +117,61 @@ $$;
 REVOKE ALL ON FUNCTION public.learning_robotics_review(uuid,uuid,uuid,uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.learning_robotics_review(uuid,uuid,uuid,uuid) TO asalab_app;
 
+-- A receipt is reserved for a single attempt. The marker is a user-editable
+-- reference, never proof. Check the exact text being frozen (not a previous
+-- draft). Throwing here rolls back the submission and leaves the draft editable.
+-- The games receipt trigger in 0371 runs later in the same transaction.
+CREATE FUNCTION public.learning_verify_robotics_submission() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE body text:=NEW.payload_manifest->>'text'; snapshot uuid; references_count integer;
+BEGIN
+  SELECT count(*) INTO references_count
+    FROM regexp_matches(body,'\[[[:space:]]*Робот[[:space:]]+ASA[[:space:]]+Lab','gi');
+  IF references_count>0 THEN
+    IF references_count=1 THEN
+      SELECT s.id INTO snapshot FROM public.learning_robotics_snapshots s
+       JOIN public.learning_attempts a ON a.id=s.attempt_id AND a.tenant_id=s.tenant_id
+       JOIN public.learning_activity_versions v ON v.id=a.learning_activity_version_id AND v.tenant_id=a.tenant_id
+       WHERE s.tenant_id=NEW.tenant_id AND s.attempt_id=NEW.attempt_id AND a.state='in_progress'
+         AND a.invalidated_at IS NULL AND v.canonical_kind='essay'
+         AND position('Инструмент ASA Lab · Робототехника' in v.instructions)>0
+         AND position(('[Робот ASA Lab · '||s.id::text||']') in body)>0
+         AND s.review_artifact#>>'{provenance,publicationId}'=s.project_id::text
+         AND s.review_artifact#>>'{provenance,revisionNumber}'=s.revision::text
+       FOR KEY SHARE OF s;
+    END IF;
+    IF snapshot IS NULL THEN
+      RAISE EXCEPTION 'robotics_snapshot_invalid' USING ERRCODE='P7R01';
+    END IF;
+  END IF;
+  -- The essay command holds the same attempt lock as attachment creation.
+  -- Release unused private snapshots only when the submission commits.
+  DELETE FROM public.learning_robotics_snapshots s
+    WHERE s.tenant_id=NEW.tenant_id AND s.attempt_id=NEW.attempt_id AND s.id IS DISTINCT FROM snapshot;
+  RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.learning_verify_robotics_submission() FROM PUBLIC,asalab_app;
+CREATE TRIGGER learning_verify_robotics_submission BEFORE INSERT ON public.learning_submissions
+FOR EACH ROW WHEN (NEW.payload_manifest->>'kind'='essay')
+EXECUTE FUNCTION public.learning_verify_robotics_submission();
+
+CREATE FUNCTION public.learning_robotics_pending(p_actor uuid,p_run uuid,p_attempt uuid)
+RETURNS TABLE(snapshot_id uuid,title varchar,revision integer)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE scope jsonb;
+BEGIN
+  scope:=public.learning_essay_access(p_actor,p_run);
+  IF (scope->>'writable')::boolean IS NOT TRUE THEN RETURN; END IF;
+  RETURN QUERY
+    SELECT s.id,s.title,s.revision FROM public.learning_robotics_snapshots s
+      JOIN public.learning_attempts a ON a.id=s.attempt_id AND a.tenant_id=s.tenant_id
+     WHERE a.id=p_attempt AND a.tenant_id=(scope->>'tenantId')::uuid
+       AND a.activity_participation_id=(scope->>'participationId')::uuid
+       AND a.learner_identity_id=(scope->>'learnerId')::uuid AND a.state='in_progress'
+       AND a.invalidated_at IS NULL
+     ORDER BY s.created_at DESC,s.id;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.learning_robotics_pending(uuid,uuid,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.learning_robotics_pending(uuid,uuid,uuid) TO asalab_app;

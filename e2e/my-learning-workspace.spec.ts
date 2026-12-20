@@ -189,6 +189,11 @@ async function fixture(page: Page, identity: 'seat' | 'account', count: number) 
     const method = route.request().method();
     if (method === 'GET') state.reads.push(path);
     else state.writes.push(path);
+    if (
+      method === 'POST' &&
+      /^\/api\/class-join\/(me|account)\/course-runs\/[^/]+\/lessons\/[^/]+\/study$/.test(path)
+    )
+      return json(route, { writable: true, positions: {} });
     if (path === '/api/auth/me')
       return json(route, identity === 'account' ? account : { authenticated: false });
     if (path === '/api/class-join/me')
@@ -495,6 +500,7 @@ for (const identity of ['seat', 'account'] as const) {
                 {
                   id: 'occurrence',
                   blockId: 'practice',
+                  learningActivityVersionId: 'activity-version',
                   classroomAssignmentId: 'course-work',
                   title: 'Практика курса',
                   moduleKey: 'electronics',
@@ -789,6 +795,7 @@ for (const identity of ['seat', 'account'] as const) {
         expect(title!.width).toBeGreaterThan(bounds!.width * 0.9);
       }
     }
+    expect(state.writes.filter((path) => path.endsWith('/study'))).toEqual([]);
     await page.goto('/#/learning?journalMonth=2026-10');
     await expect(nav.getByRole('link', { name: 'Результаты', exact: true })).toHaveAttribute(
       'aria-current',
@@ -909,6 +916,7 @@ for (const kind of ['standalone', 'course', 'nested', 'quiz'] as const) {
                 {
                   id: 'occurrence',
                   blockId: 'practice',
+                  learningActivityVersionId: 'activity-version',
                   classroomAssignmentId: assignmentId,
                   title,
                   moduleKey: 'electronics',
@@ -959,9 +967,14 @@ for (const kind of ['standalone', 'course', 'nested', 'quiz'] as const) {
     await page.goForward();
     await expect(active).toHaveAttribute('aria-current', 'page');
     expect(new URL(page.url()).hash).toBe(destination);
+    const study = '/api/class-join/me/course-runs/course-1/lessons/lesson-1/study';
+    if (course) expect(state.writes).toContain(study);
     expect(
       state.writes.filter(
-        (path) => !path.startsWith('/api/analytics/') && !path.startsWith('/api/diagnostics/'),
+        (path) =>
+          !(course && path === study) &&
+          !path.startsWith('/api/analytics/') &&
+          !path.startsWith('/api/diagnostics/'),
       ),
     ).toEqual([]);
     expect(state.errors).toEqual([]);
@@ -1416,4 +1429,82 @@ for (const identity of ['account', 'seat'] as const) {
       await expect(sidebar).not.toHaveClass(/mobile-open/);
     },
   );
+}
+
+for (const profile of ['seat', 'account'] as const) {
+  test(`${profile}: mobile lesson contents open the exact revision and retain the next lesson on reload`, async ({
+    page,
+  }) => {
+    const state = await fixture(page, profile, 2);
+    const lessons = state.courses[1].sections[0].lessons;
+    const current = lessons[0];
+    lessons.push({
+      ...current,
+      id: 'second',
+      title: 'Разбор схемы',
+      content: 'Сравните два варианта.',
+    });
+    Object.assign(current, {
+      title: 'Световой датчик',
+      blocks: [
+        {
+          id: 'practice',
+          type: 'activity',
+          learningActivityVersionId: 'pinned',
+        },
+      ],
+      activityOccurrences: [
+        {
+          blockId: 'practice',
+          classroomAssignmentId: 'returned',
+          activityRunId: 'attempt-run',
+          learningActivityVersionId: 'pinned',
+          requirement: 'required',
+          title: 'Изменить сопротивление',
+          moduleKey: 'electronics',
+          blocks: [],
+          projectId: 'draft',
+          submittedAt: null,
+          canonicalState: { workflowState: 'changes_requested', flags: [], selectedResult: null },
+        },
+      ],
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/#/learning');
+    const priority = page.locator('.learning-next');
+    await expect(priority).toContainText('Нужна доработка');
+    const jump = priority.getByRole('link', { name: 'Исправить работу' });
+    await expect(jump).toHaveAttribute(
+      'href',
+      '#/learning?courseRun=course-1&lesson=lesson-1&assignment=returned',
+    );
+    await jump.click();
+    const player = page.getByTestId('seat-course-player');
+    await expect(player.locator('[data-assignment-id="returned"]')).toBeFocused();
+    const toggle = player.getByRole('button', { name: /Урок 1 из 2/ });
+    const contents = player.getByRole('complementary', { name: 'Содержание курса' });
+    await expect(contents).toBeHidden();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await contents.getByRole('button', { name: /Разбор схемы/ }).click();
+    await expect(contents).toBeHidden();
+    await expect(player.locator('.seat-course-lesson h3')).toHaveText('Разбор схемы');
+    await expect(page).toHaveURL(/courseRun=course-1&lesson=second$/);
+    await page.reload();
+    await expect(player.locator('.seat-course-lesson h3')).toHaveText('Разбор схемы');
+    await layout(page);
+    await expect(player.getByRole('button', { name: /Урок 2 из 2/ })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    expect(
+      state.writes.filter(
+        (path) =>
+          !path.endsWith('/study') &&
+          !path.startsWith('/api/analytics/') &&
+          !path.startsWith('/api/diagnostics/'),
+      ),
+    ).toEqual([]);
+    expect(state.errors).toEqual([]);
+  });
 }

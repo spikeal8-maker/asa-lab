@@ -168,7 +168,7 @@ export function StudyReport({
                         : 'Практика'}
                       {row.videos.map((video, i) => (
                         <small key={video.blockId}>
-                          Видео {i + 1} ·{' '}
+                          По данным плеера · видео {i + 1} ·{' '}
                           {video.provider === 'local' ? 'MP4' : video.provider.toUpperCase()} ·{' '}
                           {Math.floor((video.watchedSeconds / video.durationSeconds) * 100)}% (
                           {video.watchedSeconds} из {video.durationSeconds} с)
