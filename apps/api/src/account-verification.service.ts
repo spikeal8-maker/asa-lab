@@ -148,7 +148,10 @@ export class AccountVerificationService {
     return value.enabled;
   }
 
-  async forAccount(accountId: string): Promise<VerificationState | null> {
+  async forAccount(
+    accountId: string,
+    view: 'details' | 'decision' = 'details',
+  ): Promise<VerificationState | null> {
     const result = await this.pool.query<AccountStateRow>(
       'SELECT * FROM auth_account_verification_state($1)',
       [accountId],
@@ -158,17 +161,34 @@ export class AccountVerificationService {
     const verified = row.verified_provider;
     if (verified !== null && verified !== 'max' && verified !== 'telegram' && verified !== 'email')
       throw new Error('unknown account verification provider');
-    return evaluateAccountVerification({
+    const account = {
       policy: policyFrom(row),
       firstAuthenticatedAt: iso(row.first_authenticated_at),
       verifiedProvider: verified,
+    } as const;
+    // The session shell only renders providers at a mandatory challenge. A
+    // disabled policy, verified identity or grace period is decided entirely
+    // by the current database row and clock. Never reuse that decision across
+    // requests or treat an absent health check as an actual provider outage.
+    if (view === 'decision') {
+      const local = evaluateAccountVerification({ ...account, providers: [], now: this.now() });
+      if (
+        local.reason === 'disabled' ||
+        local.reason === 'verified' ||
+        local.reason === 'grace_period'
+      ) {
+        return local;
+      }
+    }
+    return evaluateAccountVerification({
+      ...account,
       providers: await this.getProviders(),
       now: this.now(),
     });
   }
 
   async requireAccount(accountId: string): Promise<VerificationState> {
-    const state = await this.forAccount(accountId);
+    const state = await this.forAccount(accountId, 'decision');
     if (!state)
       throw new HttpException(
         { error: { code: 'unauthorized', message: 'account is not active' } },

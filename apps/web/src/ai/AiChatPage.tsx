@@ -374,6 +374,9 @@ export function AiChatPage({
     draft,
     mediaAssist && !imageMode && (generationIntent(draft) !== 'image' || imageSelection !== 'off'),
     !!imageStatus?.enabled && !!imageEntryRecipe,
+    // Wait for the Seat's own admission before loading an optional generation
+    // catalog. A usable media provider need not have a text model enabled.
+    !seatId || (status?.canGenerate ?? status?.enabled) === true,
   );
   const cloudImages = media.options('image');
   const availableImages = [...imageProfileOptions, ...cloudImages];

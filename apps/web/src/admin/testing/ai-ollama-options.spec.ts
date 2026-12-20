@@ -63,6 +63,24 @@ async function render() {
     await vi.advanceTimersByTimeAsync(500);
   });
 }
+it('keeps a failed discovery visible without a duplicate detail request', async () => {
+  vi.mocked(call)
+    .mockResolvedValueOnce({ ok: true, status: 200, data: config })
+    .mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      error: { code: 'unavailable', message: 'Ollama offline' },
+    });
+  await render();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1500);
+  });
+  expect(host.textContent).toContain('Ollama offline');
+  expect(vi.mocked(call).mock.calls.map(([path]) => path)).toEqual([
+    '/api/admin/v1/ai/ollama',
+    '/api/admin/v1/ai/ollama/models',
+  ]);
+});
 it('discovers per-model modes inside the selected card and saves manual context and reasoning together', async () => {
   await render();
   const select = host.querySelector<HTMLSelectElement>(
