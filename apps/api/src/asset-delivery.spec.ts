@@ -38,12 +38,17 @@ describe('production web policy', () => {
     }
   });
 
-  it('keeps plugins disabled while allowing local lesson media and PDF frames', () => {
+  it('limits lesson frames to local PDFs and the two embedded players with plugins disabled', () => {
     const portal = /header @shell \{\s+Content-Security-Policy "([^"]+)"/.exec(caddy)?.[1];
     const api = contentSecurityPolicyFor('https', 'asa.invalid');
     expect(portal).toContain("object-src 'none'");
     expect(api).toContain("object-src 'none'");
-    expect(api).toContain("frame-src 'self' blob:;");
+    const report = /Content-Security-Policy-Report-Only "([^"]+)"/.exec(caddy)?.[1];
+    for (const policy of [api, report]) {
+      expect(policy?.split('; ').filter((item) => item.startsWith('frame-src '))).toEqual([
+        "frame-src 'self' blob: https://rutube.ru/play/embed/ https://vkvideo.ru/video_ext.php",
+      ]);
+    }
     expect(api).toContain("media-src 'self' blob:;");
   });
 
@@ -58,6 +63,7 @@ describe('production web policy', () => {
     expect(guest).toContain("frame-ancestors 'none'");
     expect(guest).toContain("img-src 'self' data: blob:");
     expect(guest).toContain("worker-src 'self' blob:");
+    expect(guest).toContain("frame-src 'self' blob:;");
     expect(caddy).toMatch(/Content-Security-Policy-Report-Only "[^"]+report-to asa-csp"/);
     expect(caddy).toContain('asa-csp="/csp-report"');
     expect(caddy).toMatch(/@cspReport \{\s+path \/csp-report\s+method POST/);

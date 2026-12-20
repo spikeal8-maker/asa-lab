@@ -183,7 +183,7 @@ export function AssignmentLibraryPage({
         ? 'courses'
         : 'materials',
   );
-  const [quick, setQuick] = useState({ show: false, sequence: 0 });
+
   const [lessonSource, setLessonSource] = useState<LessonSource | null>(null);
   const [createOnOpen, setCreateOnOpen] = useState(
     () =>
@@ -321,8 +321,8 @@ export function AssignmentLibraryPage({
       window.history.replaceState(window.history.state, '', '#/challenges');
     setCopiedCourseId(null);
     setLessonSource(null);
-    setQuick((previous) => ({ show: issue, sequence: previous.sequence + 1 }));
-    setCreateOnOpen(create);
+
+    setCreateOnOpen(create || issue);
     setTab(next);
     setNotice(null);
     setError(null);
@@ -344,26 +344,28 @@ export function AssignmentLibraryPage({
     <main id="main-content" className="portal-content" tabIndex={-1}>
       <header className="library-heading">
         <h1>Курсы и задания</h1>
-        <div className="issue-commands">
-          {canTeach && (
-            <button
-              type="button"
-              className="portal-create-button"
-              onClick={() => selectTab('materials', false, true)}
-            >
-              Выдать задание
-            </button>
-          )}
-          {tab !== 'courses' && (
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => selectTab('courses', true)}
-            >
-              Создать курс
-            </button>
-          )}
-        </div>
+        {tab !== 'materials' && (
+          <div className="issue-commands">
+            {canTeach && (
+              <button
+                type="button"
+                className="portal-create-button"
+                onClick={() => selectTab('materials', false, true)}
+              >
+                Выдать задание
+              </button>
+            )}
+            {tab !== 'courses' && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => selectTab('courses', true)}
+              >
+                Создать курс
+              </button>
+            )}
+          </div>
+        )}
       </header>
       {tab === 'bank' ? (
         <button type="button" className="portal-create-button" onClick={() => setEditing('new')}>
@@ -438,8 +440,7 @@ export function AssignmentLibraryPage({
       {canTeach && tab === 'review' ? <TeacherHomeAttention reviewsOnly /> : null}
       {tab === 'materials' ? (
         <AuthoredMaterialsPage
-          key={quick.sequence}
-          quickIssue={quick.show}
+          onCreateCourse={() => selectTab('courses', true)}
           embedded
           startCreating={createOnOpen}
           onAddToCourse={(source) => {

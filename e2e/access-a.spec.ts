@@ -198,30 +198,28 @@ test('F: author without teaching creates and opens own material, no roster', asy
   await page
     .getByLabel('Содержание', { exact: true })
     .fill('Самостоятельный текст без доступа к ученикам.');
-  const createAssignment = page.getByRole('button', { name: 'Создать задание' });
-  const cancelledChoice = page.waitForEvent('dialog');
-  await Promise.all([
-    createAssignment.click(),
-    cancelledChoice.then(async (dialog) => {
-      expect(dialog.type()).toBe('confirm');
-      expect(dialog.message()).toContain('материал для курса без проектной среды');
-      await dialog.dismiss();
-    }),
-  ]);
+  // A project without a medium must not silently become a reading.
+  const project = page
+    .getByRole('group', { name: 'Тип задания' })
+    .getByRole('button', { name: 'Проект', exact: true });
+  await project.click();
+  const createAssignment = page.getByRole('button', { name: 'Сохранить черновик', exact: true });
+  await createAssignment.click();
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'Выберите среду для проекта.' }),
+  ).toBeVisible();
+  await expect(project).toHaveAttribute('aria-pressed', 'true');
   await expect(createAssignment).toBeEnabled();
-  await expect(page.getByText('Черновик сохранён. Публикация — отдельное действие.')).toHaveCount(
+  await expect(page.getByText('Черновик сохранён. Ученики увидят его после выдачи.')).toHaveCount(
     0,
   );
-  const acceptedChoice = page.waitForEvent('dialog');
-  await Promise.all([
-    createAssignment.click(),
-    acceptedChoice.then(async (dialog) => {
-      expect(dialog.type()).toBe('confirm');
-      expect(dialog.message()).toContain('материал для курса без проектной среды');
-      await dialog.accept();
-    }),
-  ]);
-  await expect(page.getByText('Черновик сохранён. Публикация — отдельное действие.')).toBeVisible();
+  const material = page.getByRole('button', { name: 'Материал', exact: true });
+  await material.click();
+  await expect(material).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByLabel('Название материала')).toHaveValue('Личный материал автора');
+  await expect(page.getByRole('button', { name: 'Выбрать класс', exact: true })).toHaveCount(0);
+  await createAssignment.click();
+  await expect(page.getByText('Черновик сохранён. Ученики увидят его после выдачи.')).toBeVisible();
   await previewAssignmentAs(page, 'draft');
   await expect(
     page.getByRole('dialog', { name: 'Как увидит ученик' }).getByTestId('learner-preview'),

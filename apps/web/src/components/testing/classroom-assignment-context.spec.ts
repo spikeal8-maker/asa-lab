@@ -15,7 +15,7 @@ type PickerProps = {
   prepared: AssignmentDraft | null;
   onClose: () => void;
   onCreate: (draftId?: string) => void;
-  onAssigned: (title: string, count: number, wholeClass: boolean) => void;
+  onAssigned: (title: string, count: number, wholeClass: boolean, study?: boolean) => void;
 };
 type MaterialsProps = {
   onRegisterLeaveGuard: (guard: (() => boolean) | null) => void;
@@ -170,6 +170,25 @@ describe('assignment UI mutations belong to the active provider and dialog stage
     expect(activeTab()).toBe('Отдельные задания');
     expect(captures.assignmentMounts).toBe(1);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('returns to the refreshed course list after assigning reading from either tab', () => {
+    const feedback = publisher('a');
+    render(feedback);
+    const courseList = host.querySelector('[data-test="courses"]');
+    const picker = openPicker();
+    act(() => picker.onAssigned('Новая тема', 3, true, true));
+    expect(activeTab()).toBe('Курсы');
+    expect(host.querySelector('[data-test="courses"]')).not.toBe(courseList);
+    expect(feedback.success).toHaveBeenCalledWith(
+      expect.stringContaining('Материал «Новая тема» выдан.'),
+    );
+    click('Отдельные задания');
+    const next = openPicker();
+    act(() => next.onAssigned('Ещё один урок', 1, false, true));
+    expect(activeTab()).toBe('Курсы');
+    expect(host.querySelector('[data-test="courses"]')).not.toBeNull();
+    expect(captures.assignmentMounts).toBe(1);
   });
 
   it('keeps the standalone fallback but clears it on classroom change', () => {

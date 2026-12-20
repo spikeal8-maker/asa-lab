@@ -182,7 +182,7 @@ test('Complete Quiz Course: inline eight-type author, exact versions, Seat and A
   }
   await author.getByRole('button', { name: 'Создать задание', exact: true }).click();
   await expect(
-    author.getByText('Черновик сохранён. Публикация — отдельное действие.'),
+    author.getByText('Черновик сохранён. Ученики увидят его после выдачи.'),
   ).toBeVisible();
   // Reopen the real saved assignment in another author tab without losing the unsaved Course composition.
   const reopened = await page.context().newPage();
@@ -222,7 +222,7 @@ test('Complete Quiz Course: inline eight-type author, exact versions, Seat and A
   await versions.getByRole('button', { name: 'Удалить вопрос', exact: true }).click();
   await versions.getByRole('button', { name: 'Сохранить', exact: true }).click();
   await expect(
-    versions.getByText('Черновик сохранён. Публикация — отдельное действие.'),
+    versions.getByText('Черновик сохранён. Ученики увидят его после выдачи.'),
   ).toBeVisible();
   await versions.getByRole('button', { name: 'Опубликовать', exact: true }).click();
   await expect(versions.getByText(/Опубликована версия 2/)).toBeVisible();
@@ -234,7 +234,7 @@ test('Complete Quiz Course: inline eight-type author, exact versions, Seat and A
   await expect(versions.getByLabel('Допуск 4', { exact: true })).toHaveValue('0.25');
   await versions.getByRole('button', { name: 'Сохранить', exact: true }).click();
   await expect(
-    versions.getByText('Черновик сохранён. Публикация — отдельное действие.'),
+    versions.getByText('Черновик сохранён. Ученики увидят его после выдачи.'),
   ).toBeVisible();
   await versions.close();
   const automaticVersionId = await publishedQuizActivityVersion(autoTitle);

@@ -85,6 +85,20 @@ async function seat(actor: Actor, classroomId: string) {
   ).rows[0].id as string;
 }
 
+async function loginSeat(teacher: Actor, seatId: string) {
+  const token = randomUUID().replaceAll('-', '').repeat(2);
+  const hash = hashSessionToken(token);
+  await admin.query(
+    'INSERT INTO classroom_seat_credentials(seat_id,credential_hash,version,last_request_id,issued_by_account_id) VALUES($1,$2,1,$3,$4)',
+    [seatId, hash, randomUUID(), teacher.accountId],
+  );
+  await admin.query(
+    "INSERT INTO classroom_student_sessions(seat_id,token_hash,expires_at,credential_version) VALUES($1,$2,now()+interval '1 hour',1)",
+    [seatId, hash],
+  );
+  return 'asa_student_session=' + token;
+}
+
 async function setupClass(actor: Actor) {
   const classroomId = (
     await admin.query(
@@ -123,6 +137,20 @@ describe('Материал без ответа и отчёт урока', () => 
     const { courseId, runId } = first.json();
     expect(courseId).toBeTruthy();
     expect((await send({ ...payload, title: 'Другая тема' })).statusCode).toBe(409);
+    const legacy = await runtime.query(
+      'SELECT * FROM issue_study_material($1,$2,$3,$4,$5,$6,NULL,$7,$8)',
+      [
+        owner.principalId,
+        owner.seed.tenantId,
+        classroomId,
+        payload.title,
+        payload.instructions,
+        payload.learnerIds,
+        payload.timeZone,
+        payload.requestKey,
+      ],
+    );
+    expect(legacy.rows[0]).toMatchObject({ result_code: 'ok', course_id: courseId, run_id: runId });
     const report = (actor: Actor) =>
       inject(api, {
         method: 'GET',
@@ -176,17 +204,7 @@ describe('Материал без ответа и отчёт урока', () => 
     });
     expect(deniedHelp.statusCode, deniedHelp.body).toBe(404);
     await admin.query('UPDATE classroom_student_seats SET account_id=NULL WHERE id=$1', [seatId]);
-    const token = randomUUID().replaceAll('-', '').repeat(2);
-    const hash = hashSessionToken(token);
-    await admin.query(
-      'INSERT INTO classroom_seat_credentials(seat_id,credential_hash,version,last_request_id,issued_by_account_id) VALUES($1,$2,1,$3,$4)',
-      [seatId, hash, randomUUID(), owner.accountId],
-    );
-    await admin.query(
-      "INSERT INTO classroom_student_sessions(seat_id,token_hash,expires_at,credential_version) VALUES($1,$2,now()+interval '1 hour',1)",
-      [seatId, hash],
-    );
-    const headers = { cookie: 'asa_student_session=' + token };
+    const headers = { cookie: await loginSeat(owner, seatId) };
     const hand = (requested: boolean, revision: number) =>
       inject(api, { method: 'PUT', url: helpUrl, headers, payload: { requested, revision } });
     const resolve = (teacher: Actor, revision: number) =>
@@ -292,6 +310,168 @@ describe('Материал без ответа и отчёт урока', () => 
         ])
       ).rows,
     ).toHaveLength(2);
+  }, 60000);
+
+  it('показывает выбранному ученику и его аккаунту одну версию с медиа, остальные не получают доступ', async () => {
+    const { classroomId, seatId } = await setupClass(owner);
+    const other = await seat(owner, classroomId);
+    const title = 'Видеоурок по электронике';
+    const blocks = [
+      { type: 'heading', text: 'Разметка' },
+      { type: 'paragraph', text: '<article><h1>Электроника</h1></article>' },
+      {
+        type: 'link',
+        text: 'Видео',
+        href: 'https://rutube.ru/video/0123456789abcdef0123456789abcdef/',
+      },
+    ];
+    const image = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64',
+    );
+    // Minimal DB fixture to verify immutable MP4 bytes and per-viewer authorization.
+    const movie = Buffer.from(
+      '000000206674797069736f6d0000020069736f6d69736f32617663316d703431',
+      'hex',
+    );
+    const publish = async (teacher: Actor, media: boolean) => {
+      const headers = { cookie: teacher.cookie };
+      const url = '/api/learning/activities';
+      const created = await inject(api, {
+        method: 'POST',
+        url,
+        headers,
+        payload: {
+          requestId: randomUUID(),
+          kind: 'manual',
+          title,
+          blocks,
+          visibility: 'private',
+          resultMode: 'ungraded',
+          policies: {
+            attemptPolicy: null,
+            resultSelectionPolicy: null,
+            completionPolicy: null,
+            latePolicy: null,
+            assessmentPolicy: null,
+            feedbackReleasePolicy: null,
+          },
+        },
+      });
+      expect(created.statusCode, created.body).toBe(201);
+      const activity = created.json().id;
+      if (media) {
+        const uploaded = await inject(api, {
+          method: 'PUT',
+          url: url + '/' + activity + '/draft-task-image',
+          headers,
+          payload: {
+            expectedRevision: 1,
+            imageDataUrl: 'data:image/png;base64,' + image.toString('base64'),
+          },
+        });
+        expect(uploaded.statusCode, uploaded.body).toBe(200);
+        const file = await runtime.query(
+          "SELECT * FROM learning_activity_draft_task_file_set($1,$2,$3,2,$4,'video.mp4','video/mp4')",
+          [teacher.principalId, teacher.seed.tenantId, activity, movie],
+        );
+        expect(file.rows[0].result_code).toBe('ok');
+      }
+      const published = await inject(api, {
+        method: 'POST',
+        url: url + '/' + activity + '/publish',
+        headers,
+        payload: { requestId: randomUUID(), expectedRevision: media ? 3 : 1 },
+      });
+      expect(published.statusCode, published.body).toBe(201);
+      return published.json().id as string;
+    };
+    const materialVersionId = await publish(owner, true);
+    const otherVersion = await publish(owner, false);
+    const foreignVersion = await publish(foreign, false);
+    const payload = {
+      title,
+      materialVersionId,
+      learnerIds: [seatId],
+      timeZone: 'Europe/Moscow',
+      requestKey: randomUUID(),
+    };
+    const send = (overrides: Record<string, unknown> = {}) =>
+      inject(api, {
+        method: 'POST',
+        url: '/api/classrooms/' + classroomId + '/study-material',
+        headers: { cookie: owner.cookie },
+        payload: { ...payload, ...overrides },
+      });
+    expect((await send({ materialVersionId: 'draft' })).statusCode).toBe(400);
+    expect((await send({ instructions: 'Отдельный текст' })).statusCode).toBe(400);
+    const denied = await send({ materialVersionId: foreignVersion });
+    expect(denied.statusCode, denied.body).toBe(409);
+    expect(denied.json().error.code).toBe('material_unavailable');
+    const [issued, retry] = await Promise.all([send(), send({ instructions: '' })]);
+    expect(issued.statusCode, issued.body).toBe(201);
+    expect(retry.json()).toEqual(issued.json());
+    const conflict = await send({ materialVersionId: otherVersion });
+    expect(conflict.statusCode, conflict.body).toBe(409);
+    expect(conflict.json().error.code).toBe('request_conflict');
+    const { runId } = issued.json();
+    const get = (url: string, cookie: string) =>
+      inject(api, { method: 'GET', url, headers: { cookie } });
+    const seatCookie = await loginSeat(owner, seatId);
+    const otherCookie = await loginSeat(owner, other);
+    const list = '/api/class-join/me/course-runs';
+    const inbox = await get(list, seatCookie);
+    expect(inbox.statusCode, inbox.body).toBe(200);
+    expect(inbox.json().items).toHaveLength(1);
+    const lesson = inbox.json().items[0].sections[0].lessons[0];
+    expect(lesson).toMatchObject({
+      kind: 'material',
+      title,
+      blocks: [
+        { type: 'manual-material', id: 'reading', learningActivityVersionId: materialVersionId },
+      ],
+    });
+    expect((await get(list, otherCookie)).json().items).toEqual([]);
+    const path =
+      '/api/class-join/course-runs/' + runId + '/lessons/' + lesson.id + '/materials/reading';
+    const allowed = async (cookie: string) => {
+      const material = await get(path, cookie);
+      expect(material.statusCode, material.body).toBe(200);
+      expect(material.json()).toMatchObject({
+        source: { kind: 'published', id: materialVersionId },
+        title,
+        blocks: [...blocks, { type: 'image' }, { type: 'file', name: 'video.mp4' }],
+      });
+      for (const [index, bytes, mime] of [
+        [3, image, 'image/png'],
+        [4, movie, 'video/mp4'],
+      ] as const) {
+        const url = material.json().blocks[index].src;
+        const response = await get(url, cookie);
+        expect(response.statusCode).toBe(200);
+        expect(response.headers['content-type']).toBe(mime);
+        expect(response.rawPayload).toEqual(bytes);
+        expect((await get(url, otherCookie)).statusCode).toBe(404);
+      }
+    };
+    await allowed(seatCookie);
+    expect((await get(path, otherCookie)).statusCode).toBe(404);
+    await admin.query('UPDATE classroom_student_seats SET account_id=$1 WHERE id=$2', [
+      foreign.accountId,
+      seatId,
+    ]);
+    expect((await get(path, foreign.cookie)).statusCode).toBe(404);
+    await admin.query(
+      `INSERT INTO learner_identity_links
+        (id,tenant_id,school_id,learner_identity_id,link_kind,account_id)
+       SELECT gen_random_uuid(),tenant_id,school_id,learner_identity_id,'account',$1
+       FROM learner_identity_links WHERE seat_id=$2 AND link_kind='student_seat' AND status='active'`,
+      [foreign.accountId, seatId],
+    );
+    const linked = await get('/api/class-join/account/course-runs', foreign.cookie);
+    expect(linked.statusCode, linked.body).toBe(200);
+    expect(linked.json().items).toContainEqual(expect.objectContaining({ id: runId }));
+    await allowed(foreign.cookie);
   }, 60000);
 
   it('объединяет отрезки повторного просмотра без зачёта перемотки и отвергает старую вкладку', async () => {

@@ -2,7 +2,8 @@ import { call, type ApiResult } from '../api-call';
 
 export interface StudyMaterialInput {
   title: string;
-  instructions: string;
+  instructions?: string;
+  materialVersionId?: string;
   classroomId: string;
   learnerIds?: string[];
   dueAt?: string;

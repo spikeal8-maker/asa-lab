@@ -79,7 +79,10 @@ export function AssignmentView({
   useEffect(() => setSampleUnavailable(false), [assignment.sampleImage]);
 
   return (
-    <div className={`assignment-view${compact ? ' is-compact' : ''}`} data-testid="assignment-view">
+    <div
+      className={`assignment-view${compact || (!assignment.sampleImage && !aside) ? ' is-compact' : ''}`}
+      data-testid="assignment-view"
+    >
       {sampleOnly ? null : (
         <div className="assignment-view-main">
           <AssignmentGoal goal={assignment.goal} />

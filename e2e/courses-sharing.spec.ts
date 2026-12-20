@@ -109,23 +109,20 @@ test('a teacher adds one complete published demo course', async ({ page }) => {
 });
 
 async function authored(page: Page, title: string, module: 'electronics' | 'three-d' | null) {
-  await openNewAssignmentEditor(page);
-  await openAssignmentSettings(page);
+  await openNewAssignmentEditor(page, module ? 'project' : 'manual');
+  if (module) {
+    await openAssignmentSettings(page);
+    const settings = page.getByRole('dialog', { name: 'Настройки' });
+    await settings.getByLabel('Среда проекта').selectOption(module);
+    await settings.getByLabel('Результат', { exact: true }).selectOption('completion');
+    await closeAssignmentSettings(page);
+  }
   await page
-    .getByRole('dialog', { name: 'Настройки' })
-    .getByLabel('Среда проекта')
-    .selectOption(module ?? '');
-  if (module)
-    await page
-      .getByRole('dialog', { name: 'Настройки' })
-      .getByLabel('Результат', { exact: true })
-      .selectOption('completion');
-  await closeAssignmentSettings(page);
-  await page.getByLabel('Название задания', { exact: true }).fill(title);
+    .getByLabel(module ? 'Название задания' : 'Название материала', { exact: true })
+    .fill(title);
   await page.getByLabel('Содержание', { exact: true }).fill('Exact v1 instructions');
-  if (!module) page.once('dialog', (d) => void d.accept());
-  await page.getByRole('button', { name: 'Создать задание', exact: true }).click();
-  await expect(page.getByText('Черновик сохранён. Публикация — отдельное действие.')).toBeVisible();
+  await page.getByRole('button', { name: 'Сохранить черновик', exact: true }).click();
+  await expect(page.getByText('Черновик сохранён. Ученики увидят его после выдачи.')).toBeVisible();
 }
 async function uploadMaterial(
   page: Page,
@@ -181,7 +178,7 @@ async function uploadMaterial(
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
   expect((await ack).ok()).toBe(true);
   await expect(
-    page.getByText('Черновик сохранён. Публикация — отдельное действие.', { exact: true }),
+    page.getByText('Черновик сохранён. Ученики увидят его после выдачи.', { exact: true }),
   ).toBeVisible();
   return { imageHash, fileHash };
 }
@@ -247,6 +244,11 @@ async function saveProject(page: Page, module: 'electronics' | 'three-d') {
   expect(context.ok()).toBe(true);
   expect((await context.json()).origin.immutable).toBe(true);
   await page.reload();
+  if (module === 'three-d') {
+    await expect(page.getByTestId('asa3d-viewport')).toHaveAttribute('data-runtime-ready', 'true', {
+      timeout: 60_000,
+    });
+  }
   if (module === 'three-d')
     await expect(page.locator('.asa3d-object-count')).toContainText(new RegExp(`^${count} `));
   else await expect(page.getByTestId('schematic-component')).toHaveCount(count);

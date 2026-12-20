@@ -110,6 +110,32 @@ interface AssignmentForSeatRow {
   } | null;
 }
 
+function isUnambiguousAssignment(row: AssignmentForSeatRow): boolean {
+  // Each assignment_view returns null for a different kind and {} for an
+  // inaccessible or ambiguous run. Never pick one of two response kinds.
+  if (row.file_assignment && row.essay_assignment) return false;
+  const response = row.file_assignment ?? row.essay_assignment;
+  return !response || !!response.activityRunId;
+}
+
+/** Keep the seat's visibility decision, including a null snapshot before opensAt.
+ * Direct responses use the same run-scoped media routes as their attempt reads.
+ */
+function directAssignmentBlocks(row: AssignmentForSeatRow): unknown[] | null | undefined {
+  const blocks = row.task_blocks?.present ? row.task_blocks.blocks : undefined;
+  const runId = (row.file_assignment ?? row.essay_assignment)?.activityRunId;
+  if (!blocks || !runId) return blocks;
+  const kind = row.file_assignment ? 'file' : 'essay';
+  const base = `/api/learning/${kind}/runs/${encodeURIComponent(runId)}/media`;
+  return blocks.map((block) => {
+    if (!block || typeof block !== 'object' || !('type' in block)) return block;
+    if (block.type !== 'image' && block.type !== 'file') return block;
+    const hash = 'contentHash' in block && block.contentHash;
+    if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) return block;
+    return { ...block, src: `${base}/${block.type}/${hash}` };
+  });
+}
+
 type CanonicalProjectionMap = Map<string, CanonicalLearningProjection>;
 type CourseParticipationMap = Map<string, CourseParticipationProof>;
 type CourseRunProjectionMap = Map<string, CanonicalLearningProjection | null>;
@@ -1358,10 +1384,7 @@ export class ClassroomJoinController {
           const value = canonicalVisibility.get(`${row.seat_id}:${row.id}`);
           return value === undefined || value;
         })
-        .filter((row) => {
-          const response = row.file_assignment ?? row.essay_assignment;
-          return !response || response.activityRunId;
-        })
+        .filter(isUnambiguousAssignment)
         .map((row) => {
           const response = row.file_assignment ?? row.essay_assignment;
           const responseRunId = response?.activityRunId;
@@ -1392,11 +1415,7 @@ export class ClassroomJoinController {
               : row.task_blocks?.present && row.task_blocks.blocks === null
                 ? null
                 : row.goal,
-            blocks: exact?.blocksSnapshotPresent
-              ? exact.blocks
-              : row.task_blocks?.present
-                ? row.task_blocks.blocks
-                : undefined,
+            blocks: exact?.blocksSnapshotPresent ? exact.blocks : directAssignmentBlocks(row),
             ...(responseRunId
               ? {
                   activityKind: row.file_assignment ? ('file' as const) : ('essay' as const),
@@ -1493,12 +1512,17 @@ export class ClassroomJoinController {
       ]),
       this.canonical().forAccountCourseRuns(context.accountId),
       this.requirePool().query(
-        `SELECT occurrence.*,
-                learning_course_activity_kind_for_viewer($2,occurrence.activity_run_id) AS activity_kind,
-                CASE WHEN learning_course_activity_kind_for_viewer($2,occurrence.activity_run_id)='essay'
+        // The viewer check enumerates accessible occurrences. Run it once per
+        // occurrence and reuse that result for the answer and the returned kind.
+        `WITH visible_occurrences AS MATERIALIZED (
+           SELECT occurrence.*, learning_course_activity_kind_for_viewer($2,occurrence.activity_run_id) AS activity_kind
+             FROM classroom_course_activity_occurrences_for_account($1) occurrence
+         )
+         SELECT occurrence.*,
+                CASE WHEN occurrence.activity_kind='essay'
                   THEN learning_essay_attempt_read($2,occurrence.activity_run_id)
-                  WHEN learning_course_activity_kind_for_viewer($2,occurrence.activity_run_id)='quiz' THEN learning_quiz_run_read($2,occurrence.activity_run_id)
-                  WHEN learning_course_activity_kind_for_viewer($2,occurrence.activity_run_id)='file' THEN learning_file_attempt_read($2,occurrence.activity_run_id)
+                  WHEN occurrence.activity_kind='quiz' THEN learning_quiz_run_read($2,occurrence.activity_run_id)
+                  WHEN occurrence.activity_kind='file' THEN learning_file_attempt_read($2,occurrence.activity_run_id)
                   ELSE NULL END AS essay_context,
                 learning_course_activity_assignment_is_shared(occurrence.classroom_assignment_id) AS shared_assignment,
                 learning_course_academic_result_visible(
@@ -1514,7 +1538,7 @@ export class ClassroomJoinController {
                 learning_course_occurrence_not_started_visible(
                   $2,occurrence.seat_id,occurrence.activity_run_id
                 ) AS not_started_visible
-           FROM classroom_course_activity_occurrences_for_account($1) occurrence`,
+           FROM visible_occurrences occurrence`,
         [context.accountId, context.principalId],
       ),
       readOriginLearnerList(this.requirePool(), null, context.accountId),
@@ -1658,10 +1682,7 @@ export class ClassroomJoinController {
     return {
       items: (result.rows as AssignmentForSeatRow[])
         .filter((row) => canonicalVisibility.get(row.id) !== false)
-        .filter((row) => {
-          const response = row.file_assignment ?? row.essay_assignment;
-          return !response || response.activityRunId;
-        })
+        .filter(isUnambiguousAssignment)
         .map((row) => {
           const response = row.file_assignment ?? row.essay_assignment;
           const responseRunId = response?.activityRunId;
@@ -1693,11 +1714,7 @@ export class ClassroomJoinController {
               : row.task_blocks?.present && row.task_blocks.blocks === null
                 ? null
                 : row.goal,
-            blocks: exact?.blocksSnapshotPresent
-              ? exact.blocks
-              : row.task_blocks?.present
-                ? row.task_blocks.blocks
-                : undefined,
+            blocks: exact?.blocksSnapshotPresent ? exact.blocks : directAssignmentBlocks(row),
             ...(responseRunId
               ? {
                   activityKind: row.file_assignment ? ('file' as const) : ('essay' as const),
@@ -1783,12 +1800,17 @@ export class ClassroomJoinController {
       this.requirePool().query(SEAT_COURSE_LESSON_LIST_SQL, [seat.seat_id]),
       this.canonical().forSeatCourseRuns(seat.seat_id),
       this.requirePool().query(
-        `SELECT occurrence.*,
-                learning_course_activity_kind_for_viewer(principal_for_seat($1),occurrence.activity_run_id) AS activity_kind,
-                CASE WHEN learning_course_activity_kind_for_viewer(principal_for_seat($1),occurrence.activity_run_id)='essay'
+        // The viewer check enumerates accessible occurrences. Run it once per
+        // occurrence and reuse that result for the answer and the returned kind.
+        `WITH visible_occurrences AS MATERIALIZED (
+           SELECT occurrence.*, learning_course_activity_kind_for_viewer(principal_for_seat($1),occurrence.activity_run_id) AS activity_kind
+             FROM classroom_course_activity_occurrences_for_seat($1) occurrence
+         )
+         SELECT occurrence.*,
+                CASE WHEN occurrence.activity_kind='essay'
                   THEN learning_essay_attempt_read(principal_for_seat($1),occurrence.activity_run_id)
-                  WHEN learning_course_activity_kind_for_viewer(principal_for_seat($1),occurrence.activity_run_id)='quiz' THEN learning_quiz_run_read(principal_for_seat($1),occurrence.activity_run_id)
-                  WHEN learning_course_activity_kind_for_viewer(principal_for_seat($1),occurrence.activity_run_id)='file' THEN learning_file_attempt_read(principal_for_seat($1),occurrence.activity_run_id)
+                  WHEN occurrence.activity_kind='quiz' THEN learning_quiz_run_read(principal_for_seat($1),occurrence.activity_run_id)
+                  WHEN occurrence.activity_kind='file' THEN learning_file_attempt_read(principal_for_seat($1),occurrence.activity_run_id)
                   ELSE NULL END AS essay_context,
                 learning_course_activity_assignment_is_shared(occurrence.classroom_assignment_id) AS shared_assignment,
                 learning_course_academic_result_visible(
@@ -1805,7 +1827,7 @@ export class ClassroomJoinController {
                 learning_course_occurrence_not_started_visible(
                   principal_for_seat($1),occurrence.seat_id,occurrence.activity_run_id
                 ) AS not_started_visible
-           FROM classroom_course_activity_occurrences_for_seat($1) occurrence`,
+           FROM visible_occurrences occurrence`,
         [seat.seat_id],
       ),
       readOriginLearnerList(this.requirePool(), seat.seat_id, null),

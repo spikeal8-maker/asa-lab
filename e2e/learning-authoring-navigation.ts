@@ -20,13 +20,30 @@ async function openAssignmentList(page: Page): Promise<void> {
   await expect(page.locator('.authored-assignment-list')).toBeVisible();
 }
 
-export async function openNewAssignmentEditor(page: Page): Promise<void> {
+export async function openNewAssignmentEditor(
+  page: Page,
+  kind: 'project' | 'manual' | 'quiz' | 'essay' = 'project',
+): Promise<void> {
   await openAssignmentList(page);
   const button = page.getByRole('button', { name: /Новое задание/ });
   await expect(button).toBeVisible();
   await button.click();
-  // Existing browser journeys create a project practice. The product itself
-  // starts without a medium; these tests choose one explicitly.
+  if (kind === 'manual') {
+    await page.getByRole('button', { name: 'Материал', exact: true }).click();
+    await expect(page.getByLabel('Название материала', { exact: true })).toBeVisible();
+    return;
+  }
+  const types = page.getByRole('group', { name: 'Тип задания', exact: true });
+  const written = types.getByRole('button', { name: 'Письменный ответ', exact: true });
+  await expect(written).toHaveAttribute('aria-pressed', 'true');
+  if (kind === 'essay') return;
+  const type = types.getByRole('button', {
+    name: kind === 'quiz' ? 'Тест' : 'Проект',
+    exact: true,
+  });
+  await type.click();
+  await expect(type).toHaveAttribute('aria-pressed', 'true');
+  if (kind === 'quiz') return;
   await openAssignmentSettings(page);
   await page
     .getByRole('dialog', { name: 'Настройки' })

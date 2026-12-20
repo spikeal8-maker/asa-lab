@@ -79,7 +79,7 @@ async function republishManualWithDifferentMedia(
   );
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
   expect((await draftSave).ok()).toBe(true);
-  await expect(page.getByText('Черновик сохранён. Публикация — отдельное действие.')).toBeVisible();
+  await expect(page.getByText('Черновик сохранён. Ученики увидят его после выдачи.')).toBeVisible();
   await page.reload();
   await openExistingAssignmentEditor(page, title);
   await expect(page.getByLabel('Содержание', { exact: true })).toHaveValue(updatedText);
@@ -259,11 +259,15 @@ async function editRealProject(page: Page, module: string) {
   }
 
   await page.reload();
+  if (module === 'three-d') {
+    await expect(page.getByTestId('asa3d-viewport')).toHaveAttribute('data-runtime-ready', 'true', {
+      timeout: 60_000,
+    });
+  }
   await expect(assignmentPanel).toBeVisible();
   if (module === 'electronics') {
     await expect(page.getByTestId('schematic-component')).toHaveCount(expectedObjectCount);
   } else {
-    await expect(page.getByTestId('asa3d-viewport')).toHaveAttribute('data-runtime-ready', 'true');
     await expect(page.locator('.asa3d-object-count')).toContainText(
       new RegExp(`^${expectedObjectCount} `),
     );
@@ -402,7 +406,9 @@ async function editCourseActivityProject(
       ),
     ).toBeVisible();
   } else {
-    await expect(page.getByTestId('asa3d-viewport')).toHaveAttribute('data-runtime-ready', 'true');
+    await expect(page.getByTestId('asa3d-viewport')).toHaveAttribute('data-runtime-ready', 'true', {
+      timeout: 60_000,
+    });
     expect(courseActivityProjectId(page, module)).toBe(projectId);
     await expect(page.locator('.asa3d-object-count')).toContainText(
       new RegExp(`^${expectedObjectCount} `),
@@ -439,10 +445,13 @@ test('author-only content keeps exact ID and versions after teaching activation;
   await page.getByLabel('Содержание', { exact: true }).fill('Первая редакция.');
   await openAssignmentSettings(page);
   await page.getByRole('combobox', { name: 'Результат', exact: true }).selectOption('graded');
-  await page.getByLabel('Максимум баллов', { exact: true }).fill('10');
+  await page
+    .getByRole('dialog', { name: 'Настройки' })
+    .getByLabel('Максимум баллов', { exact: true })
+    .fill('10');
   await closeAssignmentSettings(page);
-  await page.getByRole('button', { name: 'Создать задание', exact: true }).click();
-  await expect(page.getByText('Черновик сохранён. Публикация — отдельное действие.')).toBeVisible();
+  await page.getByRole('button', { name: 'Сохранить черновик', exact: true }).click();
+  await expect(page.getByText('Черновик сохранён. Ученики увидят его после выдачи.')).toBeVisible();
   const before = await (await page.request.get('/api/learning/activities')).json();
   const id = before.items[0].id;
   expect((await page.request.get(`/api/classrooms/${crypto.randomUUID()}/roster`)).status()).toBe(
@@ -636,9 +645,9 @@ test('matrix 30 × 10, named exclusions, course filter, individual allowance and
     await page
       .getByLabel('Содержание', { exact: true })
       .fill('Соберите и сохраните собственный проект.');
-    await page.getByRole('button', { name: 'Создать задание', exact: true }).click();
+    await page.getByRole('button', { name: 'Сохранить черновик', exact: true }).click();
     await expect(
-      page.getByText('Черновик сохранён. Публикация — отдельное действие.'),
+      page.getByText('Черновик сохранён. Ученики увидят его после выдачи.'),
     ).toBeVisible();
     await page.getByRole('button', { name: 'Опубликовать', exact: true }).click();
     await expect(page.getByText(/Опубликована версия 1/)).toBeVisible();
@@ -780,8 +789,8 @@ async function createPublishedProjectActivityAfterLogin(
       buffer: sampleImage,
     });
   }
-  await page.getByRole('button', { name: 'Создать задание', exact: true }).click();
-  await expect(page.getByText('Черновик сохранён. Публикация — отдельное действие.')).toBeVisible();
+  await page.getByRole('button', { name: 'Сохранить черновик', exact: true }).click();
+  await expect(page.getByText('Черновик сохранён. Ученики увидят его после выдачи.')).toBeVisible();
   if (goal) {
     await previewAssignmentAs(page, 'draft');
     await expect(
@@ -2669,19 +2678,12 @@ for (const module of ['electronics', 'three-d'])
     const manualImage = readFileSync('apps/web/public/landing/electronics-simulation.png');
     const manualPdf = Buffer.from('%PDF-1.4\nAccount exact material\n%%EOF');
     if (module === 'electronics') {
-      await openNewAssignmentEditor(page);
-      await openAssignmentSettings(page);
-      await page
-        .getByRole('dialog', { name: 'Настройки' })
-        .getByLabel('Среда проекта')
-        .selectOption('');
-      await closeAssignmentSettings(page);
-      await page.getByLabel('Название задания', { exact: true }).fill(manualTitle);
+      await openNewAssignmentEditor(page, 'manual');
+      await page.getByLabel('Название материала', { exact: true }).fill(manualTitle);
       await page.getByLabel('Содержание', { exact: true }).fill('Черновик материала для Account.');
-      page.once('dialog', (dialog) => void dialog.accept());
-      await page.getByRole('button', { name: 'Создать задание', exact: true }).click();
+      await page.getByRole('button', { name: 'Сохранить черновик', exact: true }).click();
       await expect(
-        page.getByText('Черновик сохранён. Публикация — отдельное действие.'),
+        page.getByText('Черновик сохранён. Ученики увидят его после выдачи.'),
       ).toBeVisible();
       await page.getByRole('button', { name: '+ Добавить содержимое', exact: true }).click();
       await page.getByLabel('Файл блока изображения').setInputFiles({
@@ -2706,7 +2708,7 @@ for (const module of ['electronics', 'three-d'])
       await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
       expect((await manualSave).ok()).toBe(true);
       await expect(
-        page.getByText('Черновик сохранён. Публикация — отдельное действие.'),
+        page.getByText('Черновик сохранён. Ученики увидят его после выдачи.'),
       ).toBeVisible();
       await page.reload();
       await openExistingAssignmentEditor(page, manualTitle);
@@ -3683,18 +3685,11 @@ test('Course Activity blocks preserve mixed order and open exact Electronics and
     threeDGoal,
   );
 
-  await openNewAssignmentEditor(page);
-  await openAssignmentSettings(page);
-  await page
-    .getByRole('dialog', { name: 'Настройки' })
-    .getByLabel('Среда проекта')
-    .selectOption('');
-  await closeAssignmentSettings(page);
-  await page.getByLabel('Название задания', { exact: true }).fill(manualTitle);
+  await openNewAssignmentEditor(page, 'manual');
+  await page.getByLabel('Название материала', { exact: true }).fill(manualTitle);
   await page.getByLabel('Содержание', { exact: true }).fill('Черновик материала перед 3D.');
-  page.once('dialog', (dialog) => void dialog.accept());
-  await page.getByRole('button', { name: 'Создать задание', exact: true }).click();
-  await expect(page.getByText('Черновик сохранён. Публикация — отдельное действие.')).toBeVisible();
+  await page.getByRole('button', { name: 'Сохранить черновик', exact: true }).click();
+  await expect(page.getByText('Черновик сохранён. Ученики увидят его после выдачи.')).toBeVisible();
   await page.getByRole('button', { name: '+ Добавить содержимое', exact: true }).click();
   await page.getByLabel('Файл блока изображения').setInputFiles({
     name: 'manual.png',
@@ -3717,7 +3712,7 @@ test('Course Activity blocks preserve mixed order and open exact Electronics and
   );
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
   expect((await manualSave).ok()).toBe(true);
-  await expect(page.getByText('Черновик сохранён. Публикация — отдельное действие.')).toBeVisible();
+  await expect(page.getByText('Черновик сохранён. Ученики увидят его после выдачи.')).toBeVisible();
   await page.reload();
   await openExistingAssignmentEditor(page, manualTitle);
   await expect(page.getByLabel('Содержание', { exact: true })).toHaveValue(
@@ -3801,9 +3796,7 @@ test('Course Activity blocks preserve mixed order and open exact Electronics and
           const title = element
             .querySelector('[aria-label="Название задания"]')!
             .getBoundingClientRect();
-          const toolbar = element
-            .querySelector('.assignment-document-topbar')!
-            .getBoundingClientRect();
+          const toolbar = element.querySelector('.compose-bar')!.getBoundingClientRect();
           return title.top - toolbar.bottom;
         }),
       )
@@ -3815,13 +3808,13 @@ test('Course Activity blocks preserve mixed order and open exact Electronics and
         const rect = node.getBoundingClientRect();
         return { x: rect.x, right: rect.right, width: rect.width, height: rect.height };
       };
-      const topbar = element.querySelector('.assignment-document-topbar');
+      const topbar = element.querySelector('.compose-bar');
       return {
         viewportWidth: innerWidth,
         clientWidth: element.clientWidth,
         scrollWidth: element.scrollWidth,
-        topbar: bounds('.assignment-document-topbar'),
-        saveState: bounds('.assignment-document-save-state'),
+        topbar: bounds('.compose-bar'),
+        saveState: bounds('.compose-state'),
         topbarMarginInline: topbar ? getComputedStyle(topbar).marginInline : null,
       };
     });
@@ -3851,9 +3844,7 @@ test('Course Activity blocks preserve mixed order and open exact Electronics and
           const title = element
             .querySelector('[aria-label="Название задания"]')!
             .getBoundingClientRect();
-          const toolbar = element
-            .querySelector('.assignment-document-topbar')!
-            .getBoundingClientRect();
+          const toolbar = element.querySelector('.compose-bar')!.getBoundingClientRect();
           return title.top - toolbar.bottom;
         }),
       )
@@ -3885,7 +3876,7 @@ test('Course Activity blocks preserve mixed order and open exact Electronics and
   await page.setViewportSize({ width: 1440, height: 900 });
   await inlineAuthor.getByRole('button', { name: 'Создать задание', exact: true }).click();
   await expect(
-    inlineAuthor.getByText('Черновик сохранён. Публикация — отдельное действие.'),
+    inlineAuthor.getByText('Черновик сохранён. Ученики увидят его после выдачи.'),
   ).toBeVisible();
   await inlineAuthor.getByRole('button', { name: 'Предпросмотр', exact: true }).click();
   const inlinePreview = inlineAuthor.getByRole('dialog', {

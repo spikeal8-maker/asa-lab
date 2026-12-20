@@ -320,6 +320,8 @@
   line-height: 1.5;
 }
 .learning-overview-empty .btn-secondary {
+  max-width: 100%;
+  white-space: normal;
   min-height: 44px;
   display: inline-flex;
   align-items: center;
@@ -491,7 +493,7 @@
   }
 }
 
-@media (max-width: 385px) {
+@media (max-width: 319px) {
   .learning-workspace .learning-workspace-switcher .learning-workspace-nav.asa-system-tabs {
     --visible-tabs: 2;
   }
