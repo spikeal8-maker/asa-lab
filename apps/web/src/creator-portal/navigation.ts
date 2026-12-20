@@ -1,5 +1,6 @@
 import type { Project } from '../api';
 import { isGameModule, projectEntries } from '../games/game-catalog';
+import type { CadEditor } from './cad-launch';
 
 export type CreatorPortalSection =
   | 'home'
@@ -112,6 +113,7 @@ export type CreatorPortalView =
       kind: 'editor';
       projectId: string;
       moduleKey?: string;
+      cadEditor?: CadEditor;
       returnTo:
         | { kind: 'home' }
         | ProjectListView
@@ -292,11 +294,16 @@ export function creatorViewToHash(view: CreatorPortalView): string {
 }
 
 /**
- * Browser-native destination for a Portal view. Electronics is the first
- * subject editor with a canonical path URL; other modules retain their stable
- * hash routes until their own migration is completed.
+ * Browser-native destination for a portal view, including modified clicks.
  */
 export function creatorViewToHref(view: CreatorPortalView): string {
+  if (view.kind === 'editor' && view.moduleKey === 'cad') {
+    const query = new URLSearchParams({
+      editor: view.cadEditor ?? 'choose',
+      returnTo: view.returnTo.kind === 'home' ? '/home' : '/projects',
+    });
+    return `/cad/projects/${encodeURIComponent(view.projectId)}?${query}`;
+  }
   if (view.kind === 'editor' && view.moduleKey === 'electronics') {
     return `/projects/${encodeURIComponent(view.projectId)}/electronics/edit?returnTo=${encodeURIComponent(
       creatorViewToHash(view.returnTo),

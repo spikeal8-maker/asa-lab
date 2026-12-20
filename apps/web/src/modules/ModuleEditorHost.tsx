@@ -4,7 +4,11 @@ import { api, type PublicUser } from '../api';
 import { loadChessEditor } from '../chess/load-chess-editor';
 import { chessRouteFromHash, chessRouteToHash } from '../chess/chess-navigation';
 import { loadCheckersEditor } from '../checkers/load-checkers-editor';
-import { threeDEditorHash, type CreatorPortalReturnView } from '../creator-portal/navigation';
+import {
+  creatorViewToHref,
+  threeDEditorHash,
+  type CreatorPortalReturnView,
+} from '../creator-portal/navigation';
 import { loadSchematicEditor } from '../electronics/load-schematic-editor';
 import { EditorErrorBoundary } from './EditorErrorBoundary';
 import { loadEditorChunk } from './lazy-editor';
@@ -204,6 +208,19 @@ function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
 
   useEffect(() => {
     if (state.kind !== 'ready') return undefined;
+    if (state.moduleKey === 'cad') {
+      // A historical project-only hash can resolve to a hosted document.
+      // Replace the alias so Back does not reopen the redirect.
+      window.location.replace(
+        creatorViewToHref({
+          kind: 'editor',
+          projectId: props.projectId,
+          moduleKey: 'cad',
+          returnTo: returnToRef.current,
+        }),
+      );
+      return undefined;
+    }
     if (
       state.moduleKey === 'electronics' ||
       state.moduleKey === 'three-d' ||
@@ -266,7 +283,7 @@ function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
 
   const game = isGameModule(props.moduleKey) || props.returnTo.kind === 'games';
   const backLabel = game ? 'К играм' : 'К проектам';
-  if (state.kind === 'loading') {
+  if (state.kind === 'loading' || (state.kind === 'ready' && state.moduleKey === 'cad')) {
     return <AppBootShell label={game ? 'Открываем игру' : 'Открываем проект'} />;
   }
   if (state.kind === 'error') {

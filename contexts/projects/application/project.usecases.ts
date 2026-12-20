@@ -533,6 +533,8 @@ export class SaveDraftUseCase {
     document: unknown;
     baseRevision: number;
     mutationId: string;
+    /** Set by a module-specific transport, never by the request JSON. */
+    expectedModuleKey?: string;
   }): Promise<UseCaseResult<ProjectDraft>> {
     const result = await this.executeWithModule(input);
     return result.ok ? { ok: true, value: result.value.draft } : result;
@@ -583,6 +585,9 @@ export class SaveDraftUseCase {
       return fail('project_not_found', 'project not found');
     }
     const moduleKey = prepared?.moduleKey ?? loaded!.project.moduleKey;
+    if (input.expectedModuleKey !== undefined && input.expectedModuleKey !== moduleKey) {
+      return fail('validation_error', 'Draft media type does not match the project module.');
+    }
     const module = this.modules.get(moduleKey);
     if (!module) {
       return fail(

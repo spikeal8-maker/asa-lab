@@ -32,7 +32,8 @@ export function ProjectProperties({
   const [error, setError] = useState<string | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const busy = saving || publicationBusy;
-  const publishing = initialSection === 'publication' && !project.privateClassroomCopy;
+  const canPublish = !project.privateClassroomCopy && project.moduleKey !== 'cad';
+  const publishing = initialSection === 'publication' && canPublish;
   const cover = publishing && project.snapshotRevision != null ? projectSnapshotUrl(project) : null;
 
   useEffect(() => {
@@ -227,7 +228,7 @@ export function ProjectProperties({
             </p>
           </div>
 
-          {!project.privateClassroomCopy ? (
+          {canPublish ? (
             <div className="project-publish-access">
               <PublicationPanel
                 projectId={project.id}

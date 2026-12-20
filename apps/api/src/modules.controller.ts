@@ -38,11 +38,12 @@ export class ModulesController {
       'chess',
     );
     return {
-      items: items.map((module) =>
-        isOfflineGame(module.moduleKey)
+      items: items.map((module) => {
+        if (module.moduleKey === 'cad') return { ...module, creatable: false };
+        return isOfflineGame(module.moduleKey)
           ? { ...module, creatable: module.creatable && admission.granted }
-          : module,
-      ),
+          : module;
+      }),
     };
   }
 }

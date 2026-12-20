@@ -10,6 +10,7 @@ import {
   type RegisteredModule,
 } from '@asa-lab/module-sdk';
 import { BLOCKS_MODULE } from '@asa-lab/blocks';
+import { cadModule } from './cad-module.js';
 
 function future(manifest: Omit<ModuleManifestV1, 'availability'>): RegisteredModule {
   return defineFutureModule({ ...manifest, availability: 'coming_soon' });
@@ -40,12 +41,13 @@ const FUTURE_MODULES: readonly RegisteredModule[] = [
 ];
 
 /** One server-side source of truth for the create chooser and project core. */
-export function createApiModuleRegistry(): ModuleRegistry {
+export function createApiModuleRegistry(cadEnabled = false): ModuleRegistry {
   return new ModuleRegistry([
     ELECTRONICS_MODULE,
     CHESS_MODULE,
     CHECKERS_MODULE,
     THREE_D_MODULE,
+    cadModule(cadEnabled),
     BLOCKS_MODULE,
     ROBOTICS_MODULE,
     ...FUTURE_MODULES,

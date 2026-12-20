@@ -113,7 +113,7 @@ export function MyProjectsPage({
   onView: (view: ProjectListView) => void;
 }): JSX.Element {
   const [items, setItems] = useState<Project[] | null>(null);
-  const { modules } = useQuickProjectCreation();
+  const { modules, cadEnabled } = useQuickProjectCreation();
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [query, setQuery] = useState(view.search ?? '');
@@ -126,6 +126,7 @@ export function MyProjectsPage({
     onView({ ...rest, ...(value === 'all' ? {} : { workKind: value }) });
   };
   const moduleFilter = selectedModule ?? 'all';
+  const listModule = selectedModule === 'three-d' ? 'models' : selectedModule;
   const { cursor: _cursor, ...firstPage } = view;
   void _cursor;
   const setModuleFilter = (value: string): void => {
@@ -173,7 +174,7 @@ export function MyProjectsPage({
       ...(workKind === 'learning' ? { collection: collection ?? 'active' } : {}),
       status: status ?? 'active',
       limit: 40,
-      ...(selectedModule ? { module: selectedModule } : {}),
+      ...(listModule ? { module: listModule } : {}),
       ...(search ? { search } : {}),
       ...(sort ? { sort } : {}),
       ...(cursor ? { cursor } : {}),
@@ -187,7 +188,7 @@ export function MyProjectsPage({
     }
     setItems(projectsResult.data.items);
     setNextCursor(projectsResult.data.nextCursor ?? null);
-  }, [selectedModule, search, sort, status, cursor, workKind, collection]);
+  }, [listModule, search, sort, status, cursor, workKind, collection]);
 
   useEffect(() => {
     mounted.current = true;
@@ -214,7 +215,10 @@ export function MyProjectsPage({
   const filterModules = useMemo(
     () =>
       (modules ?? [])
-        .filter((module) => module.availability === 'active' && module.creatable)
+        .filter(
+          (module) =>
+            module.moduleKey !== 'cad' && module.availability === 'active' && module.creatable,
+        )
         .sort((left, right) => left.displayName.localeCompare(right.displayName, 'ru')),
     [modules],
   );
@@ -627,7 +631,9 @@ export function MyProjectsPage({
                               },
                             ]
                           : []),
-                        ...(!learning && !project.privateClassroomCopy
+                        ...(!learning &&
+                        !project.privateClassroomCopy &&
+                        project.moduleKey !== 'cad'
                           ? [
                               {
                                 action: 'publication' as const,
@@ -641,6 +647,7 @@ export function MyProjectsPage({
                             ]
                           : []),
                         ...(!project.privateClassroomCopy &&
+                        (project.moduleKey !== 'cad' || cadEnabled) &&
                         (!learning || actions?.duplicate === true)
                           ? [
                               {
@@ -730,6 +737,8 @@ export function MyProjectsPage({
         <ProjectHistoryDialog
           projectId={history.id}
           title={history.title}
+          canSaveVersion={history.moduleKey === 'cad' && !history.isLearningWork}
+          onRestored={() => void load()}
           onClose={() => setHistory(null)}
         />
       ) : null}

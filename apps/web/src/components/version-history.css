@@ -129,3 +129,29 @@
   border-radius: 9px;
   background: #f8fbfc;
 }
+
+.cad-version-form {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.cad-version-form :is(p, label, button) {
+  margin: 0;
+}
+
+.cad-project-history,
+.cad-project-history .version-history-copy,
+.cad-project-history .version-history-copy strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cad-project-history .version-history-copy strong,
+.cad-project-history .version-history-panel-list li {
+  flex-wrap: wrap;
+}
+
+.cad-project-history .version-history-copy {
+  flex: 1 1 142px;
+}

@@ -16,7 +16,7 @@ import { EmailController } from './email.controller.js';
 import { PgPresentationPreferences, PresentationPreferencesUseCase } from '@asa-lab/identity';
 import { PresentationPreferencesController } from './presentation-preferences.controller.js';
 import { CrmUserController } from './crm-user.controller.js';
-import { Module, type DynamicModule } from '@nestjs/common';
+import { HttpException, Module, type DynamicModule } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import type pg from 'pg';
 import { runSessionContextQuery } from './session-database-diagnostics.js';
@@ -194,9 +194,30 @@ export class AppModule {
     const aiAccessService = new AiAccessService(requirePool());
     const aiPolzaService = new AiPolzaService(requirePool());
     const productAnalytics = options.productAnalytics ?? new ProductAnalyticsService(pool);
+    const moduleRegistry = createApiModuleRegistry(process.env['ASA_CAD_ENABLED'] === '1');
     const projectRepository = (): PgProjectRepository =>
-      new PgProjectRepository(requirePool(), undefined, gamesProjectGuard);
-    const moduleRegistry = createApiModuleRegistry();
+      new PgProjectRepository(requirePool(), undefined, async (client, input) => {
+        // The shared writer also handles copies. Recheck admission here so
+        // duplicate cannot create a new CAD project after a pilot rollback.
+        if (
+          input.operation === 'create' &&
+          input.moduleKey === 'cad' &&
+          (input.scope !== 'personal' ||
+            input.actor.studentSession ||
+            !moduleRegistry.getCreatable('cad'))
+        ) {
+          throw new HttpException(
+            {
+              error: {
+                code: 'cad_creation_disabled',
+                message: 'Создание проектов ASA-CAD недоступно.',
+              },
+            },
+            403,
+          );
+        }
+        return gamesProjectGuard(client, input);
+      });
     // Health-only composition may be built without a DB. Every normal runtime
     // with APP_DATABASE_URL uses the durable RLS-protected repository.
     const persistentChessLiveRepository = pool ? new PgChessLiveRepository(pool) : null;

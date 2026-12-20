@@ -9,10 +9,13 @@ const CREATE_PROJECT_ORDER: Readonly<Record<string, number>> = {
 export function orderModulesForCreation<
   T extends { readonly moduleKey: string; readonly displayName: string },
 >(modules: readonly T[]): T[] {
-  return projectEntries(modules).sort((left, right) => {
-    const priority =
-      (CREATE_PROJECT_ORDER[left.moduleKey] ?? 100) -
-      (CREATE_PROJECT_ORDER[right.moduleKey] ?? 100);
-    return priority || left.displayName.localeCompare(right.displayName, 'ru');
-  });
+  // Hosted CAD is currently for personal quick creation only.
+  return projectEntries(modules)
+    .filter((module) => module.moduleKey !== 'cad')
+    .sort((left, right) => {
+      const priority =
+        (CREATE_PROJECT_ORDER[left.moduleKey] ?? 100) -
+        (CREATE_PROJECT_ORDER[right.moduleKey] ?? 100);
+      return priority || left.displayName.localeCompare(right.displayName, 'ru');
+    });
 }

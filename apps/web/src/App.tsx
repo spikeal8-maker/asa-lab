@@ -434,6 +434,12 @@ export function App(): JSX.Element {
   // Used only after approval (including the acknowledged workspace switch).
   const applyView = useCallback(
     (next: CreatorPortalView) => {
+      if (next.kind === 'editor' && next.moduleKey === 'cad') {
+        // Navigation was approved. The CAD document needs a full page load
+        // to receive its isolation headers and keep the current portal session.
+        window.location.assign(creatorViewToHref(next));
+        return;
+      }
       setAdminSection(null);
       viewRef.current = next;
       setViewState(next);
@@ -1309,11 +1315,13 @@ export function App(): JSX.Element {
         <QuickProjectCreation
           key={`${portalSession.user.id}:${portalSession.activeWorkspace.workspaceId}`}
           contextKey={`${portalSession.user.id}:${portalSession.activeWorkspace.workspaceId}`}
-          onCreated={(project) =>
+          seatLearner={isSeatLearner}
+          onCreated={(project, cadEditor) =>
             setView({
               kind: 'editor',
               projectId: project.id,
               moduleKey: project.moduleKey,
+              ...(cadEditor ? { cadEditor } : {}),
               returnTo: { kind: 'home' },
             })
           }
@@ -1344,11 +1352,13 @@ export function App(): JSX.Element {
         <QuickProjectCreation
           key={`${portalSession.user.id}:${portalSession.activeWorkspace.workspaceId}`}
           contextKey={`${portalSession.user.id}:${portalSession.activeWorkspace.workspaceId}`}
-          onCreated={(project) =>
+          seatLearner={isSeatLearner}
+          onCreated={(project, cadEditor) =>
             setView({
               kind: 'editor',
               projectId: project.id,
               moduleKey: project.moduleKey,
+              ...(cadEditor ? { cadEditor } : {}),
               returnTo: view.kind === 'my-projects' ? view : { kind: 'home' },
             })
           }

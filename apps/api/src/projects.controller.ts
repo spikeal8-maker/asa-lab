@@ -52,6 +52,7 @@ import { safeValidationReason } from './server-diagnostics.js';
 import { throwPublicationError } from './public-projects.errors.js';
 import { noteAuthoritativeMutationSession } from './mutation-session-proof.js';
 import { createClassroomFreeElectronicsSimulation } from './public-project-artifact.js';
+import { isCadDraftTransport } from './cad-draft-transport.js';
 
 interface ProjectRequestContext {
   readonly tenantId: string;
@@ -648,6 +649,7 @@ export class ProjectsController {
       );
     }
     const result = await this.saveUseCase.executeWithModule({
+      ...(isCadDraftTransport(request) ? { expectedModuleKey: 'cad' } : {}),
       tenantId: context.tenantId,
       projectId,
       actor: ProjectsController.actorOf(context),

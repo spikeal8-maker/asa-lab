@@ -1,0 +1,41 @@
+# Local, opt-in overlay for compose.yaml + compose.test.yaml only.
+# Mount and project creation are separate so an existing draft stays editable
+# when creation is paused. No CAD database, host port or external credentials.
+services:
+  asa-cad-web:
+    image: ${ASA_CAD_IMAGE:?set the tested ASA-CAD image for this pilot}
+    init: true
+    read_only: true
+    user: '65534:65534'
+    tmpfs:
+      - /tmp
+    networks:
+      - cad-runtime
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+  api:
+    environment:
+      ASA_CAD_ENABLED: ${ASA_CAD_ENABLED:-1}
+  scratch:
+    # All browser traffic, including the existing Scratch editor, goes via web.
+    ports: !reset []
+  web:
+    environment:
+      ASA_CAD_MOUNT: '1'
+    networks:
+      - cad-runtime
+    depends_on:
+      asa-cad-web:
+        condition: service_healthy
+
+networks:
+  cad-runtime:
+    internal: true

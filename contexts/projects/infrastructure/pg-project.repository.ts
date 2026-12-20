@@ -146,7 +146,7 @@ const ACCESS_SQL = `(
 // classroom flow. A personal card may only read its owner's work (including
 // linked accounts), or a class project managed by the caller.
 const OWN_PREVIEW_FILTER = `AND p.status <> 'trashed'
-  AND p.module_key IN ('electronics','three-d','robotics')
+  AND p.module_key IN ('electronics','three-d','robotics','cad')
   AND (
     p.owner_principal_id = $3
     OR (p.owner_principal_id IS NULL AND p.created_by = $4)
@@ -189,7 +189,8 @@ export type ProjectTransactionGuard = (
     readonly actor: ProjectActor;
     readonly projectId?: string;
     readonly moduleKey?: string;
-    readonly operation?: 'list';
+    readonly operation?: 'list' | 'create';
+    readonly scope?: ProjectScope;
   },
 ) => Promise<void | { readonly excludeGames: true }>;
 
@@ -442,6 +443,8 @@ export class PgProjectRepository implements ProjectRepositoryPort {
         tenantId: projectTenantId,
         actor: input.actor,
         moduleKey: input.moduleKey,
+        operation: 'create',
+        scope: input.scope,
       });
       let projectTitle = input.title;
       if (input.automaticTitlePrefix) {
@@ -738,6 +741,9 @@ export class PgProjectRepository implements ProjectRepositoryPort {
     actor: ProjectActor,
     filter: ProjectListFilter,
   ): Promise<Project[]> {
+    // Group the two personal editors in one query, before applying the cursor
+    // and LIMIT. Individual rows retain their real module and route.
+    const models = filter.scope === 'personal' && filter.moduleKey === 'models';
     const status = filter.status ?? 'active';
     const kind = filter.kind ?? 'all';
     // Cursor precision matches the ISO milliseconds exposed by the API. ID is
@@ -746,7 +752,7 @@ export class PgProjectRepository implements ProjectRepositoryPort {
       filter.sort === 'title' ? 'p.title COLLATE "C"' : "date_trunc('milliseconds', d.updated_at)";
     const ascending = filter.sort === 'title' || filter.sort === 'oldest';
     const tail = (index: number): string =>
-      ` AND ($${index}::text IS NULL OR p.module_key=$${index})
+      ` AND ($${index}::text IS NULL OR ${models ? "p.module_key IN ('three-d','cad')" : `p.module_key=$${index}`})
         AND ($${index + 2}::text IS NULL OR strpos(lower(p.title), lower($${index + 2})) > 0)
         AND (NOT $${index + 3}::boolean OR p.module_key NOT IN ('chess', 'checkers'))
         AND ($${index + 4}::uuid IS NULL OR (${sortColumn}, p.id) ${ascending ? '>' : '<'}
@@ -817,7 +823,8 @@ export class PgProjectRepository implements ProjectRepositoryPort {
       return this.mergeLinkedPersonalProjects(
         actor,
         status,
-        { ...filter, excludeGames },
+        // Linked coursework may include legacy scenes. CAD is personal-only.
+        { ...filter, ...(models ? { moduleKey: 'three-d' } : {}), excludeGames },
         personalProjects,
       );
     };

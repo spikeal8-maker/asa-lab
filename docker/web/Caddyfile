@@ -65,8 +65,12 @@
 	# Keep the embedded editor and the API's own policies separate. Measure
 	# tighter restrictions before enforcing them on MAX, Wasm and workers.
 	@shell not path /internal/blocks/* /api/* /health/* /guest-lab/*
-	header @shell {
-		Content-Security-Policy "base-uri 'self'; object-src 'none'; frame-ancestors 'none'"
+	header @shell Content-Security-Policy "base-uri 'self'; object-src 'none'; frame-ancestors 'none'"
+	# OpenCascade registers many JS bindings at startup. Applying the portal's
+	# experimental script reporting to each one stalls the geometry thread.
+	# The enforced policy above still covers the entire CAD mount.
+	@portalReports not path /internal/blocks/* /api/* /health/* /guest-lab/* /cad/*
+	header @portalReports {
 		Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://st.max.ru; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' blob:; frame-src 'self' blob: https://rutube.ru/play/embed/ https://vkvideo.ru/video_ext.php; report-uri /csp-report; report-to asa-csp"
 		Reporting-Endpoints `asa-csp="/csp-report"`
 	}
@@ -79,6 +83,28 @@
 	}
 	handle @cspReport {
 		respond 204
+	}
+	# The pilot has its own static runtime, never a second session or API.
+	# Keep the prefix for deep links, Wasm and the portal's chooser script.
+	@cad {
+		path /cad /cad/*
+		expression `{env.ASA_CAD_MOUNT} == "1"`
+	}
+	handle @cad {
+		@write not method GET HEAD
+		respond @write 405
+		# In the portal, a user must never land in the standalone local store.
+		@standalone path /cad /cad/ /cad/kompas/* /cad/fusion/* /cad/vassalite/* /cad/dev/*
+		redir @standalone "/#/projects" 302
+		header X-Robots-Tag "noindex, nofollow"
+		reverse_proxy asa-cad-web:8080 {
+			header_up -Cookie
+			header_up -Authorization
+			header_down -Set-Cookie
+			header_down -X-Frame-Options
+			header_down -X-Content-Type-Options
+			header_down -Referrer-Policy
+		}
 	}
 	# Embedded component assets share the ASA entry point; this is not a second site.
 	handle_path /internal/blocks/* {
