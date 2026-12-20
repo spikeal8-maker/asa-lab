@@ -468,12 +468,6 @@ const scanLayouts = new WeakMap<
   }
 >();
 
-// Input messages end the Worker template owner's lifetime. Only the bounded
-// numeric table can bridge such a message, after a fresh validation of the
-// document and its exact board/component ordering. Never retain a sketch,
-// checkpoint, compiled circuit or user callback in this Worker-wide slot.
-const workerReadings = new WeakMap<object, { identity: string; bank: ScanBank }>();
-
 /** Package internal; constructed immediately after the engine's two original clones. */
 export function createOwnedArduinoCircuitClockRequest(
   document: ElectronicsDocument,
@@ -484,7 +478,6 @@ export function createOwnedArduinoCircuitClockRequest(
   electricalTemplateOwner?: ArduinoElectricalTemplateOwner,
   sleepingPrefix?: ArduinoSleepingPhysicsPrefix,
   scanOwner?: object,
-  worker?: object,
 ) {
   const { check, hasPrivateDisplay, canRetainScan } = admitClockRequest(document, request);
   let validatedDigest: string | undefined;
@@ -492,11 +485,9 @@ export function createOwnedArduinoCircuitClockRequest(
   return {
     check,
     validateDigest: () => {
-      const owner = electricalTemplateOwner ?? scanOwner ?? document;
-      if (worker && (!canRetainScan() || !request.state?.continuation))
-        workerReadings.delete(worker);
-      const prior =
-        canRetainScan() && request.state?.continuation ? scanLayouts.get(owner) : undefined;
+      const owner = scanOwner ?? electricalTemplateOwner ?? document;
+      if (!canRetainScan() || !request.state?.continuation) scanLayouts.delete(owner);
+      const prior = scanLayouts.get(owner);
       if (prior && sameScanDocument(document, prior.document)) {
         scanLayout = prior;
         validatedDigest = prior.digest;
@@ -506,13 +497,7 @@ export function createOwnedArduinoCircuitClockRequest(
       const digest = simulationInputDigest(document, 0);
       validatedDigest = check() || canRetainScan() ? digest : undefined;
       if (canRetainScan()) {
-        const identity =
-          digest +
-          compiled.topologySignature +
-          JSON.stringify(document.components.map((c) => [c.id, c.pinIds]));
-        const warm = worker && workerReadings.get(worker);
-        const bank: ScanBank = warm?.identity === identity ? warm.bank : { points: new Map() };
-        if (worker) workerReadings.set(worker, { identity, bank });
+        const bank: ScanBank = { points: new Map() };
         scanLayout = { document: structuredClone(document), compiled, digest, bank };
         scanLayouts.set(owner, scanLayout);
       }

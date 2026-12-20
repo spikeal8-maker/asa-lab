@@ -2074,6 +2074,52 @@ describe('Electronics canonical Worker controller', () => {
     }
   });
 
+  it.each(['contiguous', 'gap', 'restart'] as const)(
+    'defers a completed display scan when the next pointer input is already queued (%s)',
+    async (mode) => {
+      const executor = new FakeExecutor();
+      const controller = new ElectronicsLiveSimulationWorkerController(executor);
+      const onResult = vi.fn();
+      controller.start('project-a', circuit, { onResult, onFailure: vi.fn() });
+      await completeCanonicalStart(executor, 1);
+      onResult.mockClear();
+      const scan = (fromMicroseconds: number, toMicroseconds: number) => ({
+        profile: 'ordinary-led-held-v1' as const,
+        fromMicroseconds,
+        toMicroseconds,
+        components: [],
+        sevenSegments: [{ componentId: 'display', branches: [] }],
+      });
+      controller.update(circuit, 25_000);
+      const before = executor.advances.at(-1)!;
+      const pressed = {
+        ...circuit,
+        components: circuit.components.map((c) => (c.id === 'button' ? { ...c, state: true } : c)),
+      };
+      controller.update(pressed, 30_000);
+      const first = scan(0, 25_000);
+      before.deferred.resolve({ ...timedAdvance('ready', 25_000, 25_000, 2), ledTemporal: first });
+      await flush();
+      expect(onResult).not.toHaveBeenCalled();
+      if (mode === 'restart') {
+        controller.restart(circuit);
+        await completeCanonicalStart(executor, 2);
+        expect(onResult.mock.calls.at(-1)).toHaveLength(3);
+      } else {
+        const current = executor.advances.at(-1)!;
+        const end = current.requestedHorizonMicroseconds;
+        const second = scan(mode === 'gap' ? 25_001 : 25_000, end);
+        current.deferred.resolve({ ...timedAdvance('ready', end, end, 3), ledTemporal: second });
+        await flush();
+        const expected = [result(3), second, 'dc-inputs-v1'];
+        if (mode === 'contiguous')
+          expect(onResult).toHaveBeenCalledExactlyOnceWith(...expected, [[result(2), first]]);
+        else expect(onResult).toHaveBeenCalledExactlyOnceWith(...expected);
+      }
+      controller.dispose();
+    },
+  );
+
   it('publishes optical metadata only with its accepted complete ready horizon', async () => {
     const executor = new FakeExecutor();
     const controller = new ElectronicsLiveSimulationWorkerController(executor);

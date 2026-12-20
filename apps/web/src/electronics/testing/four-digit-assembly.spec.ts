@@ -262,6 +262,35 @@ it.each([false, true])(
   30000,
 );
 
+it('invalidates a warm scan when an existing breadboard jumper changes holes', () => {
+  const doc = connected('breadboard-large');
+  const observe = (request: Parameters<typeof createElectronicsAdvanceSession>[1]) => {
+    const session = createElectronicsAdvanceSession(doc, request);
+    try {
+      let out;
+      do {
+        out = session.step();
+      } while (!out);
+      expect(out).toStrictEqual(advanceElectronicsToHorizon(doc, request));
+      return out;
+    } finally {
+      session.dispose();
+    }
+  };
+  const one = observe({ requestedHorizonMicroseconds: 11000 });
+  const jumper = doc.connections.find((w) => w.id === 'return-leg')!;
+  const previous = jumper.from.terminal;
+  Object.assign(jumper.from, { terminal: 'A2' });
+  const next = observe({ state: structuredClone(one.state), requestedHorizonMicroseconds: 22000 });
+  expect(next.executionStatus).toBe('fault');
+  Object.assign(jumper.from, { terminal: previous });
+  const resumed = observe({
+    state: structuredClone(one.state),
+    requestedHorizonMicroseconds: 22000,
+  });
+  expect(resumed.executionStatus).toBe('ready');
+});
+
 it('opens a damaged resistor and keeps a disconnected cathode dark during a prepared scan', () => {
   const d = connected('breadboard-small');
   const parsed = parseElectronicsDocument({
