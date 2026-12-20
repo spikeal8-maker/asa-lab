@@ -288,6 +288,14 @@ export class LedTemporalPresentation {
   private firstRafAfterCommit: number | null = null;
   private paintDeferred = false;
   private opticalTransitions: 0 | 1 | 2 = 0;
+  private pulse: {
+    edge: number;
+    wall: number;
+    high: boolean;
+    visible: number;
+    duration: number;
+    skew: number;
+  } | null = null;
 
   /** Reanchor only this host adapter; pending frames retain their original ACK. */
   setPlaybackRate(rate: number, wallMicroseconds: number): void {
@@ -394,6 +402,7 @@ export class LedTemporalPresentation {
     this.firstRafAfterCommit = null;
     this.paintDeferred = false;
     this.opticalTransitions = 0;
+    this.pulse = null;
     this.g++;
   }
 
@@ -705,7 +714,10 @@ export class LedTemporalPresentation {
   prepareFrame(wallMicroseconds: number): LedPresentationFrame | null {
     this.h++;
     if (this.j && this.firstRafAfterCommit === null) this.firstRafAfterCommit = wallMicroseconds;
-    if (this.h === this.elapsedAckSlot) return null;
+    if (this.h === this.elapsedAckSlot) {
+      this.pulse = this.j && this.shortPulseAt(this.j.atMicroseconds, wallMicroseconds);
+      return null;
+    }
     const elapsed = this.e === null ? 0 : Math.max(0, wallMicroseconds - this.e.w);
     if (this.k) return this.k;
     if (this.playbackRate === 0 && this.j !== null) return null;
@@ -728,6 +740,11 @@ export class LedTemporalPresentation {
     };
     if (this.j && !sameOpticalFrame(this.j, frame)) {
       if (!this.canPublishDistinctFrame) return null;
+      if (
+        frame.atMicroseconds === target &&
+        this.balanceShortPulse(target, wallMicroseconds, false)
+      )
+        return null;
       // Do not queue stale frames or suppress a recovered intermediate phase.
       if (
         !this.paintDeferred &&
@@ -791,7 +808,12 @@ export class LedTemporalPresentation {
       }
       previous = candidate;
     }
-    if (!changed || this.waitForPaint(target, wallMicroseconds, 'offer')) return null;
+    if (
+      !changed ||
+      this.balanceShortPulse(target, wallMicroseconds, true) ||
+      this.waitForPaint(target, wallMicroseconds, 'offer')
+    )
+      return null;
     const lastUnaveraged = this.o(this.d, false);
     if (!lastUnaveraged || !sameOpticalFrame(this.j, { ...lastUnaveraged, token: '' })) return null;
     const frame = { ...previous, token: `${this.g}:${++this.f}` };
@@ -804,6 +826,68 @@ export class LedTemporalPresentation {
     if (this.elapsedFrame?.proposal !== frame) return;
     if (this.k === frame) this.k = null;
     this.elapsedFrame = null;
+  }
+
+  // For pulses just above one refresh, a delayed receipt can repeatedly
+  // give the extra frame to the same level. Compare actual display times
+  // with the solved edge times. Never count an out-of-RAF commit as visible
+  // before its reserved refresh.
+  private shortPulseAt(cursor: number, wall: number) {
+    if (this.c.size !== 1 || !this.b.size || this.displays.size || this.pacingChanged || this.l)
+      return null;
+    const indicator = this.c.values().next().value!;
+    const { samples } = indicator;
+    let i = samples.length - 1;
+    while (i >= 0 && samples[i]!.atMicroseconds > cursor) i--;
+    if (i < 0) return null;
+    const high = samples[i]!.voltage >= ARDUINO_INDICATOR_ON_VOLTS;
+    while (i > 0 && samples[i - 1]!.voltage >= ARDUINO_INDICATOR_ON_VOLTS === high) i--;
+    const edge = samples[i]!.atMicroseconds;
+    if (!i || edge <= indicator.completeSince) return null;
+    const start = { edge, wall, high, skew: 0, visible: 0, duration: 0 };
+    const last = this.pulse;
+    if (!last || last.high === high) return start;
+    const duration = edge - last.edge;
+    const visible = wall - last.wall;
+    if (
+      duration < FAST_PHASE_MICROSECONDS ||
+      duration >= 2 * FAST_PHASE_MICROSECONDS ||
+      visible <= 0 ||
+      visible > 2 * LED_PRESENTATION_PHASE_LIMIT_MICROSECONDS ||
+      !holdsVisibleValue(indicator, last.edge, edge)
+    )
+      return start;
+    for (const history of this.b.values())
+      if (
+        !holdsVisibleValue(history, last.edge, edge) ||
+        (cursor > edge && !holdsVisibleValue(history, edge, cursor))
+      )
+        return start;
+    const skew = last.skew + (last.high ? 1 : -1) * (visible - duration);
+    return {
+      edge,
+      wall,
+      high,
+      visible,
+      duration,
+      skew: Math.max(-2 * FAST_PHASE_MICROSECONDS, Math.min(2 * FAST_PHASE_MICROSECONDS, skew)),
+    };
+  }
+
+  private balanceShortPulse(target: number, wall: number, betweenFrames: boolean): boolean {
+    const last = this.pulse;
+    // At most one extra refresh. Only compensate a shortened period
+    // when the accumulated imbalance exceeds a full physical phase.
+    if (!last || !this.e || this.h !== this.i + (betweenFrames ? 0 : 1)) return false;
+    const next = this.shortPulseAt(target, wall);
+    return (
+      !!next &&
+      next.visible > 0 &&
+      next.visible < next.duration &&
+      next.visible + last.visible <= next.duration + last.duration &&
+      wall - this.e.w + this.e.m - next.edge < FAST_PHASE_MICROSECONDS &&
+      (last.high ? next.skew : -next.skew) < -next.duration
+    );
   }
 
   /** A held phase must be confirmed by every LED and the onboard indicator. */
@@ -998,6 +1082,7 @@ export class LedTemporalPresentation {
       const reserved = this.elapsedFrame?.proposal === frame ? this.elapsedFrame.slot : this.h;
       this.i = Math.max(this.h, reserved);
       if (reserved > this.h) this.elapsedAckSlot = reserved;
+      else this.pulse = this.shortPulseAt(frame.atMicroseconds, wallMicroseconds);
     }
     this.elapsedFrame = null;
     return true;

@@ -863,20 +863,24 @@ export class ElectronicsLiveSimulationWorkerController {
       return this.wakeReservation !== null;
     }
     this.wakeReservation = { token, cancel };
+    // A new two-span sleep has just one refresh before the edge. Prepare
+    // its fixed physics too so a late host tick doesn't leave the Worker
+    // busy at the edge. Keep longer holds idle until their actual wake.
+    const twoSpans =
+      balanced && this.balancedWakeDeadline !== wake.dueMicroseconds && gap <= 2 * window;
     this.balancedWakeDeadline = balanced ? wake.dueMicroseconds : null;
-    // Prepare only the confirmed MCU wake, including the next instruction boundary
-    // after returning from loop(). Both endpoints stay inside the normal window.
     const document = this.canonicalDocument;
     const runtimeDocument = this.lastRuntimeDocument;
     if (
       coalesceIdlePolls &&
-      due === wake.dueMicroseconds &&
+      (due === wake.dueMicroseconds || twoSpans) &&
       document &&
       runtimeDocument &&
       this.executor.prepareAdvance
     ) {
       const state = this.timedState;
-      const target = Math.min(due + 1, committed + window);
+      // Only the real wake needs the next instruction boundary after loop().
+      const target = due === wake.dueMicroseconds ? Math.min(due + 1, committed + window) : due;
       const id = this.executor.prepareAdvance(generationId, document, state, target);
       if (
         id &&
@@ -1201,6 +1205,35 @@ export class ElectronicsLiveSimulationWorkerController {
     if (isStartup) {
       this.firstPositiveObservation = this.callbacks?.readHostHorizonMicroseconds !== undefined;
       this.startupTarget = null;
+      // A clocked optical host may spend the next task mounting its dark frame.
+      // Let the Worker validate the accepted zero checkpoint in parallel. A
+      // one-microsecond lower bound stops before the first MCU instruction.
+      // Only a later positive host reading can claim this preparation.
+      const runtime = this.lastRuntimeDocument;
+      if (
+        this.firstPositiveObservation &&
+        this.callbacks?.onInitialReady &&
+        advance.state.continuation?.clockProfileId === 'electrothermal-events-v2' &&
+        advance.ledTemporal?.components.length &&
+        !this.paused &&
+        !this.pendingInputEvents.length &&
+        runtime &&
+        completedDocument &&
+        completedDocument === this.canonicalDocument &&
+        this.executor.prepareAdvance
+      ) {
+        const state = this.timedState;
+        const id = this.executor.prepareAdvance(generationId, completedDocument, state, 1);
+        if (generationId !== this.generationId) return;
+        if (
+          id &&
+          !this.paused &&
+          !this.inFlight &&
+          this.lastRuntimeDocument === runtime &&
+          this.timedState === state
+        )
+          this.preparedWake = { id, document: runtime, state, horizon: 1 };
+      }
       this.callbacks?.onInitialReady?.(this.horizonOffsetMicroseconds);
       if (generationId !== this.generationId) return;
     }
