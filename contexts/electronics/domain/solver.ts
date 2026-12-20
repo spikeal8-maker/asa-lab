@@ -1,6 +1,8 @@
 import { applyThermalObservations } from './models/thermal-observation.js';
 import {
   createPassiveScanReader as passiveReader,
+  createScanProjection,
+  type ScanBank,
   scanPointKey,
   nextThermalEntry,
   compileThermalColumns,
@@ -998,10 +1000,28 @@ export function circuitTerminalNodes(
 }
 
 /** One private scheduler advance. A different document always needs a new preparation. */
-export function prepareCircuitSolve(document: ElectronicsDocument, privateScan = false) {
+export function prepareCircuitSolve(
+  document: ElectronicsDocument,
+  privateScan = false,
+  bank?: ScanBank,
+  topology?: Netlist,
+) {
   const ordered = [...document.components].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const netlist = buildNetlist(document);
+  // Emitted numerical nodes publish their terminal lists. Keep those
+  // arrays request-local when reusing an immutable routing table.
+  const netlist = topology
+    ? {
+        ...topology,
+        terminalsByNode: new Map(
+          Array.from(
+            topology.terminalsByNode,
+            ([node, terminals]) => [node, [...terminals]] as const,
+          ),
+        ),
+      }
+    : buildNetlist(document);
   const preparation = Object.freeze({
+    receipts: new WeakMap<SolveResult['nodes'], { key: string; point: SolveResult }>(),
     scanPoints:
       privateScan &&
       ordered.every((component) => {
@@ -1082,7 +1102,12 @@ export function prepareCircuitSolve(document: ElectronicsDocument, privateScan =
   });
   // The scheduler owns an immutable document and replaces it for every applied input.
   // A scan cache is request-local and only valid for this very document.
-  return (source: ElectronicsDocument) => (source === document ? preparation : undefined);
+  const prepared = {
+    ...preparation,
+    projection:
+      bank && preparation.scanPoints ? createScanProjection(preparation, bank) : undefined,
+  };
+  return (source: ElectronicsDocument) => (source === document ? prepared : undefined);
 }
 
 type CircuitSolvePreparation = ReturnType<typeof prepareCircuitSolve>;
@@ -2979,7 +3004,7 @@ function solveCircuitStep(
   if (!points || snapshots?.size !== 1 || options.failedComponentIds?.size)
     return solveElectricalStep(document, options, preparation);
   const snapshot = snapshots.values().next().value!;
-  const key = scanPointKey(snapshot, options.bjtPreviousRegionById);
+  const key = scanPointKey(snapshot.state, options.bjtPreviousRegionById);
   if (!key) return solveElectricalStep(document, options, preparation);
   const cached = points.get(key);
   if (cached)
@@ -2988,6 +3013,8 @@ function solveCircuitStep(
       controllerState: controllerObservation(snapshots, options.simulationTimeMs ?? 0)!,
     };
   const result = solveElectricalStep(document, options, preparation);
+  if (result.solved && preparation.projection)
+    preparation.receipts.set(result.nodes, { key, point: result });
   if (
     result.solved &&
     points.size < (document.components.some((c) => c.kind === 'breadboard') ? 48 : 128)

@@ -99,6 +99,140 @@ describe('raw display optical admission and joint native cursor', () => {
       }
     expect(JSON.stringify(result)).toBe(bytes);
   });
+  it('accepts different shared segments in consecutive scan periods', () => {
+    const masks = ['bc', 'bc', 'abdeg', 'acdfg'];
+    const display = observation.sevenSegments![0]!;
+    const end = 32000;
+    const dark = (atMicroseconds: number) => ({ atMicroseconds, brightness: 0, current: 0 });
+    const branches = segments.map((name) => {
+      const samples = [dark(0)];
+      for (const [i, mask] of masks.entries()) {
+        if (!mask.includes(name)) continue;
+        const atMicroseconds = 200 + 8000 * i;
+        samples.push(
+          { atMicroseconds, brightness: 80, current: 0.012 },
+          dark(atMicroseconds + 1600),
+        );
+      }
+      samples.push(dark(end));
+      return channel(name, samples);
+    });
+    const zeros = Object.fromEntries(segments.map((s) => [s, 0]));
+    const endpoint = {
+      ...result,
+      components: result.components
+        .filter((c) => c.componentId === display.componentId)
+        .map((c) => ({ ...c, branchBrightness: zeros, branchCurrents: zeros })),
+    };
+    const history = {
+      ...observation,
+      toMicroseconds: end,
+      components: [],
+      arduinoIndicators: [],
+      sevenSegments: [{ ...display, branches }],
+    };
+    const p = create(endpoint, history);
+    const frame = p.prepareFrame(end)!;
+    const values = frame.sevenSegmentBrightness!.get(display.componentId)!;
+    for (const name of segments) expect(values[name]).toBe('acdfg'.includes(name) ? 16 : 0);
+  });
+
+  it('keeps independent segment pulse trains on their own measured duty cycles', () => {
+    const dark = (atMicroseconds: number) => ({ atMicroseconds, brightness: 0, current: 0 });
+    const display = observation.sevenSegments![0]!;
+    const end = 24000;
+    const branches = segments.map((name) => {
+      const samples = [dark(0)];
+      if (name === 'a' || name === 'b') {
+        for (let t = name === 'a' ? 300 : 1800; t + 1000 < end; t += name === 'a' ? 6000 : 9000) {
+          samples.push({ atMicroseconds: t, brightness: 80, current: 0.012 }, dark(t + 1000));
+        }
+      }
+      samples.push(dark(end));
+      return channel(name, samples);
+    });
+    const zeros = Object.fromEntries(segments.map((s) => [s, 0]));
+    const endpoint = {
+      ...result,
+      components: result.components
+        .filter((c) => c.componentId === display.componentId)
+        .map((c) => ({ ...c, branchBrightness: zeros, branchCurrents: zeros })),
+    };
+    const history = {
+      ...observation,
+      toMicroseconds: end,
+      components: [],
+      arduinoIndicators: [],
+      sevenSegments: [{ ...display, branches }],
+    };
+    const frame = create(endpoint, history).prepareFrame(end)!;
+    const values = frame.sevenSegmentBrightness!.get(display.componentId)!;
+    expect(values.a).toBeCloseTo(80 / 6, 8);
+    expect(values.b).toBeCloseTo(80 / 9, 8);
+  });
+
+  it.each([
+    { period: 8000, offset: 1900, width: 1600 },
+    { period: 12000, offset: 2500, width: 2000 },
+  ])(
+    'shows one complete sweep when the next value changes every digit mid-scan ($period µs)',
+    ({ period, offset, width }) => {
+      // Three scans of 0999 followed by a fourth of 1000. The return gap is
+      // longer than the gaps between digits. No display ID encodes its phase.
+      const end = 4 * period;
+      const dark = (atMicroseconds: number) => ({ atMicroseconds, brightness: 0, current: 0 });
+      const before = ['abcdef', 'abcdfg', 'abcdfg', 'abcdfg'];
+      const after = ['bc', 'abcdef', 'abcdef', 'abcdef'];
+      const displays = observation
+        .sevenSegments!.map((entry, i) => ({
+          ...entry,
+          branches: segments.map((name) => {
+            const samples = [dark(0)];
+            for (let k = 0; k < 4; k++) {
+              if (!(k === 3 ? after : before)[i]!.includes(name)) continue;
+              const atMicroseconds = period * k + 200 + offset * i;
+              samples.push(
+                { atMicroseconds, brightness: 80, current: 0.012 },
+                dark(atMicroseconds + width),
+              );
+            }
+            samples.push(dark(end));
+            return channel(name, samples);
+          }),
+        }))
+        .reverse();
+      const zeros = Object.fromEntries(segments.map((s) => [s, 0]));
+      const endpoint = {
+        ...result,
+        components: result.components
+          .filter((c) => displays.some((d) => d.componentId === c.componentId))
+          .map((c) => ({ ...c, branchBrightness: zeros, branchCurrents: zeros })),
+      };
+      const history = {
+        ...observation,
+        toMicroseconds: end,
+        components: [],
+        arduinoIndicators: [],
+        sevenSegments: displays,
+      };
+      const completed = 3 * period + 200 + 3 * offset + width;
+      const cursors = [completed - 1, completed, completed + 1];
+      for (let t = 3 * period; t <= end; t += 100) cursors.push(t);
+      for (const at of cursors) {
+        const p = create(endpoint, history);
+        const frame = p.prepareFrame(at)!;
+        expect(frame.atMicroseconds).toBe(at);
+        for (const [i, mask] of (at >= completed ? after : before).entries()) {
+          const values = frame.sevenSegmentBrightness!.get(
+            observation.sevenSegments![i]!.componentId,
+          )!;
+          for (const name of segments)
+            expect(values[name]).toBe(mask.includes(name) ? (80 * width) / period : 0);
+        }
+      }
+    },
+  );
+
   it('uses segment values in frame equality and waits for every displayed digit before acknowledgment', () => {
     const frame = create().prepareFrame(30000)!;
     const changed = { ...frame, sevenSegmentBrightness: new Map(frame.sevenSegmentBrightness) };

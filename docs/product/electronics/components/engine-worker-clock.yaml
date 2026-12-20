@@ -150,6 +150,7 @@ components:
     - apps/web/src/electronics/use-electronics-workbench.ts
     - apps/web/src/electronics/use-workbench-project-state.ts
     - apps/web/src/electronics/led-temporal-presentation.ts
+    - apps/web/src/electronics/seven-segment-scan-window.ts
     tests:
     - apps/web/src/electronics/testing/live-simulation-worker-controller.spec.ts
     - apps/web/src/electronics/testing/stopped-simulation-preflight.spec.ts

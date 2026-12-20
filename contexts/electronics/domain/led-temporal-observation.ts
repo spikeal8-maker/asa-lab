@@ -85,6 +85,70 @@ function append(history: LedHistory, sample: ElectronicsLedTemporalSample): void
   }
 }
 
+function ledHistory(componentId: string): LedHistory {
+  return {
+    componentId,
+    samples: [],
+    head: 0,
+    size: 0,
+    truncated: false,
+    brightnessIntegral: 0,
+    litDurationMicroseconds: 0,
+    transitionCount: 0,
+  };
+}
+
+function recordLight(
+  history: LedHistory,
+  at: number | null,
+  time: number,
+  brightness: number,
+  current: number,
+) {
+  if (at === null) {
+    append(history, { atMicroseconds: time, brightness, current });
+    return;
+  }
+  const previous = last(history);
+  const duration = time - at;
+  history.brightnessIntegral += previous.brightness * duration;
+  if (previous.brightness > 0) history.litDurationMicroseconds += duration;
+  if (previous.brightness === brightness && previous.current === current) return;
+  const sample = { atMicroseconds: time, brightness, current };
+  if (previous.atMicroseconds === time) {
+    // A barrier can settle old and new GPIO at the same time. Only its final
+    // state has a duration; replace it, including a transition that reverts.
+    const before = history.size > 1 ? last(history, 1) : null;
+    if (before) {
+      history.transitionCount +=
+        Number(before.brightness !== sample.brightness) -
+        Number(before.brightness !== previous.brightness);
+    }
+    history.samples[(history.head + history.size - 1) % MAX_SAMPLES_PER_LED] = sample;
+    if (before && sameState(before, sample)) history.size--;
+  } else {
+    if (previous.brightness !== sample.brightness) history.transitionCount++;
+    append(history, sample);
+  }
+}
+
+function finishLight(history: LedHistory, toMicroseconds: number): ElectronicsLedTemporalComponent {
+  const samples = Array.from({ length: history.size }, (_, index) => ({
+    ...history.samples[(history.head + index) % MAX_SAMPLES_PER_LED]!,
+  }));
+  const final = last(history);
+  if (final.atMicroseconds !== toMicroseconds)
+    samples.push({ ...final, atMicroseconds: toMicroseconds });
+  return {
+    componentId: history.componentId,
+    brightnessIntegral: history.brightnessIntegral,
+    litDurationMicroseconds: history.litDurationMicroseconds,
+    transitionCount: history.transitionCount,
+    samples,
+    truncated: history.truncated,
+  };
+}
+
 /** One request owns this collector across private scheduler yields and discards it on fault. */
 export function createLedTemporalObservation(
   componentIds: readonly string[],
@@ -99,19 +163,10 @@ export function createLedTemporalObservation(
   const segments = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'dp'];
   const displays = sevenSegmentComponentIds.map((componentId) => ({
     componentId,
-    collector: createLedTemporalObservation(segments, fromMicroseconds),
+    branches: segments.map(ledHistory),
     failedAtMicroseconds: undefined as number | undefined,
   }));
-  const histories: LedHistory[] = componentIds.map((componentId) => ({
-    componentId,
-    samples: [],
-    head: 0,
-    size: 0,
-    truncated: false,
-    brightnessIntegral: 0,
-    litDurationMicroseconds: 0,
-    transitionCount: 0,
-  }));
+  const histories = componentIds.map(ledHistory);
   const indicators = arduinoComponentIds.map((componentId) => ({
     componentId,
     samples: [] as ElectronicsArduinoIndicatorSample[],
@@ -149,35 +204,7 @@ export function createLedTemporalObservation(
         valid = false;
         return;
       }
-      const sample: ElectronicsLedTemporalSample = {
-        atMicroseconds: time,
-        brightness: result.brightness!,
-        current: result.current,
-      };
-      if (at === null) {
-        append(history, sample);
-        continue;
-      }
-      const previous = last(history);
-      const duration = time - at;
-      history.brightnessIntegral += previous.brightness * duration;
-      if (previous.brightness > 0) history.litDurationMicroseconds += duration;
-      if (sameState(previous, sample)) continue;
-      if (previous.atMicroseconds === time) {
-        // A barrier can settle old and new GPIO at the same time. Only its final
-        // state has a duration; replace it, including a transition that reverts.
-        const before = history.size > 1 ? last(history, 1) : null;
-        if (before) {
-          history.transitionCount +=
-            Number(before.brightness !== sample.brightness) -
-            Number(before.brightness !== previous.brightness);
-        }
-        history.samples[(history.head + history.size - 1) % MAX_SAMPLES_PER_LED] = sample;
-        if (before && sameState(before, sample)) history.size--;
-      } else {
-        if (previous.brightness !== sample.brightness) history.transitionCount++;
-        append(history, sample);
-      }
+      recordLight(history, at, time, result.brightness!, result.current);
     }
     for (const indicator of indicators) {
       const voltage = components.find((entry) => entry.componentId === indicator.componentId)
@@ -222,17 +249,25 @@ export function createLedTemporalObservation(
         }
         display.failedAtMicroseconds ??= time;
       }
-      display.collector.observe(
-        time,
-        segments.map((segment) => ({
-          componentId: segment,
-          voltageDrop: result.voltageDrop,
-          terminalVoltages: result.terminalVoltages,
-          brightness: result.branchBrightness?.[segment] ?? Number.NaN,
-          current: result.branchCurrents?.[segment] ?? Number.NaN,
-          lit: (result.branchBrightness?.[segment] ?? 0) > 0,
-        })),
-      );
+      // All branches share this collector's time cursor. Integrate even a
+      // held brightness at each original barrier without making virtual LEDs.
+      for (const branch of display.branches) {
+        const brightness = result.branchBrightness?.[branch.componentId];
+        const current = result.branchCurrents?.[branch.componentId];
+        if (
+          brightness === undefined ||
+          current === undefined ||
+          !Number.isFinite(brightness) ||
+          brightness < 0 ||
+          brightness > 100 ||
+          !Number.isFinite(current) ||
+          (brightness > 0 && current <= 0)
+        ) {
+          valid = false;
+          return;
+        }
+        recordLight(branch, at, time, brightness, current);
+      }
     }
     at = time;
   };
@@ -246,11 +281,9 @@ export function createLedTemporalObservation(
       if (!valid || at !== toMicroseconds || toMicroseconds < fromMicroseconds) return null;
       const sevenSegments: ElectronicsSevenSegmentTemporal[] = [];
       for (const display of displays) {
-        const observation = display.collector.finish(toMicroseconds);
-        if (!observation) return null;
         sevenSegments.push({
           componentId: display.componentId,
-          branches: observation.components,
+          branches: display.branches.map((history) => finishLight(history, toMicroseconds)),
           ...(display.failedAtMicroseconds === undefined
             ? {}
             : { failedAtMicroseconds: display.failedAtMicroseconds }),
@@ -276,22 +309,7 @@ export function createLedTemporalObservation(
               }),
             }
           : {}),
-        components: histories.map((history) => {
-          const samples = Array.from({ length: history.size }, (_, index) => ({
-            ...history.samples[(history.head + index) % MAX_SAMPLES_PER_LED]!,
-          }));
-          const final = last(history);
-          if (final.atMicroseconds !== toMicroseconds)
-            samples.push({ ...final, atMicroseconds: toMicroseconds });
-          return {
-            componentId: history.componentId,
-            brightnessIntegral: history.brightnessIntegral,
-            litDurationMicroseconds: history.litDurationMicroseconds,
-            transitionCount: history.transitionCount,
-            samples,
-            truncated: history.truncated,
-          };
-        }),
+        components: histories.map((history) => finishLight(history, toMicroseconds)),
       };
     },
   };
