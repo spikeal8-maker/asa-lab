@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { CrmRequests, PlatformCrm } from '../CrmRequests';
 import { CrmClasses } from '../CrmClasses';
+import { CrmUserCard } from '../CrmUserCard';
+import { crmProfileFixture } from './crm-user.fixture';
 import { crmApi, type CrmRequest } from '../crm-user-api';
 const item: CrmRequest = {
   kind: 'account',
@@ -95,6 +97,38 @@ it('loads 20 by default, opens one retained request safely and goes to the exact
   expect(requests.mock.lastCall![0].get('limit')).toBe('150');
   expect(requests.mock.lastCall![0].has('cursor')).toBe(false);
 });
+it.each([false, true])(
+  'uses the authorized student correspondence view (journal %s)',
+  async (allowed) => {
+    const profile = crmProfileFixture('student');
+    vi.spyOn(crmApi, 'profile').mockResolvedValue(ok({ ...profile, canReadAiRequests: allowed }));
+    const requests = vi.spyOn(crmApi, 'requests').mockResolvedValue(ok({ items: [], next: null }));
+    const messages = vi.spyOn(crmApi, 'content').mockResolvedValue(ok({ items: [], next: null }));
+    const denied = vi.fn();
+    await act(async () =>
+      root.render(
+        h(CrmUserCard, {
+          kind: 'student',
+          targetId: profile.id,
+          classroomId: 'class',
+          pane: 'messages',
+          onAccessDenied: denied,
+        }),
+      ),
+    );
+    expect(requests).toHaveBeenCalledTimes(allowed ? 1 : 0);
+    if (allowed) {
+      expect(requests.mock.calls[0]![0].get('target')).toBe(profile.id);
+      expect(requests.mock.calls[0]![0].get('kind')).toBe('student');
+      await click('Все сообщения');
+    } else {
+      expect(el.textContent).not.toContain('По запросам');
+    }
+    expect(messages).toHaveBeenCalledOnce();
+    expect(messages.mock.calls[0]![1]).toBe('messages');
+    expect(denied).not.toHaveBeenCalled();
+  },
+);
 it('does not request the platform feed from teacher or organization contexts', async () => {
   const read = vi.spyOn(crmApi, 'requests');
   await act(async () =>

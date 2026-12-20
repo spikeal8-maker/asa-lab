@@ -742,7 +742,7 @@ const upgradeArtifacts = [
   [
     '0373',
     '0373_ai_generation_accounting.sql',
-    'fd112f261b53db8524ad37c0c11058da7d7767ce4b9e8397ef039f5c15aa2791',
+    'f61682ea37800fdbd57ab14cb46681a485d6eda0a56f94118789a2cbbc9491bf',
   ],
 ] as const;
 

@@ -52,6 +52,7 @@ export interface CrmProfile {
   classTitle: string | null;
   version: string;
   canEdit: boolean;
+  canReadAiRequests?: boolean;
   canManageCapabilities: boolean;
   linkedIdentities: Array<{
     kind: 'account' | 'student';

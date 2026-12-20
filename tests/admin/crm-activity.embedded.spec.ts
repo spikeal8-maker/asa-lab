@@ -309,6 +309,36 @@ it('shows linked and teaching classes separately and keeps student codes and unr
   await expect(journal(teacher.actor, 'account', student.target)).rejects.toThrow(/CRM_DENIED/);
   await expect(journal(unrelated.actor, 'student', seat)).rejects.toThrow(/CRM_DENIED/);
   await expect(read(unrelated.actor)).rejects.toThrow(/CRM_DENIED/);
+  const card = async (actor: string) =>
+    (await runtime("select crm_card($1,'student',$2,$3,'open') v", [actor, seat, room])).rows[0];
+  expect(await card(teacher.actor)).toMatchObject({ v: { canReadAiRequests: true } });
+  const schoolAdmin = await account();
+  const workspace = (
+    await db.query<{ id: string }>(
+      `with org as (insert into tenants(title,workspace_slug) values('School',$1) returning id)
+       insert into workspaces(tenant_id,kind,title) select id,'organization','School' from org returning id`,
+      [randomUUID()],
+    )
+  ).rows[0]!.id;
+  await db.query(
+    "insert into workspace_memberships(account_id,workspace_id,role,state) values($1,$2,'school_admin','active')",
+    [schoolAdmin.target, workspace],
+  );
+  await runtime("select crm_bind_class($1,$2,$3,null,'School class','bind')", [
+    admin,
+    room,
+    workspace,
+  ]);
+  expect(await card(schoolAdmin.actor)).toMatchObject({ v: { canReadAiRequests: false } });
+  await expect(
+    runtime("select crm_content_named($1,'student',$2,$3,'messages',25,null,'open',null) v", [
+      schoolAdmin.actor,
+      seat,
+      room,
+    ]),
+  ).resolves.toMatchObject({ rows: [{ v: { items: expect.any(Array) } }] });
+  await expect(journal(schoolAdmin.actor, 'student', seat)).rejects.toThrow(/CRM_DENIED/);
+  await expect(read(schoolAdmin.actor)).rejects.toThrow(/CRM_DENIED/);
   const classes = async (target: string, kind = 'account', actor = admin) =>
     (
       await runtime<{ v: { items: object[] } }>("select crm_classes($1,$2,$3,'classes') v", [

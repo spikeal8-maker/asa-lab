@@ -629,7 +629,11 @@ function CrmCardBody(subject: CrmCardProps) {
           ) : tab === 'projects' || tab === 'messages' ? (
             <>
               {tab === 'messages' ? (
-                <CrmCorrespondence subject={subject} onAccessDenied={revoke} />
+                <CrmCorrespondence
+                  subject={subject}
+                  canReadAiRequests={profile.canReadAiRequests === true}
+                  onAccessDenied={revoke}
+                />
               ) : (
                 <CrmContent key={tab} subject={subject} category={tab} onAccessDenied={revoke} />
               )}
@@ -642,13 +646,16 @@ function CrmCardBody(subject: CrmCardProps) {
 }
 export function CrmCorrespondence({
   subject,
+  canReadAiRequests = false,
   onAccessDenied,
 }: {
   subject: CrmSubject;
+  canReadAiRequests?: boolean;
   onAccessDenied: () => void;
 }) {
   const platform = useContext(PlatformCrm);
-  const scoped = !!platform || (subject.kind === 'student' && !!subject.classroomId);
+  const scoped =
+    !!platform || (canReadAiRequests && subject.kind === 'student' && !!subject.classroomId);
   const [archive, setArchive] = useState(false);
   return (
     <>

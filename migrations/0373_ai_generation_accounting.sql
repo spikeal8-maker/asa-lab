@@ -220,6 +220,10 @@ BEGIN
    EXECUTE src;
  END LOOP;
  FOR sig,before_sql,after_sql IN SELECT * FROM (VALUES
+ -- A school administrator can have correspondence access through an organization
+ -- binding without the teaching permission required for the detailed journal.
+ ('crm_card(uuid,varchar,uuid,uuid,varchar)', $q$'canEdit',v_platform$q$,
+  $q$'canEdit',v_platform,'canReadAiRequests',public.crm_ai_reader(p_actor,p_kind,p_target) IS TRUE$q$),
  ('ai_usage_analytics(uuid,date,date)','RETURN result;', $q$RETURN result || jsonb_build_object('billing',public.ai_charge_groups(lo,hi));$q$),
  ('ai_usage_analytics(uuid,date,date)','count(*)-count(input_tokens)', $q$count(*) FILTER(WHERE input_tokens IS NULL AND coalesce(operation,'chat') IN ('chat','regeneration','image') AND (operation IS DISTINCT FROM 'image' OR provider IS DISTINCT FROM 'polza'))$q$),
  ('ai_usage_analytics(uuid,date,date)','count(*)-count(output_tokens)', $q$count(*) FILTER(WHERE output_tokens IS NULL AND coalesce(operation,'chat') IN ('chat','regeneration','image') AND (operation IS DISTINCT FROM 'image' OR provider IS DISTINCT FROM 'polza'))$q$),
