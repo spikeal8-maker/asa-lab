@@ -15,35 +15,41 @@ import {
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
-async function readGlb(url: string, signal: AbortSignal) {
+export async function readGlb(url: string, signal: AbortSignal) {
   const response = await fetch(url, {
     credentials: 'omit',
     referrerPolicy: 'no-referrer',
     signal,
     redirect: 'error',
   });
-  const max = 32 * 1024 * 1024;
-  if (!response.ok || !response.body || Number(response.headers.get('content-length')) > max)
-    throw Error('GLB_SIZE');
+  if (!response.ok || !response.body) throw Error('GLB_FETCH');
+  const max = 96 * 1024 * 1024;
+  const declared = Number(response.headers.get('content-length'));
   const reader = response.body.getReader();
   let size = 0;
-  const chunks: Uint8Array[] = [];
+  // Allocate once for ordinary CDN responses. Chunked and compressed responses
+  // must still obey the limit on decoded bytes, regardless of the headers.
+  let bytes = new Uint8Array(0);
   try {
+    if (declared > max) throw Error('GLB_SIZE');
+    if (Number.isSafeInteger(declared) && declared > 0) bytes = new Uint8Array(declared);
     for (;;) {
       const result = await reader.read();
       if (result.done) break;
-      if ((size += result.value.length) > max) throw Error('GLB_SIZE');
-      chunks.push(result.value);
+      const end = size + result.value.length;
+      if (end > max) throw Error('GLB_SIZE');
+      if (end > bytes.length) {
+        const next = new Uint8Array(Math.min(max, Math.max(end, bytes.length * 2, 65536)));
+        next.set(bytes.subarray(0, size));
+        bytes = next;
+      }
+      bytes.set(result.value, size);
+      size = end;
     }
   } finally {
     await reader.cancel().catch(() => undefined);
   }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
-  }
+  if (size !== bytes.length) bytes = bytes.slice(0, size);
   const view = new DataView(bytes.buffer);
   if (
     view.getUint32(0, true) !== 0x46546c67 ||
@@ -95,6 +101,7 @@ export default function AiMediaModelViewer({
   const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'failed'>(
     initialOpen ? 'loading' : 'idle',
   );
+  const [tooLarge, setTooLarge] = useState(false);
   const open = state === 'loading' || state === 'ready';
   useEffect(() => {
     const slot = host.current;
@@ -148,8 +155,10 @@ export default function AiMediaModelViewer({
       resize();
       setState('ready');
     }
-    void show(slot).catch(() => {
-      if (!controller.signal.aborted) setState('failed');
+    void show(slot).catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      setTooLarge(error instanceof Error && error.message === 'GLB_SIZE');
+      setState('failed');
     });
     return () => {
       controller.abort();
@@ -178,7 +187,11 @@ export default function AiMediaModelViewer({
         </button>
       ) : state === 'failed' ? (
         <>
-          <p role="status">Встроенный просмотр недоступен. Откройте файл модели.</p>
+          <p role="status">
+            {tooLarge
+              ? 'Модель больше 96 МиБ. Скачайте файл для просмотра.'
+              : 'Встроенный просмотр недоступен. Откройте файл модели.'}
+          </p>
           <button type="button" onClick={() => setState('loading')}>
             Повторить просмотр
           </button>
