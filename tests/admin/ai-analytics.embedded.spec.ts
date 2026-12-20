@@ -255,7 +255,10 @@ it('keeps every model including media and stt, marks missing charges and preserv
     "insert into ai_polza_stt_attempts(request_id,owner_principal_id,admitted_at) values($1,$2,'2026-02-10 13:00+03')",
     [request, first],
   );
-  await runtime("select ai_polza_stt_finish($1,$2,'test/speech',true,0.02065061)", [first, request]);
+  await runtime("select ai_polza_stt_finish($1,$2,'test/speech',true,0.02065061)", [
+    first,
+    request,
+  ]);
   await db.query('delete from ai_assistant_threads where id=$1', [thread]);
   const day = '2026-02-10';
   const result = await report(admin, day, day);
