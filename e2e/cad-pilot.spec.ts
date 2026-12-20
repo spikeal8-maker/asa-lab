@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 const enabled = process.env['ASA_CAD_PILOT_E2E'] === '1';
 test.skip(!enabled, 'Requires the isolated ASA Lab + ASA-CAD test overlay');
-test.use({ trace: 'off' });
+test.use({ trace: 'off', actionTimeout: 20000 });
 
 async function newAccount(page: Page) {
   await page.goto('/#/');
@@ -114,11 +114,15 @@ test('personal 3D projects use one ASA Lab draft across editors, sessions and fo
   expect(stale.status()).toBe(409);
   expect((await stale.json()).error.code).toBe('project_revision_conflict');
 
-  await page.locator('.live-brand').click();
+  await page.getByRole('button', { name: 'На главную ASA Lab', exact: true }).click();
   await expect(page).toHaveURL(/#\/home$/);
   await page.goto('/#/projects');
+  await page
+    .locator('a[href*="/cad/projects/' + project.id + '"]')
+    .first()
+    .hover();
   await page.locator('summary[aria-label="Действия с проектом ' + project.title + '"]').click();
-  await page.getByText('Журнал версий', { exact: true }).click();
+  await page.getByRole('button', { name: 'Журнал версий', exact: true }).click();
   const history = page.getByRole('dialog', { name: 'Журнал версий' });
   await history.getByLabel('Название версии').fill('Прямоугольное основание');
   const createdVersion = page.waitForResponse(
@@ -165,6 +169,79 @@ test('personal 3D projects use one ASA Lab draft across editors, sessions and fo
     await ready(mobile, 'fusion', 1);
     await mobile.locator('.live-brand').tap();
     await expect(mobile).toHaveURL(/#\/projects$/);
+  } finally {
+    await phone.close();
+  }
+});
+
+// Lose the response only after the real Project Core has accepted the write.
+// Retrying on the same device must return that revision, never duplicate it.
+test('a lost save acknowledgement on a touch device replays one mutation', async ({
+  browser,
+  page,
+  context,
+  baseURL,
+}) => {
+  test.setTimeout(95000);
+  expect(process.env['ASA_E2E_EXTERNAL']).toBe('true');
+  expect(baseURL).toBe('http://127.0.0.1:4612');
+  await context.route('https://st.max.ru/js/max-web-app.js', (route) =>
+    route.fulfill({ contentType: 'application/javascript', body: '' }),
+  );
+  await newAccount(page);
+  const phone = await browser.newContext({
+    baseURL,
+    storageState: { cookies: await context.cookies(), origins: [] },
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  try {
+    await phone.route('https://st.max.ru/js/max-web-app.js', (route) =>
+      route.fulfill({ contentType: 'application/javascript', body: '' }),
+    );
+    const mobile = await phone.newPage();
+    await mobile.goto('/#/home');
+    const choices = await picker(mobile);
+    await choices.locator('[data-editor=vassalite]').tap();
+    await ready(mobile, 'vassalite', 0);
+    const api = '/api/projects/' + new URL(mobile.url()).pathname.split('/').pop();
+    const original = await (await mobile.request.get(api)).json();
+    const envelopes: string[] = [];
+    let accepted = 0;
+    await mobile.route('**' + api + '/draft', async (route) => {
+      envelopes.push(route.request().postData()!);
+      if (envelopes.length === 1) {
+        const response = await route.fetch();
+        accepted = response.status();
+        return route.abort('connectionclosed');
+      }
+      return route.continue();
+    });
+    const lost = mobile.waitForEvent('requestfailed', (request) =>
+      request.url().endsWith(api + '/draft'),
+    );
+    for (const name of ['Деталь', 'Брусок', 'Добавить']) {
+      await mobile.getByRole('button', { name, exact: true }).tap();
+    }
+    await ready(mobile, 'vassalite', 1);
+    await lost;
+    expect(accepted).toBe(200);
+    const beforeRetry = await (await mobile.request.get(api)).json();
+    expect(beforeRetry.draft.revision).toBe(original.draft.revision + 1);
+    const retry = mobile.waitForResponse((r) => r.url().endsWith(api + '/draft'));
+    await phone.setOffline(true);
+    await mobile.waitForFunction(() => !navigator.onLine);
+    await phone.setOffline(false);
+    expect((await retry).status()).toBe(200);
+    await expect(mobile.locator('.a3-editor')).toHaveAttribute('data-document-dirty', 'false');
+    expect(envelopes).toHaveLength(2);
+    expect(envelopes[1]).toBe(envelopes[0]);
+    const afterRetry = await (await page.request.get(api)).json();
+    expect(afterRetry.draft.revision).toBe(beforeRetry.draft.revision);
+    expect(afterRetry.draft.document).toEqual(beforeRetry.draft.document);
+    await mobile.reload();
+    await ready(mobile, 'vassalite', 1);
   } finally {
     await phone.close();
   }

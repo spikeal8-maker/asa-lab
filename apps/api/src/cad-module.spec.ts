@@ -1,5 +1,7 @@
 import Fastify from 'fastify';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { SaveDraftUseCase, type ProjectRepositoryPort } from '@asa-lab/projects';
+import { validationMessage } from './validation.js';
 import {
   CAD_DRAFT_BODY_LIMIT,
   CAD_DRAFT_MEDIA_TYPE,
@@ -75,6 +77,88 @@ describe('Personal v4 parts and legacy scenes', () => {
       ok: false,
       diagnostics: [{ code: 'cad_document_invalid', severity: 'error' }],
     });
+  });
+
+  it('accepts linked edge operations and refuses broken features before the writer runs', async () => {
+    const sketch = {
+      id: 'sketch_1',
+      name: 'Эскиз',
+      support: 'XY',
+      constraintIds: [],
+      dimensionIds: [],
+      entities: [{ id: 'circle_1', type: 'circle', data: { center: [0, 0], diameter: 20 } }],
+    };
+    const base = {
+      id: 'feature_1',
+      name: 'Основание',
+      type: 'extrude',
+      suppressed: false,
+      parameters: { sketchId: sketch.id, distance: 10 },
+      inputReferences: [],
+    };
+    const edge = {
+      id: 'ref_1',
+      ownerFeatureId: base.id,
+      semanticRole: 'fillet-edge',
+      locator: { kind: 'edge' },
+    };
+    const rounded = {
+      id: 'feature_2',
+      name: 'Скругление',
+      type: 'fillet',
+      suppressed: false,
+      parameters: { radius: 1 },
+      inputReferences: [edge.id],
+    };
+    const good = {
+      ...part,
+      sketches: [sketch],
+      features: [base, rounded],
+      stableReferences: [edge],
+    };
+    expect(provider.validate(good).ok).toBe(true);
+    const save = vi.fn();
+    const repository = {
+      prepareDraftSave: async () => ({ moduleKey: 'cad', save }),
+    } as unknown as ProjectRepositoryPort;
+    const usecase = new SaveDraftUseCase(repository, {
+      get: () => ({
+        moduleKey: 'cad',
+        defaultProjectTitlePrefix: 'Деталь',
+        describePreview: () => null,
+        validateDocument: (value) => validationMessage(registry.require('cad'), value),
+      }),
+      getCreatable: () => null,
+    });
+    for (const patch of [
+      { parameters: { radius: 0 }, inputReferences: [] },
+      { parameters: { radius: -1 } },
+      { inputReferences: [] },
+      { inputReferences: ['ref_missing'] },
+      { inputReferences: [edge.id, edge.id] },
+      { type: 'unknown' },
+      { type: 'shell', parameters: { thickness: 1 } },
+      { type: 'full-fillet' },
+      { type: 'chamfer', parameters: { distance: 0 } },
+      { type: 'draft', parameters: { angle: 95, plane: 'XY' } },
+      { type: 'extrude', parameters: { distance: 24, sketchId: 'missing' } },
+      { type: 'revolve', parameters: { angle: 400, axis: 'horizontal', sketchId: sketch.id } },
+    ]) {
+      const result = await usecase.execute({
+        actor: { principalId: 'principal', userId: 'user' },
+        tenantId: 'tenant',
+        projectId: 'project',
+        document: { ...good, features: [base, { ...rounded, ...patch }] },
+        baseRevision: 1,
+        mutationId: '00000000-0000-4000-8000-000000000001',
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        code: 'validation_error',
+        reasonCode: 'cad_document_invalid',
+      });
+    }
+    expect(save).not.toHaveBeenCalled();
   });
 });
 
