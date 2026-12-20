@@ -103,6 +103,25 @@ async function shaft(page, out, width, type, reverse) {
   await page.evaluate(() => window.wb.toggleSimulation());
   await page.waitForFunction(() => !window.wb.simulationRunning);
   assert.equal(await slider.inputValue(), '0');
+  const input = sheet.getByRole('spinbutton', { name: /^Нагрузка на/ });
+  await input.fill('0.21');
+  await input.press('Enter');
+  await input.fill('22');
+  await input.press('Escape');
+  // Blurring on close used to commit the cancelled draft on narrow screens.
+  assert.equal(await input.inputValue(), '0.21');
+  await input.blur();
+  assert.equal(
+    await page.evaluate(
+      () =>
+        window.wb.document.components.find((c) => c.id === 'motor').stateProperties
+          .outputLoadTorqueNewtonMeter,
+    ),
+    0.21 / 1000,
+  );
+  await page.evaluate(() => window.wb.undo());
+  await page.waitForFunction(() => !window.wb.canUndo);
+  assert.equal(await slider.inputValue(), '0');
   return { scene, width, before, ...observation };
 }
 

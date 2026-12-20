@@ -79,7 +79,12 @@ export function MotorControls({
           }}
           onKeyDown={(event) => {
             if (event.key === 'Enter') event.currentTarget.blur();
-            if (event.key === 'Escape') setEdit(null);
+            if (event.key === 'Escape' && edit !== null) {
+              // Cancel the draft before the mobile sheet can move focus and fire blur.
+              event.preventDefault();
+              event.stopPropagation();
+              setEdit(null);
+            }
           }}
         />
       </label>
