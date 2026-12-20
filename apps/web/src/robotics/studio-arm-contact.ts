@@ -87,9 +87,15 @@ export function armTable({ world }: RoboticsProject) {
             Math.abs(dy * c - dx * s) <= face.depth / 2 - (suction ? 0.008 : 0);
       // A nominal 8 kPa pressure difference on a 16 mm cup, or two
       // 3 N pads limited by Coulomb friction. Limits are estimates.
+      // A cup must support both the normal load and its overturning
+      // moment about the rim. The lever is fixed at first contact.
+      const eccentricity = held?.id === body.id ? Math.hypot(held.dx, held.dy) : Math.hypot(dx, dy);
+      const vacuumForce = 8000 * Math.PI * 0.008 ** 2;
       const support = Math.min(
         rating,
-        suction ? 8000 * Math.PI * 0.008 ** 2 : 2 * 3 * shape.contactFrictionCoefficient,
+        suction
+          ? (vacuumForce * 0.008) / (0.008 + eccentricity)
+          : 2 * 3 * shape.contactFrictionCoefficient,
       );
       const weight = shape.massKg * gravity;
       const closing =
@@ -165,7 +171,16 @@ export function armTable({ world }: RoboticsProject) {
             held.az +=
               gain * ((vz - (previousTarget?.vz ?? falling.get(body.id) ?? 0)) / dt - held.az);
           }
-          const requiredN = shape.massKg * Math.hypot(held.ax, held.ay, gravity + held.az);
+          // The cup resists transverse acceleration through friction from
+          // the pressure difference. Peel and shear share the same seal.
+          const shear = shape.massKg * Math.hypot(held.ax, held.ay);
+          const normal = shape.massKg * (gravity + held.az);
+          const requiredN = suction
+            ? Math.hypot(
+                Math.max(0, normal),
+                (shear * support) / Math.max(1e-8, vacuumForce * shape.contactFrictionCoefficient),
+              )
+            : Math.hypot(normal, shear);
           const blocked =
             spatial &&
             previousTarget &&

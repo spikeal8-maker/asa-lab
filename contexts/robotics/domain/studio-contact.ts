@@ -39,6 +39,7 @@ export function grip(engine: World, parent: Body, body: Body, points: Vec3[], gr
   body.allowSleep = false;
   body.wakeUp();
   for (const s of body.shapes) s.collisionFilterMask &= ~group;
+  let budget = 0;
   const links = points.map((point) => {
     const link = new PointToPointConstraint(
       parent,
@@ -64,12 +65,33 @@ export function grip(engine: World, parent: Body, body: Body, points: Vec3[], gr
       // The GS solver integrates impulse. Share one tool budget across all
       // patches, including when solver substeps change during a fall.
       const max = (force * dt) / links.length;
+      budget = max;
       for (const link of links)
         for (const row of link.equations) {
           row.setSpookParams(1e7, 1, dt);
           row.minForce = -max;
           row.maxForce = max;
         }
+    },
+    project(dt: number) {
+      // Cannon constrains X, Y and Z independently. Project each contact
+      // impulse onto its force sphere before velocities are integrated.
+      // Apply the equal and opposite correction at the two actual pivots,
+      // so asymmetric loads can still twist the object out of the grip.
+      for (const link of links) {
+        const impulse = new Vec3(
+          link.equationX.multiplier * dt,
+          link.equationY.multiplier * dt,
+          link.equationZ.multiplier * dt,
+        );
+        const n = impulse.length();
+        if (n <= budget + 1e-12) continue;
+        const scale = budget / n;
+        const correction = impulse.scale(scale - 1);
+        body.applyImpulse(correction, body.quaternion.vmult(link.pivotB));
+        parent.applyImpulse(correction.negate(), parent.quaternion.vmult(link.pivotA));
+        for (const row of link.equations) row.multiplier *= scale;
+      }
     },
     release() {
       body.allowSleep = sleep;
@@ -208,6 +230,9 @@ export function armMechanism(engine: World, objects: Map<string, Body>) {
       held.patch.release();
       held = undefined;
       return true;
+    },
+    project(dt: number) {
+      held?.patch.project(dt);
     },
     limit(force: number, dt: number) {
       held?.patch.limit(force, dt);

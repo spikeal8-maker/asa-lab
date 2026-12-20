@@ -1089,6 +1089,11 @@
   font: inherit;
   cursor: pointer;
 }
+.studio-v29 .studio-range-settings button[aria-pressed='true'] {
+  background: #e3ecff;
+  color: #1e43aa;
+  border-color: #7d9cef;
+}
 .studio-range-settings p {
   margin: 6px 0;
   line-height: 1.45;
@@ -1148,6 +1153,8 @@
   opacity: 0;
 }
 .studio-window-layer .studio-window-list {
+  max-height: calc(100% - 8px);
+  overflow-y: auto;
   right: 48px;
   top: 4px;
   width: 184px;

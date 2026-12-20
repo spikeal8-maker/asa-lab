@@ -725,6 +725,7 @@ export class StudioAssemblyViewport {
     centerMass = false,
     ev3S2 = true,
     mounts: readonly StudioRangeMount[] = [],
+    rear = 0,
   ) {
     if (this.disposed) return;
     const serial = ++this.sequence;
@@ -736,6 +737,7 @@ export class StudioAssemblyViewport {
       centerMass,
       ev3S2,
       mounts,
+      rear,
     ]);
     if (
       this.current &&
@@ -820,12 +822,12 @@ export class StudioAssemblyViewport {
         disposeObject(this.sensors);
         this.sensors = undefined;
       }
-      if (mounts.length) {
+      if (mounts.length || rear) {
         const nominalX = id === 'round' ? 0.043 : 0.0363;
         const nominalZ = id === 'round' ? -0.0085 : -0.01410570562;
         const left = roverSettings?.placements?.motorLeft,
           right = roverSettings?.placements?.motorRight;
-        const devices = rangeHardware(mounts);
+        const devices = rangeHardware(mounts, rear, id === 'round');
         devices.quaternion.setFromRotationMatrix(
           new THREE.Matrix4().makeBasis(
             new THREE.Vector3(0, 0, -1),

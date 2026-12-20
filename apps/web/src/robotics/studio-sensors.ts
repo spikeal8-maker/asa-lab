@@ -1,9 +1,10 @@
+import { rearProbe } from '@asa-lab/robotics/document';
 import * as THREE from 'three';
 import type { StudioRangeMount } from '@asa-lab/robotics/world-document';
 
 // Axis frame of the physics chassis. The measurement starts at the front
 // faces of the transducers, not the centre of the PCB.
-export function rangeHardware(mounts: readonly StudioRangeMount[]) {
+export function rangeHardware(mounts: readonly StudioRangeMount[], rear = 0, round = false) {
   const devices = new THREE.Group();
   devices.name = 'studio-range-modules';
   for (const m of mounts) {
@@ -36,6 +37,22 @@ export function rangeHardware(mounts: readonly StudioRangeMount[]) {
       module.add(shell, face);
     }
     devices.add(module);
+  }
+  for (let n = 0; n < rear; n++) {
+    const m = rearProbe(rear, n + 3, round);
+    const board = new THREE.Mesh(
+      new THREE.BoxGeometry(0.027, 0.014, 0.002),
+      new THREE.MeshStandardMaterial({ color: 0x236d71, roughness: 0.63 }),
+    );
+    board.name = 'line-rear-' + (n + 1);
+    board.position.set(m.x + 0.008, m.y, m.z + 0.005);
+    const chip = new THREE.Mesh(
+      new THREE.BoxGeometry(0.009, 0.006, 0.005),
+      new THREE.MeshStandardMaterial({ color: 0x131924 }),
+    );
+    chip.position.set(-0.008, 0, -0.0035);
+    board.add(chip);
+    devices.add(board);
   }
   return devices;
 }

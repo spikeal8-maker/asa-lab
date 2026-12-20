@@ -484,8 +484,23 @@ export function studioRoverAssemblyError(
   return null;
 }
 
+// Only Studio supplies a mounted transducer. A manual Arduino experiment
+// retains its calibrated axial probe and circuit-specific range checks.
+function startReading(project: RoboticsProject, height?: number) {
+  const { world } = project;
+  return measureRoboticsDistance(
+    world,
+    world.initialPose,
+    undefined,
+    undefined,
+    height,
+    undefined,
+    project.studioDrive?.active === true,
+  );
+}
+
 /** The electrical solver may only run a supported assembly, including from the Arduino editor. */
-export function studioHardwareError(project: RoboticsProject): string | null {
+export function studioHardwareError(project: RoboticsProject, rangeHeight?: number): string | null {
   const assembly = project.studioAssembly;
   if (!assembly) return null;
   const error = studioRoverAssemblyError(project);
@@ -506,7 +521,7 @@ export function studioHardwareError(project: RoboticsProject): string | null {
       return 'Выберите PING))) в сборке или замените дальномер на схеме на HC-SR04.';
   }
   if (usesStudioPing(project)) {
-    const sample = measureRoboticsDistance(project.world, project.world.initialPose);
+    const sample = startReading(project, rangeHeight);
     return pingRangeError(sample);
   }
   return null;
@@ -544,11 +559,12 @@ function powerSource(component: DriveComponent, pack: string): DriveComponent {
 
 export function prepareStudioDriveProject(
   project: RoboticsProject,
+  rangeHeight?: number,
 ):
   | { ok: true; project: RoboticsProject }
   | { ok: false; project: RoboticsProject; message: string } {
   if (!project.studioDrive?.active) return { ok: true, project };
-  const hardwareError = studioHardwareError(project);
+  const hardwareError = studioHardwareError(project, rangeHeight);
   if (hardwareError && project.studioAssembly?.selected !== 'user')
     return { ok: false, project, message: hardwareError };
   const ping = usesStudioPing(project);
@@ -562,7 +578,7 @@ export function prepareStudioDriveProject(
     ([key, id]) => project.world.bindings[key as keyof typeof bindings] === id,
   );
   const compiled = compileSelectedProgram(project.studioDrive, ping);
-  const measurement = measureRoboticsDistance(project.world, project.world.initialPose);
+  const measurement = startReading(project, rangeHeight);
   type Circuit = RoboticsProject['circuit'];
   const driverId = 'studio-l298n';
   const retained = new Set([...Object.values(bindings), 'battery']);

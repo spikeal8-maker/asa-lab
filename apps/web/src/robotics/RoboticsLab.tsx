@@ -1,3 +1,4 @@
+import { rearLineCount } from '@asa-lab/robotics/document';
 import { rangeMount, projectDrive } from './studio-dynamics';
 import { AsaLabWordmark } from '../brand/AsaLabBrand';
 import { openStudioTask } from './studio-lessons';
@@ -63,6 +64,7 @@ import { lazy, Suspense } from 'react';
 import { StudioIcon } from './StudioIcon';
 import { RobotFieldEditor } from './RobotFieldEditor';
 import { RoboticsElectronicsToolbar } from './RoboticsElectronicsToolbar';
+import { saveWindows } from './studio-window-layout';
 import { StudioWindows } from './studio-windows';
 import { RobotAssemblyPanel, StudioInstruments } from './RobotAssemblyPanel';
 import { StudioDrivePanel, type StudioDrivePanelHandle } from './StudioDrivePanel';
@@ -854,6 +856,7 @@ export function RoboticsWorkspace({
     selected === 'user' || selected === 'round'
       ? local.robotProject.studioAssembly?.rovers?.[selected]
       : undefined;
+  const rear = rearLineCount(sourceWorld, local.robotProject.studioAssembly);
   const lineCount = arm
     ? 0
     : selected === 'ev3'
@@ -1126,6 +1129,7 @@ export function RoboticsWorkspace({
       next.bodies,
       dynamics?.rangeHeight,
       next.chassis,
+      simple,
     );
     if (measured.status !== 'ok' && measured.status !== 'no-echo') {
       halt(measured.message);
@@ -1157,6 +1161,7 @@ export function RoboticsWorkspace({
     controller.simulationStatus,
     sourceWorld,
     dynamics,
+    simple,
     pace.phase,
     halt,
     resetWorld,
@@ -1189,6 +1194,7 @@ export function RoboticsWorkspace({
           worldState.bodies,
           rangeMount(sensorAssembly, dynamics),
           worldState.chassis,
+          circuitPing === undefined,
         ),
         circuitPing,
       ),
@@ -1606,6 +1612,7 @@ export function RoboticsWorkspace({
   const [windowsOpen, showWindows] = useState(false);
   const [layoutKey, resetWindows] = useState(0);
   function resetStudioLayout() {
+    saveWindows(projectId);
     resetWindows((n) => n + 1);
     showWindows(false);
     panels.resize(304);
@@ -1981,7 +1988,8 @@ export function RoboticsWorkspace({
       )}
       {simple && (
         <StudioWindows
-          key={layoutKey}
+          key={JSON.stringify([projectId, layoutKey])}
+          projectId={projectId}
           data={{ world: sourceWorld, assembly: fieldAssembly, state: worldState, distance }}
           open={windowsOpen}
           hide={() => showWindows(false)}
@@ -2301,7 +2309,9 @@ export function RoboticsWorkspace({
               <StudioDrivePanel
                 key={armProgram?.id ?? 'wheels'}
                 arm={armProgram?.config}
+                ping={lineRover?.parts?.sensor === 'sensor-ping3'}
                 lineCount={lineCount}
+                rear={rear}
                 commandsOpen={commandsOpen}
                 onCommandsOpen={setCommandsOpen}
                 tool={codeTool}
@@ -2313,7 +2323,7 @@ export function RoboticsWorkspace({
                 onHistory={updateBlockHistory}
                 ev3={selected === 'ev3'}
                 hasSerial={
-                  !arm && (!mechanical || !isBlocks || usesStudioLesson(local.robotProject))
+                  !!arm || !mechanical || !isBlocks || usesStudioLesson(local.robotProject)
                 }
                 sendLesson={mechanicalRun.send}
                 lessonOutput={mechanical ? mechanicalRun.output : undefined}
@@ -2596,6 +2606,7 @@ export function RoboticsWorkspace({
             {fieldMonitor === 'program' ? (
               <StudioProgramMonitor
                 lineCount={lineCount}
+                rear={rear}
                 ev3={selected === 'ev3'}
                 axes={selected === 'arm-parallel' ? 4 : 5}
                 workspace={

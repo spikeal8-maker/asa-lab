@@ -73,6 +73,8 @@ export const StudioDrivePanel = forwardRef<
     readonly onTool?: (next: Tool | null) => void;
     readonly onHistory: (canUndo: boolean, canRedo: boolean) => void;
     readonly lineCount?: number;
+    readonly ping?: boolean;
+    readonly rear?: number;
     readonly ev3?: boolean;
     readonly model?: 'user' | 'round' | 'ev3' | ArmPresetId | undefined;
     readonly arm?: ArmConfig | undefined;
@@ -95,6 +97,8 @@ export const StudioDrivePanel = forwardRef<
     model,
     arm,
     lineCount = 2,
+    ping = false,
+    rear = 0,
     ev3,
     hasSerial = true,
     lessonOutput,
@@ -139,7 +143,14 @@ export const StudioDrivePanel = forwardRef<
       ? baseReference
       : [
           ...baseReference,
-          ...studioTemplates(mode === 'cpp', ev3 ? 'ev3' : model, lineCount, !!arm).filter(
+          ...studioTemplates(
+            mode === 'cpp',
+            ev3 ? 'ev3' : model,
+            lineCount,
+            !!arm,
+            ping,
+            rear,
+          ).filter(
             ([code]) => hasSerial || !/(?:Serial\.|serialRead|serialAvailable|print\()/.test(code),
           ),
         ];
@@ -520,7 +531,9 @@ export const StudioDrivePanel = forwardRef<
               setTool(null);
               onCommandsOpen(open);
             }}
+            ping={ping}
             lineCount={lineCount}
+            rear={rear}
             ev3={ev3}
             tt={model === 'user'}
             hasSerial={hasSerial}

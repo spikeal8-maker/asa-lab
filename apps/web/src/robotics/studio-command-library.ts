@@ -169,7 +169,10 @@ export function studioCompletions(
   manual = false,
 ) {
   const current = source.slice(0, caret).split('\n').at(-1) ?? '';
-  const prefix = current.trimStart();
+  const inline = /^(.*(?:[=,(+*/<>-]|\breturn)\s*)([\w.]*)$/.exec(current);
+  if (inline && (/\/\/|#|["']/.test(inline[1]!) || /\b(?:def|void)\s+\w+\($/.test(inline[1]!)))
+    return;
+  const prefix = inline ? inline[2]! : current.trimStart();
   if (
     !/^[\w.]*$/.test(prefix) ||
     (!manual && prefix.length < 2) ||
@@ -177,9 +180,19 @@ export function studioCompletions(
   )
     return;
   const start = caret - prefix.length;
-  const options = commands
-    .filter(([code]) => code.toLowerCase().startsWith(prefix.toLowerCase()))
-    .slice(0, 6);
+  const suggestions = new Map<string, string>();
+  const match = prefix.toLowerCase();
+  for (const [code, help] of commands) {
+    if (!inline && code.toLowerCase().startsWith(match)) suggestions.set(code, help);
+    // Extract the actual expression from assignments or monitor examples.
+    // In an expression slot never insert a semicolon, a declaration or a print.
+    const expr = /^(?:[\w ]+ = |(?:print|Serial\.println)\()([\w.]+\([^()\n]*\))\)?;?$/.exec(
+      code,
+    )?.[1];
+    if (expr && expr.toLowerCase().startsWith(match) && (inline || prefix.length >= 2))
+      suggestions.set(expr, help);
+  }
+  const options = Array.from(suggestions).slice(0, 6);
   if (!options.length) return;
   return { start, caret, options, index: 0 };
 }
@@ -189,6 +202,8 @@ export function studioTemplates(
   model: string | undefined,
   lineCount: number,
   arm = false,
+  ping = false,
+  rear = 0,
 ): Suggestion[] {
   const items: Suggestion[] = [];
   const add = (py: string, c: string, help: string) => items.push([cpp ? c : py, help]);
@@ -271,6 +286,47 @@ export function studioTemplates(
     ['micros()', 'Время симуляции в микросекундах.'],
   ] as const)
     assign(expr, help);
+  add(
+    'for i in range(6, 0, -2):\n    wait(i / 10)',
+    'for (int i = 6; i > 0; i -= 2) { wait(i / 10.0); }',
+    'Обратный отсчёт с шагом 2. Паузы 0,6 с, 0,4 с и 0,2 с.',
+  );
+  add(
+    'whole = 7 // 2\nremainder = 7 % 2',
+    'int whole = floor_div(7, 2);\nint remainder = 7 % 2;',
+    'Целое частное с округлением вниз и остаток от деления.',
+  );
+  add(
+    'value = 500\nmiddle = value > 300 and value < 700',
+    'int value = 500;\nbool middle = value > 300 && value < 700;',
+    'Проверить, что значение внутри интервала.',
+  );
+  add(
+    'value = 500\noutside = value < 300 or value > 700',
+    'int value = 500;\nbool outside = value < 300 || value > 700;',
+    'Проверить выход за границы интервала.',
+  );
+  add(
+    'stopped = True\nmoving = not stopped',
+    'bool stopped = true;\nbool moving = !stopped;',
+    'Инвертировать логическое значение.',
+  );
+  add('equal = 40 == 40', 'bool equal = 40 == 40;', 'Сравнить два значения.');
+  add(
+    'elapsed = millis()',
+    'long elapsed = millis();',
+    'Сохранить время с начала запуска в миллисекундах.',
+  );
+  add(
+    'def pause_if_positive(seconds):\n    if seconds <= 0:\n        return\n    wait(seconds)',
+    'void pauseIfPositive(double seconds) { if (seconds <= 0) { return; } wait(seconds); }',
+    'Вернуться из подпрограммы без ожидания при неположительном аргументе.',
+  );
+  add(
+    'pressed = input.key_pressed("space")',
+    'bool pressed = input.keyPressed(Key::Space);',
+    'Проверить, нажат ли пробел.',
+  );
   assign('random.randint(0, 100)', 'Случайное целое, включая границы.', 'random_int(0, 100)');
   assign('math.fmod(7.5, 2)', 'Остаток от деления.', 'fmod(7.5, 2)');
   call('delay(250)', 'Подождать 250 миллисекунд.');
@@ -298,14 +354,12 @@ export function studioTemplates(
         '(); }',
       'Координата ' + axis.toUpperCase() + ' указателя на поле в сантиметрах.',
     );
-  if (arm) {
-    add(
-      'for i in range(3):\n    robot.joint(1, i * 15)\n    wait(0.6)',
-      'for (int i = 0; i < 3; i++) { armJoint(1, i * 15); wait(0.6); }',
-      'Пошагово повернуть основание.',
-    );
-    return items;
-  }
+  add(
+    'while not input.key_pressed("space"):\n    wait(0.02)\nprint(1)\nwhile input.key_pressed("space"):\n    wait(0.02)',
+    'while (!input.keyPressed(Key::Space)) { wait(0.02); }\nSerial.println(1);\nwhile (input.keyPressed(Key::Space)) { wait(0.02); }',
+    'Один раз вывести 1 при нажатии пробела и дождаться отпускания.',
+  );
+  add('incoming = serialRead()', 'int incoming = Serial.read();', 'Принять один байт из монитора.');
   add('print("Старт")', 'Serial.println("Старт");', 'Вывести сообщение в монитор.');
   assign(
     'serialAvailable()',
@@ -313,6 +367,44 @@ export function studioTemplates(
     'Serial.available()',
   );
   assign('serialRead()', 'Прочитать один байт или получить −1.', 'Serial.read()');
+  if (cpp) {
+    for (const entry of [
+      ['const int threshold = 500;', 'Константа порога срабатывания.'],
+      ['unsigned long elapsed = millis();', 'Время без знака в миллисекундах.'],
+      ['byte speed = 35;', 'Значение от 0 до 255.'],
+      [
+        'int n = 1;\nint previous = n++;\nint current = ++n;',
+        'Увеличить счётчик после чтения или до него.',
+      ],
+      [
+        'int choice = 1;\nswitch (choice) {\n  case 1: wait(0.02); break;\n  default: break;\n}',
+        'Выбрать действие по целому значению. break завершает ветвь.',
+      ],
+      [
+        'int count = 0;\ndo {\n  count++;\n  wait(0.02);\n} while (count < 3);',
+        'Сначала выполнить команды, затем проверить условие.',
+      ],
+      ['long value = random(0, 100);', 'Случайное целое от 0 до 99.'],
+      ['randomSeed(42);', 'Повторить последовательность случайных чисел.'],
+      ['Serial.begin(9600);', 'Подготовить последовательный монитор Studio.'],
+      ['Serial.print(42);', 'Вывести число без перехода на следующую строку.'],
+      ['Serial.println(42);', 'Вывести число и перейти на новую строку.'],
+    ] as const)
+      items.push(entry);
+  }
+  if (arm) {
+    add(
+      'for i in range(3):\n    robot.joint(1, i * 15)\n    wait(0.6)',
+      'for (int i = 0; i < 3; i++) { armJoint(1, i * 15); wait(0.6); }',
+      'Пошагово повернуть основание.',
+    );
+    add(
+      'if input.key_pressed("up"):\n    robot.tool_active(True)\nelse:\n    robot.tool_active(False)\nwait(0.02)',
+      'if (input.keyPressed(Key::Up)) { armToolActive(true); } else { armToolActive(false); }\nwait(0.02);',
+      'Удерживать инструмент включённым, пока нажата стрелка вверх.',
+    );
+    return items;
+  }
   add(
     'if input.key_pressed("up"):\n    motors.wheels(40, 40)\nelse:\n    motors.stop()',
     'if (input.keyPressed(Key::Up)) { motors.wheels(40, 40); } else { motors.stop(); }',
@@ -352,8 +444,78 @@ export function studioTemplates(
           ')',
       );
   }
-  if (model === 'user')
+  for (let i = 0; i < rear; i++) {
+    const key = i ? 'rear_right' : 'rear_left';
+    const channel = i ? 'RearRight' : 'RearLeft';
+    for (const cmd of ['line', 'reflection']) {
+      show(
+        'sensors.' + cmd + '("' + key + '")',
+        'Задний датчик Л' +
+          (4 + i) +
+          (cmd === 'line' ? ' · обнаружение линии.' : ' · отражение, 0–1023.'),
+        'sensors.' + cmd + '(LineSensor::' + channel + ')',
+      );
+    }
+  }
+  if (model === 'user') {
     call('pusher.angle(90)', 'Повернуть установленный верхний толкатель SG90 на 90°.');
+    call('servoWrite(3, 90)', 'Установить целевой угол толкателя на D3.');
+    add(
+      'angle = servoRead(3)',
+      'int angle = servoRead(3);',
+      'Считать текущий угол привода TT, в градусах.',
+    );
+  }
+  if (model === 'user' || model === 'round') {
+    call('pinMode(A0, INPUT)', 'Читать сигнал датчика на A0.');
+    call('pinMode(A0, INPUT_PULLUP)', 'Режим входа с подтяжкой на A0.');
+    add(
+      'pinMode(4, OUTPUT)\ndigitalWrite(4, LOW)',
+      'pinMode(4, OUTPUT);\ndigitalWrite(4, LOW);',
+      'Подать низкий сигнал на D4.',
+    );
+    call('pinMode(5, OUTPUT)', 'Настроить вывод разрешения левого двигателя Studio.');
+    add(
+      'pinMode(4, OUTPUT)\ndigitalWrite(4, HIGH)',
+      'pinMode(4, OUTPUT);\ndigitalWrite(4, HIGH);',
+      'Задать прямое направление левого двигателя Studio.',
+    );
+    add(
+      'pinMode(5, OUTPUT)\nanalogWrite(5, 128)',
+      'pinMode(5, OUTPUT);\nanalogWrite(5, 128);',
+      'Скважность ШИМ на D5. Диапазон 0–255, направление задают D4 и D7.',
+    );
+    add(
+      'pinMode(4, OUTPUT)\ndigitalWrite(4, HIGH)\nanalogWrite(5, 128)\nwait(1)\nanalogWrite(5, 0)',
+      'pinMode(4, OUTPUT);\ndigitalWrite(4, HIGH);\nanalogWrite(5, 128);\nwait(1);\nanalogWrite(5, 0);',
+      'Запустить левый привод на секунду и остановить.',
+    );
+    if (lineCount > 0) {
+      add(
+        'detected = digitalRead(A0)',
+        'bool detected = digitalRead(A0);',
+        'Считать сигнал датчика линии.',
+      );
+      add(
+        'value = analogRead(A0)',
+        'int value = analogRead(A0);',
+        'Показание A0. Больше на тёмной поверхности.',
+      );
+    }
+    const echo = 'pulseIn(' + (ping ? 9 : 10) + ', HIGH, 30000)';
+    add(
+      'width = ' + echo,
+      'long width = ' + echo + ';',
+      'Длительность эха в микросекундах. Вывод Studio для ' +
+        (ping ? 'PING)))' : 'HC-SR04') +
+        '. При тайм-ауте возвращает 0.',
+    );
+    add(
+      'distance = distanceCm()',
+      'float distance = distanceCm();',
+      'Получить расстояние в сантиметрах по основному каналу.',
+    );
+  }
   for (const [command, label] of [
     ['rpm', 'Скорость, об/мин'],
     ['angle', 'Угол, °'],

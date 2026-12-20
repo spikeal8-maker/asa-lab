@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createLessonMachine } from '@asa-lab/robotics/document';
-import { studioTemplates, insertStudioCommand } from '../studio-command-library';
+import { studioCompletions, studioTemplates, insertStudioCommand } from '../studio-command-library';
 import { parseStudioText, extendedStudioText } from '../studio-text';
 import { parseArmText } from '../studio-arm-text';
 
@@ -158,5 +158,151 @@ describe('Studio command composition', () => {
       }
       expect(() => createLessonMachine(parseStudioText(code, cpp), sensors).step(0)).toThrow(/EV3/);
     });
+  }
+});
+
+describe('Studio v29 source files and simulation', () => {
+  function run(source: string, cpp = false, extra = {}) {
+    const output: string[] = [];
+    const machine = createLessonMachine(parseStudioText(source, cpp), {
+      input: { keys: new Set<string>() },
+      rpm: 100,
+      rover: true,
+      reflection: () => 100,
+      distance: () => 25,
+      mark: () => false,
+      print: (v) => output.push(v),
+      ...extra,
+    });
+    const first = machine.step(0);
+    for (let i = 0; i < 24 && !first.finished; i++) if (machine.step(0.01).finished) break;
+    return { first, output };
+  }
+  it('runs the generated module launcher once and preserves underscore and named counters', () => {
+    const { output } = run(`import math
+from collections import defaultdict
+from asa_robot import (motors, sensors, wait, millis, pusher)
+_vars = defaultdict(float)
+def setup():
+    _vars["Путь"] = 5
+    for distance_left in range(5, -1, -2):
+        for _ in range(1):
+            print(distance_left)
+    print(_vars["Путь"])
+def loop():
+    wait(1)
+setup()
+while True:
+    loop()`);
+    expect(output).toEqual(['5', '3', '1', '5']);
+  });
+  it('distinguishes floor, remainder and fmod and short circuits value expressions', () => {
+    expect(
+      run(`print(-7 // 2) # negative
+print(-7 % 2)
+print(math.fmod(-7, 2))
+print(0 or 45)
+print(3 and 8)
+print(42 or 1 / 0)
+print("abc//xyz", end="")
+whole = 9
+whole //= 2
+print(whole)`).output,
+    ).toEqual(['-4', '1', '-1', '45', '8', '42', 'abc//xyz', '4']);
+  });
+  it('counts down to inclusive bounds, handles C++ casts and respects comments', () => {
+    expect(
+      run(
+        'void setup(){ for(int ticks=5;ticks>=1;ticks-=2){Serial.println(ticks);} // read\nSerial.println(byte(258)); Serial.println(bool(3));}',
+        true,
+      ).output,
+    ).toEqual(['5', '3', '1', '2', '1']);
+  });
+  it('rejects invalid steps, excessive loops, incorrect hardware aliases and invalid names', () => {
+    for (const src of [
+      'for n in range(1, 5, 0):\n    pass',
+      'for n in range(20000):\n    pass',
+      'print(servoRead(4))',
+      'print(pulseIn(9,HIGH))',
+      'constructor = 30',
+      'servoWrite(5,90)',
+    ])
+      expect(() => run(src), src).toThrow();
+  });
+  for (const cpp of [true, false]) {
+    it('binds Studio pins, measured servo and echo time to the rover ' + cpp, () => {
+      const code = [
+        'pinMode(4, OUTPUT)',
+        'digitalWrite(4, HIGH)',
+        'analogWrite(5,128)',
+        'servoWrite(3,90)',
+        'print(servoRead(3))',
+        'print(analogRead(A0))',
+        'print(digitalRead(A0))',
+        'print(pulseIn(10,HIGH,30000))',
+        'print(pulseIn(10,HIGH,800))',
+        'wait(1)',
+      ];
+      let target = 0;
+      const { output, first } = run(
+        cpp
+          ? 'void setup(){' + code.join(';').replaceAll('print(', 'Serial.println(') + ';}'
+          : code.join('\n'),
+        cpp,
+        { servo: (angle: number) => (target = angle), servoRead: () => 37 },
+      );
+      expect(target).toBe(90);
+      expect(output).toEqual(['37', '923', '1', '1450', '0']);
+      expect(first.leftRpm).toBeCloseTo(12800 / 255, 6);
+      expect(first.rightRpm).toBe(0);
+    });
+  }
+});
+
+it('executes the Studio C++ language cards with switch fallthrough, do, casts and seeded random', () => {
+  const out: string[] = [];
+  const program = parseStudioText(
+    `void setup(){
+   const int threshold=500;
+   unsigned long elapsed=millis();
+   byte speed=35;
+   int n=1;
+   int previous=n++;
+   int current=++n;
+   int choice=1;
+   switch(choice){
+      case 0: Serial.println(77); break;
+      case 1: Serial.print(previous);
+      case 2: Serial.println(current); break;
+      default: Serial.println(88);
+   }
+   do { n--; wait(0.01); } while (n>0);
+   Serial.println(n);
+   randomSeed(42); Serial.println(random(0,100));
+   randomSeed(42); Serial.println(random(100));
+ }`,
+    true,
+  );
+  const session = createLessonMachine(program, {
+    print: (s) => out.push(s),
+    distance: () => 30,
+    rpm: 100,
+    reflection: () => 0,
+    mark: () => false,
+    input: { keys: new Set() },
+  });
+  for (let i = 0; i < 10; i++) session.step(0.01);
+  expect(out).toEqual(['1', '3', '0', '25', '25']);
+});
+
+it('offers executable inline sensor completions on the two languages, without a nested print', () => {
+  for (const cpp of [true, false]) {
+    const cards = studioTemplates(cpp, 'user', 3, false, true, 2);
+    const src = cpp ? 'float distance = sensors.dist' : 'distance = sensors.dist';
+    const result = studioCompletions(src, src.length, cards);
+    expect(result?.options[0]?.[0]).toMatch(/^sensors\.distance(?:_cm|Cm)\(.*\)$/);
+    expect(result?.start).toBe(src.indexOf('sensors.'));
+    expect(cards.some(([code]) => code.includes('pulseIn(9,'))).toBe(true);
+    for (const [code] of cards) expect(() => parseStudioText(code, cpp), code).not.toThrow();
   }
 });
