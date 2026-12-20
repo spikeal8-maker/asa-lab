@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api';
 import { newClientId } from '../client-id';
 import {
@@ -12,6 +12,21 @@ import {
 import './robotics-evidence.css';
 
 const RoboticsReviewViewer = lazy(() => import('../robotics/RoboticsReviewViewer'));
+
+// A model or graphics failure must not unmount the teacher's review and feedback.
+class RobotReviewBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override render() {
+    return this.state.failed ? (
+      <p role="alert">Не удалось показать модель. Закройте просмотр и откройте снимок ещё раз.</p>
+    ) : (
+      this.props.children
+    );
+  }
+}
 
 export function RoboticsEvidence({
   activityRunId,
@@ -282,9 +297,11 @@ export function ReviewedRoboticsEvidence({
               Снимок соответствует сохранённой версии. Запустите модель и сравните результат с
               условием задания. Оценку выставляет преподаватель.
             </p>
-            <Suspense fallback={<p role="status">Загружаем симулятор…</p>}>
-              <RoboticsReviewViewer artifact={data.artifact} />
-            </Suspense>
+            <RobotReviewBoundary key={key}>
+              <Suspense fallback={<p role="status">Загружаем симулятор…</p>}>
+                <RoboticsReviewViewer artifact={data.artifact} />
+              </Suspense>
+            </RobotReviewBoundary>
           </>
         )
       ) : null}
