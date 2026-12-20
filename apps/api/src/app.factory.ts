@@ -5,10 +5,10 @@ import { observeHttpTerminal, type HttpTerminalOutcome } from './http-observatio
 import { clientAddressDiagnostics } from './client-address.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { BlockList, isIP } from 'node:net';
-import { basename, join, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import fastifyCompress from '@fastify/compress';
 import fastifyStatic from '@fastify/static';
@@ -57,21 +57,10 @@ import {
   registerBlocksRuntimeTransport,
 } from './blocks-runtime-transport.js';
 
-/**
- * Content-hashed filenames may be cached forever; anything else may not.
- *
- * This is the one rule here that cannot be taken back: a file served as
- * immutable stays in a visitor's browser for a year, and no server-side fix
- * reaches it. So the permission is granted by filename shape — Vite's
- * `name-hash.ext` — and never by directory. `dist/assets/` also holds
- * owner-supplied electronics artwork copied verbatim from `public/`, which has
- * no hash and must stay revalidated.
- */
-// The hash segment may not itself contain a hyphen. Allowing one lets an
-// ordinary descriptive name qualify — `noto-sans-symbols-2-v25-symbols.woff2`
-// matched before this was tightened. A build hash that happens to contain a
-// hyphen simply falls back to revalidation, which is the safe direction to err.
-const HASHED_ASSET = /-[A-Za-z0-9_]{8,}\.[A-Za-z0-9]+$/;
+// Match docker/web/Caddyfile. Only Vite's directly emitted asset paths
+// are candidates. Public directories also contain long ordinary names
+// such as guest-lab/alikin-business.webp that must always revalidate.
+const HASHED_ASSET = /^assets\/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/;
 
 const SECURITY_HEADERS = {
   'Content-Security-Policy': [
@@ -83,7 +72,9 @@ const SECURITY_HEADERS = {
     "script-src 'self' https://st.max.ru",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
-    "media-src 'self'",
+    // Lesson attachments use local object URLs for audio, video and the native PDF frame.
+    "media-src 'self' blob:",
+    "frame-src 'self' blob:",
     "font-src 'self' data:",
     // Monaco and the browser-side electronics toolchain bootstrap their local
     // module workers from object URLs. These URLs contain bytes created by this
@@ -142,10 +133,6 @@ export function shouldServeSpaDocument(path: string): boolean {
     path === '/telegram-login/' ||
     path.startsWith('/projects/')
   );
-}
-
-function applyCacheControl(reply: FastifyReply, filePath: string): void {
-  void reply.header('Cache-Control', cacheControlFor(basename(filePath)));
 }
 
 /**
@@ -595,7 +582,10 @@ export async function createApiApp(
         root: webDist,
         wildcard: false,
         cacheControl: false,
-        setHeaders: applyCacheControl,
+        setHeaders(reply, filePath) {
+          const asset = relative(webDist, filePath).split(sep).join('/');
+          void reply.header('Cache-Control', cacheControlFor(asset));
+        },
       });
       const indexHtml = readFileSync(join(webDist, 'index.html'), 'utf8');
       // SPA fallback as a lowest-priority wildcard route. Only real browser

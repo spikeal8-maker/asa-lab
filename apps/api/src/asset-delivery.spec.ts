@@ -1,20 +1,79 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type pg from 'pg';
-import { cacheControlFor, createApiApp } from './app.factory.js';
+import { cacheControlFor, contentSecurityPolicyFor, createApiApp } from './app.factory.js';
 
-const HASHED_SCRIPT = 'index-DuJpyya8.js';
-const OWNER_ASSET = 'arduino-uno.svg';
+const HASHED_SCRIPT = 'assets/index-DuJpyya8.js';
+const OWNER_ASSET = 'assets/arduino-uno.svg';
+
+describe('production web policy', () => {
+  const root = join(__dirname, '../../..');
+  const caddy = readFileSync(join(root, 'docker/web/Caddyfile'), 'utf8');
+
+  it('recognizes the same Vite paths as the standalone API', () => {
+    const matcher = /@hashed path_regexp hashed (\S+)/.exec(caddy)?.[1];
+    if (!matcher) throw new Error('Missing Caddy immutable matcher');
+    const immutable = new RegExp(matcher);
+    const copied = readdirSync(join(root, 'apps/web/public/assets')).map(
+      (name) => 'assets/' + name,
+    );
+    for (const path of [
+      'guest-lab/alikin-business.webp',
+      'guest-lab/tt-data.gz',
+      'guest-lab/labs/electronics.js',
+      'assets/assignments/example-AbcD1234.webp',
+      'vite-preload-recovery.js',
+      'projects/a/project-ABCDEFGH.html',
+      'assets/noto-sans-symbols-2-v25-symbols.woff2',
+      ...copied,
+    ]) {
+      expect(immutable.test('/' + path), path).toBe(false);
+      expect(cacheControlFor(path), path).toBe('no-cache');
+    }
+    for (const path of [HASHED_SCRIPT, 'assets/main-a0_3-Az9.css', 'assets/text-BBoRd2kD.woff2']) {
+      expect(immutable.test('/' + path), path).toBe(true);
+      expect(cacheControlFor(path), path).toContain('immutable');
+    }
+  });
+
+  it('keeps plugins disabled while allowing local lesson media and PDF frames', () => {
+    const portal = /header @shell \{\s+Content-Security-Policy "([^"]+)"/.exec(caddy)?.[1];
+    const api = contentSecurityPolicyFor('https', 'asa.invalid');
+    expect(portal).toContain("object-src 'none'");
+    expect(api).toContain("object-src 'none'");
+    expect(api).toContain("frame-src 'self' blob:;");
+    expect(api).toContain("media-src 'self' blob:;");
+  });
+
+  it('keeps origin-specific policies separate and leaves hardware access intact', () => {
+    expect(caddy).toContain('header ?Strict-Transport-Security "max-age=86400"');
+    expect(caddy).toContain('header ?Permissions-Policy "geolocation=(), payment=()"');
+    expect(caddy).toContain('@shell not path /internal/blocks/* /api/* /health/* /guest-lab/*');
+    expect(caddy).toContain('header X-Frame-Options SAMEORIGIN');
+    expect(caddy).toContain('header Content-Security-Policy "frame-ancestors \'self\'"');
+    const guest = /header @guest Content-Security-Policy "([^"]+)"/.exec(caddy)?.[1];
+    expect(guest).toContain("script-src 'self';");
+    expect(guest).toContain("frame-ancestors 'none'");
+    expect(guest).toContain("img-src 'self' data: blob:");
+    expect(guest).toContain("worker-src 'self' blob:");
+    expect(caddy).toMatch(/Content-Security-Policy-Report-Only "[^"]+report-to asa-csp"/);
+    expect(caddy).toContain('asa-csp="/csp-report"');
+    expect(caddy).toMatch(/@cspReport \{\s+path \/csp-report\s+method POST/);
+    expect(caddy).toMatch(/handle @cspReport \{\s+respond 204\s+\}/);
+  });
+});
 
 describe('cache policy', () => {
   it('lets a browser hold a content-hashed file', () => {
     expect(cacheControlFor(HASHED_SCRIPT)).toBe('public, max-age=31536000, immutable');
-    expect(cacheControlFor('CheckersModuleExperience-vBn2tsLy.js')).toBe(
+    expect(cacheControlFor('assets/CheckersModuleExperience-vBn2tsLy.js')).toBe(
       'public, max-age=31536000, immutable',
     );
-    expect(cacheControlFor('index-BBoRd2kD.css')).toBe('public, max-age=31536000, immutable');
+    expect(cacheControlFor('assets/index-BBoRd2kD.css')).toBe(
+      'public, max-age=31536000, immutable',
+    );
   });
 
   it('never holds the entry document', () => {
@@ -44,6 +103,9 @@ describe('asset delivery over HTTP', () => {
 
   beforeAll(() => {
     webDist = mkdtempSync(join(tmpdir(), 'asa-web-dist-'));
+    mkdirSync(join(webDist, 'assets'));
+    mkdirSync(join(webDist, 'guest-lab'));
+    writeFileSync(join(webDist, 'guest-lab', 'alikin-business.webp'), 'portrait');
     writeFileSync(join(webDist, 'index.html'), '<!doctype html><title>ASA Lab</title>');
     // Above the compression threshold so the encoding is exercised.
     writeFileSync(join(webDist, HASHED_SCRIPT), `console.log("${'x'.repeat(4000)}");`);
@@ -75,6 +137,13 @@ describe('asset delivery over HTTP', () => {
 
     const script = await fastify.inject({ method: 'GET', url: `/${HASHED_SCRIPT}` });
     expect(script.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+
+    const portrait = await fastify.inject({
+      method: 'GET',
+      url: '/guest-lab/alikin-business.webp',
+    });
+    expect(portrait.statusCode).toBe(200);
+    expect(portrait.headers['cache-control']).toBe('no-cache');
 
     const document = await fastify.inject({
       method: 'GET',

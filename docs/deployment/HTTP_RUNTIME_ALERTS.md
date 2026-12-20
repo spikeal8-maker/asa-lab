@@ -137,6 +137,32 @@ the existing writer's queue, disk, retention or shutdown limits.
    before changing them. Adjusting thresholds or claiming supported capacity
    requires a separate reviewed change and its evidence.
 
+## Web alerts in the local operator log
+
+The existing collector also watches recent Web container responses. In the
+authorized log view select `web`, include warnings and search for `web_http_alert`.
+The API process warnings above remain independent. A working collector and
+recent Web log coverage are required. No extra listener or remote notification
+service is involved.
+
+- `web_game_5xx` counts 3 game API failures and `web_other_5xx` counts 5 failures
+  on other routes. Both include upstream failures seen by Web.
+- `web_login_rejected` counts 12 rejected account login submissions (401 or 429).
+  Classroom joins and normal session checks are excluded.
+- `web_probe_burst` counts 25 denied or missing requests for selected system
+  files, CMS paths and similar patterns. Ordinary stale assets do not qualify.
+- `web_csp_reports` counts 10 accepted browser policy report submissions. This
+  is unverified client input. Check browser diagnostics to interpret it.
+
+Each threshold applies to the current UTC ten-second bucket and the preceding
+five buckets, including partial observations. The first crossing emits a warning,
+then each code can repeat at most once in five minutes while above threshold.
+Only new records on the recent Web lane contribute. Historical backfill, replayed
+records and requests handled entirely by an outer proxy are outside this signal.
+State holds numeric buckets and cooldown times only. Warnings do not identify
+people, establish compromise or cause automatic blocking. Check source coverage,
+timing and existing diagnostics before acting. Silence does not establish recovery.
+
 ## Local regression evidence
 
 `packages/observability/src/runtime-metrics.spec.ts` checks warm-up, absolute and

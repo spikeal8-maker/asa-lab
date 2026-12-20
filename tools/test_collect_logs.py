@@ -105,6 +105,79 @@ def editor_classification_fixture(root, compressed):
 
 
 class CollectorTests(unittest.TestCase):
+    def test_web_warning_is_bounded_and_does_not_retain_request_details(self):
+        from collect_logs import web_warning
+        windows = {}
+        def observe(offset, path, status, method='GET'):
+            at = (datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=offset)).isoformat()
+            row = dict(kind='http_response', method=method, path=path, status=status,
+                       client='PRIVATE', extra='PRIVATE')
+            return web_warning(windows, normalize('web', json.dumps(row), at, 'PRIVATE'))
+
+        for path, status, method in [('/assets/stale.js', 404, 'GET'),
+                                     ('/internal/blocks/vendor/art.svg', 404, 'GET'),
+                                     ('/api/class-join', 429, 'POST'), ('/api/auth/login', 401, 'GET'),
+                                     ('/api/auth/login', 200, 'POST'), ('/csp-report', 204, 'GET')]:
+            for i in range(35):
+                self.assertIsNone(observe(i, path, status, method))
+        self.assertEqual(windows, {})
+        for code, threshold, path, status, method in [
+                ('web_probe_burst', 25, '/wp-content/PRIVATE', 404, 'GET'),
+                ('web_login_rejected', 12, '/api/auth/login', 401, 'POST'),
+                ('web_game_5xx', 3, '/api/games/PRIVATE', 503, 'GET'),
+                ('web_other_5xx', 5, '/PRIVATE', 502, 'GET'),
+                ('web_csp_reports', 10, '/csp-report', 204, 'POST')]:
+            for i in range(threshold - 1):
+                self.assertIsNone(observe(55, path, status, method))
+            alert = observe(61, path, status, method)
+            self.assertEqual((alert['source'], alert['level']), ('web', 'warn'))
+            self.assertEqual(json.loads(alert['message']), dict(kind='web_http_alert', code=code,
+                             level='warn', threshold=threshold, count=threshold, bucketSeconds=10, buckets=6))
+            self.assertIsNone(observe(62, path, status, method))
+            self.assertNotIn('PRIVATE', json.dumps([alert, windows]))
+            for i in range(70, 361):
+                self.assertIsNone(observe(i, path, status, method))
+            self.assertLessEqual(len(windows[code]['bins']), 6)
+            self.assertIsNotNone(observe(361, path, status, method))
+            self.assertIsNone(observe(720, path, status, method))
+            self.assertEqual(sum(windows[code]['bins'].values()), 1)
+
+    def test_web_warning_uses_only_new_recent_caddy_events_across_cycles(self):
+        with tempfile.TemporaryDirectory() as temp:
+            c = Collector(Path(temp), {})
+            try:
+                created = datetime.now(timezone.utc) - timedelta(minutes=3)
+                observed = created + timedelta(minutes=2)
+                data = dict(kind='http_response', method='GET', path='/api/games/checkers', status=503)
+                def command(args, **kwargs):
+                    if args[1] == 'ps':
+                        return b'web\npostgres'
+                    if args[1] == 'inspect':
+                        labels = {'com.docker.compose.project': 'asa-lab-dev',
+                                  'com.docker.compose.project.working_dir': str(c.root)}
+                        return '\n'.join(json.dumps(dict(Id=service, Created=created.isoformat(),
+                            Config=dict(Labels={**labels, 'com.docker.compose.service': service})))
+                            for service in ('web', 'postgres')).encode()
+                    if args[-1] != 'web':
+                        return b''
+                    return '\n'.join((observed + timedelta(seconds=i)).isoformat() + ' ' + json.dumps(data)
+                                     for i in batch).encode()
+                c.command = command
+                batch = [0, 1, 2]
+                c.docker(history=True)
+                self.assertIsNone(c.state('web:alerts:v1'))
+                for batch in ([0, 1, 2, 3, 4], [3, 4, 5]):
+                    c.set_state('docker:web:recent', created.isoformat())
+                    c.docker(history=False)
+                rows = [json.loads(gzip.decompress(row[0])) for row in c.db.execute(
+                    "SELECT payload FROM events WHERE source='web'")]
+                alerts = [r for r in rows if 'web_http_alert' in r['message']]
+                self.assertEqual(len(alerts), 1)
+                self.assertEqual(alerts[0]['time'], (observed + timedelta(seconds=5)).isoformat(
+                    timespec='milliseconds').replace('+00:00', 'Z'))
+            finally:
+                c.db.close()
+
     def audit_fixture(self, root, count=8):
         c = Collector(root, {})
         segments = {}

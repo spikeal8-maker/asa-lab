@@ -2174,9 +2174,13 @@ export const api = {
     ),
   me: async (signal?: AbortSignal) => {
     const observation = beginTelemetryIdentityObservation();
-    const result = await call<SessionPayload | { authenticated: false }>('/api/auth/me', {
-      ...(signal ? { signal } : {}),
-    });
+    const result = await call<SessionPayload | { authenticated: false; noStudentSession?: true }>(
+      '/api/auth/me',
+      {
+        headers: { 'x-asa-entry': '1' },
+        ...(signal ? { signal } : {}),
+      },
+    );
     if (result.ok) observeTelemetryIdentity(observation, result.data);
     return result;
   },

@@ -149,6 +149,66 @@ describe('AccountVerificationService enforcement', () => {
     verified_provider: null,
   };
 
+  it.each([
+    [{ ...row, enabled: false, activated_at: null }, START + DAY, 'disabled'],
+    [{ ...row, verified_provider: 'email' }, START + DAY, 'verified'],
+    [row, START + DAY - 1, 'grace_period'],
+  ] as const)(
+    'does not wait for unrelated provider checks for %o at %i',
+    async (record, now, reason) => {
+      const query = vi.fn().mockResolvedValue({ rows: [record] });
+      const availability = vi.fn().mockResolvedValue(max);
+      const service = new AccountVerificationService(
+        { query } as unknown as pg.Pool,
+        [{ availability }],
+        () => now,
+      );
+      await expect(service.forAccount('account-a', 'decision')).resolves.toMatchObject({
+        required: false,
+        reason,
+        providers: [],
+      });
+      await expect(service.requireAccount('account-a')).resolves.toMatchObject({ reason });
+      expect(availability).not.toHaveBeenCalled();
+      // An explicit verification view still needs the actual provider choices.
+      await expect(service.forAccount('account-a')).resolves.toMatchObject({
+        providers: expect.arrayContaining([max]),
+      });
+      expect(availability).toHaveBeenCalledTimes(1);
+      expect(query).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it('rechecks the exact grace deadline and never reuses a verified or revoked identity', async () => {
+    let now = START + DAY - 1;
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ rows: [row] })
+      .mockResolvedValueOnce({ rows: [row] })
+      .mockResolvedValueOnce({ rows: [{ ...row, verified_provider: 'email' }] })
+      .mockResolvedValueOnce({ rows: [] });
+    const availability = vi.fn().mockResolvedValue(max);
+    const service = new AccountVerificationService(
+      { query } as unknown as pg.Pool,
+      [{ availability }],
+      () => now,
+    );
+    await expect(service.requireAccount('account-a')).resolves.toMatchObject({
+      reason: 'grace_period',
+    });
+    now++;
+    await expect(service.requireAccount('account-a')).rejects.toMatchObject({
+      status: 403,
+      response: { verification: { required: true, providers: expect.arrayContaining([max]) } },
+    });
+    await expect(service.requireAccount('account-a')).resolves.toMatchObject({
+      reason: 'verified',
+    });
+    await expect(service.requireAccount('account-a')).rejects.toMatchObject({ status: 401 });
+    expect(availability).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledTimes(4);
+  });
+
   it('does not hide database failures as an unavailable-provider password exception', async () => {
     const query = vi.fn().mockRejectedValue(new Error('database unavailable'));
     const availability = vi.fn().mockResolvedValue(max);
