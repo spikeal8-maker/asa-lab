@@ -119,17 +119,28 @@ export function QuickProjectCreation({
     setModulesError(false);
     void api.listProjectModules().then((result) => {
       if (!active) return;
-      if (result.ok)
-        setModules(
-          result.data.items.filter(
-            (module) =>
-              module.moduleKey === 'cad' ||
-              (HOME_MODULES.includes(module.moduleKey as HomeModule) &&
-                module.creatable &&
-                module.availability === 'active'),
-          ),
-        );
-      else setModulesError(true);
+      if (!result.ok) {
+        setModulesError(true);
+        return;
+      }
+      const available = result.data.items.filter(
+        (module) =>
+          module.moduleKey === 'cad' ||
+          (HOME_MODULES.includes(module.moduleKey as HomeModule) &&
+            module.creatable &&
+            module.availability === 'active'),
+      );
+      // The shelf and filter keep their public 3D key even when the classic
+      // creator leaves the catalogue. The actual create request uses CAD.
+      const pilot = available.find((module) => module.moduleKey === 'cad');
+      if (
+        pilot?.availability === 'active' &&
+        pilot.creatable &&
+        !available.some((module) => module.moduleKey === 'three-d')
+      ) {
+        available.push({ ...pilot, moduleKey: 'three-d', displayName: homeModuleTitle('three-d') });
+      }
+      setModules(available);
     });
     return () => {
       active = false;

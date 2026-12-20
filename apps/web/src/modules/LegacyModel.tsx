@@ -1,8 +1,10 @@
-import { lazy, Suspense, useState, useEffect } from 'react';
+import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { api, type PublicUser } from '../api';
 import { call } from '../api-call';
 import { newClientId } from '../client-id';
-import { creatorViewToHref } from '../creator-portal/navigation';
+import { creatorViewToHref, type CreatorPortalReturnView } from '../creator-portal/navigation';
+import { checkCadRelease } from '../creator-portal/cad-launch';
+import { subscribePortalSession } from '../portal-requests';
 import { FreeProjectPreview } from '../components/ClassroomSubmittedProjectPreview';
 import type { ObservationFreeProjectPreview } from '../classroom-observation-api';
 
@@ -15,20 +17,38 @@ type Copy = {
   sourceRevision: number;
   currentRevision: number;
 };
-const editor = (id: string) =>
+const editor = (id: string, returnTo: CreatorPortalReturnView = { kind: 'my-projects' }) =>
   creatorViewToHref({
     kind: 'editor',
     moduleKey: 'cad',
     projectId: id,
-    returnTo: { kind: 'my-projects' },
+    returnTo,
   });
-type Props = { projectId: string; user: PublicUser; onBack(): void; seatLearner?: boolean };
+function matchesSource(copy: Copy | undefined, model: ObservationFreeProjectPreview) {
+  return (
+    copy?.sourceProjectId === model.projectId &&
+    typeof copy.cadProjectId === 'string' &&
+    /^[\w-]+$/.test(copy.cadProjectId) &&
+    copy.cadProjectId !== model.projectId &&
+    copy.sourceRevision === model.revision &&
+    copy.currentRevision === model.revision
+  );
+}
+type Props = {
+  projectId: string;
+  user: PublicUser;
+  onBack(): void;
+  seatLearner?: boolean;
+  returnTo?: CreatorPortalReturnView;
+};
 const waiting = <p role="status">Открываем модель…</p>;
 
 // Old bookmarks are still valid. Do not post or replace a draft merely because
 // somebody followed a link. A converted file has a separate identity and history.
 export default function LegacyModel(props: Props) {
-  const { projectId, seatLearner } = props;
+  const { projectId, seatLearner, returnTo } = props;
+  const destination = editor(projectId, returnTo);
+  const opening = useRef<AbortSignal>();
   const [classic, enableClassic] = useState(false);
   const [model, show] = useState<ObservationFreeProjectPreview>();
   const [copyId, setCopy] = useState<string>();
@@ -37,6 +57,8 @@ export default function LegacyModel(props: Props) {
   useEffect(() => {
     const abort = new AbortController();
     const signal = abort.signal;
+    opening.current = signal;
+    let unsubscribe: (() => void) | undefined;
     void (async () => {
       const modules = await api.listProjectModules();
       if (signal.aborted) return;
@@ -49,31 +71,51 @@ export default function LegacyModel(props: Props) {
         enableClassic(true);
         return;
       }
-      const [result, mappings] = await Promise.all([
-        call<ObservationFreeProjectPreview>(
-          '/api/projects/' + encodeURIComponent(projectId) + '/preview',
-          { signal },
-        ),
-        call<{ copies: Copy[] }>('/api/projects/cad/legacy-copies', { signal }),
-      ]);
+      if (!/^[\w-]+$/.test(projectId)) throw Error('Некорректная ссылка на модель.');
+      unsubscribe = subscribePortalSession(() => {
+        abort.abort();
+        show(undefined);
+        setCopy(undefined);
+        lock(false);
+        report('Сеанс изменился. Откройте проект заново.');
+      });
+      const result = await call<ObservationFreeProjectPreview>(
+        '/api/projects/' + encodeURIComponent(projectId) + '/preview',
+        { signal },
+      );
       if (signal.aborted) return;
-      if (!result.ok || result.data.projectId !== projectId || result.data.moduleKey !== 'three-d')
+      if (
+        !result.ok ||
+        result.data?.projectId !== projectId ||
+        !Number.isSafeInteger(result.data.revision) ||
+        result.data.revision < 1
+      )
         throw Error('Нет доступа к исходной модели.');
-      const pair =
-        mappings.ok &&
-        mappings.data.copies.find(
-          (c) =>
-            c.sourceProjectId === projectId &&
-            c.sourceRevision === c.currentRevision &&
-            c.currentRevision === result.data.revision,
-        );
-      if (pair) setCopy(pair.cadProjectId);
+      if (result.data.moduleKey === 'cad') {
+        location.replace(destination);
+        return;
+      }
+      if (result.data.moduleKey !== 'three-d') throw Error('Нет доступа к исходной модели.');
+      if (!seatLearner) {
+        const mappings = await call<{ copies: Copy[] }>('/api/projects/cad/legacy-copies', {
+          signal,
+        });
+        if (signal.aborted) return;
+        const pair =
+          mappings.ok &&
+          Array.isArray(mappings.data?.copies) &&
+          mappings.data.copies.find((copy) => matchesSource(copy, result.data));
+        if (pair) setCopy(pair.cadProjectId);
+      }
       show(result.data);
     })().catch((e: unknown) => {
       if (!signal.aborted) report(e instanceof Error ? e.message : 'Не удалось открыть модель.');
     });
-    return () => abort.abort();
-  }, [projectId]);
+    return () => {
+      unsubscribe?.();
+      abort.abort();
+    };
+  }, [projectId, seatLearner, destination]);
 
   if (classic)
     return (
@@ -82,34 +124,43 @@ export default function LegacyModel(props: Props) {
       </Suspense>
     );
   async function convert() {
-    if (!model || busy) return;
+    const signal = opening.current;
+    if (!model || busy || !signal || signal.aborted || seatLearner || copyId) return;
     lock(true);
     report('');
+    try {
+      await checkCadRelease();
+    } catch {
+      if (!signal.aborted) {
+        lock(false);
+        report('Не удалось подключить ASA-CAD. Исходная модель сохранена.');
+      }
+      return;
+    }
+    if (signal.aborted) return;
     const result = await call<Copy & { notes?: string[] }>(
       '/api/projects/' + encodeURIComponent(projectId) + '/cad-copy',
       {
         method: 'POST',
+        signal,
         headers: { 'idempotency-key': newClientId() },
         body: JSON.stringify({ sourceRevision: model.revision }),
         retryAfterRefresh: 'idempotent',
       },
     );
+    if (signal.aborted) return;
     lock(false);
     if (!result.ok) {
       report(result.error.message || 'Копия не создана. Исходная модель сохранена.');
       return;
     }
-    if (
-      result.data.sourceProjectId !== projectId ||
-      !result.data.cadProjectId ||
-      result.data.sourceRevision !== model.revision
-    ) {
+    if (!matchesSource(result.data, model)) {
       report('Копия не подтверждена. Проверьте список проектов.');
       return;
     }
     setCopy(result.data.cadProjectId);
     if (result.data.notes?.length) report(result.data.notes.join(' '));
-    else window.location.assign(editor(result.data.cadProjectId));
+    else location.assign(editor(result.data.cadProjectId, returnTo));
   }
   function download() {
     if (!model) return;
@@ -138,7 +189,7 @@ export default function LegacyModel(props: Props) {
             </p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
               {copyId ? (
-                <a href={editor(copyId)} className="btn-primary">
+                <a href={editor(copyId, returnTo)} className="btn-primary">
                   Открыть копию в ASA-CAD
                 </a>
               ) : (

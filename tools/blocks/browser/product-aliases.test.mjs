@@ -6,8 +6,8 @@ import process from 'node:process';
 import test from 'node:test';
 import { productAliases } from './product-aliases.mjs';
 
-test('fixture resolves both complete real pure 3D modules and leaves other imports alone', () => {
-  assert.equal(productAliases.length, 3);
+test('fixture resolves the three real 3D modules and leaves other imports alone', () => {
+  assert.equal(productAliases.length, 4);
   const contracts = productAliases.filter((alias) => alias.find.test('@asa-lab/contracts'));
   assert.equal(contracts.length, 1);
   assert.ok(
@@ -24,8 +24,18 @@ test('fixture resolves both complete real pure 3D modules and leaves other impor
     );
     assert.ok(readFileSync(aliases[0].replacement, 'utf8').includes('export function'));
   }
+  const geometry = productAliases.filter((alias) => alias.find.test('@asa-lab/three-d/geometry'));
+  assert.equal(geometry.length, 1);
+  assert.ok(
+    geometry[0].replacement.replaceAll('\\', '/').endsWith('/contexts/three-d/geometry/legacy.ts'),
+  );
+  assert.match(
+    readFileSync(geometry[0].replacement, 'utf8'),
+    /export function createPrimitiveGeometry/,
+  );
   for (const name of [
     '@asa-lab/three-d',
+    '@asa-lab/three-d/geometry/extra',
     '@asa-lab/three-d/document/extra',
     '@asa-lab/blocks',
     'scratch-vm',

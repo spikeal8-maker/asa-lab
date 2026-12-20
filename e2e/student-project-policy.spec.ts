@@ -303,6 +303,9 @@ test('teacher and platform approve the saved Seat work before its author publish
 });
 
 const shellCaptureDir = `${evidenceDir}/portal-shell`;
+// Home always fetches one combined model list, even when CAD creation is off.
+// The original three-d module still has its own catalogue key and API filter.
+const homeListFilters = ['models', 'electronics', 'blocks', 'robotics'] as const;
 const shellCaptureWidths = [1440, 1024, 390, 320] as const;
 type ShellActor = 'account' | 'seat';
 type ShellSurface = 'home' | 'learning';
@@ -875,7 +878,7 @@ test('real Account and StudentSeat capture Home and Learning shell at controlled
           }
           const actualReads = reads.snapshot();
           if (surface === 'home') {
-            for (const module of ['three-d', 'electronics', 'blocks', 'robotics'])
+            for (const module of homeListFilters)
               expect(actualReads).toContainEqual({
                 path: '/api/projects',
                 module,
@@ -1043,7 +1046,7 @@ test('owner UX cold Home resource evidence: three fresh contexts with the real A
     expect(response.status(), path).toBe(200);
     expect((await response.json()).items, path).toEqual([]);
   }
-  for (const module of ['three-d', 'electronics', 'blocks', 'robotics']) {
+  for (const module of ['three-d', ...homeListFilters]) {
     const response = await request.get(`/api/projects?scope=personal&module=${module}&limit=10`);
     expect(response.status()).toBe(200);
     expect((await response.json()).items).toEqual([]);
@@ -1460,7 +1463,7 @@ test('owner UX cold Home resource evidence: three fresh contexts with the real A
         true,
       );
       expect(ready.renderers.every((renderer) => renderer.bundleType === 0)).toBe(true);
-      for (const module of ['three-d', 'electronics', 'blocks', 'robotics'])
+      for (const module of homeListFilters)
         expect(
           network.some(
             (entry) =>
@@ -1753,6 +1756,21 @@ test('owner UX real empty Account keeps project entry and shares controlled prog
       await zoom.page.route('https://st.max.ru/js/max-web-app.js', (route) =>
         route.abort('blockedbyclient'),
       );
+      // Chromium on Windows includes the native frame in --window-size.
+      // Size the actual window before measuring 100% and 200% on the same tab.
+      if (process.platform === 'win32') {
+        const frame = await zoom.page.evaluate(() => outerWidth - innerWidth);
+        const cdp = await zoom.page.context().newCDPSession(zoom.page);
+        try {
+          const { windowId } = await cdp.send('Browser.getWindowForTarget');
+          await cdp.send('Browser.setWindowBounds', {
+            windowId,
+            bounds: { width: 1440 + frame, height: 1200 },
+          });
+        } finally {
+          await cdp.detach();
+        }
+      }
       await zoom.page.goto('/#/home');
       await expect(zoom.page.locator('.home-module-empty:not([role])')).toHaveCount(4);
       const geometry = () =>

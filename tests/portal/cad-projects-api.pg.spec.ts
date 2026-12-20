@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createThreeDNode } from '@asa-lab/three-d';
 import { CAD_DRAFT_MEDIA_TYPE } from '../../apps/api/src/cad-draft-transport.js';
 import { buildTestApp, inject, type NestApp } from './app.js';
 import { seedTeacher, testAdminPool, testAppPool } from './helpers.js';
@@ -61,6 +62,45 @@ function create(
 
 function open(app: NestApp, cookies: Cookies, id: string) {
   return inject(app, { method: 'GET', url: '/api/projects/' + id, cookies });
+}
+
+function convert(
+  app: NestApp,
+  cookies: Cookies | { asa_student_session: string },
+  sourceId: string,
+  sourceRevision: number,
+) {
+  return inject(app, {
+    method: 'POST',
+    url: '/api/projects/' + sourceId + '/cad-copy',
+    cookies,
+    headers: { 'idempotency-key': randomUUID() },
+    payload: { sourceRevision },
+  });
+}
+
+async function mappings(app: NestApp, cookies: Cookies | { asa_student_session: string }) {
+  const list = await inject(app, {
+    method: 'GET',
+    url: '/api/projects/cad/legacy-copies',
+    cookies,
+  });
+  expect(list.statusCode).toBe(200);
+  expect(list.headers['cache-control']).toBe('private, no-store');
+  return list.json().copies;
+}
+
+async function personalIds(app: NestApp, cookies: Cookies, filter = '') {
+  const list = await inject(app, {
+    method: 'GET',
+    url: '/api/projects?scope=personal' + filter,
+    cookies,
+  });
+  expect(list.statusCode).toBe(200);
+  return list
+    .json()
+    .items.map((entry: { id: string }) => entry.id)
+    .sort();
 }
 
 function copy(app: NestApp, cookies: Cookies, id: string) {
@@ -181,7 +221,10 @@ describe('Personal CAD projects use the existing Project Core under the applicat
     });
     expect(filtered.json().items).toContainEqual(expect.objectContaining({ id, moduleKey: 'cad' }));
     expect((await create(disabled, student)).statusCode).toBe(400);
-    expect((await create(active, student, 'three-d')).statusCode).toBe(201);
+    const original = await create(active, student, 'three-d');
+    expect(original.statusCode).toBe(201);
+    expect((await convert(active, student, original.json().project.id, 1)).statusCode).toBe(404);
+    expect(await mappings(active, student)).toEqual([]);
   });
 
   it.each(['drawing', 'assembly'])('creates, edits and reopens a hosted %s', async (cadKind) => {
@@ -352,6 +395,72 @@ describe('Personal CAD projects use the existing Project Core under the applicat
     expect(onlyOld.json().items).toEqual([
       expect.objectContaining({ id: oldId, moduleKey: 'three-d' }),
     ]);
+  });
+
+  it('links concurrent conversions once and keeps the old draft and history accessible across rollback', async () => {
+    const owner = await register();
+    const other = await register();
+    const source = (await create(disabled, owner, 'three-d')).json().project.id;
+    const old = (await open(disabled, owner, source)).json().draft;
+    const shape = { ...createThreeDNode('cylinder', 'fixture'), sides: 93 };
+    const document = { ...old.document, nodes: [shape] };
+    expect((await put(disabled, owner, source, document, 1)).statusCode).toBe(200);
+    const checkpoint = await inject(disabled, {
+      method: 'POST',
+      url: '/api/projects/' + source + '/checkpoints',
+      cookies: owner,
+      payload: {},
+    });
+    expect(checkpoint.statusCode).toBe(201);
+    const before = (await open(disabled, owner, source)).json();
+    expect(before.draft.revision).toBe(2);
+    expect(before.versions).toHaveLength(1);
+    expect((await convert(disabled, owner, source, 2)).statusCode).toBe(404);
+    expect((await convert(active, other, source, 2)).statusCode).toBe(404);
+    expect((await convert(active, owner, source, 1)).statusCode).toBe(409);
+    expect(await mappings(active, owner)).toEqual([]);
+
+    const requests = await Promise.all([
+      convert(active, owner, source, 2),
+      convert(active, owner, source, 2),
+    ]);
+    expect(requests.map((r) => r.statusCode)).toEqual([201, 201]);
+    expect(requests.map((r) => r.json().status).sort()).toEqual(['created', 'verified']);
+    const target = requests[0].json().cadProjectId;
+    expect(target).not.toBe(source);
+    expect(requests[1].json().cadProjectId).toBe(target);
+    expect(await mappings(active, other)).toEqual([]);
+    expect((await open(active, other, target)).statusCode).toBe(404);
+    const link = {
+      sourceProjectId: source,
+      cadProjectId: target,
+      sourceRevision: 2,
+      currentRevision: 2,
+    };
+    const both = [source, target].sort();
+    for (const app of [active, disabled]) {
+      expect(await mappings(app, owner)).toEqual([link]);
+      const current = (await open(app, owner, source)).json();
+      expect(current.draft).toEqual(before.draft);
+      expect(current.versions).toEqual(before.versions);
+      const cad = (await open(app, owner, target)).json();
+      expect(cad.project.moduleKey).toBe('cad');
+      expect(cad.draft.document.features[0].parameters.objects).toHaveLength(1);
+      expect(cad.versions).toHaveLength(1);
+      expect(await personalIds(app, owner, '&module=three-d')).toEqual([source]);
+      for (const filter of ['', '&module=models']) {
+        expect(await personalIds(app, owner, filter)).toEqual(app === active ? [target] : both);
+      }
+    }
+    const changed = { ...document, nodes: [{ ...shape, sides: 12 }] };
+    expect((await put(disabled, owner, source, changed, 2)).statusCode).toBe(200);
+    expect(await mappings(active, owner)).toEqual([{ ...link, currentRevision: 3 }]);
+    expect(await personalIds(active, owner, '&module=models')).toEqual(both);
+    const retry = await convert(active, owner, source, 3);
+    expect(retry.statusCode).toBe(409);
+    expect(retry.json().error.code).toBe('cad_copy_conflict');
+    expect((await open(active, owner, target)).json().draft.revision).toBe(1);
+    expect((await open(active, owner, source)).json().draft.document).toEqual(changed);
   });
 
   it('stores a revision-bound snapshot, creates a checkpoint and restores it after rollback', async () => {

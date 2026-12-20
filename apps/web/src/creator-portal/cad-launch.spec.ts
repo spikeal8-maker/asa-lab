@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { chooseCadEditor, checkCadRelease } from './cad-launch';
-import { creatorViewFromHash, creatorViewToHash, creatorViewToHref } from './navigation';
+import {
+  creatorViewFromHash,
+  creatorViewFromLocation,
+  creatorViewToHash,
+  creatorViewToHref,
+} from './navigation';
 import { orderModulesForCreation } from '../components/create-project-modal.model';
 
 afterEach(() => {
@@ -10,6 +15,39 @@ afterEach(() => {
 });
 
 describe('ASA-CAD portal boundary', () => {
+  it.each([
+    '/#/3d/saved?returnTo=%2Fhome',
+    '/#/home/saved?module=three-d',
+    '/#/projects/saved/three-d?returnTo=%2Fhome',
+    '/projects/saved/three-d?returnTo=%23%2Fhome',
+    '/projects/saved/three-d/edit?returnTo=%2Fhome',
+    '/3d/saved?returnTo=%2Fhome',
+  ])('resolves old 3D bookmarks through the same project gate %s', (path) => {
+    expect(creatorViewFromLocation(new URL(path, 'https://portal.invalid'))).toEqual({
+      kind: 'editor',
+      projectId: 'saved',
+      moduleKey: 'three-d',
+      returnTo: { kind: 'home' },
+    });
+  });
+  it('keeps unsafe legacy destinations out of the hosted URL', () => {
+    expect(creatorViewFromHash('#/3d/saved?returnTo=https%3A%2F%2Fother.invalid')).toMatchObject({
+      returnTo: { kind: 'my-projects' },
+    });
+    expect(creatorViewFromHash('#/3d/%2e%2e')).toEqual({ kind: 'my-projects' });
+    expect(creatorViewFromHash('#/3d/%xx')).toEqual({ kind: 'my-projects' });
+  });
+  it('offers only the hosted model creator alongside other subjects during the pilot', () => {
+    const classic = { moduleKey: 'three-d', displayName: '3D' };
+    const cad = {
+      moduleKey: 'cad',
+      displayName: 'ASA-CAD',
+      availability: 'active',
+      creatable: true,
+    };
+    const electronics = { moduleKey: 'electronics', displayName: 'Электроника' };
+    expect(orderModulesForCreation([classic, cad, electronics])).toEqual([electronics, cad]);
+  });
   it('loads the chooser only on demand and can retry after a failed asset', async () => {
     const chooser = () =>
       document.querySelector<HTMLScriptElement>('script[src="/cad/choose-editor.js"]');

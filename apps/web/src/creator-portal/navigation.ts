@@ -334,7 +334,7 @@ export function threeDEditorHash(projectId: string, returnTo: CreatorPortalRetur
 }
 
 function threeDReturnView(query: string | undefined): CreatorPortalReturnView {
-  const returnTo = new URLSearchParams(query ?? '').get('returnTo');
+  const returnTo = new URLSearchParams(query ?? '').get('returnTo')?.replace(/^#/, '');
   if (returnTo === '/home') return { kind: 'home' };
   if (returnTo === '/projects') return { kind: 'my-projects' };
   if (returnTo?.startsWith('/projects?')) {
@@ -354,6 +354,17 @@ function threeDReturnView(query: string | undefined): CreatorPortalReturnView {
     }
   }
   return { kind: 'my-projects' };
+}
+
+// Both the old module manifest and dashboard bookmarks are still in use.
+// The project preview, not the spelling of the link, identifies a CAD copy.
+function threeDRoute(path: string, query?: string): CreatorPortalView | null {
+  const match =
+    /^\/3d\/([^/]+)\/?$/.exec(path) ?? /^\/projects\/([^/]+)\/three-d(?:\/edit)?\/?$/.exec(path);
+  if (!match) return null;
+  const projectId = decodeRouteParameter(match[1] as string);
+  if (!projectId || projectId === '.' || projectId === '..') return { kind: 'my-projects' };
+  return { kind: 'editor', projectId, moduleKey: 'three-d', returnTo: threeDReturnView(query) };
 }
 
 function electronicsReturnView(search: string): CreatorPortalReturnView {
@@ -442,17 +453,8 @@ export function creatorViewFromHash(hash: string): CreatorPortalView {
       ...(seatId && classroomUuid.test(seatId) ? { seatId } : {}),
     };
   }
-  const independentThreeDEditor = /^\/3d\/([^/]+)$/.exec(path ?? '');
-  if (independentThreeDEditor) {
-    const projectId = decodeRouteParameter(independentThreeDEditor[1] as string);
-    if (!projectId) return { kind: 'my-projects' };
-    return {
-      kind: 'editor',
-      projectId,
-      moduleKey: 'three-d',
-      returnTo: threeDReturnView(query),
-    };
-  }
+  const threeD = threeDRoute(path ?? '', query);
+  if (threeD) return threeD;
   const independentCheckersPage =
     /^\/checkers\/([^/]+)(?:\/(?:home|play|network|bots|bot-campaign|local|learning|review|class|teacher))?$/.exec(
       path ?? '',
@@ -499,6 +501,8 @@ export function creatorViewFromLocation(location: {
   readonly search: string;
   readonly hash: string;
 }): CreatorPortalView {
+  const threeD = threeDRoute(location.pathname, location.search);
+  if (threeD) return threeD;
   const electronicsEditor = /^\/projects\/([^/]+)\/electronics\/edit\/?$/.exec(location.pathname);
   if (electronicsEditor) {
     const projectId = decodeRouteParameter(electronicsEditor[1] as string);

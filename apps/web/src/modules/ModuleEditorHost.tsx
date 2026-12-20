@@ -26,6 +26,7 @@ import { useEditorAvatar } from '../components/editor-chrome/EditorAvatar';
 
 interface ModuleEditorProps {
   initialCheckers?: CheckersStart | undefined;
+  returnTo?: CreatorPortalReturnView;
   projectId: string;
   onBack: () => void;
   user: PublicUser;
@@ -146,7 +147,11 @@ function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
         props.projectId,
         returnToRef.current,
       );
-      if (canonicalHash && window.location.hash !== canonicalHash) {
+      if (canonicalHash && props.moduleKey === 'three-d') {
+        const { pathname, search, hash } = window.location;
+        if (pathname + search + hash !== '/' + canonicalHash)
+          window.history.replaceState(window.history.state, '', '/' + canonicalHash);
+      } else if (canonicalHash && window.location.hash !== canonicalHash) {
         window.history.replaceState(null, '', canonicalHash);
       }
       setState({ kind: 'ready', moduleKey: props.moduleKey, projectTitle: null });
@@ -325,6 +330,7 @@ function ModuleEditorHostContent(props: ModuleEditorHostProps): JSX.Element {
         <Suspense fallback={<AppBootShell label="Открываем рабочую среду" />}>
           <Editor
             initialCheckers={state.initialCheckers}
+            {...(state.moduleKey === 'three-d' ? { returnTo: props.returnTo } : {})}
             projectId={props.projectId}
             onBack={props.onBack}
             user={props.user}

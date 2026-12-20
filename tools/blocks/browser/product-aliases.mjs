@@ -22,4 +22,10 @@ export const productAliases = [
       new URL('../../../contexts/three-d/domain/operations.ts', import.meta.url),
     ),
   },
+  {
+    find: /^@asa-lab\/three-d\/geometry$/,
+    replacement: fileURLToPath(
+      new URL('../../../contexts/three-d/geometry/legacy.ts', import.meta.url),
+    ),
+  },
 ];

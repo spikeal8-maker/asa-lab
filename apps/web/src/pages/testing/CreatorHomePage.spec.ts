@@ -704,6 +704,38 @@ describe('Home session and creation boundaries', () => {
     expect(onCreated).not.toHaveBeenCalled();
   });
 
+  it('keeps a single 3D creation entry and the CAD card destination without a classic catalogue entry', async () => {
+    availableCad();
+    vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+    vi.mocked(api.listProjectModules).mockResolvedValue(success({ items: [moduleCad] }));
+    const saved = project('frame', 'cad');
+    vi.mocked(api.listProjects).mockImplementation(async (options) =>
+      success({ items: options?.module === 'models' ? [saved] : [] }),
+    );
+    window.chooseAsaCadEditor = vi.fn().mockResolvedValue({ kind: 'assembly', editor: 'kompas' });
+    const create = vi
+      .spyOn(api, 'createProject')
+      .mockResolvedValue(success({ project: saved, created: true }));
+    await act(async () => root.render(createElement(Harness, { shell: true })));
+    expect(host.querySelectorAll('.portal-create-options button')).toHaveLength(1);
+    expect(createButton('three-d').disabled).toBe(false);
+    const links = Array.from(
+      section('three-d').querySelectorAll<HTMLAnchorElement>('.project-card a'),
+    );
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links)
+      expect(link.getAttribute('href')).toBe('/cad/projects/frame?returnTo=%2Fhome');
+    await act(async () => createButton('three-d').click());
+    expect(create).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        module: 'cad',
+        cadKind: 'assembly',
+        cadEditor: 'kompas',
+      }),
+    );
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith(saved, 'kompas');
+  });
+
   it('keeps both model formats on one shelf and routes only new work back to classic when pilot is off', async () => {
     vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
     vi.mocked(api.listProjectModules).mockResolvedValue(
